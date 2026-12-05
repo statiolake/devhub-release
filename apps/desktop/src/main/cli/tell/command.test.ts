@@ -103,7 +103,7 @@ describe("devhub --tell's arguments", () => {
 			"--worktree-name names the folder of --worktree <branch>: give the branch too.",
 		);
 		expect(refusal("workspace", "remove", ".")).toBe(
-			"workspace takes: open, close, status, manage, unmanage.",
+			"workspace takes: open, close, status, manage.",
 		);
 		expect(refusal("workspace", "open")).toContain("<path>");
 	});
@@ -141,12 +141,6 @@ describe("devhub --tell's arguments", () => {
 		expect(told("workspace", "manage", "w1")).toEqual({
 			verb: "workspace-manage",
 			workspace: "w1",
-			managed: true,
-		});
-		expect(told("workspace", "unmanage", "w1")).toEqual({
-			verb: "workspace-manage",
-			workspace: "w1",
-			managed: false,
 		});
 		expect(refusal("workspace", "manage")).toBe("missing <w>.");
 	});
@@ -186,7 +180,7 @@ describe("devhub --tell's arguments", () => {
 		).toContain("--gui");
 	});
 
-	it("reads --managed / --unmanaged and agent manage / unmanage", () => {
+	it("reads --managed / --unmanaged and agent manage; no unmanage, and no --unmanaged on a task", () => {
 		expect(told("agent", "new", "--managed")).toEqual({
 			verb: "agent-new",
 			managed: true,
@@ -201,12 +195,22 @@ describe("devhub --tell's arguments", () => {
 		expect(told("agent", "manage", "A")).toEqual({
 			verb: "agent-manage",
 			agent: "A",
-			managed: true,
 		});
-		expect(told("agent", "unmanage", "A")).toEqual({
-			verb: "agent-manage",
-			agent: "A",
-			managed: false,
+		expect(refusal("agent", "unmanage", "A")).toMatch(/^agent takes: /u);
+		expect(refusal("workspace", "unmanage", "W")).toMatch(
+			/^workspace takes: /u,
+		);
+		for (const verb of [
+			["agent", "new"],
+			["issue", "assign", "u"],
+		])
+			expect(refusal(...verb, "--unmanaged", "--task", "3")).toBe(
+				"--unmanaged with --task: to put it on a task, use --managed; to keep it the person's, drop --task.",
+			);
+		expect(told("agent", "new", "--managed", "--task", "3")).toEqual({
+			verb: "agent-new",
+			managed: true,
+			task: 3,
 		});
 	});
 
@@ -935,7 +939,7 @@ describe("devhub --tell task", () => {
 
 	it("refuses escalation recheck, return and release by name, with what replaced them", () => {
 		expect(refusal("escalation", "recheck", "4", "--still")).toMatch(
-			/escalation recheck is gone: DevHub withdraws an escalation open for an hour/u,
+			/escalation recheck is gone: DevHub withdraws a report when its premise moves .* or once it is an hour old/u,
 		);
 		expect(refusal("escalation", "return", "4", "--reason", "x")).toMatch(
 			/escalation return is gone: .*escalation screen ID send-back/u,

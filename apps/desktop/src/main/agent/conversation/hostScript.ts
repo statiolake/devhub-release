@@ -9,7 +9,9 @@
  * on a Linux host and on a busybox appliance with no Node on it, and there is
  * nothing to install: the script travels as the session command's own argv,
  * which also means a running host can never be edited underneath itself by a
- * newer DevHub writing a newer copy.
+ * newer DevHub writing a newer copy. (tmux is handed that argv in a one-shot
+ * script that `exec`s it, `launchScript` in `terminal/tmux.ts`: tmux's own
+ * command line is too short for it.)
  *
  * Why the files, and not a pipe to DevHub: DevHub restarts, often, and a turn
  * must not notice. A CLI writing into a pipe nobody is reading blocks; a CLI
@@ -108,6 +110,24 @@ export const HOST_NAME = "devhub-agent-host";
 const CLI_NAME = "devhub-agent-cli";
 
 /**
+ * The host's variable holding the umask it was started with. The host keeps
+ * its own files under 077; its CLI is started under the login's own again,
+ * so what the CLI writes in the person's project is as it is anywhere else.
+ * The shell a CLI is started through sets it back, after the host's own
+ * files are written, and takes the variable away before the CLI starts.
+ */
+const CLI_UMASK = "DEVHUB_CLI_UMASK";
+
+/**
+ * The host's variable holding the lines that read the CLI's secrets
+ * (`secretReaderLines`): where each is, never a value. The shell a CLI is
+ * started through runs them before each start, the first and every restart,
+ * so a key put in the store since is the one the CLI gets; then it takes the
+ * variable away, and the CLI never sees it.
+ */
+export const SECRET_READER = "DEVHUB_SECRET_READER";
+
+/**
  * The host itself. `$1` is the state directory; the rest is the CLI's argv.
  *
  * `command exec` and not `exec` for the redirections that may fail: a failed
@@ -134,13 +154,20 @@ const CLI_NAME = "devhub-agent-cli";
  * is whole, and the one the host was started with is only the first's.
  */
 export const HOST_SCRIPT = `set -u
+${CLI_UMASK}=$(umask)
+export ${CLI_UMASK}
+umask 077
 D=$1
 shift
 command exec 2>>"$D/err" || exit 70
 say() { printf 'devhub-agent-host: %s\\n' "$*" >&2; }
 ended() { printf '%s\\n' "$1" >"$D/exit.new" && mv -f "$D/exit.new" "$D/exit"; }
 refuse() { say "$1"; ended host; exit 70; }
+chmod 700 "$D" || refuse "cannot make $D its login's own (0700)"
 : >>"$D/out" || refuse "cannot create the journal $D/out"
+chmod 600 "$D/err" "$D/out" &&
+  { [ ! -f "$D/in.log" ] || chmod 600 "$D/in.log"; } ||
+  refuse "cannot make the host's files in $D its login's own (0600)"
 mkfifo "$D/in" || refuse "cannot make the input pipe $D/in"
 command exec 3<>"$D/in" || refuse "cannot open the input pipe $D/in"
 printf '3\\n' >"$D/version" || refuse "cannot record the host's version in $D/version"
@@ -154,6 +181,10 @@ trap "t=1" TERM
 trap - TERM
 [ -z "$t" ] || exit 143
 shift
+umask "$${CLI_UMASK}" || exit 70
+unset ${CLI_UMASK}
+if [ -n "\${${SECRET_READER}-}" ]; then eval "$${SECRET_READER}" || exit 1; fi
+unset ${SECRET_READER}
 command -v -- "$1" >/dev/null 2>&1 || { "$@"; exit; }
 exec "$@"' ${CLI_NAME} "$D" "$@" <&3 3<&- >>"$D/out" &
   c=$!
@@ -244,6 +275,12 @@ export const STREAM_POLL_TENTHS = 10;
  *   is held open by DevHub and never written; EOF on it stops everything. It
  *   is read through fd 4 because an asynchronous list in a shell without job
  *   control gets `/dev/null` as its stdin.
+ *
+ * From an offset past 0, `tail` starts one byte early, at the newline that
+ * ends the last line already read: its first byte is `tail`'s own word that
+ * it is following, which DevHub waits for to call a lost link found again
+ * (`HostLink.lines`), and checks is a newline. A host already over starts no
+ * `tail` at all, so a journal read to its end is not taken for one followed.
  */
 export const STREAM_SCRIPT = `set -u
 D=$1
@@ -270,8 +307,10 @@ s=$(wc -c <"$D/out") || { say "the journal $D/out cannot be read"; exit ${STREAM
 last=$((s))
 [ "$last" -ge "$N" ] ||
   { say "the journal $D/out has $last bytes, fewer than the $N already read: it was truncated or replaced"; exit ${STREAM_EXIT.truncated}; }
+if [ -f "$D/exit" ] || ! kill -0 "$pid" 2>/dev/null; then exit ${STREAM_EXIT.hostOver}; fi
+if [ "$N" -gt 0 ]; then F=$N; else F=1; fi
 exec 4<&0
-tail -c +$((N + 1)) -f "$D/out" &
+tail -c +$F -f "$D/out" &
 t=$!
 ( cat <&4 >/dev/null 2>&1; kill "$t" "$$" 2>/dev/null ) >/dev/null 2>&1 &
 w=$!
@@ -311,6 +350,7 @@ export const WRITE_EXIT = { stateMissing: 3, hostGone: 4 } as const;
  * for a stopped container, and the container runtime reads it as one.
  */
 export const WRITE_SCRIPT = `set -u
+umask 077
 D=$1
 while [ ! -f "$D/pid" ]; do
   [ -d "$D" ] || { echo "there is no host state at $D" >&2; exit ${WRITE_EXIT.stateMissing}; }
@@ -338,6 +378,10 @@ printf '%s\\n' "\${x#* }" >"$D/in"
  * SIGTERM; the host, finding `again` when it ends, appends the mark to the
  * journal and starts it again.
  *
+ * `again` and its mark are the CLI's argv and a session's past, so they are
+ * the person's own: 0600 (`umask 077`, and a `chmod` that says so), each
+ * made new, never a leftover of an earlier restart whose mode it would keep.
+ *
  * Everything the CLI started goes with it (`processTree.ts`): its tree is
  * read before the SIGTERM, and what of it is still running after the grace
  * is killed — an MCP server, a tool's background shell, a dev server it
@@ -352,6 +396,7 @@ printf '%s\\n' "\${x#* }" >"$D/in"
  * `WRITE_SCRIPT`'s, no sentence here may say "is not running".
  */
 export const RESTART_SCRIPT = `set -u
+umask 077
 D=$1
 ${TREE_FUNCTION}
 ${REAP_FUNCTION}
@@ -366,7 +411,8 @@ v=$(cat "$D/version" 2>/dev/null)
 [ ! -f "$D/again" ] || { echo "the CLI in $D is already being started again" >&2; exit 1; }
 IFS= read -r n || { echo "the restart of $D carried nothing" >&2; exit 2; }
 case $n in ''|*[!0-9]*) echo "the restart of $D carried no count of arguments" >&2; exit 2 ;; esac
-: >"$D/again.new" || exit 1
+rm -f "$D/again.new" "$D/again.mark" || exit 1
+: >"$D/again.new" && chmod 600 "$D/again.new" || exit 1
 i=0
 while [ "$i" -lt "$n" ]; do
   IFS= read -r k || { echo "the restart of $D carried fewer arguments than $n" >&2; exit 2; }

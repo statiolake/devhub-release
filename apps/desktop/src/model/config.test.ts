@@ -4,23 +4,29 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   CONFIG_SCHEMA_VERSION,
   ConfigError,
+  type Config,
   type ConfigPaths,
   type ConfiguredAgentProfile,
   ConfigStore,
   configOntoDocument,
   configToToml,
+  maskConfig,
   defaultConfig,
   isSafeTmuxArgument,
   isValidSocketName,
   parseConfig,
-  parseConfigText,
-  retiredKeysIn,
+  withoutReservedProfile,
   customThemesOf,
   themeSelectionOf,
   type ValidationCode,
   profilePresentation,
 } from "./config.js";
 import { chordKeyId } from "./chordKeys.js";
+import {
+  ORCHESTRATOR_LAUNCH_ID,
+  PLAINTEXT_KEPT,
+  reservedProfileProblem,
+} from "./domain.js";
 import { resolveBindings } from "./commands.js";
 import { isValidFontFamily, MAX_FONT_FAMILY_LENGTH } from "./fontFamily.js";
 import {
@@ -40,6 +46,16 @@ function codeOf(run: () => unknown): ValidationCode | undefined {
 
 const MINIMAL = "version = 1\n";
 const EMPTY_FONT = 'version = 1\n[appearance]\nterminal_font_family = ""\n';
+
+/** What a refusal says: its code, the key, and where it moved or why it went. */
+function refusalOf(text: string): ConfigError["diagnostic"] | undefined {
+  try {
+    parseConfig(text);
+  } catch (error) {
+    return error instanceof ConfigError ? error.diagnostic : undefined;
+  }
+  return undefined;
+}
 
 function pathOf(run: () => unknown): string | undefined {
   try {
@@ -132,7 +148,7 @@ kind = "codex"
     ).toBe("general.neovim_terminal_overlay");
   });
 
-  it("retires the editor and the workbench keys with VS Code: loaded, ignored, said, dropped", () => {
+  it("refuses the editor and the workbench keys, gone with VS Code, saying why", () => {
     for (const line of [
       'editor = "vscode"',
       'editor = "neovim"',
@@ -140,15 +156,13 @@ kind = "codex"
       "workbench_discard_minutes = 0",
     ]) {
       const text = `version = 1\n[general]\n${line}\n`;
-      const config = parseConfig(text);
-      expect(config).toEqual(defaultConfig());
-      const key = `general.${line.split(" ")[0] ?? ""}`;
-      expect(configToToml(config)).not.toContain(
-        `${line.split(" ")[0] ?? ""} =`,
-      );
-      expect(retiredKeysIn(parseConfigText(text))).toEqual([
-        { key, replacement: expect.stringContaining("no VS Code") },
-      ]);
+      expect(refusalOf(text)).toEqual({
+        code: "unknown_key",
+        path: `general.${line.split(" ")[0] ?? ""}`,
+        hint: expect.stringMatching(
+          /^removed: .*no VS Code.*; delete this key$/u,
+        ),
+      });
     }
   });
 
@@ -393,20 +407,11 @@ kind = "codex"
       'start = "send"',
       "",
     ].join("\n");
-    const config = parseConfig(source);
-    expect(config).toEqual(parseConfig(source.replace(/^start = .*\n/gmu, "")));
-    expect(retiredKeysIn(parseConfigText(source))).toEqual([
-      {
-        key: "agent_actions.issue.issue_assignment.start",
-        replacement: expect.stringContaining("confirm_before_send"),
-      },
-      {
-        key: "agent_actions.issue.implement_now.start",
-        replacement: expect.stringContaining("confirm_before_send"),
-      },
-    ]);
-    expect(configOntoDocument(source, config)).not.toContain("start =");
-    expect(configToToml(config)).not.toContain("start =");
+    expect(refusalOf(source)).toMatchObject({
+      code: "unknown_key",
+      path: "agent_actions.issue.issue_assignment.start",
+      hint: expect.stringContaining("confirm_before_send"),
+    });
   });
 
   it("refuses a start on a Smart Button, which never had one", () => {
@@ -692,6 +697,69 @@ kind = "codex"
     expect(codeOf(() => parseConfig(source))).toBe("duplicate_identity");
   });
 
+  it("loads a file with a profile under the orchestrator's own id, and runs without that one profile", () => {
+    // The orchestrator's sessions launch under it: the profile is set aside,
+    // with what names it, and the rest of the file is in use.
+    const config = parseConfig(
+      [
+        "version = 1",
+        "[appearance]",
+        "terminal_font_size = 15",
+        "[claude]",
+        `accounts = ["${ORCHESTRATOR_LAUNCH_ID}", "claude-b"]`,
+        "[orchestrator.purposes]",
+        `solver = ["${ORCHESTRATOR_LAUNCH_ID}"]`,
+        `chore = ["${ORCHESTRATOR_LAUNCH_ID}", "claude-b"]`,
+        "[[agent_profiles]]",
+        `id = "${ORCHESTRATOR_LAUNCH_ID}"`,
+        'display_name = "Mine"',
+        'kind = "claude"',
+        'presentation = "gui"',
+        "[[agent_profiles]]",
+        'id = "claude-b"',
+        'display_name = "B"',
+        'kind = "claude"',
+        'presentation = "gui"',
+        "",
+      ].join("\n"),
+    );
+    expect(config.agentProfiles.map((one) => one.id)).toEqual([
+      ORCHESTRATOR_LAUNCH_ID,
+      "claude-b",
+    ]);
+    const running = withoutReservedProfile(config);
+    expect(running.setAside?.profile.display_name).toBe("Mine");
+    expect(running.setAside?.purposes).toEqual(["chore", "solver"]);
+    expect(running.setAside?.account).toBe(true);
+    expect(
+      reservedProfileProblem({
+        displayName: "Mine",
+        purposes: running.setAside!.purposes,
+        account: running.setAside!.account,
+      }),
+    ).toContain(
+      "DevHub also takes it out of [orchestrator.purposes] (chore, solver) and [claude] accounts.",
+    );
+    expect(
+      reservedProfileProblem({
+        displayName: "Mine",
+        purposes: [],
+        account: false,
+      }),
+    ).not.toContain("takes it out");
+    expect(running.config.agentProfiles.map((one) => one.id)).toEqual([
+      "claude-b",
+    ]);
+    expect(running.config.claude.accounts).toEqual(["claude-b"]);
+    expect(running.config.orchestrator.purposes).toEqual({
+      chore: ["claude-b"],
+    });
+    expect(running.config.appearance.terminalFontSize).toBe(15);
+    // Without one, the settings are the same object.
+    const plain = parseConfig("version = 1\n");
+    expect(withoutReservedProfile(plain)).toEqual({ config: plain });
+  });
+
   it("refuses an action with no name to show", () => {
     const source = [
       "version = 1",
@@ -717,32 +785,20 @@ kind = "codex"
     ).toBe("unknown_key");
   });
 
-  it("still loads a file with a retired key, and names it where somebody reads", () => {
-    const retired = 'version = 1\n[appearance]\ncolor_scheme = "dark"\n';
-    expect(parseConfig(retired)).toEqual(defaultConfig());
-    // The notice used to be a `console.info`, which is invisible to exactly
-    // the person who wrote the key. It is a value now, and the Settings window
-    // is what draws it.
-    expect(retiredKeysIn(parseConfigText(retired))).toEqual([
-      { key: "appearance.color_scheme", replacement: expect.any(String) },
-    ]);
-    // A file that names none of them says nothing.
-    expect(retiredKeysIn(parseConfigText("version = 1\n"))).toEqual([]);
-    // And the next save drops it, rather than keeping a key nothing reads.
-    const saved = configOntoDocument(retired, parseConfig(retired));
-    expect(saved).not.toContain("color_scheme");
+  it("refuses a retired key by name, as an unknown one, saying why it went", () => {
+    expect(
+      refusalOf('version = 1\n[appearance]\ncolor_scheme = "dark"\n'),
+    ).toMatchObject({
+      code: "unknown_key",
+      path: "appearance.color_scheme",
+      hint: expect.stringMatching(/^removed: .*; delete this key$/u),
+    });
   });
 
-  it("retires runtimes.tmux: DevHub runs its own tmux, never a configured one", () => {
-    const retired =
-      'version = 1\n[runtimes]\ntmux = "/opt/homebrew/bin/tmux"\n';
-    expect(parseConfig(retired)).toEqual(defaultConfig());
-    expect(retiredKeysIn(parseConfigText(retired))).toEqual([
-      { key: "runtimes.tmux", replacement: expect.any(String) },
-    ]);
-    expect(configOntoDocument(retired, parseConfig(retired))).not.toContain(
-      "homebrew",
-    );
+  it("refuses runtimes.tmux: DevHub runs its own tmux, never a configured one", () => {
+    expect(
+      refusalOf('version = 1\n[runtimes]\ntmux = "/opt/homebrew/bin/tmux"\n'),
+    ).toMatchObject({ code: "unknown_key", path: "runtimes.tmux" });
   });
 
   it("refuses a version it does not implement", () => {
@@ -823,40 +879,27 @@ kind = "codex"
   });
 
   describe("general.workbench", () => {
-    it("is retired: loaded, ignored, said once, and dropped by the next save", () => {
-      // There is no workbench any more, so a file that still says which
-      // one DevHub is in is not refused over it.
-      const text = 'version = 1\n[general]\nworkbench = "terminal"\n';
-      const config = parseConfig(text);
-      expect(configToToml(config)).not.toContain("workbench =");
-      expect(retiredKeysIn(parseConfigText(text))).toEqual([
-        {
-          key: "general.workbench",
-          replacement: expect.stringContaining(
-            "no VS Code",
-          ) as unknown as string,
-        },
-      ]);
+    it("is refused, saying there is no VS Code any more", () => {
+      expect(
+        refusalOf('version = 1\n[general]\nworkbench = "terminal"\n'),
+      ).toMatchObject({
+        code: "unknown_key",
+        path: "general.workbench",
+        hint: expect.stringContaining("no VS Code"),
+      });
     });
   });
 
   describe("terminal.tmux_control_mode", () => {
-    it("is retired, on or off: control mode is the only terminal", () => {
-      for (const value of ["true", "false"]) {
-        const retired = `version = 1\n[terminal]\ntmux_control_mode = ${value}\n`;
-        expect(parseConfig(retired)).toEqual(defaultConfig());
-        expect(retiredKeysIn(parseConfigText(retired))).toEqual([
-          {
-            key: "terminal.tmux_control_mode",
-            replacement: expect.stringContaining(
-              "always tmux control clients",
-            ) as unknown as string,
-          },
-        ]);
-        expect(configOntoDocument(retired, parseConfig(retired))).not.toContain(
-          "tmux_control_mode",
-        );
-      }
+    it("is refused, on or off: control mode is the only terminal", () => {
+      for (const value of ["true", "false"])
+        expect(
+          refusalOf(`version = 1\n[terminal]\ntmux_control_mode = ${value}\n`),
+        ).toMatchObject({
+          code: "unknown_key",
+          path: "terminal.tmux_control_mode",
+          hint: expect.stringContaining("always tmux control clients"),
+        });
     });
   });
 
@@ -909,7 +952,7 @@ kind = "codex"
 
   describe("editor.language_servers", () => {
     const server =
-      'version = 1\n[editor.language_servers.rust-analyzer]\ncommand = ["rust-analyzer"]\nlanguages = ["rust"]\nroot_markers = ["Cargo.toml", ".git"]\ninit_options = { a = [1, 2] }\n';
+      'version = 1\n[editor.language_servers.rust-analyzer]\ncommand = ["rust-analyzer"]\nlanguages = ["rust"]\nroot_markers = ["Cargo.toml", ".git"]\ninit_options_section = "rust-analyzer"\n';
     const code = (text: string) => codeOf(() => parseConfig(text));
     const pathOf = (text: string): string | undefined => {
       try {
@@ -933,12 +976,13 @@ kind = "codex"
         rootMarkers: ["Cargo.toml", ".git"],
         rootRequired: false,
         disable: [],
-        initOptions: { a: [1, 2] },
+        initOptionsSection: "rust-analyzer",
+        personOnly: [],
       });
       expect(parseConfig(configToToml(config))).toEqual(config);
     });
 
-    it("defaults root_markers and init_options", () => {
+    it("defaults root_markers", () => {
       const config = parseConfig(
         'version = 1\n[editor.language_servers.gopls]\ncommand = ["gopls", "serve"]\nlanguages = ["go"]\n',
       );
@@ -948,7 +992,137 @@ kind = "codex"
         rootMarkers: [],
         rootRequired: false,
         disable: [],
-        initOptions: {},
+        personOnly: [],
+      });
+    });
+
+    it("refuses init_options, which are a section of editor-settings.toml (decision 24)", () => {
+      let error: unknown;
+      try {
+        parseConfig(
+          'version = 1\n[editor.language_servers.csharp_ls]\ncommand = ["csharp-ls"]\nlanguages = ["csharp"]\ninit_options = { AutomaticWorkspaceInit = true }\n',
+        );
+      } catch (caught) {
+        error = caught;
+      }
+      expect((error as ConfigError).diagnostic).toMatchObject({
+        code: "unknown_key",
+        path: "editor.language_servers.csharp_ls.init_options",
+      });
+      expect((error as ConfigError).message).toMatch(
+        /init_options_section = "csharp_ls"` and a `\[csharp_ls\]` table there/u,
+      );
+    });
+
+    it("reads person_only, writes it back, and refuses a key with an empty part", () => {
+      const source =
+        'version = 1\n[editor.language_servers.rust_analyzer]\npackage = "rust-analyzer"\nlanguages = ["rust"]\nperson_only = ["rust-analyzer.check.overrideCommand", "rust-analyzer.cargo.extraEnv"]\n';
+      const config = parseConfig(source);
+      expect(
+        config.editor.languageServers["rust_analyzer"]?.personOnly,
+      ).toEqual([
+        "rust-analyzer.check.overrideCommand",
+        "rust-analyzer.cargo.extraEnv",
+      ]);
+      const saved = configToToml(config);
+      expect(parseConfig(saved).editor.languageServers).toEqual(
+        config.editor.languageServers,
+      );
+      expect(
+        parseConfig(configOntoDocument(source, config)).editor.languageServers,
+      ).toEqual(config.editor.languageServers);
+      // None: written as none.
+      expect(
+        configToToml(
+          parseConfig(
+            'version = 1\n[editor.language_servers.gopls]\ncommand = ["gopls"]\nlanguages = ["go"]\n',
+          ),
+        ),
+      ).not.toContain("person_only");
+      expect(
+        refusalOf(
+          'version = 1\n[editor.language_servers.gopls]\ncommand = ["gopls"]\nlanguages = ["go"]\nperson_only = ["gopls..env"]\n',
+        ),
+      ).toMatchObject({
+        code: "invalid_language_server",
+        path: "editor.language_servers.gopls.person_only",
+      });
+    });
+
+    it("refuses every empty table a past DevHub wrote, at once, naming each to delete", () => {
+      // What `configDocument` of a past DevHub wrote for every server and
+      // extension, empty or not.
+      const diagnostic = refusalOf(
+        [
+          "version = 1",
+          "[editor.language_servers.gopls]",
+          'command = ["gopls"]',
+          'languages = ["go"]',
+          "[editor.language_servers.gopls.init_options]",
+          '[editor.language_servers."ts.ls"]',
+          'command = ["typescript-language-server", "--stdio"]',
+          'languages = ["typescript"]',
+          '[editor.language_servers."ts.ls".init_options]',
+          '[extensions."o/r.x"]',
+          'version = "v1"',
+          '[extensions."o/r.x".settings]',
+          "",
+        ].join("\n"),
+      );
+      expect(diagnostic).toMatchObject({
+        code: "unknown_key",
+        path: "editor.language_servers.gopls.init_options",
+      });
+      expect(diagnostic?.hint).toContain(
+        'delete each of [editor.language_servers.gopls.init_options], [editor.language_servers."ts.ls".init_options], [extensions."o/r.x".settings] (',
+      );
+      // Each kind's word once; a name with a dot is one part of its path.
+      expect(diagnostic?.hint).toContain('`init_options_section = "gopls"`');
+      expect(diagnostic?.hint).toContain(
+        "moved: an extension's settings are in",
+      );
+    });
+
+    it("refuses several keys at once under the first's own code when it has one", () => {
+      const diagnostic = refusalOf(
+        [
+          "version = 1",
+          "[orchestrator]",
+          'profile = "claude"',
+          "[editor.language_servers.gopls]",
+          'command = ["gopls"]',
+          'languages = ["go"]',
+          "[editor.language_servers.gopls.init_options]",
+          "",
+        ].join("\n"),
+      );
+      expect(diagnostic).toMatchObject({
+        code: "retired_orchestrator_profile",
+        path: "orchestrator.profile",
+      });
+      expect(diagnostic?.hint).toContain(
+        "delete each of orchestrator.profile, [editor.language_servers.gopls.init_options] (",
+      );
+    });
+
+    it("refuses a moved key of a name with a dot in it, saying where it went", () => {
+      expect(
+        refusalOf(
+          'version = 1\n[editor.language_servers."ts.ls"]\ncommand = ["x"]\nlanguages = ["typescript"]\ninit_options = { a = 1 }\n',
+        ),
+      ).toMatchObject({
+        code: "unknown_key",
+        path: 'editor.language_servers."ts.ls".init_options',
+        hint: expect.stringContaining('`init_options_section = "ts.ls"`'),
+      });
+      expect(
+        refusalOf(
+          'version = 1\n[extensions."o/r.x"]\nversion = "v1"\nsettings = { a = 1 }\n',
+        ),
+      ).toMatchObject({
+        code: "unknown_key",
+        path: 'extensions."o/r.x".settings',
+        hint: expect.stringContaining("moved: an extension's settings"),
       });
     });
 
@@ -1063,11 +1237,6 @@ kind = "codex"
       ).toBe("unknown_key");
       expect(
         code(
-          `${head}command = ["x"]\nlanguages = ["a"]\n\n[editor.language_servers.ls.init_options]\nd = 1979-05-27\n`,
-        ),
-      ).toBe("invalid_type");
-      expect(
-        code(
           'version = 1\n[editor.language_servers."a b"]\ncommand = ["x"]\nlanguages = ["a"]\n',
         ),
       ).toBe("invalid_language_server");
@@ -1076,7 +1245,7 @@ kind = "codex"
 
   describe("extensions", () => {
     const text =
-      'version = 1\n[extensions."statiolake/docker.devhub"]\nversion = "v1.2.0"\nenabled = false\nsettings = { interval = 3000 }\nsecrets = { token = "docker-hub-token" }\n[extensions."statiolake/docker.devhub".hosts]\n"build-box" = ["clipboard.read"]\n"build-box/toolchain" = []\n';
+      'version = 1\n[extensions."statiolake/docker.devhub"]\nversion = "v1.2.0"\nenabled = false\nsecrets = { token = "docker-hub-token" }\n[extensions."statiolake/docker.devhub".hosts]\n"build-box" = ["clipboard.read"]\n"build-box/toolchain" = []\n';
     const code = (body: string) =>
       codeOf(() => parseConfig(`version = 1\n[extensions."o/r"]\n${body}\n`));
 
@@ -1090,7 +1259,6 @@ kind = "codex"
       expect(config.extensions["statiolake/docker.devhub"]).toEqual({
         version: "v1.2.0",
         enabled: false,
-        settings: { interval: 3000 },
         secrets: { token: "docker-hub-token" },
         hosts: { "build-box": ["clipboard.read"], "build-box/toolchain": [] },
       });
@@ -1111,7 +1279,10 @@ kind = "codex"
       expect(code('version = "v 1"')).toBe("invalid_extension");
       expect(code('version = "v1"\nenabled = "yes"')).toBe("invalid_type");
       expect(code('version = "v1"\nnope = 1')).toBe("unknown_key");
-      expect(code('version = "v1"\nsettings = []')).toBe("invalid_type");
+      // Moved to the settings tree, as a server's are.
+      expect(code('version = "v1"\nsettings = { interval = 1 }')).toBe(
+        "unknown_key",
+      );
       expect(code('version = "v1"\nsecrets = { t = 1 }')).toBe("invalid_type");
       expect(code('version = "v1"\nsecrets = { t = "Not A Name" }')).toBe(
         "invalid_extension",
@@ -1281,12 +1452,9 @@ kind = "codex"
     // which appearance the process runs in. An old file must not have its dead
     // key quietly revived as the new one.
     const text = 'version = 1\n[appearance]\ncolor_scheme = "dark"\n';
-    expect(parseConfig(text).appearance.mode).toBe("auto");
-    // The notice points at the setting that replaced it, so the person is not
-    // left to guess which of the two DevHub meant.
-    expect(retiredKeysIn(parseConfigText(text))[0].replacement).toContain(
-      "appearance.mode",
-    );
+    // The refusal points at the setting that replaced it, so the person is
+    // not left to guess which of the two DevHub meant.
+    expect(refusalOf(text)?.hint).toContain("appearance.mode");
   });
 
   it("takes any font family CSS would take", () => {
@@ -1364,6 +1532,132 @@ kind = "codex"
       "",
     ].join("\n");
     expect(codeOf(() => parseConfig(profile))).toBe("invalid_environment_key");
+  });
+
+  describe("a profile's secrets", () => {
+    const profile = (...lines: string[]) =>
+      [
+        "version = 1",
+        "[[agent_profiles]]",
+        'id = "cursor"',
+        'display_name = "Cursor"',
+        'kind = "cursor"',
+        ...lines,
+        "",
+      ].join("\n");
+
+    it("are each variable's name in the secret store, and come back as written", () => {
+      const config = parseConfig(
+        profile(
+          'secrets = { CURSOR_API_KEY = "cursor-api-key" }',
+          'env = { CURSOR_MODE = "x" }',
+        ),
+      );
+      const [cursor] = config.agentProfiles;
+      expect(cursor?.secrets).toEqual({ CURSOR_API_KEY: "cursor-api-key" });
+      expect(parseConfig(configToToml(config))).toEqual(config);
+      // None: not written, so a profile without stays as it was.
+      const none = parseConfig(profile());
+      expect(none.agentProfiles[0]).not.toHaveProperty("secrets");
+      expect(configToToml(none)).not.toContain("secrets");
+    });
+
+    it("refuse a name the store would not hold, and a variable that is in env too", () => {
+      expect(
+        codeOf(() =>
+          parseConfig(profile('secrets = { CURSOR_API_KEY = "Not A Name" }')),
+        ),
+      ).toBe("invalid_profile_secret");
+      expect(
+        codeOf(() =>
+          parseConfig(
+            profile(
+              'secrets = { CURSOR_CREDENTIAL = "cursor-api-key" }',
+              'env = { CURSOR_CREDENTIAL = "x" }',
+            ),
+          ),
+        ),
+      ).toBe("invalid_profile_secret");
+      expect(
+        codeOf(() =>
+          parseConfig(profile('secrets = { "not a name" = "cursor-api-key" }')),
+        ),
+      ).toBe("invalid_environment_key");
+      expect(
+        codeOf(() => parseConfig(profile("secrets = { CURSOR_API_KEY = 1 }"))),
+      ).toBe("invalid_type");
+    });
+
+    it.each([
+      "CURSOR_API_KEY",
+      "GH_TOKEN",
+      "token",
+      "MY_SECRET",
+      "AWS_SECRET_ACCESS_KEY",
+      "AWS_ACCESS_KEY",
+      "DB_PASSWORD",
+      "PRIVATE_KEY",
+      "OPENAI_KEY",
+      "OPENAI_APIKEY",
+      "PRIMARY_KEY",
+      "ROUTING_KEY",
+      "AWS_BEARER_TOKEN_BEDROCK",
+      "GITHUB_PAT",
+      "AZURE_CREDENTIALS",
+      "DB_CREDENTIAL",
+    ])(
+      "load a profile with a key under %s in plain env, and refuse to write one",
+      (name) => {
+        const config = parseConfig(profile(`env = { ${name} = "sk-x" }`));
+        // Loaded: the rest of the file works; the profile is refused at its
+        // start (`plaintextSecretsProblem`).
+        expect(config.agentProfiles[0]?.env).toEqual({ [name]: "sk-x" });
+        expect(codeOf(() => configToToml(config))).toBe("plaintext_secret");
+      },
+    );
+
+    it.each(["--api-key", "--token"])(
+      "load a profile that gives a key as %s, and refuse to write one",
+      (flag) => {
+        const config = parseConfig(profile(`args = ["${flag}=sk-x"]`));
+        expect(config.agentProfiles[0]?.args).toEqual([`${flag}=sk-x`]);
+        expect(codeOf(() => configToToml(config))).toBe("plaintext_secret");
+        const apart = parseConfig(profile(`args = ["${flag}", "sk-x"]`));
+        expect(codeOf(() => configToToml(apart))).toBe("plaintext_secret");
+      },
+    );
+
+    it("write an empty value under a key's name: it takes away an inherited one", () => {
+      const config = parseConfig(profile('env = { OPENAI_API_KEY = "" }'));
+      expect(parseConfig(configToToml(config)).agentProfiles[0]?.env).toEqual({
+        OPENAI_API_KEY: "",
+      });
+    });
+
+    it.each([
+      "TOKENIZERS_PARALLELISM",
+      "SECRETS_DIR",
+      "API_KEY_FILE",
+      "PAD_TOKEN",
+      "EOS_TOKEN",
+      "MAX_TOKEN",
+      "NEXT_TOKEN",
+      "PAGE_TOKEN",
+      "SORT_KEY",
+      "PUBLIC_KEY",
+      "GOOGLE_APPLICATION_CREDENTIALS",
+      "CACHE_KEY",
+      "PARTITION_KEY",
+      "IDEMPOTENCY_KEY",
+      "NO_SECRET",
+      "MAX_TOKENS",
+      "KEYBOARD",
+    ])("write %s in env: it is not named like a key", (name) => {
+      const config = parseConfig(profile(`env = { ${name} = "x" }`));
+      expect(parseConfig(configToToml(config)).agentProfiles[0]?.env).toEqual({
+        [name]: "x",
+      });
+    });
   });
 });
 
@@ -1728,7 +2022,7 @@ describe("round trip", () => {
         kind: "claude" as const,
         command: "/opt/example/claude",
         args: ["--verbose", "--model", "example"],
-        env: { EXAMPLE_TOKEN: "dummy", OTHER: "2" },
+        env: { EXAMPLE_VALUE: "dummy", OTHER: "2" },
         presentation: "gui" as const,
       },
       {
@@ -1916,6 +2210,375 @@ describe("store", () => {
     expect(outcome.kind).toBe("applied");
     if (outcome.kind !== "applied") return;
     expect(outcome.loaded.config.appearance.terminalFontSize).toBe(15);
+  });
+
+  describe("a key the file gives as plain text, through the Settings window", () => {
+    const FILE = [
+      "version = 1",
+      "[orchestrator]",
+      'env = { GH_TOKEN = "ghp-orchestrator" }',
+      "[[agent_profiles]]",
+      'id = "codex"',
+      'display_name = "Codex"',
+      'kind = "codex"',
+      'args = ["--api-key", "sk-arg", "-m", "o3"]',
+      'env = { OPENAI_API_KEY = "sk-env" }',
+      "",
+    ].join("\n");
+    const VALUES = ["ghp-orchestrator", "sk-arg", "sk-env"];
+
+    async function loadedMasked() {
+      await writeFile(path, FILE);
+      const store = new ConfigStore(paths);
+      const loaded = await store.load();
+      const shown = maskConfig(loaded.config);
+      for (const value of VALUES)
+        expect(JSON.stringify(shown)).not.toContain(value);
+      return { store, loaded, shown };
+    }
+
+    it("is kept as written when the page sends its mark back", async () => {
+      const { store, loaded, shown } = await loadedMasked();
+      const saved = await store.save(loaded.revision, {
+        ...shown,
+        appearance: { ...shown.appearance, terminalFontSize: 15 },
+      });
+      expect(saved.config.appearance.terminalFontSize).toBe(15);
+      expect(saved.config.agentProfiles[0]?.env).toEqual({
+        OPENAI_API_KEY: "sk-env",
+      });
+      expect(saved.config.agentProfiles[0]?.args).toEqual([
+        "--api-key",
+        "sk-arg",
+        "-m",
+        "o3",
+      ]);
+      expect(saved.config.orchestrator.env).toEqual({
+        GH_TOKEN: "ghp-orchestrator",
+      });
+      const text = await readFile(path, "utf8");
+      expect(text).not.toContain(PLAINTEXT_KEPT);
+      for (const value of VALUES) expect(text).toContain(value);
+    });
+
+    it("is refused when the page puts a value in place of the mark, in env, in args or in the orchestrator's env", async () => {
+      const { store, loaded, shown } = await loadedMasked();
+      const profile = shown.agentProfiles[0]!;
+      const attempts: Config[] = [
+        {
+          ...shown,
+          agentProfiles: [
+            { ...profile, env: { OPENAI_API_KEY: "sk-typed-in" } },
+          ],
+        },
+        {
+          ...shown,
+          agentProfiles: [
+            { ...profile, args: ["--api-key", "sk-typed-in", "-m", "o3"] },
+          ],
+        },
+        {
+          ...shown,
+          orchestrator: { ...shown.orchestrator, env: { GH_TOKEN: "ghp-new" } },
+        },
+        {
+          ...shown,
+          orchestrator: {
+            ...shown.orchestrator,
+            env: { GH_TOKEN: PLAINTEXT_KEPT, OTHER_TOKEN: "x" },
+          },
+        },
+      ];
+      for (const changed of attempts)
+        await expect(
+          store.save(loaded.revision, changed),
+        ).rejects.toMatchObject({ code: "plaintext_secret" });
+    });
+
+    it("is refused when the mark has no key of the file to come back to, under any name", async () => {
+      const { store, loaded, shown } = await loadedMasked();
+      const profile = shown.agentProfiles[0]!;
+      const attempts: Config[] = [
+        // Renamed: the file has no OPENAI_KEY.
+        {
+          ...shown,
+          agentProfiles: [{ ...profile, env: { OPENAI_KEY: PLAINTEXT_KEPT } }],
+        },
+        // Under a name that is no key's: never written down.
+        {
+          ...shown,
+          agentProfiles: [{ ...profile, env: { NOTE: PLAINTEXT_KEPT } }],
+        },
+        // Another profile: the file has no key of its.
+        {
+          ...shown,
+          agentProfiles: [{ ...profile, id: "codex-2" }],
+        },
+        // The flag moved to one the file does not give.
+        {
+          ...shown,
+          agentProfiles: [
+            { ...profile, args: ["--token", PLAINTEXT_KEPT, "-m", "o3"] },
+          ],
+        },
+      ];
+      for (const changed of attempts)
+        await expect(
+          store.save(loaded.revision, changed),
+        ).rejects.toMatchObject({ code: "plaintext_secret" });
+      expect(await readFile(path, "utf8")).toBe(FILE);
+    });
+
+    it("is refused when an argument keeps its flag and changes its value", async () => {
+      const { store, loaded } = await loadedMasked();
+      const profile = loaded.config.agentProfiles[0]!;
+      await expect(
+        store.save(loaded.revision, {
+          ...loaded.config,
+          agentProfiles: [
+            { ...profile, args: ["--api-key=sk-other", "-m", "o3"] },
+          ],
+        }),
+      ).rejects.toMatchObject({ code: "plaintext_secret" });
+      // The same flag and value, spelt joined: the same key, kept.
+      const saved = await store.save(loaded.revision, {
+        ...loaded.config,
+        agentProfiles: [{ ...profile, args: ["--api-key=sk-arg", "-m", "o3"] }],
+      });
+      expect(saved.config.agentProfiles[0]?.args[0]).toBe("--api-key=sk-arg");
+    });
+  });
+
+  describe("a profile under the orchestrator's own id", () => {
+    const MINE = [
+      "version = 1",
+      "[[agent_profiles]]",
+      `id = "${ORCHESTRATOR_LAUNCH_ID}"`,
+      'display_name = "Mine"',
+      'kind = "codex"',
+      "",
+    ].join("\n");
+
+    it("is refused when a save would add it", async () => {
+      await writeFile(path, "version = 1\n");
+      const store = new ConfigStore(paths);
+      const loaded = await store.load();
+      const [made] = parseConfig(MINE).agentProfiles;
+      await expect(
+        store.save(loaded.revision, {
+          ...loaded.config,
+          agentProfiles: [made!],
+        }),
+      ).rejects.toMatchObject({
+        code: "reserved_profile_id",
+        diagnostic: { path: "agent_profiles[0].id" },
+      });
+      expect(await readFile(path, "utf8")).toBe("version = 1\n");
+    });
+
+    it("the file already has does not stop a save of anything else, nor its rename", async () => {
+      await writeFile(path, MINE);
+      const store = new ConfigStore(paths);
+      const loaded = await store.load();
+      const saved = await store.save(loaded.revision, {
+        ...loaded.config,
+        appearance: { ...loaded.config.appearance, terminalFontSize: 15 },
+      });
+      expect(saved.config.appearance.terminalFontSize).toBe(15);
+      expect(saved.config.agentProfiles[0]?.id).toBe(ORCHESTRATOR_LAUNCH_ID);
+      const renamed = await store.save(saved.revision, {
+        ...saved.config,
+        agentProfiles: [{ ...saved.config.agentProfiles[0]!, id: "mine" }],
+      });
+      expect(renamed.config.agentProfiles[0]?.id).toBe("mine");
+    });
+  });
+
+  describe("the mark, between profiles and within one", () => {
+    const TWO = [
+      "version = 1",
+      "[[agent_profiles]]",
+      'id = "codex"',
+      'display_name = "Codex"',
+      'kind = "codex"',
+      'args = ["--token", "tk-1", "-x", "--token=tk-2"]',
+      'env = { OPENAI_API_KEY = "sk-codex" }',
+      "[[agent_profiles]]",
+      'id = "codex-2"',
+      'display_name = "Codex two"',
+      'kind = "codex"',
+      'env = { OPENAI_API_KEY = "sk-codex-2", OPENAI_BASE_URL = "https://b.test" }',
+      "[[agent_profiles]]",
+      'id = "plain"',
+      'display_name = "Plain"',
+      'kind = "codex"',
+      "",
+    ].join("\n");
+
+    async function shownTwo() {
+      await writeFile(path, TWO);
+      const store = new ConfigStore(paths);
+      const loaded = await store.load();
+      return { store, loaded, shown: maskConfig(loaded.config) };
+    }
+
+    it("is refused copied to a profile of the file that has no key under that name", async () => {
+      const { store, loaded, shown } = await shownTwo();
+      const [codex, two, plain] = shown.agentProfiles;
+      await expect(
+        store.save(loaded.revision, {
+          ...shown,
+          agentProfiles: [
+            codex!,
+            two!,
+            { ...plain!, env: { OPENAI_API_KEY: PLAINTEXT_KEPT } },
+          ],
+        }),
+      ).rejects.toMatchObject({
+        code: "plaintext_secret",
+        diagnostic: { path: "agent_profiles[2].env.OPENAI_API_KEY" },
+      });
+      expect(await readFile(path, "utf8")).toBe(TWO);
+    });
+
+    it("comes back as the file's value of the id it is under: ids swapped move no key between them", async () => {
+      const { store, loaded, shown } = await shownTwo();
+      const [codex, two, plain] = shown.agentProfiles;
+      const saved = await store.save(loaded.revision, {
+        ...shown,
+        agentProfiles: [
+          { ...two!, id: "codex", args: [] },
+          { ...codex!, id: "codex-2", args: [] },
+          plain!,
+        ],
+      });
+      const byId = new Map(
+        saved.config.agentProfiles.map((profile) => [profile.id, profile.env]),
+      );
+      expect(byId.get("codex")?.["OPENAI_API_KEY"]).toBe("sk-codex");
+      expect(byId.get("codex-2")?.["OPENAI_API_KEY"]).toBe("sk-codex-2");
+    });
+
+    it("of a flag given twice comes back in the file's order, wherever the other arguments go", async () => {
+      const { store, loaded, shown } = await shownTwo();
+      const [codex, two, plain] = shown.agentProfiles;
+      expect(codex!.args).toEqual([
+        "--token",
+        PLAINTEXT_KEPT,
+        "-x",
+        `--token=${PLAINTEXT_KEPT}`,
+      ]);
+      const saved = await store.save(loaded.revision, {
+        ...shown,
+        agentProfiles: [
+          {
+            ...codex!,
+            args: [
+              "-x",
+              "--token",
+              PLAINTEXT_KEPT,
+              `--token=${PLAINTEXT_KEPT}`,
+            ],
+          },
+          two!,
+          plain!,
+        ],
+      });
+      expect(saved.config.agentProfiles[0]?.args).toEqual([
+        "-x",
+        "--token",
+        "tk-1",
+        "--token=tk-2",
+      ]);
+    });
+
+    it("is the mark only whole: a value with its words inside, under no key's name, is a value", async () => {
+      const { store, loaded, shown } = await shownTwo();
+      const [codex, two, plain] = shown.agentProfiles;
+      const saved = await store.save(loaded.revision, {
+        ...shown,
+        agentProfiles: [
+          codex!,
+          two!,
+          { ...plain!, env: { NOTE: `see ${PLAINTEXT_KEPT} below` } },
+        ],
+      });
+      expect(saved.config.agentProfiles[2]?.env).toEqual({
+        NOTE: `see ${PLAINTEXT_KEPT} below`,
+      });
+    });
+
+    it("given by the file itself as a value is said as that, and nothing is saved until the file says otherwise", async () => {
+      const file = [
+        "version = 1",
+        "[[agent_profiles]]",
+        'id = "codex"',
+        'display_name = "Codex"',
+        'kind = "codex"',
+        `env = { NOTE = "${PLAINTEXT_KEPT}" }`,
+        "",
+      ].join("\n");
+      await writeFile(path, file);
+      const store = new ConfigStore(paths);
+      const loaded = await store.load();
+      const shown = maskConfig(loaded.config);
+      await expect(
+        store.save(loaded.revision, {
+          ...shown,
+          appearance: { ...shown.appearance, terminalFontSize: 15 },
+        }),
+      ).rejects.toMatchObject({
+        code: "plaintext_mark_in_file",
+        diagnostic: { path: "agent_profiles[0].env.NOTE" },
+      });
+      expect(await readFile(path, "utf8")).toBe(file);
+    });
+  });
+
+  it("saves other settings over a profile the file already gives a key in plain text, and adds no new one", async () => {
+    await writeFile(
+      path,
+      [
+        "version = 1",
+        "[[agent_profiles]]",
+        'id = "codex"',
+        'display_name = "Codex"',
+        'kind = "codex"',
+        'env = { OPENAI_API_KEY = "sk-old" }',
+        "",
+      ].join("\n"),
+    );
+    const store = new ConfigStore(paths);
+    const loaded = await store.load();
+    const resized = {
+      ...loaded.config,
+      appearance: { ...loaded.config.appearance, terminalFontSize: 15 },
+    };
+    const saved = await store.save(loaded.revision, resized);
+    expect(saved.config.appearance.terminalFontSize).toBe(15);
+    expect(saved.config.agentProfiles[0]?.env).toEqual({
+      OPENAI_API_KEY: "sk-old",
+    });
+    const changed = {
+      ...saved.config,
+      agentProfiles: saved.config.agentProfiles.map((each) => ({
+        ...each,
+        env: { OPENAI_API_KEY: "sk-new" },
+      })),
+    };
+    await expect(store.save(saved.revision, changed)).rejects.toMatchObject({
+      code: "plaintext_secret",
+    });
+    const added = {
+      ...saved.config,
+      agentProfiles: saved.config.agentProfiles.map((each) => ({
+        ...each,
+        env: { ...each.env, GH_TOKEN: "ghp-x" },
+      })),
+    };
+    await expect(store.save(saved.revision, added)).rejects.toMatchObject({
+      code: "plaintext_secret",
+    });
   });
 
   it("keeps the last good config and records the diagnostic when the file breaks", async () => {
@@ -2640,7 +3303,7 @@ describe("the colour theme, as [appearance] theme and [themes.*] say", () => {
     expect(parseConfig(over).themes).toEqual(config.themes);
   });
 
-  it("ignores a custom theme's retired Neovim colorscheme and plugin, and says so", () => {
+  it("refuses a custom theme's retired Neovim colorscheme and plugin, by name", () => {
     const source = [
       version,
       '[themes."Min Dark"]',
@@ -2651,15 +3314,15 @@ describe("the colour theme, as [appearance] theme and [themes.*] say", () => {
       'neovim_plugin = "statiolake/min-theme.nvim"',
       "",
     ].join("\n");
-    const config = parseConfig(source);
-    expect(config.themes[0]?.name).toBe("Min Dark");
-    expect(config.themes[0]).not.toHaveProperty("neovimColorscheme");
-    expect(
-      retiredKeysIn(parseConfigText(source)).map((notice) => notice.key),
-    ).toEqual([
-      "themes.Min Dark.neovim_colorscheme",
-      "themes.Min Dark.neovim_plugin",
-    ]);
+    // Both at once, so one edit clears them.
+    expect(refusalOf(source)).toMatchObject({
+      code: "unknown_key",
+      path: 'themes."Min Dark".neovim_colorscheme',
+      hint: expect.stringContaining(
+        'delete each of themes."Min Dark".neovim_colorscheme, themes."Min Dark".neovim_plugin (',
+      ),
+    });
+    expect(refusalOf(source)?.hint).toContain("no Neovim");
   });
 
   it("refuses a custom theme's bad field by its path", () => {
@@ -2711,18 +3374,17 @@ describe("the colour theme, as [appearance] theme and [themes.*] say", () => {
     }
   });
 
-  it("loads a file that still names the VS Code theme keys, and says they are retired", () => {
-    const source = `${version}\n[appearance]\ntheme_dark = "Dark 2026"\ntheme_light = "Light 2026"\nterminal_theme = "vscode"\n`;
-    expect(parseConfig(source).appearance.theme).toBe(
-      "light:DevHub Light,dark:DevHub Dark",
-    );
-    expect(
-      retiredKeysIn(parseConfigText(source)).map((notice) => notice.key),
-    ).toEqual([
-      "appearance.theme_dark",
-      "appearance.theme_light",
-      "appearance.terminal_theme",
-    ]);
+  it("refuses a file that still names the VS Code theme keys, saying what replaced them", () => {
+    for (const line of [
+      'theme_dark = "Dark 2026"',
+      'theme_light = "Light 2026"',
+      'terminal_theme = "vscode"',
+    ])
+      expect(refusalOf(`${version}\n[appearance]\n${line}\n`)).toMatchObject({
+        code: "unknown_key",
+        path: `appearance.${line.split(" ")[0] ?? ""}`,
+        hint: expect.stringContaining("[themes.<name>]"),
+      });
   });
 });
 

@@ -91,7 +91,10 @@ function agent(
 ): { readonly conversation: AgentConversation; readonly host: ChildProcess } {
 	const directory = agentStateDirectory(home, "0123456789ab", id);
 	mkdirSync(directory, { recursive: true });
-	const command = hostSessionCommand(directory, guiAgentCli(profile));
+	const command = hostSessionCommand(
+		directory,
+		guiAgentCli(profile, { env: {} }),
+	);
 	const host = spawnHostGroup(command.file, command.args, {
 		env: {
 			...process.env,
@@ -101,7 +104,7 @@ function agent(
 	});
 	const conversation = new AgentConversation(
 		hostOn(new HostLink(new LocalRuntime(), directory), (session) =>
-			guiAgentCli(profile, session),
+			guiAgentCli(profile, { env: {} }, session),
 		),
 		new CodexAdapter({
 			clientVersion: "0.1.0",

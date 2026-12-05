@@ -1,4 +1,12 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -9,20 +17,28 @@ import {
 	devhubSkillPaths,
 	withDevhubSkill,
 } from "../agent/devhubSkill.js";
-import { ORCHESTRATOR_CHARTER } from "./orchestratorCharter.js";
+import { charterFor, ORCHESTRATOR_CHARTER } from "./orchestratorCharter.js";
 import {
+	charterDirectory,
 	codexOrchestratorInstructions,
 	isOrchestratorAgent,
 	orchestratorSkillAnswer,
 	orchestratorSkillPaths,
 	orchestratorSkillText,
+	orchestratorLaunchSkill,
+	sweepCharters,
 	withOrchestratorSkill,
+	writeCharter,
 	writeOrchestratorSkill,
 } from "./orchestratorSkill.js";
 
 const userData = "/Users/d/Library/Application Support/DevHub";
 const devhub = devhubSkillPaths(userData);
 const skill = orchestratorSkillPaths(userData);
+/** The skill as a launch takes it, writing its charters into a scratch directory. */
+const charters = mkdtempSync(join(tmpdir(), "dh-orch-charters-"));
+const launch = { ...skill, charterDirectory: charters };
+const charterOf = (text: string) => writeCharter(charters, text);
 
 describe("the /devhub-orchestrator skill", () => {
 	let scratch: string | undefined;
@@ -53,35 +69,190 @@ describe("the /devhub-orchestrator skill", () => {
 		});
 	});
 
-	it("gives the orchestrator's Claude a second --add-dir, after /devhub's, and DevHub's charter, once", () => {
+	it("gives the orchestrator's Claude a second --add-dir, after /devhub's, and DevHub's charter as a file, once", () => {
 		const profile = { kind: "claude" as const, args: ["--model", "opus"] };
-		const both = withOrchestratorSkill(withDevhubSkill(profile, devhub), skill);
+		const both = withOrchestratorSkill(
+			withDevhubSkill(profile, devhub),
+			launch,
+		);
 		expect(both.args).toEqual([
 			"--model",
 			"opus",
 			`--add-dir=${devhub.root}`,
 			`--add-dir=${skill.root}`,
-			"--append-system-prompt",
-			ORCHESTRATOR_CHARTER,
+			"--append-system-prompt-file",
+			charterOf(ORCHESTRATOR_CHARTER),
 		]);
-		expect(withOrchestratorSkill(both, skill)).toBe(both);
+		expect(withOrchestratorSkill(both, launch)).toBe(both);
 	});
 
-	it("keeps the profile's own appended prompt, before the charter", () => {
+	it("leaves the profile's own appended prompt as it is: Claude adds the file's to it", () => {
+		const args = ["--append-system-prompt", "日本語で"];
+		expect(
+			withOrchestratorSkill({ kind: "claude" as const, args }, launch).args,
+		).toEqual([
+			...args,
+			`--add-dir=${skill.root}`,
+			"--append-system-prompt-file",
+			charterOf(ORCHESTRATOR_CHARTER),
+		]);
+	});
+
+	it("carries the profile's own prompt file in the one file, before the charter, never dropping it", () => {
+		scratch = mkdtempSync(join(tmpdir(), "dh-orch-own-"));
+		const own = join(scratch, "own.md");
+		writeFileSync(own, "常に日本語で答える\n");
 		for (const args of [
-			["--append-system-prompt", "日本語で"],
-			["--append-system-prompt=日本語で"],
+			["--model", "opus", "--append-system-prompt-file", own],
+			["--model", "opus", `--append-system-prompt-file=${own}`],
 		]) {
-			const made = withOrchestratorSkill(
-				{ kind: "claude" as const, args },
-				skill,
+			const skilled = withOrchestratorSkill(
+				{
+					kind: "claude" as const,
+					args: [...args, "--append-system-prompt", "x"],
+				},
+				launch,
+			).args;
+			const files = skilled.filter(
+				(_, index) => skilled[index - 1] === "--append-system-prompt-file",
 			);
-			expect(made.args).toEqual([
-				`--add-dir=${skill.root}`,
-				"--append-system-prompt",
-				`日本語で\n\n${ORCHESTRATOR_CHARTER}`,
-			]);
+			expect(files).toHaveLength(1);
+			expect(skilled.join(" ")).not.toContain(own);
+			expect(skilled).toContain("--append-system-prompt");
+			expect(readFileSync(files[0]!, "utf8")).toBe(
+				`常に日本語で答える\n\n${ORCHESTRATOR_CHARTER}`,
+			);
 		}
+	});
+
+	it("refuses a launch whose own prompt file flag has no file, or names a directory", () => {
+		expect(() =>
+			withOrchestratorSkill(
+				{ kind: "claude" as const, args: ["--append-system-prompt-file"] },
+				launch,
+			),
+		).toThrow("is its last argument, with no file after it");
+		expect(() =>
+			withOrchestratorSkill(
+				{
+					kind: "claude" as const,
+					args: ["--append-system-prompt-file", tmpdir()],
+				},
+				launch,
+			),
+		).toThrow("it is not a regular file");
+	});
+
+	it("refuses a launch whose own prompt file is over the size DevHub takes", () => {
+		const big = mkdtempSync(join(tmpdir(), "dh-orch-big-"));
+		const path = join(big, "prompt.md");
+		try {
+			writeFileSync(path, "x".repeat(1024 * 1024 + 1));
+			expect(() =>
+				withOrchestratorSkill(
+					{
+						kind: "claude" as const,
+						args: ["--append-system-prompt-file", path],
+					},
+					launch,
+				),
+			).toThrow("it is over the 1048576 bytes DevHub takes");
+		} finally {
+			rmSync(big, { recursive: true, force: true });
+		}
+	});
+
+	it("refuses a launch whose own prompt file is a relative path: DevHub would read another file than Claude", () => {
+		expect(() =>
+			withOrchestratorSkill(
+				{
+					kind: "claude" as const,
+					args: ["--append-system-prompt-file=prompts/own.md"],
+				},
+				launch,
+			),
+		).toThrow(
+			"the profile's --append-system-prompt-file prompts/own.md is not an absolute path",
+		);
+	});
+
+	it("refuses a launch whose own prompt file cannot be read, by its path", () => {
+		expect(() =>
+			withOrchestratorSkill(
+				{
+					kind: "claude" as const,
+					args: ["--append-system-prompt-file", "/nonexistent/own.md"],
+				},
+				launch,
+			),
+		).toThrow(
+			"the profile's --append-system-prompt-file /nonexistent/own.md could not be read",
+		);
+	});
+
+	it("writes no charter for Codex: its instructions carry the text", () => {
+		scratch = mkdtempSync(join(tmpdir(), "dh-orch-codex-"));
+		const codex = { kind: "codex" as const, args: [] };
+		withOrchestratorSkill(codex, { ...skill, charterDirectory: scratch });
+		expect(readdirSync(scratch)).toEqual([]);
+	});
+
+	it("sweeps the charters no running program names, and keeps those one does", () => {
+		scratch = mkdtempSync(join(tmpdir(), "dh-orch-sweep-"));
+		const live = writeCharter(scratch, "live");
+		const stale = writeCharter(scratch, "stale");
+		const taken = writeCharter(scratch, "taken");
+		const past = new Date(Date.now() - 60_000);
+		for (const path of [live, stale, taken]) utimesSync(path, past, past);
+		const since = Date.now() - 1_000;
+		// Taken by a launch after `ps` was read: newer than the reading.
+		expect(writeCharter(scratch, "taken")).toBe(taken);
+		// Not a charter's name: never DevHub's to remove.
+		const notes = join(scratch, "notes.txt");
+		writeFileSync(notes, "mine");
+		utimesSync(notes, past, past);
+		// The live one as `ps` may spell its directory: by another path.
+		const swept = sweepCharters(
+			scratch,
+			`claude --append-system-prompt-file /private/elsewhere/${live.split("/").at(-1)!}\nzsh\n`,
+			since,
+		);
+		expect(swept).toEqual({ removed: [stale], failed: [] });
+		expect(readdirSync(scratch).sort()).toEqual(
+			[live, taken, notes].map((path) => path.split("/").at(-1)).sort(),
+		);
+		expect(sweepCharters(join(scratch, "absent"), "", since)).toEqual({
+			removed: [],
+			failed: [],
+		});
+	});
+
+	it("writes a role's charter as a 0600 file named by its text, the same file for the same text", () => {
+		scratch = mkdtempSync(join(tmpdir(), "dh-orch-charter-"));
+		const fileOf = (role?: "gate"): string => {
+			const args = withOrchestratorSkill(
+				{ kind: "claude" as const, args: [] as readonly string[] },
+				orchestratorLaunchSkill(
+					role === undefined ? skill : { ...skill, role },
+					scratch!,
+				),
+			).args;
+			return args.at(-1)!;
+		};
+		const fork = fileOf();
+		expect(readFileSync(fork, "utf8")).toBe(ORCHESTRATOR_CHARTER);
+		expect(fork.startsWith(charterDirectory(scratch))).toBe(true);
+		expect(statSync(fork).mode & 0o777).toBe(0o600);
+		expect(fileOf()).toBe(fork);
+		const gate = fileOf("gate");
+		expect(gate).not.toBe(fork);
+		expect(readFileSync(gate, "utf8")).toBe(charterFor("gate"));
+		// A file of that name that does not hold that text is replaced.
+		writeFileSync(fork, "tampered");
+		expect(writeCharter(charterDirectory(scratch), ORCHESTRATOR_CHARTER)).toBe(
+			fork,
+		);
+		expect(readFileSync(fork, "utf8")).toBe(ORCHESTRATOR_CHARTER);
 	});
 
 	it("states DevHub's charter: the role, no hands-on work, the router, the invariant, the conventions", () => {
@@ -99,7 +270,7 @@ describe("the /devhub-orchestrator skill", () => {
 			"[agent.untasked]",
 			"作成時に与えた **Issue 1 つ (管理する Issue)**",
 			"DevHub が start_member の通知で担当を頼む",
-			"DevHub が上げるエスカレーション (マスターのボード)",
+			"DevHub の警報 (マスターのボード)",
 			"この答えで判断できるものは代わりに答える・取り下げよ",
 			"既存のタスクへの指示として統合できるなら",
 			"**通知 (一度だけ)**",
@@ -111,12 +282,12 @@ describe("the /devhub-orchestrator skill", () => {
 			"**同時に動く数の上限は見えない**",
 			"エスカレーションは担当への催促だけを止め",
 			"auto_off",
-			"**1 時間たったとき (種類を問わない)**",
+			"**そして 1 時間たったとき**",
 			"escalation new --kind devhub_bug",
 			"「解決: …」",
 			"[gate.check]",
 			"[timer.review_plan]",
-			"DevHub の不具合が上がったとき (不具合が優先)",
+			"DevHub の不具合 (警報) は報告を取り下げず",
 			"前提が変わっていた",
 			"task gate wait G --note",
 			"毎回必ずする",
@@ -170,7 +341,7 @@ describe("the /devhub-orchestrator skill", () => {
 		expect(ordinary.args).toEqual([`--add-dir=${devhub.root}`]);
 		expect(ordinary.args.join(" ")).not.toContain("orchestrator-skill");
 		const codex = { kind: "codex" as const, args: ["app-server"] };
-		expect(withOrchestratorSkill(codex, skill)).toBe(codex);
+		expect(withOrchestratorSkill(codex, launch)).toBe(codex);
 		expect(codexGuiInstructions(devhub)).toBe(
 			`${codexDevhubInstructions(devhub)}\n\n${GUI_AGENT_INSTRUCTIONS}`,
 		);

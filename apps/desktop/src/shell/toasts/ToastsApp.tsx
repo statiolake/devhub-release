@@ -46,6 +46,8 @@
  *   Main publishes every notice and sees none of them go.
  * - `devhub:retry-app` — "Try Again". What it restarts is the App Shell page's
  *   projection, which is another page, so main is what joins the two ends.
+ * - `devhub:condition-action` — a condition's own button (a Tailscale
+ *   sign-in's "Open login.tailscale.com"), named, with the condition's source.
  * - `devhub:open-settings` — "Open Settings".
  * - `devhub:focus-surface` — the notice center closed from the keyboard: the
  *   keys go back to whatever is on screen.
@@ -77,6 +79,7 @@ export function ToastsApp() {
     readAll,
     remove,
     clearAll,
+    retryTokenOf,
   } = useAppNotices(
     useCallback((retired) => {
       // `void` and not awaited: a retirement is a thing to write down, and a
@@ -93,7 +96,7 @@ export function ToastsApp() {
   useEffect(
     () =>
       devhub().onAppCondition((condition) => {
-        observeCondition(condition.source, condition.summary);
+        observeCondition(condition);
       }),
     [observeCondition],
   );
@@ -168,14 +171,20 @@ export function ToastsApp() {
 
   const measure = useStackSize(notices.length, open !== null);
   const actions = {
-    onRetry: () => {
-      devhub().retryApp();
+    onRetry: (identity: string, token: string | undefined) => {
+      devhub().retryApp(
+        identity,
+        retryTokenOf({ identity, retryToken: token }),
+      );
     },
     onOpenSettings: () => {
       void devhub().openSettings();
     },
     onOpenMicrophoneSettings: () => {
       void devhub().openMicrophoneSettings();
+    },
+    onConditionAction: (source: string, action: string) => {
+      devhub().conditionAction(source, action);
     },
     onCopy: (text: string) => devhub().writeClipboard(text),
   };

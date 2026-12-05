@@ -330,7 +330,8 @@ export interface LinkableTask {
 
 export interface LinkableEscalation {
   readonly id: number;
-  readonly taskId: number;
+  /** Its task: an alarm about no task is read on the Orchestrator row. */
+  readonly taskId?: number;
   readonly title: string;
   readonly state: string;
 }
@@ -471,6 +472,10 @@ export function resolveDevhubLink(
     }
     case "escalation": {
       const escalation = places.escalations.find((one) => one.id === link.id);
+      if (escalation !== undefined && escalation.taskId === undefined)
+        return places.orchestrator
+          ? { found: true, target: { kind: "orchestrator" } }
+          : { found: false, why: "there is no Orchestrator row" };
       const task =
         escalation === undefined
           ? undefined

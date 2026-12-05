@@ -49,30 +49,30 @@ The rules of DevHub hold throughout:
 
 ## The decisions, in one table
 
-| Question | Decision |
-| --- | --- |
-| Where things run | By **role**, the same for DevHub's own pieces and for extensions: `ui` (DevHub's processes on this Mac), `machine` (where the Workspace's files are: this Mac or its SSH host), `toolchain` (its container when it has one, else the machine) ([Roles](#roles-where-each-part-runs)) |
-| Where LSP lives | In the Workspace's **toolchain host**, next to the servers (in its machine host for a server a `machine` part declares, and in the UI host on this Mac for a server a `ui` part declares, such as Copilot's; the page merges them). The Editor core stays pure: it gains a `LanguageFeatures` port and an async-result rule ([Into the core](#into-the-core)) |
-| How a host is started | One way on every machine: `Runtime.nodeProgram()` (Electron as Node here, a delivered Node on a host or in a container) and a **duplex** `spawnStream`. `kind === "ssh"` stays in `registry.ts` alone ([Hosts](#hosts-and-the-one-rpc)) |
-| Who carries the bytes | Ports between the page and the hosts, and between the UI host and the other hosts, made by main and bridged by the process host over remote pipes. **Main is on none of it**; the broker is in the UI host, not main. This supersedes editor.md's "the page talks to them only through main": main is on every key's path (`process-model.md`, "The data paths") |
-| Which servers | Named in `settings.toml` (`[editor.language_servers.<name>]`) or declared by an extension. They are the person's programs, resolved in the toolchain (`bundled-binaries.md`, "the person's programs"), or a mason-registry `package` DevHub downloads here and delivers ([decision](#the-masters-decisions) 20) |
-| Paths | The Editor's buffers are machine paths. The toolchain host maps them to the container's paths and back (`PathMap`, from the container's mounts). A path outside every mount opens as a marked **container file** (`container-workspaces.md`) |
-| Async results in a synchronous engine | `ChangeContext.awaitResult`: keys typed meanwhile are held, `<C-c>` cancels, there is a deadline with a message, the result joins the undo step, and macros and `.` wait and go on ([Async results](#async-results)) |
-| Keys that depend on what is shown | Insert `<Tab>`, `<C-y>` and `<C-e>` consult the new insert-mode ports (`ctx.inline`, `ctx.menu`) first, as Vim's `i_CTRL-Y` does when the popup menu is visible |
-| Completion menu | Monaco's suggest widget driven by commands: XM's spike found no trouble that E7's `CompletionMenu` would not have as well (editor.md decision 6; [Completion: Monaco's widget, spiked](#completion-monacos-widget-spiked)) |
-| Hover, signature help, a diagnostic | DevHub-drawn floats in VS Code's hover look ([Floats](#floats)) |
-| Diagnostics | Monaco markers, `]d [d ]D [D`, `CTRL-W d`, counts in the status bar |
-| Ghost text | Monaco's inline completions feature driven by commands, with one cursor ([Copilot](#copilot)) |
-| What an extension is | A GitHub repository whose release asset `devhub-extension.tgz` holds a manifest and one bundled file per part. It is named and pinned to a tag in `[extensions."owner/repo"]`, fetched with the person's `gh` from an **immutable release** whose attestation names the asset, and locked by sha256 ([Packaging](#packaging-versions-updates)). One repository per extension; a repository may also hold a VS Code front-end over a shared core when the logic really is shared (Pahcer) ([Re-made extensions](#re-made-extensions)) |
-| Its process | A `machine` or `toolchain` part: one Node process per part instance in its place, under Node's permission model with flags from the manifest (a seat belt, not a sandbox). A `ui` part: a Web Worker in a sandboxed renderer on this Mac, with no Node and no network ([Permissions](#permissions-capabilities-the-broker)) |
-| Calls between parts and into DevHub | Messages only, through the **broker** in the UI host (DevHub's own code on this Mac). Every capability is declared in the manifest, granted per extension, and, for a part on an SSH host or in a container, per host. Each call is logged to the extension's log buffer ([The broker](#the-broker)) |
-| What a part may read | Unlike VS Code, a `machine` or `toolchain` part may read the `ui` side: the active editor, buffer and selection, open files, the theme, the Workspace's facts, and may notify and ask through the quick pick. Reads of UI state are granted by default; host-sensitive capabilities never are for a remote part ([Capabilities](#capabilities)) |
-| Shared code | DevHub's **standard library**: `@devhub/api` and its `std` modules, provided by the hosts at run time and versioned with the API. Third-party libraries through npm, bundled and pinned by the extension ([The standard library](#the-standard-library)) |
-| WASM | Not the extension runtime now. The API stays capability-based and message-passing only, so a WASM part kind can be added later without an API change. WASM modules inside a part, for pure computation, are allowed now ([WASM](#wasm-not-now-but-not-precluded)) |
-| Its page | Data, not HTML: a tree of DevHub components that DevHub draws and keys, in a `page` buffer of the Editor. Third-party web content is a sandboxed **web frame** inside the page ([The page](#the-page)) |
-| When its UI is shown | Where the Workspace warrants it: the manifest names **file kinds** (`files`: globs, and optionally top-level YAML/JSON keys) and a page or palette entry says `when: { workspaceHas: <kind> }`. DevHub's machine host keeps the matching files, level-triggered on the shared root watcher, and main shows the tab or row only while a file of that kind is there ([As built (file kinds and `when`)](#as-built-file-kinds-and-when)) |
-| Secrets | Named in settings, held by `SecretStore` (the `[claude] api_key_secret` pattern), and given to the part that asks over private channels. Never to a page, an argv or a log. Never to a remote part without a per-host grant. The one exception: a third-party server that writes its own credential file (Copilot's) keeps it ([Third-party credentials](#third-party-credentials)) |
-| Copilot | A `ui` extension: its server runs on this Mac, fed document text over the RPC, so the sign-in exists only on the Mac and no token goes to a remote machine ([Copilot](#copilot)) |
+| Question                              | Decision                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Where things run                      | By **role**, the same for DevHub's own pieces and for extensions: `ui` (DevHub's processes on this Mac), `machine` (where the Workspace's files are: this Mac or its SSH host), `toolchain` (its container when it has one, else the machine) ([Roles](#roles-where-each-part-runs))                                                                                                                                                                                                                                                 |
+| Where LSP lives                       | In the Workspace's **toolchain host**, next to the servers (in its machine host for a server a `machine` part declares, and in the UI host on this Mac for a server a `ui` part declares, such as Copilot's; the page merges them). The Editor core stays pure: it gains a `LanguageFeatures` port and an async-result rule ([Into the core](#into-the-core))                                                                                                                                                                        |
+| How a host is started                 | One way on every machine: `Runtime.nodeProgram()` (Electron as Node here, a delivered Node on a host or in a container) and a **duplex** `spawnStream`. `kind === "ssh"` stays in `registry.ts` alone ([Hosts](#hosts-and-the-one-rpc))                                                                                                                                                                                                                                                                                              |
+| Who carries the bytes                 | Ports between the page and the hosts, and between the UI host and the other hosts, made by main and bridged by the process host over remote pipes. **Main is on none of it**; the broker is in the UI host, not main. This supersedes editor.md's "the page talks to them only through main": main is on every key's path (`process-model.md`, "The data paths")                                                                                                                                                                     |
+| Which servers                         | Named in `settings.toml` (`[editor.language_servers.<name>]`) or declared by an extension. They are the person's programs, resolved in the toolchain (`bundled-binaries.md`, "the person's programs"), or a mason-registry `package` DevHub downloads here and delivers ([decision](#the-masters-decisions) 20)                                                                                                                                                                                                                      |
+| Paths                                 | The Editor's buffers are machine paths. The toolchain host maps them to the container's paths and back (`PathMap`, from the container's mounts). A path outside every mount opens as a marked **container file** (`container-workspaces.md`)                                                                                                                                                                                                                                                                                         |
+| Async results in a synchronous engine | `ChangeContext.awaitResult`: keys typed meanwhile are held, `<C-c>` cancels, there is a deadline with a message, the result joins the undo step, and macros and `.` wait and go on ([Async results](#async-results))                                                                                                                                                                                                                                                                                                                 |
+| Keys that depend on what is shown     | Insert `<Tab>`, `<C-y>` and `<C-e>` consult the new insert-mode ports (`ctx.inline`, `ctx.menu`) first, as Vim's `i_CTRL-Y` does when the popup menu is visible                                                                                                                                                                                                                                                                                                                                                                      |
+| Completion menu                       | Monaco's suggest widget driven by commands: XM's spike found no trouble that E7's `CompletionMenu` would not have as well (editor.md decision 6; [Completion: Monaco's widget, spiked](#completion-monacos-widget-spiked))                                                                                                                                                                                                                                                                                                           |
+| Hover, signature help, a diagnostic   | DevHub-drawn floats in VS Code's hover look ([Floats](#floats))                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Diagnostics                           | Monaco markers, `]d [d ]D [D`, `CTRL-W d`, counts in the status bar                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Ghost text                            | Monaco's inline completions feature driven by commands, with one cursor ([Copilot](#copilot))                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| What an extension is                  | A GitHub repository whose release asset `devhub-extension.tgz` holds a manifest and one bundled file per part. It is named and pinned to a tag in `[extensions."owner/repo"]`, fetched with the person's `gh` from an **immutable release** whose attestation names the asset, and locked by sha256 ([Packaging](#packaging-versions-updates)). One repository per extension; a repository may also hold a VS Code front-end over a shared core when the logic really is shared (Pahcer) ([Re-made extensions](#re-made-extensions)) |
+| Its process                           | A `machine` or `toolchain` part: one Node process per part instance in its place, under Node's permission model with flags from the manifest (a seat belt, not a sandbox). A `ui` part: a Web Worker in a sandboxed renderer on this Mac, with no Node and no network ([Permissions](#permissions-capabilities-the-broker))                                                                                                                                                                                                          |
+| Calls between parts and into DevHub   | Messages only, through the **broker** in the UI host (DevHub's own code on this Mac). Every capability is declared in the manifest, granted per extension, and, for a part on an SSH host or in a container, per host. Each call is logged to the extension's log buffer ([The broker](#the-broker))                                                                                                                                                                                                                                 |
+| What a part may read                  | Unlike VS Code, a `machine` or `toolchain` part may read the `ui` side: the active editor, buffer and selection, open files, the theme, the Workspace's facts, and may notify and ask through the quick pick. Reads of UI state are granted by default; host-sensitive capabilities never are for a remote part ([Capabilities](#capabilities))                                                                                                                                                                                      |
+| Shared code                           | DevHub's **standard library**: `@devhub/api` and its `std` modules, provided by the hosts at run time and versioned with the API. Third-party libraries through npm, bundled and pinned by the extension ([The standard library](#the-standard-library))                                                                                                                                                                                                                                                                             |
+| WASM                                  | Not the extension runtime now. The API stays capability-based and message-passing only, so a WASM part kind can be added later without an API change. WASM modules inside a part, for pure computation, are allowed now ([WASM](#wasm-not-now-but-not-precluded))                                                                                                                                                                                                                                                                    |
+| Its page                              | Data, not HTML: a tree of DevHub components that DevHub draws and keys, in a `page` buffer of the Editor. Third-party web content is a sandboxed **web frame** inside the page ([The page](#the-page))                                                                                                                                                                                                                                                                                                                               |
+| When its UI is shown                  | Where the Workspace warrants it: the manifest names **file kinds** (`files`: globs, and optionally top-level YAML/JSON keys) and a page or palette entry says `when: { workspaceHas: <kind> }`. DevHub's machine host keeps the matching files, level-triggered on the shared root watcher, and main shows the tab or row only while a file of that kind is there ([As built (file kinds and `when`)](#as-built-file-kinds-and-when))                                                                                                |
+| Secrets                               | Named in settings, held by `SecretStore` (the `[claude] api_key_secret` pattern), and given to the part that asks over private channels. Never to a page, an argv or a log. Never to a remote part without a per-host grant. The one exception: a third-party server that writes its own credential file (Copilot's) keeps it ([Third-party credentials](#third-party-credentials))                                                                                                                                                  |
+| Copilot                               | A `ui` extension: its server runs on this Mac, fed document text over the RPC, so the sign-in exists only on the Mac and no token goes to a remote machine ([Copilot](#copilot))                                                                                                                                                                                                                                                                                                                                                     |
 
 ## Roles: where each part runs
 
@@ -82,11 +82,11 @@ on remote)" would be three mechanisms. There is one. Each part of an
 extension declares the role it needs, like VS Code's `extensionKind` but
 per part. DevHub's own pieces are placed by the same three roles:
 
-| Role | Where | One instance per | DevHub's own pieces in it | What an extension part does there |
-| --- | --- | --- | --- | --- |
-| `ui` | this Mac: the **UI host** (a utility process: the broker, and the servers `ui` parts declare) and the **UI part runner** (a sandboxed renderer: the `ui` parts, as Workers) | DevHub | pages and floats (drawn by the Editor page), the palette, notifications, the broker | its page, its sign-in, anything about DevHub as a whole, a server that needs only document text (Copilot's) |
-| `machine` | the Workspace's machine: this Mac or its SSH host, the **machine host** | Workspace | Editor files, hot exit, file watching, `rg` search, git, the Workspace terminal (`container-workspaces.md`) | work on the files and the machine's programs (`docker`) |
-| `toolchain` | the Workspace's container when it has one, else its machine, the **toolchain host** | Workspace | language servers and the LSP client, `:!` and filters, the container terminal | work that needs the language tools (`pahcer run`, a build) |
+| Role        | Where                                                                                                                                                                       | One instance per | DevHub's own pieces in it                                                                                   | What an extension part does there                                                                           |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `ui`        | this Mac: the **UI host** (a utility process: the broker, and the servers `ui` parts declare) and the **UI part runner** (a sandboxed renderer: the `ui` parts, as Workers) | DevHub           | pages and floats (drawn by the Editor page), the palette, notifications, the broker                         | its page, its sign-in, anything about DevHub as a whole, a server that needs only document text (Copilot's) |
+| `machine`   | the Workspace's machine: this Mac or its SSH host, the **machine host**                                                                                                     | Workspace        | Editor files, hot exit, file watching, `rg` search, git, the Workspace terminal (`container-workspaces.md`) | work on the files and the machine's programs (`docker`)                                                     |
+| `toolchain` | the Workspace's container when it has one, else its machine, the **toolchain host**                                                                                         | Workspace        | language servers and the LSP client, `:!` and filters, the container terminal                               | work that needs the language tools (`pahcer run`, a build)                                                  |
 
 Notes on the table:
 
@@ -200,7 +200,7 @@ As built (XD):
   never sees a byte, and what is sent before then waits in the port.
 - **`link`.** A third choice beside `to`/`from`, and the type allows one
   or the other, never both: `StreamRequest.link: ReadonlyMap<number,
-  LinkPort>`, the ports by the number the far program knows each by. The
+LinkPort>`, the ports by the number the far program knows each by. The
   process host frames them onto the program's stdin and stdout
   (`terminal/streamLink.ts`), so a remote host's ends cost main nothing:
   X1 hands `spawnStream` the host's ends of its mesh ports as one link.
@@ -312,6 +312,15 @@ As built (X1):
   not. `host/*`: `host/hello` and `host/log` (host to main), `host/ping`
   and `host/status` (any port; status asks each of the host's other peers
   `host/ping` now, which is how every pair of the mesh is checked).
+- **The build is the protocol.** There is no protocol number: a host says
+  the sha256 of the `host.js` it runs in `host/hello`
+  (`HostIdentity.digest`), and main holds it to its own (`hostDigest`,
+  the app's `out/extension-host/host.js`, read once). A host of another
+  build is told nothing (`host/configuration` is refused), is stopped, and
+  is `down`, with why, and not started again. On this Mac that is a
+  `host.js` rebuilt under a running DevHub, which reopening it ends; on a
+  host or in a container it is a copy changed after it was delivered, and
+  removing its `extension-host/<digest>` directory has it delivered again.
 - **The ports.** A machine or toolchain host's link has three, fixed when
   it starts (`HOST_LINK_PORTS`): 0 main's control, 1 the page, 2 the UI
   host. The UI host gets its ports on its parent port (`UiHostConnect`,
@@ -324,7 +333,7 @@ As built (X1):
   reason a UI host started again starts every Workspace's hosts again (not
   charged to their restart rule). A Workspace's hosts are its places'
   `nodeProgram()` running the program (`<node> <host.js> <roles>
-  --workspace=<id>`, environment the place's own with the Node's on top)
+--workspace=<id>`, environment the place's own with the Node's on top)
   through `spawnStream` with a link; one host with both roles when
   `toolchainFor` answers the machine itself (`id` equal), else a machine
   host and a toolchain host. On this Mac the program is the app's file
@@ -367,8 +376,7 @@ As built (X4):
   ends by peer (`ui`, or the roles joined: `machine+toolchain`); an end
   older than the newest seen for its peer is closed unused, a newer one
   replaces the old and is asked `lsp/servers`. `channelOfMessagePort` makes
-  a page's `MessagePort` a channel; Chromium's `close` event on it (Electron
-  43) is how the page learns a host's port is gone, checked in the Electron
+  a page's `MessagePort` a channel; Chromium's `close` event on it (Electron 43) is how the page learns a host's port is gone, checked in the Electron
   test.
 - **`doc/*`** (`ipc/extensionHost.ts`, rows merged into `RpcMethods` and
   `RpcNotifications` by interface merging, one block): `doc/open` (`doc`,
@@ -396,7 +404,7 @@ As built (X4):
     closes the document and opens it again; a buffer that goes is closed; a
     `doc/save` follows a write that landed.
 - **`lsp/*` for the page.** `lsp/servers` (request: `{ servers:
-  LspServerInfo[] }`, each `name`, `languages`, `state` `idle` `starting`
+LspServerInfo[] }`, each `name`, `languages`, `state` `idle` `starting`
   `running` `failed`, `message?`) and `lsp/serversChanged`; `lsp/provides`
   (per document, every server's `features`, the whole list each time);
   `lsp/diagnostics` (per document and server, all of them); `lsp/request`
@@ -420,7 +428,7 @@ As built (X4):
   What a closed port's host provided and diagnosed is forgotten at once.
 - **The status bar.** The language item names the servers that take the
   buffer's language, with their state when not `running` (`rust-analyzer:
-  starting`), and a tooltip of each server, its state, its host and its
+starting`), and a tooltip of each server, its state, its host and its
   message; a `failed` one is in the warning colour. A host `disconnected`
   or `down` is an item of its own (`Extension host disconnected`), its
   tooltip saying which and why.
@@ -457,7 +465,7 @@ exception is `gd`/`gD` (below).
 As built (X3):
 
 - `Language` (`core/languageFeatures.ts`) is `{ id, lineComment?,
-  blockComment?: [start, end] }`. `ctx.language` is the facts of the
+blockComment?: [start, end] }`. `ctx.language` is the facts of the
   buffer's `'filetype'`, through the `Languages` port (`facts(id)`) the
   engine is given (`createEngine({ language: { languages } })`); without
   one it is `{ id }` alone. The page's is `monaco/languageConfig.ts`'s
@@ -473,7 +481,7 @@ As built (X3):
   breath as `:set ft=rust` takes Vim's default leaders. A file's model is
   made when it is read, so by the time a person types the facts are there.
 - **`'filetype'`** is bound to the model with `OptionStore.bind(name,
-  { get, set })`: a stored buffer option whose value is the page's. A bound
+{ get, set })`: a stored buffer option whose value is the page's. A bound
   option is no `[editor.options]` value. An alias names its language
   (`ft=sh` is `shell`), and a name Monaco does not know is refused with
   E474: checked in Monaco 0.58, `setModelLanguage` with an unknown id
@@ -496,18 +504,41 @@ interface LanguageFeatures {
   /** The buffer's diagnostics, sorted, as last published (`]d`, `CTRL-W d`). */
   diagnostics(): readonly Diagnostic[];
   /** One request at the primary cursor (or a range), answered later. */
-  request<F extends RequestFeature>(feature: F, at: RequestAt<F>): Pending<Answer<F>>;
+  request<F extends RequestFeature>(
+    feature: F,
+    at: RequestAt<F>,
+  ): Pending<Answer<F>>;
   /** The servers' trigger characters (LS10). */
   triggerCharacters(feature: TriggeredFeature): readonly string[];
 }
 type TriggeredFeature = "completion";
-type Feature = RequestFeature | "diagnostics" | "inlineCompletion" | "semanticTokens";
-type RequestFeature = "definition" | "declaration" | "typeDefinition" | "implementation"
-  | "references" | "hover" | "signatureHelp" | "rename" | "prepareRename" | "codeAction"
-  | "rangeFormatting" | "formatting" | "documentSymbol" | "completion";
+type Feature =
+  | RequestFeature
+  | "diagnostics"
+  | "inlineCompletion"
+  | "semanticTokens";
+type RequestFeature =
+  | "definition"
+  | "declaration"
+  | "typeDefinition"
+  | "implementation"
+  | "references"
+  | "hover"
+  | "signatureHelp"
+  | "rename"
+  | "prepareRename"
+  | "codeAction"
+  | "rangeFormatting"
+  | "formatting"
+  | "documentSymbol"
+  | "completion";
 // core/pending.ts (X2's; languageFeatures.ts imports it):
-interface Pending<T> { readonly server: string; readonly what: string;
-  readonly settled: Promise<T>; cancel(): void }
+interface Pending<T> {
+  readonly server: string;
+  readonly what: string;
+  readonly settled: Promise<T>;
+  cancel(): void;
+}
 ```
 
 `server` names who answers (`rust-analyzer`) and `what` what is asked
@@ -550,13 +581,13 @@ As built (X3), in `core/languageFeatures.ts`:
 - Running a code action's `command` (`workspace/executeCommand`) is not on
   the port: LS8 adds it.
 - `FileRef` is a core type of CW1's wire shape (`{ on: "machine" |
-  "toolchain", path }`): the core imports nothing from `ipc/`.
+"toolchain", path }`): the core imports nothing from `ipc/`.
 - `Pending<T>` is here, where X2's `awaitResult` takes it.
 - **The LSP keys** are entries in the files of the tasks that make them,
   under the ids those tasks keep: they replace the body. Each says
   `noLanguageServer` (`E: no language server for rust provides hover`), or,
   when a server provides the feature, `E: hover from a language server is
-  not in the Editor yet` (`notYet`): `K` (`actions/hover.ts` `hover`, LS4);
+not in the Editor yet` (`notYet`): `K` (`actions/hover.ts` `hover`, LS4);
   `CTRL-]` `CTRL-W ]` `grt` `gri` (`actions/definition.ts`
   `definitionJump` `definitionSplit` `typeDefinition` `implementation`,
   LS3); `grr` `gO` (`actions/references.ts` `references`
@@ -590,7 +621,7 @@ timers) and `allPending` (several requests as one); the fakes are in
 - **Keys typed meanwhile are held** in order and given after `then`. On a
   failure or a cancel they are dropped (as Vim flushes typeahead on an
   error), and the message says how many (`… (2 keys typed meanwhile
-  dropped)`). IME commits are held with them; a click moves nothing. A held
+dropped)`). IME commits are held with them; a click moves nothing. A held
   `:` opens the command line and the held keys after it type into it; the
   page's input opens with what they typed (`Engine.lineStart`). The page
   gives every key to the waiting engine (`Engine.waiting`), page-wide.
@@ -648,12 +679,25 @@ gives its error.
 `InsertContext` gains two ports, implemented by the page:
 
 ```ts
-interface InlineSuggestions { shown(): boolean; accept(part: "all" | "word" | "line"): AcceptedItem | undefined; // CP1
-  dismiss(): void; cycle(by: 1 | -1): void; request(): void }
-interface CompletionMenu { visible(): boolean;
-  open(how?: { auto?: boolean; trigger?: string }): void; move(by: number): void;
-  accept(): AcceptedItem | undefined; cancel(): void }
-interface AcceptedItem { text: string; before: string; after: string } // LS10
+interface InlineSuggestions {
+  shown(): boolean;
+  accept(part: "all" | "word" | "line"): AcceptedItem | undefined; // CP1
+  dismiss(): void;
+  cycle(by: 1 | -1): void;
+  request(): void;
+}
+interface CompletionMenu {
+  visible(): boolean;
+  open(how?: { auto?: boolean; trigger?: string }): void;
+  move(by: number): void;
+  accept(): AcceptedItem | undefined;
+  cancel(): void;
+}
+interface AcceptedItem {
+  text: string;
+  before: string;
+  after: string;
+} // LS10
 ```
 
 These existing entries change:
@@ -699,8 +743,7 @@ text inserted, as a commit does, so `.` types it again without asking.
 command = ["rust-analyzer"]                 # argv, resolved in the toolchain (resolveProgram)
 languages = ["rust"]                        # Monaco language ids
 root_markers = ["Cargo.toml", ".git"]       # the nearest ancestor holding one; else the Workspace's folder
-init_options = {}                           # initializationOptions
-init_options_section = "rust-analyzer"      # optional: this section of the settings tree, under init_options
+init_options_section = "rust-analyzer"      # optional: this section of the settings tree is its initializationOptions
 
 [editor.language_servers.denols]
 command = ["deno", "lsp"]
@@ -714,14 +757,15 @@ What a server is told is not here: it is the **settings tree**
 ([decisions](#the-masters-decisions) 23 and 24; [The settings
 tree](#the-settings-tree-decision-24)), VS Code's settings in
 `editor-settings.toml` beside `settings.toml`, under the Workspace's
-`.vscode/settings.json` and `.devhub/settings.toml`:
+`.vscode/settings.json` and `.devhub/editor-settings.toml`:
 
 ```toml
 # ~/.config/devhub/editor-settings.toml
-"rust-analyzer.check.command" = "clippy"    # a dotted key at the top level is a path
+rust-analyzer.check.command = "clippy"      # a TOML dotted key is a path
 
 [gopls]                                     # a table is the same path
 staticcheck = true
+# "gopls.staticcheck" = true                # quoted: one key with a dot, which names no setting (said)
 ```
 
 A `settings` key in `[editor.language_servers.<name>]` is refused, saying
@@ -740,6 +784,8 @@ Mason's registry, Apache-2.0) instead of a program the place already has.
 DevHub downloads it **on this machine**, keeps it, and delivers it to the
 server's place, because that place (an SSH host, a container) may have no
 internet; it is downloaded once and reused, like DevHub's delivered Node.
+A `pkg:golang` package is the exception ([decision](#the-masters-decisions)
+25): it is built **on the place**, with the place's own `go`.
 
 ```toml
 [editor.language_servers.lua]
@@ -766,7 +812,7 @@ languages = ["typescript", "javascript"]
   on every push, whose asset `registry.json.zip` is the compiled
   `registry.json` of every `packages/<name>/package.yaml`. GitHub's REST
   API is asked for the latest release's `tag_name` (`GET
-  api.github.com/repos/mason-org/mason-registry/releases/latest`, a generic
+api.github.com/repos/mason-org/mason-registry/releases/latest`, a generic
   `User-Agent`); a tag other than the one kept is fetched: its
   `checksums.txt`, then `registry.json.zip`, which must hash to the sha256
   `checksums.txt` states or is refused, keeping the one DevHub has. It is
@@ -818,8 +864,8 @@ languages = ["typescript", "javascript"]
   - `pkg:npm`: npm, the one inside the Node DevHub delivers to hosts
     (`out/host-tools`, `lib/node_modules/npm`, unpacked once into
     `language-servers/npm/`), run here on Electron as Node: `npm install
-    --prefix <dir> --ignore-scripts --omit=dev --os <os> --cpu <arch>
-    --libc <glibc|musl>` with the package and its `extra_packages`, so the
+--prefix <dir> --ignore-scripts --omit=dev --os <os> --cpu <arch>
+--libc <glibc|musl>` with the package and its `extra_packages`, so the
     optional packages npm picks are the place's prebuilt ones. A package
     with `binding.gyp` (or `gypfile`) is refused: its native build would be
     this machine's, not the place's. DevHub runs no package's script: one
@@ -832,10 +878,11 @@ languages = ["typescript", "javascript"]
   - `pkg:pypi` ([decision](#the-masters-decisions) 22): wheels installed
     here by pip, run on the Python DevHub delivers. See **DevHub's
     Python** below.
+  - `pkg:golang` ([decision](#the-masters-decisions) 25): built on the
+    place with the place's `go`. See **Go packages** below.
   - **Refused**, each with a sentence naming the package, version, source
-    and target: `pkg:cargo` and
-    `pkg:golang` (built from source with their toolchain), a `build`
-    recipe, every other source (`gem`, `openvsx`, `nuget`, `composer`,
+    and target: `pkg:cargo` (built from source with its toolchain), a
+    `build` recipe, every other source (`gem`, `openvsx`, `nuget`, `composer`,
     `luarocks`, `opam`), a bin run by another runtime (`java-jar`,
     `dotnet`, `php`, `ruby`, …), a pypi package with no wheel for the
     place, and a target the package has no asset for (or no Python of
@@ -873,8 +920,8 @@ languages = ["typescript", "javascript"]
     `~/.devhub-server/python/<sha256>/` (`deliverArchive`, once per place,
     asked first), so the place never reaches the internet.
   - **pip runs here** on this machine's DevHub Python: `python3 -I -m pip
-    install --isolated --only-binary=:all: --index-url
-    https://pypi.org/simple --target <staging>/site --report …` with the
+install --isolated --only-binary=:all: --index-url
+https://pypi.org/simple --target <staging>/site --report …` with the
     package (`name[extra]==version`, the purl's `?extra=`) and its
     `extra_packages`. `-I` and `--isolated` keep out the person's
     `pip.conf`, `PIP_*` and user site. For a place whose target is not
@@ -882,7 +929,7 @@ languages = ["typescript", "javascript"]
     `manylinux_2_<n>_<arch>` from the place's glibc down to 2.5 (and the
     `manylinux2014`/`2010`/`1` aliases), `musllinux_1_<n>_<arch>`, or
     `macosx_11_0_arm64`/`macosx_10_13_x86_64`, with `--python-version 3.13
-    --implementation cp --abi cp313 --abi abi3 --abi none`.
+--implementation cp --abi cp313 --abi abi3 --abi none`.
   - **Wheels only, everywhere.** A source distribution is built by running
     its own build, which DevHub does not run, as it runs no npm script; for
     another target it would also build for this machine, not the place. A
@@ -898,8 +945,8 @@ languages = ["typescript", "javascript"]
     `sys.path` (`site.addsitedir`, so `.pth` files hold) and runs mason's
     `pypi:<script>` as its `console_scripts` entry point (or a Python
     script pip placed), or `pyvenv:<module>` as `runpy.run_module(…,
-    "__main__")`. The command is `<the place's DevHub Python> -I
-    <launcher> …`: no `PYTHONPATH` set for the server, so nothing leaks
+"__main__")`. The command is `<the place's DevHub Python> -I
+<launcher> …`: no `PYTHONPATH` set for the server, so nothing leaks
     into the programs it starts. A script that is a program (ruff's
     binary, were it a wheel) runs as itself.
   - **Checked for real** (here, Linux x64, with the real build and PyPI,
@@ -908,6 +955,89 @@ languages = ["typescript", "javascript"]
     `nodejs-wheel-binaries`) and `basedpyright --version` ran through its
     launcher; `python-lsp-server[all]` 1.15.0 installed for
     `linux_arm64_musl` and its pure launcher ran here.
+- **Go packages** (decision 25; `languageServers/golang.ts`), as
+  mason.nvim installs them (`installer/compiler/compilers/golang.lua`,
+  `installer/managers/golang.lua`):
+  - **The build**: `go install <module>@<version>`, the module
+    `namespace/name[/subpath]` of the purl (`pkg:golang/honnef.co/go/tools@v0.8.2#cmd/staticcheck`
+    builds `honnef.co/go/tools/cmd/staticcheck@v0.8.2`), then each of
+    `extra_packages` as `<package>@latest`, as mason does; `GOBIN` is the
+    package's staging directory. mason's golang source has no build
+    options beyond these; DevHub omits mason's `-v` so the output is the
+    errors alone. A `golang:<bin>` bin is the file `<bin>` at the
+    package's top (`<bin>.exe` on Windows, mason's `bin_path`), checked on
+    the place to be an executable regular file the build made.
+  - **The place's `go`, never DevHub's.** A golang server only runs where
+    Go is used, so DevHub provides no Go: `go` is resolved on the place as
+    main resolves the person's git and docker (`resolveProgram("go", PATH)`
+    under that place's login environment: this machine's, an SSH host's,
+    a container's) and run by that absolute path. With none the server is
+    `unavailable`: "this package is built with go, and go was not found
+    on this machine (DevHub could not find 'go' on PATH (looked in: …))".
+    The person's `GOTOOLCHAIN` is left as it is: a module that needs a
+    newer Go is built as their own `go install` would build it (Go's
+    default `auto` fetches that toolchain into the module cache, DevHub's
+    area below; `local` fails, saying so). DevHub itself provides no Go.
+  - **Where**: this machine builds into
+    `<userData>/devhub/language-servers/packages/<name>/<version>/<target>/`
+    like any package; an SSH host or a container into
+    `~/.devhub-server/language-servers/packages/<name>/<version>/<target>/`
+    there, through a staging directory, `devhub-package.json` written
+    last. Nothing is delivered by digest: the binary is the place's own
+    build. Once per place, package, version and target; another version is
+    another directory, so writing `version` builds it.
+  - **Go's state is DevHub's**: `GOPATH=<area>/path`,
+    `GOMODCACHE=<area>/path/pkg/mod`, `GOCACHE=<area>/cache`, the area
+    `language-servers/go/` (here under `<userData>/devhub/`, elsewhere
+    under `~/.devhub-server/`). **One module and build cache per place,
+    shared by every golang package DevHub builds there**: gopls,
+    goimports and staticcheck share golang.org/x/tools and its
+    dependencies, Go's caches are safe for concurrent builds, and the
+    module cache is verified against `go.sum` and the checksum database,
+    so sharing costs nothing in trust and saves downloads and compiles; it
+    is never the person's cache, which DevHub neither reads nor writes.
+    `go install -modcacherw` (an argument: a `GOFLAGS` variable would hide
+    the person's `go env -w GOFLAGS`), so the area can be removed with
+    `rm -rf`; `GOWORK=off`. A `GOCACHEPROG` (`go env GOCACHEPROG`, asked
+    before the build: a cache program keeps the build cache outside the
+    area, and an empty variable would not clear one set by `go env -w`)
+    is refused, saying so. The rest of the person's Go settings (`GOPROXY`, `GOPRIVATE`, `GONOSUMDB`, their
+    `GOFLAGS`, `GOTOOLCHAIN`, `go env -w`) are read as for them, as npm
+    reads `.npmrc`. Checked once with the real Go 1.24.7 (github.com/koron/iferr
+    v1.0.0 through `LanguageServerPackages.install`, not in the tests): the
+    lock held its real `h1:` sum, nothing was written under the scratch
+    `HOME`, and the area was removed with `rm -rf`.
+  - **The installer and the program gate.** The program gate
+    (`host/program`, `#judgedOnce`) judges a server's command at its
+    spawn, not what main runs to install a package: npm and pip are
+    DevHub's own (DevHub's Node and Python), and `go` is the person's, by
+    the absolute path resolved under the place's login PATH (a container's
+    includes its dev container's `remoteEnv`, which the repository writes,
+    as it writes the container's image), not a terminal's or `direnv`'s.
+    It runs with its working directory the
+    staging directory in DevHub's package area, so no Workspace's
+    `go.mod`, `go.work` or `toolchain` line is read, and
+    `go install <pkg>@<version>` reads no main module. The built bin is
+    DevHub's own like any package's (`delivered: 1`), judged only for
+    being in the Workspace's folder.
+  - **The lock** records the version and, per target, the modules
+    `go version -m` says the binary was built from (`mod`, `dep`, `=>`,
+    as `golang:<module>@<version>` with its `h1:` sum): a module whose
+    sum changes for the same version is refused. A bin whose
+    `go version -m` fails, or states no `mod` line with an `h1:` sum, is
+    not installed. The binary's digest is not locked: the same target
+    built by another `go` differs. The Go named in main's log is the one
+    `go version -m` says built the binary (with `GOTOOLCHAIN=auto`,
+    perhaps not the `go` DevHub ran). Whether a place has the install is
+    asked of it first; a question that fails is said, never taken as
+    "not installed" (which would build over a working install).
+  - **Failures**, said as the server's `unavailable` and in main's log: no
+    `go` (above), and a failed build with its last 15 lines, links cut to
+    their host ("go install golang.org/x/tools/gopls@v0.24.0 failed (exit
+    1): … reading https://proxy.golang.org/…: 404 Not Found (built with
+    /usr/local/go/bin/go on this machine)"); nothing is left of it. A
+    build must finish within 9 minutes (`GO_BUILD_TIMEOUT_MS`), inside
+    the host's 10-minute wait.
 - **Installed here** at
   `<userData>/devhub/language-servers/packages/<name>/<version>/<target>/`,
   through a staging directory, `devhub-package.json` (its bins) written
@@ -932,7 +1062,8 @@ languages = ["typescript", "javascript"]
   made general: once per place per digest, staging and rename, present
   when `devhub-package.json` is there; the place is asked first, with no
   bytes, so an archive already there is not sent again: extensions too).
-  Nothing on the place reaches the internet.
+  Nothing on the place reaches the internet, except a golang package's
+  build there (its `go` fetches modules as the person's would).
 - **Running.** Main resolves the settings' servers when a toolchain host
   asks (`host/configuration`: `languageServersWire` with
   `LanguageServerPackages`, `main/languageServers/packages.ts`), the
@@ -943,7 +1074,7 @@ languages = ["typescript", "javascript"]
   carry `unavailable` (`LspServerConfigWire.unavailable`: the package, the
   place, the target and what failed), said in main's log; the host never
   starts it and shows it `failed` with that sentence (status item, `:lsp
-  info`).
+info`).
 - **Attribution.** mason-registry is Apache-2.0; its licence is
   `apps/desktop/src/main/languageServers/LICENSE.mason-registry`. DevHub
   ships none of its data: the registry is downloaded from its release.
@@ -970,7 +1101,18 @@ languages = ["typescript", "javascript"]
   run by this machine's `python3` when it has one), the program bin, the
   lock from the report, DevHub's Python and the package delivered to the
   fake SSH host and into the fake container by digest, a package with no
-  wheel for the place refused, and a target with no Python refused. The expectations follow the
+  wheel for the place refused, and a target with no Python refused. A
+  golang package, against a fake `go` script (no network): the plan
+  (the module, a `#subpath`, extra packages `@latest`, the bins,
+  `go version -m` read for the lock), a build here with Go's variables
+  and working directory checked and the bin run, one build for two
+  callers and none for a second DevHub, another version built anew and
+  locked, the subpath and extra packages built, no `go` said, a failed
+  build said with the end of its output and links cut and nothing left,
+  a `GOCACHEPROG`, a failing `go version -m` and one with no `mod` sum
+  refused, a failed question whether it is installed said with the
+  install kept, and a build on the fake SSH host and in the fake container under their
+  homes with nothing delivered. The expectations follow the
   machine the tests run on (its target, npm's flags), so they run on
   macOS and Linux alike.
 - **Not checked against real packages.** Running npm and downloading
@@ -990,7 +1132,16 @@ languages = ["typescript", "javascript"]
   has no "update available" and no Update button yet (the extensions'
   shape would serve). A pypi package with no wheel (an sdist only) is
   refused rather than built. `.tar.xz` packages wait for an xz reader. The checks above against real
-  packages.
+  packages. Go packages: not built with a real `go` against the network
+  here; Go's telemetry (Go 1.23+) may still write counters under the
+  person's config directory (`go env GOTELEMETRYDIR`); a build that times
+  out may leave its `go` running on the place and its `.building`
+  directory and log behind; a place's Go area is never cleaned (old
+  versions' builds stay); the first build on a place holds up that place's
+  other servers, which `host/configuration` answers together, for up to
+  9 minutes; the person's `GOFLAGS` (and a dev container's `remoteEnv`)
+  could hold `-toolexec` or put a folder of the repository on the PATH.
+  The recipe count above (354 of 608) predates golang and is stale.
 
 #### Languages, roots and feature switches (LS16)
 
@@ -1175,7 +1326,7 @@ As built (LS1):
 - **Requests.** `lsp/request` → the feature's method
   (`LSP_FEATURE_METHODS`, now in `ipc/extensionHost.ts`, which `hosts.ts`
   names too) → the core's `Answer`: `Location | Location[] |
-  LocationLink[]`; hover's `MarkupContent`, `MarkedString` or a list (plain
+LocationLink[]`; hover's `MarkupContent`, `MarkedString` or a list (plain
   text escaped as Markdown, a list joined by `---`); completion's list or
   array (the text edit's text and range, kinds by LSP's name in lower
   case); `DocumentSymbol` or `SymbolInformation`; a `Command` or a
@@ -1230,7 +1381,7 @@ As built (LS1):
 - **The host's end.** On stdin's EOF, and on any exit, the host kills its
   servers.
 - **`:lsp`** (`core/ex/commands/lsp.ts`, the core's `ExContext.lsp:
-  LspHost`, given as `createEngine({ lsp })`; the page's in
+LspHost`, given as `createEngine({ lsp })`; the page's in
   `page/languageServers.ts` over `PageHosts.info`/`act`/`log`):
   `:lsp [info]` a table (name, host, state, root, pid, documents,
   restarts, message; a configured server with no document is `idle`),
@@ -1238,7 +1389,7 @@ As built (LS1):
   `Restarted …`, `Stopped …`, or `No language server is running to …`),
   `:lsp log {name}` a list buffer `LSP log: {name}` in a split below. Each
   waits as `:terminal` does; an unknown name is `E: DevHub: no language
-  server is named … here`. New rows: `host/configuration`, `lsp/info`,
+server is named … here`. New rows: `host/configuration`, `lsp/info`,
   `lsp/restart`, `lsp/stop`, `lsp/log`, `lsp/ask`, `lsp/showDocument`,
   `lsp/applyEdit` (requests), `lsp/message`, `lsp/progress`
   (notifications); `LspServerInfo` is unchanged.
@@ -1247,7 +1398,7 @@ As built (LS1):
   allows exactly it and checks that it imports nothing but `node:`. The
   restart rule is XT3's `extensionHost/restarts.ts`.
 - **Checked against a real server.** pyright 1.1.414 (`pyright-langserver
-  --stdio`, offline): diagnostics, hover and a definition mapped back to
+--stdio`, offline): diagnostics, hover and a definition mapped back to
   the machine path; `client.test.ts` runs it where the program is on
   `PATH`, and the fake server everywhere.
 - **Left.** "A change takes effect at the next host start, and the page
@@ -1368,7 +1519,7 @@ As built (LS1):
 - `grr` (`actions/references.ts`) asks `references` with
   `includeDeclaration: true` and always opens the result list below the
   window, even for one answer (`references: N locations`); no answer is `E:
-  <server>: no references found`. `showLocationList` (`core/locations.ts`)
+<server>: no references found`. `showLocationList` (`core/locations.ts`)
   is the list LS3's `grt`/`gri` share.
 - `gO` asks `documentSymbol` and hands the answer to the new port
   `SymbolPicker` (`core/languageFeatures.ts`: `CommandContext.symbols`,
@@ -1400,11 +1551,11 @@ As built (LS1):
   typed meanwhile are held as for any wait. Never a large `deadlineMs`
   (timers over 2^31-1 ms fire at once).
 - **A wait that ignores the text.** `awaitResult(..., { ignoreChanges:
-  true })` skips the "buffer changed while waiting" check (LS8's
+true })` skips the "buffer changed while waiting" check (LS8's
   `executeCommand`).
 - **`Prompts`** (`core/languageFeatures.ts`; `CommandContext.prompts`,
   `LanguagePorts.prompts`, `noPrompts`, `FakePrompts`): `choose({ title,
-  question, rows })` and `input({ title, question, default })` as
+question, rows })` and `input({ title, question, default })` as
   `Pending`s that answer `undefined` on a cancel; the controller's are
   `ports.ask` (DevHub's quick pick). They start when waited on and cannot be
   taken back (`cancel` is a no-op: a late answer is ignored).
@@ -1427,7 +1578,7 @@ As built (LS1):
   `server` while merging and `executeCommand`'s `at` names it (a server that
   does not serve the buffer is an error).
 - The command's wait is `{ deadlineMs: DEADLINE_MS.long, ignoreChanges:
-  true }`: the server's `workspace/applyEdit` arriving meanwhile is applied
+true }`: the server's `workspace/applyEdit` arriving meanwhile is applied
   on the page's path as an undo step of its own, and moves the buffer
   without failing the command. `codeAction/resolve` is not built: the client
   advertises no `resolveSupport`, so servers send edits whole.
@@ -1450,7 +1601,7 @@ As built (LS1):
   request per run), wait for every answer (`allPending`, long deadline) and
   make all the edits through `ctx.edit` in the command's undo step and `.`.
   Edits that overlap fail the command with `E: the formatter's edits
-  overlap`, nothing changed. Cursors: `=` on the first line of each target
+overlap`, nothing changed. Cursors: `=` on the first line of each target
   at its indent, `gq` on the first non-blank of the last line, both mapped
   through the edits. Without a provider `=` keeps the previous line's
   indent (O2) and `gq` is Vim's formatter (O4).
@@ -1459,7 +1610,7 @@ As built (LS1):
   checked).
 - `:lsp format` formats the whole buffer with `formatting` (edits as one
   undo step; no argument; no provider is `E: no language server for rust
-  provides formatting`). A range typed is not taken yet.
+provides formatting`). A range typed is not taken yet.
 - Tests: `core/formatting.test.ts`, `client.test.ts` (the fake server echoes
   the options it was sent), `ex/commands/lsp.test.ts`.
 
@@ -1483,7 +1634,7 @@ As built (LS1):
 - **`]d [d`** (count, wrapping) and **`]D [D`** (first and last, count
   ignored) are exclusive jump motions per cursor over the distinct start
   positions; no server is `E: no language server for rust provides
-  diagnostics`, none published `No more valid diagnostics to move to`.
+diagnostics`, none published `No more valid diagnostics to move to`.
 - **`CTRL-W d`** opens the float below the cursor with the diagnostics of the
   cursor's line (`**Error** · rustc(E0308)`, then the message; several joined
   by a rule), `No diagnostics at the cursor` when none; again it focuses the
@@ -1492,20 +1643,20 @@ As built (LS1):
 
 ### Features, keys and how each is drawn
 
-| Feature | Keys (Neovim's defaults where Neovim has one) | Drawn as | Without a provider |
-| --- | --- | --- | --- |
-| Diagnostics | `]d` `[d` `]D` `[D` (motions, per cursor), `CTRL-W d` | Monaco markers in the theme's error/warning/info roles; a float; status counts | none shown |
-| Definition, declaration | `gd` `gD` (deferred motion), `CTRL-]`, `CTRL-W ]` | a jump | `gd` `gD` are S2's search; `CTRL-]` is E |
-| Type definition, implementation | `grt` `gri` | a jump; several answers are a result list | E |
-| References | `grr` | a result list buffer (P2's `addList`) | E |
-| Hover | `K`; `K` again focuses it | a float | E |
-| Signature help | insert `<C-s>`, and the server's trigger characters | a float above the cursor | nothing |
-| Rename | `grn` | prepareRename, the command input with the name, the edit applier | E |
-| Code actions | `gra` (normal, visual) | the quick pick; an edit to the applier, a command to the server | E |
-| Formatting | `=` and `gq` (range formatting), `:lsp format` | edits, one undo step | `=` keeps the previous line's indent (O2); `gq` is Vim's formatter (O4) |
-| Completion | insert `<C-x><C-o>` `<C-n>` `<C-p>`; as typed when `'autocomplete'` is on | Monaco's suggest widget, driven by commands ([spiked](#completion-monacos-widget-spiked)) | E |
-| Document symbols | `gO` | the picker (P1), VS Code's Go to Symbol look | E |
-| Semantic tokens | — | a full-document provider on the model, theme rules from `editorRoles` | Monarch colours |
+| Feature                         | Keys (Neovim's defaults where Neovim has one)                             | Drawn as                                                                                  | Without a provider                                                      |
+| ------------------------------- | ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Diagnostics                     | `]d` `[d` `]D` `[D` (motions, per cursor), `CTRL-W d`                     | Monaco markers in the theme's error/warning/info roles; a float; status counts            | none shown                                                              |
+| Definition, declaration         | `gd` `gD` (deferred motion), `CTRL-]`, `CTRL-W ]`                         | a jump                                                                                    | `gd` `gD` are S2's search; `CTRL-]` is E                                |
+| Type definition, implementation | `grt` `gri`                                                               | a jump; several answers are a result list                                                 | E                                                                       |
+| References                      | `grr`                                                                     | a result list buffer (P2's `addList`)                                                     | E                                                                       |
+| Hover                           | `K`; `K` again focuses it                                                 | a float                                                                                   | E                                                                       |
+| Signature help                  | insert `<C-s>`, and the server's trigger characters                       | a float above the cursor                                                                  | nothing                                                                 |
+| Rename                          | `grn`                                                                     | prepareRename, the command input with the name, the edit applier                          | E                                                                       |
+| Code actions                    | `gra` (normal, visual)                                                    | the quick pick; an edit to the applier, a command to the server                           | E                                                                       |
+| Formatting                      | `=` and `gq` (range formatting), `:lsp format`                            | edits, one undo step                                                                      | `=` keeps the previous line's indent (O2); `gq` is Vim's formatter (O4) |
+| Completion                      | insert `<C-x><C-o>` `<C-n>` `<C-p>`; as typed when `'autocomplete'` is on | Monaco's suggest widget, driven by commands ([spiked](#completion-monacos-widget-spiked)) | E                                                                       |
+| Document symbols                | `gO`                                                                      | the picker (P1), VS Code's Go to Symbol look                                              | E                                                                       |
+| Semantic tokens                 | —                                                                         | a full-document provider on the model, theme rules from `editorRoles`                     | Monarch colours                                                         |
 
 Two notes on the table:
 
@@ -1555,22 +1706,22 @@ How it is loaded (`monaco/load.ts`, `monaco/options.ts`):
 What was measured, in DevHub's Electron (`test/editor/editor-under-electron.mjs`,
 the `XM:` tests, with fake providers from `page/probeFeatures.ts`):
 
-| Concern | Found |
-| --- | --- |
-| Keys | The page's capture listener takes every key first. `<CR>`, `<Tab>` and `<Down>` with the widget open are the engine's (a line break, a tab, a cursor move), and nothing reaches Monaco's textarea. The control: without the listener, `<Down>` moves the widget |
-| Commands | `editor.action.triggerSuggest`, `selectNextSuggestion`, `acceptSelectedSuggestion` and `hideSuggestWidget` open, move, accept and hide it, run inside an engine call (no change counted outside the engine). The input keeps the focus throughout |
-| Insert-mode authority, `readOnly` | Outside insert mode a trigger opens nothing (the editor is `readOnly`). `<Esc>` closes the widget and the ghost text, and leaves only DevHub's block carets |
-| Windows | With `:vs`, the widget opens in the current window's editor |
-| IME | With the widget open, a composition leaves it open and unfiltered (after `fo`, composing `o` still lists `fob`), the commit refilters it (`fob` gone), and the engine hears the commit once |
-| N cursors | VS Code's rule. At a cursor whose text before it is the primary's prefix, the item replaces the prefix. Elsewhere the whole item is inserted (`fo`, `ba`, `fo` with `foo` accepted give `foo`, `bafoo`, `foo`) |
-| Undo stops | An accepted item alone is one `u`. Inside an insert the stops are Monaco's typing stops (editor.md "Undo"), so an item followed by typing is two `u`, as `x<CR>y` is, either way. But `acceptSelectedSuggestion` pushes a stop of its own before the item: `o` typed, then an item, is two `u` by the command and one when the item is inserted without the command's stops (`_insertSuggestion` with `NoBeforeUndoStop \| NoAfterUndoStop`, the probe's `acceptWithoutUndoStops`) |
-| `.` | The insert log has no accepted text. After `A`, an accepted `foo`, `<Esc>`, `j.` adds nothing. Logging it is LS10's (and CP1's for ghost text; both done) |
-| The mouse | A click on a row accepts that item in Monaco, outside the engine (one outside change). The pointer is the arrow (`editor.css` already overrides Monaco's hand) |
-| The theme | Monaco's defaults (`vs` / `vs-dark`) without DevHub's colours. `monacoTheme.ts` now gives `editorSuggestWidget.*`, `editorWidget.*` and `list.hoverBackground` the command-line menu's colours (`.devhub-editor-suggest`, `--devhub-editor-widget`: the ground with 6% of the ink, the accent at 28% for the selected row), and `editorError` / `editorWarning.foreground` the roles. The widget, the squiggles and the selected row are drawn in them, light and dark. The numbers are written twice, in `monacoTheme.ts` and `editor.css` |
-| The look (decision 9) | VS Code's own widget: kind icons (codicons, under the page's CSP), the typed part highlighted, the focused row's detail at its right. Monaco sets the editor's monospace on each row's label inline and sizes the widget by it. Decision 9 wants the UI font there (the labels are not the buffer's text), as E7's menu has: one rule (`.suggest-widget .monaco-list-row > .contents > .main`, `font-family` with `!important`) puts the labels in it, and a long label is not clipped, light or dark. The widget, being sized for monospace, is wider than its labels need |
-| Ghost text | Shown by `editor.action.inlineSuggest.trigger` and accepted by `editor.action.inlineSuggest.commit`. Drawn as VS Code draws it, in the item's own token colours, italic, at 0.7 opacity (`syntaxHighlightingEnabled`). Only while editable: Monaco drops the inline model while the editor is `readOnly`. Two ghost text changes within 50 ms leave a `CancellationError` unhandled (its accessibility signal), which the page drops ("As built (CP1)") |
-| Semantic tokens | A full-document provider's token takes the theme's rule for its type (`type` drew `greet` in the `type` rule's colour). The legend's types are matched to the Monarch token rules (LS12) |
-| Markers | Drawn in the roles' error and warning colours, in normal mode as in insert mode. `editorInfo` and `editorHint` have roles since LS2 |
+| Concern                           | Found                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Keys                              | The page's capture listener takes every key first. `<CR>`, `<Tab>` and `<Down>` with the widget open are the engine's (a line break, a tab, a cursor move), and nothing reaches Monaco's textarea. The control: without the listener, `<Down>` moves the widget                                                                                                                                                                                                                                                                                                             |
+| Commands                          | `editor.action.triggerSuggest`, `selectNextSuggestion`, `acceptSelectedSuggestion` and `hideSuggestWidget` open, move, accept and hide it, run inside an engine call (no change counted outside the engine). The input keeps the focus throughout                                                                                                                                                                                                                                                                                                                           |
+| Insert-mode authority, `readOnly` | Outside insert mode a trigger opens nothing (the editor is `readOnly`). `<Esc>` closes the widget and the ghost text, and leaves only DevHub's block carets                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Windows                           | With `:vs`, the widget opens in the current window's editor                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| IME                               | With the widget open, a composition leaves it open and unfiltered (after `fo`, composing `o` still lists `fob`), the commit refilters it (`fob` gone), and the engine hears the commit once                                                                                                                                                                                                                                                                                                                                                                                 |
+| N cursors                         | VS Code's rule. At a cursor whose text before it is the primary's prefix, the item replaces the prefix. Elsewhere the whole item is inserted (`fo`, `ba`, `fo` with `foo` accepted give `foo`, `bafoo`, `foo`)                                                                                                                                                                                                                                                                                                                                                              |
+| Undo stops                        | An accepted item alone is one `u`. Inside an insert the stops are Monaco's typing stops (editor.md "Undo"), so an item followed by typing is two `u`, as `x<CR>y` is, either way. But `acceptSelectedSuggestion` pushes a stop of its own before the item: `o` typed, then an item, is two `u` by the command and one when the item is inserted without the command's stops (`_insertSuggestion` with `NoBeforeUndoStop \| NoAfterUndoStop`, the probe's `acceptWithoutUndoStops`)                                                                                          |
+| `.`                               | The insert log has no accepted text. After `A`, an accepted `foo`, `<Esc>`, `j.` adds nothing. Logging it is LS10's (and CP1's for ghost text; both done)                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| The mouse                         | A click on a row accepts that item in Monaco, outside the engine (one outside change). The pointer is the arrow (`editor.css` already overrides Monaco's hand)                                                                                                                                                                                                                                                                                                                                                                                                              |
+| The theme                         | Monaco's defaults (`vs` / `vs-dark`) without DevHub's colours. `monacoTheme.ts` now gives `editorSuggestWidget.*`, `editorWidget.*` and `list.hoverBackground` the command-line menu's colours (`.devhub-editor-suggest`, `--devhub-editor-widget`: the ground with 6% of the ink, the accent at 28% for the selected row), and `editorError` / `editorWarning.foreground` the roles. The widget, the squiggles and the selected row are drawn in them, light and dark. The numbers are written twice, in `monacoTheme.ts` and `editor.css`                                 |
+| The look (decision 9)             | VS Code's own widget: kind icons (codicons, under the page's CSP), the typed part highlighted, the focused row's detail at its right. Monaco sets the editor's monospace on each row's label inline and sizes the widget by it. Decision 9 wants the UI font there (the labels are not the buffer's text), as E7's menu has: one rule (`.suggest-widget .monaco-list-row > .contents > .main`, `font-family` with `!important`) puts the labels in it, and a long label is not clipped, light or dark. The widget, being sized for monospace, is wider than its labels need |
+| Ghost text                        | Shown by `editor.action.inlineSuggest.trigger` and accepted by `editor.action.inlineSuggest.commit`. Drawn as VS Code draws it, in the item's own token colours, italic, at 0.7 opacity (`syntaxHighlightingEnabled`). Only while editable: Monaco drops the inline model while the editor is `readOnly`. Two ghost text changes within 50 ms leave a `CancellationError` unhandled (its accessibility signal), which the page drops ("As built (CP1)")                                                                                                                     |
+| Semantic tokens                   | A full-document provider's token takes the theme's rule for its type (`type` drew `greet` in the `type` rule's colour). The legend's types are matched to the Monarch token rules (LS12)                                                                                                                                                                                                                                                                                                                                                                                    |
+| Markers                           | Drawn in the roles' error and warning colours, in normal mode as in insert mode. `editorInfo` and `editorHint` have roles since LS2                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 
 What LS10 must do under this verdict:
 
@@ -1579,7 +1730,7 @@ What LS10 must do under this verdict:
   `open()` is `triggerSuggest`, `move(by)` is `selectNext`/`PrevSuggestion`,
   and `cancel()` is `hideSuggestWidget`. `accept()` is not the command: it
   is the suggest controller's `_insertSuggestion(focused item,
-  NoBeforeUndoStop | NoAfterUndoStop)`, an internal behind `load.ts` (as
+NoBeforeUndoStop | NoAfterUndoStop)`, an internal behind `load.ts` (as
   `foldingInternals` is), so the typed prefix and the item are one undo
   step. Each is run inside the key's engine call, as the probe's
   `command` and `acceptWithoutUndoStops` run them.
@@ -1608,7 +1759,7 @@ What LS10 must do under this verdict:
   LS11 adds `"signatureHelp"` to the type and the wire).
 - **The core** (`insert/completion.ts`): `<C-x><C-o>` opens the menu,
   `<C-n>` `<C-p>` open it or move it; without a server, `E: no language
-  server for rust provides completion`. `<C-y>` `<C-e>` (`insert/keys.ts`)
+server for rust provides completion`. `<C-y>` `<C-e>` (`insert/keys.ts`)
   accept and cancel it while `visible()`. `'autocomplete'` (`'ac'`,
   `options/ls10.ts`, global, on): a word character a person typed (a key
   or an IME commit) opens it with `auto` when it is closed, a server's
@@ -1648,7 +1799,7 @@ What LS10 must do under this verdict:
   shows, and could not pass a trigger character); `move` is
   `selectNext`/`PrevSuggestion`; `accept` reads the focused item and
   Monaco's overwrite counts and inserts with `_insertSuggestion(…,
-  NoBeforeUndoStop | NoAfterUndoStop)`; `cancel` is
+NoBeforeUndoStop | NoAfterUndoStop)`; `cancel` is
   `cancelSuggestWidget`. The internals are `monaco/load.ts`'s
   `suggestInternals(editor)`, which the probe uses too.
 - **The mouse.** A capture listener on the editor's DOM keeps every press
@@ -1663,7 +1814,7 @@ What LS10 must do under this verdict:
   `--devhub-editor-widget` / `--devhub-editor-widget-selected`, which the
   command line's menu and the floats use.
 - **The wire.** `lsp/provides` gives each server's `triggers?:
-  LspTriggers` (by feature: `completion`), from its capabilities'
+LspTriggers` (by feature: `completion`), from its capabilities'
   `completionProvider.triggerCharacters` and a registration's
   `registerOptions.triggerCharacters` (kept per registration id,
   `convert.ts` `triggersOf`, `triggersOfRegistration`). `PageHosts`
@@ -1689,8 +1840,8 @@ As built (LS6):
 
 - **The core's shape.** `WorkspaceEdit` (`core/languageFeatures.ts`) is
   `WorkspaceEditStep[]`, in order: `FileTextEdit` (`{ file, version?,
-  edits }`, unchanged) or `FileOperation` (`create` `{ file, overwrite?,
-  ignoreIfExists? }`, `rename` `{ from, to, overwrite?, ignoreIfExists? }`,
+edits }`, unchanged) or `FileOperation` (`create` `{ file, overwrite?,
+ignoreIfExists? }`, `rename` `{ from, to, overwrite?, ignoreIfExists? }`,
   `delete` `{ file, recursive?, ignoreIfNotExists? }`); `isFileOperation`
   tells them apart. The host converts LSP's `CreateFile`/`RenameFile`/
   `DeleteFile` (`convert.ts` `workspaceEditOf`) and advertises
@@ -1783,7 +1934,7 @@ Monaco's hover feature is never loaded.
 - **The page.** `windowSignature` asks `LanguageFeatures.request("signatureHelp")`
   at the primary cursor, never holding keys; an answer for an older ask or
   after `close` is dropped; an asked (not `auto`) `null` says `No signature
-  help available`; a server's error is `E: <server>: <message>`. The float
+help available`; a server's error is `E: <server>: <message>`. The float
   (`prefer: "above"`, `follows`) is `signatureMarkdown`: `n/m` when the server
   has several signatures, the label as a fenced block in the buffer's
   language, the active parameter in bold with its documentation, then the
@@ -1902,7 +2053,7 @@ Monaco's hover feature is never loaded.
   `EditorBridge`; a row that wants links opens must add it), a context menu
   is dismissed, paths name no file. Code parts are coloured with
   `monaco.editor.colorize` (language by `resolveLanguage`; unknown ones
-  are plain text); a fenced block *inside* a Markdown part is not
+  are plain text); a fenced block _inside_ a Markdown part is not
   produced, as `floatParts` splits them out.
 - The renderer's stylesheet inlines KaTeX's fonts, so the Editor page's CSP
   gained `data:` in `font-src` (`editor.html`, `editor.md`).
@@ -1934,19 +2085,35 @@ library](#the-standard-library)). The manifest:
 
 ```json
 {
-  "name": "docker", "title": "Docker", "version": "1.2.0", "apiVersion": 1,
+  "name": "docker",
+  "title": "Docker",
+  "version": "1.2.0",
+  "apiVersion": 2,
   "activation": ["page", "command", "startup", "language:rust"],
-  "command": { "palette": [{ "id": "open", "title": "Docker: Show Containers" }] },
+  "command": {
+    "palette": [{ "id": "open", "title": "Docker: Show Containers" }]
+  },
   "page": { "title": "Docker", "icon": "container" },
   "parts": {
-    "ui":      { "main": "dist/ui.js",
-                 "capabilities": ["page", "ui.ask", "clipboard.write", "workspaces.attach"] },
-    "machine": { "main": "dist/machine.js",
-                 "node": { "exec": ["docker"], "fs": { "read": ["${root}"] } },
-                 "capabilities": ["ui.read", "ui.notify", "terminal", "editor.write"] }
+    "ui": {
+      "main": "dist/ui.js",
+      "capabilities": ["page", "ui.ask", "clipboard.write", "workspaces.attach"]
+    },
+    "machine": {
+      "main": "dist/machine.js",
+      "node": { "exec": ["docker"], "fs": { "read": ["${root}"] } },
+      "capabilities": ["ui.read", "ui.notify", "terminal", "editor.write"]
+    }
   },
   "secrets": [{ "slot": "token", "description": "…", "part": "ui" }],
-  "settings": { "interval": { "type": "integer", "default": 5000, "description": "Poll while shown, ms" } }
+  "settings": {
+    "interval": {
+      "type": "integer",
+      "scope": "workspace",
+      "default": 5000,
+      "description": "Poll while shown, ms"
+    }
+  }
 }
 ```
 
@@ -1981,7 +2148,7 @@ Notes on the manifest:
     page is the command `show_page:<owner/repo>`, bound by the person). A
     page needs a `ui` part with `page`, and `page` needs a page;
   - `node` (`machine`/`toolchain` only) is `{ fs: { read, write }, exec,
-    worker, net }`, its paths absolute or starting with `${root}` or
+worker, net }`, its paths absolute or starting with `${root}` or
     `${extension}` (no other variable), a program a bare name or such a
     path; `fs.read` may also hold `${git}` as a whole entry (RV1): the git
     directories of the repository the folder is in, found by the part's
@@ -2002,8 +2169,10 @@ Notes on the manifest:
     the place's Node (`nodeProgram()`; on this Mac DevHub's Electron as
     Node, its `ELECTRON_RUN_AS_NODE` given to that server alone; LS14);
   - a server's `initializationOptions` and `settings` (CP2; objects,
-    default `{}`) are what a settings-file server's `init_options` and
-    `settings` are: the `initialize` request's options when not empty, and
+    default `{}`) are its defaults, the lowest layer: `initializationOptions`
+    under the tree's section `initOptionsSection` names (alone without
+    one), `settings` under the whole tree: the `initialize` request's
+    options when not empty, and
     `workspace/configuration`'s and the first
     `workspace/didChangeConfiguration`'s settings. In their strings
     `${devhub.version}` (DevHub's version, `app.getVersion()`) and
@@ -2011,10 +2180,17 @@ Notes on the manifest:
     (`servers.ts`, `filled`); any other `${…}` is refused at install. A
     part's `middleware` `send` hook on `workspace/didChangeConfiguration`
     sees the settings and may answer its own (Copilot's turn its settings
-    into the server's sections);
+    into the server's sections). A server's `personOnly` (keys of the
+    settings tree, dotted; default none) are the keys it is told that only
+    the person's file sets, or a trusted folder's (as DevHub's own program
+    keys: [Settings](#settings)): those that choose what it runs or where
+    it connects (Copilot's `http`, `github-enterprise`);
   - a secret slot names a part that declares `secrets`, and `secrets` needs
-    a slot; `settings` are `{ type: string|integer|number|boolean,
-    default, description }`;
+    a slot; `settings` are `{ type: string|integer|number|boolean, scope:
+person|workspace, default, description }`, `scope` required with no
+    default: `person` is set only in the person's file (or a trusted
+    folder's), `workspace` in a Workspace's own files too
+    ([Settings](#settings));
   - activation: `page` starts the `ui` part, `command` the command's part,
     `language:<id>` the parts whose servers take it (else every part),
     `startup` every part (`partsForEvent`); `page` and `command` need
@@ -2023,8 +2199,11 @@ Notes on the manifest:
   is shown. Every page and entry without `when` is shown everywhere, as
   before ([As built (file kinds and `when`)](#as-built-file-kinds-and-when)).
 - **One API version.** DevHub supports exactly one `apiVersion`, and
-  another is refused at install: `"<name>" needs DevHub's extension API N;
-  this DevHub has M`. There are no shims.
+  another is refused at install: `"<name>" is written for DevHub's
+extension API N, and this DevHub has API M: it needs a release written
+for API M`. One installed before is not run, and that is said (in the
+  log and as a notice, and in Settings ▸ Extensions, with no Install
+  button: installing it again would not help). There are no shims.
 - **The API's types** are in this repository's `packages/extension-api/`,
   the package `@devhub/api` (`devhub.d.ts` and the `std` modules' types).
   An extension depends on it at a DevHub tag
@@ -2037,13 +2216,35 @@ Notes on the manifest:
 [extensions."statiolake/docker.devhub"]
 version = "v1.2.0"                        # a release tag; required: there is no "latest"
 enabled = true
-settings = { interval = 3000 }            # checked against the manifest
 secrets = { token = "docker-hub-token" }  # slot → a name in DevHub's secret store
 
 [extensions."statiolake/docker.devhub".hosts]   # per-host grants for remote parts (Capabilities)
 "build-box" = ["clipboard.read"]                # the machine part on the SSH host build-box
 "build-box/toolchain" = []                      # its container's toolchain part
 ```
+
+An extension's settings are not in this table (a `settings` key here is
+refused, with where they moved): they are the settings tree's, under the
+name in its manifest, as a server's are:
+
+```toml
+# ~/.config/devhub/editor-settings.toml, or a Workspace's .devhub/editor-settings.toml
+[docker]
+interval = 3000                           # a value of the type the manifest declares
+```
+
+A part reads them with `ctx.settings` (`extensionSettingsFrom`): each
+declared setting's value at `<name>.<setting>` in its Workspace's tree,
+the person's for a `ui` part (which serves every Workspace), else the
+manifest's default; it hears `settings.didChange` when what it would be
+given changes (the broker keeps each tree main tells it,
+`broker/workspaceSettings` and `broker/personSettings`, and asks main for
+it again, `broker/settingsTree`, each time a part starts on it). A
+part that does not subscribe keeps what it started with. The merge keeps
+what the manifests declare (`extensionTreeRules`, `TreeRules` in
+`model/workspaceSettings.ts`): a value of another type is left out and
+said, and a `person` setting, or a server's `personOnly` key, is taken
+from a Workspace's own files only when its folder is trusted.
 
 As built (XT1): `parseHostGrants` reads the `hosts` table (X5's
 `[extensions]` parse hands it the table) and `checkHostGrants` checks it
@@ -2077,7 +2278,7 @@ settings window.
   published, its tag cannot move and its assets cannot change, and GitHub
   signs a release attestation (Sigstore) naming each asset's sha256. Any
   other release is refused, saying so. After downloading, `gh release
-  verify-asset <tag> <file> -R <repo> --format json` checks the asset
+verify-asset <tag> <file> -R <repo> --format json` checks the asset
   against that attestation, and DevHub reads the attested statement: a
   release attestation of this repository and this tag, naming
   `devhub-extension.tgz` with the downloaded bytes' sha256. A failure is a
@@ -2109,10 +2310,10 @@ settings window.
 **As built (XT2)**, `src/main/extensions/`:
 
 - `install.ts`: `installExtension(env, repository, tag)` first asks `gh api
-  repos/<repo>/releases/tags/<tag>` and refuses (`kind: "mutable"`) a
+repos/<repo>/releases/tags/<tag>` and refuses (`kind: "mutable"`) a
   release whose `immutable` is not `true`, an absent field included, before
   any download. It then runs `gh release
-  download <tag> -R <repo> -p devhub-extension.tgz --dir <scratch>` (a tag
+download <tag> -R <repo> -p devhub-extension.tgz --dir <scratch>` (a tag
   that is not `[A-Za-z0-9][A-Za-z0-9._+-]*` is refused: it is an argument to
   `gh`) and `gh release verify-asset <tag> <file> -R <repo> --format json`;
   a failure of it, or an attested statement that is not a release
@@ -2144,7 +2345,7 @@ settings window.
 - `lock.ts`: `ExtensionLock` over `<userData>/extensions/lock.json`:
   `{ repository, tag, sha256, approved?, installedAt }` per repository. `check`
   says `new`, `same` or `moved` (the message names `devhub --tell extensions
-  forget <repo>`); `forget` lets go. **The seams left:** `approved` (capabilities
+forget <repo>`); `forget` lets go. **The seams left:** `approved` (capabilities
   by part role) is written by XT3's approval through `recordApproval`; the
   same bytes keep it, new bytes clear it; the CLI's `extensions forget` calls
   `ExtensionLock.forget` and is not wired here (`cli/` is not this row's). A lock
@@ -2191,6 +2392,7 @@ settings window.
   is activated by that call. `activate(ctx)` runs once per instance, and
   `deactivate()` when its host stops or the extension is disabled. The
   process is killed 5 s after that.
+
 - **One process per part instance** for a `machine` or `toolchain` part.
   It is a child of its role's host, run by that place's Node with the
   `node` flags below, over Node IPC. A `ui` part is one Worker in the
@@ -2213,76 +2415,205 @@ export function deactivate(): void | Promise<void>;
 
 interface ExtensionContext {
   readonly extension: { name: string; version: string; directory: string };
-  readonly place: { role: "ui" | "machine" | "toolchain"; root?: string };   // root: the Workspace's folder, as here
-  readonly workspace?: Workspace;                       // machine and toolchain parts: the Workspace they serve
-  readonly workspaces: { list(): Promise<readonly WorkspaceInfo[]>; get(id: string): Promise<Workspace>;   // the ui part's way to one
-                         onDidOpen(fn: (w: WorkspaceInfo) => void): Disposable };
-  part(role: "ui" | "machine" | "toolchain", options?: { workspace?: string }): { call<T>(method: string, ...args: Json[]): Promise<T> };
-  handle(method: string, fn: (...args: Json[]) => Json | void | Promise<Json | void>): Disposable;   // what other parts may call
-  readonly settings: { get<T>(name: string): T; onDidChange(fn: () => void): Disposable };
-  readonly storage: { get<T>(key: string): Promise<T | undefined>; set(key: string, value: Json | undefined): Promise<void> };
-  readonly secrets: { get(slot: string): Promise<string | undefined>; set(slot: string, value: string): Promise<void> };
-  readonly commands: { register(id: string, run: (args: readonly string[]) => void | Promise<void>,
-                                complete?: (args: readonly string[]) => readonly string[]): Disposable };
-  readonly pages: { onOpen(fn: (page: Page, workspace: WorkspaceInfo) => void): Disposable };  // ui part; Page: render, onAction,
-                                                        // onDidShow/onDidHide, setBadge, reveal (The page)
-  readonly frames: { serve(directory: string): Promise<FrameSource> };   // a web frame's files from this part's place
-  readonly agents: { beside(workspace: string): Promise<{ id: string; name: string } | undefined>;   // ui.read
-                     send(agentId: string, text: string): Promise<void> };              // agents.send: queued as the master's words
-  readonly links: { handleFile(fn: (workspace: WorkspaceInfo, file: string, line?: number) => boolean | Promise<boolean>): Disposable };   // links
-  readonly ui: { notify(kind: "info" | "warning" | "error", text: string): void;            // ui.notify
-                 ask<T extends string>(question: string, answers: readonly { id: T; label: string }[]): Promise<T | undefined>;   // ui.ask
-                 input(prompt: string, initial?: string): Promise<string | undefined>;      // ui.ask
-                 pick<T>(items: readonly { label: string; description?: string; value: T }[]): Promise<T | undefined>;   // ui.ask
-                 active(): Promise<ActiveEditor | undefined>;                                // ui.read, and the rest of this block
-                 onDidChangeActive(fn: (a: ActiveEditor | undefined) => void): Disposable;
-                 theme(): Promise<{ kind: "light" | "dark"; roles: Readonly<Record<Role, string>>;
-                                    font: { family: string; size: number } }>;
-                 onDidChangeTheme(fn: () => void): Disposable };
-  readonly clipboard: { write(text: string): Promise<void>; read(): Promise<string> };      // clipboard.write, clipboard.read
-  readonly browser: { open(url: string): Promise<void> };                                  // browser.open: http and https only
-  readonly host: { readFile(path: string): Promise<Uint8Array>;                            // host.fs: the Mac's files, by the declared paths
-                   writeFile(path: string, bytes: Uint8Array): Promise<void>;
-                   exec(argv: readonly string[]): Promise<{ code: number; stdout: string; stderr: string }>;   // host.exec, by the declared programs
-                   fetch(url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }):
-                     Promise<{ status: number; headers: Record<string, string>; body: string }> };   // host.net, by the declared origins
-  readonly languages: {                                                                     // languages: the part's own declared servers (decision 14)
+  readonly place: { role: "ui" | "machine" | "toolchain"; root?: string }; // root: the Workspace's folder, as here
+  readonly workspace?: Workspace; // machine and toolchain parts: the Workspace they serve
+  readonly workspaces: {
+    list(): Promise<readonly WorkspaceInfo[]>;
+    get(id: string): Promise<Workspace>; // the ui part's way to one
+    onDidOpen(fn: (w: WorkspaceInfo) => void): Disposable;
+  };
+  part(
+    role: "ui" | "machine" | "toolchain",
+    options?: { workspace?: string },
+  ): { call<T>(method: string, ...args: Json[]): Promise<T> };
+  handle(
+    method: string,
+    fn: (...args: Json[]) => Json | void | Promise<Json | void>,
+  ): Disposable; // what other parts may call
+  readonly settings: {
+    get<T>(name: string): T;
+    onDidChange(fn: () => void): Disposable;
+  };
+  readonly storage: {
+    get<T>(key: string): Promise<T | undefined>;
+    set(key: string, value: Json | undefined): Promise<void>;
+  };
+  readonly secrets: {
+    get(slot: string): Promise<string | undefined>;
+    set(slot: string, value: string): Promise<void>;
+  };
+  readonly commands: {
+    register(
+      id: string,
+      run: (args: readonly string[]) => void | Promise<void>,
+      complete?: (args: readonly string[]) => readonly string[],
+    ): Disposable;
+  };
+  readonly pages: {
+    onOpen(fn: (page: Page, workspace: WorkspaceInfo) => void): Disposable;
+  }; // ui part; Page: render, onAction,
+  // onDidShow/onDidHide, setBadge, reveal (The page)
+  readonly frames: { serve(directory: string): Promise<FrameSource> }; // a web frame's files from this part's place
+  readonly agents: {
+    beside(
+      workspace: string,
+    ): Promise<{ id: string; name: string } | undefined>; // ui.read
+    send(agentId: string, text: string): Promise<void>;
+  }; // agents.send: queued as the master's words
+  readonly links: {
+    handleFile(
+      fn: (
+        workspace: WorkspaceInfo,
+        file: string,
+        line?: number,
+      ) => boolean | Promise<boolean>,
+    ): Disposable;
+  }; // links
+  readonly ui: {
+    notify(kind: "info" | "warning" | "error", text: string): void; // ui.notify
+    ask<T extends string>(
+      question: string,
+      answers: readonly { id: T; label: string }[],
+    ): Promise<T | undefined>; // ui.ask
+    input(prompt: string, initial?: string): Promise<string | undefined>; // ui.ask
+    pick<T>(
+      items: readonly { label: string; description?: string; value: T }[],
+    ): Promise<T | undefined>; // ui.ask
+    active(): Promise<ActiveEditor | undefined>; // ui.read, and the rest of this block
+    onDidChangeActive(fn: (a: ActiveEditor | undefined) => void): Disposable;
+    theme(): Promise<{
+      kind: "light" | "dark";
+      roles: Readonly<Record<Role, string>>;
+      font: { family: string; size: number };
+    }>;
+    onDidChangeTheme(fn: () => void): Disposable;
+  };
+  readonly clipboard: {
+    write(text: string): Promise<void>;
+    read(): Promise<string>;
+  }; // clipboard.write, clipboard.read
+  readonly browser: { open(url: string): Promise<void> }; // browser.open: http and https only
+  readonly host: {
+    readFile(path: string): Promise<Uint8Array>; // host.fs: the Mac's files, by the declared paths
+    writeFile(path: string, bytes: Uint8Array): Promise<void>;
+    exec(
+      argv: readonly string[],
+    ): Promise<{ code: number; stdout: string; stderr: string }>; // host.exec, by the declared programs
+    fetch(
+      url: string,
+      init?: {
+        method?: string;
+        headers?: Record<string, string>;
+        body?: string;
+      },
+    ): Promise<{
+      status: number;
+      headers: Record<string, string>;
+      body: string;
+    }>;
+  }; // host.net, by the declared origins
+  readonly languages: {
+    // languages: the part's own declared servers (decision 14)
     sendRequest<T>(server: string, method: string, params: unknown): Promise<T>;
     sendNotification(server: string, method: string, params: unknown): void;
-    onRequest(server: string, method: string, fn: (p: unknown) => unknown): Disposable;   // a request DevHub's client does not answer
-    onNotification(server: string, method: string, fn: (p: unknown) => void): Disposable;
-    middleware(server: string, methods: readonly string[], hooks: {                       // what goes to and comes from it, by method
-      send?(method: string, params: unknown): unknown;      // DevHub's request or notification: the params to send
-      receive?(method: string, value: unknown): unknown;    // a result of DevHub's request, or the server's notification
-    }): Disposable };
+    onRequest(
+      server: string,
+      method: string,
+      fn: (p: unknown) => unknown,
+    ): Disposable; // a request DevHub's client does not answer
+    onNotification(
+      server: string,
+      method: string,
+      fn: (p: unknown) => void,
+    ): Disposable;
+    middleware(
+      server: string,
+      methods: readonly string[],
+      hooks: {
+        // what goes to and comes from it, by method
+        send?(method: string, params: unknown): unknown; // DevHub's request or notification: the params to send
+        receive?(method: string, value: unknown): unknown; // a result of DevHub's request, or the server's notification
+      },
+    ): Disposable;
+  };
   readonly log: { info(text: string): void; error(text: string): void };
 }
 
-interface ActiveEditor {                                 // the Editor page's current window, mapped into the part's place
+interface ActiveEditor {
+  // the Editor page's current window, mapped into the part's place
   readonly workspace: WorkspaceInfo;
-  readonly file: string; readonly languageId: string; readonly version: number;
-  readonly selections: readonly Range[];                 // every cursor, primary first
+  readonly file: string;
+  readonly languageId: string;
+  readonly version: number;
+  readonly selections: readonly Range[]; // every cursor, primary first
   readonly mode: "normal" | "insert" | "visual" | "replace" | "cmdline";
 }
 
 interface Workspace {
-  readonly info: WorkspaceInfo;                          // id, label, folder, machine, container?
+  readonly info: WorkspaceInfo; // id, label, folder, machine, container?
   readonly editor: Editor;
-  readonly storage: { get<T>(key: string): Promise<T | undefined>; set(key: string, value: Json | undefined): Promise<void> };   // per Workspace, kept on this Mac
-  readonly terminal: { run(argv: readonly string[], o?: { title?: string; in?: "machine" | "toolchain" }): Promise<void> };
-  attachContainer(ref: ContainerRef, folder?: string): Promise<void>;   // container-workspaces.md
+  readonly storage: {
+    get<T>(key: string): Promise<T | undefined>;
+    set(key: string, value: Json | undefined): Promise<void>;
+  }; // per Workspace, kept on this Mac
+  readonly terminal: {
+    run(
+      argv: readonly string[],
+      o?: { title?: string; in?: "machine" | "toolchain" },
+    ): Promise<void>;
+  };
+  attachContainer(ref: ContainerRef, folder?: string): Promise<void>; // container-workspaces.md
 }
 
 interface Editor {
-  open(file: string, o?: { at?: Pos; split?: "horizontal" | "vertical" | "tab"; reveal?: boolean }): Promise<void>;   // reveal: show the Editor tab
-  documents(): Promise<readonly { file: string; languageId: string; version: number; modified: boolean }[]>;
-  read(file: string): Promise<{ text: string; version: number | undefined }>;   // the buffer, else the disk
-  edit(file: string, edits: readonly TextEdit[], at: { version: number }): Promise<void>;   // one undo step
-  onDidChange(fn: (e: { file: string; version: number; changes: readonly TextEdit[] }) => void): Disposable;
-  decorations(namespace: string): { set(file: string, items: readonly { range: Range; role: Role; after?: string; hover?: string }[]): void };
-  diagnostics(source: string): { set(file: string, items: readonly Diagnostic[]): void };
-  listBuffer(title: string, text: string, o?: { language?: string; follow?: boolean }):
-    Promise<{ append(text: string): void; close(): void }>;
+  open(
+    file: string,
+    o?: {
+      at?: Pos;
+      split?: "horizontal" | "vertical" | "tab";
+      reveal?: boolean;
+    },
+  ): Promise<void>; // reveal: show the Editor tab
+  documents(): Promise<
+    readonly {
+      file: string;
+      languageId: string;
+      version: number;
+      modified: boolean;
+    }[]
+  >;
+  read(file: string): Promise<{ text: string; version: number | undefined }>; // the buffer, else the disk
+  edit(
+    file: string,
+    edits: readonly TextEdit[],
+    at: { version: number },
+  ): Promise<void>; // one undo step
+  onDidChange(
+    fn: (e: {
+      file: string;
+      version: number;
+      changes: readonly TextEdit[];
+    }) => void,
+  ): Disposable;
+  decorations(namespace: string): {
+    set(
+      file: string,
+      items: readonly {
+        range: Range;
+        role: Role;
+        after?: string;
+        hover?: string;
+      }[],
+    ): void;
+  };
+  diagnostics(source: string): {
+    set(file: string, items: readonly Diagnostic[]): void;
+  };
+  listBuffer(
+    title: string,
+    text: string,
+    o?: { language?: string; follow?: boolean },
+  ): Promise<{ append(text: string): void; close(): void }>;
 }
 ```
 
@@ -2333,7 +2664,7 @@ no dependencies, not a pnpm workspace member: an extension takes it at a
 DevHub tag), its `exports` `.` → `devhub.d.ts` and `./std/*` →
 `std/<module>/index.ts` (XS1's layout). The d.ts:
 
-- **Its only values are `apiVersion` (`1`) and `PermissionError`**
+- **Its only values are `apiVersion` (`2`) and `PermissionError`**
   (`capability`, and `hostsLine` for a remote part: the line under
   `[extensions."o/r".hosts]` that would grant it); the hosts and the UI
   part runner provide them at run time (XT3, XT4). Everything else is
@@ -2399,14 +2730,14 @@ standard library, in `packages/extension-api/`:
   `toolchain` part, the granted capabilities for any part. It is not a
   way into DevHub's internals.
 
-| Module | Is | Roles |
-| --- | --- | --- |
-| `std/exec` | running a program with the Runtime's semantics in the part's place: the place's login environment, `resolveProgram`'s search and its "unavailable" sentence for a missing program, argv only (never a shell string), line streams, cancellation, a non-zero exit as an error with its stderr | `machine`, `toolchain`; in a `ui` part, over `host.exec` |
-| `std/watch` | file watching: `fs.watch` where it works, else a poll at the place's cadence, settled (500 ms after the last change, the Review tab's rule), and `HEAD` and refs watched for git | `machine`, `toolchain` |
-| `std/pages` | page models: `list` and `tree` (sections, grouping, folders folded to one row as `src/main`, selection kept across renders), `table` (columns, sort), `form` (fields, validation, dirty state), built as the component trees of [The page](#the-page) | all |
-| `std/docker` | a docker and Compose client over `std/exec`: `ps`, `inspect`, `logs -f`, start/stop/rm, `compose` by project and service, parsed from `--format json`. Its parsing is the pure module main's `container.ts` uses (CW2), one fact in one place | `machine`, `toolchain` |
-| `std/lsp` | helpers for a part's own declared servers over `languages`: typed requests and notifications, `workspace/executeCommand`, a status tracker, LSP and DevHub positions | all |
-| `std/log` | levelled logging into the extension's log buffer, with the broker's redaction | all |
+| Module       | Is                                                                                                                                                                                                                                                                                           | Roles                                                    |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `std/exec`   | running a program with the Runtime's semantics in the part's place: the place's login environment, `resolveProgram`'s search and its "unavailable" sentence for a missing program, argv only (never a shell string), line streams, cancellation, a non-zero exit as an error with its stderr | `machine`, `toolchain`; in a `ui` part, over `host.exec` |
+| `std/watch`  | file watching: `fs.watch` where it works, else a poll at the place's cadence, settled (500 ms after the last change, the Review tab's rule), and `HEAD` and refs watched for git                                                                                                             | `machine`, `toolchain`                                   |
+| `std/pages`  | page models: `list` and `tree` (sections, grouping, folders folded to one row as `src/main`, selection kept across renders), `table` (columns, sort), `form` (fields, validation, dirty state), built as the component trees of [The page](#the-page)                                        | all                                                      |
+| `std/docker` | a docker and Compose client over `std/exec`: `ps`, `inspect`, `logs -f`, start/stop/rm, `compose` by project and service, parsed from `--format json`. Its parsing is the pure module main's `container.ts` uses (CW2), one fact in one place                                                | `machine`, `toolchain`                                   |
+| `std/lsp`    | helpers for a part's own declared servers over `languages`: typed requests and notifications, `workspace/executeCommand`, a status tracker, LSP and DevHub positions                                                                                                                         | all                                                      |
+| `std/log`    | levelled logging into the extension's log buffer, with the broker's redaction                                                                                                                                                                                                                | all                                                      |
 
 As built (XS1): `packages/extension-api/std/{exec,watch,log}/index.ts`,
 each `@devhub/api/std/<module>` through the `./std/*` export. Like the
@@ -2426,7 +2757,7 @@ module's own files, bundled as esbuild does.
   `onAction`'s item to `apply`, and `render()`s a `PageNode`. Mistakes are
   thrown (a duplicate id, an unknown section, column or field, a value of
   the wrong type), never dropped. `listModel({ id, sections?, actions?,
-  emptyMessage? })`: items are `ListRow`s with a `section`; empty sections
+emptyMessage? })`: items are `ListRow`s with a `section`; empty sections
   are not drawn, a section's badge is its item count unless given; no item
   renders an `empty` node. `treeModel({ id, mode? })` (`mode` is settable:
   `tree` or `paths`): entries are `{ path, label?, ...row fields }`; a file's
@@ -2438,7 +2769,7 @@ module's own files, bundled as esbuild does.
   still on screen stays focused, one hidden by a collapsed ancestor
   hands the focus to the nearest ancestor on screen, one gone to the next
   surviving row below, else above (`FocusKeeper`). `tableModel({ id,
-  columns, sort? })`: `sortBy` (ascending, then descending on the same
+columns, sort? })`: `sortBy` (ascending, then descending on the same
   column), `setSort`, `clearSort`; only `sortable` columns; numbers
   numerically, text by code units, a missing cell last, ties in given
   order. `formModel({ id, change, fields })`: field specs are `FormField`s
@@ -2462,7 +2793,7 @@ module's own files, bundled as esbuild does.
   container's `ContainerToolchain.where`, its name when the ref has one),
   `ExecError` (`code`, `signal`, `stdout`, the last 64 KiB of `stderr`;
   the message is `<program>[where] exited with <code>: <stderr's last
-  line>`), `ExecCancelled`. As `childRun.ts` runs one, a program is its
+line>`), `ExecCancelled`. As `childRun.ts` runs one, a program is its
   own process group with no stdin unless given, and a cancel is SIGKILL
   to the group. **The environment is the part process's own**, `env`
   laid over it (`undefined` removes a name): XT3 must start a part in its
@@ -2490,7 +2821,7 @@ module's own files, bundled as esbuild does.
 - **`std/watch`**: `watchFolder(ctx, folder, onSettled, { ignore, pollMs })`
   (everything under it but `.git`, which is `watchGit`'s, and what
   `ignore(relative)` names) and `watchGit(ctx, worktree, onSettled, {
-  pollMs })` (`HEAD` and `packed-refs` of the git directory, `packed-refs`
+pollMs })` (`HEAD` and `packed-refs` of the git directory, `packed-refs`
   of a linked worktree's common directory, and both `refs/` trees: not
   the index, so the `git status` a change runs does not run it again)
   answer a `Watch` (`mode`: `events` or `poll`, `reason`, `close()`).
@@ -2529,18 +2860,18 @@ module's own files, bundled as esbuild does.
   the next `key=`. An answer it cannot read is thrown naming the line.
   `index.ts` takes `ctx` first and `{ program?, cwd?, env?, signal? }`:
   `docker(ctx, args)`, `ping`, `ps({ all?, filters? })`, `composePs(project,
-  service?)` (by Compose's labels), `inspect(ids)` (count checked), `logs(id,
-  { tail?, follow?, timestamps? })` (a `LineStream`, **stdout and stderr
+service?)` (by Compose's labels), `inspect(ids)` (count checked), `logs(id,
+{ tail?, follow?, timestamps? })` (a `LineStream`, **stdout and stderr
   together**, since Docker writes a container's stderr to its own: it runs
   docker's resolved path as `/bin/sh -c 'exec "$0" "$@" 2>&1'`, the argv as
   arguments), `act(start|stop|restart|pause|unpause|kill, ids)`, `remove(ids,
-  { force?, volumes? })`, `composeProjects`, `composeServices`,
+{ force?, volumes? })`, `composeProjects`, `composeServices`,
   `composeAct(start|stop|restart, target)`, `composeRebuild(target)` (`up
-  --detach --build`), `composeDown(target, { volumes? })` with `target`
+--detach --build`), `composeDown(target, { volumes? })` with `target`
   `{ project, configFiles?, workingDir?, service? }` (`-p`, `--project-directory`,
   `-f`: stop, start, restart and down need no files, rebuild does),
   `images`, `volumes`, `networks`, `diskUsage`, `prune(containers|images|
-  volumes|networks)`. **A failure** Docker words is a `DockerError`
+volumes|networks)`. **A failure** Docker words is a `DockerError`
   (`refusal.kind` `daemon`, `gone`, `stopped`, `paused`; the daemon's message
   is `Docker is not answering: <Docker's last line>`), a missing program
   `std/exec`'s `ProgramUnavailable`, anything else an `ExecError`. The hosts
@@ -2562,7 +2893,7 @@ module's own files, bundled as esbuild does.
   `toolchain` parts use them with no Node types (`devhubApi.test.ts`);
   `stdPlace.test.ts` bundles a part with esbuild and runs it on DevHub's
   Electron as Node 24 under `--permission --allow-child-process
-  --allow-fs-read=…`, here and over the fake ssh (whose login environment
+--allow-fs-read=…`, here and over the fake ssh (whose login environment
   it sees): a missing program's sentence, cancellation, a settled burst,
   and a linked worktree's git directory refused by name; a poll where the
   watch gives nothing, a watch that cannot be armed or fails, and the
@@ -2612,19 +2943,19 @@ page diffs them. A node is data: its actions are names that come back as
 `page.onAction(name, item)`, never closures or HTML (the Neovim-era
 lesson, below). The components, in VS Code's look:
 
-| Component | Is | VS Code's counterpart |
-| --- | --- | --- |
-| `toolbar` | buttons with key hints | a view's title actions |
-| `list` | rows `{ id, label, description, icon, badge, tone, children?, collapsed?, actions?, menu? }`, `sections` with sticky headings | a tree view, Explorer's look |
-| `empty` | a message with buttons | `viewsWelcome` |
-| `form` | `text`, `number`, `select`, `checkbox`, `button` | a webview form |
-| `table` | columns and rows, sortable | — |
-| `chart` | line and scatter series, axes, a legend (the dataviz rules of `themes.md`) | a webview chart |
-| `markdown`, `text`, `badge`, `progress`, `kbd` | as named | — |
-| `split` | two panes, sized | a panel beside a view |
-| `codeView` | a read-only file or range of one, drawn by DevHub's Monaco ([Code in a page](#code-in-a-page)) | a read-only editor |
-| `diffView` | a read-only diff, inline (one column, the change drawn in place, both line numbers) or side by side; line marks in a column before the numbers (Review's `•`); comment threads and a composer as view zones in the UI font | the diff editor |
-| `frame` | a web frame (below) | a webview |
+| Component                                      | Is                                                                                                                                                                                                                         | VS Code's counterpart        |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| `toolbar`                                      | buttons with key hints                                                                                                                                                                                                     | a view's title actions       |
+| `list`                                         | rows `{ id, label, description, icon, badge, tone, children?, collapsed?, actions?, menu? }`, `sections` with sticky headings                                                                                              | a tree view, Explorer's look |
+| `empty`                                        | a message with buttons                                                                                                                                                                                                     | `viewsWelcome`               |
+| `form`                                         | `text`, `number`, `select`, `checkbox`, `button`                                                                                                                                                                           | a webview form               |
+| `table`                                        | columns and rows, sortable                                                                                                                                                                                                 | —                            |
+| `chart`                                        | line and scatter series, axes, a legend (the dataviz rules of `themes.md`)                                                                                                                                                 | a webview chart              |
+| `markdown`, `text`, `badge`, `progress`, `kbd` | as named                                                                                                                                                                                                                   | —                            |
+| `split`                                        | two panes, sized                                                                                                                                                                                                           | a panel beside a view        |
+| `codeView`                                     | a read-only file or range of one, drawn by DevHub's Monaco ([Code in a page](#code-in-a-page))                                                                                                                             | a read-only editor           |
+| `diffView`                                     | a read-only diff, inline (one column, the change drawn in place, both line numbers) or side by side; line marks in a column before the numbers (Review's `•`); comment threads and a composer as view zones in the UI font | the diff editor              |
+| `frame`                                        | a web frame (below)                                                                                                                                                                                                        | a webview                    |
 
 **Keys.** A page window's keys are the page's, routed before the engine,
 as FT1's tree is (`page/main.tsx`), with the pure model in
@@ -2717,10 +3048,10 @@ the lock pins the bytes. On top of that sit two different guards, and
 DevHub says what each one is.
 
 **Node's permission model, for `machine` and `toolchain` parts.** Its own
-documentation says what it is: *"a 'seat belt' approach, which prevents
+documentation says what it is: _"a 'seat belt' approach, which prevents
 trusted code from unintentionally changing files or using resources that
 access has not explicitly been granted to. It does not provide security
-guarantees in the presence of malicious code."* (nodejs.org/api,
+guarantees in the presence of malicious code."_ (nodejs.org/api,
 "Permissions"). DevHub says the same and claims no sandbox for these
 parts ([decision](#the-masters-decisions) 1).
 
@@ -2736,6 +3067,7 @@ parts ([decision](#the-masters-decisions) 1).
   `exec`'s list and `net` cannot be enforced by Node; both are shown to
   the person. Node's own caveats apply: symlinks are followed, and
   existing file descriptors bypass it.
+
 - **What the flags do, checked (XN).** `scripts/node-permission-probe.mjs`
   run under Electron 43's Node (24.21.0, `ELECTRON_RUN_AS_NODE=1`) and the
   delivered Node 24.22.3 answers the same on both, and
@@ -2807,28 +3139,28 @@ how each is granted:
   container, this Mac's Docker included. A container runs images and build
   scripts from elsewhere, and is as compromisable as an SSH host.
 
-| Capability | Gives | Local part | Remote part |
-| --- | --- | --- | --- |
-| `ui.read` | the active editor (file, language, version, selections, mode), open files, the theme, its Workspace's facts | at approval | at approval |
-| `ui.notify`, `ui.ask` | notifications; `ask`, `input`, `pick` in the quick pick | at approval | at approval |
-| `page` | draw its page (a `ui` part's) | at approval | — |
-| `editor.read` | `documents`, `read` of its Workspace's buffers | at approval | at approval |
-| `editor.write` | `open`, `edit`, `decorations`, `diagnostics`, `listBuffer` in its Workspace | at approval | at approval |
-| `terminal` | `terminal.run` in its Workspace's machine or toolchain | at approval | at approval |
-| `languages` | its own declared servers | at approval | at approval |
-| `clipboard.write` | write the Mac's clipboard | at approval | at approval |
-| `browser.open` | open an `http`/`https` URL on the Mac | at approval | at approval |
-| `links` | take file links followed beside the Workspace's Agents (`links.handleFile`) | at approval | at approval |
-| `settings.read` | `workspace.settings.get`, `onDidChange`: the settings tree, `editor-settings.toml` under its Workspace's `.vscode/settings.json` under `.devhub/settings.toml` (decisions 23, 24) | at approval | at approval |
-| `settings.write` | `workspace.settings.set`: write its Workspace's `.devhub/settings.toml` | at approval | at approval |
-| `workspaces` | list and reach other Workspaces | at approval | per-host grant |
-| `workspaces.attach` | `attachContainer` on its Workspace | at approval | per-host grant |
-| `agents.send` | queue text for the Workspace's Agent as the master's words | at approval | per-host grant |
-| `clipboard.read` | read the Mac's clipboard | at approval | per-host grant |
-| `secrets` | its declared slots from DevHub's secret store | at approval | per-host grant |
-| `host.fs` | the Mac's files, by the declared paths | at approval | per-host grant |
-| `host.exec` | run a declared program on the Mac (a `ui` part's server counts as this) | at approval | per-host grant |
-| `host.net` | HTTP from the Mac, as the Mac, to the declared origins | at approval | per-host grant |
+| Capability            | Gives                                                                                                                                                                                    | Local part  | Remote part    |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- | -------------- |
+| `ui.read`             | the active editor (file, language, version, selections, mode), open files, the theme, its Workspace's facts                                                                              | at approval | at approval    |
+| `ui.notify`, `ui.ask` | notifications; `ask`, `input`, `pick` in the quick pick                                                                                                                                  | at approval | at approval    |
+| `page`                | draw its page (a `ui` part's)                                                                                                                                                            | at approval | —              |
+| `editor.read`         | `documents`, `read` of its Workspace's buffers                                                                                                                                           | at approval | at approval    |
+| `editor.write`        | `open`, `edit`, `decorations`, `diagnostics`, `listBuffer` in its Workspace                                                                                                              | at approval | at approval    |
+| `terminal`            | `terminal.run` in its Workspace's machine or toolchain                                                                                                                                   | at approval | at approval    |
+| `languages`           | its own declared servers                                                                                                                                                                 | at approval | at approval    |
+| `clipboard.write`     | write the Mac's clipboard                                                                                                                                                                | at approval | at approval    |
+| `browser.open`        | open an `http`/`https` URL on the Mac                                                                                                                                                    | at approval | at approval    |
+| `links`               | take file links followed beside the Workspace's Agents (`links.handleFile`)                                                                                                              | at approval | at approval    |
+| `settings.read`       | `workspace.settings.get`, `onDidChange`: the settings tree, `editor-settings.toml` under its Workspace's `.vscode/settings.json` under `.devhub/editor-settings.toml` (decisions 23, 24) | at approval | at approval    |
+| `settings.write`      | `workspace.settings.set`: write its Workspace's `.devhub/editor-settings.toml`                                                                                                           | at approval | at approval    |
+| `workspaces`          | list and reach other Workspaces                                                                                                                                                          | at approval | per-host grant |
+| `workspaces.attach`   | `attachContainer` on its Workspace                                                                                                                                                       | at approval | per-host grant |
+| `agents.send`         | queue text for the Workspace's Agent as the master's words                                                                                                                               | at approval | per-host grant |
+| `clipboard.read`      | read the Mac's clipboard                                                                                                                                                                 | at approval | per-host grant |
+| `secrets`             | its declared slots from DevHub's secret store                                                                                                                                            | at approval | per-host grant |
+| `host.fs`             | the Mac's files, by the declared paths                                                                                                                                                   | at approval | per-host grant |
+| `host.exec`           | run a declared program on the Mac (a `ui` part's server counts as this)                                                                                                                  | at approval | per-host grant |
+| `host.net`            | HTTP from the Mac, as the Mac, to the declared origins                                                                                                                                   | at approval | per-host grant |
 
 The rule behind the table:
 
@@ -2873,14 +3205,11 @@ failed), and the time taken.
 
 - **The messages** (`src/ipc/extensionBroker.ts`; `RpcMethods` and
   `RpcNotifications` extend its `BrokerMethods`/`BrokerNotifications`;
-  `EXTENSION_HOST_PROTOCOL` is 2; 3 since decision 14; 4 since CP2's
-  `languages.setStatus`; 5 since file kinds, `host/files`; 6 since
-  decision 23's Workspace settings and `lsp/part/launch`; 7 since
-  decision 24's layers: a server's `settings` under the tree, the tree
-  with `editor-settings.toml` under it). Main → the UI host: `broker/configure`
+  there is no protocol number: a host is held to main's build of
+  `host.js`, "The build is the protocol" above). Main → the UI host: `broker/configure`
   (`BrokerConfig`: each extension that may run, its manifest, tag,
   `approved` by role or `null`, `grants`, this Mac's
-  `directory`, `settings` over the defaults). The UI host → main:
+  `directory`; its settings are the settings tree's, [Settings](#settings)). The UI host → main:
   `ext/approve`, `ext/deliver` (the directory, the folder and the
   Workspace's facts in the part's place), `part/runUi`. The broker → a
   host or a `ui` part: `part/start` (`PartInit` and the `node` flags),
@@ -2898,7 +3227,7 @@ failed), and the time taken.
   extension and role is believed only for a part the broker sent it
   `part/start` for, and never for `ui`; anything else is refused.
 - **Refusals.** `RPC_ERRORS.permission` (-32010, `data: { capability,
-  hostsLine? }`), rebuilt as `PermissionError` in the part;
+hostsLine? }`), rebuilt as `PermissionError` in the part;
   `RPC_ERRORS.refused` (-32011) for the rest. A member no row has built
   is refused naming its row (XT5 commands, XT6 pages, XT10 `ui`/clipboard/
   browser/`workspaces`/terminal, XT11 secrets and storage, XT12 agents,
@@ -2969,7 +3298,7 @@ failed), and the time taken.
 - **For the page (X4, XT5, XT6).** `ext/activate` can wait on the person
   answering the approval: the page calls it with a long timeout, not
   `RpcPeer`'s 30 s. `pages.open`'s wire arguments are `[pageId,
-  placement, workspace]` (`WorkspaceInfo`), and a page's members carry
+placement, workspace]` (`WorkspaceInfo`), and a page's members carry
   `pageId` first (`context.ts`).
 - **Left.** The palette's info and log rows are the broker's `ext/info` and
   `ext/log` on the page's port to the UI host; the ex commands and the
@@ -2986,18 +3315,18 @@ failed), and the time taken.
   first `part/runUi`: an **unattached `WebContentsView`**, not a hidden
   window (one would keep DevHub from quitting on Linux when its last window
   closes; the view is held, or it is collected with its page), `sandbox:
-  true`, context isolation, no Node in the page or its Workers,
+true`, context isolation, no Node in the page or its Workers,
   `backgroundThrottling: false` (its timers find hangs), the preload the
   port bridge alone (`UI_RUNNER_PART`, `UI_RUNNER_END_ALL`, passed on with
   `window.postMessage`). A session of its own (`devhub-ui-runner`, in
   memory) serves `out/ui-runner/` as `devhub-app://ui-runner/` with
   **`UI_RUNNER_CSP` as a response header on every file**: `default-src
-  'none'; script-src 'self' blob: 'wasm-unsafe-eval'; worker-src 'self';
-  connect-src 'none'`, never `'unsafe-eval'`; it refuses every permission
+'none'; script-src 'self' blob: 'wasm-unsafe-eval'; worker-src 'self';
+connect-src 'none'`, never `'unsafe-eval'`; it refuses every permission
   and cancels every http(s)/ws(s) request as a second guard.
 - **`part/runUi`** (`hosts.ts`): main makes the part's port, hands one end
   to the runner with what it read (`HostsExtensions.runUi(repository,
-  port)`: `uiPartStart` reads the manifest's `ui.main` inside the
+port)`: `uiPartStart` reads the manifest's `ui.main` inside the
   extension's directory on this Mac, and its format by the same rule as a
   process part, `extensionHost/parts/format.ts`), and only once the runner
   has it connects the other end to the UI host as `{ kind: "uiPart" }`. A
@@ -3051,7 +3380,7 @@ failed), and the time taken.
 
 #### As built (XT6)
 
-- **The messages** (`src/ipc/extensionBroker.ts`). A page's *surface* is
+- **The messages** (`src/ipc/extensionBroker.ts`). A page's _surface_ is
   the Editor page (its port to the UI host, peer `page`) or a Workspace's
   right area (a new peer, `{ kind: "side", workspace }`, its own port to
   the UI host: `startSidePages` from `side.html`'s preload, main's
@@ -3192,7 +3521,7 @@ an Editor extension, and `:ext` is gone; the rest stands.
   `onAction(entry.action, { node, row })`. A row with no menu: the bell.
 - **`toolbar` and `empty`** (`Toolbar.tsx`; `stripItems`, `stripKey`). The
   buttons and selects (a toolbar's text is only drawn; an `empty`'s buttons)
-  are one *strip*: the region takes the keys when it has one, `h`/`l` (or the
+  are one _strip_: the region takes the keys when it has one, `h`/`l` (or the
   arrows) move between them, `<CR>`/`<Space>`/`o` press, `PageState.strips`
   holds the index. A button's `key` (and a select's) is bound **wherever the
   page has the keys**, after the focused row's and list's actions
@@ -3234,7 +3563,7 @@ an Editor extension, and `:ext` is gone; the rest stands.
   drawn under it (`role="alert"`, `aria-describedby`). A click on a field is
   `<CR>` on it. The button keys are checked as a toolbar's (`refusedActions`).
 - **`table`** (`tableModel.ts`, `Table.tsx`; `PageState.tables`). `j k gg G
-  <C-d> <C-u>` and counts move the focused row (kept by id across a new
+<C-d> <C-u>` and counts move the focused row (kept by id across a new
   tree, as a list's); `h`/`l` the column; `s` sorts by it: ascending, then
   descending, then as the part gave the rows (a click on a sortable
   heading is the same; `aria-sort`); `<CR>`/`o` is `activate`
@@ -3263,7 +3592,7 @@ an Editor extension, and `:ext` is gone; the rest stands.
 - `chart` is drawn by `extensionPage/Chart.tsx` (plain SVG, no library) from
   `chartModel.ts` (`niceScale`, `summarize`). Line and scatter, nice-number
   axes with the labels, a legend. Inks are the page roles (`--devhub-page-
-  accent`, `warning`, `danger`, mixes, `dim`), so light and dark follow the
+accent`, `warning`, `danger`, mixes, `dim`), so light and dark follow the
   theme; a series also has its own marker shape (circle, square, triangle,
   diamond). The UI font throughout; nothing clickable.
 - Keyboard and reading: the plot is a focusable group (Tab) labelled with a
@@ -3597,12 +3926,12 @@ UI services and UI state.
 Secrets, settings and storage for parts.
 
 - **Secrets.** `BrokerExtension.secrets` is the person's `secrets = { slot =
-  "name" }` (names only). The broker
+"name" }` (names only). The broker
   (`broker/services.ts`) checks, before anything leaves it, that the slot is
   declared in the manifest, belongs to the calling part's role and is
   mapped, and otherwise refuses with the line to write (`secrets = { token =
-  "<name>" }` under `[extensions."o/r"]`, and `devhub --tell secrets set
-  <name>`). It sends main the store name; main
+"<name>" }` under `[extensions."o/r"]`, and `devhub --tell secrets set
+<name>`). It sends main the store name; main
   (`main/extensions/secrets.ts`) reads or writes `SecretStore`. The value
   goes back on the part's own channel only. `secrets.get`'s result and
   `secrets.set`'s value are added to `broker.redactions` before anything is
@@ -3611,7 +3940,7 @@ Secrets, settings and storage for parts.
   table's (`secrets`, remote parts: a `hosts` line). A page, an argv and
   settings never hold one.
 - **Storage** (`main/extensions/storage.ts`): `<userData>/extensions/storage/
-  <owner>__<repo>.json`, the extension's DevHub-wide keys and, per
+<owner>__<repo>.json`, the extension's DevHub-wide keys and, per
   Workspace, keys under `local` or `ssh:<host>` plus the folder (so a
   container attached or not is the same Workspace). Values are JSON up to
   1 MiB; a write is staged and renamed, one at a time per file; a file that
@@ -3695,7 +4024,7 @@ Workspace's Editor page over its port (`editor/*` in
   hosts have (`E: … is not open in the Editor`), for a buffer not
   modifiable (`E21: Cannot make changes, 'modifiable' is off: <file>`), and
   for another version (`E: … changed since the edit was made (version n,
-  now m): nothing was changed`); then the edit applier (LS6) checks ranges
+now m): nothing was changed`); then the edit applier (LS6) checks ranges
   and overlaps and makes it one undo step, the reload path's.
 - **`onDidChange`**: `PageHosts`' new `documentChanged` hook, at each change
   the hosts are sent, under the same version; a whole text (a file read
@@ -3762,7 +4091,7 @@ a check at start.
   each walking and watching the tree itself, and a crash would hide its page.
 - **The manifest** (`ipc/extensionManifest.ts`). `files` names file kinds:
   `"openapi": { "glob": ["**/*.yaml", "**/*.json"], "keys": ["openapi",
-  "swagger"] }`. The globs use the LSP grammar (`globRegex`), relative to
+"swagger"] }`. The globs use the LSP grammar (`globRegex`), relative to
   the Workspace's folder. `keys` is optional: one of them must be a
   top-level key of the file. `page.when` and `command.palette[].when` are
   `{ "workspaceHas": "<kind>" }`, which holds while the Workspace has a file
@@ -3930,13 +4259,13 @@ and updated like every extension.
 
 **The one home.** `statiolake/review-relay` holds:
 
-| Directory | What |
-| --- | --- |
-| the core (Go, today's `internal/`, no cgo) | the diff of a scope against the work tree, untracked files, statuses, a file's view with both line numbers, marks with snapshots and changed since, the comment threads and their store, the agent CLI, and the stdio boundary (`review-relay attach`, JSON lines) every front-end uses; vscode-review-relay's comments-only core is merged back into it |
-| the viewer (today's `main.go`, `window_*.go`, `internal/{app,macapp,server/assets}`) | the standalone window, a front-end of the core like the others |
-| `vscode/` | the VS Code extension, moved from vscode-review-relay |
-| `nvim/` | the Neovim plugin, moved from vscode-review-relay as it is. Whether it stays maintained is the master's: his dotfiles load it only inside DevHub's GUI (`cond = env.is_devhub_gui`), which is gone, so today it runs nowhere; its plain-text drawing for a terminal Neovim is what is left |
-| `devhub/` | the DevHub extension: a `machine` part running the core on the Workspace's machine, and a `ui` part, the page, drawing the file through `diffView`/`codeView` |
+| Directory                                                                            | What                                                                                                                                                                                                                                                                                                                                                     |
+| ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| the core (Go, today's `internal/`, no cgo)                                           | the diff of a scope against the work tree, untracked files, statuses, a file's view with both line numbers, marks with snapshots and changed since, the comment threads and their store, the agent CLI, and the stdio boundary (`review-relay attach`, JSON lines) every front-end uses; vscode-review-relay's comments-only core is merged back into it |
+| the viewer (today's `main.go`, `window_*.go`, `internal/{app,macapp,server/assets}`) | the standalone window, a front-end of the core like the others                                                                                                                                                                                                                                                                                           |
+| `vscode/`                                                                            | the VS Code extension, moved from vscode-review-relay                                                                                                                                                                                                                                                                                                    |
+| `nvim/`                                                                              | the Neovim plugin, moved from vscode-review-relay as it is. Whether it stays maintained is the master's: his dotfiles load it only inside DevHub's GUI (`cond = env.is_devhub_gui`), which is gone, so today it runs nowhere; its plain-text drawing for a terminal Neovim is what is left                                                               |
+| `devhub/`                                                                            | the DevHub extension: a `machine` part running the core on the Workspace's machine, and a `ui` part, the page, drawing the file through `diffView`/`codeView`                                                                                                                                                                                            |
 
 How the core's two lineages become one (the stores, what the viewer and
 the editors share) is that repository's design, the master's; DevHub's
@@ -4005,23 +4334,23 @@ coexistence, and `<userData>/review.json` is converted once.
 
 These are the first XT tasks, in `editor-tasks.md`'s order:
 
-| Piece | Task |
-| --- | --- |
-| the manifest, `@devhub/api`'s types, capabilities | XT1 |
-| `std/exec`, `std/watch`, `std/log` | XS1 |
-| `std/pages` (the file list as tree or paths) | XS2 |
-| install (a release named in settings, locked by sha256, delivered by digest) | XT2 |
-| parts, the broker, the call log | XT3 |
-| the UI part runner (its `ui` part) | XT4 |
-| Review's palette entry | XT5 |
-| the `side` placement and badge; `onDidShow`/`onDidHide` | XT6 |
-| `list`, `toolbar`, `empty` | XT7 |
-| `form` (the composer, the revision field) | XT8 |
-| `diffView`, `codeView` | XT9 |
-| the engine's read-only view mode | XV1 |
-| `ui.active`, `ui.ask`, `clipboard.write` | XT10 |
-| `workspace.storage` | XT11 |
-| `agents.beside`/`send`, `links.handleFile`, `editor.open … reveal` | XT12 |
+| Piece                                                                        | Task |
+| ---------------------------------------------------------------------------- | ---- |
+| the manifest, `@devhub/api`'s types, capabilities                            | XT1  |
+| `std/exec`, `std/watch`, `std/log`                                           | XS1  |
+| `std/pages` (the file list as tree or paths)                                 | XS2  |
+| install (a release named in settings, locked by sha256, delivered by digest) | XT2  |
+| parts, the broker, the call log                                              | XT3  |
+| the UI part runner (its `ui` part)                                           | XT4  |
+| Review's palette entry                                                       | XT5  |
+| the `side` placement and badge; `onDidShow`/`onDidHide`                      | XT6  |
+| `list`, `toolbar`, `empty`                                                   | XT7  |
+| `form` (the composer, the revision field)                                    | XT8  |
+| `diffView`, `codeView`                                                       | XT9  |
+| the engine's read-only view mode                                             | XV1  |
+| `ui.active`, `ui.ask`, `clipboard.write`                                     | XT10 |
+| `workspace.storage`                                                          | XT11 |
+| `agents.beside`/`send`, `links.handleFile`, `editor.open … reveal`           | XT12 |
 
 ### What it keeps
 
@@ -4244,8 +4573,8 @@ MIT).
   `InlineSuggestions.accept(part)` answers the `AcceptedItem` it typed (as
   `CompletionMenu.accept` does), or `undefined`. `inlineCompletion` is a
   request feature now (`Requests.inlineCompletion`, at `{ pos, invoked,
-  tabSize, insertSpaces }`, answering `InlineCompletions { items:
-  InlineItem[] }`: `insertText`, `range?`, `command?`, `filterText?`,
+tabSize, insertSpaces }`, answering `InlineCompletions { items:
+InlineItem[] }`: `insertText`, `range?`, `command?`, `filterText?`,
   `source` (the item as the server sent it) and `server`, set by the
   page's hosts). `HookContext` gained `inline` (as shown, even while keys
   are fed).
@@ -4255,7 +4584,7 @@ MIT).
   nothing. `<Tab>` (`insert/basic.ts`) accepts all of it, `<D-Right>` a
   word; `<M-]>` `<D-]>` and `<M-[>` `<D-[>` cycle (asking when none is
   shown; without a server, `E: no language server for rust provides
-  inline completion`); `<C-]>` dismisses. Accepting a line is on the port,
+inline completion`); `<C-]>` dismisses. Accepting a line is on the port,
   on no key. A move (an input that moved the primary cursor without
   typing), a second cursor and leaving insert mode dismiss it (a buffer
   state `inline.at` remembers where it was asked). Accepted text is
@@ -4282,12 +4611,12 @@ MIT).
 - **The provider's events** (`handleItemDidShow`,
   `handlePartialAccept`) go back to the server that gave the item:
   `PageHosts.inlineEvent(doc, server, event)` sends `lsp/inline` (`{ doc,
-  server, kind: "shown" | "partiallyAccepted", item, acceptedLength? }`)
+server, kind: "shown" | "partiallyAccepted", item, acceptedLength? }`)
   to the host running it, whose LSP client tells the server's extension's
   parts that listen (`LanguageServer.tellParts`) as the notifications
   `LSP_INLINE_EVENTS` names: `devhub/inlineCompletion/didShow` and
   `devhub/inlineCompletion/didPartiallyAccept`, with `{ item,
-  acceptedLength? }` (Monaco's accepted length, from the start of the
+acceptedLength? }` (Monaco's accepted length, from the start of the
   item's `insertText`). DevHub sends nothing to the server itself: CP2's
   part sends Copilot's `textDocument/didShowCompletion` and
   `didPartiallyAcceptCompletion` from them (it lists both methods in its
@@ -4312,7 +4641,7 @@ MIT).
   page's debounce is the fixed 75 ms until CP2 needs it set.
 - **Settings and commands.** `enabled_languages` and `debounce_ms`.
   `:Copilot` toggles it for the buffer, and `:Copilot
-  status|signin|signout` do what they say.
+status|signin|signout` do what they say.
 - **The token.** The server keeps its own sign-in, the stated exception.
   The README documents neither where it keeps the token nor a way to
   supply one, so no path is named here, and DevHub never reads it.
@@ -4324,8 +4653,8 @@ of them Copilot's:
 - **A server's options in the manifest** (`initializationOptions`,
   `settings`, `${devhub.version}`, `${extension.version}`: the manifest
   notes above). Copilot's: `editorInfo { name: "DevHub", version:
-  "${devhub.version}" }`, `editorPluginInfo { name: "copilot.devhub",
-  version: "${extension.version}" }`; `http.proxyStrictSSL` as the base
+"${devhub.version}" }`, `editorPluginInfo { name: "copilot.devhub",
+version: "${extension.version}" }`; `http.proxyStrictSSL` as the base
   settings, the part's `send` hook adding `http.proxy` and
   `github-enterprise.uri` from its settings, and the part sending
   `workspace/didChangeConfiguration` again when they change.
@@ -4333,8 +4662,8 @@ of them Copilot's:
   (`window/showDocument` in [What the client does](#what-the-client-does)):
   Copilot's sign-in page.
 - **A part's word on its own server**: `ctx.languages.setStatus(server,
-  status | undefined)` (`ServerStatus { text, tone?: "info" | "warning" |
-  "error", detail?, serving? }`; the API's `languages.setStatus`, notify,
+status | undefined)` (`ServerStatus { text, tone?: "info" | "warning" |
+"error", detail?, serving? }`; the API's `languages.setStatus`, notify,
   `languages`; `EXTENSION_HOST_PROTOCOL` 4). The broker keeps it for the
   part (`broker/languages.ts`) and drops it when the part ends; the host's
   client (`LspPartHooks.status`) puts it in `LspServerInfo.status`, so the
@@ -4376,12 +4705,12 @@ core that already stands apart from its editors (Pahcer's `domain/`,
 `application/` and the `infrastructure/` adapters; Review Relay's Go
 core) and is shared. So:
 
-| Extension | Repository | Shape |
-| --- | --- | --- |
-| Docker Containers | `statiolake/docker.devhub` (new) | the DevHub extension alone, on `std/docker`; `statiolake/vscode-docker-container` read as a reference |
-| Pahcer UI | `statiolake/pahcer-ui` (renamed from `statiolake/vscode-pahcer-ui`; GitHub redirects the old name) | a pnpm workspace: `core/`, `vscode/`, `devhub/`, released from one tag as a VSIX and `devhub-extension.tgz` |
-| Review | `statiolake/review-relay` | Review Relay's one home: the Go core, the viewer, `vscode/`, `nvim/`, `devhub/`, released from one tag; named in the person's settings at a release, never bundled ([The Review extension](#the-review-extension-the-apis-proving-ground)) |
-| Copilot | `statiolake/copilot.devhub` (new) | the DevHub extension alone ([Copilot](#copilot)) |
+| Extension         | Repository                                                                                         | Shape                                                                                                                                                                                                                                      |
+| ----------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Docker Containers | `statiolake/docker.devhub` (new)                                                                   | the DevHub extension alone, on `std/docker`; `statiolake/vscode-docker-container` read as a reference                                                                                                                                      |
+| Pahcer UI         | `statiolake/pahcer-ui` (renamed from `statiolake/vscode-pahcer-ui`; GitHub redirects the old name) | a pnpm workspace: `core/`, `vscode/`, `devhub/`, released from one tag as a VSIX and `devhub-extension.tgz`                                                                                                                                |
+| Review            | `statiolake/review-relay`                                                                          | Review Relay's one home: the Go core, the viewer, `vscode/`, `nvim/`, `devhub/`, released from one tag; named in the person's settings at a release, never bundled ([The Review extension](#the-review-extension-the-apis-proving-ground)) |
+| Copilot           | `statiolake/copilot.devhub` (new)                                                                  | the DevHub extension alone ([Copilot](#copilot))                                                                                                                                                                                           |
 
 The Lua `docker-container.devhub` is replaced, not ported, and archived;
 what it learnt is kept below. Renaming `vscode-pahcer-ui` and archiving
@@ -4403,18 +4732,18 @@ disable when, not code to import. The extension has two parts:
 
 The one page is docker-container.devhub's tree, as components:
 
-| VS Code | DevHub page |
-| --- | --- |
-| Views: Running, Exited / Created, Resources | one `list`, three sticky `sections` (Running, Inactive, Resources with totals and reclaimable) |
-| Items grouped by Compose project, icons by state, tooltips | rows grouped by project; `icon` + `tone`; image and status as `description`; ID, ports and compose files on the focused row's detail line |
-| `view/item/context` menus, disabled items | the row's `menu` (`m`, `<S-F10>`), disabled entries with the reason |
-| Title actions | the `toolbar`, `R`, `gp` |
-| Start, Stop, Restart, Rebuild, Down, Down -v, Remove, Prune | row `actions` `S` `s` `r` `B` `d` `D` `X` `p` `P` (the `.devhub` plugin's keys); destructive ones through `ui.ask` |
-| Logs (`TextDocumentContentProvider`) | `editor.listBuffer(…, { follow: true })` on `docker logs --tail N -f`; closing it stops the follow |
-| Execute Bash | `terminal.run(["docker", "exec", "-it", id, "bash"])`: a window in the Workspace's terminal |
-| — | **Open as Workspace's container** (`W`): `attachContainer` (`container-workspaces.md`) |
-| Copy name | `clipboard.write` |
-| Poll while visible | while the page is shown; refreshed after every action |
+| VS Code                                                     | DevHub page                                                                                                                               |
+| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Views: Running, Exited / Created, Resources                 | one `list`, three sticky `sections` (Running, Inactive, Resources with totals and reclaimable)                                            |
+| Items grouped by Compose project, icons by state, tooltips  | rows grouped by project; `icon` + `tone`; image and status as `description`; ID, ports and compose files on the focused row's detail line |
+| `view/item/context` menus, disabled items                   | the row's `menu` (`m`, `<S-F10>`), disabled entries with the reason                                                                       |
+| Title actions                                               | the `toolbar`, `R`, `gp`                                                                                                                  |
+| Start, Stop, Restart, Rebuild, Down, Down -v, Remove, Prune | row `actions` `S` `s` `r` `B` `d` `D` `X` `p` `P` (the `.devhub` plugin's keys); destructive ones through `ui.ask`                        |
+| Logs (`TextDocumentContentProvider`)                        | `editor.listBuffer(…, { follow: true })` on `docker logs --tail N -f`; closing it stops the follow                                        |
+| Execute Bash                                                | `terminal.run(["docker", "exec", "-it", id, "bash"])`: a window in the Workspace's terminal                                               |
+| —                                                           | **Open as Workspace's container** (`W`): `attachContainer` (`container-workspaces.md`)                                                    |
+| Copy name                                                   | `clipboard.write`                                                                                                                         |
+| Poll while visible                                          | while the page is shown; refreshed after every action                                                                                     |
 
 ### Pahcer UI (`statiolake/pahcer-ui`)
 
@@ -4439,17 +4768,17 @@ PH1 extracts the core behind those ports with the VS Code extension
 
 The four views become one page:
 
-| VS Code | DevHub page |
-| --- | --- |
-| `pahcerInitialization` webview | the page's `empty`/`form` state while not initialised |
-| `pahcerRunOptions` webview | a `form` region the toolbar's Run with options… (`O`) shows above the list |
-| `pahcerResults` tree, by execution or seed, sort, comments | one `list`: `g` the grouping, `o` the sort; AC/WA badge, score, relative score, time; `c` a comment |
-| Run (a VS Code task) | `terminal.run(["pahcer", "run"], { in: "toolchain" })`; the results file watched |
-| Open input/output/error | `editor.open` in a split |
-| Show diff (git) | a unified diff in a `listBuffer` (no diff view in phase 2) |
-| Comparison webview (Chart.js) | a `chart` in a `split` (`C`), the series from `executionStatsAggregator`; `chartVariables.ts`/`expression.ts` stay in the core |
-| Visualizer (AtCoder's HTML) | a `frame` in the `split`, `frame.serve(".pahcer-ui/visualizer")`, the seed and files through `frame.post` |
-| Open GitHub, Copy source | `browser.open`, `clipboard.write` |
+| VS Code                                                    | DevHub page                                                                                                                    |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `pahcerInitialization` webview                             | the page's `empty`/`form` state while not initialised                                                                          |
+| `pahcerRunOptions` webview                                 | a `form` region the toolbar's Run with options… (`O`) shows above the list                                                     |
+| `pahcerResults` tree, by execution or seed, sort, comments | one `list`: `g` the grouping, `o` the sort; AC/WA badge, score, relative score, time; `c` a comment                            |
+| Run (a VS Code task)                                       | `terminal.run(["pahcer", "run"], { in: "toolchain" })`; the results file watched                                               |
+| Open input/output/error                                    | `editor.open` in a split                                                                                                       |
+| Show diff (git)                                            | a unified diff in a `listBuffer` (no diff view in phase 2)                                                                     |
+| Comparison webview (Chart.js)                              | a `chart` in a `split` (`C`), the series from `executionStatsAggregator`; `chartVariables.ts`/`expression.ts` stay in the core |
+| Visualizer (AtCoder's HTML)                                | a `frame` in the `split`, `frame.serve(".pahcer-ui/visualizer")`, the seed and files through `frame.post`                      |
+| Open GitHub, Copy source                                   | `browser.open`, `clipboard.write`                                                                                              |
 
 ## What the Neovim-era extensions taught
 
@@ -4646,6 +4975,7 @@ Pages as an activity bar, with no close and no default keys.
     This replaces XT5's `:Name` per extension; Review's `:Review` becomes
     a palette entry. A page placed in the Editor follows the Editor's
     habits (`:q`, `CTRL-W` act on its window as on any window).
+
 #### As built (decision 15)
 
 - **Ex commands.** `command.ex` is optional and refused unless the manifest
@@ -4658,14 +4988,14 @@ Pages as an activity bar, with no close and no default keys.
 - **Palette rows.** `commandPaletteRows({ extensions })`
   (`model/commandPalette.ts`) adds, for each enabled extension, one row per
   `command.palette` entry titled as the manifest writes it (`Review: Open
-  Current File`), and `Extension: Show Info of …` / `Show Log of …`. Their
+Current File`), and `Extension: Show Info of …` / `Show Log of …`. Their
   ids are `ext:<owner/repo>:run:<id>|info|log` (`model/commands.ts`:
   `ExtensionRowId`, `extensionRowId`, `parseExtensionRowId`,
   `PaletteCommandId`); not bindable. Listed only with a Workspace in view
   (the Agent on screen, as `show_page` finds it); `appController` holds
   every enabled extension (`enabledExtensionsValue`).
 - **Running.** `run` goes to the UI host's control port: `command/run
-  { workspace, extension, id }` (`ExtensionHosts.runCommand`), which is the
+{ workspace, extension, id }` (`ExtensionHosts.runCommand`), which is the
   broker's `runCommand` as `ext/run` is (the part started if need be; the
   approval may wait on the person; a failure is shown as an error). The
   Editor's file and cursor are `ui.active()` as always. No arguments: a
@@ -4746,14 +5076,14 @@ Pages as an activity bar, with no close and no default keys.
     from mason-registry](#language-servers-from-mason-registry)).
 
 23. **A Workspace's settings layer.** DevHub reads the Workspace's
-    `.vscode/settings.json` (JSONC) and `.devhub/settings.toml`, merged
+    `.vscode/settings.json` (JSONC) and `.devhub/editor-settings.toml`, merged
     with `.devhub` winning, as the Workspace's settings. Every language
     server is answered from them (`workspace/configuration`, and the
     section it takes as `initializationOptions`), DevHub's explicit
     per-server `settings`/`init_options` on top (`settings` since moved
     under, by decision 24). Extensions read and
     write them through the API (`workspace.settings.get/set/onDidChange`,
-    capability-checked; writes go to `.devhub/settings.toml`), and may
+    capability-checked; writes go to `.devhub/editor-settings.toml`), and may
     resolve a declared server's command and environment before it starts
     (`languages.resolveLaunch`), beside decision 14's middleware. DevHub
     itself honours the simple interpreter settings (`ruff.path`,
@@ -4763,13 +5093,19 @@ Pages as an activity bar, with no close and no default keys.
     only there and below.** The person's `editor-settings.toml`, beside
     DevHub's `settings.toml`, is the lowest layer the person writes:
     a part's own defaults (its `servers[].settings`) < `editor-settings.toml`
-    < `.vscode/settings.json` < `.devhub/settings.toml`. Keys are VS Code's:
+    < `.vscode/settings.json` < `.devhub/editor-settings.toml`. Keys are VS Code's:
     a top-level dotted key and a table are the same path. A server's
     `settings` in `[editor.language_servers.<name>]` is gone (refused,
     pointing there): `settings.toml` says how a server is run,
     `editor-settings.toml` what it is told. This supersedes decision 23's
     "the server's own `settings` on top" ([The settings
     tree](#the-settings-tree-decision-24)).
+25. **mason's `pkg:golang` packages are built with the place's own `go`.**
+    A Go language server runs only where Go is used, so DevHub does not
+    provide Go: the package is built on the place it runs on (this
+    machine, an SSH host, a container) with the `go` found there, and a
+    place with none cannot have it, saying so. No package is special-cased
+    (gopls is one golang package among them).
 
 #### As built (decision 14)
 
@@ -4788,7 +5124,7 @@ The wire is Microsoft's; everything above it is still DevHub's.
   what is not used.
 - **`connection.ts`** is a thin `LspConnection` over
   `createMessageConnection(StreamMessageReader(stdout),
-  StreamMessageWriter(stdin))`, keeping LS1's behaviour where the
+StreamMessageWriter(stdin))`, keeping LS1's behaviour where the
   library's differs: a server's death fails every call waiting with
   DevHub's `LSP_GONE` (-32099) and "… before it answered `method`" (the
   library's own close leaves calls hanging and its dispose has other
@@ -4890,7 +5226,7 @@ key as a dotted path; read what follows with that.
 
 A Workspace has settings of its own, read from its folder on its machine:
 VS Code's `.vscode/settings.json` (JSON with comments and trailing commas)
-and DevHub's `.devhub/settings.toml`, merged into one tree with `.devhub`
+and DevHub's `.devhub/editor-settings.toml`, merged into one tree with `.devhub`
 winning (`model/workspaceSettings.ts`, `main/extensionHosts/workspaceSettings.ts`).
 
 - **One tree.** A dotted key (`"python.analysis.typeCheckingMode"`), a
@@ -4899,8 +5235,8 @@ winning (`model/workspaceSettings.ts`, `main/extensionHosts/workspaceSettings.ts
   too) is replaced whole by the winning file's. A language override
   (`"[python]": { … }`) is not read: servers ask by section, not by
   language; each is said in main's log. A file that cannot be read or
-  parsed is said in main's log and counts as empty, so the servers still
-  start.
+  parsed is said and stands at what it last gave (decision 24, "What
+  could not be taken"), so the servers still start.
 - **Every language server** (the settings', a part's, a package's) is
   answered from it. `workspace/configuration` answers each `section` from
   the Workspace's tree with the server's own `settings` on top (a
@@ -4912,8 +5248,8 @@ winning (`model/workspaceSettings.ts`, `main/extensionHosts/workspaceSettings.ts
   `LanguageServer.settingsChanged`). `initializationOptions` is the
   section the server names, `init_options_section` in
   `[editor.language_servers.<name>]` or `initOptionsSection` in a part's
-  `servers` entry (`""` the whole tree), with its own `init_options` (a
-  part's `initializationOptions`) on top. DevHub keeps no table of which server reads settings where: there
+  `servers` entry (`""` the whole tree), over a part's own
+  `initializationOptions`, the section's lowest layer. DevHub keeps no table of which server reads settings where: there
   are no built-in server definitions, so the person (or the extension)
   says it, as with `rust-analyzer`, `gopls` or Ruff's `settings`.
 - **What DevHub honours itself** (`extensionHost/lsp/interpreters.ts`), of
@@ -4929,13 +5265,220 @@ winning (`model/workspaceSettings.ts`, `main/extensionHosts/workspaceSettings.ts
   names it. The rest (`python.venvPath`, a Python extension's own
   interpreter discovery, `ruff.importStrategy`, `mypy-type-checker.path`,
   …) is an extension's job, through `resolveLaunch` below.
+- **Person-only keys.** These keys name a program to run
+  (`PROGRAM_SETTINGS` in `model/workspaceSettings.ts`: the three above
+  and `python.pythonPath`). A cloned repository that set one would run
+  its own program when a file of it is opened. So they are taken from a
+  Workspace's own files (`.vscode/settings.json`, `.devhub/editor-settings.toml`)
+  only when its folder is trusted (`main/agent/folderTrust.ts`: the
+  person's grant for its repository, the folder or a parent, as Settings
+  ▸ Trust lists them; nothing is asked for it). Otherwise the key is left
+  out and said as a problem of the file (`key`), and `set` refuses to
+  write it. The rule is kept in one place, the merge
+  (`workspaceSettings()`). A change of trust re-reads every Workspace
+  already read.
+- **A program in the folder.** No program in a folder or repository the
+  person has not trusted runs, by whatever layer or path it is named. It is
+  decided in one place, `FolderTrust.programsCovered`
+  (`main/agent/folderTrust.ts`), and relied on at one point: **just before
+  a host spawns a server** (`host/program`, `LanguageServer.#run`). The
+  host finds the program (an absolute path as given, or a bare name looked
+  for in `PATH`'s absolute folders only: a `.` or `./node_modules/.bin` in
+  `PATH` is skipped; a relative path is refused), asks main about that
+  absolute path and about each program its settings give the server, and
+  spawns exactly the path asked about only when main allows it, with a
+  `PATH` of absolute folders only (a server's `#!/usr/bin/env node` would
+  otherwise find the folder's `node_modules/.bin/node`), whichever of the
+  host's environment, the server's own `env` or a `resolveLaunch`'s set
+  it, and `/usr/bin:/bin` when none is left; otherwise the
+  server is failed, with why, and starting it again (`:lsp restart`) asks
+  again. No answer (main's port gone, no answer in time, a failure) is a
+  refusal, so a program that appeared, or a trust taken back, since the
+  servers were sent is refused all the same. A judgement during which
+  trust changed is made again (three times at most, then refused), and a
+  host told of a change while it waited for an answer asks again once it
+  has spawned, or once it was refused.
+  Main judges, in the frame of the place that runs it (a container's own
+  paths, taken to the machine through its binds; in a container the
+  Workspace's folder is not mounted in, every program counts as in the
+  folder, by its trust; the UI host has no folder):
+  - the program, `argv[0]`: a `settings.toml` server's, absolute or a bare
+    name found on `PATH` (the person's own choice is judged too), a
+    part's, and one a part's `resolveLaunch` gave;
+  - every other word that is an absolute path, a data path too (jdtls's
+    `-data <dir>`, a log file) and not only a program, and every word that
+    is one of the words of a part's command that named `${root}`
+    (`rooted`), found by its text wherever it stands (a `resolveLaunch`
+    may put words before it). Other words of a command a `resolveLaunch`
+    gives (`--flag=./x`, a module name) are not judged;
+  - DevHub's own words are judged only for being in the Workspace's
+    folder, not for the repository they are in (a home that is a dotfiles
+    repository holds them): the leading words of a delivered server, as
+    many as `delivered` on the wire counts (a `package`'s
+    `python -I <launcher>` three, `node <file>` two, a bare file one; `${node}`,
+    DevHub's own Node, one), each where it was sent; and a word that is
+    `${extension}` or under it (none with a `..`, which a manifest's server
+    command may not have), expanded to the extension's delivered
+    directory (`extensionWords`, by its text, wherever a `resolveLaunch`
+    puts it). A `rooted` word is never DevHub's own, nor is any word the
+    person's `args` add after the delivered ones;
+  - the value of each of these keys the server is given, from any layer
+    (the person's `editor-settings.toml` too: a relative `.venv/bin/python`
+    there would otherwise run each untrusted clone's own), as the host
+    gives it (`honouredSettings` makes each an absolute path:
+    `${workspaceFolder}` and a relative path are the folder's; another
+    `${…}` or a leading `~` is not expanded, so it names a path in the
+    folder and is judged so), and as it runs it (`programTarget`:
+    `ruff.interpreter` is the `ruff` beside it). A change of one of them
+    starts the server again, asking again.
+
+  The same is judged earlier, when a host's servers are built and sent
+  (`#gated`), to say it as a problem before anything starts: a
+  `settings.toml` server's program given as a relative path (resolved in
+  the Workspace's folder as its place names it, and sent as that absolute
+  path), each `rooted` word, and such a value among the defaults
+  (`servers[].settings`) of a part's server, which is left out (a `ui`
+  part's server: one in "the folder", relative or `${workspaceFolder}`, is
+  left out; an absolute one is judged with no folder). That is not what
+  keeps one from running; the spawn is.
+
+  Each is looked at where it runs (its machine, or its container), in one
+  run there (`programPlaces.ts`): the directory of the path as written, of
+  its real path (its links followed) and of its parent's real path (a
+  virtual environment's `python` links out, but runs with the environment
+  it is in), each the deepest that exists. One that is the Workspace's
+  folder or under it (`[ a -ef b ]`, the same file, so no spelling, case
+  or Unicode form counts) is refused while the folder is not trusted. For
+  the rest, git says which repository's work tree it is in, tracked or
+  not: one not trusted (its own grant, its top's, or a parent's) is
+  refused. That is the rest of a monorepo whose subfolder is the
+  Workspace, another clone, or a clone inside a trusted folder; the
+  Workspace's own repository, trusted, is taken. A directory in no
+  repository outside the folder is the machine's own, and taken. In a
+  container, each directory is taken to the machine through its binds and
+  judged there; one under no mount is the container's own, and taken; one
+  under a mount that is not a bind (a volume) cannot be told. While its
+  container is not open, where a program in it is cannot be told: a
+  settings read never opens it.
+
+  Git is asked as trust needs it (`folderIdentity.ts`): its messages in
+  `C`, its search across file systems, and none of `GIT_DIR`,
+  `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_CEILING_DIRECTORIES` and the
+  rest of git's repository-locating variables from DevHub's own
+  environment (`runGit` drops them for every git). Only "not a git
+  repository (or any of the parent directories)" is no repository; any
+  other failure (a `.git` that does not read, a bare repository, a
+  directory inside `.git`, a repository git will not read) cannot be told.
+  A `.git` file can name any git directory, so the one git found must
+  point back at the work tree: a `.git` directory, or a git directory
+  whose `core.worktree` names it (a submodule's, under its superproject's
+  `.git/modules`), or a linked work tree's `<common>/worktrees/<name>`
+  whose `gitdir` file names a `.git` in it (its folder compared with the
+  work tree, since a hard link of that `.git` file elsewhere is the same
+  file to `[ -ef ]`); and the folder asked about must be
+  in that work tree, and its `.git` no symbolic link (`[ -ef ]` would
+  follow one to the work tree it names, and lend its identity). One that does not (a forged `.git` file, one naming a
+  submodule's git directory from elsewhere, a `--separate-git-dir`
+  repository with no `core.worktree`, which git does not set for it)
+  cannot be told; the refusal says that
+  `git --git-dir=<its git directory> config core.worktree <the folder>`
+  lets such a repository of the folder's own be told. A submodule is its own repository: trusting its superproject
+  does not take its programs; its own grant, or a parent folder's, does.
+
+  A repository's work tree counts whether git tracks the program or not,
+  and a bare name is judged as the path it was found at, so a program the
+  person installed is refused when it sits in a work tree they have not
+  trusted: a tool installed as a clone (`pyenv`, `asdf`, `~/.nvm`),
+  Homebrew on Apple silicon (`/opt/homebrew` is its repository, `bin`
+  in its work tree), or a home directory that is a dotfiles repository.
+  Trusting it (Settings ▸ Trust, its repository or a parent folder)
+  takes it.
+
+  What cannot be looked at or told (git not there outside the folder, git
+  failing, a link that cannot be followed, an answer cut short) counts as
+  in an untrusted folder. Every value or server refused when its servers
+  are built is said as a problem (`program`) of the Workspace whose
+  servers would run it, which file set it or not; one refused at its spawn
+  is the server's failure, with why, and a problem of the Workspace
+  (`<roles> host spawn:<server>`) until it is allowed. A program refused
+  for a repository outside the Workspace's folder says which folder to
+  trust (Settings ▸ Trust, a parent folder) to run it. `settings check` of
+  one file alone judges no program, since it is in no Workspace.
+
+  Only these keys and commands are judged. A setting an extension declares
+  (`person`, `personOnly`) or a `person_only` key of `settings.toml` that
+  holds a path is not: it is person-only, so a repository cannot set it
+  while untrusted, but a relative one in the person's own file is resolved
+  by its server, not by DevHub. Nor does this gate stop a server that runs
+  the repository's code itself: `python -m` from the folder it starts in,
+  `npx`, `bundle exec` or `poetry run` as its program (which run what the
+  folder's lockfile names), rust-analyzer's `build.rs` and proc macros,
+  tsserver plugins, ESLint's config. A path says nothing of those (below).
+
+- **When trust goes** (`trustChain.ts`). Changes are followed in turn,
+  each after the last: first each host's servers are built again and sent
+  (`host/servers`: one whose command or default is now refused, or
+  allowed, is started again on what it is now) and each host asks again
+  about every server it has spawned (`host/recheck`), stopping one now
+  refused; a host that fails at it is said for its Workspace, and the
+  others are still told. Then, whatever the hosts did, every Workspace's
+  settings are read again: a value taken only because the folder was
+  trusted (a person-only key from its files), or a program value taken
+  before, that a re-read no longer takes starts that Workspace's servers
+  again on the new tree (`host/workspaceSettings` with `restart`), each
+  host first sent its servers built again under the trust now. A read
+  during which trust changed is read again; one whose trust changed each
+  of 3 times is read as untrusted, with no program named by any layer,
+  and said, until the read after the last change.
+- **Settings a repository may not choose.** A server of `settings.toml`
+  says its own person-only keys as `person_only = [...]` in its
+  `[editor.language_servers.<name>]` (an extension's server says
+  `personOnly`); a key covers everything under it. They limit what a
+  repository's settings choose; they do not make a server that builds the
+  project safe on an untrusted clone (cargo runs `build.rs` and proc
+  macros, `go list` runs what `go.mod` and the toolchain say, ESLint runs
+  its config). From each server's own settings reference, the keys with
+  which it runs a program or connects elsewhere:
+  - **rust-analyzer** (`configuration_generated.md`):
+    `rust-analyzer.cargo.buildScripts.overrideCommand`,
+    `rust-analyzer.cargo.buildScripts.useRustcWrapper`,
+    `rust-analyzer.cargo.extraArgs`, `rust-analyzer.cargo.extraEnv`,
+    `rust-analyzer.cargo.metadataExtraArgs`, `rust-analyzer.cargo.configPath`,
+    `rust-analyzer.cargo.sysroot`, `rust-analyzer.cargo.sysrootSrc`,
+    `rust-analyzer.check.command`, `rust-analyzer.check.extraArgs`,
+    `rust-analyzer.check.extraEnv`, `rust-analyzer.check.overrideCommand`,
+    `rust-analyzer.procMacro.server`, `rust-analyzer.rustfmt.extraArgs`,
+    `rust-analyzer.rustfmt.overrideCommand`,
+    `rust-analyzer.workspace.discoverConfig`, and `rust-analyzer.runnables`
+    (commands a client runs). `rust-analyzer.server.path` and
+    `server.extraEnv` are VS Code's client's; DevHub reads neither.
+  - **gopls** (`gopls/doc/settings.md`): `gopls.buildFlags` and
+    `gopls.env` (`-toolexec`, `GOFLAGS`, `GOPROXY`), and the same under
+    `gopls.build`, the name VS Code shows them by.
+  - **Pyright, basedpyright** (`docs/settings.md`): `python.pythonPath`
+    (already DevHub's own), `python.venvPath`.
+  - **lua-language-server** (its settings schema): `Lua.runtime.plugin`,
+    `Lua.runtime.pluginArgs` (a Lua file it runs), `Lua.misc.executablePath`,
+    `Lua.misc.parameters`.
+  - **terraform-ls** (`docs/SETTINGS.md`, initializationOptions only):
+    under its `init_options_section`, `terraform.path`,
+    `terraform.logFilePath`, and the deprecated `terraformExecPath`.
+  - **nimlangserver** (`ls.nim`'s `NlsConfig`): `nim.nimsuggestPath`,
+    `nim.projectMapping` (which nimsuggest runs).
+  - **deno** (vscode_deno's settings, those its language server reads):
+    `deno.unsafelyIgnoreCertificateErrors`, `deno.certificateStores`,
+    `deno.tlsCertificate` (where it connects); `deno.path`, `deno.env`,
+    `deno.envFile` and the test arguments are its VS Code client's.
+  - **tsgo, csharp-ls, clangd**: no setting of the tree runs a program;
+    clangd reads the repository's own `.clangd`, as a build does.
 - **Extensions read and write them** (`Workspace.settings`):
   `get(section?)` and `onDidChange(fn)` need `settings.read`, `set(key,
-  value)` needs `settings.write`; a part reaches its own Workspace's, and
+value)` needs `settings.write`; a part reaches its own Workspace's, and
   another's only with `workspaces`, as every Workspace member does. `set`
-  writes **only** `.devhub/settings.toml`, edited in place with
-  `tomlDocument.ts` (comments and the person's spelling kept: a key they
-  wrote as `"ruff.path"` stays that key, a new one goes into tables);
+  writes **only** `.devhub/editor-settings.toml`, edited in place with
+  `tomlDocument.ts` (comments and the person's layout kept; the dots of
+  a setting's name are its tables, as TOML says, so `ruff.path` is
+  written as `path` in `[ruff]`);
   `undefined` removes a key (left out on the wire), and `null` is refused
   (TOML has none).
   `.vscode/settings.json` is never written. Main answers both
@@ -4950,7 +5493,7 @@ winning (`model/workspaceSettings.ts`, `main/extensionHosts/workspaceSettings.ts
   (`runtime.ts`), and the Editor's own saves are not yet routed here
   ("Left").
 - **A part controls its server's launch** (`languages.resolveLaunch(server,
-  fn)`, `languages`, the part's own declared servers only, as decision
+fn)`, `languages`, the part's own declared servers only, as decision
   14's): before **each** start of a part's server, the host asks the
   broker (`lsp/part/launch`), which first starts the declaring part (its
   `activate` run, as any call starts it, the approval included), so a hook
@@ -4976,8 +5519,9 @@ winning (`model/workspaceSettings.ts`, `main/extensionHosts/workspaceSettings.ts
   its command's first word one of the package's bins and the rest with
   `${extension}` and `${root}` resolved; its source stays the part's, so
   its hooks are the part's. A `ui` part's server cannot name one.
-- **Wire** (`EXTENSION_HOST_PROTOCOL` 6). `HostConfiguration.workspaceSettings` (absent for the UI host,
-  whose servers serve every Workspace); `host/workspaceSettings`;
+- **Wire** (`EXTENSION_HOST_PROTOCOL` 6). `HostConfiguration.workspaceSettings` (for the UI host,
+  whose servers serve every Workspace, the person's layer alone since
+  decision 24); `host/workspaceSettings`;
   `LspServerConfigWire.initOptionsSection`; `lsp/part/launch`;
   `broker/workspaceSettings`; `API_MEMBERS`
   `workspace.settings.get`/`set` (call), `onDidChange` (subscribe),
@@ -5018,39 +5562,56 @@ supersedes decision 23 where they differ; the rest of it stands.
      manifest, `LspServerConfigWire.settings`): the extension's, below
      everything the person writes;
   2. `editor-settings.toml` in DevHub's settings directory, beside
-     `settings.toml` (`EDITOR_SETTINGS_FILE_NAME`; `~/.config/devhub/`,
+     `settings.toml` (`USER_SETTINGS`; `~/.config/devhub/`,
      the profile's directory for another profile, which is seeded with it
      as with `settings.toml`): the person's, for every Workspace;
   3. the Workspace's `.vscode/settings.json`;
-  4. the Workspace's `.devhub/settings.toml`.
+  4. the Workspace's `.devhub/editor-settings.toml`, named as the
+     person's file is, since it is the same kind of file (it was
+     `.devhub/settings.toml`, the name of DevHub's own file; one left at
+     that name is not read and is said, `RETIRED_LAYER_FILES`, and
+     `settings check --file` refuses it naming the new one).
 
   Main reads 2–4 (`WorkspaceSettings`, `model/workspaceSettings.ts`'s
-  `workspaceSettings({ user, vscode, devhub })`) and sends them as one
+  `workspaceSettings({ person, vscode, devhub })`, in `SETTINGS_LAYERS`'
+  order) and sends them as one
   tree; the host puts 1 under it (`LanguageServer.#settings`), so
   `workspace/configuration`, `didChangeConfiguration`, the
   `init_options_section` and DevHub's own `ruff.path` and the like are
-  all answered from the whole. `init_options` stays on top of the section,
-  as before.
+  all answered from the whole. A part's `initializationOptions` is the
+  section's lowest layer, under the tree.
+
 - **TOML, VS Code's keys.** `editor-settings.toml` is TOML like the rest
-  of DevHub's files; a key is VS Code's setting id: `"rust-analyzer.check.command"
-  = "clippy"` and `[rust-analyzer.check] command = "clippy"` are the same
-  path. Only a **top-level** key is a dotted path, as in VS Code: a key
-  inside a value is the server's own and kept whole
+  of DevHub's files, and a key there means what TOML says: VS Code's
+  setting id is written as TOML's dotted key or tables
+  (`rust-analyzer.check.command = "clippy"` and `[rust-analyzer.check]
+command = "clippy"` are the same path). A quoted `"rust-analyzer.check.command"`
+  is one key with dots in it, which names no setting: it is left out and
+  said, with the spelling that is the path. Only VS Code's JSON reads a
+  **top-level** dotted key as a path, as VS Code does; a key inside a
+  value is the server's own and kept whole in every file
   (`[deno.suggest.imports.hosts] "https://deno.land" = true`). This
-  supersedes decision 23's "every dotted key a path, at every depth", in
-  all three files; `withSetting` finds a dotted spelling at the top level
-  only, for the same reason.
+  supersedes decision 23's "every dotted key a path, at every depth";
+  `withSetting` writes a key's dots as tables. What a file gives that names no setting is
+  said, never taken quietly (`settingsTree`): a key with an empty part
+  (`"a..b"`, `""`) or a part `__proto__` is left out, a setting VS Code's
+  file gives twice (`"a.b"` and `"a": { "b" }`) takes the later one, and
+  a language override is left out (in
+  `.vscode/settings.json` as what DevHub does not read; in the two TOML
+  files as a key it does not take).
 - **Out of `settings.toml`.** `[editor.language_servers.<name>] settings`
   is refused on load (`unknown_key`, the hint naming
   `editor-settings.toml` and its spelling), never read: one fact in one
   place, and no shim. What says how a server is run stays there:
   `command`, `package`, `version`, `languages`, `root_markers`,
-  `root_required`, `disable`, `init_options_section`, and
-  **`init_options`**: it is that server's, not a section of the tree (a
-  csharp-ls's `AutomaticWorkspaceInit`); where a server's options are a
-  section of the tree (rust-analyzer's), `init_options_section` names it
-  and nothing is written twice. A settings server's
-  `LspServerConfigWire.settings` is `{}`.
+  `root_required`, `disable` and `init_options_section`. A server's
+  `initializationOptions` are a section of the tree, which
+  `init_options_section` names (rust-analyzer's is its settings section;
+  a csharp-ls's `AutomaticWorkspaceInit` is a section of its own,
+  `[csharp-ls]`): `init_options` is refused as `settings` is, the hint
+  naming that spelling, so nothing is written twice and there is one
+  place a server's options are written. A settings server's
+  `LspServerConfigWire.settings` and `initOptions` are `{}`.
 - **Watched.** `editor-settings.toml` is read on this Mac and watched as
   `settings.toml` is: its folder (and a link's target's) through
   `watchSettingsFile` (`runningSettings.ts`), which calls
@@ -5058,17 +5619,38 @@ supersedes decision 23 where they differ; the rest of it stands.
   each whose tree changed is told as a write is (`host/workspaceSettings`
   → `workspace/didChangeConfiguration`, `broker/workspaceSettings`). It is
   never written by DevHub; `workspace.settings.set` still writes
-  `.devhub/settings.toml` alone, in place, and `null` is still refused.
-- **What could not be read** (any of the three files) is said in main's
-  log, as before, and now in the log of each of the Workspace's hosts as
-  it starts (`the settings: …`), where the Editor shows it; that file
-  counts as empty.
-- **Left as it was.** A `ui` part's server (in the UI host, serving every
-  Workspace) is still given no tree: its part's defaults alone, not
-  `editor-settings.toml`.
-- **Wire** (`EXTENSION_HOST_PROTOCOL` 7): no message changes shape; the
-  meaning of `LspServerConfigWire.settings` (now under the tree) and of
-  `HostConfiguration.workspaceSettings` (now with the user layer) does.
+  `.devhub/editor-settings.toml` alone, in place, and `null` is still refused.
+- **What could not be taken** (any of the three files: one DevHub could
+  not open or parse, a key that names no setting, a person-only key of an
+  untrusted folder) is said in main's log, in the log of each of the
+  Workspace's hosts as it starts (`the settings: …`), where the Editor
+  shows it, and to the person as a standing condition, one per scope (the
+  person's file, or one Workspace: `settings-tree:<id>`, through
+  `publishCondition`), up while it holds and taken down when it is
+  mended or the Workspace closes; a broken `editor-settings.toml` is said
+  when its watch fires, whether or not a Workspace reads it. A file that
+  does not read, or a Workspace whose folder is not found on its machine,
+  stands at what each file last gave that did, as `settings.toml` does,
+  and is empty only if it never read; a file that is removed is gone.
+  Whether a folder is trusted not told counts as not trusted. A host
+  whose tree could not be read at all keeps the tree it last had, and
+  that is said (`failed`). A language override in `.vscode/settings.json`
+  is only logged: it is VS Code's file, where it is not wrong. Every read
+  of a layer's file goes through one parse (`parseLayer`, by the table's
+  `format`); `settings check` reads with it and, for `--workspace`,
+  through `WorkspaceSettings.inspect`, which says and tells nothing.
+  `--file` knows a file by its path in the folder or its own name, and a
+  draft by `--as <name>`; any other name is refused.
+- **What has no Workspace reads up to the person's layer.** A `ui` part's
+  server (in the UI host, serving every Workspace) is given the tree of
+  `editor-settings.toml` alone over its part's defaults
+  (`WorkspaceSettings.personState`, `ExtensionHostsPorts.personSettings`),
+  and is told its change (`host/workspaceSettings` to the UI host, from
+  `onDidChangePerson`), as a Workspace's servers are told theirs.
+- **Wire** (`EXTENSION_HOST_PROTOCOL` 7): `HostConfiguration.workspaceSettings`
+  is always sent; the meaning of `LspServerConfigWire.settings` (now
+  under the tree) and of `HostConfiguration.workspaceSettings` (now with
+  the user layer) changes.
 - **Tests.** `workspaceSettings.test.ts` (the three files layered; a
   top-level dotted key a path and a nested one not; `withSetting` below the
   top level; `editor-settings.toml` read, its edit told, a broken one said
@@ -5080,7 +5662,7 @@ supersedes decision 23 where they differ; the rest of it stands.
 #### As built (decision 16)
 
 - **Hosts follow the Workspace, not the page.** `ExtensionHosts.sync(open,
-  active)` (`main/extensionHosts/hosts.ts`), called from
+active)` (`main/extensionHosts/hosts.ts`), called from
   `AppController.publishLayoutState` with every open Workspace (not
   closing) and the active ones: `model.selectedWorkspaceId()` and the
   Orchestrator's Editor tab's Workspace. A Workspace opened has its hosts
@@ -5123,18 +5705,19 @@ supersedes decision 23 where they differ; the rest of it stands.
   suspended Workspace starts that part, as any call does).
 - **Measured** (Linux, VmRSS a few seconds after start, idle):
 
-  | Process | Node 22 | Electron 43 as Node |
-  | --- | --- | --- |
-  | a machine+toolchain host | 48 MB | 106 MB |
-  | a machine host / a toolchain host | 48 MB each | 106 MB each |
-  | an idle part process (`--part`, `parts.real.test.ts`) | 49 MB | — |
-  | bare `node -e` (for scale) | 37 MB | — |
+  | Process                                               | Node 22    | Electron 43 as Node |
+  | ----------------------------------------------------- | ---------- | ------------------- |
+  | a machine+toolchain host                              | 48 MB      | 106 MB              |
+  | a machine host / a toolchain host                     | 48 MB each | 106 MB each         |
+  | an idle part process (`--part`, `parts.real.test.ts`) | 49 MB      | —                   |
+  | bare `node -e` (for scale)                            | 37 MB      | —                   |
 
   The UI host is a utility process (`--ui` needs Electron's
   `parentPort`), so it was not run alone: it is the same program, ~the
   Electron row. A stop frees each part's and server's whole process (here
   49 MB per part, plus a server's own); the hosts, ~48 MB each with Node,
   stay.
+
 - **Tests.** `hosts.test.ts` (hosts with no page, ends handed later; a
   page after a page gets new hosts; closing ends them; suspend after the
   delay and not before, resume, a part that did not come back said; a host

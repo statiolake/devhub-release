@@ -3,16 +3,19 @@ import {
   escalationFrom,
   escalationState,
   isOpen,
-  isPending,
   KINDS_CHANGED_NOTE,
   PROCEED_OPTIONS,
+  kindOptions,
+  roleRule,
+  stillRaisable,
   type Escalation,
+  type EscalationKind,
+  type EscalationOrigin,
   type NewEscalation,
 } from "./escalations.js";
 import {
   BUG_OVERRIDES_NOTE,
   DONE_NOTE,
-  PROMPT_NOTE,
   answerInFile,
   premiseProblems,
   raiseEscalation,
@@ -20,6 +23,7 @@ import {
   reraiseRequest,
   type BranchHeads,
 } from "./escalationRules.js";
+import { migrateTasksV3, migrateTasksV4 } from "./taskMigration.js";
 import {
   EMPTY_TASKS,
   createTask,
@@ -55,8 +59,8 @@ function ask(
   };
 }
 
-/** One of DevHub's own, on the board. */
-function devhub(
+/** The leader's DevHub bug, on the board. */
+function leaderBug(
   taskId: number,
   patch: Partial<NewEscalation> = {},
 ): NewEscalation {
@@ -65,8 +69,7 @@ function devhub(
     title: `DevHub の不具合 on ${String(taskId)}`,
     markdown: "壊れた",
     kind: "devhub_bug",
-    origin: "devhub",
-    subject: "x",
+    origin: "leader",
     options: ["リトライ"],
     recommendation: { text: "リトライ", option: "リトライ", reversible: true },
     ...patch,
@@ -99,13 +102,13 @@ function release(file: TasksFile, id: number, branches = {}): TasksFile {
 }
 
 describe("raising one", () => {
-  it("holds a member's for the leader's screening, with its kind; DevHub's goes to the board", () => {
+  it("holds a member's for the leader's screening, with its kind; the leader's goes to the board", () => {
     const member = raise(fileWith(1), ask(1)).escalation;
     expect(escalationState(member)).toBe("screening");
     expect(member).toMatchObject({ kind: "proceed", origin: "member" });
-    const bug = raise(fileWith(1), devhub(1)).escalation;
+    const bug = raise(fileWith(1), leaderBug(1)).escalation;
     expect(escalationState(bug)).toBe("open");
-    expect(bug).toMatchObject({ kind: "devhub_bug", origin: "devhub" });
+    expect(bug).toMatchObject({ kind: "devhub_bug", origin: "leader" });
   });
 
   it("releases it as written, with its kind's buttons; only a proceed takes a premise", () => {
@@ -153,7 +156,7 @@ describe("one escalation per task", () => {
 
   it("a DevHub bug overrides: it withdraws what else is pending, and refuses a member's raise while it is", () => {
     const first = raise(fileWith(1), ask(1));
-    const bug = raise(first.file, devhub(1));
+    const bug = raise(first.file, leaderBug(1));
     expect(bug.withdrawn.map((one) => one.id)).toEqual([1]);
     expect(bug.file.escalations[0]!.withdrawn?.note).toBe(BUG_OVERRIDES_NOTE);
     expect(() => raise(bug.file, ask(1))).toThrow(
@@ -162,22 +165,6 @@ describe("one escalation per task", () => {
     expect(() =>
       raise(bug.file, { ...ask(1), kind: "done", screeningBy: undefined }),
     ).toThrow(/overrides/u);
-  });
-
-  it("a CLI's prompt stands beside a DevHub bug, and withdraws a member's pending one", () => {
-    const first = raise(fileWith(1), ask(1));
-    const prompt = raise(first.file, {
-      taskId: 1,
-      title: "権限の確認",
-      markdown: "Bash",
-      kind: "permission",
-      origin: "devhub",
-      prompt: { agentId: "w", requestId: "r1" },
-    });
-    expect(prompt.file.escalations[0]!.withdrawn?.note).toBe(PROMPT_NOTE);
-    const bug = raise(prompt.file, devhub(1));
-    expect(bug.withdrawn).toEqual([]);
-    expect(isPending(bug.file.escalations[1]!)).toBe(true);
   });
 
   it("task done's done withdraws the task's pending one", () => {
@@ -205,7 +192,7 @@ describe("raising one again (escalation reraise)", () => {
       }),
     );
     expect(() => reraiseRequest(first.file, 1, {})).toThrow(/screening/u);
-    const bug = raise(first.file, devhub(1));
+    const bug = raise(first.file, leaderBug(1));
     const again = reraiseRequest(bug.file, 1, { markdown: "変わったこと" });
     expect(again).toMatchObject({
       taskId: 1,
@@ -370,36 +357,154 @@ describe("on load: what was stored before the kinds, migrated once", () => {
     }
   });
 
-  it("drops a rule kind once held for the leader (a notice now); keeps an unknown one as a DevHub bug", () => {
-    expect(
-      escalationFrom({ ...base, origin: "devhub", kind: "stalled" }, "e"),
-    ).toBeUndefined();
-    expect(
-      escalationFrom({ ...base, byDevhub: true, rule: "gate_overdue %1" }, "e"),
-    ).toBeUndefined();
-    expect(
-      escalationFrom({ ...base, byDevhub: true, rule: "mystery thing" }, "e"),
-    ).toMatchObject({
-      kind: "devhub_bug",
-      subject: "unknown-rule mystery thing",
+  it("drops a rule kind once held for the leader (a notice now); keeps an unknown one as a DevHub bug, on the board as a row (migrateTasksV3)", () => {
+    const migrated = migrateTasksV3({
+      version: 3,
+      tasks: [],
+      escalations: [
+        { ...base, id: 1, origin: "devhub", kind: "stalled" },
+        { ...base, id: 2, byDevhub: true, rule: "gate_overdue %1" },
+        { ...base, id: 3, byDevhub: true, rule: "mystery thing" },
+        { ...base, id: 4, origin: "devhub", kind: "mystery" },
+        // Version 3 read a member's or the leader's of a kind no report
+        // is as DevHub's: so does the migration, never refusing the file.
+        { ...base, id: 5, origin: "leader", kind: "stalled" },
+        { ...base, id: 6, origin: "member", kind: "mystery" },
+      ],
     });
-    expect(
-      escalationFrom({ ...base, origin: "devhub", kind: "mystery" }, "e"),
-    ).toMatchObject({ kind: "devhub_bug", subject: "unknown-rule mystery" });
+    expect(migrated["escalations"]).toEqual([]);
+    expect(migrated["standings"]).toEqual([
+      expect.objectContaining({
+        subject: "task 1",
+        kind: "devhub_bug",
+        marks: "unknown-rule mystery thing",
+        board: 3,
+      }),
+      expect.objectContaining({
+        kind: "devhub_bug",
+        marks: "unknown-rule mystery",
+        board: 4,
+      }),
+      expect.objectContaining({
+        kind: "devhub_bug",
+        marks: "unknown-rule mystery",
+        board: 6,
+      }),
+    ]);
+    // Read as an escalation (a file of version 4), DevHub's own is no
+    // escalation, nor is a kind this DevHub does not know: never guessed.
+    expect(() =>
+      escalationFrom({ ...base, origin: "devhub", kind: "stalled" }, "e"),
+    ).toThrow(/origin "devhub" is not one/u);
+    expect(() =>
+      escalationFrom({ ...base, origin: "member", kind: "mystery" }, "e"),
+    ).toThrow(/kind "mystery" is not one/u);
   });
 
-  it("keeps the file whole: tasksFromJson drops only what it does not keep", () => {
+  it("keeps the file whole: what DevHub raised of its own leaves the escalations once, the rest reads", () => {
     const file = {
       ...fileWith(1),
+      version: 3,
       nextEscalation: 3,
       escalations: [
         { ...base, origin: "devhub", kind: "stalled" },
         { ...base, id: 2, origin: "member", class: "approval" },
       ],
     };
-    const read = tasksFromJson(JSON.parse(JSON.stringify(file)));
+    const read = tasksFromJson(
+      migrateTasksV4(
+        migrateTasksV3(
+          JSON.parse(JSON.stringify(file)) as Record<string, unknown>,
+        ),
+        0,
+      ),
+    );
     expect(read.escalations.map((one) => [one.id, one.kind])).toEqual([
       [2, "proceed"],
+    ]);
+  });
+});
+
+describe("the role table: what raising one does beside the others", () => {
+  const ROLES: readonly [EscalationKind, EscalationOrigin][] = [
+    ["proceed", "member"],
+    ["blocked_by_mechanism", "member"],
+    ["devhub_bug", "member"],
+    ["done", "member"],
+    ["proceed", "leader"],
+    ["blocked_by_mechanism", "leader"],
+    ["devhub_bug", "leader"],
+    ["done", "leader"],
+  ];
+  const request = (
+    kind: EscalationKind,
+    origin: EscalationOrigin,
+    n: number,
+  ): NewEscalation => ({
+    taskId: 1,
+    title: `x${String(n)}`,
+    markdown: "body",
+    kind,
+    origin,
+    ...(origin === "member" && kind !== "done" ? { screeningBy: "m" } : {}),
+  });
+  // The rules as docs/orchestrator.md says them ("One escalation per task").
+  const expected = (
+    other: { kind: EscalationKind; origin: EscalationOrigin },
+    made: { kind: EscalationKind; origin: EscalationOrigin },
+  ): string => {
+    if (other.kind === "devhub_bug") return "refused";
+    if (made.kind === "devhub_bug" && made.origin === "leader")
+      return BUG_OVERRIDES_NOTE;
+    if (made.kind === "done") return DONE_NOTE;
+    return "refused";
+  };
+
+  it("is the precedence, for every pair of roles", () => {
+    for (const [otherKind, otherOrigin] of ROLES)
+      for (const [kind, origin] of ROLES) {
+        const file = raiseEscalation(
+          fileWith(1),
+          request(otherKind, otherOrigin, 1),
+          1,
+        ).file;
+        let got: string;
+        try {
+          const raised = raiseEscalation(file, request(kind, origin, 2), 2);
+          got =
+            raised.withdrawn.map((one) => one.withdrawn?.note).join("|") ||
+            "kept";
+        } catch {
+          got = "refused";
+        }
+        expect(
+          got,
+          `${otherKind}/${otherOrigin} pending, ${kind}/${origin} raised`,
+        ).toBe(
+          expected({ kind: otherKind, origin: otherOrigin }, { kind, origin }),
+        );
+      }
+  });
+
+  it("gives each role its buttons, go-ahead and life on a terminal's task", () => {
+    const seen = ROLES.map(([kind, origin]) => {
+      const rule = roleRule({ kind, origin });
+      return [
+        `${kind}/${origin}`,
+        rule.raise,
+        stillRaisable({ kind, origin }),
+        kindOptions(kind)?.join("・") ?? "-",
+      ].join(" ");
+    });
+    expect(seen).toEqual([
+      "proceed/member one false すすめてよい・直してほしい",
+      "blocked_by_mechanism/member one false 済ませた・できない",
+      "devhub_bug/member one true -",
+      "done/member displaces true 完了・直してほしい",
+      "proceed/leader one false すすめてよい・直してほしい",
+      "blocked_by_mechanism/leader one false 済ませた・できない",
+      "devhub_bug/leader overrides true -",
+      "done/leader displaces true 完了・直してほしい",
     ]);
   });
 });

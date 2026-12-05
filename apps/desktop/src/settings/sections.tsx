@@ -1715,6 +1715,7 @@ export function AgentsSection({
               command: "codex",
               args: [],
               env: {},
+              secrets: {},
               presentation: "default",
               hidden: false,
               description: "",

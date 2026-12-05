@@ -147,6 +147,8 @@ export interface AgentFailureStateWire {
 	readonly code: AgentFailureWire;
 	/** A sentence about DevHub's own configuration. Never provider output. */
 	readonly detail?: string;
+	/** Following the conversation again can get past it: the pane offers Retry. */
+	readonly retryable?: true;
 }
 
 export interface AgentWire {
@@ -421,6 +423,13 @@ export type AppErrorCodeWire =
 	| "machine_timed_out"
 	/** The machine ran DevHub's command and refused it. */
 	| "machine_command_failed"
+	/**
+	 * DevHub stopped connecting to the machine until the person signs in
+	 * again: its Tailscale sign-in did not finish (`signInFailure` in
+	 * `runtime/ssh.ts`). Not the machine gone: a sign-in that goes through
+	 * opens it again.
+	 */
+	| "machine_sign_in_failed"
 	/** What was asked was cancelled before it finished. */
 	| "operation_cancelled"
 	/** A file or folder DevHub needs could not be read (`RuntimeFileError`). */
@@ -574,6 +583,8 @@ export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
 	machine_unavailable: "The machine is unavailable.",
 	machine_timed_out: "The machine did not answer in time.",
 	machine_command_failed: "The machine could not do what DevHub asked.",
+	machine_sign_in_failed:
+		"DevHub is waiting for the machine to be signed in again.",
 	operation_cancelled: "The request was cancelled.",
 	file_unreadable: "DevHub could not read a file or folder it needs.",
 	github_unavailable: "DevHub could not get this from GitHub.",
@@ -688,6 +699,12 @@ export interface AppErrorWire {
 	 * again: that would be a second notice for one failure.
 	 */
 	readonly reported?: true;
+	/**
+	 * Which publication of its notice this is (`main/shell/noticeRetries.ts`),
+	 * carried back with its Try Again: a press on an older notice of the same
+	 * identity is not a press on this one.
+	 */
+	readonly retryToken?: string;
 }
 /**
  * What the Orchestrator screen's left pane shows, as a place in Back and
@@ -863,14 +880,14 @@ export type AppIntentWire =
 			readonly type: "set_agent_meta";
 	  }
 	/**
-	 * Under the orchestrator's management, or not (`AgentWire.managed`): an
-	 * Agent row's Manage with Orchestrator and Stop Managing. Main tells the
-	 * orchestrator (`human.manage_agent`, `human.unmanage_agent`); never the
-	 * orchestrator itself.
+	 * Under the orchestrator's management (`AgentWire.managed`): an Agent
+	 * row's Manage with Orchestrator. Main tells the orchestrator
+	 * (`human.manage_agent`); never the orchestrator itself. The person
+	 * never takes one out: only DevHub does, not through the page.
 	 */
 	| {
 			readonly agentId: string;
-			readonly managed: boolean;
+			readonly managed: true;
 			readonly type: "set_agent_managed";
 	  }
 	/**
@@ -885,12 +902,13 @@ export type AppIntentWire =
 			readonly type: "set_workspace_container";
 	  }
 	/**
-	 * Under the orchestrator's management, or not (`WorkspaceWire.managed`):
-	 * the Sidebar's Manage with Orchestrator and Stop Managing.
+	 * Under the orchestrator's management (`WorkspaceWire.managed`): the
+	 * Sidebar's Manage with Orchestrator. The person never takes one out:
+	 * only DevHub does, not through the page.
 	 */
 	| {
 			readonly workspaceId: string;
-			readonly managed: boolean;
+			readonly managed: true;
 			readonly type: "set_workspace_managed";
 	  }
 	| {

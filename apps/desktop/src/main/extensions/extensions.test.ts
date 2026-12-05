@@ -16,7 +16,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { parseManifest } from "../../ipc/extensionManifest.js";
+import {
+	EXTENSION_API_VERSION,
+	parseManifest,
+} from "../../ipc/extensionManifest.js";
 import type { ExecRequest, ExecResult } from "../runtime/runtime.js";
 import {
 	checkExtensionConfig,
@@ -295,8 +298,8 @@ describe("install", () => {
 				"me/sample.devhub",
 				tag,
 			);
-		await expect(run(extensionAsset({ apiVersion: 2 }))).rejects.toThrow(
-			/extension API 2; this DevHub has 1/u,
+		await expect(run(extensionAsset({ apiVersion: 1 }))).rejects.toThrow(
+			/extension API 1, and this DevHub has API 2: it needs a release written for API 2/u,
 		);
 		await expect(
 			run(
@@ -360,7 +363,7 @@ describe("install", () => {
 				name: "review",
 				title: "R",
 				version: "1.0.0",
-				apiVersion: 1,
+				apiVersion: 2,
 				activation: ["startup"],
 				parts: { ui: { main: "dist/ui.js", capabilities: ["links"] } },
 			}),
@@ -385,7 +388,7 @@ describe("checks against the manifest", () => {
 				name: "m",
 				title: "M",
 				version: "1.0.0",
-				apiVersion: 1,
+				apiVersion: EXTENSION_API_VERSION,
 				activation: ["startup"],
 				parts: {
 					machine: {
@@ -394,52 +397,23 @@ describe("checks against the manifest", () => {
 						secrets: undefined,
 					},
 				},
-				settings: {
-					interval: { type: "integer", default: 1, description: "d" },
-					ratio: { type: "number", default: 1, description: "d" },
-					name: { type: "string", default: "", description: "d" },
-					on: { type: "boolean", default: true, description: "d" },
-				},
 			}),
 		);
 		if (!parsed.ok) throw new Error(JSON.stringify(parsed.problems));
 		return parsed.manifest;
 	})();
-	const config = (settings: Record<string, never>, extra = {}) => ({
+	const config = (extra = {}) => ({
 		version: "v1",
 		enabled: true,
-		settings,
 		secrets: {},
 		hosts: {},
 		...extra,
 	});
 
-	it("accepts each declared type and refuses the rest", () => {
-		expect(
-			checkExtensionConfig(
-				manifest,
-				config({ interval: 3, ratio: 1.5, name: "x", on: false } as never),
-			),
-		).toEqual([]);
-		const bad = checkExtensionConfig(
-			manifest,
-			config({ interval: 1.5, name: 3, on: "yes", other: 1 } as never),
-		);
-		expect(bad.map((p) => p.path)).toEqual([
-			"settings.interval",
-			"settings.name",
-			"settings.on",
-			"settings.other",
-		]);
-	});
-
 	it("refuses a secret slot the manifest does not declare, and a grant nobody declares", () => {
 		const problems = checkExtensionConfig(
 			manifest,
-			config(
-				{},
-				{ secrets: { token: "t" }, hosts: { box: ["clipboard.read"] } },
-			),
+			config({ secrets: { token: "t" }, hosts: { box: ["clipboard.read"] } }),
 		);
 		expect(problems.map((p) => p.path)).toEqual([
 			"secrets.token",
@@ -599,11 +573,9 @@ describe("readTgz", () => {
 });
 
 describe("the service the settings window asks", () => {
-	it("installs a tag, then reports it with the settings it disagrees with", async () => {
+	it("installs a tag, then reports what of its table the manifest disagrees with", async () => {
 		const { ExtensionService } = await import("./service.js");
-		const asset = extensionAsset({
-			settings: { n: { type: "integer", default: 1, description: "d" } },
-		});
+		const asset = extensionAsset({});
 		const root = join(scratch, "extensions");
 		const lock = new ExtensionLock(join(root, "lock.json"));
 		const gh: RunGh = (args) =>
@@ -627,8 +599,7 @@ describe("the service the settings window asks", () => {
 				"me/sample.devhub": {
 					version: "v1.0.0",
 					enabled: true,
-					settings: { n: 1.5 },
-					secrets: {},
+					secrets: { nope: "a-secret" },
 					hosts: {},
 				},
 			}),
@@ -637,6 +608,79 @@ describe("the service the settings window asks", () => {
 		const [row] = await service.install("me/sample.devhub", "v1.0.0");
 		expect(row?.state).toBe("installed");
 		expect(row?.available).toBe("v1.1.0");
-		expect(row?.problems[0]).toMatch(/settings\.n: "n" is an integer/u);
+		expect(row?.problems[0]).toMatch(
+			/secrets\.nope: .*declares no secret slot "nope"/u,
+		);
+	});
+});
+
+describe("an installed extension that does not run", () => {
+	it("is said once, in the log and as a notice, and as a release to wait for when its API is another", async () => {
+		const { ExtensionService } = await import("./service.js");
+		const { RunningExtensions } = await import("./running.js");
+		const asset = extensionAsset({});
+		const root = join(scratch, "extensions");
+		const lock = new ExtensionLock(join(root, "lock.json"));
+		const config = () => ({
+			"me/sample.devhub": {
+				version: "v1.0.0",
+				enabled: true,
+				secrets: {},
+				hosts: {},
+			},
+		});
+		const service = new ExtensionService({
+			root,
+			lock: () => lock,
+			gh: fakeGh({ "v1.0.0": asset }),
+			config,
+		});
+		await service.install("me/sample.devhub", "v1.0.0");
+		const directory = versionDirectory(
+			root,
+			"me/sample.devhub",
+			"v1.0.0",
+			sha256Of(asset),
+		);
+		const path = join(directory, "manifest.json");
+		const written = readFileSync(path, "utf8");
+		// As one installed under a DevHub of the API before.
+		writeFileSync(
+			path,
+			JSON.stringify({
+				...JSON.parse(written),
+				apiVersion: 1,
+				// API 1 had no `scope`: said only as the API it is written for.
+				settings: {
+					interval: { type: "integer", default: 5, description: "d" },
+				},
+			}),
+		);
+		const logged: string[] = [];
+		const said: [string, string | undefined][] = [];
+		const running = new RunningExtensions({
+			root,
+			lock: () => lock,
+			gh: fakeGh({}),
+			config,
+			approval: {} as never,
+			localId: "local",
+			log: (line) => logged.push(line),
+			said: (repository, why) => said.push([repository, why]),
+		});
+		expect(running.config().extensions).toEqual([]);
+		expect(running.config().extensions).toEqual([]);
+		const why =
+			'me/sample.devhub v1.0.0 does not run: apiVersion: "sample" is written for DevHub\'s extension API 1, and this DevHub has API 2: it needs a release written for API 2';
+		expect(said).toEqual([["me/sample.devhub", why]]);
+		expect(logged).toEqual([why]);
+		// Installing it again would not help: the row offers no Install.
+		const [row] = await service.status(false);
+		expect(row?.state).toBe("other-api");
+		expect(row?.problems).toEqual([why.replace(/^.* does not run: /u, "")]);
+		// Mended: the notice goes.
+		writeFileSync(path, written);
+		expect(running.config().extensions).toHaveLength(1);
+		expect(said.at(-1)).toEqual(["me/sample.devhub", undefined]);
 	});
 });

@@ -23,7 +23,7 @@ import type {
 } from "../model/review.js";
 import type { SideTab } from "../model/sideArea.js";
 import type { TaskState, TaskStateKind } from "../model/taskState.js";
-import type { EscalationKind } from "../model/escalations.js";
+import type { BoardKind } from "../model/escalations.js";
 import type { EditorTheme } from "../model/themes/monacoTheme.js";
 import type { ExtensionHostStateWire } from "./extensionHost.js";
 import type { ShellPalette } from "./palette.js";
@@ -492,6 +492,27 @@ export interface AppConditionWire {
 	readonly source: string;
 	/** Absent: the source retracts it. */
 	readonly summary?: string;
+	/** What happened, under the summary: a source's own words, a URL. */
+	readonly detail?: string;
+	/**
+	 * What can be done about it, as buttons on the notice. Pressing one sends
+	 * its `action` back to main with the source (`conditionAction`), and main
+	 * — which holds the fact the condition is about — carries it out; the page
+	 * holds nothing but the label.
+	 */
+	readonly actions?: readonly AppConditionActionWire[];
+	/**
+	 * Waiting on the person (a sign-in): not hidden by the notice clock, and
+	 * gone only when the source retracts it or the person puts it away.
+	 */
+	readonly stays?: boolean;
+}
+
+/** One button on a condition's notice. */
+export interface AppConditionActionWire {
+	/** The source's own name for it; main reads it, the page does not. */
+	readonly action: string;
+	readonly label: string;
 }
 
 /**
@@ -659,8 +680,17 @@ export interface AgentOrchestrationWire {
 
 /** One question to the person, and their answer. See `model/escalations.ts`. */
 export interface EscalationWire {
+	/** Its number on the board (`!N`), one count for every row of the board. */
 	readonly id: number;
-	readonly taskId: number;
+	/**
+	 * What waits on the person (docs/orchestrator.md, "The board: what waits
+	 * on the person"): a report on a task (`escalation`), a CLI's prompt
+	 * (`prompt`), or DevHub's alarm (`alarm`) — the last two rows of the
+	 * ledger, standing while their condition does.
+	 */
+	readonly source: "escalation" | "prompt" | "alarm";
+	/** The task it is about: an alarm about none (DevHub itself) has none. */
+	readonly taskId?: number;
 	readonly title: string;
 	/**
 	 * `screening`: a member's escalation waiting for the leader's screening
@@ -722,8 +752,12 @@ export interface EscalationWire {
 	};
 	/** Who raised it: a task's member, the leader (or an outside caller), DevHub. */
 	readonly origin: "member" | "leader" | "devhub";
-	/** What it is (`proceed`, `blocked_by_mechanism`, `devhub_bug`, `done`, `permission`, …). */
-	readonly kind: EscalationKind;
+	/**
+	 * What it is: a report's kind (`proceed`, `blocked_by_mechanism`,
+	 * `devhub_bug`, `done`); a prompt's (`permission`, a member's question
+	 * `member_question`); an alarm's `devhub_bug`.
+	 */
+	readonly kind: BoardKind;
 	/** What its kind is about beyond its task (a DevHub bug's own kind and subject). */
 	readonly subject?: string;
 	/** A `proceed`'s workflow step. */
@@ -939,7 +973,7 @@ export interface TaskWire {
 	 * what every view and the CLI say (`done` for a done one).
 	 */
 	readonly state: TaskStateKind;
-	/** 待機: why, in words (`suppressionWords`): `オフ`, `前が未了`, `寝かせ中`. */
+	/** 待機: why, in words (`suppressionWords`): `端末エージェント`, `オフ`, `前が未了`, `寝かせ中`, with `· 保留中の指示あり` / `· 保留中の質問あり`. */
 	readonly waitingWhy?: string;
 	/** A custom timer's scratch task (`Task.ephemeral`): never on the board. */
 	readonly ephemeral?: true;
@@ -952,13 +986,24 @@ export interface TaskWire {
 	 * %N`): `pickTaskAgent` in `model/tasks.ts`.
 	 */
 	readonly pickedAgentId?: string;
+	/**
+	 * Its instruction waits with nobody to send it to: the task's agent is a
+	 * terminal (待機, 端末エージェント), which no instruction reaches.
+	 */
+	readonly instructionHeld?: true;
+	/**
+	 * Its member's question waits queued: asked while the mode is off (the
+	 * owner's decision), given to the leader once it is on (待機 (オフ ·
+	 * 保留中の質問あり), or beside 回答待ち for the person's own escalation).
+	 */
+	readonly questionQueued?: true;
 	/** Words for its member waiting to be sent (`Task.instruction`), oldest first. */
 	readonly instruction?: readonly {
 		readonly from: "person" | "leader" | "devhub";
 		readonly text: string;
 		readonly at: number;
 	}[];
-	/** DevHub's observations about it waiting for its member (`Task.events`). */
+	/** DevHub's observations about it waiting for its member (its ledger rows to it). */
 	readonly events?: readonly {
 		readonly key: string;
 		readonly text: string;
@@ -1018,6 +1063,12 @@ export interface TaskWire {
 	 * `寝かせ中`, `担当が他の人`; absent: they do not.
 	 */
 	readonly cardsHold?: string;
+	/**
+	 * The folder a start of its member waits on the person's trust answer
+	 * for (the trust sheet is up): the start goes on once they answer.
+	 * Absent: no start of it waits on trust.
+	 */
+	readonly trustWait?: string;
 }
 
 /**
@@ -1283,6 +1334,11 @@ export interface OrchestratorBoardWire {
 	readonly agentStates: Readonly<Record<string, AgentOrchestrationWire>>;
 	/** 回答待ち: the oldest open question first. */
 	readonly answer: readonly TaskWire[];
+	/**
+	 * DevHub's alarms about no task (DevHub itself, an agent): on the board
+	 * beside the tasks, the oldest first. Absent: none.
+	 */
+	readonly devhub?: readonly EscalationWire[];
 	/** 処理中: the longest untouched first. */
 	readonly inProgress: readonly TaskWire[];
 	/** 待機 (waiting in the plan): the soonest latest finish first, then the oldest. */
@@ -2658,8 +2714,19 @@ export interface ToastsBridge extends PageBridge {
 	 * something only another page can do. So it is routed: this reaches main,
 	 * and main asks the page that owns the projection. Every other way of
 	 * doing it would be a second page reaching into the first.
+	 *
+	 * `identity` is the notice's, and `token` the publication it was drawn
+	 * from (`AppErrorWire.retryToken`): a request that failed into that
+	 * publication (an open) is asked again instead
+	 * (`main/shell/noticeRetries.ts`).
 	 */
-	retryApp(): void;
+	retryApp(identity: string, token: string | undefined): void;
+	/**
+	 * A condition's own button was pressed (`AppConditionWire.actions`). One
+	 * way: what it does is the source's, and the condition it changes comes
+	 * back as a condition.
+	 */
+	conditionAction(source: string, action: string): void;
 	openSettings(): Promise<void>;
 	/** "Open Microphone Settings" on a refused dictation: System Settings → Privacy & Security → Microphone. */
 	openMicrophoneSettings(): Promise<void>;
@@ -2991,9 +3058,10 @@ export interface TokenManagerPageBridge extends PageBridge {
 /**
  * Channel names, for every page there is.
  *
- * Requests are `invoke`/`handle`, except the eight that answer nothing and
- * cannot (`raiseFailure`, `toastsSize`, `retryApp`, `showTooltip`,
- * `hideTooltip`, `releaseTooltip`, `tooltipSize`, `tooltipPointer`); the rest
+ * Requests are `invoke`/`handle`, except the nine that answer nothing and
+ * cannot (`raiseFailure`, `toastsSize`, `retryApp`, `conditionAction`,
+ * `showTooltip`, `hideTooltip`, `releaseTooltip`, `tooltipSize`,
+ * `tooltipPointer`); the rest
  * are pushes. No
  * page reaches all of them — which page may spell which is decided by the
  * preload it was loaded with, and stated by the bridge interfaces above.
@@ -3953,6 +4021,7 @@ export const CHANNELS = {
 	pageZoomChanged: "devhub:page-zoom-changed",
 	/** "Try Again" on a notice, on its way to the page that owns the boot. */
 	retryApp: "devhub:retry-app",
+	conditionAction: "devhub:condition-action",
 	/** A page telling main that a notice has left the screen, and why. */
 	noticeRetired: "devhub:notice-retired",
 	/** The `toasts` page saying its notice listeners are in place. */

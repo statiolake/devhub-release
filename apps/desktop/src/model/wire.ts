@@ -7,6 +7,7 @@
  * contract has exactly one place to be wrong.
  */
 
+import { terminalRefusal } from "./turns.js";
 import { describeFailure, scrubSecrets } from "./describeFailure.js";
 import { metaKeyProblem, metaValueProblem } from "./agentMeta.js";
 import { modelOf } from "./agentModel.js";
@@ -1044,7 +1045,25 @@ export function domainRefusal(
   code: DomainErrorCode,
   detail?: string,
 ): NamedFailure {
-  return namedFailureAt(domainRefusalCode(code), detail);
+  return namedFailureAt(
+    domainRefusalCode(code),
+    detail ?? domainRefusalWords(code),
+  );
+}
+
+/**
+ * The words of a domain refusal whose code alone would leave the person
+ * guessing; undefined where the code says it.
+ */
+function domainRefusalWords(code: DomainErrorCode): string | undefined {
+  switch (code) {
+    case DomainErrorCode.TerminalAgentUnmanageable:
+      return terminalRefusal(
+        "Putting a terminal agent under the orchestrator's management",
+      );
+    default:
+      return undefined;
+  }
 }
 
 function domainRefusalCode(code: DomainErrorCode): AppErrorCodeWire {
@@ -1373,11 +1392,12 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
       };
     }
     case "set_agent_managed":
-      if (typeof wire.managed !== "boolean") invalid();
+      // The person only puts one under management (`AppIntentWire`).
+      if (wire.managed !== true) invalid();
       return {
         type: "set_agent_managed",
         agentId: tryParse(() => parseAgentId(wire.agentId)),
-        managed: wire.managed,
+        managed: true,
       };
     case "set_workspace_container": {
       const workspaceId = tryParse(() => parseWorkspaceId(wire.workspaceId));
@@ -1391,11 +1411,12 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
       };
     }
     case "set_workspace_managed":
-      if (typeof wire.managed !== "boolean") invalid();
+      // The person only puts one under management (`AppIntentWire`).
+      if (wire.managed !== true) invalid();
       return {
         type: "set_workspace_managed",
         workspaceId: tryParse(() => parseWorkspaceId(wire.workspaceId)),
-        managed: wire.managed,
+        managed: true,
       };
     case "set_automatic_action": {
       const actionId = wire.actionId;

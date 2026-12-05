@@ -407,6 +407,28 @@ describe("the argv the CLI would have run, as SDK options", () => {
 	});
 });
 
+describe("a leader's charter on the SDK backend", () => {
+	/**
+	 * A leader on API billing keeps its charter: the file flag is passed on to
+	 * the SDK's Claude Code as it is, which adds its text to the appended
+	 * prompt as the CLI does (`withOrchestratorSkill`).
+	 */
+	it("passes --append-system-prompt-file on, beside DevHub's appended instructions", () => {
+		const cli = claudeStructuredCommand({
+			file: "claude",
+			args: ["--append-system-prompt-file", "/charters/c.md"],
+			env: {},
+		});
+		const options = sdkOptionsFromArgv(cli.args);
+		expect(options.extraArgs).toMatchObject({
+			"append-system-prompt-file": "/charters/c.md",
+		});
+		expect(
+			(options.systemPrompt as { append: string }).append.length,
+		).toBeGreaterThan(0);
+	});
+});
+
 describe("the API key goes into the SDK's env option only", () => {
 	it("is put in env as ANTHROPIC_API_KEY, the Agent's DevHub variables kept, Claude Code's identity left to the SDK", () => {
 		const env = sdkEnvironment(

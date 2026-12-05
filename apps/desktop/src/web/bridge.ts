@@ -427,6 +427,7 @@ export function createWebBridge(options: {
       command(agentId, { kind: "instruct", subagent, text }),
     cancelLimitResume: (agentId) =>
       command(agentId, { kind: "cancel-limit-resume" }),
+    followAgain: (agentId) => command(agentId, { kind: "follow-again" }),
     interrupt: (agentId) => command(agentId, { kind: "interrupt" }),
     stopTask: (agentId, task) => command(agentId, { kind: "stop-task", task }),
     runInBackground: (agentId, call) =>

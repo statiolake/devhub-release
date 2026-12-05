@@ -36,6 +36,10 @@
  * history is part of the conversation rather than a second source beside it.
  */
 
+import {
+	profileProcess,
+	withSecretReader,
+} from "../../secrets/secretLaunch.js";
 import type { AgentProfile } from "../../../model/domain.js";
 import { OperationDeadline } from "../../terminal/command.js";
 import { CancellationToken } from "../../terminal/ports.js";
@@ -314,7 +318,7 @@ export function codexStructuredArgs(args: readonly string[]): {
 /** What a listing or a history needs of the profile: its command, as resolved on the machine. */
 export type SessionProfile = Pick<
 	AgentProfile,
-	"kind" | "command" | "args" | "env"
+	"id" | "kind" | "command" | "args" | "env" | "displayName" | "secrets"
 >;
 
 /**
@@ -1065,15 +1069,16 @@ async function opencodeCommand(
 	args: readonly string[],
 	what: string,
 ): Promise<string> {
+	const started = await profileProcess(profile, () => runtime);
 	const answer = await askMachine(
 		runtime,
 		what,
 	)({
-		argv: [profile.command, ...args],
+		argv: withSecretReader([profile.command, ...args], started.secrets),
 		cwd,
 		env: {
 			...(await runtime.environment()),
-			...Object.fromEntries(profile.env),
+			...started.env,
 		},
 		deadline: OperationDeadline.in(30_000),
 		cancel: new CancellationToken(),
@@ -2019,24 +2024,28 @@ async function listCodexSessions(
 		}),
 		...(across ? [list(3, { limit: LISTED_ACROSS })] : []),
 	];
+	const started = await profileProcess(profile, () => runtime);
 	const answer = await askMachine(
 		runtime,
 		`codex app-server did not list its threads`,
 	)({
-		argv: [
-			"/bin/sh",
-			"-c",
-			CODEX_LISTING_SCRIPT,
-			"sh",
-			across ? "2 3" : "2",
-			profile.command,
-			// A resumed Agent's snapshot ends with the thread it resumed, which
-			// app-server takes no argument for.
-			...codexStructuredArgs(profile.args).args,
-		],
+		argv: withSecretReader(
+			[
+				"/bin/sh",
+				"-c",
+				CODEX_LISTING_SCRIPT,
+				"sh",
+				across ? "2 3" : "2",
+				profile.command,
+				// A resumed Agent's snapshot ends with the thread it resumed,
+				// which app-server takes no argument for.
+				...codexStructuredArgs(profile.args).args,
+			],
+			started.secrets,
+		),
 		env: {
 			...(await runtime.environment()),
-			...Object.fromEntries(profile.env),
+			...started.env,
 		},
 		stdin: Buffer.from(
 			requests.map((each) => `${JSON.stringify(each)}\n`).join(""),

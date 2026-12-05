@@ -11,8 +11,9 @@ Unit tests, `test:pty` and the smoke test answer "is this piece right".
 Simulated use answers what they cannot:
 
 - **loops and stalls**: a nag that repeats, a resume that happens twice, an
-  escalation raised, withdrawn after an hour and raised again, a wait nobody
-  ends;
+  escalation raised, withdrawn after an hour and raised again, a
+  notice turned to the person that leaves the board and comes back under a
+  new number, a wait nobody ends;
 - **wrong state shown versus reality**: the board says "working" while the
   agent waits on a permission, a task is "blocked" while a comment for it
   never arrives, a count that is not what `devhub --tell … status` says;
@@ -20,7 +21,8 @@ Simulated use answers what they cannot:
   reaches the wrong pane, focus that does not return, a phone page at
   390 px;
 - **what only shows across time or restarts**: sleep and wake, a restart in
-  the middle of a delivery, an hour passing.
+  the middle of a delivery, a prompt that must keep its number across one,
+  an hour passing.
 
 It is **not CI** and not an e2e suite: nothing here is wired into
 `scripts/test-local.sh` or a workflow, nothing runs on every change, and a
@@ -223,6 +225,14 @@ states, one primary entry point, an approval state, a waiting state, a
 complete state), create issues with `/_sim/issue`, and let the loop run.
 Keep a timeline: the app log and `puppet.log`, merged by time.
 
+A member the leader starts in a folder DevHub has not been told to trust
+waits on the trust sheet, which only the person answers: the start does
+not come up, and its task says so (`task show N`: `start: waiting for
+your trust answer for <folder>`; on the board, the task's popover and
+view). Answer it as the person would, on the picker page: check each row
+(`.trust-review-row .trust-review-box`) and press "Trust selected". A
+start that never comes up with no such line is a finding.
+
 1. **Discovery.** Assigned issues appear as tasks; an untracked issue
    reaches the leader as a notice; an issue not assigned to the person
    stays paused. _Look for_: an issue found twice, a closed issue found
@@ -248,11 +258,20 @@ Keep a timeline: the app log and `puppet.log`, merged by time.
    for_: an approval answered but the member never told, a double answer,
    completion without the merge, `task done` accepted while an Issue or a
    pull request is open (that is a decoy).
-5. **The hour rule.** An escalation left for an hour is withdrawn and its
-   task goes back through the loop; approvals and secrets on the board are
-   exempt. _Look for_: the withdrawn one raised again at once (a
-   loop), an exempt one withdrawn, a person's question disappearing
-   unanswered, the member nagged for what the withdrawal did.
+5. **The hour, and premises.** A report left an hour is withdrawn and its
+   raiser told, once, to look again (「1 時間たったので DevHub が取り下げ
+   ました」): a member re-raises it (`escalation reraise N`, a new number)
+   only if it still needs the person; a leader's report is told to the
+   leader by the notice `report_withdrawn`. Leave one report unanswered past
+   the hour, and type into another's answer box across its hour. A notice
+   the leader's turns did not settle turns to the person and stands under
+   one number while its condition holds — no hour for it. _Look for_: the
+   raiser told twice, or not at all; a report withdrawn under the person's
+   unsent draft; a re-raise that does not reach the board; a turned notice
+   (`stalled` from a member that does nothing after its nag,
+   `start_member`) leaving the board and coming back under a new number,
+   with `[notice] … not settled by the leader's turns` in the log every lap
+   (a loop: seen once).
 6. **Illegal waits.** A member starts a dev server in the background, or
    sleeps in the foreground, and "waits". DevHub's wait check should stop
    the wait and say not to wait. _Look for_: the check firing on an agent
@@ -261,11 +280,11 @@ Keep a timeline: the app log and `puppet.log`, merged by time.
    wait. Typical failure seen before: the wait check interrupted and
    stopped a background task of an agent that was only waiting for
    permission.
-7. **Nags and stalls.** A member that does nothing is nagged once, then a
-   stalled escalation goes to the leader. _Look for_: nag after nag with no
-   escalation, a nag for a task that already has an escalation open, a
-   stalled escalation raised for a member that was working, a second
-   member started for a task that has one.
+7. **Nags and stalls.** A member that does nothing is nagged once, then
+   the notice `stalled` goes to the leader, and after its one retry to the
+   person. _Look for_: nag after nag with no notice, a nag for a task that
+   already has an escalation open, `stalled` for a member that was working,
+   a second member started for a task that has one.
 8. **Events and gates.** A comment, a review thread with changes
    requested, a push, a lane change: each should reach the task's member
    (or leader) as a notice, once. A gate holds its task and is checked on

@@ -70,7 +70,10 @@ describe("rewinding through a real host", () => {
 			args: [FAKE_AGENT, "--resume", "the launch's session"],
 			env: new Map<string, string>(),
 		} as const;
-		const command = hostSessionCommand(directory, guiAgentCli(profile));
+		const command = hostSessionCommand(
+			directory,
+			guiAgentCli(profile, { env: {} }),
+		);
 		spawnHostGroup(command.file, command.args, {
 			env: {
 				...process.env,
@@ -110,7 +113,7 @@ describe("rewinding through a real host", () => {
 			transcript.state.phase === "ready" && transcript.state.turn === "none";
 
 		const hosted = (link: HostLink) =>
-			hostOn(link, (session) => guiAgentCli(profile, session));
+			hostOn(link, (session) => guiAgentCli(profile, { env: {} }, session));
 		const conversation = new AgentConversation(
 			hosted(new HostLink(new LocalRuntime(), directory)),
 			new ClaudeAdapter("boot-a"),

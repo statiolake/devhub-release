@@ -23,6 +23,7 @@
 
 import { NO_META, withMeta, type AgentMeta } from "./agentMeta.js";
 import { modelOf, modelProblem } from "./agentModel.js";
+import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import {
   copyFile,
@@ -48,6 +49,10 @@ import {
   isCanonicalUuid,
   isEnvironmentName,
   isSlug,
+  isSecretName,
+  plaintextSecrets,
+  SECRET_ARGUMENT_VARIABLES,
+  secretRuleSentence,
   DomainError,
   validDisplayName,
   Workspace,
@@ -63,6 +68,7 @@ import {
   type AgentStatus,
   type UnreadReason,
   type RuntimeHealth,
+  type RuntimeId,
   type WorkspaceLocation,
 } from "./domain.js";
 import {
@@ -484,6 +490,11 @@ export interface AgentStateRecord {
   profile_command?: string;
   profile_args?: string[];
   profile_env?: Record<string, string>;
+  /**
+   * The snapshot's `secrets`: each variable's name in DevHub's secret store,
+   * never a value (`AgentProfile.secrets`). Written only when there is one.
+   */
+  profile_secrets?: Record<string, string>;
   /** The snapshot's default presentation, as it was at launch. */
   profile_presentation?: AgentPresentation;
   /** The model its start chose over its profile's (`AgentProfile.chosenModel`). */
@@ -1379,6 +1390,12 @@ function launchProfile(
     record.profile_env !== undefined
       ? new Map(Object.entries(record.profile_env))
       : fallback?.env;
+  // A snapshot that has its env has its secrets too (none, when not written);
+  // one from before snapshots carried either takes both from the profile.
+  const secrets =
+    record.profile_env !== undefined
+      ? new Map(Object.entries(record.profile_secrets ?? {}))
+      : (fallback?.secrets ?? new Map<string, string>());
   const presentation = record.profile_presentation ?? fallback?.presentation;
   if (
     kind === undefined ||
@@ -1400,8 +1417,338 @@ function launchProfile(
       env,
       presentation,
       record.profile_chosen_model,
+      secrets,
     ),
   );
+}
+
+/**
+ * What of an Agent's launch snapshot (`profile_env`, `profile_args`) gives a
+ * key as plain text, by the rule a profile is refused by (`plaintextSecrets`:
+ * an empty value takes an inherited key away, and is no key).
+ */
+function snapshotPlaintext(
+  record: AgentStateRecord,
+): ReturnType<typeof plaintextSecrets> {
+  return plaintextSecrets({
+    env: Object.entries(record.profile_env ?? {}),
+    args: record.profile_args ?? [],
+  });
+}
+
+/**
+ * Whether a record still gives a key as plain text: one whose key could not
+ * be moved into the secret store at this start (`startState`). It is held:
+ * not brought back, its session and host files left as they are, and the
+ * record kept in the file as it was, key and all, until a later start moves
+ * the key.
+ */
+export function heldSnapshot(record: AgentStateRecord): boolean {
+  const found = snapshotPlaintext(record);
+  return found.variables.length > 0 || found.arguments.length > 0;
+}
+
+/** The ids of the Agents `state` holds (`heldSnapshot`). */
+export function heldAgentIds(state: PersistedAppState): string[] {
+  return state.workspaces.flatMap((workspace) =>
+    workspace.agents.filter(heldSnapshot).map((agent) => agent.agent_id),
+  );
+}
+
+/** As much of DevHub's secret store as moving a snapshot's key takes. */
+export interface SnapshotKeyStore {
+  /** `Keychain` or `file`, for the notice. */
+  readonly label: string;
+  set(name: string, value: string): Promise<void>;
+}
+
+/**
+ * The name in the secret store a snapshot's key is moved to: the Agent's
+ * own, so it never takes the place of a secret the person keeps under a name
+ * of theirs, and the same at every start, so a move that stopped half way is
+ * made again in place. `what` is the variable; one too long for a secret's
+ * name is shortened to a digest.
+ */
+export function snapshotSecretName(agentId: string, what: string): string {
+  const base = `agent-${agentId}`.toLowerCase();
+  const plain = `${base}.${what.toLowerCase()}`;
+  if (isSecretName(plain)) return plain;
+  const digest = createHash("sha256").update(what).digest("hex").slice(0, 16);
+  return `${base}.${digest}`;
+}
+
+/**
+ * Where a key given as an argument no variable takes is kept
+ * (`SECRET_ARGUMENT_VARIABLES`): `arg-` and the flag, so it is never the
+ * name of a variable's (`TOKEN` and `--token`).
+ */
+export function snapshotArgumentSecretName(
+  agentId: string,
+  flag: string,
+): string {
+  return `agent-${agentId}.arg-${flag.replace(/^-+/u, "")}`.toLowerCase();
+}
+
+/** A name `snapshotSecretName` or `snapshotArgumentSecretName` gives. */
+const SNAPSHOT_SECRET = /^agent-[0-9a-f-]{36}\.(arg-)?/u;
+
+/** One Agent whose snapshot gave a key as plain text, in words for a notice. */
+export interface SnapshotKeyAgent {
+  readonly agentId: string;
+  readonly name: string;
+  /** The machine its session is on: its Workspace's. */
+  readonly machine: RuntimeId;
+  /** What gave it: `env OPENAI_API_KEY`, `the argument --api-key`. */
+  readonly given: readonly string[];
+}
+
+/** What `startState` did with the keys the snapshots gave. */
+export interface SnapshotKeyReport {
+  /**
+   * Moved into the store, each with the names it is kept under there, and
+   * of those the ones nothing reads (`unread`: an argument no variable
+   * takes, `snapshotArgumentSecretName`).
+   */
+  readonly moved: readonly (SnapshotKeyAgent & {
+    readonly names: readonly string[];
+    readonly unread: readonly string[];
+  })[];
+  /** Not moved (`heldSnapshot`), with why: never the value. */
+  readonly held: readonly (SnapshotKeyAgent & { readonly reason: string })[];
+}
+
+/**
+ * Move every key an Agent's snapshot gives as plain text into the secret
+ * store, and the snapshot over to name it there.
+ *
+ * A DevHub from before secrets wrote a profile's key into `state.json` with
+ * the rest of its env. Each such key is written to the store under the
+ * Agent's own name first; only once every one of an Agent's keys is there is
+ * its record changed:
+ *
+ * - a variable leaves `profile_env` for `profile_secrets`, which its launches
+ *   read it from as a profile's secrets;
+ * - an argument that gave one is taken out of `profile_args`; where its CLI
+ *   documents a variable for it (`SECRET_ARGUMENT_VARIABLES`) that the
+ *   snapshot does not set already, the key goes to `profile_secrets` under
+ *   that variable, and a restart has it; else it is kept in the store all the
+ *   same (it may be the only copy), and nothing reads it (`unread`).
+ *
+ * One the store would not take leaves its record as it was (`heldSnapshot`);
+ * a key of it already written is written again, under the same name, by the
+ * next start's try. Nothing else in a state file holds a profile's env (a
+ * closed Agent's record names only its profile).
+ */
+async function moveSnapshotKeys(
+  state: PersistedAppState,
+  keys: SnapshotKeyStore | undefined,
+): Promise<SnapshotKeyReport> {
+  const moved: (SnapshotKeyAgent & { names: string[]; unread: string[] })[] =
+    [];
+  const held: (SnapshotKeyAgent & { reason: string })[] = [];
+  for (const workspace of state.workspaces) {
+    for (const record of workspace.agents) {
+      const found = snapshotPlaintext(record);
+      if (found.variables.length === 0 && found.arguments.length === 0)
+        continue;
+      const agent: SnapshotKeyAgent = {
+        agentId: record.agent_id,
+        machine:
+          workspace.location?.kind === "ssh"
+            ? `ssh:${workspace.location.host}`
+            : "local",
+        name:
+          record.temporary_name ??
+          record.profile_display_name ??
+          record.profile_id,
+        given: [
+          ...found.variables.map((name) => `env ${name}`),
+          ...found.arguments.map((each) => `the argument ${each.flag}`),
+        ],
+      };
+      const env = record.profile_env ?? {};
+      const taken = new Set([
+        ...Object.keys(env),
+        ...Object.keys(record.profile_secrets ?? {}),
+      ]);
+      const writes: {
+        variable: string | undefined;
+        name: string;
+        value: string;
+      }[] = found.variables.map((variable) => ({
+        variable,
+        name: snapshotSecretName(record.agent_id, variable),
+        value: env[variable]!,
+      }));
+      for (const each of found.arguments) {
+        if (each.value === undefined || each.value === "") continue;
+        // A snapshot without its own env takes its profile's, secrets and
+        // all (`launchProfile`): it has no secrets of its own to name one in.
+        const variable =
+          record.profile_kind === undefined || record.profile_env === undefined
+            ? undefined
+            : SECRET_ARGUMENT_VARIABLES[record.profile_kind]?.[each.flag];
+        if (variable !== undefined && !taken.has(variable)) {
+          taken.add(variable);
+          writes.push({
+            variable,
+            name: snapshotSecretName(record.agent_id, variable),
+            value: each.value,
+          });
+        } else {
+          writes.push({
+            variable: undefined,
+            name: snapshotArgumentSecretName(record.agent_id, each.flag),
+            value: each.value,
+          });
+        }
+      }
+      try {
+        if (keys === undefined)
+          throw new Error("this DevHub has no secret store");
+        for (const write of writes) await keys.set(write.name, write.value);
+      } catch (error: unknown) {
+        // The message of the store's own refusal: a name, a size, a path,
+        // never what was given to it.
+        held.push({
+          ...agent,
+          reason: error instanceof Error ? error.message : String(error),
+        });
+        continue;
+      }
+      const nextEnv = { ...env };
+      const secrets = { ...record.profile_secrets };
+      for (const write of writes) {
+        if (write.variable === undefined) continue;
+        delete nextEnv[write.variable];
+        secrets[write.variable] = write.name;
+      }
+      if (record.profile_env !== undefined) record.profile_env = nextEnv;
+      if (Object.keys(secrets).length > 0) record.profile_secrets = secrets;
+      if (record.profile_args !== undefined) {
+        const drop = new Set<number>();
+        for (const each of found.arguments) {
+          drop.add(each.at);
+          if (!each.joined) drop.add(each.at - 1);
+        }
+        record.profile_args = record.profile_args.filter(
+          (_, index) => !drop.has(index),
+        );
+      }
+      moved.push({
+        ...agent,
+        names: writes.map((write) => write.name),
+        unread: writes
+          .filter((write) => write.variable === undefined)
+          .map((write) => write.name),
+      });
+    }
+  }
+  return { moved, held };
+}
+
+/**
+ * A run's first write of its state, `markStarting` included, with every key
+ * an Agent's snapshot gives as plain text moved into the secret store first
+ * (`moveSnapshotKeys`). The file is written twice when one is moved: the
+ * store keeps the file it replaces as `.bak`, so the second write is what
+ * leaves no copy holding the key. A file with none is written once, as
+ * before, and a second start of a moved file finds none.
+ */
+export async function startState(
+  store: Pick<JsonStateStore, "saveState">,
+  state: PersistedAppState,
+  keys: SnapshotKeyStore | undefined,
+): Promise<SnapshotKeyReport> {
+  const report = await moveSnapshotKeys(state, keys);
+  markStarting(state);
+  await store.saveState(state);
+  if (report.moved.length > 0) await store.saveState(state);
+  return report;
+}
+
+/**
+ * What the person (and the log) is told of the keys `startState` moved, in
+ * one sentence each, for the one notice a start's migration has.
+ */
+export function movedKeysNotice(
+  moved: SnapshotKeyReport["moved"],
+  label: string,
+): string | undefined {
+  if (moved.length === 0) return undefined;
+  const each = moved.map(
+    (agent) =>
+      `The Agent ${agent.name} was started with a key as plain text (${agent.given.join(", ")}); DevHub moved it into its secret store (${label}: ${agent.names.join(", ")}).${agent.unread.length === 0 ? "" : ` An argument that gave a key is taken out of its arguments, and nothing reads ${agent.unread.join(", ")}: a restart of it starts without that key.`}`,
+  );
+  return `${each.join(" ")} DevHub took ${moved.length === 1 ? "the key" : "the keys"} out of its state file and its backup; the Agents are back as they were. ${secretRuleSentence()}`;
+}
+
+/** The standing notice of an Agent `startState` held (`heldSnapshot`). */
+export function heldKeyNotice(
+  agent: SnapshotKeyReport["held"][number],
+  how: {
+    /** Its tmux session's name. */
+    readonly session: string;
+    /** Its machine (`agent.machine`), as the person knows it. */
+    readonly where: string;
+  },
+): string {
+  return `DevHub could not move the key the Agent ${agent.name} was started with as plain text (${agent.given.join(", ")}) into its secret store: ${agent.reason}. So it did not bring the Agent back, and the key stays in DevHub's state file; DevHub tries again at each start. Its session, ${how.session} on ${how.where}, is not closed by DevHub's sweep, but a change of the terminal socket ends it. Closing its Workspace discards this Agent and the record of its key.`;
+}
+
+/** What is said when a held Agent's record goes with its Workspace. */
+export function droppedHeldNotice(agentIds: readonly string[]): string {
+  return `${agentIds.length === 1 ? `The Agent ${agentIds[0]!}` : `The Agents ${agentIds.join(", ")}`}, which DevHub held for a key it could not move into its secret store, went with ${agentIds.length === 1 ? "its Workspace" : "their Workspaces"}: DevHub no longer keeps ${agentIds.length === 1 ? "it or the record of its key" : "them or the records of their keys"}.`;
+}
+
+/**
+ * The held Agents (`heldSnapshot`) of `before` that `after` no longer has:
+ * a save that left them out (their Workspace is gone).
+ */
+export function droppedHeldAgents(
+  before: PersistedAppState,
+  after: PersistedAppState,
+): string[] {
+  const kept = new Set(heldAgentIds(after));
+  return heldAgentIds(before).filter((id) => !kept.has(id));
+}
+
+/**
+ * What of the store's names `snapshotSecretName` gave is no longer wanted:
+ * - `remove`: a variable's, no snapshot (`profile_secrets` in `state`) or
+ *   profile (`referenced`) names any more: its Agent is gone, or was held
+ *   when it was written (the next try writes it again);
+ * - `unread`: an argument's no variable takes (`snapshotArgumentSecretName`),
+ *   named by nothing, of an Agent not held: kept, as it may be the only copy
+ *   of the key, until the person names it in a profile or deletes it.
+ * "Named by nothing" is the test, not whether its Agent is there.
+ */
+export function snapshotSecretsToSweep(
+  names: readonly string[],
+  state: PersistedAppState,
+  referenced: Iterable<string>,
+): { readonly remove: string[]; readonly unread: string[] } {
+  const named = new Set<string>(referenced);
+  for (const workspace of state.workspaces)
+    for (const agent of workspace.agents)
+      for (const name of Object.values(agent.profile_secrets ?? {}))
+        named.add(name);
+  const held = new Set(heldAgentIds(state).map((id) => id.toLowerCase()));
+  const remove: string[] = [];
+  const unread: string[] = [];
+  for (const name of names) {
+    const match = SNAPSHOT_SECRET.exec(name);
+    if (match === null || named.has(name)) continue;
+    if (match[1] === undefined) remove.push(name);
+    else if (!held.has(name.slice("agent-".length, "agent-".length + 36)))
+      unread.push(name);
+  }
+  return { remove, unread };
+}
+
+/** The standing notice of a key `snapshotSecretsToSweep` finds `unread`. */
+export function unreadKeyNotice(name: string): string {
+  return `DevHub's secret store keeps ${name}: a key an earlier DevHub gave an Agent as an argument, which no variable of its CLI is known to take, so nothing reads it and a restart of that Agent starts without the key. Name it in a profile's secrets in settings.toml (secrets = { <VARIABLE> = "${name}" }), or delete it: devhub --tell secrets delete ${name}`;
 }
 
 /**
@@ -1490,6 +1837,8 @@ export function hydrateModel(
     });
 
     for (const agentRecord of record.agents) {
+      // Held (`heldSnapshot`): not brought back while its key is in the file.
+      if (heldSnapshot(agentRecord)) continue;
       const configured = profileById.get(agentRecord.profile_id);
       const profile = launchProfile(agentRecord, configured);
       // A status that says it is moving is a reading from before the
@@ -1535,7 +1884,13 @@ export function hydrateModel(
       workspace.setManaged(workspace !== scratch);
     }
 
-    if (record.last_agent_id !== undefined) {
+    if (
+      record.last_agent_id !== undefined &&
+      !record.agents.some(
+        (agent) =>
+          agent.agent_id === record.last_agent_id && heldSnapshot(agent),
+      )
+    ) {
       const lastAgentId = record.last_agent_id;
       refuseRecord(`${where}'s last agent`, () => {
         model.restoreLastAgent(id, parseAgentId(lastAgentId));
@@ -1627,7 +1982,10 @@ export function restoreNavigation(
     liveAgentIds ??
     new Set(
       state.workspaces.flatMap((workspace) =>
-        workspace.agents.map((agent) => agent.agent_id),
+        workspace.agents
+          // One held out of the model (`heldSnapshot`) is not there to open.
+          .filter((agent) => !heldSnapshot(agent))
+          .map((agent) => agent.agent_id),
       ),
     );
   const scratch: NavigationRestore = { context: undefined, changed: true };
@@ -1695,6 +2053,9 @@ export function stateFromSnapshot(
         profile_command: agent.profile.command,
         profile_args: [...agent.profile.args],
         profile_env: Object.fromEntries(agent.profile.env),
+        ...(agent.profile.secrets.size === 0
+          ? {}
+          : { profile_secrets: Object.fromEntries(agent.profile.secrets) }),
         profile_presentation: agent.profile.presentation,
         ...(agent.profile.chosenModel === undefined
           ? {}
@@ -1757,6 +2118,16 @@ export function applySnapshot(
       if (!previousAgent) continue;
       agent.provider_mapping = previousAgent.provider_mapping;
     }
+    // An Agent held out of the model (`heldSnapshot`) keeps its record, key
+    // and all, until a start moves its key: the model has no row to write
+    // it from.
+    workspace.agents.push(
+      ...previous.agents.filter(
+        (agent) =>
+          heldSnapshot(agent) &&
+          !workspace.agents.some((one) => one.agent_id === agent.agent_id),
+      ),
+    );
   }
   const next: PersistedAppState = {
     ...state,
@@ -2188,6 +2559,9 @@ function decodeAgentRecord(where: string, value: unknown): AgentStateRecord {
     ),
     profile_env: decodeOptional(object["profile_env"], (entry) =>
       decodeStringMap(at("profile_env"), entry),
+    ),
+    profile_secrets: decodeOptional(object["profile_secrets"], (entry) =>
+      decodeStringMap(at("profile_secrets"), entry),
     ),
     profile_presentation: decodeOptional(
       object["profile_presentation"],

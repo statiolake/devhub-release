@@ -935,6 +935,23 @@ describe("the background usage readers", () => {
 		expect(h.reports).toEqual([]);
 	});
 
+	it("start nothing for a profile that gives a key as plain text, and leave saying it to the settings' standing notice", async () => {
+		const h = harness({
+			profiles: [
+				{ ...profile("codex"), env: { OPENAI_API_KEY: "sk-in-settings" } },
+			],
+			answers: { codex: codex("chatgpt") },
+		});
+		await vi.waitFor(() => expect(h.problems).toHaveLength(1));
+		h.next();
+		await vi.waitFor(() => expect(h.problems).toHaveLength(2));
+		h.readers.stop();
+		expect(h.processes).toEqual([]);
+		expect(h.reports).toEqual([]);
+		expect(h.problems[0]!.text).toContain("OPENAI_API_KEY");
+		expect(JSON.stringify(h.problems)).not.toContain("sk-in-settings");
+	});
+
 	it("say a process that stops once, and read again with a new process at the next tick", async () => {
 		let healthy = false;
 		const h = harness({

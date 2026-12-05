@@ -225,6 +225,24 @@ export async function toolchainFor(workspace: {
 }
 
 /**
+ * A Workspace's toolchain if it is open now, without opening it
+ * (`ContainerToolchains.held`): the machine's runtime with no container;
+ * `undefined` when its container's toolchain is not open.
+ */
+export async function heldToolchainFor(workspace: {
+	readonly location: WorkspaceLocation;
+	readonly container?: ContainerAttachment | undefined;
+}): Promise<ToolchainRuntime | undefined> {
+	const machine = machineRuntimeFor(workspace.location);
+	if (workspace.container === undefined) return machine;
+	return CONTAINERS.held({
+		machine,
+		folder: workspace.location.path,
+		attachment: workspace.container,
+	});
+}
+
+/**
  * `docker` on a Workspace's machine, for listing the containers that could be
  * attached to it (`main/shell/containers.ts`). Resolved and held as a
  * container toolchain's is.

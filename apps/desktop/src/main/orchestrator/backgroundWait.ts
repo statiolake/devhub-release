@@ -25,8 +25,8 @@
  * the background work now and end the pass, the work goes to an agent.
  * `BACKGROUND_WAIT_MS` after that nudge, still (or again) in `background`,
  * and DevHub ends the pass itself: a handler is closed as if its turn ended
- * (its last message its summary, its slot freed, and the service's ladder —
- * one retry, then the rule-based escalation — when nothing moved); the
+ * (its last message its summary, its slot freed; the loop then reads the
+ * task afresh); the
  * router or reviewer has its background tasks stopped and its turn
  * interrupted. One nudge per wait: the wait ends only when the session goes
  * `idle` (its background work over) or away.

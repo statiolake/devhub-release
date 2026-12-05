@@ -140,6 +140,11 @@ function identify(
 	return Promise.resolve({ kind: "none", reason: "not-a-repository" });
 }
 
+/** No test here asks where a program is (`programsCovered.test.ts` does). */
+function unasked(): Promise<never> {
+	return Promise.reject(new Error("no work tree is asked in these tests"));
+}
+
 const CLAUDE = { cli: "claude", partial: true } as const;
 const CURSOR = { cli: "cursor", partial: false } as const;
 
@@ -223,6 +228,7 @@ describe("FolderTrust", () => {
 				return Promise.resolve(request.items.map((item) => answer(item)));
 			},
 			identify,
+			workTree: unasked,
 			probe: () => probeOf(world),
 			now: () => new Date("2026-11-30T09:00:00.000Z"),
 		}).trust;
@@ -257,6 +263,16 @@ describe("FolderTrust", () => {
 			realFolder: "/work/app",
 			ancestors: ["/work"],
 		});
+	});
+
+	it("says whether a folder is trusted without asking (a Workspace's settings read it)", async () => {
+		const runtime = machineWith(new Map());
+		const trust = load();
+		expect(await trust.trusted(runtime, "local", "/work/app")).toBe(false);
+		await trust.check(runtime, "local", "/work/app", "x", CLAUDE);
+		expect(await trust.trusted(runtime, "local", "/work/app/sub")).toBe(true);
+		expect(await trust.trusted(runtime, "local", "/work/other")).toBe(false);
+		expect(requests).toHaveLength(1);
 	});
 
 	it("covers the repository's committed subfolders and its worktrees, and nothing else", async () => {
@@ -429,6 +445,7 @@ describe("FolderTrust", () => {
 					return Promise.resolve(request.items.map(() => ({ trusted: true })));
 				},
 				identify,
+				workTree: unasked,
 				probe: () => ({
 					...probe,
 					npm: () => {
@@ -883,6 +900,7 @@ describe("FolderTrust", () => {
 			const loaded = FolderTrust.load(file(), {
 				ask: () => Promise.resolve([]),
 				identify,
+				workTree: unasked,
 				probe: () => probeOf(world),
 			});
 			expect(loaded.refused).toMatch(/moved to .*\.corrupt/);

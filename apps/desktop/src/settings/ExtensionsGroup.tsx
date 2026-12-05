@@ -20,6 +20,7 @@ const STATE_WORDS: Readonly<Record<ExtensionStatusWire["state"], string>> = {
   installed: "installed",
   "not-installed": "not installed",
   damaged: "damaged",
+  "other-api": "written for another extension API (needs a new release)",
 };
 
 function reasonOf(error: unknown): string {

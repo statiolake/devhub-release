@@ -74,7 +74,7 @@ export interface ExtensionServicesPorts {
 	writeClipboard(text: string): void;
 	readClipboard(): string;
 	openExternal(url: string): Promise<void>;
-	/** The Workspaces' settings (decision 23): read, and written to `.devhub/settings.toml`. */
+	/** The Workspaces' settings (decision 23): read, and written to the layer DevHub writes (`WRITTEN_LAYER`). */
 	readonly settings: {
 		get(workspace: string, section: string | undefined): Promise<JsonValue>;
 		set(

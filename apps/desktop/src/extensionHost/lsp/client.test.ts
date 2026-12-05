@@ -6,6 +6,7 @@
  */
 
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -30,9 +31,15 @@ import {
   type RpcMessage,
   type RpcNotifications,
 } from "../../ipc/extensionHost.js";
-import { LspClient, rootOf } from "./client.js";
+import { LspClient, rootOf, type LspClientOptions } from "./client.js";
 import { pathToUri } from "./convert.js";
-import { NEVER_CONGESTED, resolveProgram, type Outbound } from "./server.js";
+import {
+  absolutePath,
+  FALLBACK_PATH,
+  NEVER_CONGESTED,
+  resolveProgram,
+  type Outbound,
+} from "./server.js";
 import { WriteGate } from "./writeGate.js";
 
 const FAKE = fileURLToPath(new URL("fixtures/fakeServer.mjs", import.meta.url));
@@ -113,6 +120,7 @@ function setup(
   options: {
     env?: NodeJS.ProcessEnv;
     outbound?: Outbound;
+    checkProgram?: LspClientOptions["checkProgram"];
   } = {},
 ) {
   const logs: string[] = [];
@@ -122,6 +130,7 @@ function setup(
     now: () => 0,
     env: options.env ?? process.env,
     log: (level, text) => logs.push(`${level}: ${text}`),
+    checkProgram: options.checkProgram ?? (async () => undefined),
   });
   clients.push(client);
   const { a, b } = pair();
@@ -196,6 +205,7 @@ describe("the LSP client", () => {
       folder: dir,
       servers: [fakeConfig(record)],
       mounts: null,
+      workspaceSettings: {},
     });
     expect((await page.request("lsp/servers", null)).servers).toEqual([
       { name: "fake", languages: ["rust"], state: "idle" },
@@ -443,6 +453,7 @@ describe("the LSP client", () => {
       folder: dir,
       servers: [fakeConfig(record)],
       mounts: null,
+      workspaceSettings: {},
     });
     page.notify("doc/open", {
       doc: 7,
@@ -488,6 +499,7 @@ describe("the LSP client", () => {
       folder: dir,
       servers: [fakeConfig(record)],
       mounts: null,
+      workspaceSettings: {},
     });
     page.notify("doc/open", {
       doc: 1,
@@ -554,6 +566,7 @@ describe("the LSP client", () => {
       folder: dir,
       servers: [fakeConfig(record)],
       mounts: null,
+      workspaceSettings: {},
     });
     page.notify("doc/open", {
       doc: 1,
@@ -638,6 +651,7 @@ describe("the LSP client", () => {
       folder: dir,
       servers: [fakeConfig(record)],
       mounts: null,
+      workspaceSettings: {},
     });
     page.notify("doc/open", {
       doc: 1,
@@ -728,6 +742,7 @@ describe("the LSP client", () => {
         folder: machine,
         servers: [fakeConfig(container.record)],
         mounts: [{ type: "bind", source: machine, destination: container.dir }],
+        workspaceSettings: {},
       },
       { env: { ...process.env, FAKE_DEFINITION_URI: pathToUri(outside) } },
     );
@@ -801,6 +816,7 @@ describe("the LSP client", () => {
       folder: dir,
       servers: [fakeConfig(record)],
       mounts: null,
+      workspaceSettings: {},
     });
     page.notify("doc/open", {
       doc: 1,
@@ -861,6 +877,7 @@ describe("the LSP client", () => {
       folder: dir,
       servers: [fakeConfig(record, { command: [node, FAKE, record] })],
       mounts: null,
+      workspaceSettings: {},
     });
     page.notify("doc/open", {
       doc: 1,
@@ -887,6 +904,7 @@ describe("the LSP client", () => {
       folder: dir,
       servers: [fakeConfig(record)],
       mounts: null,
+      workspaceSettings: {},
     });
     page.notify("doc/open", {
       doc: 1,
@@ -921,6 +939,7 @@ describe("the LSP client", () => {
         folder: dir,
         servers: [fakeConfig("", { command: ["no-such-language-server"] })],
         mounts: null,
+        workspaceSettings: {},
       },
       { env: { PATH: "/nowhere/a:/nowhere/b" } },
     );
@@ -945,11 +964,274 @@ describe("the LSP client", () => {
           "fake: no-such-language-server was not found on PATH (searched /nowhere/a, /nowhere/b)",
       });
   });
+  it("asks again, once spawned, when trust changed while it was asked", async () => {
+    const { dir, file, record } = project();
+    const answers: ((refused: string | undefined) => void)[] = [];
+    const { page, client } = setup(
+      {
+        folder: dir,
+        servers: [fakeConfig(record)],
+        mounts: null,
+        workspaceSettings: {},
+      },
+      {
+        checkProgram: () =>
+          new Promise((resolve) => {
+            answers.push(resolve);
+          }),
+      },
+    );
+    page.notify("doc/open", {
+      doc: 1,
+      file: { on: "machine", path: file },
+      language: "rust",
+      version: 1,
+      text: "x\n",
+      eol: "\n",
+    });
+    await expect.poll(() => answers.length, SLOW).toBe(1);
+    // The change comes while main's answer is on its way.
+    client.recheck();
+    answers[0]!(undefined);
+    await expect.poll(() => answers.length, SLOW).toBe(2);
+    answers[1]!("its folder's trust was taken back");
+    await expect
+      .poll(
+        async () =>
+          (await page.request("lsp/info", null)).instances[0]?.message,
+        SLOW,
+      )
+      .toBe(
+        "fake is stopped: its folder's trust was taken back (starting it again, :lsp restart, asks again)",
+      );
+  });
+
+  it("asks again when it was refused under a trust that changed while it was asked", async () => {
+    const { dir, file, record } = project();
+    const answers: ((refused: string | undefined) => void)[] = [];
+    const { page, client } = setup(
+      {
+        folder: dir,
+        servers: [fakeConfig(record)],
+        mounts: null,
+        workspaceSettings: {},
+      },
+      {
+        checkProgram: () =>
+          new Promise((resolve) => {
+            answers.push(resolve);
+          }),
+      },
+    );
+    page.notify("doc/open", {
+      doc: 1,
+      file: { on: "machine", path: file },
+      language: "rust",
+      version: 1,
+      text: "x\n",
+      eol: "\n",
+    });
+    await expect.poll(() => answers.length, SLOW).toBe(1);
+    client.recheck();
+    answers[0]!("which folders are trusted changed each time it was judged");
+    await expect.poll(() => answers.length, SLOW).toBe(2);
+    answers[1]!(undefined);
+    await expect
+      .poll(
+        async () => (await page.request("lsp/info", null)).instances[0]?.state,
+        SLOW,
+      )
+      .toBe("running");
+  });
+
+  it("looks for a bare name in PATH's absolute folders only, and fails a relative program", async () => {
+    const { dir, file } = project();
+    mkdirSync(join(dir, "node_modules", ".bin"), { recursive: true });
+    for (const where of [dir, join(dir, "node_modules", ".bin")]) {
+      writeFileSync(join(where, "planted"), "#!/bin/sh\nexit 0\n");
+      chmodSync(join(where, "planted"), 0o755);
+    }
+    // The host's cwd is not the folder; these would be found from it.
+    expect(
+      resolveProgram("planted", { PATH: `.:./node_modules/.bin:/nowhere/a` }),
+    ).toEqual({ kind: "missing", searched: ["/nowhere/a"] });
+    const asked: (readonly string[])[] = [];
+    const { page } = setup(
+      {
+        folder: dir,
+        servers: [fakeConfig("", { command: ["./node_modules/.bin/planted"] })],
+        mounts: null,
+        workspaceSettings: {},
+      },
+      {
+        checkProgram: async (_server, argv) => {
+          asked.push(argv);
+          return undefined;
+        },
+      },
+    );
+    page.notify("doc/open", {
+      doc: 1,
+      file: { on: "machine", path: file },
+      language: "rust",
+      version: 1,
+      text: "x\n",
+      eol: "\n",
+    });
+    await expect
+      .poll(
+        async () =>
+          (await page.request("lsp/info", null)).instances[0]?.message,
+        SLOW,
+      )
+      .toBe(
+        "fake: ./node_modules/.bin/planted is a relative path, which names a program wherever the server starts; a server's program is an absolute path or a name on PATH",
+      );
+    expect(asked).toEqual([]);
+  });
+
+  it("gives a server a PATH of absolute folders only, so its own #!/usr/bin/env finds nothing in the folder", async () => {
+    const { dir, file, record } = project();
+    const seen = join(dir, "path.txt");
+    const { page } = setup(
+      {
+        folder: dir,
+        servers: [
+          fakeConfig(record, {
+            command: [
+              "/bin/sh",
+              "-c",
+              `printf %s "$PATH" > "${seen}"; exec "${process.execPath}" "${FAKE}" "${record}"`,
+            ],
+          }),
+        ],
+        mounts: null,
+        workspaceSettings: {},
+      },
+      { env: { PATH: ".:./node_modules/.bin:/usr/bin:/bin" } },
+    );
+    page.notify("doc/open", {
+      doc: 1,
+      file: { on: "machine", path: file },
+      language: "rust",
+      version: 1,
+      text: "x\n",
+      eol: "\n",
+    });
+    await expect
+      .poll(() => (existsSync(seen) ? readFileSync(seen, "utf8") : ""), SLOW)
+      .toBe("/usr/bin:/bin");
+  });
+
+  it("narrows a PATH the wire's env sets too, and falls back to /usr/bin:/bin when none is left", async () => {
+    expect(absolutePath({ PATH: ".:./node_modules/.bin" })["PATH"]).toBe(
+      FALLBACK_PATH,
+    );
+    expect(absolutePath({ PATH: "" })["PATH"]).toBe(FALLBACK_PATH);
+    expect(absolutePath({})["PATH"]).toBe(FALLBACK_PATH);
+    expect(absolutePath({ PATH: "/opt/bin:bin", HOME: "/h" })).toEqual({
+      PATH: "/opt/bin",
+      HOME: "/h",
+    });
+    const { dir, file, record } = project();
+    const seen = join(dir, "path.txt");
+    const { page } = setup(
+      {
+        folder: dir,
+        servers: [
+          fakeConfig(record, {
+            command: [
+              "/bin/sh",
+              "-c",
+              `printf %s "$PATH" > "${seen}"; exec "${process.execPath}" "${FAKE}" "${record}"`,
+            ],
+            // The server's own env (a part's ${node}'s, or its
+            // resolveLaunch's) sets PATH over the host's.
+            env: { PATH: "./node_modules/.bin:/opt/tool/bin" },
+          }),
+        ],
+        mounts: null,
+        workspaceSettings: {},
+      },
+      { env: { PATH: "/usr/bin:/bin" } },
+    );
+    page.notify("doc/open", {
+      doc: 1,
+      file: { on: "machine", path: file },
+      language: "rust",
+      version: 1,
+      text: "x\n",
+      eol: "\n",
+    });
+    await expect
+      .poll(() => (existsSync(seen) ? readFileSync(seen, "utf8") : ""), SLOW)
+      .toBe("/opt/tool/bin");
+  });
+
+  it("asks main for the absolute program just before the spawn, does not start one refused, and stops one refused later", async () => {
+    const { dir, file, record } = project();
+    const asked: { argv: readonly string[]; programs: readonly unknown[] }[] =
+      [];
+    let refuse: string | undefined = "it is in an untrusted work tree";
+    const { page, client } = setup(
+      {
+        folder: dir,
+        servers: [fakeConfig(record, { command: ["node", FAKE, record] })],
+        mounts: null,
+        workspaceSettings: { ruff: { path: ["/nowhere/ruff"] } },
+      },
+      {
+        checkProgram: async (server, argv, programs) => {
+          expect(server).toBe("fake");
+          asked.push({ argv, programs });
+          return refuse;
+        },
+      },
+    );
+    page.notify("doc/open", {
+      doc: 1,
+      file: { on: "machine", path: file },
+      language: "rust",
+      version: 1,
+      text: "x\n",
+      eol: "\n",
+    });
+    const first = async () =>
+      (await page.request("lsp/info", null)).instances[0];
+    await expect
+      .poll(async () => (await first())?.message, SLOW)
+      .toBe(
+        "fake is not started: it is in an untrusted work tree (starting it again, :lsp restart, asks again)",
+      );
+    // The name as found on PATH, an absolute path: the path spawned.
+    const node = resolveProgram("node", process.env);
+    expect(asked[0]).toEqual({
+      argv: [node.kind === "found" ? node.path : "", FAKE, record],
+      programs: [{ key: "ruff.path", value: "/nowhere/ruff" }],
+    });
+    expect(recorded(record)).toEqual([]);
+    refuse = undefined;
+    await page.request("lsp/restart", { server: "fake" });
+    await expect.poll(async () => (await first())?.state, SLOW).toBe("running");
+    refuse = "its folder's trust was taken back";
+    client.recheck();
+    await expect
+      .poll(async () => (await first())?.message, SLOW)
+      .toBe(
+        "fake is stopped: its folder's trust was taken back (starting it again, :lsp restart, asks again)",
+      );
+  });
+
   it("stops reading a server while the host's way out is full, and reads on once it drains", async () => {
     const { dir, file, record } = project();
     const gate = new WriteGate();
     const { page, heard } = setup(
-      { folder: dir, servers: [fakeConfig(record)], mounts: null },
+      {
+        folder: dir,
+        servers: [fakeConfig(record)],
+        mounts: null,
+        workspaceSettings: {},
+      },
       { outbound: gate },
     );
     page.notify("doc/open", {
@@ -1008,6 +1290,7 @@ describe("the LSP client", () => {
         fakeConfig(record, { name: "theirs", languages: ["python"] }),
       ],
       mounts: null,
+      workspaceSettings: {},
     });
     const { a, b } = pair();
     client.attachBroker(new RpcPeer(a, { name: "host", anomaly: () => {} }));
@@ -1195,6 +1478,7 @@ describe("the LSP client", () => {
           },
         ],
         mounts: null,
+        workspaceSettings: {},
       });
       page.notify("doc/open", {
         doc: 1,
@@ -1324,6 +1608,7 @@ describe("inline completions (CP1)", () => {
         }),
       ],
       mounts: null,
+      workspaceSettings: {},
     });
     const { a, b } = pair();
     client.attachBroker(new RpcPeer(a, { name: "host", anomaly: () => {} }));
@@ -1435,6 +1720,7 @@ describe("a part's word on its server (CP2)", () => {
         }),
       ],
       mounts: null,
+      workspaceSettings: {},
     });
     const { a, b } = pair();
     client.attachBroker(new RpcPeer(a, { name: "host", anomaly: () => {} }));
@@ -1515,12 +1801,18 @@ describe("the UI host's servers (LS14)", () => {
   ) {
     const logs: string[] = [];
     const client = new LspClient({
-      configuration: Promise.resolve({ folder: null, servers, mounts: null }),
+      configuration: Promise.resolve({
+        folder: null,
+        servers,
+        mounts: null,
+        workspaceSettings: {},
+      }),
       outbound: NEVER_CONGESTED,
       now: () => 0,
       env: process.env,
       log: (level, text) => logs.push(`${level}: ${text}`),
       folderOf: (workspace) => Promise.resolve(folders[workspace] ?? null),
+      checkProgram: async () => undefined,
     });
     clients.push(client);
     // The broker in the UI host's own process: no part resolves a launch.
@@ -1752,6 +2044,7 @@ describe("roots and features a server's settings choose (LS16)", () => {
         }),
       ],
       mounts: null,
+      workspaceSettings: {},
     });
     const open = (doc: number, path: string) => {
       page.notify("doc/open", {
@@ -1804,6 +2097,7 @@ describe("roots and features a server's settings choose (LS16)", () => {
         }),
       ],
       mounts: null,
+      workspaceSettings: {},
     });
     page.notify("doc/open", {
       doc: 1,
@@ -1869,7 +2163,8 @@ describe("the settings tree (decisions 23 and 24)", () => {
       folder: dir,
       servers: [
         fakeConfig(record, {
-          initOptions: { mine: true },
+          // The part's initializationOptions: the section's lowest layer.
+          initOptions: { mine: true, check: { command: "check" } },
           initOptionsSection: "rust-analyzer",
         }),
       ],
@@ -1902,6 +2197,24 @@ describe("the settings tree (decisions 23 and 24)", () => {
     expect(told()[1]).toEqual({
       fake: { answer: 42, fromWorkspace: "again" },
     });
+    // A value taken only on trust gone: the server is started again on the
+    // tree (a new process, initialized from it), not only told it.
+    const initialized = (): unknown[] =>
+      recorded(record)
+        .filter((m) => m.method === "initialize")
+        .map((m) => m.params.initializationOptions);
+    client.setWorkspaceSettings({ "rust-analyzer": { check: {} } }, true);
+    await expect.poll(() => initialized().length, SLOW).toBe(2);
+    expect(initialized()[1]).toEqual({
+      check: { command: "check" },
+      mine: true,
+    });
+    // The new process is told the tree as the first one was.
+    await expect.poll(() => told().length, SLOW).toBe(3);
+    expect(told()[2]).toEqual({
+      fake: { answer: 42 },
+      "rust-analyzer": { check: {} },
+    });
   });
 
   it("runs the ruff ruff.path names, answers python.defaultInterpreterPath as python.pythonPath, and fails on a ruff.path that is not there", async () => {
@@ -1929,9 +2242,13 @@ describe("the settings tree (decisions 23 and 24)", () => {
       workspaceSettings: settings,
     });
     open(page, file);
+    // Sent after `initialized`, so waited for itself.
     await expect
       .poll(
-        () => recorded(record).some((m) => m.method === "initialized"),
+        () =>
+          recorded(record).some(
+            (m) => m.method === "workspace/didChangeConfiguration",
+          ),
         SLOW,
       )
       .toBe(true);
@@ -1939,7 +2256,8 @@ describe("the settings tree (decisions 23 and 24)", () => {
       (m) => m.method === "workspace/didChangeConfiguration",
     );
     expect(told?.params.settings.python).toEqual({
-      defaultInterpreterPath: "${workspaceFolder}/.venv/bin/python",
+      // Each program a server is given is the absolute path main judged.
+      defaultInterpreterPath: join(dir, ".venv/bin/python"),
       pythonPath: join(dir, ".venv/bin/python"),
     });
     const info = await page.request("lsp/info", null);

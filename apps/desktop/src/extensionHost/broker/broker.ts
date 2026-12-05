@@ -54,6 +54,7 @@ import {
   extensionCommandWire,
   grantedAt,
   partPlace,
+  extensionSettingsFrom,
   partsForEvent,
   type ActivationEvent,
   type ApiMemberName,
@@ -172,6 +173,9 @@ export interface BrokerOptions {
 const partKey = (repository: string, role: PartRole): string =>
   `${repository}\u0000${role}`;
 
+/** `#trees`' key for the person's tree (no Workspace id is empty). */
+const PERSON_TREE = "";
+
 const instanceKey = (
   repository: string,
   role: PartRole,
@@ -218,6 +222,14 @@ export class Broker {
   /** The directories parts serve to web frames (XT14). */
   readonly #framesOf: BrokerFrames;
   readonly #instances = new Map<string, Instance>();
+  /**
+   * The settings trees main told (`broker/workspaceSettings`, by Workspace;
+   * `broker/personSettings` at `PERSON_TREE`): what a part's settings are
+   * read from.
+   */
+  readonly #trees = new Map<string, { readonly [key: string]: JsonValue }>();
+  /** What each part was last given of its settings, as JSON, by `instanceKey`. */
+  readonly #given = new Map<string, string>();
   readonly #approvals = new Map<string, Promise<void>>();
   readonly #subscriptions = new Map<string, Subscription>();
   /** The Workspace a `ui` part's `part(role)` reaches: the last page that activated it. */
@@ -476,9 +488,22 @@ export class Broker {
     this.#main = rpc;
     rpc.on("broker/configure", (config) => this.configure(config));
     rpc.on("broker/themeChanged", () => this.#servicesOf.themeChanged());
-    rpc.on("broker/workspaceSettings", ({ workspace, settings }) =>
-      this.#servicesOf.settingsChanged(workspace, settings),
-    );
+    rpc.on("broker/workspaceSettings", ({ workspace, settings }) => {
+      const before = this.#trees.get(workspace);
+      this.#trees.set(workspace, settings);
+      // Main tells a tree each time one is read (`#treeFor`); a part hears
+      // only a change, and the first tree told changes nothing it was given.
+      if (
+        before !== undefined &&
+        JSON.stringify(before) !== JSON.stringify(settings)
+      )
+        this.#servicesOf.settingsChanged(workspace, settings);
+      this.#settingsMayHaveChanged();
+    });
+    rpc.on("broker/personSettings", ({ settings }) => {
+      this.#trees.set(PERSON_TREE, settings);
+      this.#settingsMayHaveChanged();
+    });
     rpc.on("broker/suspend", ({ workspace }) => this.suspend(workspace));
     rpc.handle("broker/resume", async ({ workspace }) => ({
       failures: await this.resume(workspace),
@@ -521,19 +546,8 @@ export class Broker {
       if (!this.#extensions.has(repository))
         this.#editorOf.extensionGone(repository);
     }
-    for (const [repository, extension] of this.#extensions) {
-      const then = before.get(repository);
-      if (
-        then !== undefined &&
-        JSON.stringify(then.settings) !== JSON.stringify(extension.settings)
-      ) {
-        this.publish(
-          "settings.onDidChange",
-          [extension.settings],
-          (s) => s.repository === repository,
-        );
-      }
-    }
+    // A manifest changed: its defaults, or what it declares.
+    this.#settingsMayHaveChanged();
     this.#configured();
     for (const host of this.#hosts) void this.#startup(host);
   }
@@ -787,6 +801,74 @@ export class Broker {
     }
   }
 
+  /**
+   * An extension's settings for a part of it (`extensionSettingsFrom`): from
+   * its Workspace's tree, or the person's for a `ui` part, which serves
+   * every Workspace; remembered as what that part was given. The tree is
+   * asked of main at every start, so a part never starts on a tree that was
+   * not told (yet, or since a notification was lost).
+   */
+  async #settingsGiven(
+    extension: BrokerExtension,
+    role: PartRole,
+    workspace: string | null,
+  ): Promise<Record<string, JsonValue>> {
+    const key = workspace ?? PERSON_TREE;
+    const held = this.#trees.get(key);
+    const tree = await this.#mainPeer().request(
+      "broker/settingsTree",
+      { workspace },
+      PART_CALL_TIMEOUT_MS,
+    );
+    // One told meanwhile is newer than the answer.
+    if (this.#trees.get(key) === held) this.#trees.set(key, tree);
+    return this.#settingsNow(extension, role, workspace);
+  }
+
+  /** `#settingsGiven` from the trees the broker has, remembered as given. */
+  #settingsNow(
+    extension: BrokerExtension,
+    role: PartRole,
+    workspace: string | null,
+  ): Record<string, JsonValue> {
+    const settings = extensionSettingsFrom(
+      extension.manifest,
+      this.#trees.get(workspace ?? PERSON_TREE) ?? {},
+    ) as Record<string, JsonValue>;
+    this.#given.set(
+      instanceKey(extension.repository, role, workspace),
+      JSON.stringify(settings),
+    );
+    return settings;
+  }
+
+  /**
+   * Each part that was given its settings and would be given other ones
+   * now (a tree or a manifest changed) is told them
+   * (`settings.onDidChange`).
+   */
+  #settingsMayHaveChanged(): void {
+    for (const [key, instance] of this.#instances) {
+      const was = this.#given.get(key);
+      const extension = this.#extensions.get(instance.repository);
+      if (was === undefined || extension === undefined) continue;
+      const settings = this.#settingsNow(
+        extension,
+        instance.role,
+        instance.workspace,
+      );
+      if (JSON.stringify(settings) === was) continue;
+      this.publish(
+        "settings.onDidChange",
+        [settings],
+        (subscription) =>
+          subscription.repository === instance.repository &&
+          subscription.role === instance.role &&
+          subscription.workspace === instance.workspace,
+      );
+    }
+  }
+
   /** The part running (started if need be): its connection. */
   #ensure(
     repository: string,
@@ -862,7 +944,7 @@ export class Broker {
         },
         role: "ui",
         main: `${extension.directory}/${part.main}`,
-        settings: extension.settings,
+        settings: await this.#settingsGiven(extension, "ui", null),
       };
       await connection.rpc.request("part/activate", init, PART_CALL_TIMEOUT_MS);
       instance.placeLabel = "local";
@@ -902,7 +984,11 @@ export class Broker {
       main: `${delivered.directory}/${part.main}`,
       root: delivered.root,
       workspace: delivered.workspace,
-      settings: extension.settings,
+      settings: await this.#settingsGiven(
+        extension,
+        instance.role,
+        instance.workspace,
+      ),
     };
     const key = partKey(extension.repository, instance.role);
     host.started.add(key);

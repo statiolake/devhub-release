@@ -31,7 +31,6 @@ function extension(
 		approved,
 		grants: [],
 		directory: "/mac/dir",
-		settings: {},
 		secrets: {},
 	};
 }
@@ -62,7 +61,6 @@ describe("the servers a host runs", () => {
 					rootMarkers: ["Cargo.toml"],
 					rootRequired: false,
 					disable: [],
-					initOptions: {},
 				},
 				lua: {
 					command: [],
@@ -71,7 +69,6 @@ describe("the servers a host runs", () => {
 					rootMarkers: [],
 					rootRequired: false,
 					disable: [],
-					initOptions: {},
 				},
 			},
 		} as never;
@@ -170,7 +167,15 @@ describe("the servers a host runs", () => {
 				return Promise.resolve({
 					name,
 					source: from as never,
-					command: ["/delivered/ruff", "server"],
+					// A Python bin: DevHub's Python first, then the part's words.
+					command: [
+						"/delivered/python",
+						"-I",
+						"/delivered/ruff",
+						"server",
+						"--config=/workspaces/w/ruff.toml",
+					],
+					delivered: 3,
 					languages: ["python"],
 					rootMarkers: [],
 					rootRequired: false,
@@ -195,7 +200,16 @@ describe("the servers a host runs", () => {
 			expect.objectContaining({
 				name: "ruff",
 				source: { kind: "part", extension: "o/python" },
-				command: ["/delivered/ruff", "server"],
+				command: [
+					"/delivered/python",
+					"-I",
+					"/delivered/ruff",
+					"server",
+					"--config=/workspaces/w/ruff.toml",
+				],
+				delivered: 3,
+				// The word that named `${root}`, where the package put it.
+				rooted: [4],
 				// The manifest's own options, filled, reach the wire (CP2's).
 				initOptions: { editor: "9.9.9" },
 				settings: { ruff: { nullable: null } },
@@ -212,7 +226,6 @@ describe("the servers a host runs", () => {
 					rootMarkers: [],
 					rootRequired: false,
 					disable: [],
-					initOptions: {},
 					initOptionsSection: "ruff",
 				},
 				from: { kind: "part", extension: "o/python" },
@@ -235,6 +248,39 @@ describe("the servers a host runs", () => {
 		]);
 	});
 
+	it("do not run a part's server whose ${root} names a folder not mounted in the place", async () => {
+		const said: string[] = [];
+		const servers = await partServersWire(
+			{
+				config: () => ({
+					extensions: [
+						extension(
+							"o/tools",
+							{ toolchain: part("tool-ls", ["ls", "--root=${root}"]) },
+							{ toolchain: [] },
+						),
+						extension(
+							"o/plain",
+							{ toolchain: part("plain-ls", ["${extension}/ls"]) },
+							{ toolchain: [] },
+						),
+					],
+				}),
+				deliver: (repository) => Promise.resolve(`/ext/${repository}`),
+			},
+			["toolchain"],
+			container,
+			"/Users/me/elsewhere",
+			new Set(),
+			"9.9.9",
+			(line) => said.push(line),
+		);
+		expect(servers.map((one) => one.command)).toEqual([["/ext/o/plain/ls"]]);
+		expect(said).toEqual([
+			"the server tool-ls of o/tools is not run in box: its ${root} names the Workspace's folder, /Users/me/elsewhere, which is not mounted there",
+		]);
+	});
+
 	it("join an approved part's, its variables resolved in the place, by role, a taken name and a failed delivery said", async () => {
 		const said: string[] = [];
 		const delivered: string[] = [];
@@ -247,6 +293,9 @@ describe("the servers a host runs", () => {
 							{
 								toolchain: part("tool-ls", [
 									"${extension}/server/ls",
+									// Climbing out: not the extension's own (a
+									// manifest with it is refused too).
+									"${extension}/../theirs/cfg",
 									"--root=${root}",
 								]),
 								machine: part("machine-ls", ["m"]),
@@ -286,6 +335,7 @@ describe("the servers a host runs", () => {
 				source: { kind: "part", extension: "o/tools" },
 				command: [
 					"/home/x/.devhub-server/ext/o/tools/server/ls",
+					"/home/x/.devhub-server/ext/o/tools/../theirs/cfg",
 					"--root=/workspaces/w",
 				],
 				languages: ["pahcer"],
@@ -294,6 +344,10 @@ describe("the servers a host runs", () => {
 				disable: [],
 				settings: {},
 				initOptions: {},
+				// The word that named `${root}`: judged at the spawn.
+				rooted: [2],
+				// The delivered extension's own file.
+				extensionWords: ["/home/x/.devhub-server/ext/o/tools/server/ls"],
 			},
 		]);
 		expect(delivered).toEqual(["o/tools", "o/dup", "o/far"]);

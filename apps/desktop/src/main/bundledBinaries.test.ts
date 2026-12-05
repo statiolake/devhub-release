@@ -35,6 +35,7 @@ const SYSTEM_PROGRAMS: Readonly<Record<string, string>> = {
 	mv: "POSIX base utility",
 	test: "POSIX base utility",
 	sleep: "POSIX base utility",
+	find: "POSIX base utility (the sweep of a crash's launch scripts, `tmux.ts`)",
 	ps: "POSIX base utility (process table: the Task Manager, an Agent pane's processes)",
 	// This Mac's own, by absolute path (main's own readings, never a host's).
 	"/bin/ps":

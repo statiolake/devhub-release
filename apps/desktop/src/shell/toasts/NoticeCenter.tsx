@@ -29,9 +29,11 @@ export interface NoticeCenterProps {
   readonly onClose: () => void;
   readonly onRemove: (key: number) => void;
   readonly onClearAll: () => void;
-  readonly onRetry: () => void;
+  /** Try Again on this notice: its identity, and its publication. */
+  readonly onRetry: (identity: string, token: string | undefined) => void;
   readonly onOpenSettings: () => void;
   readonly onOpenMicrophoneSettings?: () => void;
+  readonly onConditionAction: (source: string, action: string) => void;
   readonly onCopy: (text: string) => Promise<void>;
   readonly ref?: (element: HTMLElement | null) => void;
 }
@@ -58,6 +60,7 @@ function Entry({
   onRetry,
   onOpenSettings,
   onOpenMicrophoneSettings,
+  onConditionAction,
   onCopy,
 }: {
   readonly entry: CenterEntry<Notice>;
@@ -67,6 +70,7 @@ function Entry({
   readonly onRetry: () => void;
   readonly onOpenSettings: () => void;
   readonly onOpenMicrophoneSettings?: () => void;
+  readonly onConditionAction: (source: string, action: string) => void;
   readonly onCopy: (text: string) => Promise<void>;
 }) {
   const { notice } = entry;
@@ -103,6 +107,23 @@ function Entry({
           >
             Copy
           </button>
+          {entry.current
+            ? notice.condition?.actions.map((each) => (
+                <button
+                  key={each.action}
+                  type="button"
+                  className="toast-action"
+                  onClick={() => {
+                    onConditionAction(
+                      notice.condition?.source ?? "",
+                      each.action,
+                    );
+                  }}
+                >
+                  {each.label}
+                </button>
+              ))
+            : null}
           {entry.current && notice.actions.includes("retry") ? (
             <button type="button" className="toast-action" onClick={onRetry}>
               Try Again
@@ -153,6 +174,7 @@ export function NoticeCenter({
   onRetry,
   onOpenSettings,
   onOpenMicrophoneSettings,
+  onConditionAction,
   onCopy,
   ref,
 }: NoticeCenterProps) {
@@ -290,9 +312,12 @@ export function NoticeCenter({
               onRemove={() => {
                 onRemove(entry.key);
               }}
-              onRetry={onRetry}
+              onRetry={() => {
+                onRetry(entry.notice.identity, entry.notice.retryToken);
+              }}
               onOpenSettings={onOpenSettings}
               onOpenMicrophoneSettings={onOpenMicrophoneSettings}
+              onConditionAction={onConditionAction}
               onCopy={onCopy}
             />
           ))}

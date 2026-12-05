@@ -18,7 +18,7 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppSnapshot } from "../../../ipc/appShell";
 import { EMPTY_BOARD, type OrchestratorBoardWire } from "../../../ipc/contract";
-import { askingTask } from "../../agents/taskFixture";
+import { askingTask, questionWire } from "../../agents/taskFixture";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
 import { SidebarContext } from "../../sidebar/SidebarContext";
 import { Sidebar } from "./Sidebar";
@@ -144,6 +144,27 @@ describe("the Orchestrator row", () => {
       name: /2 waiting for your answer/u,
     });
     expect(button.getAttribute("aria-label")).not.toMatch(/unaccounted/u);
+  });
+
+  it("counts DevHub's alarms about no task among those waiting for an answer", () => {
+    const { taskId: _taskId, ...alarm } = questionWire({
+      id: 40,
+      source: "alarm",
+      origin: "devhub",
+      kind: "devhub_bug",
+    });
+    void _taskId;
+    mount(snapshot(true), {
+      ...EMPTY_BOARD,
+      orchestratorAgentId: "orch",
+      answer: [askingTask(1)],
+      devhub: [alarm],
+    });
+    const row = treeItems()[0]!;
+    expect(row.querySelector(".orchestrator-badge")).toHaveTextContent("2");
+    expect(
+      within(row).getByRole("button", { name: /2 waiting for your answer/u }),
+    ).toBeVisible();
   });
 
   it("draws the orchestrator agent on its own row, not under its Workspace", () => {

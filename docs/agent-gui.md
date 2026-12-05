@@ -85,15 +85,19 @@ profile's own arguments first and its own flags after them, so a
   (`cursor-agent acp`) speaks the same Agent Client Protocol as OpenCode, and
   the same adapter (`opencode/adapter.ts`, flavor `cursor`) reads it. The
   profile's arguments come before `acp`, since they are the root command's
-  (`--api-key`, `-e`). After `initialize` DevHub sends `authenticate` with
-  `methodId: "cursor_login"`, then `session/new`. Permissions are
+  (`-e`). A key is not one of them: an argument is on the command line, for
+  `ps` to show. Keep it in DevHub's secret store and name it in the profile,
+  `secrets = { CURSOR_API_KEY = "cursor-api-key" }`, and the launch reads it
+  into `CURSOR_API_KEY` just before the CLI starts. After `initialize` DevHub
+  sends `authenticate` with `methodId: "cursor_login"`, then `session/new`. Permissions are
   `session/request_permission` (`allow-once`, `allow-always`, `reject-once`).
   Cursor's blocking extensions are answered in the conversation:
   `cursor/ask_question` is a question card (answered with option ids, or
   `skipped` when nothing is picked) and `cursor/create_plan` is a plan to
   accept, reject (with a reason) or cancel. Its notification extensions
   (`cursor/update_todos`, `cursor/task`, `cursor/generate_image`) are read
-  past, not drawn yet. Sign in with `cursor-agent login` (or `CURSOR_API_KEY`).
+  past, not drawn yet. Sign in with `cursor-agent login` (or `CURSOR_API_KEY`
+  from the profile's `secrets`, as above).
   The model comes from Cursor's `model` config
   option (`session/set_config_option`); Agent, Plan and Ask are the modes.
   Checked against `cursor-agent` for initialize, permission, cancel and
@@ -561,21 +565,35 @@ _working_ (the adapter says a turn is under way), and the end of the turn
 that answers it makes it idle again, whatever the CLI printed or did not
 print in between: an echo or none, a synthetic answer or none, a compaction
 only, an unknown command, an error. Which messages a Claude `result` answers
-follows from the CLI reading its input in order: every message up to the
-last one the turn took in (echoed), or, when it took none, the oldest one
-written. A message answered without ever being echoed is drawn where it was
-sending, as the command line (with the `result`'s text as its output when
-the model was not asked, `num_turns` 0) or as the person's words. A message
-still unanswered after a `result` is the next turn, so the Agent stays
-working. For Codex the turn a message went to is in the answer to its
+follows from the CLI echoing every message it reads, in order: the ones its
+turn took in (echoed), and no other. A message written before one the CLI
+took, and not taken itself, never will be: it is dropped as passed over, a
+DevHub bug, said in the conversation (a slash command written before is not,
+since a local command is never echoed). The one message a `result` answers
+without an echo is a local command: a `result` that took nothing answers the
+command waiting that its `local_command` names, as it was written (`reset`
+for `/reset`, `cost` for `/cost`, though the command's own account names the
+`usage` it ran), never another by its place; a name nothing waiting invokes
+is said in the conversation and answers none. A `result` with `num_turns` 0
+that names no command answers the oldest command waiting. A `result` the
+model ran answers no command it did not take, and one with no `num_turns` at
+all is said and answers no command. A command the model runs (a prompt of
+the person's own) is echoed by name (`<command-name>`) and taken as the
+command waiting that it names. Measured on 2.1.336: a command written during
+a turn waits for that turn's end, then runs with a result of its own; words
+written during a turn join it or take the next. Words and commands still
+untaken after a `result` wait for the CLI to read them, so the Agent stays
+working; the one next in line that a turn's end leaves untaken (the oldest
+untaken at the turn's end before, or one written with nothing ahead and no
+turn open) is overdue, logged and said in the conversation once.
+For Codex the turn a message went to is in the answer to its
 `turn/start` (`turn.id`) or `turn/steer` (`turnId`), and that turn's
 `turn/completed` answers it the same way. What is drawn as sending plays no
 part in the status. If the CLI never answers because it ended, the Agent
 ends as any Agent whose CLI exits does (_The host, the journal, and
-restarts_). One case the order cannot tell apart: a turn the CLI starts by itself (a background task's
-notification) while a command written to it is still unechoed is taken as
-that command's turn, so the command line may be drawn a turn early; it never
-leaves the Agent working.
+restarts_). A turn the CLI starts by itself (a background task's
+notification) answers nothing written: it took nothing in, and asked the
+model.
 
 **Questions the Agent asks** (Claude's AskUserQuestion, Codex's
 requestUserInput) are a card of choices, with an _Other_ field where the CLI
@@ -1628,7 +1646,7 @@ its bubble is at the end of the conversation at once too, quieter (_sending_)
 until the CLI takes it: Claude's echo of the message (`--replay-user-messages`),
 its word that it ran a slash command (above), or Codex's `userMessage` item
 puts the message itself in the same place, and so does the end of the turn
-that answers a message the CLI never echoed (above). A
+that answers a local command the CLI never echoed (above). A
 message the CLI refused (Codex's `turn/start` or `turn/steer` failing) stops
 sending, and the refusal is a notice. Which messages are sending is read from
 what was written (`in.log`), so after a restart a message written and not yet

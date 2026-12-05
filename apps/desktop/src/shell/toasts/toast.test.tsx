@@ -26,6 +26,8 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppError } from "../../ipc/appShell";
+import type { AppConditionWire } from "../../ipc/contract";
+import { DEFAULT_NOTICE_SECONDS } from "../../model/noticeCenter";
 import { ToastsApp } from "./ToastsApp";
 
 const GH_MISSING = "`gh` is not on the PATH DevHub was given.";
@@ -48,16 +50,19 @@ globalThis.ResizeObserver ??= NoLayout as unknown as typeof ResizeObserver;
 function mount() {
   const sizes: string[] = [];
   let publishError: (error: AppError) => void = () => undefined;
-  let publishCondition: (condition: {
-    source: string;
-    summary?: string;
-  }) => void = () => undefined;
+  let publishCondition: (condition: AppConditionWire) => void = () => undefined;
+  const conditionAction = vi.fn(
+    (_source: string, _action: string) => undefined,
+  );
   let menuCommand: (command: string) => void = () => undefined;
   let actionStarted: () => void = () => undefined;
   /** What was already being listened for, each time the page said it listens. */
   const listening: string[][] = [];
   const heard = new Set<string>();
   const writeClipboard = vi.fn((_text: string) => Promise.resolve());
+  const retryApp = vi.fn(
+    (_identity: string, _token: string | undefined) => undefined,
+  );
 
   window.devhub = {
     onNativeError: (listener: (error: AppError) => void) => {
@@ -65,9 +70,7 @@ function mount() {
       heard.add("nativeError");
       return () => undefined;
     },
-    onAppCondition: (
-      listener: (condition: { source: string; summary?: string }) => void,
-    ) => {
+    onAppCondition: (listener: (condition: AppConditionWire) => void) => {
       publishCondition = listener;
       heard.add("appCondition");
       return () => undefined;
@@ -89,7 +92,8 @@ function mount() {
     reportToastsSize: (size: { width: number; height: number }) => {
       sizes.push(`${String(size.width)}x${String(size.height)}`);
     },
-    retryApp: () => undefined,
+    retryApp,
+    conditionAction,
     openSettings: () => Promise.resolve(),
     writeClipboard,
   } as unknown as typeof window.devhub;
@@ -101,6 +105,7 @@ function mount() {
     sizes,
     listening,
     writeClipboard,
+    retryApp,
     /**
      * A look at the repositories that did or did not finish.
      *
@@ -126,6 +131,11 @@ function mount() {
           ...(summary === undefined ? {} : { summary }),
         });
       }),
+    condition: (condition: AppConditionWire) =>
+      act(() => {
+        publishCondition(condition);
+      }),
+    conditionAction,
     act: () => act(() => actionStarted()),
     chord: (command: string) => act(() => menuCommand(command)),
   };
@@ -310,6 +320,26 @@ describe("a failure and a condition at once", () => {
     actions: ["retry"],
     detail: "state.json: permission was denied (EACCES)",
   };
+
+  it("say which notice Try Again was pressed on, so main can ask its request again", () => {
+    const { fail, retryApp } = mount();
+    fail({ ...failure, retryToken: "7" });
+    fireEvent.click(screen.getByRole("button", { name: "Try Again" }));
+    expect(retryApp).toHaveBeenCalledWith("app\u0000persistence_degraded", "7");
+  });
+
+  it("carry the latest publication's token when a republish was held back", () => {
+    const { fail, retryApp } = mount();
+    fail({ ...failure, retryToken: "1" });
+    // The same failure again, inside its episode: not drawn again, but
+    // main's Try Again now belongs to this publication.
+    fail({ ...failure, retryToken: "2" });
+    expect(screen.getAllByRole("button", { name: "Try Again" })).toHaveLength(
+      1,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Try Again" }));
+    expect(retryApp).toHaveBeenCalledWith("app\u0000persistence_degraded", "2");
+  });
 
   it("are two toasts, newest last", () => {
     const { look, fail } = mount();
@@ -649,5 +679,100 @@ describe("copying a notice", () => {
         .filter(Boolean)
         .join("\n"),
     );
+  });
+});
+
+describe("a condition waiting on the person", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    cleanup();
+  });
+
+  const SIGN_IN: AppConditionWire = {
+    source: "tailscale-sign-in-waiting:ssh:devbox",
+    summary:
+      "Waiting for Tailscale sign-in: devbox asks you to sign in again before DevHub can connect.",
+    detail:
+      "# Tailscale SSH requires an additional check.\n# To authenticate, visit: https://login.tailscale.com/a/1a2b3c",
+    actions: [
+      { action: "open", label: "Open Sign-In Page" },
+      { action: "cancel", label: "Cancel" },
+    ],
+    stays: true,
+  };
+
+  it("shows its words and its link, and its buttons say which to main", () => {
+    const page = mount();
+    page.condition(SIGN_IN);
+    expect(said().join("")).toContain("https://login.tailscale.com/a/1a2b3c");
+    fireEvent.click(screen.getByRole("button", { name: "Open Sign-In Page" }));
+    expect(page.conditionAction).toHaveBeenLastCalledWith(
+      "tailscale-sign-in-waiting:ssh:devbox",
+      "open",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(page.conditionAction).toHaveBeenLastCalledWith(
+      "tailscale-sign-in-waiting:ssh:devbox",
+      "cancel",
+    );
+  });
+
+  it("is not put away by the clock, where an ordinary condition is", () => {
+    vi.useFakeTimers();
+    const page = mount();
+    page.condition(SIGN_IN);
+    page.observe("repository_status", GH_MISSING);
+    expect(toasts()).toHaveLength(2);
+    act(() => {
+      vi.advanceTimersByTime((DEFAULT_NOTICE_SECONDS + 1) * 1000);
+    });
+    expect(said()).toEqual([
+      expect.stringContaining("Waiting for Tailscale sign-in"),
+    ]);
+  });
+
+  it("stays up when its link is opened, and comes back when main puts it up again", () => {
+    const page = mount();
+    page.condition(SIGN_IN);
+    // Opening the page is not putting the notice away: the person still
+    // has to come back and see it go.
+    fireEvent.click(screen.getByRole("button", { name: "Open Sign-In Page" }));
+    expect(toasts()).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(toasts()).toHaveLength(0);
+    // Said again, it is a repeat and stays away.
+    page.condition(SIGN_IN);
+    expect(toasts()).toHaveLength(0);
+    // The person went to the host: main takes it down and puts it up.
+    page.condition({ source: SIGN_IN.source });
+    page.condition(SIGN_IN);
+    expect(said()).toEqual([
+      expect.stringContaining("Waiting for Tailscale sign-in"),
+    ]);
+  });
+
+  it("put away while waiting, still says the sign-in failed, and offers it again", () => {
+    const page = mount();
+    page.condition(SIGN_IN);
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(toasts()).toHaveLength(0);
+    // Main reconciles: the waiting slot retracted, the failure's slot raised.
+    page.condition({ source: SIGN_IN.source });
+    page.condition({
+      source: "tailscale-sign-in-failed:ssh:devbox",
+      summary:
+        "DevHub stopped connecting to devbox: the Tailscale sign-in did not finish.",
+      detail: "tailscale: failed to fetch next SSH action",
+      actions: [{ action: "retry", label: "Sign In Again" }],
+      stays: true,
+    });
+    expect(said().join("")).toContain("failed to fetch next SSH action");
+    fireEvent.click(screen.getByRole("button", { name: "Sign In Again" }));
+    expect(page.conditionAction).toHaveBeenLastCalledWith(
+      "tailscale-sign-in-failed:ssh:devbox",
+      "retry",
+    );
+    page.condition({ source: "tailscale-sign-in-failed:ssh:devbox" });
+    expect(toasts()).toHaveLength(0);
   });
 });

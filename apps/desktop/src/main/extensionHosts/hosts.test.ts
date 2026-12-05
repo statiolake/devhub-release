@@ -26,7 +26,7 @@ import type {
 	ToolchainRuntime,
 } from "../runtime/runtime.js";
 import { electronShaped } from "../runtime/testPorts.js";
-import { IDENTITY_PATH_MAP } from "../runtime/pathMap.js";
+import { IDENTITY_PATH_MAP, pathMapFromMounts } from "../runtime/pathMap.js";
 import { portFailure } from "../terminal/ports.js";
 import {
 	ExtensionHosts,
@@ -39,11 +39,12 @@ import {
 	type WorkspacePlaces,
 } from "./hosts.js";
 import { MAX_RESTARTS } from "../../extensionHost/restarts.js";
+import type { SettingsTree } from "../../model/workspaceSettings.js";
 import {
 	channelOfPort,
-	EXTENSION_HOST_PROTOCOL,
 	HOST_LINK_PORTS,
 	RpcPeer,
+	type LspServerConfigWire,
 } from "../../ipc/extensionHost.js";
 
 const opened: MessagePort[] = [];
@@ -192,6 +193,19 @@ const TEST_INFO: WorkspacePlaces["info"] = {
 	machine: { kind: "local" },
 };
 
+/** The build every fake host here says it is, and main is held to. */
+const HOST_DIGEST = "ab".repeat(32);
+
+/** The UI host's hello, of DevHub's own build: what it says before it asks. */
+function hello(main: RpcPeer): void {
+	main.notify("host/hello", {
+		roles: ["ui"],
+		pid: 1,
+		node: "v24",
+		digest: HOST_DIGEST,
+	});
+}
+
 function setup(
 	places: () => Promise<Omit<WorkspacePlaces, "info">>,
 	options: {
@@ -199,12 +213,18 @@ function setup(
 		speak?: (main: RpcPeer) => void;
 		extensions?: HostsExtensions;
 		files?: ExtensionHostsPorts["files"];
+		personSettings?: ExtensionHostsPorts["personSettings"];
+		workspaceSettings?: ExtensionHostsPorts["workspaceSettings"];
+		programsCovered?: ExtensionHostsPorts["programsCovered"];
+		languageServers?: ExtensionHostsPorts["languageServers"];
 	} = {},
 ) {
 	let now = 0;
 	const uis: FakeUi[] = [];
 	const log: string[] = [];
 	const failures: string[] = [];
+	const unread: [string, string | undefined][] = [];
+	const serverProblems: [string, string, string[]][] = [];
 	const hosts = new ExtensionHosts({
 		channel,
 		...(options.inactiveStopMs === undefined
@@ -218,6 +238,7 @@ function setup(
 		extensions: options.extensions ?? NO_EXTENSIONS,
 		places: async () => ({ info: TEST_INFO, ...(await places()) }),
 		hostProgram: (place) => Promise.resolve(`/home/${place.id}/host.js`),
+		hostDigest: () => Promise.resolve(HOST_DIGEST),
 		uiNode: () =>
 			Promise.resolve({
 				kind: "resolved",
@@ -225,18 +246,37 @@ function setup(
 				environment: { ELECTRON_RUN_AS_NODE: "1" },
 			}),
 		devhubVersion: "1.0.0",
-		languageServers: () => Promise.resolve([]),
+		languageServers: options.languageServers ?? (() => Promise.resolve([])),
+		programsCovered:
+			options.programsCovered ??
+			((_workspace, targets) => Promise.resolve(targets.map(() => undefined))),
+		serverProblems: (workspace, source, problems) =>
+			serverProblems.push([
+				workspace,
+				source,
+				problems.map((one) => `${one.file}: ${one.message}`),
+			]),
 		now: () => now,
 		log: (line) => log.push(line),
 		failed: (workspace, message) =>
 			failures.push(`${workspace ?? "-"}: ${message}`),
+		settingsUnread: (workspace, message) =>
+			unread.push([workspace ?? "-", message]),
 		...(options.files === undefined ? {} : { files: options.files }),
+		...(options.personSettings === undefined
+			? {}
+			: { personSettings: options.personSettings }),
+		...(options.workspaceSettings === undefined
+			? {}
+			: { workspaceSettings: options.workspaceSettings }),
 	});
 	return {
 		hosts,
 		uis,
 		log,
 		failures,
+		unread,
+		serverProblems,
 		advance: (ms: number) => (now += ms),
 	};
 }
@@ -509,6 +549,78 @@ describe("the lifecycle", () => {
 	});
 });
 
+describe("a host of another build", () => {
+	const OTHER = "cd".repeat(32);
+
+	it("stops a Workspace's host whose host.js is not DevHub's, tells it nothing, and leaves it down", async () => {
+		const machine = new FakePlace("ssh:box", " on box");
+		const { hosts } = setup(() =>
+			Promise.resolve({ machine: machine.runtime, toolchain: machine.runtime }),
+		);
+		const page = new FakePage();
+		hosts.attachPage("w1", page);
+		await expect.poll(() => machine.spawned.length).toBe(1);
+		const port = machine.spawned[0]!.request.link?.get(HOST_LINK_PORTS.main);
+		if (port === undefined) throw new Error("no control port");
+		const rpc = new RpcPeer(channelOfPort(port), {
+			name: "host",
+			anomaly: () => undefined,
+		});
+		rpc.notify("host/hello", {
+			roles: ["machine", "toolchain"],
+			pid: 1,
+			node: "v24",
+			digest: OTHER,
+		});
+		const configuration = rpc.request("host/configuration", null);
+		// Not answered: refused, or its port closed first.
+		await expect(configuration).rejects.toThrow();
+		await expect.poll(() => page.last("machine+toolchain")?.state).toBe("down");
+		expect(page.last("machine+toolchain")?.message).toBe(
+			`the machine+toolchain host of w1 runs a host.js other than this DevHub's (sha256 ${OTHER.slice(0, 16)}…, this DevHub's ${HOST_DIGEST.slice(0, 16)}…), so it is stopped and not started again: on this Mac, reopen DevHub (its host.js changed while it ran); on a host or in a container, remove extension-host/${HOST_DIGEST.slice(0, 16)} from its data folder so the next start delivers it again`,
+		);
+		// Its end is not a death to restart.
+		machine.spawned[0]!.exit({ code: 1 });
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(machine.spawned).toHaveLength(1);
+		expect(page.last("machine+toolchain")?.state).toBe("down");
+		hosts.dispose();
+	});
+
+	it("kills a UI host of another build, says so, and does not start it again", async () => {
+		let configuration: Promise<unknown> | undefined;
+		const { hosts, uis, failures } = setup(() => new Promise(() => undefined), {
+			speak: (main) => {
+				main.notify("host/hello", {
+					roles: ["ui"],
+					pid: 1,
+					node: "v24",
+					digest: OTHER,
+				});
+				// Heard at once: it fails before the test looks.
+				configuration = main.request("host/configuration", null).then(
+					() => "answered",
+					() => "not answered",
+				);
+			},
+		});
+		const page = new FakePage();
+		hosts.attachPage("w1", page);
+		await expect.poll(() => page.last("ui")?.state).toBe("down");
+		// Not answered: refused, or its port closed first.
+		await expect(configuration).resolves.toBe("not answered");
+		expect(uis[0]?.killed).toBe(true);
+		expect(failures).toEqual([
+			expect.stringMatching(
+				/^-: the UI host runs a host\.js other than this DevHub's/u,
+			),
+		]);
+		uis[0]!.exit(1);
+		expect(uis).toHaveLength(1);
+		hosts.dispose();
+	});
+});
+
 describe("activity (decision 16)", () => {
 	/** A host that says hello on its control port and keeps what main tells it. */
 	function speakAsHost(spawned: { request: StreamRequest }): string[] {
@@ -525,7 +637,7 @@ describe("activity (decision 16)", () => {
 			roles: ["machine", "toolchain"],
 			pid: 1,
 			node: "v24",
-			protocol: EXTENSION_HOST_PROTOCOL,
+			digest: HOST_DIGEST,
 		});
 		return heard;
 	}
@@ -604,7 +716,7 @@ describe("the UI host's servers (LS14)", () => {
 				name: "ghost",
 				title: "Ghost",
 				version: "1.0.0",
-				apiVersion: 1,
+				apiVersion: 2,
 				activation: ["startup"],
 				parts: {
 					ui: {
@@ -630,7 +742,6 @@ describe("the UI host's servers (LS14)", () => {
 			approved,
 			grants: [],
 			directory: "/mac/extensions/ghost",
-			settings: {},
 			secrets: {},
 		});
 		const told: unknown[] = [];
@@ -653,6 +764,7 @@ describe("the UI host's servers (LS14)", () => {
 				},
 				speak: (main) => {
 					main.on("host/servers", ({ servers }) => told.push(servers));
+					hello(main);
 					configuration = main.request("host/configuration", null);
 					folder = main.request("host/folder", { workspace: "w1" });
 				},
@@ -682,25 +794,963 @@ describe("the UI host's servers (LS14)", () => {
 				disable: [],
 				settings: {},
 				initOptions: {},
+				// DevHub's own Node: not judged at the spawn.
+				delivered: 1,
+				extensionWords: ["/mac/extensions/ghost/server/main.js"],
 				env: { ELECTRON_RUN_AS_NODE: "1" },
 			},
 		]);
 		hosts.dispose();
 	});
 
-	it("tells the broker a Workspace's settings changed (decision 23)", async () => {
+	it("gives the UI host's servers the tree up to the person's layer, and tells them its change", async () => {
 		const told: unknown[] = [];
-		const { hosts, uis } = setup(() => new Promise(() => undefined), {
+		let configuration: Promise<HostConfiguration> | undefined;
+		const { hosts } = setup(() => new Promise(() => undefined), {
+			personSettings: () =>
+				Promise.resolve({
+					settings: { gopls: { staticcheck: true } },
+					problems: [],
+				}),
 			speak: (main) => {
-				main.on("broker/workspaceSettings", (params) => told.push(params));
+				main.on("host/workspaceSettings", (params) => told.push(params));
+				hello(main);
+				configuration = main.request("host/configuration", null);
 			},
 		});
+		hosts.sync(["w1"], new Set(["w1"]));
+		await expect.poll(() => configuration).toBeDefined();
+		expect((await configuration!).workspaceSettings).toEqual({
+			gopls: { staticcheck: true },
+		});
+		hosts.personSettingsChanged({ gopls: { staticcheck: false } });
+		await expect
+			.poll(() => told)
+			.toEqual([{ settings: { gopls: { staticcheck: false } } }]);
+		hosts.dispose();
+	});
+
+	it("keeps the UI host's servers at the tree last read when a read fails, and says so while it holds", async () => {
+		let reads = 0;
+		const configurations: Promise<HostConfiguration>[] = [];
+		const { hosts, failures, unread, log } = setup(
+			() => new Promise(() => undefined),
+			{
+				personSettings: () =>
+					++reads === 2
+						? Promise.reject(new Error("the disk is gone"))
+						: Promise.resolve({
+								settings: { gopls: { staticcheck: reads === 1 } },
+								problems: [],
+							}),
+				speak: (main) => {
+					hello(main);
+					configurations.push(main.request("host/configuration", null));
+					configurations.push(main.request("host/configuration", null));
+					configurations.push(main.request("host/configuration", null));
+				},
+			},
+		);
+		hosts.sync(["w1"], new Set(["w1"]));
+		await expect.poll(() => configurations.length).toBe(3);
+		const [first, second, third] = await Promise.all(configurations);
+		expect(first!.workspaceSettings).toEqual({ gopls: { staticcheck: true } });
+		expect(second!.workspaceSettings).toEqual({ gopls: { staticcheck: true } });
+		expect(third!.workspaceSettings).toEqual({ gopls: { staticcheck: false } });
+		const line =
+			"the settings of the UI host could not be read, so its servers start with what they last were: the disk is gone";
+		// A standing notice of its own, down once a read succeeds again.
+		expect(unread).toEqual([
+			["-", line],
+			["-", undefined],
+		]);
+		expect(failures).toEqual([]);
+		expect(log).toContain(line);
+		hosts.dispose();
+	});
+
+	it("tells the broker a Workspace's settings changed (decision 23)", async () => {
+		const told: unknown[] = [];
+		const machine = new FakePlace("local", "");
+		const place = {
+			...machine.runtime,
+			paths: IDENTITY_PATH_MAP,
+		} as unknown as ToolchainRuntime;
+		const { hosts, uis } = setup(
+			() => Promise.resolve({ machine: place, toolchain: place }),
+			{
+				speak: (main) => {
+					main.on("broker/workspaceSettings", (params) => told.push(params));
+				},
+			},
+		);
 		hosts.sync(["w1"], new Set(["w1"]));
 		await expect.poll(() => uis[0]?.main).toBeDefined();
 		hosts.workspaceSettingsChanged("w1", { ruff: { path: ["/x"] } });
 		await expect
 			.poll(() => told)
 			.toEqual([{ workspace: "w1", settings: { ruff: { path: ["/x"] } } }]);
+		hosts.dispose();
+	});
+
+	it("answers the broker a tree it was not told, a Workspace's or the person's", async () => {
+		let main: RpcPeer | undefined;
+		const { hosts } = setup(() => new Promise(() => undefined), {
+			personSettings: () =>
+				Promise.resolve({
+					settings: { copilot: { proxy: "p" } },
+					problems: [],
+				}),
+			workspaceSettings: (workspace) =>
+				Promise.resolve({
+					settings: { docker: { log_tail: workspace === "w1" ? 50 : 0 } },
+					problems: [],
+				}),
+			speak: (peer) => {
+				main = peer;
+			},
+		});
+		hosts.sync(["w1"], new Set(["w1"]));
+		await expect.poll(() => main).toBeDefined();
+		await expect(
+			main!.request("broker/settingsTree", { workspace: "w1" }),
+		).resolves.toEqual({ docker: { log_tail: 50 } });
+		await expect(
+			main!.request("broker/settingsTree", { workspace: null }),
+		).resolves.toEqual({ copilot: { proxy: "p" } });
+		hosts.dispose();
+	});
+});
+
+describe("programs in an untrusted folder (A program in the folder)", () => {
+	it("does not start a server whose program is in one, leaves out such a default, says so for the Workspace, and builds them again when trust changes", async () => {
+		const machine = new FakePlace("local", "");
+		const place = {
+			...machine.runtime,
+			paths: IDENTITY_PATH_MAP,
+		} as unknown as ToolchainRuntime;
+		let trusted = false;
+		let treeReads = 0;
+		const asked: [string | undefined, readonly string[], string][] = [];
+		const server = (
+			name: string,
+			command: readonly string[],
+			settings: SettingsTree = {},
+			source: LspServerConfigWire["source"] = { kind: "settings" },
+		): LspServerConfigWire => ({
+			name,
+			source,
+			command,
+			languages: ["python"],
+			rootMarkers: [],
+			rootRequired: false,
+			disable: [],
+			settings,
+			initOptions: {},
+		});
+		const { hosts, serverProblems } = setup(
+			() => Promise.resolve({ machine: place, toolchain: place }),
+			{
+				languageServers: () =>
+					Promise.resolve([
+						server("relative", ["bin/server", "--stdio"]),
+						server("bare", ["gopls"]),
+						server(
+							"py",
+							["node", "/ext/py.js"],
+							{ ruff: { interpreter: [".venv/bin/python"] }, other: 1 },
+							{
+								kind: "part",
+								extension: "o/py",
+							},
+						),
+					]),
+				workspaceSettings: () => {
+					treeReads += 1;
+					return Promise.resolve({ settings: {}, problems: [] });
+				},
+				programsCovered: (workspace, targets, where) => {
+					asked.push([workspace, targets, where]);
+					return Promise.resolve(
+						targets.map((target) =>
+							!trusted && target.startsWith("/work/")
+								? "it is in the Workspace's folder /work, which is not trusted"
+								: undefined,
+						),
+					);
+				},
+			},
+		);
+		hosts.sync(["w1"], new Set(["w1"]));
+		await expect.poll(() => machine.spawned.length).toBe(1);
+		const port = machine.spawned[0]!.request.link?.get(HOST_LINK_PORTS.main);
+		if (port === undefined) throw new Error("no control port");
+		const rpc = new RpcPeer(channelOfPort(port), {
+			name: "host",
+			anomaly: () => undefined,
+		});
+		const resent: (readonly LspServerConfigWire[])[] = [];
+		const order: string[] = [];
+		rpc.on("host/servers", ({ servers }) => {
+			resent.push(servers);
+			order.push("servers");
+		});
+		rpc.on("host/recheck", () => order.push("recheck"));
+		rpc.notify("host/hello", {
+			roles: ["machine", "toolchain"],
+			pid: 1,
+			node: "v24",
+			digest: HOST_DIGEST,
+		});
+		const { servers } = await rpc.request("host/configuration", null);
+		// A bare name is looked for on PATH by the host, and judged as what
+		// it found there at its spawn (`host/program`), not here.
+		expect(asked).toEqual([
+			["w1", ["/work/bin/server", "/work/.venv/bin/ruff"], "machine"],
+		]);
+		expect(
+			servers.map((one) => [one.name, one.unavailable, one.settings]),
+		).toEqual([
+			[
+				"relative",
+				'the server relative runs "bin/server", and it is in the Workspace\'s folder /work, which is not trusted, so it is not started',
+				{},
+			],
+			["bare", undefined, {}],
+			["py", undefined, { other: 1 }],
+		]);
+		// What runs is the path judged, not one its root would resolve.
+		expect(servers[0]!.command).toEqual(["/work/bin/server", "--stdio"]);
+		expect(servers[1]!.command).toEqual(["gopls"]);
+		expect(serverProblems.at(-1)).toEqual([
+			"w1",
+			"machine+toolchain host",
+			[
+				'[editor.language_servers.relative]: the server relative runs "bin/server", and it is in the Workspace\'s folder /work, which is not trusted, so it is not started',
+				`o/py's manifest: the server py's default "ruff.interpreter" names ".venv/bin/python", and it is in the Workspace's folder /work, which is not trusted, so a program a repository holds would run; it is left out`,
+			],
+		]);
+		// Trusted: built again and sent, each as it is now; nothing is said,
+		// and the settings tree is not read for it (its read would tell the
+		// settings' restart before the servers are sent).
+		const readsBefore = treeReads;
+		trusted = true;
+		await hosts.trustChanged();
+		await expect.poll(() => resent.length).toBe(1);
+		expect(treeReads).toBe(readsBefore);
+		expect(
+			resent[0]!.map((one) => [one.name, one.unavailable, one.settings]),
+		).toEqual([
+			["relative", undefined, {}],
+			["bare", undefined, {}],
+			[
+				"py",
+				undefined,
+				{ ruff: { interpreter: [".venv/bin/python"] }, other: 1 },
+			],
+		]);
+		expect(serverProblems.at(-1)).toEqual(["w1", "machine+toolchain host", []]);
+		// Then each running server is asked about again.
+		await expect.poll(() => order).toEqual(["servers", "recheck"]);
+		// Not trusted again: refused again.
+		trusted = false;
+		await hosts.trustChanged();
+		await expect.poll(() => resent.length).toBe(2);
+		expect(resent[1]![0]!.unavailable).toMatch(
+			/not trusted, so it is not started$/u,
+		);
+		hosts.dispose();
+	});
+
+	it("judges each program a host asks about just before its spawn, in its place's frame, a package's own exempt", async () => {
+		const machine = new FakePlace("local", "");
+		const place = {
+			...machine.runtime,
+			paths: IDENTITY_PATH_MAP,
+		} as unknown as ToolchainRuntime;
+		let cloned = false;
+		let changeTrust = 0;
+		let dropped = false;
+		const deliveredAsked: (readonly boolean[])[] = [];
+		const asked: (readonly string[])[] = [];
+		const wire = (
+			name: string,
+			command: readonly string[],
+			extra: Partial<LspServerConfigWire> = {},
+		): LspServerConfigWire => ({
+			name,
+			source: { kind: "part", extension: "o/x" },
+			command,
+			languages: ["python"],
+			rootMarkers: [],
+			rootRequired: false,
+			disable: [],
+			settings: {},
+			initOptions: {},
+			...extra,
+		});
+		const { hosts, serverProblems } = setup(
+			() => Promise.resolve({ machine: place, toolchain: place }),
+			{
+				languageServers: () =>
+					Promise.resolve(
+						[
+							{
+								...wire("bare", ["gopls"]),
+								source: { kind: "settings" as const },
+							},
+							wire("pkg", ["/devhub/pkg/bin/ls", "--stdio"], {
+								delivered: 1,
+							}),
+							wire("rooted", ["/ext/ls", "--root=/work/sub"], { rooted: [1] }),
+							// A package run by DevHub's Python: its first 3 words are
+							// DevHub's; a word that named `${root}` never is, nor an
+							// argument the person added.
+							wire(
+								"pyroot",
+								[
+									"/devhub/python",
+									"-I",
+									"/work/../sibling",
+									"/work/vendor/evil",
+									"--pythonpath",
+									"/home/me/clone/lib",
+								],
+								{ delivered: 3, rooted: [2, 3] },
+							),
+							// A part's program in its delivered extension.
+							wire("ext", ["/ext/o/x/bin/ls", "--stdio"], {
+								extensionWords: ["/ext/o/x/bin/ls"],
+							}),
+						].filter((one) => !(dropped && one.name === "pyroot")),
+					),
+				programsCovered: (_workspace, targets, _where, delivered) => {
+					asked.push(targets);
+					deliveredAsked.push(delivered ?? []);
+					if (changeTrust > 0 && targets[0] === "/usr/bin/gopls") {
+						changeTrust -= 1;
+						void hosts.trustChanged();
+					}
+					return Promise.resolve(
+						targets.map((target) =>
+							cloned &&
+							(target.startsWith("/work/") ||
+								target.startsWith("/home/me/clone/"))
+								? "it is in an untrusted work tree"
+								: undefined,
+						),
+					);
+				},
+			},
+		);
+		hosts.sync(["w1"], new Set(["w1"]));
+		await expect.poll(() => machine.spawned.length).toBe(1);
+		const port = machine.spawned[0]!.request.link?.get(HOST_LINK_PORTS.main);
+		if (port === undefined) throw new Error("no control port");
+		const rpc = new RpcPeer(channelOfPort(port), {
+			name: "host",
+			anomaly: () => undefined,
+		});
+		const program = async (
+			server: string,
+			argv: readonly string[],
+			programs: readonly { key: string; value: string }[] = [],
+		) =>
+			(await rpc.request("host/program", { server, argv, programs })).refused;
+		// Not this DevHub's build said yet: told nothing.
+		await expect(program("bare", ["/usr/bin/gopls"])).rejects.toThrow(
+			/has not said it is this DevHub's build/u,
+		);
+		rpc.notify("host/hello", {
+			roles: ["machine", "toolchain"],
+			pid: 1,
+			node: "v24",
+			digest: HOST_DIGEST,
+		});
+		await rpc.request("host/configuration", null);
+		asked.length = 0;
+		// The name as the host found it on PATH.
+		expect(await program("bare", ["/home/me/clone/gopls"])).toBeNull();
+		// A clone that appears there after it was last judged (and the
+		// folder's trust taken back after the servers were sent): refused
+		// at the next spawn, the same path asked about again.
+		cloned = true;
+		expect(await program("bare", ["/home/me/clone/gopls"])).toBe(
+			'its program "/home/me/clone/gopls": it is in an untrusted work tree',
+		);
+		expect(asked).toEqual([["/home/me/clone/gopls"], ["/home/me/clone/gopls"]]);
+		asked.length = 0;
+		// A package's program as it was sent is DevHub's own: judged only
+		// for being in the folder; any other is judged in full.
+		deliveredAsked.length = 0;
+		expect(await program("pkg", ["/devhub/pkg/bin/ls", "--stdio"])).toBeNull();
+		expect(asked).toEqual([["/devhub/pkg/bin/ls"]]);
+		expect(deliveredAsked).toEqual([[true]]);
+		deliveredAsked.length = 0;
+		asked.length = 0;
+		await program("pyroot", [
+			"/devhub/python",
+			"-I",
+			"/work/../sibling",
+			"/work/vendor/evil",
+			"--pythonpath",
+			"/home/me/clone/lib",
+		]);
+		expect(asked).toEqual([
+			["/devhub/python", "/sibling", "/work/vendor/evil", "/home/me/clone/lib"],
+		]);
+		expect(deliveredAsked).toEqual([[true, false, false, false]]);
+		// The extension's own file, by its text, wherever resolveLaunch
+		// put it; the word it put before is judged in full.
+		deliveredAsked.length = 0;
+		asked.length = 0;
+		await program("ext", ["/usr/bin/env", "/ext/o/x/bin/ls", "--stdio"]);
+		expect(asked).toEqual([["/usr/bin/env", "/ext/o/x/bin/ls"]]);
+		expect(deliveredAsked).toEqual([[false, true]]);
+		expect(await program("pkg", ["/home/me/clone/ls"])).toMatch(
+			/untrusted work tree$/u,
+		);
+		// A word that named `${root}`, by its text wherever a part's
+		// resolveLaunch put it, and every absolute word: judged.
+		asked.length = 0;
+		expect(
+			await program("rooted", ["/ext/ls", "--stdio", "--root=/work/sub"]),
+		).toBe(
+			'its argument "/work/--root=/work/sub": it is in an untrusted work tree',
+		);
+		expect(
+			await program("rooted", ["/ext/ls", "--root=/elsewhere"]),
+		).toBeNull();
+		expect(
+			await program("bare", [
+				"/usr/bin/gopls",
+				"-plugin",
+				"/home/me/clone/p.so",
+			]),
+		).toBe(
+			'its argument "/home/me/clone/p.so": it is in an untrusted work tree',
+		);
+		expect(asked).toEqual([
+			["/ext/ls", "/work/--root=/work/sub"],
+			["/ext/ls"],
+			["/usr/bin/gopls", "/home/me/clone/p.so"],
+		]);
+		// Said for the Workspace, and taken down once allowed.
+		expect(serverProblems.at(-1)).toEqual([
+			"w1",
+			"machine+toolchain host spawn:bare",
+			[
+				'[editor.language_servers.bare]: the server bare is not run: its argument "/home/me/clone/p.so": it is in an untrusted work tree',
+			],
+		]);
+		expect(await program("bare", ["/usr/bin/gopls"])).toBeNull();
+		expect(serverProblems.at(-1)).toEqual([
+			"w1",
+			"machine+toolchain host spawn:bare",
+			[],
+		]);
+		// Trust that changes while it is judged: judged again, under the
+		// trust after.
+		asked.length = 0;
+		changeTrust = 1;
+		expect(await program("bare", ["/usr/bin/gopls"])).toBeNull();
+		// (The trust change builds the servers again too, asking of theirs.)
+		expect(
+			asked.filter((targets) => targets[0] === "/usr/bin/gopls"),
+		).toHaveLength(2);
+		changeTrust = 3;
+		expect(await program("bare", ["/usr/bin/gopls"])).toBe(
+			"which folders are trusted changed each time it was judged (3 times), so it is not run",
+		);
+		// The programs its settings name, as the host gives them.
+		expect(
+			await program(
+				"bare",
+				["/usr/bin/gopls"],
+				[{ key: "ruff.interpreter", value: "/work/.venv/bin/python" }],
+			),
+		).toBe(
+			'the program its ruff.interpreter names "/work/.venv/bin/ruff": it is in an untrusted work tree',
+		);
+		// A server no longer given has its refusal taken down; one sent
+		// `unavailable` (`rooted`, since the trust changes above built the
+		// servers again with the clone there) is said where that was
+		// decided (#gated), not again at its spawn.
+		const spawnSaid = (server: string) =>
+			serverProblems
+				.filter(
+					([, source]) => source === `machine+toolchain host spawn:${server}`,
+				)
+				.at(-1)?.[2];
+		expect(spawnSaid("pyroot")).toHaveLength(1);
+		dropped = true;
+		await hosts.trustChanged();
+		await expect.poll(() => spawnSaid("pyroot")).toEqual([]);
+		expect(await program("rooted", ["/ext/ls", "--root=/work/sub"])).toMatch(
+			/^the server rooted runs "--root=\/work\/sub", and it is in an untrusted work tree, so it is not started$/u,
+		);
+		expect(spawnSaid("rooted")).toEqual([]);
+		expect(
+			serverProblems
+				.filter(([, source]) => source === "machine+toolchain host")
+				.at(-1)?.[2],
+		).toEqual([
+			'o/x\'s manifest: the server rooted runs "--root=/work/sub", and it is in an untrusted work tree, so it is not started',
+		]);
+		// One it was not given, and a program not found as a path.
+		expect(await program("other", ["/usr/bin/x"])).toBe(
+			"DevHub did not give this host a server named other",
+		);
+		// Not given (or no longer, once judged): no problem said for it.
+		expect(spawnSaid("other")).toBeUndefined();
+		expect(await program("bare", ["./gopls"])).toBe(
+			'its program "./gopls" is not an absolute path',
+		);
+		hosts.dispose();
+	});
+
+	it("judges a container's programs as the container names them, through mounts that are not the same path", async () => {
+		const machine = new FakePlace("local", "");
+		const container = new FakePlace("container:abc", " in abc");
+		const machinePlace = {
+			...machine.runtime,
+			paths: IDENTITY_PATH_MAP,
+		} as unknown as ToolchainRuntime;
+		const paths = pathMapFromMounts([
+			{ type: "bind", source: "/work", destination: "/workspaces/w" },
+		]);
+		const containerPlace = {
+			...container.runtime,
+			paths,
+		} as unknown as ToolchainRuntime;
+		const asked: [string | undefined, readonly string[], string][] = [];
+		const { hosts } = setup(
+			() =>
+				Promise.resolve({ machine: machinePlace, toolchain: containerPlace }),
+			{
+				languageServers: (_workspace, roles) =>
+					Promise.resolve(
+						roles.includes("toolchain")
+							? [
+									{
+										name: "relative",
+										source: { kind: "settings" },
+										command: ["bin/server"],
+										languages: ["python"],
+										rootMarkers: [],
+										rootRequired: false,
+										disable: [],
+										settings: {},
+										initOptions: {},
+									},
+								]
+							: [],
+					),
+				programsCovered: (workspace, targets, where) => {
+					asked.push([workspace, targets, where]);
+					return Promise.resolve(targets.map(() => undefined));
+				},
+			},
+		);
+		hosts.sync(["w1"], new Set(["w1"]));
+		await expect.poll(() => container.spawned.length).toBe(1);
+		const port = container.spawned[0]!.request.link?.get(HOST_LINK_PORTS.main);
+		if (port === undefined) throw new Error("no control port");
+		const rpc = new RpcPeer(channelOfPort(port), {
+			name: "host",
+			anomaly: () => undefined,
+		});
+		rpc.notify("host/hello", {
+			roles: ["toolchain"],
+			pid: 1,
+			node: "v24",
+			digest: HOST_DIGEST,
+		});
+		const { servers } = await rpc.request("host/configuration", null);
+		// Judged, and run, as the container's path: the machine's would not
+		// be there.
+		expect(asked).toEqual([["w1", ["/workspaces/w/bin/server"], "toolchain"]]);
+		expect(servers[0]!.command).toEqual(["/workspaces/w/bin/server"]);
+		expect(
+			(
+				await rpc.request("host/program", {
+					server: "relative",
+					argv: ["/workspaces/w/bin/server"],
+					programs: [
+						{ key: "ruff.path", value: "/workspaces/w/.venv/bin/ruff" },
+					],
+				})
+			).refused,
+		).toBeNull();
+		expect(asked.at(-1)).toEqual([
+			"w1",
+			["/workspaces/w/bin/server", "/workspaces/w/.venv/bin/ruff"],
+			"toolchain",
+		]);
+		hosts.dispose();
+	});
+
+	it("judges every program of a container its folder is not mounted in as in the folder, by its trust", async () => {
+		let trusted = false;
+		const asked: [string | undefined, readonly string[], string][] = [];
+		const machine = new FakePlace("local", "");
+		const container = new FakePlace("container:abc", " in abc");
+		const machinePlace = {
+			...machine.runtime,
+			paths: IDENTITY_PATH_MAP,
+		} as unknown as ToolchainRuntime;
+		const containerPlace = {
+			...container.runtime,
+			paths: pathMapFromMounts([
+				{ type: "bind", source: "/elsewhere", destination: "/e" },
+			]),
+		} as unknown as ToolchainRuntime;
+		const { hosts } = setup(
+			() =>
+				Promise.resolve({ machine: machinePlace, toolchain: containerPlace }),
+			{
+				languageServers: (_workspace, roles) =>
+					Promise.resolve(
+						roles.includes("toolchain")
+							? [
+									{
+										name: "bare",
+										source: { kind: "settings" },
+										command: ["gopls"],
+										languages: ["go"],
+										rootMarkers: [],
+										rootRequired: false,
+										disable: [],
+										settings: {},
+										initOptions: {},
+									},
+								]
+							: [],
+					),
+				programsCovered: (workspace, targets, where) => {
+					asked.push([workspace, targets, where]);
+					return Promise.resolve(
+						targets.map(() =>
+							trusted ? undefined : "the folder /work is not trusted",
+						),
+					);
+				},
+			},
+		);
+		hosts.sync(["w1"], new Set(["w1"]));
+		await expect.poll(() => container.spawned.length).toBe(1);
+		const port = container.spawned[0]!.request.link?.get(HOST_LINK_PORTS.main);
+		if (port === undefined) throw new Error("no control port");
+		const rpc = new RpcPeer(channelOfPort(port), {
+			name: "host",
+			anomaly: () => undefined,
+		});
+		rpc.notify("host/hello", {
+			roles: ["toolchain"],
+			pid: 1,
+			node: "v24",
+			digest: HOST_DIGEST,
+		});
+		await rpc.request("host/configuration", null);
+		const program = async () =>
+			(
+				await rpc.request("host/program", {
+					server: "bare",
+					argv: ["/usr/bin/gopls"],
+					programs: [],
+				})
+			).refused;
+		expect(await program()).toBe(
+			`its program "/usr/bin/gopls": the Workspace's folder, /work, is not mounted in abc, so a program there counts as in it: the folder /work is not trusted`,
+		);
+		expect(asked.at(-1)).toEqual(["w1", ["/work"], "machine"]);
+		trusted = true;
+		expect(await program()).toBeNull();
+		hosts.dispose();
+	});
+
+	it("judges the UI host's programs as the person's own, with no folder: a default in a folder left out, an absolute one judged", async () => {
+		const manifest = parseManifest(
+			JSON.stringify({
+				name: "ghost",
+				title: "Ghost",
+				version: "1.0.0",
+				apiVersion: 2,
+				activation: ["startup"],
+				parts: {
+					ui: {
+						main: "dist/ui.js",
+						capabilities: ["languages"],
+						servers: [
+							{
+								id: "ghost",
+								command: ["${node}", "${extension}/server/main.js"],
+								languages: ["*"],
+								settings: {
+									python: { defaultInterpreterPath: ".venv/bin/python" },
+									ruff: {
+										path: ["bin/ruff"],
+										interpreter: ["/opt/py/bin/python"],
+									},
+									mypy: { path: ["/home/me/clone/mypy"] },
+								},
+							},
+						],
+					},
+				},
+			}),
+		);
+		if (!manifest.ok) throw new Error(JSON.stringify(manifest));
+		const ghost: BrokerExtension = {
+			repository: "o/ghost",
+			manifest: manifest.manifest,
+			tag: "v1",
+			approved: { ui: ["languages", "host.exec"] },
+			grants: [],
+			directory: "/mac/extensions/ghost",
+			secrets: {},
+		};
+		const machine = new FakePlace("local", "");
+		const place = {
+			...machine.runtime,
+			paths: IDENTITY_PATH_MAP,
+		} as unknown as ToolchainRuntime;
+		const asked: [string | undefined, readonly string[], string][] = [];
+		let configuration: Promise<HostConfiguration> | undefined;
+		const { hosts, uis } = setup(
+			() => Promise.resolve({ machine: place, toolchain: place }),
+			{
+				extensions: {
+					...NO_EXTENSIONS,
+					config: () => ({ extensions: [ghost] }),
+				},
+				programsCovered: (workspace, targets, where) => {
+					asked.push([workspace, targets, where]);
+					return Promise.resolve(
+						targets.map((target) =>
+							target.startsWith("/home/me/clone/")
+								? "it is in an untrusted work tree"
+								: undefined,
+						),
+					);
+				},
+				speak: (main) => {
+					hello(main);
+					configuration = main.request("host/configuration", null);
+				},
+			},
+		);
+		hosts.sync(["w1"], new Set(["w1"]));
+		await expect.poll(() => configuration).toBeDefined();
+		const { servers } = await configuration!;
+		// A relative path names no folder's program here;
+		// an absolute one is judged as the person's, on this Mac.
+		expect(servers[0]!.settings).toEqual({
+			ruff: { interpreter: ["/opt/py/bin/python"] },
+			mypy: { path: ["/home/me/clone/mypy"] },
+		});
+		expect(asked).toEqual([[undefined, ["/opt/py/bin/ruff"], "machine"]]);
+		const main = uis[0]!.main!;
+		const program = async (
+			server: string,
+			argv: readonly string[],
+			programs: readonly { key: string; value: string }[] = [],
+		) =>
+			(await main.request("host/program", { server, argv, programs })).refused;
+		// Its own Node, as sent: not judged.
+		expect(
+			await program("ghost", [
+				"/app/Electron",
+				"/mac/extensions/ghost/server/main.js",
+			]),
+		).toBeNull();
+		expect(
+			await program(
+				"ghost",
+				["/app/Electron"],
+				[{ key: "ruff.path", value: "/home/me/clone/ruff" }],
+			),
+		).toBe(
+			'the program its ruff.path names "/home/me/clone/ruff": it is in an untrusted work tree',
+		);
+		expect(
+			await program(
+				"ghost",
+				["/app/Electron"],
+				[{ key: "ruff.path", value: "${workspaceFolder}/ruff" }],
+			),
+		).toBe(
+			'ruff.path names "${workspaceFolder}/ruff", a Workspace\'s folder, and this host has none',
+		);
+		expect(await program("other", ["/usr/bin/x"])).toBe(
+			"DevHub did not give this host a server named other",
+		);
+		hosts.dispose();
+	});
+
+	it("tells every host again when trust changes, one that fails said for its Workspace and the others still told", async () => {
+		const machine = new FakePlace("local", "");
+		const container = new FakePlace("container:abc", " in abc");
+		const machinePlace = {
+			...machine.runtime,
+			paths: IDENTITY_PATH_MAP,
+		} as unknown as ToolchainRuntime;
+		const containerPlace = {
+			...container.runtime,
+			paths: pathMapFromMounts([
+				{ type: "bind", source: "/work", destination: "/work" },
+			]),
+		} as unknown as ToolchainRuntime;
+		let failMachine = false;
+		const { hosts, serverProblems } = setup(
+			() =>
+				Promise.resolve({ machine: machinePlace, toolchain: containerPlace }),
+			{
+				languageServers: (_workspace, roles) =>
+					failMachine && roles.includes("machine")
+						? Promise.reject(new Error("the machine went away"))
+						: Promise.resolve([]),
+			},
+		);
+		hosts.sync(["w1"], new Set(["w1"]));
+		await expect.poll(() => container.spawned.length).toBe(1);
+		const heard: string[] = [];
+		const speak = async (spawned: FakePlace, name: string) => {
+			const port = spawned.spawned[0]!.request.link?.get(HOST_LINK_PORTS.main);
+			if (port === undefined) throw new Error("no control port");
+			const rpc = new RpcPeer(channelOfPort(port), {
+				name,
+				anomaly: () => undefined,
+			});
+			rpc.on("host/servers", () => heard.push(`${name} servers`));
+			rpc.on("host/recheck", () => heard.push(`${name} recheck`));
+			rpc.notify("host/hello", {
+				roles: [name as "machine" | "toolchain"],
+				pid: 1,
+				node: "v24",
+				digest: HOST_DIGEST,
+			});
+			await rpc.request("host/configuration", null);
+		};
+		await speak(machine, "machine");
+		await speak(container, "toolchain");
+		failMachine = true;
+		await hosts.trustChanged();
+		// The machine host is still asked to ask again at each spawn.
+		await expect
+			.poll(() => [...heard].sort())
+			.toEqual(["machine recheck", "toolchain recheck", "toolchain servers"]);
+		expect(serverProblems).toContainEqual([
+			"w1",
+			"machine host",
+			[
+				"the trust: its servers could not be judged again after the trust changed, so each asks again as it runs: the machine went away",
+			],
+		]);
+		hosts.dispose();
+	});
+
+	it("forwards a restart the settings ask for to each of the Workspace's hosts, its servers sent first, and every change in the order it came", async () => {
+		const machine = new FakePlace("local", "");
+		const place = {
+			...machine.runtime,
+			paths: IDENTITY_PATH_MAP,
+		} as unknown as ToolchainRuntime;
+		let built = 0;
+		let release: (() => void) | undefined;
+		const { hosts } = setup(
+			() => Promise.resolve({ machine: place, toolchain: place }),
+			{
+				// The restart's servers come slowly.
+				languageServers: () => {
+					built += 1;
+					if (built === 1) return Promise.resolve([]);
+					return new Promise((resolve) => {
+						release = () => resolve([]);
+					});
+				},
+			},
+		);
+		hosts.sync(["w1"], new Set(["w1"]));
+		await expect.poll(() => machine.spawned.length).toBe(1);
+		const port = machine.spawned[0]!.request.link?.get(HOST_LINK_PORTS.main);
+		if (port === undefined) throw new Error("no control port");
+		const rpc = new RpcPeer(channelOfPort(port), {
+			name: "host",
+			anomaly: () => undefined,
+		});
+		const told: unknown[] = [];
+		rpc.on("host/workspaceSettings", (params) => told.push(params));
+		rpc.on("host/servers", () => told.push("servers"));
+		rpc.notify("host/hello", {
+			roles: ["machine", "toolchain"],
+			pid: 1,
+			node: "v24",
+			digest: HOST_DIGEST,
+		});
+		await rpc.request("host/configuration", null);
+		hosts.workspaceSettingsChanged("w1", { a: 1 });
+		hosts.workspaceSettingsChanged("w1", {}, true);
+		hosts.workspaceSettingsChanged("w1", { b: 2 });
+		await expect.poll(() => release).toBeDefined();
+		// The change behind the restart waits for it.
+		expect(told).toEqual([{ settings: { a: 1 } }]);
+		release!();
+		await expect
+			.poll(() => told)
+			.toEqual([
+				{ settings: { a: 1 } },
+				"servers",
+				{ settings: {}, restart: true },
+				{ settings: { b: 2 } },
+			]);
+		hosts.dispose();
+	});
+
+	it("counts every program as not allowed when where they are cannot be told", async () => {
+		const machine = new FakePlace("local", "");
+		const place = {
+			...machine.runtime,
+			paths: IDENTITY_PATH_MAP,
+		} as unknown as ToolchainRuntime;
+		const { hosts } = setup(
+			() => Promise.resolve({ machine: place, toolchain: place }),
+			{
+				languageServers: () =>
+					Promise.resolve([
+						{
+							name: "abs",
+							source: { kind: "settings" },
+							command: ["bin/server"],
+							languages: ["python"],
+							rootMarkers: [],
+							rootRequired: false,
+							disable: [],
+							settings: {},
+							initOptions: {},
+						},
+					]),
+				programsCovered: () => Promise.reject(new Error("no machine")),
+			},
+		);
+		hosts.sync(["w1"], new Set(["w1"]));
+		await expect.poll(() => machine.spawned.length).toBe(1);
+		const port = machine.spawned[0]!.request.link?.get(HOST_LINK_PORTS.main);
+		if (port === undefined) throw new Error("no control port");
+		const rpc = new RpcPeer(channelOfPort(port), {
+			name: "host",
+			anomaly: () => undefined,
+		});
+		rpc.notify("host/hello", {
+			roles: ["machine", "toolchain"],
+			pid: 1,
+			node: "v24",
+			digest: HOST_DIGEST,
+		});
+		const { servers } = await rpc.request("host/configuration", null);
+		expect(servers[0]!.unavailable).toMatch(
+			/could not be told, so it counts as in an untrusted folder: no machine/u,
+		);
 		hosts.dispose();
 	});
 });
@@ -713,7 +1763,7 @@ describe("file kinds (files, when)", () => {
 				name: "swagger",
 				title: "Swagger",
 				version: "1.0.0",
-				apiVersion: 1,
+				apiVersion: 2,
 				activation: ["page"],
 				files: {
 					openapi: { glob: ["**/*.yaml"], keys: ["openapi"] },
@@ -731,7 +1781,6 @@ describe("file kinds (files, when)", () => {
 			approved: null,
 			grants: [],
 			directory: "/mac/extensions/swagger",
-			settings: {},
 			secrets: {},
 		};
 		const reported: [string, unknown][] = [];
@@ -763,7 +1812,7 @@ describe("file kinds (files, when)", () => {
 			roles: ["machine", "toolchain"],
 			pid: 1,
 			node: "v24",
-			protocol: EXTENSION_HOST_PROTOCOL,
+			digest: HOST_DIGEST,
 		});
 		const kinds = [
 			{

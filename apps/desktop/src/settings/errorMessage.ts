@@ -26,6 +26,11 @@ import {
   type SettingsDiagnosticWire,
   type SettingsError,
 } from "../ipc/settings";
+import {
+  PLAINTEXT_KEPT,
+  reservedProfileIdRule,
+  secretRuleSentence,
+} from "../model/domain";
 import { FONT_FAMILY_RULE } from "../model/fontFamily";
 import {
   ORCHESTRATOR_EVENTS_RULE,
@@ -77,6 +82,8 @@ export function ruleMessage(code: SettingsDiagnosticCodeWire): string {
       return ID_RULE;
     case "duplicate_identity":
       return DUPLICATE_RULE;
+    case "reserved_profile_id":
+      return `${reservedProfileIdRule()} Give this profile another id.`;
     case "invalid_workspace_path":
       return WORKSPACE_PATH_RULE;
     case "invalid_date_template":
@@ -111,6 +118,12 @@ export function ruleMessage(code: SettingsDiagnosticCodeWire): string {
       return EXCLUDE_NAME_RULE;
     case "invalid_environment_key":
       return ENVIRONMENT_NAME_RULE;
+    case "plaintext_secret":
+      return `A key does not go in settings as plain text, in a profile's env or args or in [orchestrator] env: they are plain text here and on every launch's command line. ${secretRuleSentence()} An empty value, which only takes an inherited key away, is fine. A key the file already gives is kept as written, shown here as "${PLAINTEXT_KEPT}"; it cannot be changed, moved or added here. Put a profile's key in DevHub's secret store (pbpaste | devhub --tell secrets set cursor-api-key) and name it in the profile's secrets, in settings.toml (Settings does not edit secrets): secrets = { CURSOR_API_KEY = "cursor-api-key" }. The orchestrator's Claude Code needs none: it signs in as it does anywhere else.`;
+    case "plaintext_mark_in_file":
+      return `settings.toml itself gives "${PLAINTEXT_KEPT}" as a value here: that is the text this window shows in place of a key, so a save cannot tell the file's value from a key it keeps. Change that value in settings.toml, and save again.`;
+    case "invalid_profile_secret":
+      return "A profile's secrets map a variable to a name in DevHub's secret store (lower case letters, digits, . _ -; at most 64), as secrets = { CURSOR_API_KEY = \"cursor-api-key\" }, and a variable is in its env or its secrets, not both.";
 
     // Rules no single field owns.
     case "invalid_command":

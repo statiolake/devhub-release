@@ -863,16 +863,15 @@ export const COMMANDS: readonly CommandDefinition[] = [
     defaultKeys: ["W"],
   },
   {
-    // The row menu's Manage with Orchestrator / Stop Managing: the managed
-    // flag, set or cleared — the selected Agent's (`Agent.managed`: handed
-    // to the Orchestrator, which is told; never the Orchestrator itself),
-    // the small thing if you are standing on one, as `close_selection` is;
-    // else the Workspace's (`Workspace.managed`; never Scratch or the
-    // Orchestrator row's own). The id is the one it always had, so a
-    // binding made for it keeps working.
+    // The row menu's Manage with Orchestrator: the managed flag, set — the
+    // selected Agent's (`Agent.managed`: handed to the Orchestrator, which
+    // is told; never the Orchestrator itself), the small thing if you are
+    // standing on one, as `close_selection` is; else the Workspace's
+    // (`Workspace.managed`; never Scratch or the Orchestrator row's own).
+    // Nothing on one managed already: the person never takes one out. The
+    // id is the one it always had, so a binding made for it keeps working.
     id: "toggle_workspace_managed",
-    label:
-      "Manage the selected Agent or workspace with the Orchestrator, or stop managing it",
+    label: "Manage the selected Agent or workspace with the Orchestrator",
     needs: "workspace",
     category: "Workspace",
     defaultKeys: ["M"],
@@ -1035,7 +1034,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
   },
   {
     // The board's +: a request to the orchestrator, in a small composer on
-    // the Orchestrator screen (`main/orchestrator/requests.ts`). `+`, the
+    // the Orchestrator screen (the request is kept on its task until sent). `+`, the
     // button's own mark; it goes to the screen first.
     id: "orchestrator_request",
     label: "New Request…",

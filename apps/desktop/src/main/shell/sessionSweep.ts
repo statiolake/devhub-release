@@ -33,6 +33,16 @@
  * rule: its stop or its ending removes them, and one whose Agent went while
  * no DevHub was there to see it is removed here, once its session is gone.
  *
+ * **Asked at startup: every machine, each on its own.** A machine a
+ * Workspace is on is opened as anything there is. A machine only the
+ * persisted set names — the case this exists for: its last Workspace closed,
+ * its sessions left behind — is opened *quietly*: a host whose master is up
+ * is swept; one that would put a Tailscale sign-in in front of the person,
+ * for a host they are not using, is let go of unasked and waits, pending,
+ * to be swept when something next connects to it. Each machine is swept
+ * beside the others, not after them: one host waiting on a sign-in, or not
+ * answering, holds up no other.
+ *
  * **A machine that does not answer is not a failure.** It stays in the set and
  * in `pending`, is visible in `devhub --metrics` as `pendingSweeps`, and is
  * swept when a runtime for it next connects — which is the transition
@@ -86,12 +96,51 @@ export interface SessionSweepWorld {
 	/** One machine's GUI Agent host directories. Rejects like `adapterFor`. */
 	hostFilesFor(machine: RuntimeId): Promise<AgentHostFiles>;
 	accounted(): SweepAccounting;
+	/**
+	 * Open a machine no Workspace is on, without asking the person anything:
+	 * true once it is open. A host whose master is up is open; one that asks
+	 * for a Tailscale sign-in, or does not answer, is false, with nothing put
+	 * in front of the person (`SshRuntime#openQuietly`).
+	 */
+	opensQuietly(machine: RuntimeId): Promise<boolean>;
 	/** Every machine a Workspace is on right now, this one always among them. */
 	workspaceMachines(): readonly RuntimeId[];
 	/** The persisted set, as it was written: strings, not yet machines. */
 	remembered(): readonly string[];
 	/** Take one machine out of the persisted set, and save. */
 	forget(machine: RuntimeId): void;
+	/**
+	 * One machine's sweep could not finish (`reason`), so what it would have
+	 * closed is still running until that machine next connects: for the
+	 * person, not only the log, and standing until a sweep of it finishes
+	 * (`reason` undefined).
+	 */
+	postponed(machine: RuntimeId, reason: string | undefined): void;
+}
+
+/**
+ * What the sweep accounts for: every Workspace and Agent of the model, each
+ * Agent being launched (its session and host files come before its row), and
+ * each Agent held out of the model because its snapshot's plain-text key
+ * could not be moved into the secret store (`heldAgentIds`): its session and
+ * host files are kept as they are. No `tm-` session is anyone's now
+ * (`model/sideArea.ts`): the sweep takes every one.
+ */
+export function sweepAccounting(
+	workspaces: Iterable<{
+		readonly id: string;
+		readonly agents: Iterable<{ readonly id: string }>;
+	}>,
+	launching: Iterable<string>,
+	held: Iterable<string>,
+): SweepAccounting {
+	const ids = new Set<string>();
+	const agents = new Set<string>([...launching, ...held]);
+	for (const workspace of workspaces) {
+		ids.add(workspace.id);
+		for (const agent of workspace.agents) agents.add(agent.id);
+	}
+	return { workspaces: ids, agents, terminals: new Set<string>() };
 }
 
 /** How one machine's sweep ended. */
@@ -136,6 +185,8 @@ export class SessionSweeper {
 	readonly #pending = new Set<RuntimeId>();
 	/** One sweep per machine at a time: two would race on the same kills. */
 	readonly #running = new Map<RuntimeId, Promise<SweepOutcome>>();
+	/** DevHub is going: what a sweep is still asking is not waited for. */
+	readonly #cancel = new CancellationToken();
 
 	constructor(world: SessionSweepWorld) {
 		this.#world = world;
@@ -170,9 +221,44 @@ export class SessionSweeper {
 		return [...machines];
 	}
 
-	/** Ask every machine, at startup. One machine's failure is its own. */
+	/**
+	 * At startup: every machine, side by side — one a Workspace is on as it
+	 * is, any other only if it opens quietly, and pending if it does not. One
+	 * machine's failure is its own.
+	 */
 	async sweepAll(): Promise<void> {
-		for (const machine of this.machines()) await this.sweep(machine);
+		const inUse = new Set(this.#world.workspaceMachines());
+		await Promise.all(
+			this.machines().map((machine) =>
+				inUse.has(machine) ? this.sweep(machine) : this.#sweepQuietly(machine),
+			),
+		);
+	}
+
+	async #sweepQuietly(machine: RuntimeId): Promise<SweepOutcome> {
+		let open: boolean;
+		try {
+			open = await this.#world.opensQuietly(machine);
+		} catch (error: unknown) {
+			open = false;
+			console.error(
+				`[devhub] sweep: opening ${machine} quietly failed`,
+				error instanceof Error ? error.stack : error,
+			);
+		}
+		if (open) return this.sweep(machine);
+		this.#pending.add(machine);
+		const reason =
+			"no Workspace is on it, and it did not open without asking the person";
+		console.info(
+			`[devhub] sweep: ${machine}: ${reason}; it is swept when it next connects`,
+		);
+		return { kind: "postponed", reason };
+	}
+
+	/** DevHub is going: sweeps in flight stop asking. */
+	stop(): void {
+		this.#cancel.cancel();
 	}
 
 	/**
@@ -204,7 +290,7 @@ export class SessionSweeper {
 			// No tmux on that machine is no server on it, and therefore no
 			// DevHub sessions: a clean answer, not an unreachable one.
 			if (adapter.adapterAvailable) {
-				const cancel = new CancellationToken();
+				const cancel = this.#cancel.child();
 				const stray = unaccountedSessions(
 					await adapter.markedSessions(cancel),
 					this.#world.accounted(),
@@ -241,9 +327,11 @@ export class SessionSweeper {
 					`be asked again when it next connects`,
 				error instanceof Error ? error.stack : error,
 			);
+			this.#world.postponed(machine, reason);
 			return { kind: "postponed", reason };
 		}
 		this.#pending.delete(machine);
+		this.#world.postponed(machine, undefined);
 		if (reaped > 0 || removed > 0) {
 			console.info(
 				`[devhub] sweep: closed ${String(reaped)} session(s) and removed ` +

@@ -34,8 +34,12 @@ const HOSTS = [
   { alias: "staging", hostName: "staging.example.com" },
 ];
 
-function mount(hosts: readonly (typeof HOSTS)[number][] = HOSTS) {
-  const openSshWorkspace = vi.fn().mockResolvedValue(undefined);
+function mount(
+  hosts: readonly (typeof HOSTS)[number][] = HOSTS,
+  openSshWorkspace = vi.fn().mockResolvedValue(undefined),
+) {
+  const reportFailure = vi.fn();
+  const onDismiss = vi.fn();
   const selectWorkspacePicker = vi.fn().mockResolvedValue(undefined);
   const value = {
     pickerCandidates: [],
@@ -47,14 +51,14 @@ function mount(hosts: readonly (typeof HOSTS)[number][] = HOSTS) {
     chooseWorkspaceFolder: vi.fn(),
     listSshHosts: vi.fn().mockResolvedValue(hosts),
     openSshWorkspace,
-    reportFailure: vi.fn(),
+    reportFailure,
   } as unknown as PickerValue;
   render(
     <PickerContext.Provider value={value}>
-      <WorkspacePicker onDismiss={vi.fn()} />
+      <WorkspacePicker onDismiss={onDismiss} />
     </PickerContext.Provider>,
   );
-  return { openSshWorkspace, selectWorkspacePicker };
+  return { openSshWorkspace, selectWorkspacePicker, reportFailure, onDismiss };
 }
 
 describe("the SSH rows in the workspace picker", () => {
@@ -103,6 +107,37 @@ describe("the SSH rows in the workspace picker", () => {
         undefined,
       );
     });
+  });
+
+  it("hands an open that failed to the failure surface, and still closes", async () => {
+    // Main refuses an open it has already drawn (`reported`), and
+    // `reportFailure` is what tells the two apart; left unhandled, the
+    // refusal was an "Uncaught (in promise)" and nothing else.
+    const refusal = new Error("build did not answer");
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      const { reportFailure, onDismiss } = mount(
+        HOSTS,
+        vi.fn().mockRejectedValue(refusal),
+      );
+      fireEvent.click(await screen.findByText("SSH: build"));
+      const field = (await screen.findByText("Open on build"))
+        .closest("[role=dialog]")!
+        .querySelector("input")!;
+      fireEvent.change(field, { target: { value: "/srv/api" } });
+      fireEvent.click(screen.getByText("Open this folder as a workspace"));
+      await waitFor(() => {
+        expect(reportFailure).toHaveBeenCalledWith(refusal);
+      });
+      await waitFor(() => {
+        expect(onDismiss).toHaveBeenCalled();
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
   });
 
   it("does not connect to anything while the questions are being asked", async () => {

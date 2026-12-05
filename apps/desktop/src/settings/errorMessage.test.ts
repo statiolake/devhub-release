@@ -53,6 +53,8 @@ const CODES: readonly SettingsDiagnosticCodeWire[] = [
   "invalid_profile",
   "invalid_profile_kind",
   "invalid_environment_key",
+  "invalid_profile_secret",
+  "plaintext_secret",
   "conflict",
   "serialization",
 ];

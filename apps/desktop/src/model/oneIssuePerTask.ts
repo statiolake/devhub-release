@@ -26,8 +26,8 @@
  *   Issue, else they are dropped (`linkCheckOutcome`, carried out by the
  *   service once it has read them).
  *
- * Every change is a line for the main leader (`TasksFile.linkNotices`),
- * told once. What is right afterwards (titles, which task the agents
+ * Every change is a line for the main leader (a `links_changed` row of
+ * the ledger), told once. What is right afterwards (titles, which task the agents
  * belong to, whether one now waits on the other) is the leader's to fix.
  *
  * Idempotent: a file converted has no `links`. Pure.
@@ -36,6 +36,7 @@
 import { cardKey, cardRef, isPullKey } from "./cardTree.js";
 import { TITLE_LIMIT, isRecord } from "./escalations.js";
 import { taskRef, type PlanEdge } from "./plan.js";
+import { withOneOffs } from "./standing.js";
 import { PriorityError, defaultPriority, resolvePriority } from "./priority.js";
 import {
   checkIssueUrl,
@@ -96,7 +97,7 @@ function legacyOf(parsed: unknown): Map<number, LegacyLinks> {
 /** What the migration did, for the store and the main leader. */
 export interface LinkMigration {
   readonly file: TasksFile;
-  /** A line per change, for the main leader (`linkNotices`). */
+  /** A line per change, for the main leader (`links_changed`). */
   readonly notices: readonly string[];
   /** A sentence for the log; undefined: nothing was converted. */
   readonly said?: string;
@@ -247,7 +248,14 @@ export function withOneIssuePerTask(
       nextTask: next,
       ...(notices.length === 0
         ? {}
-        : { linkNotices: [...(file.linkNotices ?? []), ...notices] }),
+        : {
+            standings: withOneOffs(
+              file.standings ?? [],
+              "links_changed",
+              notices,
+              now,
+            ),
+          }),
       ...(checks.length === 0 ? {} : { linkChecks: checks }),
     },
     notices,
@@ -328,7 +336,7 @@ export function linkCheckOutcome(
   };
 }
 
-/** The main leader's line for a link check carried out (`linkNotices`). */
+/** The main leader's line for a link check carried out (`links_changed`). */
 export function linkCheckLine(
   task: Pick<Task, "id" | "title">,
   outcome: Exclude<LinkCheckOutcome, { kind: "wait" }>,

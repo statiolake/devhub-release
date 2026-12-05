@@ -23,7 +23,7 @@
 
 import { checkedMeta, type AgentMeta } from "./agentMeta.js";
 import { modelProblem } from "./agentModel.js";
-import type { SessionNameKind } from "./sessionNames.js";
+import { isFollowedKind, type SessionNameKind } from "./sessionNames.js";
 
 /** How many sessions' metadata is remembered. The least recently written goes first. */
 export const SESSION_META_LIMIT = 500;
@@ -176,8 +176,7 @@ function decodeRecord(entry: unknown): SessionMetaRecord | undefined {
   if (typeof entry !== "object" || entry === null) return undefined;
   const { kind, session, meta, managed, model, name, named, at } =
     entry as Record<string, unknown>;
-  if (kind !== "claude" && kind !== "codex" && kind !== "opencode")
-    return undefined;
+  if (typeof kind !== "string" || !isFollowedKind(kind)) return undefined;
   if (typeof session !== "string" || !SESSION_ID.test(session))
     return undefined;
   if (typeof at !== "number" || !Number.isFinite(at)) return undefined;

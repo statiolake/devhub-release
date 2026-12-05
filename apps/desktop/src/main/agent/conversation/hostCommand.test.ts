@@ -76,7 +76,10 @@ describe("Cursor's GUI command", () => {
 			args: ["--force"],
 			env: new Map<string, string>(),
 		};
-		expect(guiAgentCli(profile).args).toEqual(["--force", "acp"]);
-		expect(guiAgentCli(profile, []).args).toEqual(["--force", "acp"]);
+		expect(guiAgentCli(profile, { env: {} }).args).toEqual(["--force", "acp"]);
+		expect(guiAgentCli(profile, { env: {} }, []).args).toEqual([
+			"--force",
+			"acp",
+		]);
 	});
 });

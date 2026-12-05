@@ -143,6 +143,8 @@ export type ClaudeLine =
 			 * answered by itself, as it does a local command.
 			 */
 			readonly modelTurns: number | undefined;
+			/** The local command the CLI ran for this end, by its name (`local_command`): `compact`, `cost`, `clear`, `effort`. */
+			readonly localCommand: string | undefined;
 			readonly errors: readonly string[];
 			readonly costUsd: number | undefined;
 			readonly usage: ResultUsage | undefined;
@@ -460,8 +462,12 @@ export type ResultPart =
 
 export type UserBlock =
 	| { readonly kind: "text"; readonly text: string }
-	/** A command the CLI ran itself: `/model sonnet`, `! ls`. */
-	| { readonly kind: "command"; readonly line: string }
+	/**
+	 * A command the CLI ran itself: `/model sonnet`, `! ls`. `ran`: named by
+	 * the command it ran (`local_command_run`: `/usage` for `/cost`), not as
+	 * it was written.
+	 */
+	| { readonly kind: "command"; readonly line: string; readonly ran?: true }
 	/**
 	 * A teammate's message to the conversation, by its name. `signal` is its
 	 * team protocol's word (`idle_notification`, `shutdown_approved`, …) when
@@ -1701,6 +1707,7 @@ function decodeRanCommand(
 			{
 				kind: "command",
 				line: args === "" ? `/${command}` : `/${command} ${args}`,
+				ran: true,
 			},
 			...textBlock(source),
 		],
@@ -2202,6 +2209,7 @@ function decodeResult(raw: JsonObject, f: Fields): ClaudeLine {
 		durationMs: f.optionalNumber(raw.duration_ms, "result.duration_ms"),
 		result: f.optionalString(raw.result, "result.result"),
 		modelTurns: f.optionalNumber(raw.num_turns, "result.num_turns"),
+		localCommand: f.optionalString(raw.local_command, "result.local_command"),
 		errors: (raw.errors === undefined
 			? []
 			: f.array(raw.errors, "result.errors")

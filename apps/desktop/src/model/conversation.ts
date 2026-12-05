@@ -35,6 +35,12 @@
 
 import type { AgentStatus } from "./domain.js";
 import type { FormField } from "./elicitationForm.js";
+import {
+  SendLedger,
+  type SendAccount,
+  type WholeRead,
+  wholeReadOf,
+} from "./sendLedger.js";
 
 declare const brand: unique symbol;
 type Brand<T, B extends string> = T & { readonly [brand]: B };
@@ -191,6 +197,12 @@ export interface UserEntry {
    * message it holds.
    */
   readonly rewindable: boolean;
+  /**
+   * The message DevHub wrote that this is (`SendingMessage.id`), when it is
+   * one: the CLI echoed it, or the end of its turn drew it. Absent for what
+   * DevHub did not write live (the past of a session, another's message).
+   */
+  readonly send?: string;
 }
 
 /**
@@ -262,6 +274,8 @@ export interface CommandEntry {
   readonly output: string | undefined;
   /** It printed an error. */
   readonly failed: boolean;
+  /** The message DevHub wrote that invoked it, when DevHub wrote one (`UserEntry.send`). */
+  readonly send?: string;
 }
 
 export interface AssistantEntry {
@@ -514,6 +528,13 @@ export interface TurnEndEntry {
    * only on a turn that did not complete.
    */
   readonly limit: LimitStop | undefined;
+  /**
+   * The messages DevHub wrote that this turn answered (`UserEntry.send`),
+   * oldest first: those it took in. Empty for a turn the CLI started by
+   * itself. A message is answered by one turn at most, and once answered is
+   * never dropped (`Transcript.dropped`).
+   */
+  readonly answers: readonly string[];
 }
 
 /** What stopped a turn at a usage limit. */
@@ -1104,6 +1125,38 @@ export interface Transcript {
    */
   readonly sending: readonly SendingMessage[];
   /**
+   * The messages written to the CLI that it will never answer, and why,
+   * oldest first: a CLI stopped or taken back with them still unanswered, a
+   * write it refused. Each message written is, at any moment, exactly one
+   * of: sending; taken (an entry, `UserEntry.send`, `CommandEntry.send`,
+   * that no turn has answered yet); answered by one turn's end
+   * (`TurnEndEntry.answers`); or here. None is lost without a name. One the
+   * CLI took and never answered is here though it stays an entry. Two
+   * name them: the adapter (a `dropped` event: a restart, a refusal), from
+   * what was written and what the CLI said (`in.log`), so a replay says the
+   * same; and the fold, for a rewind or a switch of session (`rewind`,
+   * `resume`): each message whose entry went, or whose answer went with
+   * the turn's end it took (`TranscriptFold`). Kept whole.
+   */
+  readonly dropped: readonly DroppedSend[];
+  /**
+   * The messages written that the CLI took and has said nothing of yet, for
+   * a CLI whose message is drawn as an entry the moment it is written
+   * (OpenCode's, Cursor's prompt): until the first word of the turn it
+   * started. Always empty for a CLI that echoes what it took (`sending` is
+   * that). The adapter's.
+   */
+  readonly unread: readonly string[];
+  /**
+   * The CLI process has a turn open: it said something of a turn (its first
+   * live line of it) that it has not ended (a result, a turn's end) — and
+   * the process that said it was not stopped since (a restart, a rewind, a
+   * switch of session). Not set by words only written, nor by a session's
+   * past read back. The adapter's, from the lines alone, so a replay says
+   * the same.
+   */
+  readonly turnOpen: boolean;
+  /**
    * What the Agent set going that is still working apart from its turn,
    * oldest first. The adapter's, from what its CLI says runs in the
    * background: the conversation's one account of it.
@@ -1152,6 +1205,34 @@ export const DEFAULT_RESUME_MESSAGE = "続けて";
 /** Whether `text` cannot be the message written after a usage limit: empty, or with a null character. */
 export function resumeMessageProblem(text: string): boolean {
   return text.trim().length === 0 || text.includes("\0");
+}
+
+/**
+ * Why a message written to the CLI will never be answered:
+ * - `restart`: the CLI was stopped and started again (Restart session) first;
+ * - `rewind`: the turns it was part of were taken back;
+ * - `resume`: the Agent went on with another session (`/resume`) first;
+ * - `session_reloaded`: the CLI opened its session afresh first;
+ * - `start_refused`, `steer_refused`: the CLI refused the turn it was to
+ *   start, or to join (Codex's `turn/start`, `turn/steer`);
+ * - `passed_over`: the CLI took a message written after it, and it not: the
+ *   CLI reads its input in order, so it never will (DevHub's account broke).
+ */
+export const DROP_REASONS = [
+  "restart",
+  "rewind",
+  "resume",
+  "session_reloaded",
+  "start_refused",
+  "steer_refused",
+  "passed_over",
+] as const;
+export type DropReason = (typeof DROP_REASONS)[number];
+
+export interface DroppedSend {
+  /** `SendingMessage.id`. */
+  readonly send: string;
+  readonly reason: DropReason;
 }
 
 export interface SendingMessage {
@@ -1210,6 +1291,19 @@ export type ConversationEvent =
   | { readonly type: "pending"; readonly pending: readonly PendingMessage[] }
   /** Replaces the messages written and not yet taken whole. The adapter's. */
   | { readonly type: "sending"; readonly sending: readonly SendingMessage[] }
+  /**
+   * These messages written will never be answered (`Transcript.dropped`):
+   * each leaves `sending` if it is there. The adapter's.
+   */
+  | {
+      readonly type: "dropped";
+      readonly sends: readonly string[];
+      readonly reason: DropReason;
+    }
+  /** Replaces the messages taken and not read yet whole (`Transcript.unread`). The adapter's. */
+  | { readonly type: "unread"; readonly sends: readonly string[] }
+  /** Whether the CLI process has a turn open (`Transcript.turnOpen`). The adapter's. */
+  | { readonly type: "turn-open"; readonly open: boolean }
   /** Replaces the tasks working in the background whole. The adapter's. */
   | {
       readonly type: "background-tasks";
@@ -1267,7 +1361,34 @@ export class TranscriptInvariantError extends Error {
   }
 }
 
+/**
+ * What is said when the fold's ledger of the messages DevHub wrote refused
+ * an event that the whole transcript, read afresh (`wholeReadOf`), does not:
+ * the ledger is an index of the transcript and never overrides it, so it is
+ * rebuilt from the transcript and the event goes through — DevHub's bug in
+ * the fold, said loudly (`TranscriptFold.takeLedgerBreaks`).
+ */
+export function ledgerBreakSaying(refusal: string): string {
+  return `the send ledger broke: it refused (${refusal}), which the whole transcript does not; it was rebuilt from the transcript, and the line let through`;
+}
+
 const NO_SETTING: Setting = { current: undefined, choices: [] };
+
+/** Why `end` cannot answer `send`, by `read` (the ledger's, or the whole transcript's). */
+function answerProblem(
+  end: TurnEndEntry,
+  send: string,
+  read: WholeRead,
+): string | undefined {
+  const answered = read.answeredBy(send);
+  return !read.entered(send)
+    ? "which is no entry"
+    : read.dropped(send)
+      ? "which was dropped"
+      : answered !== undefined && answered !== end.id
+        ? `which turn ${answered} answered`
+        : undefined;
+}
 
 export const EMPTY_SESSION: SessionFacts = {
   agentVersion: undefined,
@@ -1289,6 +1410,9 @@ export const EMPTY_TRANSCRIPT: Transcript = {
   usage: undefined,
   pending: [],
   sending: [],
+  dropped: [],
+  unread: [],
+  turnOpen: false,
   backgroundTasks: [],
   foregroundTasks: [],
   mcp: NO_MCP,
@@ -1354,15 +1478,33 @@ export class TranscriptFold {
   /** Each entry's index in `#entries`; built at the first lookup, when indexing. */
   #index: Map<EntryId, number> | undefined;
   readonly #indexed: boolean;
+  /**
+   * The account of the messages DevHub wrote (`SendLedger`), built from the
+   * transcript the first time an event touches one, and kept from then on.
+   */
+  #ledgerValue: SendLedger | undefined;
+  readonly #keepsLedger: boolean;
+  #ledgerBreaks: string[] = [];
 
   constructor(
     start: Transcript = EMPTY_TRANSCRIPT,
-    /** `index: false` looks entries up by scanning from the end instead (one event, no map to build). */
-    options: { readonly index?: boolean } = {},
+    options: {
+      /** `false` looks entries up by scanning from the end instead (one event, no map to build). */
+      readonly index?: boolean;
+      /**
+       * `false` keeps no account of the messages DevHub wrote, and checks
+       * nothing of them: for a fold fed only events another fold — the
+       * adapter's, which keeps the one account — has already taken. A
+       * rewind or a switch of session reads the whole transcript to name
+       * what it drops.
+       */
+      readonly ledger?: boolean;
+    } = {},
   ) {
     this.#transcript = start;
     this.#entries = start.entries as TranscriptEntry[];
     this.#indexed = options.index ?? true;
+    this.#keepsLedger = options.ledger ?? true;
   }
 
   /** The transcript now; read it at once, do not keep it (see the class's doc). */
@@ -1376,6 +1518,14 @@ export class TranscriptFold {
     return index < 0 ? undefined : this.#entries[index];
   }
 
+  /**
+   * The account of the messages DevHub wrote, now (`SendLedger.account`):
+   * the index the conservation walks hold to `sendAccountOf`.
+   */
+  account(): SendAccount {
+    return this.#ledger().account();
+  }
+
   /** The transcript now, never to change again. */
   snapshot(): Transcript {
     this.#owned = false;
@@ -1386,7 +1536,14 @@ export class TranscriptFold {
     const transcript = this.#transcript;
     switch (event.type) {
       case "entry":
-        this.#putEntry(event.entry);
+        this.#putEntry(
+          event.entry,
+          this.#keepsLedger &&
+            (sendOf(event.entry) !== undefined ||
+              event.entry.kind === "turn-end")
+            ? this.#ledger()
+            : this.#ledgerValue,
+        );
         this.#transcript = { ...transcript, entries: this.#entries };
         return;
       case "text-delta":
@@ -1425,8 +1582,22 @@ export class TranscriptFold {
       case "pending":
         this.#transcript = { ...transcript, pending: event.pending };
         return;
-      case "sending":
+      case "sending": {
+        if (this.#keepsLedger) {
+          this.#leaveSending(event.sending);
+          this.#ledger().sending(event.sending.map((each) => each.id));
+        }
         this.#transcript = { ...transcript, sending: event.sending };
+        return;
+      }
+      case "dropped":
+        this.#transcript = this.#drop(transcript, event.sends, event.reason);
+        return;
+      case "unread":
+        this.#transcript = { ...transcript, unread: event.sends };
+        return;
+      case "turn-open":
+        this.#transcript = { ...transcript, turnOpen: event.open };
         return;
       case "background-tasks":
         this.#transcript = {
@@ -1462,25 +1633,40 @@ export class TranscriptFold {
         this.#transcript = { ...transcript, compacting: event.compacting };
         return;
       }
-      case "rewound":
+      case "rewound": {
+        // A copy: the rewind may cut the entries in place.
+        const before = [...this.#entries];
+        const ledger = this.#ledgerKept();
         this.#rewind(event.from);
+        ledger?.retain(this.#entries);
         // No turn waits on a call once the turns are taken back.
         this.#transcript = {
-          ...transcript,
+          ...this.#dropTaken(transcript, before, "rewind"),
           entries: this.#entries,
           foregroundTasks: [],
         };
         return;
+      }
       case "retracted": {
+        const ledger = this.#ledgerKept();
         const gone = new Set(event.entries);
         // An entry under a call that goes, goes with it.
         for (const entry of this.#entries) {
           const parent = parentOf(entry);
           if (parent !== null && gone.has(parent)) gone.add(entry.id);
         }
+        // A refused answer is the model's: never a message DevHub wrote.
+        for (const entry of this.#entries) {
+          if (gone.has(entry.id) && sendOf(entry) !== undefined) {
+            throw new TranscriptInvariantError(
+              `entry ${entry.id}, which message ${sendOf(entry)!} became, was retracted`,
+            );
+          }
+        }
         this.#entries = this.#entries.filter((entry) => !gone.has(entry.id));
         this.#owned = true;
         this.#index = undefined;
+        ledger?.retain(this.#entries);
         this.#transcript = {
           ...transcript,
           entries: this.#entries,
@@ -1507,11 +1693,14 @@ export class TranscriptFold {
             `a switch to session ${event.session} while background task ${running.id} is running`,
           );
         }
+        const ledger = this.#ledgerKept();
+        const before = this.#entries;
         this.#entries = [];
         this.#owned = true;
         this.#index = undefined;
+        ledger?.retain(this.#entries);
         this.#transcript = {
-          ...transcript,
+          ...this.#dropTaken(transcript, before, "resume"),
           entries: this.#entries,
           usage: undefined,
           foregroundTasks: [],
@@ -1520,6 +1709,13 @@ export class TranscriptFold {
         return;
       }
       case "restarted":
+        // The adapter names what the stopped CLI had not taken (`dropped`)
+        // before it says the CLI was started again.
+        if (transcript.sending.length > 0) {
+          throw new TranscriptInvariantError(
+            `the CLI was started again with message ${transcript.sending[0]!.id} still sending and not dropped`,
+          );
+        }
         this.#own();
         for (let index = 0; index < this.#entries.length; index += 1) {
           this.#entries[index] = withProcessEnded(this.#entries[index]!);
@@ -1537,6 +1733,166 @@ export class TranscriptFold {
       default:
         unknownEvent(event);
     }
+  }
+
+  /**
+   * The messages that leave `sending` for `next`: each became an entry, or
+   * was dropped. One that went nowhere is the adapter's bookkeeping broken.
+   */
+  #leaveSending(next: readonly SendingMessage[]): void {
+    const kept = new Set(next.map((each) => each.id));
+    const left = this.#transcript.sending.filter((each) => !kept.has(each.id));
+    if (left.length === 0) return;
+    const ledger = this.#ledger();
+    const lost = left.find(
+      (each) => !ledger.isDropped(each.id) && !ledger.isEntered(each.id),
+    );
+    if (lost !== undefined) {
+      this.#refuse(
+        this.#transcript,
+        `message ${lost.id} left sending, but no entry is it and it was not dropped`,
+        (whole) => !whole.dropped(lost.id) && !whole.entered(lost.id),
+      );
+    }
+  }
+
+  /**
+   * The ledger refuses an event: an invariant error when the whole
+   * transcript (`wholeReadOf`) says the same (`confirmed`). When it does
+   * not, the ledger broke: it is rebuilt from the transcript, the break is
+   * kept to be said (`takeLedgerBreaks`), and the event goes through — the
+   * transcript is the source, the ledger only its index.
+   */
+  #refuse(
+    transcript: Transcript,
+    refusal: string,
+    confirmed: (whole: WholeRead) => boolean,
+  ): void {
+    if (confirmed(wholeReadOf(transcript)))
+      throw new TranscriptInvariantError(refusal);
+    this.#ledgerValue = SendLedger.of(transcript);
+    this.#ledgerBreaks.push(ledgerBreakSaying(refusal));
+  }
+
+  /** The ledger breaks since the last call (`#refuse`), each said once; the caller says them. */
+  takeLedgerBreaks(): readonly string[] {
+    if (this.#ledgerBreaks.length === 0) return [];
+    const taken = this.#ledgerBreaks;
+    this.#ledgerBreaks = [];
+    return taken;
+  }
+
+  #drop(
+    transcript: Transcript,
+    sends: readonly string[],
+    reason: DropReason,
+  ): Transcript {
+    if (sends.length === 0) return transcript;
+    const gone = new Set<string>();
+    for (const send of sends) {
+      if (gone.has(send))
+        throw new TranscriptInvariantError(`message ${send} was dropped twice`);
+      gone.add(send);
+      if (!this.#keepsLedger) continue;
+      // Read afresh each time: a break rebuilds it (`#refuse`).
+      if (this.#ledger().isDropped(send))
+        this.#refuse(transcript, `message ${send} was dropped twice`, (whole) =>
+          whole.dropped(send),
+        );
+      const answered = this.#ledger().answeredBy(send);
+      if (answered !== undefined)
+        this.#refuse(
+          transcript,
+          `message ${send} was dropped, but turn ${answered} answered it`,
+          (whole) => whole.answeredBy(send) !== undefined,
+        );
+    }
+    const dropped = [
+      ...transcript.dropped,
+      ...sends.map((send) => ({ send, reason })),
+    ];
+    this.#ledgerKept()?.drop(sends, dropped);
+    return {
+      ...transcript,
+      sending: transcript.sending.some((each) => gone.has(each.id))
+        ? transcript.sending.filter((each) => !gone.has(each.id))
+        : transcript.sending,
+      dropped,
+    };
+  }
+
+  /**
+   * The messages DevHub wrote that were entries of `before` and are not of
+   * the entries now (a rewind, a switch of session took them), or were
+   * answered by a turn's end that is not, dropped for `reason` unless they
+   * were already.
+   */
+  #dropTaken(
+    transcript: Transcript,
+    before: readonly TranscriptEntry[],
+    reason: DropReason,
+  ): Transcript {
+    // The ledger is already `#entries`' (`SendLedger.retain`); without
+    // one, the whole transcript with them is read.
+    const ledger = this.#ledgerKept();
+    const read: WholeRead =
+      ledger === undefined
+        ? wholeReadOf({ ...transcript, entries: this.#entries })
+        : {
+            entered: (send) => ledger.isEntered(send),
+            dropped: (send) => ledger.isDropped(send),
+            answeredBy: (send) => ledger.answeredBy(send),
+          };
+    const gone = new Set<string>();
+    for (const entry of before) {
+      // A message whose entry went; or one that stays, whose answer went
+      // with the end of the turn that gave it: nothing answers it again.
+      const sends =
+        entry.kind === "turn-end"
+          ? entry.answers
+          : [sendOf(entry) ?? []].flat();
+      for (const send of sends) {
+        if (read.dropped(send) || read.answeredBy(send) !== undefined) continue;
+        if (entry.kind === "turn-end" || !read.entered(send)) gone.add(send);
+      }
+    }
+    return this.#drop(transcript, [...gone], reason);
+  }
+
+  /**
+   * A turn answers only messages the CLI took (entries), not dropped, that
+   * no other turn answered.
+   */
+  #checkAnswers(end: TurnEndEntry): void {
+    for (const send of end.answers) {
+      const ledger = this.#ledger();
+      const problem = answerProblem(end, send, {
+        entered: (one) => ledger.isEntered(one),
+        dropped: (one) => ledger.isDropped(one),
+        answeredBy: (one) => ledger.answeredBy(one),
+      });
+      if (problem !== undefined)
+        this.#refuse(
+          this.#transcript,
+          `turn ${end.id} answers message ${send}, ${problem}`,
+          (whole) => answerProblem(end, send, whole) !== undefined,
+        );
+    }
+  }
+
+  /** The ledger, built from the transcript as it stands if it is not yet. */
+  #ledger(): SendLedger {
+    if (!this.#keepsLedger)
+      throw new Error(
+        "this transcript fold keeps no ledger of the messages DevHub wrote",
+      );
+    this.#ledgerValue ??= SendLedger.of(this.#transcript);
+    return this.#ledgerValue;
+  }
+
+  /** `#ledger()`, when this fold keeps one. */
+  #ledgerKept(): SendLedger | undefined {
+    return this.#keepsLedger ? this.#ledger() : undefined;
   }
 
   /** Make `#entries` this fold's own to change: a copy, once per snapshot. */
@@ -1578,7 +1934,17 @@ export class TranscriptFold {
     }
   }
 
-  #putEntry(entry: TranscriptEntry): void {
+  /** `ledger`: the fold's, when it is built or `entry` touches it. */
+  #putEntry(entry: TranscriptEntry, ledger: SendLedger | undefined): void {
+    if (
+      ledger !== undefined &&
+      entry.kind === "turn-end" &&
+      entry.answers.length > 0
+    ) {
+      this.#checkAnswers(entry);
+      // A break rebuilt it.
+      ledger = this.#ledger();
+    }
     const index = this.#indexOf(entry.id);
     if (index < 0) {
       const parent = parentOf(entry);
@@ -1589,6 +1955,7 @@ export class TranscriptFold {
       this.#own();
       this.#entries.push(entry);
       this.#index?.set(entry.id, this.#entries.length - 1);
+      ledger?.put(entry, undefined);
       return;
     }
     const previous = this.#entries[index]!;
@@ -1602,8 +1969,15 @@ export class TranscriptFold {
         `entry ${entry.id} cannot move from parent ${parentOf(previous)} to ${parentOf(entry)}`,
       );
     }
+    // Which message DevHub wrote an entry is stays (`Transcript.dropped`).
+    if (sendOf(previous) !== undefined && sendOf(previous) !== sendOf(entry)) {
+      throw new TranscriptInvariantError(
+        `entry ${entry.id} was message ${sendOf(previous)!} and cannot become ${String(sendOf(entry))}`,
+      );
+    }
     this.#own();
     this.#entries[index] = entry;
+    ledger?.put(entry, previous);
   }
 
   #appendDelta(id: EntryId, block: number, text: string): void {
@@ -1738,6 +2112,13 @@ function unknownEvent(event: never): never {
   throw new TranscriptInvariantError(
     `unknown conversation event ${JSON.stringify((event as { type?: unknown }).type)}`,
   );
+}
+
+/** The message DevHub wrote that `entry` is, if it is one. */
+export function sendOf(entry: TranscriptEntry): string | undefined {
+  return entry.kind === "user" || entry.kind === "command"
+    ? entry.send
+    : undefined;
 }
 
 export function parentOf(entry: TranscriptEntry): EntryId | null {

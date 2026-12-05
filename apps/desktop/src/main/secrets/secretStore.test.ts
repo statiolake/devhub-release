@@ -13,7 +13,9 @@ import {
 	KeychainSecretStore,
 	platformSecretStore,
 	type SecurityRunner,
+	runProgram,
 } from "./secretStore.js";
+import { SECRET_FILE_BYTES } from "./secretFile.js";
 
 const SECRET = "sk-ant-api03-not-a-real-key";
 
@@ -46,6 +48,17 @@ describe("the file store", () => {
 			kind: "file",
 			path: join(where, "anthropic-api-key"),
 		});
+	});
+
+	it("keeps one of the most a secret may be, and refuses one byte more", async () => {
+		const where = directory();
+		const store = new FileSecretStore(where);
+		await store.set("big", "k".repeat(SECRET_FILE_BYTES));
+		expect(await store.get("big")).toBe("k".repeat(SECRET_FILE_BYTES));
+		await expect(
+			store.set("bigger", "k".repeat(SECRET_FILE_BYTES + 1)),
+		).rejects.toThrow(`over the ${String(SECRET_FILE_BYTES)}`);
+		expect(await store.list()).toEqual(["big"]);
 	});
 
 	it("lists names only, replaces in place, and deletes", async () => {
@@ -87,6 +100,43 @@ describe("the file store", () => {
 	});
 });
 
+describe("running security", () => {
+	it("says, by name, a run that stopped reading its input before it had it, and never what the input was", async () => {
+		const input = `add-generic-password -X ${"ab".repeat(2 * 1024 * 1024)}\n`;
+		const result = await runProgram("/bin/sh", ["-c", "exit 0"], input);
+		expect(result.code).not.toBe(0);
+		expect(result.failure).toMatch(
+			/^\/bin\/sh stopped reading its input \(.+\)$/u,
+		);
+		expect(result.failure).not.toContain("abab");
+		expect(result.failure).not.toContain("add-generic-password");
+	});
+
+	it("says, by name, a program that could not run", async () => {
+		const result = await runProgram("/nonexistent/security", ["-i"], "x\n");
+		expect(result.code).toBe(1);
+		expect(result.failure).toMatch(/^\/nonexistent\/security could not run/u);
+	});
+
+	it("puts the reason in the Keychain's refusal, the value never", async () => {
+		const store = new KeychainSecretStore(() =>
+			Promise.resolve({
+				code: 1,
+				stdout: "",
+				failure: "/usr/bin/security stopped reading its input (write EPIPE)",
+			}),
+		);
+		const refusal = store.set("anthropic-api-key", SECRET);
+		await expect(refusal).rejects.toThrow(
+			"the Keychain refused to keep anthropic-api-key: /usr/bin/security stopped reading its input (write EPIPE)",
+		);
+		await refusal.catch((error: Error) => {
+			expect(error.message).not.toContain(SECRET);
+			expect(error.message).not.toContain(Buffer.from(SECRET).toString("hex"));
+		});
+	});
+});
+
 describe("the Keychain store", () => {
 	function stub(answers: Record<string, { code: number; stdout: string }>) {
 		const calls: { args: readonly string[]; stdin?: string }[] = [];
@@ -107,6 +157,14 @@ describe("the Keychain store", () => {
 		expect(calls[0]!.stdin).toBe(
 			`add-generic-password -U -s devhub.anthropic-api-key -a devhub -X ${Buffer.from(SECRET).toString("hex")}\n`,
 		);
+	});
+
+	it("refuses, asking nothing of the Keychain, a secret over the most a file may hold", async () => {
+		const { calls, store } = stub({});
+		await expect(
+			store.set("bigger", "k".repeat(SECRET_FILE_BYTES + 1)),
+		).rejects.toThrow(`over the ${String(SECRET_FILE_BYTES)}`);
+		expect(calls).toEqual([]);
 	});
 
 	it("reads, deletes and lists the devhub.* items", async () => {

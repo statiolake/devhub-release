@@ -5,7 +5,7 @@ import {
   interpretConfig,
   observeConfigKeys,
   parseConfigText,
-  RETIRED_KEYS,
+  REFUSED_KEYS,
 } from "./config.js";
 import { configKeyReferences } from "./configReference.js";
 import { configSkillText } from "../main/agent/configSkill.js";
@@ -184,15 +184,14 @@ describe("the /devhub-config reference", () => {
         // A table is documented by its keys.
         ![...documented].some(
           (one) => one.startsWith(`${key}.`) || one.startsWith(`${key}[].`),
-        ) &&
-        !Object.keys(RETIRED_KEYS).includes(key),
+        ),
     );
     expect(undocumented).toEqual([]);
     const unknown = [...documented].filter((key) => !real.has(key));
     expect(unknown).toEqual([]);
   });
 
-  it("is what the skill says, with every retired key", () => {
+  it("is what the skill says, with every key refused by name", () => {
     const text = configSkillText("/x/bin/devhub");
     for (const entry of entries) {
       const leaf = entry.key.split(/\.|\[\]\./u).at(-1)!;
@@ -205,7 +204,7 @@ describe("the /devhub-config reference", () => {
         entry.key,
       ).toBe(true);
     }
-    for (const key of Object.keys(RETIRED_KEYS))
+    for (const key of Object.keys(REFUSED_KEYS))
       expect(text).toContain(`\`${key}\``);
     expect(text).toContain('"/x/bin/devhub" --tell settings check');
   });
@@ -270,22 +269,18 @@ describe("the /devhub-config reference", () => {
 });
 
 describe("settings check", () => {
-  it("passes the defaults, refuses a bad value, reports a retired key", () => {
-    expect(checkSettingsText("version = 4\n")).toEqual({
-      ok: true,
-      retired: [],
-    });
+  it("passes the defaults, refuses a bad value and a retired key", () => {
+    expect(checkSettingsText("version = 4\n")).toEqual({ ok: true });
     expect(checkSettingsText("").problem).toBe(
       "unsupported_version at version",
     );
     expect(
       checkSettingsText('version = 4\n[appearance]\nmode = "dim"\n').problem,
     ).toMatch(/^invalid_appearance at appearance/u);
-    const retired = checkSettingsText(
-      'version = 4\n[general]\neditor = "code"\n',
-    );
-    expect(retired.ok).toBe(true);
-    expect(retired.retired.map((one) => one.key)).toEqual(["general.editor"]);
+    // A retired key is refused, as an unknown one is, saying why it went.
+    expect(
+      checkSettingsText('version = 4\n[general]\neditor = "code"\n').problem,
+    ).toMatch(/^unknown_key at general\.editor: removed: .*; delete this key/u);
     expect(checkSettingsText("[general\n").ok).toBe(false);
   });
 });

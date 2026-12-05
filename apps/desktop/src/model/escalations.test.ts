@@ -20,8 +20,8 @@ const asked = () =>
       title: "本番DBマイグレーション承認",
       markdown: "## 決めてほしいこと\n流してよいか\n",
       options: ["承認する", "見送る"],
-      origin: "devhub",
-      kind: "permission",
+      origin: "leader",
+      kind: "proceed",
       links: ["https://github.com/acme/app/pull/9"],
       linkLabels: { "https://github.com/acme/app/pull/9": "移行の PR" },
       recommendation: {
@@ -151,5 +151,24 @@ describe("causeWords", () => {
         fork: "fork-12",
       }),
     ).toBe("gate.check (gate 5 「Bob の承認」) — リーダー (fork-12)");
+  });
+});
+
+describe("what an escalation is: a report on a task, never DevHub's own", () => {
+  it("reads a member's and the leader's; DevHub's own (a row of the ledger since version 4) and a kind it does not know do not read", () => {
+    const stored = JSON.parse(JSON.stringify(asked())) as Record<
+      string,
+      unknown
+    >;
+    expect(escalationFrom(stored, "escalation 1")).toMatchObject({
+      origin: "leader",
+      kind: "proceed",
+    });
+    expect(() =>
+      escalationFrom({ ...stored, origin: "devhub" }, "escalation 1"),
+    ).toThrow(/origin "devhub" is not one/u);
+    expect(() =>
+      escalationFrom({ ...stored, kind: "permission" }, "escalation 1"),
+    ).toThrow(/kind "permission" is not one/u);
   });
 });

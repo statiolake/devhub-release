@@ -7,8 +7,10 @@
  * are in `tmux.real.test.ts`.
  */
 
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
+  existsSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -43,8 +45,11 @@ import {
 import { terminalFailureFromPort } from "../../src/main/terminal/surfaces";
 import { APP_ERROR_SUMMARY } from "../../src/ipc/appShell";
 import {
+  TMUX_COMMAND_LIMIT,
   TmuxTerminalRuntime,
   isMarked,
+  launchScriptText,
+  tmuxCommandBytes,
   tmuxSubcommand,
   isRootMetadata,
   isWorkspaceSessionName,
@@ -54,6 +59,7 @@ import {
   workspaceDigest,
 } from "../../src/main/terminal/tmux";
 import { scratchDirectory, SCRATCH_ROOT } from "./scratch";
+import { charterFor } from "../../src/main/orchestrator/orchestratorCharter";
 
 const created: string[] = [];
 
@@ -102,6 +108,15 @@ function runtime(overrides: {
       ? {}
       : { serverVersion: overrides.serverVersion }),
   });
+}
+
+/** A stand-in tmux that does exactly what the script says and nothing else. */
+function fakeTmux(script: string): { path: string; basename: string } {
+  const directory = home();
+  const path = join(directory, "tmux");
+  writeFileSync(path, `#!/bin/sh\n${script}\n`);
+  chmodSync(path, 0o755);
+  return { path, basename: "tmux" };
 }
 
 describe("session naming", () => {
@@ -405,6 +420,38 @@ describe("the bounded runner", () => {
     ).toThrowError(
       expect.objectContaining({ code: "cancelled" }) as unknown as Error,
     );
+  });
+
+  it("hands no output to its caller once it has settled", async () => {
+    // A child that never stops talking, cancelled: what it still had in its
+    // pipe when it was killed arrives after the caller has its answer, and
+    // a caller that reads output as state (a sign-in's prompt) would be
+    // moved by it.
+    const cancel = new CancellationToken();
+    let settled = false;
+    let late = 0;
+    const run = runBounded(
+      {
+        file: "/bin/sh",
+        args: ["-c", "while :; do echo talking >&2; done"],
+        cwd: ".",
+        env: {},
+      },
+      OperationDeadline.in(10_000),
+      cancel,
+      { ...limits, stderrBytes: 256 * 1024 * 1024 },
+      undefined,
+      () => {
+        if (settled) late += 1;
+      },
+    ).catch((error: unknown) => error);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    cancel.cancel();
+    const outcome = await run;
+    settled = true;
+    expect(outcome).toEqual(expect.objectContaining({ code: "cancelled" }));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(late).toBe(0);
   });
 
   it("reports a missing executable as unavailable, not as a failure", async () => {
@@ -781,15 +828,6 @@ describe("naming a runtime failure for the person who reads it", () => {
  * asserting the shape of the test's own object.
  */
 describe("what a tmux command says when it goes wrong", () => {
-  /** A stand-in tmux that does exactly what the script says and nothing else. */
-  function fakeTmux(script: string): { path: string; basename: string } {
-    const directory = home();
-    const path = join(directory, "tmux");
-    writeFileSync(path, `#!/bin/sh\n${script}\n`);
-    chmodSync(path, 0o755);
-    return { path, basename: "tmux" };
-  }
-
   it("names the subcommand, whatever flags come before or after it", () => {
     expect(tmuxSubcommand(["kill-session", "-t", "a"])).toBe("kill-session");
     expect(tmuxSubcommand(["-u", "capture-pane", "-p"])).toBe("capture-pane");
@@ -957,5 +995,217 @@ describe("what a tmux command says when it goes wrong", () => {
       detail:
         "DevHub could not read what tmux answered: it had an unterminated record.",
     });
+  });
+});
+
+/**
+ * A tmux client sends its command as one message of at most
+ * `TMUX_COMMAND_LIMIT` bytes, and an orchestrator's charter alone is over
+ * three times that. The reproduction: a leader's `new-session` was 56,877
+ * bytes and tmux refused it as `command too long`.
+ */
+describe("a command too long for tmux", () => {
+  /**
+   * A Claude argv with a prompt over 64 KiB inline — a charter with a
+   * `worker_guide`, as a leader's was before it became a file: under the
+   * 128 KiB `exec` takes for one argument (`EXEC_ARGUMENT_LIMIT`).
+   */
+  function leaderArgs(): readonly string[] {
+    const guide = `指示 'quoted' "double" $HOME \\ \`tick\`\n`.repeat(500);
+    const prompt = charterFor("fork", guide);
+    expect(Buffer.byteLength(prompt)).toBeGreaterThan(64 * 1024);
+    return ["--model", "opus", "--append-system-prompt", prompt];
+  }
+
+  it("counts what the client sends: each argument's UTF-8 bytes and its NUL", () => {
+    expect(tmuxCommandBytes([])).toBe(0);
+    expect(tmuxCommandBytes(["new-session", "-d"])).toBe(12 + 3);
+    expect(tmuxCommandBytes(["指示"])).toBe(7);
+  });
+
+  it("is a session command as a script, whatever its size, run byte for byte", () => {
+    const args = leaderArgs();
+    expect(tmuxCommandBytes(args)).toBeGreaterThan(4 * TMUX_COMMAND_LIMIT);
+    const directory = home();
+    const script = join(directory, "launch");
+    writeFileSync(
+      script,
+      launchScriptText({
+        file: "/bin/sh",
+        args: ["-c", 'printf "%s\\0" "$$" "$@"', "leader", ...args],
+        env: {},
+      }),
+      { mode: 0o600 },
+    );
+    const printed = execFileSync("/bin/sh", [script]).toString("utf8");
+    const [pid, ...received] = printed.split("\0").slice(0, -1);
+    expect(received).toEqual(args);
+    expect(Number(pid)).toBeGreaterThan(0);
+    // It removes itself as it runs: none of the argv stays on disk.
+    expect(existsSync(script)).toBe(false);
+  });
+
+  it("is refused by DevHub, with its size and the limit, before tmux is run", async () => {
+    const ran = join(home(), "ran");
+    const runner = runtime({
+      timeoutMs: 5_000,
+      tmux: fakeTmux(`: > ${JSON.stringify(ran)}`),
+    });
+    const command = ["set-option", "-g", "@x"];
+    const fits = "a".repeat(TMUX_COMMAND_LIMIT - tmuxCommandBytes(command) - 1);
+    const at = await runner.runTmux(
+      socketName("devhub"),
+      [...command, fits],
+      SCRATCH_ROOT,
+      new CancellationToken(),
+      OperationDeadline.in(5_000),
+    );
+    expect(at.success).toBe(true);
+    rmSync(ran);
+    const over = [...command, `${fits}a`];
+    await expect(
+      runner.runTmux(
+        socketName("devhub"),
+        over,
+        SCRATCH_ROOT,
+        new CancellationToken(),
+        OperationDeadline.in(5_000),
+      ),
+    ).rejects.toMatchObject({
+      code: "failed",
+      detail: `tmux \`set-option\` would be ${TMUX_COMMAND_LIMIT + 1} bytes, over the ${TMUX_COMMAND_LIMIT} bytes a tmux command can carry, so DevHub did not send it`,
+    });
+    expect(existsSync(ran)).toBe(false);
+  });
+});
+
+describe("a session command with no arguments", () => {
+  it("is a line for the pane's shell, as tmux runs one", () => {
+    const exec = (command: Parameters<typeof launchScriptText>[0]) =>
+      launchScriptText(command).split("\n").at(-2);
+    expect(exec({ file: "x --flag", args: [], env: {} })).toBe(
+      `exec "$SHELL" -c 'x --flag'`,
+    );
+    expect(exec({ file: "/bin/x", args: ["a b"], env: {} })).toBe(
+      `exec '/bin/x' 'a b'`,
+    );
+  });
+});
+
+describe("a launch script that cannot remove itself", () => {
+  it("says so and stops, rather than run with its argv on disk", () => {
+    const directory = home();
+    const script = join(directory, "launch");
+    const ran = join(directory, "ran");
+    writeFileSync(
+      script,
+      launchScriptText({
+        file: "/bin/sh",
+        args: ["-c", `: > '${ran}'`],
+        env: {},
+      }),
+      { mode: 0o600 },
+    );
+    // No `rm` on this PATH: the removal cannot happen.
+    const answer = spawnSync("/bin/sh", [script], {
+      env: { PATH: join(directory, "nothing") },
+      encoding: "utf8",
+    });
+    expect(answer.status).not.toBe(0);
+    expect(answer.stderr).toContain(
+      `DevHub could not remove its launch script ${script}, so it did not start the command`,
+    );
+    expect(existsSync(ran)).toBe(false);
+  });
+});
+
+describe("a launch script with secrets", () => {
+  const VALUE = "sk-test-DEVHUB-secret-value";
+
+  /** The script for a command that prints `$KEY_VAR`, and where it printed. */
+  function launch(location: { kind: "file"; path: string }) {
+    const directory = home();
+    const script = join(directory, "launch");
+    const out = join(directory, "out");
+    const text = launchScriptText({
+      file: "/bin/sh",
+      args: ["-c", `printf '%s' "$KEY_VAR" > '${out}'`],
+      env: {},
+      secrets: { KEY_VAR: location },
+    });
+    writeFileSync(script, text, { mode: 0o600 });
+    return { script, out, text };
+  }
+
+  function secretFile(mode: number): string {
+    const path = join(home(), "cursor-api-key");
+    writeFileSync(path, `${VALUE}\n`, { mode });
+    chmodSync(path, mode);
+    return path;
+  }
+
+  it("reads one from the store's file just before the program, and holds only where it is", () => {
+    const path = secretFile(0o600);
+    const { script, out, text } = launch({ kind: "file", path });
+    expect(text).not.toContain(VALUE);
+    expect(text).toContain(path);
+    const answer = spawnSync("/bin/sh", [script], { encoding: "utf8" });
+    expect(answer.stderr).toBe("");
+    expect(answer.status).toBe(0);
+    expect(readFileSync(out, "utf8")).toBe(VALUE);
+    expect(existsSync(script)).toBe(false);
+  });
+
+  it("refuses a file anyone else could read, and never starts the program", () => {
+    const path = secretFile(0o644);
+    const { script, out } = launch({ kind: "file", path });
+    const answer = spawnSync("/bin/sh", [script], { encoding: "utf8" });
+    expect(answer.status).not.toBe(0);
+    expect(answer.stderr).toContain(
+      `DevHub could not read KEY_VAR from the file ${path}: it is not a 0600 file of this login's own, so it did not start the command`,
+    );
+    expect(answer.stderr).not.toContain(VALUE);
+    expect(existsSync(out)).toBe(false);
+  });
+
+  it("refuses a secret that is not there, or is empty", () => {
+    const missing = join(home(), "absent");
+    for (const path of [missing, secretFile(0o600)]) {
+      if (path !== missing) writeFileSync(path, "");
+      const { script, out } = launch({ kind: "file", path });
+      const answer = spawnSync("/bin/sh", [script], { encoding: "utf8" });
+      expect(answer.status).not.toBe(0);
+      expect(answer.stderr).toContain(
+        `DevHub could not read KEY_VAR from the file ${path}`,
+      );
+      expect(existsSync(out)).toBe(false);
+    }
+  });
+
+  it("reads a Keychain item with `security`, by its service only", () => {
+    // Not run here: this machine has no Keychain. The line is what runs on a Mac.
+    const text = launchScriptText({
+      file: "/bin/x",
+      args: ["a"],
+      env: {},
+      secrets: {
+        KEY_VAR: { kind: "keychain", service: "devhub.cursor-api-key" },
+      },
+    });
+    expect(text.split("\n").slice(1, 3)).toEqual([
+      `KEY_VAR=$(/usr/bin/security find-generic-password -s 'devhub.cursor-api-key' -w) && [ -n "$KEY_VAR" ] || { echo 'DevHub could not read KEY_VAR from the Keychain item devhub.cursor-api-key, so it did not start the command' >&2; exit 1; }`,
+      "export KEY_VAR",
+    ]);
+  });
+
+  it("refuses a variable name a shell cannot export", () => {
+    expect(() =>
+      launchScriptText({
+        file: "/bin/x",
+        args: [],
+        env: {},
+        secrets: { "A;B": { kind: "file", path: "/p" } },
+      }),
+    ).toThrow("is not a name a shell can export");
   });
 });

@@ -9,7 +9,11 @@
  * the other by the two functions at the end.
  */
 
-import type { ChildOutcome, ChildRequest } from "../terminal/childRun.js";
+import type {
+	ChildOutcome,
+	ChildRequest,
+	OutputStream,
+} from "../terminal/childRun.js";
 import type {
 	LinkPort,
 	StreamEnds,
@@ -47,7 +51,12 @@ export type ToHost =
 	| { readonly type: "stream-kill"; readonly id: number };
 
 export type FromHost =
-	| { readonly type: "output"; readonly id: number; readonly chunk: Uint8Array }
+	| {
+			readonly type: "output";
+			readonly id: number;
+			readonly chunk: Uint8Array;
+			readonly stream: OutputStream;
+	  }
 	| {
 			readonly type: "ended";
 			readonly id: number;

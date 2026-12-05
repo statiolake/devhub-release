@@ -88,7 +88,13 @@ const OUT = new URL("../../out/test-extension-host/app/out/", import.meta.url);
 const { ExtensionHosts } = await import(
   new URL("main/extensionHosts/hosts.js", OUT).href
 );
-const { electronChannel, electronUiHost, hostProgramOn, HOST_DIRECTORY } =
+const {
+  appHostScript,
+  electronChannel,
+  electronUiHost,
+  hostProgramOn,
+  HOST_DIRECTORY,
+} =
   await import(new URL("main/extensionHosts/electron.js", OUT).href);
 const { LocalRuntime } = await import(
   new URL("main/runtime/local.js", OUT).href
@@ -277,7 +283,7 @@ export function deactivate() { saved.log.info("deactivated"); }
       name: "ui",
       title: "UI",
       version: "1.0.0",
-      apiVersion: 1,
+      apiVersion: 2,
       activation: ["command"],
       command: { ex: "Ui", part: "ui", palette: [] },
       parts: { ui: { main: "dist/ui.js", capabilities: [], servers: [] } },
@@ -288,7 +294,6 @@ export function deactivate() { saved.log.info("deactivated"); }
     approved: { ui: [] },
     grants: [],
     directory: uiExtension,
-    settings: {},
   };
   const init = {
     extension: {
@@ -344,7 +349,7 @@ export function deactivate() { saved.log.info("deactivated"); }
     const part = await startPart();
     assert.equal(await part.call("add", 2, 3), 5);
     await until("its log", () =>
-      part.seen.some((line) => line.includes("ui part up, api 1, function")),
+      part.seen.some((line) => line.includes("ui part up, api 2, function")),
     ).catch((failure) => {
       throw new Error(`${failure.message}: ${JSON.stringify(part.seen)}`);
     });
@@ -475,7 +480,7 @@ export function deactivate() { saved.log.info("deactivated"); }
           roles: [],
           pid: 0,
           node: "the page",
-          protocol: 6,
+          digest: "",
         }));
         peers.get(key)?.rpc.close();
         peers.set(key, { generation: end.generation, rpc });
@@ -518,7 +523,7 @@ export function deactivate() { saved.log.info("deactivated"); }
     ]);
     await until("the ui part's log line", async () => {
       const { lines } = await ui.request("ext/log", { name: "ui" });
-      return lines.some((line) => line.includes("ui part up, api 1"));
+      return lines.some((line) => line.includes("ui part up, api 2"));
     });
   }
 
@@ -549,7 +554,7 @@ exports.activate = (ctx) => ctx.log.info(
                 name: "sample",
                 title: "Sample",
                 version: "1.0.0",
-                apiVersion: 1,
+                apiVersion: 2,
                 activation: ["startup"],
                 parts: {
                   machine: {
@@ -571,7 +576,6 @@ exports.activate = (ctx) => ctx.log.info(
               approved: { machine: [] },
               grants: [],
               directory: extension,
-              settings: {},
             },
             uiConfig,
           ],
@@ -594,7 +598,12 @@ exports.activate = (ctx) => ctx.log.info(
           toolchain: local,
         }),
       hostProgram: hostProgramOn(local.id),
+      hostDigest: () => appHostScript().then((script) => script.sha256),
       languageServers: () => Promise.resolve([]),
+      // Every program trusted here: what is judged is `hosts.test.ts`'s.
+      programsCovered: (_workspace, targets) =>
+        Promise.resolve(targets.map(() => undefined)),
+      serverProblems: () => undefined,
       now: () => Date.now(),
       log: (line) => console.log(`# ${line}`),
     });
@@ -630,7 +639,7 @@ exports.activate = (ctx) => ctx.log.info(
           .catch(() => ({ lines: [] }));
         return lines.some((line) =>
           line.includes(
-            `activated on Electron ${process.versions.electron}, ELECTRON_RUN_AS_NODE unset, permission true, api 1`,
+            `activated on Electron ${process.versions.electron}, ELECTRON_RUN_AS_NODE unset, permission true, api 2`,
           ),
         );
       });
@@ -681,6 +690,7 @@ exports.activate = (ctx) => ctx.log.info(
       import.meta.url,
     ).pathname;
     const folders = { w1: join(scratch, "one"), w2: "/home/someone/on-ssh" };
+    const judged = [];
     mkdirSync(folders.w1, { recursive: true });
     const hosts = new ExtensionHosts({
       channel: electronChannel,
@@ -694,7 +704,7 @@ exports.activate = (ctx) => ctx.log.info(
                 name: "ghost",
                 title: "Ghost",
                 version: "1.0.0",
-                apiVersion: 1,
+                apiVersion: 2,
                 activation: ["command"],
                 parts: {
                   ui: {
@@ -718,7 +728,6 @@ exports.activate = (ctx) => ctx.log.info(
               approved: { ui: [] },
               grants: [],
               directory: scratch,
-              settings: {},
             },
           ],
         }),
@@ -739,8 +748,26 @@ exports.activate = (ctx) => ctx.log.info(
           toolchain: local,
         }),
       hostProgram: hostProgramOn(local.id),
+      hostDigest: () => appHostScript().then((script) => script.sha256),
       uiNode: () => local.nodeProgram(),
       languageServers: () => Promise.resolve([]),
+      // What the UI host's spawn asks, judged for real: `${node}` is
+      // DevHub's own (delivered), the extension's file and the record are
+      // the person's, judged in full; anything else is refused.
+      programsCovered: (workspace, targets, where, delivered = []) => {
+        judged.push({ workspace, targets, where, delivered });
+        return Promise.resolve(
+          targets.map((target, at) => {
+            const own = delivered[at] === true;
+            if (target === process.execPath)
+              return own ? undefined : "DevHub's Node not marked its own";
+            if (target === fake || target === record)
+              return own ? "the person's word marked DevHub's own" : undefined;
+            return `${target} is no word of the ghost server`;
+          }),
+        );
+      },
+      serverProblems: () => undefined,
       now: () => Date.now(),
       log: (line) => console.log(`# ${line}`),
     });
@@ -829,6 +856,18 @@ exports.activate = (ctx) => ctx.log.info(
         .rpc.request("lsp/info", null, 30_000);
       assert.equal(instances.length, 1);
       assert.equal(instances[0].command[0], process.execPath);
+      // Its spawn was judged, as the UI host runs it, with no folder.
+      assert.deepEqual(
+        judged.filter((one) => one.targets[0] === process.execPath),
+        [
+          {
+            workspace: undefined,
+            targets: [process.execPath, fake, record],
+            where: "machine",
+            delivered: [true, false, false],
+          },
+        ],
+      );
     } finally {
       hosts.dispose();
     }
@@ -879,7 +918,7 @@ exports.activate = (ctx) => ctx.log.info(
         name: "review",
         title: "Review",
         version: "1.0.0",
-        apiVersion: 1,
+        apiVersion: 2,
         activation: ["page"],
         page: { title: "Review", placement: "side", chord: "Cmd+y" },
         parts: {
@@ -892,7 +931,6 @@ exports.activate = (ctx) => ctx.log.info(
       approved: { ui: ["page"] },
       grants: [],
       directory: review,
-      settings: {},
     };
     const theme = editorTheme(
       DEVHUB_THEMES.find((one) => one.name === "DevHub Dark"),
@@ -926,7 +964,12 @@ exports.activate = (ctx) => ctx.log.info(
           toolchain: local,
         }),
       hostProgram: hostProgramOn(local.id),
+      hostDigest: () => appHostScript().then((script) => script.sha256),
       languageServers: () => Promise.resolve([]),
+      // Every program trusted here: what is judged is `hosts.test.ts`'s.
+      programsCovered: (_workspace, targets) =>
+        Promise.resolve(targets.map(() => undefined)),
+      serverProblems: () => undefined,
       now: () => Date.now(),
       log: (line) => console.log(`# ${line}`),
     });
@@ -1206,7 +1249,7 @@ window.addEventListener("load", async () => {
         name: "vis",
         title: "Visualizer",
         version: "1.0.0",
-        apiVersion: 1,
+        apiVersion: 2,
         activation: ["page"],
         page: { title: "Visualizer", placement: "side" },
         parts: {
@@ -1230,7 +1273,6 @@ window.addEventListener("load", async () => {
       approved: { ui: ["page"], machine: [] },
       grants: [],
       directory: vis,
-      settings: {},
     };
     const visRunner = new UiRunner({
       open: () => electronRunnerPage(runnerDirectory),
@@ -1261,7 +1303,12 @@ window.addEventListener("load", async () => {
           toolchain: local,
         }),
       hostProgram: hostProgramOn(local.id),
+      hostDigest: () => appHostScript().then((script) => script.sha256),
       languageServers: () => Promise.resolve([]),
+      // Every program trusted here: what is judged is `hosts.test.ts`'s.
+      programsCovered: (_workspace, targets) =>
+        Promise.resolve(targets.map(() => undefined)),
+      serverProblems: () => undefined,
       now: () => Date.now(),
       log: (line) => console.log(`# ${line}`),
     });

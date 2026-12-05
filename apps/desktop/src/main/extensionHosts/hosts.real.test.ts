@@ -29,6 +29,7 @@ import type { SshRuntime } from "../runtime/ssh.js";
 import { deliverHostScript, type HostScript } from "./delivery.js";
 import {
 	ExtensionHosts,
+	type ExtensionHostsPorts,
 	type MeshChannel,
 	type PageEnds,
 	type UiHostProcess,
@@ -53,6 +54,7 @@ function inProcessUiHost(): UiHostProcess {
 		roles: ["ui"],
 		pid: process.pid,
 		node: process.version,
+		digest: script.sha256,
 		now: () => performance.now(),
 		stderr: () => undefined,
 	});
@@ -67,7 +69,7 @@ const PAGE_IDENTITY: HostIdentity = {
 	roles: [],
 	pid: 0,
 	node: "the page",
-	protocol: 6,
+	digest: "",
 };
 
 /** The Editor page: an `RpcPeer` on each end it is handed, answering `host/ping`. */
@@ -106,11 +108,19 @@ afterEach(() => {
 	fixture.closePorts();
 });
 
-function supervise(places: Omit<WorkspacePlaces, "info">): ExtensionHosts {
+function supervise(
+	places: Omit<WorkspacePlaces, "info">,
+	servers: Pick<ExtensionHostsPorts, "languageServers" | "programsCovered"> = {
+		languageServers: () => Promise.resolve([]),
+		programsCovered: (_workspace, targets) =>
+			Promise.resolve(targets.map(() => undefined)),
+	},
+): ExtensionHosts {
 	const local = places.machine.id === "local" ? places.machine : undefined;
 	hosts = new ExtensionHosts({
 		channel,
 		launchUiHost: inProcessUiHost,
+		hostDigest: () => Promise.resolve(script.sha256),
 		extensions: {
 			config: () => ({ extensions: [] }),
 			approve: () => Promise.reject(new Error("no extension here")),
@@ -137,10 +147,12 @@ function supervise(places: Omit<WorkspacePlaces, "info">): ExtensionHosts {
 		uiNode: () =>
 			Promise.resolve({ kind: "unavailable", reason: "not in this test" }),
 		devhubVersion: "1.0.0",
-		languageServers: () => Promise.resolve([]),
+		...servers,
 		now: () => Date.now(),
 		log: () => undefined,
 		failed: () => undefined,
+		settingsUnread: () => undefined,
+		serverProblems: () => undefined,
 	});
 	return hosts;
 }
@@ -244,6 +256,62 @@ describe.each([
 			.poll(() => alive(second.pid), { timeout: STARTS_MS })
 			.toBe(false);
 	}, 90_000);
+});
+
+describe("a server's program, on this machine", () => {
+	it("is asked of main just before its spawn, as the path found on PATH, and not run when refused", async () => {
+		const asked: (readonly string[])[] = [];
+		const supervisor = supervise(
+			{ machine: new LocalRuntime(), toolchain: new LocalRuntime() },
+			{
+				languageServers: () =>
+					Promise.resolve([
+						{
+							name: "bare",
+							source: { kind: "settings" },
+							command: ["node", "--version"],
+							languages: ["rust"],
+							rootMarkers: [],
+							rootRequired: false,
+							disable: [],
+							settings: {},
+							initOptions: {},
+						},
+					]),
+				programsCovered: (_workspace, targets) => {
+					asked.push(targets);
+					return Promise.resolve(
+						targets.map(() => "it is in an untrusted work tree"),
+					);
+				},
+			},
+		);
+		const page = new TestPage();
+		supervisor.attachPage("w1", page);
+		await expect
+			.poll(() => page.stateOf("machine+toolchain"), { timeout: STARTS_MS })
+			.toBe("running");
+		const host = page.peer("machine+toolchain");
+		host.notify("doc/open", {
+			doc: 1,
+			file: { on: "machine", path: "/work/src/main.rs" },
+			language: "rust",
+			version: 1,
+			text: "x\n",
+			eol: "\n",
+		});
+		await expect
+			.poll(
+				async () =>
+					(await host.request("lsp/info", null)).instances[0]?.message,
+				{ timeout: STARTS_MS },
+			)
+			.toMatch(
+				/^bare is not started: its program "\/[^"]*\/node": it is in an untrusted work tree \(starting it again, :lsp restart, asks again\)$/u,
+			);
+		expect(asked).toHaveLength(1);
+		expect(asked[0]?.[0]).toMatch(/^\/.*\/node$/u);
+	}, 60_000);
 });
 
 function alive(pid: number): boolean {

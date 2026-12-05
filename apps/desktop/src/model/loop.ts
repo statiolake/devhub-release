@@ -10,20 +10,23 @@
  *     if the person talks with its member directly: continue   # held, never dropped
  *     if task.instruction: send(task)              # even while the member works, gated, and in off
  *     if task.escalation_answer and no leader turn: answer(task)   # a leader turn
+ *     if its member's question is due, no leader turn and not off: ask(task)   # its own leader turn; one retry, then the board
  *     if task.notices and no leader turn and not off: notify(task)   # a leader turn
  *     if task.is_working() or off: continue
  *     if task.events and a member: deliver(task)   # gated or not; escalation or not
  *     elif its screening notice is due: screen it   # a leader turn; once, one retry
  *     elif gated, or an escalation is pending: nothing more   # a gate only stops the nagging
+ *     elif its member is not observed yet: nothing here   # no start_member: as while restored
  *     elif no member: nothing here                 # the notice `start_member` asks the leader
  *     elif the nag went and nothing changed: nothing here   # the notice `stalled`
  *     else: nag once
  * ```
  *
- * The notices (`model/notices.ts`) are recorded by the service from the
- * same facts before it asks: a task with no member that needs one has
- * `start_member`, a task nagged with nothing changed `stalled`; the loop
- * gives them to a leader turn (`notify`).
+ * The loop's own notices (`loopNotice`: `model/notices.ts`) are read off
+ * the same facts before it asks: a task with no member that needs one has
+ * `start_member`, a task nagged with nothing changed `stalled`; the service
+ * records them on the task and the loop gives them to a leader turn
+ * (`notify`). Both halves of the decision are here, so they cannot drift.
  *
  * Everything it acts on is the task's own field, kept in the store, and is
  * cleared only when it was actually delivered; everything it starts makes
@@ -32,7 +35,7 @@
  * can be left behind.
  */
 
-import type { Suppression } from "./taskState.js";
+import { leftAlone, type Suppression } from "./taskState.js";
 
 /** Who the task's member is, as the loop reaches it ("The task's member"). */
 export type LoopMember =
@@ -41,7 +44,19 @@ export type LoopMember =
   /** Its agent is closed, and its session can be resumed (`agent resume`). */
   | "resumable"
   /** No member: none bound, or none that can be reached. */
-  | "none";
+  | "none"
+  /**
+   * Its agent is open and not followed (`holderOf`: a GUI agent not
+   * managed, or of a kind not followed): nothing goes to it, and no member
+   * is asked for, until it is followed, closed or unbound.
+   */
+  | "unfollowed"
+  /**
+   * Its agent is closed while the open agents' sessions are not read yet
+   * (a launch, before the first save): whether one goes on with its session
+   * is not known. Nothing goes to it, and nothing is resumed or asked for.
+   */
+  | "unread";
 
 /** One open task's facts, read off one moment. */
 export interface LoopTask {
@@ -63,6 +78,11 @@ export interface LoopTask {
   readonly answer: boolean;
   /** DevHub's notices wait for a leader turn ("Notices to the leader"). */
   readonly notices?: boolean;
+  /**
+   * Its member's CLI waits on a question, and its `question` notice is
+   * due (`model/notices.ts`): not with a leader now, not on the board.
+   */
+  readonly question?: boolean;
   /** DevHub's observations about it wait for its member. */
   readonly events: boolean;
   /**
@@ -75,7 +95,9 @@ export interface LoopTask {
    * Its member has escalated: an escalation of it stands in any state —
    * waiting for the leader's screening (`screening` too), on the board for
    * the person, a CLI's prompt or question (`escalatedOn`). Exempts it from
-   * nagging (and `stalled`), and nothing else.
+   * nagging (and `stalled`), and nothing else. For the loop's own notices
+   * (`loopNotice`) a notice turned to the person is not counted
+   * (`turnedOnBoard`): it is that notice said, not the member escalating.
    */
   readonly escalated: boolean;
   readonly member: LoopMember;
@@ -115,12 +137,16 @@ export type LoopAction =
     }
   /** Its escalation to the leader's screening turn. */
   | { readonly kind: "screen"; readonly task: number }
+  /** Its member's question to a leader turn of its own. */
+  | { readonly kind: "question"; readonly task: number }
   /** The first nag: continue, or raise an escalation. */
   | { readonly kind: "nag"; readonly task: number; readonly via: MemberVia };
 
 /** What one pass does for one task. */
 export function loopStep(task: LoopTask): readonly LoopAction[] {
-  if (task.direct === true) return [];
+  // Nothing goes to a terminal agent, not even words for it: what it does
+  // with them, nobody reads.
+  if (task.direct === true || task.suppressed?.kind === "unreadable") return [];
   const off = task.suppressed?.kind === "off";
   const gated = task.suppressed !== undefined && !off;
   const id = task.id;
@@ -142,6 +168,12 @@ export function loopStep(task: LoopTask): readonly LoopAction[] {
     actions.push({ kind: "answer", task: id });
     leader = true;
   }
+  // Its member's question goes to the leader first, gated or not; not in
+  // off. A leader turn about the task: what else is for it waits.
+  if (task.question === true && !leader && !off) {
+    actions.push({ kind: "question", task: id });
+    leader = true;
+  }
   // DevHub's notices go to the leader, gated or not; not in off.
   if (task.notices === true && !leader && !off) {
     actions.push({ kind: "notify", task: id });
@@ -149,17 +181,67 @@ export function loopStep(task: LoopTask): readonly LoopAction[] {
   }
   if (member || leader || off) return actions;
   const via: MemberVia = task.member === "live" ? "send" : "resume";
-  if (task.events && task.member !== "none")
+  if (task.events && (task.member === "live" || task.member === "resumable"))
     actions.push({ kind: "deliver", task: id, via, gated });
   else if (task.screening) actions.push({ kind: "screen", task: id });
   else if (
     gated ||
     task.escalated ||
     task.member === "none" ||
+    task.member === "unfollowed" ||
+    task.member === "unread" ||
     (task.nag !== undefined && task.nag.fingerprint === task.fingerprint)
   ) {
     // A gate, like a pending escalation, only stops the nagging; no member,
     // or the nag answered with nothing changed, is a notice's (`notify`).
   } else actions.push({ kind: "nag", task: id, via });
   return actions;
+}
+
+/** The facts the loop's own notice is read off (`loopNotice`). */
+export type LoopNoticeFacts = Pick<
+  LoopTask,
+  | "suppressed"
+  | "direct"
+  | "instruction"
+  | "events"
+  | "escalated"
+  | "member"
+  | "memberWorking"
+  | "nag"
+  | "fingerprint"
+>;
+
+/**
+ * The loop's own notice for a task (`docs/orchestrator.md`, "The loop"),
+ * the leaves of `loopStep` that are the leader's: no member while one is
+ * needed (`start_member`), or the nag answered with nothing changed
+ * (`stalled`). None while off, with a terminal agent, in direct talk or
+ * gated.
+ */
+export function loopNotice(
+  task: LoopNoticeFacts,
+): "start_member" | "stalled" | undefined {
+  const off = leftAlone(task.suppressed);
+  const gated = task.suppressed !== undefined && !off;
+  if (off || task.direct === true || gated) return undefined;
+  // Not followed, or not read yet: neither asked for nor nagged.
+  if (task.member === "unfollowed" || task.member === "unread")
+    return undefined;
+  if (task.member === "none")
+    // A start already accepted or on its way is the member coming: asking
+    // again starts a second one (the sim's F2). An escalation pending
+    // stops the ask unless something waits for the member.
+    return !task.memberWorking &&
+      (!task.escalated || task.instruction || task.events)
+      ? "start_member"
+      : undefined;
+  return !task.escalated &&
+    !task.memberWorking &&
+    // Something to deliver is news to the member: it goes first.
+    !task.events &&
+    task.nag !== undefined &&
+    task.nag.fingerprint === task.fingerprint
+    ? "stalled"
+    : undefined;
 }

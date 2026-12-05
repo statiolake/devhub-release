@@ -52,6 +52,7 @@ export function questionWire(
 ): EscalationWire {
   return {
     id: 1,
+    source: "escalation",
     taskId: 1,
     title: "どちらの方法で直すか",
     state: "open",

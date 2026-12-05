@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { loopStep, type LoopAction, type LoopTask } from "./loop.js";
+import {
+  loopNotice,
+  loopStep,
+  type LoopAction,
+  type LoopTask,
+} from "./loop.js";
 import { taskStateOf, type TaskStateKind } from "./taskState.js";
 
 /** A small seeded generator: the same seed, the same run. */
@@ -51,6 +56,33 @@ describe("loopStep", () => {
         }),
       ),
     ).toEqual([]);
+  });
+
+  it("does nothing for a task with a terminal agent bound: no words to it, no leader turn about it", () => {
+    const terminal = {
+      ...base,
+      suppressed: { kind: "unreadable" as const, agent: "t1" },
+    };
+    expect(
+      kinds(
+        loopStep({
+          ...terminal,
+          instruction: true,
+          answer: true,
+          events: true,
+          question: true,
+          notices: true,
+        }),
+      ),
+    ).toEqual([]);
+    expect(kinds(loopStep({ ...terminal, member: "none" }))).toEqual([]);
+    expect(loopNotice({ ...terminal, member: "none" })).toBeUndefined();
+    expect(
+      loopNotice({
+        ...terminal,
+        nag: { count: 1, fingerprint: base.fingerprint },
+      }),
+    ).toBeUndefined();
   });
 
   it("sends the instruction even while the member works", () => {
@@ -274,23 +306,11 @@ function carryOut(world: World, action: LoopAction): void {
 }
 
 /**
- * The notices the service records from the same facts before it asks
- * (`OrchestratorService.#noticeConditions`): no member while it needs one
- * (`start_member`), the nag answered with nothing changed (`stalled`).
+ * The loop's own notice, read off the same facts as the service does
+ * (`loopNotice`), before it asks.
  */
 function withNotices(task: LoopTask): LoopTask {
-  const gated = task.suppressed !== undefined;
-  const pending = task.escalated || task.screening;
-  const notices =
-    !gated &&
-    ((task.member === "none" &&
-      (!pending || task.instruction || task.events)) ||
-      (task.member !== "none" &&
-        !pending &&
-        !task.memberWorking &&
-        task.nag !== undefined &&
-        task.nag.fingerprint === task.fingerprint));
-  return { ...task, notices };
+  return { ...task, notices: loopNotice(task) !== undefined };
 }
 
 function pass(world: World): Map<number, readonly LoopAction[]> {
@@ -323,6 +343,7 @@ function randomTask(
       undefined,
       undefined,
       { kind: "off" as const },
+      { kind: "unreadable" as const, agent: "t1" },
       { kind: "plan" as const },
     ]),
     instruction: next() < 0.2,
@@ -468,5 +489,109 @@ describe("the loop over many passes", () => {
     world.tasks.set(1, { ...world.tasks.get(1)!, leaderWorking: false });
     // Still the leader's, never nagged again.
     expect(kinds(pass(world).get(1)!)).toEqual(["notify"]);
+  });
+});
+
+describe("no task is left behind (every fact, every combination)", () => {
+  const both = [false, true] as const;
+  /** Every consistent set of one task's facts: a screening is a pending escalation. */
+  function* everyTask(): Generator<LoopTask> {
+    for (const suppressed of [
+      undefined,
+      { kind: "off" as const },
+      { kind: "plan" as const },
+      { kind: "cards" as const, cards: { kind: "blocked" as const } },
+    ])
+      for (const direct of both)
+        for (const instruction of both)
+          for (const answer of both)
+            for (const events of both)
+              for (const member of ["live", "resumable", "none"] as const)
+                for (const memberWorking of both)
+                  for (const leaderWorking of both)
+                    for (const escalated of both)
+                      for (const screening of both)
+                        for (const question of both)
+                          for (const nag of [undefined, "f1", "f2"] as const) {
+                            if (screening && !escalated) continue;
+                            const facts: LoopTask = {
+                              ...base,
+                              suppressed,
+                              direct,
+                              instruction,
+                              answer,
+                              events,
+                              member,
+                              memberWorking,
+                              leaderWorking,
+                              escalated,
+                              screening,
+                              question,
+                              ...(nag === undefined
+                                ? {}
+                                : { nag: { count: 1, fingerprint: nag } }),
+                            };
+                            yield withNotices(facts);
+                          }
+  }
+
+  it("leaves every open task at work, acted on, told to the leader, the person's, gated, in direct talk or off", () => {
+    let seen = 0;
+    for (const task of everyTask()) {
+      seen += 1;
+      const actions = loopStep(task);
+      const off = task.suppressed?.kind === "off";
+      const terminal = task.suppressed?.kind === "unreadable";
+      const gated = task.suppressed !== undefined && !off && !terminal;
+      const why = [
+        terminal && "a terminal agent's (nothing DevHub can read)",
+        task.memberWorking && "member working",
+        task.leaderWorking && "leader working",
+        actions.length > 0 && "acted",
+        task.escalated && "the person's (an escalation pending)",
+        gated && "gated",
+        task.direct === true && "direct talk",
+        off && "off",
+      ].filter((one) => one !== false);
+      expect(why, JSON.stringify(task)).not.toEqual([]);
+    }
+    expect(seen).toBeGreaterThan(5_000);
+  });
+
+  it("gives a member's question first, as a leader turn, unless one is about the task or it is off", () => {
+    for (const task of everyTask()) {
+      if (task.question !== true || task.direct === true) continue;
+      const actions = loopStep(task);
+      const asked = actions.some((one) => one.kind === "question");
+      const due = !task.leaderWorking && task.suppressed?.kind !== "off";
+      // The person's answer to the leader goes first, then the question.
+      expect(asked, JSON.stringify(task)).toBe(due && !task.answer);
+      if (asked)
+        expect(
+          actions.some(
+            (one) => one.kind === "deliver" || one.kind === "notify",
+          ),
+          JSON.stringify(task),
+        ).toBe(false);
+    }
+  });
+
+  it("gives the loop's own notice at once when nothing else is about the task", () => {
+    for (const task of everyTask()) {
+      if (loopNotice(task) === undefined) continue;
+      const actions = loopStep(task);
+      // A notice that stands is given now, unless a leader turn is about
+      // the task already or the mode is off: never one that waits on nothing.
+      if (!task.leaderWorking && task.suppressed?.kind !== "off")
+        expect(
+          actions.some(
+            (one) =>
+              one.kind === "notify" ||
+              one.kind === "answer" ||
+              one.kind === "question",
+          ),
+          JSON.stringify(task),
+        ).toBe(true);
+    }
   });
 });

@@ -94,7 +94,8 @@ port.on("message", ({ data, ports }) => {
 		run = runChildHere(
 			request,
 			request.streamOutput
-				? (chunk) => say({ type: "output", id, chunk: new Uint8Array(chunk) })
+				? (chunk, stream) =>
+						say({ type: "output", id, chunk: new Uint8Array(chunk), stream })
 				: undefined,
 		);
 	} catch (error: unknown) {

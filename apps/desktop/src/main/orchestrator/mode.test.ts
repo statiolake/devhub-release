@@ -89,6 +89,22 @@ describe("the window over the threshold", () => {
 		).toMatchObject({ cli: "codex" });
 	});
 
+	it("reads Claude's account windows alone: a per-model week full does not save", () => {
+		expect(
+			usageOver(limits([{ window: "7-day Opus", used: 100 }]), 80, NOW),
+		).toBeUndefined();
+		expect(
+			usageOver(
+				limits([
+					{ window: "7-day Opus", used: 100 },
+					{ window: "5-hour", used: 85 },
+				]),
+				80,
+				NOW,
+			),
+		).toMatchObject({ window: "5-hour", usedPercent: 85 });
+	});
+
 	it("is none below it, or once the window's reset has passed", () => {
 		expect(
 			usageOver(limits([{ window: "5-hour", used: 79.9 }]), 80, NOW),
@@ -207,13 +223,14 @@ function needsAction(n: number): OrchestratorEvent {
 			agent: { id: `${String(n).padStart(8, "0")}-0000`, name: "a" },
 		},
 		breach: { clause: "untasked" },
+		conditions: [],
 	};
 }
 
-/** A dispatcher on a clock, the invariant standing with what `standing` holds. */
+/** A dispatcher on a clock, `first` dispatched to it as it starts. */
 function dispatcher(
 	mode: "full" | "saving" | "off",
-	standing: { now: readonly OrchestratorEvent[] } = { now: [needsAction(1)] },
+	first: readonly OrchestratorEvent[] = [needsAction(1)],
 ) {
 	const sent: string[] = [];
 	const state = { now: NOW };
@@ -226,8 +243,9 @@ function dispatcher(
 			init_prompt: undefined,
 			events: ["*"],
 		}),
-		deliver: (_agent, text) => sent.push(text),
-		standing: () => standing.now,
+		deliver: (_agent, text) => {
+			sent.push(text);
+		},
 		now: () => state.now,
 		setTimer: (ms, run) => {
 			const timer = { at: state.now + ms, run };
@@ -252,7 +270,8 @@ function dispatcher(
 		}
 		state.now = until;
 	};
-	return { events, sent, advance, standing };
+	for (const event of first) events.dispatch(event);
+	return { events, sent, advance };
 }
 
 const MIN = 60_000;
@@ -263,17 +282,17 @@ describe("saving: full's deliveries, each line on its own, at once", () => {
 
 	it("sends each line at once as a delivery of its own, as full does: no queue, no interval", () => {
 		for (const mode of ["full", "saving"] as const) {
-			const run = dispatcher(mode, { now: [] });
+			const run = dispatcher(mode, []);
 			for (const text of ["a", "b", "c"])
 				run.events.dispatch({ type: `custom.${text}`, text });
 			expect(run.sent).toEqual(["a", "b", "c"].map(line));
-			expect(run.events.queued()).toEqual([]);
+			expect(run.events.held()).toEqual([]);
 		}
 	});
 
 	it("sends devhub.init, custom.* and timer.review_plan each as its own delivery right away", () => {
 		for (const mode of ["full", "saving"] as const) {
-			const run = dispatcher(mode, { now: [] });
+			const run = dispatcher(mode, []);
 			run.events.dispatch({ type: "devhub.init" });
 			run.events.dispatch({ type: "custom.a", text: "a" });
 			run.events.dispatch({ type: "timer.review_plan", open: 1, changed: [] });
@@ -286,19 +305,17 @@ describe("saving: full's deliveries, each line on its own, at once", () => {
 		}
 	});
 
-	it("sends standing lines each on its own, together with what came, never in one message", () => {
-		const run = dispatcher("saving", {
-			now: [needsAction(1), needsAction(2)],
-		});
+	it("sends states each on its own, as what else came, never in one message", () => {
+		const run = dispatcher("saving", [needsAction(1), needsAction(2)]);
 		run.events.dispatch({ type: "custom.x", text: "x" });
 		expect(run.sent).toEqual([
-			line("x"),
 			"[agent.untasked] agent=00000001 (a) — どのタスクにも紐づいていない",
 			"[agent.untasked] agent=00000002 (a) — どのタスクにも紐づいていない",
+			line("x"),
 		]);
 	});
 
-	it("says a standing subject once in saving too, and never again: no reminder", () => {
+	it("sends a state line once in saving too, and nothing after on its own: no timer of the dispatcher's sends it again", () => {
 		const run = dispatcher("saving");
 		run.events.flush();
 		expect(run.sent).toEqual([
@@ -309,7 +326,7 @@ describe("saving: full's deliveries, each line on its own, at once", () => {
 	});
 
 	it("never holds the person's words, nor a start's init", () => {
-		const saving = dispatcher("saving", { now: [] });
+		const saving = dispatcher("saving", []);
 		saving.events.dispatch({
 			type: "human.answered",
 			task: { id: 9, title: "仕事" },
@@ -335,7 +352,7 @@ describe("saving: full's deliveries, each line on its own, at once", () => {
 	});
 
 	it("sends a timer at its time, alone, the orchestrator's and the settings' alike: each on its own", () => {
-		const run = dispatcher("saving", { now: [] });
+		const run = dispatcher("saving", []);
 		run.events.dispatch({ type: "custom.batch", text: "b" });
 		run.advance(300);
 		expect(run.sent).toEqual([
@@ -363,7 +380,7 @@ describe("saving: full's deliveries, each line on its own, at once", () => {
 	});
 
 	it("drops a timer that fires while off", () => {
-		const run = dispatcher("saving", { now: [] });
+		const run = dispatcher("saving", []);
 		run.events.dispatch({ type: "custom.x", text: "batch" });
 		run.advance(300);
 		expect(run.sent).toHaveLength(1);
@@ -386,6 +403,7 @@ function agentLine(id: string): OrchestratorEvent {
 		subject: { kind: "agent", agent: { id, name: id } },
 		ws: "web",
 		breach: { clause: "untasked" },
+		conditions: [],
 	};
 }
 
@@ -399,6 +417,7 @@ function planLine(
 		type,
 		subject: { kind: "plan", node, key: `${node} ${clause}` },
 		breach: { clause, detail: "…" },
+		conditions: [],
 	};
 }
 
@@ -427,16 +446,18 @@ const EVERY_KIND: Record<DeliveryKind, OrchestratorEvent> = {
 		type: "task.notice",
 		task: { id: 4, title: "誰もいない" },
 		text: "メンバーを付けて進める",
+		conditions: [
+			{
+				subject: "task 4",
+				kind: "start_member",
+				marks: "none",
+				text: "メンバーを付けて進める",
+			},
+		],
 	},
 	"human.manage_agent": {
 		type: "human.manage_agent",
 		agent: { id: "w2", name: "x" },
-		ws: "web",
-		status: "idle",
-	},
-	"human.unmanage_agent": {
-		type: "human.unmanage_agent",
-		agent: { id: "w3", name: "y" },
 		ws: "web",
 		status: "idle",
 	},
@@ -505,7 +526,6 @@ describe("every class in every mode", () => {
 			"human.answered": ["at_once", "at_once", "at_once"],
 			"human.new_request": ["at_once", "at_once", "at_once"],
 			"human.manage_agent": ["at_once", "at_once", "at_once"],
-			"human.unmanage_agent": ["at_once", "at_once", "at_once"],
 			// Everything else goes at once in full and saving alike, and is
 			// held while off: the events and the states.
 			"devhub.init": ["at_once", "at_once", "held"],
@@ -538,7 +558,6 @@ describe("the delivery classes", () => {
 			"human.answered": "by_person",
 			"human.new_request": "by_person",
 			"human.manage_agent": "by_person",
-			"human.unmanage_agent": "by_person",
 			"task.notice": "event",
 			"agent.untasked": "state",
 			"gate.check": "state",
@@ -565,7 +584,7 @@ describe("off: the timers are off, the person's answers go", () => {
 	};
 
 	it("drops a settings timer that fires while off, logged, and sends nothing of it on turning on", () => {
-		const run = dispatcher("off");
+		const run = dispatcher("off", []);
 		const entry = run.events.dispatch(settingsTimer);
 		expect(entry).toMatchObject({ fate: "dropped", reason: "off" });
 		expect(run.events.held()).toEqual([]);
@@ -580,9 +599,7 @@ describe("off: the timers are off, the person's answers go", () => {
 	});
 
 	it("holds a state that stands while off: what it says waits for on", () => {
-		const run = dispatcher("off", {
-			now: [planLine("gate.check", "g1", "check_due")],
-		});
+		const run = dispatcher("off", [planLine("gate.check", "g1", "check_due")]);
 		run.events.flush();
 		expect(run.sent).toEqual([]);
 		run.events.setMode("full");
@@ -590,7 +607,7 @@ describe("off: the timers are off, the person's answers go", () => {
 	});
 
 	it("delivers what the person did while off, as in full — a request too; the rest waits for on", () => {
-		const run = dispatcher("off");
+		const run = dispatcher("off", []);
 		run.events.dispatch({
 			type: "human.answered",
 			task: { id: 9, title: "仕事" },
@@ -625,7 +642,9 @@ describe("off: the timers are off, the person's answers go", () => {
 				init_prompt: undefined,
 				events: ["*"],
 			}),
-			deliver: (_agent, text) => sent.push(text),
+			deliver: (_agent, text) => {
+				sent.push(text);
+			},
 		});
 		const entry = events.dispatch({
 			type: "human.answered",
@@ -664,6 +683,7 @@ describe("the service's mode", () => {
 					workspaceLabel: "w",
 					status: "idle",
 					stopping: false,
+					presentation: "gui",
 				},
 			],
 			settings: () => settings,

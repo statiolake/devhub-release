@@ -7,7 +7,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { startScript, type ScriptPort } from "./script.js";
+import { DocumentLoads, startScript, type ScriptPort } from "./script.js";
 
 function port(
 	answer: (op: string, args: Record<string, unknown>) => unknown = () => null,
@@ -163,5 +163,57 @@ describe("browser run", () => {
 			ok: false,
 			message: "stopped: switched off",
 		});
+	});
+});
+
+describe("page.goto's wait", () => {
+	const commit = (loaderId: string, parentId?: string) =>
+		[
+			"Page.frameNavigated",
+			{
+				frame: {
+					id: parentId === undefined ? "main" : "child",
+					loaderId,
+					...(parentId === undefined ? {} : { parentId }),
+				},
+			},
+		] as const;
+	const load = ["Page.loadEventFired", { timestamp: 1 }] as const;
+
+	it("is for the document the navigation made, not a load still finishing (a new tab's about:blank)", () => {
+		const loads = new DocumentLoads("Page.loadEventFired");
+		// about:blank committed before the wait began; its load comes after.
+		loads.hear(...load, undefined);
+		expect(loads.loaded("nav")).toBe(false);
+		expect(loads.loaded(undefined)).toBe(false);
+		loads.hear(...commit("blank-again"), undefined);
+		loads.hear(...load, undefined);
+		expect(loads.loaded("nav")).toBe(false);
+		loads.hear(...commit("nav"), undefined);
+		expect(loads.loaded("nav")).toBe(false);
+		loads.hear(...load, undefined);
+		expect(loads.loaded("nav")).toBe(true);
+	});
+
+	it("leaves out a frame's commits and another session's loads", () => {
+		const loads = new DocumentLoads("Page.loadEventFired");
+		loads.hear(...commit("nav"), undefined);
+		loads.hear(...commit("frame", "main"), undefined);
+		loads.hear(...load, "oopif-session");
+		expect(loads.loaded("nav")).toBe(false);
+		loads.hear(...commit("other"), "oopif-session");
+		loads.hear(...load, undefined);
+		expect(loads.loaded("nav")).toBe(true);
+		expect(loads.loaded("other")).toBe(false);
+	});
+
+	it("for a reload, any document committed since it began", () => {
+		const loads = new DocumentLoads("Page.domContentEventFired");
+		loads.hear(...load, undefined);
+		loads.hear(...commit("again"), undefined);
+		loads.hear(...load, undefined);
+		expect(loads.loaded(undefined)).toBe(false);
+		loads.hear("Page.domContentEventFired", {}, undefined);
+		expect(loads.loaded(undefined)).toBe(true);
 	});
 });

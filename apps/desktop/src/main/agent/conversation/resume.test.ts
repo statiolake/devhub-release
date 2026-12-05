@@ -29,6 +29,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Runtime } from "../../runtime/runtime.js";
 import { RuntimeFileError } from "../../runtime/runtime.js";
 import { errorWire } from "../../../model/wire.js";
+import { agentProfileId } from "../../../model/domain.js";
 import {
 	claudeHistory,
 	claudeHistoryLines,
@@ -1188,16 +1189,22 @@ describe("the thread a pane's Codex holds open", () => {
 });
 
 const CLAUDE: SessionProfile = {
+	id: agentProfileId("claude"),
 	kind: "claude",
 	command: "claude",
 	args: [],
 	env: new Map(),
+	displayName: "Claude",
+	secrets: new Map(),
 };
 const CODEX: SessionProfile = {
+	id: agentProfileId("codex"),
 	kind: "codex",
 	command: "codex",
 	args: [],
 	env: new Map(),
+	displayName: "Codex",
+	secrets: new Map(),
 };
 
 async function touch(path: string, seconds: number): Promise<void> {

@@ -52,8 +52,11 @@ describe("the plan review's schedule", () => {
 					name: "orchestrator",
 					workspaceId: "w",
 					workspaceLabel: "w",
-					status: "idle",
+					// At its turns throughout: what it is sent is its, never late
+					// (a router never seen at work is a DevHub bug).
+					status: "working",
 					stopping: false,
+					presentation: "gui",
 				},
 			],
 			gateRule: () => false,
@@ -197,6 +200,7 @@ describe("external gates: gate.check", () => {
 						workspaceLabel: "w",
 						status: "idle",
 						stopping: false,
+						presentation: "gui",
 					},
 				],
 				gateRule: () => false,
@@ -281,6 +285,7 @@ describe("the person's requests", () => {
 					workspaceLabel: "w",
 					status: "idle",
 					stopping: false,
+					presentation: "gui",
 				},
 			],
 			gateRule: () => false,
@@ -341,6 +346,7 @@ describe("the person's requests", () => {
 								workspaceLabel: "w",
 								status: "idle",
 								stopping: false,
+								presentation: "gui",
 							},
 						]
 					: [],

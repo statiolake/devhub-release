@@ -31,7 +31,7 @@ describe("when, from a Workspace's file kinds", () => {
 			name: "swagger",
 			title: "Swagger",
 			version: "1.0.0",
-			apiVersion: 1,
+			apiVersion: 2,
 			activation: ["page"],
 			files: {
 				openapi: { glob: ["**/*.yaml"], keys: ["openapi"] },

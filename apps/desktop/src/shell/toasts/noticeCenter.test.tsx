@@ -20,7 +20,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppError, NoticeRetiredWire } from "../../ipc/appShell";
-import type { NoticeSettingsWire } from "../../ipc/contract";
+import type { AppConditionWire, NoticeSettingsWire } from "../../ipc/contract";
 import { ToastsApp } from "./ToastsApp";
 
 class NoLayout {
@@ -45,10 +45,7 @@ const SAVE = failure("persistence_degraded", "DevHub could not save.");
 
 function mount() {
   let publishError: (error: AppError) => void = () => undefined;
-  let publishCondition: (condition: {
-    source: string;
-    summary?: string;
-  }) => void = () => undefined;
+  let publishCondition: (condition: AppConditionWire) => void = () => undefined;
   let menuCommand: (command: string) => void = () => undefined;
   let actionStarted: () => void = () => undefined;
   let settings: (settings: NoticeSettingsWire) => void = () => undefined;
@@ -60,9 +57,7 @@ function mount() {
       publishError = listener;
       return () => undefined;
     },
-    onAppCondition: (
-      listener: (condition: { source: string; summary?: string }) => void,
-    ) => {
+    onAppCondition: (listener: (condition: AppConditionWire) => void) => {
       publishCondition = listener;
       return () => undefined;
     },
@@ -86,6 +81,7 @@ function mount() {
     },
     reportToastsSize: () => undefined,
     retryApp: () => undefined,
+    conditionAction: () => undefined,
     openSettings: () => Promise.resolve(),
     writeClipboard: () => Promise.resolve(),
   } as unknown as typeof window.devhub;
@@ -98,6 +94,10 @@ function mount() {
     fail: (error: AppError) =>
       act(() => {
         publishError(error);
+      }),
+    condition: (condition: AppConditionWire) =>
+      act(() => {
+        publishCondition(condition);
       }),
     observe: (source: string, summary?: string) =>
       act(() => {
@@ -282,6 +282,29 @@ describe("conditions from two sources", () => {
     expect(states()).toEqual(["Ongoing", "Resolved"]);
     page.observe(MACHINE);
     expect(states()).toEqual(["Resolved", "Resolved"]);
+  });
+
+  it("put away, still move in the center when their words do", () => {
+    const page = mount();
+    const signIn = (link: string) =>
+      page.condition({
+        source: "tailscale-sign-in-waiting:ssh:devbox",
+        summary:
+          "Waiting for Tailscale sign-in: devbox asks you to sign in again.",
+        detail: `# To authenticate, visit: https://login.tailscale.com/a/${link}`,
+        actions: [{ action: "open", label: "Open Sign-In Page" }],
+        stays: true,
+      });
+    signIn("old");
+    page.chord("dismiss_alert");
+    expect(toasts()).toHaveLength(0);
+    signIn("new");
+    // Not back on screen: it was put away.
+    expect(toasts()).toHaveLength(0);
+    page.chord("show_notifications");
+    expect(entries()).toHaveLength(1);
+    expect(entries()[0]).toHaveTextContent("login.tailscale.com/a/new");
+    expect(entries()[0]).not.toHaveTextContent("login.tailscale.com/a/old");
   });
 
   it("report a source retracting its own on-screen condition under its key", () => {

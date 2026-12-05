@@ -53,11 +53,9 @@ export function linkPlaces(
       })),
     })),
     tasks: [...board.answer, ...board.inProgress, ...board.waiting],
-    escalations: [
-      ...board.answer,
-      ...board.inProgress,
-      ...board.waiting,
-    ].flatMap((task) => task.escalations),
+    escalations: [...board.answer, ...board.inProgress, ...board.waiting]
+      .flatMap((task) => task.escalations)
+      .concat(board.devhub ?? []),
     orchestrator: true,
   };
 }

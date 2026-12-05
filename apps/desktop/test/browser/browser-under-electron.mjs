@@ -105,6 +105,14 @@ function site() {
       });
       return;
     }
+    if (url.pathname === "/slow") {
+      // Committed at its headers; its document stays empty, with no root
+      // element, until the body comes.
+      res.writeHead(200, { "content-type": "text/html" });
+      res.flushHeaders();
+      setTimeout(() => res.end("<title>Slow</title><h1>Slow</h1>"), 1000);
+      return;
+    }
     res.writeHead(200, { "content-type": "text/html" });
     const pages = {
       "/login": `<title>Sign in</title><h1>Sign in</h1><form method=post action=/login><label>User <input name=user></label><label>Password <input name=pw type=password></label><button>Sign in</button></form>`,
@@ -1131,6 +1139,21 @@ async function main() {
     );
   });
 
+  await test("a script's locator in a document its parser has not begun finds nothing yet, and waitFor waits for the element", async () => {
+    const answer = await run(
+      driver,
+      ["run", "-"],
+      `const p = await browser.newTab();
+      await p.goto(${JSON.stringify(base)} + "/slow", { waitUntil: "commit" });
+      const early = await p.locator("h1").count();
+      await p.getByRole("heading", { name: "Slow" }).waitFor({ timeout: 10000 });
+      const r = { early, h: await p.locator("h1").textContent() };
+      await p.close();
+      return r;`,
+    );
+    assert.deepEqual(answer.data.result, { early: 0, h: "Slow" });
+  });
+
   await test("a script: refused whole when switched off, paused by a take-over, stopped at once by the switch", async () => {
     browser.control.switchOff();
     await assert.rejects(
@@ -1258,8 +1281,12 @@ async function main() {
     );
     shown.place(ui, { x: 0, y: 0, width: 800, height: 600 }, true);
     await run(agent, ["navigate", `${base}/cursor`]);
-    await sleep(300);
     const tab = shown.tabs()[0];
+    await waitFor("the page loaded", () =>
+      tab.contents.executeJavaScript(
+        "document.readyState === 'complete' && !!document.querySelector('input')",
+      ),
+    );
     const count = () =>
       tab.contents.executeJavaScript("document.querySelectorAll('*').length");
     const before = await count();
@@ -1268,16 +1295,24 @@ async function main() {
         Math.abs(got.x - want.x) <= 2 && Math.abs(got.y - want.y) <= 2,
         `${what}: ${JSON.stringify(got)} not ${JSON.stringify(want)}`,
       );
+    // What a click on Go draws: its press, and the box on the button.
     const click = async () => {
+      const presses = shown.cursor.current().presses;
       const snap = (await run(agent, ["snapshot"])).message;
       await run(agent, ["click", "--ref", refOf(snap, "button", "Go")]);
-      await sleep(150);
+      await waitFor("the press drawn", () => {
+        const now = shown.cursor.current();
+        return now.presses > presses && now.box?.label === 'button "Go"';
+      }).catch((error) => {
+        throw new Error(
+          `${error.message} (presses before ${presses}): ${JSON.stringify(shown.cursor.current())}`,
+        );
+      });
     };
     await click();
     let state = shown.cursor.current();
     assert.equal(state.shown, true, "shown while the Agent drives");
     near(state.cursor, { x: 160, y: 320 }, "100%");
-    assert.equal(state.presses >= 1, true);
     assert.equal(state.box?.label, 'button "Go"');
     // Typing: the caret, and the box on the field.
     const snap = (await run(agent, ["snapshot"])).message;
@@ -1288,7 +1323,12 @@ async function main() {
       "--text",
       "hello",
     ]);
-    await sleep(100);
+    await waitFor(
+      "the caret and the field's box",
+      () =>
+        shown.cursor.current().typing &&
+        shown.cursor.current().box?.label === 'textbox "Name"',
+    );
     state = shown.cursor.current();
     assert.equal(state.typing, true, "a caret while it types");
     assert.equal(state.box?.label, 'textbox "Name"');
@@ -1311,7 +1351,9 @@ async function main() {
     // 150%: the page's CSS pixels scaled into the view's, at DevHub's zoom
     // of the tab (never Chromium's zoom per host).
     shown.setZoom(tab, 1.5);
-    await sleep(400);
+    await waitFor("the page drawn at 150%", () =>
+      tab.contents.executeJavaScript("devicePixelRatio === 1.5"),
+    );
     await click();
     near(shown.cursor.current().cursor, { x: 240, y: 480 }, "150%");
     // A scroll: the element followed, wherever it went.
@@ -1320,7 +1362,11 @@ async function main() {
       "--function",
       "() => window.scrollTo(0, 100)",
     ]);
-    await sleep(400);
+    // Measured again as it follows the element (every 120 ms).
+    await waitFor("the cursor followed the scroll", () => {
+      const at = shown.cursor.current().cursor;
+      return Math.abs(at.x - 240) <= 2 && Math.abs(at.y - 330) <= 2;
+    }).catch(() => undefined);
     near(
       shown.cursor.current().cursor,
       { x: 240, y: 330 },
@@ -1341,6 +1387,9 @@ async function main() {
     // and is a take-over. A real pointer, through X, where there is one.
     if (process.platform === "linux") {
       shown.setZoom(tab, 1);
+      await waitFor("the page drawn at 100%", () =>
+        tab.contents.executeJavaScript("devicePixelRatio === 1"),
+      );
       await run(agent, [
         "evaluate",
         "--function",
@@ -1352,14 +1401,28 @@ async function main() {
         await tab.contents.executeJavaScript("window.pressed");
       const content = ui.getContentBounds();
       const { execFileSync } = require("node:child_process");
+      // --sync: back once the X server has the pointer there.
       execFileSync("xdotool", [
         "mousemove",
+        "--sync",
         String(content.x + 160),
         String(content.y + 320),
       ]);
-      await sleep(150);
+      // A press within moments of the Agent's own input is taken for the
+      // Agent's (`DebuggerMux.agentInputActive`): the person's comes after.
+      await waitFor(
+        "the Agent's input over",
+        () => !tab.mux.agentInputActive(),
+      );
       execFileSync("xdotool", ["click", "1"]);
-      await sleep(400);
+      // The page hears the press, and DevHub (from the same input) takes
+      // the browser over: either may come first.
+      await waitFor(
+        "the person's press reached the page and took over",
+        async () =>
+          (await tab.contents.executeJavaScript("window.pressed")) >
+            agentPresses && shown.control.state().holder === "person",
+      ).catch(() => undefined);
       assert.equal(
         await tab.contents.executeJavaScript("window.pressed"),
         agentPresses + 1,

@@ -69,6 +69,20 @@ describe("the board's titles", () => {
     expect(boardTitles(board)).toBe(titles);
   });
 
+  it("finds DevHub's alarm about no task by its number", () => {
+    const { taskId: _taskId, ...alarm } = questionWire({
+      id: 40,
+      source: "alarm",
+      origin: "devhub",
+      kind: "devhub_bug",
+      title: "カードを読めていない",
+    });
+    void _taskId;
+    expect(boardTitles({ ...board, devhub: [alarm] }).escalation(40)).toBe(
+      "カードを読めていない",
+    );
+  });
+
   it("titles !N and %N in words, and leaves an unknown one as it is", () => {
     render(
       <p data-testid="words">

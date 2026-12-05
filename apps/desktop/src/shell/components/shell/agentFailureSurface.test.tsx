@@ -289,3 +289,127 @@ describe("a conversation DevHub cannot follow", () => {
     ).toEqual(["Dismiss"]);
   });
 });
+
+/**
+ * DevHub stopped following a GUI Agent's conversation because its machine
+ * did not answer in time, by a way other than the host's link (which is
+ * lost instead, and followed again by the round). Retry, the primary action
+ * at the right end, asks main to follow it again; the round's reading then
+ * takes the sheet away, or brings it back with the new reason.
+ */
+describe("a conversation its machine stopped", () => {
+  const TIMED_OUT: AgentFailureStateWire = {
+    code: "conversation_failed",
+    detail: "The machine did not answer in time. terminal runtime timed out",
+    retryable: true,
+  };
+
+  afterEach(() => {
+    cleanup();
+    dispatch.mockClear();
+    reportFailure.mockClear();
+  });
+
+  function withConversation(followAgain: () => Promise<void>) {
+    const continueInTerminal = vi.fn(() => Promise.resolve());
+    const asked = vi.fn(followAgain);
+    window.devhub = {
+      conversation: { continueInTerminal, followAgain: asked },
+    };
+    return asked;
+  }
+
+  const rerenderWith = (
+    rerender: (ui: React.ReactElement) => void,
+    failure: AgentFailureStateWire | undefined,
+  ) =>
+    rerender(
+      <AgentPane
+        snapshot={snapshotWith(failure, "gui")}
+        appearance={undefined}
+        activeKey="agent:agent-1"
+        presentation="gui"
+      />,
+    );
+
+  it("offers Retry as the primary action, after the way out and Dismiss", () => {
+    withConversation(() => Promise.resolve());
+    renderPane(TIMED_OUT, "gui");
+    const sheet = screen.getByRole("alertdialog");
+    expect(sheet).toHaveAccessibleName("Conversation stopped");
+    expect(screen.getByText(/terminal runtime timed out/)).toBeInTheDocument();
+    expect(
+      screen.getAllByRole("button").map((button) => button.textContent),
+    ).toEqual(["Continue in terminal", "Dismiss", "Retry"]);
+    const retry = screen.getByRole("button", { name: "Retry" });
+    expect(retry).toHaveClass("mac-button", "default");
+    // A button of its own, reached and pressed from the keyboard.
+    expect(retry).toHaveAttribute("type", "button");
+    retry.focus();
+    expect(retry).toHaveFocus();
+  });
+
+  it("is not offered where following again cannot get past the failure", () => {
+    withConversation(() => Promise.resolve());
+    renderPane(
+      { code: "conversation_failed", detail: "a bug of DevHub's own" },
+      "gui",
+    );
+    expect(
+      screen.getAllByRole("button").map((button) => button.textContent),
+    ).toEqual(["Continue in terminal", "Dismiss"]);
+  });
+
+  it("asks main to follow again, says it is retrying, and takes no second press", async () => {
+    const followAgain = withConversation(() => Promise.resolve());
+    renderPane(TIMED_OUT, "gui");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(followAgain).toHaveBeenCalledWith("agent-1");
+    const retrying = screen.getByRole("button", { name: "Retrying…" });
+    expect(retrying).toBeDisabled();
+    fireEvent.click(retrying);
+    // Asked, it stays asked until the round's reading takes the sheet away.
+    await vi.waitFor(() => expect(followAgain).toHaveBeenCalledTimes(1));
+    await Promise.resolve();
+    expect(screen.getByRole("button", { name: "Retrying…" })).toBeDisabled();
+    expect(reportFailure).not.toHaveBeenCalled();
+  });
+
+  it("hands a refused Retry to the page's root and offers it again", async () => {
+    const refused = new Error("DevHub no longer follows this conversation.");
+    withConversation(() => Promise.reject(refused));
+    renderPane(TIMED_OUT, "gui");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await vi.waitFor(() => expect(reportFailure).toHaveBeenCalledWith(refused));
+    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+  });
+
+  it("comes back as the sheet, with Retry, when following fails again", async () => {
+    withConversation(() => Promise.resolve());
+    const { rerender } = renderPane(TIMED_OUT, "gui");
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    // The round read the Agent with nothing wrong: following again began.
+    rerenderWith(rerender, undefined);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    // And it failed again, for the same reason.
+    rerenderWith(rerender, TIMED_OUT);
+    expect(screen.getByRole("alertdialog")).toHaveAccessibleName(
+      "Conversation stopped",
+    );
+    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+  });
+
+  it("is still offered on the banner once the sheet is dismissed", () => {
+    const followAgain = withConversation(() => Promise.resolve());
+    renderPane(TIMED_OUT, "gui");
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Conversation stopped");
+    expect(
+      screen.getAllByRole("button").map((button) => button.textContent),
+    ).toEqual(["Continue in terminal", "Retry"]);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(followAgain).toHaveBeenCalledWith("agent-1");
+  });
+});

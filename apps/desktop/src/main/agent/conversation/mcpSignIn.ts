@@ -39,6 +39,10 @@
  * Agent on that machine: the container is never in the way.
  */
 
+import {
+	withSecretReader,
+	type SecretLocations,
+} from "../../secrets/secretLaunch.js";
 import { Buffer } from "node:buffer";
 import type { McpSignIn } from "../../../model/conversation.js";
 import { failureText } from "../../../model/wire.js";
@@ -58,6 +62,8 @@ export interface SignInPlan {
 	readonly program: string;
 	/** The profile's environment, over the machine's own. */
 	readonly env: Readonly<Record<string, string>>;
+	/** Where the profile's secrets are on that machine (`profileProcess`). */
+	readonly secrets: SecretLocations;
 	/** The Agent's Workspace folder, on that machine. */
 	readonly cwd: string;
 	readonly server: string;
@@ -235,9 +241,13 @@ export class McpSignInRun {
 			NO_COLOR: "1",
 		};
 		if (this.#cancelled) return undefined;
+		const [file, ...args] = withSecretReader(
+			[plan.program, "mcp", "login", plan.server],
+			plan.secrets,
+		);
 		const pty = plan.machine.spawnPty({
-			file: plan.program,
-			args: ["mcp", "login", plan.server],
+			file: file!,
+			args,
 			cwd: plan.cwd,
 			cols: COLUMNS,
 			rows: 40,

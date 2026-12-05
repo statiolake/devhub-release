@@ -175,6 +175,7 @@ export function turnEnd(
     usage,
     durationMs,
     limit,
+    answers: [],
   };
 }
 

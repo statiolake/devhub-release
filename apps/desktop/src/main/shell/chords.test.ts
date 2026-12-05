@@ -916,15 +916,14 @@ describe("Attach Container and Detach Container, from the palette", () => {
 });
 
 describe("Manage with Orchestrator, by the keyboard and the palette", () => {
-	it("hands the selected Agent to the Orchestrator, takes a managed one back, and never the Orchestrator itself", () => {
+	it("hands the selected Agent to the Orchestrator, does nothing on a managed one, and never the Orchestrator itself", () => {
 		const onB1 = snapshotOf({
 			workspaces: [one, two],
 			context: { kind: "agent", agentId: "b1" },
 		});
 		expect(run("toggle_workspace_managed", onB1)).toEqual({
-			kind: "set-agent-managed",
+			kind: "manage-agent",
 			agentId: "b1",
-			managed: true,
 		});
 		const managed = snapshotOf({
 			workspaces: [
@@ -939,11 +938,8 @@ describe("Manage with Orchestrator, by the keyboard and the palette", () => {
 			],
 			context: { kind: "agent", agentId: "b1" },
 		});
-		expect(run("toggle_workspace_managed", managed)).toEqual({
-			kind: "set-agent-managed",
-			agentId: "b1",
-			managed: false,
-		});
+		// The person never takes one back.
+		expect(run("toggle_workspace_managed", managed)).toBeUndefined();
 		expect(
 			run("toggle_workspace_managed", {
 				...onB1,
@@ -952,25 +948,20 @@ describe("Manage with Orchestrator, by the keyboard and the palette", () => {
 		).toBeUndefined();
 	});
 
-	it("sets the managed flag on the selected workspace, clears it on a managed one, and does nothing on Scratch or the Orchestrator's own", () => {
+	it("sets the managed flag on the selected workspace, and does nothing on a managed one, on Scratch or on the Orchestrator's own", () => {
 		const onTwo = snapshotOf({
 			workspaces: [one, two],
 			context: { kind: "workspace", workspaceId: "two" },
 		});
 		expect(run("toggle_workspace_managed", onTwo)).toEqual({
-			kind: "set-workspace-managed",
+			kind: "manage-workspace",
 			workspaceId: "two",
-			managed: true,
 		});
 		const managed = snapshotOf({
 			workspaces: [one, { ...two, managed: true }],
 			context: { kind: "workspace", workspaceId: "two" },
 		});
-		expect(run("toggle_workspace_managed", managed)).toEqual({
-			kind: "set-workspace-managed",
-			workspaceId: "two",
-			managed: false,
-		});
+		expect(run("toggle_workspace_managed", managed)).toBeUndefined();
 		expect(run("toggle_workspace_managed", snapshotOf())).toBeUndefined();
 		expect(
 			run("toggle_workspace_managed", {

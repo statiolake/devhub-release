@@ -14,6 +14,8 @@ import {
 	parseManifest,
 	partPlace,
 	partsForEvent,
+	extensionSettingsFrom,
+	extensionTreeRules,
 	validateManifest,
 } from "./extensionManifest.js";
 
@@ -28,7 +30,7 @@ function docker(): Record<string, unknown> {
 		name: "docker",
 		title: "Docker",
 		version: "1.2.0",
-		apiVersion: 1,
+		apiVersion: 2,
 		activation: ["page", "command", "startup", "language:rust"],
 		command: {
 			palette: [{ id: "open", title: "Docker: Show Containers" }],
@@ -55,6 +57,7 @@ function docker(): Record<string, unknown> {
 		settings: {
 			interval: {
 				type: "integer",
+				scope: "workspace",
 				default: 5000,
 				description: "Poll while shown, ms",
 			},
@@ -104,6 +107,7 @@ describe("validateManifest", () => {
 		});
 		expect(manifest.parts.ui?.servers).toEqual([]);
 		expect(manifest.settings.interval).toEqual({
+			scope: "workspace",
 			type: "integer",
 			default: 5000,
 			description: "Poll while shown, ms",
@@ -135,6 +139,7 @@ describe("validateManifest", () => {
 				languages: ["rust"],
 				initializationOptions: {},
 				settings: {},
+				personOnly: [],
 			},
 		]);
 		expect(manifest.parts.toolchain?.node?.worker).toBe(true);
@@ -163,8 +168,8 @@ describe("validateManifest", () => {
 	});
 
 	it("refuses another API version with the design's sentence", () => {
-		expect(refusals((m) => (m.apiVersion = 2))).toEqual([
-			`apiVersion: "docker" needs DevHub's extension API 2; this DevHub has 1`,
+		expect(refusals((m) => (m.apiVersion = 1))).toEqual([
+			`apiVersion: "docker" is written for DevHub's extension API 1, and this DevHub has API 2: it needs a release written for API 2`,
 		]);
 	});
 
@@ -358,6 +363,24 @@ describe("validateManifest", () => {
 			"settings.interval.default: must be a integer",
 		],
 		[
+			"a setting without its scope (there is no default)",
+			(m) => delete m.settings.interval.scope,
+			"settings.interval.scope: must be person or workspace: whether only the person sets it, or a Workspace's own files may too",
+		],
+		[
+			"a server's personOnly key with an empty part",
+			(m) =>
+				(m.parts.ui.servers = [
+					{
+						id: "copilot",
+						command: ["copilot"],
+						languages: ["*"],
+						personOnly: ["http."],
+					},
+				]),
+			"parts.ui.servers[0].personOnly[0]: must be a settings key (dotted, no empty part)",
+		],
+		[
 			"a setting of an unknown type",
 			(m) => (m.settings.interval.type = "array"),
 			"settings.interval.type: must be string, integer, number or boolean",
@@ -374,6 +397,18 @@ describe("validateManifest", () => {
 					{ id: "ra", command: ["ra"], languages: [] },
 				]),
 			"parts.machine.servers[0].languages: must name at least one language",
+		],
+		[
+			"a server's ${extension} word climbing out with ..",
+			(m) =>
+				(m.parts.machine.servers = [
+					{
+						id: "ra",
+						command: ["${extension}/bin/../../elsewhere/ra"],
+						languages: ["rust"],
+					},
+				]),
+			"parts.machine.servers[0].command[0]: names ${extension} with a `..`, which may leave the extension's directory",
 		],
 		[
 			"a server id twice",
@@ -460,6 +495,50 @@ describe("validateManifest", () => {
 				m.page.placement = "panel";
 			}),
 		).toHaveLength(3);
+	});
+});
+
+describe("an extension's settings in the settings tree", () => {
+	const manifest = () => {
+		const draft = structuredClone(docker()) as Draft;
+		draft.settings.proxy = {
+			scope: "person",
+			type: "string",
+			default: "",
+			description: "a proxy",
+		};
+		draft.parts.ui.servers = [
+			{
+				id: "copilot",
+				command: ["copilot"],
+				languages: ["*"],
+				personOnly: ["http", "github-enterprise"],
+			},
+		];
+		return valid(draft);
+	};
+
+	it("tells the merge each setting's key and type, and what only the person sets", () => {
+		expect(extensionTreeRules([manifest()])).toEqual({
+			personOnly: ["docker.proxy", "http", "github-enterprise"],
+			declared: [
+				{ key: "docker.interval", type: "integer" },
+				{ key: "docker.proxy", type: "string" },
+			],
+		});
+	});
+
+	it("reads a part's settings under the extension's name, else the default", () => {
+		expect(
+			extensionSettingsFrom(manifest(), {
+				docker: { interval: 250 },
+				other: { proxy: "x" },
+			}),
+		).toEqual({ interval: 250, proxy: "" });
+		expect(extensionSettingsFrom(manifest(), {})).toEqual({
+			interval: 5000,
+			proxy: "",
+		});
 	});
 });
 

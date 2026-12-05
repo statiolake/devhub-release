@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { migrateTasksV3, migrateTasksV4 } from "./taskMigration.js";
 import {
   answerEscalation,
   createEscalation,
@@ -10,6 +11,9 @@ import {
   completeTask,
   createTask,
   editTask,
+  holderOf,
+  presenceOf,
+  type PresenceAgent,
   checkIssueUrl,
   linkPull,
   syncPulls,
@@ -37,13 +41,9 @@ describe("a task's loop fields", () => {
     const task = {
       ...made(),
       instruction: [{ from: "person", text: "先に README", at: 101 }],
-      escalationAnswer: {
-        escalation: 3,
-        at: 102,
-        event: { type: "human.answered" },
-      },
-      events: [
-        { key: "ci_failing pr@abc", text: "- CI", at: 103, delivered: 104 },
+      escalationAnswers: [
+        { escalation: 3, at: 102, event: { type: "human.answered" } },
+        { escalation: 4, at: 103, event: { type: "human.answered" } },
       ],
       nag: { count: 1, fingerprint: "f", at: 105 },
       // Retired: a start held for a slot, and the old reminder's record.
@@ -57,15 +57,44 @@ describe("a task's loop fields", () => {
     }).tasks;
     expect(read).toMatchObject({
       instruction: task.instruction,
-      escalationAnswer: task.escalationAnswer,
-      events: task.events,
+      escalationAnswers: task.escalationAnswers,
     });
     expect(read).not.toHaveProperty("nag");
     expect(read).not.toHaveProperty("queuedStart");
     expect(read).not.toHaveProperty("lastNeedsHandling");
     const done = completeTask(read!, "済み", 130);
-    for (const key of ["instruction", "escalationAnswer", "events"])
+    for (const key of ["instruction", "escalationAnswers"])
       expect(done).not.toHaveProperty(key);
+  });
+});
+
+describe("the person's answers waiting for the leader (version 3 to 4)", () => {
+  it("makes a task's one answer the first of its list, once", () => {
+    const answer = {
+      escalation: 3,
+      at: 102,
+      event: { type: "human.answered" },
+    };
+    const migrated = migrateTasksV3({
+      version: 3,
+      tasks: [
+        { ...made(), escalationAnswer: answer },
+        createTask(2, { title: "別" }, 100),
+      ],
+      escalations: [],
+    });
+    const [one, two] = tasksFromJson(migrateTasksV4(migrated, 0)).tasks;
+    expect(one!.escalationAnswers).toEqual([answer]);
+    expect(one).not.toHaveProperty("escalationAnswer");
+    expect(two).not.toHaveProperty("escalationAnswers");
+    // Version 4 reads only the list: a single answer there is not one.
+    expect(
+      tasksFromJson({
+        version: TASKS_FILE_VERSION,
+        tasks: [{ ...made(), escalationAnswer: answer }],
+        escalations: [],
+      }).tasks[0],
+    ).not.toHaveProperty("escalationAnswers");
   });
 });
 
@@ -99,36 +128,61 @@ describe("the person's direct talk, on the agent", () => {
     expect(tasksFromJson(JSON.parse(JSON.stringify(read)))).toEqual(read);
   });
 
-  it("reads byDevhub and its rule as origin and kind, once", () => {
-    const kindOf = (rule: string) =>
-      tasksFromJson(file(raw(rule))).escalations[0]!;
-    expect(kindOf("permission agent=w1 request=r9")).toMatchObject({
-      origin: "devhub",
-      kind: "permission",
-      prompt: { agentId: "w1", requestId: "r9" },
-    });
-    expect(kindOf("question agent=w1 request=q1")).toMatchObject({
-      kind: "member_question",
-      prompt: { agentId: "w1", requestId: "q1" },
-    });
-    expect(kindOf("devhub-bug card-read x %1")).toMatchObject({
-      kind: "devhub_bug",
-      subject: "card-read x %1",
-    });
-    expect(kindOf("purposes-exhausted")).toMatchObject({ kind: "no_profile" });
-    // The leader's rule kinds are notices now (a leader turn, never an
-    // escalation): an old one is dropped on load.
+  it("makes byDevhub and its rule its row of the ledger, once (version 3 to 4): DevHub raises no escalation", () => {
+    const migrated = (escalation: unknown) =>
+      migrateTasksV3({ ...file(escalation), version: 3 });
+    const rows = (rule: string) => migrated(raw(rule))["standings"];
+    expect(rows("permission agent=w1 request=r9")).toEqual([
+      expect.objectContaining({
+        subject: "task 1",
+        kind: "permission",
+        marks: "agent=w1 request=r9",
+        board: 4,
+      }),
+    ]);
+    expect(rows("question agent=w1 request=q1")).toEqual([
+      expect.objectContaining({
+        subject: "task 1",
+        kind: "question",
+        marks: "member_question agent=w1 request=q1",
+        board: 4,
+      }),
+    ]);
+    expect(rows("devhub-bug card-read x %1")).toEqual([
+      expect.objectContaining({
+        kind: "devhub_bug",
+        marks: "card-read x %1",
+        board: 4,
+      }),
+    ]);
+    // No usable profile is the fork pool's to say, a row of the ledger
+    // while it holds: an old one is dropped. The leader's rule kinds are
+    // notices now (a leader turn, never an escalation): dropped too.
     for (const rule of [
+      "purposes-exhausted",
       "stalled %1",
       "task-needs-handling %1",
       "unmanage agent=w1",
       "",
-    ])
-      expect(tasksFromJson(file(raw(rule))).escalations).toEqual([]);
-    expect(kindOf("mystery %1")).toMatchObject({
-      kind: "devhub_bug",
-      subject: "unknown-rule mystery %1",
-    });
+    ]) {
+      expect(migrated(raw(rule))["escalations"]).toEqual([]);
+      expect(rows(rule)).toBeUndefined();
+    }
+    expect(rows("mystery %1")).toEqual([
+      expect.objectContaining({
+        kind: "devhub_bug",
+        marks: "unknown-rule mystery %1",
+      }),
+    ]);
+    // A closed one of DevHub's leaves nothing.
+    expect(migrated(raw("devhub-bug card-read x %1", true))).not.toHaveProperty(
+      "standings",
+    );
+    // The person's direct talk is the reader's (`directTalk`), untouched.
+    expect(
+      tasksFromJson(migrateTasksV4(migrated(raw("direct-mode agent=w1")), 0))
+        .tasks[0]!.agents[0]!.directTalk,
+    ).toBe(50);
     // A member's report, and the leader's DevHub request.
     const { byDevhub: _b, rule: _r, ...report } = raw("x");
     void _b;
@@ -252,7 +306,7 @@ describe("what a task holds", () => {
       4,
     );
     const file = {
-      version: 2,
+      version: TASKS_FILE_VERSION,
       nextTask: 2,
       nextEscalation: 3,
       tasks: [
@@ -300,7 +354,11 @@ describe("what a task holds", () => {
     expect(() =>
       tasksFromJson({ ...file, escalations: [{ ...question, taskId: 9 }] }),
     ).toThrow(/%9, which is not there/u);
-    expect(() => tasksFromJson({ ...file, version: 3 })).toThrow(/version 3/u);
+    expect(() =>
+      tasksFromJson({ ...file, version: TASKS_FILE_VERSION + 1 }),
+    ).toThrow(
+      `version ${String(TASKS_FILE_VERSION + 1)}, and this DevHub reads ${String(TASKS_FILE_VERSION)}`,
+    );
   });
 
   it("reads #12, 12, T12 and %12 as ids", () => {
@@ -429,7 +487,7 @@ describe("the one agent a task names (pickTaskAgent)", () => {
     const file = tasksFromJson(
       JSON.parse(
         JSON.stringify({
-          version: 2,
+          version: TASKS_FILE_VERSION,
           nextTask: 2,
           nextEscalation: 1,
           tasks: [task],
@@ -454,7 +512,7 @@ describe("a met gate (withGateMet)", () => {
     const file = tasksFromJson(
       JSON.parse(
         JSON.stringify({
-          version: 2,
+          version: TASKS_FILE_VERSION,
           nextTask: 3,
           nextEscalation: 1,
           tasks: [task(1), task(2)],
@@ -496,5 +554,156 @@ describe("a met gate (withGateMet)", () => {
     // A record moved: nothing counted as changed on load.
     expect(file.tasks[1]!.rev).toBe(1);
     expect(file.tasks[1]!.updatedAt).toBe(100);
+  });
+});
+
+describe("presence: where a task's agent record stands now, off the roster alone", () => {
+  const record = { agentId: "a", sessions: ["s1", "s2"] };
+  const gui = (id: string, more: object = {}) => ({
+    id,
+    presentation: "gui" as const,
+    managed: true,
+    kind: "claude",
+    ...more,
+  });
+  it.each([
+    ["no agent open", [], "closed"],
+    [
+      "the agent it names, managed, followed kind",
+      [gui("a")],
+      "open a followed",
+    ],
+    [
+      "the agent it names, not managed",
+      [gui("a", { managed: false })],
+      "open a unfollowed",
+    ],
+    [
+      "the agent it names, a kind not followed",
+      [gui("a", { kind: "cursor" })],
+      "open a unfollowed",
+    ],
+    [
+      "the agent it names, a terminal",
+      [{ id: "a", presentation: "tui" as const }],
+      "open a terminal",
+    ],
+    ["the orchestrator itself", [gui("a")], "open a unfollowed", "a"],
+    [
+      "another going on with its last session",
+      [gui("b", { session: "s2" })],
+      "open b followed",
+    ],
+    [
+      "another on an earlier session of it",
+      [gui("b", { session: "s1" })],
+      "closed",
+    ],
+    [
+      "one going on with its session while it is open: the one it names",
+      [gui("a"), gui("b", { session: "s2" })],
+      "open a followed",
+    ],
+    [
+      "a terminal going on with its session",
+      [{ id: "b", presentation: "tui" as const, session: "s2" }],
+      "open b terminal",
+    ],
+  ] as const)("%s", (_, roster, expected, orchestrator?: string) => {
+    const presence = presenceOf(
+      record,
+      roster as readonly PresenceAgent[],
+      orchestrator,
+    );
+    expect(
+      presence.kind === "closed"
+        ? "closed"
+        : `open ${presence.agent.id} ${presence.follow}`,
+    ).toBe(expected);
+  });
+
+  it("is read off the roster only: the record's stop (`stoppedAt`) does not change it", () => {
+    expect(
+      presenceOf(
+        { ...record, stoppedAt: 5 } as typeof record,
+        [gui("a")],
+        undefined,
+      ).kind,
+    ).toBe("open");
+  });
+});
+
+describe("the holder of a task (holderOf)", () => {
+  const bound = (
+    agents: { agentId: string; kind?: string; sessions?: string[] }[],
+  ) =>
+    ({
+      ...made(),
+      agents: agents.map((one) => ({
+        agentId: one.agentId,
+        name: one.agentId,
+        boundAt: 100,
+        sessions: one.sessions ?? [],
+        ...(one.kind === undefined ? {} : { kind: one.kind }),
+      })),
+    }) as Task;
+  const gui = (id: string, more: object = {}) => ({
+    id,
+    presentation: "gui" as const,
+    managed: true,
+    kind: "claude",
+    stopping: false,
+    ...more,
+  });
+  const kindOf = (
+    task: Task,
+    roster: readonly ReturnType<typeof gui>[],
+    sessionsRead = true,
+  ) => holderOf(task, [], roster, undefined, sessionsRead).kind;
+
+  it("is its member when open and followed, and none while it stops", () => {
+    const task = bound([{ agentId: "a" }]);
+    expect(kindOf(task, [gui("a")])).toBe("live");
+    expect(kindOf(task, [gui("a", { stopping: true })])).toBe("none");
+  });
+
+  it("is unfollowed when its member is open and not followed", () => {
+    expect(
+      kindOf(bound([{ agentId: "a" }]), [gui("a", { managed: false })]),
+    ).toBe("unfollowed");
+  });
+
+  it("is a terminal when any record of it takes one, before its member", () => {
+    const task = bound([{ agentId: "a" }, { agentId: "t" }]);
+    expect(kindOf(task, [gui("a"), gui("t", { presentation: "tui" })])).toBe(
+      "terminal",
+    );
+  });
+
+  it("closed: resumable with a session of a kind that resumes, else none — and unread until the sessions are read", () => {
+    expect(
+      kindOf(bound([{ agentId: "a", kind: "claude", sessions: ["s"] }]), []),
+    ).toBe("resumable");
+    expect(kindOf(bound([{ agentId: "a", kind: "claude" }]), [])).toBe("none");
+    expect(
+      kindOf(
+        bound([{ agentId: "a", kind: "claude", sessions: ["s"] }]),
+        [],
+        false,
+      ),
+    ).toBe("unread");
+  });
+
+  it("takes the agent going on with its member's session, under that agent's id", () => {
+    const holder = holderOf(
+      bound([{ agentId: "a", kind: "claude", sessions: ["s"] }]),
+      [],
+      [gui("b", { session: "s" })],
+      undefined,
+      true,
+    );
+    expect(holder.kind === "live" ? holder.record.agentId : holder.kind).toBe(
+      "b",
+    );
   });
 });

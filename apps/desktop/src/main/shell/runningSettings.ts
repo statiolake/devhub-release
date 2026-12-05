@@ -36,9 +36,10 @@ import {
 	ConfigStore,
 	defaultConfig,
 	defaultConfigPaths,
-	EDITOR_SETTINGS_FILE_NAME,
 	withProfileRuntimes,
+	withoutReservedProfile,
 	type Config,
+	type SetAsideProfile,
 	type ConfigDiagnostic,
 	type ConfigScopeKey,
 	type ContentRevision,
@@ -50,6 +51,7 @@ import {
 	type ProfileLocations,
 } from "../../model/profile.js";
 import { settingsRefused } from "../../model/wire.js";
+import { USER_SETTINGS } from "../../model/workspaceSettings.js";
 import { seedProfileSettings } from "../profileSeed.js";
 
 /** What a subscriber is told. */
@@ -75,6 +77,7 @@ export interface SettingsReader {
 
 export class RunningSettings implements SettingsReader {
 	#config!: Config;
+	#setAside: SetAsideProfile | undefined;
 	/** Whether `#config` came from the file, rather than being the defaults. */
 	#fromFile: boolean;
 	/** The notice the launch raised, if it could not use the file. */
@@ -167,15 +170,28 @@ export class RunningSettings implements SettingsReader {
 		}
 	}
 
-	/** `config` the settings now, its injected texts in force. */
+	/**
+	 * `config` the settings now, its injected texts in force, without a
+	 * profile under the orchestrator's own id (`withoutReservedProfile`).
+	 */
 	#use(config: Config): void {
-		this.#config = config;
-		applyInjectedTexts(config.orchestrator.texts);
+		const running = withoutReservedProfile(config);
+		this.#config = running.config;
+		this.#setAside = running.setAside;
+		applyInjectedTexts(running.config.orchestrator.texts);
 	}
 
 	/** The settings DevHub is running on, now. Never missing. */
 	get config(): Config {
 		return this.#config;
+	}
+
+	/**
+	 * The profile the file gives the orchestrator's own id, which DevHub runs
+	 * without (`withoutReservedProfile`); none: there is none.
+	 */
+	get setAside(): SetAsideProfile | undefined {
+		return this.#setAside;
 	}
 
 	/** The file. */
@@ -191,7 +207,7 @@ export class RunningSettings implements SettingsReader {
 	get editorSettingsFile(): string {
 		return (
 			this.store.paths.editorSettings ??
-			join(dirname(this.store.paths.file), EDITOR_SETTINGS_FILE_NAME)
+			join(dirname(this.store.paths.file), USER_SETTINGS)
 		);
 	}
 

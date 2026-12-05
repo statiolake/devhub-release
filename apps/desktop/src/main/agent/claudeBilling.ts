@@ -181,6 +181,19 @@ export function claudeAccountWindows<T extends BillingWindow>(
 	);
 }
 
+/**
+ * The windows that say whether a CLI's account runs short (`cli`): Claude's
+ * account windows (`claudeAccountWindows`; a per-model week stops only
+ * that model), and every window of any other CLI. The one reading for
+ * whether a profile can start a session and whether the orchestrator saves.
+ */
+export function accountWindows<T extends BillingWindow>(
+	cli: string,
+	windows: readonly T[],
+): readonly T[] {
+	return cli === "claude" ? claudeAccountWindows(windows) : windows;
+}
+
 /** The windows read at or past their switch point now: each one's reset, and which it is. */
 export function windowsAtSwitch(
 	windows: readonly BillingWindow[],

@@ -87,9 +87,9 @@ export const INJECTED_TEXTS = {
   },
   hour_withdrawn: {
     about:
-      "to a member: its escalation was open an hour and DevHub withdrew it ({ID}, {TITLE})",
+      "to a report's raiser (its member, or the leader): it was open an hour and DevHub withdrew it ({ID}, {TITLE})",
     placeholders: ["ID", "TITLE"],
-    text: "!{ID}「{TITLE}」は 1 時間たったので DevHub が取り下げました (状況を再確認)。まだ必要なら escalation reraise {ID} (何が変わったかは --body -) で上げ直してください。不要ならそのまま作業を続けてください。",
+    text: "!{ID}「{TITLE}」は 1 時間たったので DevHub が取り下げました。マスターが DevHub の外で済ませていることが多いので、状況を確かめ直してください。まだマスターの判断が要るときだけ escalation reraise {ID} (何が変わったかは --body -) で上げ直し、要らなければそのまま進めてください。",
   },
   review_comment: {
     about:
@@ -180,7 +180,7 @@ export const INJECTED_TEXTS = {
   },
   leader_notice: {
     about:
-      "to the leader: DevHub's notice about a task ({KIND}: `start_member`, `stalled`, `start_failed`, `wait_unrecorded`, `workflow_unmatched`, `gate_overdue`, `deadline_passed`, `unmanaged`, `direct_talk`; {WHAT}: the condition and its evidence; {AGAIN}: the retry's note, or empty)",
+      "to the leader: DevHub's notice about a task ({KIND}: `start_member`, `stalled`, `start_failed`, `wait_unrecorded`, `workflow_unmatched`, `gate_overdue`, `deadline_passed`, `direct_talk`, `report_withdrawn`; {WHAT}: the condition and its evidence; {AGAIN}: the retry's note, or empty)",
     placeholders: ["TASK", "TITLE", "KIND", "WHAT", "AGAIN"],
     text: "[通知] %{TASK}「{TITLE}」: {KIND}。{WHAT}\n{AGAIN}task show {TASK} で読み、対処する: 担当に伝える (agent send)、メンバーを付ける・替える、計画やゲートを直す、task done / task drop。条件がなくなれば DevHub が通知を閉じる。",
   },

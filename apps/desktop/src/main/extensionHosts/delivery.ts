@@ -28,7 +28,9 @@ export interface HostScript {
 	 * place too (`build-extension-host.mjs` says why).
 	 */
 	readonly packageJson: string;
-	/** The first 16 hex digits of its sha256: its directory on a place. */
+	/** Its sha256 (hex): the build a host says it is (`HostIdentity.digest`). */
+	readonly sha256: string;
+	/** The first 16 hex digits of `sha256`: its directory on a place. */
 	readonly digest: string;
 }
 
@@ -48,8 +50,8 @@ export async function readHostScript(directory: string): Promise<HostScript> {
 			{ cause: failure },
 		);
 	}
-	const digest = createHash("sha256").update(bytes).digest("hex").slice(0, 16);
-	return { path, bytes, packageJson, digest };
+	const sha256 = createHash("sha256").update(bytes).digest("hex");
+	return { path, bytes, packageJson, sha256, digest: sha256.slice(0, 16) };
 }
 
 /** The bundle is ~20 KB; the deadline is a slow link's, not the bytes'. */

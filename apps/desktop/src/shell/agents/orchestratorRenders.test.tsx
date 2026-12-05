@@ -204,3 +204,28 @@ describe("what updates that are not about the board draw again", () => {
     expect(drawn.markdown).toBe(0);
   });
 });
+
+describe("DevHub's alarms about no task", () => {
+  it("are over the plan, each with its number and its answer", () => {
+    const { taskId: _taskId, ...alarm } = questionWire({
+      id: 40,
+      source: "alarm",
+      origin: "devhub",
+      kind: "devhub_bug",
+      title: "タスクがリンクする 1 枚のカードを GitHub から読めていない",
+      question: { markdown: "- 理由: 上限", at: 0, options: ["リトライ"] },
+    });
+    void _taskId;
+    const { container } = render(
+      page({ ...base, board: { ...BOARD, devhub: [alarm] } }, snapshot()),
+    );
+    const article = container.querySelector('[data-escalation-id="40"]');
+    expect(article).not.toBeNull();
+    expect(article).toHaveTextContent("!40");
+    expect(article).toHaveTextContent("DevHub:");
+    expect(article).toHaveTextContent("- 理由: 上限");
+    expect(screen.getByRole("region", { name: "DevHub alarms" })).toBe(
+      article?.parentElement,
+    );
+  });
+});

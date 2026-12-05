@@ -195,8 +195,10 @@ export const TERMINAL_CHANNELS = {
 	/** Main → page: the pty host of a generation ended; its clients are gone. */
 	restarted: "devhub:terminal:restarted",
 	/**
-	 * Main → every page: the terminals were restarted (`restart`). A surface
-	 * that could not attach (`pty_unavailable`) attaches again.
+	 * Main → page: attach again if you have no client. To every page, with
+	 * no key: the terminals were restarted (`restart`). To one page, with a
+	 * surface key: that surface's attach failed and its machine has since
+	 * connected (a Tailscale sign-in finished, a host came back).
 	 */
 	revived: "devhub:terminal:revived",
 } as const;
@@ -252,8 +254,11 @@ export interface DevhubTerminalApi {
 	): Promise<TerminalResult<void>>;
 	/** "Restart Terminals": the pty host started afresh (`TERMINAL_CHANNELS.restart`). */
 	restart(): Promise<void>;
-	/** The terminals were restarted (`TERMINAL_CHANNELS.revived`); the unsubscribe. */
-	onRevived(listener: () => void): () => void;
+	/**
+	 * Attach again if without a client (`TERMINAL_CHANNELS.revived`): every
+	 * surface, or only the one `surfaceKey` names. The unsubscribe.
+	 */
+	onRevived(listener: (surfaceKey?: string) => void): () => void;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -279,6 +284,22 @@ function utf8Length(value: string): number {
 //
 // Every validator below is the exact rule the Rust enforced, with the same
 // error code, so a request rejected on one side is rejected on the other.
+
+/**
+ * Whether a `revived` names this surface: with no key it is every surface
+ * ("Restart Terminals"); with one, only the surface that key is.
+ */
+export function revivesSurface(
+	only: string | undefined,
+	surfaceKey: string,
+): boolean {
+	return only === undefined || only === surfaceKey;
+}
+
+/** What `revived` carried, as the key it names or none. */
+export function revivedKey(payload: unknown): string | undefined {
+	return typeof payload === "string" ? payload : undefined;
+}
 
 export function validateSchema(schemaVersion: unknown): void {
 	if (schemaVersion !== TERMINAL_PROTOCOL_VERSION) {

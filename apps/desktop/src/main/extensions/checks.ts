@@ -3,54 +3,18 @@
  * `[extensions."owner/repo"]` and about the other extensions
  * (`docs/editor-extensions.md`, "Settings" and "Packaging"). `model/config.ts`
  * checked the shape and `ipc/extensionManifest.ts`'s `checkHostGrants` the
- * `hosts`; these are the rest, which need the installed manifest. Each is a
+ * `hosts`; these are the rest, which need the installed manifest (its
+ * settings are the settings tree's, checked there: `extensionTreeRules`). Each is a
  * pure function from facts to diagnostics, shown in the settings window.
  */
 
-import type { ExtensionConfig, SettingValue } from "../../model/config.js";
+import type { ExtensionConfig } from "../../model/config.js";
 import {
 	checkHostGrants,
 	parseHostGrants,
 	type ExtensionManifest,
 	type ManifestProblem,
 } from "../../ipc/extensionManifest.js";
-
-/**
- * `settings` against the manifest's declarations: every key declared, every
- * value of its declared type (`integer` is a whole number; `number` any).
- */
-export function checkSettings(
-	manifest: ExtensionManifest,
-	settings: Readonly<Record<string, SettingValue>>,
-): readonly ManifestProblem[] {
-	const problems: ManifestProblem[] = [];
-	for (const [key, value] of Object.entries(settings)) {
-		const path = `settings.${key}`;
-		const declared = manifest.settings[key];
-		if (declared === undefined) {
-			problems.push({
-				path,
-				message: `"${manifest.name}" declares no setting "${key}"`,
-			});
-			continue;
-		}
-		const fits =
-			declared.type === "string"
-				? typeof value === "string"
-				: declared.type === "boolean"
-					? typeof value === "boolean"
-					: declared.type === "integer"
-						? typeof value === "number" && Number.isInteger(value)
-						: typeof value === "number" && Number.isFinite(value);
-		if (!fits) {
-			problems.push({
-				path,
-				message: `"${key}" is ${declared.type === "integer" ? "an integer" : `a ${declared.type}`}, not ${JSON.stringify(value)}`,
-			});
-		}
-	}
-	return problems;
-}
 
 /** `secrets` against the manifest's slots: each slot named is one it declares. */
 export function checkSecretSlots(
@@ -116,7 +80,6 @@ export function checkExtensionConfig(
 	config: ExtensionConfig,
 ): readonly ManifestProblem[] {
 	return [
-		...checkSettings(manifest, config.settings),
 		...checkSecretSlots(manifest, config.secrets),
 		...checkHostGrants(manifest, parseHostGrants(config.hosts).grants),
 	];

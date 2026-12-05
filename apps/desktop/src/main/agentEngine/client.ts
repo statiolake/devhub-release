@@ -106,6 +106,8 @@ export function electronEngineLauncher(): EngineProcess {
 export interface ConversationServices {
 	/** Where the host of an Agent on this machine is, and what its CLI is. */
 	prepareHost(): Promise<PreparedHost>;
+	/** Its CLI's environment now (`process-env`), at each start. */
+	processEnv(): Promise<Readonly<Record<string, string>>>;
 	/** The host of an Agent on another machine, which main reaches. */
 	host(): ConversationHost;
 	/** That host's machine and state directory: what its journal is followed on. */
@@ -162,6 +164,7 @@ const FIRST_FACTS: ConversationFacts = {
 	}),
 	sessionId: undefined,
 	mcpServers: undefined,
+	silentSince: undefined,
 };
 
 function engineGone(facts: ConversationFacts, why: string): ConversationFacts {
@@ -279,6 +282,7 @@ export class EngineClient {
 			reattach: () => {
 				void call("reattach").catch(() => undefined);
 			},
+			followAgain: () => call("followAgain"),
 			snapshot: () => call<ConversationSnapshot>("snapshot"),
 			command: (command) => call("command", command),
 			rewind: (message) => call("rewind", message),
@@ -474,6 +478,8 @@ export class EngineClient {
 				const prepared = await proxy.services.prepareHost();
 				proxy.instructions = prepared.instructions;
 				value = prepared;
+			} else if (question.kind === "process-env") {
+				value = await proxy.services.processEnv();
 			} else if (question.kind === "launch-env") {
 				value =
 					proxy.services.launchEnv?.(question.session ?? undefined) ?? null;

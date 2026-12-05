@@ -31,6 +31,51 @@ import { agentNavigable } from "./policy.js";
 import { API_SOURCE, WORKER_SOURCE } from "./scriptWorker.js";
 import type { BrowserTab, WorkspaceBrowser } from "./types.js";
 
+/** One of a tab's debugger events, as a script's waits hear it. */
+type PageListener = (
+	method: string,
+	params: Record<string, unknown>,
+	sessionId: string | undefined,
+) => void;
+
+/**
+ * Which documents of a tab's main frame have loaded, as its debugger tells:
+ * a load event (`Page.loadEventFired`, `Page.domContentEventFired`) is the
+ * document the main frame last committed (`Page.frameNavigated`, by its
+ * `loaderId`, the one `Page.navigate` answers with). A load heard before any
+ * commit is a document's from before: not counted. Events of a frame's own
+ * session (another site's frame) are not the page's.
+ */
+export class DocumentLoads {
+	private committed: string | undefined;
+	private readonly done = new Set<string>();
+
+	constructor(private readonly event: string) {}
+
+	hear(
+		method: string,
+		params: Readonly<Record<string, unknown>>,
+		sessionId: string | undefined,
+	): void {
+		if (sessionId !== undefined) return;
+		if (method === "Page.frameNavigated") {
+			const frame = params["frame"] as
+				| { parentId?: string; loaderId?: string }
+				| undefined;
+			if (frame === undefined || frame.parentId !== undefined) return;
+			if (typeof frame.loaderId === "string") this.committed = frame.loaderId;
+		} else if (method === this.event && this.committed !== undefined)
+			this.done.add(this.committed);
+	}
+
+	/** Whether the document `loaderId` made has loaded; with none, any committed since. */
+	loaded(loaderId: string | undefined): boolean {
+		return loaderId === undefined
+			? this.done.size > 0
+			: this.done.has(loaderId);
+	}
+}
+
 /** The longest a run may take, whatever `--timeout` says. */
 export const SCRIPT_MAX_TIMEOUT_MS = 10 * 60_000;
 export const SCRIPT_DEFAULT_TIMEOUT_MS = 60_000;
@@ -280,7 +325,8 @@ const RESOLVE = String.raw`function (steps) {
     if (["button", "link", "heading", "option", "checkbox", "radio", "tab", "menuitem", "cell", "columnheader", "listitem", "row", "treeitem"].includes(role) || tag === "label") return textOf(el);
     return el.getAttribute("title") || "";
   };
-  const below = (root) => [...(root.querySelectorAll ? root.querySelectorAll("*") : [])];
+  // A document just committed has no root element until its parser makes one: no elements yet.
+  const below = (root) => [...(root && root.querySelectorAll ? root.querySelectorAll("*") : [])];
   const SKIP = new Set(["script", "style", "head", "title", "noscript", "template", "meta", "link"]);
   let set = [document];
   for (const step of steps) {
@@ -389,9 +435,9 @@ class ScriptHost implements ScriptPort {
 		if (client === undefined) {
 			await this.driver.prepare(tab, false);
 			client = tab.mux.open(
-				(method) => {
+				(method, params, sessionId) => {
 					for (const waiter of [...(this.events.get(tab.id) ?? [])])
-						waiter(method);
+						waiter(method, params, sessionId);
 				},
 				{ gate: this.gate },
 			);
@@ -400,40 +446,54 @@ class ScriptHost implements ScriptPort {
 		return client;
 	}
 
-	private readonly events = new Map<number, Set<(method: string) => void>>();
+	private readonly events = new Map<number, Set<PageListener>>();
 
-	/** Resolve when the tab's page raises `method`, or reject after `timeout`. */
-	private once(
+	/**
+	 * The load (`event`) of a document the tab's main frame commits from now
+	 * on: `loaded(loaderId)` resolves once the document that navigation made
+	 * has loaded, or rejects after `timeout`.
+	 */
+	private documentLoad(
 		tab: BrowserTab,
-		methods: readonly string[],
+		event: string,
 		timeout: number,
 		what: string,
-	): { promise: Promise<void>; cancel: () => void } {
+	): {
+		loaded: (loaderId: string | undefined) => Promise<void>;
+		cancel: () => void;
+	} {
 		let set = this.events.get(tab.id);
 		if (set === undefined) {
 			set = new Set();
 			this.events.set(tab.id, set);
 		}
 		const listeners = set;
-		let listener: (method: string) => void = () => undefined;
+		const loads = new DocumentLoads(event);
+		let check: () => void = () => undefined;
 		let timer: ReturnType<typeof setTimeout> | undefined;
-		const promise = new Promise<void>((resolve, reject) => {
-			listener = (method) => {
-				if (!methods.includes(method)) return;
-				cancel();
-				resolve();
-			};
-			timer = setTimeout(() => {
-				cancel();
-				reject(new Error(`${what}: Timeout ${String(timeout)}ms exceeded.`));
-			}, timeout);
-		});
+		const listener: PageListener = (method, params, sessionId) => {
+			loads.hear(method, params, sessionId);
+			check();
+		};
 		const cancel = () => {
 			listeners.delete(listener);
 			if (timer !== undefined) clearTimeout(timer);
 		};
 		listeners.add(listener);
-		return { promise, cancel };
+		const loaded = (loaderId: string | undefined) =>
+			new Promise<void>((resolve, reject) => {
+				check = () => {
+					if (!loads.loaded(loaderId)) return;
+					cancel();
+					resolve();
+				};
+				timer = setTimeout(() => {
+					cancel();
+					reject(new Error(`${what}: Timeout ${String(timeout)}ms exceeded.`));
+				}, timeout);
+				check();
+			});
+		return { loaded, cancel };
 	}
 
 	/** One action of the script's: held while the person has the browser, and logged. */
@@ -585,28 +645,36 @@ class ScriptHost implements ScriptPort {
 						throw new Error(
 							`page.${op}: waitUntil ${JSON.stringify(until)} is not supported in DevHub's browser: 'load', 'domcontentloaded' or 'commit'.`,
 						);
+					// Heard from before the command, since its document may load
+					// before the command answers; and only that document's load
+					// counts — a new tab's about:blank can still be loading.
 					const waiting =
 						until === "commit"
 							? undefined
-							: this.once(
+							: this.documentLoad(
 									tab,
-									[
-										until === "load"
-											? "Page.loadEventFired"
-											: "Page.domContentEventFired",
-									],
+									until === "load"
+										? "Page.loadEventFired"
+										: "Page.domContentEventFired",
 									timeout,
 									`page.${op}`,
 								);
 					try {
+						// Reload: whichever document the main frame commits next.
+						let loaderId: string | undefined;
 						if (op === "goto") {
 							const result = (await client.send("Page.navigate", { url })) as {
 								errorText?: string;
+								loaderId?: string;
 							};
 							if (result.errorText !== undefined && result.errorText.length > 0)
 								throw new Error(`page.goto: ${result.errorText} at ${url}`);
+							// None: a navigation within the document (a #fragment),
+							// done as it answers; no document loads.
+							if (result.loaderId === undefined) return null;
+							loaderId = result.loaderId;
 						} else await client.send("Page.reload", {});
-						await waiting?.promise;
+						await waiting?.loaded(loaderId);
 					} finally {
 						waiting?.cancel();
 					}

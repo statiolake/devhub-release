@@ -7,9 +7,9 @@ import type {
 
 /**
  * The one shape of every escalation DevHub raises of its own kinds
- * (`Escalation.kind`: a DevHub bug, `stalled`, the end of direct talk, an
- * agent taken back, a deadline, cards GitHub could not be read for, no
- * profile to run on): what went wrong,
+ * (`Escalation.kind`: a DevHub bug, `stalled`, the end of direct talk, a
+ * deadline, cards GitHub could not be read for, no profile to run on): what
+ * went wrong,
  * the transcript just before it (an excerpt, once read), and what 「リトライ」
  * — the default option — runs again. One builder, so they all read alike.
  */

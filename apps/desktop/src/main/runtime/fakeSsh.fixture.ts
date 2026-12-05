@@ -14,6 +14,43 @@
  * `-tt` is accepted and ignored, because there is no tty to force here.
  * `-O check` and `-O exit` touch and remove a file named after the control
  * path, so the master's lifecycle is observable without a master.
+ *
+ * `-G` prints the control path as OpenSSH does, expanded: here, the marker —
+ * or `DEVHUB_FAKE_CONTROLPATH`, a path the connection never makes (an ssh
+ * whose `-G` left `%C` unexpanded).
+ *
+ * With `DEVHUB_FAKE_TAILSCALE` naming a directory, a connection that would
+ * authenticate — no master yet, or a connection of its own — is held as
+ * Tailscale SSH's check mode holds it (`ssh/tailssh/tailssh.go`, `clientAuth`:
+ * the control plane's message as an auth banner, `# `-prefixed lines, then a
+ * long poll): the banner on stderr (and one line per prompt in
+ * `<dir>/prompts`: `open` or `hold`, and its pid in `<dir>/pids`), then
+ * nothing until `<dir>/approved`
+ * exists — it goes on, and every later connection is let through, as a check
+ * period lets it — or `<dir>/denied` does: Tailscale's own refusal, exit 255.
+ * A held connection with keepalives on gives up as OpenSSH does, after
+ * `DEVHUB_FAKE_READ_TIMEOUT` seconds (45 by default).
+ *
+ * The rest are the ways it goes otherwise. `<dir>/always`: the rule checks
+ * every connection, so an approval is one connection's — `<dir>/approve` is
+ * taken by the connection it lets through. `<dir>/reissue`: the waiting
+ * connection is sent a second check, with a new link. `<dir>/drop`: the
+ * waiting connection is lost under it, as a network goes, with nothing from
+ * Tailscale. `<dir>/reject`: a rule's reject, its own message unprefixed
+ * (`errDenied`). `<dir>/vanish`: the server closes the connection without a
+ * word (`errUnexpected`). `<dir>/chatty`: the waiting connection says its
+ * check again, with a new link, as fast as it can write.
+ * `<dir>/lost-after`: the check is passed, and then the server closes the connection.
+ * `<dir>/stall-after`: the check is passed, and then the connection goes quiet.
+ * `<dir>/passed-stall`: a check and its accept in one write, and then nothing.
+ * `<dir>/hold-open`: an ssh that authenticates says so in `<dir>/open-waiting`
+ *   and waits for `<dir>/open-released` first.
+ * `<dir>/noise`: it prints some 20 KiB that is not a banner, once — more
+ * than ssh's own stderr is kept to. `DEVHUB_FAKE_BANNER`: a host's own sshd `Banner`, printed
+ * on every connection that authenticates — the words a check could be
+ * mistaken for. `<dir>/crowded`: the master refuses a session to a command
+ * that contains what it says, as sshd's `MaxSessions` does. `<dir>/down`:
+ * the host does not answer at all.
  */
 export const FAKE_SSH = `#!/bin/sh
 [ -z "$DEVHUB_FAKE_SSH_LOG" ] || printf '%s\\n' "$*" >> "$DEVHUB_FAKE_SSH_LOG"
@@ -22,10 +59,12 @@ operation=''
 forward=''
 direction=''
 host=''
+hold=''
 while [ $# -gt 0 ]; do
   case "$1" in
-    -o) case "$2" in ControlPath=*) control="\${2#ControlPath=}"; control="\${control#\\"}"; control="\${control%\\"}";; esac; shift 2;;
+    -o) case "$2" in ControlPath=*) control="\${2#ControlPath=}"; control="\${control#\\"}"; control="\${control%\\"}";; ServerAliveInterval=0) hold=1;; esac; shift 2;;
     -O) operation="$2"; shift 2;;
+    -G) operation=G; shift;;
     -R) forward="$2"; direction=-R; shift 2;;
     -L) forward="$2"; direction=-L; shift 2;;
     -tt|-T|-q) shift;;
@@ -35,6 +74,7 @@ while [ $# -gt 0 ]; do
 done
 marker="\${control%/*}/fake-master"
 case "$operation" in
+  G) echo "controlpath \${DEVHUB_FAKE_CONTROLPATH:-$marker}"; exit 0;;
   check) [ -f "$marker" ] || { echo 'No ControlPath specified' >&2; exit 255; }
          echo "Master running (pid=$(cat "$marker"))"; exit 0;;
   exit)  rm -f "$marker"; echo 'Exit request sent.'; exit 0;;
@@ -97,7 +137,82 @@ sock.listen(1)' "$forward";;
     rm -f "$remote.fwd" "$remote"; echo 'Cancel forwarding request accepted.'; exit 0;;
 esac
 [ -n "$host" ] || { echo 'fake ssh: no host' >&2; exit 255; }
-mkdir -p "\${control%/*}" && { [ -f "$marker" ] || echo 4242 > "$marker"; }
+ts="\${DEVHUB_FAKE_TAILSCALE:-}"
+# A host that is down: <dir>/down.
+if [ -n "$ts" ] && [ -f "$ts/down" ]; then echo "ssh: connect to host $host port 22: Connection refused" >&2; exit 255; fi
+# A master with no room for one more session, for a command that says what
+# <dir>/crowded says.
+if [ -n "$ts" ] && [ -f "$ts/crowded" ] && [ "$control" != none ] && [ -f "$marker" ]; then
+  case "$1" in *"$(cat "$ts/crowded")"*) echo 'mux_client_request_session: session request failed: Session open refused by peer' >&2; exit 255;; esac
+fi
+authenticates=''
+{ [ "$control" = none ] || [ ! -f "$marker" ]; } && authenticates=1
+[ -z "$authenticates" ] || [ -z "\${DEVHUB_FAKE_BANNER:-}" ] || printf '%s\\n' "$DEVHUB_FAKE_BANNER" >&2
+# <dir>/hold-open: an ssh that authenticates waits for <dir>/open-released,
+# giving up (exit 255) after 10 s or once <dir> is gone, so a failed test
+# leaves no loop.
+if [ -n "$ts" ] && [ -n "$authenticates" ] && [ -f "$ts/hold-open" ]; then
+  : > "$ts/open-waiting"
+  held=0
+  while [ ! -f "$ts/open-released" ] && [ -d "$ts" ] && [ "$held" -lt 500 ]; do held=$((held + 1)); sleep 0.02; done
+  # Given up, not released: fail as a connection that never came up.
+  [ -f "$ts/open-released" ] || { echo "fake ssh: the opening was never released" >&2; exit 255; }
+fi
+# <dir>/passed-stall: a check and its accept in one write, then silence.
+if [ -n "$ts" ] && [ -n "$authenticates" ] && [ -f "$ts/passed-stall" ]; then
+  printf '# Tailscale SSH requires an additional check.\n# To authenticate, visit: https://login.tailscale.com/a/passed\n# Authentication checked with Tailscale SSH.\n' >&2
+  sleep 30
+fi
+if [ -n "$ts" ] && [ -n "$authenticates" ] && { [ -f "$ts/always" ] || [ ! -f "$ts/approved" ]; }; then
+  n=$( (cat "$ts/prompts" 2>/dev/null || :) | wc -l | tr -d ' ')
+  if [ -n "$hold" ]; then echo hold >> "$ts/prompts"; else echo open >> "$ts/prompts"; fi
+  echo $$ >> "$ts/pids"
+  printf '# Tailscale SSH requires an additional check.\\n# To authenticate, visit: https://login.tailscale.com/a/fake%s\\n' "$n" >&2
+  waited=0
+  limit=$(( \${DEVHUB_FAKE_READ_TIMEOUT:-45} * 20 ))
+  while :; do
+    if [ -f "$ts/always" ]; then
+      if [ -f "$ts/approve" ] && rm "$ts/approve" 2>/dev/null; then break; fi
+    elif [ -f "$ts/approved" ]; then break
+    fi
+    if [ -f "$ts/denied" ]; then echo 'tailscale: failed to fetch next SSH action' >&2; exit 255; fi
+    if [ -f "$ts/drop" ]; then echo "Connection to $host port 22: Broken pipe" >&2; exit 255; fi
+    if [ -f "$ts/reject" ]; then printf '# This machine is for the on-call rotation only.\\n' >&2; echo "Connection closed by 100.64.0.7 port 22" >&2; exit 255; fi
+    if [ -f "$ts/vanish" ]; then echo "Connection closed by 100.64.0.7 port 22" >&2; exit 255; fi
+    if [ -f "$ts/chatty" ]; then
+      i=0
+      while [ "$i" -lt 200 ]; do
+        printf '# Tailscale SSH requires an additional check.\\n# To authenticate, visit: https://login.tailscale.com/a/fake%s-chatty%s-%s\\n' "$n" "$waited" "$i" >&2
+        i=$((i+1))
+      done
+    fi
+    if [ -f "$ts/noise" ] && rm "$ts/noise" 2>/dev/null; then
+      i=0
+      while [ "$i" -lt 300 ]; do
+        echo "debug1: channel $i: chatter that is not a banner, padded to fill a line" >&2
+        i=$((i+1))
+      done
+    fi
+    if [ -f "$ts/reissue" ] && rm "$ts/reissue" 2>/dev/null; then
+      printf '# Tailscale SSH requires an additional check.\\n# To authenticate, visit: https://login.tailscale.com/a/fake%s-again\\n' "$n" >&2
+    fi
+    if [ -z "$hold" ] && [ "$waited" -ge "$limit" ]; then echo "Connection to $host port 22 timed out" >&2; exit 255; fi
+    [ -f "$ts/chatty" ] || sleep 0.05
+    waited=$((waited+1))
+  done
+  echo '# Authentication checked with Tailscale SSH.' >&2
+  # The approval was heard before the connection goes on: a person who
+  # signs in reads the change while ssh is still finishing.
+  [ -z "\${DEVHUB_FAKE_AFTER_APPROVAL:-}" ] || sleep "$DEVHUB_FAKE_AFTER_APPROVAL"
+  # <dir>/lost-after: signed in, and then the server closes the connection.
+  if [ -f "$ts/lost-after" ]; then echo "Connection closed by 100.64.0.7 port 22" >&2; exit 255; fi
+  # <dir>/stall-after: signed in, and then nothing more is heard.
+  if [ -f "$ts/stall-after" ]; then sleep 30; fi
+elif [ -n "$ts" ] && [ -n "$authenticates" ]; then
+  # Within the check period: told so, and let straight through.
+  printf '# Authentication checked with Tailscale SSH.\\n# Time since last authentication: 1s\\n' >&2
+fi
+[ "$control" = none ] || { mkdir -p "\${control%/*}" && { [ -f "$marker" ] || echo 4242 > "$marker"; }; }
 if [ -n "\${DEVHUB_FAKE_NO_ENV:-}" ]; then
   case "$1" in *env*) echo 'sh: env: not found' >&2; exit 127;; esac
 fi

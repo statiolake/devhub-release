@@ -22,7 +22,12 @@ import {
 	type PortFailure,
 	type RuntimeLaunchContext,
 } from "./ports.js";
-import { RUN_HERE, type ChildError, type ChildRunner } from "./childRun.js";
+import {
+	RUN_HERE,
+	type ChildError,
+	type ChildRunner,
+	type OutputStream,
+} from "./childRun.js";
 import type { HubRoute } from "./hubChild.js";
 
 export const MAX_OUTPUT_BYTES = 128 * 1024;
@@ -201,7 +206,8 @@ export function runBounded(
 	cancel: CancellationToken,
 	limits: ExecLimits,
 	stdin?: Uint8Array,
-	onOutput?: (chunk: Buffer) => void,
+	/** Each chunk as it arrives, and which stream it came on. */
+	onOutput?: (chunk: Buffer, stream: OutputStream) => void,
 ): Promise<CommandOutput> {
 	// The deadline started at the caller's first probe, not when this child
 	// happens to be spawned. Refuse a late spawn outright.
@@ -223,9 +229,13 @@ export function runBounded(
 			},
 			onOutput === undefined
 				? undefined
-				: (chunk) => {
+				: (chunk, stream) => {
+						// Settled is settled: what a killed child still had in its pipe
+						// is not news to a caller that has its answer.
+						if (settled) return;
 						onOutput(
 							Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength),
+							stream,
 						);
 					},
 		);

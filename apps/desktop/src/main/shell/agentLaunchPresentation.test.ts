@@ -9,7 +9,7 @@
  */
 
 import { FolderTrustRefused, type TrustOutcome } from "../agent/folderTrust.js";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppModel } from "../../model/appModel.js";
 import {
 	AgentProfile,
@@ -25,6 +25,11 @@ import { CLAUDE_STRUCTURED_FLAGS } from "../agent/conversation/claude/argv.js";
 import { GUI_AGENT_INSTRUCTIONS } from "../agent/conversation/linkInstructions.js";
 import { HOST_NAME, HOST_SCRIPT } from "../agent/conversation/hostScript.js";
 import type { Runtime } from "../runtime/runtime.js";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { installSecretStore } from "../secrets/secretLaunch.js";
+import type { OrchestratorLaunchSkill } from "../orchestrator/orchestratorSkill.js";
 import type { TmuxTerminalRuntime } from "../terminal/tmux.js";
 import { agents } from "./adapters.js";
 import {
@@ -58,6 +63,7 @@ function wired(
 	trust: {
 		readonly check?: () => Promise<TrustOutcome>;
 		readonly report?: (message: string) => void;
+		readonly orchestratorSkill?: OrchestratorLaunchSkill;
 	} = {},
 ) {
 	const model = new AppModel(
@@ -83,6 +89,7 @@ function wired(
 		machineOf: () => "local",
 		machineRuntime: () =>
 			({
+				id: "local",
 				home: () => Promise.resolve(HOME),
 				makeDirectory,
 				claudeShell: askedForShell,
@@ -95,6 +102,9 @@ function wired(
 			}),
 		clientVersion: "0.0.0-test",
 		profileTag: "0123456789ab",
+		...(trust.orchestratorSkill === undefined
+			? {}
+			: { orchestratorSkill: () => trust.orchestratorSkill }),
 		settings: AGENTS_OFF,
 		limitResumes: memoryRecords(),
 		folderTrust: {
@@ -173,6 +183,139 @@ describe("launching a GUI Claude Agent", () => {
 			},
 			expect.anything(),
 		);
+	});
+});
+
+describe("an Agent whose profile names secrets", () => {
+	const withSecret = (kind: AgentProfileKind, presentation: "gui" | "tui") =>
+		AgentProfile.create(
+			agentProfileId(kind),
+			"Keyed",
+			kind,
+			kind,
+			[],
+			new Map(),
+			presentation,
+			undefined,
+			new Map([["OPENAI_API_KEY", "openai-key"]]),
+		);
+	const VALUE = "sk-never-in-a-command";
+	let store: string;
+	beforeEach(() => {
+		store = mkdtempSync(join(tmpdir(), "devhub-secrets-"));
+		writeFileSync(join(store, "openai-key"), `${VALUE}\n`, { mode: 0o600 });
+		installSecretStore({
+			label: "file",
+			locate: (name) => ({ kind: "file", path: join(store, name) }),
+			get: () => Promise.resolve(VALUE),
+		});
+	});
+	afterEach(() => {
+		installSecretStore(undefined);
+	});
+
+	it("starts a codex tui Agent with where each is, never a value", async () => {
+		const { adapter, launchAgent } = wired();
+		const result = await adapter.launch(
+			WORKSPACE,
+			AGENT,
+			withSecret("codex", "tui"),
+			"tui",
+			"/srv/api",
+			"Keyed 1",
+		);
+		expect(result).toEqual({ kind: "started" });
+		const command = (launchAgent.mock.calls[0] as unknown as unknown[])[1];
+		expect(command).toMatchObject({
+			secrets: {
+				OPENAI_API_KEY: { kind: "file", path: join(store, "openai-key") },
+			},
+		});
+		expect(JSON.stringify(command)).not.toContain(VALUE);
+	});
+
+	it("starts a claude gui Agent whose host reads each where it is, before each start of its CLI", async () => {
+		const { adapter, launchAgent } = wired();
+		const result = await adapter.launch(
+			WORKSPACE,
+			AGENT,
+			withSecret("claude", "gui"),
+			"gui",
+			"/srv/api",
+			"Keyed 1",
+		);
+		expect(result).toEqual({ kind: "started" });
+		const command = (launchAgent.mock.calls[0] as unknown as unknown[])[1] as {
+			readonly env: Readonly<Record<string, string>>;
+		};
+		expect(command.env.DEVHUB_SECRET_READER).toContain(
+			join(store, "openai-key"),
+		);
+		expect(command.env.DEVHUB_SECRET_READER).toContain("OPENAI_API_KEY");
+		expect(JSON.stringify(command)).not.toContain(VALUE);
+	});
+
+	it("is not started when one cannot be read where the store keeps it", async () => {
+		installSecretStore({
+			label: "file",
+			locate: (name) => ({ kind: "file", path: join(store, `absent-${name}`) }),
+			get: () => Promise.resolve(undefined),
+		});
+		const { adapter, launchAgent } = wired();
+		const result = await adapter.launch(
+			WORKSPACE,
+			AGENT,
+			withSecret("codex", "tui"),
+			"tui",
+			"/srv/api",
+			"Keyed 1",
+		);
+		expect(result).toMatchObject({ kind: "failed" });
+		expect(JSON.stringify(result)).toContain(
+			"OPENAI_API_KEY could not be read",
+		);
+		expect(launchAgent).not.toHaveBeenCalled();
+	});
+
+	it("is not started without them where there is no store", async () => {
+		installSecretStore(undefined);
+		const { adapter, launchAgent } = wired();
+		const result = await adapter.launch(
+			WORKSPACE,
+			AGENT,
+			withSecret("codex", "tui"),
+			"tui",
+			"/srv/api",
+			"Keyed 1",
+		);
+		expect(result).toMatchObject({ kind: "failed" });
+		expect(JSON.stringify(result)).toContain("no secret store");
+		expect(launchAgent).not.toHaveBeenCalled();
+	});
+
+	it("is not started with a key given as plain text in its env", async () => {
+		const { adapter, launchAgent } = wired();
+		const result = await adapter.launch(
+			WORKSPACE,
+			AGENT,
+			AgentProfile.create(
+				agentProfileId("codex"),
+				"Keyed",
+				"codex",
+				"codex",
+				[],
+				new Map([["OPENAI_API_KEY", VALUE]]),
+				"tui",
+				undefined,
+				new Map(),
+			),
+			"tui",
+			"/srv/api",
+			"Keyed 1",
+		);
+		expect(result).toMatchObject({ kind: "failed" });
+		expect(JSON.stringify(result)).toContain("OPENAI_API_KEY");
+		expect(launchAgent).not.toHaveBeenCalled();
 	});
 });
 
@@ -390,6 +533,45 @@ describe("restarting a terminal Agent", () => {
 			expect(launchAgent).not.toHaveBeenCalled();
 		},
 	);
+
+	it("is refused, and nothing is killed, when the profile's own prompt file cannot be read for the orchestrator's charter", async () => {
+		const charters = mkdtempSync(join(tmpdir(), "devhub-charters-"));
+		const absent = join(charters, "absent-prompt.md");
+		const skill: OrchestratorLaunchSkill = {
+			root: charters,
+			skillFile: join(charters, "SKILL.md"),
+			charterDirectory: charters,
+		};
+		const setup = wired(undefined, { orchestratorSkill: skill });
+		const profile = AgentProfile.create(
+			agentProfileId("claude"),
+			"Claude",
+			"claude",
+			"/opt/bin/claude",
+			["--append-system-prompt-file", absent],
+			new Map(),
+		);
+		const launched = await setup.adapter.launch(
+			WORKSPACE,
+			AGENT,
+			profile,
+			"tui",
+			"/srv/api",
+			"Claude 1",
+		);
+		expect(launched).toMatchObject({ kind: "failed" });
+		expect(JSON.stringify(launched)).toContain(
+			`--append-system-prompt-file ${absent} could not be read`,
+		);
+		expect(setup.launchAgent).not.toHaveBeenCalled();
+
+		setup.model.addAgent(WORKSPACE, AGENT, profile, "tui");
+		vi.mocked(terminalSession).mockResolvedValueOnce("S-now");
+		await expect(setup.wiring.restartTerminal(AGENT)).rejects.toThrow(
+			`--append-system-prompt-file ${absent} could not be read`,
+		);
+		expect(setup.respawnAgent).not.toHaveBeenCalled();
+	});
 
 	it("is refused, and nothing is killed, when the session cannot be told", async () => {
 		vi.mocked(terminalSession).mockRejectedValueOnce(

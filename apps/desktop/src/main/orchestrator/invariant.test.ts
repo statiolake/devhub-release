@@ -5,7 +5,6 @@ import {
 	type PullFacts,
 	InvariantWatch,
 	itemLinkKey,
-	refires,
 	startRefusal,
 	readInvariant,
 	type InvariantAgent,
@@ -114,7 +113,7 @@ describe("the invariant, about tasks", () => {
 		});
 		const watch = new InvariantWatch({ now: () => 0 });
 		watch.observe(reading);
-		expect(watch.due()).toEqual([]);
+		expect(watch.needsAction()).toEqual([]);
 		const leader = reading.leader.get(7)!;
 		expect(leader.reasons).toEqual(["gate_overdue"]);
 		expect(leader.onset).toContain(
@@ -164,14 +163,20 @@ function withPull(
 }
 
 const observed = (reading: ReturnType<typeof readInvariant>) =>
-	(reading.observations.get(7) ?? []).map((one) => [one.key, one.count]);
+	(reading.observations.get(7) ?? []).map((one) => [
+		`${one.subject}: ${one.kind} ${one.marks}`,
+		one.count,
+	]);
 
-describe("a task's observations: what its member must hear (its events)", () => {
+describe("a task's observations: what its member must hear (its rows to the member)", () => {
 	it("says a failing check per head, and nothing while checks run on it", () => {
 		expect(
 			observed(readInvariant(withPull({ checks: "failing", head: "abc1234" }))),
 		).toEqual([
-			["ci_failing https://github.com/acme/app/pull/9@abc1234", undefined],
+			[
+				"task 7: ci_failing https://github.com/acme/app/pull/9@abc1234",
+				undefined,
+			],
 		]);
 		expect(
 			observed(readInvariant(withPull({ checks: "pending", head: "abc1234" }))),
@@ -185,7 +190,7 @@ describe("a task's observations: what its member must hear (its events)", () => 
 
 	it("counts unresolved review threads, the count the mark", () => {
 		expect(observed(readInvariant(withPull({ unresolved: 3 })))).toEqual([
-			["review_comments https://github.com/acme/app/pull/9", 3],
+			["task 7: review_comments https://github.com/acme/app/pull/9", 3],
 		]);
 	});
 
@@ -205,7 +210,7 @@ describe("a task's observations: what its member must hear (its events)", () => 
 			],
 		});
 		expect(observed(reading)).toEqual([
-			["pr_under_closed_issue acme/app#5 acme/app#123", undefined],
+			["task 7: pr_under_closed_issue acme/app#5 acme/app#123", undefined],
 		]);
 		expect(reading.observations.get(7)?.[0]?.text).toContain("acme/app#5");
 	});
@@ -226,7 +231,9 @@ describe("a task's observations: what its member must hear (its events)", () => 
 			}).observations.get(7)!;
 		expect(commented(false)).toEqual([
 			expect.objectContaining({
-				key: "comment https://github.com/acme/app/issues/123",
+				subject: "task 7",
+				kind: "comment",
+				marks: "https://github.com/acme/app/issues/123",
 				count: 4,
 			}),
 		]);
@@ -235,24 +242,7 @@ describe("a task's observations: what its member must hear (its events)", () => 
 	});
 });
 
-describe("a task's rule kinds: raised again only on a real change of their marks", () => {
-	const marks = (ids: number[]) =>
-		readInvariant({
-			items: [],
-			agents: [],
-			tasks: [
-				task({
-					overdueGates: ids.map((id) => ({ id, detail: "…" })),
-				}),
-			],
-		}).leader.get(7)!.marks;
-
-	it("moves on a new mark (another overdue gate), never on the same one, nor on one that only goes", () => {
-		expect(refires(marks([1]), marks([1]))).toBe(false);
-		expect(refires(marks([1]), marks([1, 2]))).toBe(true);
-		expect(refires(marks([1, 2]), marks([1]))).toBe(false);
-	});
-
+describe("the watch", () => {
 	it("has no ladder: nothing re-sends a line on its own", () => {
 		const watch = new InvariantWatch({ now: () => 5 });
 		expect(

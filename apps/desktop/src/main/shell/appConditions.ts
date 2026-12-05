@@ -18,7 +18,7 @@ import type { AppConditionWire } from "../../ipc/contract.js";
 
 export class AppConditions {
 	/** Source → what holds. */
-	readonly #active = new Map<string, string>();
+	readonly #active = new Map<string, AppConditionWire>();
 	readonly #send: (condition: AppConditionWire) => void;
 
 	constructor(send: (condition: AppConditionWire) => void) {
@@ -27,24 +27,38 @@ export class AppConditions {
 
 	/** The sources whose condition holds, for diagnostics and tests. */
 	get active(): ReadonlyMap<string, string> {
-		return this.#active;
+		return new Map(
+			[...this.#active].map(([source, held]) => [source, held.summary ?? ""]),
+		);
 	}
 
 	/** What `source` says now; `undefined` is the source retracting its own. */
 	observe(source: string, summary: string | undefined): void {
-		if (summary === undefined) {
+		this.set(summary === undefined ? { source } : { source, summary });
+	}
+
+	/**
+	 * What a source says now, whole: its words, and the buttons on its
+	 * notice. No `summary` is the source retracting its own.
+	 */
+	set(condition: AppConditionWire): void {
+		const { source } = condition;
+		if (condition.summary === undefined) {
 			if (this.#active.delete(source)) this.#send({ source });
 			return;
 		}
-		if (this.#active.get(source) === summary) return;
-		this.#active.set(source, summary);
-		this.#send({ source, summary });
+		const held = this.#active.get(source);
+		if (
+			held !== undefined &&
+			JSON.stringify(held) === JSON.stringify(condition)
+		)
+			return;
+		this.#active.set(source, condition);
+		this.#send(condition);
 	}
 
 	/** The page that draws them is listening: everything that holds, again. */
 	replay(): void {
-		for (const [source, summary] of this.#active) {
-			this.#send({ source, summary });
-		}
+		for (const condition of this.#active.values()) this.#send(condition);
 	}
 }

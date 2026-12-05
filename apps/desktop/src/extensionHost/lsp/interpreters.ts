@@ -15,22 +15,26 @@
  *   `workspace/configuration`.
  *
  * `${workspaceFolder}` and a relative path are the Workspace's folder, as
- * the server's place names it.
+ * the server's place names it (`settingPath`). Each of these keys is in
+ * `PROGRAM_SETTINGS` (`model/workspaceSettings.ts`): a Workspace's own
+ * files set it only when its folder is trusted, and a value naming a
+ * program in the folder is taken from no layer unless it is, so the tree
+ * this is given has them only then.
  */
 
 import { accessSync, constants } from "node:fs";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename } from "node:path";
 import {
   mergeSettings,
+  PROGRAM_SETTINGS,
+  programTarget,
+  programValues,
+  settingAt,
+  settingPath,
   settingsSection,
   type SettingsTree,
+  type SettingValue,
 } from "../../model/workspaceSettings.js";
-
-/** A setting's path, with `${workspaceFolder}` and a relative path resolved. */
-export function settingPath(value: string, folder: string): string {
-  const expanded = value.replaceAll("${workspaceFolder}", folder);
-  return isAbsolute(expanded) ? expanded : join(folder, expanded);
-}
 
 function executable(path: string): boolean {
   try {
@@ -49,24 +53,53 @@ function texts(value: unknown): string[] {
     : [];
 }
 
-/** The settings a server is answered from: the Workspace's, with what DevHub honours added. */
+/** A `PROGRAM_SETTINGS` key's value a server is given (`host/program`). */
+export interface ProgramSetting {
+  readonly key: string;
+  readonly value: string;
+}
+
+/** Each `PROGRAM_SETTINGS` value of `settings` (a list's each), as it is given. */
+export function programSettingsOf(settings: SettingsTree): ProgramSetting[] {
+  return PROGRAM_SETTINGS.flatMap((key) =>
+    programValues(settings, key).map((value) => ({ key, value })),
+  );
+}
+
+/**
+ * The settings a server is answered from: the Workspace's, with what DevHub
+ * honours added, and every `PROGRAM_SETTINGS` value the absolute path it
+ * names here (`settingPath`), so the server runs what was judged, not what
+ * its own folder would make of it.
+ */
 export function honouredSettings(
   workspace: SettingsTree,
   folder: string,
 ): SettingsTree {
-  const interpreter = settingsSection(
-    workspace,
-    "python.defaultInterpreterPath",
-  );
+  let out = workspace;
+  for (const key of PROGRAM_SETTINGS) {
+    const value = settingsSection(out, key);
+    const absolute = (one: unknown): unknown =>
+      typeof one === "string" && one !== "" ? settingPath(one, folder) : one;
+    if (typeof value === "string" || Array.isArray(value))
+      out = mergeSettings(
+        out,
+        settingAt(
+          key,
+          (Array.isArray(value)
+            ? value.map(absolute)
+            : absolute(value)) as SettingValue,
+        ),
+      );
+  }
+  const interpreter = settingsSection(out, "python.defaultInterpreterPath");
   if (
     typeof interpreter !== "string" ||
     interpreter === "" ||
-    settingsSection(workspace, "python.pythonPath") !== null
+    settingsSection(out, "python.pythonPath") !== null
   )
-    return workspace;
-  return mergeSettings(workspace, {
-    python: { pythonPath: settingPath(interpreter, folder) },
-  });
+    return out;
+  return mergeSettings(out, { python: { pythonPath: interpreter } });
 }
 
 export type LaunchProgram =
@@ -95,7 +128,7 @@ export function settingsProgram(
   }
   const [interpreter] = texts(settingsSection(workspace, "ruff.interpreter"));
   if (interpreter !== undefined) {
-    const beside = join(dirname(settingPath(interpreter, folder)), "ruff");
+    const beside = programTarget("ruff.interpreter", interpreter, folder);
     if (executable(beside))
       return { kind: "program", path: beside, why: "ruff.interpreter" };
   }

@@ -38,6 +38,7 @@ export function toDomainProfile(
 		new Map(Object.entries(profile.env)),
 		profilePresentation(profile, agents),
 		chosenModel,
+		new Map(Object.entries(profile.secrets ?? {})),
 	);
 }
 

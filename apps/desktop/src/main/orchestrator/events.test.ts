@@ -24,6 +24,7 @@ function needsActionIssue(): OrchestratorEvent {
 		type: "agent.untasked",
 		subject: { kind: "agent", agent: AGENT },
 		breach: { clause: "untasked" },
+		conditions: [],
 	};
 }
 
@@ -32,6 +33,7 @@ function needsActionTask(): OrchestratorEvent {
 		type: "gate.check",
 		subject: { kind: "plan", node: "g7", key: "g7 check_due" },
 		breach: { clause: "check_due" },
+		conditions: [],
 	};
 }
 
@@ -46,8 +48,6 @@ function world(
 		/** `state_resend`; absent: off. */
 		resend?: string;
 		relevant?: (event: OrchestratorEvent) => boolean;
-		standing?: () => readonly OrchestratorEvent[];
-		edgeKey?: (event: OrchestratorEvent) => string | undefined;
 		orchestrator?: () => string | undefined;
 		mode?: "full" | "saving" | "off";
 		/** Offered each delivery first (a fork); true: it took it. */
@@ -71,7 +71,6 @@ function world(
 		deliver: (_agent, text) => {
 			sent.push(text);
 		},
-		...(options.edgeKey === undefined ? {} : { edgeKey: options.edgeKey }),
 		delivered: (events) => {
 			delivered.push(...events);
 		},
@@ -80,7 +79,6 @@ function world(
 			? {}
 			: { forward: (_agent, texts) => options.forward!(texts) }),
 		...(options.relevant === undefined ? {} : { relevant: options.relevant }),
-		...(options.standing === undefined ? {} : { standing: options.standing }),
 		...(options.pinned === undefined ? {} : { pinned: options.pinned }),
 		now: () => state.now,
 		setTimer: (ms, run) => {
@@ -147,6 +145,7 @@ describe("an event's line", () => {
 						onset: "%7 が完了した",
 						detail: "どのタスクにも紐づいていない。…",
 					},
+					conditions: [],
 				},
 				now,
 			),
@@ -267,7 +266,7 @@ describe("an event's line", () => {
 					"gate=5 「Bob の承認」 by human: Bob — …",
 					"gate=6 「法務の OK」 by human: legal — …",
 				],
-				resendMs: 30 * 60_000,
+				conditions: [],
 			},
 			now,
 		).split("\n");
@@ -385,17 +384,6 @@ describe("full: every delivery goes the moment it is queued", () => {
 		dispatcher.dispatch(needsActionIssue());
 		expect(sent).toHaveLength(3);
 	});
-
-	it("sends a state that comes due at the next look, with no 60 s gap", () => {
-		const standing = { now: [] as OrchestratorEvent[] };
-		const { dispatcher, sent } = world({ standing: () => standing.now });
-		dispatcher.dispatch({ type: "custom.a", text: "a" });
-		expect(sent).toHaveLength(1);
-		standing.now = [needsActionTask()];
-		dispatcher.flush();
-		expect(sent).toHaveLength(2);
-		expect(sent[1]).toContain("[gate.check] — 満たされていますか？");
-	});
 });
 
 describe("the dispatcher", () => {
@@ -451,6 +439,7 @@ describe("the dispatcher", () => {
 					agent: { id: `${String(index).padStart(8, "0")}-0000`, name: "a" },
 				},
 				breach: { clause: "untasked" },
+				conditions: [],
 			});
 		dispatcher.setMode("full");
 		// Each line its own delivery, up to the cap a look; the rest next.
@@ -458,9 +447,9 @@ describe("the dispatcher", () => {
 		expect(sent.every((one) => one.split("\n").length === 1)).toBe(true);
 	});
 
-	// A pending line past the cap was spliced out and marked `overflow`:
-	// lost for good (a worker's screening line among them, its escalation
-	// then never reached the leader).
+	// A pending line past the cap was once spliced out and marked
+	// `overflow`: lost for good (a worker's screening line among them, its
+	// escalation then never reached the leader).
 	it("keeps the pending lines past the cap, and sends them at the next look", () => {
 		const { dispatcher, sent, advance } = world({ mode: "off" });
 		for (let index = 0; index < MAX_DELIVERY_LINES + 3; index += 1)
@@ -470,14 +459,11 @@ describe("the dispatcher", () => {
 			});
 		dispatcher.setMode("full");
 		expect(sent).toHaveLength(MAX_DELIVERY_LINES);
-		expect(dispatcher.queued()).toHaveLength(3);
+		expect(dispatcher.held()).toHaveLength(3);
 		advance(0);
 		expect(sent).toHaveLength(MAX_DELIVERY_LINES + 3);
 		expect(sent.at(-1)).toContain(`!${String(MAX_DELIVERY_LINES + 3)} `);
-		expect(dispatcher.queued()).toHaveLength(0);
-		expect(
-			dispatcher.recent(200).filter((one) => one.fate === "overflow"),
-		).toHaveLength(0);
+		expect(dispatcher.held()).toHaveLength(0);
 	});
 
 	it("drops events with nobody to tell", () => {
@@ -496,218 +482,19 @@ describe("the dispatcher", () => {
 	});
 });
 
-describe("the standing lines (the changes)", () => {
-	it("says what needs action once, on its onset, and never again on a clock", () => {
-		const standing = { now: [needsActionIssue()] };
-		const { dispatcher, sent, advance } = world({
-			standing: () => standing.now,
-		});
-		dispatcher.flush();
-		expect(sent).toEqual([
-			"handle: [agent.untasked] agent=a1b2c3d4 (API fix) — どのタスクにも紐づいていない",
-		]);
-		for (let hour = 0; hour < 6; hour++) {
-			advance(3_600_000);
-			dispatcher.flush();
-		}
-		expect(sent).toHaveLength(1);
-	});
-
-	it("re-sends a gate's check by its own interval, not state_resend", () => {
-		const check: OrchestratorEvent = {
-			type: "gate.check",
-			subject: { kind: "plan", node: "g5", key: "gate checks" },
-			breach: { clause: "check_due", detail: "…" },
-			lines: ["gate=5 …"],
-			resendMs: 60 * 60_000,
-		};
-		const { dispatcher, sent, advance } = world({
-			resend: "30m",
-			standing: () => [check],
-		});
-		dispatcher.flush();
-		advance(30 * 60_000);
-		expect(sent).toHaveLength(1);
-		advance(30 * 60_000);
-		expect(sent).toHaveLength(2);
-	});
-
-	it("held while off, many re-sends due go once a subject on turning on", () => {
-		const { dispatcher, sent, advance } = world({
-			resend: "30m",
-			mode: "off",
-			standing: () => [needsActionIssue(), needsActionTask()],
-		});
-		for (let hour = 0; hour < 5; hour++) {
-			advance(3_600_000);
-			dispatcher.flush();
-		}
-		expect(sent).toEqual([]);
-		dispatcher.setMode("full");
-		expect(sent).toEqual([
-			"handle: [agent.untasked] agent=a1b2c3d4 (API fix) — どのタスクにも紐づいていない",
-			"handle: [gate.check] — 満たされていますか？",
-		]);
-	});
-
-	it("with state_resend off, says a subject once, when it enters: never again while it stands", () => {
-		const standing = { now: [needsActionIssue()] };
-		const { dispatcher, sent, advance } = world({
-			interval: "5m",
-			standing: () => standing.now,
-		});
-		// No grace: the first look delivers.
-		dispatcher.flush();
-		expect(sent).toEqual([
-			"handle: [agent.untasked] agent=a1b2c3d4 (API fix) — どのタスクにも紐づいていない",
-		]);
-		// Standing for two days as it was told: nothing more, ever (no reminder).
-		for (let hour = 0; hour < 48; hour++) {
-			advance(3_600_000);
-			dispatcher.flush();
-		}
-		expect(sent).toHaveLength(1);
-		// Settled: nothing is sent either.
-		standing.now = [];
-		advance(300_000);
-		dispatcher.flush();
-		expect(sent).toHaveLength(1);
-		expect(
-			dispatcher.recent(10).map((entry) => [entry.event.type, entry.fate]),
-		).toEqual([["agent.untasked", "delivered"]]);
-	});
-
-	it("says it again when its reason changes, and when it settles and comes back", () => {
-		const task = (clause: "check_due" | "untasked"): OrchestratorEvent => ({
-			type: "gate.check",
-			subject: { kind: "plan", node: "g7", key: "g7" },
-			breach: { clause },
-		});
-		const standing = { now: [task("untasked")] };
-		const { dispatcher, sent, advance } = world({
-			interval: "5m",
-			standing: () => standing.now,
-		});
-		const flushAfter = (ms: number) => {
-			advance(ms);
-			dispatcher.flush();
-		};
-		dispatcher.flush();
-		expect(sent).toEqual([
-			"handle: [gate.check] — どのタスクにも紐づいていない",
-		]);
-		flushAfter(600_000);
-		expect(sent).toHaveLength(1);
-		// The reason changed: a new edge.
-		standing.now = [task("check_due")];
-		flushAfter(600_000);
-		expect(sent.at(-1)).toBe("handle: [gate.check] — 満たされていますか？");
-		flushAfter(600_000);
-		expect(sent).toHaveLength(2);
-		// Resolved (its agent works again), then idle again: a new edge too.
-		standing.now = [];
-		flushAfter(600_000);
-		standing.now = [task("check_due")];
-		flushAfter(600_000);
-		expect(sent).toHaveLength(3);
-		expect(sent.at(-1)).toBe("handle: [gate.check] — 満たされていますか？");
-	});
-
-	it("reads re-entry off the edge key too, when the settling fell between two looks", () => {
-		const since = { at: 1 };
-		const { dispatcher, sent, advance } = world({
-			standing: () => [needsActionTask()],
-			edgeKey: () => `${String(since.at)} idle`,
-		});
-		dispatcher.flush();
-		advance(600_000);
-		dispatcher.flush();
-		expect(sent).toHaveLength(1);
-		since.at = 2;
-		advance(600_000);
-		dispatcher.flush();
-		expect(sent).toHaveLength(2);
-	});
-
-	it("keeps an edge due until it goes: past off, and past the line cap", () => {
-		const many = Array.from(
-			{ length: MAX_DELIVERY_LINES + 3 },
-			(_, index): OrchestratorEvent => ({
-				type: "agent.untasked",
-				subject: {
-					kind: "agent",
-					agent: {
-						id: `${String(index + 1).padStart(8, "0")}-0000`,
-						name: "a",
-					},
-				},
-				breach: { clause: "untasked" },
-			}),
-		);
-		const { dispatcher, sent, advance } = world({
-			mode: "off",
-			standing: () => many,
-		});
-		dispatcher.flush();
-		advance(3_600_000);
-		expect(sent).toEqual([]);
-		dispatcher.setMode("full");
-		expect(sent).toHaveLength(MAX_DELIVERY_LINES);
-		// The three past the cap go at the next look, at once, each alone.
-		advance(0);
-		expect(sent).toHaveLength(MAX_DELIVERY_LINES + 3);
-		advance(3_600_000);
-		expect(sent).toHaveLength(MAX_DELIVERY_LINES + 3);
-	});
-
-	it("goes with what is pending, each its own message, when off ends", () => {
-		const { dispatcher, sent, advance } = world({
-			mode: "off",
-			standing: () => [needsActionTask()],
-		});
-		dispatcher.dispatch({ type: "custom.t", text: "t" });
-		advance(300);
-		expect(sent).toEqual([]);
-		dispatcher.setMode("full");
-		expect(sent).toEqual([
-			"handle: [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): t",
-			"handle: [gate.check] — 満たされていますか？",
-		]);
-	});
-
-	it("is held by a pause, and goes on resume", async () => {
-		const { dispatcher, sent } = world({
-			standing: () => [needsActionIssue()],
-		});
-		dispatcher.pause();
-		dispatcher.flush();
-		expect(sent).toEqual([]);
-		expect(await dispatcher.resume()).toBe(1);
-		expect(sent).toHaveLength(1);
-	});
-
-	it("follows the events filter, each change by its own type", () => {
-		const { dispatcher, sent } = world({
-			events: ["*", "!agent.*"],
-			standing: () => [needsActionIssue(), needsActionTask()],
-		});
-		dispatcher.flush();
-		expect(sent).toEqual(["handle: [gate.check] — 満たされていますか？"]);
-	});
-});
-
 describe("one event, one fork", () => {
 	const lines = (mode: "full" | "saving") => {
 		const forked: string[][] = [];
 		const run = world({
 			mode,
-			standing: () => [needsActionIssue(), needsActionTask()],
 			forward: (texts) => {
 				forked.push([...texts]);
 				return true;
 			},
 		});
 		run.dispatcher.dispatch({ type: "custom.deploy", text: "staging" });
+		run.dispatcher.dispatch(needsActionIssue());
+		run.dispatcher.dispatch(needsActionTask());
 		run.advance(300);
 		return { forked, run };
 	};
@@ -728,10 +515,10 @@ describe("one event, one fork", () => {
 
 	it("sends the router what no fork takes, as one message, and logs a line a fork dropped as stale", () => {
 		const run = world({
-			standing: () => [needsActionIssue(), needsActionTask()],
 			forward: (texts) => !texts[0]!.includes("agent.untasked"),
 		});
-		run.dispatcher.flush();
+		run.dispatcher.dispatch(needsActionIssue());
+		run.dispatcher.dispatch(needsActionTask());
 		expect(run.sent).toEqual([
 			"handle: [agent.untasked] agent=a1b2c3d4 (API fix) — どのタスクにも紐づいていない",
 		]);
@@ -808,18 +595,15 @@ describe("the preview", () => {
 	});
 
 	it("is exactly what the next delivery sends, and changes nothing", () => {
-		const standing: OrchestratorEvent[] = [];
 		const { dispatcher, sent } = world({
 			mode: "full",
-			standing: () => standing,
 			relevant: (event) => event.type !== "custom.gone",
 		});
 		dispatcher.dispatch({ type: "devhub.init" });
 		dispatcher.pause();
 		sent.length = 0;
-		// A task that stops after the init: a new edge.
-		standing.push(needsActionTask());
 		dispatcher.dispatch({ type: "custom.t", text: "t" });
+		dispatcher.dispatch(needsActionTask());
 		dispatcher.dispatch({ type: "custom.gone", text: "t" });
 		const log = dispatcher.recent(200).map((entry) => ({ ...entry }));
 		const held = dispatcher.held();
@@ -837,7 +621,7 @@ describe("the preview", () => {
 		expect(preview.when).toEqual({ kind: "paused" });
 		dispatcher.setMode("full");
 		expect(sent).toEqual(preview.messages);
-		// Told: the standing line is not on the next one.
+		// Told: nothing is on the next one.
 		expect(dispatcher.preview().messages).toEqual([]);
 	});
 
@@ -852,10 +636,9 @@ describe("the preview", () => {
 	});
 
 	it("while paused: the person's acts went already; the batch waits, as resume sends it", () => {
-		const { dispatcher, sent } = world({
-			standing: () => [needsActionIssue()],
-		});
+		const { dispatcher, sent } = world();
 		dispatcher.pause();
+		dispatcher.dispatch(needsActionIssue());
 		dispatcher.dispatch(answer("一つ目"));
 		dispatcher.dispatch({
 			type: "human.new_request",
@@ -948,28 +731,27 @@ describe("turning events on", () => {
 		]);
 	});
 
-	it("sends the needs_action edges that came while off at once, not what was told before", () => {
-		const standing = { now: [needsActionIssue()] };
-		const { dispatcher, sent } = world({ standing: () => standing.now });
-		dispatcher.flush();
-		sent.length = 0;
+	it("sends the states that came while off at once, each alone", () => {
+		const { dispatcher, sent } = world();
 		dispatcher.pause();
-		standing.now = [needsActionIssue(), needsActionTask()];
-		dispatcher.flush();
+		dispatcher.dispatch(needsActionIssue());
+		dispatcher.dispatch(needsActionTask());
 		expect(sent).toEqual([]);
 		dispatcher.resume();
-		expect(sent).toEqual(["handle: [gate.check] — 満たされていますか？"]);
+		expect(sent).toEqual([
+			"handle: [agent.untasked] agent=a1b2c3d4 (API fix) — どのタスクにも紐づいていない",
+			"handle: [gate.check] — 満たされていますか？",
+		]);
 	});
 
 	it("off sends a pinned task's lines at once, as full does, and holds the rest; turning on does not say them again", () => {
-		const standing = { now: [] as OrchestratorEvent[] };
 		const { dispatcher, sent } = world({
 			mode: "off",
-			standing: () => standing.now,
 			pinned: (event) => event.type === "gate.check",
 		});
-		standing.now = [needsActionIssue(), needsActionTask()];
 		dispatcher.dispatch({ type: "custom.a", text: "a" });
+		dispatcher.dispatch(needsActionIssue());
+		dispatcher.dispatch(needsActionTask());
 		expect(sent).toEqual(["handle: [gate.check] — 満たされていますか？"]);
 		sent.length = 0;
 		dispatcher.resume();
@@ -980,17 +762,12 @@ describe("turning events on", () => {
 	});
 
 	it("saving sends a pinned task's line at once, as everything else", () => {
-		const standing = { now: [needsActionIssue()] as OrchestratorEvent[] };
 		const { dispatcher, sent } = world({
 			mode: "saving",
-			standing: () => standing.now,
 			pinned: (event) => event.type === "gate.check",
 		});
-		dispatcher.flush();
-		expect(sent).toHaveLength(1);
-		sent.length = 0;
-		standing.now = [needsActionIssue(), needsActionTask()];
 		dispatcher.dispatch({ type: "custom.a", text: "a" });
+		dispatcher.dispatch(needsActionTask());
 		expect(sent).toEqual([
 			"handle: [custom.a] — スクリプトか別のツールが送った知らせ (custom.a): a",
 			"handle: [gate.check] — 満たされていますか？",
@@ -998,20 +775,18 @@ describe("turning events on", () => {
 	});
 
 	it("off sends nothing", () => {
-		const { dispatcher, sent } = world({
-			mode: "saving",
-			standing: () => [needsActionIssue()],
-		});
+		const { dispatcher, sent } = world({ mode: "saving" });
 		dispatcher.dispatch({ type: "custom.a", text: "a" });
 		sent.length = 0;
 		dispatcher.pause();
 		dispatcher.dispatch({ type: "custom.b", text: "b" });
+		dispatcher.dispatch(needsActionIssue());
 		dispatcher.flush();
 		expect(sent).toEqual([]);
 	});
 });
 
-describe("an agent the person hands over, or takes back", () => {
+describe("an agent the person hands over", () => {
 	const handed: OrchestratorEvent = {
 		type: "human.manage_agent",
 		agent: AGENT,
@@ -1019,14 +794,6 @@ describe("an agent the person hands over, or takes back", () => {
 		branch: "fix/login",
 		status: "idle",
 		request: "ログインの 500 を直して",
-	};
-	const taken: OrchestratorEvent = {
-		type: "human.unmanage_agent",
-		agent: AGENT,
-		ws: "web",
-		branch: "fix/login",
-		status: "working",
-		task: TASK,
 	};
 
 	it("says who and where it is, its link, what it was doing, and to adopt it", () => {
@@ -1041,18 +808,8 @@ describe("an agent the person hands over, or takes back", () => {
 		const [bound] = humanMessages({ ...handed, task: TASK } as never);
 		expect(bound).toContain("%7「ログイン修正」 に紐づいています");
 		expect(bound).toContain("そのタスクのまま進めるか");
-	});
-
-	it("tells it to let go of one taken back: not to resume it, and to unbind its task", () => {
-		const [text] = humanMessages(taken as never);
-		expect(text).toContain(
-			"マスターがエージェント agent=a1b2c3d4 (API fix, ws=web, branch=fix/login) をあなたの管理から外しました。マスターが自分で進めます。",
-		);
-		expect(text).toContain(`devhub:agent/${AGENT.id}`);
-		expect(text).toContain("再開もしないでください");
-		expect(text).toContain("devhub --tell task unbind 7 a1b2c3d4");
-		expect(eventLine(taken, 0)).toBe(
-			"[human.unmanage_agent] agent=a1b2c3d4 (API fix) ws=web %7「ログイン修正」 — マスターが管理から外しました",
+		expect(eventLine({ ...handed, task: TASK }, 0)).toBe(
+			"[human.manage_agent] agent=a1b2c3d4 (API fix) ws=web %7「ログイン修正」 — マスターが管理下に移しました",
 		);
 	});
 
@@ -1062,46 +819,26 @@ describe("an agent the person hands over, or takes back", () => {
 		expect(sent).toHaveLength(1);
 		expect(sent[0]).not.toContain("handle:");
 		dispatcher.setMode("saving");
-		dispatcher.dispatch(taken);
+		dispatcher.dispatch(handed);
 		expect(sent).toHaveLength(2);
-		expect(sent[1]).toContain("管理から外しました");
+		expect(sent[1]).toContain("管理下に移しました");
 	});
 
-	it("while off: both go at once, as in full (what the person did)", () => {
+	it("while off: goes at once, as in full (what the person did)", () => {
 		const { dispatcher, sent } = world();
 		dispatcher.pause();
 		expect(dispatcher.dispatch(handed).fate).toBe("delivered");
-		expect(dispatcher.dispatch(taken).fate).toBe("delivered");
-		expect(sent).toHaveLength(2);
+		expect(sent).toHaveLength(1);
 		expect(sent[0]).toContain("管理下に移しました");
-		expect(sent[1]).toContain("管理から外しました");
 	});
 
-	it("with no orchestrator: one handed over has nobody, one taken back waits for one", () => {
+	it("with no orchestrator: has nobody, and waits for none", () => {
 		const running: { id?: string } = {};
 		const { dispatcher, sent } = world({ orchestrator: () => running.id });
 		expect(dispatcher.dispatch(handed).fate).toBe("dropped");
-		dispatcher.dispatch(taken);
-		expect(sent).toEqual([]);
-		running.id = ORCH;
-		dispatcher.flush();
-		expect(sent).toHaveLength(1);
-		expect(sent[0]).toContain("管理から外しました");
-	});
-
-	it("drops one taken back that was handed over again while it waited for an orchestrator", () => {
-		let managed = false;
-		const running: { id?: string } = {};
-		const { dispatcher, sent } = world({
-			orchestrator: () => running.id,
-			relevant: (event) => event.type !== "human.unmanage_agent" || !managed,
-		});
-		const entry = dispatcher.dispatch(taken);
-		managed = true;
 		running.id = ORCH;
 		dispatcher.flush();
 		expect(sent).toEqual([]);
-		expect(entry.fate).toBe("dropped-stale");
 	});
 });
 
@@ -1115,7 +852,9 @@ describe("the router's own deliveries", () => {
 				init_prompt: undefined,
 				events: ["*"],
 			}),
-			deliver: (_agent, text) => raw.push(text),
+			deliver: (_agent, text) => {
+				raw.push(text);
+			},
 		});
 		dispatcher.dispatch({ type: "custom.x", text: "y" });
 		dispatcher.dispatch({
@@ -1131,40 +870,5 @@ describe("the router's own deliveries", () => {
 		expect(batch).toBe(
 			"[custom.x] — スクリプトか別のツールが送った知らせ (custom.x): y",
 		);
-	});
-});
-
-describe("the sweep's enqueue (Issue #48)", () => {
-	it("puts a line said before into the queue again, and sends it once", () => {
-		const standing = [needsActionTask()];
-		const run = world({ standing: () => standing });
-		run.dispatcher.flush();
-		expect(run.sent).toHaveLength(1);
-		// Said: the standing line is not due again by itself.
-		run.dispatcher.flush();
-		expect(run.sent).toHaveLength(1);
-		// The sweep finds the task 放置 and enqueues its line.
-		expect(run.dispatcher.enqueue(standing)).toBe(1);
-		expect(run.sent).toHaveLength(2);
-		expect(run.sent[1]).toContain("[gate.check]");
-		// Not doubled by the standing line.
-		run.dispatcher.flush();
-		expect(run.sent).toHaveLength(2);
-	});
-
-	it("holds the line while off, in the queue (確認待ち), and never drops it", () => {
-		const run = world({ mode: "off" });
-		expect(run.dispatcher.enqueue([needsActionTask()])).toBe(1);
-		expect(run.sent).toHaveLength(0);
-		expect(run.dispatcher.queued().map((event) => event.type)).toEqual([
-			"gate.check",
-		]);
-	});
-
-	it("merges a second enqueue of the same subject into the line waiting", () => {
-		const run = world({ mode: "off" });
-		run.dispatcher.enqueue([needsActionTask()]);
-		expect(run.dispatcher.enqueue([needsActionTask()])).toBe(0);
-		expect(run.dispatcher.queued()).toHaveLength(1);
 	});
 });

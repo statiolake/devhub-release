@@ -1687,6 +1687,11 @@ async function main() {
       "the write in the container",
       () => readFileSync(inside, "utf8") === "27.0.0.1 localhost api\n",
     );
+    // The file is written before the page hears that it was: until then
+    // its message is still the reload's.
+    await until("the write said", async () =>
+      (await message()).endsWith(" written"),
+    );
     assert.match(
       await message(),
       /^"container:\/etc\/hosts" 1L, 23B written$/u,
@@ -4438,7 +4443,9 @@ async function main() {
       assert.equal(fakeHost.tokenNamed.at(-1), String(fakeHost.tokenIds - 1));
       await until("the readonly variable drawn again", async () => {
         const now = await probe(`tokenColor(1, "ab")`);
-        return now !== null && hex(now) === `#${String(rule("variable.readonly"))}`;
+        return (
+          now !== null && hex(now) === `#${String(rule("variable.readonly"))}`
+        );
       });
       await noLeak("LS12");
     } finally {

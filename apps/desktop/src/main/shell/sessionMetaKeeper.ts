@@ -20,7 +20,10 @@
  */
 
 import { NO_META, withMeta, type AgentMeta } from "../../model/agentMeta.js";
-import type { SessionNameKind } from "../../model/sessionNames.js";
+import {
+	isFollowedKind,
+	type SessionNameKind,
+} from "../../model/sessionNames.js";
 import { modelOverride } from "../../model/agentModel.js";
 import { resumedSession } from "../agent/conversation/resume.js";
 import type { SessionMetaFile } from "../agent/conversation/sessionMetaFile.js";
@@ -87,7 +90,7 @@ export class SessionMetaKeeper {
 	}
 
 	/** The model `agent` was given over its profile's own, if it was given one. */
-	modelOf(agent: KeptAgent): string | undefined {
+	modelOf(agent: Pick<KeptAgent, "profile">): string | undefined {
 		if (agent.profile.kind !== "claude") return undefined;
 		return modelOverride(
 			agent.profile.args,
@@ -317,9 +320,7 @@ export class SessionMetaKeeper {
 }
 
 function cliKind(kind: string): SessionNameKind | undefined {
-	return kind === "claude" || kind === "codex" || kind === "opencode"
-		? kind
-		: undefined;
+	return isFollowedKind(kind) ? kind : undefined;
 }
 
 /** What the sweep compares to tell an Agent's pairs or name changed. */

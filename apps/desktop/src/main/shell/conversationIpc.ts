@@ -418,6 +418,8 @@ export function registerConversationIpc(
 				return conversation.sendPendingNow(request.pending);
 			case "cancel-limit-resume":
 				return conversation.cancelLimitResume();
+			case "follow-again":
+				return conversation.followAgain();
 			default:
 				return conversation.command(request);
 		}
@@ -451,7 +453,8 @@ function requestFrom(wire: unknown):
 			readonly which: SettingName;
 			readonly id: string;
 	  }
-	| { readonly kind: "cancel-limit-resume" } {
+	| { readonly kind: "cancel-limit-resume" }
+	| { readonly kind: "follow-again" } {
 	const command = wire as ConversationCommandWire;
 	switch (command?.kind) {
 		case "send":
@@ -493,6 +496,8 @@ function requestFrom(wire: unknown):
 			return { kind: "interrupt" };
 		case "cancel-limit-resume":
 			return { kind: "cancel-limit-resume" };
+		case "follow-again":
+			return { kind: "follow-again" };
 		case "stop-task":
 			if (typeof command.task !== "string") break;
 			return { kind: "stop-task", task: command.task };

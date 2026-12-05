@@ -24,11 +24,13 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { reapHostGroups, spawnHostGroup } from "./hostGroups.testKit.js";
 import {
+	chmodSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
 	rmSync,
+	statSync,
 	truncateSync,
 	utimesSync,
 	writeFileSync,
@@ -41,6 +43,7 @@ import type { Runtime } from "../../runtime/runtime.js";
 import { agentStateDirectory, hostSessionCommand } from "./hostCommand.js";
 import { HostLink, HostLinkFailure, type JournalLine } from "./hostLink.js";
 import { ORCHESTRATOR_CHARTER } from "../../orchestrator/orchestratorCharter.js";
+import type { SecretLocations } from "../../secrets/secretLaunch.js";
 
 /** The gitignored scratch root; never the OS temp directory. */
 const SCRATCH_ROOT = fileURLToPath(
@@ -79,10 +82,17 @@ function stateDirectory(): string {
 function startHost(
 	directory: string,
 	cli: readonly string[] = ["/bin/sh", FAKE_AGENT],
+	secrets: SecretLocations = {},
 ): ChildProcess {
 	const [file = "", ...args] = cli;
-	const command = hostSessionCommand(directory, { file, args, env: {} });
-	const host = spawnHostGroup(command.file, command.args, {});
+	const command = hostSessionCommand(
+		directory,
+		{ file, args, env: {} },
+		secrets,
+	);
+	const host = spawnHostGroup(command.file, command.args, {
+		env: { ...process.env, ...command.env },
+	});
 	return host;
 }
 
@@ -284,6 +294,190 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			expect(replay[0]?.line).toBe('{"type":"hello","argc":0}');
 			expect(replay[200]?.line).toBe('{"seq":200}');
 		}, 30_000);
+
+		it("reads the CLI's secrets where they are before each start, so a restart takes the one put there since", async () => {
+			const directory = stateDirectory();
+			const key = join(directory, "..", "key");
+			writeFileSync(key, "sk-first\n", { mode: 0o600 });
+			const cli = [
+				"/bin/sh",
+				"-c",
+				'printf \'{"key":"%s","reader":"%s"}\\n\' "$K" "${DEVHUB_SECRET_READER-gone}"; exec cat >/dev/null',
+			];
+			startHost(directory, cli, { K: { kind: "file", path: key } });
+			const link = new HostLink(make(), directory, TEST_POLL);
+			const lines = link.lines(0, new CancellationToken());
+			const [first] = await readUntil(lines, (seen) => seen.length === 1);
+			// The CLI has the key, and not where the host found it.
+			expect(first?.line).toBe('{"key":"sk-first","reader":"gone"}');
+			writeFileSync(key, "sk-second\n", { mode: 0o600 });
+			await link.restart({ file: "/bin/sh", args: cli.slice(1) }, [
+				'{"mark":"here"}',
+			]);
+			const restarted = await readUntil(lines, (seen) => seen.length === 2);
+			expect(restarted.map((each) => each.line)).toEqual([
+				'{"mark":"here"}',
+				'{"key":"sk-second","reader":"gone"}',
+			]);
+			// None of the host's own files says it (`out` is the CLI's, which
+			// printed it here): they hold where, not what.
+			for (const name of ["err", "again"]) {
+				const path = join(directory, name);
+				if (existsSync(path))
+					expect(readFileSync(path, "utf8")).not.toContain("sk-");
+			}
+		}, 20_000);
+
+		it("says, at a restart, a secret it can no longer read, in DevHub's words, and does not start the CLI", async () => {
+			const directory = stateDirectory();
+			const key = join(directory, "..", "key");
+			writeFileSync(key, "sk-first\n", { mode: 0o600 });
+			const cli = [
+				"/bin/sh",
+				"-c",
+				'printf \'{"started":"yes"}\\n\'; exec cat >/dev/null',
+			];
+			startHost(directory, cli, { K: { kind: "file", path: key } });
+			const link = new HostLink(make(), directory, TEST_POLL);
+			const lines = link.lines(0, new CancellationToken());
+			await readUntil(lines, (seen) => seen.length === 1);
+			// Readable by others now: the reader's rule refuses it.
+			chmodSync(key, 0o644);
+			await link.restart({ file: "/bin/sh", args: cli.slice(1) }, [
+				'{"mark":"here"}',
+			]);
+			const rest = await readAll(lines);
+			expect(rest.map((each) => each.line)).toEqual(['{"mark":"here"}']);
+			const ending = await link.ending();
+			expect(ending.stderrTail).toContain("DevHub could not read K from");
+			expect(ending.stderrTail).toContain(
+				"it is not a 0600 file of this login's own, so it did not start the command",
+			);
+		}, 20_000);
+
+		it("starts its CLI, and starts it again, under the login's umask, not its own", async () => {
+			const directory = stateDirectory();
+			const cli = [
+				"/bin/sh",
+				"-c",
+				'printf \'{"umask":"%s","var":"%s"}\\n\' "$(umask)" "${DEVHUB_CLI_UMASK-gone}"; exec cat >/dev/null',
+			];
+			const command = hostSessionCommand(directory, {
+				file: cli[0]!,
+				args: cli.slice(1),
+				env: {},
+			});
+			spawnHostGroup(
+				"/bin/sh",
+				["-c", 'umask 027; exec "$0" "$@"', command.file, ...command.args],
+				{},
+			);
+			const link = new HostLink(make(), directory, TEST_POLL);
+			const lines = link.lines(0, new CancellationToken());
+			const [first] = await readUntil(lines, (seen) => seen.length === 1);
+			expect(first?.line).toBe('{"umask":"0027","var":"gone"}');
+			await link.restart({ file: "/bin/sh", args: cli.slice(1) }, [
+				'{"mark":"here"}',
+			]);
+			const restarted = await readUntil(lines, (seen) => seen.length === 2);
+			expect(restarted[1]?.line).toBe('{"umask":"0027","var":"gone"}');
+			// The host's own files are still its own.
+			expect(statSync(join(directory, "out")).mode & 0o777).toBe(0o600);
+		}, 20_000);
+
+		it("keeps its directory 0700 and its journal, its log and what was written 0600", async () => {
+			const directory = stateDirectory();
+			chmodSync(directory, 0o755);
+			startHost(directory);
+			const link = new HostLink(make(), directory, TEST_POLL);
+			const lines = link.lines(0, new CancellationToken());
+			await readUntil(lines, (seen) => seen.length === 1);
+			await link.write('{"to":"the first"}', 0);
+			await readUntil(lines, (seen) => seen.length === 1);
+			const mode = (path: string) => statSync(path).mode & 0o777;
+			expect(mode(directory)).toBe(0o700);
+			for (const name of ["out", "err", "in.log"])
+				expect(mode(join(directory, name))).toBe(0o600);
+		}, 20_000);
+
+		it("says it follows from an offset once tail has given the newline before it, before any new line", async () => {
+			const directory = stateDirectory();
+			startHost(directory);
+			const link = new HostLink(make(), directory, TEST_POLL);
+			const firstCancel = new CancellationToken();
+			let fromTheTop = 0;
+			const first = await readUntil(
+				link.lines(0, firstCancel, () => (fromTheTop += 1)),
+				(seen) => seen.length === 1,
+			);
+			firstCancel.cancel();
+			// From 0 there is no byte before: the first line says it instead.
+			expect(fromTheTop).toBe(0);
+
+			const cancel = new CancellationToken();
+			let followed = 0;
+			const lines = link.lines(first[0]!.offset, cancel, () => (followed += 1));
+			const next = lines.next();
+			const until = Date.now() + 10_000;
+			while (followed === 0 && Date.now() < until)
+				await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(followed).toBe(1);
+			// The newline is not a line: the next one is what the agent says next.
+			await link.write('{"after":"follow"}', first[0]!.offset);
+			expect((await next).value?.line).toBe('{"echo":{"after":"follow"}}');
+			cancel.cancel();
+			await lines.return(undefined);
+		}, 20_000);
+
+		it("reads an over host's journal to its end without saying it follows it", async () => {
+			const directory = stateDirectory();
+			startHost(directory);
+			const link = new HostLink(make(), directory, TEST_POLL);
+			const firstCancel = new CancellationToken();
+			const first = await readUntil(
+				link.lines(0, firstCancel),
+				(seen) => seen.length === 1,
+			);
+			firstCancel.cancel();
+			await link.write('{"before":"exit"}', first[0]!.offset);
+			await link.write('{"fake":"exit","code":3}', first[0]!.offset);
+			const until = Date.now() + 10_000;
+			while (
+				(await link.ending().then(
+					() => false,
+					() => true,
+				)) &&
+				Date.now() < until
+			)
+				await new Promise((resolve) => setTimeout(resolve, 20));
+			let followed = 0;
+			const rest = await readAll(
+				link.lines(first[0]!.offset, new CancellationToken(), () => {
+					followed += 1;
+				}),
+			);
+			expect(rest.map((entry) => entry.line)).toEqual([
+				'{"echo":{"before":"exit"}}',
+			]);
+			expect(followed).toBe(0);
+		}, 20_000);
+
+		it("fails visibly on an offset that is not where a line ends", async () => {
+			const directory = stateDirectory();
+			startHost(directory);
+			const link = new HostLink(make(), directory, TEST_POLL);
+			const firstCancel = new CancellationToken();
+			const first = await readUntil(
+				link.lines(0, firstCancel),
+				(seen) => seen.length === 1,
+			);
+			firstCancel.cancel();
+			const failure = await failureOf(
+				readAll(link.lines(first[0]!.offset - 1, new CancellationToken())),
+			);
+			expect(failure.code).toBe("journal_truncated");
+			expect(failure.message).toContain("does not end a line");
+		}, 20_000);
 
 		it("starts the CLI again as the whole argv it is given, the mark in the journal between the two", async () => {
 			const directory = stateDirectory();

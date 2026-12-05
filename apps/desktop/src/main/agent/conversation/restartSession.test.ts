@@ -101,9 +101,12 @@ describe("Restart session through a real host", () => {
 			args: [FAKE_AGENT],
 			env: new Map<string, string>(),
 		} as const;
-		const command = hostSessionCommand(directory, guiAgentCli(profile));
+		const command = hostSessionCommand(
+			directory,
+			guiAgentCli(profile, { env: {} }),
+		);
 		const hosted = (link: HostLink) =>
-			hostOn(link, (session) => guiAgentCli(profile, session));
+			hostOn(link, (session) => guiAgentCli(profile, { env: {} }, session));
 		spawnHostGroup(command.file, command.args, {
 			env: {
 				...process.env,
@@ -185,5 +188,60 @@ describe("Restart session through a real host", () => {
 		expect(again.reading().transcript).toEqual(live);
 		expect(await link.sentLog()).toHaveLength(written);
 		await again.stop();
+	}, 30_000);
+
+	it("starts nothing when the profile is refused at the restart, says why, and the CLI that runs goes on", async () => {
+		mkdirSync(SCRATCH_ROOT, { recursive: true });
+		const home = mkdtempSync(join(SCRATCH_ROOT, "devhub-restart-"));
+		scratch.push(home);
+		const directory = agentStateDirectory(
+			home,
+			"0123456789ab",
+			"00000000-0000-4000-8000-0000000000e6",
+		);
+		mkdirSync(directory, { recursive: true });
+		const profile = {
+			kind: "claude",
+			command: "/bin/sh",
+			args: [FAKE_AGENT],
+		} as const;
+		const command = hostSessionCommand(
+			directory,
+			guiAgentCli(profile, { env: {} }),
+		);
+		spawnHostGroup(command.file, command.args, {
+			env: {
+				...process.env,
+				FAKE_AGENT_SCRIPT: join(FIXTURES, "claude-restart.first.ndjson"),
+			},
+		});
+		// As main's restart is when `profileProcess` refuses the profile now.
+		const refusal =
+			"The profile Claude gives a key as plain text (env OPENAI_API_KEY), so DevHub will not start it.";
+		const conversation = new AgentConversation(
+			hostOn(new HostLink(new LocalRuntime(), directory), () =>
+				Promise.reject(new Error(refusal)),
+			),
+			new ClaudeAdapter("boot-a"),
+			() => undefined,
+			resumeOff(),
+		);
+		conversation.start();
+		await until(conversation, idle);
+		await expect(conversation.restart()).rejects.toThrow(refusal);
+		expect(lines(conversation.reading().transcript)).not.toContain(
+			`-- ${RESTARTED}`,
+		);
+		await conversation.command({
+			kind: "send",
+			images: [],
+			text: "Say one",
+			origin: "person",
+		});
+		await until(
+			conversation,
+			(transcript) => idle(transcript) && lines(transcript).includes("< One."),
+		);
+		await conversation.stop();
 	}, 30_000);
 });

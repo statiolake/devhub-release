@@ -16,6 +16,7 @@
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { ConfiguredAgentProfile } from "../../model/config.js";
+import { agentProfileId } from "../../model/domain.js";
 import type { ApiBilled, SessionOwner } from "../../model/tokenReport.js";
 import type { TokenCli } from "../../model/tokenTranscripts.js";
 import type { TokenQueryWire, TokenReportWire } from "../../ipc/tokenUsage.js";
@@ -67,10 +68,13 @@ export interface TokenUsage {
 }
 
 const sessionProfile = (profile: ConfiguredAgentProfile): SessionProfile => ({
+	id: agentProfileId(profile.id),
 	kind: profile.kind,
 	command: profile.command,
 	args: profile.args,
 	env: new Map(Object.entries(profile.env)),
+	displayName: profile.display_name,
+	secrets: new Map(Object.entries(profile.secrets ?? {})),
 });
 
 export function startTokenUsage(ports: TokenUsagePorts): TokenUsage {

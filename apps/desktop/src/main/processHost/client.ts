@@ -44,6 +44,7 @@ import {
 	type ChildRequest,
 	type ChildRun,
 	type ChildRunner,
+	type OnOutput,
 } from "../terminal/childRun.js";
 import {
 	streamTransferOf,
@@ -115,7 +116,7 @@ function plainEnv(
 
 interface Pending {
 	readonly settle: (outcome: ChildOutcome) => void;
-	readonly onOutput: ((chunk: Uint8Array) => void) | undefined;
+	readonly onOutput: OnOutput | undefined;
 }
 
 interface Streaming {
@@ -169,7 +170,7 @@ export function processHostRunner(
 			if (run === undefined) return;
 			switch (message.type) {
 				case "output":
-					run.onOutput?.(message.chunk);
+					run.onOutput?.(message.chunk, message.stream);
 					return;
 				case "ended":
 					pending.delete(message.id);

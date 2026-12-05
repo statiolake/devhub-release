@@ -23,6 +23,14 @@ function stalled(task: number): OrchestratorEvent {
 		type: "task.notice",
 		task: { id: task, title: `t${String(task)}` },
 		text: "メンバーを付けて進める",
+		conditions: [
+			{
+				subject: `task ${String(task)}`,
+				kind: "start_member",
+				marks: "none",
+				text: "メンバーを付けて進める",
+			},
+		],
 	};
 }
 
@@ -51,7 +59,9 @@ function pool(options: { start?: () => Promise<string>; summary?: string }) {
 			Promise.resolve({ over: true, text: options.summary ?? "決めた" }),
 		close: () => undefined,
 		needsSession: () => undefined,
-		deliver: (_id, text) => routed.push(text),
+		deliver: (_id, text) => {
+			routed.push(text);
+		},
 		setTimer: (_ms, run) => {
 			run();
 			return { cancel: () => undefined };
@@ -82,7 +92,7 @@ describe("what reaches the router with every delivery a fork", () => {
 				subject: { kind: "plan", node: "g5", key: "gate checks" },
 				breach: { clause: "check_due", detail: "満たされていますか？" },
 				lines: ["gate=5 「Bob の承認」 by human: Bob"],
-				resendMs: 30 * 60_000,
+				conditions: [],
 			} as OrchestratorEvent),
 		);
 		expect(run.started.map((one) => one.purpose)).toEqual([

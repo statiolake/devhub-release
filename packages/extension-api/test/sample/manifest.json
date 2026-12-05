@@ -2,7 +2,7 @@
   "name": "sample",
   "title": "Sample",
   "version": "1.0.0",
-  "apiVersion": 1,
+  "apiVersion": 2,
   "activation": ["page", "command", "language:rust"],
   "command": {
     "part": "ui",
@@ -67,6 +67,7 @@
   "settings": {
     "interval": {
       "type": "integer",
+      "scope": "workspace",
       "default": 5000,
       "description": "Poll while shown, ms"
     }

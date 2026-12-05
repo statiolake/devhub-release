@@ -838,6 +838,29 @@ export class ContainerToolchains {
 		this.#dockerProgram = options.docker ?? "docker";
 	}
 
+	static #keyOf(request: ContainerToolchainRequest): string {
+		return [
+			request.machine.id,
+			request.folder,
+			JSON.stringify(request.attachment.ref),
+			request.attachment.user ?? "",
+		].join("\0");
+	}
+
+	/**
+	 * The toolchain for this attachment if one is open now and current;
+	 * `undefined` otherwise. Nothing is started, reconnected or asked: for a
+	 * look that must not open a container (`settings`, where a program is).
+	 */
+	async held(
+		request: ContainerToolchainRequest,
+	): Promise<ContainerToolchain | undefined> {
+		const held = this.#entries.get(ContainerToolchains.#keyOf(request));
+		if (held === undefined) return undefined;
+		const current = await held.catch(() => undefined);
+		return current === undefined || current.superseded ? undefined : current;
+	}
+
 	/**
 	 * Told each time opening a toolchain ran `docker start` on its
 	 * container, so the attachment can remember the id DevHub started
@@ -855,12 +878,7 @@ export class ContainerToolchains {
 	async toolchainFor(
 		request: ContainerToolchainRequest,
 	): Promise<ContainerToolchain> {
-		const key = [
-			request.machine.id,
-			request.folder,
-			JSON.stringify(request.attachment.ref),
-			request.attachment.user ?? "",
-		].join("\0");
+		const key = ContainerToolchains.#keyOf(request);
 		for (;;) {
 			const held = this.#entries.get(key);
 			if (held === undefined) break;

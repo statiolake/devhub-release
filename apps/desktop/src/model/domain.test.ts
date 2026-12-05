@@ -564,7 +564,7 @@ describe("what Restart Session is for an Agent", () => {
     for (const [code, why] of [
       ["conversation_host_lost", /cannot reach the host/],
       ["conversation_protocol_mismatch", /would stop there again/],
-      ["conversation_failed", /failure of its own/],
+      ["conversation_failed", /Retry following it/],
     ] as const) {
       const restart = agentRestart(gui(code));
       expect(restart.kind).toBe("refused");

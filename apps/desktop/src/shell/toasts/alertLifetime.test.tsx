@@ -70,6 +70,7 @@ function mount() {
     reportNoticeRetired: () => Promise.resolve(),
     reportToastsSize: () => undefined,
     retryApp: () => undefined,
+    conditionAction: () => undefined,
     reportListening: () => undefined,
     openSettings: () => Promise.resolve(),
     raiseFailure: (error: AppError) => {

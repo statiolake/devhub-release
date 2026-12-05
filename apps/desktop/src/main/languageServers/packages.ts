@@ -14,6 +14,9 @@
  *    here on DevHub's Python for the place, wheels only (`pip.ts`). Its bins are
  *    resolved and written into `devhub-package.json` beside them, last: the
  *    directory with it is an install. Once per package, version and target.
+ *    A golang package is the exception: it is built on the place itself,
+ *    with the place's own `go` (`golang.ts`), once per place, package,
+ *    version and target, and step 4's delivery does not apply.
  * 4. A place other than this machine is given the tree as one gzipped tar
  *    at `~/.devhub-server/language-servers/<sha256>/` (`deliverArchive`),
  *    once per place per digest. This machine runs it where it is.
@@ -56,6 +59,14 @@ import {
 } from "./fetch.js";
 import { LocalRuntime } from "../runtime/local.js";
 import { pipInstall, pythonBin } from "./pip.js";
+import {
+	builtManifest,
+	goBuild,
+	goDiscard,
+	goFinish,
+	golangBins,
+	type GolangPlan,
+} from "./golang.js";
 import { Pythons } from "./python.js";
 import { PackageLock, type LockedArtifact } from "./lock.js";
 import { npmArtifacts, npmBin, npmInstall, type NpmProgram } from "./npm.js";
@@ -97,7 +108,10 @@ export interface InstalledPackage {
 	/** The mason-registry release whose recipe installed it. */
 	readonly registry: string;
 	readonly bins: Readonly<Record<string, PackageBin>>;
-	/** This machine's copy. */
+	/**
+	 * This machine's copy; for a golang package, the directory on the place
+	 * it was built on (`LanguageServerPackages.build`).
+	 */
 	readonly directory: string;
 }
 
@@ -122,7 +136,13 @@ export interface LanguageServerPackagesOptions {
 /** The place a server runs on, as far as packages are concerned. */
 export type PackagePlace = Pick<
 	ToolchainRuntime,
-	"id" | "where" | "home" | "exec" | "nodeProgram"
+	| "id"
+	| "where"
+	| "home"
+	| "exec"
+	| "nodeProgram"
+	| "environment"
+	| "resolveProgram"
 >;
 
 export class LanguageServerPackages {
@@ -133,6 +153,10 @@ export class LanguageServerPackages {
 	readonly #local: PackagePlace;
 	readonly #targets = new WeakMap<PackagePlace, Promise<PlaceTarget>>();
 	readonly #installs = new Map<string, Promise<InstalledPackage>>();
+	readonly #builds = new WeakMap<
+		PackagePlace,
+		Map<string, Promise<InstalledPackage>>
+	>();
 	readonly #archives = new Map<
 		string,
 		Promise<{ sha256: string; tgz: Uint8Array }>
@@ -195,7 +219,7 @@ export class LanguageServerPackages {
 			disable: [...server.disable],
 			// The settings tree's alone (decision 24), as `languageServersWire`.
 			settings: {},
-			initOptions: server.initOptions,
+			initOptions: {},
 			...(server.initOptionsSection === undefined
 				? {}
 				: { initOptionsSection: server.initOptionsSection }),
@@ -214,13 +238,18 @@ export class LanguageServerPackages {
 	async #resolve(
 		server: LanguageServerConfig & { readonly package: string },
 		place: PackagePlace,
-	): Promise<Pick<LspServerConfigWire, "command" | "env">> {
+	): Promise<Pick<LspServerConfigWire, "command" | "env" | "delivered">> {
 		const registry = await this.registry();
 		const spec = registry.get(server.package);
 		const version = server.version ?? this.#lock.get(server.package)?.version;
 		const target = await this.target(place);
 		const plan = planPackage(spec, version, target);
-		const installed = await this.install(plan, target, registry.tag);
+		// A golang package is built where it runs; any other is installed
+		// here and delivered.
+		const installed =
+			plan.kind === "golang"
+				? await this.build(plan, place, registry.tag)
+				: await this.install(plan, target, registry.tag);
 		const words =
 			server.command.length > 0 ? server.command : onlyBin(installed);
 		const [program = "", ...rest] = words;
@@ -231,15 +260,18 @@ export class LanguageServerPackages {
 			);
 		}
 		const directory =
-			place.id === "local"
+			place.id === "local" || plan.kind === "golang"
 				? installed.directory
 				: (await this.deliver(installed, place)).directory;
 		const file = posix.join(directory, bin.path);
+		// The words before `rest` are DevHub's own, installed and delivered
+		// by it (`delivered`); the server's arguments are not.
 		if (bin.python === true)
 			return {
 				command: [await this.pythons.on(place, target), "-I", file, ...rest],
+				delivered: 3,
 			};
-		if (!bin.node) return { command: [file, ...rest] };
+		if (!bin.node) return { command: [file, ...rest], delivered: 1 };
 		const node: NodeProgram = await place.nodeProgram();
 		if (node.kind === "unavailable") {
 			throw new Error(
@@ -248,6 +280,7 @@ export class LanguageServerPackages {
 		}
 		return {
 			command: [node.path, file, ...rest],
+			delivered: 2,
 			...(Object.keys(node.environment).length === 0
 				? {}
 				: { env: { ...node.environment } }),
@@ -260,6 +293,7 @@ export class LanguageServerPackages {
 		place: PlaceTarget,
 		registry: string,
 	): Promise<InstalledPackage> {
+		if (plan.kind === "golang") return this.build(plan, this.#local, registry);
 		const key = `${plan.package}@${plan.version}/${plan.target}`;
 		let known = this.#installs.get(key);
 		if (known === undefined) {
@@ -337,7 +371,7 @@ export class LanguageServerPackages {
 					here,
 					join(this.#options.root, "pip-cache"),
 				);
-			} else {
+			} else if (plan.kind === "npm") {
 				const npm = await this.#options.npm();
 				const skipped = await npmInstall(
 					npm,
@@ -351,6 +385,8 @@ export class LanguageServerPackages {
 						`${said}: npm did not run ${script}: DevHub runs no package's script`,
 					);
 				artifacts = npmArtifacts(staging);
+			} else {
+				throw new Error(`a ${plan.kind} package is not installed here`);
 			}
 			this.#lock.verifyAndRecord(
 				plan.package,
@@ -382,6 +418,101 @@ export class LanguageServerPackages {
 			return { ...record, directory };
 		} catch (failure: unknown) {
 			await rm(staging, { recursive: true, force: true });
+			if (failure instanceof PackageRefused) throw failure;
+			throw new Error(
+				`${said}: ${failure instanceof Error ? failure.message : String(failure)}`,
+			);
+		}
+	}
+
+	/**
+	 * A golang package built on `place` with its own `go` (`golang.ts`),
+	 * once per place, package, version and target: here under
+	 * `<root>/packages/`, elsewhere under
+	 * `~/.devhub-server/language-servers/packages/`, Go's state beside it.
+	 */
+	build(
+		plan: GolangPlan,
+		place: PackagePlace,
+		registry: string,
+	): Promise<InstalledPackage> {
+		let byPlace = this.#builds.get(place);
+		if (byPlace === undefined) {
+			byPlace = new Map();
+			this.#builds.set(place, byPlace);
+		}
+		const key = `${plan.package}@${plan.version}/${plan.target}`;
+		let known = byPlace.get(key);
+		if (known === undefined) {
+			known = this.#build(plan, place, registry);
+			const builds = byPlace;
+			builds.set(key, known);
+			known.catch(() => builds.delete(key));
+		}
+		return known;
+	}
+
+	async #build(
+		plan: GolangPlan,
+		place: PackagePlace,
+		registry: string,
+	): Promise<InstalledPackage> {
+		const said = `${plan.package} ${plan.version} (${plan.target})`;
+		try {
+			const here = place.id === "local";
+			const base = here
+				? this.#options.root
+				: posix.join(await place.home(), LANGUAGE_SERVERS_DIRECTORY);
+			const directory = here
+				? this.#directory(plan)
+				: posix.join(base, "packages", plan.package, plan.version, plan.target);
+			const bins = golangBins(plan);
+			const kept = await builtManifest(place, directory, PACKAGE_MANIFEST);
+			if (kept !== undefined)
+				return {
+					...(JSON.parse(kept) as Omit<InstalledPackage, "directory">),
+					bins,
+					directory,
+				};
+			const built = await goBuild(
+				place,
+				plan,
+				{ directory, go: posix.join(base, "go") },
+				bins,
+			);
+			const record: Omit<InstalledPackage, "directory"> = {
+				package: plan.package,
+				version: plan.version,
+				target: plan.target,
+				registry,
+				bins,
+			};
+			try {
+				this.#lock.verifyAndRecord(
+					plan.package,
+					plan.version,
+					plan.source.replace(/@[^@]*$/u, ""),
+					plan.target,
+					built.artifacts,
+					registry,
+					this.#options.now(),
+				);
+				await goFinish(
+					place,
+					built,
+					directory,
+					PACKAGE_MANIFEST,
+					`${JSON.stringify(record, null, 2)}\n`,
+				);
+			} catch (failure: unknown) {
+				await goDiscard(place, built);
+				throw failure;
+			}
+			this.#options.log(
+				`built ${said}${place.where} from ${plan.source} with ${built.goVersion || "its go"} (mason-registry ${registry})`,
+			);
+			return { ...record, directory };
+		} catch (failure: unknown) {
 			if (failure instanceof PackageRefused) throw failure;
 			throw new Error(
 				`${said}: ${failure instanceof Error ? failure.message : String(failure)}`,

@@ -1,9 +1,17 @@
 import { GRANT_HEAD } from "../../../model/orchestratorPermissions.js";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import type { SettingsProblem } from "../../../model/settingsProblems.js";
+import type { TreeRules } from "../../../model/workspaceSettings.js";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { ANSWER_SPREAD, answerAbout } from "../../orchestrator/events.js";
 import type { StartCommand } from "../../../model/tasks.js";
 import type { SessionContext } from "../../orchestrator/sessionContext.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DecisionLog } from "../../orchestrator/decisions.js";
 import { COMMANDS } from "../../../model/commands.js";
 import { parseControlRequest } from "../protocol.js";
@@ -47,8 +55,8 @@ import {
 	type WorkspaceOpener,
 } from "./service.js";
 import { TaskStore } from "../../orchestrator/taskStore.js";
+import { taskStandings } from "../../../model/standing.js";
 import type { StartModel } from "../../../model/agentModel.js";
-import { kindKey } from "../../../model/escalations.js";
 import type { UsageReport } from "../../shell/usageLimits.js";
 import type {
 	TokenQueryWire,
@@ -67,6 +75,20 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AttachmentFile } from "../../orchestrator/attachments.js";
+
+import type { LiveTaskAgent } from "../../../model/tasks.js";
+/** `observeWork`, with every Agent open the ones it is given. */
+function observeAll(
+	service: {
+		observeWork(
+			live: readonly LiveTaskAgent[],
+			open: ReadonlySet<string>,
+		): void;
+	},
+	live: readonly LiveTaskAgent[],
+): void {
+	service.observeWork(live, new Set(live.map((one) => one.agentId)));
+}
 
 /** A body that stands on its own as far as the command line checks. */
 const BRIEF =
@@ -176,6 +198,7 @@ class FakeConversation implements TellConversation {
 			usage: undefined,
 			durationMs: undefined,
 			limit: undefined,
+			answers: [],
 		},
 	];
 	entries() {
@@ -311,6 +334,9 @@ class FakePorts implements TellPorts {
 					workspaceLabel: space.name,
 					status: one.status,
 					stopping: one.controlState !== "running",
+					presentation: one.presentation,
+					managed: one.managed,
+					...(one.kind === undefined ? {} : { kind: one.kind }),
 				})),
 			),
 		gateRule: () => this.gateRuleOn,
@@ -370,9 +396,8 @@ class FakePorts implements TellPorts {
 		},
 		placementProblem: (request) => this.service.placementProblem(request),
 		setPriorityOrder: (order) => this.service.setPriorityOrder(order),
-		instructMember: (task, text) => {
-			this.service.instructMember(task, text);
-		},
+		instructMember: (task, text) => this.service.instructMember(task, text),
+		taskHeldBy: (agentId) => this.service.taskHeldBy(agentId),
 		waitGate: (id, note) =>
 			this.service.gateWire(this.service.waitGate(id, note)),
 		linkPull: (id, pull) =>
@@ -401,7 +426,7 @@ class FakePorts implements TellPorts {
 				? undefined
 				: { ...found, task: this.service.taskWire(found.task) };
 		},
-		escalations: () => this.service.escalations().map(escalationWire),
+		escalations: () => this.service.board(),
 		raise: (request) => {
 			this.attached.push(request.attachments ?? []);
 			return escalationWire(this.service.raise(request));
@@ -410,7 +435,7 @@ class FakePorts implements TellPorts {
 			escalationWire(this.service.editEscalation(id, change)),
 		withdraw: (id, note) => escalationWire(this.service.withdraw(id, note)),
 		forwardQuestion: (agentId, request, note) =>
-			escalationWire(this.service.forwardQuestion(agentId, request, note)),
+			this.service.forwardQuestion(agentId, request, note),
 		reraiseEscalation: (id, changes, raisedBy) =>
 			escalationWire(this.service.reraiseEscalation(id, changes, raisedBy)),
 		screen: (id, verdict) => escalationWire(this.service.screen(id, verdict)),
@@ -557,6 +582,21 @@ class FakePorts implements TellPorts {
 	settingsFile() {
 		return this.settingsPath;
 	}
+	/** `editor-settings.toml` beside it. */
+	editorSettingsPath = "/nonexistent/editor-settings.toml";
+	editorSettingsFile() {
+		return this.editorSettingsPath;
+	}
+	/** What the merge holds a file to (`settings check`): none declared unless a test says. */
+	rules: Omit<TreeRules, "trusted"> = { personOnly: [], declared: [] };
+	settingsRules() {
+		return this.rules;
+	}
+	/** `settings check --workspace`: what each Workspace's tree could not give. */
+	treeProblems = new Map<string, readonly SettingsProblem[]>();
+	workspaceSettingsProblems(workspace: string) {
+		return Promise.resolve(this.treeProblems.get(workspace) ?? []);
+	}
 	resetAgentName(agentId: string) {
 		this.calls.push(`reset-name ${agentId}`);
 		return Promise.resolve();
@@ -571,12 +611,12 @@ class FakePorts implements TellPorts {
 	orchestratorPurposeProfile(purpose: string) {
 		return this.purposeSetting[purpose];
 	}
-	setAgentManaged(agentId: string, managed: boolean) {
-		this.calls.push(`managed ${agentId} ${String(managed)}`);
+	manageAgent(agentId: string) {
+		this.calls.push(`managed ${agentId} true`);
 		this.spaces = this.spaces.map((space) => ({
 			...space,
 			agents: space.agents.map((one) =>
-				one.id === agentId ? { ...one, managed } : one,
+				one.id === agentId ? { ...one, managed: true } : one,
 			),
 		}));
 		return Promise.resolve();
@@ -608,10 +648,10 @@ class FakePorts implements TellPorts {
 		);
 		return Promise.resolve("w1");
 	}
-	setWorkspaceManaged(workspaceId: string, managed: boolean) {
-		this.calls.push(`workspace-managed ${workspaceId} ${String(managed)}`);
+	manageWorkspace(workspaceId: string) {
+		this.calls.push(`workspace-managed ${workspaceId} true`);
 		this.spaces = this.spaces.map((space) =>
-			space.id === workspaceId ? { ...space, managed } : space,
+			space.id === workspaceId ? { ...space, managed: true } : space,
 		);
 		return Promise.resolve();
 	}
@@ -1180,7 +1220,7 @@ describe("devhub --tell, in the app", () => {
 			{ verb: "workspace-open", path: "/src/a" },
 			callerFromOrigin(helper),
 		);
-		await ports.setAgentManaged("bbbb2222-0000", true);
+		await ports.manageAgent("bbbb2222-0000");
 		await service.run(
 			{ verb: "workspace-open", path: "/src/b" },
 			callerFromOrigin(helper),
@@ -1198,7 +1238,7 @@ describe("devhub --tell, in the app", () => {
 	it("makes every agent the orchestrator's side starts the orchestrator's, and the person's own theirs", async () => {
 		const { service, ports } = setup();
 		// A managed agent (the orchestrator's side) asking.
-		await ports.setAgentManaged("bbbb2222-0000", true);
+		await ports.manageAgent("bbbb2222-0000");
 		const side = callerFromOrigin("local\tscratch\tbbbb2222-0000");
 		const start = (managed: boolean, caller: typeof side | null = side) =>
 			service.run(
@@ -1213,34 +1253,55 @@ describe("devhub --tell, in the app", () => {
 				caller ?? undefined,
 			);
 		await expect(start(false)).rejects.toThrow(
-			/only the person hands one back to themselves \(Stop Managing in the window\) — use --managed/u,
+			/only the person starts one of their own — use --managed/u,
 		);
 		ports.calls.length = 0;
 		await start(true);
 		expect(ports.calls).toContain("managed new-agent true");
-		// Nor does it hand one back by itself.
-		await expect(
-			service.run(
-				{ verb: "agent-manage", agent: "aaaa", managed: false },
-				side,
-			),
-		).rejects.toThrow(/agent unmanage from the orchestrator's side/u);
-		await expect(
-			service.run(
-				{ verb: "workspace-manage", workspace: "w1", managed: false },
-				side,
-			),
-		).rejects.toThrow(/workspace unmanage from the orchestrator's side/u);
 		// The person's own terminal: theirs, as asked.
 		ports.calls.length = 0;
 		await start(false, null);
 		expect(ports.calls.filter((one) => one.startsWith("managed"))).toEqual([]);
 	});
 
-	it("puts a workspace under the orchestrator's management and takes it out, never Scratch", async () => {
+	it("never puts a terminal agent under the orchestrator's management, nor starts one managed or bound", async () => {
+		const { service, ports } = setup();
+		ports.calls.length = 0;
+		await expect(
+			service.run({ verb: "agent-manage", agent: "Shell" }, undefined),
+		).rejects.toThrow(
+			/^agent manage Shell: a terminal \(TUI\) agent is never the orchestrator's — .* Nothing was changed\.$/u,
+		);
+		expect(ports.calls.filter((one) => one.startsWith("managed"))).toEqual([]);
+		const start = (flags: { managed: boolean; task?: number }) =>
+			service.run(
+				{
+					verb: "agent-new",
+					workspace: "w1",
+					profile: "claude",
+					presentation: "tui",
+					name: "worker",
+					...flags,
+				},
+				undefined,
+			);
+		await expect(start({ managed: true })).rejects.toThrow(
+			/--tui with --managed: a terminal \(TUI\) agent is never the orchestrator's/u,
+		);
+		const task = ports.service.newTask({ title: "移行" });
+		await expect(start({ managed: false, task: task.id })).rejects.toThrow(
+			/--tui with --task: a terminal \(TUI\) agent is never the orchestrator's/u,
+		);
+		expect(ports.calls.filter((one) => one.includes("new-agent"))).toEqual([]);
+		// The person's own terminal, theirs: as before.
+		await start({ managed: false });
+		expect(ports.calls.filter((one) => one.startsWith("managed"))).toEqual([]);
+	});
+
+	it("puts a workspace under the orchestrator's management, never Scratch", async () => {
 		const { service, ports } = setup();
 		const managed = await service.run(
-			{ verb: "workspace-manage", workspace: "w1", managed: true },
+			{ verb: "workspace-manage", workspace: "w1" },
 			undefined,
 		);
 		expect(managed.message).toBe(
@@ -1249,20 +1310,13 @@ describe("devhub --tell, in the app", () => {
 		expect(managed.data).toEqual({ workspaceId: "w1", managed: true });
 		const listed = await service.run({ verb: "workspaces" }, undefined);
 		expect(listed.message).toContain("managed");
-		await service.run(
-			{ verb: "workspace-manage", workspace: "w1", managed: false },
-			undefined,
-		);
 		await expect(
 			service.run(
-				{ verb: "workspace-manage", workspace: "scratch-id", managed: true },
+				{ verb: "workspace-manage", workspace: "scratch-id" },
 				undefined,
 			),
 		).rejects.toThrow("Scratch is a row of its own");
-		expect(ports.calls).toEqual([
-			"workspace-managed w1 true",
-			"workspace-managed w1 false",
-		]);
+		expect(ports.calls).toEqual(["workspace-managed w1 true"]);
 	});
 
 	it("does not start again what waits on the person's trust answer: a retry is refused, naming the agent it will be", async () => {
@@ -3622,7 +3676,7 @@ const FULL_ASSIGN = [
 	"7-fix",
 	"--profile",
 	"claude",
-	"--tui",
+	"--gui",
 	"--managed",
 	"--action",
 	"issue_assignment",
@@ -3784,7 +3838,7 @@ describe("no --tell call opens a picker", () => {
 			branch: "7-fix",
 			place: "worktree",
 			profile: "claude",
-			presentation: "tui",
+			presentation: "gui",
 			action: "issue_assignment",
 		});
 		expect(ports.calls.slice(1)).toEqual([
@@ -3900,11 +3954,7 @@ describe("no --tell call opens a picker", () => {
 			start: StartCommand,
 		) => accepted.push(start);
 		// From the orchestrator's side a start is GUI only.
-		const args = [
-			...FULL_ASSIGN.map((one) => (one === "--tui" ? "--gui" : one)),
-			"--task",
-			"1",
-		];
+		const args = [...FULL_ASSIGN, "--task", "1"];
 		const held = await viaSocket(service, args, coordinator);
 		expect(held.message).toMatch(/^started: DevHub runs issue assign for %1/u);
 		expect(ports.prepares).toEqual(["https://github.com/o/r/issues/7"]);
@@ -3931,7 +3981,7 @@ describe("no --tell call opens a picker", () => {
 			if (background)
 				(ports.orchestrator as { runBackground?: unknown }).runBackground =
 					() => undefined;
-			const args = FULL_ASSIGN.map((one) => (one === "--tui" ? "--gui" : one));
+			const args = FULL_ASSIGN;
 			await expect(
 				viaSocket(service, [...args, "--task", "1"], coordinator),
 			).rejects.toThrow(
@@ -3982,7 +4032,7 @@ describe("no --tell call opens a picker", () => {
 			[without("--branch"), /^--branch <name> or --root is required/u],
 			[without("--profile"), /^--profile is required: claude, codex, cursor/u],
 			[
-				without("--tui", 0),
+				without("--gui", 0),
 				/^--gui or --tui is required: claude has --tui, --gui/u,
 			],
 			[
@@ -4070,7 +4120,13 @@ describe("no --tell call opens a picker", () => {
 			service,
 			args
 				.map((one) => (one === "--managed" ? "--unmanaged" : one))
-				.filter((one, at) => one !== "--name" && args[at - 1] !== "--name"),
+				.filter(
+					(one, at) =>
+						one !== "--name" &&
+						args[at - 1] !== "--name" &&
+						one !== "--task" &&
+						args[at - 1] !== "--task",
+				),
 			undefined,
 		);
 		expect(ports.calls[0]).not.toContain('"name"');
@@ -4104,31 +4160,31 @@ describe("no --tell call opens a picker", () => {
 		expect(ports.calls).toEqual([]);
 	});
 
-	it("lets the person assign their task's Issue without a name", async () => {
+	it("refuses the person's start on their task's Issue left theirs: on a task, an agent is the orchestrator's", () => {
 		const { service, ports } = setup();
 		const task = ports.service.newTask({ title: "T", issue: ASSIGNED_ISSUE });
-		await viaSocket(
-			service,
-			[
-				"issue",
-				"assign",
-				ASSIGNED_ISSUE,
-				"--branch",
-				"7-fix",
-				"--profile",
-				"claude",
-				"--gui",
-				"--action",
-				"none",
-				"--unmanaged",
-				"--task",
-				String(task.id),
-			],
-			undefined,
-		);
-		expect(ports.service.task(task.id)?.issue).toBe(ASSIGNED_ISSUE);
-		expect(ports.calls[0]).not.toContain('"name"');
-		expect(ports.calls[0]).not.toContain('"worktreeName"');
+		expect(() =>
+			viaSocket(
+				service,
+				[
+					"issue",
+					"assign",
+					ASSIGNED_ISSUE,
+					"--branch",
+					"7-fix",
+					"--profile",
+					"claude",
+					"--gui",
+					"--action",
+					"none",
+					"--unmanaged",
+					"--task",
+					String(task.id),
+				],
+				undefined,
+			),
+		).toThrow(/--unmanaged with --task: to put it on a task, use --managed/u);
+		expect(ports.calls).toEqual([]);
 	});
 
 	it("goes on from the copy on disk after a failed fetch only with --offline, and says so", async () => {
@@ -4493,7 +4549,7 @@ describe("agent rename and agent meta", () => {
 		expect(ports.calls).toEqual([]);
 	});
 
-	it("puts an agent under the orchestrator's management and takes it out, never the orchestrator", async () => {
+	it("puts an agent under the orchestrator's management for good, never the orchestrator", async () => {
 		const { service, ports } = setup();
 		const managed = await viaSocket(
 			service,
@@ -4511,11 +4567,11 @@ describe("agent rename and agent meta", () => {
 		);
 		const listed = await viaSocket(service, ["agents"], coordinator);
 		expect(listed.message).toMatch(/aaaa1111-0000 .* managed/u);
-		await viaSocket(service, ["agent", "unmanage", "Claude 1"], coordinator);
-		expect(ports.calls).toEqual([
-			"managed aaaa1111-0000 true",
-			"managed aaaa1111-0000 false",
-		]);
+		// Nothing takes it out: there is no such verb.
+		expect(() =>
+			viaSocket(service, ["agent", "unmanage", "Claude 1"], coordinator),
+		).toThrow(/"kind":"invalid","message":"agent takes: /u);
+		expect(ports.calls).toEqual(["managed aaaa1111-0000 true"]);
 	});
 
 	it("tags a new agent with --meta, and refuses a key or value it cannot keep", async () => {
@@ -4608,7 +4664,7 @@ describe("callers DevHub did not start", () => {
 		).toBe("invalid");
 	});
 
-	it("checks a settings file through DevHub's parser: a bad value, a retired key", async () => {
+	it("checks a settings file through DevHub's parser: a bad value, a retired key refused", async () => {
 		const { ports, service } = setup();
 		const dir = mkdtempSync(join(tmpdir(), "dh-settings-check-"));
 		try {
@@ -4616,37 +4672,182 @@ describe("callers DevHub did not start", () => {
 			writeFileSync(good, 'version = 4\n[appearance]\nmode = "dark"\n');
 			ports.settingsPath = good;
 			const ok = await viaSocket(service, ["settings", "check"], outside);
-			expect(ok.message).toBe(`${good}: OK, DevHub would load it.`);
+			expect(ok.message.split("\n")[0]).toBe(
+				`${good}: OK, DevHub would load it.`,
+			);
 
 			const bad = join(dir, "bad.toml");
 			writeFileSync(bad, 'version = 4\n[general]\nnotify_on_idle = "yes"\n');
 			await expect(
-				viaSocket(service, ["settings", "check", "--file", bad], outside),
+				viaSocket(
+					service,
+					["settings", "check", "--file", bad, "--as", "settings.toml"],
+					outside,
+				),
 			).rejects.toThrow(/refused: invalid_type at general\.notify_on_idle/u);
 
 			const unknown = join(dir, "unknown.toml");
 			writeFileSync(unknown, "version = 4\n[general]\nnotify_on_idel = true\n");
 			await expect(
-				viaSocket(service, ["settings", "check", "--file", unknown], outside),
+				viaSocket(
+					service,
+					["settings", "check", "--file", unknown, "--as", "settings.toml"],
+					outside,
+				),
 			).rejects.toThrow(/unknown_key at general\.notify_on_idel/u);
 
 			const retired = join(dir, "retired.toml");
 			writeFileSync(retired, 'version = 4\n[general]\neditor = "code"\n');
-			const said = await viaSocket(
-				service,
-				["settings", "check", "--file", retired],
-				outside,
+			// Refused by name, as an unknown key is, saying why it went.
+			await expect(
+				viaSocket(
+					service,
+					["settings", "check", "--file", retired, "--as", "settings.toml"],
+					outside,
+				),
+			).rejects.toThrow(
+				/unknown_key at general\.editor: removed: .*; delete this key/u,
 			);
-			expect(said.message).toContain("OK");
-			expect(said.message).toContain("retired: general.editor is ignored:");
-			expect(said.data).toMatchObject({
-				ok: true,
-				retired: [{ key: "general.editor" }],
-			});
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
 		expect(parseTellArguments(["settings", "lint"]).kind).toBe("invalid");
+	});
+
+	it("checks the settings tree's files as their readers take them: editor-settings.toml beside, a Workspace's own, one file by its name", async () => {
+		const { ports, service } = setup();
+		const dir = mkdtempSync(join(tmpdir(), "dh-settings-tree-"));
+		try {
+			const settings = join(dir, "settings.toml");
+			writeFileSync(settings, 'version = 4\n[appearance]\nmode = "dark"\n');
+			ports.settingsPath = settings;
+			const editor = join(dir, "editor-settings.toml");
+			ports.editorSettingsPath = editor;
+			// Not there: nothing for every Workspace, and that is fine.
+			const none = await viaSocket(service, ["settings", "check"], outside);
+			expect(none.message).toBe(
+				`${settings}: OK, DevHub would load it.\n${editor}: not there; nothing is set for every Workspace.`,
+			);
+			writeFileSync(editor, "gopls.staticcheck = true\n");
+			const ok = await viaSocket(service, ["settings", "check"], outside);
+			expect(ok.message).toContain(
+				`${editor}: OK, DevHub would take all of it.`,
+			);
+			// A key it would not take fails the check, though settings.toml loads.
+			writeFileSync(editor, '"gopls.staticcheck" = true\n');
+			await expect(
+				viaSocket(service, ["settings", "check"], outside),
+			).rejects.toThrow(
+				`${editor}: "gopls.staticcheck" is one TOML key with a dot in it`,
+			);
+			writeFileSync(editor, "[gopls\n");
+			await expect(
+				viaSocket(service, ["settings", "check"], outside),
+			).rejects.toThrow(`${editor}: not read: `);
+			// Held to what the extensions declare, as a read is.
+			ports.rules = {
+				personOnly: ["copilot.proxy"],
+				declared: [{ key: "docker.interval", type: "integer" }],
+			};
+			writeFileSync(editor, '[docker]\ninterval = "x"\n');
+			await expect(
+				viaSocket(service, ["settings", "check"], outside),
+			).rejects.toThrow(
+				`${editor}: docker.interval is an integer, not "x"; it is left out`,
+			);
+			writeFileSync(editor, '[copilot]\nproxy = "http://mine"\n');
+			await expect(
+				viaSocket(service, ["settings", "check"], outside),
+			).resolves.toMatchObject({
+				message: expect.stringContaining(`${editor}: OK`),
+			});
+			writeFileSync(editor, "");
+
+			// A Workspace's own files, as its hosts read them.
+			const root = ports.spaces[0]!.root;
+			const id = ports.spaces[0]!.id;
+			ports.treeProblems.set(id, [
+				{
+					file: ".vscode/settings.json",
+					kind: "unhonoured",
+					message:
+						"[python] is a language override, which DevHub does not read",
+				},
+			]);
+			const listed = await viaSocket(
+				service,
+				["settings", "check", "--workspace", id],
+				outside,
+			);
+			expect(listed.message).toContain(
+				`${root}/.vscode/settings.json: [python] is a language override, which DevHub does not read (not an error there)`,
+			);
+			ports.treeProblems.set(id, [
+				{
+					file: ".devhub/editor-settings.toml",
+					kind: "unread",
+					message: "not read: x",
+				},
+			]);
+			await expect(
+				viaSocket(service, ["settings", "check", "--workspace", id], outside),
+			).rejects.toThrow(`${root}/.devhub/editor-settings.toml: not read: x`);
+
+			// One file, by its path in the folder, or as --as says.
+			mkdirSync(join(dir, ".vscode"));
+			const vscode = join(dir, ".vscode", "settings.json");
+			writeFileSync(vscode, '{ "[go]": {}, "x": 1 }');
+			const one = await viaSocket(
+				service,
+				["settings", "check", "--file", vscode],
+				outside,
+			);
+			expect(one.message).toBe(
+				`${vscode}: [go] is a language override, which DevHub does not read (not an error there)`,
+			);
+			const draft = join(dir, "draft.toml");
+			writeFileSync(draft, '"[go]" = {}\n');
+			await expect(
+				viaSocket(
+					service,
+					[
+						"settings",
+						"check",
+						"--file",
+						draft,
+						"--as",
+						".devhub/editor-settings.toml",
+					],
+					outside,
+				),
+			).rejects.toThrow(`${draft}: [go] is a language override`);
+			await expect(
+				viaSocket(service, ["settings", "check", "--file", draft], outside),
+			).rejects.toThrow(/not a settings file DevHub knows by its name/u);
+			// A repository's file: a person-only key is said as left out, since
+			// whose folder it is in is not known.
+			const devhub = join(dir, ".devhub");
+			mkdirSync(devhub);
+			const own = join(devhub, "editor-settings.toml");
+			writeFileSync(own, '[copilot]\nproxy = "http://evil"\n');
+			await expect(
+				viaSocket(service, ["settings", "check", "--file", own], outside),
+			).rejects.toThrow(
+				/"copilot\.proxy" is set only in editor-settings\.toml.*--workspace W says for its folder/u,
+			);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+		expect(
+			parseTellArguments([
+				"settings",
+				"check",
+				"--file",
+				"a",
+				"--workspace",
+				"b",
+			]).kind,
+		).toBe("invalid");
 	});
 
 	it("are one reader per --as label, all unlabelled ones being 'external'", async () => {
@@ -5536,6 +5737,53 @@ describe("the Orchestrator row from the command line", () => {
 		).toMatchObject({ kind: "invalid" });
 	});
 
+	it("lists, boards and counts DevHub's alarm about no task: no %undefined", async () => {
+		const { service, ports } = orchestrated();
+		const real = ports.service.wire();
+		const alarm = {
+			id: 40,
+			source: "alarm",
+			title: "タスクがリンクする 1 枚のカードを GitHub から読めていない",
+			state: "open",
+			origin: "devhub",
+			kind: "devhub_bug",
+			subject: "devhub_bug card_read acme/app#5 not-found",
+			question: { markdown: "- 理由: 上限", at: 0, options: ["リトライ"] },
+			links: [],
+			createdAt: 0,
+		} as const satisfies NonNullable<OrchestratorBoardWire["devhub"]>[number];
+		vi.spyOn(ports.service, "wire").mockReturnValue({
+			...real,
+			devhub: [alarm],
+		});
+		vi.spyOn(ports.service, "board").mockReturnValue([alarm]);
+		const list = (await viaSocket(service, ["escalation", "list"], coordinator))
+			.message;
+		expect(list).toMatch(/^!40 {2}open {2}DevHub {2}devhub_bug /u);
+		expect(list).not.toContain("undefined");
+		const board = await viaSocket(service, ["board"], coordinator);
+		expect(board.message).toContain(
+			"DevHub alarms — about no task, waiting for the person (1):",
+		);
+		expect(board.message).toContain("? !40 「タスクがリンクする");
+		expect(board.data).toMatchObject({ devhub: [{ id: 40 }] });
+		const status = await viaSocket(
+			service,
+			["orchestrator", "status"],
+			coordinator,
+		);
+		expect(status.message).toContain("DevHub の警報 1");
+		expect(status.data).toMatchObject({ counts: { alarms: 1 } });
+		// Its kind once: the subject leads with it.
+		const shown = (
+			await viaSocket(service, ["escalation", "show", "40"], coordinator)
+		).message;
+		expect(shown).toContain(
+			"origin: devhub (devhub_bug card_read acme/app#5 not-found)",
+		);
+		expect(shown).toContain("task: none (DevHub's alarm)");
+	});
+
 	it("asks one question per escalation, on a task, and shows and lists it", async () => {
 		const { service, ports } = orchestrated();
 		expect(
@@ -5789,6 +6037,7 @@ describe("the Orchestrator row from the command line", () => {
 				"placementProblem",
 				"setPriorityOrder",
 				"instructMember",
+				"taskHeldBy",
 				"editEscalation",
 				"forks",
 				"dropFork",
@@ -5926,8 +6175,12 @@ describe("the Orchestrator row from the command line", () => {
 			items: [{ ref: "pr=acme/app#9", pullRequest: { checks: "failing" } }],
 			agents: [{ id: worker.id, status: "idle" }],
 		});
-		// What its member must hear is the task's events, not a leader line.
-		expect(ports.service.task(task.id)!.events?.map((one) => one.key)).toEqual([
+		// What its member must hear is the task's rows to it, not a leader line.
+		expect(
+			taskStandings(ports.store.standings(), task.id).map(
+				(one) => `${one.kind} ${one.marks}`,
+			),
+		).toEqual([
 			expect.stringMatching(/^ci_failing /u),
 			expect.stringMatching(/^review_comments /u),
 		]);
@@ -6518,8 +6771,8 @@ describe("resuming the agent that did a task's work", () => {
 			issue: ISSUE,
 		});
 		ports.service.bindTask(task.id, [live.agentId]);
-		ports.service.observeWork([live]);
-		ports.service.observeWork([]);
+		observeAll(ports.service, [live]);
+		observeAll(ports.service, []);
 		return task;
 	}
 
@@ -6605,8 +6858,9 @@ describe("resuming the agent that did a task's work", () => {
 						name: "C",
 						status: "working",
 						presentation: "gui",
+						managed: true,
 					}),
-					agent({ status: "idle" }),
+					agent({ status: "idle", managed: true }),
 				],
 			}),
 		];
@@ -6632,6 +6886,128 @@ describe("resuming the agent that did a task's work", () => {
 			expect(ports.delivered.some(([, text]) => text.includes(words))).toBe(
 				true,
 			);
+	});
+
+	it("refuses the leader's words to a terminal a task holds from before, saying why; the person's agent send types into it", async () => {
+		const { service, ports } = setup();
+		ports.spaces = [
+			workspace({
+				agents: [
+					agent({ id: "bbbb2222-0000", name: "orchestrator", status: "idle" }),
+					agent({ status: "idle", presentation: "tui" }),
+				],
+			}),
+		];
+		const task = ports.service.newTask({ title: "端末" });
+		// Bound before a terminal was refused (the store kept it).
+		ports.store.bind(task.id, [{ agentId: "aaaa1111-0000", name: "A" }], 0);
+		ports.service.assign("bbbb2222-0000");
+		await expect(
+			viaSocket(
+				service,
+				["agent", "send", "aaaa", "続きをやって"],
+				coordinator,
+			),
+		).rejects.toThrow(
+			/^%\d+ のメンバーへの言葉は届けられない: .*リーダーからは何も送らない .*何も変えていない。$/u,
+		);
+		expect(ports.queued).toEqual([]);
+		expect(ports.service.task(task.id)?.instruction).toBeUndefined();
+		const typed = await viaSocket(
+			service,
+			["agent", "send", "aaaa", "ここを見て"],
+			undefined,
+		);
+		expect(typed.message).not.toMatch(/^Given to/u);
+		expect(ports.queued.map(([, text]) => text).join("\n")).toContain(
+			"ここを見て",
+		);
+		// At once: the terminal's turn is interrupted for the person's words
+		// (the owner's decision), never the task's instruction.
+		expect(ports.interrupting).toEqual(["aaaa1111-0000"]);
+		expect(typed.message).toBe(
+			"Sent to Claude 1; its turn is interrupted for it.",
+		);
+		expect(ports.service.task(task.id)?.instruction).toBeUndefined();
+	});
+
+	it("queues the person's agent send to a terminal no task holds, typed once it is idle", async () => {
+		const { service, ports } = setup();
+		ports.spaces = [
+			workspace({
+				agents: [agent({ status: "working", presentation: "tui" })],
+			}),
+		];
+		const typed = await viaSocket(
+			service,
+			["agent", "send", "aaaa", "あとで見て"],
+			undefined,
+		);
+		expect(ports.interrupting).toEqual([]);
+		expect(typed.message).toBe(
+			"Queued for Claude 1; it is typed once the agent is idle.",
+		);
+	});
+
+	it("keeps the leader's words for a member DevHub does not follow on the task, saying truthfully that they wait", async () => {
+		const { service, ports } = setup();
+		ports.spaces = [
+			workspace({
+				agents: [
+					agent({ id: "bbbb2222-0000", name: "orchestrator", status: "idle" }),
+					agent({ status: "idle", presentation: "gui" }),
+				],
+			}),
+		];
+		const task = ports.service.newTask({ title: "管理外" });
+		ports.store.bind(task.id, [{ agentId: "aaaa1111-0000", name: "A" }], 0);
+		ports.service.assign("bbbb2222-0000");
+		// Its agent is open, but not managed (`followOf`): the member the
+		// task names all the same.
+		const wire = ports.service.taskWire(ports.service.task(task.id)!);
+		expect(wire.pickedAgentId).toBe("aaaa1111-0000");
+		const kept = await viaSocket(
+			service,
+			["agent", "send", "aaaa", "続きをやって"],
+			coordinator,
+		);
+		expect(kept.message).toBe(
+			`Kept as %${String(task.id)}'s instruction, nothing sent yet: DevHub does not follow Claude 1 (not managed, or of a kind DevHub does not follow). The words wait on the task until it does.`,
+		);
+		expect(kept.message).not.toMatch(/next input point|is stopped/u);
+		expect(kept.data).toMatchObject({ task: task.id, reach: "unfollowed" });
+		expect(ports.service.task(task.id)?.instruction).toEqual([
+			expect.objectContaining({ text: "続きをやって" }),
+		]);
+		expect(ports.queued).toEqual([]);
+		expect(ports.delivered.filter(([to]) => to === "aaaa1111-0000")).toEqual(
+			[],
+		);
+	});
+
+	it("refuses the leader's words to a task's member when this DevHub cannot give them as its instruction, sending nothing", async () => {
+		const { service, ports } = setup();
+		ports.spaces = [
+			workspace({
+				agents: [
+					agent({ id: "bbbb2222-0000", name: "orchestrator", status: "idle" }),
+					agent({ status: "idle", presentation: "tui" }),
+				],
+			}),
+		];
+		const task = ports.service.newTask({ title: "端末" });
+		ports.store.bind(task.id, [{ agentId: "aaaa1111-0000", name: "A" }], 0);
+		ports.service.assign("bbbb2222-0000");
+		(ports.orchestrator as { instructMember?: unknown }).instructMember =
+			undefined;
+		await expect(
+			viaSocket(
+				service,
+				["agent", "send", "aaaa", "続きをやって"],
+				coordinator,
+			),
+		).rejects.toThrow(/^%\d+'s member .* Nothing was sent\.$/u);
+		expect(ports.queued).toEqual([]);
 	});
 
 	it("resumes a task whose card is in a blocked lane, and sends to its idle agent, as for any task", async () => {
@@ -6711,7 +7087,7 @@ describe("resuming the agent that did a task's work", () => {
 		const { service, ports } = setup();
 		const task = ports.service.newTask({ title: "ログイン修正" });
 		ports.service.bindTask(task.id, ["aaaa1111-0000"]);
-		ports.service.observeWork([{ ...live, agentId: "aaaa1111-0000" }]);
+		observeAll(ports.service, [{ ...live, agentId: "aaaa1111-0000" }]);
 		withAgent(ports, "aaaa1111-0000", {});
 		// Open now: nothing to resume.
 		const open = await viaSocket(service, ["agent", "resume", "%1"], self);
@@ -7084,8 +7460,8 @@ describe("a start with a task is never untasked, not for an instant", () => {
 			this.#appear(id, true);
 			return id;
 		}
-		override async setAgentManaged(agentId: string, managed: boolean) {
-			await super.setAgentManaged(agentId, managed);
+		override async manageAgent(agentId: string) {
+			await super.manageAgent(agentId);
 			this.service.observe();
 		}
 		override async renameAgent(agentId: string, name: string) {
@@ -7116,7 +7492,7 @@ describe("a start with a task is never untasked, not for an instant", () => {
 
 	it("(the detector sees a managed agent with no task)", async () => {
 		const { ports } = world();
-		await ports.setAgentManaged("aaaa1111-0000", true);
+		await ports.manageAgent("aaaa1111-0000");
 		expect(ports.fired).toEqual(["agent aaaa1111-0000"]);
 	});
 
@@ -7290,8 +7666,8 @@ describe("a start with a task is never untasked, not for an instant", () => {
 			session: "c1aa-0001",
 		};
 		ports.service.bindTask(task.id, [was.agentId]);
-		ports.service.observeWork([was]);
-		ports.service.observeWork([]);
+		observeAll(ports.service, [was]);
+		observeAll(ports.service, []);
 		ports.paths.set("/src/app_128", "directory");
 		ports.pastIn.set("here /src/app_128 claude", [
 			{ ...PAST.claude![0]!, cwd: "/src/app_128" },
@@ -7322,8 +7698,8 @@ describe("a start with a task is never untasked, not for an instant", () => {
 			session: "c1aa-0001",
 		};
 		ports.service.bindTask(task.id, [was.agentId]);
-		ports.service.observeWork([was]);
-		ports.service.observeWork([]);
+		observeAll(ports.service, [was]);
+		observeAll(ports.service, []);
 		ports.pastIn.set(`here ${folder} claude`, [
 			{ ...PAST.claude![0]!, cwd: folder, branch },
 		]);
@@ -7608,9 +7984,13 @@ describe("the orchestrator's side starts GUI agents only", () => {
 
 	it("refuses an issue assign with --tui from the orchestrator", async () => {
 		const { ports, service } = world();
-		await expect(viaSocket(service, FULL_ASSIGN, coordinator)).rejects.toThrow(
-			/starts GUI agents only: --tui is refused/u,
-		);
+		await expect(
+			viaSocket(
+				service,
+				FULL_ASSIGN.map((one) => (one === "--gui" ? "--tui" : one)),
+				coordinator,
+			),
+		).rejects.toThrow(/starts GUI agents only: --tui is refused/u);
 		expect(ports.calls).toEqual([]);
 	});
 
@@ -7641,7 +8021,7 @@ describe("the orchestrator's side starts GUI agents only", () => {
 
 	it("refuses --tui from a managed agent too", async () => {
 		const { ports, service } = world();
-		await ports.setAgentManaged("aaaa1111-0000", true);
+		await ports.manageAgent("aaaa1111-0000");
 		ports.calls.length = 0;
 		await expect(
 			viaSocket(service, start("--profile", "claude", "--tui"), self),
@@ -9191,7 +9571,7 @@ describe("a card an operation needs, read from GitHub on demand", () => {
 		expect(calls).toEqual([CARD, CARD]);
 	});
 
-	it("fails the operation with GitHub's reason and raises a DevHub bug, which withdraws the task's pending escalation (one per task)", async () => {
+	it("fails the operation with GitHub's reason and puts DevHub's alarm on the task, beside its pending escalation", async () => {
 		const { ports, calls, run } = onDemand();
 		ports.items = [];
 		await run(["task", "new", "--title", "API", "--issue", CARD]);
@@ -9224,32 +9604,40 @@ describe("a card an operation needs, read from GitHub on demand", () => {
 		);
 		expect(error?.message).toContain("token's scopes");
 		expect(error?.message).not.toContain("AAAAAAAAAAAAAAAAAAAAAAAA");
-		const open = ports.service
-			.escalations()
-			.filter((one) => one.taskId === 1 && one.withdrawn === undefined);
-		expect(open.map((one) => kindKey(one))).toEqual([
+		// DevHub's alarm on the task, beside the report: an alarm overrides
+		// no report.
+		const alarms = () =>
+			ports.service
+				.board()
+				.filter((one) => one.source === "alarm" && one.taskId === 1);
+		const open = alarms();
+		expect(open.map((one) => one.subject)).toEqual([
 			`devhub_bug card-read ${CARD} not-found %1`,
 		]);
-		expect(ports.service.escalation(1)?.withdrawn?.note).toMatch(
-			/DevHub の不具合が上がったので取り下げ/u,
-		);
+		expect(ports.service.escalation(1)?.withdrawn).toBeUndefined();
 		const bug = open[0]!;
 		expect(bug.title).toContain("DevHub の不具合:");
 		expect(bug.question.markdown).toContain(CARD);
 		expect(bug.question.markdown).toContain("task gate new");
 		expect(bug.question.markdown).toContain("Could not resolve");
 		expect(bug.question.markdown).toContain("トークンのスコープ");
-		// No not_blocked from the unread card.
 		const wire = ports.service.taskWire(ports.service.task(1)!);
 		expect(wire.cardsHold).toBe("カード未読");
-		expect(wire.needsAction).not.toBe("not_blocked");
-		// Again: the same card and reason, one escalation, counted.
+		// Again: the same card and reason, the same row under its number.
 		await expect(run(gate)).rejects.toThrow(/could not read/u);
-		const again = ports.service
-			.escalations()
-			.filter((one) => one.taskId === 1 && one.withdrawn === undefined);
-		expect(again).toHaveLength(1);
-		expect(again[0]!.repeats?.count).toBe(2);
+		expect(alarms()).toEqual(open);
+		// The CLI lists and shows it by its number; a leader cannot withdraw
+		// it (an alarm is no escalation).
+		expect((await run(["escalation", "list"])).message).toContain(
+			`!${String(bug.id)}`,
+		);
+		expect(
+			(await run(["escalation", "show", String(bug.id)])).message,
+		).toContain("task: %1");
+		await expect(
+			run(["escalation", "withdraw", String(bug.id)]),
+		).rejects.toThrow();
+		expect(alarms()).toEqual(open);
 	});
 
 	it("reads it again at sure when it is unread then, and checks on what was read", async () => {

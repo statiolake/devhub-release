@@ -50,12 +50,12 @@ describe("an OpenCode Agent's session on its command line", () => {
 
 	it("starts acp without it, the adapter naming the session in the handshake", () => {
 		expect(
-			guiAgentCli(PROFILE, resumeArgs("opencode", "ses_A1")),
+			guiAgentCli(PROFILE, { env: {} }, resumeArgs("opencode", "ses_A1")),
 		).toMatchObject({ file: "opencode", args: ["acp", "--pure"] });
 	});
 
 	it("cuts a rewound session before acp starts", () => {
-		const cli = guiAgentCli(PROFILE, [
+		const cli = guiAgentCli(PROFILE, { env: {} }, [
 			OPENCODE_FORK_ARG,
 			"ses_A1",
 			"reply:msg_R1",
@@ -73,7 +73,11 @@ describe("an OpenCode Agent's session on its command line", () => {
 			],
 		});
 		expect(() =>
-			guiAgentCli(PROFILE, [OPENCODE_FORK_ARG, "ses_A1", "reply:$(rm -rf ~)"]),
+			guiAgentCli(PROFILE, { env: {} }, [
+				OPENCODE_FORK_ARG,
+				"ses_A1",
+				"reply:$(rm -rf ~)",
+			]),
 		).toThrow(/not an OpenCode session and message/);
 	});
 });

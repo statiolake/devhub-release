@@ -83,6 +83,14 @@ export function pageEndsOf(contents: Electron.WebContents): PageEnds {
 	};
 }
 
+let appScript: Promise<HostScript> | undefined;
+
+/** The app's host program, read once: what every host runs and is held to. */
+export function appHostScript(): Promise<HostScript> {
+	appScript ??= readHostScript(HOST_DIRECTORY);
+	return appScript;
+}
+
 /**
  * Where the host program is on `place`: the app's own file on this Mac,
  * written by digest anywhere else (`delivery.ts`), once per place.
@@ -90,10 +98,9 @@ export function pageEndsOf(contents: Electron.WebContents): PageEnds {
 export function hostProgramOn(
 	thisMac: string,
 ): (place: ToolchainRuntime) => Promise<string> {
-	let script: Promise<HostScript> | undefined;
 	const delivered = new Map<string, Promise<string>>();
 	return (place) => {
-		script ??= readHostScript(HOST_DIRECTORY);
+		const script = appHostScript();
 		if (place.id === thisMac) return script.then((read) => read.path);
 		let path = delivered.get(place.id);
 		if (path === undefined) {

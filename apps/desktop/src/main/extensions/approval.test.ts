@@ -19,7 +19,7 @@ function manifest(uiCapabilities: readonly string[]): ExtensionManifest {
 			name: "sample",
 			title: "Sample",
 			version: "1.0.0",
-			apiVersion: 1,
+			apiVersion: 2,
 			activation: ["startup"],
 			parts: {
 				ui: {

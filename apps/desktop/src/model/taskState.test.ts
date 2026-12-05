@@ -98,6 +98,20 @@ describe("a task's state", () => {
       taskStateOf({ ...all, member: false, leader: false, answer: false }).kind,
     ).toBe("waiting");
   });
+
+  it("is 待機 (端末エージェント) before all but 完了 while a terminal is bound: nothing else of it can be read", () => {
+    const why = { kind: "unreadable", agent: "t1" } as const;
+    const all: TaskStateFacts = {
+      done: false,
+      member: true,
+      direct: true,
+      leader: true,
+      answer: true,
+      suppressed: why,
+    };
+    expect(taskStateOf(all)).toEqual({ kind: "waiting", why });
+    expect(taskStateOf({ ...all, done: true })).toEqual({ kind: "done" });
+  });
 });
 
 describe("what the screen says of waiting and of the workflow step", () => {
@@ -127,6 +141,21 @@ describe("what the screen says of waiting and of the workflow step", () => {
         why: { kind: "cards", cards: held[2] },
       }),
     ).toBe("待機 (寝かせ中)");
+  });
+
+  it("says a task with a terminal agent bound waits, for the terminal, and is left alone like off", async () => {
+    const { leftAlone, taskStateDisplayWords, taskStateWords } = await import(
+      "./taskState.js"
+    );
+    const why = { kind: "unreadable", agent: "t1" } as const;
+    expect(taskStateWords({ kind: "waiting", why })).toBe(
+      "待機 (端末エージェント)",
+    );
+    expect(taskStateDisplayWords({ kind: "waiting", why })).toBe("Waiting");
+    expect(leftAlone(why)).toBe(true);
+    expect(leftAlone({ kind: "off" })).toBe(true);
+    expect(leftAlone({ kind: "plan" })).toBe(false);
+    expect(leftAlone(undefined)).toBe(false);
   });
 
   it("names the step, says a task in no step outright, and has no line without a workflow", async () => {

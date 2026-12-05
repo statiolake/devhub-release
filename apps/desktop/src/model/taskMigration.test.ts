@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { migrateOldFiles, migrateTasksV1 } from "./taskMigration.js";
 import { isOpen, type Escalation } from "./escalations.js";
-import { planOf, tasksFromJson, waitingIn, type Task } from "./tasks.js";
+import {
+  planOf,
+  TASKS_FILE_VERSION,
+  tasksFromJson,
+  waitingIn,
+  type Task,
+} from "./tasks.js";
 
 /** How the board would file a migrated task, from its facts alone. */
 function taskStatus(
@@ -283,7 +289,11 @@ describe("the conversion from before tasks", () => {
     expect(ranked).toMatchObject({ pulls: [] });
     expect(ranked).not.toHaveProperty("issue");
     expect(file.linkChecks).toContainEqual({ task: ranked!.id, pulls: [PR] });
-    expect(file.linkNotices).toContainEqual(
+    expect(
+      (file.standings ?? [])
+        .filter((one) => one.kind === "links_changed")
+        .map((one) => one.text),
+    ).toContainEqual(
       `- %${String(ranked!.id)}「決済のタイムアウトを延ばす修正をマージしてよいか」: リンクのラベルを外した (1 件)`,
     );
     expect(ranked).not.toHaveProperty("memo");
@@ -469,7 +479,7 @@ describe("version 1 to 2: waits become the plan", () => {
   const plan = planOf(file);
 
   it("drops the stored status and starts every task at rev 1", () => {
-    expect(file.version).toBe(2);
+    expect(file.version).toBe(TASKS_FILE_VERSION);
     for (const task of file.tasks) {
       expect(task).not.toHaveProperty("status");
       expect(task).not.toHaveProperty("until");

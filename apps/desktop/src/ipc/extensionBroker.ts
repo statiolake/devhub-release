@@ -80,8 +80,6 @@ export interface BrokerExtension {
 	readonly grants: readonly (readonly [string, readonly Capability[]])[];
 	/** Its unpacked directory on this Mac (a `ui` part runs from it). */
 	readonly directory: string;
-	/** The settings over the manifest's defaults. */
-	readonly settings: Readonly<Record<string, JsonValue>>;
 	/** `secrets = { slot = "name" }`: each slot's name in DevHub's secret store (names, never values). */
 	readonly secrets: Readonly<Record<string, string>>;
 }
@@ -527,6 +525,15 @@ export interface BrokerMethods {
 		readonly params: FrameReadParams;
 		readonly result: { readonly bytes: string };
 	};
+	/**
+	 * The broker asks main for a settings tree it has not been told
+	 * (`workspace`'s; `null`: the person's), before it gives a part its
+	 * settings from it.
+	 */
+	"broker/settingsTree": {
+		readonly params: { readonly workspace: string | null };
+		readonly result: { readonly [key: string]: JsonValue };
+	};
 	/** The broker asks main for a Workspace's facts, for `pages.open` (XT6). */
 	"ext/workspace": {
 		readonly params: { readonly workspace: string };
@@ -681,6 +688,13 @@ export interface BrokerNotifications {
 	/** Main to the broker: a Workspace's settings changed (`workspace.settings.onDidChange`, decision 23). */
 	"broker/workspaceSettings": {
 		readonly workspace: string;
+		readonly settings: { readonly [key: string]: JsonValue };
+	};
+	/**
+	 * Main to the broker: the person's settings tree changed (or is told for
+	 * the first time): what a `ui` part's settings are read from.
+	 */
+	"broker/personSettings": {
 		readonly settings: { readonly [key: string]: JsonValue };
 	};
 	/** The Editor page to the broker: its current window changed (`ui.active`); `null` for none. */

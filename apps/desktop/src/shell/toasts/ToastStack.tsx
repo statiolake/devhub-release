@@ -54,6 +54,7 @@ function Toast({
   onRetry,
   onOpenSettings,
   onOpenMicrophoneSettings,
+  onConditionAction,
   onCopy,
 }: {
   readonly notice: Notice;
@@ -64,11 +65,16 @@ function Toast({
   readonly onRetry: () => void;
   readonly onOpenSettings: () => void;
   readonly onOpenMicrophoneSettings?: () => void;
+  readonly onConditionAction: (source: string, action: string) => void;
   readonly onCopy: (text: string) => Promise<void>;
 }) {
   const dismiss = useRef(onDismiss);
   dismiss.current = onDismiss;
-  const clock = useAutoHide(hideAfterSeconds, onHide);
+  // A condition waiting on the person is not the clock's to put away.
+  const clock = useAutoHide(
+    notice.condition?.stays === true ? 0 : hideAfterSeconds,
+    onHide,
+  );
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return undefined;
@@ -131,6 +137,18 @@ function Toast({
       </span>
       <p className="toast-summary">{notice.summary}</p>
       <div className="toast-actions">
+        {notice.condition?.actions.map((each) => (
+          <button
+            key={each.action}
+            type="button"
+            className="toast-action"
+            onClick={() => {
+              onConditionAction(notice.condition?.source ?? "", each.action);
+            }}
+          >
+            {each.label}
+          </button>
+        ))}
         {notice.live === "alert" ? (
           <button
             type="button"
@@ -197,10 +215,13 @@ export interface ToastStackProps {
   readonly onHide: (identity: string) => void;
   /** The pointer or the keyboard reached it. */
   readonly onSeen: (identity: string) => void;
-  readonly onRetry: () => void;
+  /** Try Again on this notice: its identity, and its publication. */
+  readonly onRetry: (identity: string, token: string | undefined) => void;
   readonly onOpenSettings: () => void;
   /** System Settings → Privacy & Security → Microphone. */
   readonly onOpenMicrophoneSettings?: () => void;
+  /** A condition's own button: its source and the button's name. */
+  readonly onConditionAction: (source: string, action: string) => void;
   /** Put a notice's words on the clipboard (Cmd+C on a notice). */
   readonly onCopy: (text: string) => Promise<void>;
   /**
@@ -222,6 +243,7 @@ export function ToastStack({
   onRetry,
   onOpenSettings,
   onOpenMicrophoneSettings,
+  onConditionAction,
   onCopy,
   ref,
 }: ToastStackProps) {
@@ -247,9 +269,12 @@ export function ToastStack({
           onSeen={() => {
             onSeen(notice.identity);
           }}
-          onRetry={onRetry}
+          onRetry={() => {
+            onRetry(notice.identity, notice.retryToken);
+          }}
           onOpenSettings={onOpenSettings}
           onOpenMicrophoneSettings={onOpenMicrophoneSettings}
+          onConditionAction={onConditionAction}
           onCopy={onCopy}
         />
       ))}

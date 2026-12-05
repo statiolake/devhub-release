@@ -34,11 +34,12 @@ under DevHub's own Electron, the script tests and the app smoke test (under
 stage installs what the tests need (system packages, the test user, tmux,
 `pnpm install`, npm's Electron, the desktop build) and is quick once done.
 Name stages to run only those (`scripts/test-local.sh vitest pty`;
-`--help` lists them). A bare run runs every stage, in about 4.5 minutes on 4
-CPUs: the source checks side by side, then the Electron suites and the app
-side by side, then vitest (in one process per CPU, each a share of the files
-balanced by their last times; `DEVHUB_TEST_WORKERS` sets how many); a step
-whose inputs have not changed (the install, the desktop build) is skipped. It uses every core, so on a machine several agents share,
+`--help` lists them). A bare run runs every stage, in about 3.5 minutes on 4
+CPUs: the source checks side by side, then vitest (in one process per CPU,
+each a share of the files balanced by their last times;
+`DEVHUB_TEST_WORKERS` sets how many), the Electron suites and the app side
+by side; a step whose inputs have not changed (the install, the desktop
+build) is skipped. It uses every core, so on a machine several agents share,
 run it under the lock they share. While iterating, `scripts/test-local.sh
 --changed` checks only what a change reaches, in well under a minute for a
 change to a few modules: fmt and lint on the changed files, the typecheck,

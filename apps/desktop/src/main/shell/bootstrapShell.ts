@@ -374,6 +374,7 @@ export async function bootstrapShell(userDataPath: string): Promise<void> {
 		}),
 		localId: localRuntime().id,
 		log: extensionLog,
+		said: (repository, why) => controller.extensionNotRunning(repository, why),
 	});
 	controller.setRunningExtensions(runningExtensions);
 	// What is configured but not installed at its tag is installed now (the

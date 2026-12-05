@@ -174,6 +174,8 @@ export class AgentCursor {
 		| { window: Electron.BaseWindow; rect: Electron.Rectangle }
 		| undefined;
 	private readonly unsubscribe = new Map<CursorTab, () => void>();
+	/** The gestures heard, drawn in turn (`watch`). */
+	private gestures: Promise<void> = Promise.resolve();
 	private readonly driving: (tab: CursorTab) => boolean;
 
 	constructor(options: {
@@ -197,7 +199,13 @@ export class AgentCursor {
 				// A frame's own session is not the page's coordinates.
 				if (sessionId !== undefined) return;
 				const gesture = gestureOf(method, params);
-				if (gesture !== undefined) void this.gesture(tab, gesture);
+				if (gesture === undefined) return;
+				// One after another, in the order they were sent: each may ask
+				// the page about an element first, and a press drawn before
+				// the element it presses (its box, its label) would miss it.
+				this.gestures = this.gestures
+					.then(() => this.gesture(tab, gesture))
+					.catch(() => undefined);
 			}),
 		);
 	}
@@ -292,23 +300,25 @@ export class AgentCursor {
 				break;
 			case "press": {
 				const point = { x: gesture.x * zoom, y: gesture.y * zoom };
+				const anchor = this.anchor;
 				const box =
-					this.anchor === undefined
-						? undefined
-						: await this.box(tab, this.anchor.node);
+					anchor === undefined ? undefined : await this.box(tab, anchor.node);
 				const inside =
+					anchor !== undefined &&
 					box !== undefined &&
 					point.x >= box.x - 1 &&
 					point.x <= box.x + box.width + 1 &&
 					point.y >= box.y - 1 &&
 					point.y <= box.y + box.height + 1;
-				if (inside) this.anchor!.boxUntil = Date.now() + BOX_MS;
-				else this.anchor = undefined;
+				if (inside) {
+					anchor.boxUntil = Date.now() + BOX_MS;
+					this.anchor = anchor;
+				} else this.anchor = undefined;
 				this.render({
 					...this.state,
 					cursor: point,
 					presses: this.state.presses + 1,
-					box: inside ? { ...box, label: this.anchor!.label } : undefined,
+					box: inside ? { ...box, label: anchor.label } : undefined,
 				});
 				break;
 			}
@@ -316,17 +326,16 @@ export class AgentCursor {
 				this.typingUntil = Date.now() + TYPING_MS;
 				if (this.anchor !== undefined)
 					this.anchor.boxUntil = Date.now() + BOX_MS;
+				const anchor = this.anchor;
 				const box =
-					this.anchor === undefined
-						? undefined
-						: await this.box(tab, this.anchor.node);
+					anchor === undefined ? undefined : await this.box(tab, anchor.node);
 				this.render({
 					...this.state,
 					typing: true,
-					...(box === undefined
+					...(box === undefined || anchor === undefined
 						? {}
 						: {
-								box: { ...box, label: this.anchor!.label },
+								box: { ...box, label: anchor.label },
 								cursor: centre(box),
 							}),
 				});
@@ -370,11 +379,16 @@ export class AgentCursor {
 	private async tick(): Promise<void> {
 		const tab = this.tab;
 		if (tab === undefined || !this.state.shown) return this.stopFollowing();
+		const anchor = this.anchor;
+		const box =
+			anchor === undefined ? undefined : await this.box(tab, anchor.node);
+		// As things are once it has measured, not as they were before: a
+		// take-over or a gesture meanwhile is not undone by this.
+		if (tab !== this.tab || !this.state.shown || anchor !== this.anchor) return;
 		const now = Date.now();
 		const typing = now < this.typingUntil;
 		let next: CursorState = { ...this.state, typing };
 		if (this.anchor !== undefined) {
-			const box = await this.box(tab, this.anchor.node);
 			if (box === undefined) this.anchor = undefined;
 			else {
 				next = {

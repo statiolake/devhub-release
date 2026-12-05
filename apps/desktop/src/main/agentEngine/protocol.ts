@@ -81,12 +81,14 @@ export interface OpenSpec {
 	readonly instructions: string | undefined;
 }
 
-/** The profile a host's CLI is composed from (`guiAgentCli`), as data. */
+/**
+ * The profile a host's CLI is composed from (`guiAgentCli`), as data. Its
+ * environment is not in it: that is asked at each start (`process-env`).
+ */
 export interface CliProfile {
 	readonly kind: "claude" | "codex" | "opencode" | "cursor";
 	readonly command: string;
 	readonly args: readonly string[];
-	readonly env: readonly (readonly [string, string])[];
 }
 
 /** Where a host on this machine is, and what it runs: main's answer to `prepare-host`. */
@@ -197,6 +199,12 @@ export type ToEngine =
 
 export type EngineQuestion =
 	| { readonly kind: "prepare-host" }
+	/**
+	 * The Agent's profile as its CLI's environment now (`profileProcess`):
+	 * refused while the profile gives a key as plain text. Asked at each
+	 * start, never at attaching to a host that is running.
+	 */
+	| { readonly kind: "process-env" }
 	/**
 	 * Which backend a Claude Agent's host starts now (`claudeBilling.ts`):
 	 * the SDK's launch, or null for the CLI. Asked at each start.

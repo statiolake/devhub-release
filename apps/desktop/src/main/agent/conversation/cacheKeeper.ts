@@ -172,6 +172,13 @@ export class CacheKeeper {
 		this.#disarm();
 	}
 
+	/** The conversation is followed again after a stop: the last one seen is judged again. */
+	resume(): void {
+		if (!this.#stopped) return;
+		this.#stopped = false;
+		this.reconsider();
+	}
+
 	#disarm(): void {
 		this.#armed?.disarm();
 		this.#armed = undefined;

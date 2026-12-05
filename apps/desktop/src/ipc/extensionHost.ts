@@ -34,14 +34,6 @@ import type {
 	HostFilesWire,
 } from "./extensionFiles.js";
 
-/**
- * Bumped when a message here changes; the host says it in `host/hello`.
- * 7 (decision 24): `LspServerConfigWire.settings` is a part's defaults,
- * under `workspaceSettings` rather than over it, and `workspaceSettings`
- * carries the person's `editor-settings.toml` under the Workspace's files.
- */
-export const EXTENSION_HOST_PROTOCOL = 7;
-
 /** Where a host runs, by role (`docs/editor-extensions.md`, "Roles"). */
 export type HostRole = "ui" | "machine" | "toolchain";
 
@@ -202,7 +194,12 @@ export interface HostIdentity {
 	readonly pid: number;
 	/** `process.version` of the Node it runs on. */
 	readonly node: string;
-	readonly protocol: number;
+	/**
+	 * The sha256 (hex) of the `host.js` it runs: which build it is, all of
+	 * what it speaks. Main runs a host only of its own build's digest
+	 * (`hosts.ts`); empty for a page answering `host/ping`.
+	 */
+	readonly digest: string;
 	/** `[key: string]` so it is a `JsonValue`. */
 	readonly [key: string]: JsonValue;
 }
@@ -973,11 +970,15 @@ export interface LspServerConfigWire {
 	 * together they answer `workspace/configuration`.
 	 */
 	readonly settings: { readonly [key: string]: JsonValue };
-	/** `initializationOptions`. */
+	/**
+	 * Its `initializationOptions`' defaults (a part's
+	 * `servers[].initializationOptions`; `{}` for a settings server): the
+	 * lowest layer of `initOptionsSection`, or all of them without one.
+	 */
 	readonly initOptions: { readonly [key: string]: JsonValue };
 	/**
 	 * The section of the settings tree (decisions 23 and 24) the server takes
-	 * as its `initializationOptions`, under `initOptions`
+	 * as its `initializationOptions`, over `initOptions`
 	 * (`init_options_section`; a part's `initOptionsSection`): `""` the whole
 	 * tree, absent none.
 	 */
@@ -995,6 +996,27 @@ export interface LspServerConfigWire {
 	 * shows it `failed` with this.
 	 */
 	readonly unavailable?: string;
+	/**
+	 * How many words at the start of `command` are DevHub's own, as main
+	 * resolved them: a package DevHub installed and delivered (decision
+	 * 23: its file, after DevHub's Node or Python and `-I`), or `${node}`,
+	 * DevHub's own Node. Each, where it was sent, is judged at the spawn
+	 * (`host/program`) only for being in the Workspace's folder; every
+	 * word after them, and one a `resolveLaunch` moved, in full.
+	 */
+	readonly delivered?: number;
+	/**
+	 * The words of `command` that name a file of the extension DevHub
+	 * delivered (`${extension}/…`, a part's), by their text: judged, like
+	 * `delivered`'s, only for being in the Workspace's folder, wherever a
+	 * `resolveLaunch` put them.
+	 */
+	readonly extensionWords?: readonly string[];
+	/**
+	 * The words of `command` that named `${root}` (a part's), by index:
+	 * each is judged as a program would be, at the start too.
+	 */
+	readonly rooted?: readonly number[];
 }
 
 /**
@@ -1077,13 +1099,13 @@ export interface HostConfiguration {
 	 */
 	readonly mounts: readonly PathMountWire[] | null;
 	/**
-	 * The settings tree (decisions 23 and 24: `editor-settings.toml` under
-	 * `.vscode/settings.json` under `.devhub/settings.toml`), over each
-	 * server's own `settings`; absent for the UI host (whose servers serve
-	 * every Workspace). Sent again as `host/workspaceSettings` when it
-	 * changes.
+	 * The settings tree (`SETTINGS_LAYERS` but the extension's defaults),
+	 * over each server's own `settings`: a Workspace's host's, its
+	 * Workspace's; the UI host's, whose servers serve every Workspace, the
+	 * layers up to the person's. Sent again as `host/workspaceSettings` when
+	 * it changes.
 	 */
-	readonly workspaceSettings?: { readonly [key: string]: JsonValue };
+	readonly workspaceSettings: { readonly [key: string]: JsonValue };
 	/**
 	 * The file kinds a machine host keeps (`ipc/extensionFiles.ts`), sent
 	 * again as `host/files/configure` when they change; absent or empty for
@@ -1193,6 +1215,26 @@ export interface RpcMethods {
 		readonly result: HostConfiguration;
 	};
 	/**
+	 * A host to main, just before it starts a server's process: whether the
+	 * program may run (`FolderTrust.programsCovered`, "A program in the
+	 * folder"). `argv` is what it would spawn, its first word an absolute
+	 * path (found on `PATH` here); `programs` the values of the
+	 * `PROGRAM_SETTINGS` keys the server is given. Main judges them as this
+	 * host's place names them; `refused` says why not. A host that has no
+	 * answer does not start the server.
+	 */
+	"host/program": {
+		readonly params: {
+			readonly server: string;
+			readonly argv: readonly string[];
+			readonly programs: readonly {
+				readonly key: string;
+				readonly value: string;
+			}[];
+		};
+		readonly result: { readonly refused: string | null };
+	};
+	/**
 	 * The UI host to main (LS14): a Workspace's folder on its machine, the
 	 * workspace folder its `ui` parts' servers are told of; `null` when it
 	 * has none.
@@ -1233,11 +1275,23 @@ export interface RpcNotifications {
 	 */
 	"host/servers": { readonly servers: readonly LspServerConfigWire[] };
 	/**
-	 * Main to a Workspace's host (decision 23): its settings changed; each
+	 * Main to a host: which folders are trusted changed. Each running
+	 * server's program is asked again (`host/program`); one now refused is
+	 * stopped, saying why.
+	 */
+	"host/recheck": null;
+	/**
+	 * Main to a host (a Workspace's, or the UI host): its tree changed; each
 	 * running server is told (`workspace/didChangeConfiguration`).
 	 */
 	"host/workspaceSettings": {
 		readonly settings: { readonly [key: string]: JsonValue };
+		/**
+		 * A value taken only because the Workspace's folder was trusted is no
+		 * longer taken: every server is started again on the tree, not only
+		 * told it (what was started on it may have run it).
+		 */
+		readonly restart?: true;
 	};
 	/** A host to the page: `window/showMessage`. */
 	"lsp/message": LspMessage;

@@ -126,11 +126,34 @@ export interface AgentInjectionIntent {
 	 */
 	readonly settled?: (sent: boolean) => void;
 	/**
+	 * Told once what became of it, and where it went (`DeliveryResult`):
+	 * written into a GUI Agent's conversation, typed into a terminal Agent's
+	 * prompt, or never delivered. Beside `settled`, which says only whether.
+	 */
+	readonly delivered?: (result: DeliveryResult) => void;
+	/**
 	 * The person's pictures that go with the text: the paths of their kept
 	 * copies, read as the message's image blocks when it is sent. Absent: none.
 	 */
 	readonly pictures?: readonly string[];
 }
+
+/**
+ * What became of an intent, once it is settled:
+ * - `written`: written into a GUI Agent's conversation. Its CLI has the
+ *   line, and the conversation says from here what became of it — taken,
+ *   answered by a turn's end, or dropped (`Transcript.dropped`).
+ * - `terminal`: typed into a terminal Agent's prompt. Nothing reads back
+ *   what became of it: there is no conversation to account for it.
+ * - `failed`: never delivered — cancelled, or the Agent ended first.
+ */
+export type DeliveryResult =
+	| { readonly kind: "written" }
+	| { readonly kind: "terminal" }
+	| { readonly kind: "failed" };
+
+/** Where a delivery went: into a conversation, or a terminal's prompt. */
+export type Delivered = "written" | "terminal";
 
 /** What `due` hands the caller to send. */
 export interface DueInjection {
@@ -203,6 +226,9 @@ export class AgentInjectionQueue {
 			origin: before.origin,
 			state: "confirmed",
 			...(before.settled === undefined ? {} : { settled: before.settled }),
+			...(before.delivered === undefined
+				? {}
+				: { delivered: before.delivered }),
 			...(before.pictures === undefined ? {} : { pictures: before.pictures }),
 		};
 		return true;
@@ -222,7 +248,7 @@ export class AgentInjectionQueue {
 		if (entry === undefined || index === -1) return false;
 		const [gone] = entry.intents.splice(index, 1);
 		entry.lastResult = { kind: "cancelled" };
-		gone?.settled?.(false);
+		if (gone !== undefined) settle(gone, undefined);
 		return true;
 	}
 
@@ -291,13 +317,13 @@ export class AgentInjectionQueue {
 		};
 	}
 
-	/** The text went. Drop the intent and say so. */
-	sent(agentId: string): void {
+	/** The text went, `how`. Drop the intent and say so. */
+	sent(agentId: string, how: Delivered): void {
 		const entry = this.#entries.get(agentId);
 		if (entry === undefined) return;
 		const sent = entry.intents.shift();
 		entry.lastResult = { kind: "sent" };
-		sent?.settled?.(true);
+		if (sent !== undefined) settle(sent, how);
 		// The next text does not follow immediately: the Agent has just been
 		// given something to do, so it has to be seen idle again on its own,
 		// for the whole settle window.
@@ -348,7 +374,7 @@ export class AgentInjectionQueue {
 	forget(agentId: string): readonly AgentInjectionIntent[] {
 		const entry = this.#entries.get(agentId);
 		this.#entries.delete(agentId);
-		for (const one of entry?.intents ?? []) one.settled?.(false);
+		for (const one of entry?.intents ?? []) settle(one, undefined);
 		return entry?.intents ?? [];
 	}
 
@@ -364,6 +390,15 @@ export class AgentInjectionQueue {
 		this.#entries.set(agentId, created);
 		return created;
 	}
+}
+
+/** Tell `intent`'s callers what became of it: went `how`, or never (`undefined`). */
+function settle(
+	intent: AgentInjectionIntent,
+	how: Delivered | undefined,
+): void {
+	intent.settled?.(how !== undefined);
+	intent.delivered?.({ kind: how ?? "failed" });
 }
 
 function waitFor(status: AgentStatus): AgentInjectionWait {

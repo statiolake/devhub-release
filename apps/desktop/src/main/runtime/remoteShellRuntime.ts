@@ -41,6 +41,7 @@
  * content instead of echoing it.
  */
 
+import { privateDirectoryLines } from "./privateDirectory.js";
 import { IDENTITY_PATH_MAP } from "./pathMap.js";
 import { Buffer } from "node:buffer";
 import { readFile } from "node:fs/promises";
@@ -239,6 +240,19 @@ export function architectureName(uname: string): string {
 	if (uname === "x86_64" || uname === "amd64") return "x64";
 	if (uname === "aarch64" || uname === "arm64") return "arm64";
 	return uname;
+}
+
+/** `work`, or the caller giving up on it first. */
+export function untilCancelled<T>(
+	work: Promise<T>,
+	cancel: CancellationToken,
+): Promise<T> {
+	return new Promise<T>((resolve, reject) => {
+		cancel.onCancelled(() => {
+			reject(portFailure("cancelled"));
+		});
+		work.then(resolve, reject);
+	});
 }
 
 export function describeFailure(failure: unknown): string {
@@ -476,6 +490,8 @@ export abstract class RemoteShellRuntime {
 	protected lastFailure: string | undefined;
 
 	#remote: Promise<RemoteMachine> | undefined;
+	/** What `#remote` answered, once it has: the machine is known. */
+	#described: RemoteMachine | undefined;
 	#launcher: Promise<TerminalLauncher> | undefined;
 	#tmux: Promise<TmuxProgram> | undefined;
 	#bash: Promise<string> | undefined;
@@ -539,9 +555,14 @@ export abstract class RemoteShellRuntime {
 		// again by the second: a rejected promise left in the field would answer
 		// every later command with the failure of the first one, and a machine
 		// that came back would never be tried again.
-		pending.catch(() => {
-			if (this.#remote === pending) this.#remote = undefined;
-		});
+		pending.then(
+			(described) => {
+				if (this.#remote === pending) this.#described = described;
+			},
+			() => {
+				if (this.#remote === pending) this.#remote = undefined;
+			},
+		);
 		this.#remote = pending;
 		return pending;
 	}
@@ -549,6 +570,7 @@ export abstract class RemoteShellRuntime {
 	/** Ask the far machine again: a reconnection, or a profile somebody fixed. */
 	protected forgetRemote(): void {
 		this.#remote = undefined;
+		this.#described = undefined;
 		this.login = undefined;
 	}
 
@@ -611,7 +633,16 @@ export abstract class RemoteShellRuntime {
 	 * caller had already answered.
 	 */
 	async exec(request: ExecRequest): Promise<ExecResult> {
-		const { login } = await this.describeRemote();
+		// The first command on a machine waits for the machine — its
+		// connection opened, a Tailscale sign-in perhaps among it — and that
+		// wait is not this command's: its caller may still let go of it, and
+		// its deadline starts once the machine has answered.
+		// `describeRemote`, always: a subclass adds to what it answers.
+		const known = this.#described !== undefined;
+		const { login } = known
+			? await this.describeRemote()
+			: await untilCancelled(this.describeRemote(), request.cancel);
+		if (!known) request.deadline.answered();
 		return this.run({ ...request, env: { ...login, ...request.env } });
 	}
 
@@ -1043,11 +1074,18 @@ export abstract class RemoteShellRuntime {
 	 * else DevHub writes over there is: `/tmp` on a shared machine is a directory
 	 * other people can write, and a bootstrap config another account could
 	 * replace is a tmux server another account could configure.
+	 *
+	 * `mkdir -m` sets the mode only of a directory it makes, so one already
+	 * there is checked (`privateDirectoryLines`): a directory itself (not a
+	 * symlink to one), this login's, and 0700 (2700 under a setgid parent).
+	 * Anything looser is refused, with what it is and how to make it right:
+	 * a launch script is the whole argv of an Agent.
 	 */
 	async scratchDirectory(): Promise<string> {
 		const { home } = await this.describeRemote();
 		const path = posix.join(home, ".devhub", "tmp");
-		const result = await this.sh(`exec mkdir -p -m 700 -- ${shellQuote(path)}`);
+		const quoted = shellQuote(path);
+		const result = await this.sh(privateDirectoryLines(quoted).join("\n"));
 		if (result.code !== 0) throw this.fileError(path, result);
 		return path;
 	}
@@ -1137,7 +1175,10 @@ export abstract class RemoteShellRuntime {
 				`elif [ -e ${quoted} ]; then exit 3`,
 				`else (set -C; : > ${quoted}); exit 1`,
 				`fi`,
-				`chmod ${mode.toString(8).padStart(4, "0")} ${quoted} && exec cat > ${quoted}`,
+				// Created here, so a chmod or a write that fails (a full disk)
+				// takes the file with it. A connection cut mid-write ends this
+				// shell before it can, which is what the launch-script sweep is for.
+				`chmod ${mode.toString(8).padStart(4, "0")} ${quoted} && cat > ${quoted} || { s=$?; rm -f ${quoted}; exit $s; }`,
 			].join("\n"),
 			{ stdin: Buffer.from(text, "utf8") },
 		);

@@ -114,4 +114,50 @@ describe("a machine that is not answering", () => {
 		subject.forget(HOST);
 		expect(said).toEqual([]);
 	});
+
+	it("is said by a press that got no answer, in the round's own slot", () => {
+		const { subject, said } = conditions();
+		subject.pressFailed(HOST, "DevHub is not getting an answer.");
+		// Rounds that start failing too are the same condition: one notice.
+		subject.failed(HOST, "A round's words.");
+		subject.pressFailed(HOST, "Pressed again.");
+		expect(said).toEqual([
+			{
+				source: "machine:ssh:example",
+				summary: "DevHub is not getting an answer.",
+			},
+		]);
+	});
+
+	it("goes when the machine connects, when only a press raised it", () => {
+		const { subject, said } = conditions();
+		subject.pressFailed(HOST, "DevHub is not getting an answer.");
+		subject.connected(HOST);
+		expect(said.at(-1)).toEqual({
+			source: "machine:ssh:example",
+			summary: undefined,
+		});
+		expect(subject.raised).toEqual([]);
+	});
+
+	it("keeps a round's episode to the rounds' rule when the machine connects", () => {
+		const { subject, said } = conditions();
+		subject.pressFailed(HOST, "Pressed.");
+		subject.failed(HOST, "A round.");
+		subject.connected(HOST);
+		expect(said).toHaveLength(1);
+		subject.succeeded(HOST);
+		subject.succeeded(HOST);
+		expect(said.at(-1)?.summary).toBeUndefined();
+	});
+
+	it("adds no press's word to a condition the rounds have up", () => {
+		const { subject, said } = conditions();
+		subject.failed(HOST, "A round.");
+		subject.pressFailed(HOST, "Pressed.");
+		subject.connected(HOST);
+		expect(said).toEqual([
+			{ source: "machine:ssh:example", summary: "A round." },
+		]);
+	});
 });

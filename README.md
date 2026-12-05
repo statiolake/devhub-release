@@ -225,7 +225,7 @@ devhub --tell profiles                                # agent profiles: id, name
 devhub --tell agents [--workspace W] [--meta K=V]...  # id, name, kind, status and for how long, open requests, unread, context, meta
 devhub --tell agent status A                          # one agent in detail (--json: a stable schema)
 devhub --tell agent new --workspace W --profile P --gui|--tui --managed|--unmanaged [--name N] [--prompt TEXT|-] [--meta K=V]... [--task T]   # Cmd+Q c
-devhub --tell agent manage A | agent unmanage A       # under the orchestrator's management, or not
+devhub --tell agent manage A                          # under the orchestrator's management, for good
 devhub --tell status %T|ITEM|A                    # one subject's whole state: a task, an item (owner/repo#N, URL) or an agent (--json)
 devhub --tell agent rename A NAME | agent rename A --clear   # the row menu's Rename… (--clear: DevHub's label again)
 devhub --tell agent meta A [set KEY VALUE | unset KEY]      # an agent's own key/value pairs
@@ -332,17 +332,16 @@ window GUI or TUI has one default: the profile's `presentation`, else
 Agent and Assign Issue alike.
 
 **Managed agents.** An agent is under the orchestrator's management when
-it was started with `--managed` (or `agent manage A` said so later; `agent
-unmanage A` takes it out). Only a managed agent's state is the
+it was started with `--managed` (or `agent manage A` said so later; nothing
+takes it out). Only a managed agent's state is the
 orchestrator's to hear of and keep settled (`docs/orchestrator.md`,
 "Managed agents"): it is bound to a task, and said as `no_task` when it is
 on none; an agent the person starts in the window — New Agent,
 Assign Issue — is not, and the orchestrator agent itself never is. The
 person hands an existing one over from its row's **Manage with
 Orchestrator** (or `Cmd+Q Shift+M` on the selected agent), and the
-orchestrator is told at once to adopt it — bind it to a task, or make one —
-and **Stop Managing** tells it to let go (`human.manage_agent`,
-`human.unmanage_agent`). The flag
+orchestrator is told at once to adopt it — bind it to a task, or make one
+(`human.manage_agent`). The flag
 is a field of the agent, kept in `state.json` and under its CLI session in
 `session-meta.json` like its metadata, so a restart or a resume keeps it.
 `agents`, `agent status` and `sessions` say `managed`, and the Agent row
@@ -354,8 +353,8 @@ and Workspaces alike. A Workspace is managed when the orchestrator (or an
 agent it manages) opens it with `workspace open` or `issue assign`, when an
 agent in it is put under management (`--managed`, `agent manage`), or by
 `workspace manage` / the row's **Manage with Orchestrator** (`Cmd+Q
-Shift+M`, also in the palette); `workspace unmanage` / **Stop Managing**
-takes it and its agents out. A managed Workspace is drawn under the
+Shift+M`, also in the palette); only DevHub takes one out, when its work
+is done and only your agents are left in it. A managed Workspace is drawn under the
 Orchestrator row with its helpers, grouped by the status of their tasks —
 回答待ち, 処理中, 待機, 完了, with △ on what needs action — rather than among
 your own rows, and stays
@@ -468,38 +467,48 @@ start, so every Claude agent it starts on this Mac (terminal and GUI, through
 the same `--add-dir`) has `/devhub-config`, and a GUI Codex thread is pointed
 at it; `devhub --tell skill --config` prints it for any other agent. It lists
 every key one line each (section, type and allowed values, default, meaning,
-example, whether it is true of this machine only), the retired keys with what
-replaced them, where the file is, and how to check an edit. It is generated:
+example, whether it is true of this machine only), the keys refused by name
+with where they moved or why they went, where the file is, and how to check an edit. It is generated:
 the keys are `src/model/configReference.ts`, held to the parser by
 `configReference.test.ts` (every key the parser's `checkKeys` takes is there
 and nothing else, every example loads, every default is the real one), and
-the retired keys are the parser's own `RETIRED_KEYS`. A key added to
+the keys refused by name are the parser's own `REFUSED_KEYS`. A key added to
 `config.ts` without an entry fails that test.
 
 After an edit, check it with the parser DevHub loads it with:
 
 ```sh
-devhub --tell settings check                # the file DevHub reads
-devhub --tell settings check --file draft.toml   # any file, read on DevHub's machine
+devhub --tell settings check                     # settings.toml and editor-settings.toml
+devhub --tell settings check --workspace <w>     # …and that Workspace's own files
+devhub --tell settings check --file ~/.config/devhub/editor-settings.toml   # one file, by its name, read on DevHub's machine
+devhub --tell settings check --file draft.toml --as settings.toml          # a draft, as the file it will be
 ```
 
-It prints OK or the refusal (code, key, line) and every retired key, and
-exits non-zero when DevHub would refuse the file.
+It prints OK or the refusal (code, key, line) for `settings.toml`, and for each file of the settings tree OK or what DevHub
+would not take of it, and exits non-zero when DevHub would refuse or not
+take something.
 
-One file: `settings.toml` in `~/.config/devhub/` (or
-`$XDG_CONFIG_HOME/devhub/`). DevHub reads it and DevHub writes it — Settings
-edits it in place, keeping the comments, grouping and order that are in it.
+Two files, in `~/.config/devhub/` (or `$XDG_CONFIG_HOME/devhub/`), split by
+whose words their keys are:
 
-It was two files for a while, a shared `settings.toml` symlinked out of
-dotfiles plus a `settings.local.toml` beside it. The dotfiles side generates
-the file now, so the two layers were two answers to one question. A
-`settings.local.toml` still on disk is folded in on the first start — tables
-merged key by key, arrays replaced whole, exactly the rule that used to combine
-them at read time — and then renamed to `settings.local.toml.migrated`. An
-older `config.toml` is renamed into place the same way.
+- `settings.toml`: DevHub's own keys, the ones this section lists. DevHub
+  reads it and DevHub writes it — Settings edits it in place, keeping the
+  comments, grouping and order that are in it.
+- `editor-settings.toml`: the language servers' settings, by VS Code's
+  setting ids as TOML keys (`rust-analyzer.check.command = "clippy"` or
+  `[rust-analyzer.check]`; a quoted `"a.b"` is one key and names no
+  setting), for every
+  Workspace. It is the person's layer of the settings tree, under each
+  Workspace's `.vscode/settings.json` and `.devhub/editor-settings.toml`
+  (`docs/editor-extensions.md`, "The settings tree"). DevHub reads it and
+  never writes it.
+
+One key in `settings.toml` is in other words than DevHub's, for now: an
+extension's `settings`. A language server's `initializationOptions` are a
+section of `editor-settings.toml` that its `init_options_section` names.
 
 ```toml
-version = 3
+version = 4
 
 [general]
 notice_seconds = 8          # DevHub's own notices (a failure, `gh` missing) hide
@@ -577,6 +586,55 @@ presentation = "gui"        # optional override of [agents] default_presentation
                             # stream-json, `codex app-server`) under a small host in its
                             # tmux session, so it outlives a DevHub restart like a TUI one.
                             # See docs/agent-gui.md.
+
+[[agent_profiles]]
+id = "cursor"
+display_name = "Cursor"
+kind = "cursor"
+# A key never goes in env or args: env is plain text here and on every
+# launch's command line. DevHub takes for a key a variable with a value whose
+# name, in any letter case, ends in _KEY, _APIKEY, _TOKEN, _SECRET, _PASSWORD,
+# _PASSWD, _CREDENTIAL or _CREDENTIALS (but not CACHE_KEY, FOREIGN_KEY,
+# HOT_KEY, IDEMPOTENCY_KEY, PARTITION_KEY, PUBLIC_KEY, SORT_KEY, BOS_TOKEN,
+# CLS_TOKEN, CONTINUATION_TOKEN, END_TOKEN, EOS_TOKEN, MASK_TOKEN, MAX_TOKEN,
+# NEXT_TOKEN, PAD_TOKEN, PAGE_TOKEN, SEP_TOKEN, SKIP_TOKEN, START_TOKEN,
+# UNK_TOKEN, NO_SECRET or APPLICATION_CREDENTIALS), is one of those words
+# alone (such as KEY), or is AWS_BEARER_TOKEN_BEDROCK or GITHUB_PAT, and the
+# argument --api-key or --token. A name in camelCase or run together
+# (openaiApiKey, MYAPIKEY) is not seen as a key's, so keep every key in
+# secrets. One in env with a value, or such an argument, is not saved; a
+# profile the file already gives one is not started (a notice says which; the
+# rest of the settings work). [orchestrator] env is held to the same rule.
+# Settings shows such a value as "(kept as written in settings.toml)", never
+# sends it to its window, keeps it as written when left alone and refuses
+# anything typed in its place. An empty value is fine: it takes away a key the
+# CLI would inherit. An Agent an earlier DevHub started with such a key keeps
+# running: at the next start DevHub moves the key into its secret store under
+# the Agent's own name (agent-<id>.<variable>), takes it out of the state file
+# and its backup, and says so once. A key given as an argument is taken out of
+# the arguments: where the CLI documents a variable for it (Cursor's --api-key
+# is CURSOR_API_KEY) and the Agent does not set that variable already, the
+# Agent's restarts read it from there; any other is kept as
+# agent-<id>.arg-<flag>, which nothing reads, so a restart starts without it,
+# and a standing notice says so until you name it in a profile's secrets or
+# delete it (devhub --tell secrets delete <name>). DevHub removes an
+# agent-<id>.<variable> no Agent or profile names any more (a copy already
+# written to a host's ~/.devhub/secrets stays there). If the store will not
+# take a key, the Agent is not brought back and the key stays in the file;
+# DevHub says why, standing, and tries again at each start. Its session is not
+# closed by DevHub's sweep, but a socket change ends it, and closing its
+# Workspace discards the Agent and the record of its key.
+# Keep the key in DevHub's secret store
+# (pbpaste | devhub --tell secrets set cursor-api-key) and name it:
+secrets = { CURSOR_API_KEY = "cursor-api-key" }
+# The Agent's launch reads it just before the CLI starts (the Keychain on
+# macOS, elsewhere a 0600 file of the login's own, not a symlink), so it is in
+# no argv or log. On a host, DevHub first writes a copy over the connection's
+# stdin into ~/.devhub/secrets/ there (0600, in a 0700 directory), and the
+# launch reads that; it writes it again at each launch, restart and session
+# listing there. DevHub never removes that copy: it stays on the host, and in
+# a container's writable layer (and any image committed from it), until you
+# remove it there (rm ~/.devhub/secrets/<name>).
 ```
 
 ### Agent actions and Smart Buttons

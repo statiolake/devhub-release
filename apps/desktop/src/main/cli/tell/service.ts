@@ -35,6 +35,20 @@ import {
 	settingsCheckMessage,
 } from "../../../model/config.js";
 import {
+	settingsProblemText,
+	type SettingsProblem,
+} from "../../../model/settingsProblems.js";
+import {
+	fileLayer,
+	USER_SETTINGS,
+	type TreeRules,
+} from "../../../model/workspaceSettings.js";
+import {
+	layerFileProblems,
+	RULES_UNREAD,
+	settingsFileKind,
+} from "../../extensionHosts/workspaceSettings.js";
+import {
 	commandSubjects,
 	contextWords,
 	isReadOnly,
@@ -46,7 +60,9 @@ import {
 	type SessionContext,
 } from "../../orchestrator/sessionContext.js";
 import type { StartCommand } from "../../../model/tasks.js";
+import type { LoopMember } from "../../../model/loop.js";
 import { worktreeNameProblem } from "../../../model/worktrees.js";
+import { terminalRefusal, turnReadable } from "../../../model/turns.js";
 import type { WorkspacePlaceWire } from "../../../ipc/contract.js";
 import { parseBrowserWords } from "../../browser/cliCommand.js";
 import type { BrowserCommand } from "../../browser/driver.js";
@@ -61,7 +77,7 @@ import { taskStateWords } from "../../../model/taskState.js";
 import {
 	causeWords,
 	TITLE_LIMIT,
-	type EscalationKind,
+	type BoardKind,
 	type MemberKind,
 } from "../../../model/escalations.js";
 import type { DecoyCounts, DecoyName } from "../../../model/decoys.js";
@@ -568,6 +584,22 @@ export interface TellPorts {
 	};
 	/** The settings file DevHub reads (`settings check` without `--file`). */
 	settingsFile(): string;
+	/** The settings tree's person layer DevHub reads, beside `settingsFile`. */
+	editorSettingsFile(): string;
+	/**
+	 * What the settings tree's merge holds a file to but trust (the declared
+	 * types, the person-only keys): the one DevHub reads with, so `settings
+	 * check` says what a read would.
+	 */
+	settingsRules(): Omit<TreeRules, "trusted">;
+	/**
+	 * A Workspace's settings tree, read as its hosts read it with nothing
+	 * done (nothing said or told): what of it could not be taken (`settings
+	 * check --workspace`).
+	 */
+	workspaceSettingsProblems(
+		workspace: string,
+	): Promise<readonly SettingsProblem[]>;
 	/** The enabled Issue actions, in Assign Issue's order. */
 	issueActions(): readonly TellIssueAction[];
 	/**
@@ -615,10 +647,10 @@ export interface TellPorts {
 	/** Back to the label DevHub gives it (`reset_agent_name`). */
 	resetAgentName(agentId: string): Promise<void>;
 	/**
-	 * Put an agent under the orchestrator's management, or take it out. Put
-	 * under it, its workspace is too (`AppModel.setAgentManaged`).
+	 * Put an agent under the orchestrator's management; its workspace is too
+	 * (`AppModel.setAgentManaged`).
 	 */
-	setAgentManaged(agentId: string, managed: boolean): Promise<void>;
+	manageAgent(agentId: string): Promise<void>;
 	/**
 	 * `[orchestrator.purposes] solver`: the profile of agents started from the
 	 * orchestrator's side without `--profile`; undefined: none set.
@@ -626,11 +658,8 @@ export interface TellPorts {
 	orchestratorAgentProfile?(): string | undefined;
 	/** The profile `[orchestrator.purposes]` gives `purpose`, with its fallbacks (`purposeProfile`). */
 	orchestratorPurposeProfile?(purpose: Purpose): string | undefined;
-	/**
-	 * Put a workspace under the orchestrator's management, or take it out
-	 * (and its agents with it: `AppModel.setWorkspaceManaged`).
-	 */
-	setWorkspaceManaged(workspaceId: string, managed: boolean): Promise<void>;
+	/** Put a workspace under the orchestrator's management (`AppModel.setWorkspaceManaged`). */
+	manageWorkspace(workspaceId: string): Promise<void>;
 	/** Set (or, with undefined, remove) one of an agent's own pairs. */
 	setAgentMeta(
 		agentId: string,
@@ -930,7 +959,7 @@ export interface TellOrchestratorPorts {
 	tasks(): readonly TaskWire[];
 	/**
 	 * `madeIn`: the handler making it (its delivery key, or `router`): the
-	 * task is that handler's until its pass ends (no `not_blocked` meanwhile).
+	 * task is that handler's until its pass ends (never nagged meanwhile).
 	 */
 	newTask(request: TellNewTask, madeIn?: string): TaskWire;
 	/** The router's context: its turn on a `timer.elapsed` says `timer`. */
@@ -1008,9 +1037,18 @@ export interface TellOrchestratorPorts {
 	runBackground?(task: number, start: StartCommand): void;
 	/**
 	 * The leader's words for task `task`'s member (`Task.instruction`): the
-	 * loop sends them into its conversation, even while it works.
+	 * loop sends them into its conversation, even while it works. Returns
+	 * the loop's reach of the member (`LoopMember`): the words are kept on
+	 * the task whatever it is, and wait while it is not live.
 	 */
-	instructMember?(task: number, text: string): void;
+	instructMember?(task: number, text: string): LoopMember;
+	/**
+	 * Which open task holds agent `agentId` now, and how (`holderOf`): its
+	 * member, or a terminal bound to it. One reading with the loop's.
+	 */
+	taskHeldBy(
+		agentId: string,
+	): { readonly task: number; readonly as: "member" | "terminal" } | undefined;
 	/** `task gate wait`: checked, not met yet — what was checked. */
 	waitGate(id: number, note: string): GateWire;
 	removeGate(id: number): void;
@@ -1941,20 +1979,8 @@ export class TellService {
 							: this.ports.skill(command.name);
 				return { message: skill.text, data: skill };
 			}
-			case "settings-check": {
-				const file = command.file ?? this.ports.settingsFile();
-				let text: string;
-				try {
-					text = await readFile(file, "utf8");
-				} catch (error: unknown) {
-					throw new Error(`cannot read ${file}: ${String(error)}`);
-				}
-				const check = checkSettingsText(text);
-				const message = settingsCheckMessage(file, check);
-				// Refused: an error, so the command exits non-zero.
-				if (!check.ok) throw new Error(message);
-				return { message, data: { file, ...check } };
-			}
+			case "settings-check":
+				return this.settingsCheck(command.file, command.as, command.workspace);
 			case "workspaces":
 				return this.listWorkspaces();
 			case "workspace-open":
@@ -1969,7 +1995,7 @@ export class TellService {
 			case "workspace-status":
 				return this.workspaceStatus(command.workspace);
 			case "workspace-manage":
-				return this.manageWorkspace(command.workspace, command.managed);
+				return this.manageWorkspace(command.workspace);
 			case "agents":
 				return this.listAgents(command.workspace, command.meta);
 			case "profiles":
@@ -1981,7 +2007,7 @@ export class TellService {
 			case "agent-meta":
 				return this.meta(command);
 			case "agent-manage":
-				return this.manage(command.agent, command.managed);
+				return this.manage(command.agent);
 			case "agent-new":
 				return this.newAgent(command);
 			case "issue-assign":
@@ -2115,6 +2141,10 @@ export class TellService {
 				);
 			case "escalation-edit": {
 				const one = this.escalation(command.id);
+				if (one.taskId === undefined)
+					throw new Error(
+						`!${String(one.id)} is DevHub's alarm about no task: it has no contact agent to change.`,
+					);
 				const edited = this.ports.orchestrator.editEscalation(command.id, {
 					agentId: this.boundAgentId(one.taskId, command.agent),
 				});
@@ -2741,6 +2771,7 @@ export class TellService {
 
 	private board(): TellAnswer {
 		const board = this.ports.orchestrator.board();
+		const alarms = board.devhub ?? [];
 		const now = this.clock.now();
 		const section = (
 			title: string,
@@ -2767,6 +2798,16 @@ export class TellService {
 								`    ? !${String(one.id)} 「${one.title}」 asked ${span(now - one.question.at)} ago`,
 						),
 			),
+			// DevHub's alarms about no task wait for the person too.
+			...(alarms.length === 0
+				? []
+				: [
+						`DevHub alarms — about no task, waiting for the person (${String(alarms.length)}):`,
+						...alarms.map(
+							(one) =>
+								`    ? !${String(one.id)} 「${one.title}」 asked ${span(now - one.question.at)} ago`,
+						),
+					]),
 			...section("処理中 in_progress", board.inProgress),
 			...section("待機 waiting", board.waiting),
 			...needsActionLines(board, now),
@@ -2779,6 +2820,7 @@ export class TellService {
 				mode: board.mode ?? "off",
 				held: board.held,
 				answer: board.answer,
+				devhub: alarms,
 				inProgress: board.inProgress,
 				waiting: board.waiting,
 				needsAction: board.needsAction,
@@ -3251,9 +3293,13 @@ export class TellService {
 				data: { markdown: one.question.markdown },
 			};
 		this.acknowledgeEscalation(one);
-		const task = this.task(one.taskId);
 		return {
-			message: [`task: ${taskLine(task)}`, ...escalationLines(one)].join("\n"),
+			message: [
+				one.taskId === undefined
+					? "task: none (DevHub's alarm)"
+					: `task: ${taskLine(this.task(one.taskId))}`,
+				...escalationLines(one),
+			].join("\n"),
 			data: one,
 		};
 	}
@@ -3301,7 +3347,7 @@ export class TellService {
 		state: "screening" | "open" | undefined,
 		task: number | undefined,
 		cause: string | undefined,
-		kind: EscalationKind | undefined,
+		kind: BoardKind | undefined,
 	): TellAnswer {
 		// Every pending one unless a state is named: open, and a member's
 		// waiting for the leader's screening (screening) — that one is on no
@@ -3329,7 +3375,7 @@ export class TellService {
 					: all
 							.map(
 								(one) =>
-									`!${String(one.id)}  ${one.state}  %${String(one.taskId)}  ${one.kind}  ${span(now - (one.answer?.at ?? one.withdrawn?.at ?? one.question.at))}  ${one.title}${one.cause === undefined ? "" : `  (起票のきっかけ: ${causeWords(one.cause)})`}`,
+									`!${String(one.id)}  ${one.state}  ${one.taskId === undefined ? "DevHub" : `%${String(one.taskId)}`}  ${one.kind}  ${span(now - (one.answer?.at ?? one.withdrawn?.at ?? one.question.at))}  ${one.title}${one.cause === undefined ? "" : `  (起票のきっかけ: ${causeWords(one.cause)})`}`,
 							)
 							.join("\n"),
 			data: { escalations: all },
@@ -3408,9 +3454,13 @@ export class TellService {
 				: this.liveAgents().get(board.orchestratorAgentId);
 		const counts = {
 			answer: board.answer.length,
+			alarms: (board.devhub ?? []).length,
 			inProgress: board.inProgress.length,
 			waiting: board.waiting.length,
 		};
+		// DevHub's alarms about no task wait for the person beside 回答待ち.
+		const alarms =
+			counts.alarms === 0 ? "" : ` · DevHub の警報 ${String(counts.alarms)}`;
 		return {
 			message: [
 				agent === undefined
@@ -3418,8 +3468,8 @@ export class TellService {
 					: `orchestrator: ${agent.name} (${agent.id}), ${agent.status}${agent.presentation === "gui" ? "" : ", terminal"}`,
 				// The same counts as `task plan`'s header: the queue book's.
 				board.plan.run === undefined
-					? `tasks: 回答待ち ${String(counts.answer)}, 待機 ${String(counts.waiting)}`
-					: `tasks: ${runWords(board.plan.run)} · 回答待ち ${String(counts.answer)} · 待機 ${String(counts.waiting)}`,
+					? `tasks: 回答待ち ${String(counts.answer)}, 待機 ${String(counts.waiting)}${alarms}`
+					: `tasks: ${runWords(board.plan.run)} · 回答待ち ${String(counts.answer)} · 待機 ${String(counts.waiting)}${alarms}`,
 				`${modeLine(board.mode ?? "off", board.autoSaving)}${board.held > 0 ? ` (${String(board.held)} pending)` : ""}`,
 				githubPollingLine(board),
 			].join("\n"),
@@ -3768,30 +3818,147 @@ export class TellService {
 	}
 
 	/**
-	 * `workspace manage` / `workspace unmanage`: the same flag as `agent
-	 * manage`, said of a folder. Unmanaging takes its agents out too. Never
-	 * Scratch or the Orchestrator row's own: they are rows of their own.
+	 * `workspace manage`: the same flag as `agent manage`, said of a folder.
+	 * Never Scratch or the Orchestrator row's own: they are rows of their
+	 * own.
 	 */
-	private async manageWorkspace(
-		name: string,
-		managed: boolean,
-	): Promise<TellAnswer> {
+	private async manageWorkspace(name: string): Promise<TellAnswer> {
 		const workspace = this.workspace(name);
 		if (workspace.scratch || workspace.orchestrator === true)
 			throw new Error(
 				`${workspace.scratch ? "Scratch" : "the orchestrator's own workspace"} is a row of its own, never under the orchestrator's management.`,
 			);
-		if (!managed && this.callerIsOrchestratorSide())
-			throw new Error(
-				`workspace unmanage from the orchestrator's side: ${UNMANAGED_IS_THE_PERSONS}. Nothing was changed.`,
-			);
-		await this.ports.setWorkspaceManaged(workspace.id, managed);
+		await this.ports.manageWorkspace(workspace.id);
 		return {
-			message: managed
-				? `${workspace.name} (${workspace.id}) is under the orchestrator's management.`
-				: `${workspace.name} (${workspace.id}) and its agents are no longer under the orchestrator's management.`,
-			data: { workspaceId: workspace.id, managed },
+			message: `${workspace.name} (${workspace.id}) is under the orchestrator's management.`,
+			data: { workspaceId: workspace.id, managed: true },
 		};
+	}
+
+	/**
+	 * `settings check`: `settings.toml` through DevHub's parser, and the
+	 * settings tree's files as its readers take them — `editor-settings.toml`
+	 * beside it, and a Workspace's own with `workspace`; or `file` alone, by
+	 * its name or as `as` says. Anything refused or not taken is an error, so the command
+	 * exits non-zero; a language override in VS Code's file is listed, not
+	 * an error.
+	 */
+	private async settingsCheck(
+		only: string | undefined,
+		as: string | undefined,
+		workspaceName: string | undefined,
+	): Promise<TellAnswer> {
+		const read = async (file: string): Promise<string | undefined> => {
+			try {
+				return await readFile(file, "utf8");
+			} catch (error: unknown) {
+				if ((error as NodeJS.ErrnoException).code === "ENOENT")
+					return undefined;
+				throw new Error(`cannot read ${file}: ${String(error)}`);
+			}
+		};
+		const lines: string[] = [];
+		let failed = false;
+		/** `problems` said, each as the file `where` names for it. */
+		const tree = (
+			where: (file: string) => string,
+			ok: string,
+			problems: readonly SettingsProblem[],
+		): readonly string[] => {
+			if (problems.some((one) => one.kind !== "unhonoured")) failed = true;
+			const said = problems.map(
+				(one) =>
+					`${where(one.file)}: ${one.message}${one.kind === "unhonoured" ? " (not an error there)" : ""}`,
+			);
+			lines.push(
+				...(said.length === 0
+					? [`${ok}: OK, DevHub would take all of it.`]
+					: said),
+			);
+			return problems.map(settingsProblemText);
+		};
+		const kind =
+			only === undefined
+				? undefined
+				: settingsFileKind(only, as, posixBasename(this.ports.settingsFile()));
+		if (only !== undefined && kind?.kind === "layer") {
+			const text = await read(only);
+			if (text === undefined)
+				throw new Error(`cannot read ${only}: it is not there`);
+			const problems = tree(
+				() => only,
+				only,
+				// Whose folder the file is in is not known here: a person-only
+				// key in a repository's file is said as left out unless trusted.
+				layerFileProblems(kind.layer, text, {
+					...this.ports.settingsRules(),
+					trusted: {
+						unknown:
+							"settings check --file reads a file, not a Workspace; --workspace W says for its folder",
+					},
+				}),
+			);
+			const message = lines.join("\n");
+			if (failed) throw new Error(message);
+			return { message, data: { file: only, ok: true, problems } };
+		}
+		const file = only ?? this.ports.settingsFile();
+		const text = await read(file);
+		if (text === undefined)
+			throw new Error(`cannot read ${file}: it is not there`);
+		const check = checkSettingsText(text);
+		lines.push(settingsCheckMessage(file, check));
+		if (!check.ok) failed = true;
+		let data: Record<string, unknown> = { file, ...check };
+		if (only === undefined) {
+			const editorSettings = this.ports.editorSettingsFile();
+			const userText = await read(editorSettings);
+			if (userText === undefined)
+				lines.push(
+					`${editorSettings}: not there; nothing is set for every Workspace.`,
+				);
+			const user =
+				userText === undefined
+					? []
+					: tree(
+							() => editorSettings,
+							editorSettings,
+							layerFileProblems(fileLayer(USER_SETTINGS), userText, {
+								...this.ports.settingsRules(),
+								trusted: false,
+							}),
+						);
+			data = {
+				...data,
+				editorSettings: { file: editorSettings, problems: user },
+			};
+			if (workspaceName !== undefined) {
+				const workspace = this.workspace(workspaceName);
+				const problems = (
+					await this.ports.workspaceSettingsProblems(workspace.id)
+				).filter(
+					// A program left out is the Workspace's, whichever file set it.
+					(one) => one.file !== USER_SETTINGS || one.kind === "program",
+				);
+				const said = tree(
+					// The person's file and the extensions' rules are no
+					// file of the Workspace's: each by its own name.
+					(file) =>
+						file === USER_SETTINGS
+							? editorSettings
+							: file === RULES_UNREAD
+								? file
+								: `${workspace.root}/${file}`,
+					`${workspace.root}'s own settings (${workspace.id})`,
+					problems,
+				);
+				data = { ...data, workspace: { id: workspace.id, problems: said } };
+			}
+		}
+		const message = lines.join("\n");
+		// Refused or not taken: an error, so the command exits non-zero.
+		if (failed) throw new Error(message);
+		return { message, data };
 	}
 
 	/** `workspace status W`: one Workspace, its branch's GitHub facts in full. */
@@ -4134,26 +4301,21 @@ export class TellService {
 		};
 	}
 
-	/** `agent manage` / `agent unmanage`. Never the orchestrator itself. */
-	private async manage(name: string, managed: boolean): Promise<TellAnswer> {
+	/** `agent manage`. Never the orchestrator itself. */
+	private async manage(name: string): Promise<TellAnswer> {
 		const agent = this.agent(name);
-		if (!managed && this.callerIsOrchestratorSide())
-			throw new Error(
-				`agent unmanage from the orchestrator's side: ${UNMANAGED_IS_THE_PERSONS}. Nothing was changed.`,
-			);
-		if (
-			managed &&
-			agent.id === this.ports.orchestrator.board().orchestratorAgentId
-		)
+		if (agent.id === this.ports.orchestrator.board().orchestratorAgentId)
 			throw new Error(
 				"the orchestrator is never under its own management: it manages the others.",
 			);
-		await this.ports.setAgentManaged(agent.id, managed);
+		if (!turnReadable(agent))
+			throw new Error(
+				`${terminalRefusal(`agent manage ${agent.name}`)} Nothing was changed.`,
+			);
+		await this.ports.manageAgent(agent.id);
 		return {
-			message: managed
-				? `${agent.name} (${agent.id}) is under the orchestrator's management.`
-				: `${agent.name} (${agent.id}) is no longer under the orchestrator's management.`,
-			data: { agentId: agent.id, managed },
+			message: `${agent.name} (${agent.id}) is under the orchestrator's management.`,
+			data: { agentId: agent.id, managed: true },
 		};
 	}
 
@@ -4168,11 +4330,23 @@ export class TellService {
 		if (problem !== undefined) missing.push(problem);
 	}
 
-	/** `--managed|--unmanaged`, which must be given; else a line in `missing`. */
+	/**
+	 * `--managed|--unmanaged`, which must be given; else a line in `missing`.
+	 * A terminal (`--tui`) is never managed nor bound to a task
+	 * (`turnReadable`).
+	 */
 	private requiredManaged(
 		managed: boolean | undefined,
+		presentation: "gui" | "tui" | undefined,
+		task: number | undefined,
 		missing: string[],
 	): void {
+		if (presentation === "tui" && (managed === true || task !== undefined))
+			missing.push(
+				terminalRefusal(
+					managed === true ? "--tui with --managed" : "--tui with --task",
+				),
+			);
 		if (managed === undefined)
 			missing.push(
 				"--managed or --unmanaged is required: --managed puts the agent under the orchestrator's management (it is held to the invariant and its state is reported), --unmanaged leaves it the person's",
@@ -4448,7 +4622,12 @@ export class TellService {
 			missing,
 		);
 		this.requiredMode(profile, command.presentation, missing);
-		this.requiredManaged(command.managed, missing);
+		this.requiredManaged(
+			command.managed,
+			command.presentation,
+			command.task,
+			missing,
+		);
 		this.modelFits(profile, command.model, missing);
 		const task =
 			command.task === undefined ? undefined : this.task(command.task);
@@ -4509,7 +4688,7 @@ export class TellService {
 			// whatever it was asked (a held start carried out by DevHub
 			// included).
 			if (command.managed === true || this.callerIsOrchestratorSide())
-				await this.ports.setAgentManaged(agentId, true);
+				await this.ports.manageAgent(agentId);
 			await this.tag(agentId, command.meta);
 			return { agentId, bound };
 		});
@@ -4596,7 +4775,12 @@ export class TellService {
 				missing,
 			);
 			this.requiredMode(profile, command.presentation, missing);
-			this.requiredManaged(command.managed, missing);
+			this.requiredManaged(
+				command.managed,
+				command.presentation,
+				command.task,
+				missing,
+			);
 			this.modelFits(profile, command.model, missing);
 			const actions = this.ports.issueActions();
 			const choices = issueActionChoices(actions);
@@ -4731,7 +4915,7 @@ export class TellService {
 					? undefined
 					: this.ports.orchestrator.bindTask(target.id, [assigned.agentId]);
 			if (assigned.agentId !== undefined && managed)
-				await this.ports.setAgentManaged(assigned.agentId, true);
+				await this.ports.manageAgent(assigned.agentId);
 			if (assigned.agentId !== undefined)
 				await this.tag(assigned.agentId, command.meta);
 			return { assigned, task };
@@ -5030,25 +5214,56 @@ export class TellService {
 		// even while it works — one way for every word to the member.
 		// Only the member the task names (`%T`): words for another agent of
 		// it (a reviewer, a second worker) go to that agent directly.
+		// A terminal a task holds takes nothing from the orchestrator's side:
+		// the same door refuses it, saying why (`instructMember`). The
+		// person's own `agent send` to it interrupts its turn and is typed at
+		// once (the owner's decision: nobody edits at that prompt anyway;
+		// `unreachableRefusal` says so).
+		const held = this.ports.orchestrator.taskHeldBy(agent.id);
 		const task =
 			command === undefined || !this.callerIsOrchestratorSide()
 				? undefined
-				: this.ports.orchestrator
-						.tasks()
-						.find(
-							(one) => one.state !== "done" && one.pickedAgentId === agent.id,
-						);
+				: held === undefined
+					? undefined
+					: { id: held.task };
 		const instruct = this.ports.orchestrator.instructMember;
+		// Words for a task's member go one way: never typed past the task
+		// by a DevHub that cannot give them to it.
+		if (task !== undefined && instruct === undefined)
+			throw new Error(
+				`%${String(task.id)}'s member ${agent.name} takes the leader's words as the task's instruction, which this DevHub cannot give. Nothing was sent.`,
+			);
 		if (task !== undefined && instruct !== undefined) {
-			instruct.call(this.ports.orchestrator, task.id, text);
+			// Whether it goes now is the loop's to say (its reach of the
+			// member): the wire shows no stop of an agent listed open.
+			const reach = instruct.call(this.ports.orchestrator, task.id, text);
+			const kept = `Kept as %${String(task.id)}'s instruction, nothing sent yet:`;
 			return {
-				message: `Given to %${String(task.id)}'s member ${agent.name}: DevHub sends it into its conversation at its next input point (while it works, too).`,
-				data: { agentId: agent.id, task: task.id, instruction: true },
+				message:
+					reach === "live"
+						? `Given to %${String(task.id)}'s member ${agent.name}: DevHub sends it into its conversation at its next input point (while it works, too).`
+						: reach === "resumable"
+							? `${kept} its member is not open, and DevHub resumes its session with the words.`
+							: reach === "unfollowed"
+								? `${kept} DevHub does not follow ${agent.name} (not managed, or of a kind DevHub does not follow). The words wait on the task until it does.`
+								: reach === "unread"
+									? `${kept} DevHub has just started and has not read which session each open agent runs yet. The words wait on the task until it has.`
+									: `${kept} the task has no running agent DevHub can reach. The words wait on the task until it has one.`,
+				data: {
+					agentId: agent.id,
+					task: task.id,
+					instruction: true,
+					reach,
+				},
 			};
 		}
 		// The leader's instruction is nobody's to edit and does not wait behind
-		// the turn it is about: it interrupts (project-items#58).
-		const interrupts = this.callerIsFork() || this.callerIsOrchestrator();
+		// the turn it is about: it interrupts (project-items#58). So do the
+		// person's words for a terminal a task holds (the owner's decision).
+		const interrupts =
+			this.callerIsFork() ||
+			this.callerIsOrchestrator() ||
+			held?.as === "terminal";
 		if (agent.presentation === "gui") {
 			const conversation = await this.guiConversation(agent);
 			if (interrupts && conversation.turn() === "running")
@@ -5859,7 +6074,7 @@ export class TellService {
 		// So does being under the orchestrator's management; and resumed
 		// from the orchestrator's side, it is the orchestrator's.
 		if (session.managed === true || this.callerIsOrchestratorSide())
-			await this.ports.setAgentManaged(agentId, true);
+			await this.ports.manageAgent(agentId);
 		await this.tag(
 			agentId,
 			Object.entries(meta).map(([key, value]) => ({ key, value })),
@@ -7927,6 +8142,9 @@ function taskDetailLines(task: TaskWire, now: number): string[] {
 							]),
 				]),
 		`agents: ${agentsLine(task)}`,
+		...(task.trustWait === undefined
+			? []
+			: [`start: waiting for your trust answer for ${task.trustWait}`]),
 		...planLines(task, now),
 		...(task.request === undefined
 			? []
@@ -7970,9 +8188,10 @@ function pickedWords(
 /** An escalation, its question and its answer, as `escalation show` prints it. */
 /** Who raised it and as what: `origin: devhub (devhub_bug …)`, `origin: member (proceed, step publish)`. */
 function originWords(one: EscalationWire): string {
+	// A row's subject is the ledger's `<kind> <marks>`, its kind first: it
+	// says the kind, which beside it would be said twice.
 	const kind = [
-		one.kind,
-		one.subject,
+		one.subject ?? one.kind,
 		one.step === undefined ? undefined : `step ${one.step}`,
 	].filter((part) => part !== undefined);
 	return `origin: ${one.origin} (${kind.join(" ")})`;
@@ -8067,14 +8286,13 @@ function waitingProblem(task: TaskWire, missing: string[]): void {
 }
 
 /**
- * Why the orchestrator's side does not hand an agent to the person: an
+ * Why the orchestrator's side does not start an agent for the person: an
  * agent it starts, resumes or manages is the orchestrator's, shown under the
- * Orchestrator row; one the person started is theirs, and the person takes
- * one back (Stop Managing). The person: 「オーケストレーターで動かしてる
- * エージェントはサイドバーの下には出ない想定」.
+ * Orchestrator row; one the person started is theirs. The person:
+ * 「オーケストレーターで動かしてるエージェントはサイドバーの下には出ない想定」.
  */
 const UNMANAGED_IS_THE_PERSONS =
-	"an agent the orchestrator's side starts or keeps is the orchestrator's (shown under the Orchestrator row), and only the person hands one back to themselves (Stop Managing in the window) — use --managed";
+	"an agent the orchestrator's side starts or keeps is the orchestrator's (shown under the Orchestrator row); only the person starts one of their own — use --managed";
 
 /** `--estimate`: S, M or L. */
 function estimateOf(text: string): "S" | "M" | "L" {
@@ -8150,6 +8368,13 @@ function planLines(task: TaskWire, now: number): string[] {
 				]
 			: []),
 		...(task.waitingWhy === undefined ? [] : [`待機: ${task.waitingWhy}`]),
+		// Beside 回答待ち for the person's own escalation, the queued question
+		// is said on a line of its own (in 待機 it is in its reason).
+		...(task.questionQueued === true && task.waitingWhy === undefined
+			? [
+					"保留中の質問: メンバーがオフの間に聞いた (オンにするとリーダーに届く)",
+				]
+			: []),
 		...(task.instruction === undefined
 			? []
 			: task.instruction.map(

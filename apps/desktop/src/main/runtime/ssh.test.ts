@@ -25,6 +25,7 @@ import {
 	readdir,
 	rm,
 	stat,
+	symlink,
 	writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -43,6 +44,12 @@ import { makeSocketDir } from "../../model/testScratch.js";
 import { errorWire, failureText, NamedFailure } from "../../model/wire.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
+import { launchScriptText } from "../terminal/tmux.js";
+import {
+	placeSecret,
+	profileProcess,
+	withSecretReader,
+} from "../secrets/secretLaunch.js";
 import type { Pty, PtyLaunch } from "../terminal/pty.js";
 import { describeRuntimeContract } from "./runtime.contract.suite.js";
 import { FAKE_SSH } from "./fakeSsh.fixture.js";
@@ -2198,5 +2205,181 @@ describe("a sign-in's callback port, forwarded to the host", () => {
 		const forward = await new LocalRuntime().forwardLoopbackPort(43117);
 		expect(forward.to).toBeUndefined();
 		await forward.close();
+	});
+});
+
+/**
+ * `~/.devhub/tmp` on a host: where a launch script — an Agent's whole argv —
+ * is written. The fake ssh runs here, so the host is a scratch `$HOME`.
+ */
+describe("the scratch directory on a host", () => {
+	let remoteHome: string;
+	const runtimes: SshRuntime[] = [];
+
+	beforeEach(async () => {
+		remoteHome = await mkdtemp("/tmp/devhub-remote-home-");
+	});
+	afterEach(async () => {
+		for (const runtime of runtimes.splice(0)) await runtime.dispose();
+		await rm(remoteHome, { recursive: true, force: true });
+	});
+
+	function runtimeHere(
+		environment: Readonly<Record<string, string>> = {},
+	): SshRuntime {
+		const runtime = new SshRuntime({
+			host: "build-box.example.com",
+			controlDirectory: control,
+			sshPath: join(bin, "ssh"),
+			localEnvironment: {
+				...FAKE_ENVIRONMENT,
+				HOME: remoteHome,
+				...environment,
+			},
+			tmux: FAKE_TMUX,
+		});
+		runtimes.push(runtime);
+		return runtime;
+	}
+
+	it("is made 0700, and a launch script written there runs once and is gone", async () => {
+		const runtime = runtimeHere();
+		const directory = await runtime.scratchDirectory();
+		expect(directory).toBe(join(remoteHome, ".devhub", "tmp"));
+		expect((await stat(directory)).mode & 0o777).toBe(0o700);
+		const script = join(directory, "devhub-launch-test-1-aaaaaaaaaaaa");
+		const out = join(remoteHome, "out");
+		expect(
+			await runtime.writeNewTextFile(
+				script,
+				launchScriptText({
+					file: "/bin/sh",
+					args: ["-c", `printf '%s' "$1" > '${out}'`, "x", "指示 'q'"],
+					env: {},
+				}),
+				0o600,
+			),
+		).toBe(true);
+		expect((await stat(script)).mode & 0o777).toBe(0o600);
+		expect(await runtime.writeNewTextFile(script, "taken", 0o600)).toBe(false);
+		const answer = await run(runtime, ["/bin/sh", script]);
+		expect(answer.code).toBe(0);
+		expect(await readFile(out, "utf8")).toBe("指示 'q'");
+		expect(existsSync(script)).toBe(false);
+	});
+
+	it("refuses one that is there and looser than 0700, and leaves it so", async () => {
+		const directory = join(remoteHome, ".devhub", "tmp");
+		await mkdir(directory, { recursive: true });
+		await chmod(directory, 0o755);
+		await expect(runtimeHere().scratchDirectory()).rejects.toThrow(
+			/no one else can read or write \(mode 0700\).*drwxr-xr-x.*Make it one with: chmod 700 /u,
+		);
+		expect((await stat(directory)).mode & 0o777).toBe(0o755);
+	});
+
+	it("takes one whose parent gave it setgid, which lets no one else in", async () => {
+		const directory = join(remoteHome, ".devhub", "tmp");
+		await mkdir(directory, { recursive: true });
+		await chmod(directory, 0o2700);
+		expect((await stat(directory)).mode & 0o7777).toBe(0o2700);
+		await expect(runtimeHere().scratchDirectory()).resolves.toBe(directory);
+		await chmod(directory, 0o2750);
+		await expect(runtimeHere().scratchDirectory()).rejects.toThrow(
+			/Make it one with: chmod 700 /u,
+		);
+	});
+
+	describe("a secret put there for a launch", () => {
+		const VALUE = "sk-test-DEVHUB-placed-secret";
+
+		it("is written from stdin into ~/.devhub/secrets, 0600 in a 0700 directory, and read back by the reader", async () => {
+			const log = join(remoteHome, "ssh-argv.log");
+			const runtime = runtimeHere({ DEVHUB_FAKE_SSH_LOG: log });
+			const placed = await placeSecret(runtime, "openai-key", VALUE);
+			const path = join(remoteHome, ".devhub", "secrets", "openai-key");
+			expect(placed).toEqual({ kind: "file", path });
+			expect(await readFile(path, "utf8")).toBe(VALUE);
+			expect((await stat(path)).mode & 0o777).toBe(0o600);
+			expect((await stat(join(path, ".."))).mode & 0o777).toBe(0o700);
+			expect(await readFile(log, "utf8")).not.toContain(VALUE);
+			// Written again over the last copy: a key put in the store since.
+			await placeSecret(runtime, "openai-key", `${VALUE}-2`);
+			expect(await readFile(path, "utf8")).toBe(`${VALUE}-2`);
+			const [file, ...args] = withSecretReader(
+				["/bin/sh", "-c", 'printf %s "$OPENAI_API_KEY"'],
+				{ OPENAI_API_KEY: placed },
+			);
+			const read = spawnSync(file!, args, { encoding: "utf8" });
+			expect(read.stdout).toBe(`${VALUE}-2`);
+		});
+
+		it("is not written through a symlink in its place, and the launch is refused by where and why", async () => {
+			const elsewhere = join(remoteHome, "elsewhere");
+			await mkdir(join(remoteHome, ".devhub", "secrets"), {
+				recursive: true,
+				mode: 0o700,
+			});
+			await symlink(
+				elsewhere,
+				join(remoteHome, ".devhub", "secrets", "openai-key"),
+			);
+			await expect(
+				placeSecret(runtimeHere(), "openai-key", VALUE),
+			).rejects.toThrow(
+				/^DevHub could not put the secret openai-key in ~\/\.devhub\/secrets on build-box\.example\.com: .*is a symlink/u,
+			);
+			expect(existsSync(elsewhere)).toBe(false);
+		});
+
+		it("is not written into a directory others can read, which is left as it is", async () => {
+			const directory = join(remoteHome, ".devhub", "secrets");
+			await mkdir(directory, { recursive: true });
+			await chmod(directory, 0o755);
+			await expect(
+				placeSecret(runtimeHere(), "openai-key", VALUE),
+			).rejects.toThrow(/Make it one with: chmod 700 /u);
+			expect((await stat(directory)).mode & 0o777).toBe(0o755);
+			expect(existsSync(join(directory, "openai-key"))).toBe(false);
+		});
+
+		it("is what a profile's program on that machine is told, from this Mac's store", async () => {
+			const started = await profileProcess(
+				{
+					id: "codex",
+					displayName: "Codex",
+					env: new Map([["OPENAI_BASE_URL", "https://example.test"]]),
+					args: [],
+					secrets: new Map([["OPENAI_API_KEY", "openai-key"]]),
+				},
+				() => runtimeHere(),
+				{
+					label: "file",
+					locate: () => ({ kind: "keychain", service: "devhub.openai-key" }),
+					get: () => Promise.resolve(VALUE),
+				},
+				() => Promise.resolve(undefined),
+			);
+			expect(started).toEqual({
+				env: { OPENAI_BASE_URL: "https://example.test" },
+				secrets: {
+					OPENAI_API_KEY: {
+						kind: "file",
+						path: join(remoteHome, ".devhub", "secrets", "openai-key"),
+					},
+				},
+			});
+		});
+	});
+
+	it("refuses a symlink in its place", async () => {
+		const elsewhere = join(remoteHome, "elsewhere");
+		await mkdir(elsewhere, { mode: 0o700 });
+		await chmod(elsewhere, 0o700);
+		await mkdir(join(remoteHome, ".devhub"));
+		await symlink(elsewhere, join(remoteHome, ".devhub", "tmp"));
+		await expect(runtimeHere().scratchDirectory()).rejects.toThrow(
+			/a link or a file in the folder.s place: l.*Move it out of the way/u,
+		);
 	});
 });

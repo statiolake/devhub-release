@@ -171,6 +171,7 @@ export const conversationApi: ConversationApi = {
 		command(agentId, { kind: "instruct", subagent, text }),
 	cancelLimitResume: (agentId) =>
 		command(agentId, { kind: "cancel-limit-resume" }),
+	followAgain: (agentId) => command(agentId, { kind: "follow-again" }),
 	rewind: (agentId, message) =>
 		ipcRenderer.invoke(
 			CONVERSATION_CHANNELS.rewind,

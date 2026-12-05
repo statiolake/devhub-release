@@ -3,12 +3,46 @@ import {
   CONFIG_SCHEMA_VERSION,
   configDocument,
   defaultConfig,
+  ConfigError,
   interpretConfig as interpretDocument,
-  retiredKeysIn,
 } from "./config.js";
 
 const interpretConfig = (document: Record<string, unknown>) =>
   interpretDocument({ version: CONFIG_SCHEMA_VERSION, ...document });
+
+/** What refusing `document` says: its code, the key, and why. */
+function refusalOf(
+  document: Record<string, unknown>,
+): ConfigError["diagnostic"] | undefined {
+  try {
+    interpretConfig(document);
+  } catch (error) {
+    return error instanceof ConfigError ? error.diagnostic : undefined;
+  }
+  return undefined;
+}
+
+/** Each key `orchestrator` names is refused by name, saying why it went. */
+function expectRefusedKeys(orchestrator: Record<string, unknown>): void {
+  for (const [key, value] of Object.entries(orchestrator))
+    expect(refusalOf({ orchestrator: { [key]: value } })).toMatchObject({
+      code: "unknown_key",
+      path: `orchestrator.${key}`,
+      hint: expect.stringMatching(/^removed: .*; delete this key$/u),
+    });
+}
+
+/** Each `events` pattern is refused, saying what became of its type. */
+function expectRefusedPatterns(patterns: readonly string[]): void {
+  for (const pattern of patterns)
+    expect(
+      refusalOf({ orchestrator: { events: ["*", pattern] } }),
+    ).toMatchObject({
+      code: "invalid_orchestrator",
+      path: "orchestrator.events",
+      hint: expect.stringContaining(JSON.stringify(pattern)),
+    });
+}
 import {
   DEFAULT_ORCHESTRATOR,
   DEFAULT_WORKER_PURPOSE,
@@ -28,12 +62,12 @@ import {
   projectUrl,
   renderEventPrompt,
   orchestratorLaunchProfile,
-  ORCHESTRATOR_LAUNCH_ID,
   deliveryPurpose,
   pickPurposeProfile,
   purposeProfile,
   type Unusable,
 } from "./orchestratorSettings.js";
+import { ORCHESTRATOR_LAUNCH_ID } from "./domain.js";
 
 describe("[orchestrator] settings", () => {
   it("reads [orchestrator.purposes] (one id or a list), writes it back, and refuses an unknown purpose or profile, or a terminal one", () => {
@@ -462,56 +496,31 @@ describe("[orchestrator] settings", () => {
     );
   });
 
-  it("loads a retired usage_thresholds and the retired types of the events redesign, leaves them out, and says so", () => {
-    const document = {
-      orchestrator: {
-        usage_thresholds: [80, 95],
-        events: [
-          "*",
-          "!usage.threshold",
-          "task.runnable",
-          "!task.obsolete",
-          "plan.unplaced",
-          "plan.scope_conflict",
-          "!escalation.stale",
-          "gate.check",
-          "escalation.withdrawn",
-          "!task.idle",
-          "init",
-          "plan.review",
-          "escalation_answered",
-          "request",
-          "agent_managed",
-          "agent_unmanaged",
-          "task.maybe_done",
-          "gate.stalled",
-          "task.human_direct",
-        ],
-      },
-    };
-    const read = interpretConfig(document).orchestrator;
-    expect(read).not.toHaveProperty("usage_thresholds");
-    expect(read.events).toEqual(["*", "gate.check"]);
-    expect(retiredKeysIn(document).map((one) => one.key)).toEqual([
-      "orchestrator.usage_thresholds",
-      'orchestrator.events "!usage.threshold"',
-      'orchestrator.events "task.runnable"',
-      'orchestrator.events "!task.obsolete"',
-      'orchestrator.events "plan.unplaced"',
-      'orchestrator.events "plan.scope_conflict"',
-      'orchestrator.events "!escalation.stale"',
-      'orchestrator.events "escalation.withdrawn"',
-      'orchestrator.events "!task.idle"',
-      'orchestrator.events "init"',
-      'orchestrator.events "plan.review"',
-      'orchestrator.events "escalation_answered"',
-      'orchestrator.events "request"',
-      'orchestrator.events "agent_managed"',
-      'orchestrator.events "agent_unmanaged"',
-      'orchestrator.events "task.maybe_done"',
-      'orchestrator.events "gate.stalled"',
-      'orchestrator.events "task.human_direct"',
+  it("refuses a retired usage_thresholds and the retired types of the events redesign, saying why", () => {
+    expectRefusedKeys({ usage_thresholds: [80, 95] });
+    expectRefusedPatterns([
+      "!usage.threshold",
+      "task.runnable",
+      "!task.obsolete",
+      "plan.unplaced",
+      "plan.scope_conflict",
+      "!escalation.stale",
+      "escalation.withdrawn",
+      "!task.idle",
+      "init",
+      "plan.review",
+      "escalation_answered",
+      "request",
+      "agent_managed",
+      "agent_unmanaged",
+      "task.maybe_done",
+      "gate.stalled",
+      "task.human_direct",
     ]);
+    expect(
+      interpretConfig({ orchestrator: { events: ["*", "gate.check"] } })
+        .orchestrator.events,
+    ).toEqual(["*", "gate.check"]);
     expect(eventAllowed("timer.review_plan", DEFAULT_ORCHESTRATOR_EVENTS)).toBe(
       true,
     );
@@ -535,84 +544,35 @@ describe("[orchestrator] settings", () => {
     ).toMatchObject({ max_running: 4 });
   });
 
-  it("loads a retired delivery_interval, leaves it out, and says so: saving delivers as full", () => {
-    const document = { orchestrator: { delivery_interval: "1m" } };
-    expect(interpretConfig(document).orchestrator).not.toHaveProperty(
-      "delivery_interval",
-    );
-    expect(retiredKeysIn(document).map((one) => one.key)).toContain(
-      "orchestrator.delivery_interval",
-    );
+  it("refuses a retired delivery_interval (saving delivers as full) and state_resend (nothing is re-sent on a clock)", () => {
+    expectRefusedKeys({ delivery_interval: "1m", state_resend: "1h" });
   });
 
-  it("loads a retired state_resend, leaves it out, and says so: nothing is re-sent on a clock", () => {
-    const document = { orchestrator: { state_resend: "1h" } };
-    expect(() => interpretConfig(document)).not.toThrow();
-    expect(retiredKeysIn(document).map((one) => one.key)).toContain(
-      "orchestrator.state_resend",
-    );
-  });
-
-  it("loads a retired review_interval, needs_action_reminder, triage, needs_action, escalation_withdrawn and task.integration, leaves them out, and says so", () => {
-    const document = {
-      orchestrator: {
-        needs_action_reminder: "6h",
-        review_interval: "30m",
-        events: [
-          "*",
-          "!needs_action",
-          "escalation_withdrawn",
-          "!task.integration",
-          "!triage",
-          "task.needs_handling",
-          "agent.*",
-          "gate.check",
-        ],
-      },
-    };
-    const read = interpretConfig(document).orchestrator;
+  it("refuses a retired review_interval, needs_action_reminder, triage, needs_action, escalation_withdrawn and task.integration", () => {
+    expectRefusedKeys({ needs_action_reminder: "6h", review_interval: "30m" });
+    expectRefusedPatterns([
+      "!needs_action",
+      "escalation_withdrawn",
+      "!task.integration",
+      "!triage",
+      "task.needs_handling",
+    ]);
     // The family agent.* has a member again (agent.untasked): kept.
-    expect(read.events).toEqual(["*", "agent.*", "gate.check"]);
-    expect(read).not.toHaveProperty("needs_action_reminder");
-    expect(read).not.toHaveProperty("review_interval");
-    expect(retiredKeysIn(document).map((one) => one.key)).toEqual([
-      "orchestrator.needs_action_reminder",
-      "orchestrator.review_interval",
-      'orchestrator.events "!needs_action"',
-      'orchestrator.events "escalation_withdrawn"',
-      'orchestrator.events "!task.integration"',
-      'orchestrator.events "!triage"',
-      'orchestrator.events "task.needs_handling"',
-    ]);
+    expect(
+      interpretConfig({ orchestrator: { events: ["*", "agent.*"] } })
+        .orchestrator.events,
+    ).toEqual(["*", "agent.*"]);
   });
 
-  it("loads a retired wait_reminder_interval, reminder_interval and retired event patterns, leaves them out, and says so", () => {
-    const document = {
-      orchestrator: {
-        wait_reminder_interval: "30m",
-        reminder_interval: "1h",
-        events: [
-          "*",
-          "!agent.turn_ended",
-          "github.lane_changed",
-          "!github.reply",
-          "timer.*",
-        ],
-      },
-    };
-    expect(interpretConfig(document).orchestrator.events).toEqual([
-      "*",
-      "timer.*",
-    ]);
-    expect(interpretConfig(document).orchestrator).not.toHaveProperty(
-      "reminder_interval",
-    );
-    expect(retiredKeysIn(document).map((one) => one.key)).toEqual([
-      "orchestrator.wait_reminder_interval",
-      "orchestrator.reminder_interval",
-      'orchestrator.events "!agent.turn_ended"',
-      'orchestrator.events "github.lane_changed"',
-      'orchestrator.events "!github.reply"',
+  it("refuses a retired wait_reminder_interval, reminder_interval and retired event patterns", () => {
+    expectRefusedKeys({
+      wait_reminder_interval: "30m",
+      reminder_interval: "1h",
+    });
+    expectRefusedPatterns([
+      "!agent.turn_ended",
+      "github.lane_changed",
+      "!github.reply",
     ]);
   });
 
@@ -778,9 +738,6 @@ describe("saving_threshold", () => {
         "saving_threshold"
       ],
     ).toBe(90);
-    expect(retiredKeysIn({ orchestrator: { saving_threshold: 90 } })).toEqual(
-      [],
-    );
   });
 
   it("is a whole percent from 1 to 100", () => {

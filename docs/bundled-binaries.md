@@ -194,7 +194,10 @@ person's. A `pkg:pypi` package runs on DevHub's own Python
 CPython, pinned per target by sha256 in `main/languageServers/fetch.ts`,
 downloaded here only when such a package is named and delivered to the
 place by digest (`~/.devhub-server/python/<sha256>/`); pip is the one
-inside it, run here, wheels only. The person's Python is never run by name. The program is the person's
+inside it, run here, wheels only. The person's Python is never run by name.
+A `pkg:golang` package is built on its place with that place's own `go`
+(decision 25; DevHub carries no Go), resolved like git under the place's
+login PATH and run by that path. The program is the person's
 choice, as a configured server's always was ("the person's programs").
 `bundledBinaries.test.ts` names the exception: `main/languageServers/fetch.ts`
 is the only place that names a release download.
@@ -271,6 +274,7 @@ Every place DevHub starts a program at runtime, with its category:
 | `ssh` (`sshPath`, default `ssh` on the login PATH) | `runtime/ssh.ts` | the person's keys, agent, `~/.ssh/config`, ProxyJump, FIDO support; a bundled ssh would not read them as theirs does |
 | `git` (`runtimes.git`) | `shell/git.ts`, `repositoryStatus.ts` | the person's repositories, config, hooks, signing and credential helpers |
 | `gh` | `shell/github.ts` | the person's GitHub sign-in |
+| `go` (resolved on the place, `resolveProgram("go", PATH)`) | `languageServers/golang.ts` | builds a mason `pkg:golang` language server on the place it runs on (decision 25 of `editor-extensions.md`): the person's Go, which a Go server's place has by definition; DevHub carries none |
 | the Agent CLIs (`claude`, `codex`, a profile's `command`), their usage readers, MCP sign-in | `agentWiring.ts`, `hostCommand.ts`, `usageReaders.ts`, `mcpSignIn.ts` | the programs the person chose and keeps up to date; DevHub runs them by the path it resolved. A Claude Agent on its Agent SDK backend runs the SDK's bundled Claude Code instead (above) |
 | a picker's command source (`[[workspace_sources]] command`) | `workspacePicker.ts` | the person's own command, by their configuration |
 

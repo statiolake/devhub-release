@@ -58,7 +58,7 @@ function manifest(): ExtensionManifest {
       name: "sample",
       title: "Sample",
       version: "1.0.0",
-      apiVersion: 1,
+      apiVersion: 2,
       activation: ["command"],
       command: { part: "machine", palette: [] },
       parts: {
@@ -92,7 +92,6 @@ function extension(over: Partial<BrokerExtension> = {}): BrokerExtension {
     approved: null,
     grants: [],
     directory: "/ext",
-    settings: {},
     secrets: {},
     ...over,
   };
@@ -122,6 +121,8 @@ function setup(config: BrokerExtension, answer = true) {
       machine: { kind: "local" },
     },
   }));
+  // No tree told: none set (a test tells one with `broker/workspaceSettings`).
+  main.handle("broker/settingsTree", () => ({}));
   broker.attachMain(new RpcPeer(brokerMain, { name: "main", anomaly }));
   main.notify("broker/configure", { extensions: [config] });
 
@@ -500,7 +501,7 @@ describe("pages (XT6)", () => {
         name: "pager",
         title: "Pager",
         version: "1.0.0",
-        apiVersion: 1,
+        apiVersion: 2,
         activation: ["page"],
         ...(placement === "editor" ? { editor: true } : {}),
         page: { title: "Pager", placement },
@@ -563,6 +564,7 @@ describe("pages (XT6)", () => {
       );
       return null;
     });
+    main.handle("broker/settingsTree", () => ({}));
     broker.attachMain(new RpcPeer(brokerMain, { name: "main", anomaly }));
     main.notify("broker/configure", {
       extensions: [
@@ -722,7 +724,7 @@ describe("a ui part's port (XT4)", () => {
         name: "sample",
         title: "Sample",
         version: "1.0.0",
-        apiVersion: 1,
+        apiVersion: 2,
         activation: ["command"],
         command: { part: "ui", palette: [] },
         parts: { ui: { main: "dist/ui.js", capabilities: [] } },
@@ -755,6 +757,7 @@ describe("a ui part's port (XT4)", () => {
       );
       return null;
     });
+    main.handle("broker/settingsTree", () => ({}));
     broker.attachMain(new RpcPeer(brokerMain, { name: "main", anomaly }));
     main.notify("broker/configure", { extensions: [uiExtension()] });
     const [pageEnd, brokerPage] = pair();
@@ -825,7 +828,7 @@ describe("UI services (XT10)", () => {
         name: "sample",
         title: "Sample",
         version: "1.0.0",
-        apiVersion: 1,
+        apiVersion: 2,
         activation: ["command"],
         command: { part: "machine", palette: [] },
         parts: {
@@ -934,7 +937,7 @@ describe("secrets and storage (XT11)", () => {
         name: "sample",
         title: "Sample",
         version: "1.0.0",
-        apiVersion: 1,
+        apiVersion: 2,
         activation: ["command"],
         command: { part: "machine", palette: [] },
         parts: {
@@ -1005,7 +1008,7 @@ describe("agents and links (XT12)", () => {
         name,
         title: name,
         version: "1.0.0",
-        apiVersion: 1,
+        apiVersion: 2,
         activation: ["command"],
         command: { part: "machine", palette: [] },
         parts: {
@@ -1117,7 +1120,7 @@ describe("a ui part reaching a Workspace's part (RV2)", () => {
         name: "pager",
         title: "Pager",
         version: "1.0.0",
-        apiVersion: 1,
+        apiVersion: 2,
         activation: ["page"],
         page: { title: "Pager", placement: "side" },
         parts: {
@@ -1157,6 +1160,7 @@ describe("a ui part reaching a Workspace's part (RV2)", () => {
       );
       return null;
     });
+    main.handle("broker/settingsTree", () => ({}));
     broker.attachMain(new RpcPeer(brokerMain, { name: "main", anomaly }));
     main.notify("broker/configure", {
       extensions: [
@@ -1221,7 +1225,7 @@ describe("a part's own servers (decision 14)", () => {
         name: "sample",
         title: "Sample",
         version: "1.0.0",
-        apiVersion: 1,
+        apiVersion: 2,
         activation: ["command"],
         command: { part: "machine", palette: [] },
         parts: {
@@ -1427,7 +1431,7 @@ describe("a part resolves its server's launch, and reads and writes its Workspac
         name: "python",
         title: "Python",
         version: "1.0.0",
-        apiVersion: 1,
+        apiVersion: 2,
         activation: ["command"],
         command: { part: "toolchain", palette: [] },
         parts: {
@@ -1456,6 +1460,7 @@ describe("a part resolves its server's launch, and reads and writes its Workspac
       initOptionsSection: "ruff",
       initializationOptions: {},
       settings: {},
+      personOnly: [],
     });
     return extension({
       manifest: parsed.manifest,
@@ -1556,6 +1561,7 @@ describe("a part resolves its server's launch, and reads and writes its Workspac
     const { call, main, rpc } = await started([
       "settings.read",
       "settings.write",
+      "workspaces",
     ]);
     const forwarded: unknown[] = [];
     main.handle("ext/service", (params) => {
@@ -1603,6 +1609,25 @@ describe("a part resolves its server's launch, and reads and writes its Workspac
           args: [{ ruff: { path: ["/x/ruff"] } }],
         }),
       ]);
+    // The first tree told of a Workspace changes nothing a part had: only
+    // the one after it is a change.
+    await call("workspace.settings.onDidChange", ["w3"], "s10");
+    main.notify("broker/workspaceSettings", {
+      workspace: "w3",
+      settings: { first: true },
+    });
+    main.notify("broker/workspaceSettings", {
+      workspace: "w3",
+      settings: { second: true },
+    });
+    await expect
+      .poll(() => events.slice(1))
+      .toEqual([
+        expect.objectContaining({
+          subscription: "s10",
+          args: [{ second: true }],
+        }),
+      ]);
     const bare = await started(["languages"]);
     await expect(
       bare.call("workspace.settings.get", ["w1", "x"]),
@@ -1613,6 +1638,83 @@ describe("a part resolves its server's launch, and reads and writes its Workspac
   });
 });
 
+describe("a part's settings, from its Workspace's settings tree", () => {
+  it("gives each part its extension's settings under the extension's name, and tells it a change", async () => {
+    const declared = parseManifest(
+      JSON.stringify({
+        ...JSON.parse(JSON.stringify(manifest())),
+        settings: {
+          interval: {
+            scope: "workspace",
+            type: "integer",
+            default: 5,
+            description: "d",
+          },
+        },
+      }),
+    );
+    if (!declared.ok) throw new Error(JSON.stringify(declared.problems));
+    const world = setup(
+      extension({
+        manifest: declared.manifest,
+        approved: approvedAll(declared.manifest),
+      }),
+    );
+    // The broker asks for w1's tree before the part starts (never told it).
+    const asked: (string | null)[] = [];
+    world.main.handle("broker/settingsTree", ({ workspace }) => {
+      asked.push(workspace);
+      return { sample: { interval: 9 }, other: { interval: 1 } };
+    });
+    const { rpc } = world.host("w1", {
+      machine: { kind: "local" },
+      container: false,
+    });
+    const given: JsonValue[] = [];
+    rpc.handle("part/start", ({ init }) => {
+      given.push(init.settings);
+      return null;
+    });
+    await world.page("w1").request("ext/activate", { event: "command" });
+    expect(given).toEqual([{ interval: 9 }]);
+    expect(asked).toEqual(["w1"]);
+
+    const events: unknown[] = [];
+    rpc.handle("part/event", (event): JsonValue => {
+      events.push(event);
+      return null;
+    });
+    await rpc.request("ext/call", {
+      extension: "me/sample",
+      role: "machine",
+      member: "settings.onDidChange",
+      args: [],
+      subscription: "s1",
+    });
+    // Another Workspace's tree, and one that gives the part the same: nothing.
+    world.main.notify("broker/workspaceSettings", {
+      workspace: "w2",
+      settings: { sample: { interval: 3 } },
+    });
+    world.main.notify("broker/workspaceSettings", {
+      workspace: "w1",
+      settings: { sample: { interval: 9 } },
+    });
+    world.main.notify("broker/workspaceSettings", {
+      workspace: "w1",
+      settings: {},
+    });
+    await expect
+      .poll(() => events)
+      .toEqual([
+        expect.objectContaining({
+          subscription: "s1",
+          args: [{ interval: 5 }],
+        }),
+      ]);
+  });
+});
+
 describe("a ui part's own servers (LS14)", () => {
   it("reaches the UI host's own server over its in-process port, and hears it back", async () => {
     const parsed = parseManifest(
@@ -1620,7 +1722,7 @@ describe("a ui part's own servers (LS14)", () => {
         name: "ghost",
         title: "Ghost",
         version: "1.0.0",
-        apiVersion: 1,
+        apiVersion: 2,
         activation: ["command"],
         command: { part: "ui", palette: [] },
         parts: {
@@ -1657,6 +1759,7 @@ describe("a ui part's own servers (LS14)", () => {
       );
       return null;
     });
+    main.handle("broker/settingsTree", () => ({}));
     broker.attachMain(new RpcPeer(brokerMain, { name: "main", anomaly }));
     main.notify("broker/configure", {
       extensions: [

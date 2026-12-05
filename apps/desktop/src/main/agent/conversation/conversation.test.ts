@@ -11,7 +11,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SendLedger } from "../../../model/sendLedger.js";
 import {
 	EMPTY_TRANSCRIPT,
 	applyEvent,
@@ -33,8 +34,10 @@ import {
 	cacheKeepSettingsOf,
 	limitResumeSettingsOf,
 } from "../../shell/agentWiring.js";
-import { CancellationToken } from "../../terminal/ports.js";
+import { CancellationToken, portFailure } from "../../terminal/ports.js";
+import { signInFailure, unreachableFailure } from "../../runtime/ssh.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
+import { ConversationRefused } from "./failures.js";
 import { ProtocolMismatch, RESTART_MARK } from "./protocolAdapter.js";
 import { observeConversation } from "./reading.js";
 import {
@@ -53,16 +56,27 @@ import {
 import {
 	AgentConversation,
 	SLEEP_MARK,
+	hostOn,
 	openedLater,
 	type ConversationHost,
 } from "./conversation.js";
 import type { CacheKeepSettings } from "./cacheKeeper.js";
 import {
+	HostLink,
 	HostLinkFailure,
+	type HostRuntime,
 	type JournalLine,
 	type LastActivity,
 	type SentRecord,
 } from "./hostLink.js";
+import { SENT_LOG_SCRIPT, STREAM_EXIT } from "./hostScript.js";
+import type {
+	ByteStream,
+	ExecRequest,
+	ExecResult,
+	StreamEnd,
+	StreamRequest,
+} from "../../runtime/runtime.js";
 
 const FIXTURE = readFileSync(
 	join(
@@ -80,6 +94,18 @@ const FIXTURE = readFileSync(
 	}));
 
 /** A journal and an `in.log`, with the host's contract and none of its processes. */
+/** What a lost link's reading says after its reason, while the round follows it again. */
+const TRIES_AGAIN =
+	" DevHub tries again each round, and goes on from where it stopped once it can.";
+
+/** No compaction and no sleep: nothing of the cache keeper's in the way. */
+const CACHE_KEEP_NONE: CacheKeepSettings = {
+	enabled: false,
+	leadSeconds: 60,
+	minTokens: 20_000,
+	sleepIdleAfterSeconds: 0,
+};
+
 class FakeHost implements ConversationHost {
 	readonly journal: JournalLine[] = [];
 	readonly inLog: SentRecord[] = [];
@@ -101,6 +127,13 @@ class FakeHost implements ConversationHost {
 	refuseWrite = false;
 	/** Writes return a turn of the event loop after the CLI has taken them, as a real exec does. */
 	slowWrites = false;
+	#losing = false;
+
+	/** The stream following now fails, as one the machine stopped answering does. */
+	lose(): void {
+		this.#losing = true;
+		this.#wake?.();
+	}
 
 	print(line: string): void {
 		this.#size += Buffer.byteLength(`${line}\n`);
@@ -111,7 +144,10 @@ class FakeHost implements ConversationHost {
 	async *lines(
 		fromOffset: number,
 		cancel: CancellationToken,
+		following?: () => void,
 	): AsyncGenerator<JournalLine> {
+		// Following at once, as `tail` is from past 0 (`HostLink.lines`).
+		if (fromOffset > 0) following?.();
 		let index = this.journal.findIndex((each) => each.offset > fromOffset);
 		if (index < 0) index = this.journal.length;
 		let delivered = 0;
@@ -133,6 +169,14 @@ class FakeHost implements ConversationHost {
 				this.#wake = resolve;
 				cancel.onCancelled(() => resolve());
 			});
+			if (this.#losing) {
+				this.#losing = false;
+				throw new HostLinkFailure(
+					"stream_lost",
+					"the fake stream dropped",
+					fromOffset,
+				);
+			}
 		}
 	}
 
@@ -472,6 +516,99 @@ describe("a command", () => {
 	});
 });
 
+describe("a message DevHub injects", () => {
+	it("is written under the adapter's id, and the facts the orchestrator reads say it is sending", async () => {
+		const host = new FakeHost();
+		scriptedCli(host);
+		const conversation = new AgentConversation(
+			host,
+			new ClaudeAdapter("boot-a"),
+			() => undefined,
+			resumeOff(),
+		);
+		conversation.start();
+		await settle();
+		// The CLI takes it in silence: what matters is the line and the facts.
+		host.onWrite = () => undefined;
+		await conversation.command({
+			kind: "send",
+			images: [],
+			text: "Run pwd with Bash",
+			origin: "injection",
+		});
+		expect(JSON.parse(host.inLog.at(-1)!.line)).toMatchObject({
+			devhub_origin: "injection",
+		});
+		expect(
+			conversation.snapshot().transcript.sending.map((one) => one.id),
+		).toEqual(["sent:1"]);
+		await conversation.stop();
+	});
+});
+
+describe("the account of what DevHub wrote, broken", () => {
+	it("is said by the one fold that keeps it, the adapter's: one notice for each log line, and the turn goes on", async () => {
+		const { conversation } = await turns([]);
+		const errors: string[] = [];
+		const warnings: string[] = [];
+		const error = console.error;
+		const warn = console.warn;
+		console.error = (line: string) => errors.push(line);
+		console.warn = (line: string) => warnings.push(line);
+		// The ledger loses count while the turn goes: no message it holds is an entry.
+		const lost = vi
+			.spyOn(SendLedger.prototype, "isEntered")
+			.mockReturnValue(false);
+		try {
+			await conversation.submit("look", []);
+			await settle();
+		} finally {
+			lost.mockRestore();
+			console.error = error;
+			console.warn = warn;
+		}
+		const logged = warnings.filter((line) =>
+			line.includes("the send ledger broke"),
+		);
+		// Both checks the ledger lost count on broke it: each is logged once.
+		expect(logged).toEqual([
+			expect.stringMatching(
+				/^\[devhub\] claude [^:]*: the send ledger broke: it refused \(message sent:1 left sending/u,
+			),
+			expect.stringMatching(
+				/^\[devhub\] claude [^:]*: the send ledger broke: it refused \(turn turn:1 answers message sent:1, which is no entry\)/u,
+			),
+		]);
+		expect(errors).toEqual([]);
+		// And said once: a notice for each line logged, nothing more.
+		const { entries } = conversation.reading().transcript;
+		const said = entries.flatMap((entry) =>
+			entry.kind === "notice" &&
+			entry.text.startsWith("DevHub's account of the messages it wrote")
+				? [entry.text]
+				: [],
+		);
+		expect(said).toEqual(
+			logged.map((line) =>
+				line.replace(
+					/^\[devhub\] (claude [^:]*): /u,
+					"DevHub's account of the messages it wrote to $1 broke: ",
+				),
+			),
+		);
+		// The lines went through: the answer and the turn's end are there.
+		expect(entries.map((entry) => entry.kind)).toEqual(
+			expect.arrayContaining(["user", "assistant", "turn-end"]),
+		);
+		expect(
+			entries.flatMap((entry) =>
+				entry.kind === "turn-end" ? [entry.answers] : [],
+			),
+		).toEqual([["sent:1"]]);
+		await conversation.stop();
+	});
+});
+
 describe("a setting chosen", () => {
 	it("writes the lines that set it and takes them back as sent, so the CLI's answer is expected", async () => {
 		const host = new FakeHost();
@@ -646,6 +783,38 @@ describe("a host that could not be opened", () => {
 		await conversation.stop();
 	});
 
+	it("is lost while its machine does not answer, and opened by the round's next attach", async () => {
+		const host = new FakeHost();
+		let opened = 0;
+		const conversation = new AgentConversation(
+			openedLater(() => {
+				opened += 1;
+				return opened === 1
+					? Promise.reject(portFailure("timed_out"))
+					: Promise.resolve(host);
+			}),
+			new ClaudeAdapter("boot-a"),
+			() => undefined,
+			resumeOff(),
+		);
+		conversation.start();
+		await settle();
+		expect(conversation.reading().crashed).toBeUndefined();
+		expect(conversation.facts().observation.failure).toEqual({
+			code: "conversation_host_lost",
+			detail: `DevHub could not open this Agent's host: The machine did not answer in time. terminal runtime timed out${TRIES_AGAIN}`,
+		});
+		conversation.reattach();
+		host.print(JSON.stringify({ type: "hologram" }));
+		await settle();
+		expect(opened).toBe(2);
+		expect(conversation.facts().observation.failure).toBeUndefined();
+		expect(
+			conversation.reading().transcript.entries.map((each) => each.kind),
+		).toEqual(["notice"]);
+		await conversation.stop();
+	});
+
 	it("is opened once, by the first thing that needs it", async () => {
 		const host = new FakeHost();
 		let opened = 0;
@@ -687,6 +856,924 @@ describe("a failure that is neither the host's nor the protocol's", () => {
 		conversation.reattach();
 		await expect(conversation.command({ kind: "interrupt" })).rejects.toThrow(
 			/a bug of DevHub's own/,
+		);
+		await conversation.stop();
+	});
+});
+
+/**
+ * DevHub stopped following because a machine's failure reached the
+ * conversation other than through the host's link, which takes the ones it
+ * meets as its own (`linkFailure`: lost, and followed again by the round —
+ * "a command the machine did not answer", below). The fake host here hands
+ * one on as it is. Retry (`followAgain`) clears it, and the round's
+ * `reattach` — the one place that follows again — does the rest.
+ */
+describe("following again after the machine failed it", () => {
+	const TIMED_OUT =
+		"The machine did not answer in time. terminal runtime timed out";
+
+	/** A host whose input log cannot be read the first `times` it is asked. */
+	function timingOut(times: number, failure = () => portFailure("timed_out")) {
+		const host = new FakeHost();
+		const read = host.sentLog.bind(host);
+		let left = times;
+		host.sentLog = () => {
+			if (left === 0) return read();
+			left -= 1;
+			return Promise.reject(failure());
+		};
+		return host;
+	}
+
+	function conversationOn(host: FakeHost): AgentConversation {
+		return new AgentConversation(
+			host,
+			new ClaudeAdapter("boot-a"),
+			() => undefined,
+			resumeOff(),
+		);
+	}
+
+	const kinds = (conversation: AgentConversation) =>
+		conversation.reading().transcript.entries.map((each) => each.kind);
+
+	it("is offered for it, and clears the failure without following until the round does", async () => {
+		const host = timingOut(1);
+		const conversation = conversationOn(host);
+		conversation.start();
+		await settle();
+		expect(conversation.facts().observation.failure).toEqual({
+			code: "conversation_failed",
+			detail: TIMED_OUT,
+			retryable: true,
+		});
+		// The round alone does not follow a conversation that stopped.
+		conversation.reattach();
+		await settle();
+		expect(conversation.reading().crashed).toBeDefined();
+
+		await conversation.followAgain();
+		expect(conversation.facts().observation.failure).toBeUndefined();
+		host.print(JSON.stringify({ type: "hologram" }));
+		await settle();
+		expect(kinds(conversation)).toEqual([]);
+
+		conversation.reattach();
+		await settle();
+		expect(conversation.reading().crashed).toBeUndefined();
+		expect(kinds(conversation)).toEqual(["notice"]);
+		// Followed once: a later round leaves a followed conversation alone.
+		conversation.reattach();
+		host.print(JSON.stringify({ type: "hologram-2" }));
+		await settle();
+		expect(kinds(conversation)).toEqual(["notice", "notice"]);
+		await conversation.stop();
+	});
+
+	it("comes back with the new reason when following fails again", async () => {
+		let failures = 0;
+		const host = timingOut(2, () =>
+			++failures === 1
+				? portFailure("timed_out")
+				: portFailure("unavailable", { detail: "ssh: connection refused" }),
+		);
+		const conversation = conversationOn(host);
+		conversation.start();
+		await settle();
+		await conversation.followAgain();
+		conversation.reattach();
+		await settle();
+		expect(conversation.facts().observation.failure).toEqual({
+			code: "conversation_failed",
+			detail: "The machine is unavailable. ssh: connection refused",
+			retryable: true,
+		});
+		// And it can be asked again.
+		await conversation.followAgain();
+		conversation.reattach();
+		await settle();
+		expect(conversation.facts().observation.failure).toBeUndefined();
+		await conversation.stop();
+	});
+
+	it("is not offered for DevHub's own failure, and refused when asked", async () => {
+		const host = new FakeHost();
+		host.sentLog = () => Promise.reject(new TypeError("a bug of DevHub's own"));
+		const conversation = conversationOn(host);
+		conversation.start();
+		await settle();
+		expect(conversation.facts().observation.failure).toEqual({
+			code: "conversation_failed",
+			detail: "a bug of DevHub's own",
+		});
+		await expect(conversation.followAgain()).rejects.toThrow(
+			/a failure of its own/,
+		);
+		expect(conversation.reading().crashed?.message).toBe(
+			"a bug of DevHub's own",
+		);
+		await conversation.stop();
+	});
+
+	it("asks nothing of a conversation nothing stopped", async () => {
+		const host = new FakeHost();
+		const conversation = conversationOn(host);
+		conversation.start();
+		await settle();
+		await conversation.followAgain();
+		conversation.reattach();
+		host.print(JSON.stringify({ type: "hologram" }));
+		await settle();
+		expect(kinds(conversation)).toEqual(["notice"]);
+		await conversation.stop();
+	});
+
+	it("does not bring back a conversation that was stopped", async () => {
+		const host = timingOut(1);
+		const conversation = conversationOn(host);
+		conversation.start();
+		await settle();
+		await conversation.stop();
+		await expect(conversation.followAgain()).rejects.toThrow(
+			/no longer follows/,
+		);
+		conversation.reattach();
+		host.print(JSON.stringify({ type: "hologram" }));
+		await settle();
+		expect(kinds(conversation)).toEqual([]);
+	});
+
+	it("puts an idle CLI to sleep in its time again, though no line comes to say it is idle", async () => {
+		const host = new FakeHost();
+		answeringCli(host);
+		// The first record fails once everything the CLI said has been read.
+		const recorded = host.markIdle.bind(host);
+		let refuse: ((failure: Error) => void) | undefined;
+		host.markIdle = (offset, ago) =>
+			refuse === undefined
+				? new Promise<void>((_resolve, reject) => {
+						refuse = reject;
+					})
+				: recorded(offset, ago);
+		const clock = new HandClock(Date.now());
+		const conversation = new AgentConversation(
+			host,
+			new ClaudeAdapter("boot-a"),
+			() => undefined,
+			resumeOff(),
+			{
+				settings: () => ({
+					enabled: false,
+					leadSeconds: 60,
+					minTokens: 20_000,
+					sleepIdleAfterSeconds: 3600,
+				}),
+				clock,
+			},
+		);
+		conversation.start();
+		await settle();
+		expect(conversation.sleepDueAt()).toBeDefined();
+		refuse!(portFailure("timed_out"));
+		await settle();
+		expect(conversation.reading().crashed).toBeDefined();
+		expect(conversation.sleepDueAt()).toBeUndefined();
+		await conversation.followAgain();
+		conversation.reattach();
+		await settle();
+		expect(conversation.sleepDueAt()).toBeDefined();
+		clock.advance(3_600_000);
+		await settle();
+		expect(host.sleeps).toEqual([[SLEEP_MARK]]);
+		await conversation.stop();
+	});
+
+	it("follows with one loop after a failure outside the loop, once that loop has ended", async () => {
+		const host = new FakeHost();
+		answeringCli(host);
+		// How many streams of the journal are open at once: never two.
+		const follow = host.lines.bind(host);
+		let open = 0;
+		let most = 0;
+		host.lines = async function* (fromOffset, cancel) {
+			open += 1;
+			most = Math.max(most, open);
+			try {
+				yield* follow(fromOffset, cancel);
+			} finally {
+				open -= 1;
+			}
+		};
+		let refuse: ((failure: Error) => void) | undefined;
+		host.markIdle = () =>
+			new Promise<void>((_resolve, reject) => {
+				refuse ??= reject;
+			});
+		const conversation = conversationOn(host);
+		conversation.start();
+		await settle();
+		const entries = kinds(conversation).length;
+		expect(refuse).toBeDefined();
+		refuse!(portFailure("timed_out"));
+		while (conversation.reading().crashed === undefined)
+			await Promise.resolve();
+		// Asked, and a round, while the loop the failure cancelled is still unwinding.
+		void conversation.followAgain();
+		conversation.reattach();
+		await settle();
+		conversation.reattach();
+		await settle();
+		host.print(JSON.stringify({ type: "hologram" }));
+		await settle();
+		expect(conversation.reading().crashed).toBeUndefined();
+		// The line, once: one loop feeds the adapter.
+		expect(kinds(conversation).slice(entries)).toEqual(["notice"]);
+		expect(most).toBe(1);
+		await conversation.stop();
+	});
+});
+
+/**
+ * A machine for a real `HostLink`: every command it is asked to run answered
+ * as the host's scripts would, unless `refuse` names a failure for it; the
+ * journal a stream of what is `print`ed.
+ */
+class FakeMachine implements HostRuntime {
+	readonly where = " on the fake";
+	readonly written: SentRecord[] = [];
+	#journal = Buffer.alloc(0);
+	readonly #streams: {
+		readonly push: (chunk: Buffer) => void;
+		readonly end: (end: StreamEnd) => void;
+	}[] = [];
+	/** Every command asked, by what it read or wrote ("sent-log", "write", ...). */
+	readonly asked: string[] = [];
+	/**
+	 * What the next commands meet instead of an answer: a failure, or a
+	 * promise that settles when the test says.
+	 */
+	refuse: (what: string) => Promise<never> | undefined = () => undefined;
+	/** How many streams of the journal were started. */
+	streams = 0;
+	/** New streams neither follow nor fail, as an ssh slow to connect, until `loseStreams`. */
+	holdStreams = false;
+
+	/** Every stream now fails, as one whose ssh went away does. */
+	loseStreams(): void {
+		for (const stream of this.#streams.splice(0))
+			stream.end({
+				code: 255,
+				signal: null,
+				stderr: Buffer.from("ssh: connection lost\n"),
+			});
+	}
+
+	print(line: string): void {
+		const bytes = Buffer.from(`${line}\n`);
+		this.#journal = Buffer.concat([this.#journal, bytes]);
+		for (const stream of this.#streams) stream.push(bytes);
+	}
+
+	/** The host is over: every stream ends as `STREAM_SCRIPT` does then. */
+	endHost(): void {
+		for (const stream of this.#streams.splice(0))
+			stream.end({
+				code: STREAM_EXIT.hostOver,
+				signal: null,
+				stderr: Buffer.alloc(0),
+			});
+		this.#over = true;
+	}
+
+	#over = false;
+
+	static what(argv: readonly string[]): string {
+		const [, , script = "", name] = argv;
+		if (name === "devhub-agent-write") return "write";
+		if (script === SENT_LOG_SCRIPT) return "sent-log";
+		if (script.includes("wc -c <")) return "journal-size";
+		if (script.includes("tail -c")) return "journal-end";
+		if (script.includes("idle.new")) return "mark-idle";
+		if (script.includes("stat -c")) return "last-activity";
+		return "other";
+	}
+
+	exec(request: ExecRequest): Promise<ExecResult> {
+		const what = FakeMachine.what(request.argv);
+		this.asked.push(what);
+		const refused = this.refuse(what);
+		if (refused !== undefined) return refused;
+		const answer = (stdout: string | Buffer): Promise<ExecResult> =>
+			Promise.resolve({
+				code: 0,
+				signal: null,
+				stdout: Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout),
+				stderr: Buffer.alloc(0),
+			});
+		switch (what) {
+			case "write": {
+				const text = Buffer.from(request.stdin!).toString("utf8");
+				const space = text.indexOf(" ");
+				this.written.push({
+					afterOffset: Number(text.slice(0, space)),
+					line: text.slice(space + 1, -1),
+				});
+				return answer("");
+			}
+			case "sent-log":
+				return answer(
+					this.written
+						.map((each) => `${String(each.afterOffset)} ${each.line}\n`)
+						.join(""),
+				);
+			case "journal-size":
+				return answer(`${String(this.#journal.byteLength)}\n`);
+			case "journal-end":
+				return answer(this.#journal.subarray(Number(request.argv[5]) - 1));
+			default:
+				return answer("");
+		}
+	}
+
+	spawnStream(request: StreamRequest): ByteStream {
+		this.streams += 1;
+		// As `STREAM_SCRIPT` does: from the newline before the offset, and no
+		// `tail` at all for a host that is over.
+		const from = Number(request.argv[5]);
+		const held = this.holdStreams;
+		const chunks: Buffer[] =
+			this.#over || held
+				? []
+				: [Buffer.from(this.#journal.subarray(Math.max(0, from - 1)))];
+		let wake: (() => void) | undefined;
+		let over = false;
+		let settle: (end: StreamEnd) => void = () => undefined;
+		const ended = new Promise<StreamEnd>((resolve) => (settle = resolve));
+		const end = (outcome: StreamEnd) => {
+			over = true;
+			settle(outcome);
+			wake?.();
+		};
+		const stream = {
+			push: (chunk: Buffer) => {
+				if (held) return;
+				chunks.push(chunk);
+				wake?.();
+			},
+			end,
+		};
+		if (this.#over)
+			queueMicrotask(() =>
+				stream.end({
+					code: STREAM_EXIT.hostOver,
+					signal: null,
+					stderr: Buffer.alloc(0),
+				}),
+			);
+		else this.#streams.push(stream);
+		const kill = () => {
+			const at = this.#streams.indexOf(stream);
+			if (at >= 0) this.#streams.splice(at, 1);
+			if (!over)
+				end({ code: null, signal: "SIGTERM", stderr: Buffer.alloc(0) });
+		};
+		request.cancel.onCancelled(kill);
+		return {
+			stdout: (async function* () {
+				for (;;) {
+					const chunk = chunks.shift();
+					if (chunk !== undefined) {
+						if (chunk.byteLength > 0) yield chunk;
+						continue;
+					}
+					if (over) return;
+					await new Promise<void>((resolve) => (wake = resolve));
+				}
+			})(),
+			ended,
+			kill,
+		};
+	}
+}
+
+/**
+ * The owner's case: a command DevHub ran on the host's machine that the
+ * machine did not answer in time — opening the host, a read on attaching,
+ * the idle record, the journal's end at the host's exit. It is the host lost,
+ * as a write's is: said on the pane with its reason for as long as it lasts,
+ * and followed again by the round, with no Retry and no "Conversation
+ * stopped".
+ */
+describe("a command the machine did not answer", () => {
+	const TIMED_OUT =
+		"The machine did not answer in time. terminal runtime timed out";
+	const STATE = "/state/a";
+	const SENT_LOG_LOST = `DevHub could not read the input log of the Agent host in ${STATE} on the fake: ${TIMED_OUT}`;
+
+	function conversationOn(
+		machine: FakeMachine,
+		clock: LimitResumeClock = new HandClock(Date.now()),
+		published: (event: ConversationEvent) => void = () => undefined,
+	): AgentConversation {
+		return new AgentConversation(
+			hostOn(new HostLink(machine, STATE, { pollTenths: 1 }), () => ({
+				file: "claude",
+				args: [],
+			})),
+			new ClaudeAdapter("boot-a"),
+			(_revision, event) => published(event),
+			resumeOff(),
+			{ settings: () => CACHE_KEEP_NONE, clock },
+		);
+	}
+
+	/** `what` fails the first `times` it is asked, and is answered after. */
+	function timesOut(
+		machine: FakeMachine,
+		what: string,
+		times = 1,
+		failure: () => Error = () => portFailure("timed_out"),
+	): void {
+		let left = times;
+		machine.refuse = (asked) => {
+			if (asked !== what || left === 0) return undefined;
+			left -= 1;
+			return Promise.reject(failure());
+		};
+	}
+
+	/** What the console said meanwhile, by how. */
+	function said(): {
+		readonly warned: string[];
+		readonly told: string[];
+		readonly restore: () => void;
+	} {
+		const warned: string[] = [];
+		const told: string[] = [];
+		const { warn, info } = console;
+		console.warn = (...args: unknown[]) => warned.push(args.join(" "));
+		console.info = (...args: unknown[]) => told.push(args.join(" "));
+		return {
+			warned,
+			told,
+			restore: () => {
+				console.warn = warn;
+				console.info = info;
+			},
+		};
+	}
+
+	let console_: ReturnType<typeof said>;
+	beforeEach(() => {
+		console_ = said();
+	});
+	afterEach(() => {
+		console_.restore();
+	});
+
+	const kinds = (conversation: AgentConversation) =>
+		conversation.reading().transcript.entries.map((each) => each.kind);
+
+	const failureOf = (work: Promise<unknown>) =>
+		work.then(
+			() => undefined,
+			(failure: unknown) => failure,
+		);
+
+	it("is the link's failure when the machine failed it, read or write alike, and anything else is not", async () => {
+		const machine = new FakeMachine();
+		const link = new HostLink(machine, STATE);
+		for (const code of ["timed_out", "unavailable", "failed"] as const) {
+			timesOut(machine, "sent-log", 1, () => portFailure(code));
+			const read = await failureOf(link.sentLog());
+			expect(read).toBeInstanceOf(HostLinkFailure);
+			expect(read).toMatchObject({ code: "read_failed" });
+			expect((read as Error).message).toContain(
+				`DevHub could not read the input log of the Agent host in ${STATE} on the fake: `,
+			);
+		}
+		timesOut(machine, "mark-idle");
+		expect(await failureOf(link.markIdle(0, 0))).toMatchObject({
+			code: "write_failed",
+			message: `DevHub could not record when the Agent became idle for the Agent host in ${STATE} on the fake: ${TIMED_OUT}`,
+		});
+		timesOut(machine, "write");
+		expect(await failureOf(link.write("x", 0))).toMatchObject({
+			code: "write_failed",
+			message: `the Agent host in ${STATE} on the fake did not take a line: ${TIMED_OUT}`,
+		});
+		// Not the machine's: DevHub's own, handed on as it is.
+		for (const own of [
+			() => portFailure("cancelled"),
+			() => portFailure("root_missing"),
+			() => new TypeError("a bug of DevHub's own"),
+		]) {
+			const failure = own();
+			machine.refuse = () => Promise.reject(failure);
+			expect(await failureOf(link.journalSize())).toBe(failure);
+			expect(await failureOf(link.write("x", 0))).toBe(failure);
+		}
+	});
+
+	it("is lost with its reason, said in the log, and the round's next attach follows on, with no Retry", async () => {
+		const machine = new FakeMachine();
+		timesOut(machine, "sent-log");
+		const conversation = conversationOn(machine);
+		conversation.start();
+		await settle();
+		expect(conversation.reading().crashed).toBeUndefined();
+		expect(conversation.facts().observation).toEqual({
+			status: "unknown",
+			activity: undefined,
+			failure: {
+				code: "conversation_host_lost",
+				detail: `${SENT_LOG_LOST}${TRIES_AGAIN}`,
+			},
+		});
+		expect(console_.warned.join("\n")).toContain(
+			`(attempt 1; DevHub follows it again each round): ${SENT_LOG_LOST}`,
+		);
+
+		conversation.reattach();
+		await settle();
+		expect(conversation.facts().observation.failure).toBeUndefined();
+		expect(conversation.reading().crashed).toBeUndefined();
+		expect(console_.told.join("\n")).toContain(
+			`is read again, after 1 failed attempt(s): ${SENT_LOG_LOST}`,
+		);
+		machine.print(JSON.stringify({ type: "hologram" }));
+		await settle();
+		expect(kinds(conversation)).toEqual(["notice"]);
+		// Greeted once: the attach that failed wrote nothing.
+		expect(machine.written).toHaveLength(1);
+		await conversation.stop();
+	});
+
+	it("writes nothing before attaching has read the input log, whatever asks", async () => {
+		const machine = new FakeMachine();
+		timesOut(machine, "sent-log");
+		const conversation = conversationOn(machine);
+		conversation.start();
+		await settle();
+		const unread =
+			/has not read this conversation from its host yet, so nothing can be sent to it\. It reads it again each round: DevHub could not read the input log/;
+		await expect(conversation.command({ kind: "interrupt" })).rejects.toThrow(
+			unread,
+		);
+		await expect(conversation.configure("model", "m")).rejects.toThrow(unread);
+		await expect(conversation.rewind(entryId("e-1"))).rejects.toThrow(unread);
+		await expect(conversation.resumeSession("s-2", [])).rejects.toThrow(unread);
+		await expect(conversation.restart()).rejects.toThrow(unread);
+		// The person's message is held, not written, while the CLI is not
+		// known to be ready — and cannot be sent at once.
+		await conversation.submit("hello", []);
+		const held = conversation.reading().transcript.pending;
+		expect(held).toHaveLength(1);
+		await expect(conversation.sendPendingNow(held[0]!.id)).rejects.toThrow(
+			unread,
+		);
+		expect(machine.written).toEqual([]);
+		await conversation.stop();
+	});
+
+	it("says host files gone in their own words, and not that it tries again", async () => {
+		const machine = new FakeMachine();
+		const gone = "この Agent のホストの状態が見つかりません。";
+		machine.refuse = (asked) =>
+			asked === "sent-log"
+				? Promise.reject(new HostLinkFailure("state_missing", gone, undefined))
+				: undefined;
+		const conversation = conversationOn(machine);
+		conversation.start();
+		await settle();
+		expect(conversation.facts().observation.failure).toEqual({
+			code: "conversation_host_lost",
+			detail: gone,
+		});
+		const refused = await failureOf(
+			conversation.command({ kind: "interrupt" }),
+		);
+		expect(refused).toBeInstanceOf(ConversationRefused);
+		expect((refused as ConversationRefused).wire.detail).toBe(gone);
+		await conversation.stop();
+	});
+
+	it("stays lost, told once, every round while the machine keeps not answering", async () => {
+		const machine = new FakeMachine();
+		// Each read of the input log waits for the test to time it out, as a
+		// machine that does not answer keeps DevHub waiting for its deadline.
+		let answering = false;
+		let timeOut = () => {};
+		machine.refuse = (asked) =>
+			asked === "sent-log" && !answering
+				? new Promise<never>((_resolve, reject) => {
+						timeOut = () => reject(portFailure("timed_out"));
+					})
+				: undefined;
+		const published: ConversationEvent[] = [];
+		const conversation = conversationOn(
+			machine,
+			new HandClock(Date.now()),
+			(event) => published.push(event),
+		);
+		conversation.start();
+		await settle();
+		timeOut();
+		await settle();
+		const lost = conversation.facts().observation;
+		expect(lost.failure?.code).toBe("conversation_host_lost");
+		const told = published.length;
+		for (let round = 0; round < 3; round += 1) {
+			// The round follows again; while that waits on the machine, and once
+			// it has failed again, the reading is the same lost one.
+			conversation.reattach();
+			expect(conversation.facts().observation).toEqual(lost);
+			await settle();
+			conversation.reattach();
+			expect(conversation.facts().observation).toEqual(lost);
+			timeOut();
+			await settle();
+			expect(conversation.facts().observation).toEqual(lost);
+		}
+		expect(conversation.reading().crashed).toBeUndefined();
+		// The same reason again is nothing new: not told, not said again.
+		expect(published).toHaveLength(told);
+		expect(
+			console_.warned.filter((line) => line.includes("cannot be read")),
+		).toHaveLength(1);
+		answering = true;
+		conversation.reattach();
+		await settle();
+		expect(conversation.facts().observation.failure).toBeUndefined();
+		expect(console_.told.join("\n")).toContain("after 4 failed attempt(s)");
+		await conversation.stop();
+	});
+
+	it("does not blink: a stream that is slow to fail reads as lost until it fails, and found once it follows", async () => {
+		const machine = new FakeMachine();
+		const conversation = conversationOn(machine);
+		conversation.start();
+		await settle();
+		machine.print(JSON.stringify({ type: "hologram" }));
+		await settle();
+		// The stream is lost; the next ones neither follow nor fail for a while
+		// (an ssh that is slow to connect), then fail.
+		machine.holdStreams = true;
+		machine.loseStreams();
+		await settle();
+		const lost = conversation.facts().observation;
+		expect(lost.failure?.code).toBe("conversation_host_lost");
+		for (let round = 0; round < 4; round += 1) {
+			conversation.reattach();
+			await settle();
+			expect(conversation.facts().observation).toEqual(lost);
+		}
+		machine.loseStreams();
+		await settle();
+		expect(conversation.facts().observation).toEqual(lost);
+		// The machine is back: the next stream follows, with no new line.
+		machine.holdStreams = false;
+		conversation.reattach();
+		await settle();
+		expect(conversation.facts().observation.failure).toBeUndefined();
+		expect(kinds(conversation)).toEqual(["notice"]);
+		await conversation.stop();
+	});
+
+	it("reads the journal's end again at the round when it timed out at the host's exit", async () => {
+		const machine = new FakeMachine();
+		const conversation = conversationOn(machine);
+		conversation.start();
+		await settle();
+		machine.print(JSON.stringify({ type: "hologram" }));
+		await settle();
+		expect(kinds(conversation)).toEqual(["notice"]);
+		timesOut(machine, "journal-end");
+		machine.endHost();
+		await settle();
+		expect(conversation.reading().crashed).toBeUndefined();
+		expect(conversation.facts().observation.failure).toEqual({
+			code: "conversation_host_lost",
+			detail: `DevHub could not read the end of the journal of the Agent host in ${STATE} on the fake: ${TIMED_OUT}${TRIES_AGAIN}`,
+		});
+		conversation.reattach();
+		await settle();
+		expect(conversation.facts().observation.failure).toBeUndefined();
+		// Nothing read twice.
+		expect(kinds(conversation)).toEqual(["notice"]);
+		await conversation.stop();
+	});
+
+	it("gives up, with Retry and how many times it tried, on a read that fails every time", async () => {
+		const machine = new FakeMachine();
+		const conversation = conversationOn(machine);
+		conversation.start();
+		await settle();
+		// The host is over, and the end of its journal cannot be read: every
+		// attempt reads as the same lost one, and none of them as found.
+		timesOut(machine, "journal-end", Number.POSITIVE_INFINITY, () =>
+			portFailure("failed", { detail: "spawn EMFILE" }),
+		);
+		machine.endHost();
+		await settle();
+		let rounds = 1;
+		while (conversation.reading().crashed === undefined && rounds < 1000) {
+			expect(conversation.facts().observation.failure?.code).toBe(
+				"conversation_host_lost",
+			);
+			conversation.reattach();
+			await settle();
+			rounds += 1;
+		}
+		expect(rounds).toBe(60);
+		const failure = conversation.facts().observation.failure;
+		expect(failure).toMatchObject({
+			code: "conversation_failed",
+			retryable: true,
+		});
+		expect(failure?.detail).toContain(
+			"DevHub stopped following this conversation again after 60 attempts",
+		);
+		expect(failure?.detail).toContain("spawn EMFILE");
+		// Retry starts the count again.
+		await conversation.followAgain();
+		conversation.reattach();
+		await settle();
+		expect(conversation.reading().crashed).toBeUndefined();
+		expect(conversation.facts().observation.failure?.code).toBe(
+			"conversation_host_lost",
+		);
+		await conversation.stop();
+	});
+
+	it("gives up on a read the machine does not answer for five minutes, not on one late failure", async () => {
+		const machine = new FakeMachine();
+		const clock = new HandClock(Date.now());
+		timesOut(machine, "sent-log", Number.POSITIVE_INFINITY);
+		const conversation = conversationOn(machine, clock);
+		conversation.start();
+		await settle();
+		// A Mac asleep for an hour: one more failure is not five minutes of them.
+		clock.advance(3_600_000);
+		conversation.reattach();
+		await settle();
+		expect(conversation.reading().crashed).toBeUndefined();
+		for (let attempt = 3; attempt <= 5; attempt += 1) {
+			clock.advance(20_000);
+			conversation.reattach();
+			await settle();
+		}
+		// Five attempts over an hour and a minute: given up.
+		expect(conversation.facts().observation.failure).toMatchObject({
+			code: "conversation_failed",
+			retryable: true,
+		});
+		expect(conversation.facts().observation.failure?.detail).toContain(
+			"after 5 attempts",
+		);
+		await conversation.stop();
+	});
+
+	it("follows on without Retry after a blip of a few failures", async () => {
+		const machine = new FakeMachine();
+		const conversation = conversationOn(machine);
+		conversation.start();
+		await settle();
+		timesOut(machine, "journal-end", 10);
+		machine.endHost();
+		await settle();
+		for (let round = 0; round < 10; round += 1) {
+			conversation.reattach();
+			await settle();
+		}
+		expect(conversation.reading().crashed).toBeUndefined();
+		expect(conversation.facts().observation.failure).toBeUndefined();
+		await conversation.stop();
+	});
+
+	it("stays lost, saying the sign-in, while the machine's sign-in stands, and follows on once it goes through", async () => {
+		// The failure SSH throws for a Tailscale sign-in that did not finish,
+		// not a code made up here: it is not given up on, however long it
+		// stands, because it lasts until the person signs in again.
+		const machine = new FakeMachine();
+		const clock = new HandClock(Date.now());
+		const conversation = conversationOn(machine, clock);
+		conversation.start();
+		await settle();
+		timesOut(machine, "journal-end", Number.POSITIVE_INFINITY, () =>
+			signInFailure(
+				"tailnet-box",
+				"tailscale: failed to fetch next SSH action",
+			),
+		);
+		machine.endHost();
+		await settle();
+		for (let round = 0; round < 100; round += 1) {
+			expect(conversation.reading().crashed).toBeUndefined();
+			const failure = conversation.facts().observation.failure;
+			expect(failure?.code).toBe("conversation_host_lost");
+			expect(failure?.detail).toContain(
+				"its Tailscale sign-in did not finish (tailscale: failed to fetch next SSH action)",
+			);
+			expect(failure?.detail).toContain("once the machine is signed in again");
+			clock.advance(20_000);
+			conversation.reattach();
+			await settle();
+		}
+		// Signed in again: the next round reads the host, from where it stopped.
+		machine.refuse = () => undefined;
+		conversation.reattach();
+		await settle();
+		expect(conversation.reading().crashed).toBeUndefined();
+		expect(conversation.facts().observation.failure).toBeUndefined();
+		await conversation.stop();
+	});
+
+	it("follows a host the machine cannot reach again by itself, and gives up on it as on any lost link", async () => {
+		// `unreachableFailure` is what SSH throws for a host that does not
+		// answer; it is the link lost, not DevHub's own failure.
+		const machine = new FakeMachine();
+		const conversation = conversationOn(machine);
+		conversation.start();
+		await settle();
+		timesOut(machine, "journal-end", Number.POSITIVE_INFINITY, () =>
+			unreachableFailure(
+				"build-box",
+				"ssh: connect to host build-box port 22: Connection refused\n",
+			),
+		);
+		machine.endHost();
+		await settle();
+		let rounds = 1;
+		while (conversation.reading().crashed === undefined && rounds < 1000) {
+			expect(conversation.facts().observation.failure?.code).toBe(
+				"conversation_host_lost",
+			);
+			conversation.reattach();
+			await settle();
+			rounds += 1;
+		}
+		expect(rounds).toBe(60);
+		expect(conversation.facts().observation.failure).toMatchObject({
+			code: "conversation_failed",
+			retryable: true,
+		});
+		expect(conversation.facts().observation.failure?.detail).toContain(
+			"cannot reach build-box",
+		);
+		await conversation.stop();
+	});
+
+	it("does not crash when a write meets the machine's sign-in standing", async () => {
+		const machine = new FakeMachine();
+		timesOut(machine, "write", 1, () =>
+			signInFailure("tailnet-box", "the person cancelled it"),
+		);
+		const conversation = conversationOn(machine);
+		conversation.start();
+		await settle();
+		expect(conversation.reading().crashed).toBeUndefined();
+		expect(conversation.facts().observation.failure?.code).not.toBe(
+			"conversation_failed",
+		);
+		await conversation.stop();
+	});
+
+	it("crashes, and is not lost, when a write fails for a reason not the machine's", async () => {
+		const machine = new FakeMachine();
+		timesOut(machine, "write", 1, () => new TypeError("a bug of DevHub's own"));
+		const conversation = conversationOn(machine);
+		conversation.start();
+		await settle();
+		expect(conversation.reading().lost).toBeUndefined();
+		expect(conversation.facts().observation.failure).toEqual({
+			code: "conversation_failed",
+			detail: "a bug of DevHub's own",
+		});
+		await conversation.stop();
+	});
+
+	it("says in the log that the machine did not take the idle record, and goes on following", async () => {
+		const host = new FakeHost();
+		answeringCli(host);
+		const machine = new FakeMachine();
+		const link = new HostLink(machine, STATE);
+		timesOut(machine, "mark-idle");
+		host.markIdle = (offset, ago) => link.markIdle(offset, ago);
+		const conversation = new AgentConversation(
+			host,
+			new ClaudeAdapter("boot-a"),
+			() => undefined,
+			resumeOff(),
+		);
+		conversation.start();
+		await settle();
+		expect(machine.asked).toContain("mark-idle");
+		expect(conversation.reading().crashed).toBeUndefined();
+		expect(conversation.reading().lost).toBeUndefined();
+		expect(console_.warned.join("\n")).toContain(
+			`idle time will count from its journal's last change after a restart of DevHub: DevHub could not record when the Agent became idle for the Agent host in ${STATE} on the fake: ${TIMED_OUT}`,
 		);
 		await conversation.stop();
 	});
@@ -855,6 +1942,7 @@ function answeringCli(
 		if (cli.hold) return;
 		print({
 			type: "result",
+			num_turns: 1,
 			subtype: "success",
 			is_error: false,
 			duration_ms: 100,
@@ -921,6 +2009,7 @@ const endTurn = (host: FakeHost) =>
 	host.print(
 		JSON.stringify({
 			type: "result",
+			num_turns: 1,
 			subtype: "success",
 			is_error: false,
 			duration_ms: 100,
@@ -1439,6 +2528,7 @@ describe("a turn a usage limit stopped", () => {
 		host.print(
 			JSON.stringify({
 				type: "result",
+				num_turns: 1,
 				subtype: "success",
 				is_error: true,
 				duration_ms: 100,
@@ -1938,6 +3028,29 @@ describe("asleep after sitting idle for the limit", () => {
 		await conversation.stop();
 	});
 
+	it("counts the hour on through a link lost and found again, and keeps the host's record", async () => {
+		const { host, clock, conversation } = await answered();
+		const due = conversation.sleepDueAt();
+		expect(due).toBeDefined();
+		const marks = [...host.marks];
+		await later(clock, HOUR / 2);
+		host.lose();
+		await settle();
+		expect(conversation.reading().lost?.code).toBe("stream_lost");
+		// Nothing is put to sleep while the host cannot be reached.
+		expect(conversation.sleepDueAt()).toBeUndefined();
+		conversation.reattach();
+		await settle();
+		conversation.reattach();
+		await settle();
+		expect(conversation.reading().lost).toBeUndefined();
+		expect(conversation.sleepDueAt()).toBe(due);
+		expect(host.marks).toEqual(marks);
+		await later(clock, HOUR / 2);
+		expect(host.sleeps).toEqual([[SLEEP_MARK]]);
+		await conversation.stop();
+	});
+
 	it("stops the CLI of an Agent never sent a message, as one never focused", async () => {
 		const host = new FakeHost();
 		answeringCli(host);
@@ -1970,6 +3083,7 @@ describe("asleep after sitting idle for the limit", () => {
 		host.print(
 			JSON.stringify({
 				type: "result",
+				num_turns: 1,
 				subtype: "error_during_execution",
 				is_error: true,
 				duration_ms: 100,
@@ -2243,6 +3357,7 @@ describe("asleep after sitting idle for the limit", () => {
 		});
 		print({
 			type: "result",
+			num_turns: 1,
 			subtype: "success",
 			is_error: false,
 			duration_ms: 100,

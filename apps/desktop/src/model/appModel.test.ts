@@ -8,6 +8,7 @@ import {
 } from "./testWorkspaces.js";
 import {
   AgentProfile,
+  type AgentFailure,
   agentId,
   agentProfileId,
   containerAttachment,
@@ -978,7 +979,7 @@ describe("a failure a reading carries", () => {
     detail: "the journal stopped",
   } as const;
 
-  function reading(failure: typeof lost | undefined) {
+  function reading(failure: AgentFailure | undefined) {
     return {
       observations: [
         {
@@ -1026,6 +1027,21 @@ describe("a failure a reading carries", () => {
     shown.reconcileAgents(reading(lost));
     shown.reconcileAgents(reading(undefined));
     expect(failureOf(shown)).toBeUndefined();
+  });
+
+  it("carries whether following again can get past it to the pane, which offers Retry by it", () => {
+    const stopped: AgentFailure = {
+      code: "conversation_failed",
+      detail: "The machine did not answer in time. terminal runtime timed out",
+      retryable: true,
+    };
+    const shown = model();
+    // The same words, first without it: what Retry is offered by is news.
+    shown.reconcileAgents(
+      reading({ code: stopped.code, detail: stopped.detail ?? "" }),
+    );
+    shown.reconcileAgents(reading(stopped));
+    expect(failureOf(shown)).toEqual(stopped);
   });
 });
 
@@ -1539,7 +1555,7 @@ describe("Back and Forward", () => {
 describe("managed: one flag, for Agents and Workspaces", () => {
   it("puts an Agent's Workspace under management with it, and keeps it there when the Agent leaves", () => {
     const model = modelWith([WS_A, "/dev/a"]);
-    model.addAgent(WS_A, AG_A, codex, "tui");
+    model.addAgent(WS_A, AG_A, codex, "gui");
     expect(model.workspace(WS_A)?.managed).toBe(false);
     model.setAgentManaged(AG_A, true);
     expect(model.workspace(WS_A)?.managed).toBe(true);
@@ -1550,7 +1566,7 @@ describe("managed: one flag, for Agents and Workspaces", () => {
 
   it("never marks Scratch for a managed Agent in it", () => {
     const model = modelWith();
-    model.addAgent(model.scratchWorkspaceId, AG_A, codex, "tui");
+    model.addAgent(model.scratchWorkspaceId, AG_A, codex, "gui");
     model.setAgentManaged(AG_A, true);
     expect(model.workspace(model.scratchWorkspaceId)?.managed).toBe(false);
     expect(model.snapshot().workspaces[0]?.agents[0]?.managed).toBe(true);
@@ -1558,8 +1574,8 @@ describe("managed: one flag, for Agents and Workspaces", () => {
 
   it("takes a Workspace's Agents out with it, and leaves them as they are when it is put under management", () => {
     const model = modelWith([WS_A, "/dev/a"]);
-    model.addAgent(WS_A, AG_A, codex, "tui");
-    model.addAgent(WS_A, AG_B, codex, "tui");
+    model.addAgent(WS_A, AG_A, codex, "gui");
+    model.addAgent(WS_A, AG_B, codex, "gui");
     const revision = model.snapshot().revision;
     model.setWorkspaceManaged(WS_A, true);
     expect(model.snapshot().revision).toBeGreaterThan(revision);
@@ -1575,6 +1591,18 @@ describe("managed: one flag, for Agents and Workspaces", () => {
     const after = model.snapshot().revision;
     model.setWorkspaceManaged(WS_A, false);
     expect(model.snapshot().revision).toBe(after);
+  });
+
+  it("never puts a terminal Agent under management, and keeps one kept so from before until it is taken out", () => {
+    const model = modelWith([WS_A, "/dev/a"]);
+    model.addAgent(WS_A, AG_A, codex, "tui");
+    expect(() => model.setAgentManaged(AG_A, true)).toThrow(
+      "TERMINAL_AGENT_UNMANAGEABLE",
+    );
+    expect(model.workspace(WS_A)?.managed).toBe(false);
+    expect(model.workspace(WS_A)?.agents[0]?.managed).toBe(false);
+    // Taking one out is always allowed.
+    model.setAgentManaged(AG_A, false);
   });
 });
 
@@ -1618,10 +1646,21 @@ describe("the agent roster", () => {
         workspaceLabel: workspace.label,
         status: agent.status,
         stopping: agent.controlState.kind !== "running",
+        presentation: agent.presentation,
+        managed: agent.managed === true,
+        kind: agent.profile.kind,
         queued: agent.injection.queued,
         maintenance: agent.maintenance === true,
       })),
     );
-    expect(model.agentRoster()).toEqual(fromSnapshot);
+    expect(model.agentRoster()).toEqual(
+      fromSnapshot.map((one) => expect.objectContaining(one)),
+    );
+    expect(
+      model
+        .agentRoster()
+        .filter((agent) => agent.workspaceId === WS_A)
+        .map((agent) => agent.location.path),
+    ).toEqual(["/tmp/a", "/tmp/a"]);
   });
 });

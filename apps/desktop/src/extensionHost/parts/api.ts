@@ -7,9 +7,12 @@
  * Pure: a `ui` part's Worker (XT4) provides the same module.
  */
 
-import type { Capability } from "../../ipc/extensionManifest.js";
+import {
+  EXTENSION_API_VERSION,
+  type Capability,
+} from "../../ipc/extensionManifest.js";
 
-export const apiVersion = 1;
+export const apiVersion = EXTENSION_API_VERSION;
 
 export class PermissionError extends Error {
   override readonly name = "PermissionError";

@@ -74,7 +74,7 @@ function inProcessHost(): HostProcess & {
 			const run = runChildHere(
 				request,
 				request.streamOutput
-					? (chunk) => onMessage({ type: "output", id, chunk })
+					? (chunk, stream) => onMessage({ type: "output", id, chunk, stream })
 					: undefined,
 			);
 			runs.set(id, run);

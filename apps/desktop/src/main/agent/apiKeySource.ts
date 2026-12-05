@@ -2,12 +2,16 @@
  * Where Claude's API key is, said without it (`docs/claude-billing.md`).
  *
  * The settings name it: an item of DevHub's secret store
- * (`main/secrets/secretStore.ts`: the Keychain on macOS, a 0600 file
- * elsewhere), or an environment variable. The SDK backend reads it from
+ * (`main/secrets/secretStore.ts`: the Keychain on macOS, a file elsewhere,
+ * by `secretFileRefusal`'s rule), or an environment variable. The SDK backend reads it from
  * there itself, into the SDK's `env` option only (`sdkBridgeMain.ts`).
  */
 
 import type { ClaudeConfig } from "../../model/config.js";
+import {
+	secretFileRefusal,
+	type SecretFileStat,
+} from "../secrets/secretFile.js";
 import type { SecretLocation, SecretStore } from "../secrets/secretStore.js";
 
 export type ApiKeySource =
@@ -46,7 +50,9 @@ export function describeSource(source: ApiKeySource): string {
  * - the Keychain: `security find-generic-password -s <service>` without `-w`
  *   reads only the item's attributes, so it neither prompts nor prints the
  *   key; any failure (no item, a locked or denied Keychain) is "no";
- * - the file: there, 0600 (as the bridge insists), and not empty;
+ * - the file: there, by the rule the bridge reads it by
+ *   (`secretFileRefusal`: a file of this login's own, not a symlink, 0600),
+ *   and not empty;
  * - the variable: set, and not blank.
  */
 export interface KeyProbePorts {
@@ -56,9 +62,10 @@ export interface KeyProbePorts {
 	 * Keychain call can take a second): the answer comes later.
 	 */
 	readonly keychainHas: (service: string) => boolean | Promise<boolean>;
+	/** The file's `lstat`; none: it is not there. */
 	readonly fileStat: (
 		path: string,
-	) => { readonly mode: number; readonly size: number } | undefined;
+	) => (SecretFileStat & { readonly size: number }) | undefined;
 	readonly environment: Readonly<Record<string, string | undefined>>;
 }
 
@@ -74,7 +81,11 @@ export function keyReadable(
 			}
 			case "file": {
 				const stat = ports.fileStat(source.path);
-				return stat !== undefined && (stat.mode & 0o077) === 0 && stat.size > 0;
+				return (
+					stat !== undefined &&
+					secretFileRefusal(source.path, stat) === undefined &&
+					stat.size > 0
+				);
 			}
 			case "env":
 				return (ports.environment[source.name] ?? "").trim() !== "";
@@ -169,7 +180,7 @@ export function localKeyProbePorts(
 		options: { readonly timeout: number },
 		callback: (error: Error | null) => void,
 	) => unknown,
-	statSync: (path: string) => { readonly mode: number; readonly size: number },
+	lstatSync: (path: string) => SecretFileStat & { readonly size: number },
 	environment: Readonly<Record<string, string | undefined>> = process.env,
 ): KeyProbePorts {
 	return {
@@ -188,8 +199,7 @@ export function localKeyProbePorts(
 			}),
 		fileStat: (path) => {
 			try {
-				const stat = statSync(path);
-				return { mode: stat.mode, size: stat.size };
+				return lstatSync(path);
 			} catch {
 				return undefined;
 			}

@@ -29,7 +29,13 @@ import type {
 
 import { AgentActivityReader } from "../agent/activity.js";
 import { AgentStatusDetector } from "../agent/detect/detector.js";
-import { AgentInjectionQueue, statusAfterSend } from "../agent/injection.js";
+import {
+	AgentInjectionQueue,
+	statusAfterSend,
+	type Delivered,
+	type DueInjection,
+	type DeliveryResult,
+} from "../agent/injection.js";
 import { AgentScreenFreshness } from "../agent/screenFreshness.js";
 import { AgentSessions } from "../agent/sessions.js";
 import { ClaudeAdapter } from "../agent/conversation/claude/adapter.js";
@@ -77,7 +83,7 @@ import {
 import {
 	codexOrchestratorInstructions,
 	withOrchestratorSkill,
-	type OrchestratorSkill,
+	type OrchestratorLaunchSkill,
 } from "../orchestrator/orchestratorSkill.js";
 import {
 	claudeHistory,
@@ -121,6 +127,10 @@ import {
 	withProjectTrust,
 } from "../agent/folderTrust.js";
 import { registerAgentAdapter } from "./adapters.js";
+import {
+	profileProcess,
+	type ProfileProcess,
+} from "../secrets/secretLaunch.js";
 import { portRefusal } from "./agentFailure.js";
 import { failureText } from "../../model/wire.js";
 import {
@@ -184,7 +194,7 @@ export interface AgentWiringOptions {
 	readonly orchestratorSkill?: (
 		machine: RuntimeId,
 		agentId: AgentId,
-	) => OrchestratorSkill | undefined;
+	) => OrchestratorLaunchSkill | undefined;
 	/**
 	 * What the session is for, as `DEVHUB_CONTEXT` (`sessionContext.ts`),
 	 * asked at each launch and restart: the start-time hint the service
@@ -469,8 +479,23 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 				const directory = await stateDirectory(machine, agentId);
 				return hostOn(
 					new HostLink(options.machineRuntime(machine), directory),
-					(session) =>
-						billed(profile, agentId, machine, guiAgentCli(skilled, session)),
+					// Made again at each start, as at the launch: a profile that
+					// now gives a key as plain text is refused, and on another
+					// machine each secret's copy there is written again from the
+					// store, so a restart takes a key put in it since.
+					async (session) =>
+						billed(
+							profile,
+							agentId,
+							machine,
+							guiAgentCli(
+								skilled,
+								await profileProcess(profile, () =>
+									options.machineRuntime(machine),
+								),
+								session,
+							),
+						),
 				);
 			});
 		const existing = registry.get(agentId);
@@ -517,12 +542,17 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 									kind,
 									command: skilled.command,
 									args: [...skilled.args],
-									env: [...skilled.env],
 								},
 								instructions:
 									kind === "codex" ? developerInstructions() : undefined,
 							};
 						},
+						processEnv: async () =>
+							(
+								await profileProcess(profile, () =>
+									options.machineRuntime(machine),
+								)
+							).env,
 						host: mainsHost,
 						journal: async () => ({
 							runtime: options.machineRuntime(machine),
@@ -644,13 +674,15 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 			// Declared before it is made: the run shows itself as it starts,
 			// and a run that is no longer the Agent's shows nothing.
 			let run: McpSignInRun | undefined = undefined;
+			const started = await profileProcess(agent.profile, () => runtime);
 			run = new McpSignInRun({
 				machine: runtime,
 				program: agent.profile.command,
 				env: {
 					...(await agentShellEnvironment(agent.profile.kind, () => runtime)),
-					...Object.fromEntries(agent.profile.env),
+					...started.env,
 				},
+				secrets: started.secrets,
 				cwd: workspace.root,
 				server,
 				show: (signIn) => {
@@ -727,7 +759,9 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 	 * there is nowhere else to say it. A failure to read the ending, or to
 	 * remove the files, is said the same way and does not hold the exit up: the
 	 * Agent is gone either way, and a row kept for a directory would be a row
-	 * for nothing. Files already gone are not such a failure: there is no
+	 * for nothing. The one exception is the machine not answering the read
+	 * (`read_failed`): its ending is still there to tell, so the files are
+	 * kept and the next round ends it again. Files already gone are not such a failure: there is no
 	 * ending to read and nothing new to say (`endOnce`).
 	 *
 	 * Once per Agent: a second asker waits for the ending under way
@@ -774,7 +808,15 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 				const sentence = endingSentence(name, kind, ending);
 				if (sentence !== undefined) options.report(sentence);
 			} catch (failure: unknown) {
-				if (!(failure instanceof HostLinkFailure)) throw failure;
+				// The machine not answering the read, or refusing it while its
+				// sign-in stands, is tried again next time, files and all
+				// (`endConversation`): it has an ending to tell.
+				if (
+					!(failure instanceof HostLinkFailure) ||
+					failure.code === "read_failed" ||
+					failure.code === "sign_in_failed"
+				)
+					throw failure;
 				// No files to read is no ending to tell, and not news: DevHub
 				// removes them as an ending's last step, so files gone with the
 				// session are, all but always, an ending that was over before —
@@ -842,6 +884,11 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 	const detector = new AgentStatusDetector();
 	const activity = new AgentActivityReader();
 	const injections = new AgentInjectionQueue();
+	/**
+	 * Since when a message written to each GUI Agent has waited untaken and
+	 * silent (`ConversationFacts.silentSince`), for the orchestrator.
+	 */
+	const silentSince = new Map<AgentId, number>();
 	// Which Agents have written something since the last round. Without it
 	// every round read every Agent's screen, whether or not there was anything
 	// new on it — see `agent/screenFreshness.ts`.
@@ -875,6 +922,12 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 						"the Workspace this Agent belongs to is no longer open",
 					);
 				}
+				// The profile as its program's environment, its secrets where
+				// the machine's reader finds them — refused here, in DevHub's
+				// words, before anything is made for it.
+				const started = await profileProcess(profile, () =>
+					options.machineRuntime(machine),
+				);
 				const skilled = withOrchestratorSkill(
 					withDevhubSkill(profile, await options.devhubSkill?.(machine)),
 					options.orchestratorSkill?.(machine, agentId),
@@ -885,7 +938,10 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 				const shell = await agentShellEnvironment(profile.kind, () =>
 					options.machineRuntime(machine),
 				);
-				const cli = underShell(terminalCommand(profile, skilled.args), shell);
+				const cli = underShell(
+					terminalCommand(profile, started, skilled.args),
+					shell,
+				);
 				// The one place the two presentations differ at launch: a GUI
 				// Agent's session runs its CLI under the host, in structured mode.
 				// Everything else about the session — its markers, its tmux, its
@@ -919,9 +975,10 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 					command = hostSessionCommand(
 						directory,
 						underShell(
-							billed(profile, agentId, machine, guiAgentCli(trusted)),
+							billed(profile, agentId, machine, guiAgentCli(trusted, started)),
 							shell,
 						),
+						started.secrets,
 					);
 				}
 				await sessions.launch({
@@ -1036,7 +1093,21 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 			// anything" — one answer, from one command, as it has to be: two
 			// listings would be two moments, and an Agent could be alive in one
 			// and gone in the other.
-			const round = await sessions.round(machine, captureIds);
+			let round: Awaited<ReturnType<typeof sessions.round>>;
+			try {
+				round = await sessions.round(machine, captureIds);
+			} catch (failure: unknown) {
+				// A machine that failed the listing fails it for every Agent on
+				// it, and the round says so on the machine. Its GUI Agents' links
+				// are still followed again — the round is their clock — so that
+				// each pane says what keeps it from its host (a sign-in that
+				// stands, a host out of reach), is given up on as any lost link
+				// is, and follows on by itself once the machine answers.
+				for (const [id, about] of asked) {
+					if (about.presentation === "gui") registry.get(id)?.reattach();
+				}
+				throw failure;
+			}
 			const listed = round.live;
 			const live = new Set(listed.map((one) => one.agentId));
 			const markers = new Map(
@@ -1077,6 +1148,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 							`[devhub] agent ${id} ended with text never delivered (${undelivered.state}): ${undelivered.text.slice(0, 120)}`,
 						);
 					}
+					silentSince.delete(id);
 					if (about.presentation === "gui") {
 						await endConversation(machine, id, about.name, about.kind);
 					}
@@ -1097,12 +1169,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 					readonly question?: QuestionAsk;
 					readonly failure: AgentFailure | undefined;
 				};
-				let send: (
-					text: string,
-					origin: InjectedOrigin,
-					interrupts: boolean,
-					pictures: readonly string[],
-				) => Promise<void>;
+				let send: (due: DueInjection) => Promise<Delivered>;
 				if (about.presentation === "gui") {
 					const conversation = conversationOn(
 						machine,
@@ -1113,19 +1180,23 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 					// Once a round, and only here: the round is the clock.
 					conversation.reattach();
 					if (about.kind === "codex") options.engine?.instructionsChanged(id);
-					reading = conversation.facts().observation;
+					// One reading for the round, so what it hands on agrees.
+					const facts = conversation.facts();
+					reading = facts.observation;
+					if (facts.silentSince === undefined) silentSince.delete(id);
+					else silentSince.set(id, facts.silentSince);
 					if (about.kind === "claude")
 						options.observeBilling?.({
 							agentId: id,
 							name: about.name,
 							status: reading.status,
 							machine,
-							session: conversation.facts().sessionId,
-							limitStop: conversation.facts().observation.limitStop,
-							creditStop: conversation.facts().observation.creditStop === true,
+							session: facts.sessionId,
+							limitStop: facts.observation.limitStop,
+							creditStop: facts.observation.creditStop === true,
 							profile: about.profile.id,
 						});
-					send = async (text, origin, interrupts, pictures) => {
+					send = async ({ text, origin, interrupts, pictures }) => {
 						// The person's pictures, read now: one gone fails the send,
 						// which keeps it queued and says why on the row.
 						const images = pictures.map(readPersonPicture);
@@ -1136,6 +1207,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 							images,
 							origin,
 						});
+						return "written";
 					};
 				} else {
 					reading = {
@@ -1153,7 +1225,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 					// A terminal Agent's prompt has no place to say who sent it, nor
 					// image blocks: the person's pictures are named by their paths
 					// on this Mac, for it to open — which only one on this Mac can.
-					send = async (text, _origin, interrupts, pictures) => {
+					send = async ({ text, interrupts, pictures }) => {
 						if (pictures.length > 0 && machine !== "local")
 							throw new Error(
 								`a terminal agent on ${machine} cannot be shown the person's pictures: they are kept on this Mac (${pictures.join(", ")}). Continue it in the GUI to send them.`,
@@ -1165,6 +1237,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 							picturesByPath(text, pictures),
 							interrupts,
 						);
+						return "terminal";
 					};
 				}
 				// The send happens here, on the reading this round settled on,
@@ -1204,6 +1277,10 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 			return { observations, exited };
 		},
 
+		conversationSilentSince(agentId: AgentId): number | undefined {
+			return silentSince.get(agentId);
+		},
+
 		queueInjection(
 			agentId: AgentId,
 			text: string,
@@ -1212,6 +1289,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 			interrupts = false,
 			settled?: (sent: boolean) => void,
 			pictures?: readonly string[],
+			delivered?: (result: DeliveryResult) => void,
 		): string {
 			const id = randomUUID();
 			// Which state it starts in is the whole of what a caller varies. There
@@ -1225,6 +1303,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 				state: review ? "pending-review" : "confirmed",
 				interrupts,
 				...(settled === undefined ? {} : { settled }),
+				...(delivered === undefined ? {} : { delivered }),
 				...(pictures === undefined || pictures.length === 0
 					? {}
 					: { pictures }),
@@ -1319,13 +1398,18 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 		const shell = await agentShellEnvironment(profile.kind, () =>
 			options.machineRuntime(machine),
 		);
+		// Read again for each start: a key put in the store since is the one
+		// the restarted program gets.
+		const started = await profileProcess(profile, () =>
+			options.machineRuntime(machine),
+		);
 		await sessions.respawn({
 			machine,
 			agentId,
 			workspaceId: workspace.id,
 			root: workspace.root,
 			command: withContext(
-				underShell(terminalCommand(profile, skilled.args), shell),
+				underShell(terminalCommand(profile, started, skilled.args), shell),
 				options.sessionContext?.(agentId),
 			),
 		});
@@ -1368,13 +1452,17 @@ export function underShell(
  * own variables — one shape for a launch and a terminal Agent's restart.
  */
 function terminalCommand(
-	profile: Pick<AgentProfile, "command" | "env">,
+	profile: Pick<AgentProfile, "command">,
+	started: ProfileProcess,
 	args: readonly string[],
 ): AgentSessionCommand {
 	return {
 		file: profile.command,
 		args: [...args],
-		env: Object.fromEntries(profile.env),
+		env: started.env,
+		...(Object.keys(started.secrets).length === 0
+			? {}
+			: { secrets: started.secrets }),
 	};
 }
 
@@ -1513,18 +1601,13 @@ async function deliver(
 	injections: AgentInjectionQueue,
 	agentId: AgentId,
 	status: AgentStatus,
-	send: (
-		text: string,
-		origin: InjectedOrigin,
-		interrupts: boolean,
-		pictures: readonly string[],
-	) => Promise<void>,
+	send: (due: DueInjection) => Promise<Delivered>,
 ): Promise<boolean> {
 	const due = injections.due(agentId, status);
 	if (due === undefined) return false;
 	try {
-		await send(due.text, due.origin, due.interrupts, due.pictures);
-		injections.sent(agentId);
+		const how = await send(due);
+		injections.sent(agentId, how);
 		return true;
 	} catch (failure: unknown) {
 		injections.failed(agentId, failureText(failure));

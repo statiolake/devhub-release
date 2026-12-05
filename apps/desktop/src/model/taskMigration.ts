@@ -33,12 +33,14 @@
 
 import {
   checkLinks,
+  ESCALATION_KINDS,
   isRecord,
   type Escalation,
   checkOptions,
 } from "./escalations.js";
 import {
   tasksFromJson,
+  unreadStandings,
   type Task,
   type TaskAgent,
   type TasksFile,
@@ -550,9 +552,11 @@ export function migrateTasksV1(
   readonly file: TasksFile;
   readonly gates: number;
   readonly edges: number;
+  /** The stored rows of the ledger that do not read (`unreadStandings`). */
+  readonly unread: readonly string[];
 } {
   if (!isRecord(value))
-    return { file: tasksFromJson(value), gates: 0, edges: 0 };
+    return { file: tasksFromJson(value), gates: 0, edges: 0, unread: [] };
   const converted = (raw: Record<string, unknown>): TasksFile =>
     withOneIssuePerTask(raw, tasksFromJson(raw), now).file;
   const raw = list(value["tasks"]).filter(isRecord);
@@ -644,17 +648,25 @@ export function migrateTasksV1(
     });
     return { ...rest, rev: 1 };
   });
+  // Then version 2 to 3 to 4 to 5, on what this made: its tasks' notices
+  // and events become the ledger's rows.
+  const v5 = migrateTasksV4(
+    migrateTasksV3(
+      migrateTasksV2({
+        ...value,
+        tasks,
+        gates,
+        nextGate: gates.length + 1,
+        edges,
+      }),
+    ),
+    now,
+  );
   return {
-    file: converted({
-      ...value,
-      version: 2,
-      tasks,
-      gates,
-      nextGate: gates.length + 1,
-      edges,
-    }),
+    file: converted(v5),
     gates: gates.length,
     edges: edges.length,
+    unread: unreadStandings(v5),
   };
 }
 
@@ -672,4 +684,339 @@ function closesCycle(edges: readonly PlanEdge[], edge: PlanEdge): boolean {
       }
   }
   return false;
+}
+
+/**
+ * Version 2 → 3 (`TASKS_FILE_VERSION`): the ledger (`model/standing.ts`).
+ * What DevHub told the leader about a task was the task's own (`notices`,
+ * each with its `turns`), and so was what it told the task's member
+ * (`events`: a `key`, `delivered` once taken); each is one row of the
+ * file's `standings` now, about the task (`task N`) — a notice's `turns`
+ * its `given`, an event's kind and marks its key's first word and the
+ * rest, given once delivered. A done task's go with it when the store
+ * writes the file (`withoutClosedRows`). A stored one that does not read is carried as it is,
+ * about its task, for the load to say (`unreadStandings`): never dropped
+ * in silence. JSON in, JSON out.
+ */
+export function migrateTasksV2(
+  value: Record<string, unknown>,
+): Record<string, unknown> {
+  const standings: unknown[] = [...list(value["standings"])];
+  const tasks = list(value["tasks"]).map((one) => {
+    if (!isRecord(one)) return one;
+    const { notices, events, ...rest } = one;
+    const subject = `task ${String(one["id"])}`;
+    const each = (stored: unknown): readonly unknown[] =>
+      stored === undefined ? [] : Array.isArray(stored) ? stored : [stored];
+    for (const notice of each(notices)) {
+      if (!isRecord(notice)) {
+        standings.push({ subject, stored: notice });
+        continue;
+      }
+      const { turns, ...kept } = notice;
+      standings.push(
+        typeof turns === "number"
+          ? { subject, ...kept, given: turns }
+          : { subject, ...notice },
+      );
+    }
+    for (const event of each(events)) {
+      const key = isRecord(event) ? event["key"] : undefined;
+      if (!isRecord(event) || typeof key !== "string") {
+        // Carried with its task, for the load to say what it was about.
+        standings.push(
+          isRecord(event) ? { subject, ...event } : { subject, stored: event },
+        );
+        continue;
+      }
+      const { key: _key, delivered, ...kept } = event;
+      const at = key.indexOf(" ");
+      standings.push({
+        subject,
+        kind: at < 0 ? key : key.slice(0, at),
+        marks: at < 0 ? "" : key.slice(at + 1),
+        ...kept,
+        given: typeof delivered === "number" ? 1 : 0,
+      });
+    }
+    return rest;
+  });
+  return {
+    ...value,
+    version: 3,
+    tasks,
+    ...(standings.length === 0 ? {} : { standings }),
+  };
+}
+
+/**
+ * Version 3 → 4 (`TASKS_FILE_VERSION`): prompts and alarms are rows of the
+ * ledger to the person (`docs/orchestrator.md`, "The board: what waits on
+ * the person"), not escalations, and DevHub raises none. An escalation
+ * DevHub raised of its own (`origin: "devhub"`, a `rule` from before
+ * `origin`, or a member's or the leader's of a kind no report is, which
+ * version 3 read as DevHub's: `devhubRaised`) still pending becomes its
+ * row, keeping its number on the board (`board`); one closed goes, as the
+ * store lets no closed one of DevHub's stay:
+ *
+ * - the unread cards' bug (`devhub_bug github-unread linked-cards`): the
+ *   `github_unread` row it was raised with; with none, it is dropped and
+ *   found again at the next pass.
+ * - a notice's bug, or the member's question it forwarded (the row's
+ *   `raised`): the row itself, on the board under its number, its
+ *   `raised` gone.
+ * - a CLI's permission prompt: its `permission` row; a member's question
+ *   the leader forwarded: the task's `question` row of it, or one made.
+ *   The next pass keeps it while the prompt is there.
+ * - any other DevHub bug: its `devhub_bug` row, about the task it was on
+ *   (where it was put is all the file says: a task DevHub chose for want
+ *   of one stays its subject), marked by its kind and subject — a kind or
+ *   rule this DevHub does not know too (`unknown-rule …`).
+ * - no usable profile (`no_profile`): dropped — the fork pool's hold, not
+ *   the file, says whether it stands, and a new start holds nothing. So
+ *   is a rule kind once held for the leader: a notice now.
+ *
+ * Any `raised` left names no escalation: it goes. A task's one answer
+ * waiting for the leader (`escalationAnswer`) is the first of its list
+ * (`escalationAnswers`), which keeps every answer until the leader took
+ * it. JSON in, JSON out.
+ */
+export function migrateTasksV3(
+  value: Record<string, unknown>,
+): Record<string, unknown> {
+  const standings = list(value["standings"]).map((one) => one);
+  /** The row `found` picks, as `change` makes it; false: none. */
+  const update = (
+    found: (row: Record<string, unknown>) => boolean,
+    change: (row: Record<string, unknown>) => Record<string, unknown>,
+  ): boolean => {
+    const at = standings.findIndex((row) => isRecord(row) && found(row));
+    if (at < 0) return false;
+    standings[at] = change(standings[at] as Record<string, unknown>);
+    return true;
+  };
+  const onBoard =
+    (id: unknown) =>
+    ({ raised: _raised, ...row }: Record<string, unknown>) => ({
+      ...row,
+      board: id,
+    });
+  const escalations = list(value["escalations"]).filter((one) => {
+    const raised = isRecord(one) ? devhubRaised(one) : undefined;
+    if (raised === undefined) return true;
+    const stored = one as Record<string, unknown>;
+    if (stored["answer"] !== undefined || stored["withdrawn"] !== undefined)
+      return false;
+    const id = stored["id"];
+    const subject = `task ${String(stored["taskId"])}`;
+    const question = isRecord(stored["question"]) ? stored["question"] : {};
+    const text = [
+      String(stored["title"] ?? ""),
+      "",
+      String(question["markdown"] ?? ""),
+    ].join("\n");
+    const at = stored["createdAt"];
+    if (raised === "gone") return false;
+    if (raised.kind === "permission") {
+      standings.push({
+        subject,
+        kind: "permission",
+        marks: `agent=${raised.agentId} request=${raised.requestId}`,
+        text,
+        at,
+        given: 1,
+        board: id,
+      });
+      return false;
+    }
+    // A member's question forwarded: the question's row on the board.
+    if (raised.kind !== "bug") {
+      const marks = `member_question agent=${raised.agentId} request=${raised.requestId}`;
+      if (
+        !update(
+          (row) =>
+            row["raised"] === id ||
+            (row["subject"] === subject &&
+              row["kind"] === "question" &&
+              row["marks"] === marks),
+          onBoard(id),
+        )
+      )
+        standings.push({
+          subject,
+          kind: "question",
+          marks,
+          text,
+          at,
+          given: 0,
+          board: id,
+        });
+      return false;
+    }
+    if (raised.subject === "github-unread linked-cards") {
+      update((row) => row["kind"] === "github_unread", onBoard(id));
+      return false;
+    }
+    // A notice's bug: the notice row itself, turned to the person.
+    if (update((row) => row["raised"] === id, onBoard(id))) return false;
+    standings.push({
+      subject,
+      kind: "devhub_bug",
+      marks: raised.subject ?? `unknown !${String(id)}`,
+      text,
+      at,
+      given: 1,
+      board: id,
+    });
+    return false;
+  });
+  // Every escalation `raised` named was DevHub's: none is left.
+  for (const [at, row] of standings.entries())
+    if (isRecord(row) && row["raised"] !== undefined) {
+      const { raised: _raised, ...rest } = row;
+      standings[at] = rest;
+    }
+  const tasks = list(value["tasks"]).map((one) => {
+    if (!isRecord(one) || !("escalationAnswer" in one)) return one;
+    const { escalationAnswer: answer, ...task } = one;
+    return answer === undefined
+      ? task
+      : { ...task, escalationAnswers: [answer] };
+  });
+  return {
+    ...value,
+    version: 4,
+    ...(value["tasks"] === undefined ? {} : { tasks }),
+    escalations,
+    ...(standings.length === 0 ? {} : { standings }),
+  };
+}
+
+/**
+ * Version 4 → 5 (`TASKS_FILE_VERSION`): what DevHub kept for the main
+ * leader in lists of their own is rows of the ledger, one-offs said once
+ * and gone (`withOneOffs`): a gate it took off (`gateNotices`) a
+ * `gate_removed` row each, what it changed of a task's links
+ * (`linkNotices`, and `issueSplits` from before them) a `links_changed`
+ * row each, kept as at `now`. JSON in, JSON out.
+ */
+export function migrateTasksV4(
+  value: Record<string, unknown>,
+  now: number,
+): Record<string, unknown> {
+  const strings = (raw: unknown) =>
+    Array.isArray(raw)
+      ? raw.filter((one): one is string => typeof one === "string")
+      : [];
+  const { gateNotices, linkNotices, issueSplits, ...rest } = value;
+  const rows = [
+    ...strings(gateNotices).map((text) => ({
+      subject: "devhub",
+      kind: "gate_removed",
+      marks: text,
+      text,
+      at: now,
+      given: 0,
+    })),
+    ...[...strings(linkNotices), ...strings(issueSplits)].map((text) => ({
+      subject: "devhub",
+      kind: "links_changed",
+      marks: text,
+      text,
+      at: now,
+      given: 0,
+    })),
+  ];
+  const standings = [...list(value["standings"]), ...rows];
+  return {
+    ...rest,
+    version: 5,
+    ...(standings.length === 0 ? {} : { standings }),
+  };
+}
+
+/** What a stored escalation DevHub raised of its own was (`devhubRaised`). */
+type DevhubRaised =
+  | {
+      readonly kind: "permission" | "question";
+      readonly agentId: string;
+      readonly requestId: string;
+    }
+  | { readonly kind: "bug"; readonly subject?: string };
+
+/** The rule kinds that were held for the leader: notices now. */
+const OLD_LEADER_KINDS = new Set([
+  "stalled",
+  "wait_unrecorded",
+  "gate_overdue",
+  "deadline_passed",
+  "workflow_unmatched",
+  "unmanaged",
+  "direct_talk",
+  "start_failed",
+  "ladder",
+  "task-needs-handling",
+  "unmanage",
+]);
+
+/**
+ * What stored escalation `one` was, when DevHub raised it of its own
+ * (`origin: "devhub"`, or a `rule` from before `origin`); `gone`: one
+ * with no row now (no usable profile, a rule kind once held for the
+ * leader, a deadline's with no rule); undefined: not DevHub's — a report,
+ * or the person's direct talk (`direct-mode agent=…`), which the reader
+ * makes the agent's `directTalk` (`model/tasks.ts`).
+ */
+function devhubRaised(
+  one: Record<string, unknown>,
+): DevhubRaised | "gone" | undefined {
+  const prompt = isRecord(one["prompt"]) ? one["prompt"] : undefined;
+  const subject =
+    typeof one["subject"] === "string" && one["subject"] !== ""
+      ? one["subject"]
+      : undefined;
+  // A member's or the leader's of a kind no report is: version 3 read it
+  // as DevHub's (a rule kind held for the leader dropped, any other the
+  // DevHub bug it is), so it is DevHub's here too.
+  const kind = String(one["kind"]);
+  if (
+    one["origin"] === "devhub" ||
+    ((one["origin"] === "member" || one["origin"] === "leader") &&
+      typeof one["kind"] === "string" &&
+      !(ESCALATION_KINDS as readonly string[]).includes(kind))
+  ) {
+    if (
+      (kind === "permission" || kind === "member_question") &&
+      typeof prompt?.["agentId"] === "string" &&
+      typeof prompt["requestId"] === "string"
+    )
+      return {
+        kind: kind === "permission" ? "permission" : "question",
+        agentId: prompt["agentId"],
+        requestId: prompt["requestId"],
+      };
+    if (kind === "devhub_bug")
+      return subject === undefined ? { kind: "bug" } : { kind: "bug", subject };
+    if (kind === "no_profile" || OLD_LEADER_KINDS.has(kind)) return "gone";
+    return { kind: "bug", subject: `unknown-rule ${kind}` };
+  }
+  if (one["origin"] !== undefined) return undefined;
+  const rule = typeof one["rule"] === "string" ? one["rule"] : "";
+  if (one["byDevhub"] !== true && rule === "") return undefined;
+  if (/^direct-mode agent=\S+$/u.test(rule)) return undefined;
+  // A deadline's escalation was DevHub's with no rule.
+  if (rule === "" || rule === "purposes-exhausted") return "gone";
+  const asked = /^(permission|question) agent=(\S+) request=(.+)$/u.exec(rule);
+  if (asked !== null)
+    return {
+      kind: asked[1] === "permission" ? "permission" : "question",
+      agentId: asked[2]!,
+      requestId: asked[3]!,
+    };
+  const bug = /^devhub-bug (.+)$/u.exec(rule);
+  if (bug !== null) return { kind: "bug", subject: bug[1]! };
+  if (OLD_LEADER_KINDS.has(rule.split(" ")[0]!)) return "gone";
+  // Not one this DevHub knows: kept, as the DevHub bug it is, never
+  // dropped or guessed.
+  return { kind: "bug", subject: `unknown-rule ${rule}` };
 }

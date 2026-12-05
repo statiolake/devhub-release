@@ -32,7 +32,7 @@ import {
 	type EngineProcess,
 	type StreamChannel,
 } from "./client.js";
-import { ConversationEngine, type EnginePort } from "./engine.js";
+import { ConversationEngine, engineCliOn, type EnginePort } from "./engine.js";
 import {
 	errorFromWire,
 	errorToWire,
@@ -99,7 +99,8 @@ class ScriptedHost implements ConversationHost {
 			const following: Following = {
 				fromOffset: Number(request.argv[5]),
 				sink,
-				sent: Number(request.argv[5]),
+				// As `STREAM_SCRIPT`'s `tail` does: from the newline before the offset.
+				sent: Math.max(0, Number(request.argv[5]) - 1),
 				end: (outcome) => {
 					sink.postMessage(null);
 					sink.close();
@@ -346,6 +347,7 @@ function wired(now: () => number = Date.now) {
 			},
 			{
 				prepareHost: () => Promise.reject(new Error("not on this machine")),
+				processEnv: () => Promise.reject(new Error("not on this machine")),
 				host: () => hostNow(),
 				journal: async () => ({
 					runtime: hostNow().runtime,
@@ -417,16 +419,59 @@ describe("a conversation in the engine", () => {
 		expect(
 			engines[0]!.seen.filter((message) => message.type === "stream-end"),
 		).toHaveLength(1);
+		// Main is told at once, not at the round's next call.
+		expect(conversation.facts().observation).toMatchObject({
+			status: "unknown",
+			failure: { code: "conversation_host_lost" },
+		});
 		conversation.reattach();
 		await settle();
 		expect(hosts[0]!.streams.map((each) => each.fromOffset)).toEqual([
 			0,
 			reached,
 		]);
+		// Found again once the new stream follows the journal: its first
+		// byte, the newline before the offset, with no new line to read.
 		expect(conversation.facts().observation).toMatchObject({
 			status: "idle",
 			failure: undefined,
 		});
+	});
+
+	it("is stopped by main's machine not answering, and followed again by Retry and the round's reattach", async () => {
+		const { open, hosts } = wired();
+		// The host main opens for it, whose input log times out once.
+		const host = new ScriptedHost();
+		const read = host.sentLog.bind(host);
+		let refused = false;
+		host.sentLog = () => {
+			if (refused) return read();
+			refused = true;
+			return Promise.reject(portFailure("timed_out"));
+		};
+		hosts.push(host);
+		const conversation = open();
+		await settle();
+		// What main reads of it comes with the round's call, which does not follow it again.
+		conversation.reattach();
+		await settle();
+		expect(conversation.facts().observation.failure).toEqual({
+			code: "conversation_failed",
+			detail: "The machine did not answer in time. terminal runtime timed out",
+			retryable: true,
+		});
+		await conversation.followAgain();
+		await settle();
+		expect(conversation.facts().observation.failure).toBeUndefined();
+		conversation.reattach();
+		await settle();
+		expect(conversation.facts().observation).toMatchObject({
+			status: "idle",
+			failure: undefined,
+		});
+		expect(conversation.facts().sessionId).toBe(
+			"00000000-0000-4000-8000-000000000001",
+		);
 	});
 
 	it("carries a call out and gives its failure back as the same kind of failure", async () => {
@@ -580,5 +625,42 @@ describe("a failure crossing the wire", () => {
 			structuredClone(errorToWire(new TypeError("odd"))),
 		);
 		expect(plain).toMatchObject({ name: "TypeError", message: "odd" });
+	});
+});
+
+describe("the CLI an engine's host starts", () => {
+	const codex = { kind: "codex", command: "codex", args: [] } as const;
+
+	it("is made from main's answer about its environment at each start", async () => {
+		const asked: string[] = [];
+		let env = { A: "1" };
+		const cliOn = engineCliOn(codex, (question) => {
+			asked.push(question.kind);
+			return Promise.resolve(question.kind === "process-env" ? env : null);
+		});
+		expect((await cliOn([])).env).toEqual({ A: "1" });
+		env = { A: "2" };
+		expect((await cliOn([])).env).toEqual({ A: "2" });
+		expect(asked).toEqual(["process-env", "process-env"]);
+	});
+
+	it("is not made when main refuses its environment, and the refusal is what the start fails with", async () => {
+		const asked: string[] = [];
+		const cliOn = engineCliOn(
+			{ kind: "claude", command: "claude", args: [] },
+			(question) => {
+				asked.push(question.kind);
+				return question.kind === "process-env"
+					? Promise.reject(
+							new Error("The profile Claude gives a key as plain text"),
+						)
+					: Promise.resolve(null);
+			},
+		);
+		await expect(cliOn([])).rejects.toThrow(
+			"The profile Claude gives a key as plain text",
+		);
+		// Nothing after it is asked: no account, no backend, no CLI.
+		expect(asked).toEqual(["process-env"]);
 	});
 });

@@ -40,12 +40,7 @@ import type {
 } from "../../ipc/contract";
 import { SENDABLE_IMAGE_TYPES, type ImageRef } from "../../model/conversation";
 import { RETRY_OPTION } from "../../model/devhubEscalation";
-import {
-  escalationQuickReplies,
-  isPromptKind,
-  movesWithTask,
-  YES_REPLY,
-} from "../../model/escalations";
+import { escalationQuickReplies, YES_REPLY } from "../../model/escalations";
 import type { VoiceApi } from "../../ipc/voice";
 import { Attachments, readImages } from "../conversation/Composer";
 import { DictationWaveform } from "../conversation/DictationWaveform";
@@ -297,7 +292,7 @@ function yesLabel(text: string): string {
 
 /** Why an answer to `escalation` takes no pictures; undefined: it takes them. */
 function picturesRefused(escalation: EscalationWire): string | undefined {
-  return isPromptKind(escalation.kind)
+  return escalation.source === "prompt"
     ? `!${String(escalation.id)} の答えはエージェントの CLI に直接届き、届くのは言葉だけです: 画像は付けられません。`
     : undefined;
 }
@@ -334,8 +329,11 @@ export function AnswerComposer({
   onAnswered,
 }: {
   readonly escalation: EscalationWire;
-  /** The answer went out: its task's id. */
-  readonly onAnswered: (taskId: number) => void;
+  /**
+   * The answer went out: its task's id. Absent: nothing follows on the
+   * page (DevHub's alarm about no task: it leaves the board by itself).
+   */
+  readonly onAnswered?: (taskId: number | undefined) => void;
 }) {
   const reportFailure = useAgentsPart("reportFailure");
   // The unsent answer is kept for the pane's return (`orchestratorMemory`).
@@ -394,7 +392,7 @@ export function AnswerComposer({
         () => {
           setText("");
           pictures.sent(images);
-          onAnswered(escalation.taskId);
+          onAnswered?.(escalation.taskId);
         },
         (error: unknown) => {
           setFailed(message(error));
@@ -624,7 +622,9 @@ export function InstructComposer({
 /** What an instruction does to the question pending on its task. */
 function instructNote(question: EscalationWire, drafted: boolean): string {
   const id = `!${String(question.id)}`;
-  if (!movesWithTask(question))
+  // A prompt's or an alarm's life is its condition's: an instruction
+  // leaves it. A report moves with its task.
+  if (question.source !== "escalation")
     return `指示はメンバーに届きます。${id} はそのまま残ります。`;
   return drafted
     ? `指示でタスクが動きます。${id} は回答の下書きがあるので残ります。`
@@ -647,7 +647,7 @@ export function PopoverFoot({
 }: {
   readonly task: TaskWire;
   readonly question: EscalationWire | undefined;
-  readonly onAnswered: (taskId: number) => void;
+  readonly onAnswered: (taskId: number | undefined) => void;
 }) {
   const [mode, setMode] = useState<FootMode>("answer");
   if (task.done !== undefined) {

@@ -21,6 +21,7 @@ import { promises as fs } from "node:fs";
 import { join } from "node:path";
 
 import { isSecretName } from "../../model/config.js";
+import { readSecretFile, SECRET_FILE_BYTES } from "./secretFile.js";
 
 export { isSecretName };
 
@@ -39,6 +40,15 @@ export interface SecretStore {
 	delete(name: string): Promise<boolean>;
 	/** The names held, sorted; never a value. */
 	list(): Promise<readonly string[]>;
+}
+
+/** A value no store keeps: over what DevHub reads a secret from (`SECRET_FILE_BYTES`). */
+function checkValue(name: string, value: string): void {
+	const bytes = Buffer.byteLength(value, "utf8");
+	if (bytes > SECRET_FILE_BYTES)
+		throw new Error(
+			`${name} is ${String(bytes)} bytes, over the ${String(SECRET_FILE_BYTES)} DevHub keeps a secret of`,
+		);
 }
 
 function checkName(name: string): void {
@@ -67,6 +77,7 @@ export class FileSecretStore implements SecretStore {
 
 	async set(name: string, value: string): Promise<void> {
 		checkName(name);
+		checkValue(name, value);
 		await this.#ensureDirectory();
 		const path = join(this.directory, name);
 		const temporary = `${path}.${String(process.pid)}.new`;
@@ -83,18 +94,10 @@ export class FileSecretStore implements SecretStore {
 	async get(name: string): Promise<string | undefined> {
 		checkName(name);
 		const path = join(this.directory, name);
-		let stat;
-		try {
-			stat = await fs.stat(path);
-		} catch {
-			return undefined;
-		}
-		if ((stat.mode & 0o077) !== 0)
-			throw new Error(
-				`${path} can be read by others (mode ${(stat.mode & 0o777).toString(8)}); DevHub reads a secret only from a 0600 file`,
-			);
-		const value = await fs.readFile(path, "utf8");
-		return value === "" ? undefined : value;
+		const read = await readSecretFile(path);
+		if (read.kind === "absent") return undefined;
+		if (read.kind === "refused") throw new Error(read.why);
+		return read.text === "" ? undefined : read.text;
 	}
 
 	async delete(name: string): Promise<boolean> {
@@ -121,21 +124,38 @@ export class FileSecretStore implements SecretStore {
 // ---------------------------------------------------------------------------
 // The Keychain store.
 
-/** What the Keychain store runs: `security`, with an optional stdin. */
+/**
+ * What the Keychain store runs: `security`, with an optional stdin. A run
+ * that did not happen as asked (it could not start, or stopped reading
+ * its stdin) has a non-zero code and says why (`failure`), never what
+ * was on its stdin.
+ */
 export type SecurityRunner = (
 	args: readonly string[],
 	stdin?: string,
-) => Promise<{ readonly code: number; readonly stdout: string }>;
+) => Promise<{
+	readonly code: number;
+	readonly stdout: string;
+	readonly failure?: string;
+}>;
 
 export const SECURITY = "/usr/bin/security";
 const ACCOUNT = "devhub";
 const SERVICE_PREFIX = "devhub.";
 
 export const runSecurity: SecurityRunner = (args, stdin) =>
-	new Promise((resolve) => {
+	runProgram(SECURITY, args, stdin);
+
+/** `program` run as `runSecurity` runs `security` (its tests run others). */
+export function runProgram(
+	program: string,
+	args: readonly string[],
+	stdin?: string,
+): ReturnType<SecurityRunner> {
+	return new Promise((resolve) => {
 		if (stdin === undefined) {
 			execFile(
-				SECURITY,
+				program,
 				[...args],
 				{ timeout: 10_000, maxBuffer: 16 * 1024 * 1024 },
 				(error, stdout) => {
@@ -152,17 +172,35 @@ export const runSecurity: SecurityRunner = (args, stdin) =>
 			);
 			return;
 		}
-		const child = spawn(SECURITY, [...args], {
+		const child = spawn(program, [...args], {
 			stdio: ["pipe", "pipe", "ignore"],
 		});
 		let stdout = "";
+		// Why it did not run as asked: the first reason found.
+		let failure: string | undefined;
 		child.stdout.on("data", (chunk: Buffer) => {
 			stdout += chunk.toString("utf8");
 		});
-		child.on("error", () => resolve({ code: 1, stdout }));
-		child.on("close", (code) => resolve({ code: code ?? 1, stdout }));
+		child.on("error", (error) => {
+			failure ??= `${program} could not run (${error.message})`;
+			resolve({ code: 1, stdout, failure });
+		});
+		// It stopped reading before it had its stdin (EPIPE): what it was to
+		// do was not all given to it, whatever it exits with. Without this
+		// listener the pipe's error would end the main process.
+		child.stdin.on("error", (error) => {
+			failure ??= `${program} stopped reading its input (${error.message})`;
+		});
+		child.on("close", (code) =>
+			resolve(
+				failure === undefined
+					? { code: code ?? 1, stdout }
+					: { code: code === 0 || code === null ? 1 : code, stdout, failure },
+			),
+		);
 		child.stdin.end(stdin);
 	});
+}
 
 export class KeychainSecretStore implements SecretStore {
 	readonly label = "Keychain";
@@ -175,6 +213,7 @@ export class KeychainSecretStore implements SecretStore {
 
 	async set(name: string, value: string): Promise<void> {
 		checkName(name);
+		checkValue(name, value);
 		const hex = Buffer.from(value, "utf8").toString("hex");
 		// `security -i` reads its command from stdin: the value is in no argv.
 		const result = await this.run(
@@ -182,7 +221,9 @@ export class KeychainSecretStore implements SecretStore {
 			`add-generic-password -U -s ${SERVICE_PREFIX}${name} -a ${ACCOUNT} -X ${hex}\n`,
 		);
 		if (result.code !== 0)
-			throw new Error(`the Keychain refused to keep ${name}`);
+			throw new Error(
+				`the Keychain refused to keep ${name}${result.failure === undefined ? "" : `: ${result.failure}`}`,
+			);
 	}
 
 	async get(name: string): Promise<string | undefined> {

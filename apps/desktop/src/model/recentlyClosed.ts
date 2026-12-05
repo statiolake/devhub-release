@@ -76,6 +76,7 @@ import {
   type AgentProfileKind,
 } from "./domain.js";
 import type { WorktreeDisposition } from "./intents.js";
+import { isFollowedKind } from "./sessionNames.js";
 
 /** How many closed things are remembered. The oldest is forgotten first. */
 export const RECENTLY_CLOSED_LIMIT = 20;
@@ -239,11 +240,7 @@ export function agentEntriesOf(
 export function resumableSession(
   agent: ClosedAgentRecord,
 ): { kind: "session"; session: string } | { kind: "none"; why: string } {
-  if (
-    agent.profile_kind !== "claude" &&
-    agent.profile_kind !== "codex" &&
-    agent.profile_kind !== "opencode"
-  ) {
+  if (!isFollowedKind(agent.profile_kind)) {
     return {
       kind: "none",
       why: `“${agent.display_name}” ran a ${agent.profile_kind} CLI, which keeps no session DevHub can resume.`,

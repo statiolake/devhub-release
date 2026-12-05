@@ -34,21 +34,40 @@
  * - The link to the host failed (`HostLinkFailure`). The conversation is
  *   intact in the host, so this is recoverable: the reading carries it as
  *   `lost` for the round to show, and `reattach` — once a round — follows the
- *   journal again from where it stopped, with the same adapter.
+ *   journal again from where it stopped, with the same adapter. A command
+ *   the machine failed is one of these, read or write alike — opening the
+ *   host, reading its input log or the journal's size or age on attaching,
+ *   the journal's end at the host's exit — because the link takes it as its
+ *   own (`linkFailure`): the machine is out of reach for now, which following
+ *   again gets past. It stays `lost`, with its reason, for as long as
+ *   following again has not got past where it failed (`#recovered`): a
+ *   machine that keeps failing reads as lost every round, never as fine for
+ *   the length of each attempt. Lost, its changes of reason and its end are
+ *   said in the log; the same kind of failure for too many attempts or too
+ *   long is given up on (`HostGaveUp`), which stops the conversation as
+ *   below, with Retry.
  * - The adapter could not read a line (`ProtocolMismatch`, or a
- *   `TranscriptInvariantError` from its own fold) and threw. Claude's adapter
- *   never does for a line the CLI printed: it skips what it cannot follow,
- *   says so once per kind, and goes on (`ClaudeAdapter.received`), and an
- *   event that does not fold here is skipped the same way (`#take`). What
- *   still throws (an adapter that does not step past, a line of DevHub's own)
- *   turns the conversation `broken`, and it takes no input.
+ *   `TranscriptInvariantError` from its own fold) and threw. No adapter
+ *   does for a line whose events break the transcript's invariants: each
+ *   skips the rest of that line, logs it, says so once per kind, and goes
+ *   on (`ClaudeAdapter.oddity`, Codex's and OpenCode's `invariantBroken`),
+ *   and an event that does not fold here is skipped the same way (`#take`).
+ *   What still throws (a shape an adapter cannot step past, a line of
+ *   DevHub's own) turns the conversation `broken`, and it takes no input.
  *
- * Anything else is a broken assumption of DevHub's own — a host that could
- * not even be opened, a bug — and it is not turned into either. It stops the
- * conversation for good, goes to the log with its stack, and is read as this
- * Agent's failure (`crashed`): on its pane and its row, where its subject is.
- * It is not thrown at the round, which would fail every Agent on the machine
- * and show on none of them — the spinner that never ends.
+ * Anything else is not turned into either: a bug, or a machine's failure
+ * that reached here by a way other than the host's link. It stops the
+ * conversation, goes to the log with its stack, and is read as this Agent's
+ * failure (`crashed`): on its pane and its row, where its subject is. It is
+ * not thrown at the round, which would fail every Agent on the machine and
+ * show on none of them — the spinner that never ends.
+ *
+ * It stops it until the person asks to follow it again (`followAgain`, the
+ * pane's Retry), which only a machine's failure can be (`followsAgain`): the
+ * failure is cleared, and the round's `reattach` follows the journal again
+ * from where it stopped, as it does after a lost link. Following that fails
+ * again is a new `crashed`, read on the pane again. DevHub's own failure is
+ * for good: it may have stopped the adapter halfway through a line.
  *
  * # Rewinding
  *
@@ -131,9 +150,14 @@ import {
 	type RewindOutcome,
 	type Transcript,
 } from "../../../model/conversation.js";
+import { failureText } from "../../../model/wire.js";
+import { writtenSilentSince } from "../../../model/memberState.js";
 import { CancellationToken } from "../../terminal/ports.js";
 import { ConversationRefused, ConversationStopped } from "./failures.js";
 import {
+	HostGaveUp,
+	followedAgainByItself,
+	followsAgain,
 	observeConversation,
 	type ConversationObservation,
 } from "./reading.js";
@@ -151,6 +175,8 @@ import {
 } from "./limitResume.js";
 import {
 	HostLinkFailure,
+	openingFailure,
+	type HostLinkFailureCode,
 	type JournalLine,
 	type LastActivity,
 	type RestartedCli,
@@ -174,9 +200,11 @@ const SLEPT: AdapterStep = { events: [{ type: "restarted" }], replies: [] };
 
 /** What a conversation needs of its host. `HostLink` is the real one. */
 export interface ConversationHost {
+	/** `following`: called once the stream follows the journal (`HostLink.lines`). */
 	lines(
 		fromOffset: number,
 		cancel: CancellationToken,
+		following?: () => void,
 	): AsyncIterable<JournalLine>;
 	write(line: string, afterOffset: number): Promise<void>;
 	/**
@@ -201,6 +229,21 @@ function leftRunning(failure: HostLinkFailure): string {
 	return `DevHub stopped this Agent's CLI, but not everything it started: ${failure.message}`;
 }
 
+/**
+ * How long a lost link is followed again before it is given up on
+ * (`reattach`): the same kind of failure this many times running — at a
+ * round's pace, a third of a second here to a few seconds on another
+ * machine, so a minute or more of a link that fails at once — …
+ */
+const LOST_ATTEMPTS = 60;
+/**
+ * … or for this long, over at least `LOST_MIN_ATTEMPTS` (a read the machine
+ * does not answer takes 20 seconds an attempt), so that one failure after a
+ * gap with no attempts (a Mac asleep) is not taken for five minutes of them.
+ */
+const LOST_FOR_MS = 5 * 60_000;
+const LOST_MIN_ATTEMPTS = 5;
+
 /** The line the host puts in the journal where it stopped the CLI to sleep. */
 export const SLEEP_MARK = JSON.stringify({ type: "devhub_sleep" });
 
@@ -216,9 +259,11 @@ const SLEEPER: RestartedCli = { file: "sleep", args: ["2147483647"] };
 
 /** What a conversation's host is made of: `HostLink`, whose restart takes the CLI whole. */
 export interface HostOnLink {
+	/** `following`: called once the stream follows the journal (`HostLink.lines`). */
 	lines(
 		fromOffset: number,
 		cancel: CancellationToken,
+		following?: () => void,
 	): AsyncIterable<JournalLine>;
 	write(line: string, afterOffset: number): Promise<void>;
 	restart(cli: RestartedCli, mark: readonly string[]): Promise<void>;
@@ -238,7 +283,8 @@ export function hostOn(
 	cliOn: (session: readonly string[]) => RestartedCli | Promise<RestartedCli>,
 ): ConversationHost {
 	return {
-		lines: (fromOffset, cancel) => link.lines(fromOffset, cancel),
+		lines: (fromOffset, cancel, following) =>
+			link.lines(fromOffset, cancel, following),
 		write: (line, afterOffset) => link.write(line, afterOffset),
 		restart: async (session, mark) => link.restart(await cliOn(session), mark),
 		sleep: (mark) => link.restart(SLEEPER, mark),
@@ -254,16 +300,24 @@ export function hostOn(
  *
  * Opening one asks the machine where its home is, which can fail; done here,
  * inside the conversation's own calls, the failure reaches the conversation's
- * root like every other, instead of whoever asked for the conversation.
+ * root like every other, instead of whoever asked for the conversation. The
+ * machine failing it is the link's failure (`openingFailure`), so the
+ * conversation is lost until the round follows it again; DevHub's own
+ * failure in opening it is handed on as it is. An opening that failed is not
+ * kept as the answer: the next call that needs the host asks again.
  */
 export function openedLater(
 	open: () => Promise<ConversationHost>,
 ): ConversationHost {
 	let opening: Promise<ConversationHost> | undefined;
-	const host = () => (opening ??= open());
+	const host = () =>
+		(opening ??= open().catch((failure: unknown) => {
+			opening = undefined;
+			throw openingFailure(failure);
+		}));
 	return {
-		async *lines(fromOffset, cancel) {
-			yield* (await host()).lines(fromOffset, cancel);
+		async *lines(fromOffset, cancel, following) {
+			yield* (await host()).lines(fromOffset, cancel, following);
 		},
 		write: async (line, afterOffset) => (await host()).write(line, afterOffset),
 		restart: async (args, mark) => (await host()).restart(args, mark),
@@ -287,13 +341,23 @@ export interface ConversationFacts {
 	readonly observation: ConversationObservation;
 	readonly sessionId: string | undefined;
 	readonly mcpServers: McpState["servers"];
+	/**
+	 * Since when a message DevHub wrote has waited untaken and silent
+	 * (`writtenSilentSince`), by the conversation's clock: what the
+	 * orchestrator times a silent CLI from (`memberStateOf`). Undefined
+	 * while none does.
+	 */
+	readonly silentSince: number | undefined;
 }
 
 export interface ConversationReading {
 	readonly transcript: Transcript;
 	/** Why the journal is not being followed now, if it is not. */
 	readonly lost: HostLinkFailure | undefined;
-	/** What stopped the conversation for good, if something DevHub did not expect did. */
+	/**
+	 * What stopped the conversation, if something DevHub did not expect did:
+	 * until Retry, if it can be retried (`followsAgain`), else for good.
+	 */
 	readonly crashed: Error | undefined;
 	/** When DevHub will compact the idle conversation to beat its cache's expiry, if it will. */
 	readonly autoCompactAt?: number | undefined;
@@ -341,10 +405,14 @@ export class AgentConversation {
 	 * the held message, the usage-limit and cache keepers — looks at it after
 	 * each event of a step, not only after the step, and DevHub's own events
 	 * fold only here. Each fold costs the same small amount per event
-	 * (`TranscriptFold`), however long the conversation.
+	 * (`TranscriptFold`), however long the conversation. It keeps no account
+	 * of the messages DevHub wrote: the adapter's fold keeps the one
+	 * account, checks each event against it, and says when it breaks.
 	 */
-	readonly #fold = new TranscriptFold();
+	readonly #fold = new TranscriptFold(undefined, { ledger: false });
 	#revision = 0;
+	/** `ConversationFacts.silentSince`, kept across events (`writtenSilentSince`). */
+	#silentSince: number | undefined;
 	/** The journal, consumed up to here. */
 	#offset = 0;
 	/** Lines of `in.log` not yet fed back, in order. */
@@ -364,9 +432,29 @@ export class AgentConversation {
 
 	#cancel = new CancellationToken();
 	#following: Promise<void> | undefined;
+	/** The loop over the journal is running (`#follow`), or still unwinding. */
+	#looping = false;
+	/** `stop` was called: nothing follows the journal again. */
+	#stopped = false;
 	#attached = false;
 	#lost: HostLinkFailure | undefined;
+	/**
+	 * The failures of following again since it last got past where it failed:
+	 * of which kind, how many running, since when (`#lostWith`).
+	 */
+	#lostRun:
+		| {
+				readonly code: HostLinkFailureCode;
+				readonly attempts: number;
+				readonly since: number;
+		  }
+		| undefined;
 	#crashed: Error | undefined;
+	/**
+	 * The person asked to follow again after `crashed` (`followAgain`), and
+	 * the round has not yet (`reattach`).
+	 */
+	#followAgain = false;
 	/** The kinds of event already said not to fold (`#take`), each said once. */
 	readonly #oddities = new Set<string>();
 	#rewind: PendingRewind | undefined;
@@ -448,18 +536,134 @@ export class AgentConversation {
 	}
 
 	/**
-	 * Follow the journal again after the link was lost, from where it stopped.
-	 * The round calls it once per round; a conversation that is not lost is
-	 * left alone, and so is one whose host files are gone: nothing makes them
-	 * again for a running host, so following again would find them gone
-	 * again, and only clear what the pane says about it for a moment each
-	 * round (`stateMissing` in `hostLink.ts`).
+	 * Follow the journal again, from where it stopped, after the link was lost
+	 * or the person asked to (`followAgain`). The round calls it once per
+	 * round, and it is the one place that starts following again. A
+	 * conversation that is neither is left alone, and so is one whose host
+	 * files are gone: nothing makes them again for a running host, so
+	 * following again would find them gone again (`stateMissing` in
+	 * `hostLink.ts`). A loop still unwinding is waited for, a round at a time:
+	 * two loops would feed one adapter.
+	 *
+	 * Following again after a lost link does not take `lost` away: it stands,
+	 * with its reason, until the attempt gets past where it failed
+	 * (`#recovered`): attaching done, the stream following the journal
+	 * (`HostLink.lines`, `tail`'s own first byte), a line, or the journal read
+	 * to its end. So however slowly an attempt fails, the reading stays the
+	 * one lost, and is told again only when its reason changes.
+	 *
+	 * Lost is retried for as long as it is not plainly for good: the same
+	 * kind of failure `LOST_ATTEMPTS` times running, or for `LOST_FOR_MS`
+	 * over at least `LOST_MIN_ATTEMPTS`, stops it (`HostGaveUp`), and the
+	 * pane offers Retry. A machine whose sign-in stands (`sign_in_failed`)
+	 * is not given up on: it says so until the person signs in again, and
+	 * the round's attempt then — the latch answers each one at once, asking
+	 * nobody — is the one that finds the host.
 	 */
 	reattach(): void {
+		if (this.#stopped || this.#looping) return;
+		if (this.#followAgain) {
+			this.#followAgain = false;
+			this.#lost = undefined;
+			this.#lostRun = undefined;
+			this.#cancel = new CancellationToken();
+			this.#limits.resume();
+			this.#cacheKeeper.resume();
+			this.#following = this.#follow();
+			// The sleep the failure disarmed, for a conversation that sits idle
+			// and so reads no line to arm it again. One never attached has no
+			// idle yet.
+			if (this.#attached) this.#watchIdle();
+			return;
+		}
 		if (this.#lost === undefined || this.#cancel.isCancelled) return;
-		if (this.#lost.code === "state_missing") return;
-		this.#lost = undefined;
+		if (!followedAgainByItself(this.#lost)) return;
 		this.#following = this.#follow();
+	}
+
+	/**
+	 * Following again got past where the link was lost: attaching is done,
+	 * the stream follows the journal, a line came, or the journal was read to
+	 * its end. Until then the reading says `lost`.
+	 */
+	#recovered(): void {
+		const run = this.#lostRun;
+		this.#lostRun = undefined;
+		if (this.#lost === undefined) return;
+		console.info(
+			`[devhub] a GUI Agent's host is read again, after ${String(run?.attempts ?? 1)} failed attempt(s): ${this.#lost.message}`,
+		);
+		this.#lost = undefined;
+		this.#readingChanged();
+	}
+
+	/**
+	 * The link was lost (`#followJournal`): said in the log when it is new or
+	 * its reason changed, and told when what the reading says changed. The
+	 * same kind of failure again and again is given up on (`reattach`).
+	 */
+	#lostWith(failure: HostLinkFailure): void {
+		const now = this.#clock.now();
+		const before = this.#lost;
+		const run =
+			this.#lostRun?.code === failure.code
+				? { ...this.#lostRun, attempts: this.#lostRun.attempts + 1 }
+				: { code: failure.code, attempts: 1, since: now };
+		this.#lostRun = run;
+		// A sign-in that stands is not given up on: it lasts until the person
+		// signs in again, which is no failure of the link's to count, and the
+		// attempt that follows it then is the one that finds the host.
+		if (
+			failure.code !== "sign_in_failed" &&
+			(run.attempts >= LOST_ATTEMPTS ||
+				(run.attempts >= LOST_MIN_ATTEMPTS && now - run.since >= LOST_FOR_MS))
+		) {
+			this.#lost = undefined;
+			this.#lostRun = undefined;
+			this.#crash(
+				new HostGaveUp(
+					failure,
+					run.attempts,
+					Math.round((now - run.since) / 1000),
+				),
+			);
+			this.#readingChanged();
+			return;
+		}
+		this.#lost = failure;
+		if (before?.message === failure.message) return;
+		console.warn(
+			`[devhub] a GUI Agent's host cannot be read (attempt ${String(run.attempts)}; DevHub follows it again each round): ${failure.message}`,
+		);
+		// Told, not only read: the engine tells main of a reading by its events.
+		this.#readingChanged();
+	}
+
+	/**
+	 * The person's Retry on a conversation a machine's failure stopped
+	 * (`crashed`, `followsAgain`): the failure is cleared, and the round's
+	 * next `reattach` follows the journal again — this starts nothing itself.
+	 * A conversation nothing stopped has nothing to retry; one DevHub's own
+	 * failure stopped is refused, saying so.
+	 */
+	followAgain(): Promise<void> {
+		const crashed = this.#crashed;
+		if (this.#stopped) {
+			return Promise.reject(
+				new ConversationStopped("DevHub no longer follows this conversation."),
+			);
+		}
+		if (crashed === undefined) return Promise.resolve();
+		if (!followsAgain(crashed)) {
+			return Promise.reject(
+				new ConversationRefused(
+					`DevHub stopped following this conversation on a failure of its own, which following it again would meet again: ${failureText(crashed)}`,
+				),
+			);
+		}
+		this.#crashed = undefined;
+		this.#followAgain = true;
+		return Promise.resolve();
 	}
 
 	reading(): ConversationReading {
@@ -507,6 +711,7 @@ export class AgentConversation {
 			}),
 			sessionId: transcript.session.sessionId,
 			mcpServers: transcript.mcp.servers,
+			silentSince: this.#silentSince,
 		};
 	}
 
@@ -816,6 +1021,13 @@ export class AgentConversation {
 	 * restful, or disarmed.
 	 */
 	#watchIdle(): void {
+		// The link lost is nothing going on: the idle period goes on through
+		// it, and only its sleep waits for the link (`#restful`). Judged again
+		// once following has recovered (`#recovered`).
+		if (this.#lost !== undefined) {
+			this.#idleTimerDisarm();
+			return;
+		}
 		if (!this.#restful() || this.#sleep !== undefined) {
 			this.#idleSince = undefined;
 			this.#idleFrom = undefined;
@@ -1122,6 +1334,7 @@ export class AgentConversation {
 			}
 			if (this.#sleep === "asleep" || this.#waking !== undefined)
 				return this.#wakeNow();
+			this.#refuseIfUnread();
 			this.#refuseIfRewinding();
 			return this.#carryOut(
 				this.#adapter.restart(),
@@ -1201,12 +1414,30 @@ export class AgentConversation {
 
 	#refuseIfBusy(): void {
 		this.#refuseIfBroken();
+		this.#refuseIfUnread();
 		this.#refuseIfRewinding();
 		if (this.#sleep !== undefined) {
 			throw new ConversationRefused(
 				"The Agent's CLI was stopped while it sat idle. Try again in a moment.",
 			);
 		}
+	}
+
+	/**
+	 * Nothing is written before attaching has read what was written before
+	 * (`#followJournal`): a line written first would be in `in.log` and not in
+	 * the replay. Only a conversation whose attaching failed gets here so, and
+	 * it is `lost` until the round attaches again.
+	 */
+	#refuseIfUnread(): void {
+		if (this.#attached) return;
+		const lost = this.#lost;
+		// Files gone say so in their own words, and that nothing comes back.
+		if (lost !== undefined && !followedAgainByItself(lost))
+			throw new ConversationRefused(lost.message);
+		throw new ConversationRefused(
+			`DevHub has not read this conversation from its host yet, so nothing can be sent to it. It reads it again each round${lost === undefined ? "." : `: ${lost.message}`}`,
+		);
 	}
 
 	#refuseIfRewinding(): void {
@@ -1244,6 +1475,8 @@ export class AgentConversation {
 
 	/** Stop following. The host and its CLI are untouched. */
 	async stop(): Promise<void> {
+		this.#stopped = true;
+		this.#followAgain = false;
 		this.#cancel.cancel();
 		this.#limits.stop();
 		this.#cacheKeeper.stop();
@@ -1252,9 +1485,11 @@ export class AgentConversation {
 	}
 
 	async #follow(): Promise<void> {
+		this.#looping = true;
 		try {
 			await this.#followJournal();
 		} finally {
+			this.#looping = false;
 			// However following ended, an edit waiting on the CLI will not hear
 			// from it now.
 			const rewind = this.#rewind;
@@ -1289,11 +1524,14 @@ export class AgentConversation {
 					this.#feedSentUpTo(this.#offset);
 					this.#attached = true;
 				});
+				this.#recovered();
 			}
 			for await (const { line, offset } of this.#host.lines(
 				this.#offset,
 				this.#cancel,
+				() => this.#recovered(),
 			)) {
+				this.#recovered();
 				const replies = await this.#serial(async () => {
 					// The sleep mark is DevHub's, not the CLI's: the adapter never sees it.
 					const asleep = line === SLEEP_MARK;
@@ -1322,9 +1560,12 @@ export class AgentConversation {
 				// After the replies, which the sleeper would leave in its pipe.
 				this.#sleepIfRestful();
 			}
+			// The host is over and its journal read to the end; a stream that
+			// was let go of (`stop`, a failure) got past nothing.
+			if (!this.#cancel.isCancelled) this.#recovered();
 		} catch (error: unknown) {
 			if (error instanceof HostLinkFailure) {
-				this.#lost = error;
+				this.#lostWith(error);
 				return;
 			}
 			if (
@@ -1345,7 +1586,7 @@ export class AgentConversation {
 		}
 	}
 
-	/** A failure DevHub did not expect stops the conversation for good (see the module's doc). */
+	/** A failure DevHub did not expect stops the conversation (see the module's doc). */
 	#crash(error: unknown): void {
 		this.#cancel.cancel();
 		this.#limits.stop();
@@ -1394,7 +1635,17 @@ export class AgentConversation {
 	}
 
 	#apply(event: ConversationEvent): void {
+		// The entries are changed in place: what they were is read first.
+		const count = this.#transcript.entries.length;
+		const last = this.#transcript.entries.at(-1);
 		this.#fold.apply(event);
+		const { entries } = this.#transcript;
+		this.#silentSince = writtenSilentSince(
+			this.#silentSince,
+			this.#transcript,
+			entries.length !== count || entries.at(-1) !== last,
+			this.#clock.now(),
+		);
 		this.#revision += 1;
 		this.#publish(this.#revision, event);
 		this.#watchRewind();

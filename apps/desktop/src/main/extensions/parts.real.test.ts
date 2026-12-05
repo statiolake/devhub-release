@@ -24,7 +24,10 @@ import {
 	type ExtensionHostStateWire,
 	type JsonValue,
 } from "../../ipc/extensionHost.js";
-import { parseManifest } from "../../ipc/extensionManifest.js";
+import {
+	EXTENSION_API_VERSION,
+	parseManifest,
+} from "../../ipc/extensionManifest.js";
 import { deliverHostScript } from "../extensionHosts/delivery.js";
 import {
 	ExtensionHosts,
@@ -52,7 +55,7 @@ const MANIFEST = {
 	name: "sample",
 	title: "Sample",
 	version: "1.0.0",
-	apiVersion: 1,
+	apiVersion: 2,
 	activation: ["startup"],
 	parts: {
 		ui: { main: "dist/ui.js", capabilities: ["ui.read"] },
@@ -262,7 +265,6 @@ function run(
 		approved: options.approved ? asked(manifest.manifest) : null,
 		grants: [],
 		directory: extensionDirectory,
-		settings: {},
 		secrets: {},
 	};
 	const broker = new Broker({
@@ -279,6 +281,7 @@ function run(
 			roles: ["ui"],
 			pid: process.pid,
 			node: process.version,
+			digest: fixture.script.sha256,
 			now: () => performance.now(),
 			stderr: () => undefined,
 			attach: (peer, rpc, place) => broker.attach(peer, rpc, place),
@@ -341,6 +344,7 @@ function run(
 	const hosts = new ExtensionHosts({
 		channel: () => fixture.channel(),
 		launchUiHost,
+		hostDigest: () => Promise.resolve(fixture.script.sha256),
 		extensions: {
 			config: () => ({ extensions: enabled ? [extension] : [] }),
 			approve: () => {
@@ -379,6 +383,10 @@ function run(
 		now: () => Date.now(),
 		log: () => undefined,
 		failed: () => undefined,
+		settingsUnread: () => undefined,
+		programsCovered: (_workspace, targets) =>
+			Promise.resolve(targets.map(() => undefined)),
+		serverProblems: () => undefined,
 	});
 	running = hosts;
 	const page = new TestPage();
@@ -472,7 +480,7 @@ describe.each([
 		);
 		await expect(call(ui, "machine", "toolchain")).resolves.toEqual({
 			root: folder,
-			api: 1,
+			api: EXTENSION_API_VERSION,
 			pwd: folder,
 			workspace: "w1",
 		});
@@ -544,6 +552,31 @@ function alive(pid: number): boolean {
 		return true;
 	} catch {
 		return false;
+	}
+}
+
+/** The parts' processes have ended; if not, what is still there, and what the log says. */
+async function gone(pids: readonly number[], broker: Broker): Promise<void> {
+	try {
+		await expect
+			.poll(() => pids.filter(alive), { timeout: STARTS_MS })
+			.toEqual([]);
+	} catch (failure: unknown) {
+		const still = pids.filter(alive).map((pid) => {
+			try {
+				return execFileSync(
+					"ps",
+					["-o", "pid=,ppid=,stat=,etime=,args=", "-p", String(pid)],
+					{ encoding: "utf8" },
+				).trim();
+			} catch {
+				return `${String(pid)} (ps saw none)`;
+			}
+		});
+		throw new Error(
+			`still there:\n${still.join("\n")}\nthe log:\n${broker.logLines(REPOSITORY).slice(-30).join("\n")}`,
+			{ cause: failure },
+		);
 	}
 }
 
@@ -621,9 +654,7 @@ describe("stopping parts", () => {
 				timeout: STARTS_MS,
 			})
 			.toContain("machine@local info: deactivated");
-		await expect
-			.poll(() => first.filter(alive), { timeout: STARTS_MS })
-			.toEqual([]);
+		await gone(first, broker);
 
 		// Enabled again, then the page goes: no part outlives its host.
 		setup.enable(true);
@@ -633,9 +664,7 @@ describe("stopping parts", () => {
 		const second = pids(broker).slice(2);
 		expect(second.every(alive)).toBe(true);
 		hosts.sync([], new Set());
-		await expect
-			.poll(() => second.filter(alive), { timeout: STARTS_MS })
-			.toEqual([]);
+		await gone(second, broker);
 		expect(broker.logLines(REPOSITORY).join("\n")).toContain(
 			"machine@local info: deactivated",
 		);

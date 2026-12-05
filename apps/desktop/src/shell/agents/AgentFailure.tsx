@@ -22,14 +22,27 @@ import { devhub } from "./client";
  * It says what failed (the title), the code's own sentence and the detail the
  * raising site carried — the CLI's words and the fix — and offers:
  *
- * - **Try again**, for a GUI Agent where Restart Session can be taken
- *   (`agentRestart`, the one rule the coordinator refuses by): the same
- *   `restart_agent` as the Sidebar's menu. A CLI that stopped itself has nothing running, so nothing
- *   is asked first (`interruptsNothing`).
+ * - **Retry**, the primary action, for a conversation DevHub stopped
+ *   following because its machine failed it (`retryable`) — one that
+ *   reached it other than through the host's link, which is lost instead
+ *   and followed again by the round. The failure is cleared and the round
+ *   follows the journal again (`AgentConversation.followAgain`). It says it
+ *   is retrying, and takes no second press, until the round's reading takes
+ *   the sheet away — or brings it back, with the new reason, if following
+ *   failed again. A request that was refused is handed to the page's root
+ *   and Retry is offered again.
+ * - **Try again**, the primary action, for a GUI Agent where Restart
+ *   Session can be taken (`agentRestart`, the one rule the coordinator
+ *   refuses by): the same `restart_agent` as the Sidebar's menu. A CLI that
+ *   stopped itself has nothing running, so nothing is asked first
+ *   (`interruptsNothing`).
  * - The way out the failure has (a terminal to sign in in, or the
  *   conversation carried on in a terminal).
  * - **Dismiss**, which puts the sheet away and leaves a banner at the top of
  *   the pane that says the same thing in a line and offers the same actions.
+ *
+ * In that order, the primary action (Retry or Try again, never both) at the
+ * right end, as the default.
  *
  * How long it stands is one rule, whatever the failure: the sheet is up from
  * the moment a failure appears until the person dismisses it; the failure
@@ -56,6 +69,22 @@ export function AgentFailure({
   const { dispatch, reportFailure } = useAgents();
   const [dismissed, setDismissed] = useState(false);
   const [trying, setTrying] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+
+  // Once asked, it stays asked: the sheet goes with the round's next reading
+  // of the Agent, which has no failure until following fails again.
+  const retry =
+    failure.retryable === true
+      ? () => {
+          setRetrying(true);
+          devhub()
+            .conversation.followAgain(agent.id)
+            .catch((error: unknown) => {
+              setRetrying(false);
+              reportFailure(error);
+            });
+        }
+      : undefined;
 
   // A terminal Agent's failures are DevHub's with its tmux pane, not its
   // CLI's: starting the CLI again in the pane is no answer to them.
@@ -85,6 +114,9 @@ export function AgentFailure({
   });
 
   const title = agentFailureTitle(failure.code);
+  // The way out, Dismiss, then the primary action at the right end: Retry
+  // or Try again, never both (`agentRestart` refuses a conversation that
+  // stopped, the only failure Retry is offered for).
   const actions = (
     <>
       {ways.map((way) => (
@@ -107,6 +139,16 @@ export function AgentFailure({
           onClick={() => setDismissed(true)}
         >
           Dismiss
+        </button>
+      )}
+      {retry === undefined ? null : (
+        <button
+          type="button"
+          className="mac-button default"
+          disabled={retrying}
+          onClick={retry}
+        >
+          {retrying ? "Retrying…" : "Retry"}
         </button>
       )}
       {tryAgain === undefined ? null : (

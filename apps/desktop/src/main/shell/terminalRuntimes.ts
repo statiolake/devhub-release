@@ -62,6 +62,8 @@ export interface TerminalRuntimesOptions {
 	 * put two `devhub` scripts at one name. See `remoteCliBinDirectory`.
 	 */
 	readonly controlSocketPath: string;
+	/** Where an anomaly nobody is waiting for goes (`TmuxTerminalRuntimeOptions.reportAnomaly`). */
+	readonly reportAnomaly?: (failure: unknown, what: string) => void;
 	/**
 	 * Put DevHub's `devhub` command on a machine that is not this one: the
 	 * shim in `remoteCliBinDirectory`, which every pane there has in front of
@@ -206,7 +208,13 @@ export class TerminalRuntimes {
 						},
 			tmuxArgs: config.runtimes.tmux_args,
 			effectiveSocketName: this.#socketName,
-			bootstrapDirectory: scratch,
+			scratchDirectory: scratch,
+			// Its launch scripts, named so a sweep takes only its own: a host's
+			// scratch directory is every DevHub profile's that reaches it.
+			launchTag: remoteProfileTag(this.#options.controlSocketPath),
+			...(this.#options.reportAnomaly === undefined
+				? {}
+				: { reportAnomaly: this.#options.reportAnomaly }),
 			// The path on *this* Mac, not the machine's answer about it: the
 			// adapter asks the machine on every bring-up, so that a config
 			// written after DevHub started is a config DevHub applies. Resolving

@@ -26,6 +26,7 @@ import { ipcRenderer } from "electron";
 import {
 	TERMINAL_CHANNELS,
 	TerminalFailure,
+	revivedKey,
 	type DevhubTerminalApi,
 	type TerminalAttachReply,
 	type TerminalAttachRequest,
@@ -75,9 +76,10 @@ function forget(channelId: string, attachmentId: string): void {
 	else retired.set(channelId, ids);
 }
 
-const revived = new Set<() => void>();
-ipcRenderer.on(TERMINAL_CHANNELS.revived, () => {
-	for (const listener of [...revived]) listener();
+const revived = new Set<(surfaceKey?: string) => void>();
+ipcRenderer.on(TERMINAL_CHANNELS.revived, (_event, surfaceKey: unknown) => {
+	const only = revivedKey(surfaceKey);
+	for (const listener of [...revived]) listener(only);
 });
 
 let host: { port: MessagePort; generation: number } | undefined;

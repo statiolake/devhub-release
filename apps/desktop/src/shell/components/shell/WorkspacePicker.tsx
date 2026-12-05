@@ -332,6 +332,7 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
     openSshWorkspace,
     listSelectionBranches,
     openBranchWorkspace,
+    reportFailure,
   } = usePicker();
 
   // The selection's repository's branches, read once as the sheet opens:
@@ -444,13 +445,17 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
     [cancelWorkspacePicker, startWorkspacePicker],
   );
 
+  // An open that fails is said: main has drawn most of them already, and
+  // `reportFailure` passes those over and raises the rest. Left unhandled,
+  // the refusal was only an "Uncaught (in promise)" in the console.
   const finish = useCallback(
     (action?: () => Promise<unknown>) => {
       void cancelWorkspacePicker()
         .then(() => action?.())
+        .catch(reportFailure)
         .finally(onDismiss);
     },
-    [cancelWorkspacePicker, onDismiss],
+    [cancelWorkspacePicker, onDismiss, reportFailure],
   );
 
   // Leaving the list for a form ends the search behind it: nothing is going to

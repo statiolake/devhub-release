@@ -99,6 +99,14 @@
  * reader's reading of it.)
  */
 
+import {
+	PlaintextSecretRefused,
+	processProfileOf,
+	profileProcess,
+	withSecretReader,
+	type SecretLocations,
+} from "../secrets/secretLaunch.js";
+import { localRuntime } from "../runtime/registry.js";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 
@@ -663,14 +671,15 @@ export interface UsageReadersDeps {
 /** The command a reader of `cli` runs: the profile's program, never its arguments. */
 function usageCommand(
 	cli: LimitedCli,
-	file: string,
+	program: string,
 	env: Readonly<Record<string, string>>,
+	secrets: SecretLocations,
 ): MachineCommand {
-	return {
-		file,
-		args: cli === "claude" ? CLAUDE_USAGE_FLAGS : ["app-server"],
-		env,
-	};
+	const [file, ...args] = withSecretReader(
+		[program, ...(cli === "claude" ? CLAUDE_USAGE_FLAGS : ["app-server"])],
+		secrets,
+	);
+	return { file: file!, args, env };
 }
 
 function seconds(ms: number): string {
@@ -743,11 +752,28 @@ export function startUsageReaders(deps: UsageReadersDeps): UsageReaders {
 					if (resolved.kind === "unavailable") return { kind: "not_found" };
 					program = resolved.value;
 				}
-				const env = { ...(await deps.runtime.environment()), ...profile.env };
+				let started;
+				try {
+					started = await profileProcess(
+						processProfileOf(profile),
+						localRuntime,
+					);
+				} catch (failure) {
+					// Said once, standing, by the settings' own notice
+					// (`profile-plaintext:<id>`): here it is only why there is
+					// no reading, not a failure to say again.
+					if (failure instanceof PlaintextSecretRefused)
+						return { kind: "none", why: failure.message };
+					throw failure;
+				}
+				const env = { ...(await deps.runtime.environment()), ...started.env };
 				const home = await deps.runtime.home();
 				if (signal.aborted) throw signal.reason;
 				if (stopped.signal.aborted) return { kind: "none", why: "stopped" };
-				const child = deps.spawn(usageCommand(cli, program, env), home);
+				const child = deps.spawn(
+					usageCommand(cli, program, env, started.secrets),
+					home,
+				);
 				const opened =
 					cli === "claude"
 						? new ClaudeUsageSource(child)

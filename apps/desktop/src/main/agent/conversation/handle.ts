@@ -32,8 +32,10 @@ export interface ConversationSnapshot {
 
 export interface ConversationHandle {
 	start(): void;
-	/** Follow the journal again if the link was lost (`AgentConversation.reattach`). Once a round. */
+	/** Follow the journal again if the link was lost or Retry asked (`AgentConversation.reattach`). Once a round. */
 	reattach(): void;
+	/** The person's Retry: the next `reattach` follows again (`AgentConversation.followAgain`). */
+	followAgain(): Promise<void>;
 	/** The round's reading of it, its session and its MCP servers, as last known. */
 	facts(): ConversationFacts;
 	/** Everything up to `revision`. A request: the transcript is the engine's. */
@@ -70,6 +72,7 @@ export function localHandle(
 		pagePort: false,
 		start: () => conversation.start(),
 		reattach: () => conversation.reattach(),
+		followAgain: () => conversation.followAgain(),
 		facts: () => conversation.facts(),
 		snapshot: () => Promise.resolve(conversation.snapshot()),
 		command: (command) => conversation.command(command),

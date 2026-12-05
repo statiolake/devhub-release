@@ -42,6 +42,7 @@ import {
 	writeEntries,
 } from "./archive.js";
 import { interpolate } from "./expr.js";
+import { golangBin, golangBins, goModules, type GolangPlan } from "./golang.js";
 import type { PackageFetcher } from "./fetch.js";
 import { RegistryFeed } from "./registryFeed.js";
 import { PackageLock } from "./lock.js";
@@ -252,16 +253,28 @@ const PYPI: RegistryPackage = {
 	},
 };
 
+/** gopls's shape: a golang module, its bin `golang:`. */
+const GOPLS: RegistryPackage = {
+	name: "gopls",
+	source: { id: "pkg:golang/golang.org/x/tools/gopls@v0.24.0" },
+	bin: { gopls: "golang:gopls" },
+};
+
+/** staticcheck's: a module with a `#subpath`, and (not staticcheck's) an extra package. */
+const STATICCHECK: RegistryPackage = {
+	name: "staticcheck",
+	source: {
+		id: "pkg:golang/honnef.co/go/tools@v0.8.2#cmd/staticcheck",
+		extra_packages: ["example.test/helper/cmd/helper"],
+	},
+	bin: { staticcheck: "golang:staticcheck" },
+};
+
 const REFUSED: readonly RegistryPackage[] = [
 	{
 		name: "csharp-thing",
 		source: { id: "pkg:nuget/csharp-thing@1.0.0" },
 		bin: { thing: "dotnet:thing.dll" },
-	},
-	{
-		name: "gopls",
-		source: { id: "pkg:golang/golang.org/x/tools/gopls@v0.24.0" },
-		bin: { gopls: "golang:gopls" },
 	},
 	{
 		name: "taplo",
@@ -406,17 +419,16 @@ describe("a package's recipe", () => {
 		expect(() =>
 			planPackage(REFUSED[0] as RegistryPackage, undefined, GNU),
 		).toThrow(
-			/DevHub installs github, generic, npm and pypi packages, not nuget/u,
+			/DevHub installs github, generic, npm, pypi and golang packages, not nuget/u,
 		);
 		expect(() =>
 			planPackage(REFUSED[1] as RegistryPackage, undefined, GNU),
-		).toThrow(/golang package is built from source/u);
-		expect(() =>
-			planPackage(REFUSED[2] as RegistryPackage, undefined, GNU),
 		).toThrow(/cargo package is built from source/u);
 		expect(() =>
-			planPackage(REFUSED[3] as RegistryPackage, undefined, GNU),
-		).toThrow(/installs github, generic, npm and pypi packages, not gem/u);
+			planPackage(REFUSED[2] as RegistryPackage, undefined, GNU),
+		).toThrow(
+			/installs github, generic, npm, pypi and golang packages, not gem/u,
+		);
 		expect(() =>
 			planPackage(macOnly, undefined, {
 				os: "linux",
@@ -585,7 +597,16 @@ function registryZip(packages: readonly RegistryPackage[]): Uint8Array {
 	return zipOf({ "registry.json": { text: JSON.stringify(packages) } });
 }
 
-const REGISTRY = registryZip([LUA, RA, NPM, GENERIC, PYPI, ...REFUSED]);
+const REGISTRY = registryZip([
+	LUA,
+	RA,
+	NPM,
+	GENERIC,
+	PYPI,
+	GOPLS,
+	STATICCHECK,
+	...REFUSED,
+]);
 
 /**
  * The fake GitHub: mason-registry's latest release is `tag`, with its
@@ -655,6 +676,7 @@ const SERVER = {
 	disable: [],
 	settings: {},
 	initOptions: {},
+	personOnly: [],
 } as const;
 
 beforeAll(async () => {
@@ -845,6 +867,8 @@ describe("a package installed here and delivered", () => {
 			"--stdio",
 		]);
 		expect(run(wire.command)).toBe("fake-ls --stdio\n");
+		// The bare file is DevHub's own; the server's arguments are not.
+		expect(wire.delivered).toBe(1);
 		const lock = JSON.parse(readFileSync(join(root, "lock.json"), "utf8")) as {
 			packages: {
 				version: string;
@@ -955,6 +979,8 @@ describe("a package installed here and delivered", () => {
 			join(directory, "node_modules/typescript-language-server/lib/cli.mjs"),
 			"--stdio",
 		]);
+		// The place's Node and the bin are DevHub's own; `--stdio` is not.
+		expect(wire.delivered).toBe(2);
 		expect(
 			readlinkSync(
 				join(directory, "node_modules/.bin/typescript-language-server"),
@@ -1005,13 +1031,13 @@ describe("a package installed here and delivered", () => {
 	it("says, as the server's own failure, what it could not install, and a changed artifact", async () => {
 		const log: string[] = [];
 		const local = new LocalRuntime();
-		const golang = await packages(join(scratch, "refused"), log).serverWire(
-			"go",
-			{ ...SERVER, command: [], package: "gopls" },
+		const cargo = await packages(join(scratch, "refused"), log).serverWire(
+			"toml",
+			{ ...SERVER, command: [], package: "taplo" },
 			local,
 		);
-		expect(golang.unavailable).toMatch(
-			/^the language server package gopls: gopls v0\.24\.0 \(pkg:golang\/golang\.org\/x\/tools\/gopls\) for [a-z0-9_]+: a golang package is built from source/u,
+		expect(cargo.unavailable).toMatch(
+			/^the language server package taplo: taplo 0\.10\.0 \(pkg:cargo\/taplo-cli\) for [a-z0-9_]+: a cargo package is built from source/u,
 		);
 		expect(
 			log.filter((line) => line.startsWith("the language server package")),
@@ -1261,6 +1287,8 @@ describe("a pypi package on DevHub's Python", () => {
 			join(directory, "devhub-bin/fake-pyls.py"),
 			"--stdio",
 		]);
+		// DevHub's Python, `-I` and the launcher are DevHub's own.
+		expect(wire.delivered).toBe(3);
 		const args = JSON.parse(
 			readFileSync(join(directory, "pip-args.json"), "utf8"),
 		) as string[];
@@ -1439,3 +1467,459 @@ describe("a pypi package on DevHub's Python", () => {
 });
 
 const ARM_MAC_X64: PlaceTarget = { os: "darwin", arch: "x64", libc: undefined };
+
+// --- a golang package, built on the place with its own go --------------------
+
+/**
+ * A fake `go`: `install <spec>` writes a script named for the module's
+ * last element into GOBIN (`# spec:` inside it) and notes its argv, its
+ * working directory and Go's variables; `version -m` states the module
+ * from that line, with a dependency; `FAKE_GO_FAIL` makes a build fail
+ * with a line naming a link.
+ */
+const FAKE_GO = `#!/bin/sh
+case "$1" in
+version)
+  if [ "$2" = "-m" ]; then
+    if [ -n "$FAKE_GO_VERSIONM_FAIL" ]; then echo "go: $3: not a Go binary" >&2; exit 1; fi
+    spec=$(sed -n 's/^# spec: //p' "$3")
+    if [ -n "$FAKE_GO_NOMOD" ]; then printf '%s: go1.99.0\\n\\tpath\\t%s\\n' "$3" "\${spec%@*}"; exit 0; fi
+    printf '%s: go1.99.0\\n\\tpath\\t%s\\n\\tmod\\t%s\\t%s\\th1:%s=\\n\\tdep\\texample.test/dep\\tv1.0.0\\th1:dep=\\n\\tdep\\texample.test/devel\\t(devel)\\t\\n' "$3" "\${spec%@*}" "\${spec%@*}" "\${spec##*@}" "$(echo "$spec" | cksum | cut -d' ' -f1)"
+  else
+    echo "go version go1.98.0 fake/amd64"
+  fi ;;
+env)
+  [ "$2" = GOCACHEPROG ] && echo "$FAKE_GO_CACHEPROG" ;;
+install)
+  for a; do spec=$a; done
+  { echo "args=$*"; echo "pwd=$(pwd)"; for v in GOBIN GOPATH GOMODCACHE GOCACHE GOTOOLCHAIN GOFLAGS GOWORK GOCACHEPROG; do eval "echo $v=\\$$v"; done; } >> "$GOBIN/go-calls.txt"
+  if [ -n "$FAKE_GO_FAIL" ]; then
+    i=0; while [ $i -lt 30 ]; do echo "go: downloading example.test/m$i v1.0.0" >&2; i=$((i+1)); done
+    echo "go: $spec: reading https://proxy.golang.org/golang.org/x/tools/@v/list: 404 Not Found" >&2
+    exit 1
+  fi
+  mod=\${spec%@*}; name=\${mod##*/}
+  { echo '#!/bin/sh'; echo "# spec: $spec"; echo "echo \\"$name \\$*\\""; } > "$GOBIN/$name"
+  chmod +x "$GOBIN/$name" ;;
+*) echo "fake go: $*" >&2; exit 2 ;;
+esac
+`;
+
+describe("a golang package, built with the place's go", () => {
+	let goBin: string;
+	let noGo: string;
+
+	beforeAll(async () => {
+		goBin = join(scratch, "fake-go-bin");
+		noGo = join(scratch, "no-go-bin");
+		await mkdir(goBin, { recursive: true });
+		await mkdir(noGo, { recursive: true });
+		await writeFile(join(goBin, "go"), FAKE_GO, { mode: 0o755 });
+		await chmod(join(goBin, "go"), 0o755);
+	});
+
+	/** This machine, its PATH `path` and `extra` in its environment. */
+	function goPlace(
+		path: string,
+		extra: Record<string, string> = {},
+	): PackagePlace {
+		const local = new LocalRuntime();
+		return {
+			id: local.id,
+			where: local.where,
+			home: () => local.home(),
+			exec: (request) =>
+				// `FAKE_PROBE_FAILS`: the question whether it is installed fails.
+				extra["FAKE_PROBE_FAILS"] !== undefined &&
+				(request.argv[2] ?? "").includes("devhub-package.json")
+					? Promise.resolve({
+							code: 2,
+							signal: null,
+							stdout: Buffer.from(""),
+							stderr: Buffer.from("cat: Input/output error\n"),
+						})
+					: local.exec(request),
+			nodeProgram: () => local.nodeProgram(),
+			environment: async () => ({
+				...(await local.environment()),
+				PATH: path,
+				...extra,
+			}),
+			resolveProgram: (configured, searchPath) =>
+				local.resolveProgram(configured, searchPath),
+		};
+	}
+
+	const withGo = (): string => `${goBin}:/usr/bin:/bin`;
+
+	it("plans mason's go install: the module, its subpath, extra packages @latest, the bins", () => {
+		expect(
+			parsePurl("pkg:golang/honnef.co/go/tools@v0.8.2#cmd/staticcheck"),
+		).toMatchObject({
+			type: "golang",
+			namespace: "honnef.co/go",
+			name: "tools",
+			version: "v0.8.2",
+			subpath: "cmd/staticcheck",
+		});
+		expect(parsePurl("pkg:golang/x/y@v1").subpath).toBeUndefined();
+		expect(planPackage(GOPLS, undefined, GNU)).toEqual({
+			kind: "golang",
+			package: "gopls",
+			version: "v0.24.0",
+			source: "pkg:golang/golang.org/x/tools/gopls@v0.24.0",
+			target: "linux_x64_gnu",
+			specs: ["golang.org/x/tools/gopls@v0.24.0"],
+			bins: { gopls: "golang:gopls" },
+		});
+		const plan = planPackage(STATICCHECK, "v0.9.0", ARM_MAC);
+		expect(plan).toMatchObject({
+			kind: "golang",
+			version: "v0.9.0",
+			target: "darwin_arm64",
+			specs: [
+				"honnef.co/go/tools/cmd/staticcheck@v0.9.0",
+				"example.test/helper/cmd/helper@latest",
+			],
+		});
+		expect(golangBins(plan as GolangPlan)).toEqual({
+			staticcheck: { path: "staticcheck", node: false },
+		});
+		expect(golangBin("gopls", "windows_x64")).toBe("gopls.exe");
+		expect(() =>
+			golangBins({
+				...(plan as GolangPlan),
+				bins: { x: "npm:x" },
+			}),
+		).toThrow(/staticcheck's bin x is a npm program \(npm:x\)/u);
+		expect(() =>
+			golangBins({ ...(plan as GolangPlan), bins: { x: "exec:../x" } }),
+		).toThrow(/outside the package/u);
+		expect(
+			goModules(
+				"/x/gopls: go1.25\n\tpath\tgolang.org/x/tools/gopls\n\tmod\tgolang.org/x/tools/gopls\tv0.24.0\th1:abc=\n\tdep\tgolang.org/x/mod\tv0.30.0\th1:def=\n\t=>\t./local\t(devel)\t\n\tbuild\t-compiler=gc\n",
+			),
+		).toEqual([
+			{ url: "golang:golang.org/x/mod@v0.30.0", digest: "h1:def=" },
+			{ url: "golang:golang.org/x/tools/gopls@v0.24.0", digest: "h1:abc=" },
+		]);
+	});
+
+	it("builds here with the place's go into the package's directory, Go's state DevHub's, and runs it", async () => {
+		const root = join(scratch, "golang");
+		const log: string[] = [];
+		const place = goPlace(withGo(), {
+			GOFLAGS: "-trimpath",
+			GOTOOLCHAIN: "go1.99.0+auto",
+		});
+		const made = packages(root, log);
+		const server = {
+			...SERVER,
+			command: ["gopls", "serve"],
+			package: "gopls",
+		};
+		const [wire, twice] = await Promise.all([
+			made.serverWire("go", server, place),
+			made.serverWire("go", server, place),
+		]);
+		expect(wire.unavailable).toBeUndefined();
+		expect(twice).toEqual(wire);
+		const directory = join(root, `packages/gopls/v0.24.0/${HERE_NAME}`);
+		expect(wire.command).toEqual([join(directory, "gopls"), "serve"]);
+		// The built file is DevHub's own, as any package's; `serve` is not.
+		expect(wire.delivered).toBe(1);
+		expect(run(wire.command)).toBe("gopls serve\n");
+		// One build for both callers; never in a work tree; Go's state in DevHub's area.
+		const calls = readFileSync(join(directory, "go-calls.txt"), "utf8");
+		expect(calls.match(/^args=/gmu)).toHaveLength(1);
+		expect(calls).toContain(
+			"args=install -modcacherw golang.org/x/tools/gopls@v0.24.0\n",
+		);
+		expect(calls).toMatch(
+			new RegExp(
+				`^pwd=${root}/packages/gopls/v0\\.24\\.0/${HERE_NAME}\\.[0-9a-f]{8}\\.building$`,
+				"mu",
+			),
+		);
+		expect(calls).toContain(`GOPATH=${join(root, "go", "path")}\n`);
+		expect(calls).toContain(
+			`GOMODCACHE=${join(root, "go", "path", "pkg", "mod")}\n`,
+		);
+		expect(calls).toContain(`GOCACHE=${join(root, "go", "cache")}\n`);
+		// The person's toolchain choice is theirs.
+		expect(calls).toContain("GOTOOLCHAIN=go1.99.0+auto\n");
+		// The person's GOFLAGS as they are: `-modcacherw` is an argument.
+		expect(calls).toContain("GOFLAGS=-trimpath\n");
+		expect(calls).toContain("GOWORK=off\n");
+		expect(log).toContainEqual(
+			expect.stringMatching(
+				/^built gopls v0\.24\.0 \(.*\) from pkg:golang\/golang\.org\/x\/tools\/gopls@v0\.24\.0 with go1\.99\.0 /u,
+			),
+		);
+		const lock = (): {
+			package: string;
+			version: string;
+			source: string;
+			targets: Record<string, { url: string; digest: string }[]>;
+		} =>
+			(
+				JSON.parse(readFileSync(join(root, "lock.json"), "utf8")) as {
+					packages: {
+						package: string;
+						version: string;
+						source: string;
+						targets: Record<string, { url: string; digest: string }[]>;
+					}[];
+				}
+			).packages[0] ?? { package: "", version: "", source: "", targets: {} };
+		expect(lock()).toMatchObject({
+			package: "gopls",
+			version: "v0.24.0",
+			source: "pkg:golang/golang.org/x/tools/gopls",
+		});
+		expect(lock().targets[HERE_NAME]?.map((one) => one.url)).toEqual([
+			"golang:example.test/dep@v1.0.0",
+			"golang:golang.org/x/tools/gopls@v0.24.0",
+		]);
+		// A second DevHub: the install is there, nothing built.
+		const again = await packages(root).serverWire("go", server, place);
+		expect(again.command).toEqual(wire.command);
+		expect(
+			readFileSync(join(directory, "go-calls.txt"), "utf8").match(/^args=/gmu),
+		).toHaveLength(1);
+		// Another version: built anew, and the lock follows it.
+		const newer = await packages(root).serverWire(
+			"go",
+			{ ...server, version: "v0.25.0" },
+			place,
+		);
+		expect(newer.command[0]).toBe(
+			join(root, `packages/gopls/v0.25.0/${HERE_NAME}/gopls`),
+		);
+		expect(lock().version).toBe("v0.25.0");
+		expect(lock().targets[HERE_NAME]?.map((one) => one.url)).toContain(
+			"golang:golang.org/x/tools/gopls@v0.25.0",
+		);
+		// With no `version`, the server stays on the locked one.
+		const locked = await packages(root).serverWire("go", server, place);
+		expect(locked.command[0]).toBe(newer.command[0]);
+	});
+
+	it("builds a module's subpath and its extra packages", async () => {
+		const root = join(scratch, "golang-sub");
+		const wire = await packages(root).serverWire(
+			"sc",
+			{ ...SERVER, command: [], package: "staticcheck" },
+			goPlace(withGo()),
+		);
+		expect(wire.unavailable).toBeUndefined();
+		const directory = join(root, `packages/staticcheck/v0.8.2/${HERE_NAME}`);
+		expect(wire.command).toEqual([join(directory, "staticcheck")]);
+		const calls = readFileSync(join(directory, "go-calls.txt"), "utf8");
+		expect(calls).toContain(
+			"args=install -modcacherw honnef.co/go/tools/cmd/staticcheck@v0.8.2\n",
+		);
+		expect(calls).toContain(
+			"args=install -modcacherw example.test/helper/cmd/helper@latest\n",
+		);
+		expect(existsSync(join(directory, "helper"))).toBe(true);
+	});
+
+	it("refuses a build that made no file for a bin", async () => {
+		const plan = planPackage(GOPLS, undefined, HERE) as GolangPlan;
+		await expect(
+			packages(join(scratch, "golang-nobin")).build(
+				{ ...plan, bins: { other: "golang:other" } },
+				goPlace(withGo()),
+				"t",
+			),
+		).rejects.toThrow(
+			/^gopls v0\.24\.0 \([a-z0-9_]+\): the build made no other \(the bin other\)/u,
+		);
+		expect(
+			existsSync(join(scratch, "golang-nobin", "packages/gopls/v0.24.0")) &&
+				(await import("node:fs")).readdirSync(
+					join(scratch, "golang-nobin", "packages/gopls/v0.24.0"),
+				).length > 0,
+		).toBe(false);
+	});
+
+	it("refuses a build with a cache program, or one go version -m cannot lock", async () => {
+		const cases: [Record<string, string>, RegExp][] = [
+			[
+				{ FAKE_GO_CACHEPROG: "/opt/cacheprog" },
+				/go's GOCACHEPROG is set \(\/opt\/cacheprog\), which would put the build's cache outside DevHub's area/u,
+			],
+			[
+				{ FAKE_GO_VERSIONM_FAIL: "1" },
+				/go version -m gopls failed \(the bin gopls\)/u,
+			],
+			[
+				{ FAKE_GO_NOMOD: "1" },
+				/go version -m states no module with its h1: sum for the bin gopls, so it cannot be locked/u,
+			],
+		];
+		for (const [extra, said] of cases) {
+			const root = join(
+				scratch,
+				`golang-unlocked-${Object.keys(extra)[0] ?? ""}`,
+			);
+			const wire = await packages(root).serverWire(
+				"go",
+				{ ...SERVER, command: [], package: "gopls" },
+				goPlace(withGo(), extra),
+			);
+			expect(wire.unavailable).toMatch(said);
+			const parent = join(root, "packages/gopls/v0.24.0");
+			expect(
+				existsSync(parent) ? (await import("node:fs")).readdirSync(parent) : [],
+			).toEqual([]);
+			expect(existsSync(join(root, "lock.json"))).toBe(false);
+		}
+	});
+
+	it("says a failed question whether it is installed, and keeps the install", async () => {
+		const root = join(scratch, "golang-probe");
+		const server = { ...SERVER, command: [], package: "gopls" };
+		const wire = await packages(root).serverWire(
+			"go",
+			server,
+			goPlace(withGo()),
+		);
+		expect(wire.unavailable).toBeUndefined();
+		const failed = await packages(root).serverWire(
+			"go",
+			server,
+			goPlace(withGo(), { FAKE_PROBE_FAILS: "1" }),
+		);
+		expect(failed.unavailable).toMatch(
+			/DevHub could not ask whether .*\/packages\/gopls\/v0\.24\.0\/[a-z0-9_]+ is installed: cat: Input\/output error/u,
+		);
+		// Not rebuilt over it.
+		expect(run(wire.command)).toBe("gopls \n");
+		expect(
+			readFileSync(
+				join(root, `packages/gopls/v0.24.0/${HERE_NAME}/go-calls.txt`),
+				"utf8",
+			).match(/^args=/gmu),
+		).toHaveLength(1);
+	});
+
+	it("says a place with no go cannot have the package", async () => {
+		const root = join(scratch, "golang-none");
+		const log: string[] = [];
+		const wire = await packages(root, log).serverWire(
+			"go",
+			{ ...SERVER, command: [], package: "gopls" },
+			goPlace(noGo),
+		);
+		expect(wire.unavailable).toMatch(
+			/^the language server package gopls: gopls v0\.24\.0 \([a-z0-9_]+\): this package is built with go, and go was not found on this machine \(DevHub could not find 'go' on PATH \(looked in: .*no-go-bin\)\)$/u,
+		);
+		expect(log).toContain(wire.unavailable);
+		expect(existsSync(join(root, "packages"))).toBe(false);
+		expect(existsSync(join(root, "lock.json"))).toBe(false);
+	});
+
+	it("says a failed build with the end of its output, links cut, and leaves nothing behind", async () => {
+		const root = join(scratch, "golang-fails");
+		const place = goPlace(withGo(), { FAKE_GO_FAIL: "1" });
+		const wire = await packages(root).serverWire(
+			"go",
+			{ ...SERVER, command: [], package: "gopls" },
+			place,
+		);
+		expect(wire.unavailable).toMatch(
+			/gopls v0\.24\.0 \([a-z0-9_]+\): go install golang\.org\/x\/tools\/gopls@v0\.24\.0 failed \(exit 1\): .*go: downloading example\.test\/m29 v1\.0\.0 \/ go: golang\.org\/x\/tools\/gopls@v0\.24\.0: reading https:\/\/proxy\.golang\.org\/…: 404 Not Found \(built with .*\/fake-go-bin\/go on this machine\)$/u,
+		);
+		// Only the end of the output.
+		expect(wire.unavailable).not.toContain("example.test/m0 ");
+		const parent = join(root, "packages/gopls/v0.24.0");
+		const left = existsSync(parent)
+			? (await import("node:fs")).readdirSync(parent)
+			: [];
+		expect(left).toEqual([]);
+		expect(existsSync(join(root, "lock.json"))).toBe(false);
+	});
+
+	it("builds on the fake SSH host with the host's go, under its home, and delivers nothing", async () => {
+		const root = join(scratch, "golang-ssh");
+		const ssh = new SshRuntime({
+			host: "go-box.example.com",
+			controlDirectory: join(sockets, "g"),
+			sshPath: join(bin, "ssh"),
+			localEnvironment: {
+				...process.env,
+				SHELL: "/bin/sh",
+				HOME: remoteHome,
+				PATH: withGo(),
+			},
+			tmux: NO_DELIVERY("tmux"),
+		});
+		const before = fetched.length;
+		const wire = await packages(root).serverWire(
+			"go",
+			{ ...SERVER, command: ["gopls"], package: "gopls" },
+			ssh,
+		);
+		expect(wire.unavailable).toBeUndefined();
+		const directory = join(
+			remoteHome,
+			LANGUAGE_SERVERS_DIRECTORY,
+			`packages/gopls/v0.24.0/${HERE_NAME}`,
+		);
+		expect(wire.command).toEqual([join(directory, "gopls")]);
+		expect(wire.delivered).toBe(1);
+		expect(run([...wire.command, "x"])).toBe("gopls x\n");
+		const calls = readFileSync(join(directory, "go-calls.txt"), "utf8");
+		expect(calls).toContain(
+			`GOPATH=${join(remoteHome, LANGUAGE_SERVERS_DIRECTORY, "go", "path")}\n`,
+		);
+		// Built there, not here: no package directory here, nothing delivered by digest.
+		expect(existsSync(join(root, "packages"))).toBe(false);
+		expect(fetched.length - before).toBeLessThanOrEqual(3);
+	});
+
+	it("builds in the fake container with the container's go, under its own home", async () => {
+		const state = join(scratch, "golang-docker");
+		await mkdir(state, { recursive: true });
+		const docker = join(state, "docker");
+		await writeFile(docker, fakeDockerScript(state), { mode: 0o755 });
+		const id = "b".repeat(64);
+		await fakeContainers(state, [{ id, name: "go-api" }]);
+		const path = process.env["PATH"];
+		process.env["PATH"] = `${goBin}:${path ?? ""}`;
+		let machine: LocalRuntime;
+		try {
+			machine = new LocalRuntime();
+			await machine.environment();
+		} finally {
+			process.env["PATH"] = path;
+		}
+		const toolchain = await new ContainerToolchains({
+			delivery: NO_DELIVERY,
+			docker,
+		}).toolchainFor({
+			machine,
+			folder: "/src/api",
+			attachment: containerAttachment({ ref: { by: "name", name: "go-api" } }),
+		});
+		const root = join(scratch, "golang-container");
+		const wire = await packages(root).serverWire(
+			"go",
+			{ ...SERVER, command: ["gopls"], package: "gopls" },
+			toolchain as unknown as PackagePlace,
+		);
+		expect(wire.unavailable).toBeUndefined();
+		expect(wire.command).toEqual([
+			join(
+				state,
+				"home",
+				LANGUAGE_SERVERS_DIRECTORY,
+				`packages/gopls/v0.24.0/${HERE_NAME}/gopls`,
+			),
+		]);
+		expect(run([...wire.command, "y"])).toBe("gopls y\n");
+		expect(existsSync(join(root, "packages"))).toBe(false);
+	});
+});

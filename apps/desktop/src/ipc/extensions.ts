@@ -10,7 +10,12 @@ export type ExtensionStateWire =
 	/** Configured, and its version is not installed (yet). */
 	| "not-installed"
 	/** Installed, and what is on disk cannot be read as it was. */
-	| "damaged";
+	| "damaged"
+	/**
+	 * Installed, and written for another extension API: installing it again
+	 * does not help, a release for this DevHub's API does.
+	 */
+	| "other-api";
 
 export interface ExtensionStatusWire {
 	readonly repository: string;

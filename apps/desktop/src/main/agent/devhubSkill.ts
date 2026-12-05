@@ -259,7 +259,8 @@ defaults: \`agent new\` needs \`--workspace\`, \`--profile\`, \`--gui\` or
 \`--branch\` or \`--root\`, \`--profile\`, \`--gui\` or
 \`--tui\`, \`--action\` and \`--managed\` or \`--unmanaged\`
 (\`--managed\`: the leader manages the agent; anyone else starting one
-for the master passes \`--unmanaged\`). Run \`profiles\`
+for the master passes \`--unmanaged\`, and so no \`--task\`: an agent on a
+task is the leader's). Run \`profiles\`
 and \`issue actions\` first to see the values (and \`workspaces\` for W). A
 call missing one does nothing and says which flags, and their values. No \`--tell\` command opens a picker in the window
 or takes the master's screen: what you start appears in the Sidebar,
@@ -529,10 +530,11 @@ a question tool) is answered in the prompt itself.
 
 **One escalation per task, and it lasts only while nothing moves.** DevHub
 withdraws it when your task moves (DevHub delivers you something — CI, a
-review, a comment, an instruction —, or its workflow state changes), after
-an hour (any kind), or when a DevHub bug is raised on the task. If it still
-stands, raise it again cheaply — its kind, title, body, links and
-attachments are kept:
+review, a comment, an instruction —, or its workflow state changes), or
+when the leader raises a DevHub bug on the task, or once it is an hour old
+(the person has most often settled it outside DevHub by then: look again).
+If it still needs the person, raise it again cheaply — its kind, title,
+body, links and attachments are kept:
 
     devhub --tell escalation reraise 12 [--body - < escalation.md]
 

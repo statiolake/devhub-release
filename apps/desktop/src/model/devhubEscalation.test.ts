@@ -102,6 +102,7 @@ describe("transcriptExcerpt", () => {
         usage: undefined,
         durationMs: undefined,
         limit: undefined,
+        answers: [],
       },
     ]);
     expect(text).toBe(

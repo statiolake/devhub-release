@@ -117,7 +117,8 @@ which packaging signs); on an SSH host it is the same build delivered under
 `~/.devhub-server/tmux/<version>` (`docs/remote-ssh.md`). The server, every
 command sent to it, the control clients, the `devhub --tell` handle and the
 `tmux` a pane runs are that binary. There is no `runtimes.tmux` any more (a
-retired key: it is ignored, with a notice) and no accepted range of versions:
+retired key: a file that names it is refused, saying why) and no accepted
+range of versions:
 tmux 3.4 escapes the C0 separators DevHub frames its listings with, and
 Ubuntu's 3.4 leaves the control-mode terminal blank, so a tmux DevHub did not
 choose is not one it runs.
@@ -166,8 +167,8 @@ It used to be one xterm.js per tmux _client_ (tmux drew the whole window,
 status line and pane borders included, into one grid), with control mode
 behind `[terminal] tmux_control_mode` while both existed. That path went in
 phase 4 (below): there is no other terminal, and `tmux_control_mode` is a
-retired key — a file that still has it loads, with a notice that the key is
-gone and control mode is always on, and the next save drops it.
+retired key — a file that still has it is refused, saying the key is gone
+and control mode is always on.
 
 What tmux does not draw for a control client — `display-popup`,
 `display-menu`, `command-prompt` / `confirm-before`, choose-tree and copy

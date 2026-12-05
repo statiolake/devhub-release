@@ -40,6 +40,13 @@ import { KeptClients } from "./keptClients.js";
 import type { TmuxTerminalRuntime } from "./tmux.js";
 import type { RuntimeId } from "../runtime/runtime.js";
 import { noteMainActivity } from "../diagnostics/eventLoopLag.js";
+import { onRuntimeConnected } from "../runtime/connectivity.js";
+import { onTailscaleSignInChanged } from "../runtime/tailscaleCheck.js";
+import {
+	FailedAttaches,
+	reviveOnConnect,
+	attachFailed,
+} from "./failedAttaches.js";
 
 /**
  * What a surface key means.
@@ -140,6 +147,22 @@ export function registerTerminalService(
 	 */
 	const viewLabel = (event: IpcMainInvokeEvent) => String(event.sender.id);
 
+	/** See `failedAttaches.ts`. */
+	const failed = new FailedAttaches<WebContents>();
+	const pages = {
+		gone: (page: WebContents) => page.isDestroyed(),
+		revive: (page: WebContents, surfaceKey: string) => {
+			noteMainActivity(`terminal reattach ${surfaceKey}`);
+			page.send(TERMINAL_CHANNELS.revived, surfaceKey);
+		},
+	};
+	const revive = reviveOnConnect(failed, pages);
+	const stopHearingConnections = onRuntimeConnected(revive);
+	// A sign-in that moved changed why its machine's terminals failed: the
+	// latch they said ("sign in again from the notice") may be gone, or
+	// back. Asked again, each says what is true now — or attaches.
+	const stopHearingSignIns = onTailscaleSignInChanged(revive);
+
 	const targetFor = (surfaceKey: string): TerminalTarget => {
 		const target = options.resolveSurface(surfaceKey);
 		if (target === undefined) throw new TerminalFailure("surface_unavailable");
@@ -158,6 +181,7 @@ export function registerTerminalService(
 		// released by it. Nothing here keeps a list of mounted surfaces to
 		// fall out of step with the ledger.
 		const gone = () => {
+			failed.pageGone(sender);
 			surfaces.detachView(String(sender.id));
 			ptyHost.pageGone(sender);
 		};
@@ -186,10 +210,14 @@ export function registerTerminalService(
 			channelId: unknown,
 			payload: unknown,
 		): Promise<TerminalAttachReply> => {
+			let failedOn: RuntimeId | undefined;
+			let surfaceKey: string | undefined;
 			try {
 				const id = channel(channelId);
 				const request = validateAttachRequest(payload);
+				surfaceKey = request.surfaceKey;
 				const target = targetFor(request.surfaceKey);
+				failedOn = target.machine;
 				noteMainActivity(`terminal attach ${request.surfaceKey}`);
 				const label = viewLabel(event);
 				watch(event.sender);
@@ -205,12 +233,23 @@ export function registerTerminalService(
 					},
 					route: { page: event.sender, channelId: id },
 				});
+				failed.attached(request.surfaceKey);
 				const hosted = attachments.hostedGeneration(receipt.attachmentId);
 				return {
 					result: ok(receipt),
 					...(hosted === undefined ? {} : { hosted }),
 				};
 			} catch (failure: unknown) {
+				if (surfaceKey !== undefined && failedOn !== undefined) {
+					attachFailed(
+						failed,
+						surfaceKey,
+						failedOn,
+						event.sender,
+						failure,
+						pages,
+					);
+				}
 				return { result: refuse(terminalFailureFromPort(failure)) };
 			}
 		},
@@ -254,6 +293,9 @@ export function registerTerminalService(
 			return surfaces.attachmentCount;
 		},
 		dispose() {
+			stopHearingConnections();
+			stopHearingSignIns();
+			failed.clear();
 			kept.dispose();
 			stopHearingPool();
 			surfaces.detachAll();

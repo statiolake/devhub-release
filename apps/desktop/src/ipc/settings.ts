@@ -37,6 +37,8 @@ export interface SettingsAgentProfileWire {
 	readonly command: string;
 	readonly args: readonly string[];
 	readonly env: Record<string, string>;
+	/** `secrets`: variable → the secret store's name for its value; edited in the TOML. */
+	readonly secrets: Record<string, string>;
 	/**
 	 * How its Agents are shown unless a launch says otherwise; `default` is
 	 * `[agents] default_presentation`, and is what a profile says by not saying.
@@ -184,26 +186,18 @@ export interface SettingsLanguageServerWire {
 	readonly rootMarkers: readonly string[];
 	readonly rootRequired: boolean;
 	readonly disable: readonly LspClientFeature[];
-	readonly initOptions: SettingsTableWire;
+	readonly initOptionsSection?: string;
+	/** `person_only` (`LanguageServerConfig.personOnly`). */
+	readonly personOnly: readonly string[];
 }
 
 /** `[extensions."owner/repo"]`, as `ExtensionConfig`. */
 export interface SettingsExtensionWire {
 	readonly version: string;
 	readonly enabled: boolean;
-	readonly settings: SettingsTableWire;
 	readonly secrets: Readonly<Record<string, string>>;
 	readonly hosts: Readonly<Record<string, readonly string[]>>;
 }
-
-/** A table of TOML values the page does not read (`SettingTable`). */
-export type SettingsTableWire = { readonly [key: string]: SettingsValueWire };
-export type SettingsValueWire =
-	| boolean
-	| number
-	| string
-	| readonly SettingsValueWire[]
-	| { readonly [key: string]: SettingsValueWire };
 
 export interface SettingsConfigWire {
 	readonly version: number;
@@ -523,6 +517,7 @@ export type SettingsDiagnosticCodeWire =
 	| "invalid_string"
 	| "invalid_id"
 	| "duplicate_identity"
+	| "reserved_profile_id"
 	| "invalid_runtime"
 	| "invalid_socket_name"
 	| "forbidden_tmux_argument"
@@ -561,6 +556,9 @@ export type SettingsDiagnosticCodeWire =
 	| "invalid_profile_kind"
 	| "unknown_action"
 	| "invalid_environment_key"
+	| "invalid_profile_secret"
+	| "plaintext_secret"
+	| "plaintext_mark_in_file"
 	| "conflict"
 	| "serialization";
 
@@ -576,24 +574,6 @@ export interface SettingsDiagnosticWire {
 	readonly column?: number;
 }
 
-/**
- * Something true about the settings file that is not a failure.
- *
- * Deliberately not a `SettingsDiagnosticWire`. A diagnostic is a refusal —
- * the window draws it in an alert with a Reload beside it, and it is cleared
- * by the next successful read. A retired key refused nothing: the file loaded,
- * DevHub ignored one line of it, and the person who wrote that line is owed an
- * answer. Folding the two together would make one of them look like the other,
- * and the file's own history says which way that goes.
- */
-export interface SettingsNoticeWire {
-	readonly kind: "config_key_retired";
-	/** The dotted key, as it appears in the file. */
-	readonly key: string;
-	/** What to use instead, in the words the model keeps. */
-	readonly replacement: string;
-}
-
 export interface SettingsSnapshotWire {
 	readonly schemaVersion: number;
 	readonly sequence: number;
@@ -603,8 +583,6 @@ export interface SettingsSnapshotWire {
 	readonly diagnostics: SettingsDiagnosticsWire;
 	/** The last external read that did not parse, if the file is broken now. */
 	readonly diagnostic?: SettingsDiagnosticWire;
-	/** Keys the file names that DevHub no longer reads. Usually empty. */
-	readonly notices: readonly SettingsNoticeWire[];
 }
 
 export interface SettingsSaveRequestWire {

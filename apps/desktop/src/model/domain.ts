@@ -5,6 +5,7 @@ import type {
   QuestionAsk,
 } from "./conversation.js";
 import { TerminalPanes } from "./terminalActivity.js";
+import { isFollowedKind } from "./sessionNames.js";
 
 /**
  * Pure DevHub domain values and lifecycle rules.
@@ -53,6 +54,8 @@ export enum DomainErrorCode {
   InvalidSmartButtonsOffset = "INVALID_SMART_BUTTONS_OFFSET",
   InvalidMetadata = "INVALID_METADATA",
   InvalidContainer = "INVALID_CONTAINER",
+  /** A terminal Agent put under the orchestrator's management (`Agent.setManaged`). */
+  TerminalAgentUnmanageable = "TERMINAL_AGENT_UNMANAGEABLE",
 }
 
 /**
@@ -689,6 +692,313 @@ export function isEnvironmentName(value: string): boolean {
 }
 
 /**
+ * Which variables hold a key, by name: the one table every check of a
+ * plain-text environment reads (`plaintextSecrets`).
+ *
+ * - `endings`: the last word of a name that makes it a key, each with the
+ *   words before it that make it something else: `GH_TOKEN` is a key,
+ *   `PAD_TOKEN` a tokenizer's padding token, `GOOGLE_APPLICATION_CREDENTIALS`
+ *   the path of a credentials file, not one.
+ * - `names`: keys whose name says so only in the middle, or by an
+ *   abbreviation (`AWS_BEARER_TOKEN_BEDROCK`, `GITHUB_PAT`).
+ *
+ * Words are split at `_`, so a name in camelCase (`openaiApiKey`) or run
+ * together (`MYAPIKEY`) is not seen: the rule names what it catches, and a
+ * key under any other name is the person's to keep out of plain text.
+ */
+export const SECRET_VARIABLE_NAMES: {
+  readonly endings: Readonly<Record<string, readonly string[]>>;
+  readonly names: readonly string[];
+} = {
+  endings: {
+    KEY: [
+      "CACHE",
+      "FOREIGN",
+      "HOT",
+      "IDEMPOTENCY",
+      "PARTITION",
+      "PUBLIC",
+      "SORT",
+    ],
+    APIKEY: [],
+    TOKEN: [
+      "BOS",
+      "CLS",
+      "CONTINUATION",
+      "END",
+      "EOS",
+      "MASK",
+      "MAX",
+      "NEXT",
+      "PAD",
+      "PAGE",
+      "SEP",
+      "SKIP",
+      "START",
+      "UNK",
+    ],
+    SECRET: ["NO"],
+    PASSWORD: [],
+    PASSWD: [],
+    CREDENTIAL: [],
+    CREDENTIALS: ["APPLICATION"],
+  },
+  names: ["AWS_BEARER_TOKEN_BEDROCK", "GITHUB_PAT"],
+};
+
+/** Whether a variable's name says it holds a key (`SECRET_VARIABLE_NAMES`). */
+export function isSecretVariableName(name: string): boolean {
+  const upper = name.toUpperCase();
+  if (SECRET_VARIABLE_NAMES.names.includes(upper)) return true;
+  const words = upper.split("_").filter((word) => word !== "");
+  const last = words.at(-1);
+  if (last === undefined) return false;
+  const not = SECRET_VARIABLE_NAMES.endings[last];
+  if (not === undefined) return false;
+  const before = words.at(-2);
+  return before === undefined || !not.includes(before);
+}
+
+/** The arguments a key is given on, which put it on the command line (`ps`). */
+export const SECRET_ARGUMENT_FLAGS: readonly string[] = [
+  "--api-key",
+  "--token",
+];
+
+/**
+ * The variable a profile kind's CLI reads in place of a key-giving argument
+ * (`SECRET_ARGUMENT_FLAGS`), where its own documentation says so: a key an
+ * earlier DevHub kept as that argument is moved to it (`startState`). Only
+ * pairs the CLI documents: Cursor's `--api-key <key>` "can also use
+ * CURSOR_API_KEY" (Cursor CLI reference, Parameters and Authentication).
+ * Any other is never guessed.
+ */
+export const SECRET_ARGUMENT_VARIABLES: Readonly<
+  Partial<Record<AgentProfileKind, Readonly<Record<string, string>>>>
+> = {
+  cursor: { "--api-key": "CURSOR_API_KEY" },
+};
+
+/**
+ * One key-giving argument of an argv: its flag, the value it gives (none
+ * when the flag is the last argument), and where that value is: `args[at]`,
+ * `--flag=<value>` when `joined`, else the argument after the flag.
+ */
+export interface SecretArgument {
+  readonly flag: string;
+  readonly value: string | undefined;
+  readonly at: number;
+  readonly joined: boolean;
+}
+
+export function secretArguments(args: readonly string[]): SecretArgument[] {
+  const found: SecretArgument[] = [];
+  for (let index = 0; index < args.length; index += 1) {
+    const argument = args[index]!;
+    for (const flag of SECRET_ARGUMENT_FLAGS) {
+      if (argument === flag) {
+        found.push({
+          flag,
+          value: args[index + 1],
+          at: index + 1,
+          joined: false,
+        });
+        index += 1;
+        break;
+      }
+      if (argument.startsWith(`${flag}=`)) {
+        found.push({
+          flag,
+          value: argument.slice(flag.length + 1),
+          at: index,
+          joined: true,
+        });
+        break;
+      }
+    }
+  }
+  return found;
+}
+
+/**
+ * What of a profile carries a key as plain text: a variable named like one
+ * with a value (an empty one only takes an inherited key away), and an
+ * argument that gives one. Both belong in DevHub's secret store, named in the
+ * profile's `secrets`.
+ */
+export function plaintextSecrets(profile: {
+  readonly env: Iterable<readonly [string, string]>;
+  readonly args: readonly string[];
+}): {
+  readonly variables: string[];
+  readonly arguments: readonly SecretArgument[];
+} {
+  const variables = [...profile.env]
+    .filter(([name, value]) => value !== "" && isSecretVariableName(name))
+    .map(([name]) => name);
+  return { variables, arguments: secretArguments(profile.args) };
+}
+
+/**
+ * The id the orchestrator's sessions launch under: not a profile of the
+ * settings (`[orchestrator] profile` is gone) but the one DevHub makes from
+ * `[orchestrator] model`, `effort` and `env` (`orchestratorLaunchProfile`),
+ * so no profile may take it.
+ */
+export const ORCHESTRATOR_LAUNCH_ID = "devhub-orchestrator";
+
+/**
+ * Why no profile may take `ORCHESTRATOR_LAUNCH_ID`, as the person is told it:
+ * the refusal of a save, the standing notice of a file that has one, and the
+ * settings reference say it in these words.
+ */
+export function reservedProfileIdRule(): string {
+  return `"${ORCHESTRATOR_LAUNCH_ID}" is the id DevHub gives the orchestrator's own sessions, so no agent profile may take it.`;
+}
+
+/**
+ * The standing notice of a profile the file gives that id
+ * (`withoutReservedProfile`), naming the purposes and accounts it was taken
+ * out of with it.
+ */
+export function reservedProfileProblem(setAside: {
+  readonly displayName: string;
+  readonly purposes: readonly string[];
+  readonly account: boolean;
+}): string {
+  const from = [
+    ...(setAside.purposes.length === 0
+      ? []
+      : [`[orchestrator.purposes] (${setAside.purposes.join(", ")})`]),
+    ...(setAside.account ? ["[claude] accounts"] : []),
+  ];
+  const also =
+    from.length === 0
+      ? ""
+      : ` DevHub also takes it out of ${inWords(from, "and")}.`;
+  return `The profile ${setAside.displayName} is not used: ${reservedProfileIdRule()}${also} Give it another id in settings.toml; the rest of the settings are in use.`;
+}
+
+/** `a, b or c`. */
+function inWords(items: readonly string[], last: string): string {
+  return items.length < 2
+    ? items.join("")
+    : `${items.slice(0, -1).join(", ")} ${last} ${items.at(-1)!}`;
+}
+
+/**
+ * The rule (`SECRET_VARIABLE_NAMES`, `SECRET_ARGUMENT_FLAGS`) as the person
+ * is told it, made from the table itself: every notice, refusal, the
+ * settings reference and the README (its test holds it to this) say it in
+ * these words, and say what it cannot see.
+ */
+export function secretRuleSentence(): string {
+  const { endings, names } = SECRET_VARIABLE_NAMES;
+  const ends = Object.keys(endings).map((ending) => `_${ending}`);
+  const not = Object.entries(endings).flatMap(([ending, before]) =>
+    before.map((word) => `${word}_${ending}`),
+  );
+  return `DevHub takes for a key a variable with a value whose name, in any letter case, ends in ${inWords(ends, "or")} (but not ${inWords(not, "or")}), is one of those words alone (such as ${Object.keys(endings)[0]!}), or is ${inWords(names, "or")}, and the argument ${inWords(SECRET_ARGUMENT_FLAGS, "or")}. A name in camelCase or run together (openaiApiKey, MYAPIKEY) is not seen as a key's, so keep every key in secrets.`;
+}
+
+/**
+ * `plaintextSecrets` as a sentence, or none when there is nothing: for one
+ * of the settings' profiles, or for the orchestrator's own (`[orchestrator]
+ * env`, which has no `secrets` of its own).
+ */
+export function plaintextSecretsProblem(
+  owner: { readonly id: string; readonly displayName: string },
+  profile: Parameters<typeof plaintextSecrets>[0],
+): string | undefined {
+  const found = plaintextSecrets(profile);
+  const named = [
+    ...found.variables.map((name) => `env ${name}`),
+    ...found.arguments.map((each) => `the argument ${each.flag}`),
+  ];
+  if (named.length === 0) return undefined;
+  if (owner.id === ORCHESTRATOR_LAUNCH_ID) {
+    return `[orchestrator] env gives a key as plain text (${named.join(", ")}), so DevHub will not start the orchestrator's sessions. Take it out of [orchestrator] env in settings.toml: the orchestrator's Claude Code signs in as it does anywhere else. ${secretRuleSentence()}`;
+  }
+  return `The profile ${owner.displayName} gives a key as plain text (${named.join(", ")}), so DevHub will not start it. Keep the key in DevHub's secret store (pbpaste | devhub --tell secrets set <name>) and name it in the profile's secrets in settings.toml: secrets = { CURSOR_API_KEY = "<name>" }. ${secretRuleSentence()}`;
+}
+
+/**
+ * What the Settings window is sent in place of a key the file gives as
+ * plain text (`maskPlaintext`): the value never crosses to a page. Sent back
+ * unchanged, it is the file's value again (`unmaskPlaintext`); anything else
+ * in its place is a key the save would add, and is refused.
+ */
+export const PLAINTEXT_KEPT = "(kept as written in settings.toml)";
+
+/** `env` and `args` with each plain-text key replaced by `PLAINTEXT_KEPT`. */
+export function maskPlaintext(
+  env: Readonly<Record<string, string>>,
+  args: readonly string[],
+): { env: Record<string, string>; args: string[] } {
+  const masked = { ...env };
+  for (const name of plaintextSecrets({ env: Object.entries(env), args })
+    .variables)
+    masked[name] = PLAINTEXT_KEPT;
+  const out = [...args];
+  for (const each of secretArguments(args)) {
+    if (each.value === undefined) continue;
+    out[each.at] = each.joined
+      ? `${each.flag}=${PLAINTEXT_KEPT}`
+      : PLAINTEXT_KEPT;
+  }
+  return { env: masked, args: out };
+}
+
+/**
+ * `maskPlaintext` undone against what the file says (`written`): a variable
+ * still `PLAINTEXT_KEPT` is the file's value under the same name, and the
+ * n-th key argument of a flag still `PLAINTEXT_KEPT` is the file's n-th of
+ * that flag. One with nothing to come back to stays the mark, which a save
+ * refuses (`validateConfig`).
+ */
+export function unmaskPlaintext(
+  env: Readonly<Record<string, string>>,
+  args: readonly string[],
+  written:
+    | {
+        readonly env: Readonly<Record<string, string>>;
+        readonly args: readonly string[];
+      }
+    | undefined,
+): { env: Record<string, string>; args: string[] } {
+  const restored = { ...env };
+  for (const [name, value] of Object.entries(env)) {
+    const before = written?.env[name];
+    if (
+      value === PLAINTEXT_KEPT &&
+      before !== undefined &&
+      before !== "" &&
+      isSecretVariableName(name)
+    )
+      restored[name] = before;
+  }
+  const out = [...args];
+  const theirs = written === undefined ? [] : secretArguments(written.args);
+  const seen = new Map<string, number>();
+  for (const each of secretArguments(args)) {
+    const nth = seen.get(each.flag) ?? 0;
+    seen.set(each.flag, nth + 1);
+    if (each.value !== PLAINTEXT_KEPT) continue;
+    const before = theirs.filter((one) => one.flag === each.flag)[nth]?.value;
+    if (before === undefined) continue;
+    out[each.at] = each.joined ? `${each.flag}=${before}` : before;
+  }
+  return { env: restored, args: out };
+}
+
+/** A name in DevHub's secret store: `anthropic-api-key` (lower case, digits, `.`, `_`, `-`; at most 64). */
+export const SECRET_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/u;
+
+export function isSecretName(name: string): boolean {
+  return SECRET_NAME.test(name);
+}
+
+/**
  * A user-configured profile snapshot. An Agent keeps a copy at launch so later
  * profile edits do not mutate an already-running session.
  *
@@ -718,6 +1028,12 @@ export class AgentProfile {
      * alone cannot tell apart, so the choice is kept as its own fact.
      */
     readonly chosenModel: string | undefined,
+    /**
+     * Variables whose values are in DevHub's secret store, each by the
+     * store's name (`[[agent_profiles]] secrets`). Names only: the value is
+     * read by the launch itself, never kept here.
+     */
+    readonly secrets: ReadonlyMap<string, string>,
   ) {}
 
   static create(
@@ -729,6 +1045,7 @@ export class AgentProfile {
     env: ReadonlyMap<string, string> = new Map(),
     presentation: AgentPresentation = "tui",
     chosenModel?: string,
+    secrets: ReadonlyMap<string, string> = new Map(),
   ): AgentProfile {
     if (!validDisplayName(displayName)) {
       throw invalid(DomainErrorCode.InvalidDisplayName);
@@ -744,6 +1061,10 @@ export class AgentProfile {
       [...env].some(
         ([key, value]) =>
           key.length === 0 || key.includes("\0") || value.includes("\0"),
+      ) ||
+      [...secrets].some(
+        ([key, name]) =>
+          !isEnvironmentName(key) || !isSecretName(name) || env.has(key),
       )
     ) {
       throw invalid(DomainErrorCode.InvalidProfile);
@@ -757,6 +1078,7 @@ export class AgentProfile {
       new Map([...env].sort(([left], [right]) => (left < right ? -1 : 1))),
       presentation,
       chosenModel,
+      new Map([...secrets].sort(([left], [right]) => (left < right ? -1 : 1))),
     );
   }
 
@@ -769,13 +1091,15 @@ export class AgentProfile {
       this.presentation !== other.presentation ||
       this.chosenModel !== other.chosenModel ||
       this.args.length !== other.args.length ||
-      this.env.size !== other.env.size
+      this.env.size !== other.env.size ||
+      this.secrets.size !== other.secrets.size
     ) {
       return false;
     }
     return (
       this.args.every((argument, index) => argument === other.args[index]) &&
-      [...this.env].every(([key, value]) => other.env.get(key) === value)
+      [...this.env].every(([key, value]) => other.env.get(key) === value) &&
+      [...this.secrets].every(([key, name]) => other.secrets.get(key) === name)
     );
   }
 }
@@ -922,8 +1246,9 @@ export const AGENT_FAILURE_CODES = [
   "workspace_unavailable",
   /**
    * A GUI Agent's host cannot be read: its journal stream stopped, or never
-   * started. The conversation is intact in the host; DevHub attaches again
-   * once a round.
+   * started, or its machine failed a command DevHub ran for it (did not
+   * answer in time, could not be reached). The conversation is intact in the
+   * host; DevHub attaches again once a round, and this stands until it has.
    */
   "conversation_host_lost",
   /**
@@ -936,8 +1261,9 @@ export const AGENT_FAILURE_CODES = [
   /** A GUI Agent's CLI refused to start. */
   "conversation_refused",
   /**
-   * DevHub could not follow a GUI Agent's conversation for a reason of its
-   * own — its host could not be opened, or DevHub failed on what it read.
+   * DevHub stopped following a GUI Agent's conversation: its machine failed
+   * it by a way other than the host's link, which is `conversation_host_lost`
+   * instead — then it is `retryable` — or DevHub failed on what it read.
    */
   "conversation_failed",
   /**
@@ -1004,9 +1330,7 @@ export function agentContinuation(agent: {
   if (
     agent.failure !== undefined ||
     agent.controlState.kind !== "running" ||
-    (agent.profileKind !== "claude" &&
-      agent.profileKind !== "codex" &&
-      agent.profileKind !== "opencode")
+    !isFollowedKind(agent.profileKind)
   ) {
     return undefined;
   }
@@ -1045,12 +1369,7 @@ export function agentRestart(agent: {
   readonly profileKind: AgentProfileKind;
   readonly failure?: { readonly code: AgentFailureCode } | undefined;
 }): AgentRestart {
-  if (
-    agent.presentation !== "gui" &&
-    agent.profileKind !== "claude" &&
-    agent.profileKind !== "codex" &&
-    agent.profileKind !== "opencode"
-  ) {
+  if (agent.presentation !== "gui" && !isFollowedKind(agent.profileKind)) {
     return {
       kind: "refused",
       why: `“${agent.displayName}” runs a ${agent.profileKind} CLI, which has no session DevHub can resume, so there is no session to restart.`,
@@ -1070,7 +1389,7 @@ export function agentRestart(agent: {
     case "conversation_failed":
       return {
         kind: "refused",
-        why: `DevHub stopped following the conversation of “${agent.displayName}” on a failure of its own, so it could not follow a CLI started again. Continue it in a terminal instead.`,
+        why: `DevHub stopped following the conversation of “${agent.displayName}”, so it could not follow a CLI started again. Retry following it where it is offered, or continue it in a terminal.`,
       };
     default:
       return { kind: "available" };
@@ -1087,6 +1406,11 @@ export function agentRestart(agent: {
 export interface AgentFailure {
   readonly code: AgentFailureCode;
   readonly detail?: string;
+  /**
+   * Following the conversation again can get past it: Retry is offered
+   * (`followsAgain` in `main/agent/conversation/reading.ts`, the one rule).
+   */
+  readonly retryable?: true;
 }
 
 export const RUNTIME_HEALTHS = [
@@ -1388,7 +1712,7 @@ export class Agent {
    * orchestrator's to watch (`docs/orchestrator.md`, "Managed agents"), and
    * DevHub holds it to the invariant. Set where it was started — the
    * orchestrator's `--managed`, never the window's New Agent or Assign Issue —
-   * and changed by `agent manage` / `agent unmanage`. Part of
+   * and set by `agent manage` (only DevHub clears it). Part of
    * `AgentRestoreRecord`, like `meta`: something somebody said about it.
    */
   private managedValue = false;
@@ -1550,9 +1874,17 @@ export class Agent {
     return this.managedValue;
   }
 
-  /** Put it under the orchestrator's management, or take it out; whether anything changed. */
+  /**
+   * Put it under the orchestrator's management, or take it out; whether
+   * anything changed. A terminal Agent is never put there: DevHub cannot
+   * read what its turns did (`model/turns.ts`, `turnReadable`). One kept
+   * managed from before is the controller's to take out, said
+   * (`releaseTerminalAgents`).
+   */
   setManaged(managed: boolean): boolean {
     if (this.managedValue === managed) return false;
+    if (managed && this.presentation !== "gui")
+      throw invalid(DomainErrorCode.TerminalAgentUnmanageable);
     this.managedValue = managed;
     return true;
   }
@@ -1665,7 +1997,8 @@ export class Agent {
   fail(failure: AgentFailure): boolean {
     if (
       this.failureValue?.code === failure.code &&
-      this.failureValue.detail === failure.detail
+      this.failureValue.detail === failure.detail &&
+      this.failureValue.retryable === failure.retryable
     ) {
       return false;
     }
@@ -1913,8 +2246,9 @@ export class Workspace {
    * (`devhub --tell workspace open`, worktrees included, and `issue assign`,
    * from the orchestrator agent or an agent it manages), when one of its
    * Agents is put under management (`--managed`, `agent manage`:
-   * `AppModel.setAgentManaged`), and by `workspace manage`; cleared by
-   * `workspace unmanage`. Kept in `state.json` (`managed`). The Sidebar
+   * `AppModel.setAgentManaged`), and by `workspace manage`; cleared only by
+   * DevHub (`AppModel.setWorkspaceManaged`). Kept in `state.json`
+   * (`managed`). The Sidebar
    * draws a managed Workspace under the Orchestrator row, in its lane, and
    * it stays there when its last managed Agent has gone
    * (`docs/orchestrator.md`, "The orchestrator's work in the Sidebar").

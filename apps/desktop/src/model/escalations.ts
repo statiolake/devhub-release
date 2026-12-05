@@ -7,9 +7,9 @@
  * agents cannot do by construction, a DevHub bug), held for a leader turn
  * that screens it (`screening`): sent back (withdrawn), answered by the
  * leader, or released to the person's board as written — never with its
- * kind changed. `task done` raises `done` straight to the board; DevHub
- * raises its own (a CLI's permission prompt, a question the leader
- * forwards, a DevHub bug, no usable profile). Answered or withdrawn, it is
+ * kind changed. `task done` raises `done` straight to the board. DevHub
+ * raises none: a CLI's prompt and DevHub's alarm are rows of the ledger
+ * on the same board (`model/standing.ts`). Answered or withdrawn, it is
  * closed for good: a follow-up is a new escalation, and a withdrawn one is
  * raised again with `escalation reraise`.
  *
@@ -29,8 +29,12 @@ import {
   parseDevhubLink,
 } from "./devhubLink.js";
 
-/** Who raised it: a task's member, the leader (or an outside caller), or DevHub. */
-export type EscalationOrigin = "member" | "leader" | "devhub";
+/**
+ * Who raised it: a task's member, or the leader (or an outside caller).
+ * DevHub raises none: its prompts and alarms are rows of the ledger
+ * (`model/standing.ts`).
+ */
+export type EscalationOrigin = "member" | "leader";
 
 /**
  * The kinds a member chooses from (`escalation new --kind`): permission to
@@ -47,70 +51,139 @@ export const MEMBER_KINDS = [
 export type MemberKind = (typeof MEMBER_KINDS)[number];
 
 /**
- * Every kind on the board: the member's, `done` (`task done`), and
- * DevHub's own by rule — a CLI's permission prompt, a CLI's question the
- * leader forwards, a DevHub bug, no usable profile.
+ * Every kind of escalation: the member's, and `done` (`task done`). All
+ * are reports on a task; the board's prompts and DevHub's alarms are rows
+ * of the ledger (`model/standing.ts`).
  */
-export const ESCALATION_KINDS = [
-  ...MEMBER_KINDS,
-  "done",
-  "permission",
-  "member_question",
-  "no_profile",
-] as const;
+export const ESCALATION_KINDS = [...MEMBER_KINDS, "done"] as const;
 
 export type EscalationKind = (typeof ESCALATION_KINDS)[number];
+
+/**
+ * Every kind the person's board shows (`EscalationWire.kind`): an
+ * escalation's, and a CLI prompt's row (`permission`, a member's question
+ * `member_question`); DevHub's alarm shows as `devhub_bug`.
+ */
+export const BOARD_KINDS = [
+  ...ESCALATION_KINDS,
+  "permission",
+  "member_question",
+] as const;
+
+export type BoardKind = (typeof BOARD_KINDS)[number];
 
 export function isMemberKind(kind: string): kind is MemberKind {
   return (MEMBER_KINDS as readonly string[]).includes(kind);
 }
 
-/** A CLI's prompt an escalation stands for (`permission`, `member_question`). */
-export interface EscalationPrompt {
-  readonly agentId: string;
-  readonly requestId: string;
+/**
+ * Each kind of escalation by who raised it, as its properties differ: a
+ * `devhub_bug` is two — a member's report, and the leader's (which
+ * overrides).
+ */
+export type EscalationRole =
+  | "proceed"
+  | "blocked_by_mechanism"
+  | "done"
+  | "member_bug"
+  | "leader_bug";
+
+/** What raising one does to its task's other pending escalations ("One escalation per task"). */
+export type RaiseEffect =
+  /** Refused while another stands (`--replaces N`). */
+  | "one"
+  /** Withdraws the others, saying so. */
+  | "displaces"
+  /** As `displaces`, and while it is pending a report's raise is refused. */
+  | "overrides";
+
+/** The properties of a role: the one table they are read from. */
+export interface RoleRule {
+  /** The board's buttons, as raised or released; absent: the raiser's own. */
+  readonly options?: readonly string[];
+  /** The button that is its go-ahead (`goesAhead`). */
+  readonly goAhead?: string;
+  /** Raised beside the task's others (`RaiseEffect`). */
+  readonly raise: RaiseEffect;
+  /**
+   * May be raised, and stays, on a task a terminal holds: no answer to it
+   * goes to the terminal (a done report, whose 「完了」 closes the task; a
+   * DevHub bug, DevHub's to act on).
+   */
+  readonly onTerminal?: true;
 }
 
-/** Whether it stands for a CLI's prompt: its life is the prompt's. */
-export function isPromptKind(kind: EscalationKind): boolean {
-  return kind === "permission" || kind === "member_question";
+/** Every role's properties (see `RoleRule`). */
+export const ESCALATION_ROLES: Readonly<Record<EscalationRole, RoleRule>> = {
+  proceed: {
+    options: ["すすめてよい", "直してほしい"],
+    goAhead: "すすめてよい",
+    raise: "one",
+  },
+  blocked_by_mechanism: {
+    options: ["済ませた", "できない"],
+    raise: "one",
+  },
+  done: {
+    options: ["完了", "直してほしい"],
+    goAhead: "完了",
+    raise: "displaces",
+    onTerminal: true,
+  },
+  member_bug: { raise: "one", onTerminal: true },
+  leader_bug: { raise: "overrides", onTerminal: true },
+};
+
+/** The role of `one`: its kind, a `devhub_bug` told apart by who raised it. */
+export function roleOf(one: {
+  readonly kind: EscalationKind;
+  readonly origin: EscalationOrigin;
+}): EscalationRole {
+  if (one.kind !== "devhub_bug") return one.kind;
+  return one.origin === "leader" ? "leader_bug" : "member_bug";
+}
+
+/** `one`'s properties (`ESCALATION_ROLES`). */
+export function roleRule(one: {
+  readonly kind: EscalationKind;
+  readonly origin: EscalationOrigin;
+}): RoleRule {
+  return ESCALATION_ROLES[roleOf(one)];
 }
 
 /**
- * Whether escalation `one` is withdrawn when its task moves (a delivery,
- * an instruction, a workflow state changed: "One escalation per task"):
- * every kind but a CLI's prompt (its life is the prompt's) and DevHub's own
- * bug and profiles (about DevHub, not the task's work; the hour still
- * applies). The service acts on it; the task popover's composer says it.
+ * An escalation that may be raised, and stays open, on a task a terminal
+ * holds (`RoleRule.onTerminal`): no answer to it goes to the terminal.
+ * Any other waits on an answer no terminal gets.
  */
-export function movesWithTask(one: {
+export function stillRaisable(one: {
   readonly kind: EscalationKind;
   readonly origin: EscalationOrigin;
 }): boolean {
-  if (isPromptKind(one.kind) || one.kind === "no_profile") return false;
-  return !(one.kind === "devhub_bug" && one.origin === "devhub");
+  return roleRule(one).onTerminal === true;
 }
 
 /**
- * An escalation open this long (counted from its raise) is withdrawn by
- * DevHub, whatever its kind, and its task goes back through the loop
- * (`docs/orchestrator.md`, "The hour").
+ * "The hour" (`docs/orchestrator.md`): a report open this long, counted from
+ * its raise (`createdAt`), is withdrawn by DevHub and its raiser told to
+ * look again — what it asks the person ("may I contact X?", "may I merge Y
+ * first?") is most often settled outside DevHub within it, which DevHub
+ * cannot see. An alarm of a failure (`KindRule.failure`: no condition
+ * DevHub can read again) goes at the same hour; prompts and the alarms of
+ * a condition stand while their condition does.
  */
-export const ESCALATION_TTL_MS = 60 * 60_000;
+export const THE_HOUR_MS = 60 * 60_000;
 
 /** The board's buttons of a `proceed`: go ahead, or redo. */
-export const PROCEED_OPTIONS: readonly string[] = [
-  "すすめてよい",
-  "直してほしい",
-];
+export const PROCEED_OPTIONS = ESCALATION_ROLES.proceed.options!;
 /** The board's buttons of a `blocked_by_mechanism`. */
-export const BLOCKED_OPTIONS: readonly string[] = ["済ませた", "できない"];
+export const BLOCKED_OPTIONS = ESCALATION_ROLES.blocked_by_mechanism.options!;
 /** The board's buttons of a `done`: close it, or redo. */
-export const DONE_OPTIONS: readonly string[] = ["完了", "直してほしい"];
+export const DONE_OPTIONS = ESCALATION_ROLES.done.options!;
 /** A `proceed`'s go-ahead. */
-export const PROCEED_YES = PROCEED_OPTIONS[0]!;
+export const PROCEED_YES = ESCALATION_ROLES.proceed.goAhead!;
 /** A `done`'s 「完了」: the task closed at once. */
-export const DONE_YES = DONE_OPTIONS[0]!;
+export const DONE_YES = ESCALATION_ROLES.done.goAhead!;
 
 export type EscalationState = "screening" | "open" | "answered" | "withdrawn";
 
@@ -197,23 +270,14 @@ export interface Escalation {
     /** An answer arrived on a premise that had moved: how it moved. */
     readonly stale?: readonly string[];
   };
-  /** What "yes" means: DevHub's, for its own kinds (deny, リトライ); absent on a member's. */
+  /** What "yes" means: the raiser's recommendation. */
   readonly recommendation?: Recommendation;
   /** A `proceed`'s premise, taken at release. */
   readonly premise?: EscalationPremise;
-  /** Who raised it: a member, the leader (or an outside caller), DevHub. */
+  /** Who raised it: a member, the leader (or an outside caller). */
   readonly origin: EscalationOrigin;
-  /** What it is: the member's choice, `task done`'s, or DevHub's own. */
+  /** What it is: the member's choice, or `task done`'s. */
   readonly kind: EscalationKind;
-  /** The CLI prompt it stands for (`permission`, `member_question`). */
-  readonly prompt?: EscalationPrompt;
-  /**
-   * What its kind is about beyond its task: a DevHub bug's own kind and
-   * subject (`github-unread linked-cards`), the agent taken back
-   * (`unmanaged`). With the kind, the task and the prompt, what makes it
-   * one of a kind (`kindKey`).
-   */
-  readonly subject?: string;
   /**
    * Raised by a member (or a CLI's question) and not yet on the person's
    * board: a leader turn screens it (`escalation screen`, `agent
@@ -233,12 +297,6 @@ export interface Escalation {
     readonly by: string;
     readonly reason: string;
   };
-  /**
-   * A DevHub bug seen again while this escalation about it was open
-   * (`orchestratorService`'s anomalies): how many times in all, and when
-   * last. Absent: seen once.
-   */
-  readonly repeats?: { readonly count: number; readonly lastAt: number };
   /**
    * The agent the question is from and the answer goes to: one of the
    * task's (`escalation new --agent`). Its pill is the one the question
@@ -338,7 +396,7 @@ export function isPending(escalation: Escalation): boolean {
 /**
  * The task's member has escalated (`docs/orchestrator.md`, "Escalations"):
  * one of the task's escalations is pending — waiting for the leader's
- * screening, or on the board (a CLI's prompt or question included). The
+ * screening, or on the board. The
  * one fact every "has the member escalated?" reads: the loop's nag and
  * `stalled`, a nag on its way, the notices' pending.
  *
@@ -500,8 +558,6 @@ export interface NewEscalation {
   readonly step?: string;
   /** The task's workflow state now (`Escalation.workflowState`). */
   readonly workflowState?: string;
-  readonly prompt?: EscalationPrompt;
-  readonly subject?: string;
   /** The contact agent (`--agent`): one of the task's. */
   readonly agentId?: string;
   /** What it was raised in, as DevHub found it. */
@@ -581,8 +637,6 @@ export function createEscalation(
     ...(request.workflowState === undefined
       ? {}
       : { workflowState: request.workflowState }),
-    ...(request.prompt === undefined ? {} : { prompt: request.prompt }),
-    ...(request.subject === undefined ? {} : { subject: request.subject }),
     ...(request.agentId === undefined ? {} : { agentId: request.agentId }),
     ...(request.cause === undefined ? {} : { cause: request.cause }),
     ...(request.screeningBy === undefined
@@ -739,14 +793,9 @@ export function labelsFrom(
 
 /**
  * One escalation read back from the file; refused when it does not read.
- * Undefined: one this DevHub no longer keeps — a rule kind once held for
- * the leader, which is a notice now (the next pass notices its condition
- * again). One from before the kinds is migrated once (`kindOf`).
+ * One from before the kinds is migrated once (`kindOf`).
  */
-export function escalationFrom(
-  value: unknown,
-  where: string,
-): Escalation | undefined {
+export function escalationFrom(value: unknown, where: string): Escalation {
   if (!isRecord(value)) refuse(`${where} is not an escalation.`);
   const id = value["id"];
   if (typeof id !== "number" || !Number.isInteger(id) || id < 1)
@@ -759,7 +808,6 @@ export function escalationFrom(
   if (!isRecord(question) || typeof question["markdown"] !== "string")
     refuse(`${where} has no question.`);
   const read = kindOf(value);
-  if (read === undefined) return undefined;
   const proceed = read.kind === "proceed";
   const options = checkOptions(
     strings(question["options"], `${where}'s options`).map((one) =>
@@ -839,8 +887,6 @@ export function escalationFrom(
     ...ruleFieldsFrom(value, read.kind, read.withdraw !== undefined),
     origin: read.origin,
     kind: read.kind,
-    ...(read.prompt === undefined ? {} : { prompt: read.prompt }),
-    ...(read.subject === undefined ? {} : { subject: read.subject }),
   };
 }
 
@@ -886,81 +932,30 @@ export const KINDS_CHANGED_NOTE =
 interface ReadKind {
   readonly origin: EscalationOrigin;
   readonly kind: EscalationKind;
-  readonly prompt?: EscalationPrompt;
-  readonly subject?: string;
   /** Migrated closed: withdrawn on load, with this note. */
   readonly withdraw?: string;
 }
 
-/** The rule kinds that were held for the leader: notices now. */
-const OLD_LEADER_KINDS = new Set([
-  "stalled",
-  "wait_unrecorded",
-  "gate_overdue",
-  "deadline_passed",
-  "workflow_unmatched",
-  "unmanaged",
-  "direct_talk",
-  "start_failed",
-  "ladder",
-  "task-needs-handling",
-  "unmanage",
-]);
-
 /**
- * A stored escalation's kind, origin, prompt and subject. One from before
- * the kinds is migrated once: an approval is a `proceed`, a secret
+ * A stored escalation's kind and origin. One from before the kinds is
+ * migrated once: an approval is a `proceed`, a secret
  * `blocked_by_mechanism`, a DevHub request `devhub_bug`; a question, a
  * report still waiting for screening and one sent back are withdrawn
- * (`KINDS_CHANGED_NOTE`: raised again with a kind); a rule kind once held
- * for the leader is dropped (a notice now). A stored `rule` string from
- * before `origin` reads as its kind (`legacyRule`); a kind or rule this
- * DevHub does not know is kept as the DevHub bug it is
- * (`unknown-rule …`), never dropped or guessed.
+ * (`KINDS_CHANGED_NOTE`: raised again with a kind). DevHub's own (its
+ * prompts and alarms, `origin: "devhub"` or a `rule`) became rows of the
+ * ledger with version 4 (`migrateTasksV3`): one here does not read, nor
+ * does a kind this DevHub does not know.
  */
-function kindOf(value: Record<string, unknown>): ReadKind | undefined {
+function kindOf(value: Record<string, unknown>): ReadKind {
   const origin = value["origin"];
-  if (
-    origin !== undefined &&
-    origin !== "member" &&
-    origin !== "leader" &&
-    origin !== "devhub"
-  )
+  if (origin !== undefined && origin !== "member" && origin !== "leader")
     refuse(`an escalation's origin ${JSON.stringify(origin)} is not one.`);
-  const prompt =
-    isRecord(value["prompt"]) &&
-    typeof value["prompt"]["agentId"] === "string" &&
-    typeof value["prompt"]["requestId"] === "string"
-      ? {
-          agentId: value["prompt"]["agentId"],
-          requestId: value["prompt"]["requestId"],
-        }
-      : undefined;
-  const subject =
-    typeof value["subject"] === "string" && value["subject"] !== ""
-      ? value["subject"]
-      : undefined;
   const kind = value["kind"];
   if (origin !== undefined && kind !== undefined) {
     if (typeof kind !== "string") refuse("an escalation's kind is not text.");
-    if (OLD_LEADER_KINDS.has(kind)) return undefined;
-    if ((ESCALATION_KINDS as readonly string[]).includes(kind))
-      return {
-        origin,
-        kind: kind as EscalationKind,
-        ...(prompt === undefined ? {} : { prompt }),
-        ...(subject === undefined ? {} : { subject }),
-      };
-    return {
-      origin: "devhub",
-      kind: "devhub_bug",
-      subject: `unknown-rule ${kind}`,
-    };
-  }
-  const rule = typeof value["rule"] === "string" ? value["rule"] : "";
-  if (origin === undefined && (value["byDevhub"] === true || rule !== "")) {
-    const legacy = legacyRule(rule);
-    return legacy === undefined ? undefined : { origin: "devhub", ...legacy };
+    if (!(ESCALATION_KINDS as readonly string[]).includes(kind))
+      refuse(`an escalation's kind ${JSON.stringify(kind)} is not one.`);
+    return { origin, kind: kind as EscalationKind };
   }
   // A report, or a DevHub request: by the class it was released as.
   const sentBack = isRecord(value["returned"]);
@@ -997,7 +992,6 @@ function ruleFieldsFrom(
     Escalation,
     | "recommendation"
     | "premise"
-    | "repeats"
     | "agentId"
     | "cause"
     | "screening"
@@ -1077,50 +1071,8 @@ function ruleFieldsFrom(
     ...(typeof value["agentId"] === "string" && value["agentId"] !== ""
       ? { agentId: value["agentId"] }
       : {}),
-    ...(isRecord(value["repeats"]) &&
-    typeof value["repeats"]["count"] === "number" &&
-    typeof value["repeats"]["lastAt"] === "number"
-      ? {
-          repeats: {
-            count: value["repeats"]["count"],
-            lastAt: value["repeats"]["lastAt"],
-          },
-        }
-      : {}),
     ...causeFrom(value["cause"]),
   };
-}
-
-/**
- * A stored `rule` string from before `origin` (`kindOf`), as its kind and
- * what it is about: `permission agent=… request=…`, `question …`,
- * `devhub-bug <kind> <subject>`, `purposes-exhausted`. A rule kind once
- * held for the leader (`stalled %7`, `unmanaged agent=…`, the older
- * `unmanage`, `ladder`, `task-needs-handling`, a deadline's `byDevhub` with
- * no rule) is a notice now: undefined, dropped. The person's direct talk
- * (`direct-mode agent=…`) is no escalation: the tasks file's reader makes
- * it the agent's `directTalk` (`model/tasks.ts`) before this sees it. A
- * rule it does not know is kept as a DevHub bug (`unknown-rule <rule>`).
- */
-function legacyRule(
-  rule: string,
-): Pick<ReadKind, "kind" | "prompt" | "subject"> | undefined {
-  // A deadline's escalation was DevHub's with no rule.
-  if (rule === "") return undefined;
-  const prompt = /^(permission|question) agent=(\S+) request=(.+)$/u.exec(rule);
-  if (prompt !== null)
-    return {
-      kind: prompt[1] === "permission" ? "permission" : "member_question",
-      prompt: { agentId: prompt[2]!, requestId: prompt[3]! },
-    };
-  const bug = /^devhub-bug (.+)$/u.exec(rule);
-  if (bug !== null) return { kind: "devhub_bug", subject: bug[1]! };
-  if (rule === "purposes-exhausted") return { kind: "no_profile" };
-  const head = rule.split(" ")[0]!;
-  if (OLD_LEADER_KINDS.has(head)) return undefined;
-  // Not one this DevHub knows: kept, as the DevHub bug it is (on the
-  // person's board), never dropped or guessed.
-  return { kind: "devhub_bug", subject: `unknown-rule ${rule}` };
 }
 
 /**
@@ -1169,65 +1121,24 @@ function answeredByFrom(value: unknown): { by?: EscalationAnsweredBy } {
   };
 }
 
-// --- DevHub's own kinds ---------------------------------------------------------
-
-/**
- * What makes one of DevHub's kinds one of its kind: one pending per key
- * (`permission agent=… request=…`, `devhub_bug github-unread linked-cards`,
- * `devhub_bug %7`, `no_profile`).
- */
-export function kindKey(one: {
-  readonly taskId: number;
-  readonly kind: EscalationKind;
-  readonly prompt?: EscalationPrompt | undefined;
-  readonly subject?: string | undefined;
-}): string {
-  if (one.prompt !== undefined)
-    return `${one.kind} agent=${one.prompt.agentId} request=${one.prompt.requestId}`;
-  if (one.subject !== undefined) return `${one.kind} ${one.subject}`;
-  if (one.kind === "no_profile") return one.kind;
-  return `${one.kind} %${String(one.taskId)}`;
-}
-
-/**
- * Whether `kind` stands beside a pending `devhub_bug` on its task ("One
- * escalation per task"): a CLI's prompt, which holds a live agent and
- * cannot wait, and `no_profile`, which is about no task's work.
- */
-export function standsBesideBug(kind: EscalationKind): boolean {
-  return isPromptKind(kind) || kind === "no_profile";
-}
-
 /**
  * The board's buttons of `kind`, as raised or released: a `proceed`'s, a
- * `blocked_by_mechanism`'s, a `done`'s; undefined: its own (a CLI's
- * choices, DevHub's リトライ, a DevHub request's).
+ * `blocked_by_mechanism`'s, a `done`'s; undefined: the raiser's own (a
+ * DevHub bug's).
  */
 export function kindOptions(
   kind: EscalationKind,
 ): readonly string[] | undefined {
-  switch (kind) {
-    case "proceed":
-      return PROCEED_OPTIONS;
-    case "blocked_by_mechanism":
-      return BLOCKED_OPTIONS;
-    case "done":
-      return DONE_OPTIONS;
-    default:
-      return undefined;
-  }
+  return kind === "devhub_bug" ? undefined : ESCALATION_ROLES[kind].options;
 }
 
 /**
  * Whether answering `escalation` with `markdown` is its go-ahead:
- * 「すすめてよい」 on a `proceed`, 「完了」 on a `done`, or "yes" to its
- * recommendation. Any other kind: never.
+ * 「すすめてよい」 on a `proceed`, 「完了」 on a `done`. Any other kind: never.
  */
 export function goesAhead(escalation: Escalation, markdown: string): boolean {
-  const said = markdown.trim();
-  if (escalation.kind === "proceed") return said === PROCEED_YES;
-  if (escalation.kind === "done") return said === DONE_YES;
-  return false;
+  const yes = roleRule(escalation).goAhead;
+  return yes !== undefined && markdown.trim() === yes;
 }
 
 /**

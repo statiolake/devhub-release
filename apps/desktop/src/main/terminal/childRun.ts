@@ -65,6 +65,12 @@ export interface ChildError {
 	readonly code: string | undefined;
 }
 
+/** Which of a child's streams a chunk came on. */
+export type OutputStream = "stdout" | "stderr";
+
+/** A chunk as it arrives, and the stream it came on. */
+export type OnOutput = (chunk: Uint8Array, stream: OutputStream) => void;
+
 export interface ChildRun {
 	readonly outcome: Promise<ChildOutcome>;
 	/** End it, its process group with it. Nothing once it has ended. */
@@ -72,7 +78,7 @@ export interface ChildRun {
 }
 
 export interface ChildRunner {
-	run(request: ChildRequest, onOutput?: (chunk: Uint8Array) => void): ChildRun;
+	run(request: ChildRequest, onOutput?: OnOutput): ChildRun;
 }
 
 function childError(error: NodeJS.ErrnoException): ChildError {
@@ -102,7 +108,7 @@ function spawnHere(request: ChildRequest): ChildProcess {
 
 export function runChildHere(
 	request: ChildRequest,
-	onOutput?: (chunk: Uint8Array) => void,
+	onOutput?: OnOutput,
 ): ChildRun {
 	// Started with nothing of this process's open but its stdio
 	// (`cleanSpawn.ts`): what it starts in turn — the tmux server — lives far
@@ -191,13 +197,14 @@ export function runChildHere(
 	};
 	// Both streams, as they arrive, to a caller showing a long command's
 	// progress — whole, before any cap: the cap bounds what is held here, and
-	// what the caller keeps is the caller's business.
+	// what the caller keeps is the caller's business. Each says which it is,
+	// for a caller that reads only one (ssh's banner is on stderr).
 	outPipe.on("data", (chunk: Buffer) => {
-		onOutput?.(chunk);
+		onOutput?.(chunk, "stdout");
 		stdoutBytes = capped(stdout, stdoutBytes, chunk, request.stdoutBytes);
 	});
 	errPipe.on("data", (chunk: Buffer) => {
-		onOutput?.(chunk);
+		onOutput?.(chunk, "stderr");
 		stderrBytes = capped(stderr, stderrBytes, chunk, request.stderrBytes);
 	});
 	// `close` rather than `exit`: the drain is part of the same budget, so a

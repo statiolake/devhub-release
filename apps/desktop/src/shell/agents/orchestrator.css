@@ -877,6 +877,14 @@
   background: var(--wash-strong);
 }
 
+.orchestrator-devhub-alarms {
+  margin: var(--space-3) var(--space-3) 0;
+}
+
+.orchestrator-alarm-body {
+  white-space: pre-wrap;
+}
+
 .orchestrator-closed-note {
   margin-top: var(--space-3);
   color: var(--tertiary);

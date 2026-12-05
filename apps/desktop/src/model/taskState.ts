@@ -49,11 +49,19 @@ export function cardsHold(cards: CardsState | undefined): cards is CardsHold {
 }
 
 /**
- * Why the loop suppresses a task (`is_suppressed()`): the mode is off and
- * it is not pinned; a predecessor before it in the plan is not satisfied (a
- * task not done, a gate not met); or its cards hold it.
+ * Why the loop suppresses a task (`is_suppressed()`), first that applies:
+ * an agent bound to it is a terminal, whose turns DevHub cannot read, so
+ * nothing is said to it or of it until the person stops it or opens the
+ * work again as a GUI agent (`unreadable`, pinned or not); its member is an
+ * open agent DevHub does not follow (`unfollowed`: not managed, or of a
+ * kind not followed — nothing is sent to it, so it stands still and says
+ * so); the mode is off and it is not pinned; a predecessor before it in
+ * the plan is not satisfied (a task not done, a gate not met); or its
+ * cards hold it.
  */
 export type Suppression =
+  | { readonly kind: "unreadable"; readonly agent: string }
+  | { readonly kind: "unfollowed"; readonly agent: string }
   | { readonly kind: "off" }
   | { readonly kind: "plan" }
   | { readonly kind: "cards"; readonly cards: CardsHold };
@@ -84,9 +92,16 @@ export interface TaskStateFacts {
   readonly suppressed?: Suppression | undefined;
 }
 
-/** The one function that decides a task's state. Total. */
+/**
+ * The one function that decides a task's state. Total. A terminal bound to
+ * it holds it 待機 (端末エージェント) before anything else but done: DevHub
+ * reads nothing of a terminal's turns, so no other state could be true of
+ * it.
+ */
 export function taskStateOf(facts: TaskStateFacts): TaskState {
   if (facts.done) return { kind: "done" };
+  if (facts.suppressed?.kind === "unreadable")
+    return { kind: "waiting", why: facts.suppressed };
   if (facts.member) return { kind: "processing" };
   if (facts.direct === true) return { kind: "direct" };
   if (facts.leader) return { kind: "checking" };
@@ -116,9 +131,21 @@ export function cardsHoldWords(cards: CardsHold): string {
       : heldWords(cards.why);
 }
 
-/** Why a task is suppressed, in words: `オフ`, `前が未了`, `寝かせ中`. */
+/**
+ * Whether the loop leaves the task alone, saying nothing of it to the
+ * leader: off, or a terminal agent bound to it.
+ */
+export function leftAlone(why: Suppression | undefined): boolean {
+  return why?.kind === "off" || why?.kind === "unreadable";
+}
+
+/** Why a task is suppressed, in words: `端末エージェント`, `追跡外のエージェント`, `オフ`, `前が未了`, `寝かせ中`. */
 export function suppressionWords(why: Suppression): string {
   switch (why.kind) {
+    case "unreadable":
+      return "端末エージェント";
+    case "unfollowed":
+      return "追跡外のエージェント";
     case "off":
       return "オフ";
     case "plan":

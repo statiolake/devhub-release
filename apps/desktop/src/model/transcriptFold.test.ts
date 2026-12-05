@@ -104,6 +104,7 @@ function turnEnd(id: string): ConversationEvent {
       usage: undefined,
       durationMs: 10,
       limit: undefined,
+      answers: [],
     },
   };
 }

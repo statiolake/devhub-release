@@ -60,6 +60,7 @@ import {
 } from "./convert.js";
 import { DocText } from "./docText.js";
 import type { LspPartHooks } from "../../ipc/extensionBroker.js";
+import { programSettingsOf, type ProgramSetting } from "./interpreters.js";
 import {
   LanguageServer,
   globRegex,
@@ -91,6 +92,15 @@ export interface LspClientOptions {
    * than one per (name, root) of one Workspace.
    */
   readonly folderOf?: (workspace: string) => Promise<string | null>;
+  /**
+   * Whether a server's program may run, asked of main just before each
+   * spawn (`host/program`): why not, or `undefined`.
+   */
+  readonly checkProgram: (
+    server: string,
+    argv: readonly string[],
+    programs: readonly ProgramSetting[],
+  ) => Promise<string | undefined>;
 }
 
 interface Page {
@@ -392,20 +402,49 @@ export class LspClient {
 
   /**
    * The Workspace's settings again (`host/workspaceSettings`, decision 23):
-   * kept for every start from now, and each running server told.
+   * kept for every start from now, and each running server told; with
+   * `restart` (a value taken only on trust is gone), each is started again
+   * on them, as `lsp/restart` does.
    */
-  setWorkspaceSettings(settings: { readonly [key: string]: JsonValue }): void {
+  setWorkspaceSettings(
+    settings: { readonly [key: string]: JsonValue },
+    restart = false,
+  ): void {
     void this.#ready.then(
-      (ready) => {
+      async (ready) => {
         if (this.#disposed) return;
+        const before = programSettingsOf(ready.configuration.workspaceSettings);
         ready.configuration = {
           ...ready.configuration,
           workspaceSettings: settings,
         };
-        for (const server of this.#servers.values()) server.settingsChanged();
+        // A program a server was started on is never changed under it: a
+        // change of one starts each again, asking main for it (`host/program`).
+        if (
+          JSON.stringify(programSettingsOf(settings)) !== JSON.stringify(before)
+        )
+          restart = true;
+        if (!restart) {
+          for (const server of this.#servers.values()) server.settingsChanged();
+          return;
+        }
+        await Promise.all(
+          [...this.#servers.values()].map(async (server) => {
+            await server.stop();
+            if (!this.#disposed) server.start();
+          }),
+        );
       },
       () => undefined,
     );
+  }
+
+  /**
+   * Which folders are trusted changed (`host/recheck`): each running
+   * server's program is asked again, and one now refused is stopped.
+   */
+  recheck(): void {
+    for (const server of this.#servers.values()) void server.recheck();
   }
 
   /** The host is ending: every server is killed now. */
@@ -645,12 +684,14 @@ export class LspClient {
       config,
       root,
       folder: this.#folder(ready) ?? root,
-      workspaceSettings: () => ready.configuration.workspaceSettings ?? {},
+      workspaceSettings: () => ready.configuration.workspaceSettings,
       paths: ready.paths,
       events: this.#events,
       outbound: this.#options.outbound,
       now: this.#options.now,
       env: this.#options.env,
+      checkProgram: (argv, programs) =>
+        this.#options.checkProgram(config.name, argv, programs),
       ...(link === undefined ? {} : { link }),
     });
     this.#servers.set(id, server);

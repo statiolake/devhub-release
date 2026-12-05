@@ -9,6 +9,10 @@
  */
 
 import { execFile } from "node:child_process";
+import {
+	withSecretReader,
+	type SecretLocations,
+} from "../secrets/secretLaunch.js";
 import type { OtherEscalation } from "./events.js";
 
 /** The longest a `quick_text` step may take before it is given up on. */
@@ -20,6 +24,8 @@ export interface QuickProfile {
 	readonly command: string;
 	readonly args: readonly string[];
 	readonly env: Readonly<Record<string, string>>;
+	/** Where its secrets are here (`profileProcess`), read as it starts. */
+	readonly secrets: SecretLocations;
 }
 
 /**
@@ -87,10 +93,14 @@ export function quickAsk(
 		return Promise.reject(
 			new Error(`a ${profile.kind} profile has no one-shot mode`),
 		);
+	const [file, ...argv] = withSecretReader(
+		[profile.command, ...args],
+		profile.secrets,
+	);
 	return new Promise((resolve, reject) => {
 		execFile(
-			profile.command,
-			[...args],
+			file!,
+			argv,
 			{
 				cwd,
 				env: { ...environment, ...profile.env },

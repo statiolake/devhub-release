@@ -46,3 +46,26 @@ describe("a child that leaves its input unread", () => {
 		expect(outcome).toMatchObject({ kind: "closed", code: 0 });
 	});
 });
+
+describe("a child's output as it comes", () => {
+	it("says which stream each piece came on", async () => {
+		const heard: string[] = [];
+		await runChildHere(
+			{
+				file: "/bin/sh",
+				args: ["-c", "printf out; sleep 0.1; printf err >&2"],
+				cwd: undefined,
+				env: { PATH: process.env.PATH },
+				stdin: undefined,
+				stdoutBytes: 4096,
+				stderrBytes: 4096,
+				overflow: "truncate",
+				streamOutput: true,
+			},
+			(chunk, stream) => {
+				heard.push(`${stream}:${Buffer.from(chunk).toString()}`);
+			},
+		).outcome;
+		expect(heard).toEqual(["stdout:out", "stderr:err"]);
+	});
+});

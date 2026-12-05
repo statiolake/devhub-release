@@ -30,7 +30,6 @@
 
 import {
   describePeer,
-  EXTENSION_HOST_PROTOCOL,
   RpcPeer,
   type HostIdentity,
   type HostLogLevel,
@@ -51,6 +50,12 @@ export const STATUS_PING_TIMEOUT_MS = 5_000;
 /** How long `host/configuration` may take: a delivery of a part's extension included. */
 const CONFIGURATION_TIMEOUT_MS = 10 * 60_000;
 
+/**
+ * How long main may take to judge a server's program (`host/program`): it
+ * reads git in the place, a container's included. No answer, no start.
+ */
+const PROGRAM_CHECK_TIMEOUT_MS = 2 * 60_000;
+
 /** Log lines kept for main while its port is not there yet. */
 const EARLY_LOG_LINES = 200;
 
@@ -58,6 +63,8 @@ export interface ExtensionHostOptions {
   readonly roles: readonly HostRole[];
   readonly pid: number;
   readonly node: string;
+  /** The sha256 (hex) of the `host.js` it runs (`HostIdentity.digest`). */
+  readonly digest: string;
   readonly now: () => number;
   /** A line for stderr: where the log goes when main cannot be told. */
   readonly stderr: (line: string) => void;
@@ -103,6 +110,18 @@ export class ExtensionHost {
       now: options.now,
       env: options.env ?? process.env,
       log: (level, text) => this.log(level, text),
+      // Asked just before each server's spawn; no main, no answer, no start.
+      checkProgram: async (server, argv, programs) => {
+        const main = this.#main;
+        if (main === undefined || main.closed)
+          throw new Error("main's port is not there");
+        const { refused } = await main.request(
+          "host/program",
+          { server, argv, programs },
+          PROGRAM_CHECK_TIMEOUT_MS,
+        );
+        return refused ?? undefined;
+      },
       // The UI host's servers are DevHub's, fed by every page (LS14): each
       // is told the folders of the Workspaces it serves, asked of main.
       ...(options.roles.includes("ui")
@@ -121,7 +140,7 @@ export class ExtensionHost {
       roles: [...options.roles],
       pid: options.pid,
       node: options.node,
-      protocol: EXTENSION_HOST_PROTOCOL,
+      digest: options.digest,
     };
   }
 
@@ -172,9 +191,11 @@ export class ExtensionHost {
       rpc.on("host/resume", () => this.#lsp.resume());
       // The UI host's servers again, after an install or an approval (LS14).
       rpc.on("host/servers", ({ servers }) => this.#lsp.reconfigure(servers));
+      // Trust changed: each running server's program asked again.
+      rpc.on("host/recheck", () => this.#lsp.recheck());
       // The Workspace's settings, changed by DevHub (decision 23).
-      rpc.on("host/workspaceSettings", ({ settings }) =>
-        this.#lsp.setWorkspaceSettings(settings),
+      rpc.on("host/workspaceSettings", ({ settings, restart }) =>
+        this.#lsp.setWorkspaceSettings(settings, restart === true),
       );
       rpc.notify("host/hello", this.#identity);
       for (const line of this.#early.splice(0)) rpc.notify("host/log", line);

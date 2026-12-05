@@ -57,7 +57,9 @@ import {
 } from "./escalations.js";
 import { conditionShort } from "./gateConditions.js";
 import { withPriorities } from "./priority.js";
-import { noticesFrom, type TaskNotice } from "./notices.js";
+import { readStandings, type Standing } from "./standing.js";
+import { taskSubject } from "./subject.js";
+import { FOLLOWED_KINDS } from "./sessionNames.js";
 import {
   ESTIMATES,
   Plan,
@@ -203,19 +205,13 @@ export interface Task {
    */
   readonly instruction?: readonly TaskWords[];
   /**
-   * The person's answer to its escalation, for the leader: the loop gives
-   * it to a leader turn about the task, and it is cleared when that turn
-   * took it. The escalation itself closed with the answer.
+   * The person's answers to its escalations and board rows, for the
+   * leader, oldest first: the loop gives the first to a leader turn about
+   * the task and drops it when that turn took it, then the next — none is
+   * ever overwritten by a later one. Each escalation closed with its
+   * answer. Absent: none waits.
    */
-  readonly escalationAnswer?: EscalationAnswer;
-  /**
-   * DevHub's observations about it (`docs/orchestrator.md`, "Events"):
-   * failing checks, unresolved review threads, a workflow's correction.
-   * Each waits until the loop delivered it to the member (`delivered`),
-   * and is kept, delivered, while its condition holds, so a condition that
-   * stands is said once, not on every pass. Pruned when it no longer holds.
-   */
-  readonly events?: readonly TaskEvent[];
+  readonly escalationAnswers?: readonly EscalationAnswer[];
   /**
    * The loop's nag ("Nagging"): sent once for a condition (its
    * fingerprint); the next time it would go with the fingerprint
@@ -231,12 +227,6 @@ export interface Task {
     readonly fingerprint: string;
     readonly at: number;
   };
-  /**
-   * DevHub's notices to the leader about it (`model/notices.ts`,
-   * `docs/orchestrator.md`, "Notices to the leader"): each condition with
-   * its marks and how many leader turns it was given.
-   */
-  readonly notices?: readonly TaskNotice[];
   /**
    * Its last start (the leader's, or the loop's resume) failed: why, and
    * how many in a row. Cleared when an agent of it comes up; the second
@@ -343,24 +333,12 @@ export interface TaskWords {
   readonly pictures?: readonly string[];
 }
 
-/** The person's answer to a task's escalation, for the leader (`Task.escalationAnswer`). */
+/** The person's answer to a task's escalation, for the leader (`Task.escalationAnswers`). */
 export interface EscalationAnswer {
   readonly escalation: number;
   readonly at: number;
   /** The leader turn's subject (`human.answered`), as it was made at the answer. */
   readonly event: Readonly<Record<string, unknown>>;
-}
-
-/** One of DevHub's observations about a task (`Task.events`). */
-export interface TaskEvent {
-  /** The condition it says: `ci_failing <pr>@<head>`, `workflow_check <step>`. */
-  readonly key: string;
-  readonly text: string;
-  readonly at: number;
-  /** A count where more is new (unresolved threads), as recorded. */
-  readonly count?: number;
-  /** When the member took it; absent: waiting to be delivered. */
-  readonly delivered?: number;
 }
 
 /** A start that failed to launch, and why. */
@@ -446,46 +424,19 @@ function waitVerdictFrom(value: unknown): Pick<Task, "waitVerdict"> {
   };
 }
 
-function escalationAnswerFrom(value: unknown): Pick<Task, "escalationAnswer"> {
-  if (
-    !isRecord(value) ||
-    typeof value["escalation"] !== "number" ||
-    typeof value["at"] !== "number" ||
-    !isRecord(value["event"])
-  )
-    return {};
-  return {
-    escalationAnswer: {
-      escalation: value["escalation"],
-      at: value["at"],
-      event: value["event"],
-    },
-  };
-}
-
-function eventsFrom(value: unknown): Pick<Task, "events"> {
+function escalationAnswersFrom(
+  value: unknown,
+): Pick<Task, "escalationAnswers"> {
   if (!Array.isArray(value)) return {};
-  const events = value.flatMap((one): TaskEvent[] =>
+  const answers = value.flatMap((one): EscalationAnswer[] =>
     isRecord(one) &&
-    typeof one["key"] === "string" &&
-    typeof one["text"] === "string" &&
-    typeof one["at"] === "number"
-      ? [
-          {
-            key: one["key"],
-            text: one["text"],
-            at: one["at"],
-            ...(typeof one["count"] === "number"
-              ? { count: one["count"] }
-              : {}),
-            ...(typeof one["delivered"] === "number"
-              ? { delivered: one["delivered"] }
-              : {}),
-          },
-        ]
+    typeof one["escalation"] === "number" &&
+    typeof one["at"] === "number" &&
+    isRecord(one["event"])
+      ? [{ escalation: one["escalation"], at: one["at"], event: one["event"] }]
       : [],
   );
-  return events.length === 0 ? {} : { events };
+  return answers.length === 0 ? {} : { escalationAnswers: answers };
 }
 
 /** A start failure read back; undefined when it does not read. */
@@ -917,10 +868,8 @@ export function completeTask(
   // Its priority goes too: only open tasks hold one.
   const {
     instruction: _instruction,
-    escalationAnswer: _answer,
-    events: _events,
+    escalationAnswers: _answers,
     nag: _nag,
-    notices: _notices,
     startFailure: _failure,
     waitVerdict: _wait,
     pinned: _pinned,
@@ -952,6 +901,262 @@ export interface LiveTaskAgent {
   readonly branch?: string;
   /** The session its CLI runs, when known. */
   readonly session?: string;
+}
+
+/**
+ * Whether the task's agent record `entry` takes `agent` now — the one rule
+ * for who a record is, read by `TaskStore.observe`, the adoption of a GUI
+ * agent (`main/shell/workAgents.ts`), the terminal that holds a task
+ * (`terminalAgentOf`) and the agents followed as a task's
+ * (`liveWorkAgents`): `named`, the agent it names; `continues`, while the
+ * agent it names is not open (`isOpen`), one going on with the session the
+ * record resumes (its last) — never with one of its earlier sessions.
+ */
+export function recordTakes(
+  entry: { readonly agentId: string; readonly sessions: readonly string[] },
+  agent: { readonly id: string; readonly session?: string | undefined },
+  isOpen: (agentId: string) => boolean,
+): "named" | "continues" | undefined {
+  if (entry.agentId === agent.id) return "named";
+  if (
+    agent.session !== undefined &&
+    !isOpen(entry.agentId) &&
+    entry.sessions.at(-1) === agent.session
+  )
+    return "continues";
+  return undefined;
+}
+
+/**
+ * An open agent as presence reads it (`presenceOf`): one roster, built in
+ * one place (`AppController.liveAgents`), for the loop, the terminal a task
+ * holds, the wire and `agent send` alike.
+ */
+export interface PresenceAgent {
+  readonly id: string;
+  readonly presentation: "gui" | "tui";
+  /** Under the orchestrator's management (a GUI agent's Manage). */
+  readonly managed?: boolean;
+  /** Its profile's CLI (`claude`, `codex`, `opencode`, …). */
+  readonly kind?: string;
+  /** The CLI session it runs, as the session-meta keeper knows it. */
+  readonly session?: string;
+}
+
+/**
+ * How the orchestrator follows an open agent: `followed`, a managed GUI
+ * agent of a followed kind (not the orchestrator itself); `terminal`, any
+ * terminal (`turnReadable`: nothing of its turns is read); `unfollowed`,
+ * the rest — a GUI agent not managed, or of a kind not followed.
+ */
+export type Follow = "followed" | "terminal" | "unfollowed";
+
+export function followOf(
+  agent: PresenceAgent,
+  orchestrator: string | undefined,
+): Follow {
+  if (agent.presentation !== "gui") return "terminal";
+  return agent.managed === true &&
+    FOLLOWED_KINDS.has(agent.kind ?? "") &&
+    agent.id !== orchestrator
+    ? "followed"
+    : "unfollowed";
+}
+
+/**
+ * Where a task's agent record stands now, read off the roster alone
+ * (`recordTakes`): `closed`, no open agent is the record's; `open`, the
+ * agent that is — the one it names, or one going on with the session it
+ * resumes — and how it is followed. Derived every time, never kept: no
+ * save, no observe, no restart changes it.
+ */
+export type Presence<A extends PresenceAgent = PresenceAgent> =
+  | { readonly kind: "closed" }
+  | { readonly kind: "open"; readonly agent: A; readonly follow: Follow };
+
+export function presenceOf<A extends PresenceAgent>(
+  record: { readonly agentId: string; readonly sessions: readonly string[] },
+  roster: readonly A[],
+  orchestrator: string | undefined,
+): Presence<A> {
+  const isOpen = (id: string) => roster.some((one) => one.id === id);
+  let continuing: A | undefined;
+  for (const agent of roster) {
+    const takes = recordTakes(record, agent, isOpen);
+    if (takes === "named")
+      return { kind: "open", agent, follow: followOf(agent, orchestrator) };
+    if (takes === "continues") continuing ??= agent;
+  }
+  return continuing === undefined
+    ? { kind: "closed" }
+    : {
+        kind: "open",
+        agent: continuing,
+        follow: followOf(continuing, orchestrator),
+      };
+}
+
+/**
+ * The open task whose agent record takes the agent `agentId` now — the one
+ * answer to "which task is this agent's", read by every reader of a task's
+ * agents (`OrchestratorService`, `TaskStore.taskOfAgent`): a record that
+ * names it (open or not), else one whose presence (`presenceOf`, over
+ * `roster`) is it — an agent going on with the session the record resumes,
+ * the agent the record names not open. A name beats a continuation, in
+ * whichever task either is.
+ */
+export function taskTaking<
+  T extends {
+    readonly done?: unknown;
+    readonly agents: readonly {
+      readonly agentId: string;
+      readonly sessions: readonly string[];
+    }[];
+  },
+>(
+  tasks: readonly T[],
+  agentId: string,
+  roster: readonly PresenceAgent[],
+): T | undefined {
+  const open = tasks.filter((task) => task.done === undefined);
+  return (
+    open.find((task) => task.agents.some((one) => one.agentId === agentId)) ??
+    open.find((task) =>
+      task.agents.some((record) => {
+        const presence = presenceOf(record, roster, undefined);
+        return presence.kind === "open" && presence.agent.id === agentId;
+      }),
+    )
+  );
+}
+
+/**
+ * The agent record of `task` that takes the agent `agentId` now
+ * (`taskTaking`'s rule): the one naming it, else the one whose presence it
+ * is. What a write keyed by the record (direct talk) goes to, before a
+ * save's observe takes the record to the agent.
+ */
+export function recordTaking<
+  R extends { readonly agentId: string; readonly sessions: readonly string[] },
+>(
+  task: { readonly agents: readonly R[] },
+  agentId: string,
+  roster: readonly PresenceAgent[],
+): R | undefined {
+  return (
+    task.agents.find((one) => one.agentId === agentId) ??
+    task.agents.find((record) => {
+      const presence = presenceOf(record, roster, undefined);
+      return presence.kind === "open" && presence.agent.id === agentId;
+    })
+  );
+}
+
+/**
+ * Every open agent of `roster` by the open task that takes it
+ * (`taskTaking`), read once for a whole moment: what `agentsTaken` is for
+ * one task.
+ */
+export function agentsByTask<
+  A extends PresenceAgent,
+  T extends {
+    readonly id: number;
+    readonly done?: unknown;
+    readonly agents: readonly {
+      readonly agentId: string;
+      readonly sessions: readonly string[];
+    }[];
+  },
+>(tasks: readonly T[], roster: readonly A[]): ReadonlyMap<number, A[]> {
+  const out = new Map<number, A[]>();
+  for (const agent of roster) {
+    const task = taskTaking(tasks, agent.id, roster);
+    if (task === undefined) continue;
+    const list = out.get(task.id);
+    if (list === undefined) out.set(task.id, [agent]);
+    else list.push(agent);
+  }
+  return out;
+}
+
+/**
+ * The open agents of `roster` that open task `task` takes now
+ * (`taskTaking`, so an agent is never two tasks'): what a task's turns,
+ * questions and work are read off.
+ */
+export function agentsTaken<
+  A extends PresenceAgent,
+  T extends {
+    readonly id: number;
+    readonly done?: unknown;
+    readonly agents: readonly {
+      readonly agentId: string;
+      readonly sessions: readonly string[];
+    }[];
+  },
+>(task: T, tasks: readonly T[], roster: readonly A[]): A[] {
+  if (task.done !== undefined) return [];
+  return roster.filter(
+    (agent) => taskTaking(tasks, agent.id, roster)?.id === task.id,
+  );
+}
+
+/**
+ * Who holds a task now, by the presence of its records (`presenceOf`):
+ * `terminal`, a terminal is one of its agents (any record, not only the
+ * member: nothing of it is read, so nothing else is true of the task);
+ * else its member's record (`pickTaskAgent`) — `live`, open, followed and
+ * not stopping; `unfollowed`, open and not followed; `resumable`, closed
+ * with a session of a kind that resumes; `unread`, closed while the
+ * roster's sessions are not read yet (a launch, before the first save
+ * reads them: an agent going on with its session would not be seen);
+ * `none`, the rest. `record` is the member's record, its `agentId` the
+ * open agent's when one goes on with its session.
+ */
+export type Holder<A extends PresenceAgent = PresenceAgent> =
+  | { readonly kind: "terminal"; readonly agent: A }
+  | { readonly kind: "live"; readonly agent: A; readonly record: TaskAgent }
+  | {
+      readonly kind: "unfollowed";
+      readonly agent: A;
+      readonly record: TaskAgent;
+    }
+  | { readonly kind: "resumable"; readonly record: TaskAgent }
+  | { readonly kind: "unread"; readonly record: TaskAgent }
+  | { readonly kind: "none" };
+
+export function holderOf<
+  A extends PresenceAgent & { readonly stopping?: boolean },
+>(
+  task: Task,
+  escalations: readonly Escalation[],
+  roster: readonly A[],
+  orchestrator: string | undefined,
+  sessionsRead: boolean,
+): Holder<A> {
+  for (const record of task.agents) {
+    const presence = presenceOf(record, roster, orchestrator);
+    if (presence.kind === "open" && presence.follow === "terminal")
+      return { kind: "terminal", agent: presence.agent };
+  }
+  const picked = pickTaskAgent(task, escalations)?.agent;
+  if (picked === undefined) return { kind: "none" };
+  const presence = presenceOf(picked, roster, orchestrator);
+  if (presence.kind === "open") {
+    const record =
+      presence.agent.id === picked.agentId
+        ? picked
+        : { ...picked, agentId: presence.agent.id };
+    if (presence.follow === "unfollowed")
+      return { kind: "unfollowed", agent: presence.agent, record };
+    return presence.agent.stopping === true
+      ? { kind: "none" }
+      : { kind: "live", agent: presence.agent, record };
+  }
+  if (!sessionsRead) return { kind: "unread", record: picked };
+  if (picked.sessions.length > 0 && FOLLOWED_KINDS.has(picked.kind ?? ""))
+    return { kind: "resumable", record: picked };
+  return { kind: "none" };
 }
 
 /**
@@ -1001,15 +1206,18 @@ export function observedAgent(
 // --- on disk ------------------------------------------------------------------
 
 /**
- * 2: the plan — no stored status, gates and edges beside the tasks. A
- * version-1 file is converted once on load (`model/taskMigration.ts`,
- * `migrateTasksV1`).
+ * 5: what DevHub keeps for the main leader (a gate it took off, the links
+ * it changed) is rows of the ledger, not lists of its own. 4: prompts and
+ * alarms are rows of the ledger to the person, numbered on the board. 3: the ledger beside the tasks (`standings`). 2: the plan — no
+ * stored status, gates and edges beside the tasks. An older file is
+ * converted once on load (`model/taskMigration.ts`, `migrateTasksV1`,
+ * `migrateTasksV2`, `migrateTasksV3`, `migrateTasksV4`).
  */
-export const TASKS_FILE_VERSION = 2;
+export const TASKS_FILE_VERSION = 5;
 
 export interface TasksFile {
   readonly version: typeof TASKS_FILE_VERSION;
-  /** The numbers the next task and the next escalation get. */
+  /** The numbers the next task and the next escalation (or row on the board) get. */
   readonly nextTask: number;
   readonly nextEscalation: number;
   /** The agent assigned to the Orchestrator row, when one is. */
@@ -1030,14 +1238,6 @@ export interface TasksFile {
   readonly edges: readonly PlanEdge[];
   /** The gates deleted as empty, newest last (`withoutEmptyGates`). */
   readonly emptiedGates?: readonly EmptiedGate[];
-  /** Gates DevHub removed that the orchestrator has not been told of yet. */
-  readonly gateNotices?: readonly string[];
-  /**
-   * What the migration to one controlling Issue did (`withOneIssuePerTask`,
-   * the link checks carried out after it), a line each, until the main
-   * leader is told (`links_migrated`).
-   */
-  readonly linkNotices?: readonly string[];
   /**
    * Tasks whose pull requests from before one controlling Issue wait for
    * GitHub to say which belong (`linkCheckOutcome`): carried out, told
@@ -1050,6 +1250,11 @@ export interface TasksFile {
    * (`model/issueDependencies.ts`). Only these cross a removal.
    */
   readonly issueDependencies?: readonly IssuePair[];
+  /**
+   * The ledger (`model/standing.ts`): every condition DevHub tells someone
+   * about, about its subject, with how many times it was said.
+   */
+  readonly standings?: readonly Standing[];
 }
 
 /** A task's pull requests from before one controlling Issue, to be checked against GitHub. */
@@ -1206,10 +1411,10 @@ function taskFrom(value: unknown, index: number): Task {
     // run queue's and reminder's, dropped on load).
     ...(isRecord(done) ? {} : startFailureFrom(value["startFailure"])),
     ...(isRecord(done) ? {} : wordsFrom(value["instruction"])),
-    ...(isRecord(done) ? {} : escalationAnswerFrom(value["escalationAnswer"])),
-    ...(isRecord(done) ? {} : eventsFrom(value["events"])),
+    ...(isRecord(done)
+      ? {}
+      : escalationAnswersFrom(value["escalationAnswers"])),
     // `nag` is not read back: a restart resets it (`Task.nag`).
-    ...(isRecord(done) ? {} : noticesOf(value["notices"])),
     ...(isRecord(done) ? {} : waitVerdictFrom(value["waitVerdict"])),
     ...(!isRecord(done) && value["pinned"] === true
       ? { pinned: true as const }
@@ -1252,10 +1457,17 @@ function approvalsFrom(value: unknown): { approvals?: Task["approvals"] } {
   return Object.keys(approvals).length === 0 ? {} : { approvals };
 }
 
-/** A task's `notices`, read back (`noticesFrom`); none: absent. */
-function noticesOf(value: unknown): { notices?: readonly TaskNotice[] } {
-  const notices = noticesFrom(value);
-  return notices.length === 0 ? {} : { notices };
+/**
+ * The stored rows of the ledger in a tasks file (`value`, as parsed) that
+ * do not read (`readStandings`): one line each, for the load to say —
+ * left out, never in silence.
+ */
+export function unreadStandings(value: unknown): readonly string[] {
+  if (!isRecord(value)) return [];
+  return readStandings(value["standings"]).unread.map(
+    (one) =>
+      `a stored row of the ledger does not read and was left out: ${JSON.stringify(one)}`,
+  );
 }
 
 function nextNumber(value: unknown, highest: number): number {
@@ -1317,8 +1529,6 @@ export function tasksFromJson(value: unknown): TasksFile {
   const agentsOf = new Map(tasks.map((one) => [one.id, one.agents]));
   const escalations = rawEscalations.flatMap((one: unknown, at: number) => {
     const read = escalationFrom(one, `escalation ${String(at + 1)}`);
-    // A rule kind once held for the leader: a notice now, dropped.
-    if (read === undefined) return [];
     if (read.agentId !== undefined) return [read];
     // Kept from before the contact agent: the task's most recently active.
     const agent = latestAgentOf(agentsOf.get(read.taskId) ?? []);
@@ -1382,23 +1592,6 @@ export function tasksFromJson(value: unknown): TasksFile {
       return emptied.length === 0 ? {} : { emptiedGates: emptied };
     })(),
     ...(() => {
-      const raw = value["gateNotices"];
-      const notices = Array.isArray(raw)
-        ? raw.filter((one): one is string => typeof one === "string")
-        : [];
-      return notices.length === 0 ? {} : { gateNotices: notices };
-    })(),
-    ...(() => {
-      // `issueSplits`: the split's lines from before, not yet told.
-      const lines = [value["linkNotices"], value["issueSplits"]].flatMap(
-        (raw) =>
-          Array.isArray(raw)
-            ? raw.filter((one): one is string => typeof one === "string")
-            : [],
-      );
-      return lines.length === 0 ? {} : { linkNotices: lines };
-    })(),
-    ...(() => {
       const raw = value["linkChecks"];
       const checks = Array.isArray(raw)
         ? raw.flatMap((one: unknown): LinkCheck[] =>
@@ -1435,6 +1628,18 @@ export function tasksFromJson(value: unknown): TasksFile {
           )
         : [];
       return pairs.length === 0 ? {} : { issueDependencies: pairs };
+    })(),
+    ...(() => {
+      // A row about a task that is not open is gone with it.
+      const open = new Set(
+        tasks
+          .filter((one) => one.done === undefined)
+          .map((one) => taskSubject(one.id)),
+      );
+      const standings = readStandings(value["standings"]).standings.filter(
+        (one) => !one.subject.startsWith("task ") || open.has(one.subject),
+      );
+      return standings.length === 0 ? {} : { standings };
     })(),
   };
   // Kept from when a met gate stayed in the plan: deleted now, its record

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { errorWireAt, NamedFailure, withSummary } from "../../model/wire.js";
-import { unreachableFailure } from "../runtime/ssh.js";
+import { signInFailure, unreachableFailure } from "../runtime/ssh.js";
 import {
 	CloseTimeout,
 	sessionsLeftRunning,
@@ -65,6 +65,17 @@ describe("a close whose machine does not answer", () => {
 		// and closes exactly these (`sessionSweep.ts`).
 		expect(said).toContain("tmux");
 		expect(said).toMatch(/next time it can reach it/u);
+	});
+
+	it("continues past a machine DevHub stopped connecting to until it is signed in again", () => {
+		// No session there is stopped by asking again while the sign-in stands.
+		expect(
+			sessionsLeftRunning(
+				"agents",
+				"ssh:build-box.example.com",
+				signInFailure("build-box.example.com", "the person cancelled it"),
+			),
+		).toBe("Agent sessions on ssh:build-box.example.com");
 	});
 
 	it("does not continue past a machine that answered and refused", () => {

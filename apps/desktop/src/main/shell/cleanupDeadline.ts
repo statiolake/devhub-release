@@ -114,7 +114,17 @@ export function sessionsLeftRunning(
 ): string | undefined {
 	if (step !== "agents" && step !== "terminal") return undefined;
 	if (!(error instanceof NamedFailure)) return undefined;
-	if (error.wire.code !== "workspace_unavailable") return undefined;
+	// A machine DevHub cannot reach (`unreachableFailure`), cannot log into,
+	// or stopped connecting to until it is signed in again: none of them
+	// stops a session there, however often it is asked.
+	switch (error.wire.code) {
+		case "workspace_unavailable":
+		case "machine_unavailable":
+		case "machine_sign_in_failed":
+			break;
+		default:
+			return undefined;
+	}
 	return `${step === "agents" ? "Agent" : "terminal"} sessions on ${machine}`;
 }
 

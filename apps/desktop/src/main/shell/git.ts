@@ -130,7 +130,7 @@ const MAX_STDOUT_BYTES = 4 * 1024 * 1024;
  * opposite reason, and the two live apart so that neither can be changed by
  * somebody tidying the other.
  */
-const GIT_LIMITS = {
+export const GIT_LIMITS = {
 	stdoutBytes: MAX_STDOUT_BYTES,
 	stderrBytes: MAX_STDERR_BYTES,
 	overflow: { kind: "truncate" },
@@ -142,16 +142,45 @@ const GIT_LIMITS = {
  * Arguments are passed as a list and never through a shell, so a branch name
  * with a space, a quote or a semicolon in it is a branch name.
  */
+/**
+ * What says to git where its repository is, not where it runs
+ * (`git help environment`): one in DevHub's own environment (DevHub run
+ * from a git hook, a shell in a repository with `GIT_DIR` set) would make
+ * every git DevHub runs read that repository instead of the folder it runs
+ * in — trust (`folderIdentity.ts`) included. A caller that means one says it
+ * (`addedEnvironment`).
+ */
+const REPOSITORY_LOCATING = [
+	"GIT_DIR",
+	"GIT_WORK_TREE",
+	"GIT_COMMON_DIR",
+	"GIT_INDEX_FILE",
+	"GIT_OBJECT_DIRECTORY",
+	"GIT_ALTERNATE_OBJECT_DIRECTORIES",
+	"GIT_NAMESPACE",
+	"GIT_CEILING_DIRECTORIES",
+	"GIT_DISCOVERY_ACROSS_FILESYSTEM",
+	"GIT_PREFIX",
+] as const;
+
+/** The environment `command`'s git runs in: its machine's, without `REPOSITORY_LOCATING`, then what it adds. */
+export async function gitEnvironment(
+	command: GitCommand,
+): Promise<Record<string, string>> {
+	const env: Record<string, string> = {
+		...(await command.runtime.environment()),
+	};
+	for (const name of REPOSITORY_LOCATING) delete env[name];
+	return { ...env, ...command.addedEnvironment };
+}
+
 export async function runGit(
 	command: GitCommand,
 	args: readonly string[],
 	options: GitRunOptions = {},
 ): Promise<string> {
 	const timeoutMs = options.timeoutMs ?? LOCAL_TIMEOUT_MS;
-	const env = {
-		...(await command.runtime.environment()),
-		...command.addedEnvironment,
-	};
+	const env = await gitEnvironment(command);
 	let answer;
 	try {
 		answer = await command.runtime.exec({

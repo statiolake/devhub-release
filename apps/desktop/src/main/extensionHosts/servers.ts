@@ -50,7 +50,7 @@ export async function languageServersWire(
 						// What it is told is the settings tree's (decision 24):
 						// a settings server has no defaults of its own.
 						settings: {},
-						initOptions: server.initOptions,
+						initOptions: {},
 						...(server.initOptionsSection === undefined
 							? {}
 							: { initOptionsSection: server.initOptionsSection }),
@@ -96,7 +96,8 @@ export async function partServersWire(
 	packages?: SettingsPackages,
 ): Promise<LspServerConfigWire[]> {
 	const names = new Set(taken);
-	const root = place.paths.toToolchain(folder) ?? folder;
+	// The folder as the place names it: none when it is not mounted there.
+	const root = place.paths.toToolchain(folder);
 	const out: LspServerConfigWire[] = [];
 	for (const extension of source.config().extensions) {
 		const declared = (["machine", "toolchain"] as const).flatMap((role) => {
@@ -122,8 +123,19 @@ export async function partServersWire(
 				);
 				continue;
 			}
+			if (
+				root === undefined &&
+				server.command.some((word) => word.includes("${root}"))
+			) {
+				log(
+					`the server ${server.id} of ${extension.repository} is not run${place.where}: its \${root} names the Workspace's folder, ${folder}, which is not mounted there`,
+				);
+				continue;
+			}
 			const resolve = (word: string): string =>
-				word.replaceAll("${extension}", directory).replaceAll("${root}", root);
+				word
+					.replaceAll("${extension}", directory)
+					.replaceAll("${root}", root ?? "");
 			const variables: OptionVariables = {
 				devhubVersion,
 				extensionVersion: extension.manifest.version,
@@ -148,7 +160,7 @@ export async function partServersWire(
 						rootMarkers: [],
 						rootRequired: false,
 						disable: [],
-						initOptions: {},
+						personOnly: server.personOnly,
 						...(server.initOptionsSection === undefined
 							? {}
 							: { initOptionsSection: server.initOptionsSection }),
@@ -158,8 +170,18 @@ export async function partServersWire(
 				);
 				// The manifest's options are JSON (a `null` a TOML table cannot
 				// hold), so they go on the wire, not through the settings' shape.
+				// Its arguments follow the words the package put first.
+				const first = wire.command.length - server.command.length;
+				const rooted = rootedWords(server.command).filter((at) => at > 0);
+				const own = extensionWords(server.command.slice(1), resolve);
 				out.push({
 					...wire,
+					...(rooted.length === 0 || wire.unavailable !== undefined
+						? {}
+						: { rooted: rooted.map((at) => first + at) }),
+					...(own.length === 0 || wire.unavailable !== undefined
+						? {}
+						: { extensionWords: own }),
 					settings: filledTable(server.settings, variables),
 					initOptions: filledTable(server.initializationOptions, variables),
 				});
@@ -244,6 +266,34 @@ export async function uiServersWire(
 	return out;
 }
 
+/**
+ * Which words of a part's declared command name `${root}`: the Workspace's
+ * folder, whose programs main judges at the spawn (`rooted`).
+ */
+function rootedWords(command: readonly string[]): number[] {
+	return command.flatMap((word, at) => (word.includes("${root}") ? [at] : []));
+}
+
+/**
+ * The words of a part's declared command that name a file of its
+ * delivered extension (`${extension}` or `${extension}/…`, and no
+ * `${root}`, and none climbing out with `..`), as `resolve` makes them:
+ * DevHub's own (`extensionWords`).
+ */
+function extensionWords(
+	command: readonly string[],
+	resolve: (word: string) => string,
+): string[] {
+	return command
+		.filter(
+			(word) =>
+				(word === "${extension}" || word.startsWith("${extension}/")) &&
+				!word.includes("${root}") &&
+				!word.split("/").includes(".."),
+		)
+		.map(resolve);
+}
+
 /** The Node a command's `${node}` names, asked only when it names one. */
 async function nodeFor(
 	command: readonly string[],
@@ -289,6 +339,8 @@ function serverWire(
 	variables: OptionVariables,
 ): LspServerConfigWire {
 	const resolved = node.kind === "resolved" ? node : undefined;
+	const rooted = rootedWords(server.command);
+	const own = extensionWords(server.command, resolve);
 	return {
 		name: server.id,
 		source: { kind: "part", extension: repository },
@@ -308,6 +360,13 @@ function serverWire(
 		...(server.initOptionsSection === undefined
 			? {}
 			: { initOptionsSection: server.initOptionsSection }),
+		// DevHub's own Node, delivered by it: judged at the spawn only for
+		// being in the Workspace's folder.
+		...(resolved !== undefined && server.command[0] === "${node}"
+			? { delivered: 1 }
+			: {}),
+		...(rooted.length === 0 ? {} : { rooted }),
+		...(own.length === 0 ? {} : { extensionWords: own }),
 		...(resolved === undefined || Object.keys(resolved.environment).length === 0
 			? {}
 			: { env: { ...resolved.environment } }),

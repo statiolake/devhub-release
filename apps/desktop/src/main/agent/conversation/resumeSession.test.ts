@@ -96,9 +96,12 @@ describe("/resume through a real host", () => {
 			args: [FAKE_AGENT],
 			env: new Map<string, string>(),
 		} as const;
-		const command = hostSessionCommand(directory, guiAgentCli(profile));
+		const command = hostSessionCommand(
+			directory,
+			guiAgentCli(profile, { env: {} }),
+		);
 		const hosted = (link: HostLink) =>
-			hostOn(link, (session) => guiAgentCli(profile, session));
+			hostOn(link, (session) => guiAgentCli(profile, { env: {} }, session));
 		spawnHostGroup(command.file, command.args, {
 			env: {
 				...process.env,

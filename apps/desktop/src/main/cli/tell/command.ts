@@ -31,10 +31,10 @@ import {
 	type GateCondition,
 } from "../../../model/gateConditions.js";
 import {
-	ESCALATION_KINDS,
+	BOARD_KINDS,
 	MEMBER_KINDS,
 	isMemberKind,
-	type EscalationKind,
+	type BoardKind,
 	type MemberKind,
 } from "../../../model/escalations.js";
 import { decoyAnswer, type DecoyName } from "../../../model/decoys.js";
@@ -131,8 +131,17 @@ export type TellCommand =
 			/** `--member`, `--terminal`, `--browser`: that on-demand skill beside /devhub. */
 			readonly name?: "devhub-member" | "devhub-terminal" | "devhub-browser";
 	  }
-	/** `settings check [--file PATH]`: load a settings file through DevHub's parser. */
-	| { readonly verb: "settings-check"; readonly file?: string }
+	/**
+	 * `settings check [--file PATH [--as NAME] | --workspace W]`: what DevHub
+	 * would make of its settings files, read as it reads them.
+	 */
+	| {
+			readonly verb: "settings-check";
+			readonly file?: string;
+			/** Which settings file `file` is, by that file's name, when its own name does not say. */
+			readonly as?: string;
+			readonly workspace?: string;
+	  }
 	| { readonly verb: "workspaces" }
 	| {
 			readonly verb: "workspace-open";
@@ -164,12 +173,8 @@ export type TellCommand =
 	  }
 	/** One Workspace with its Issue, pull request, review and CI facts. */
 	| { readonly verb: "workspace-status"; readonly workspace: string }
-	/** `workspace manage` / `workspace unmanage`: the orchestrator's managed flag. */
-	| {
-			readonly verb: "workspace-manage";
-			readonly workspace: string;
-			readonly managed: boolean;
-	  }
+	/** `workspace manage`: under the orchestrator's management. */
+	| { readonly verb: "workspace-manage"; readonly workspace: string }
 	| {
 			readonly verb: "agents";
 			readonly workspace?: string;
@@ -221,10 +226,9 @@ export type TellCommand =
 			readonly worktreeName?: string;
 	  }
 	| {
-			/** `agent manage` / `agent unmanage`: the orchestrator's managed flag. */
+			/** `agent manage`: under the orchestrator's management. */
 			readonly verb: "agent-manage";
 			readonly agent: string;
-			readonly managed: boolean;
 	  }
 	| {
 			readonly verb: "issue-assign";
@@ -569,7 +573,7 @@ export type TellCommand =
 			readonly state?: "screening" | "open";
 			readonly task?: number;
 			/** `--kind proceed`: of that kind. */
-			readonly kind?: EscalationKind;
+			readonly kind?: BoardKind;
 			/** `--cause gate.check`: raised in that kind of delivery (every state). */
 			readonly cause?: string;
 	  }
@@ -799,18 +803,23 @@ usage: devhub --tell [--json] [--as <name>] <subcommand> [arguments]
                                    (domain knowledge only) (for an
                                    orchestrator DevHub did not start)
   skill --config                   the /devhub-config skill (SKILL.md): every
-                                   settings.toml key, the retired ones, and
-                                   how to check an edit
+                                   settings.toml key, those refused by
+                                   name, and how to check an edit
   skill --member | --terminal | --browser
                                    the on-demand skills beside /devhub: a
                                    member's work (escalations, completion
                                    reports), your terminal (tmux), DevHub's
                                    browser
-  settings check [--file PATH]     load DevHub's settings file (or PATH, read
-                                   on DevHub's machine) through DevHub's own
-                                   parser: OK, or the refusal (code, key,
-                                   line), and any retired keys. Exits
-                                   non-zero when it would be refused
+  settings check [--file PATH [--as NAME] | --workspace W]
+                                   read DevHub's settings.toml and the
+                                   settings tree's file beside it as DevHub
+                                   reads them (and W's own files of the
+                                   tree; or PATH alone, read on DevHub's
+                                   machine, as the file its name or NAME
+                                   says, e.g. --as settings.toml): OK, or what would
+                                   be refused (code, key, line) and what
+                                   would not be taken. Exits non-zero when
+                                   anything would be refused or not taken
 
 Commands that start or create something take every choice as an argument:
 the flags marked (required) have no default, so what you get never depends
@@ -847,11 +856,11 @@ workspaces
                                    Without --worktree, <path> itself:
                                    nothing here reads a setting
   workspace manage <w>             put a workspace under the orchestrator's
-  workspace unmanage <w>           management (the Sidebar draws it under the
-                                   Orchestrator row), or take it and its
-                                   agents out. A folder the orchestrator opens
-                                   for its work, and one an agent is put under
-                                   management in, is managed already
+                                   management (the Sidebar draws it under the
+                                   Orchestrator row). A folder the
+                                   orchestrator opens for its work, and one an
+                                   agent is put under management in, is
+                                   managed already
   workspace close <w> [--worktree keep|remove] [--agents stop]
                       [--terminals close] [--discard-unsaved]
                                    Close Workspace, as the window does. Each
@@ -911,7 +920,10 @@ agents
                                    refused there (and for issue assign and
                                    DevHub's queued starts; agent resume goes
                                    on in the GUI). --task binds
-                                   it to that task from the start.
+                                   it to that task from the start, and
+                                   takes --managed: --unmanaged --task is
+                                   refused (an agent on a task is the
+                                   orchestrator's).
                                    From the orchestrator's side: a task
                                    that links an Issue is refused here (use
                                    issue assign <url> --task T --name <n>,
@@ -929,9 +941,10 @@ agents
                                    id, passed through); kept across restarts
                                    and resumes, shown in 'agents'
   agent manage <a>                 put an agent under the orchestrator's
-  agent unmanage <a>               management, or take it out (kept across
-                                   restarts and resumes; shown in 'agents',
-                                   'agent status' and the row)
+                                   management (kept across restarts and
+                                   resumes; shown in 'agents', 'agent status'
+                                   and the row); a GUI agent only: a terminal
+                                   is refused
   agent rename <a> <name>          the row menu's Rename...: the name the
   agent rename <a> --clear         Sidebar, the pane and the resume lists
                                    show (--clear: back to DevHub's label)
@@ -1424,9 +1437,9 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    leader's (--replaces the member's)
   escalation reraise <id> [--body <text>|-] [--title <t>] [--kind <k>]
                                    raise a withdrawn escalation again (the
-                                   hour, the task moved, a DevHub bug, sent
-                                   back): its kind, title, body, links and
-                                   attachments kept
+                                   hour, the task moved, the leader's DevHub
+                                   bug, sent back): its kind, title, body,
+                                   links and attachments kept
   escalation show <id> [--body]    the question (--body: Markdown only)
   escalation list [--state screening|open] [--task <t>] [--kind <k>]
                 [--cause <kind>]
@@ -1435,7 +1448,7 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    screening turn, on no board yet) unless
                                    --state; --kind: proceed,
                                    blocked_by_mechanism, devhub_bug, done,
-                                   permission, member_question, no_profile;
+                                   permission, member_question;
                                    --cause: raised in that kind of delivery
                                    (gate.check, timer.review_plan, router,
                                    unknown …); each shows 起票のきっかけ
@@ -1659,6 +1672,20 @@ function presentation(flags: Flags): "gui" | "tui" | undefined {
 	return gui ? "gui" : tui ? "tui" : undefined;
 }
 
+/**
+ * `--managed` / `--unmanaged` beside `--task`: an agent on a task is the
+ * orchestrator's (nothing takes one out again), so `--unmanaged --task` is
+ * refused at the entry.
+ */
+function managedOnTask(flags: Flags): boolean | undefined {
+	const managed = managedFlag(flags);
+	if (managed === false && flags.values.has("--task"))
+		throw new Refusal(
+			"--unmanaged with --task: to put it on a task, use --managed; to keep it the person's, drop --task.",
+		);
+	return managed;
+}
+
 /** `--managed` / `--unmanaged`: true, false, or undefined when neither is given. */
 function managedFlag(flags: Flags): boolean | undefined {
 	const managed = flags.switches.has("--managed");
@@ -1825,13 +1852,31 @@ function parseVerb(args: readonly string[]): TellCommand {
 		}
 		case "settings": {
 			if (sub !== "check")
-				throw new Refusal("usage: settings check [--file PATH].");
-			const flags = readFlags(rest, { values: ["--file"], switches: [] });
+				throw new Refusal(
+					"usage: settings check [--file PATH [--as NAME] | --workspace W].",
+				);
+			const flags = readFlags(rest, {
+				values: ["--file", "--as", "--workspace"],
+				switches: [],
+			});
 			positionals(flags, []);
 			const file = one(flags, "--file");
-			return file === undefined
-				? { verb: "settings-check" }
-				: { verb: "settings-check", file };
+			const workspace = one(flags, "--workspace");
+			const as = one(flags, "--as");
+			if (as !== undefined && file === undefined)
+				throw new Refusal(
+					"settings check --as says which file --file is; give --file too.",
+				);
+			if (file !== undefined && workspace !== undefined)
+				throw new Refusal(
+					"settings check takes --file or --workspace, not both: --file reads that one file.",
+				);
+			return {
+				verb: "settings-check",
+				...(file === undefined ? {} : { file }),
+				...(as === undefined ? {} : { as }),
+				...(workspace === undefined ? {} : { workspace }),
+			};
 		}
 		case "workspace": {
 			if (sub === "status") {
@@ -1839,18 +1884,12 @@ function parseVerb(args: readonly string[]): TellCommand {
 				return { verb: "workspace-status", workspace: workspace! };
 			}
 			if (sub === "close") return parseWorkspaceClose(rest);
-			if (sub === "manage" || sub === "unmanage") {
+			if (sub === "manage") {
 				const [workspace] = positionals(readFlags(rest, NO_FLAGS), ["<w>"]);
-				return {
-					verb: "workspace-manage",
-					workspace: workspace!,
-					managed: sub === "manage",
-				};
+				return { verb: "workspace-manage", workspace: workspace! };
 			}
 			if (sub !== "open")
-				throw new Refusal(
-					"workspace takes: open, close, status, manage, unmanage.",
-				);
+				throw new Refusal("workspace takes: open, close, status, manage.");
 			const flags = readFlags(rest, {
 				values: ["--worktree", "--worktree-name"],
 				switches: [],
@@ -1963,7 +2002,7 @@ function parseVerb(args: readonly string[]): TellCommand {
 				presentation: presentation(flags),
 				meta: metaPairs(flags),
 				name: one(flags, "--name"),
-				managed: managedFlag(flags),
+				managed: managedOnTask(flags),
 				task: taskFlag(flags),
 				model: modelFlag(flags),
 			};
@@ -2654,7 +2693,7 @@ function parseEscalation(
 			positionals(flags, []);
 			if (flags.values.has("--class"))
 				throw new Refusal(
-					"--class is gone: an escalation is its kind (--kind proceed|blocked_by_mechanism|devhub_bug|done|permission|member_question|no_profile).",
+					"--class is gone: an escalation is its kind (--kind proceed|blocked_by_mechanism|devhub_bug|done|permission|member_question).",
 				);
 			const closedState = one(flags, "--state");
 			if (closedState === "answered" || closedState === "withdrawn")
@@ -2670,14 +2709,14 @@ function parseEscalation(
 				...defined({
 					cause: one(flags, "--cause"),
 					state: oneOf(flags, "--state", ["screening", "open"] as const),
-					kind: oneOf(flags, "--kind", ESCALATION_KINDS),
+					kind: oneOf(flags, "--kind", BOARD_KINDS),
 					task: taskFlag(flags),
 				}),
 			};
 		}
 		case "recheck":
 			throw new Refusal(
-				"escalation recheck is gone: DevHub withdraws an escalation open for an hour itself, whatever its kind, and the task goes back through the loop. Still stuck: raise it again (escalation reraise ID) with what has changed.",
+				"escalation recheck is gone: DevHub withdraws a report when its premise moves (its task delivered to its member again, its workflow step changed, the task closed) or once it is an hour old, and tells whoever raised it to look again. Withdrawn and still stuck: raise it again (escalation reraise ID) with what has changed.",
 			);
 		case "withdraw": {
 			const flags = readFlags(rest, { values: ["--note"], switches: [] });
@@ -3388,7 +3427,7 @@ function parseAgent(
 					prompt: one(flags, "--prompt"),
 					presentation: presentation(flags),
 					meta: metaPairs(flags),
-					managed: managedFlag(flags),
+					managed: managedOnTask(flags),
 					task: taskFlag(flags),
 					model: modelFlag(flags),
 					branch: one(flags, "--branch"),
@@ -3400,10 +3439,9 @@ function parseAgent(
 			throw new Refusal(
 				"agent keep is gone: bind the agent to a task (task bind T A) and park the task (task status T waiting --note <what it waits for>).",
 			);
-		case "manage":
-		case "unmanage": {
+		case "manage": {
 			const [agent] = positionals(readFlags(rest, NO_FLAGS), ["<agent>"]);
-			return { verb: "agent-manage", agent: agent!, managed: sub === "manage" };
+			return { verb: "agent-manage", agent: agent! };
 		}
 		case "rename": {
 			const flags = readFlags(rest, { values: [], switches: ["--clear"] });
@@ -3638,7 +3676,7 @@ function parseAgent(
 		}
 		default:
 			throw new Refusal(
-				"agent takes: new, read, send, interrupt, requests, answer, wait, status, stop, restart, resume, rename, meta, manage, unmanage, keep; wait-background (a decoy: never wait on background work).",
+				"agent takes: new, read, send, interrupt, requests, answer, wait, status, stop, restart, resume, rename, meta, manage, keep; wait-background (a decoy: never wait on background work).",
 			);
 	}
 }

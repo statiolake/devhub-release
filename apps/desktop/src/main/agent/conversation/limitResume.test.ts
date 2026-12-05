@@ -47,6 +47,7 @@ function turnEnd(id: string, resetsAt: number | undefined): ConversationEvent {
 			usage: undefined,
 			durationMs: undefined,
 			limit: { resetsAt },
+			answers: [],
 		},
 	};
 }

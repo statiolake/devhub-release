@@ -50,9 +50,9 @@
 # How a run is made short (the heavy suites are run one at a time on this
 # machine, under a lock the agents share, so a run uses every core it has):
 # - The stages that only read the sources (fmt, lint, typecheck, scripts,
-#   cli) run side by side; then the Electron suites and the app side by side,
-#   after the build and the binaries they share are made once; then vitest.
-#   DEVHUB_TEST_SERIAL=1 runs one stage at a time instead.
+#   cli) run side by side, and then the suites (vitest, pty, app) do, after
+#   the build and the binaries they share are made once. DEVHUB_TEST_SERIAL=1
+#   runs one stage at a time instead.
 # - vitest runs as several processes (DEVHUB_TEST_WORKERS, by default one
 #   per CPU as far as free memory allows; about 0.9 GB each), each a share of
 #   the files balanced by how long each took last time
@@ -880,11 +880,11 @@ run_together() {
 	fi
 }
 
-# The stages run in steps: provision; the checks that read the sources (fmt,
-# lint, typecheck, scripts, cli) side by side; once what the suites run (the
-# build, the binaries, the test user) is made, the Electron suites and the
-# app side by side; then vitest. DEVHUB_TEST_SERIAL=1 runs every stage on its
-# own, one after another.
+# The stages run in three steps: provision; the checks that read the sources
+# (fmt, lint, typecheck, scripts, cli) side by side; then the suites (vitest,
+# the Electron suites, the app) side by side, after what they all run (the
+# build, the binaries, the test user) is made once. DEVHUB_TEST_SERIAL=1 runs
+# every stage on its own, one after another.
 in_stages() {
 	local stage wanted
 	for wanted in "$@"; do
@@ -910,14 +910,7 @@ else
 		} >"$LOG_DIR/prepare.log" 2>&1
 		if [ "$PREPARED" = 1 ]; then
 			grep -E 'up to date|as they were' "$LOG_DIR/prepare.log"
-			# The Electron suites and the app side by side, then vitest on every
-			# core: beside vitest's saturated CPU the browser suite's timing
-			# fails (a fixed sleep before its cursor checks; a script's goto on
-			# a new tab that can return on the blank page's load).
-			electron=()
-			while read -r stage; do [ -n "$stage" ] && electron+=("$stage"); done < <(in_stages pty app)
-			[ ${#electron[@]} -gt 0 ] && run_together "${electron[@]}"
-			[ -n "$(in_stages vitest)" ] && run_stage vitest stage_vitest
+			run_together "${suites[@]}"
 		else
 			cat "$LOG_DIR/prepare.log"
 			RESULTS+=("$(printf '%-10s  FAIL  %4ds  %s' prepare 0 "the build or the binaries the suites run")")

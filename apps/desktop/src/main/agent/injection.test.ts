@@ -9,6 +9,8 @@
 import { describe, expect, it } from "vitest";
 import {
 	AgentInjectionQueue,
+	type AgentInjectionIntent,
+	type DeliveryResult,
 	IDLE_READINGS_BEFORE_SEND,
 	IDLE_SETTLE_MS,
 	statusAfterSend,
@@ -128,6 +130,21 @@ describe("the Agent injection queue", () => {
 		});
 	});
 
+	it("hands over the same words again after a write that failed", () => {
+		const queue = new AgentInjectionQueue();
+		queue.queue(AGENT, confirmed("go on"));
+		const rounds = new Rounds(queue);
+		const due = () =>
+			Array.from({ length: ENOUGH }, () => {
+				rounds.now += 300;
+				return queue.due(AGENT, "idle", rounds.now);
+			}).find((one) => one !== undefined);
+		const first = due();
+		expect(first?.text).toBe("go on");
+		queue.failed(AGENT, "the host link broke");
+		expect(due()).toEqual(first);
+	});
+
 	it("keeps an ordinary intent waiting through a running turn", () => {
 		const queue = new AgentInjectionQueue();
 		queue.queue(AGENT, {
@@ -236,7 +253,7 @@ describe("the Agent injection queue", () => {
 		const rounds = new Rounds(queue);
 		queue.queue(AGENT, confirmed("do the thing"));
 		rounds.step("idle", ENOUGH);
-		queue.sent(AGENT);
+		queue.sent(AGENT, "written");
 		expect(rounds.step("idle", 30).every((o) => o === undefined)).toBe(true);
 	});
 
@@ -247,7 +264,7 @@ describe("the Agent injection queue", () => {
 		queue.queue(AGENT, confirmed("first", "one"));
 		queue.queue(AGENT, confirmed("second", "two"));
 		rounds.step("idle", ENOUGH);
-		queue.sent(AGENT);
+		queue.sent(AGENT, "written");
 		expect(rounds.step("idle").at(-1)).toBeUndefined();
 		expect(rounds.step("idle", ENOUGH).some((o) => o === "second")).toBe(true);
 	});
@@ -372,7 +389,7 @@ describe("the Agent injection queue", () => {
 		const rounds = new Rounds(queue);
 		queue.queue(AGENT, confirmed("do the thing"));
 		rounds.step("idle", ENOUGH);
-		queue.sent(AGENT);
+		queue.sent(AGENT, "written");
 		expect(queue.state(AGENT, "idle").lastResult).toEqual({ kind: "sent" });
 	});
 
@@ -403,6 +420,69 @@ describe("the Agent injection queue", () => {
 		]);
 		expect(queue.confirm(AGENT, "intent-1", "too late")).toBe(false);
 		expect(queue.cancel(AGENT, "intent-1")).toBe(false);
+	});
+});
+
+describe("what became of a message", () => {
+	function told(): {
+		queue: AgentInjectionQueue;
+		results: DeliveryResult[];
+		sent: boolean[];
+		intent: (text: string, id: string) => AgentInjectionIntent;
+	} {
+		const queue = new AgentInjectionQueue();
+		const results: DeliveryResult[] = [];
+		const sent: boolean[] = [];
+		return {
+			queue,
+			results,
+			sent,
+			intent: (text, id) => ({
+				...confirmed(text, id),
+				settled: (went) => sent.push(went),
+				delivered: (result) => results.push(result),
+			}),
+		};
+	}
+
+	it("says it was written into a conversation, or typed into a terminal", () => {
+		const { queue, results, sent, intent } = told();
+		const rounds = new Rounds(queue);
+		queue.queue(AGENT, intent("first", "one"));
+		queue.queue(AGENT, intent("second", "two"));
+		rounds.step("idle", ENOUGH);
+		queue.sent(AGENT, "written");
+		rounds.step("idle", ENOUGH);
+		queue.sent(AGENT, "terminal");
+		expect(results).toEqual([{ kind: "written" }, { kind: "terminal" }]);
+		expect(sent).toEqual([true, true]);
+	});
+
+	it("says one cancelled, or left when its Agent ended, never went", () => {
+		const { queue, results, sent, intent } = told();
+		queue.queue(AGENT, { ...intent("draft", "one"), state: "pending-review" });
+		queue.cancel(AGENT, "one");
+		queue.queue(AGENT, intent("later", "two"));
+		queue.forget(AGENT);
+		expect(results).toEqual([{ kind: "failed" }, { kind: "failed" }]);
+		expect(sent).toEqual([false, false]);
+	});
+
+	it("keeps who is told through the person's confirmation", () => {
+		const { queue, results, intent } = told();
+		const rounds = new Rounds(queue);
+		queue.queue(AGENT, { ...intent("draft", "one"), state: "pending-review" });
+		queue.confirm(AGENT, "one", "agreed");
+		rounds.step("idle", ENOUGH);
+		queue.sent(AGENT, "written");
+		expect(results).toEqual([{ kind: "written" }]);
+	});
+
+	it("says nothing yet of a send that failed: it is still queued", () => {
+		const { queue, results, intent } = told();
+		queue.queue(AGENT, intent("first", "one"));
+		queue.failed(AGENT, "the pane was gone");
+		expect(results).toEqual([]);
 	});
 });
 

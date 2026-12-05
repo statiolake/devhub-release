@@ -268,7 +268,7 @@ test(
         tmuxArgs: [],
         effectiveSocketName: socket,
         timeoutMs: 15_000,
-        bootstrapDirectory: home,
+        scratchDirectory: home,
       });
       // The pty host, in this process, with its real children: the control
       // client on pipes, its popups on node-pty, its panes' engine.

@@ -3269,6 +3269,32 @@ describe("restarting the session", () => {
 		return harness;
 	}
 
+	it("knows nothing of the stopped server after a restart: what it keeps of the new one is a new adapter's", () => {
+		// What a scope holds, keys aside: the calls' ids count on across
+		// servers (the conversation's), what they are does not.
+		const shape = (harness: Harness): unknown =>
+			Object.fromEntries(
+				Object.entries(
+					(harness.adapter as unknown as { server: object }).server,
+				).map(([key, value]) => [
+					key,
+					value instanceof Map
+						? [...value.values()]
+						: value instanceof Set
+							? [...value]
+							: value,
+				]),
+			);
+		const fresh = new Harness();
+		fresh.start();
+		const harness = running();
+		harness.command({ kind: "interrupt" });
+		expect(shape(harness)).not.toEqual(shape(fresh));
+		harness.adapter.restart();
+		harness.receive(RESTART_MARK);
+		expect(shape(harness)).toEqual(shape(fresh));
+	});
+
 	it("stops a thread whose turn the provider refused as unauthorized, and a restart goes on from it", () => {
 		const harness = running();
 		harness.receive({

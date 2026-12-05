@@ -24,6 +24,7 @@ import {
 	defaultConfig,
 	type Config,
 } from "../../model/config.js";
+import { ORCHESTRATOR_LAUNCH_ID } from "../../model/domain.js";
 import { DEFAULT_PROFILE, profileLocations } from "../../model/profile.js";
 import { makeScratchDir, removeScratchDir } from "../../model/testScratch.js";
 import { failureText, NamedFailure } from "../../model/wire.js";
@@ -188,6 +189,53 @@ describe("settings the Settings window writes", () => {
 		await expect(settings.check()).rejects.toThrow("a subscriber's own bug");
 		expect(accepted).toHaveLength(1);
 		expect(settings.config.appearance.terminalFontSize).toBe(17);
+	});
+});
+
+describe("a profile the file gives the orchestrator's own id", () => {
+	it("is set aside, and the rest of the file is what DevHub runs on", async () => {
+		write(
+			[
+				VERSION,
+				"[appearance]",
+				"terminal_font_size = 15",
+				"[[agent_profiles]]",
+				`id = "${ORCHESTRATOR_LAUNCH_ID}"`,
+				'display_name = "Mine"',
+				'kind = "codex"',
+				"[[agent_profiles]]",
+				'id = "other"',
+				'display_name = "Other"',
+				'kind = "codex"',
+				"",
+			].join("\n"),
+		);
+		const settings = await opened();
+		expect(settings.launchRefusal).toBeUndefined();
+		expect(settings.config.appearance.terminalFontSize).toBe(15);
+		expect(settings.config.agentProfiles.map((one) => one.id)).toEqual([
+			"other",
+		]);
+		expect(settings.setAside?.profile.display_name).toBe("Mine");
+		expect(settings.setAside?.purposes).toEqual([]);
+		expect(settings.setAside?.account).toBe(false);
+		// The Settings window edits the file, which keeps it.
+		expect(
+			settings.editing().config.agentProfiles.map((one) => one.id),
+		).toEqual([ORCHESTRATOR_LAUNCH_ID, "other"]);
+		// Renamed, it is a profile like any other, and nothing is set aside.
+		const loaded = settings.editing();
+		await settings.save(loaded.revision, {
+			...loaded.config,
+			agentProfiles: loaded.config.agentProfiles.map((one) =>
+				one.id === ORCHESTRATOR_LAUNCH_ID ? { ...one, id: "mine" } : one,
+			),
+		});
+		expect(settings.setAside).toBeUndefined();
+		expect(settings.config.agentProfiles.map((one) => one.id).sort()).toEqual([
+			"mine",
+			"other",
+		]);
 	});
 });
 

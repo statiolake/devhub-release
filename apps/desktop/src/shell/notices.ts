@@ -77,6 +77,7 @@ import {
   type NoticeCenter,
 } from "../model/noticeCenter";
 import { NoticeEpisodes } from "../model/noticeEpisodes";
+import type { AppConditionActionWire, AppConditionWire } from "../ipc/contract";
 import { useAlertLifetime } from "./alertLifetime";
 
 /**
@@ -105,6 +106,18 @@ export interface Notice {
   readonly detail?: string;
   readonly actions: readonly AppErrorActionWire[];
   readonly live: "alert" | "status";
+  /** A failure's publication, carried back with its Try Again. */
+  readonly retryToken?: string;
+  /**
+   * A condition's own buttons, and whether it stays until its source takes
+   * it down (`AppConditionWire`). A button sends its name back with the
+   * source; what it does is main's.
+   */
+  readonly condition?: {
+    readonly source: string;
+    readonly actions: readonly AppConditionActionWire[];
+    readonly stays: boolean;
+  };
 }
 
 /**
@@ -143,6 +156,7 @@ function failureNotice(error: AppError): Notice {
     ...(error.detail == null ? {} : { detail: error.detail }),
     actions: error.actions,
     live: "alert",
+    ...(error.retryToken === undefined ? {} : { retryToken: error.retryToken }),
   };
 }
 
@@ -157,10 +171,7 @@ export interface AppNotices {
    * `summary` absent means the condition does not hold — which is the source
    * retracting it, and the only thing besides the person that can.
    */
-  readonly observeCondition: (
-    source: string,
-    summary: string | undefined,
-  ) => void;
+  readonly observeCondition: (condition: AppConditionWire) => void;
   /** The person started another action. Retires failures, not conditions. */
   readonly clearFailure: () => void;
   /** The person put one notice away, by its identity. */
@@ -179,6 +190,10 @@ export interface AppNotices {
   readonly remove: (key: number) => void;
   /** Empty the center, and the stack with it. */
   readonly clearAll: () => void;
+  /** The token a current notice's Try Again carries; see `latestRetryTokens`. */
+  readonly retryTokenOf: (
+    notice: Pick<Notice, "identity" | "retryToken">,
+  ) => string | undefined;
 }
 
 export function useAppNotices(
@@ -252,6 +267,22 @@ export function useAppNotices(
    * (`main/shell/appConditions.ts`), which already sends only a change.
    */
   const failureEpisodes = useRef(new NoticeEpisodes());
+  /**
+   * The latest publication of each failure, held back or not
+   * (`AppErrorWire.retryToken`). A republish inside an episode is not drawn,
+   * but it is what main's Try Again now belongs to: the notice on screen
+   * stands for it, so its button carries this token and not the one it was
+   * first drawn with. Its Try Again is on the toast stack's failure, and in
+   * the Notice Center only on an entry still `current`
+   * (`NoticeCenter.tsx`); an entry that has ended shows none, and its own
+   * token is never sent.
+   */
+  const latestRetryTokens = useRef(new Map<string, string>());
+  const retryTokenOf = useCallback(
+    (notice: Pick<Notice, "identity" | "retryToken">) =>
+      latestRetryTokens.current.get(notice.identity) ?? notice.retryToken,
+    [],
+  );
 
   const clearFailure = useCallback(() => {
     const retiring = heldFailure.current;
@@ -302,6 +333,11 @@ export function useAppNotices(
   const raiseFailure = useCallback(
     (error: AppError) => {
       const notice = failureNotice(error);
+      // Every publication's token, the held-back ones too: main hangs a
+      // retry on the latest, and the notice on screen is that one's.
+      if (notice.retryToken !== undefined) {
+        latestRetryTokens.current.set(notice.identity, notice.retryToken);
+      }
       // Not a failure dropped: what it would raise is already on screen,
       // saying the same thing about the same subject. Its own words went to
       // the main log, where a second reason is worth having.
@@ -320,7 +356,7 @@ export function useAppNotices(
   );
 
   const observeCondition = useCallback(
-    (source: string, summary: string | undefined) => {
+    ({ source, summary, detail, actions, stays }: AppConditionWire) => {
       // The source alone is the identity, because the source *is* the slot:
       // one source holds one condition. The words used to be part of it, and
       // a source that reworded a standing fact then read as one condition
@@ -339,16 +375,41 @@ export function useAppNotices(
         }
         return;
       }
-      // Put away by the person or the clock: a repeat is not news.
-      if (putAwayConditions.current.has(identity)) return;
       const held = conditions.current.get(identity);
-      if (held?.summary === summary) return;
       const notice: Notice = {
         identity,
         summary,
+        ...(detail === undefined ? {} : { detail }),
         actions: [],
         live: "status",
+        ...(actions === undefined && stays !== true
+          ? {}
+          : {
+              condition: {
+                source,
+                actions: actions ?? [],
+                stays: stays === true,
+              },
+            }),
       };
+      // Put away by the person or the clock: a repeat is not news, and it
+      // does not come back onto the screen. What it says still moves in the
+      // center, where it can be read again — a sign-in's new link would
+      // otherwise sit there as the spent one.
+      if (putAwayConditions.current.has(identity)) {
+        setCenter((center) =>
+          center.some(
+            (entry) => entry.current && entry.notice.identity === identity,
+          )
+            ? noticeShown(center, notice, Date.now(), 0)
+            : center,
+        );
+        return;
+      }
+      // The same thing said again is not news; new words or new buttons —
+      // a sign-in's new link — are.
+      if (held !== undefined && JSON.stringify(held) === JSON.stringify(notice))
+        return;
       conditions.current.set(identity, notice);
       if (!held) order.current = [...order.current, identity];
       changed();
@@ -431,6 +492,7 @@ export function useAppNotices(
       readAll,
       remove,
       clearAll,
+      retryTokenOf,
     }),
     [
       notices,
@@ -445,6 +507,7 @@ export function useAppNotices(
       readAll,
       remove,
       clearAll,
+      retryTokenOf,
     ],
   );
 }

@@ -708,6 +708,14 @@ describe("a refusal the model raises", () => {
     );
   });
 
+  it("says why a terminal is refused the orchestrator, whichever way the refusal came", () => {
+    const refusal = domainRefusal(DomainErrorCode.TerminalAgentUnmanageable);
+    expect(refusal.wire.code).toBe("invalid_intent");
+    expect(refusal.wire.detail).toMatch(
+      /^Putting a terminal agent under the orchestrator's management: a terminal \(TUI\) agent is never the orchestrator's — DevHub cannot read what its turns did/u,
+    );
+  });
+
   it("names the Agent port's refusal by what the port said", () => {
     expect(agentRefusal("tmux_session_conflict", "taken").wire).toMatchObject({
       code: "tmux_session_conflict",
@@ -868,7 +876,7 @@ describe("an Agent's terminal, across the wire", () => {
     ).toEqual({ type: "reset_agent_name", agentId: AG });
   });
 
-  it("takes an Agent row's Manage with Orchestrator / Stop Managing, and refuses a flag that is not one", () => {
+  it("takes an Agent row's Manage with Orchestrator, and refuses any other flag: the person never takes one out", () => {
     const manage = (managed: unknown) =>
       intentFromWire({
         type: "set_agent_managed",
@@ -880,12 +888,20 @@ describe("an Agent's terminal, across the wire", () => {
       agentId: AG,
       managed: true,
     });
-    expect(manage(false)).toEqual({
-      type: "set_agent_managed",
-      agentId: AG,
-      managed: false,
-    });
+    expect(() => manage(false)).toThrow(InvalidIntent);
     expect(() => manage("yes")).toThrow(InvalidIntent);
+    const workspace = (managed: unknown) =>
+      intentFromWire({
+        type: "set_workspace_managed",
+        workspaceId: WS,
+        managed,
+      } as AppIntentWire);
+    expect(workspace(true)).toEqual({
+      type: "set_workspace_managed",
+      workspaceId: WS,
+      managed: true,
+    });
+    expect(() => workspace(false)).toThrow(InvalidIntent);
   });
 
   it("takes the right area's divider and its button, and refuses what they could not be", () => {

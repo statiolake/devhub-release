@@ -44,7 +44,7 @@ import {
 	sdkBackendCommand,
 	type SdkLaunch,
 } from "../agent/conversation/claude/sdkBackend.js";
-import { HostLink } from "../agent/conversation/hostLink.js";
+import { HostLink, openingFailure } from "../agent/conversation/hostLink.js";
 import {
 	REAL_CLOCK,
 	type LimitResumeClock,
@@ -53,6 +53,7 @@ import {
 import { CACHE_KEEP_OFF } from "../agent/conversation/cacheKeeper.js";
 import type { ProtocolAdapter } from "../agent/conversation/protocolAdapter.js";
 import type { Runtime } from "../runtime/runtime.js";
+import type { AgentSessionCommand } from "../terminal/ports.js";
 import {
 	brokeredRuntime,
 	StreamBroker,
@@ -62,6 +63,7 @@ import {
 	errorFromWire,
 	errorToWire,
 	type CallMethod,
+	type CliProfile,
 	type EngineQuestion,
 	type EngineSettings,
 	type EngineToPage,
@@ -113,6 +115,35 @@ const NO_SETTINGS: EngineSettings = {
 	limitResume: { enabled: false, message: "" },
 	cacheKeep: CACHE_KEEP_OFF,
 };
+
+/**
+ * The CLI an engine's host starts, at each start (`hostOn`), from main's
+ * answers then: its environment (`process-env`, refused while the profile
+ * gives a key as plain text, so no CLI is started), and for Claude the
+ * account's (`launch-env`) and the backend (`backend`).
+ */
+export function engineCliOn(
+	profile: CliProfile,
+	ask: (question: EngineQuestion) => Promise<unknown>,
+): (session: readonly string[]) => Promise<AgentSessionCommand> {
+	return async (session) => {
+		const made = (await ask({ kind: "process-env" })) as Readonly<
+			Record<string, string>
+		>;
+		const plain = guiAgentCli(profile, { env: made }, session);
+		if (profile.kind !== "claude") return plain;
+		// Asked at each start: a move to another account is a restart.
+		const env = (await ask({
+			kind: "launch-env",
+			session: resumedId(plain.args) ?? null,
+		})) as Readonly<Record<string, string>> | null;
+		const cli =
+			env === null ? plain : { ...plain, env: { ...plain.env, ...env } };
+		// Asked at each start: a switch of backend is a restart.
+		const sdk = (await ask({ kind: "backend" })) as SdkLaunch | null;
+		return sdk === null ? cli : sdkBackendCommand(cli, sdk);
+	};
+}
 
 export class ConversationEngine {
 	readonly #options: EngineOptions;
@@ -219,30 +250,10 @@ export class ConversationEngine {
 						kind: "prepare-host",
 					})) as PreparedHost;
 					opened.instructions = prepared.instructions;
-					const profile = {
-						...prepared.cli,
-						env: new Map(prepared.cli.env),
-					};
+					const profile = prepared.cli;
 					return hostOn(
 						new HostLink(this.#options.localRuntime(), prepared.directory),
-						async (session) => {
-							const plain = guiAgentCli(profile, session);
-							if (spec.kind !== "claude") return plain;
-							// Asked at each start: a move to another account is a restart.
-							const env = (await this.#ask(agentId, {
-								kind: "launch-env",
-								session: resumedId(plain.args) ?? null,
-							})) as Readonly<Record<string, string>> | null;
-							const cli =
-								env === null
-									? plain
-									: { ...plain, env: { ...plain.env, ...env } };
-							// Asked at each start: a switch of backend is a restart.
-							const sdk = (await this.#ask(agentId, {
-								kind: "backend",
-							})) as SdkLaunch | null;
-							return sdk === null ? cli : sdkBackendCommand(cli, sdk);
-						},
+						engineCliOn(profile, (question) => this.#ask(agentId, question)),
 					);
 				})
 			: this.#mainsHost(agentId);
@@ -373,11 +384,11 @@ export class ConversationEngine {
 			})().catch((failure: unknown) => {
 				// Asked again by the next attach rather than kept as the answer.
 				link = undefined;
-				throw failure;
+				throw openingFailure(failure);
 			}));
 		return {
-			async *lines(fromOffset, cancel) {
-				yield* (await linked()).lines(fromOffset, cancel);
+			async *lines(fromOffset, cancel, following) {
+				yield* (await linked()).lines(fromOffset, cancel, following);
 			},
 			write: async (line, afterOffset) => {
 				await host("write", line, afterOffset);

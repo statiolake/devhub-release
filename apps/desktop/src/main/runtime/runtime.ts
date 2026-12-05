@@ -23,6 +23,7 @@
  * `cadence`, which is a number for a loop.
  */
 
+import type { TailscaleSignIn } from "./tailscaleCheck.js";
 import type { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import type { OperationDeadline } from "../terminal/command.js";
@@ -338,6 +339,12 @@ export interface RuntimeReading {
 	 */
 	readonly loginEnvironmentNames: readonly string[];
 	readonly lastFailure: string | undefined;
+	/**
+	 * A Tailscale sign-in this machine's connection is waiting on, or one
+	 * that did not finish (`tailscaleCheck.ts`). Absent when there is none,
+	 * which is every machine not reached through Tailscale SSH's check mode.
+	 */
+	readonly tailscaleSignIn?: TailscaleSignIn;
 }
 
 /**

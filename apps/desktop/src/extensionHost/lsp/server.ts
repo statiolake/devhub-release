@@ -35,7 +35,12 @@ import {
   mergeSettings,
   type SettingsTree,
 } from "../../model/workspaceSettings.js";
-import { honouredSettings, settingsProgram } from "./interpreters.js";
+import {
+  honouredSettings,
+  programSettingsOf,
+  settingsProgram,
+  type ProgramSetting,
+} from "./interpreters.js";
 import { RestartBudget } from "../restarts.js";
 import { EXCLUDED, watchRoot } from "./rootWatcher.js";
 import {
@@ -178,13 +183,21 @@ export interface LanguageServerOptions {
    */
   readonly folders?: readonly string[];
   /**
-   * The settings tree now (decisions 23 and 24: `editor-settings.toml`
-   * under the Workspace's files), over its own `settings`; none when not
-   * given.
+   * The settings tree now (`SETTINGS_LAYERS` above the extension's
+   * defaults), over its own `settings`; none when not given.
    */
   readonly workspaceSettings?: () => SettingsTree;
   /** The Workspace's folder as the server names it: `${workspaceFolder}`; `root` when not given. */
   readonly folder?: string;
+  /**
+   * Whether its program may run, asked of main just before each spawn
+   * (`host/program`): why not, or `undefined`. A rejection is no answer,
+   * and it is not started.
+   */
+  readonly checkProgram: (
+    argv: readonly string[],
+    programs: readonly ProgramSetting[],
+  ) => Promise<string | undefined>;
 }
 
 /** What the parts of a server's extension hear, answer and hook of it, by method. */
@@ -227,6 +240,10 @@ export class LanguageServer {
   /** Its own diagnostics, as it sent them, by its path. */
   readonly diagnostics = new Map<string, readonly Json[]>();
   #state: ServerState = "starting";
+  /** The generation whose program main is being asked about (`#run`). */
+  #asking: number | undefined;
+  /** A `recheck` came while it was asked: ask again once spawned. */
+  #askAgain = false;
   #message: string | undefined;
   #restarts = 0;
   #process: ChildProcessWithoutNullStreams | undefined;
@@ -361,7 +378,7 @@ export class LanguageServer {
     const env = { ...(this.config.env ?? {}) };
     const link = this.#options.link;
     if (link === undefined) {
-      this.#run(command, env);
+      this.#run(command, env, generation);
       return;
     }
     link
@@ -374,10 +391,14 @@ export class LanguageServer {
             this.#log(
               `${answer.command.join(" ")} is run, as its extension's part resolved`,
             );
-          this.#run(answer?.command ?? command, {
-            ...env,
-            ...(answer?.env ?? {}),
-          });
+          this.#run(
+            answer?.command ?? command,
+            {
+              ...env,
+              ...(answer?.env ?? {}),
+            },
+            generation,
+          );
         },
         (failure: unknown) => {
           if (generation !== this.#generation || this.#stopping !== undefined)
@@ -390,10 +411,9 @@ export class LanguageServer {
   }
 
   /**
-   * What it is answered from (decision 24): its own defaults (a part's
-   * `servers[].settings`) under the settings tree as given
-   * (`editor-settings.toml` < `.vscode/settings.json` <
-   * `.devhub/settings.toml`), with what DevHub honours of them.
+   * What it is answered from: its own defaults (a part's
+   * `servers[].settings`, `SETTINGS_LAYERS`' lowest) under the settings
+   * tree as given, with what DevHub honours of them.
    */
   #settings(): SettingsTree {
     return honouredSettings(
@@ -417,26 +437,101 @@ export class LanguageServer {
     });
   }
 
+  /**
+   * Its program found (an absolute path, or a name on `PATH`), asked of
+   * main (`checkProgram`) and, allowed, run: the path asked about is the
+   * path spawned, so nothing that appears in between runs.
+   */
   #run(
     command: readonly string[],
     env: { readonly [name: string]: string },
+    generation: number,
   ): void {
     const resolved = resolveProgram(command[0] ?? "", this.#options.env);
     if (resolved.kind === "missing") {
       this.#fail(
-        `${this.name}: ${command[0] ?? ""} was not found on PATH (searched ${resolved.searched.length === 0 ? "nothing: PATH is empty" : resolved.searched.join(", ")})`,
+        `${this.name}: ${command[0] ?? ""} was not found on PATH (searched ${resolved.searched.length === 0 ? "nothing: PATH's absolute folders are none" : resolved.searched.join(", ")})`,
       );
       return;
     }
-    this.#command = [resolved.path, ...command.slice(1)];
+    if (!resolved.path.startsWith("/")) {
+      this.#fail(
+        `${this.name}: ${resolved.path} is a relative path, which names a program wherever the server starts; a server's program is an absolute path or a name on PATH`,
+      );
+      return;
+    }
+    const argv = [resolved.path, ...command.slice(1)];
+    const stale = (): boolean =>
+      generation !== this.#generation || this.#stopping !== undefined;
+    this.#asking = generation;
+    this.#askAgain = false;
+    this.#options.checkProgram(argv, programSettingsOf(this.#settings())).then(
+      (refused) => {
+        if (stale()) return;
+        this.#asking = undefined;
+        if (refused !== undefined) {
+          // Refused under a trust that changed while it was asked: asked
+          // again, under the trust now.
+          if (this.#askAgain) {
+            this.#run(command, env, generation);
+            return;
+          }
+          this.#fail(`${this.name} is not started: ${refused}${AGAIN}`);
+          return;
+        }
+        this.#spawn(argv, env);
+        // Trust changed while it was asked: asked again, now spawned.
+        if (this.#askAgain) void this.recheck();
+      },
+      (failure: unknown) => {
+        if (stale()) return;
+        this.#asking = undefined;
+        this.#fail(
+          `${this.name} is not started: whether its program may run could not be asked of DevHub: ${text(failure)}${AGAIN}`,
+        );
+      },
+    );
+  }
+
+  /**
+   * Which folders are trusted changed (`host/recheck`): a spawned server's
+   * program is asked again, and one now refused is stopped, saying why.
+   */
+  async recheck(): Promise<void> {
+    // Being asked about: the answer may be of the trust before, so it is
+    // asked again once spawned.
+    if (this.#asking === this.#generation && this.#process === undefined) {
+      this.#askAgain = true;
+      return;
+    }
+    // Spawned (starting or running): asked here again.
+    if (this.#process === undefined || this.#stopping !== undefined) return;
+    const generation = this.#generation;
+    let refused: string | undefined;
+    try {
+      refused = await this.#options.checkProgram(
+        this.#command,
+        programSettingsOf(this.#settings()),
+      );
+    } catch (failure: unknown) {
+      refused = `whether its program may run could not be asked of DevHub: ${text(failure)}`;
+    }
+    if (refused === undefined || generation !== this.#generation) return;
+    await this.stop();
+    this.#fail(`${this.name} is stopped: ${refused}${AGAIN}`);
+  }
+
+  #spawn(
+    argv: readonly string[],
+    env: { readonly [name: string]: string },
+  ): void {
+    const command = argv;
+    this.#command = [...argv];
     let child: ChildProcessWithoutNullStreams;
     try {
-      child = spawn(resolved.path, command.slice(1), {
+      child = spawn(argv[0] ?? "", command.slice(1), {
         cwd: existsSync(this.root) ? this.root : undefined,
-        env:
-          Object.keys(env).length === 0
-            ? this.#options.env
-            : { ...this.#options.env, ...env },
+        env: absolutePath({ ...this.#options.env, ...env }),
         stdio: ["pipe", "pipe", "pipe"],
       });
     } catch (failure: unknown) {
@@ -841,15 +936,16 @@ export class LanguageServer {
   /**
    * `initializationOptions`: the settings section the server takes there
    * (`initOptionsSection`, decision 23), its own defaults under the tree,
-   * all under its own `initOptions`.
+   * over its part's `initializationOptions` (`initOptions`), the lowest
+   * layer; those alone without a section.
    */
   #initOptions(): SettingsTree {
     const name = this.config.initOptionsSection;
     if (name === undefined) return this.config.initOptions;
     const from = section(this.#settings(), name);
     return mergeSettings(
-      isObject(from) ? (from as SettingsTree) : {},
       this.config.initOptions,
+      isObject(from) ? (from as SettingsTree) : {},
     );
   }
 
@@ -1329,9 +1425,11 @@ export type Resolved =
 /** A program by name on `PATH`, or a path as it is. */
 export function resolveProgram(name: string, env: NodeJS.ProcessEnv): Resolved {
   if (name.includes("/")) return { kind: "found", path: name };
+  // Only PATH's absolute folders: `.` or `node_modules/.bin` would be
+  // wherever the server starts, a repository's folder.
   const searched = (env["PATH"] ?? "")
     .split(delimiter)
-    .filter((dir) => dir !== "");
+    .filter((dir) => dir.startsWith("/"));
   for (const dir of searched) {
     const path = join(dir, name);
     try {
@@ -1342,6 +1440,28 @@ export function resolveProgram(name: string, env: NodeJS.ProcessEnv): Resolved {
     }
   }
   return { kind: "missing", searched };
+}
+
+/** What a refusal ends with: how it is asked again. */
+const AGAIN = " (starting it again, :lsp restart, asks again)";
+
+/** A server's `PATH` when none of the one it would have is absolute. */
+export const FALLBACK_PATH = "/usr/bin:/bin";
+
+/**
+ * `env` with its `PATH` holding only absolute folders: a server's own
+ * `#!/usr/bin/env node`, or a program it runs by name, would otherwise find
+ * one in `.` or `node_modules/.bin` of the folder it runs in. One with
+ * none left, or none at all, is `FALLBACK_PATH`, not an empty one (which
+ * some shells and `execvp` read as the current folder). Applied to the
+ * environment as spawned, after the wire's and a `resolveLaunch`'s.
+ */
+export function absolutePath(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const kept = (env["PATH"] ?? "")
+    .split(delimiter)
+    .filter((dir) => dir.startsWith("/"))
+    .join(delimiter);
+  return { ...env, PATH: kept === "" ? FALLBACK_PATH : kept };
 }
 
 function folderOf(path: string): { uri: string; name: string } {

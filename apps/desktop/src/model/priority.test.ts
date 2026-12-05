@@ -5,7 +5,7 @@ import {
   resolvePriority,
   withPriorities,
 } from "./priority.js";
-import { tasksFromJson } from "./tasks.js";
+import { TASKS_FILE_VERSION, tasksFromJson } from "./tasks.js";
 
 const open = (id: number, priority?: number) => ({
   id,
@@ -88,7 +88,7 @@ describe("a tasks file's priorities", () => {
     ...extra,
   });
   const file = (tasks: unknown[], more: Record<string, unknown> = {}) => ({
-    version: 2,
+    version: TASKS_FILE_VERSION,
     nextTask: 9,
     nextEscalation: 1,
     tasks,

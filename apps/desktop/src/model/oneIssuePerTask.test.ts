@@ -110,7 +110,11 @@ describe("one controlling Issue per task, on load", () => {
       "- %1「まとめ」: リンクのラベルを外した (1 件)",
       "- %1「まとめ」: acme/app#1 のまま。%4 に acme/app#2、%5 に acme/tracker#3 (分けた側は元の前後関係と期限を写し、優先度は元のすぐ下)",
     ]);
-    expect(after.linkNotices).toEqual(notices);
+    expect(
+      (after.standings ?? [])
+        .filter((one) => one.kind === "links_changed")
+        .map((one) => one.text),
+    ).toEqual(notices);
     // Idempotent: a file converted keeps no links the old way.
     const again = JSON.parse(JSON.stringify(after)) as unknown;
     expect(withOneIssuePerTask(again, after, 60)).toEqual({

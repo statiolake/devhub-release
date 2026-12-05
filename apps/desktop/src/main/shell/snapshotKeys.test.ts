@@ -1,0 +1,127 @@
+import { describe, expect, it } from "vitest";
+import {
+	announceSnapshotKeys,
+	heldSource,
+	sweepSnapshotSecrets,
+	unreadSource,
+	type SnapshotKeySink,
+} from "./snapshotKeys.js";
+import { freshState } from "../../model/persistence.js";
+
+const ONE = "550e8400-e29b-41d4-a716-4466554400a0";
+const TWO = "550e8400-e29b-41d4-a716-4466554400a1";
+const THREE = "550e8400-e29b-41d4-a716-4466554400a2";
+
+/** A sink as the controller's is: notices, standing ones, log. */
+class Sink implements SnapshotKeySink {
+	readonly migrations: string[] = [];
+	readonly conditions = new Map<string, string>();
+	readonly logs: [string, string][] = [];
+	migrated(text: string): void {
+		this.migrations.push(text);
+	}
+	condition(source: string, text: string | undefined): void {
+		if (text === undefined) this.conditions.delete(source);
+		else this.conditions.set(source, text);
+	}
+	log(level: "info" | "error", text: string): void {
+		this.logs.push([level, text]);
+	}
+}
+
+describe("what a start says of the keys it found in snapshots", () => {
+	it("says two moved Agents and the file's own notes in one notice, and a held one standing on its own", () => {
+		const sink = new Sink();
+		const moved = (agentId: string, name: string) => ({
+			agentId,
+			name,
+			machine: "local" as const,
+			given: ["env OPENAI_API_KEY"],
+			names: [`agent-${agentId}.openai_api_key`],
+			unread: [],
+		});
+		announceSnapshotKeys(
+			sink,
+			{
+				moved: [moved(ONE, "Codex"), moved(TWO, "Codex 2")],
+				held: [
+					{
+						agentId: THREE,
+						name: "Codex 3",
+						machine: "ssh:build.example.com",
+						given: ["env OPENAI_API_KEY"],
+						reason: "the Keychain refused to keep it",
+					},
+				],
+			},
+			["The file was written by an older DevHub."],
+			{
+				label: "Keychain",
+				session: (id) => `ag-${id}`,
+				where: (machine) => machine.replace(/^ssh:/u, ""),
+			},
+		);
+		// One notice: every notice of one code is one notice on the page.
+		expect(sink.migrations).toHaveLength(1);
+		const [text] = sink.migrations;
+		expect(text).toContain("The file was written by an older DevHub.");
+		expect(text).toContain("The Agent Codex was started");
+		expect(text).toContain("The Agent Codex 2 was started");
+		expect(text).not.toContain("Codex 3");
+		expect([...sink.conditions.keys()]).toEqual([heldSource(THREE)]);
+		expect(sink.conditions.get(heldSource(THREE))).toContain(
+			`ag-${THREE} on build.example.com`,
+		);
+		expect(sink.conditions.get(heldSource(THREE))).toContain(
+			"the Keychain refused to keep it",
+		);
+		expect(sink.logs.map(([level]) => level)).toEqual(["info", "error"]);
+	});
+
+	it("says nothing when there is nothing to say", () => {
+		const sink = new Sink();
+		announceSnapshotKeys(sink, { moved: [], held: [] }, [], {
+			label: "file",
+			session: (id) => id,
+			where: (machine) => machine,
+		});
+		expect(sink.migrations).toEqual([]);
+		expect(sink.conditions.size).toBe(0);
+	});
+});
+
+describe("the store's snapshot names, swept", () => {
+	it("removes the ones nothing names, and stands one notice per argument's key nothing reads until it goes", async () => {
+		const names = new Set([
+			`agent-${ONE}.openai_api_key`,
+			`agent-${TWO}.arg-token`,
+			"anthropic-api-key",
+		]);
+		const store = {
+			list: async () => [...names].sort(),
+			delete: async (name: string) => names.delete(name),
+		};
+		const sink = new Sink();
+		const shown = await sweepSnapshotSecrets(
+			store,
+			freshState(),
+			[],
+			sink,
+			new Set(),
+		);
+		expect([...names].sort()).toEqual([
+			`agent-${TWO}.arg-token`,
+			"anthropic-api-key",
+		]);
+		expect([...shown]).toEqual([`agent-${TWO}.arg-token`]);
+		expect([...sink.conditions.keys()]).toEqual([
+			unreadSource(`agent-${TWO}.arg-token`),
+		]);
+		expect(sink.logs[0]![1]).toContain(`agent-${ONE}.openai_api_key`);
+
+		// The person deletes it: its notice goes.
+		names.delete(`agent-${TWO}.arg-token`);
+		await sweepSnapshotSecrets(store, freshState(), [], sink, shown);
+		expect(sink.conditions.size).toBe(0);
+	});
+});

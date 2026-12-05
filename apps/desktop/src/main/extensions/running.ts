@@ -21,10 +21,9 @@ import type {
 	BrokerConfig,
 	BrokerExtension,
 } from "../../ipc/extensionBroker.js";
-import type { JsonValue } from "../../ipc/extensionHost.js";
 import {
+	manifestRefusal,
 	parseHostGrants,
-	type ExtensionManifest,
 } from "../../ipc/extensionManifest.js";
 import type { Config } from "../../model/config.js";
 import type { ToolchainRuntime } from "../runtime/runtime.js";
@@ -52,6 +51,12 @@ export interface RunningExtensionsOptions {
 	/** This Mac's runtime id: a part there runs from the unpacked directory. */
 	readonly localId: string;
 	readonly log: (line: string) => void;
+	/**
+	 * Why an enabled extension installed at its version does not run (its
+	 * directory gone, its manifest not this DevHub's), or `undefined` once
+	 * it runs or is not configured: a standing notice of the repository.
+	 */
+	readonly said: (repository: string, why: string | undefined) => void;
 }
 
 interface Runnable {
@@ -60,20 +65,10 @@ interface Runnable {
 	readonly sha256: string;
 }
 
-function settingsOf(
-	manifest: ExtensionManifest,
-	configured: Readonly<Record<string, unknown>>,
-): Record<string, JsonValue> {
-	const out: Record<string, JsonValue> = {};
-	for (const [name, setting] of Object.entries(manifest.settings)) {
-		const value = configured[name];
-		out[name] = (value === undefined ? setting.default : value) as JsonValue;
-	}
-	return out;
-}
-
 export class RunningExtensions {
 	readonly #options: RunningExtensionsOptions;
+	/** What `said` last said of each repository that does not run. */
+	readonly #notRunning = new Map<string, string>();
 
 	constructor(options: RunningExtensionsOptions) {
 		this.#options = options;
@@ -81,6 +76,7 @@ export class RunningExtensions {
 
 	#runnable(): Map<string, Runnable> {
 		const found = new Map<string, Runnable>();
+		const notRunning = new Map<string, string>();
 		for (const [repository, configured] of Object.entries(
 			this.#options.config(),
 		)) {
@@ -93,9 +89,21 @@ export class RunningExtensions {
 				entry.tag,
 				entry.sha256,
 			);
-			if (!existsSync(directory)) continue;
+			if (!existsSync(directory)) {
+				notRunning.set(
+					repository,
+					`${repository} ${entry.tag} does not run: ${directory} is gone; install ${entry.tag} again`,
+				);
+				continue;
+			}
 			const read = readInstalledManifest(directory);
-			if (!read.ok) continue;
+			if (!read.ok) {
+				notRunning.set(
+					repository,
+					`${repository} ${entry.tag} does not run: ${manifestRefusal(read.problems)}`,
+				);
+				continue;
+			}
 			found.set(repository, {
 				extension: {
 					repository,
@@ -104,14 +112,29 @@ export class RunningExtensions {
 					approved: approvedFor(entry, read.manifest),
 					grants: [...parseHostGrants(configured.hosts).grants],
 					directory,
-					settings: settingsOf(read.manifest, configured.settings),
 					secrets: configured.secrets,
 				},
 				tgz: () => new Uint8Array(readFileSync(`${directory}.tgz`)),
 				sha256: entry.sha256,
 			});
 		}
+		this.#sayNotRunning(notRunning);
 		return found;
+	}
+
+	/** Each change of what does not run, logged and said once. */
+	#sayNotRunning(now: ReadonlyMap<string, string>): void {
+		for (const [repository, why] of now) {
+			if (this.#notRunning.get(repository) === why) continue;
+			this.#notRunning.set(repository, why);
+			this.#options.log(why);
+			this.#options.said(repository, why);
+		}
+		for (const repository of [...this.#notRunning.keys()]) {
+			if (now.has(repository)) continue;
+			this.#notRunning.delete(repository);
+			this.#options.said(repository, undefined);
+		}
 	}
 
 	/** What the broker may run now. */

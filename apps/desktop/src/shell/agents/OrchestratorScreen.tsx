@@ -1049,7 +1049,7 @@ function StackPage({
   const allNow = useRef(all);
   allNow.current = all;
   const answered = useCallback(
-    (taskId: number) => {
+    (taskId: number | undefined) => {
       const task = allNow.current.find((one) => one.id === taskId);
       if (task !== undefined && openQuestions(task).length > 1) return;
       close(task);
@@ -1077,6 +1077,7 @@ function StackPage({
           {
             <>
               <GraphSummary board={board} graph={under} />
+              <DevhubAlarms board={board} now={now} />
               <PlanGraphView
                 board={board}
                 now={now}
@@ -2400,10 +2401,31 @@ function TaskFacts({
       <dl className="orchestrator-popover-facts">
         {task.instruction === undefined ? null : (
           <>
-            <dt>Instruction</dt>
+            <dt>
+              {task.instructionHeld === true
+                ? "Instruction (held: its agent is a terminal)"
+                : "Instruction"}
+            </dt>
             <dd>{task.instruction.map((one) => one.text).join(" / ")}</dd>
           </>
         )}
+        {task.trustWait === undefined ? null : (
+          <>
+            <dt>Start</dt>
+            <dd data-trust-wait>
+              Waiting for your trust answer for {task.trustWait}
+            </dd>
+          </>
+        )}
+        {task.questionQueued === true ? (
+          <>
+            <dt>Member's question</dt>
+            <dd>
+              Queued: the orchestrator is off. It goes to the leader once it is
+              on.
+            </dd>
+          </>
+        ) : null}
         {task.waitVerdict === undefined ? null : (
           <>
             <dt>Wait check</dt>
@@ -2550,6 +2572,46 @@ function TaskDetails({
 }
 
 /** A popover with no question takes no answer. */
+/**
+ * DevHub's alarms about no task (`OrchestratorBoardWire.devhub`), over the
+ * plan: each with its number, what and why, and its answer (「リトライ」 or
+ * words to the main leader).
+ */
+function DevhubAlarms({
+  board,
+  now,
+}: {
+  readonly board: OrchestratorBoardWire;
+  readonly now: number;
+}) {
+  const alarms = board.devhub ?? [];
+  if (alarms.length === 0) return null;
+  return (
+    <section className="orchestrator-devhub-alarms" aria-label="DevHub alarms">
+      {alarms.map((one) => (
+        <article
+          key={one.id}
+          className="orchestrator-entry orchestrator-question"
+          data-role="orchestrator"
+          data-escalation-id={one.id}
+        >
+          <div className="orchestrator-entry-byline">
+            <span className="orchestrator-card-id">!{one.id}</span> DevHub:{" "}
+            {one.title}
+            <span className="orchestrator-entry-time">
+              {span(now - one.question.at)} ago
+            </span>
+          </div>
+          <div className="orchestrator-entry-body orchestrator-alarm-body">
+            {one.question.markdown}
+          </div>
+          <AnswerComposer escalation={one} />
+        </article>
+      ))}
+    </section>
+  );
+}
+
 function noAnswer(): void {
   throw new Error("a task popover with no question was answered");
 }
@@ -2585,9 +2647,9 @@ export function PassedByScreening({ task }: { readonly task: TaskWire }) {
 /** What a question was raised in, as DevHub recorded it: a small line. */
 function CauseLine({ escalation }: { readonly escalation: EscalationWire }) {
   if (escalation.origin === "devhub") {
-    const kind = [escalation.kind, escalation.subject]
-      .filter((one) => one !== undefined)
-      .join(" ");
+    // The ledger's `<kind> <marks>` says what it is, its kind first; the
+    // board's kind beside it would say `devhub_bug` twice.
+    const kind = escalation.subject ?? escalation.kind;
     return (
       <p
         className="orchestrator-cause"
@@ -2744,8 +2806,6 @@ function questionKind(question: EscalationWire): string {
       return "Permission";
     case "member_question":
       return "Question";
-    case "no_profile":
-      return "No profile";
   }
 }
 
@@ -3012,7 +3072,7 @@ const TaskView = memo(function TaskView({
   readonly base: string | undefined;
   readonly workspaces: AppSnapshot["workspaces"];
   /** The person's answer went out. */
-  readonly onAnswered: (taskId: number) => void;
+  readonly onAnswered: (taskId: number | undefined) => void;
   readonly onFocusAgent: (agentId: string) => void;
   readonly onFocusWorkspace: (workspaceId: string) => void;
 }) {
@@ -3112,6 +3172,11 @@ const TaskView = memo(function TaskView({
             {taskStateDisplayWords(task.plan.place)}
           </span>
         </div>
+        {task.trustWait === undefined ? null : (
+          <p className="orchestrator-reading-stale" data-trust-wait>
+            Its start is waiting for your trust answer for {task.trustWait}
+          </p>
+        )}
         {task.state !== "done" && task.mayBeStale !== undefined ? (
           <p className="orchestrator-reading-stale">
             <span className="orchestrator-chip is-stale">May be stale</span>

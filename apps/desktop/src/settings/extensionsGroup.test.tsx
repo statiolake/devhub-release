@@ -29,7 +29,6 @@ const config = testConfig({
     "me/docker.devhub": {
       version: "v1.2.0",
       enabled: true,
-      settings: {},
       secrets: {},
       hosts: {},
     },

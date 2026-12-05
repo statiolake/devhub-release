@@ -148,7 +148,10 @@ function host(): {
 	);
 	mkdirSync(directory, { recursive: true });
 	const children = join(home, "children");
-	const command = hostSessionCommand(directory, guiAgentCli(profile(children)));
+	const command = hostSessionCommand(
+		directory,
+		guiAgentCli(profile(children), { env: {} }),
+	);
 	const process = spawnHostGroup(command.file, command.args, {
 		env: {
 			...globalThis.process.env,
@@ -167,7 +170,7 @@ function follow(
 ): AgentConversation {
 	const conversation = new AgentConversation(
 		hostOn(new HostLink(new LocalRuntime(), at.directory), (session) =>
-			guiAgentCli(profile(at.children), session),
+			guiAgentCli(profile(at.children), { env: {} }, session),
 		),
 		new CodexAdapter({
 			clientVersion: "0.1.0",

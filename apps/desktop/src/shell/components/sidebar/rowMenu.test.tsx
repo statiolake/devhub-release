@@ -166,7 +166,7 @@ describe("what a right-click on an Agent offers", () => {
     ]);
   });
 
-  it("hands an Agent to the Orchestrator, and says Stop Managing on a managed one", () => {
+  it("hands an Agent to the Orchestrator, and offers nothing to take a managed one back", () => {
     const dispatched: unknown[] = [];
     const dispatch = (intent: unknown) => {
       dispatched.push(intent);
@@ -179,13 +179,25 @@ describe("what a right-click on an Agent offers", () => {
       none,
       none,
     );
-    expect(labels(managed)).toContain("Stop Managing");
-    expect(labels(managed)).not.toContain("Manage with Orchestrator");
-    managed.find((item) => item.id === "manage")?.run();
+    expect(managed.some((item) => item.id === "manage")).toBe(false);
+    expect(labels(managed)).not.toContain("Stop Managing");
     expect(dispatched).toEqual([
       { type: "set_agent_managed", agentId: "a-1", managed: true },
-      { type: "set_agent_managed", agentId: "a-1", managed: false },
     ]);
+  });
+
+  it("never offers Manage with Orchestrator on a terminal, managed from before or not", () => {
+    const terminal = agent({ presentation: "tui" });
+    expect(
+      agentMenuItems(terminal, none, none, none).some(
+        (item) => item.id === "manage",
+      ),
+    ).toBe(false);
+    expect(
+      agentMenuItems({ ...terminal, managed: true }, none, none, none).some(
+        (item) => item.id === "manage",
+      ),
+    ).toBe(false);
   });
 
   it("never offers Manage with Orchestrator on the Orchestrator itself", () => {
@@ -399,7 +411,7 @@ describe("what a right-click on a Workspace offers", () => {
     });
   });
 
-  it("sets the managed flag from the menu, and clears it on a managed Workspace", () => {
+  it("sets the managed flag from the menu, and offers nothing to clear it on a managed Workspace", () => {
     const given = actions();
     const local = workspace();
     workspaceMenuItems(local, given)
@@ -407,21 +419,14 @@ describe("what a right-click on a Workspace offers", () => {
       ?.run();
     const managed = { ...local, managed: true as const };
     const items = workspaceMenuItems(managed, given);
-    expect(labels(items)[0]).toBe("Stop Managing");
-    items.find((item) => item.id === "manage")?.run();
+    expect(items.some((item) => item.id === "manage")).toBe(false);
+    expect(labels(items)).not.toContain("Stop Managing");
     expect(given.dispatch.mock.calls).toEqual([
       [
         {
           type: "set_workspace_managed",
           workspaceId: local.id,
           managed: true,
-        },
-      ],
-      [
-        {
-          type: "set_workspace_managed",
-          workspaceId: local.id,
-          managed: false,
         },
       ],
     ]);

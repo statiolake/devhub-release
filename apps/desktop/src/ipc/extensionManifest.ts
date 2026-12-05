@@ -17,7 +17,7 @@ import type { ExtensionCommandWire } from "./extensionBroker.js";
 // ---- versions, roles, capabilities ----------------------------------------------------
 
 /** The one extension API this DevHub has (`@devhub/api`'s `apiVersion`). No shims. */
-export const EXTENSION_API_VERSION = 1;
+export const EXTENSION_API_VERSION = 2;
 
 export const PART_ROLES = ["ui", "machine", "toolchain"] as const;
 
@@ -325,7 +325,11 @@ export interface ServerDeclaration {
 	readonly version?: string;
 	/** The section of the Workspace's settings it takes as `initializationOptions`; `""` all of them. */
 	readonly initOptionsSection?: string;
-	/** `initialize`'s `initializationOptions`, as `[editor.language_servers.*] init_options` is. */
+	/**
+	 * `initialize`'s `initializationOptions`' defaults: the lowest layer of
+	 * `initOptionsSection` (the settings tree over them), or all of them
+	 * without one.
+	 */
 	readonly initializationOptions: { readonly [key: string]: ManifestJson };
 	/**
 	 * Answers `workspace/configuration` and is pushed as
@@ -333,6 +337,12 @@ export interface ServerDeclaration {
 	 * `[editor.language_servers.*] settings` is.
 	 */
 	readonly settings: { readonly [key: string]: ManifestJson };
+	/**
+	 * Keys of the settings tree this server reads that only the person sets
+	 * (`SettingScope` `person`): one that names a program, an address or a
+	 * proxy, such as `http.proxy`. A key covers what is under it.
+	 */
+	readonly personOnly: readonly string[];
 }
 
 export interface PartManifest {
@@ -409,7 +419,15 @@ export interface SecretManifest {
 	readonly part: PartRole;
 }
 
-export type SettingManifest =
+/**
+ * Whose a setting is (required: there is no default): `person`, only the
+ * person's `editor-settings.toml` sets it, or a Workspace's own files when
+ * its folder is trusted (an address, a proxy, a program: what a cloned
+ * repository must not choose); `workspace`, any layer of the settings tree.
+ */
+export type SettingScope = "person" | "workspace";
+
+export type SettingManifest = { readonly scope: SettingScope } & (
 	| {
 			readonly type: "string";
 			readonly default: string;
@@ -424,7 +442,8 @@ export type SettingManifest =
 			readonly type: "boolean";
 			readonly default: boolean;
 			readonly description: string;
-	  };
+	  }
+);
 
 export interface ExtensionManifest {
 	/** Its name in the palette's info and log rows: lower case, digits and `-`. */
@@ -447,6 +466,77 @@ export interface ExtensionManifest {
 	readonly files: Readonly<Record<string, FileKindManifest>>;
 }
 
+/**
+ * A setting's key in the settings tree: under the extension's name, as a
+ * VS Code extension's settings are under its prefix (`docker.interval`,
+ * `[docker] interval = 5000` in `editor-settings.toml`).
+ */
+export function extensionSettingKey(
+	manifest: Pick<ExtensionManifest, "name">,
+	setting: string,
+): string {
+	return `${manifest.name}.${setting}`;
+}
+
+/**
+ * What the extensions declare of the settings tree, for the merge to
+ * enforce (`model/workspaceSettings.ts`, `TreeRules`): the keys only the
+ * person sets (a `person` setting's, a server's `personOnly`) and each
+ * setting's type.
+ */
+export function extensionTreeRules(manifests: readonly ExtensionManifest[]): {
+	readonly personOnly: readonly string[];
+	readonly declared: readonly {
+		readonly key: string;
+		readonly type: SettingManifest["type"];
+	}[];
+} {
+	const personOnly: string[] = [];
+	const declared: { key: string; type: SettingManifest["type"] }[] = [];
+	for (const manifest of manifests) {
+		for (const [name, setting] of Object.entries(manifest.settings)) {
+			const key = extensionSettingKey(manifest, name);
+			declared.push({ key, type: setting.type });
+			if (setting.scope === "person") personOnly.push(key);
+		}
+		for (const part of Object.values(manifest.parts))
+			for (const server of part?.servers ?? [])
+				personOnly.push(...server.personOnly);
+	}
+	return { personOnly, declared };
+}
+
+/**
+ * An extension's settings as its parts read them (`ctx.settings`): each
+ * declared setting's value in `tree` (the settings tree its part is
+ * answered from: its Workspace's, or the person's for a `ui` part), else
+ * the manifest's default. The tree's values were checked against the
+ * types where it was merged.
+ */
+export function extensionSettingsFrom(
+	manifest: Pick<ExtensionManifest, "name" | "settings">,
+	tree: { readonly [key: string]: unknown },
+): Record<string, ManifestJson> {
+	const out: Record<string, ManifestJson> = {};
+	for (const [name, setting] of Object.entries(manifest.settings)) {
+		let value: unknown = tree;
+		for (const part of extensionSettingKey(manifest, name).split(".")) {
+			value =
+				typeof value === "object" &&
+				value !== null &&
+				!Array.isArray(value) &&
+				Object.hasOwn(value, part)
+					? (value as Record<string, unknown>)[part]
+					: undefined;
+		}
+		out[name] =
+			value === undefined || value === null
+				? setting.default
+				: (value as ManifestJson);
+	}
+	return out;
+}
+
 /** One reason a manifest is refused, at a JSON path (`parts.ui.node`). */
 export interface ManifestProblem {
 	readonly path: string;
@@ -456,6 +546,22 @@ export interface ManifestProblem {
 export type ManifestResult =
 	| { readonly ok: true; readonly manifest: ExtensionManifest }
 	| { readonly ok: false; readonly problems: readonly ManifestProblem[] };
+
+/**
+ * Among `problems`: the manifest is written for another extension API,
+ * that problem; what else is wrong is of that API, so it is not said.
+ */
+export function otherApi(
+	problems: readonly ManifestProblem[],
+): ManifestProblem | undefined {
+	return problems.find((problem) => problem.path === "apiVersion");
+}
+
+/** What is wrong with a manifest, as one sentence: its API alone when that is another. */
+export function manifestRefusal(problems: readonly ManifestProblem[]): string {
+	const api = otherApi(problems);
+	return describeProblems(api === undefined ? problems : [api]);
+}
 
 // ---- validation ------------------------------------------------------------------------
 
@@ -713,6 +819,7 @@ function servers(
 			"initOptionsSection",
 			"initializationOptions",
 			"settings",
+			"personOnly",
 		]);
 		if (!record) return;
 		const pkg =
@@ -745,6 +852,15 @@ function servers(
 		) {
 			checker.refuse(join(at, "command"), "must name the program to run");
 		}
+		// A word in the extension's directory is DevHub's own
+		// (`extensionWords`): one that climbs out of it is not.
+		command.forEach((word, index) => {
+			if (word.startsWith("${extension}") && word.split("/").includes(".."))
+				checker.refuse(
+					`${join(at, "command")}[${String(index)}]`,
+					"names ${extension} with a `..`, which may leave the extension's directory",
+				);
+		});
 		const languages = checker.strings(record.languages, join(at, "languages"));
 		if (languages.length === 0 && Array.isArray(record.languages)) {
 			checker.refuse(join(at, "languages"), "must name at least one language");
@@ -759,6 +875,17 @@ function servers(
 			record.settings,
 			join(at, "settings"),
 		);
+		const personOnly =
+			record.personOnly === undefined
+				? []
+				: checker.strings(record.personOnly, join(at, "personOnly"));
+		personOnly.forEach((key, index) => {
+			if (key.split(".").some((part) => part === ""))
+				checker.refuse(
+					`${join(at, "personOnly")}[${index}]`,
+					"must be a settings key (dotted, no empty part)",
+				);
+		});
 		if (id !== undefined)
 			out.push({
 				id,
@@ -766,6 +893,7 @@ function servers(
 				languages,
 				initializationOptions,
 				settings,
+				personOnly,
 				...(pkg === undefined ? {} : { package: pkg }),
 				...(version === undefined ? {} : { version }),
 				...(typeof section === "string" ? { initOptionsSection: section } : {}),
@@ -1029,12 +1157,21 @@ function setting(
 		"type",
 		"default",
 		"description",
+		"scope",
 	]);
 	if (!record) return undefined;
 	const description = checker.string(
 		record.description,
 		join(path, "description"),
 	);
+	const scope = record.scope;
+	if (scope !== "person" && scope !== "workspace") {
+		checker.refuse(
+			join(path, "scope"),
+			"must be person or workspace: whether only the person sets it, or a Workspace's own files may too",
+		);
+		return undefined;
+	}
 	const type = record.type;
 	const fallback = record.default;
 	const at = join(path, "default");
@@ -1042,16 +1179,16 @@ function setting(
 	switch (type) {
 		case "string":
 			if (typeof fallback !== "string") break;
-			return { type, default: fallback, description };
+			return { scope, type, default: fallback, description };
 		case "boolean":
 			if (typeof fallback !== "boolean") break;
-			return { type, default: fallback, description };
+			return { scope, type, default: fallback, description };
 		case "number":
 			if (typeof fallback !== "number" || !Number.isFinite(fallback)) break;
-			return { type, default: fallback, description };
+			return { scope, type, default: fallback, description };
 		case "integer":
 			if (!Number.isInteger(fallback)) break;
-			return { type, default: fallback as number, description };
+			return { scope, type, default: fallback as number, description };
 		default:
 			checker.refuse(
 				join(path, "type"),
@@ -1102,7 +1239,7 @@ export function validateManifest(value: unknown): ManifestResult {
 				: JSON.stringify(record.apiVersion);
 		checker.refuse(
 			"apiVersion",
-			`"${name ?? "this extension"}" needs DevHub's extension API ${needs}; this DevHub has ${EXTENSION_API_VERSION}`,
+			`"${name ?? "this extension"}" is written for DevHub's extension API ${needs}, and this DevHub has API ${EXTENSION_API_VERSION}: it needs a release written for API ${EXTENSION_API_VERSION}`,
 		);
 	}
 	const title = checker.string(record.title, "title");

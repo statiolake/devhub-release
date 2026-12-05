@@ -469,11 +469,23 @@ const YOUR_TURN: ReadonlySet<AgentStatus> = new Set([
 /** One Agent as `AppModel.agentRoster` reads it. */
 export interface RosterAgent {
   readonly id: AgentId;
+  /** Its label among its Workspace's agents (the snapshot's). */
   readonly name: string;
+  /** Its own name (`Agent.displayName`), as a task's record keeps it. */
+  readonly displayName: string;
+  readonly named: boolean;
+  readonly profile: Agent["profile"];
   readonly workspaceId: WorkspaceId;
   readonly workspaceLabel: string;
+  /** Its Workspace's folder, machine included. */
+  readonly location: WorkspaceLocation;
   readonly status: AgentStatus;
   readonly stopping: boolean;
+  readonly presentation: AgentPresentation;
+  /** Under the orchestrator's management. */
+  readonly managed: boolean;
+  /** Its profile's CLI. */
+  readonly kind: string;
   /** Messages waiting to be typed into it. */
   readonly queued: number;
   readonly maintenance: boolean;
@@ -1053,10 +1065,17 @@ export class AppModel {
       return workspace.agents.map((agent) => ({
         id: agent.id,
         name: agentLabelFor(agent, workspace.agents),
+        displayName: agent.displayName,
+        named: agent.named,
+        profile: agent.profile,
         workspaceId: workspace.id,
         workspaceLabel: label,
+        location: workspace.location,
         status: agent.status,
         stopping: agent.controlState.kind !== "running",
+        presentation: agent.presentation,
+        managed: agent.managed === true,
+        kind: agent.profile.kind,
         queued: agent.injection.queued,
         maintenance: agent.maintenance,
         ...(agent.contextKey === undefined
@@ -1480,9 +1499,9 @@ export class AppModel {
    * Managed is one flag, said of Agents and Workspaces alike: an Agent put
    * under management puts its Workspace there too (`Workspace.managed`), so
    * the Workspace stays under the Orchestrator row when that Agent has gone.
-   * Taking the Agent out leaves its Workspace as it is — `workspace
-   * unmanage` is the Workspace's own word. Scratch is a row of its own
-   * and is never marked.
+   * Only DevHub takes an Agent out (a terminal kept managed from before,
+   * `releaseTerminalAgents`), and leaves its Workspace as it is. Scratch is
+   * a row of its own and is never marked.
    */
   setAgentManaged(id: AgentId, managed: boolean): void {
     const agent = this.requireAgent(id);
@@ -1494,15 +1513,6 @@ export class AppModel {
     if (changed) this.bumpRevision();
   }
 
-  /**
-   * Put a Workspace under the orchestrator's management, or take it out
-   * (`workspace manage` / `workspace unmanage`, the Sidebar's Manage with
-   * Orchestrator / Stop Managing). Taking it out takes its Agents out too:
-   * a Workspace holding a managed Agent is a managed Workspace
-   * (`setAgentManaged`), so leaving them managed would leave it there.
-   * Putting it under management leaves its Agents as they are: which of
-   * them the orchestrator is held to watch is said of each Agent.
-   */
   pinWorkspace(id: WorkspaceId): void {
     if (this.requireWorkspace(id).setPinned(true)) this.bumpRevision();
   }
@@ -1520,6 +1530,17 @@ export class AppModel {
     if (this.requireWorkspace(id).setContainer(container)) this.bumpRevision();
   }
 
+  /**
+   * Put a Workspace under the orchestrator's management (`workspace
+   * manage`, the Sidebar's Manage with Orchestrator), or take it out — only
+   * DevHub does, when the orchestrator's work in it is done and only the
+   * person's Agents are left in it (`AutoClosePorts.release`). Taking it
+   * out takes its Agents
+   * out too: a Workspace holding a managed Agent is a managed Workspace
+   * (`setAgentManaged`), so leaving them managed would leave it there.
+   * Putting it under management leaves its Agents as they are: which of
+   * them the orchestrator is held to watch is said of each Agent.
+   */
   setWorkspaceManaged(id: WorkspaceId, managed: boolean): void {
     const workspace = this.requireWorkspace(id);
     let changed = workspace.setManaged(managed);

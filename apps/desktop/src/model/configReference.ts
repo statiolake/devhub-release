@@ -1,4 +1,10 @@
+import {
+  PLAINTEXT_KEPT,
+  reservedProfileIdRule,
+  secretRuleSentence,
+} from "./domain.js";
 import { DEFAULT_ORCHESTRATOR_PERMISSIONS } from "./orchestratorPermissions.js";
+import { settingsFilesWhere } from "./workspaceSettings.js";
 
 /**
  * Every key `settings.toml` takes, as the `/devhub-config` skill states it
@@ -349,25 +355,25 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
           '["semanticTokens", "inlayHint", "codeLens", "documentHighlight"]',
       },
       {
-        key: "editor.language_servers.*.init_options",
-        type: "table",
-        means:
-          'The server\'s `initializationOptions`, over the settings section `init_options_section` names. What its `workspace/configuration` requests are answered from is not here: it is `editor-settings.toml` beside this file (VS Code\'s keys, `"rust-analyzer.check.command" = "clippy"`), under each Workspace\'s `.vscode/settings.json` and `.devhub/settings.toml`; a `settings` key here is refused.',
-        example: "{ cargo = { allFeatures = true } }",
-      },
-      {
         key: "editor.language_servers.*.init_options_section",
         type: "string",
-        means:
-          "The section of the settings tree (`editor-settings.toml` under `.vscode/settings.json` under `.devhub/settings.toml`) the server takes as its `initializationOptions`; empty: all of them. Absent: none.",
+        means: `The section of the settings tree the server takes as its \`initializationOptions\`; empty: all of them. Absent: none. The tree (${settingsFilesWhere()}) is where a server's options are written, by VS Code's setting ids as TOML keys (\`rust-analyzer.check.command = "clippy"\`), and what its \`workspace/configuration\` requests are answered from; an \`init_options\` or \`settings\` key here is refused.`,
         example: '"rust-analyzer"',
+      },
+      {
+        key: "editor.language_servers.*.person_only",
+        type: "array of settings keys",
+        means:
+          "Keys of the settings tree (dotted) with which this server runs another program or connects elsewhere: set only in editor-settings.toml, or in a Workspace's own files when its folder is trusted (Settings ▸ Trust); a repository's file setting one, or anything under it, has it left out and said. As an extension's `servers[].personOnly`. It limits what a repository's settings choose; a server that builds the project (cargo, go) still runs the repository's own code. docs/editor-extensions.md lists the keys of the common servers.",
+        example:
+          '["rust-analyzer.check.overrideCommand", "rust-analyzer.cargo.extraEnv"]',
       },
     ],
   },
   {
     header: '[extensions."owner/repo"]',
     docs: "docs/editor-extensions.md",
-    note: "One table per extension, named for its GitHub repository. DevHub fetches it with the person's `gh` and locks its sha256; this table only says which release and how it is set.",
+    note: `One table per extension, named for its GitHub repository. DevHub fetches it with the person's \`gh\` and locks its sha256; this table only says which release and how it is set. Its settings are in the settings tree (${settingsFilesWhere()}) under the name in its manifest (\`[docker] interval = 3000\`), each \`person\` one only in the person's file or a trusted folder's; a \`settings\` key here is refused.`,
     keys: [
       {
         key: "extensions.*.version",
@@ -381,13 +387,6 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         means:
           "False keeps it installed and loads none of its parts. Absent: true.",
         example: "false",
-      },
-      {
-        key: "extensions.*.settings",
-        type: "table",
-        means:
-          "The extension's own settings, checked against the settings its manifest declares.",
-        example: "{ interval = 3000 }",
       },
       {
         key: "extensions.*.secrets",
@@ -697,7 +696,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
       {
         key: "agent_profiles[].id",
         type: "string slug, unique (required)",
-        means: "The profile's id (`--profile`).",
+        means: `The profile's id (\`--profile\`). ${reservedProfileIdRule()} A file that has such a profile still loads; that profile is not used, and a notice says so.`,
         example: '"claude-work"',
       },
       {
@@ -723,14 +722,22 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
       {
         key: "agent_profiles[].args",
         type: "string array",
-        means: "Arguments added to every start.",
+        means:
+          "Arguments added to every start. Never a key: a profile with --api-key or --token is not started (a file that has one still loads, with a notice); name the key in secrets.",
         example: '["--model", "opus"]',
       },
       {
         key: "agent_profiles[].env",
         type: "table NAME = string",
-        means: "Environment for the CLI.",
+        means: `Environment for the CLI. Never a key: ${secretRuleSentence()} One with a value is not saved, and a profile the file gives one is not started, with a notice saying so, while the rest of the settings work. Settings shows such a value as "${PLAINTEXT_KEPT}" and never sends it to its window; left as it is, the save keeps the file's value, and anything typed in its place is refused. An empty value is fine: it takes away a key the CLI would inherit.`,
         example: '{ CLAUDE_CONFIG_DIR = "~/.claude-work" }',
+      },
+      {
+        key: "agent_profiles[].secrets",
+        type: "table NAME = secret name",
+        means:
+          "Variables whose values are in DevHub's secret store (`devhub --tell secrets set <name>`), each by its name there. The launch reads each just before the CLI starts (a GUI Agent's host before each start of its CLI, so a restart takes a key put in the store since); the value is never in the settings, an argv or a log. On a host, DevHub first writes a copy over the connection's stdin into ~/.devhub/secrets/<name> there (0600, in a 0700 directory of that login's own), and the launch reads that; it writes it again at each launch, restart and session listing there. DevHub never removes that copy: it stays on the host, in a container's writable layer (and in an image committed from it) until you remove it (rm ~/.devhub/secrets/<name> there). A variable is in env or here, not both.",
+        example: '{ CURSOR_API_KEY = "cursor-api-key" }',
       },
       {
         key: "agent_profiles[].presentation",
@@ -911,7 +918,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         key: "orchestrator.env",
         type: "table NAME = string",
         default: "{}",
-        means: "Environment of every orchestrator session.",
+        means: `Environment of every orchestrator session. Never a key, by the profiles' rule: ${secretRuleSentence()} One with a value is not saved, and while the file gives one no orchestrator session starts, with a standing notice saying so.`,
         example: '{ CLAUDE_CODE_AUTO_COMPACT_WINDOW = "256000" }',
       },
       {
@@ -971,7 +978,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: "number 1-100 (percent)",
         default: "80",
         means:
-          "Full switches to saving at this percent of any plan window, back after it resets. Saving is full with lower concurrency (at most 2 handlers and 2 running tasks); nothing else differs.",
+          "Full switches to saving at this percent of any account window (a per-model week such as 7-day Opus does not count), back after it resets. Saving is full with lower concurrency (at most 2 handlers and 2 running tasks); nothing else differs.",
         example: "70",
       },
       {

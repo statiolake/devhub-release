@@ -6,10 +6,10 @@
  * - **One escalation per task**, by precedence ("One escalation per
  *   task"): a `devhub_bug` overrides — raised, it withdraws whatever else
  *   is pending on the task, and while it is pending a member's or `task
- *   done`'s raise is refused; a CLI's prompt stands beside a pending DevHub
- *   bug and withdraws a member's pending escalation (the member is at work
- *   again); `done` withdraws the task's pending escalation; a member's
- *   raise while one is pending is refused (`--replaces N`).
+ *   done`'s raise is refused; `done` withdraws the task's pending
+ *   escalation; a member's raise while one is pending is refused
+ *   (`--replaces N`). A CLI's prompt and DevHub's alarm are rows of the
+ *   ledger beside them (`model/standing.ts`): they touch none.
  * - **An escalation touches no gate, no edge and no plan**: it stops its
  *   task's nagging, and nothing else.
  * - **The premise** (a `proceed`'s). Released, it keeps its task's
@@ -32,11 +32,10 @@ import {
   goesAhead,
   isOpen,
   isPending,
-  isPromptKind,
   isYes,
   kindOptions,
+  roleRule,
   screenEscalation,
-  standsBesideBug,
   withdrawEscalation,
   type Escalation,
   type EscalationKind,
@@ -75,9 +74,6 @@ export function mergedNote(into: number): string {
 /** The note on one a DevHub bug withdrew. */
 export const BUG_OVERRIDES_NOTE =
   "DevHub の不具合が上がったので取り下げ (the DevHub bug overrides)";
-/** The note on one a CLI's prompt withdrew: the member is at work again. */
-export const PROMPT_NOTE =
-  "メンバーの CLI が確認を求めたので取り下げ (the member is at work again)";
 /** The note on one `task done` withdrew. */
 export const DONE_NOTE = "task done で取り下げ (the work is declared done)";
 
@@ -99,37 +95,18 @@ function precedence(
       one.id !== replaces,
   );
   const out = new Map<number, string>();
-  if (made.kind === "no_profile") return out;
-  if (made.kind === "devhub_bug" && made.origin === "devhub") {
-    for (const one of others)
-      if (!standsBesideBug(one.kind) && one.kind !== "devhub_bug")
-        out.set(one.id, BUG_OVERRIDES_NOTE);
-    return out;
-  }
-  if (isPromptKind(made.kind)) {
-    for (const one of others)
-      if (!standsBesideBug(one.kind) && one.kind !== "devhub_bug")
-        out.set(one.id, PROMPT_NOTE);
-    return out;
-  }
+  const rule = roleRule(made);
   const bug = others.find((one) => one.kind === "devhub_bug");
   if (bug !== undefined)
     refuse(
       `%${String(made.taskId)} has a DevHub bug pending: !${String(bug.id)}「${bug.title}」. It overrides: wait for the person's answer to it (DevHub tells you), or raise the bug you see to it.`,
     );
-  if (made.kind === "devhub_bug") {
-    // The leader's (or an outside caller's) DevHub bug overrides as DevHub's.
-    if (made.origin === "leader")
-      for (const one of others)
-        if (!standsBesideBug(one.kind)) out.set(one.id, BUG_OVERRIDES_NOTE);
-    if (made.origin === "leader") return out;
-  }
-  if (made.kind === "done") {
-    for (const one of others)
-      if (!standsBesideBug(one.kind)) out.set(one.id, DONE_NOTE);
+  if (rule.raise === "overrides" || rule.raise === "displaces") {
+    const note = rule.raise === "overrides" ? BUG_OVERRIDES_NOTE : DONE_NOTE;
+    for (const one of others) out.set(one.id, note);
     return out;
   }
-  const other = others.find((one) => !standsBesideBug(one.kind));
+  const [other] = others;
   if (other !== undefined)
     refuse(
       `%${String(made.taskId)} already has a pending escalation: !${String(other.id)}「${other.title}」. One escalation per task: combine them and use --replaces ${String(other.id)}, or wait for it.`,
@@ -418,7 +395,7 @@ export function answerInFile(
   const base = answerEscalation(one, markdown, now, choice);
   const decision = choice ?? markdown;
   const yes =
-    one.kind === "proceed" || one.kind === "done"
+    roleRule(one).goAhead !== undefined
       ? goesAhead(one, decision)
       : one.recommendation !== undefined && isYes(one, decision);
   if (!yes) {

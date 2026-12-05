@@ -148,6 +148,7 @@ function run(
 		machine: on,
 		program,
 		env: { PROFILE_VAR: "from-profile", ...env },
+		secrets: {},
 		cwd: folder,
 		server: "linear",
 		show: (signIn) => shown.push(signIn),

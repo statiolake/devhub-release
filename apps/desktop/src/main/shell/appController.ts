@@ -35,9 +35,9 @@ import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import {
 	existsSync,
+	lstatSync,
 	readdirSync,
 	realpathSync,
-	statSync,
 	unlinkSync,
 } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
@@ -106,6 +106,7 @@ import {
 } from "../../ipc/appShell.js";
 import { placeWorkspaceBelow } from "../../model/workspaceOrder.js";
 import { AppCoordinator, type Effect } from "../../model/coordinator.js";
+import { terminalRefusal, turnReadable } from "../../model/turns.js";
 import {
 	CLOSE_BUDGET_MS,
 	CloseTimeout,
@@ -169,6 +170,8 @@ import {
 	abbreviateHome,
 	displayPath,
 	locationKey,
+	plaintextSecretsProblem,
+	reservedProfileProblem,
 	agentId as parseAgentId,
 	workspaceId as parseWorkspaceId,
 	workspaceLocation,
@@ -186,6 +189,7 @@ import {
 	type Workspace,
 	type WorkspaceId,
 	type WorkspaceLocation,
+	ORCHESTRATOR_LAUNCH_ID,
 } from "../../model/domain.js";
 import { readSshHosts } from "./sshHosts.js";
 import {
@@ -237,7 +241,11 @@ import {
 	type OperationRefusal,
 	type RefusedOperation,
 } from "./agentFailure.js";
-import { AppModel, type NavigationSelection } from "../../model/appModel.js";
+import {
+	AppModel,
+	type NavigationSelection,
+	type RosterAgent,
+} from "../../model/appModel.js";
 import { activeProfile } from "../../model/profile.js";
 import {
 	customThemesOf,
@@ -247,9 +255,12 @@ import {
 import {
 	applySnapshot,
 	hydrateModel,
+	startState,
+	heldAgentIds,
+	droppedHeldAgents,
+	droppedHeldNotice,
 	JsonStateStore,
 	markCleanShutdown,
-	markStarting,
 	StateError,
 	type PersistedAppState,
 } from "../../model/persistence.js";
@@ -272,6 +283,7 @@ import {
 	withSummary,
 	failureText,
 } from "../../model/wire.js";
+import { settingsConditionText } from "../../model/settingsProblems.js";
 import {
 	shellWindow,
 	shellWindowIfCreated,
@@ -297,6 +309,7 @@ import {
 import type { BrokerExtension } from "../../ipc/extensionBroker.js";
 import {
 	extensionCommandWire,
+	extensionTreeRules,
 	type WhenManifest,
 } from "../../ipc/extensionManifest.js";
 import {
@@ -311,7 +324,7 @@ import { routePage } from "./pageRoute.js";
 import { setLinkOpener } from "./externalLinks.js";
 import { ReviewHost } from "../review/reviewHost.js";
 import { askRequest, EditorHost } from "../editorHost/editorHost.js";
-import type { MarkedPane } from "../terminal/tmux.js";
+import { agentSessionName, type MarkedPane } from "../terminal/tmux.js";
 import {
 	chromeAudience,
 	displayAudience,
@@ -395,6 +408,13 @@ import { EngineClient, electronEngineLauncher } from "../agentEngine/client.js";
 import { enginePagePorts } from "../agentEngine/pagePorts.js";
 import { PtyHostClient, electronPtyHostLauncher } from "../ptyHost/client.js";
 import { TaskStore } from "../orchestrator/taskStore.js";
+import {
+	adoption,
+	isWorkAgent,
+	openWorkRecords,
+	terminalRelease,
+	type AgentSeen,
+} from "./workAgents.js";
 import { restartOrchestrator } from "../orchestrator/restart.js";
 import {
 	OrchestratorService,
@@ -413,7 +433,7 @@ import {
 	apiKeySource,
 	type ApiBillingRecord,
 	type ApiPeriod,
-	claudeAccountWindows,
+	accountWindows,
 	windowsAtSwitch,
 	windowsBelowSwitch,
 } from "../agent/claudeBilling.js";
@@ -439,6 +459,11 @@ import {
 	platformSecretStore,
 	type SecretStore,
 } from "../secrets/secretStore.js";
+import {
+	installSecretStore,
+	processProfileOf,
+	profileProcess,
+} from "../secrets/secretLaunch.js";
 
 /**
  * A small JSON value kept in a file of its own (`storage/jsonFile.ts`):
@@ -533,7 +558,7 @@ import { AgentRecords } from "../agent/conversation/agentRecords.js";
 import { SessionMetaFile } from "../agent/conversation/sessionMetaFile.js";
 import { SessionMetaKeeper, type KnownSession } from "./sessionMetaKeeper.js";
 import { FolderTrust, FolderTrustRefused } from "../agent/folderTrust.js";
-import { readFolderIdentity } from "../agent/folderIdentity.js";
+import { readFolderIdentity, readWorkTree } from "../agent/folderIdentity.js";
 import { machineProbe } from "../agent/mcpProbe.js";
 import { localMachineLabel, type TrustAnswerWire } from "../../ipc/trust.js";
 import { TrustBroker } from "./trustBroker.js";
@@ -554,7 +579,11 @@ import {
 	type UsageReaders,
 } from "./usageReaders.js";
 import { isOrchestratorMode, savingNotice } from "../orchestrator/mode.js";
-import { REQUEST_LIMIT, type LiveTaskAgent } from "../../model/tasks.js";
+import {
+	REQUEST_LIMIT,
+	followOf,
+	type LiveTaskAgent,
+} from "../../model/tasks.js";
 import { agentHostFiles } from "../agent/conversation/hostCommand.js";
 import { AgentReconcilers, type ReconcileHost } from "./agentReconciler.js";
 import { PollCadence } from "./pollCadence.js";
@@ -572,6 +601,7 @@ import {
 	onContainerStarted,
 	runtimeFor,
 	toolchainFor,
+	heldToolchainFor,
 	runtimeIdFor,
 	runtimeMachine,
 	setRuntimeProfile,
@@ -584,6 +614,7 @@ import { ExtensionStorage } from "../extensions/storage.js";
 import type { WorkspaceInfoWire } from "../../ipc/extensionBroker.js";
 import { ExtensionHosts } from "../extensionHosts/hosts.js";
 import { languageServersWire } from "../extensionHosts/servers.js";
+import { trustChain } from "../extensionHosts/trustChain.js";
 import { LanguageServerPackages } from "../languageServers/packages.js";
 import { WorkspaceSettings } from "../extensionHosts/workspaceSettings.js";
 import { npmFromNodeTarball, type NpmProgram } from "../languageServers/npm.js";
@@ -596,6 +627,7 @@ import {
 import {
 	electronChannel,
 	electronUiHost,
+	appHostScript,
 	hostProgramOn,
 	installExtensionHostIpc,
 } from "../extensionHosts/electron.js";
@@ -624,6 +656,8 @@ import {
 } from "../agent/conversation/resume.js";
 import { repositoryWorktrees, resumeFolder } from "./sessionWorktree.js";
 import {
+	FOLLOWED_KINDS,
+	isFollowedKind,
 	rememberSessionName,
 	sessionNameOf,
 	type SessionNameKind,
@@ -665,7 +699,18 @@ import {
 	type LoginEnvironment,
 } from "./loginEnvironment.js";
 import { onRuntimeConnected } from "../runtime/connectivity.js";
-import { SessionSweeper } from "./sessionSweep.js";
+import { SshRuntime } from "../runtime/ssh.js";
+import { onTailscaleSignInChanged } from "../runtime/tailscaleCheck.js";
+import { TailscaleSignInNotices } from "./tailscaleSignInNotice.js";
+import { NoticeRetries } from "./noticeRetries.js";
+import { SessionSweeper, sweepAccounting } from "./sessionSweep.js";
+import { changeSocket, machineName } from "./socketChange.js";
+import {
+	announceSnapshotKeys,
+	heldSource,
+	sweepSnapshotSecrets,
+	type SnapshotKeySink,
+} from "./snapshotKeys.js";
 import {
 	collectParentDirectories,
 	startWorkspacePicker,
@@ -726,7 +771,6 @@ import type {
 	ConfiguredAgentProfile,
 } from "../../model/config.js";
 import {
-	ORCHESTRATOR_LAUNCH_ID,
 	orchestratorLaunchProfile,
 	DEFAULT_WORKER_PURPOSE,
 	PURPOSES,
@@ -763,7 +807,10 @@ import {
 } from "../agent/devhubSkill.js";
 import {
 	isOrchestratorAgent,
+	charterDirectory,
+	orchestratorLaunchSkill,
 	orchestratorSkillAnswer,
+	sweepCharters,
 	orchestratorSkillPaths,
 	writeOrchestratorSkill,
 	type OrchestratorSkill,
@@ -1139,6 +1186,8 @@ export class AppController {
 	private readonly sessionMeta: SessionMetaKeeper;
 	/** The state file's Agents were told to `sessionMeta` as seen. */
 	private sessionMetaSeeded = false;
+	/** The first save's sweep has read the open agents' sessions (`sessionsRead`). */
+	private sessionsSwept = false;
 	/** The sweep of DevHub's own stray sessions, and the machines it owes. */
 	private sessionSweeper: SessionSweeper | undefined;
 	private stopHearingReconnections: (() => void) | undefined;
@@ -1282,6 +1331,8 @@ export class AppController {
 	private stopWatchingConfig: (() => void) | undefined;
 	/** `editor-settings.toml`'s watch (decision 24), stopped with the config's. */
 	private stopWatchingEditorSettings: (() => void) | undefined;
+	/** The settings tree's files, read (`settings check --workspace` asks it too). */
+	private readonly workspaceSettingsStore: WorkspaceSettings;
 
 	constructor(
 		/**
@@ -1554,19 +1605,84 @@ export class AppController {
 				const workspace = this.coordinator.model.workspace(
 					parseWorkspaceId(workspaceId),
 				);
-				if (workspace === undefined)
-					return Promise.reject(
-						new Error(`the workspace ${workspaceId} is no longer open`),
-					);
-				return Promise.resolve({
-					folder: this.workspaceInfoWire(workspace).folder,
-					machine: runtimeFor(workspace.location),
+				if (workspace === undefined) return Promise.resolve(undefined);
+				const folder = this.workspaceInfoWire(workspace).folder;
+				const machine = runtimeFor(workspace.location);
+				if (workspace.container === undefined)
+					return Promise.resolve({ folder, machine });
+				// Its servers run in the container: a program is that one's
+				// path. Looked up, never opened, by a settings read.
+				return heldToolchainFor(workspace).then((toolchain) => {
+					const there = toolchain?.paths.toToolchain(folder);
+					return {
+						folder,
+						machine,
+						toolchain:
+							toolchain === undefined
+								? {
+										unknown: `its container is not open${machine.where}, so where a program in it is cannot be looked at`,
+									}
+								: there === undefined
+									? {
+											unknown: `${folder} is not mounted in its container${toolchain.where}`,
+										}
+									: {
+											runtime: toolchain,
+											folder: there,
+											paths: toolchain.paths,
+										},
+					};
 				});
 			},
+			trusted: (place) =>
+				this.folderTrust.trusted(place.machine, place.machine.id, place.folder),
+			programsCovered: (place, targets, delivered) => {
+				const machine = place?.machine ?? localRuntime();
+				return this.folderTrust.programsCovered(
+					machine,
+					machine.id,
+					place?.folder,
+					targets,
+					place?.toolchain === undefined || "unknown" in place.toolchain
+						? undefined
+						: place.toolchain,
+					delivered,
+				);
+			},
+			// What the extensions declare. None runs before they are loaded
+			// (`rulesChanged` follows, in `extensionsChanged`); a lock that
+			// cannot be read throws, and the store keeps what it last read.
+			extensionRules: () =>
+				this.#running === undefined
+					? { personOnly: [], declared: [] }
+					: extensionTreeRules(
+							this.#running
+								.config()
+								.extensions.map((extension) => extension.manifest),
+						),
+			// settings.toml's own servers': read each time, whatever the lock.
+			settingsPersonOnly: () =>
+				Object.values(this.settings.config.editor.languageServers).flatMap(
+					(server) => server.personOnly,
+				),
 			log: (line) => console.warn(`[workspace settings] ${line}`),
+			// A standing condition per scope: up while it holds, down when mended.
+			said: (scope, problems) =>
+				this.publishCondition(
+					`settings-tree:${scope?.workspace ?? ""}`,
+					settingsConditionText(scope?.folder, problems),
+				),
 		});
-		workspaceSettingsStore.onDidChange((workspaceId, settings) =>
-			this.extensionHosts?.workspaceSettingsChanged(workspaceId, settings),
+		this.workspaceSettingsStore = workspaceSettingsStore;
+		workspaceSettingsStore.onDidChange((workspaceId, settings, restart) =>
+			this.extensionHosts?.workspaceSettingsChanged(
+				workspaceId,
+				settings,
+				restart,
+			),
+		);
+		workspaceSettingsStore.onDidChangePerson((settings) =>
+			this.extensionHosts?.personSettingsChanged(settings),
 		);
 		// Watched as `settings.toml` is (`watchSettingsFile`).
 		this.stopWatchingEditorSettings = watchSettingsFile(
@@ -1690,10 +1806,21 @@ export class AppController {
 				};
 			},
 			hostProgram: hostProgramOn(localRuntime().id),
+			hostDigest: () => appHostScript().then((script) => script.sha256),
 			uiNode: () => localRuntime().nodeProgram(),
 			packages: languageServerPackages,
 			workspaceSettings: (workspaceId) =>
 				workspaceSettingsStore.state(workspaceId),
+			personSettings: () => workspaceSettingsStore.personState(),
+			programsCovered: (workspaceId, targets, where, delivered) =>
+				workspaceSettingsStore.programsCovered(
+					workspaceId,
+					targets,
+					where,
+					delivered,
+				),
+			serverProblems: (workspaceId, source, problems) =>
+				workspaceSettingsStore.serverProblems(workspaceId, source, problems),
 			devhubVersion: electron.app.getVersion(),
 			languageServers: (_workspace, roles, place) =>
 				languageServersWire(
@@ -1706,6 +1833,9 @@ export class AppController {
 			log: (line) => console.warn(`[extension hosts] ${line}`),
 			failed: (_workspace, message) =>
 				this.publishError(errorWire(new Error(message), "An extension")),
+			// A standing notice per Workspace, not an error folded into another's.
+			settingsUnread: (workspace, message) =>
+				this.publishCondition(`settings-unread:${workspace ?? ""}`, message),
 			files: (workspace, state) => this.workspaceFilesChanged(workspace, state),
 		});
 		themePublicationIfInstalled()?.addSink("the Editor pages", () => {
@@ -1774,6 +1904,8 @@ export class AppController {
 							trustBroker.cancelled(review.batchId);
 						},
 					);
+					// A task whose start now waits on it says so (`trustWait`).
+					queueMicrotask(() => this.orchestrator?.publish());
 				},
 				update: (review) => {
 					if (trustSheet === undefined) {
@@ -1788,6 +1920,7 @@ export class AppController {
 					if (trustSheet !== undefined) {
 						shellWindowIfCreated()?.picker.closeModal(trustSheet);
 					}
+					queueMicrotask(() => this.orchestrator?.publish());
 				},
 			},
 			() => randomUUID(),
@@ -1797,18 +1930,10 @@ export class AppController {
 			join(dirname(stateStore.path), "folder-trust.json"),
 			{
 				ask: (request) => trustBroker.ask(request),
-				identify: async (runtime, _machine, root) => {
-					const git = await runtime.resolveProgram(
-						this.config.runtimes.git,
-						this.launchEnvironment["PATH"] ?? "",
-					);
-					return readFolderIdentity(
-						git.kind === "unavailable"
-							? undefined
-							: { runtime, git: git.value },
-						root,
-					);
-				},
+				identify: async (runtime, _machine, root) =>
+					readFolderIdentity(await this.gitOn(runtime), root),
+				workTree: async (runtime, _machine, directory) =>
+					readWorkTree(await this.gitOn(runtime), directory),
 				probe: (runtime, machine) =>
 					machineProbe(runtime, machine, {
 						searchPath: this.launchEnvironment["PATH"] ?? "",
@@ -1822,6 +1947,15 @@ export class AppController {
 			},
 		);
 		this.folderTrust = folderTrust.trust;
+		// What a Workspace's own files may set, and which programs its
+		// servers may run, follow trust (`trustChain`).
+		this.folderTrust.onChanged(
+			trustChain({
+				hosts: () => this.extensionHosts,
+				settings: () => this.workspaceSettingsStore,
+				failed: (line) => console.error(`[folder trust] ${line}`),
+			}),
+		);
 		if (folderTrust.refused !== undefined) {
 			this.noteStartupFailure(
 				withDetail(errorWireAt("persistence_degraded"), folderTrust.refused),
@@ -1981,6 +2115,8 @@ export class AppController {
 			// apart. See `remoteCliBinDirectory`.
 			controlSocketPath: controlSocketPath(userDataPath),
 			installDevhubCommand: (host) => this.installDevhubCommand(host),
+			reportAnomaly: (failure, what) =>
+				this.publishError(errorWire(failure, what)),
 			model: () => this.coordinator.model,
 		});
 		const terminalRuntimes = this.terminalsWiring.runtimes;
@@ -1992,6 +2128,8 @@ export class AppController {
 		);
 		const skill = this.writeAgentSkill(userDataPath);
 		const orchestratorSkill = this.writeOrchestratorSkill(userDataPath);
+		this.sweepOrchestratorCharters(userDataPath);
+		this.publishUnusableProfiles(this.config);
 		this.startOrchestratorService(userDataPath);
 		this.tokenUsage = this.startTokenUsage(userDataPath);
 		const engine =
@@ -2140,6 +2278,9 @@ export class AppController {
 		const apiFallback = this.apiFallback;
 		/** Agents being moved to the next API key now. */
 		const keySwitching = new Set<string>();
+		// Where every program started with a profile finds its secrets
+		// (`secretLaunch.ts`).
+		installSecretStore(this.secrets);
 		this.agentWiring = wireAgents({
 			claudeLaunchEnv: (agentId, profile, session) =>
 				claudeAccounts.launchEnv(
@@ -2248,15 +2389,18 @@ export class AppController {
 					!this.isOrchestratorAgent(agentId)
 				)
 					return undefined;
-				return {
-					...orchestratorSkill,
-					...(this.orchestratorFreshRole(agentId) === undefined
-						? {}
-						: { role: this.orchestratorFreshRole(agentId)! }),
-					...(this.config.orchestrator.worker_guide === undefined
-						? {}
-						: { workerGuide: this.config.orchestrator.worker_guide }),
-				};
+				return orchestratorLaunchSkill(
+					{
+						...orchestratorSkill,
+						...(this.orchestratorFreshRole(agentId) === undefined
+							? {}
+							: { role: this.orchestratorFreshRole(agentId)! }),
+						...(this.config.orchestrator.worker_guide === undefined
+							? {}
+							: { workerGuide: this.config.orchestrator.worker_guide }),
+					},
+					userDataPath,
+				);
 			},
 			sessionContext: (agentId) => this.sessionContextOf(agentId),
 			runtimeFor: (machine) => terminalRuntimes.for(runtimeById(machine)),
@@ -2422,27 +2566,21 @@ export class AppController {
 		// machines it still has Workspaces on. See `sessionSweep.ts`.
 		this.sessionSweeper = new SessionSweeper({
 			adapterFor: (machine) => terminalRuntimes.for(runtimeById(machine)),
+			opensQuietly: async (machine) => {
+				const runtime = runtimeById(machine);
+				return runtime instanceof SshRuntime ? runtime.openQuietly() : true;
+			},
 			hostFilesFor: (machine) =>
 				agentHostFiles(
 					runtimeById(machine),
 					remoteProfileTag(controlSocketPath(userDataPath)),
 				),
-			accounted: () => {
-				const workspaces = new Set<string>();
-				const agents = new Set<string>();
-				for (const workspace of this.coordinator.model.workspaces) {
-					workspaces.add(workspace.id);
-					for (const agent of workspace.agents) agents.add(agent.id);
-				}
-				// An Agent being launched has its session, and a GUI Agent its
-				// host files, before it has a row: its launch accounts for them.
-				for (const agent of this.coordinator.launchingAgents()) {
-					agents.add(agent);
-				}
-				// No `tm-` session is anyone's now (`model/sideArea.ts`): the
-				// sweep takes every one.
-				return { workspaces, agents, terminals: new Set<string>() };
-			},
+			accounted: () =>
+				sweepAccounting(
+					this.coordinator.model.workspaces,
+					this.coordinator.launchingAgents(),
+					heldAgentIds(this.state),
+				),
 			workspaceMachines: () => this.workspaceMachines(),
 			remembered: () => this.state.session_machines,
 			forget: (machine) => {
@@ -2451,6 +2589,16 @@ export class AppController {
 				);
 				void this.saveState();
 			},
+			// One standing notice per machine, gone once a sweep of it
+			// finishes: a host that stays away is said once, not per try.
+			postponed: (machine, reason) => {
+				this.publishCondition(
+					`sweep:${machine}`,
+					reason === undefined
+						? undefined
+						: `DevHub could not close the sessions no Agent accounts for on ${machine} (${reason}). They and their GUI Agent files are left as they are until ${machine} next connects.`,
+				);
+			},
 		});
 		// Before the sweep, not after: a machine that answers is one this run
 		// owns sessions on, and a crash between the sweep and the first save
@@ -2458,6 +2606,7 @@ export class AppController {
 		startupTrace("main:wired");
 		await this.saveState();
 		this.stopHearingReconnections = onRuntimeConnected((machine) => {
+			this.machineConditions.connected(machine);
 			this.sessionSweeper?.machineCameBack(machine);
 		});
 		// The sweep is on nobody's way to a window, and the pages wait for
@@ -2466,7 +2615,8 @@ export class AppController {
 		// Workspace's session) is never what it closes; and on a launch that
 		// remembers an SSH host it asks that host too, which is a connection.
 		// It asks the same tmux server the first terminal does, so it waits
-		// for that terminal to be drawn (`launchMilestones.ts`).
+		// for that terminal to be drawn (`launchMilestones.ts`). A remembered
+		// host no Workspace is on is not connected to (`sessionSweep.ts`).
 		const sweeper = this.sessionSweeper;
 		afterFirstTerminal(() => {
 			void sweeper.sweepAll().then(
@@ -2475,6 +2625,9 @@ export class AppController {
 				},
 				(error: unknown) => {
 					console.error("[devhub] sweep: failed at startup", error);
+					this.publishError(
+						errorWire(error, "Closing the sessions no Agent accounts for"),
+					);
 				},
 			);
 		}, SWEEP_WAIT_MS);
@@ -2521,6 +2674,39 @@ export class AppController {
 			);
 			return undefined;
 		}
+	}
+
+	/**
+	 * Remove the orchestrator's charter files no running program was started
+	 * with (`sweepCharters`), before any launch: a launch writes its own again.
+	 * Every process's command line is read from `ps`; one that cannot be read
+	 * sweeps nothing, and says so, as does a file that cannot be removed.
+	 */
+	private sweepOrchestratorCharters(userDataPath: string): void {
+		const what = "Removing the orchestrator charters no session uses";
+		const since = Date.now();
+		execFile(
+			"/bin/ps",
+			["-ww", "-axo", "args="],
+			{ maxBuffer: 64 * 1024 * 1024, timeout: 10_000 },
+			(error, stdout) => {
+				if (error !== null) {
+					this.publishError(errorWire(error, what));
+					return;
+				}
+				try {
+					const { failed } = sweepCharters(
+						charterDirectory(userDataPath),
+						String(stdout),
+						since,
+					);
+					if (failed.length > 0)
+						this.publishError(errorWire(new Error(failed.join("; ")), what));
+				} catch (failure: unknown) {
+					this.publishError(errorWire(failure, what));
+				}
+			},
+		);
 	}
 
 	/** Every Agent the model has, by id. */
@@ -2845,20 +3031,18 @@ export class AppController {
 					intentFromWire({ type: "mark_agent_unread", agentId }),
 				);
 			},
-			setAgentManaged: (agentId, managed) => {
-				// An Agent row menu's Manage with Orchestrator / Stop Managing:
-				// the person's act, so the orchestrator is told.
-				void this.handAgentOver(parseAgentId(agentId), managed).catch(
-					() => undefined,
-				);
+			manageAgent: (agentId) => {
+				// An Agent row menu's Manage with Orchestrator: the person's
+				// act, so the orchestrator is told.
+				void this.handAgentOver(parseAgentId(agentId)).catch(() => undefined);
 			},
-			setWorkspaceManaged: (workspaceId, managed) => {
-				// The row menu's Manage with Orchestrator / Stop Managing.
+			manageWorkspace: (workspaceId) => {
+				// The row menu's Manage with Orchestrator.
 				this.dispatchOwn(
 					intentFromWire({
 						type: "set_workspace_managed",
 						workspaceId,
-						managed,
+						managed: true,
 					}),
 				);
 			},
@@ -3189,6 +3373,13 @@ export class AppController {
 	 */
 	private extensionsChanged(): void {
 		this.extensionHosts?.reconfigure();
+		this.workspaceSettingsStore
+			.rulesChanged()
+			.catch((failure: unknown) =>
+				console.error(
+					`[workspace settings] not read again after the extensions changed: ${failure instanceof Error ? failure.message : String(failure)}`,
+				),
+			);
 		this.readSidePageExtensions();
 		this.applyChordLayout();
 		for (const id of this.sideShown) this.browsers?.publish(id);
@@ -4066,30 +4257,16 @@ export class AppController {
 	async changeTerminalSocket(name: string): Promise<void> {
 		const wiring = this.terminalsWiring;
 		if (!wiring) throw new Error("the terminal runtime is not running");
-		const next = socketName(name);
-		const previous = this.state.tmux.effective_socket_name;
-		if (next === previous) return;
-
-		// The kept clients are on the old socket: let go of them, and the next
-		// layout keeps them again on the new one.
-		wiring.service.keep([]);
-		wiring.service.surfaces.detachAll();
-		const cancel = new CancellationToken();
-		const old = socketName(previous);
-		// One migration per machine, because a socket is one tmux server's and
-		// the config names it for every machine at once. A host left behind
-		// would keep its sessions on the old socket, which DevHub would never
-		// look at again — the sessions would be running with nothing that can
-		// reach them, which is the one outcome this whole flow exists to avoid.
-		for (const machine of this.workspaceMachines()) {
-			const runtime = await wiring.runtimes.for(runtimeById(machine));
-			const release = await runtime.beginTransition();
-			try {
-				const owned = await runtime.transitionInspectOwnedSessions(old, cancel);
-				for (const record of owned.sessions) {
-					await runtime.transitionCloseOwnedSession(old, record, cancel);
-				}
-				const targets = [
+		await changeSocket(
+			{
+				current: this.state.tmux.effective_socket_name,
+				letGo: () => {
+					wiring.service.keep([]);
+					wiring.service.surfaces.detachAll();
+				},
+				machines: () => this.workspaceMachines(),
+				runtimeFor: (machine) => wiring.runtimes.for(runtimeById(machine)),
+				targets: (machine) => [
 					// The server's anchor, not Scratch: see `TerminalTarget`.
 					...(machine === "local" ? [scratchTarget("local")] : []),
 					...this.coordinator.model.workspaces
@@ -4097,17 +4274,15 @@ export class AppController {
 						.map((workspace) =>
 							workspaceTarget(machine, workspace.id, workspace.root),
 						),
-				];
-				for (const target of targets) {
-					await runtime.transitionEnsureOnSocket(next, target, cancel);
-				}
-			} finally {
-				release();
-			}
-		}
-		await wiring.runtimes.setEffectiveSocket(next);
-		this.state.tmux.effective_socket_name = next;
-		await this.saveState();
+				],
+				adopt: async (next) => {
+					await wiring.runtimes.setEffectiveSocket(next);
+					this.state.tmux.effective_socket_name = next;
+					await this.saveState();
+				},
+			},
+			name,
+		);
 	}
 
 	windowFocusChanged(focused: boolean): void {
@@ -4214,14 +4389,12 @@ export class AppController {
 			// sessions, which is what the listing reads then.
 			repository = undefined;
 		}
-		const names =
-			kind === "claude" || kind === "codex" || kind === "opencode"
-				? this.sessionNames(kind)
-				: new Map<string, string>();
-		const known =
-			kind === "claude" || kind === "codex" || kind === "opencode"
-				? this.sessionMeta.known(kind)
-				: new Map<string, KnownSession>();
+		const names = isFollowedKind(kind)
+			? this.sessionNames(kind)
+			: new Map<string, string>();
+		const known = isFollowedKind(kind)
+			? this.sessionMeta.known(kind)
+			: new Map<string, KnownSession>();
 		return {
 			...(repository === undefined ? {} : { repository }),
 			nameOf: (session) => names.get(session),
@@ -4275,11 +4448,23 @@ export class AppController {
 	): void {
 		queueMicrotask(() => {
 			void (async () => {
-				if (managed)
+				const terminal = this.coordinator.model.workspaces
+					.flatMap((workspace) => workspace.agents)
+					.some((agent) => agent.id === agentId && !turnReadable(agent));
+				if (managed && terminal)
+					console.log(
+						`[devhub] Agent ${agentId}: its session was managed, and it goes on as a terminal: not put back under the orchestrator's management (DevHub cannot read what a terminal's turns did)`,
+					);
+				else if (managed)
+					// Its own failure: the metadata is given back all the same.
 					await this.dispatchAwaiting({
 						type: "set_agent_managed",
 						agentId,
 						managed: true,
+					}).catch((error: unknown) => {
+						console.warn(
+							`[devhub] Agent ${agentId}: its session was managed, and could not be put back under the orchestrator's management: ${failureText(error)}`,
+						);
 					});
 				for (const [key, value] of Object.entries(meta)) {
 					await this.dispatchAwaiting({
@@ -4303,7 +4488,7 @@ export class AppController {
 		session: string,
 		name: string,
 	): void {
-		if (kind !== "claude" && kind !== "codex" && kind !== "opencode") return;
+		if (!isFollowedKind(kind)) return;
 		this.state.session_names = rememberSessionName(this.state.session_names, {
 			kind,
 			session,
@@ -4339,8 +4524,7 @@ export class AppController {
 		const swept = (this.sweptAgents ??= new Map());
 		for (const agent of agents) {
 			const kind = agent.profile.kind;
-			if (kind !== "claude" && kind !== "codex" && kind !== "opencode")
-				continue;
+			if (!isFollowedKind(kind)) continue;
 			const resumed = resumedSession(kind, agent.profile.args);
 			const seen = swept.has(agent.id);
 			if (!seen && !agent.named && resumed !== undefined) {
@@ -4403,7 +4587,7 @@ export class AppController {
 		const agent = this.coordinator.model.agent(agentId);
 		const kind = agent?.profile.kind;
 		if (agent === undefined) return;
-		if (kind !== "claude" && kind !== "codex" && kind !== "opencode") return;
+		if (!isFollowedKind(kind)) return;
 		const kept = this.sessionMeta.resumedIn(agent, session);
 		if (kept !== undefined)
 			this.restoreSessionMeta(agentId, kept.meta, kept.managed);
@@ -4574,6 +4758,7 @@ export class AppController {
 		withAgent: AgentLaunchWire | undefined,
 	): Promise<AppOutcomeWire> {
 		const location = workspaceLocation(place);
+		this.personWentTo(location);
 		const path = await ensureWorktree(
 			await this.gitCommand(runtimeFor(location)),
 			place.path,
@@ -4625,11 +4810,7 @@ export class AppController {
 		const wiring = this.agentWiring;
 		const agent = this.coordinator.model.agent(agentId);
 		if (wiring === undefined || agent === undefined) return undefined;
-		if (
-			agent.profile.kind !== "claude" &&
-			agent.profile.kind !== "codex" &&
-			agent.profile.kind !== "opencode"
-		) {
+		if (!isFollowedKind(agent.profile.kind)) {
 			return undefined;
 		}
 		try {
@@ -4665,10 +4846,13 @@ export class AppController {
 			(one) => one.agentId === agentId,
 		);
 		if (closing !== undefined)
-			this.orchestrator?.observeWork([
-				...this.liveWorkAgents().filter((one) => one.agentId !== agentId),
-				{ ...closing, ...(session === undefined ? {} : { session }) },
-			]);
+			this.orchestrator?.observeWork(
+				[
+					...this.liveWorkAgents().filter((one) => one.agentId !== agentId),
+					{ ...closing, ...(session === undefined ? {} : { session }) },
+				],
+				this.openAgentIds(),
+			);
 		return {
 			profile_id: agent.profile.id,
 			profile_kind: agent.profile.kind,
@@ -5661,6 +5845,12 @@ export class AppController {
 		this.stopWatchingConfig?.();
 		this.stopWatchingEditorSettings?.();
 		this.stopHearingReconnections?.();
+		this.sessionSweeper?.stop();
+		this.stopHearingSignIns();
+		// A connection waiting on a Tailscale sign-in would outlive DevHub.
+		for (const runtime of liveRuntimes()) {
+			if (runtime instanceof SshRuntime) runtime.letGoOfOpening();
+		}
 		// The flag is written first, and on purpose: it records that the person
 		// asked to quit, which is true whether or not the teardown below manages
 		// to finish. Writing it afterwards would report a crash every time a
@@ -5851,9 +6041,15 @@ export class AppController {
 		if (pick.kind !== "profile") return undefined;
 		const profile = this.configuredProfile(pick.profile);
 		if (profile === undefined) return undefined;
+		const started = await profileProcess(
+			processProfileOf(profile),
+			localRuntime,
+		);
 		return quickAsk(
 			{
 				...profile,
+				env: started.env,
+				secrets: started.secrets,
 				args: this.startArgs(
 					profile.kind,
 					profile.args,
@@ -6071,6 +6267,45 @@ export class AppController {
 		this.keyProbe.invalidate();
 		this.apiSpend.recheck();
 		this.keyAnswerChanged();
+		void this.sweepSnapshotSecrets();
+	}
+
+	/** Where a start's words on snapshot keys go (`snapshotKeys.ts`). */
+	readonly snapshotKeySink: SnapshotKeySink = {
+		migrated: (text) =>
+			this.noteStartupFailure(withDetail(errorWireAt("state_migrated"), text)),
+		condition: (source, text) => this.publishCondition(source, text),
+		log: (level, text) =>
+			level === "error"
+				? console.error(`[devhub] ${text}`)
+				: console.info(`[devhub] ${text}`),
+	};
+
+	/** The keys nothing reads that a standing notice says now. */
+	private snapshotUnread: ReadonlySet<string> = new Set();
+
+	/**
+	 * Remove the secret store's names for snapshot keys nothing names any
+	 * more, and say the ones kept that nothing reads (`sweepSnapshotSecrets`):
+	 * at the start, after a `secrets set|delete`, and when the settings
+	 * change. A store that cannot be listed is said in the log.
+	 */
+	async sweepSnapshotSecrets(): Promise<void> {
+		try {
+			this.snapshotUnread = await sweepSnapshotSecrets(
+				this.secrets,
+				this.state,
+				this.config.agentProfiles.flatMap((profile) =>
+					Object.values(profile.secrets ?? {}),
+				),
+				this.snapshotKeySink,
+				this.snapshotUnread,
+			);
+		} catch (error: unknown) {
+			console.error(
+				`[devhub] could not sweep the secret store's snapshot keys: ${failureText(error)}`,
+			);
+		}
 	}
 
 	/**
@@ -6161,7 +6396,7 @@ export class AppController {
 	}
 	/** Whether Claude's API key can be read now: cheap, cached briefly, never the key. */
 	private readonly keyProbe = new KeyProbe(
-		localKeyProbePorts(execFile, statSync),
+		localKeyProbePorts(execFile, lstatSync),
 		Date.now,
 		() => this.keyAnswerChanged(),
 	);
@@ -6549,6 +6784,32 @@ export class AppController {
 		this.sendToDisplay(CHANNELS.appCondition, condition);
 	});
 
+	/** Every machine's Tailscale sign-in, onto the notices. */
+	private readonly tailscaleSignIns = new TailscaleSignInNotices({
+		holders: () =>
+			liveRuntimes().filter(
+				(runtime): runtime is SshRuntime => runtime instanceof SshRuntime,
+			),
+		set: (condition) => this.conditions.set(condition),
+		openExternal: (url) => electron.shell.openExternal(url),
+		// One notice per fact: the sign-in's says why the host is not
+		// answering, and says what to do.
+		standing: (machine) => this.machineConditions.forget(machine),
+		// The machine's own "not answering", in its own slot: rounds raise it
+		// only for a host with Agents on it, so the press raises it for one
+		// with none, and the host's next connection takes it down.
+		unreachable: (machine, failure) => {
+			this.machineConditions.pressFailed(
+				machine,
+				`DevHub is not getting an answer from ${machine}. ` +
+					namedFailure(failure, "Signing in again").wire.summary,
+			);
+		},
+	});
+	private readonly stopHearingSignIns = onTailscaleSignInChanged(() => {
+		this.tailscaleSignIns.reconcile();
+	});
+
 	/** `general.notice_seconds`, to the page that draws the notices. */
 	private publishNoticeSettings(): void {
 		this.sendToDisplay(CHANNELS.noticeSettings, {
@@ -6588,6 +6849,7 @@ export class AppController {
 	 */
 	private projectionChanged(): void {
 		refreshMenu();
+		this.arrivedAtWorkspace();
 		this.syncOrchestratorSoon();
 		// An Agent nobody has read yet is the window asking to be looked at,
 		// and it is a fact about the projection like the menu and the title —
@@ -6723,10 +6985,12 @@ export class AppController {
 		// servers follow whether it is the one on screen (decision 16).
 		const selectedWorkspace = this.coordinator.model.selectedWorkspaceId();
 		const boardEditorWorkspace = this.boardEditorWorkspace(snapshot);
+		const openWorkspaces = this.coordinator.model.workspaces
+			.filter((workspace) => workspace.close.kind !== "running")
+			.map((workspace) => workspace.id);
+		this.workspaceSettingsStore.keepOnly(openWorkspaces);
 		this.extensionHosts?.sync(
-			this.coordinator.model.workspaces
-				.filter((workspace) => workspace.close.kind !== "running")
-				.map((workspace) => workspace.id),
+			openWorkspaces,
 			new Set(
 				[selectedWorkspace, boardEditorWorkspace].filter(
 					(id): id is NonNullable<typeof id> => id !== undefined,
@@ -6952,6 +7216,11 @@ export class AppController {
 	setRunningExtensions(running: RunningExtensions): void {
 		this.#running = running;
 		this.extensionsChanged();
+	}
+
+	/** Why an installed extension does not run, as a standing notice (`RunningExtensionsOptions.said`). */
+	extensionNotRunning(repository: string, why: string | undefined): void {
+		this.publishCondition(`extension-not-running:${repository}`, why);
 	}
 
 	#extensionService: ExtensionService | undefined;
@@ -7425,6 +7694,50 @@ export class AppController {
 		this.send(CHANNELS.agentProfilesChanged, this.agentProfiles());
 	}
 
+	/** The profiles a notice says are unusable now, by id (`publishUnusableProfiles`). */
+	private unusableProfiles = new Set<string>();
+
+	/**
+	 * A notice for each profile the settings give a key as plain text, which
+	 * DevHub will not start (`plaintextSecretsProblem`) — the orchestrator's
+	 * own (`[orchestrator] env`) among them — standing for as long
+	 * as the settings say so: the file loads, the other profiles and settings
+	 * work, and this one says why it does not.
+	 */
+	private publishUnusableProfiles(config: Config): void {
+		const now = new Set<string>();
+		for (const profile of [
+			...config.agentProfiles,
+			orchestratorLaunchProfile(config.orchestrator, config.agentProfiles),
+		]) {
+			const problem = plaintextSecretsProblem(
+				{ id: profile.id, displayName: profile.display_name },
+				{ env: Object.entries(profile.env), args: profile.args },
+			);
+			if (problem === undefined) continue;
+			now.add(profile.id);
+			this.publishCondition(`profile-plaintext:${profile.id}`, problem);
+		}
+		for (const id of this.unusableProfiles) {
+			if (!now.has(id))
+				this.publishCondition(`profile-plaintext:${id}`, undefined);
+		}
+		this.unusableProfiles = now;
+		// The file's profile under the orchestrator's own id, which DevHub
+		// runs without (`withoutReservedProfile`).
+		const setAside = this.settings.setAside;
+		this.publishCondition(
+			"profile-reserved-id",
+			setAside === undefined
+				? undefined
+				: reservedProfileProblem({
+						displayName: setAside.profile.display_name,
+						purposes: setAside.purposes,
+						account: setAside.account,
+					}),
+		);
+	}
+
 	/**
 	 * The actions that exist, in the order they are arranged.
 	 *
@@ -7473,6 +7786,9 @@ export class AppController {
 		// gone — is in the log too. `module` is the source: it is already the
 		// wire's own answer to "which part of DevHub said this", so no raising
 		// site has to be told about the journal to appear in it.
+		const retryToken = this.noticeRetries.published(
+			appFailureIdentity(error.code),
+		);
 		this.notices.raised({
 			code: error.code,
 			subject: "app",
@@ -7480,7 +7796,113 @@ export class AppController {
 			identity: appFailureIdentity(error.code),
 			reason: error.detail ?? error.summary,
 		});
-		this.sendToDisplay(CHANNELS.nativeError, error, origin);
+		this.sendToDisplay(
+			CHANNELS.nativeError,
+			{ ...error, retryToken } satisfies AppErrorWire,
+			origin,
+		);
+	}
+
+	/** Where the selection was last, for `arrivedAtWorkspace`. */
+	private selectedContextSeen: string | undefined;
+
+	/**
+	 * The Workspace the selection is on: the one chosen, or the one the
+	 * chosen Agent is in.
+	 */
+	private selectedWorkspace() {
+		const { model } = this.coordinator;
+		const context = model.selection.context;
+		switch (context.kind) {
+			case "workspace":
+				return model.workspace(context.workspaceId);
+			case "agent":
+				return model.workspaceForAgent(context.agentId);
+			default:
+				return undefined;
+		}
+	}
+
+	/**
+	 * The selection moved onto a Workspace or one of its Agents — by a
+	 * click, a chord, the command line or an open — so whatever stands on
+	 * its machine is the person's to see (`personWentTo`). On a move, not on
+	 * every projection.
+	 */
+	private arrivedAtWorkspace(): void {
+		const context = this.coordinator.model.selection.context;
+		const key =
+			context.kind === "workspace"
+				? `workspace:${context.workspaceId}`
+				: context.kind === "agent"
+					? `agent:${context.agentId}`
+					: undefined;
+		if (key === this.selectedContextSeen) return;
+		this.selectedContextSeen = key;
+		const workspace = this.selectedWorkspace();
+		if (workspace !== undefined) this.personWentTo(workspace.location);
+	}
+
+	/**
+	 * The person opened or chose a Workspace on this machine: a Tailscale
+	 * sign-in standing there is back on screen, though it was put away.
+	 */
+	private personWentTo(location: {
+		readonly kind: string;
+		readonly host?: string;
+	}): void {
+		if (location.kind !== "ssh" || location.host === undefined) return;
+		this.tailscaleSignIns.again(`ssh:${location.host}`);
+	}
+
+	/**
+	 * Try Again pressed on the app notice `identity`. Any press is the
+	 * person's next action: the failure it was on leaves the screen, and
+	 * what the retry meets is news. A retry already running is pressed for
+	 * nothing more than that.
+	 */
+	tryAgainPressed(identity: unknown, token: unknown): void {
+		// First, as for a condition's button: told after the retry started,
+		// the page would retire the retry's own failure with the stale one.
+		this.personStartedAction();
+		const pressed = this.noticeRetries.retry(
+			typeof identity === "string" ? identity : undefined,
+			typeof token === "string" ? token : undefined,
+		);
+		if (pressed !== "none") return;
+		this.send(CHANNELS.menuCommand, "retry_app");
+	}
+
+	/**
+	 * A button pressed on a condition notice. Sign In Again is the person's
+	 * next action: the failures on screen were about before it (an open
+	 * refused by the latch it takes down), and what the press itself meets
+	 * is news, not more of the same episode. Opening the sign-in page or
+	 * cancelling asks DevHub for nothing new.
+	 */
+	conditionPressed(source: string, action: string): void {
+		if (action === "retry") this.personStartedAction();
+		this.tailscaleSignIns.action(source, action);
+	}
+
+	/** What Try Again on an app notice asks again. See `noticeRetries.ts`. */
+	private readonly noticeRetries = new NoticeRetries((error) => {
+		const failure = namedFailure(error, "Trying the open again");
+		if (failure.wire.reported !== true) this.publishError(failure.wire);
+	});
+
+	/**
+	 * A request the person made from the picker, which its failure's Try
+	 * Again asks again — the same open, same place, same agent. A failure
+	 * the retry itself meets is drawn like the first; one nothing drew is
+	 * drawn here, so a retry never fails in silence.
+	 */
+	private askedAgain<T>(request: () => Promise<T>): Promise<T> {
+		return this.noticeRetries.attempt(request, (error) =>
+			error instanceof NamedFailure && error.wire.reported === true
+				? appFailureIdentity(error.wire.code)
+				: undefined,
+		);
 	}
 
 	/**
@@ -7583,6 +8005,9 @@ export class AppController {
 				this.publishSnapshot();
 				return;
 			case "machine":
+				// A host waiting on a Tailscale sign-in, or whose sign-in did
+				// not finish, has its own notice, which says why and what to do.
+				if (this.tailscaleSignIns.stands(failure.id)) return;
 				// Not a toast per round. The condition goes up once for the
 				// episode and comes down when the machine has been answering
 				// again for long enough to believe — one place, one rule.
@@ -7959,11 +8384,26 @@ export class AppController {
 				),
 			);
 		}
-		this.state = applySnapshot(this.state, this.coordinator.snapshot());
+		const next = applySnapshot(this.state, this.coordinator.snapshot());
+		// A held Agent's record goes with its Workspace: said, once.
+		const dropped = droppedHeldAgents(this.state, next);
+		this.state = next;
+		if (dropped.length > 0) {
+			const text = droppedHeldNotice(dropped);
+			console.warn(`[devhub] ${text}`);
+			this.publishError(withDetail(errorWireAt("state_migrated"), text));
+			for (const agentId of dropped)
+				this.publishCondition(heldSource(agentId), undefined);
+		}
 		this.sweepSessionNames();
 		this.sessionMeta.sweep();
-		// Who works on what, under which session: kept past the agent.
-		this.orchestrator?.observeWork(this.liveWorkAgents());
+		// From this save on, a closed task record is judged (`holderOf`):
+		// whether an open agent goes on with its session is read now.
+		this.sessionsSwept = true;
+		// Who works on what, under which session: kept past the agent. A GUI
+		// agent an open task's record takes is the orchestrator's.
+		if (this.taskStore !== undefined) this.adoptTaskAgents(this.taskStore);
+		this.orchestrator?.observeWork(this.liveWorkAgents(), this.openAgentIds());
 		await this.saveState();
 	}
 
@@ -8381,12 +8821,7 @@ export class AppController {
 				detail: `There is no agent profile called “${profileId}”.`,
 			};
 		}
-		if (
-			resume !== undefined &&
-			configured.kind !== "claude" &&
-			configured.kind !== "codex" &&
-			configured.kind !== "opencode"
-		) {
+		if (resume !== undefined && !isFollowedKind(configured.kind)) {
 			return {
 				kind: "failed",
 				code: "agent_profile_unavailable",
@@ -9204,6 +9639,7 @@ export class AppController {
 		// makes is where the keys land, the Sidebar it may have been asked
 		// from included. See `arrive`.
 		this.keyboardInSidebar = false;
+		this.personWentTo(location);
 		const anchor =
 			placement === "below-selection" ? this.placementAnchor() : undefined;
 		const openBefore = new Set(
@@ -10756,6 +11192,37 @@ export class AppController {
 			? starting
 			: undefined;
 	}
+	/**
+	 * The agents whose launch waits on the person's trust answer now (the
+	 * trust sheet is up): not in the model yet. Each with the task its start
+	 * said it is for (`creatingAgent`) and its Workspace's folder.
+	 */
+	private startsAwaitingTrust(): readonly {
+		readonly workspaceId: string;
+		readonly agentId: string;
+		readonly profileId: string;
+		readonly name: string | undefined;
+		readonly task?: number;
+		readonly folder: string;
+	}[] {
+		if (this.trustBroker.current() === undefined) return [];
+		return this.coordinator.launches().map((launch) => {
+			const task = this.agentCreations.of(String(launch.agentId))?.context
+				?.task;
+			return {
+				workspaceId: String(launch.workspaceId),
+				agentId: String(launch.agentId),
+				profileId: String(launch.profileId),
+				name: launch.name,
+				...(task === undefined ? {} : { task }),
+				folder:
+					this.coordinator.model.workspaces.find(
+						(one) => one.id === launch.workspaceId,
+					)?.root ?? String(launch.workspaceId),
+			};
+		});
+	}
+
 	/** One agent created at a time, each saying what it is for (`agentCreations.ts`). */
 	private readonly agentCreations = new AgentCreations(() =>
 		this.modelOrLaunchingAgentIds(),
@@ -11369,6 +11836,8 @@ export class AppController {
 						one.root.replace(/\/+$/u, "") === folder.replace(/\/+$/u, ""),
 				)?.id,
 			agents: () => this.liveAgents(),
+			sessionsRead: () => this.sessionsSwept,
+			startsAwaitingTrust: () => this.startsAwaitingTrust(),
 			settings: () => this.config.orchestrator,
 			startProblem: () => this.orchestratorStartProblem(),
 			// No `mode`: off, as every launch starts (`mode.ts`).
@@ -11705,39 +12174,128 @@ export class AppController {
 		// orchestrator's time per projection, on the log.
 		startPerfProbe((line) => console.log(line));
 		this.syncOrchestrator();
+		this.taskStore = store;
 		this.adoptTaskAgents(store);
+		this.releaseTerminalAgents(store);
 	}
 
 	/**
-	 * Agents bound to an open task that are not managed, as kept from before
-	 * an agent started from the orchestrator's side was always the
-	 * orchestrator's (`--unmanaged` was accepted there): a task's agent is
-	 * the orchestrator's work, so it is put under management once, on
-	 * launch, and drawn under the Orchestrator row. Nothing else records who
-	 * started an agent; one the person started and the orchestrator never
-	 * bound to a task stays theirs.
+	 * Every open agent once: the model's roster with the session the
+	 * session-meta keeper knows each runs — the one roster the loop, the
+	 * adoption of a task's agents and the agents followed as a task's are
+	 * read off (`liveAgents`, `agentsSeen`, `liveWorkAgents`). Read from the
+	 * model directly: never the whole snapshot (it is read on every
+	 * projection, several times).
+	 */
+	private roster(): readonly (RosterAgent & { readonly session?: string })[] {
+		return this.coordinator.model.agentRoster().map((agent) => {
+			const session = this.sessionMeta.sessionKnown(agent.id);
+			return session === undefined ? agent : { ...agent, session };
+		});
+	}
+
+	/** Every open Agent as `workAgents.ts` reads it. */
+	private agentsSeen(): (AgentSeen & { readonly name: string })[] {
+		return this.roster().map((agent) => ({
+			id: agent.id,
+			name: agent.displayName,
+			presentation: turnReadable(agent) ? ("gui" as const) : ("tui" as const),
+			managed: agent.managed,
+			session: agent.session,
+		}));
+	}
+
+	/** Every Agent open now: whom a task's record may name (`recordTakes`). */
+	private openAgentIds(): ReadonlySet<string> {
+		return new Set(
+			this.coordinator.model.workspaces.flatMap((workspace) =>
+				workspace.agents.map((agent) => agent.id),
+			),
+		);
+	}
+
+	/** The orchestrator's task store, once it is loaded (launch). */
+	private taskStore: TaskStore | undefined;
+
+	/**
+	 * The open Agents that are a task's work and not managed, put under the
+	 * orchestrator's management (`adoption`), on launch and every save: a GUI
+	 * agent an open task's record takes. A terminal never is
+	 * (`turnReadable`): its task stands still until a GUI agent takes it,
+	 * as the board shows it (`Suppression`: unreadable, 端末エージェント).
 	 */
 	private adoptTaskAgents(store: TaskStore): void {
-		const bound = new Set(
-			store
-				.tasks()
-				.filter((task) => task.done === undefined)
-				.flatMap((task) => task.agents.map((agent) => agent.agentId)),
+		const adopt = adoption(
+			this.agentsSeen(),
+			openWorkRecords(store.tasks()),
+			this.orchestrator?.orchestratorAgentId,
 		);
-		const orchestrator = this.orchestrator?.orchestratorAgentId;
-		for (const workspace of this.coordinator.model.workspaces)
-			for (const agent of workspace.agents) {
-				if (agent.managed || agent.id === orchestrator || !bound.has(agent.id))
-					continue;
-				console.log(
-					`[devhub] ${agent.displayName} (${agent.id}) is bound to an open task but was not managed: put under the orchestrator's management`,
+		// A failure stands on the agent's row while the agent is still a
+		// task's work and not managed (`OrchestratorService.adoptionFailed`):
+		// level, not edge.
+		this.orchestrator?.adoptionTried(new Set(adopt.map((agent) => agent.id)));
+		for (const agent of adopt) {
+			console.log(
+				`[devhub] ${agent.name} (${agent.id}) is an open task's work but was not managed: put under the orchestrator's management`,
+			);
+			void this.dispatchAwaiting({
+				type: "set_agent_managed",
+				agentId: parseAgentId(agent.id),
+				managed: true,
+			}).then(
+				() => this.orchestrator?.adoptionDone(agent.id),
+				(error: unknown) => {
+					// Tried again every save: said once a failure, in the log and
+					// in `orchestrator events`; on its row while it lasts.
+					const why = failureText(error);
+					const fresh =
+						this.orchestrator?.adoptionFailed(agent.id, why) ?? true;
+					if (!fresh) return;
+					const line = `[devhub] ${agent.name} (${agent.id}) could not be put under the orchestrator's management: ${why}`;
+					console.warn(line);
+					this.orchestrator?.noteLine("agent_adopt_failed", line, {
+						agentId: agent.id,
+						name: agent.name,
+					});
+				},
+			);
+		}
+	}
+
+	/**
+	 * Terminal agents kept managed from before a terminal was refused the
+	 * orchestrator (`turnReadable`): taken out of its management once, on
+	 * launch, each said in the log and in `orchestrator events`. One a task
+	 * holds stays as it is — its task waits, said on the board
+	 * (`Suppression`: unreadable), until the person gives it to a GUI agent
+	 * or unbinds it.
+	 */
+	private releaseTerminalAgents(store: TaskStore): void {
+		const { release, held } = terminalRelease(
+			this.agentsSeen(),
+			openWorkRecords(store.tasks()),
+		);
+		for (const agent of held)
+			console.log(
+				`[devhub] ${agent.name} (${agent.id}) is a terminal bound to an open task: its task waits until a GUI agent takes it`,
+			);
+		for (const agent of release) {
+			const line = `[devhub] ${agent.name} (${agent.id}) is a terminal kept under the orchestrator's management: taken out of it (DevHub cannot read what its turns did)`;
+			console.log(line);
+			this.orchestrator?.noteLine("terminal_released", line, {
+				agentId: agent.id,
+				name: agent.name,
+			});
+			void this.dispatchAwaiting({
+				type: "set_agent_managed",
+				agentId: parseAgentId(agent.id),
+				managed: false,
+			}).catch((error: unknown) => {
+				console.warn(
+					`[devhub] ${agent.name} (${agent.id}) could not be taken out of the orchestrator's management: ${failureText(error)}`,
 				);
-				void this.dispatchAwaiting({
-					type: "set_agent_managed",
-					agentId: agent.id,
-					managed: true,
-				}).catch(() => undefined);
-			}
+			});
+		}
 	}
 
 	private requireOrchestrator(): OrchestratorService {
@@ -11747,54 +12305,79 @@ export class AppController {
 	}
 
 	/**
-	 * The managed agents of Claude and Codex open now, as a task's agents
-	 * are kept (`model/tasks.ts`): where they run, and the session the
-	 * session-meta keeper knows each runs.
+	 * The managed GUI agents of Claude, Codex and OpenCode open now, and
+	 * every terminal of theirs, managed or not, as a task's agents are kept
+	 * (`model/tasks.ts`): where they run, and the session the session-meta
+	 * keeper knows each runs.
 	 */
 	private liveWorkAgents(): readonly LiveTaskAgent[] {
 		const orchestrator = this.orchestrator?.orchestratorAgentId;
-		return this.coordinator.model.workspaces.flatMap((workspace) => {
-			const branch = this.lastRepositoryStatus.workspaces.find(
-				(one) => one.workspaceId === workspace.id,
-			)?.branch;
-			const location = workspace.location;
-			return workspace.agents.flatMap((agent): LiveTaskAgent[] => {
-				if (agent.managed !== true || agent.id === orchestrator) return [];
-				const kind = agent.profile.kind;
-				if (kind !== "claude" && kind !== "codex" && kind !== "opencode")
-					return [];
-				const session = this.sessionMeta.sessionKnown(agent.id);
-				const model = this.sessionMeta.modelOf(agent);
-				return [
+		const records = openWorkRecords(this.taskStore?.tasks() ?? []);
+		const open = this.openAgentIds();
+		return this.roster().flatMap((agent): LiveTaskAgent[] => {
+			// A terminal a record takes too (`recordTakes`), managed or not:
+			// one that goes on with a task's session (Continue in Terminal) is
+			// that task's agent still, and holds it 待機 (`Suppression`:
+			// unreadable) rather than the task seeing it stopped and resuming
+			// the session a second time. Never bound anew.
+			if (agent.id === orchestrator) return [];
+			// A GUI agent the orchestrator follows (`followOf`, the one rule).
+			if (
+				agent.presentation === "gui" &&
+				followOf(agent, orchestrator) !== "followed"
+			)
+				return [];
+			if (
+				agent.presentation !== "gui" &&
+				!isWorkAgent(
 					{
-						agentId: agent.id,
-						name: agent.displayName,
-						named: agent.named,
-						profileId: agent.profile.id,
-						kind,
-						...(model === undefined ? {} : { model }),
-						presentation: agent.presentation === "gui" ? "gui" : "tui",
-						machine: location.kind === "ssh" ? `ssh:${location.host}` : "local",
-						folder: location.path,
-						...(branch === undefined ? {} : { branch }),
-						...(session === undefined ? {} : { session }),
+						id: agent.id,
+						presentation: "tui",
+						managed: agent.managed,
+						session: agent.session,
 					},
-				];
-			});
+					records,
+					open,
+				)
+			)
+				return [];
+			if (!FOLLOWED_KINDS.has(agent.kind)) return [];
+			const branch = this.lastRepositoryStatus.workspaces.find(
+				(one) => one.workspaceId === agent.workspaceId,
+			)?.branch;
+			const location = agent.location;
+			const model = this.sessionMeta.modelOf(agent);
+			return [
+				{
+					agentId: agent.id,
+					name: agent.displayName,
+					named: agent.named,
+					profileId: agent.profile.id,
+					kind: agent.kind,
+					...(model === undefined ? {} : { model }),
+					presentation: agent.presentation === "gui" ? "gui" : "tui",
+					machine: location.kind === "ssh" ? `ssh:${location.host}` : "local",
+					folder: location.path,
+					...(branch === undefined ? {} : { branch }),
+					...(agent.session === undefined ? {} : { session: agent.session }),
+				},
+			];
 		});
 	}
 
 	/** Every agent, as the board reads it. */
 	private liveAgents(): readonly LiveAgent[] {
-		// From the model directly: never the whole snapshot (it is read on
-		// every projection, several times).
-		return this.coordinator.model.agentRoster().map((agent) => ({
+		return this.roster().map((agent) => ({
 			id: agent.id,
 			name: agent.name,
 			workspaceId: agent.workspaceId,
 			workspaceLabel: agent.workspaceLabel,
 			status: agent.status,
 			stopping: agent.stopping,
+			presentation: agent.presentation,
+			managed: agent.managed,
+			kind: agent.kind,
+			...(agent.session === undefined ? {} : { session: agent.session }),
 			...(agent.queued > 0 ? { sending: true } : {}),
 			...(agent.maintenance ? { maintenance: true } : {}),
 			...(agent.contextKey === undefined
@@ -11804,6 +12387,10 @@ export class AppController {
 				? {}
 				: { permission: agent.permission }),
 			...(agent.question === undefined ? {} : { question: agent.question }),
+			...(() => {
+				const silentSince = agents()?.conversationSilentSince(agent.id);
+				return silentSince === undefined ? {} : { silentSince };
+			})(),
 		}));
 	}
 
@@ -12021,10 +12608,7 @@ export class AppController {
 				cliNotFound: cli?.note === "cli_not_found",
 				// Claude's account windows alone: a per-model week full stops
 				// only that model, not every session of the profile.
-				windows:
-					provider === "claude"
-						? claudeAccountWindows(cli?.windows ?? [])
-						: (cli?.windows ?? []),
+				windows: accountWindows(provider, cli?.windows ?? []),
 				limitStops,
 				threshold: this.config.orchestrator.usage_limit_percent,
 				now,
@@ -12358,6 +12942,15 @@ export class AppController {
 		return found[1];
 	}
 
+	/** Git on `runtime`'s machine, as trust asks it; `undefined`: there is none. */
+	private async gitOn(runtime: Runtime): Promise<GitCommand | undefined> {
+		const git = await runtime.resolveProgram(
+			this.config.runtimes.git,
+			this.launchEnvironment["PATH"] ?? "",
+		);
+		return git.kind === "unavailable" ? undefined : { runtime, git: git.value };
+	}
+
 	/** What `--tell` keeps between calls: who has read what, since when. */
 	private readonly tellMemory = new TellMemory();
 
@@ -12422,9 +13015,9 @@ export class AppController {
 				runBackground: (task, start) => {
 					orchestrator().runBackground(task, start);
 				},
-				instructMember: (task, text) => {
-					orchestrator().instructMember(task, text);
-				},
+				instructMember: (task, text) =>
+					orchestrator().instructMember(task, text),
+				taskHeldBy: (agentId) => orchestrator().taskHeldBy(agentId),
 				waitGate: (id, note) => {
 					const o = orchestrator();
 					return o.gateWire(o.waitGate(id, note));
@@ -12483,7 +13076,7 @@ export class AppController {
 						? undefined
 						: { ...found, task: o.taskWire(found.task) };
 				},
-				escalations: () => orchestrator().escalations().map(escalationWire),
+				escalations: () => orchestrator().board(),
 				acknowledge: (id) => {
 					orchestrator().acknowledge(id);
 				},
@@ -12574,9 +13167,7 @@ export class AppController {
 				withdraw: (id, note) =>
 					escalationWire(orchestrator().withdraw(id, note)),
 				forwardQuestion: (agentId, request, note) =>
-					escalationWire(
-						orchestrator().forwardQuestion(agentId, request, note),
-					),
+					orchestrator().forwardQuestion(agentId, request, note),
 				planReview: () => ({
 					...(orchestrator().lastReviewAt === undefined
 						? {}
@@ -12637,6 +13228,10 @@ export class AppController {
 				return configSkillAnswer(this.userDataPath);
 			},
 			settingsFile: () => this.settings.file,
+			editorSettingsFile: () => this.settings.editorSettingsFile,
+			settingsRules: () => this.workspaceSettingsStore.rules(),
+			workspaceSettingsProblems: async (workspace) =>
+				(await this.workspaceSettingsStore.inspect(workspace)).problems,
 			// The agent picker's own list (`agentProfiles`), so a row there and a
 			// line here cannot disagree about a profile's default mode.
 			profiles: () =>
@@ -12762,15 +13357,7 @@ export class AppController {
 						throw new Error("DevHub did not start the agent.");
 					return created;
 				}, context),
-			startsAwaitingTrust: () =>
-				this.trustBroker.current() === undefined
-					? []
-					: this.coordinator.launches().map((launch) => ({
-							workspaceId: String(launch.workspaceId),
-							agentId: String(launch.agentId),
-							profileId: String(launch.profileId),
-							name: launch.name,
-						})),
+			startsAwaitingTrust: () => this.startsAwaitingTrust(),
 			// The rename sheet's intent, and the model's own way back to its label.
 			renameAgent: async (agentId, name) => {
 				await this.dispatchAwaiting({
@@ -12791,18 +13378,18 @@ export class AppController {
 				this.workerPurposeProfile(DEFAULT_WORKER_PURPOSE),
 			orchestratorPurposeProfile: (purpose) =>
 				this.workerPurposeProfile(purpose),
-			setAgentManaged: async (agentId, managed) => {
+			manageAgent: async (agentId) => {
 				await this.dispatchAwaiting({
 					type: "set_agent_managed",
 					agentId: parseAgentId(agentId),
-					managed,
+					managed: true,
 				});
 			},
-			setWorkspaceManaged: async (workspaceId, managed) => {
+			manageWorkspace: async (workspaceId) => {
 				await this.dispatchAwaiting({
 					type: "set_workspace_managed",
 					workspaceId: this.workspaceIdOf(workspaceId),
-					managed,
+					managed: true,
 				});
 			},
 			setAgentMeta: async (agentId, key, value) => {
@@ -13186,7 +13773,7 @@ export class AppController {
 					session,
 					key,
 					value,
-					kind === "claude" || kind === "codex" || kind === "opencode"
+					isFollowedKind(kind)
 						? sessionNameOf(this.state.session_names, kind, session)
 						: undefined,
 				);
@@ -13727,6 +14314,8 @@ export class AppController {
 		this.publishAppearance();
 		this.publishNoticeSettings();
 		this.publishProfiles();
+		this.publishUnusableProfiles(config);
+		void this.sweepSnapshotSecrets();
 		this.publishActions();
 		// `[agents] auto_compact_*` is read when a conversation changes; an
 		// idle one would not notice the setting turned on until too late.
@@ -13756,32 +14345,35 @@ export class AppController {
 	 * its own intent is not the person starting an action.
 	 */
 	/**
-	 * The person handing an Agent over to the orchestrator, or taking it back,
-	 * from the window: an Agent row's Manage with Orchestrator / Stop
-	 * Managing, `Cmd+Q Shift+M` on the selected Agent. The flag moves
-	 * (`set_agent_managed`: its Workspace goes under management with it), and
-	 * the orchestrator is told so it adopts the Agent — or lets go of it
-	 * (`OrchestratorService.handedOver`). `agent manage` is the
+	 * The person handing an Agent over to the orchestrator from the window:
+	 * an Agent row's Manage with Orchestrator, `Cmd+Q Shift+M` on the
+	 * selected Agent. The flag moves (`set_agent_managed`: its Workspace goes
+	 * under management with it), and the orchestrator is told so it adopts
+	 * the Agent (`OrchestratorService.handedOver`). `agent manage` is the
 	 * orchestrator's own word and tells it nothing. Never the orchestrator
 	 * itself; a press that changes nothing tells nothing.
 	 */
-	private async handAgentOver(
-		agentId: AgentId,
-		managed: boolean,
-	): Promise<IntentOutcome> {
-		if (managed && agentId === this.orchestrator?.orchestratorAgentId)
+	private async handAgentOver(agentId: AgentId): Promise<IntentOutcome> {
+		if (agentId === this.orchestrator?.orchestratorAgentId)
 			throw namedFailure(
 				new Error(
 					"The Orchestrator is never under its own management: it manages the others.",
 				),
 			);
+		const terminal = this.coordinator.model.workspaces
+			.flatMap((workspace) => workspace.agents)
+			.find((agent) => agent.id === agentId && !turnReadable(agent));
+		if (terminal !== undefined)
+			throw namedFailure(
+				new Error(terminalRefusal(`Managing ${terminal.displayName}`)),
+			);
 		const before = this.agentManaged(agentId);
 		const settled = await this.dispatchAwaiting({
 			type: "set_agent_managed",
 			agentId,
-			managed,
+			managed: true,
 		});
-		if (before !== undefined && before !== managed) {
+		if (before === false) {
 			const workspaceId = this.coordinator.model.workspaces.find((workspace) =>
 				workspace.agents.some((agent) => agent.id === agentId),
 			)?.id;
@@ -13789,7 +14381,7 @@ export class AppController {
 				(one) => one.workspaceId === workspaceId,
 			)?.branch;
 			void this.orchestrator
-				?.handedOver(agentId, managed, branch ?? undefined)
+				?.handedOver(agentId, branch ?? undefined)
 				.catch((error: unknown) => {
 					console.warn(
 						`[devhub] the orchestrator could not be told about Agent ${agentId}: ${failureText(error)}`,
@@ -13833,7 +14425,7 @@ export class AppController {
 		}
 		const settled =
 			intent.type === "set_agent_managed"
-				? await this.handAgentOver(intent.agentId, intent.managed)
+				? await this.handAgentOver(intent.agentId)
 				: await this.dispatchAwaiting(intent);
 		if (choseBoardTerminal) {
 			// Again: the press's own focus may have come in meanwhile.
@@ -13842,6 +14434,13 @@ export class AppController {
 			// Placed even when the arrangement already said so: the press
 			// that chose the tab put the keyboard in the board's page.
 			shellWindow().focusSurface();
+		}
+
+		// Chosen again where it already was: the selection did not move
+		// (`arrivedAtWorkspace`), and the person still went there.
+		if (intent.type === "select_context") {
+			const chosen = this.selectedWorkspace();
+			if (chosen !== undefined) this.personWentTo(chosen.location);
 		}
 
 		// Selecting the Editor activity is the moment its view has to exist. It is
@@ -14320,11 +14919,8 @@ export class AppController {
 				this.cancelPicker?.();
 				this.cancelPicker = undefined;
 				try {
-					return await this.openBranchWorkspace(
-						place,
-						branch,
-						create === true,
-						withAgent,
+					return await this.askedAgain(() =>
+						this.openBranchWorkspace(place, branch, create === true, withAgent),
 					);
 				} catch (error: unknown) {
 					throw namedFailure(error);
@@ -14352,15 +14948,17 @@ export class AppController {
 				// from `createProject` because the two want opposite answers to "it
 				// is already there".
 				try {
-					return this.openFolder(
-						requestedLocation({
-							kind: "local",
-							path: create
-								? await ensureWorkspaceFolder(path)
-								: expandHome(path),
-						}),
-						withAgent,
-						"below-selection",
+					return await this.askedAgain(async () =>
+						this.openFolder(
+							requestedLocation({
+								kind: "local",
+								path: create
+									? await ensureWorkspaceFolder(path)
+									: expandHome(path),
+							}),
+							withAgent,
+							"below-selection",
+						),
 					);
 				} catch (error: unknown) {
 					throw namedFailure(error);
@@ -14390,10 +14988,12 @@ export class AppController {
 				this.cancelPicker?.();
 				this.cancelPicker = undefined;
 				try {
-					return await this.openFolder(
-						requestedLocation({ kind: "ssh", host, path }),
-						withAgent,
-						"below-selection",
+					return await this.askedAgain(() =>
+						this.openFolder(
+							requestedLocation({ kind: "ssh", host, path }),
+							withAgent,
+							"below-selection",
+						),
 					);
 				} catch (error: unknown) {
 					throw namedFailure(error);
@@ -15218,9 +15818,20 @@ export class AppController {
 		// "Try Again" on a notice. The button is on the toasts page and what it
 		// restarts is the App Shell page's projection, so main is what joins
 		// them — the same shape as every other command a page carries out.
-		receive(CHANNELS.retryApp, () => {
-			this.send(CHANNELS.menuCommand, "retry_app");
+		// A notice a request failed into (an open) asks that request again;
+		// any other is the projection's to start over.
+		receive(CHANNELS.retryApp, (_event, identity: unknown, token: unknown) => {
+			this.tryAgainPressed(identity, token);
 		});
+		receive(
+			CHANNELS.conditionAction,
+			(
+				_event,
+				pressed: { readonly source: string; readonly action: string },
+			) => {
+				this.conditionPressed(pressed.source, pressed.action);
+			},
+		);
 		// The page that draws notices is listening: the first moment there is
 		// anywhere to say what went wrong before it existed. See
 		// `noteStartupFailure`.
@@ -15236,6 +15847,7 @@ export class AppController {
 		// page. See `diagnostics/notices.ts`.
 		handle(CHANNELS.noticeRetired, (_event, retired: NoticeRetiredWire) => {
 			this.notices.retiredByPage(retired.identity, retired.reason);
+			this.tailscaleSignIns.retired(retired.identity, retired.reason);
 		});
 		handle(
 			CHANNELS.closeModal,
@@ -15386,8 +15998,14 @@ export async function createAppController(
 			: state.shutdown.clean
 				? ("clean" as const)
 				: ("unclean" as const);
-	markStarting(state);
-	await stateStore.saveState(state);
+	// Before anything else is written, and written so that neither the file
+	// nor its `.bak` keeps a key an Agent's snapshot gave once it is in the
+	// secret store (`startState`): the store the controller uses too.
+	const snapshotKeys = await startState(
+		stateStore,
+		state,
+		platformSecretStore(dirname(stateStore.path)),
+	);
 
 	const profiles = config.agentProfiles.map((profile) =>
 		toDomainProfile(profile, config.agents),
@@ -15449,16 +16067,21 @@ export async function createAppController(
 			withDetail(errorWireAt("workspace_unavailable"), today.failure),
 		);
 	}
-	// What moving an older file forward changed without the person: one
-	// notice, every sentence in it.
-	if (load.metadata.migrationNotes.length > 0) {
-		current.noteStartupFailure(
-			withDetail(
-				errorWireAt("state_migrated"),
-				load.metadata.migrationNotes.join(" "),
-			),
-		);
-	}
+	// What moving the file forward changed without the person, and the keys
+	// moved out of it, in one notice; each Agent held for a key it could not
+	// move, standing on its own. Said once: a second start finds no key in
+	// the file to move. Never the key itself.
+	announceSnapshotKeys(
+		current.snapshotKeySink,
+		snapshotKeys,
+		load.metadata.migrationNotes,
+		{
+			label: current.secrets.label,
+			session: agentSessionName,
+			where: machineName,
+		},
+	);
+	void current.sweepSnapshotSecrets();
 	return current;
 }
 

@@ -490,6 +490,56 @@ describe("the OpenCode adapter, against captures of opencode acp 1.19.6", () => 
 		expect(target.transcript.session.mode.current).toBe("plan");
 	});
 
+	it.each([
+		[
+			"a restart, a permission open",
+			(): OpenCodeAdapter => {
+				const target = adapter();
+				replay(target, capture("allow.capture.ndjson"), (each) =>
+					each.line.includes('"method":"session/request_permission"'),
+				);
+				return target;
+			},
+			(target: OpenCodeAdapter) => target.restart(),
+		],
+		[
+			"a rewind, a mode asked for and not answered",
+			(): OpenCodeAdapter => {
+				const target = adapter();
+				replay(target, capture("rewind.capture.ndjson"));
+				for (const line of target.configure("mode", "plan").replies)
+					target.sent(line);
+				return target;
+			},
+			(target: OpenCodeAdapter) =>
+				target.rewind(users(target.transcript.entries)[0]!.id),
+		],
+	])(
+		"knows nothing of the stopped CLI after %s: what it keeps of the new one is a new adapter's",
+		(_how, before, plan) => {
+			// What a scope holds, keys aside: the calls' ids count on across
+			// CLIs (the conversation's), what they are does not.
+			const shape = (target: OpenCodeAdapter): unknown =>
+				Object.fromEntries(
+					Object.entries((target as unknown as { cli: object }).cli).map(
+						([key, value]) => [
+							key,
+							value instanceof Map ? [...value.values()] : value,
+						],
+					),
+				);
+			const fresh = adapter();
+			for (const line of fresh.opening()) fresh.sent(line);
+			const target = before();
+			expect(shape(target)).not.toEqual(shape(fresh));
+			const step = plan(target);
+			if (step.kind !== "restart") throw new Error(`a ${step.kind}`);
+			for (const line of target.received(step.mark[0]!).replies)
+				target.sent(line);
+			expect(shape(target)).toEqual(shape(fresh));
+		},
+	);
+
 	it("goes on with a session after a restart through session/resume, keeping the entries", () => {
 		const target = adapter();
 		replay(target, capture("turn.capture.ndjson"), (each) =>

@@ -724,15 +724,30 @@ describe("no API key registered: the SDK backend is never chosen", () => {
 	});
 });
 
+/** An `lstat` of a file of this login's own, 10 bytes, of `mode`. */
+function fileStat(mode: number) {
+	return {
+		mode,
+		size: 10,
+		uid: process.getuid?.() ?? 0,
+		isFile: () => true,
+		isSymbolicLink: () => false,
+	};
+}
+
 describe("whether the key can be read (KeyProbe)", () => {
 	const ports = (has: boolean) => ({
 		keychainHas: () => has,
 		fileStat: (path: string) =>
 			path === "/ok"
-				? { mode: 0o100600, size: 10 }
+				? fileStat(0o100600)
 				: path === "/open"
-					? { mode: 0o100644, size: 10 }
-					: undefined,
+					? fileStat(0o100644)
+					: path === "/link"
+						? { ...fileStat(0o100600), isSymbolicLink: () => true }
+						: path === "/theirs"
+							? { ...fileStat(0o100600), uid: (process.getuid?.() ?? 0) + 1 }
+							: undefined,
 		environment: { SET: "x", BLANK: " " },
 	});
 	it("asks the Keychain, the 0600 file or the variable, and takes a denial as no", () => {
@@ -749,6 +764,10 @@ describe("whether the key can be read (KeyProbe)", () => {
 		expect(keyReadable({ kind: "file", path: "/none" }, ports(true))).toBe(
 			false,
 		);
+		// By the rule the reader and the bridge read it by: no symlink, and
+		// no other login's file.
+		for (const path of ["/link", "/theirs"])
+			expect(keyReadable({ kind: "file", path }, ports(true))).toBe(false);
 		expect(keyReadable({ kind: "env", name: "SET" }, ports(true))).toBe(true);
 		expect(keyReadable({ kind: "env", name: "BLANK" }, ports(true))).toBe(
 			false,

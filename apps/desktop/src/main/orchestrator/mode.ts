@@ -4,8 +4,8 @@
  *
  * The orchestrator is sent **events** — one-off facts: the person's acts,
  * `devhub.init`, a timer, `custom.*` — once each, and **states** — conditions that
- * hold about a subject (`STATE_TYPES`) — once, on their onset, and again
- * only on a real change (`events.ts`, `InvariantWatch`).
+ * hold about a subject (`STATE_TYPES`) — once while they hold, as rows of
+ * the ledger (`model/standing.ts`), and again only when they come back.
  * So the modes differ only in how much runs at once, how much is said
  * again, and in what goes while off:
  *
@@ -22,7 +22,7 @@
  *   items the open tasks link, every `OFF_LINKED_INTERVAL` (`githubItems.ts`).
  *   One class goes through (`goesWhileOff`): **what the person did** in the
  *   window (`by_person`: their answers, their direct words to an agent,
- *   their requests, an agent handed over or taken back) at once, as in
+ *   their requests, an agent handed over) at once, as in
  *   full — the person is right there, and acted. A state is held, and goes
  *   once on turning on however many re-sends fell due. The timers are off:
  *   a timer (`[[orchestrator.timers]]`) that comes due while
@@ -57,6 +57,7 @@
  */
 
 import type { UsageLimitsWire } from "../../ipc/contract.js";
+import { accountWindows } from "../agent/claudeBilling.js";
 import type { StateType, OrchestratorEvent } from "./events.js";
 
 export type OrchestratorMode = "full" | "saving" | "off";
@@ -96,7 +97,7 @@ export const SAVING_FORK_CAP = 2;
  * How a line goes (`docs/orchestrator.md`, "Modes"):
  *
  * - `by_person` — an event: the person's own act in the window (their
- *   answer, their request, an agent they handed over or took back). Sent
+ *   answer, their request, an agent they handed over). Sent
  *   at once, as a message of its own, in **every** mode — never held or
  *   dropped (with no orchestrator, it waits for one:
  *   `waitsForOrchestrator`);
@@ -107,7 +108,8 @@ export const SAVING_FORK_CAP = 2;
  *   `timer.review_plan`): at once, as a delivery of its own, in full and
  *   saving alike; held while off;
  * - `state` — a state (`STATE_TYPES`): at once, as a delivery of its own,
- *   on its onset or a real change of it, never re-sent (`gate.check` keeps its slots);
+ *   once while its row of the ledger stands, never re-sent (`gate.check`
+ *   keeps its slots);
  *   held while off.
  */
 export type DeliveryClass = "by_person" | "on_time" | "event" | "state";
@@ -121,7 +123,6 @@ export type DeliveryKind =
 	| "human.answered"
 	| "human.new_request"
 	| "human.manage_agent"
-	| "human.unmanage_agent"
 	| "timer.elapsed"
 	| "custom.*"
 	| "timer.review_plan"
@@ -133,7 +134,6 @@ export const DELIVERY_CLASSES: Readonly<Record<DeliveryKind, DeliveryClass>> = {
 	"human.answered": "by_person",
 	"human.new_request": "by_person",
 	"human.manage_agent": "by_person",
-	"human.unmanage_agent": "by_person",
 	"timer.elapsed": "on_time",
 	"devhub.init": "event",
 	"custom.*": "event",
@@ -151,7 +151,6 @@ export function deliveryKindOf(event: OrchestratorEvent): DeliveryKind {
 		case "human.answered":
 		case "human.new_request":
 		case "human.manage_agent":
-		case "human.unmanage_agent":
 		case "gate.check":
 		case "agent.untasked":
 		case "timer.review_plan":
@@ -213,8 +212,10 @@ export function usageOver(
 	now: number,
 ): UsageOver | undefined {
 	let best: UsageOver | undefined;
+	// Claude's account windows alone: a per-model week full stops only
+	// that model, not the orchestrator's work.
 	for (const one of limits.clis)
-		for (const window of one.windows ?? []) {
+		for (const window of accountWindows(one.cli, one.windows ?? [])) {
 			const used = window.usedPercent;
 			if (used === undefined || used < threshold) continue;
 			if (window.resetsAt !== undefined && window.resetsAt <= now) continue;

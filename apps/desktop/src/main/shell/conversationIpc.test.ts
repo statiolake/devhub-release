@@ -43,8 +43,14 @@ function harness(defer?: (send: () => void) => void) {
 	} as unknown as IpcMain;
 	const page = fakePage();
 	const agentsPage = fakePage();
+	/** Each time the page's Retry reached the conversation. */
+	const followedAgain: AgentId[] = [];
 	const conversation = {
 		snapshot: () => ({ transcript: { entries: [] }, revision: 3 }),
+		followAgain: () => {
+			followedAgain.push(AGENT);
+			return Promise.resolve();
+		},
 	} as unknown as ConversationHandle;
 	const conversations = {
 		registry: new ConversationRegistry(),
@@ -80,7 +86,7 @@ function harness(defer?: (send: () => void) => void) {
 		handlers.get(channel)!({ sender: page }, ...args);
 	const invokeFrom = (sender: unknown, channel: string, ...args: unknown[]) =>
 		handlers.get(channel)!({ sender }, ...args);
-	return { page, agentsPage, invoke, invokeFrom, conversations };
+	return { page, agentsPage, invoke, invokeFrom, conversations, followedAgain };
 }
 
 describe("a conversation's events", () => {
@@ -145,5 +151,17 @@ describe("which pages reach the conversations", () => {
 		).rejects.toThrow(/only the Conversations and Agents pages/);
 		await invokeFrom(page, CONVERSATION_CHANNELS.attach, AGENT);
 		expect(agentsPage.sent).toEqual([]);
+	});
+});
+
+describe("the Agent pane's Retry", () => {
+	it("reaches the conversation it names as following it again", async () => {
+		const { agentsPage, invokeFrom, followedAgain } = harness();
+		await expect(
+			invokeFrom(agentsPage, CONVERSATION_CHANNELS.command, AGENT, {
+				kind: "follow-again",
+			}),
+		).resolves.toBeUndefined();
+		expect(followedAgain).toEqual([AGENT]);
 	});
 });

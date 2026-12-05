@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   DEFAULT_ORCHESTRATOR_PERMISSIONS,
   GRANT_HEAD,
@@ -116,7 +119,11 @@ describe("orchestrator permissions", () => {
   it("adds no Claude permission rules: auto mode's classifier still judges each call", () => {
     const skilled = withOrchestratorSkill(
       { kind: "claude", args: [] as readonly string[] },
-      { root: "/r", skillFile: "/r/s" },
+      {
+        root: "/r",
+        skillFile: "/r/s",
+        charterDirectory: mkdtempSync(join(tmpdir(), "dh-perm-charter-")),
+      },
     );
     expect(skilled.args.some((arg) => arg.startsWith("--allowedTools"))).toBe(
       false,

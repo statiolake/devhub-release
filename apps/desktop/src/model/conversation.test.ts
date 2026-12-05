@@ -42,6 +42,8 @@ import {
   type ToolEntry,
   type Transcript,
   type TranscriptEntry,
+  type TurnEndEntry,
+  type UserEntry,
   type Usage,
 } from "./conversation.js";
 
@@ -138,6 +140,7 @@ function turnEnd(
       usage: undefined,
       durationMs: 1200,
       limit,
+      answers: [],
     },
   };
 }
@@ -1073,7 +1076,19 @@ describe("a CLI restarted on its session", () => {
         sending: [{ id: "sent:2", text: "and", images: [], origin: "person" }],
       },
     );
-    const after = applyEvent(before, { type: "restarted" });
+    // The adapter names what the stopped CLI never took before it says so.
+    expect(() => applyEvent(before, { type: "restarted" })).toThrow(
+      TranscriptInvariantError,
+    );
+    const after = applyEvent(
+      applyEvent(before, {
+        type: "dropped",
+        sends: ["sent:2"],
+        reason: "restart",
+      }),
+      { type: "restarted" },
+    );
+    expect(after.dropped).toEqual([{ send: "sent:2", reason: "restart" }]);
     expect(after.entries.map((entry) => entry.id)).toEqual(
       before.entries.map((entry) => entry.id),
     );
@@ -1800,5 +1815,110 @@ describe("entries the CLI took back", () => {
     );
     expect(transcript.entries.map((each) => each.id)).toEqual(["u1", "a3"]);
     expect(transcript.requests).toEqual([]);
+  });
+});
+
+describe("the messages written, as the fold keeps them", () => {
+  const sending = (...ids: string[]): ConversationEvent => ({
+    type: "sending",
+    sending: ids.map((id) => ({
+      id,
+      text: id,
+      images: [],
+      origin: "person" as const,
+    })),
+  });
+  const taken = (id: string, send: string): ConversationEvent => ({
+    type: "entry",
+    entry: { ...(user(id, send) as { entry: UserEntry }).entry, send },
+  });
+  const ended = (id: string, answers: string[]): ConversationEvent => {
+    const end = turnEnd(id, "completed") as {
+      type: "entry";
+      entry: TurnEndEntry;
+    };
+    return { type: "entry", entry: { ...end.entry, answers } };
+  };
+
+  it("refuses a message that leaves sending for nowhere", () => {
+    refused(fold(sending("s1")), sending(), /s1 left sending/);
+  });
+
+  it("lets one leave sending as an entry, or dropped", () => {
+    const entered = fold(sending("s1", "s2"), taken("u1", "s1"), sending("s2"));
+    expect(entered.sending.map((each) => each.id)).toEqual(["s2"]);
+    const dropped = applyEvent(entered, {
+      type: "dropped",
+      sends: ["s2"],
+      reason: "restart",
+    });
+    expect(dropped.sending).toEqual([]);
+    expect(dropped.dropped).toEqual([{ send: "s2", reason: "restart" }]);
+    refused(
+      dropped,
+      { type: "dropped", sends: ["s2"], reason: "restart" },
+      /dropped twice/,
+    );
+  });
+
+  it("refuses a turn that answers what is no entry, was dropped, or another turn answered", () => {
+    const base = fold(sending("s1"), taken("u1", "s1"), sending());
+    refused(base, ended("t1", ["s9"]), /s9, which is no entry/);
+    const answered = applyEvent(base, ended("t1", ["s1"]));
+    refused(answered, ended("t2", ["s1"]), /which turn t1 answered/);
+    refused(
+      answered,
+      { type: "dropped", sends: ["s1"], reason: "restart" },
+      /turn t1 answered it/,
+    );
+    const dropped = applyEvent(base, {
+      type: "dropped",
+      sends: ["s1"],
+      reason: "restart",
+    });
+    refused(dropped, ended("t1", ["s1"]), /which was dropped/);
+  });
+
+  it("refuses an entry that changes which message it is", () => {
+    const base = fold(sending("s1"), taken("u1", "s1"), sending());
+    refused(
+      base,
+      {
+        type: "entry",
+        entry: { ...entry(base, "u1"), send: "s2" } as UserEntry,
+      },
+      /was message s1/,
+    );
+  });
+
+  it("drops the messages of the entries a rewind takes away, answered or not", () => {
+    const base = fold(
+      sending("s1", "s2"),
+      taken("u1", "s1"),
+      ended("t1", ["s1"]),
+      taken("u2", "s2"),
+      sending(),
+    );
+    const rewound = applyEvent(base, { type: "rewound", from: entryId("u1") });
+    expect(rewound.dropped).toEqual([
+      { send: "s1", reason: "rewind" },
+      { send: "s2", reason: "rewind" },
+    ]);
+  });
+
+  it("drops a message that stays when the end that answered it is taken back", () => {
+    const base = fold(
+      sending("s1", "s2"),
+      taken("u1", "s1"),
+      taken("u2", "s2"),
+      sending(),
+      ended("t1", ["s1", "s2"]),
+    );
+    // Rewound to the message taken mid-turn: "s1" stays, its answer goes.
+    const rewound = applyEvent(base, { type: "rewound", from: entryId("u2") });
+    expect(rewound.dropped).toEqual([
+      { send: "s2", reason: "rewind" },
+      { send: "s1", reason: "rewind" },
+    ]);
   });
 });

@@ -147,6 +147,8 @@ export interface TerminalWiringOptions {
 	readonly controlSocketPath: string;
 	/** `TerminalRuntimesOptions.installDevhubCommand`. */
 	readonly installDevhubCommand: (host: Runtime) => Promise<void>;
+	/** Where an anomaly nobody is waiting for goes: the app's notices. */
+	readonly reportAnomaly?: (failure: unknown, what: string) => void;
 	/** The live model, for turning a workspace id into its canonical root. */
 	readonly model: () => AppModel;
 	/**
@@ -182,6 +184,9 @@ export function wireTerminals(options: TerminalWiringOptions): TerminalWiring {
 		userTmuxConfigPath: options.userTmuxConfigPath,
 		controlSocketPath: options.controlSocketPath,
 		installDevhubCommand: options.installDevhubCommand,
+		...(options.reportAnomaly === undefined
+			? {}
+			: { reportAnomaly: options.reportAnomaly }),
 	});
 	const runtimeFromId = async (
 		machine: RuntimeId,

@@ -11,7 +11,7 @@
   changed files, the typecheck, and only the vitest files that reach the
   change; ~30 s for a change to a few modules once the tree is provisioned:
   a fresh worktree's first run installs and builds first), or name only the
-  stages you need, e.g. `scripts/test-local.sh vitest pty`. Run the full suite (~4.5 min
+  stages you need, e.g. `scripts/test-local.sh vitest pty`. Run the full suite (~3.5 min
   on 4 CPUs; it uses every core) before pushing. Logs are in
   `.spike/test-local/<stage>.log`.
 - Use CI only as the final check after pushing — not as the edit-test loop.

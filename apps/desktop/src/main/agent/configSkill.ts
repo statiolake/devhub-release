@@ -4,21 +4,23 @@
  * the person mostly changes settings, more than through the Settings window.
  *
  * Generated, never hand-written: the keys, types, defaults and examples are
- * `model/configReference.ts` (held to the parser by its test), the retired
- * keys are the parser's own `RETIRED_KEYS` and `RETIRED_EVENT_TYPES`. It is
+ * `model/configReference.ts` (held to the parser by its test), the keys
+ * refused by name are the parser's own `REFUSED_KEYS` and
+ * `RETIRED_EVENT_TYPES`. It is
  * written beside `/devhub` in the same skill root on every start
  * (`writeDevhubSkill`), so every Claude Agent DevHub starts on this machine
  * has it through the same `--add-dir`, and a Codex GUI thread is pointed at it
  * (`codexDevhubInstructions`). `devhub --tell skill --config` prints it.
  */
 
-import { RETIRED_KEYS } from "../../model/config.js";
+import { REFUSED_KEYS } from "../../model/config.js";
 import {
 	CONFIG_REFERENCE,
 	type ConfigKeyReference,
 } from "../../model/configReference.js";
 import { RETIRED_EVENT_TYPES } from "../../model/orchestratorSettings.js";
 import { injectedTextsDoc } from "../../model/injectedTexts.js";
+import { settingsFilesWhere } from "../../model/workspaceSettings.js";
 
 export const CONFIG_SKILL_NAME = "devhub-config";
 
@@ -50,9 +52,17 @@ export function configSkillText(cli: string): string {
 		].join("\n");
 	});
 	const retired = [
-		...Object.entries(RETIRED_KEYS).map(
-			([key, replacement]) => `- \`${key}\`: ${replacement}`,
-		),
+		...Object.entries(REFUSED_KEYS).map(([key, refused]) => {
+			if ("code" in refused)
+				return `- \`${key}\`: refused (\`${refused.code}\`)`;
+			const hint =
+				typeof refused.hint === "string"
+					? refused.hint
+					: refused.hint(
+							key.split(".").map((one) => (one === "*" ? "<name>" : one)),
+						);
+			return `- \`${key}\`: ${hint}`;
+		}),
 		...Object.entries(RETIRED_EVENT_TYPES).map(
 			([type, replacement]) =>
 				`- \`orchestrator.events\` pattern \`${type}\`: ${replacement}`,
@@ -60,7 +70,7 @@ export function configSkillText(cli: string): string {
 	];
 	return `---
 name: ${CONFIG_SKILL_NAME}
-description: Every DevHub setting - the keys of settings.toml (sections, types, allowed values, defaults, examples), the retired keys and what replaced them, where the file lives, and how to check it after editing. Use when the person asks to change, explain or check a DevHub setting (theme, fonts, agent profiles, Smart Buttons, orchestrator, keybindings...).
+description: Every DevHub setting - the keys of settings.toml (sections, types, allowed values, defaults, examples), the keys refused by name and what replaced them, where the file lives, and how to check it after editing. Use when the person asks to change, explain or check a DevHub setting (theme, fonts, agent profiles, Smart Buttons, orchestrator, keybindings...).
 ---
 
 # /devhub-config - DevHub's settings
@@ -75,12 +85,14 @@ description: Every DevHub setting - the keys of settings.toml (sections, types, 
 - Unknown keys are refused. The whole file is validated before any of it is
   adopted; DevHub picks up a saved edit at once, and a file that does not
   load leaves the last good settings in effect (the window says why).
-- What the language servers are told (VS Code's settings: \`"rust-analyzer.check.command" = "clippy"\`,
-  \`[gopls]\`) is not in it: it is \`editor-settings.toml\` beside it, under each
-  Workspace's \`.vscode/settings.json\` and \`.devhub/settings.toml\`; top-level
-  keys only are dotted paths. \`[editor.language_servers.<name>]\` here says how
-  to run a server (\`command\`, \`languages\`, \`root_markers\`, \`init_options\`,
-  \`init_options_section\`) and a \`settings\` key there is refused.
+- What the language servers are told (VS Code's settings as TOML keys:
+  \`rust-analyzer.check.command = "clippy"\`, \`[gopls]\`; a quoted
+  \`"a.b"\` is one key and names no setting) is not in it: it is the
+  settings tree, ${settingsFilesWhere()}. \`[editor.language_servers.<name>]\` here says how
+  to run a server (\`command\`, \`languages\`, \`root_markers\`,
+  \`init_options_section\`: the tree's section it takes as its
+  \`initializationOptions\`); an \`init_options\` or \`settings\` key there
+  is refused.
 - Themes are \`[themes."<name>"]\` tables in this same file
   (docs/themes.md). Runtime state (\`state.json\` in DevHub's user data) is
   DevHub's own: never edit it by hand.
@@ -98,12 +110,14 @@ description: Every DevHub setting - the keys of settings.toml (sections, types, 
   to get its default.
 - Then check it, always:
 
-      "${cli}" --tell settings check                 # the settings file DevHub reads
-      "${cli}" --tell settings check --file PATH     # any file, e.g. a draft before it is put in place
+      "${cli}" --tell settings check                 # settings.toml and editor-settings.toml as DevHub reads them
+      "${cli}" --tell settings check --workspace W   # ...and Workspace W's own settings files
+      "${cli}" --tell settings check --file PATH     # one file by its name
+      "${cli}" --tell settings check --file DRAFT --as settings.toml   # a draft, as the file it will be
 
-  It loads the file through DevHub's own parser and prints OK, or the
-  refusal (code, key, line), and every retired key it still names. It exits
-  non-zero when the file would be refused. Fix and re-run until OK.
+  It reads each file as DevHub does and prints OK, or the refusal (code,
+  key, line), or what would not be taken. It exits non-zero when anything would be refused or not taken.
+  Fix and re-run until OK.
 
 ## Keys
 
@@ -119,9 +133,10 @@ Name ({placeholders}): what it is. Default.
 
 ${injectedTextsDoc()}
 
-## Retired keys
+## Keys refused by name
 
-They load, are ignored, and are reported once; remove them and use what replaced them.
+A file that names one is refused, as an unknown key is, saying where it
+moved or why it went; remove it and use what replaced it.
 
 ${retired.join("\n")}
 `;

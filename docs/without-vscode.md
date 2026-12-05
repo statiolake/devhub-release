@@ -46,8 +46,8 @@ VS Code deleted"; the submodule entry went in "Remove the vscode submodule".
 DevHub has one editor, its own, so there is nothing to choose.
 `general.editor`
 is in `RETIRED_KEYS` (`model/config.ts`): a `settings.toml` that still says
-`editor = "vscode"` or `"neovim"` loads, the key is ignored, Settings names it
-once, and the next save drops it. The Neovim DevHub used to host in its
+`editor = "vscode"` or `"neovim"` is refused by name (`REFUSED_KEYS`),
+saying why the key went. The Neovim DevHub used to host in its
 place is gone too (`docs/editor.md`).
 
 ## User data

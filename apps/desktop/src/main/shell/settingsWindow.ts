@@ -44,6 +44,7 @@ import {
 } from "../../ipc/settings.js";
 import {
 	ConfigError,
+	maskConfig,
 	type Config,
 	type WorkspaceSource,
 } from "../../model/config.js";
@@ -265,7 +266,13 @@ export function publishSettingsSnapshot(): void {
 	);
 }
 
-function toWireConfig(config: Config): SettingsConfigWire {
+/**
+ * The settings as the Settings window is sent them: a key the file gives as
+ * plain text is not among them (`maskConfig`), only the mark that keeps it as
+ * written when the page sends it back (`ConfigStore.save`).
+ */
+export function toWireConfig(file: Config): SettingsConfigWire {
+	const config = maskConfig(file);
 	return {
 		version: config.version,
 		general: {
@@ -366,6 +373,7 @@ function toWireConfig(config: Config): SettingsConfigWire {
 			command: profile.command,
 			args: [...profile.args],
 			env: { ...profile.env },
+			secrets: { ...profile.secrets },
 			presentation: profile.presentation ?? "default",
 			hidden: profile.hidden === true,
 			description: profile.description ?? "",
@@ -555,6 +563,9 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 			command: profile.command,
 			args: [...profile.args],
 			env: { ...profile.env },
+			...(Object.keys(profile.secrets).length === 0
+				? {}
+				: { secrets: { ...profile.secrets } }),
 			presentation:
 				profile.presentation === "default" ? undefined : profile.presentation,
 			...(profile.hidden ? { hidden: true } : {}),
@@ -622,15 +633,6 @@ async function buildSnapshot(): Promise<SettingsSnapshotWire> {
 					column: diagnostic.location?.column,
 				}
 			: undefined,
-		// A key DevHub stopped reading is said here rather than to stdout. The
-		// argument for not refusing the file is unchanged — DevHub's own change
-		// of mind is not the person's typo — but "loads and is ignored" has to
-		// reach the person who wrote it, and the console never did.
-		notices: loaded.notices.map((notice) => ({
-			kind: "config_key_retired" as const,
-			key: notice.key,
-			replacement: notice.replacement,
-		})),
 	};
 }
 

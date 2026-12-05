@@ -8,9 +8,10 @@
  * `{{…}}` interpolated, `file:dir/` placements, and the bins.
  *
  * What DevHub installs: `pkg:github` release assets, `pkg:generic`
- * downloads, `pkg:npm` and `pkg:pypi` (wheels, on the Python DevHub
- * delivers: `pip.ts`). Everything else is refused with its reason
- * (`PackageRefused`), naming the package, the source and the target.
+ * downloads, `pkg:npm`, `pkg:pypi` (wheels, on the Python DevHub
+ * delivers: `pip.ts`) and `pkg:golang` (built on the place with the
+ * place's own `go`: `golang.ts`). Everything else is refused with its
+ * reason (`PackageRefused`), naming the package, the source and the target.
  */
 
 import { readZip, unreadableArchive } from "./archive.js";
@@ -60,10 +61,12 @@ export interface Purl {
 	readonly version: string;
 	/** `?extra=all` → `{ extra: "all" }`. */
 	readonly qualifiers: Readonly<Record<string, string>>;
+	/** `#cmd/staticcheck` → `cmd/staticcheck`; absent without one. */
+	readonly subpath?: string;
 }
 
 export function parsePurl(id: string): Purl {
-	const match = /^pkg:([a-z]+)\/(.+?)@([^?#]+)(?:\?([^#]*))?(?:#.*)?$/u.exec(
+	const match = /^pkg:([a-z]+)\/(.+?)@([^?#]+)(?:\?([^#]*))?(?:#(.*))?$/u.exec(
 		id,
 	);
 	if (match === null)
@@ -74,12 +77,18 @@ export function parsePurl(id: string): Purl {
 		.split("/")
 		.map((part) => decodeURIComponent(part));
 	const name = path.pop() ?? "";
+	const subpath = (match[5] ?? "")
+		.split("/")
+		.filter((part) => part !== "" && part !== "." && part !== "..")
+		.map((part) => decodeURIComponent(part))
+		.join("/");
 	return {
 		type: match[1] ?? "",
 		namespace: path.length === 0 ? undefined : path.join("/"),
 		name,
 		version: decodeURIComponent(match[3] ?? ""),
 		qualifiers: Object.fromEntries(new URLSearchParams(match[4] ?? "")),
+		...(subpath === "" ? {} : { subpath }),
 	};
 }
 
@@ -164,6 +173,22 @@ export type PackagePlan =
 			/** pip's requirements: `name[extras]==version`, then the extra packages. */
 			readonly specs: readonly string[];
 			/** `pypi:<script>` or `pyvenv:<module>`. */
+			readonly bins: Readonly<Record<string, string>>;
+	  }
+	| {
+			/** Built on the place, with its own `go` (`golang.ts`). */
+			readonly kind: "golang";
+			readonly package: string;
+			readonly version: string;
+			readonly source: string;
+			readonly target: string;
+			/**
+			 * `go install`'s arguments, as mason's (`managers/golang.lua`):
+			 * `<module>[/<subpath>]@<version>`, then each extra package
+			 * `@latest`.
+			 */
+			readonly specs: readonly string[];
+			/** `golang:<bin>`: the file `go install` put in GOBIN. */
 			readonly bins: Readonly<Record<string, string>>;
 	  };
 
@@ -384,14 +409,31 @@ function recipe(
 				bins: bins({ ...source }),
 			};
 		}
+		case "golang": {
+			// mason's `get_package_name`: namespace/name[/subpath].
+			const module = [purl.namespace, purl.name, purl.subpath]
+				.filter((part) => part !== undefined)
+				.join("/");
+			return {
+				kind: "golang",
+				package: spec.name,
+				version: resolved,
+				source: source.id.replace(/#.*$/u, ""),
+				target,
+				specs: [
+					`${module}@${resolved}`,
+					...(source.extra_packages ?? []).map((one) => `${one}@latest`),
+				],
+				bins: bins({ ...source }),
+			};
+		}
 		case "cargo":
-		case "golang":
 			throw new PackageRefused(
 				`${said}: a ${purl.type} package is built from source with its toolchain, which DevHub does not do; set \`command\` to a ${purl.name} you built`,
 			);
 		default:
 			throw new PackageRefused(
-				`${said}: DevHub installs github, generic, npm and pypi packages, not ${purl.type}`,
+				`${said}: DevHub installs github, generic, npm, pypi and golang packages, not ${purl.type}`,
 			);
 	}
 }

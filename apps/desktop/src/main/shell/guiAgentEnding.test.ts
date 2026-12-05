@@ -43,6 +43,8 @@ import type {
 	ExecResult,
 	Runtime,
 } from "../runtime/runtime.js";
+import { portFailure } from "../terminal/ports.js";
+import { signInFailure } from "../runtime/ssh.js";
 import type { TmuxTerminalRuntime } from "../terminal/tmux.js";
 import { agents } from "./adapters.js";
 import { wireAgents } from "./agentWiring.js";
@@ -79,6 +81,10 @@ interface WiredOptions {
 	readonly files?: "there" | "gone";
 	/** The journal stream is held open, as a live host's is, until the files go or it is let go of. */
 	readonly following?: boolean;
+	/** The machine does not answer this many reads of the ending first. */
+	readonly endingTimesOut?: number;
+	/** What the ending's read fails with, `endingTimesOut` times: the machine not answering. */
+	readonly endingFailure?: () => Error;
 }
 
 function wired(options: WiredOptions = {}) {
@@ -106,6 +112,7 @@ function wired(options: WiredOptions = {}) {
 	/** The conversation's first read of its host answers once this is released. */
 	const firstRead = held();
 	let removed = options.files === "gone";
+	let endingTimesOut = options.endingTimesOut ?? 0;
 	/** Streams that are following now, ended when the files go. */
 	const streams = new Set<(code: number) => void>();
 	const removals: string[] = [];
@@ -125,14 +132,18 @@ function wired(options: WiredOptions = {}) {
 					},
 				]
 			: [];
+	/** What every command on the machine fails with now, the round's own listing too. */
+	let machineFailure: Error | undefined;
 	const tmux = {
 		adapterAvailable: true,
 		agentRound: () =>
-			Promise.resolve({
-				marker: "owned",
-				agents: listed(),
-				screens: new Map(),
-			}),
+			machineFailure !== undefined
+				? Promise.reject(machineFailure)
+				: Promise.resolve({
+						marker: "owned",
+						agents: listed(),
+						screens: new Map(),
+					}),
 		listAgents: () => Promise.resolve(listed()),
 		closeAgent: async () => {
 			alive = false;
@@ -144,6 +155,7 @@ function wired(options: WiredOptions = {}) {
 		where: "",
 		home: () => Promise.resolve(HOME),
 		exec: async (request: ExecRequest): Promise<ExecResult> => {
+			if (machineFailure !== undefined) throw machineFailure;
 			const script = request.argv[2];
 			if (script === SENT_LOG_SCRIPT) {
 				await firstRead.promise;
@@ -161,11 +173,29 @@ function wired(options: WiredOptions = {}) {
 			}
 			// The host files gone are what `ENDING_SCRIPT` says "missing" for;
 			// a killed session leaves no `exit`, which it says "vanished" for.
-			if (script === ENDING_SCRIPT)
+			if (script === ENDING_SCRIPT) {
+				if (endingTimesOut > 0) {
+					endingTimesOut -= 1;
+					throw (options.endingFailure ?? (() => portFailure("timed_out")))();
+				}
 				return answered(removed ? "missing\n" : "vanished\n");
+			}
 			return answered("");
 		},
 		spawnStream: (): ByteStream => {
+			const refused = machineFailure;
+			if (refused !== undefined) {
+				const ended = Promise.reject(refused);
+				ended.catch(() => undefined);
+				return {
+					stdout: (async function* (): AsyncGenerator<Buffer> {
+						yield* [];
+						throw refused;
+					})(),
+					ended,
+					kill: () => {},
+				};
+			}
 			if (options.following !== true || removed) {
 				return {
 					stdout: (async function* () {})(),
@@ -239,6 +269,11 @@ function wired(options: WiredOptions = {}) {
 		reports,
 		vanish: () => {
 			alive = false;
+		},
+		/** Every command on the machine fails with `failure` from now, its streams lost: or answers again. */
+		failMachine: (failure: Error | undefined) => {
+			machineFailure = failure;
+			if (failure !== undefined) for (const stop of [...streams]) stop(255);
 		},
 		/** Somebody on the host removes the files under the running Agent. */
 		clean: () => {
@@ -318,6 +353,77 @@ describe("closing a GUI Agent", () => {
  * window, read the ending of the files the first one had removed, and say
  * "there is no host state at …" app-wide.
  */
+describe("an Agent whose machine does not answer as it ends", () => {
+	it("is ended again by the next round, its files kept until it has said how it ended", async () => {
+		const { adapter, firstRead, removals, reports, vanish } = wired({
+			endingTimesOut: 1,
+		});
+		firstRead.release();
+		await adapter.reconcile("local");
+
+		vanish();
+		await expect(adapter.reconcile("local")).rejects.toThrow(
+			/did not answer in time/,
+		);
+		expect(removals).toEqual([]);
+		expect(reports).toEqual([]);
+
+		expect((await adapter.reconcile("local")).exited).toEqual([AGENT]);
+		expect(reports).toEqual([
+			"The session of “Codex 1” was ended outside DevHub",
+		]);
+		expect(removals).toHaveLength(1);
+	});
+
+	it("keeps its files, and says nothing, for as many rounds as the machine does not answer", async () => {
+		const { adapter, firstRead, removals, reports, vanish } = wired({
+			endingTimesOut: 3,
+		});
+		firstRead.release();
+		await adapter.reconcile("local");
+
+		vanish();
+		for (let round = 0; round < 3; round += 1) {
+			await expect(adapter.reconcile("local")).rejects.toThrow(
+				/did not answer in time/,
+			);
+			expect(removals).toEqual([]);
+			expect(reports).toEqual([]);
+		}
+		expect((await adapter.reconcile("local")).exited).toEqual([AGENT]);
+		expect(reports).toEqual([
+			"The session of “Codex 1” was ended outside DevHub",
+		]);
+		expect(removals).toHaveLength(1);
+	});
+});
+
+describe("an Agent whose machine waits on its sign-in as it ends", () => {
+	it("keeps its files, and says nothing, until the machine is signed in again", async () => {
+		const { adapter, firstRead, removals, reports, vanish } = wired({
+			endingTimesOut: 2,
+			endingFailure: () =>
+				signInFailure("tailnet-box", "the person cancelled it"),
+		});
+		firstRead.release();
+		await adapter.reconcile("local");
+
+		vanish();
+		for (let round = 0; round < 2; round += 1) {
+			await expect(adapter.reconcile("local")).rejects.toThrow(
+				/Tailscale sign-in did not finish/,
+			);
+			expect(removals).toEqual([]);
+			expect(reports).toEqual([]);
+		}
+		expect((await adapter.reconcile("local")).exited).toEqual([AGENT]);
+		expect(reports).toEqual([
+			"The session of “Codex 1” was ended outside DevHub",
+		]);
+		expect(removals).toHaveLength(1);
+	});
+});
+
 describe("an Agent DevHub has ended", () => {
 	it("says nothing when a round finds the row of an Agent a Workspace close stopped", async () => {
 		const { adapter, kill, firstRead, removals, reports } = wired();
@@ -432,5 +538,32 @@ describe("an Agent whose host files are gone", () => {
 		vanish();
 		expect((await adapter.reconcile("local")).exited).toEqual([AGENT]);
 		expect(reports).toEqual([]);
+	});
+});
+
+describe("a GUI Agent whose machine the round cannot list", () => {
+	it("says the machine's sign-in on its pane, though the round fails for the whole machine", async () => {
+		const { adapter, wiring, firstRead, failMachine } = wired({
+			following: true,
+		});
+		firstRead.release();
+		await adapter.reconcile("local");
+		await settle();
+		const conversation = wiring.conversations.registry.get(AGENT);
+		expect(conversation).toBeDefined();
+
+		failMachine(signInFailure("tailnet-box", "the person cancelled it"));
+		await settle();
+		for (let round = 0; round < 2; round += 1) {
+			await expect(adapter.reconcile("local")).rejects.toThrow(
+				/Tailscale sign-in did not finish/u,
+			);
+			await settle();
+		}
+		const failure = conversation?.facts().observation.failure;
+		expect(failure?.code).toBe("conversation_host_lost");
+		expect(failure?.detail).toContain(
+			"its Tailscale sign-in did not finish (the person cancelled it)",
+		);
 	});
 });

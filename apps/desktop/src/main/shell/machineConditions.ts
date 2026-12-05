@@ -62,6 +62,12 @@ interface Episode {
 	readonly summary: string;
 	readonly raisedAt: number;
 	successes: number;
+	/**
+	 * Raised by a press (Sign In Again) that could not reach the machine,
+	 * and by no round: nothing would ask it again, so its connecting is what
+	 * takes it down (`connected`). A round that fails takes it over.
+	 */
+	pressed: boolean;
 }
 
 const SUCCESSES_TO_RETRACT = 2;
@@ -94,17 +100,63 @@ export class MachineConditions {
 			// Still the same episode: the count of answered rounds starts again,
 			// and the sentence on screen does not move.
 			episode.successes = 0;
+			episode.pressed = false;
 			return;
 		}
 		this.#episodes.set(machine, {
 			summary,
 			raisedAt: this.#now(),
 			successes: 0,
+			pressed: false,
 		});
 		this.#publish(
 			machineConditionSource(machine),
 			summary,
 			"a reconcile round got no answer",
+		);
+	}
+
+	/**
+	 * The person asked the machine (Sign In Again) and it did not answer.
+	 * The same condition a round raises, in the same slot, so the two are
+	 * never on screen side by side; one that is up already says it.
+	 */
+	pressFailed(machine: RuntimeId, summary: string): void {
+		if (this.#episodes.has(machine)) return;
+		this.#episodes.set(machine, {
+			summary,
+			raisedAt: this.#now(),
+			successes: 0,
+			pressed: true,
+		});
+		this.#publish(
+			machineConditionSource(machine),
+			summary,
+			"Sign In Again got no answer",
+		);
+	}
+
+	/**
+	 * The machine connected. A condition only a press raised goes: no round
+	 * asks that machine, so no round would take it down. A round's episode
+	 * keeps to its own rule.
+	 */
+	connected(machine: RuntimeId): void {
+		// Not held to `minimumAgeMs`, which is there so a notice can be read
+		// before it goes. This one was raised by the person's own press, and
+		// they are reading the outcome of it: the host connecting is that
+		// outcome, and the notice going is how they are told. It is also the
+		// one event this condition will get — no round asks this machine — so
+		// holding it back would need a timer standing in for the event that
+		// already came, and "not answering" would be false meanwhile. (Rounds'
+		// noise, a master answering one round in three, is
+		// `successesToRetract`'s, and no round is involved here.)
+		if (this.#episodes.get(machine)?.pressed !== true) return;
+		this.#episodes.delete(machine);
+		this.#publish(
+			machineConditionSource(machine),
+			undefined,
+			"the machine connected",
 		);
 	}
 

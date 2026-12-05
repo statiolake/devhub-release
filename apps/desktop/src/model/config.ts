@@ -89,7 +89,15 @@ import {
 } from "./conversation.js";
 import {
   AGENT_PRESENTATIONS,
+  isSecretName,
+  maskPlaintext,
+  ORCHESTRATOR_LAUNCH_ID,
+  PLAINTEXT_KEPT,
+  SECRET_ARGUMENT_FLAGS,
+  plaintextSecrets,
+  unmaskPlaintext,
   presentationsFor,
+  SECRET_NAME,
   type AgentPresentation,
 } from "./domain.js";
 import { currentProfile, type ProfileLocations } from "./profile.js";
@@ -108,6 +116,7 @@ import {
   type VoiceModelId,
 } from "../ipc/voice.js";
 import { parseHostGrants } from "../ipc/extensionManifest.js";
+import { USER_SETTINGS } from "./workspaceSettings.js";
 import {
   isLspClientFeature,
   isRootMarkerGlob,
@@ -156,14 +165,6 @@ export const CONFIG_FILE_NAME = "settings.toml";
 export const LOCAL_CONFIG_FILE_NAME = "settings.local.toml";
 /** The single file DevHub kept before that split. */
 export const LEGACY_CONFIG_FILE_NAME = "config.toml";
-/**
- * The person's language-server settings (`docs/editor-extensions.md`,
- * decision 24): the user layer of the settings tree, under each
- * Workspace's `.vscode/settings.json` and `.devhub/settings.toml`. Beside
- * this file, not in it: `settings.toml` says how DevHub runs a server, this
- * one what the servers are told.
- */
-export const EDITOR_SETTINGS_FILE_NAME = "editor-settings.toml";
 
 /**
  * The file the configuration is in, and the two it can arrive from.
@@ -176,7 +177,7 @@ export interface ConfigPaths {
   readonly file: string;
   readonly local?: string;
   readonly legacy?: string;
-  /** `editor-settings.toml` beside `file` (`EDITOR_SETTINGS_FILE_NAME`). */
+  /** The settings tree's person layer beside `file` (`USER_SETTINGS`). */
   readonly editorSettings?: string;
 }
 
@@ -206,7 +207,7 @@ export function defaultConfigPaths(
     file: join(directory, CONFIG_FILE_NAME),
     local: join(directory, LOCAL_CONFIG_FILE_NAME),
     legacy: join(directory, LEGACY_CONFIG_FILE_NAME),
-    editorSettings: join(directory, EDITOR_SETTINGS_FILE_NAME),
+    editorSettings: join(directory, USER_SETTINGS),
   };
 }
 
@@ -370,6 +371,15 @@ export interface ConfiguredAgentProfile {
   readonly command: string;
   readonly args: readonly string[];
   readonly env: Readonly<Record<string, string>>;
+  /**
+   * Variables whose values are in DevHub's secret store, by the store's name
+   * for each: `{ CURSOR_API_KEY = "cursor-api-key" }`, the shape of
+   * `[extensions.<name>.secrets]`. DevHub passes only where each is
+   * (`SecretLocation`); the Agent's launch script reads it just before the
+   * program starts (`main/terminal/tmux.ts`), so a value is never in an
+   * argv, a log, the settings or a file DevHub writes. Absent: none.
+   */
+  readonly secrets?: Readonly<Record<string, string>>;
   /**
    * How an Agent from this profile is shown unless its launch says otherwise:
    * `"tui"`, the CLI's own screen in a terminal, or `"gui"`, DevHub's
@@ -697,12 +707,7 @@ export interface VoiceConfig {
  * reads it from there into the SDK's `env` option as `ANTHROPIC_API_KEY`,
  * nowhere else.
  */
-/** A name in DevHub's secret store: `anthropic-api-key` (lower case, digits, `.`, `_`, `-`; at most 64). */
-export const SECRET_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/u;
-
-export function isSecretName(name: string): boolean {
-  return SECRET_NAME.test(name);
-}
+export { isSecretName, SECRET_NAME };
 
 export interface ClaudeConfig {
   /**
@@ -810,16 +815,6 @@ export interface EditorConfig {
   readonly languageServers: Readonly<Record<string, LanguageServerConfig>>;
 }
 
-/** A value of a table the file hands on unread: TOML's own, without dates. */
-export type SettingValue =
-  | boolean
-  | number
-  | string
-  | readonly SettingValue[]
-  | { readonly [key: string]: SettingValue };
-
-export type SettingTable = { readonly [key: string]: SettingValue };
-
 /** `[editor.language_servers.<name>]`. */
 export interface LanguageServerConfig {
   /**
@@ -852,29 +847,31 @@ export interface LanguageServerConfig {
    */
   readonly disable: readonly LspClientFeature[];
   /**
-   * `initializationOptions`. It stays here, not in `editor-settings.toml`
-   * (decision 24): it is this server's, not a section of the settings tree;
-   * where it is one, `init_options_section` names it instead.
-   */
-  readonly initOptions: SettingTable;
-  /**
-   * The section of the settings tree (decision 24: `editor-settings.toml`
-   * under the Workspace's files) the server takes as its
-   * `initializationOptions`, under `init_options`; `""` the whole tree.
+   * The section of the settings tree (`SETTINGS_LAYERS`) the server takes as its
+   * `initializationOptions`; `""` the whole tree, absent none. The tree is
+   * the one place a server's options are written (decision 24).
    */
   readonly initOptionsSection?: string;
+  /**
+   * `person_only`: settings keys (dotted, in the settings tree) that only
+   * the person's `editor-settings.toml` sets, and a Workspace's own files
+   * only when its folder is trusted: the ones with which this server runs
+   * another program or connects elsewhere (`docs/editor-extensions.md`,
+   * "Settings a repository may not choose"). The manifest's
+   * `servers[].personOnly`, for a server of this file.
+   */
+  readonly personOnly: readonly string[];
 }
 
 /**
  * `[extensions."owner/repo"]` (`docs/editor-extensions.md` "Settings"). Main
- * checks `settings`, `secrets` and `hosts` against the installed manifest;
+ * checks `secrets` and `hosts` against the installed manifest;
  * the shape is checked here.
  */
 export interface ExtensionConfig {
   /** A release tag; required, there is no "latest". */
   readonly version: string;
   readonly enabled: boolean;
-  readonly settings: SettingTable;
   /** Slot → a name in DevHub's secret store. */
   readonly secrets: Readonly<Record<string, string>>;
   /** `[extensions."o/r".hosts]`: host → the host-sensitive capabilities granted a remote part there. */
@@ -966,6 +963,63 @@ export function withProfileRuntimes(
       },
     },
     overriddenSocketName: config.runtimes.tmux_socket_name,
+  };
+}
+
+/**
+ * A profile under the orchestrator's own id DevHub runs without
+ * (`withoutReservedProfile`), with the purposes and whether `[claude]
+ * accounts` named it: those are taken out with it.
+ */
+export interface SetAsideProfile {
+  readonly profile: ConfiguredAgentProfile;
+  readonly purposes: readonly string[];
+  readonly account: boolean;
+}
+
+/**
+ * The settings as DevHub runs on them, without a profile the file gives the
+ * orchestrator's own id (`ORCHESTRATOR_LAUNCH_ID`): that one is set aside —
+ * not offered, never started, named by no purpose and no account, since a
+ * launch under that id is the orchestrator's — and a standing notice says so
+ * (`reservedProfileProblem`), as for a profile with a key in plain text.
+ * The file keeps it, and so does the Settings window, which edits the file.
+ */
+export function withoutReservedProfile(config: Config): {
+  readonly config: Config;
+  readonly setAside?: SetAsideProfile;
+} {
+  const profile = config.agentProfiles.find(
+    (one) => one.id === ORCHESTRATOR_LAUNCH_ID,
+  );
+  if (profile === undefined) return { config };
+  const named = Object.entries(config.orchestrator.purposes).filter(([, ids]) =>
+    (ids ?? []).includes(ORCHESTRATOR_LAUNCH_ID),
+  );
+  const purposes = Object.fromEntries(
+    Object.entries(config.orchestrator.purposes).flatMap(([purpose, ids]) => {
+      const kept = (ids ?? []).filter((id) => id !== ORCHESTRATOR_LAUNCH_ID);
+      return kept.length === 0 ? [] : [[purpose, kept]];
+    }),
+  );
+  const setAside: SetAsideProfile = {
+    profile,
+    purposes: named.map(([purpose]) => purpose),
+    account: config.claude.accounts.includes(ORCHESTRATOR_LAUNCH_ID),
+  };
+  return {
+    config: {
+      ...config,
+      agentProfiles: config.agentProfiles.filter((one) => one !== profile),
+      claude: {
+        ...config.claude,
+        accounts: config.claude.accounts.filter(
+          (id) => id !== ORCHESTRATOR_LAUNCH_ID,
+        ),
+      },
+      orchestrator: { ...config.orchestrator, purposes },
+    },
+    setAside,
   };
 }
 
@@ -1186,6 +1240,7 @@ export type ValidationCode =
   | "invalid_string"
   | "invalid_id"
   | "duplicate_identity"
+  | "reserved_profile_id"
   | "invalid_runtime"
   | "invalid_socket_name"
   | "forbidden_tmux_argument"
@@ -1223,6 +1278,9 @@ export type ValidationCode =
   | "invalid_profile"
   | "invalid_profile_kind"
   | "invalid_environment_key"
+  | "invalid_profile_secret"
+  | "plaintext_secret"
+  | "plaintext_mark_in_file"
   | "conflict"
   | "serialization";
 
@@ -1234,7 +1292,7 @@ export interface SourceLocation {
 export interface ConfigDiagnostic {
   readonly code: ValidationCode;
   readonly path?: string;
-  /** More to say than the code does: where a moved key went (`MOVED_KEYS`). */
+  /** More to say than the code does: where a key refused by name went (`REFUSED_KEYS`). */
   readonly hint?: string;
   readonly location?: SourceLocation;
 }
@@ -1278,24 +1336,9 @@ export function contentRevision(bytes: Buffer | string): ContentRevision {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-/**
- * A key a past DevHub read and this one ignores, and what to use instead.
- *
- * A notice, not a diagnostic: the file loaded, nothing was refused, and there
- * is nothing to retry. It exists because the person who wrote the key is owed
- * an answer to "I set that and nothing happened", and the answer used to be a
- * `console.info` line — invisible to exactly the person it was written for.
- */
-export interface RetiredKeyNotice {
-  readonly key: string;
-  readonly replacement: string;
-}
-
 export interface LoadedConfig {
   readonly config: Config;
   readonly revision: ContentRevision;
-  /** Retired keys the document still names. Empty for almost every file. */
-  readonly notices: readonly RetiredKeyNotice[];
 }
 
 export type ReloadOutcome =
@@ -1309,19 +1352,11 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Keys a past DevHub read and this one does not, with why they went.
- *
- * An unknown key is an error on purpose: a typo must not be quietly ignored.
- * But a key DevHub itself told people to write is not their typo, and refusing
- * to start over one would make DevHub's own change of mind their problem. So a
- * retired key loads, is ignored, and says so once at info level — loud enough
- * that "I set that and nothing happened" has an answer, quiet enough that it
- * is not a failure. The next save drops it from the document, because a save
- * states the whole config and this is no longer part of it.
- *
- * A `*` segment stands for any one key: an action's own id, for instance.
+ * Keys a past DevHub read and this one does not, with why they went: refused
+ * by name (`REFUSED_KEYS`), as every key DevHub no longer takes is. A `*`
+ * segment stands for any one key: an action's own id, for instance.
  */
-export const RETIRED_KEYS: Readonly<Record<string, string>> = {
+const RETIRED_KEYS: Readonly<Record<string, string>> = {
   "appearance.editor_fast_scroll_speed":
     "it paced the Neovim editor's wheel, and DevHub has no Neovim editor any more: files open in the Editor tab (docs/editor.md)",
   "themes.*.neovim_colorscheme":
@@ -1368,55 +1403,6 @@ export const RETIRED_KEYS: Readonly<Record<string, string>> = {
     "an Agent is now a tmux session on DevHub's own socket, so there is no separate Agent runtime to point at; the program to run is each profile's own `command`",
 };
 
-/**
- * Which retired keys a parsed document still names.
- *
- * Read off `RETIRED_KEYS` directly rather than collected during validation:
- * the paths are dotted and few, and threading an accumulator through fifteen
- * `checkKeys` call sites would put a notice channel inside a function whose
- * whole job is to refuse or not refuse.
- */
-export function retiredKeysIn(document: unknown): RetiredKeyNotice[] {
-  const notices: RetiredKeyNotice[] = [];
-  for (const [pattern, replacement] of Object.entries(RETIRED_KEYS)) {
-    const segments = pattern.split(".");
-    const visit = (cursor: unknown, depth: number, path: readonly string[]) => {
-      if (depth === segments.length) {
-        if (cursor !== undefined)
-          notices.push({ key: path.join("."), replacement });
-        return;
-      }
-      if (!isPlainObject(cursor)) return;
-      const segment = segments[depth];
-      const keys = segment === "*" ? Object.keys(cursor) : [segment];
-      for (const key of keys) visit(cursor[key], depth + 1, [...path, key]);
-    };
-    visit(document, 0, []);
-  }
-  // `[orchestrator] events` patterns naming an event type that is gone.
-  const orchestrator = isPlainObject(document)
-    ? document["orchestrator"]
-    : undefined;
-  const events = isPlainObject(orchestrator)
-    ? orchestrator["events"]
-    : undefined;
-  if (Array.isArray(events))
-    for (const pattern of events)
-      if (typeof pattern === "string" && retiredEventPattern(pattern))
-        notices.push({
-          key: `orchestrator.events ${JSON.stringify(pattern)}`,
-          replacement:
-            RETIRED_EVENT_TYPES[pattern.replace(/^!/u, "")] ??
-            "that event type is gone",
-        });
-  return notices;
-}
-
-/**
- * Keys that moved, with where to: refused as unknown (a moved key is not
- * ignored, it would silently stop doing what it did), the refusal saying
- * where it went.
- */
 /** What `primary_entry_point` must be, said when it is not. */
 export const PRIMARY_ENTRY_POINT_RULE =
   'each Project workflow marks exactly one state primary_entry_point = true, and that state has an entry table (DevHub enters unmatched tasks there at its start: docs/orchestrator.md, "Reading and entering")';
@@ -1428,38 +1414,172 @@ export const DROP_RULE =
 const BLOCKED_LANES_MOVED =
   'replaced by Project workflows: for each lane, a state of [[orchestrator.github.workflows."OWNER/NUMBER"]] with work = "waiting" and when = [{ fact = "issue.state", equals = "open" }, { fact = "issue.lane", equals = "<lane>" }] (docs/orchestrator.md, "Workflows")';
 
-export const MOVED_KEYS: Readonly<Record<string, string>> = {
-  "orchestrator.blocking_lanes": BLOCKED_LANES_MOVED,
-  "orchestrator.blocked_lanes": BLOCKED_LANES_MOVED,
-  "orchestrator.github.blocking_lanes": BLOCKED_LANES_MOVED,
-  "orchestrator.github.blocked_lanes": BLOCKED_LANES_MOVED,
-  "orchestrator.github.quiet_lanes":
-    'replaced by Project workflows: for each lane, a state of [[orchestrator.github.workflows."OWNER/NUMBER"]] with work = "paused" and when = [{ fact = "issue.state", equals = "open" }, { fact = "issue.lane", equals = "<lane>" }] (docs/orchestrator.md, "Workflows")',
-};
+/** The codes of the orchestrator's keys refused by name, each its own text (`settings/errorMessage.ts`). */
+type RetiredOrchestratorCode = Extract<
+  ValidationCode,
+  `retired_orchestrator_${string}`
+>;
 
 /**
- * Keys that were removed with what they did: refused as unknown, the
- * refusal saying so — the behaviour is gone, so there is nothing to ignore
- * them into and nothing to move them to.
+ * Keys DevHub refuses by name, the one place they are kept: each moved
+ * (where to) or removed (what it did), said with the refusal. A moved key
+ * is not ignored, since it would silently stop doing what it did; a removed
+ * one has nothing to ignore it into. A `*` segment stands for any one key.
+ * Most are `unknown_key` with the hint; the orchestrator's are their own
+ * codes, which its documentation names.
  */
-export const REMOVED_KEYS: Readonly<Record<string, string>> = {
-  "orchestrator.in_progress_lane":
-    "removed: DevHub no longer moves cards (a lane is changed on GitHub); delete this key",
-  "orchestrator.github.in_progress_lanes":
-    "removed: DevHub no longer moves cards, so there is no lane to move a card to (change a lane on GitHub); delete this key",
-  "orchestrator.saving_interval":
-    "removed: saving no longer queues or paces deliveries — it is full with lower concurrency (fewer handlers and tasks at once), every line delivered on its own as soon as it is due; delete this key",
+export const REFUSED_KEYS: Readonly<
+  Record<
+    string,
+    | { readonly hint: string | ((path: readonly string[]) => string) }
+    | { readonly code: RetiredOrchestratorCode }
+  >
+> = {
+  "orchestrator.blocking_lanes": { hint: BLOCKED_LANES_MOVED },
+  "orchestrator.blocked_lanes": { hint: BLOCKED_LANES_MOVED },
+  "orchestrator.github.blocking_lanes": { hint: BLOCKED_LANES_MOVED },
+  "orchestrator.github.blocked_lanes": { hint: BLOCKED_LANES_MOVED },
+  "orchestrator.github.quiet_lanes": {
+    hint: 'replaced by Project workflows: for each lane, a state of [[orchestrator.github.workflows."OWNER/NUMBER"]] with work = "paused" and when = [{ fact = "issue.state", equals = "open" }, { fact = "issue.lane", equals = "<lane>" }] (docs/orchestrator.md, "Workflows")',
+  },
+  "orchestrator.in_progress_lane": {
+    hint: "removed: DevHub no longer moves cards (a lane is changed on GitHub); delete this key",
+  },
+  "orchestrator.github.in_progress_lanes": {
+    hint: "removed: DevHub no longer moves cards, so there is no lane to move a card to (change a lane on GitHub); delete this key",
+  },
+  "orchestrator.saving_interval": {
+    hint: "removed: saving no longer queues or paces deliveries — it is full with lower concurrency (fewer handlers and tasks at once), every line delivered on its own as soon as it is due; delete this key",
+  },
+  // The orchestrator always runs Claude Code, on `model`, `effort` and
+  // `env` of its own.
+  "orchestrator.profile": { code: "retired_orchestrator_profile" },
+  // `[orchestrator.tiers]` became `[orchestrator.purposes]`.
+  "orchestrator.tiers": { code: "retired_orchestrator_tiers" },
+  "orchestrator.tier_limit_percent": { code: "retired_orchestrator_tiers" },
+  // Every delivery is a fork of the router now: no `delivery` to choose.
+  "orchestrator.delivery": { code: "retired_orchestrator_delivery" },
+  // It is always a GUI agent: the orchestrator's side starts nothing else.
+  "orchestrator.presentation": { code: "retired_orchestrator_presentation" },
+  // Forks always return their summary to the main leader: no reviewer.
+  "orchestrator.review": { code: "retired_orchestrator_review" },
+  // Leaders are forks of the router, on its model: no `handler`, and the
+  // screening of a member's escalation is a leader turn: no `screener`.
+  "orchestrator.purposes.handler": { code: "retired_orchestrator_handler" },
+  "orchestrator.purposes.screener": { code: "retired_orchestrator_handler" },
+  // Decision 24: what a server is told is the settings tree's, one fact in
+  // one place.
+  "editor.language_servers.*.settings": {
+    hint: `moved: a server's settings are in ${USER_SETTINGS} beside this file, VS Code's setting ids as TOML keys (\`rust-analyzer.check.command = "clippy"\` or \`[rust-analyzer.check]\`); move them there and delete this key`,
+  },
+  "editor.language_servers.*.init_options": {
+    hint: (path) =>
+      `moved: a server's initializationOptions are a section of ${USER_SETTINGS} beside this file, which \`init_options_section\` here names (\`init_options_section = "${path[2] ?? ""}"\` and a \`[${path[2] ?? ""}]\` table there); move them there and delete this key`,
+  },
+  // An extension's settings are the settings tree's, as a server's are.
+  "extensions.*.settings": {
+    hint: `moved: an extension's settings are in ${USER_SETTINGS} beside this file, under the extension's name (\`[<name>] <setting> = ...\`, the name in its manifest); move them there and delete this key`,
+  },
+  ...Object.fromEntries(
+    Object.entries(RETIRED_KEYS).map(([key, why]) => [
+      key,
+      { hint: `removed: ${why}; delete this key` },
+    ]),
+  ),
 };
 
-/** The retired key `path` is, if it is one: see `RETIRED_KEYS`. */
-function isRetiredKey(path: string): boolean {
-  const segments = path.split(".");
-  return Object.keys(RETIRED_KEYS).some((pattern) => {
-    const wanted = pattern.split(".");
-    return (
-      wanted.length === segments.length &&
-      wanted.every((one, index) => one === "*" || one === segments[index])
-    );
+/** `path` is `pattern`'s, a `*` segment any one key. */
+function keyMatches(pattern: string, path: readonly string[]): boolean {
+  const wanted = pattern.split(".");
+  return (
+    wanted.length === path.length &&
+    wanted.every((one, index) => one === "*" || one === path[index])
+  );
+}
+
+/** `segments` as TOML writes the key: a part that is not bare quoted. */
+function tomlKey(segments: readonly string[]): string {
+  return segments
+    .map((one) => (/^[A-Za-z0-9_-]+$/u.test(one) ? one : JSON.stringify(one)))
+    .join(".");
+}
+
+/** A key `REFUSED_KEYS` names, where it is in the document. */
+interface RefusedFound {
+  readonly pattern: string;
+  /** The key's parts as the document has them (a part may hold a dot). */
+  readonly segments: readonly string[];
+  /** It is a table (`[…]`), not a value. */
+  readonly table: boolean;
+}
+
+/**
+ * Every key of `document` that `REFUSED_KEYS` names, matched on the parts
+ * of its path as read (so a name with a dot in it is one part), in the
+ * document's order. What is under a refused key is not looked into.
+ */
+function refusedKeysIn(document: Record<string, unknown>): RefusedFound[] {
+  const found: RefusedFound[] = [];
+  const patterns = Object.keys(REFUSED_KEYS);
+  const visit = (value: unknown, segments: readonly string[]): void => {
+    if (Array.isArray(value)) {
+      value.forEach((one, index) => visit(one, [...segments, String(index)]));
+      return;
+    }
+    if (!isPlainObject(value)) return;
+    for (const [key, inner] of Object.entries(value)) {
+      const path = [...segments, key];
+      const pattern = patterns.find((one) => keyMatches(one, path));
+      if (pattern === undefined) visit(inner, path);
+      else found.push({ pattern, segments: path, table: isPlainObject(inner) });
+    }
+  };
+  visit(document, []);
+  return found;
+}
+
+/**
+ * The refusal of the keys `REFUSED_KEYS` names, all of them at once, so one
+ * edit of the file clears them: one key is refused as its entry says; more
+ * are each listed, as the tables and keys to delete, with what was said
+ * of their kind once.
+ */
+function refusal(found: readonly RefusedFound[]): ConfigError {
+  const [first] = found;
+  if (first === undefined) throw new Error("no key was refused");
+  const path = tomlKey(first.segments);
+  const textOf = (one: RefusedFound): string => {
+    const refused = REFUSED_KEYS[one.pattern];
+    if (refused === undefined || "code" in refused)
+      return `refused as ${refused?.code ?? "a retired key"}; delete this key`;
+    return typeof refused.hint === "string"
+      ? refused.hint
+      : refused.hint(one.segments);
+  };
+  if (found.length === 1) {
+    const refused = REFUSED_KEYS[first.pattern];
+    if (refused !== undefined && "code" in refused)
+      return new ConfigError({ code: refused.code, path });
+    return new ConfigError({ code: "unknown_key", path, hint: textOf(first) });
+  }
+  const named = (one: RefusedFound): string =>
+    one.table ? `[${tomlKey(one.segments)}]` : tomlKey(one.segments);
+  const kinds = new Map<string, RefusedFound[]>();
+  for (const one of found)
+    kinds.set(one.pattern, [...(kinds.get(one.pattern) ?? []), one]);
+  const each = [...kinds.values()]
+    .map((ones) => `${ones.map(named).join(", ")}: ${textOf(ones[0] ?? first)}`)
+    .join("; ");
+  // The first's own code when it has one (a retired key's), as one alone
+  // would be refused: the rest are in the hint.
+  const firstRefused = REFUSED_KEYS[first.pattern];
+  return new ConfigError({
+    code:
+      firstRefused !== undefined && "code" in firstRefused
+        ? firstRefused.code
+        : "unknown_key",
+    path,
+    hint: `is one of ${String(found.length)} keys this DevHub no longer takes; delete each of ${found.map(named).join(", ")} (${each})`,
   });
 }
 
@@ -1495,15 +1615,7 @@ function checkKeys(
   for (const key of Object.keys(table)) {
     if (allowed.includes(key)) continue;
     const path = prefix.length > 0 ? `${prefix}.${key}` : key;
-    // Ignored on purpose. *Saying* it is ignored is `retiredKeysIn`'s job,
-    // because a notice belongs where somebody will read it and this validator
-    // has nowhere to put one. Both read `RETIRED_KEYS`, so there is still one
-    // answer to "is this key retired".
-    if (isRetiredKey(path)) continue;
-    const moved = MOVED_KEYS[path] ?? REMOVED_KEYS[path];
-    if (moved !== undefined)
-      throw new ConfigError({ code: "unknown_key", path, hint: moved });
-    fail("unknown_key", path);
+    throw new ConfigError({ code: "unknown_key", path });
   }
 }
 
@@ -1618,44 +1730,6 @@ function optionalStringArray(
   return value as string[];
 }
 
-/** A TOML value DevHub hands on unread: no dates, no `undefined`. */
-function settingValue(value: unknown, path: string): SettingValue {
-  if (
-    typeof value === "boolean" ||
-    typeof value === "string" ||
-    (typeof value === "number" && Number.isFinite(value))
-  )
-    return value;
-  if (Array.isArray(value))
-    return value.map((item: unknown, at) =>
-      settingValue(item, `${path}[${String(at)}]`),
-    );
-  if (isPlainObject(value) && !(value instanceof Date))
-    return settingTable(value, path);
-  return fail("invalid_type", path);
-}
-
-function settingTable(
-  value: Record<string, unknown>,
-  path: string,
-): SettingTable {
-  const table: Record<string, SettingValue> = {};
-  for (const [key, item] of Object.entries(value))
-    table[key] = settingValue(item, `${path}.${key}`);
-  return table;
-}
-
-function optionalSettingTable(
-  table: Record<string, unknown>,
-  key: string,
-  path: string,
-): SettingTable {
-  return settingTable(
-    requireTable(table[key] ?? {}, `${path}.${key}`),
-    `${path}.${key}`,
-  );
-}
-
 const LANGUAGE_SERVER_KEYS = [
   "command",
   "package",
@@ -1664,8 +1738,8 @@ const LANGUAGE_SERVER_KEYS = [
   "root_markers",
   "root_required",
   "disable",
-  "init_options",
   "init_options_section",
+  "person_only",
 ] as const;
 
 function languageServersFromValue(
@@ -1677,14 +1751,6 @@ function languageServersFromValue(
   )) {
     const path = `editor.language_servers.${name}`;
     const table = requireTable(entry, path);
-    // Decision 24: what a server is told is the settings tree's, one fact
-    // in one place. Refused rather than read, so it is moved, not lost.
-    if (table["settings"] !== undefined)
-      throw new ConfigError({
-        code: "unknown_key",
-        path: `${path}.settings`,
-        hint: `moved: a server's settings are in ${EDITOR_SETTINGS_FILE_NAME} beside this file, VS Code's keys at the top level (\`"rust-analyzer.check.command" = "clippy"\` or \`[rust-analyzer.check]\`); move them there and delete this key`,
-      });
     checkKeys(table, LANGUAGE_SERVER_KEYS, path);
     const list = (key: string, required: boolean): string[] => {
       if (required && table[key] === undefined)
@@ -1712,20 +1778,18 @@ function languageServersFromValue(
           fail("invalid_language_server", `${path}.disable`);
         return feature;
       }),
-      initOptions: optionalSettingTable(table, "init_options", path),
       ...(section === undefined ? {} : { initOptionsSection: section }),
+      personOnly: list("person_only", false).map((key) => {
+        if (key.split(".").some((part) => part === ""))
+          fail("invalid_language_server", `${path}.person_only`);
+        return key;
+      }),
     };
   }
   return servers;
 }
 
-const EXTENSION_KEYS = [
-  "version",
-  "enabled",
-  "settings",
-  "secrets",
-  "hosts",
-] as const;
+const EXTENSION_KEYS = ["version", "enabled", "secrets", "hosts"] as const;
 
 function extensionsFromValue(value: unknown): Record<string, ExtensionConfig> {
   const extensions: Record<string, ExtensionConfig> = {};
@@ -1750,7 +1814,6 @@ function extensionsFromValue(value: unknown): Record<string, ExtensionConfig> {
     extensions[name] = {
       version: requiredString(table, "version", path),
       enabled: optionalBoolean(table, "enabled", path, true),
-      settings: optionalSettingTable(table, "settings", path),
       secrets,
       hosts,
     };
@@ -2128,6 +2191,8 @@ function validateAgentActions(actions: readonly ConfiguredAgentAction[]): void {
 
 function validateAgentProfiles(
   profiles: readonly ConfiguredAgentProfile[],
+  how: ConfigCheck,
+  written: readonly ConfiguredAgentProfile[],
 ): void {
   const seen = new Map<string, number>();
   profiles.forEach((profile, index) => {
@@ -2138,6 +2203,16 @@ function validateAgentProfiles(
     }
     seen.set(profile.id, index);
     validateId(profile.id, `${prefix}.id`);
+    // The orchestrator's own id: a file that already has such a profile
+    // still loads, and DevHub runs without that one profile
+    // (`withoutReservedProfile`); only a save that would add it is refused.
+    if (
+      profile.id === ORCHESTRATOR_LAUNCH_ID &&
+      how === "save" &&
+      !written.some((other) => other.id === ORCHESTRATOR_LAUNCH_ID)
+    ) {
+      fail("reserved_profile_id", `${prefix}.id`);
+    }
     if (
       profile.display_name.trim().length === 0 ||
       profile.display_name.includes("\0")
@@ -2178,10 +2253,162 @@ function validateAgentProfiles(
         fail("invalid_string", `${prefix}.env`);
       }
     }
+    // A key as plain text is not written: saved, it would be in the file
+    // and on every launch's command line. A file that already has one still
+    // loads — the profile is refused at its start (`plaintextSecretsProblem`)
+    // and the rest of the settings work — so an upgrade costs one profile,
+    // never the whole file. Nor does a save of other settings fail on it:
+    // what the file already says (`written`) is kept as it is, and only a
+    // key the save would add is refused.
+    if (how === "save") {
+      const before = written.find((other) => other.id === profile.id);
+      const added = plaintextAdded(profile, before);
+      if (added !== undefined) fail(added.code, `${prefix}.${added.path}`);
+    }
+    for (const [key, secret] of Object.entries(profile.secrets ?? {})) {
+      if (!isEnvironmentName(key)) {
+        fail("invalid_environment_key", `${prefix}.secrets`);
+      }
+      // One variable, one source: a name in both would leave which value
+      // the program sees to the order the two are applied in.
+      if (!isSecretName(secret) || Object.hasOwn(profile.env, key)) {
+        fail("invalid_profile_secret", `${prefix}.secrets.${key}`);
+      }
+    }
   });
 }
 
-export function validateConfig(config: Config): void {
+/**
+ * What a save would add of a key in plain text to what the file says now
+ * (`before`): the path of the first such variable or key argument, or none.
+ * A variable is kept when the file has it with the same value; a key
+ * argument when the file has the same flag with the same value. A mark the
+ * Settings window was sent in place of a key (`PLAINTEXT_KEPT`) that is
+ * still there was not given back to a key of the file (`unmaskPlaintext`),
+ * so it is refused under any name.
+ */
+function plaintextAdded(
+  profile: {
+    readonly env: Readonly<Record<string, string>>;
+    readonly args: readonly string[];
+  },
+  before:
+    | {
+        readonly env: Readonly<Record<string, string>>;
+        readonly args: readonly string[];
+      }
+    | undefined,
+):
+  | {
+      readonly code: "plaintext_secret" | "plaintext_mark_in_file";
+      readonly path: string;
+    }
+  | undefined {
+  // The file itself giving the mark as a value: no save can tell it from
+  // the mark the window was sent, so none is made until the file says
+  // something else there.
+  for (const [name, value] of Object.entries(before?.env ?? {})) {
+    if (value === PLAINTEXT_KEPT)
+      return { code: "plaintext_mark_in_file", path: `env.${name}` };
+  }
+  if ((before?.args ?? []).some(isMark))
+    return { code: "plaintext_mark_in_file", path: "args" };
+  // A mark still here had no key of the file to come back to.
+  for (const [name, value] of Object.entries(profile.env)) {
+    if (value === PLAINTEXT_KEPT)
+      return { code: "plaintext_secret", path: `env.${name}` };
+  }
+  if (profile.args.some(isMark))
+    return { code: "plaintext_secret", path: "args" };
+  const now = plaintextSecrets({
+    env: Object.entries(profile.env),
+    args: profile.args,
+  });
+  const had = plaintextSecrets({
+    env: Object.entries(before?.env ?? {}),
+    args: before?.args ?? [],
+  });
+  const variable = now.variables.find(
+    (name) =>
+      !had.variables.includes(name) || before?.env[name] !== profile.env[name],
+  );
+  if (variable !== undefined)
+    return { code: "plaintext_secret", path: `env.${variable}` };
+  const kept = had.arguments.map((each) => `${each.flag}\0${each.value ?? ""}`);
+  for (const each of now.arguments) {
+    const at = kept.indexOf(`${each.flag}\0${each.value ?? ""}`);
+    if (at === -1) return { code: "plaintext_secret", path: "args" };
+    kept.splice(at, 1);
+  }
+  return undefined;
+}
+
+/** An argument that is the mark, alone or as a key flag's joined value. */
+function isMark(argument: string): boolean {
+  return (
+    argument === PLAINTEXT_KEPT ||
+    SECRET_ARGUMENT_FLAGS.some(
+      (flag) => argument === `${flag}=${PLAINTEXT_KEPT}`,
+    )
+  );
+}
+
+/**
+ * Every place the Settings window was sent `PLAINTEXT_KEPT` for a key of the
+ * file (`maskPlaintext`), given its value back from what the file says now
+ * (`written`): the profiles' env and args, by profile id, and `[orchestrator]
+ * env`. What has nothing to come back to stays the mark, which the save
+ * refuses (`plaintextAdded`).
+ */
+export function unmaskConfig(config: Config, written: Config): Config {
+  return {
+    ...config,
+    agentProfiles: config.agentProfiles.map((profile) => {
+      const before = written.agentProfiles.find(
+        (other) => other.id === profile.id,
+      );
+      return {
+        ...profile,
+        ...unmaskPlaintext(profile.env, profile.args, before),
+      };
+    }),
+    orchestrator: {
+      ...config.orchestrator,
+      env: unmaskPlaintext(config.orchestrator.env, [], {
+        env: written.orchestrator.env,
+        args: [],
+      }).env,
+    },
+  };
+}
+
+/** `config` as the Settings window is sent it: no key of the file in plain text (`maskPlaintext`). */
+export function maskConfig(config: Config): Config {
+  return {
+    ...config,
+    agentProfiles: config.agentProfiles.map((profile) => ({
+      ...profile,
+      ...maskPlaintext(profile.env, profile.args),
+    })),
+    orchestrator: {
+      ...config.orchestrator,
+      env: maskPlaintext(config.orchestrator.env, []).env,
+    },
+  };
+}
+
+/**
+ * What the check is for: a file being read (`load`), which keeps what only
+ * one profile's start refuses, or settings being written (`save`), which
+ * add none of it to what the file says now (`written`).
+ */
+export type ConfigCheck = "load" | "save";
+
+export function validateConfig(
+  config: Config,
+  how: ConfigCheck = "save",
+  written?: Config,
+): void {
   if (config.version !== CONFIG_SCHEMA_VERSION) {
     fail("unsupported_version", "version");
   }
@@ -2234,7 +2461,11 @@ export function validateConfig(config: Config): void {
     const key = cliStartProblem(cli, config.agents[cli]);
     if (key !== undefined) fail("invalid_cli_default", `agents.${cli}.${key}`);
   }
-  validateAgentProfiles(config.agentProfiles);
+  validateAgentProfiles(
+    config.agentProfiles,
+    how,
+    written?.agentProfiles ?? [],
+  );
   // Each purpose names one of the profiles: reported here, not at the first
   // start. The orchestrator's side starts GUI agents only (Claude or Codex).
   for (const [purpose, ids] of Object.entries(config.orchestrator.purposes)) {
@@ -2261,6 +2492,17 @@ export function validateConfig(config: Config): void {
     if (!isEnvironmentName(key))
       fail("invalid_environment_key", "orchestrator.env");
     if (value.includes("\0")) fail("invalid_string", "orchestrator.env");
+  }
+  // The orchestrator's env by the profiles' rule: loaded as the file says,
+  // refused at the start of its sessions, never added by a save.
+  if (how === "save") {
+    const added = plaintextAdded(
+      { env: config.orchestrator.env, args: [] },
+      written === undefined
+        ? undefined
+        : { env: written.orchestrator.env, args: [] },
+    );
+    if (added !== undefined) fail(added.code, `orchestrator.${added.path}`);
   }
   validateAgentActions(config.agentActions);
 }
@@ -2730,6 +2972,7 @@ function agentProfileFromTable(
       "command",
       "args",
       "env",
+      "secrets",
       "presentation",
       "hidden",
       "description",
@@ -2768,6 +3011,16 @@ function agentProfileFromTable(
       env[key] = entry;
     }
   }
+  const secrets: Record<string, string> = {};
+  if (table["secrets"] !== undefined) {
+    const secretsTable = requireTable(table["secrets"], `${prefix}.secrets`);
+    for (const [key, entry] of Object.entries(secretsTable)) {
+      if (typeof entry !== "string") {
+        fail("invalid_type", `${prefix}.secrets.${key}`);
+      }
+      secrets[key] = entry;
+    }
+  }
   return {
     id: optionalString(table, "id", prefix, ""),
     display_name: optionalString(table, "display_name", prefix, ""),
@@ -2782,6 +3035,7 @@ function agentProfileFromTable(
         : optionalString(table, "command", prefix, defaultCommandForKind(kind)),
     args: optionalStringArray(table, "args", prefix, []),
     env,
+    ...(Object.keys(secrets).length === 0 ? {} : { secrets }),
     presentation: presentation as AgentPresentation | undefined,
     ...(optionalBoolean(table, "hidden", prefix, false)
       ? { hidden: true }
@@ -2832,6 +3086,9 @@ export function parseConfig(input: string): Config {
 /** The same, from a table that has already been read (and possibly merged). */
 export function interpretConfig(document: unknown): Config {
   const table = requireTable(document, "");
+  // Every key refused by name at once, before any other key is looked at.
+  const refused = refusedKeysIn(table);
+  if (refused.length > 0) throw refusal(refused);
   checkKeys(table, TOP_LEVEL_KEYS, "");
 
   const defaults = defaultConfig();
@@ -2856,25 +3113,6 @@ export function interpretConfig(document: unknown): Config {
     table["orchestrator"] ?? {},
     "orchestrator",
   );
-  // `[orchestrator] profile` is gone: the orchestrator always runs Claude
-  // Code, on `model`, `effort` and `env` of its own. Refused by name.
-  if (orchestratorTable["profile"] !== undefined)
-    fail("retired_orchestrator_profile", "orchestrator.profile");
-  // `[orchestrator.tiers]` became `[orchestrator.purposes]`: no shim, the
-  // error names the new keys.
-  if (orchestratorTable["tiers"] !== undefined)
-    fail("retired_orchestrator_tiers", "orchestrator.tiers");
-  if (orchestratorTable["tier_limit_percent"] !== undefined)
-    fail("retired_orchestrator_tiers", "orchestrator.tier_limit_percent");
-  // Every delivery is a fork of the router now: no `delivery` to choose.
-  if (orchestratorTable["delivery"] !== undefined)
-    fail("retired_orchestrator_delivery", "orchestrator.delivery");
-  // It is always a GUI agent: the orchestrator's side starts nothing else.
-  if (orchestratorTable["presentation"] !== undefined)
-    fail("retired_orchestrator_presentation", "orchestrator.presentation");
-  // Forks always return their summary to the main leader: no reviewer.
-  if (orchestratorTable["review"] !== undefined)
-    fail("retired_orchestrator_review", "orchestrator.review");
   checkKeys(orchestratorTable, ORCHESTRATOR_KEYS, "orchestrator");
   const orchestratorText = (key: string): string | undefined => {
     const value = orchestratorTable[key];
@@ -2895,11 +3133,6 @@ export function interpretConfig(document: unknown): Config {
     orchestratorTable["purposes"] ?? {},
     "orchestrator.purposes",
   );
-  // Leaders are forks of the router, on its model: no `handler`, and the
-  // screening of a member's escalation is a leader turn: no `screener`.
-  for (const retired of ["handler", "screener"])
-    if (purposesTable[retired] !== undefined)
-      fail("retired_orchestrator_handler", `orchestrator.purposes.${retired}`);
   checkKeys(purposesTable, PURPOSES, "orchestrator.purposes");
   const orchestratorPurposes: Partial<Record<Purpose, readonly string[]>> = {};
   for (const purpose of PURPOSES) {
@@ -3333,13 +3566,21 @@ export function interpretConfig(document: unknown): Config {
         }
         return texts;
       })(),
-      // A pattern naming a retired type is left out (`retiredKeysIn` says so).
       events: optionalStringArray(
         orchestratorTable,
         "events",
         "orchestrator",
         DEFAULT_ORCHESTRATOR_EVENTS,
-      ).filter((pattern) => !retiredEventPattern(pattern)),
+      ).map((pattern) => {
+        // A pattern naming a retired type is refused, as a retired key is.
+        if (retiredEventPattern(pattern))
+          throw new ConfigError({
+            code: "invalid_orchestrator",
+            path: "orchestrator.events",
+            hint: `names ${JSON.stringify(pattern)}, an event type DevHub no longer has: ${RETIRED_EVENT_TYPES[pattern.replace(/^!/u, "")] ?? "that event type is gone"}; remove the pattern`,
+          });
+        return pattern;
+      }),
       permissions: optionalStringArray(
         orchestratorTable,
         "permissions",
@@ -3538,7 +3779,7 @@ export function interpretConfig(document: unknown): Config {
     ),
   };
 
-  validateConfig(config);
+  validateConfig(config, "load");
   return config;
 }
 
@@ -3650,13 +3891,12 @@ export function configDocument(config: Config): Record<string, TomlValue> {
                     ...(server.disable.length === 0
                       ? {}
                       : { disable: [...server.disable] }),
-                    init_options: server.initOptions as Record<
-                      string,
-                      TomlValue
-                    >,
                     ...(server.initOptionsSection === undefined
                       ? {}
                       : { init_options_section: server.initOptionsSection }),
+                    ...(server.personOnly.length === 0
+                      ? {}
+                      : { person_only: [...server.personOnly] }),
                   },
                 ],
               ),
@@ -3672,7 +3912,6 @@ export function configDocument(config: Config): Record<string, TomlValue> {
               {
                 version: extension.version,
                 enabled: extension.enabled,
-                settings: extension.settings as Record<string, TomlValue>,
                 secrets: { ...extension.secrets },
                 hosts: Object.fromEntries(
                   Object.entries(extension.hosts).map(([host, grants]) => [
@@ -3747,6 +3986,10 @@ export function configDocument(config: Config): Record<string, TomlValue> {
       command: profile.command,
       args: [...profile.args],
       env: { ...profile.env },
+      ...(profile.secrets === undefined ||
+      Object.keys(profile.secrets).length === 0
+        ? {}
+        : { secrets: { ...profile.secrets } }),
       // Absent rather than written out when it follows the default, so the
       // default stays one line a person can change.
       ...(profile.presentation === undefined
@@ -3933,13 +4176,18 @@ export class ConfigStore {
     expectedRevision: ContentRevision,
     config: Config,
   ): Promise<LoadedConfig> {
-    validateConfig(config);
     const text = await this.read();
     const actual = contentRevision(text);
     if (actual !== expectedRevision) {
       throw new ConfigError({ code: "conflict" }, expectedRevision, actual);
     }
-    const output = updateTomlDocument(text, configDocument(config));
+    // The revision is one that loaded, so this text decodes.
+    const written = this.decode(text).config;
+    // A key of the file the Settings window was sent as a mark is the
+    // file's value again; one it was not, the save refuses.
+    const unmasked = unmaskConfig(config, written);
+    validateConfig(unmasked, "save", written);
+    const output = updateTomlDocument(text, configDocument(unmasked));
     const loaded = this.decode(output);
     await this.atomicWrite(output, actual);
     this.active = loaded;
@@ -3986,7 +4234,6 @@ export class ConfigStore {
     return {
       config: interpretConfig(document),
       revision: contentRevision(text),
-      notices: retiredKeysIn(document),
     };
   }
 
@@ -4102,23 +4349,15 @@ export interface SettingsCheck {
   readonly ok: boolean;
   /** Why it would be refused, when it would: the code, the key, the line. */
   readonly problem?: string;
-  /** Keys that load but are ignored, and what replaced them. */
-  readonly retired: readonly RetiredKeyNotice[];
 }
 
 export function checkSettingsText(text: string): SettingsCheck {
-  let document: unknown;
   try {
-    document = parseConfigText(text);
-    interpretConfig(document);
+    interpretConfig(parseConfigText(text));
   } catch (error) {
-    return {
-      ok: false,
-      problem: problemText(error),
-      retired: document === undefined ? [] : retiredKeysIn(document),
-    };
+    return { ok: false, problem: problemText(error) };
   }
-  return { ok: true, retired: retiredKeysIn(document) };
+  return { ok: true };
 }
 
 function problemText(error: unknown): string {
@@ -4140,14 +4379,9 @@ export function settingsCheckMessage(
   file: string,
   check: SettingsCheck,
 ): string {
-  const lines = [
-    check.ok
-      ? `${file}: OK, DevHub would load it.`
-      : `${file}: refused: ${check.problem ?? "unknown"}. DevHub keeps running on the last settings that loaded.`,
-  ];
-  for (const notice of check.retired)
-    lines.push(`retired: ${notice.key} is ignored: ${notice.replacement}`);
-  return lines.join("\n");
+  return check.ok
+    ? `${file}: OK, DevHub would load it.`
+    : `${file}: refused: ${check.problem ?? "unknown"}. DevHub keeps running on the last settings that loaded.`;
 }
 
 /** Re-exported so `writeFile` stays a single import for callers that need it. */

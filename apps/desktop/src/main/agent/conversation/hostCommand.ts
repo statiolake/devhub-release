@@ -12,8 +12,13 @@ import { posix } from "node:path";
 import { isCanonicalUuid, type AgentProfile } from "../../../model/domain.js";
 import type { Runtime } from "../../runtime/runtime.js";
 import type { AgentSessionCommand } from "../../terminal/ports.js";
+import {
+	secretReaderLines,
+	type ProfileProcess,
+	type SecretLocations,
+} from "../../secrets/secretLaunch.js";
 import { claudeStructuredCommand } from "./claude/argv.js";
-import { HOST_NAME, HOST_SCRIPT } from "./hostScript.js";
+import { HOST_NAME, HOST_SCRIPT, SECRET_READER } from "./hostScript.js";
 import {
 	codexStructuredArgs,
 	OPENCODE_FORK_ARG,
@@ -132,11 +137,21 @@ export async function seedJournal(
 export function hostSessionCommand(
 	stateDirectory: string,
 	cli: AgentSessionCommand,
+	/**
+	 * Where the CLI's secrets are on the host's machine (`profileProcess`).
+	 * The host reads them before each start of its CLI (`SECRET_READER`), so
+	 * a restart takes a key put in the store since.
+	 */
+	secrets: SecretLocations = {},
 ): AgentSessionCommand {
+	const reader = secretReaderLines(secrets);
 	return {
 		file: "/bin/sh",
 		args: ["-c", HOST_SCRIPT, HOST_NAME, stateDirectory, cli.file, ...cli.args],
-		env: cli.env,
+		env:
+			reader.length === 0
+				? cli.env
+				: { ...cli.env, [SECRET_READER]: reader.join("\n") },
 	};
 }
 
@@ -144,13 +159,16 @@ export function hostSessionCommand(
  * The CLI a GUI Agent's host runs: `profile`'s command in the structured mode
  * its adapter reads, on the session its record picks — or, given `session`,
  * on the one a rewind or a `/resume` picks in its place (`withSession`), which
- * is the whole argv the host starts it again with.
+ * is the whole argv the host starts it again with. Its environment is the
+ * profile's as `profileProcess` made it (`process`), never the profile's own:
+ * that is where a key given as plain text is refused.
  *
  * Only Claude, Codex, OpenCode and Cursor can be GUI Agents — the domain refuses any other kind
  * a GUI presentation — so reaching another kind here is that rule broken.
  */
 export function guiAgentCli(
-	profile: Pick<AgentProfile, "kind" | "command" | "args" | "env">,
+	profile: Pick<AgentProfile, "kind" | "command" | "args">,
+	process: Pick<ProfileProcess, "env">,
 	session?: readonly string[],
 ): AgentSessionCommand {
 	const cli: AgentSessionCommand = {
@@ -159,7 +177,7 @@ export function guiAgentCli(
 			session === undefined || profile.kind === "cursor"
 				? [...profile.args]
 				: withSession(profile.kind, profile.args, session),
-		env: Object.fromEntries(profile.env),
+		env: { ...process.env },
 	};
 	switch (profile.kind) {
 		case "claude":
@@ -170,7 +188,9 @@ export function guiAgentCli(
 			return opencodeAcpCommand(cli);
 		case "cursor":
 			// `cursor-agent [root options] acp`: the profile's arguments are
-			// the root command's (`--api-key`, `-e`), so they come before `acp`.
+			// the root command's (`-e`), so they come before `acp`. A key is
+			// not one of them: it is `CURSOR_API_KEY` from the profile's
+			// `secrets`, read by the launch script, never an argument.
 			// A restart starts a new session: DevHub resumes none of Cursor's.
 			return { ...cli, args: [...cli.args, "acp"] };
 		default:

@@ -146,7 +146,13 @@ export type ConversationCommandWire =
 	 * Nothing is to be written after the usage limit the Agent stopped at
 	 * (`Transcript.limitResume`'s Cancel), or its failure has been read (Dismiss).
 	 */
-	| { readonly kind: "cancel-limit-resume" };
+	| { readonly kind: "cancel-limit-resume" }
+	/**
+	 * Follow the conversation again after a failure stopped it
+	 * (`AgentFailureStateWire.retryable`, the pane's Retry). Resolves once the
+	 * failure is cleared; the next round follows the journal again.
+	 */
+	| { readonly kind: "follow-again" };
 
 /**
  * Where in a file a link in the conversation points, beyond the file itself:
@@ -234,6 +240,8 @@ export interface ConversationApi {
 	): Promise<void>;
 	/** Cancel what `Transcript.limitResume` says DevHub will do, or dismiss why it failed. */
 	cancelLimitResume(agentId: string): Promise<void>;
+	/** Follow the conversation again after a failure stopped it (the pane's Retry). */
+	followAgain(agentId: string): Promise<void>;
 	/**
 	 * Take the conversation back to before `message`, one of `rewindTargets`.
 	 * Refused, with the reason, when it cannot be rewound to now.

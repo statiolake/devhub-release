@@ -16,6 +16,8 @@
  * in a container.
  */
 
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import {
   channelOfPort,
   HOST_LINK_PORTS,
@@ -106,6 +108,8 @@ function main(): void {
     ...(parsed.kind === "ui" ? {} : { outbound: stdout }),
     pid: process.pid,
     node: process.version,
+    // This file, the bundle (`__filename`: it is CommonJS): the build it is.
+    digest: createHash("sha256").update(readFileSync(__filename)).digest("hex"),
     now: () => performance.now(),
     stderr: (line) => process.stderr.write(`${line}\n`),
     attach: (peer, rpc, place) => {

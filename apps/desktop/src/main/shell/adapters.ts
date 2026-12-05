@@ -28,6 +28,7 @@
 
 import type { InjectedOrigin } from "../../model/conversation.js";
 import type { RuntimeId } from "../runtime/runtime.js";
+import type { DeliveryResult } from "../agent/injection.js";
 import type {
 	AgentId,
 	AgentProfile,
@@ -71,6 +72,12 @@ export interface AgentAdapter {
 		machine: RuntimeId,
 		agentId?: AgentId,
 	): Promise<AgentReconciliationResult>;
+	/**
+	 * Since when a message written to a GUI Agent has waited untaken and
+	 * silent (`ConversationFacts.silentSince`); undefined while none does,
+	 * for a terminal Agent, or one not read yet.
+	 */
+	conversationSilentSince(agentId: AgentId): number | undefined;
 	/** Close every Agent belonging to a workspace. Resolves when they are gone. */
 	closeWorkspaceAgents(workspaceId: WorkspaceId): Promise<void>;
 	/**
@@ -101,6 +108,8 @@ export interface AgentAdapter {
 		 * read when it is sent, as the message's image blocks.
 		 */
 		pictures?: readonly string[],
+		/** Told once what became of it, and where it went (`DeliveryResult`). */
+		delivered?: (result: DeliveryResult) => void,
 	): string;
 	/** The wording as the person settled on it. False if it is no longer there. */
 	confirmInjection(

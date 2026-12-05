@@ -92,7 +92,9 @@ describe("the orchestrator's timers", () => {
 				init_prompt: undefined,
 				events: ["*"],
 			}),
-			deliver: (_agent, text) => sent.push(text),
+			deliver: (_agent, text) => {
+				sent.push(text);
+			},
 		});
 		const timers = new OrchestratorTimers({
 			defaults: () => [
@@ -128,7 +130,9 @@ describe("the orchestrator's timers", () => {
 				init_prompt: undefined,
 				events: ["timer.*"],
 			}),
-			deliver: (_agent, text) => sent.push(text),
+			deliver: (_agent, text) => {
+				sent.push(text);
+			},
 		});
 		const timers = new OrchestratorTimers({
 			defaults: () => [

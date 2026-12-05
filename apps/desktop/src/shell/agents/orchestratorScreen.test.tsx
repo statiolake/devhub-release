@@ -466,6 +466,52 @@ describe("after an answer", () => {
   });
 });
 
+describe("a start waiting on the person's trust answer", () => {
+  it("says so on its task, with the folder", () => {
+    mount({
+      ...BOARD,
+      inProgress: [taskWire({ id: 3, title: "掃除", trustWait: "/w/alpha" })],
+    });
+    openFull(screen.getByRole("button", { name: /掃除/u }));
+    expect(document.querySelector("[data-trust-wait]")).toHaveTextContent(
+      "Its start is waiting for your trust answer for /w/alpha",
+    );
+  });
+});
+
+describe("DevHub's alarm about no task, answered", () => {
+  it("sends the answer and clears the field: nothing thrown, no error shown", async () => {
+    const { taskId: _taskId, ...alarm } = questionWire({
+      id: 40,
+      source: "alarm",
+      origin: "devhub",
+      kind: "devhub_bug",
+      title: "タスクがリンクする 1 枚のカードを GitHub から読めていない",
+      question: { markdown: "- 理由: 上限", at: NOW, options: ["リトライ"] },
+    });
+    void _taskId;
+    mount({ ...BOARD, devhub: [alarm] });
+    const field = screen.getByRole("textbox", { name: "Your answer to !40" });
+    fireEvent.change(field, { target: { value: "あとで見る" } });
+    fireEvent.keyDown(field, { key: "Enter", metaKey: true });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(answerEscalation).toHaveBeenCalledWith(
+      40,
+      "あとで見る",
+      undefined,
+      [],
+    );
+    expect(reportFailure).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(
+      screen.getByRole("textbox", { name: "Your answer to !40" }),
+    ).toHaveValue("");
+  });
+});
+
 describe("a question's pictures", () => {
   it("draws relative and absolute images — in a table too — and an svg block, from its task's workspace", async () => {
     const markdown = [
@@ -3577,6 +3623,40 @@ describe("the グラフ tab", () => {
     expect(member).not.toHaveTextContent("unknown");
     expect(popover("leader")).toHaveTextContent("Raised by Orchestrator");
     expect(popover("devhub")).toHaveTextContent("Raised by DevHub");
+  });
+
+  it("names DevHub's alarm by what the ledger marks it, its kind once", () => {
+    motion(true);
+    const asking = PLAN.answer[0]!;
+    mount({
+      ...PLAN,
+      answer: [
+        {
+          ...asking,
+          escalations: asking.escalations.map((one) => ({
+            ...one,
+            source: "alarm" as const,
+            origin: "devhub" as const,
+            kind: "devhub_bug" as const,
+            subject: "devhub_bug card_read acme/app#5 not-found",
+          })),
+        },
+      ],
+    });
+    toGraph();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /%1 本番マイグレーションの実行承認/u,
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Open/u }));
+    const cause = document.querySelector(
+      ".orchestrator-reading .orchestrator-cause",
+    );
+    expect(cause).toHaveTextContent(
+      "Filed by DevHub (devhub_bug card_read acme/app#5 not-found)",
+    );
+    expect(cause?.textContent?.match(/devhub_bug/gu)).toHaveLength(1);
   });
 
   it("names the task's actions by their buttons alone, and a link chip once", () => {

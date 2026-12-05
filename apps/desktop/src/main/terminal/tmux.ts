@@ -34,7 +34,7 @@ import {
 	TREE_SCRIPT,
 	treePids,
 } from "./processTree.js";
-import { shellQuote } from "../runtime/quote.js";
+import { shellQuote, shellQuoteArgv } from "../runtime/quote.js";
 import { activityCounters, COUNTER } from "../diagnostics/counters.js";
 import { localRuntime } from "../runtime/registry.js";
 import { NO_USER_TMUX_CONFIG } from "../runtime/runtime.js";
@@ -54,6 +54,7 @@ import {
 	unknownResource,
 	type ResourceInspection,
 } from "../../model/domain.js";
+import { secretReaderLines } from "../secrets/secretLaunch.js";
 import {
 	FIELD_SEPARATOR,
 	MAX_ROOT_METADATA_BYTES,
@@ -1359,31 +1360,33 @@ class RuntimeOperationGate {
 }
 
 /**
- * The startup config file, created 0600 and removed as soon as tmux has read it.
+ * A file DevHub writes for one tmux invocation to read: created 0600 under a
+ * name nobody else chose, on the machine tmux runs on, and removed once it has
+ * been read.
  *
- * It is a real product artifact rather than test scratch; the directory is a
- * constructor input so the app can put it beside its own state.
+ * Two things are handed to tmux this way: the startup config (`-f`), and a
+ * session's command (`launchScript`). Both are real product artifacts rather
+ * than test scratch; the directory is a constructor input so the app can put
+ * them beside its own state, and it is the machine's own (`scratchDirectory`)
+ * because a path on this Mac named to a tmux across a network is a file that
+ * is not there.
  */
-class BootstrapConfig {
+class OneShotFile {
 	private constructor(
 		private readonly host: Runtime,
 		readonly path: string,
 	) {}
 
-	/**
-	 * It is written on the machine tmux is about to start on, because that is
-	 * the only machine the `-f` path means anything on: a config on this Mac
-	 * named to a tmux across a network is a file that is not there.
-	 */
 	static async create(
 		host: Runtime,
 		directory: string,
+		prefix: string,
 		text: string,
-	): Promise<BootstrapConfig> {
+	): Promise<OneShotFile> {
 		for (let attempt = 0; attempt < 8; attempt += 1) {
 			const path = join(
 				directory,
-				`devhub-tmux-bootstrap-${process.pid}-${randomBytes(6).toString("hex")}`,
+				`${prefix}-${process.pid}-${randomBytes(6).toString("hex")}`,
 			);
 			let created: boolean;
 			try {
@@ -1393,18 +1396,94 @@ class BootstrapConfig {
 				throw portFailure("failed", { cause: failure });
 			}
 			// Not a swallow: a taken name is retried, which is the loop.
-			if (created) return new BootstrapConfig(host, path);
+			if (created) return new OneShotFile(host, path);
 		}
 		throw portFailure("failed");
 	}
 
+	/**
+	 * Gone once this returns. `removeTree` is already silent about a path
+	 * that is not there, so what it throws is a removal that did not happen,
+	 * and the caller reports it (`discard`).
+	 */
 	async remove(): Promise<void> {
-		try {
-			await this.host.removeTree(this.path);
-		} catch {
-			// Not a swallow: the file is already gone, which is the goal.
-		}
+		await this.host.removeTree(this.path);
 	}
+}
+
+/**
+ * The most a tmux command can be, in bytes: what `tmuxCommandBytes` counts.
+ *
+ * A tmux client sends its command to the server as one imsg, and an imsg is
+ * at most `MAX_IMSGSIZE` (16384) bytes, its 16-byte header and the 4-byte
+ * `struct msg_command` included; the rest is the argv after the global
+ * options, each argument with its NUL. Over it the client refuses before the
+ * server sees anything: `command too long` past 16380, `failed to send
+ * command` between that and this (tmux 3.7c, `client.c` and `imsg_create`;
+ * measured by bisection against the tmux DevHub ships: 16364 sent, 16365
+ * refused).
+ *
+ * So nothing whose size the person decides — a charter, a system prompt, a
+ * profile's arguments — is put on a tmux command line: a session's command is
+ * a file (`launchScript`), and this is the guard that says so when something
+ * else is (`runTmuxSpec`).
+ */
+export const TMUX_COMMAND_LIMIT = 16_364;
+
+/**
+ * The most one argument of a command can be, in bytes: Linux's
+ * `MAX_ARG_STRLEN`, 32 pages with the NUL (measured: 131071 runs, 131072 is
+ * `Argument list too long`). macOS has no limit of its own per argument, but
+ * one rule for every machine is what a host on Linux needs, and a launch
+ * past it is refused before anything is started (`launchScript`) rather
+ * than dying in its pane, where nothing says why.
+ */
+export const EXEC_ARGUMENT_LIMIT = 131_071;
+
+/** The bytes a tmux client sends for `command` (`TMUX_COMMAND_LIMIT`). */
+export function tmuxCommandBytes(command: readonly string[]): number {
+	return command.reduce(
+		(total, argument) => total + Buffer.byteLength(argument, "utf8") + 1,
+		0,
+	);
+}
+
+/**
+ * The script's first line: it removes itself, and if it cannot, it says so
+ * and stops rather than run with its argv left on disk.
+ */
+const LAUNCH_SCRIPT_REMOVE = `rm -f -- "$0" || { echo "DevHub could not remove its launch script $0, so it did not start the command" >&2; exit 1; }`;
+
+/**
+ * The start of every launch script's name: a crash's leftovers are found by
+ * it (`sweepLaunchScripts`), and only this DevHub's (`launchTag`).
+ */
+const LAUNCH_SCRIPT_PREFIX = "devhub-launch";
+
+/**
+ * What a session's pane runs for `command`, as the script `sh` reads: it
+ * removes itself, then becomes the command (`exec`), so the pane's process is
+ * the command itself (`agentPanePid`, the process tree) and nothing of its
+ * argv is left on disk once it runs.
+ *
+ * The command means what it meant when tmux was handed it directly, which is
+ * tmux's own rule (`spawn.c`): one word with no arguments is a line for the
+ * pane's shell, `$SHELL -c <word>` — so a profile's `command = "mytool
+ * --flag"`, `~/bin/x` or `$HOME/bin/x` is expanded as it always was — and
+ * a program with arguments is exec'd as it is. The shell is the one tmux
+ * gives the pane: tmux sets `SHELL` to the session's `default-shell` after
+ * every other variable, so there is no second answer to which shell it is.
+ */
+export function launchScriptText(command: AgentSessionCommand): string {
+	const exec =
+		command.args.length === 0
+			? `exec "$SHELL" -c ${shellQuote(command.file)}`
+			: `exec ${shellQuoteArgv([command.file, ...command.args])}`;
+	// Each secret is read here, after the script is gone and just before the
+	// program starts (`secretReaderLines`), and only from where the command
+	// says it is on this machine (`profileProcess` put it there).
+	const secrets = secretReaderLines(command.secrets ?? {});
+	return [LAUNCH_SCRIPT_REMOVE, ...secrets, exec, ""].join("\n");
 }
 
 /**
@@ -1473,8 +1552,12 @@ export interface TmuxTerminalRuntimeOptions {
 	 */
 	readonly controlSocketPath?: string;
 	readonly timeoutMs?: number;
-	/** Where the one-shot bootstrap config is written. */
-	readonly bootstrapDirectory?: string;
+	/**
+	 * Where the files tmux reads once are written (`OneShotFile`): the
+	 * bootstrap config and each session's command. On the machine tmux runs
+	 * on, and DevHub's own (`Runtime.scratchDirectory`).
+	 */
+	readonly scratchDirectory?: string;
 	/**
 	 * The one user tmux config, as the path on *this Mac* where a person edits
 	 * it.
@@ -1505,6 +1588,18 @@ export interface TmuxTerminalRuntimeOptions {
 	 * session-level copy would shadow the next change.
 	 */
 	readonly themeEnvironment?: () => Readonly<Record<string, string>>;
+	/**
+	 * What names this DevHub's launch scripts on a machine other DevHubs may
+	 * share (`remoteProfileTag`): the sweep of a crash's leftovers takes only
+	 * its own. Absent: `local`.
+	 */
+	readonly launchTag?: string;
+	/**
+	 * Where an anomaly nobody is waiting for goes — a file DevHub could not
+	 * remove, a sweep that did not run: the app's notices. `what` names the
+	 * work that failed ("Removing …"). Absent: the log.
+	 */
+	readonly reportAnomaly?: (failure: unknown, what: string) => void;
 }
 
 const MAX_STDERR_LINE = 200;
@@ -1665,7 +1760,11 @@ export class TmuxTerminalRuntime {
 	private readonly tmuxArgs: readonly string[];
 	private effectiveSocket: SocketName | undefined;
 	private readonly gate = new RuntimeOperationGate();
-	private readonly bootstrapDirectory: string;
+	private readonly scratchDirectory: string;
+	private readonly launchTag: string;
+	private readonly reportAnomaly: (failure: unknown, what: string) => void;
+	/** The sweep of a crash's launch scripts, run once, before the first launch. */
+	private launchScriptsSwept: Promise<void> | undefined;
 	private readonly userTmuxConfigSource: string;
 	private readonly host: Runtime;
 	private readonly paneBinDirectory: string | undefined;
@@ -1718,13 +1817,18 @@ export class TmuxTerminalRuntime {
 			? socketName(options.effectiveSocketName)
 			: undefined;
 		this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-		this.bootstrapDirectory = options.bootstrapDirectory ?? tmpdir();
+		this.scratchDirectory = options.scratchDirectory ?? tmpdir();
 		this.userTmuxConfigSource = options.userTmuxConfigSource ?? "/dev/null";
 		this.host = options.host ?? localRuntime();
 		this.paneBinDirectory = options.paneBinDirectory;
 		this.paneTools = options.paneTools;
 		this.controlSocketPath = options.controlSocketPath;
 		this.themeEnvironment = options.themeEnvironment ?? (() => ({}));
+		this.launchTag = options.launchTag ?? "local";
+		this.reportAnomaly =
+			options.reportAnomaly ??
+			((failure, what) =>
+				console.error(`[devhub] ${what} failed: ${failureText(failure)}`));
 	}
 
 	/** Which machine this adapter's tmux server is on. */
@@ -3148,40 +3252,66 @@ export class TmuxTerminalRuntime {
 			if (!listed || !sessionMatches(listed, identity)) {
 				throw portFailure("conflict");
 			}
-			const output = await this.runTmux(
+			const environment = envArguments({
+				...this.sessionEnvironment({
+					name: identity.sessionName,
+					root: identity.root,
+					context: identity.context,
+					workspaceId: identity.workspaceId,
+					agentId: identity.agentId,
+				}),
+				...command.env,
+			});
+			// What the pane runs now: a respawn that failed is one whose pane
+			// still runs it, so the script is known not to be taken.
+			const before = await this.panePidThere(
 				socket,
-				[
-					"respawn-pane",
-					"-k",
-					"-t",
-					identity.sessionName,
-					"-c",
-					identity.root,
-					...envArguments({
-						...this.sessionEnvironment({
-							name: identity.sessionName,
-							root: identity.root,
-							context: identity.context,
-							workspaceId: identity.workspaceId,
-							agentId: identity.agentId,
-						}),
-						...command.env,
-					}),
-					"--",
-					command.file,
-					...command.args,
-					";",
-					"select-pane",
-					"-t",
-					identity.sessionName,
-					"-T",
-					"",
-				],
-				this.contextHome,
+				identity.sessionName,
 				cancel,
-				deadline,
 			);
-			if (!output.success) throw output.refusal();
+			const launch = await this.launchScript(command);
+			const taken = async (): Promise<boolean | undefined> => {
+				if (before === undefined) return undefined;
+				const after = await this.panePidThere(
+					socket,
+					identity.sessionName,
+					cancel,
+				);
+				return after === undefined ? undefined : after !== before;
+			};
+			let output: TmuxOutput;
+			try {
+				output = await this.runTmux(
+					socket,
+					[
+						"respawn-pane",
+						"-k",
+						"-t",
+						identity.sessionName,
+						"-c",
+						identity.root,
+						...environment,
+						"--",
+						...launch.argv,
+						";",
+						"select-pane",
+						"-t",
+						identity.sessionName,
+						"-T",
+						"",
+					],
+					this.contextHome,
+					cancel,
+					deadline,
+				);
+			} catch (failure: unknown) {
+				await this.settleLaunch(launch, await taken());
+				throw failure;
+			}
+			if (!output.success) {
+				await this.settleLaunch(launch, await taken());
+				throw output.refusal();
+			}
 		} finally {
 			release();
 		}
@@ -4118,6 +4248,166 @@ export class TmuxTerminalRuntime {
 		return true;
 	}
 
+	/**
+	 * A session's command as its pane runs it: `/bin/sh` reading a script on
+	 * this machine that is the command (`launchScriptText`).
+	 *
+	 * The command is never put on tmux's own command line, because that line
+	 * is at most `TMUX_COMMAND_LIMIT` bytes and a command is as long as
+	 * whatever it carries: an orchestrator's charter was over 55 KB, and its
+	 * `new-session` was refused as `command too long`. Every session's
+	 * command takes the same way, whatever its kind or size, on whichever
+	 * machine it runs. Its environment stays on `-e`: that is the session's,
+	 * and short.
+	 *
+	 * The script removes itself as it starts. DevHub removes it only when it
+	 * knows the pane never will (`settleLaunch`), and a crash's leftovers are
+	 * swept before the first launch (`sweepLaunchScripts`).
+	 */
+	private async launchScript(command: AgentSessionCommand): Promise<{
+		readonly file: OneShotFile;
+		readonly argv: readonly string[];
+	}> {
+		for (const argument of [command.file, ...command.args]) {
+			const bytes = Buffer.byteLength(argument, "utf8");
+			if (bytes > EXEC_ARGUMENT_LIMIT) {
+				throw portFailure("failed", {
+					detail: `An argument of the command would be ${bytes} bytes, over the ${EXEC_ARGUMENT_LIMIT} bytes one argument can be, so DevHub did not start it`,
+				});
+			}
+		}
+		this.launchScriptsSwept ??= this.sweepLaunchScripts();
+		await this.launchScriptsSwept;
+		const file = await OneShotFile.create(
+			this.host,
+			this.scratchDirectory,
+			`${LAUNCH_SCRIPT_PREFIX}-${this.launchTag}`,
+			launchScriptText(command),
+		);
+		return { file, argv: ["/bin/sh", file.path] };
+	}
+
+	/**
+	 * Remove this DevHub's launch scripts a crash left behind: written, and
+	 * then DevHub or tmux gone before a pane read one. Only its own
+	 * (`launchTag`), and only those over a minute old — a launch takes
+	 * milliseconds, and another DevHub with the same tag on another Mac may be
+	 * launching on this machine right now. A sweep that could not run is
+	 * reported, and the launch goes on.
+	 */
+	private async sweepLaunchScripts(): Promise<void> {
+		try {
+			const answer = await this.host.exec({
+				argv: [
+					"find",
+					this.scratchDirectory,
+					"-maxdepth",
+					"1",
+					"-type",
+					"f",
+					"-name",
+					`${LAUNCH_SCRIPT_PREFIX}-${this.launchTag}-*`,
+					"-mmin",
+					"+1",
+					"-exec",
+					"rm",
+					"-f",
+					"{}",
+					"+",
+				],
+				cwd: this.contextHome,
+				env: this.tmuxEnvironment(),
+				deadline: OperationDeadline.in(this.timeoutMs),
+				cancel: new CancellationToken(),
+				limits: TMUX_LIMITS,
+			});
+			if (answer.code !== 0) {
+				throw new Error(
+					answer.stderr.toString("utf8").trim() ||
+						`find exited ${String(answer.code ?? answer.signal)}`,
+				);
+			}
+		} catch (failure: unknown) {
+			this.reportAnomaly(
+				failure,
+				`Removing the launch scripts a crash left in ${this.scratchDirectory}${this.where}`,
+			);
+		}
+	}
+
+	/** Remove a file DevHub wrote, reporting a removal that did not happen. */
+	private async discard(file: OneShotFile): Promise<void> {
+		try {
+			await file.remove();
+		} catch (failure: unknown) {
+			this.reportAnomaly(failure, `Removing ${file.path}${this.where}`);
+		}
+	}
+
+	/**
+	 * After a launch that failed: remove its script only when the pane is
+	 * known not to have it (`taken` false). A pane that may have it removes
+	 * it itself as it starts, and removing it first would stop that pane's
+	 * command from starting; not knowing is left the same way, for the sweep.
+	 */
+	private async settleLaunch(
+		launch: { readonly file: OneShotFile } | undefined,
+		taken: boolean | undefined,
+	): Promise<void> {
+		if (launch !== undefined && taken === false)
+			await this.discard(launch.file);
+	}
+
+	/**
+	 * Whether a session of this name is there, asked after a create that
+	 * failed — on its own deadline, because the create's may be what ran out.
+	 * Not knowing is `undefined`, with why in the log: the create's own
+	 * failure is the one the caller reports.
+	 */
+	private async sessionThere(
+		socket: SocketName,
+		name: string,
+		cancel: CancellationToken,
+	): Promise<boolean | undefined> {
+		try {
+			const sessions = await this.listSessions(
+				socket,
+				cancel,
+				OperationDeadline.in(this.timeoutMs),
+			);
+			return sessions.some((session) => session.name === name);
+		} catch (failure: unknown) {
+			console.error(
+				`[devhub] after a failed create, DevHub could not read whether ${name} is there${this.where}: ${failureText(failure)}`,
+			);
+			return undefined;
+		}
+	}
+
+	/** The pid an Agent's pane runs, or `undefined` when it cannot be read. */
+	private async panePidThere(
+		socket: SocketName,
+		name: string,
+		cancel: CancellationToken,
+	): Promise<string | undefined> {
+		try {
+			const answer = await this.runTmux(
+				socket,
+				["display-message", "-p", "-t", name, "#{pane_pid}"],
+				this.contextHome,
+				cancel,
+				OperationDeadline.in(this.timeoutMs),
+			);
+			if (!answer.success) throw answer.refusal();
+			return parseCapture(answer.stdout).split("\n")[0];
+		} catch (failure: unknown) {
+			console.error(
+				`[devhub] DevHub could not read which process ${name} runs${this.where}: ${failureText(failure)}`,
+			);
+			return undefined;
+		}
+	}
+
 	/** Answers the session list, read back in the same client as the create. */
 	private async createSession(
 		socket: SocketName,
@@ -4155,7 +4445,22 @@ export class TmuxTerminalRuntime {
 		// tuple, so a session can never be observed half-owned. The command,
 		// where there is one, is the session's own: tmux runs it in the pane
 		// and destroys the session when it exits, which is what makes an Agent
-		// row disappear the moment its process does.
+		// row disappear the moment its process does. It reaches tmux as a
+		// script (`launchScript`), never as its argv.
+		// The session environment is applied whether or not there is a
+		// command, because it is about the *session* — what a pane in it
+		// belongs to — and a Workspace terminal is as much a pane as an Agent
+		// is. A profile's own variables go on top of it, so a profile can never
+		// quietly take the origin's name. Composed before the script is
+		// written, so nothing between the two can throw.
+		const environment = envArguments({
+			...this.sessionEnvironment(spec),
+			...spec.command?.env,
+		});
+		const launch =
+			spec.command === undefined
+				? undefined
+				: await this.launchScript(spec.command);
 		const args = [
 			"new-session",
 			"-d",
@@ -4163,16 +4468,8 @@ export class TmuxTerminalRuntime {
 			spec.name,
 			"-c",
 			spec.cwd ?? spec.root,
-			...envArguments({
-				// The session environment is applied whether or not there is a
-				// command, because it is about the *session* — what a pane in it
-				// belongs to — and a Workspace terminal is as much a pane as an
-				// Agent is. A profile's own variables go on top of it, so a
-				// profile can never quietly take the origin's name.
-				...this.sessionEnvironment(spec),
-				...spec.command?.env,
-			}),
-			...(spec.command ? ["--", spec.command.file, ...spec.command.args] : []),
+			...environment,
+			...(launch === undefined ? [] : ["--", ...launch.argv]),
 			";",
 			"set-option",
 			"-t",
@@ -4234,23 +4531,40 @@ export class TmuxTerminalRuntime {
 			"-F",
 			SESSION_FORMAT,
 		];
-		// The last read before creating a session. The earlier check protects
-		// path validation; this one keeps a server that changed marker state
-		// while argv was being prepared from receiving a mutating command.
-		if ((await this.markerState(socket, cancel, deadline)) !== "owned") {
-			throw portFailure("conflict");
-		}
-		const output = await this.runTmux(
-			socket,
-			args,
-			this.contextHome,
-			cancel,
-			deadline,
-		);
-		if (!output.success) {
+		let output: TmuxOutput;
+		try {
+			// The last read before creating a session. The earlier check protects
+			// path validation; this one keeps a server that changed marker state
+			// while argv was being prepared from receiving a mutating command.
+			if ((await this.markerState(socket, cancel, deadline)) !== "owned") {
+				throw portFailure("conflict");
+			}
+			output = await this.runTmux(
+				socket,
+				args,
+				this.contextHome,
+				cancel,
+				deadline,
+			);
+		} catch (failure: unknown) {
 			// Leave a possibly-created session for exact reconciliation. A blind
 			// kill could destroy a concurrent or unknown resource.
-			throw portFailure("conflict", { detail: output.refusal().detail });
+			await this.settleLaunch(
+				launch,
+				launch && (await this.sessionThere(socket, spec.name, cancel)),
+			);
+			throw failure;
+		}
+		if (!output.success) {
+			// A conflict only when a session of that name is there (the create
+			// is the claim, and another got it first); otherwise tmux's own
+			// refusal, in its words — and when DevHub cannot tell, still that.
+			const there = await this.sessionThere(socket, spec.name, cancel);
+			await this.settleLaunch(launch, there);
+			const refusal = output.refusal();
+			throw there === true
+				? portFailure("conflict", { detail: refusal.detail })
+				: refusal;
 		}
 		activityCounters.record(COUNTER.tmuxListSessions);
 		const sessions = sessionsFrom(
@@ -4611,9 +4925,10 @@ export class TmuxTerminalRuntime {
 			workspaceId: GLOBAL_ID,
 			agentId: NO_AGENT,
 		});
-		const bootstrap = await BootstrapConfig.create(
+		const bootstrap = await OneShotFile.create(
 			this.host,
-			this.bootstrapDirectory,
+			this.scratchDirectory,
+			"devhub-tmux-bootstrap",
 			bootstrapConfig(scratchEnvironment),
 		);
 		let output: TmuxOutput;
@@ -4628,7 +4943,7 @@ export class TmuxTerminalRuntime {
 				deadline,
 			);
 		} finally {
-			await bootstrap.remove();
+			await this.discard(bootstrap);
 		}
 		if (output.success) {
 			if (output.stdout.byteLength === 0) throw portFailure("conflict");
@@ -4650,7 +4965,7 @@ export class TmuxTerminalRuntime {
 	}
 
 	private async runBootstrapProbe(
-		bootstrap: BootstrapConfig,
+		bootstrap: OneShotFile,
 		config: UserTmuxConfig,
 		socket: SocketName,
 		root: string,
@@ -4658,6 +4973,18 @@ export class TmuxTerminalRuntime {
 		cancel: CancellationToken,
 		deadline: OperationDeadline,
 	): Promise<TmuxOutput> {
+		// `show-options` alone does not create a server. Start it and read the
+		// marker in one client queue: on an existing server `start-server` is
+		// a no-op and the startup config is ignored, so this stays
+		// observational; on a new server the config has created the fully
+		// marked Scratch session before the read.
+		const command = [
+			"start-server",
+			";",
+			"show-options",
+			"-gqv",
+			PROTOCOL_OPTION,
+		];
 		return this.runTmuxSpec(
 			{
 				file: this.executable().path,
@@ -4667,16 +4994,7 @@ export class TmuxTerminalRuntime {
 					bootstrap.path,
 					"-L",
 					socket,
-					// `show-options` alone does not create a server. Start it and
-					// read the marker in one client queue: on an existing server
-					// `start-server` is a no-op and the startup config is ignored,
-					// so this stays observational; on a new server the config has
-					// created the fully marked Scratch session before the read.
-					"start-server",
-					";",
-					"show-options",
-					"-gqv",
-					PROTOCOL_OPTION,
+					...command,
 				],
 				cwd: this.contextHome,
 				env: {
@@ -4690,7 +5008,7 @@ export class TmuxTerminalRuntime {
 					...bootstrapEnvironment(sessionEnvironment),
 				},
 			},
-			"start-server",
+			command,
 			cancel,
 			deadline,
 		);
@@ -4738,7 +5056,7 @@ export class TmuxTerminalRuntime {
 				cwd: this.contextHome,
 				env: this.tmuxEnvironment(),
 			},
-			tmuxSubcommand(args),
+			args,
 			cancel,
 			deadline,
 		);
@@ -4753,13 +5071,24 @@ export class TmuxTerminalRuntime {
 	 * here: a timeout is named on the way out, a socket tmux could not use is
 	 * thrown on the way out (`serverReach`), and a refusal is carried on the
 	 * result for whichever caller decides the exit was a failure.
+	 *
+	 * `command` is what the client sends the server — the argv after the
+	 * global options — and one over `TMUX_COMMAND_LIMIT` is refused here, by
+	 * size, rather than run for tmux to refuse it as `command too long`.
 	 */
 	private async runTmuxSpec(
 		spec: CommandSpec,
-		subcommand: string,
+		command: readonly string[],
 		cancel: CancellationToken,
 		deadline: OperationDeadline,
 	): Promise<TmuxOutput> {
+		const subcommand = tmuxSubcommand(command);
+		const bytes = tmuxCommandBytes(command);
+		if (bytes > TMUX_COMMAND_LIMIT) {
+			throw portFailure("failed", {
+				detail: `tmux \`${subcommand}\` would be ${bytes} bytes, over the ${TMUX_COMMAND_LIMIT} bytes a tmux command can carry, so DevHub did not send it`,
+			});
+		}
 		const answer = await this.host
 			.exec({
 				argv: [spec.file, ...spec.args],

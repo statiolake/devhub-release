@@ -29,6 +29,7 @@ import type {
 } from "../../../model/domain.js";
 import { failureText } from "../../../model/wire.js";
 import type { ConversationReading } from "./conversation.js";
+import { machineFailed, type HostLinkFailure } from "./hostLink.js";
 
 export interface ConversationObservation {
 	readonly status: AgentStatus;
@@ -80,6 +81,55 @@ function promptCacheOf(
 	return merged;
 }
 
+/**
+ * Whether following the journal again can get past what stopped it
+ * (`AgentConversation.followAgain`), which the reading offers Retry by and
+ * the conversation refuses by.
+ *
+ * It can when the machine failed DevHub (`machineFailed`, the one rule of
+ * that), or when the round gave up following a lost link again
+ * (`HostGaveUp`). A machine's failure of a command the host's link ran is
+ * not here at first: the link takes it as its own (`linkFailure`), and the
+ * conversation is `lost`, which the round follows again by itself until it
+ * gives up. One that reached the conversation by another way stopped it,
+ * and Retry is the way on.
+ *
+ * Anything else is DevHub's own failure — a bug, met while it took a line in
+ * — which can have stopped the adapter halfway through that line, and which
+ * following again would meet again.
+ */
+export function followsAgain(crashed: Error): boolean {
+	return machineFailed(crashed) || crashed instanceof HostGaveUp;
+}
+
+/**
+ * Whether the round follows a lost link again by itself (`reattach`): every
+ * loss but host files gone, which nothing makes again for a running host.
+ */
+export function followedAgainByItself(lost: HostLinkFailure): boolean {
+	return lost.code !== "state_missing";
+}
+
+/**
+ * A lost link the round gave up following again: the same kind of failure
+ * too many times running, or for too long (`AgentConversation.reattach`).
+ * It stops the conversation, and Retry (`followsAgain`) starts the count
+ * again.
+ */
+export class HostGaveUp extends Error {
+	constructor(
+		readonly lost: HostLinkFailure,
+		readonly attempts: number,
+		readonly seconds: number,
+	) {
+		super(
+			`DevHub stopped following this conversation again after ${String(attempts)} attempts in ${String(seconds)} seconds failed the same way: ${lost.message}`,
+			{ cause: lost },
+		);
+		this.name = "HostGaveUp";
+	}
+}
+
 export function observeConversation(
 	reading: ConversationReading,
 ): ConversationObservation {
@@ -90,7 +140,11 @@ export function observeConversation(
 			activity: undefined,
 			// What stopped it, in its own words: a failure DevHub names is its
 			// summary and detail, never the wire it travels to a page as.
-			failure: { code: "conversation_failed", detail: failureText(crashed) },
+			failure: {
+				code: "conversation_failed",
+				detail: failureText(crashed),
+				...(followsAgain(crashed) ? { retryable: true as const } : {}),
+			},
 		};
 	}
 	// A conversation DevHub cannot follow is not read at all, whatever the last
@@ -99,7 +153,15 @@ export function observeConversation(
 		return {
 			status: "unknown",
 			activity: undefined,
-			failure: { code: "conversation_host_lost", detail: lost.message },
+			failure: {
+				code: "conversation_host_lost",
+				// The same words every attempt: a new detail is a new failure on the pane.
+				detail: !followedAgainByItself(lost)
+					? lost.message
+					: lost.code === "sign_in_failed"
+						? `${lost.message} DevHub goes on from where it stopped once the machine is signed in again.`
+						: `${lost.message} DevHub tries again each round, and goes on from where it stopped once it can.`,
+			},
 		};
 	}
 	const { state } = transcript;

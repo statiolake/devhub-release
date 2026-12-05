@@ -41,8 +41,11 @@ const api: ToastsBridge = {
 	reportToastsSize: (size) => {
 		ipcRenderer.send(CHANNELS.toastsSize, size);
 	},
-	retryApp: () => {
-		ipcRenderer.send(CHANNELS.retryApp);
+	retryApp: (identity, token) => {
+		ipcRenderer.send(CHANNELS.retryApp, identity, token);
+	},
+	conditionAction: (source, action) => {
+		ipcRenderer.send(CHANNELS.conditionAction, { source, action });
 	},
 	reportListening: () => {
 		ipcRenderer.send(CHANNELS.noticesListening);

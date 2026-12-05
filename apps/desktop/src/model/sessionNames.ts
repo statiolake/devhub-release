@@ -25,6 +25,22 @@ export const SESSION_NAMES_LIMIT = 200;
 
 export type SessionNameKind = "claude" | "codex" | "opencode";
 
+/**
+ * The CLIs whose GUI agents the orchestrator follows and whose sessions
+ * resume, are named and keep meta: the one list of them.
+ */
+export const FOLLOWED_KINDS: ReadonlySet<string> = new Set<SessionNameKind>([
+  "claude",
+  "codex",
+  "opencode",
+]);
+
+export function isFollowedKind(
+  kind: string | undefined,
+): kind is SessionNameKind {
+  return FOLLOWED_KINDS.has(kind ?? "");
+}
+
 export interface SessionNameRecord {
   kind: SessionNameKind;
   /** Claude's session id, Codex's thread id, OpenCode's session id. */
@@ -84,7 +100,7 @@ export function decodeSessionNames(value: unknown): SessionNameRecord[] {
   for (const entry of value as unknown[]) {
     if (typeof entry !== "object" || entry === null) continue;
     const { kind, session, name, at } = entry as Record<string, unknown>;
-    if (kind !== "claude" && kind !== "codex" && kind !== "opencode") continue;
+    if (typeof kind !== "string" || !isFollowedKind(kind)) continue;
     if (typeof session !== "string" || !SESSION_ID.test(session)) continue;
     if (typeof name !== "string" || name.trim().length === 0) continue;
     if (typeof at !== "number" || !Number.isFinite(at)) continue;

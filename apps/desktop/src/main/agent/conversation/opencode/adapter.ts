@@ -46,6 +46,7 @@ import {
 	type RequestChoice,
 	type RequestId,
 	type RequestSubject,
+	type DropReason,
 	type SentOrigin,
 	type SessionFacts,
 	type Setting,
@@ -55,6 +56,7 @@ import {
 	type ToolStatus,
 	type Transcript,
 	type Usage,
+	TranscriptInvariantError,
 } from "../../../../model/conversation.js";
 import { OPENCODE_FORK_ARG } from "../resume.js";
 import {
@@ -241,21 +243,46 @@ function choiceTone(kind: string): RequestChoice["tone"] {
 	return "neutral";
 }
 
+/**
+ * What DevHub knows of one OpenCode process: the calls it made of it, and
+ * the permissions it has open. All of it goes with the process (a restart,
+ * a rewind); the conversation's stays.
+ */
+interface CliScope {
+	/** DevHub's calls it has not answered, by id. */
+	readonly calls: Map<string, ClientMethod>;
+	/** The setting each `set_*` call asked for, by its id, until it is answered. */
+	readonly asked: Map<
+		string,
+		{ readonly which: SettingName; readonly value: string }
+	>;
+	/** Its permission requests DevHub has not answered. */
+	readonly open: Map<RequestId, OpenPermission>;
+}
+
+function newCliScope(): CliScope {
+	return {
+		calls: new Map(),
+		asked: new Map(),
+		open: new Map(),
+	};
+}
+
 export class OpenCodeAdapter implements ProtocolAdapter {
 	private readonly fold = new TranscriptFold();
 	private spent = false;
 	private broken = false;
 	private version: string | undefined;
 
+	/**
+	 * What DevHub knows of the OpenCode running now; a new one (a restart, a
+	 * rewind) replaces this whole.
+	 */
+	private cli = newCliScope();
+
 	// What DevHub said (from `sent`).
 	private nextRpcId = 0;
-	private readonly calls = new Map<string, ClientMethod>();
-	/** The setting each `set_*` call asked for, by its id, until it is answered. */
-	private readonly asked = new Map<
-		string,
-		{ readonly which: SettingName; readonly value: string }
-	>();
-	/** The prompt running now, by its call id. */
+	/** The prompt running now, by its call id: what the conversation names it (`UserEntry.send`). */
 	private prompt: string | undefined;
 	private prompts = 0;
 	/** The answer DevHub gave each permission, by the call it was about. */
@@ -285,7 +312,6 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 	};
 	private effortOption: string | undefined;
 	private commands: readonly SlashCommand[] = [];
-	private readonly open = new Map<RequestId, OpenPermission>();
 	/** The entry streaming now, and the kind of block it streams. */
 	private streaming:
 		| { readonly id: EntryId; readonly kind: "text" | "thinking" }
@@ -392,7 +418,7 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 	}
 
 	private answer(request: RequestId, answer: RequestAnswer): void {
-		const open = this.open.get(request);
+		const open = this.cli.open.get(request);
 		if (open === undefined) {
 			throw new Error(`${request} is not a question OpenCode is waiting on`);
 		}
@@ -557,11 +583,59 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 	}
 
 	received(line: string): AdapterStep {
-		return this.step(() => this.dispatch(line));
+		return this.step(() => {
+			try {
+				this.dispatch(line);
+			} catch (error: unknown) {
+				if (!(error instanceof TranscriptInvariantError)) throw error;
+				this.invariantBroken(line, error);
+			}
+		});
 	}
 
 	// -------------------------------------------------------------------------
 	// Plumbing.
+
+	/**
+	 * A line whose events do not fold into the transcript (its invariants,
+	 * `TranscriptInvariantError`): what it carried before the break stands,
+	 * the rest of it is skipped, and the conversation goes on — logged every
+	 * time, said in the transcript once per kind of line, as Claude's
+	 * adapter does (`oddity`). Never silent, never the conversation's end.
+	 */
+	private invariantBroken(line: string, error: TranscriptInvariantError): void {
+		let kind = "line";
+		let raw: JsonValue | undefined = line.slice(0, 2000);
+		try {
+			const parsed = JSON.parse(line) as unknown;
+			if (
+				typeof parsed === "object" &&
+				parsed !== null &&
+				!Array.isArray(parsed)
+			) {
+				const message = parsed as Record<string, unknown>;
+				raw = parsed as JsonValue;
+				const named = message["method"] ?? message["type"];
+				kind =
+					typeof named === "string"
+						? named
+						: message["id"] === undefined
+							? "line"
+							: "reply";
+			}
+		} catch {
+			// Not JSON: said as a line.
+		}
+		console.warn(
+			`[devhub] ${this.name}: a "${kind}" line does not fold into the transcript, skipped; the conversation goes on: ${error.message}`,
+		);
+		const key = `invariant/${kind}`;
+		const words = `${this.name} sent a "${kind}" line DevHub could not follow (${error.message}); DevHub skipped it`;
+		if (!this.noticed.has(key)) {
+			this.noticed.add(key);
+			this.notice("warning", words, raw);
+		}
+	}
 
 	private refuseIfSpent(): void {
 		if (this.spent) {
@@ -603,6 +677,16 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 	private emit(event: ConversationEvent): void {
 		this.fold.apply(event);
 		this.events.push(event);
+		// The fold's ledger broke and was rebuilt (`ledgerBreakSaying`):
+		// logged and said every time.
+		for (const broke of this.fold.takeLedgerBreaks()) {
+			console.warn(`[devhub] ${this.name}: ${broke}`);
+			this.notice(
+				"error",
+				`DevHub's account of the messages it wrote to ${this.name} broke: ${broke}`,
+				undefined,
+			);
+		}
 	}
 
 	private setState(state: ConversationState): void {
@@ -702,9 +786,9 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 			this.nextRpcId = Math.max(this.nextRpcId, id + 1);
 		if (method === undefined) {
 			// An answer to a request of the CLI's: a permission.
-			const request = [...this.open].find(([, each]) => each.rpc === id);
+			const request = [...this.cli.open].find(([, each]) => each.rpc === id);
 			if (request === undefined) return;
-			this.open.delete(request[0]);
+			this.cli.open.delete(request[0]);
 			const result = field(message, "result");
 			const outcome = isObject(result) ? field(result, "outcome") : undefined;
 			const chosen = isObject(outcome) ? text(outcome, "optionId") : undefined;
@@ -716,9 +800,10 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 		}
 		const params = field(message, "params");
 		if (id === undefined || typeof id === "object") return;
-		this.calls.set(String(id), method as ClientMethod);
+		this.cli.calls.set(String(id), method as ClientMethod);
 		if (method === "session/prompt" && isObject(params)) {
-			this.prompt = String(id);
+			const send = String(id);
+			this.prompt = send;
 			this.prompts += 1;
 			this.turnStarted = Date.now();
 			this.endStreaming();
@@ -749,8 +834,11 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 					// The first message is cut before by beginning anew; a
 					// later one once OpenCode names a reply to it.
 					rewindable: this.said.length === 1,
+					send,
 				},
 			});
+			// Taken, and nothing said of it until the turn's first update.
+			this.emit({ type: "unread", sends: [send] });
 			this.publishTurn();
 		}
 		if (
@@ -766,7 +854,7 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 						: "effort";
 			const value =
 				text(params, method === "session/set_mode" ? "modeId" : "value") ?? "";
-			this.asked.set(String(id), { which, value });
+			this.cli.asked.set(String(id), { which, value });
 		}
 	}
 
@@ -818,15 +906,40 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 		}
 	}
 
+	/**
+	 * The prompt running will never be answered: the CLI that took it is gone,
+	 * or opened its session afresh. Named (`Transcript.dropped`).
+	 */
+	private dropPrompt(reason: DropReason): void {
+		if (this.prompt === undefined) return;
+		this.read();
+		this.turnOpen(false);
+		this.emit({ type: "dropped", sends: [this.prompt], reason });
+		this.prompt = undefined;
+	}
+
+	/**
+	 * Whether the CLI has the prompt's turn open (`Transcript.turnOpen`): from
+	 * its first update of the prompt running — never a session's past read
+	 * back, which comes with no prompt — to its end. Said on a change only.
+	 */
+	private turnOpen(open: boolean): void {
+		if (this.current.turnOpen !== open) this.emit({ type: "turn-open", open });
+	}
+
+	/** The CLI said something of the prompt it took, or is done with it: no longer unread. */
+	private read(): void {
+		if (this.current.unread.length > 0)
+			this.emit({ type: "unread", sends: [] });
+	}
+
 	private takeRestart(session: string | undefined): void {
 		this.broken = false;
 		this.endStreaming();
+		this.dropPrompt("restart");
 		this.emit({ type: "restarted" });
 		if (session === undefined) this.notice("info", RESTARTED, undefined);
-		this.open.clear();
-		this.calls.clear();
-		this.asked.clear();
-		this.prompt = undefined;
+		this.cli = newCliScope();
 		if (session !== undefined) {
 			this.reopen = { how: "load", session };
 		} else if (this.session !== undefined) {
@@ -845,10 +958,8 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 	private takeRewind(from: EntryId, fresh: boolean): void {
 		this.broken = false;
 		this.endStreaming();
-		this.open.clear();
-		this.calls.clear();
-		this.asked.clear();
-		this.prompt = undefined;
+		this.cli = newCliScope();
+		this.dropPrompt("rewind");
 		if (fresh) {
 			this.rewound(from);
 			this.session = undefined;
@@ -892,9 +1003,9 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 	private onReply(id: JsonValue | undefined, message: JsonObject): void {
 		if (id === undefined || id === null || typeof id === "object") return;
 		const key = String(id);
-		const method = this.calls.get(key);
+		const method = this.cli.calls.get(key);
 		if (method === undefined) return;
-		this.calls.delete(key);
+		this.cli.calls.delete(key);
 		const error = field(message, "error");
 		if (error !== undefined) return this.onError(method, key, error);
 		const result = field(message, "result");
@@ -938,7 +1049,7 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 				this.endStreaming();
 				this.readSettings(field(body, "configOptions"), field(body, "modes"));
 				this.publishSession();
-				this.prompt = undefined;
+				this.dropPrompt("session_reloaded");
 				this.setState({ phase: "ready", turn: "none" });
 				return;
 			}
@@ -950,8 +1061,8 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 				);
 			case "session/set_config_option":
 			case "session/set_mode": {
-				const asked = this.asked.get(key);
-				this.asked.delete(key);
+				const asked = this.cli.asked.get(key);
+				this.cli.asked.delete(key);
 				if (field(body, "configOptions") !== undefined)
 					this.readSettings(field(body, "configOptions"), undefined);
 				else if (asked !== undefined) {
@@ -1016,7 +1127,7 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 				return this.endTurn(key, "failed", undefined, words);
 			case "session/set_config_option":
 			case "session/set_mode":
-				this.asked.delete(key);
+				this.cli.asked.delete(key);
 				this.notice(
 					"warning",
 					`${this.name} refused the setting: ${words}`,
@@ -1033,13 +1144,16 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 		detail?: string,
 	): void {
 		if (this.prompt !== key) return;
+		const send = this.prompt;
+		this.read();
+		this.turnOpen(false);
 		this.prompt = undefined;
 		this.endStreaming();
 		this.interruptOpenCalls(stopReason === "cancelled");
-		for (const [request] of this.open) {
+		for (const [request] of this.cli.open) {
 			this.emit({ type: "request-closed", request });
 		}
-		this.open.clear();
+		this.cli.open.clear();
 		const tokens = isObject(usage) ? usage : undefined;
 		const turnUsage: Usage | undefined =
 			tokens === undefined
@@ -1080,6 +1194,8 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 						? undefined
 						: Math.max(0, Date.now() - this.turnStarted),
 				limit: undefined,
+				// One prompt, one turn: it answers the prompt that started it.
+				answers: [send],
 			},
 		});
 		this.publishTurn();
@@ -1234,7 +1350,7 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 		const id = requestId(
 			`cursor-question/${String(rpc)}/${String(this.prompts)}`,
 		);
-		this.open.set(id, {
+		this.cli.open.set(id, {
 			rpc,
 			options: [],
 			call: undefined,
@@ -1275,7 +1391,7 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 		const name = text(params, "name") ?? "Plan";
 		const overview = text(params, "overview");
 		const id = requestId(`cursor-plan/${String(rpc)}/${String(this.prompts)}`);
-		this.open.set(id, {
+		this.cli.open.set(id, {
 			rpc,
 			options: [],
 			call: undefined,
@@ -1329,7 +1445,7 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 			];
 		});
 		const id = requestId(`permission/${String(rpc)}/${String(this.prompts)}`);
-		this.open.set(id, {
+		this.cli.open.set(id, {
 			rpc,
 			options: options.flatMap((option) =>
 				isObject(option) && text(option, "optionId") !== undefined
@@ -1375,6 +1491,8 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 			);
 		}
 		if (!isObject(params)) throw new Unreadable("session/update.params");
+		this.read();
+		if (this.prompt !== undefined) this.turnOpen(true);
 		const update = field(params, "update");
 		if (!isObject(update)) throw new Unreadable("session/update.params.update");
 		const kind = needText(update, "sessionUpdate", "update");

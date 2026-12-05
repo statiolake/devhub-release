@@ -22,7 +22,7 @@
 < {"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b7","task_type":"local_bash","description":"Build the app"}],"uuid":"00000000-0000-4000-8000-0000000000c5","session_id":"00000000-0000-4000-8000-0000000000b9"}
 < {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_b1","content":"Command was moved to the background (ID: b7) after running for 4s. Output is being written to: /tmp/tasks/b7.output.","is_error":false}]},"parent_tool_use_id":null,"session_id":"00000000-0000-4000-8000-0000000000b9","uuid":"00000000-0000-4000-8000-0000000000c6","tool_use_result":{"stdout":"","stderr":"","interrupted":false,"backgroundTaskId":"b7","backgroundedByUser":true}}
 < {"type":"assistant","message":{"id":"msg_b2","role":"assistant","content":[{"type":"text","text":"The build goes on in the background."}]},"parent_tool_use_id":null,"session_id":"00000000-0000-4000-8000-0000000000b9","uuid":"00000000-0000-4000-8000-0000000000c7"}
-< {"type":"result","subtype":"success","is_error":false,"duration_ms":4200,"result":"done","session_id":"00000000-0000-4000-8000-0000000000b9"}
+< {"type":"result","subtype":"success","is_error":false,"num_turns":1,"duration_ms":4200,"result":"done","session_id":"00000000-0000-4000-8000-0000000000b9"}
 > {"type":"control_request","request_id":"fixture:4","request":{"subtype":"mcp_status"}}
 < {"type":"control_response","response":{"subtype":"success","request_id":"fixture:4","response":{"mcpServers":[]}}}
 > {"type":"user","message":{"role":"user","content":"Done yet?"},"parent_tool_use_id":null,"session_id":"","devhub_origin":"person"}
@@ -30,4 +30,4 @@
 < {"type":"system","subtype":"background_tasks_changed","tasks":[],"uuid":"00000000-0000-4000-8000-0000000000c9","session_id":"00000000-0000-4000-8000-0000000000b9"}
 < {"type":"user","message":{"role":"user","content":"Done yet?"},"parent_tool_use_id":null,"session_id":"00000000-0000-4000-8000-0000000000b9","uuid":"00000000-0000-4000-8000-0000000000ca"}
 < {"type":"assistant","message":{"id":"msg_b3","role":"assistant","content":[{"type":"text","text":"Built."}]},"parent_tool_use_id":null,"session_id":"00000000-0000-4000-8000-0000000000b9","uuid":"00000000-0000-4000-8000-0000000000cb"}
-< {"type":"result","subtype":"success","is_error":false,"duration_ms":900,"result":"done","session_id":"00000000-0000-4000-8000-0000000000b9"}
+< {"type":"result","subtype":"success","is_error":false,"num_turns":1,"duration_ms":900,"result":"done","session_id":"00000000-0000-4000-8000-0000000000b9"}

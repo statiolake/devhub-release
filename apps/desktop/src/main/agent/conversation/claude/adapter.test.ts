@@ -19,6 +19,7 @@ import {
 	isMaintenanceTurn,
 	requestId,
 	rewindTargets,
+	TranscriptInvariantError,
 	workState,
 	type ConversationEvent,
 	type NoticeEntry,
@@ -215,6 +216,8 @@ function result(fields: Record<string, unknown> = {}): string {
 		duration_ms: 100,
 		result: "done",
 		session_id: SESSION,
+		// Every result measured says it: a model's turn asks the model once or more.
+		num_turns: 1,
 		total_cost_usd: 0.5,
 		usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 2 },
 		...fields,
@@ -411,6 +414,7 @@ describe("the permission fixture", () => {
 				images: [],
 				origin: "person",
 				rewindable: true,
+				send: "sent:1",
 			},
 			{
 				kind: "assistant",
@@ -465,6 +469,7 @@ describe("the permission fixture", () => {
 					],
 				},
 				durationMs: 4210,
+				answers: ["sent:1"],
 			},
 		]);
 		expect(adapter.transcript.requests).toEqual([]);
@@ -1352,6 +1357,56 @@ describe("interrupting", () => {
 			kind: "turn-end",
 			outcome: "failed",
 			detail: "Reached max turns",
+		});
+	});
+});
+
+describe("a turn's end the transcript refuses", () => {
+	it("leaves what it answered waiting and drops the turn's marks: the next end answers it, not interrupted", () => {
+		const adapter = inTurn();
+		perform(adapter, { kind: "interrupt" });
+		adapter.received(
+			json({
+				type: "control_response",
+				response: { subtype: "success", request_id: "boot:1" },
+			}),
+		);
+		const fold = (
+			adapter as unknown as {
+				fold: { apply: (event: ConversationEvent) => void };
+			}
+		).fold;
+		const apply = fold.apply.bind(fold);
+		fold.apply = (event) => {
+			if (event.type === "entry" && event.entry.kind === "turn-end") {
+				fold.apply = apply;
+				throw new TranscriptInvariantError("a test's refused end");
+			}
+			apply(event);
+		};
+		const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+		let logged: string[];
+		try {
+			adapter.received(
+				result({ subtype: "error_during_execution", is_error: true }),
+			);
+		} finally {
+			logged = warned.mock.calls.map((call) => String(call[0]));
+			warned.mockRestore();
+		}
+		expect(logged).toEqual([expect.stringMatching(/a test's refused end/u)]);
+		expect(
+			adapter.transcript.entries.some((each) => each.kind === "turn-end"),
+		).toBe(false);
+		// "go" was not answered: it is still the turn running.
+		expect(adapter.transcript.state).toMatchObject({ turn: "running" });
+		adapter.received(
+			result({ subtype: "error_during_execution", is_error: true }),
+		);
+		expect(adapter.transcript.entries.at(-1)).toMatchObject({
+			kind: "turn-end",
+			outcome: "failed",
+			answers: ["sent:1"],
 		});
 	});
 });
@@ -2735,10 +2790,12 @@ describe("a message being sent", () => {
 		expect(adapter.transcript.sending).toEqual([]);
 		expect(entry(adapter, "user:u-go")).toMatchObject({ text: "go" });
 		// The entry comes before the sending list lets go of it.
-		expect(step.events.map((event) => event.type).slice(0, 2)).toEqual([
-			"entry",
-			"sending",
-		]);
+		expect(
+			step.events
+				.map((event) => event.type)
+				.filter((type) => type !== "turn-open")
+				.slice(0, 2),
+		).toEqual(["entry", "sending"]);
 	});
 
 	it("is sending again on a replay that has its write and no echo yet", () => {
@@ -4293,6 +4350,7 @@ describe("a slash command and its output", () => {
 				line: "/review 12",
 				output: undefined,
 				failed: false,
+				send: "sent:1",
 			},
 		]);
 		expect(
@@ -4379,6 +4437,14 @@ describe("a slash command and its output", () => {
 				},
 			),
 		);
+		// Its own account names what it ran: it is the message written once
+		// its result names it as written (`local_command`).
+		expect(adapter.transcript.sending.map((each) => each.text)).toEqual([
+			"/mcp nope",
+		]);
+		adapter.received(
+			result({ num_turns: 0, local_command: "mcp", result: "" }),
+		);
 		expect(adapter.transcript.sending).toEqual([]);
 		expect(commands(adapter)).toEqual([
 			{
@@ -4388,6 +4454,7 @@ describe("a slash command and its output", () => {
 				line: "/mcp nope",
 				output: "Unknown subcommand.",
 				failed: true,
+				send: "sent:1",
 			},
 		]);
 	});
@@ -4459,6 +4526,17 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 		const adapter = new ClaudeAdapter("boot");
 		adapter.received(init());
 		return adapter;
+	}
+
+	/** What each turn's end answered, in order. */
+	function answers(adapter: ClaudeAdapter): (readonly string[])[] {
+		return adapter.transcript.entries.flatMap((each) =>
+			each.kind === "turn-end" ? [each.answers] : [],
+		);
+	}
+
+	function commandEntries(adapter: ClaudeAdapter): TranscriptEntry[] {
+		return adapter.transcript.entries.filter((each) => each.kind === "command");
 	}
 
 	it("is working from the write of /compact, shows the compaction while it runs, and is idle at the result, with no echo", () => {
@@ -4648,7 +4726,7 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 		]);
 	});
 
-	it("is idle after an unknown command the CLI hands to the model, echoed or not", () => {
+	it("is idle after an unknown command the CLI hands to the model and echoes; one never echoed is answered by no turn the model ran", () => {
 		const echoed = ready();
 		send(echoed, "/nope");
 		expect(
@@ -4665,6 +4743,8 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 			"turn-end completed",
 		]);
 
+		// The CLI read nothing it did not echo: a result of the model's
+		// (num_turns 1) answers no command written, which keeps waiting.
 		const silent = ready();
 		send(silent, "/nope");
 		expect(
@@ -4673,15 +4753,14 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 				assistantLine("msg_n", [{ type: "text", text: "No such command." }]),
 				result({ num_turns: 1, result: "No such command." }),
 			]),
-		).toEqual(["working", "working", "idle"]);
-		expect(outline(silent)).toEqual([
-			"assistant",
-			"command: /nope",
-			"turn-end completed",
+		).toEqual(["working", "working", "working"]);
+		expect(silent.transcript.sending.map((each) => each.text)).toEqual([
+			"/nope",
 		]);
+		expect(answers(silent)).toEqual([[]]);
 	});
 
-	it("is idle after a prompt the model answered, and after one the CLI answered without echoing it", () => {
+	it("is idle after a prompt the model answered; words next in line that a turn's end leaves untaken are overdue, said at that end, and wait", () => {
 		const adapter = ready();
 		send(adapter, "hello");
 		expect(
@@ -4691,18 +4770,42 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 				result(),
 			]),
 		).toEqual(["working", "working", "idle"]);
+		// Written with no turn open and nothing waiting: the CLI reads it at
+		// once, and echoes it even when the API refuses the request
+		// (measured). A turn's end that took nothing leaves it passed by.
 		send(adapter, "and again");
-		expect(
-			statuses(adapter, [result({ is_error: true, subtype: "error" })]),
-		).toEqual(["error"]);
-		expect(adapter.transcript.sending).toEqual([]);
+		const warn = console.warn;
+		const logged: string[] = [];
+		console.warn = (line: string) => logged.push(line);
+		try {
+			adapter.received(
+				result({ is_error: true, subtype: "error", num_turns: 1 }),
+			);
+		} finally {
+			console.warn = warn;
+		}
+		const said =
+			/^\[devhub\] claude .* ended a turn without taking sent:2 \("and again"\), next in line since the turn's end before it or written with nothing ahead: it still waits, and may never be answered$/u;
+		expect(logged).toEqual([expect.stringMatching(said)]);
 		expect(outline(adapter)).toEqual([
 			"user(person): hello",
 			"assistant",
 			"turn-end completed",
-			"user(person): and again",
 			"turn-end failed",
+			expect.stringMatching(
+				/^notice\(warning\): claude .* ended a turn without taking sent:2/u,
+			),
 		]);
+		expect(answers(adapter)).toEqual([["sent:1"], []]);
+		// It still waits, so the conversation is at work on it; said once.
+		expect(adapter.transcript.sending.map((each) => each.text)).toEqual([
+			"and again",
+		]);
+		expect(conversationStatus(adapter.transcript)).toBe("working");
+		adapter.received(result({ num_turns: 1 }));
+		expect(
+			adapter.transcript.entries.filter((each) => each.kind === "notice"),
+		).toHaveLength(1);
 	});
 
 	it("answers two sends in a row in order when only the second is echoed: working until the second's result", () => {
@@ -4740,18 +4843,559 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 		]);
 	});
 
-	it("answers every message up to the last one a turn took in, when the second is echoed into the turn of the first", () => {
+	it("answers only what a turn took in: a command written during a turn waits for a result of its own, as words written after it join the turn (measured)", () => {
 		const adapter = ready();
-		send(adapter, "/compact");
+		send(adapter, "go");
+		adapter.received(echo("go", "u-go"));
+		adapter.received(
+			assistantLine("msg_g", [{ type: "text", text: "Counting." }]),
+		);
+		// Both written during the turn; the CLI runs the command once the
+		// turn has ended, and the words join the turn first (2.1.336, a
+		// turn calling Bash, both with priority next).
+		send(adapter, "/cost");
 		send(adapter, "meanwhile");
 		expect(
-			statuses(adapter, [echo("meanwhile", "u-mean"), localResult("compact")]),
-		).toEqual(["working", "idle"]);
+			statuses(adapter, [
+				echo("meanwhile", "u-mean"),
+				result({ num_turns: 2 }),
+			]),
+		).toEqual(["working", "working"]);
+		// "/cost" is not passed over, nor said: it waits behind the turn.
+		expect(adapter.transcript.dropped).toEqual([]);
+		expect(adapter.transcript.sending.map((each) => each.text)).toEqual([
+			"/cost",
+		]);
+		expect(
+			statuses(adapter, [localResult("cost", "Estimated cost: $0.0018")]),
+		).toEqual(["idle"]);
 		expect(adapter.transcript.sending).toEqual([]);
 		expect(outline(adapter)).toEqual([
+			"user(person): go",
+			"assistant",
 			"user(person): meanwhile",
-			"command: /compact",
 			"turn-end completed",
+			"command: /cost -> Estimated cost: $0.0018",
+			"turn-end completed",
+		]);
+		expect(answers(adapter)).toEqual([["sent:1", "sent:3"], ["sent:2"]]);
+	});
+
+	it("answers a command the model runs (a prompt of the person's own) by the turn that took its echo, idle or written during a turn (measured)", () => {
+		// 2.1.336: a ~/.claude/commands prompt is echoed as its
+		// <command-message>, and its result says num_turns 1.
+		const hello =
+			"<command-message>hello</command-message>\n<command-name>/hello</command-name>";
+		const adapter = ready();
+		send(adapter, "/hello");
+		adapter.received(echo(hello, "u-h1"));
+		adapter.received(result({ num_turns: 1, result: "banana" }));
+		send(adapter, "count");
+		adapter.received(echo("count", "u-c"));
+		send(adapter, "/hello");
+		adapter.received(result({ num_turns: 1 }));
+		expect(adapter.transcript.sending.map((each) => each.text)).toEqual([
+			"/hello",
+		]);
+		adapter.received(echo(hello, "u-h2"));
+		adapter.received(result({ num_turns: 1, result: "banana" }));
+		expect(adapter.transcript.sending).toEqual([]);
+		expect(answers(adapter)).toEqual([["sent:1"], ["sent:2"], ["sent:3"]]);
+	});
+
+	it("answers a command waiting by a turn's end that names it (local_command) or says num_turns 0 — never by one the model ran, nor one without num_turns", () => {
+		const ended = (fields: Record<string, unknown>) => {
+			const adapter = ready();
+			send(adapter, "/compact");
+			const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+			try {
+				adapter.received(result(fields));
+			} finally {
+				warned.mockRestore();
+			}
+			return {
+				answers: answers(adapter),
+				notices: adapter.transcript.entries.flatMap((each) =>
+					each.kind === "notice" ? [`${each.level}: ${each.text}`] : [],
+				),
+			};
+		};
+		expect(ended({ local_command: "compact", num_turns: 0 })).toEqual({
+			answers: [["sent:1"]],
+			notices: [],
+		});
+		// A CLI that names no local command, and says no model was asked.
+		expect(ended({ num_turns: 0 })).toEqual({
+			answers: [["sent:1"]],
+			notices: [],
+		});
+		// The model's turn did not take it: written with nothing ahead, it
+		// is overdue (\`sayOverdue\`).
+		expect(ended({ num_turns: 1 })).toEqual({
+			answers: [[]],
+			notices: [
+				expect.stringMatching(
+					/^warning: claude .* ended a turn without taking sent:1 \("\/compact"\), next in line/u,
+				),
+			],
+		});
+		// Unseen: no num_turns (undefined leaves the field out). Said, and no
+		// command guessed at.
+		expect(ended({ num_turns: undefined })).toEqual({
+			answers: [[]],
+			notices: [
+				expect.stringMatching(
+					/^warning: claude .* ended a turn without saying num_turns/u,
+				),
+				expect.stringMatching(
+					/^warning: claude .* ended a turn without taking sent:1 \("\/compact"\), next in line/u,
+				),
+			],
+		});
+		// A name nothing waiting invokes: said, and it answers none.
+		expect(ended({ local_command: "cost", num_turns: 0 })).toEqual({
+			answers: [[]],
+			notices: [
+				expect.stringMatching(
+					/^error: claude .* ended a local command, \/cost, that no command DevHub wrote and is waiting on invokes \(waiting: sent:1 "\/compact"\)/u,
+				),
+				expect.stringMatching(
+					/^warning: claude .* ended a turn without taking sent:1 \("\/compact"\), next in line/u,
+				),
+			],
+		});
+	});
+
+	it("says each result without num_turns on the log and once as a notice; one that names its local command is answered by that name", () => {
+		const adapter = ready();
+		const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+		let logged: string[];
+		try {
+			send(adapter, "hi");
+			adapter.received(echo("hi", "u-1"));
+			adapter.received(result({ num_turns: undefined }));
+			send(adapter, "again");
+			adapter.received(echo("again", "u-2"));
+			adapter.received(result({ num_turns: undefined }));
+			send(adapter, "/cost");
+			adapter.received(
+				result({
+					num_turns: undefined,
+					result: "",
+					total_cost_usd: 0,
+					local_command: "cost",
+				}),
+			);
+		} finally {
+			logged = warned.mock.calls.map((call) => String(call[0]));
+			warned.mockRestore();
+		}
+		expect(logged).toEqual([
+			expect.stringMatching(
+				/^\[devhub\] claude .* ended a turn without saying num_turns: DevHub cannot tell a local command's end from the model's, and answers no command by it$/u,
+			),
+			expect.stringMatching(
+				/^\[devhub\] claude .* ended a turn without saying num_turns: DevHub cannot tell a local command's end from the model's, and answers no command by it$/u,
+			),
+			expect.stringMatching(
+				/^\[devhub\] claude .* ended a turn without saying num_turns: it names the local command \/cost, answered by that name alone$/u,
+			),
+		]);
+		expect(
+			adapter.transcript.entries.filter(
+				(each) =>
+					each.kind === "notice" &&
+					each.text.includes("without saying num_turns"),
+			),
+		).toHaveLength(1);
+		expect(answers(adapter)).toEqual([["sent:1"], ["sent:2"], ["sent:3"]]);
+	});
+
+	it.each([
+		["a rewind", () => json({ type: "devhub_rewind", message: "user:u-1" })],
+		["a resume", () => json({ type: "devhub_resume", session: "other" })],
+		["a restart", () => RESTART_MARK],
+	])(
+		"forgets a local command the stopped CLI ran on %s: the new CLI's result draws its own",
+		(_how, mark) => {
+			const adapter = ready();
+			send(adapter, "hi");
+			adapter.received(echo("hi", "u-1"));
+			adapter.received(result());
+			send(adapter, "/cost");
+			adapter.received(
+				assistantLine(
+					"00000000-0000-4000-8000-0000000000e4",
+					[{ type: "text", text: "Estimated cost: $0" }],
+					null,
+					{
+						uuid: "u-usage",
+						local_command_run: { command: "usage", args: "" },
+						local_command_source:
+							"<local-command-stdout>Estimated cost: $0</local-command-stdout>",
+					},
+				),
+			);
+			adapter.received(mark());
+			adapter.received(init());
+			send(adapter, "/cost");
+			adapter.received(localResult("cost", "Estimated cost: $0"));
+			expect(commandEntries(adapter).at(-1)).toMatchObject({
+				id: "command:sent:3",
+				line: "/cost",
+				send: "sent:3",
+			});
+			expect(answers(adapter).at(-1)).toEqual(["sent:3"]);
+		},
+	);
+
+	it.each([
+		["a rewind", () => json({ type: "devhub_rewind", message: "user:u-1" })],
+		["a resume", () => json({ type: "devhub_resume", session: "other" })],
+		["a restart", () => RESTART_MARK],
+	])(
+		"knows nothing of the stopped CLI after %s: what it keeps of the new one is a new adapter's",
+		(_how, mark) => {
+			const adapter = ready();
+			send(adapter, "hi");
+			adapter.received(echo("hi", "u-1"));
+			adapter.received(result());
+			// The stopped CLI had words not taken, a prompt open, a turn being
+			// stopped, a command it ran, and a usage limit said.
+			send(adapter, "/cost");
+			adapter.received(
+				assistantLine(
+					"00000000-0000-4000-8000-0000000000e5",
+					[{ type: "text", text: "Estimated cost: $0" }],
+					null,
+					{
+						uuid: "u-usage",
+						local_command_run: { command: "usage", args: "" },
+						local_command_source:
+							"<local-command-stdout>Estimated cost: $0</local-command-stdout>",
+					},
+				),
+			);
+			send(adapter, "more");
+			adapter.received(
+				canUseTool("perm-1", { tool_name: "Bash", input: { command: "ls" } }),
+			);
+			perform(adapter, { kind: "interrupt" });
+			adapter.received(mark());
+			adapter.received(init());
+			const scope = (one: ClaudeAdapter): unknown =>
+				(one as unknown as { readonly cli: unknown }).cli;
+			expect(scope(adapter)).toEqual(scope(ready()));
+		},
+	);
+
+	it("says a send overdue once, on the log and as a notice, however many turns' ends pass it by", () => {
+		const adapter = ready();
+		send(adapter, "go");
+		adapter.received(echo("go", "u-1"));
+		send(adapter, "/context");
+		const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+		let logged: string[];
+		try {
+			adapter.received(result());
+			for (const [text, uuid] of [
+				["more", "u-2"],
+				["again", "u-3"],
+				["and again", "u-4"],
+			] as const) {
+				send(adapter, text);
+				adapter.received(echo(text, uuid));
+				adapter.received(result());
+			}
+		} finally {
+			logged = warned.mock.calls.map((call) => String(call[0]));
+			warned.mockRestore();
+		}
+		expect(
+			logged.filter((line) => line.includes("without taking sent:2")),
+		).toHaveLength(1);
+		expect(
+			adapter.transcript.entries.filter(
+				(each) =>
+					each.kind === "notice" && each.text.includes("without taking sent:2"),
+			),
+		).toHaveLength(1);
+	});
+
+	it("says a result without num_turns again, once, under the CLI started again", () => {
+		const adapter = ready();
+		const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			send(adapter, "hi");
+			adapter.received(echo("hi", "u-1"));
+			adapter.received(result({ num_turns: undefined }));
+			adapter.received(RESTART_MARK);
+			adapter.received(init());
+			send(adapter, "again");
+			adapter.received(echo("again", "u-2"));
+			adapter.received(result({ num_turns: undefined }));
+			send(adapter, "and again");
+			adapter.received(echo("and again", "u-3"));
+			adapter.received(result({ num_turns: undefined }));
+		} finally {
+			warned.mockRestore();
+		}
+		expect(
+			adapter.transcript.entries.filter(
+				(each) =>
+					each.kind === "notice" &&
+					each.text.includes("without saying num_turns"),
+			),
+		).toHaveLength(2);
+	});
+
+	it("says a command overdue by the new CLI's turns' ends alone after a restart", () => {
+		const adapter = ready();
+		send(adapter, "/cost");
+		adapter.received(RESTART_MARK);
+		adapter.received(init());
+		send(adapter, "go");
+		adapter.received(echo("go", "u-1"));
+		// Written while that turn runs: next in line at its end, then overdue
+		// at the end after.
+		send(adapter, "/context");
+		const overdue = () =>
+			adapter.transcript.entries.filter(
+				(each) =>
+					each.kind === "notice" && each.text.includes("without taking"),
+			);
+		const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			adapter.received(result());
+			expect(overdue()).toEqual([]);
+			send(adapter, "more");
+			adapter.received(echo("more", "u-2"));
+			adapter.received(result());
+		} finally {
+			warned.mockRestore();
+		}
+		expect(overdue()).toEqual([
+			expect.objectContaining({
+				text: expect.stringMatching(/without taking sent:3 \("\/context"\)/u),
+			}),
+		]);
+	});
+
+	it("takes a command the CLI does not know, echoed as plain words, as the send it is, and answers it by the model's turn (measured: 2.1.336, /hi for a plugin's /myplug:hi)", () => {
+		const adapter = ready();
+		send(adapter, "/hi");
+		const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+		let logged: string[];
+		try {
+			adapter.received(echo("/hi", "u-hi"));
+			adapter.received(result({ num_turns: 1, result: "Hi!" }));
+		} finally {
+			logged = warned.mock.calls.map((call) => String(call[0]));
+			warned.mockRestore();
+		}
+		expect(logged).toEqual([]);
+		expect(answers(adapter)).toEqual([["sent:1"]]);
+		expect(adapter.transcript.sending).toEqual([]);
+		expect(adapter.transcript.entries[0]).toMatchObject({
+			kind: "user",
+			text: "/hi",
+			send: "sent:1",
+		});
+	});
+
+	it("answers the command a local command's end names as it was written, not the oldest waiting: /reset for /reset, /cost whose account says it ran usage (measured)", () => {
+		const adapter = ready();
+		send(adapter, "/reset");
+		send(adapter, "/cost");
+		// 2.1.336: /cost's own account names usage; its result names cost.
+		adapter.received(
+			assistantLine(
+				"00000000-0000-4000-8000-0000000000e2",
+				[{ type: "text", text: "Estimated cost: $0.0015" }],
+				null,
+				{
+					uuid: "u-usage",
+					local_command_run: { command: "usage", args: "" },
+					local_command_source:
+						"<local-command-stdout>Estimated cost: $0.0015</local-command-stdout>",
+				},
+			),
+		);
+		adapter.received(localResult("cost", "Estimated cost: $0.0015"));
+		adapter.received(localResult("reset"));
+		expect(answers(adapter)).toEqual([["sent:2"], ["sent:1"]]);
+		expect(commandEntries(adapter)).toEqual([
+			expect.objectContaining({
+				id: "command:u-usage",
+				line: "/usage",
+				send: "sent:2",
+			}),
+			expect.objectContaining({
+				id: "command:sent:1",
+				line: "/reset",
+				send: "sent:1",
+			}),
+		]);
+		expect(adapter.transcript.sending).toEqual([]);
+	});
+
+	it("takes a command's echo as the waiting command it names, never another by its place; one nothing waiting invokes is said", () => {
+		const hello =
+			"<command-message>hello</command-message>\n<command-name>/hello</command-name>";
+		const adapter = ready();
+		send(adapter, "/cost");
+		send(adapter, "/hello");
+		adapter.received(echo(hello, "u-h"));
+		expect(adapter.transcript.sending.map((each) => each.text)).toEqual([
+			"/cost",
+		]);
+		expect(commandEntries(adapter)).toEqual([
+			expect.objectContaining({ line: "/hello", send: "sent:2" }),
+		]);
+		const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+		let logged: string[];
+		try {
+			adapter.received(
+				echo(
+					"<command-message>other</command-message>\n<command-name>/other</command-name>",
+					"u-o",
+				),
+			);
+		} finally {
+			logged = warned.mock.calls.map((call) => String(call[0]));
+			warned.mockRestore();
+		}
+		expect(logged).toEqual([
+			expect.stringMatching(
+				/ran "\/other", which no command DevHub wrote and is waiting on invokes \(waiting: sent:1 "\/cost"\): taken as none of them$/u,
+			),
+		]);
+		expect(adapter.transcript.sending.map((each) => each.text)).toEqual([
+			"/cost",
+		]);
+	});
+
+	it("steps past a second result for a turn that has ended with nothing waiting (seen in Workflow runs): no second turn's end", () => {
+		const adapter = ready();
+		send(adapter, "go");
+		adapter.received(echo("go", "u-go"));
+		adapter.received(result());
+		const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			adapter.received(result());
+		} finally {
+			warned.mockRestore();
+		}
+		expect(answers(adapter)).toEqual([["sent:1"]]);
+		expect(conversationStatus(adapter.transcript)).toBe("idle");
+	});
+
+	it("is never overdue in the queues measured: f7b, f7c, bashnext, a prompt command and /cost written with priority next, an interrupt and a refused request with words queued", () => {
+		const hello =
+			"<command-message>hello</command-message>\n<command-name>/hello</command-name>";
+		const cost = localResult("cost", "Estimated cost: $0.0015");
+		const overdue = (adapter: ClaudeAdapter) =>
+			adapter.transcript.entries.filter(
+				(each) => each.kind === "notice" && each.text.includes("next in line"),
+			);
+		const run = (
+			written: readonly string[],
+			received: readonly string[],
+		): ClaudeAdapter => {
+			const adapter = ready();
+			send(adapter, "go");
+			adapter.received(echo("go", "u-go"));
+			for (const text of written) send(adapter, text);
+			for (const line of received) adapter.received(line);
+			return adapter;
+		};
+		// f7b: words then /cost during a turn; the turn's end, the words'
+		// own turn, then /cost's result.
+		const f7b = run(
+			["then mango", "/cost"],
+			[
+				result({ num_turns: 1 }),
+				echo("then mango", "u-m"),
+				result({ num_turns: 1 }),
+				cost,
+			],
+		);
+		expect(answers(f7b)).toEqual([["sent:1"], ["sent:2"], ["sent:3"]]);
+		expect(overdue(f7b)).toEqual([]);
+		// f7c: /cost then words; /cost's result comes first.
+		const f7c = run(
+			["/cost", "then mango"],
+			[
+				result({ num_turns: 1 }),
+				cost,
+				echo("then mango", "u-m"),
+				result({ num_turns: 1 }),
+			],
+		);
+		expect(answers(f7c)).toEqual([["sent:1"], ["sent:2"], ["sent:3"]]);
+		expect(overdue(f7c)).toEqual([]);
+		// bashnext: the words join the running turn; /cost after it.
+		const bashnext = run(
+			["/cost", "then mango"],
+			[echo("then mango", "u-m"), result({ num_turns: 2 }), cost],
+		);
+		expect(answers(bashnext)).toEqual([["sent:1", "sent:3"], ["sent:2"]]);
+		expect(overdue(bashnext)).toEqual([]);
+		// /cost and a prompt command with priority next: neither joins the
+		// turn; /cost's result, then the prompt's own turn.
+		const customnext = run(
+			["/cost", "/hello"],
+			[result({ num_turns: 2 }), cost, echo(hello, "u-h"), result()],
+		);
+		expect(answers(customnext)).toEqual([["sent:1"], ["sent:2"], ["sent:3"]]);
+		expect(overdue(customnext)).toEqual([]);
+		// Words queued, the turn interrupted: the words take the next turn.
+		const interrupted = run(
+			["then mango"],
+			[
+				result({ subtype: "error_during_execution", is_error: true }),
+				echo("then mango", "u-m"),
+				result(),
+			],
+		);
+		expect(answers(interrupted)).toEqual([["sent:1"], ["sent:2"]]);
+		expect(overdue(interrupted)).toEqual([]);
+		// The API refused the request (400): the queued words go on anyway.
+		const refused = run(
+			["then mango"],
+			[
+				result({ is_error: true, result: "Prompt is too long" }),
+				echo("then mango", "u-m"),
+				result({ is_error: true, result: "Prompt is too long" }),
+			],
+		);
+		expect(answers(refused)).toEqual([["sent:1"], ["sent:2"]]);
+		expect(overdue(refused)).toEqual([]);
+	});
+
+	it("says a command written during a turn overdue once a turn has ended since it was next in line, and it still waits", () => {
+		const adapter = ready();
+		send(adapter, "go");
+		adapter.received(echo("go", "u-go"));
+		send(adapter, "/cost");
+		adapter.received(result({ num_turns: 1 }));
+		const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+		let logged: string[];
+		try {
+			// A turn the model ran, and not /cost's: /cost was next in line.
+			adapter.received(result({ num_turns: 1 }));
+			adapter.received(result({ num_turns: 1 }));
+		} finally {
+			logged = warned.mock.calls.map((call) => String(call[0]));
+			warned.mockRestore();
+		}
+		expect(logged).toEqual([
+			expect.stringMatching(
+				/ended a turn without taking sent:2 \("\/cost"\), next in line/u,
+			),
+		]);
+		expect(adapter.transcript.sending.map((each) => each.text)).toEqual([
+			"/cost",
 		]);
 	});
 

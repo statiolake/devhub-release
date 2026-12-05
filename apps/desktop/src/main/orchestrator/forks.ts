@@ -25,11 +25,13 @@
  *   review`): it holds nothing else back — what it writes is guarded by the
  *   the current task state, not by a lock. The queue is first come, first served,
  *   but **the person's words go ahead** of everything else waiting (their
- *   answers, their direct words, their requests, an agent handed over or
- *   taken back), still behind a fork on the same subject.
+ *   answers, their direct words, their requests, an agent handed over),
+ *   still behind a fork on the same subject.
  * - **A delivery that went stale while it waited is dropped** before it
  *   starts (`stale`: its subject is no longer so, or a handler acted on
  *   it since it was queued), and logged.
+ *   So is a failed one held for the person when its hold sends it to
+ *   the router.
  * - **The fork's summary goes back to the router**, batched: kept pending
  *   (and handed to every later fork, so none is missed), and told to the
  *   router as one cheap message once `SUMMARY_BATCH` gather, a summary asks
@@ -60,6 +62,7 @@ import {
 	picturesOf,
 	subjectOf,
 	type OrchestratorEvent,
+	type RouterSend,
 } from "./events.js";
 
 /** The most forks running at once; the rest wait, in order. */
@@ -173,11 +176,6 @@ export function forkSubject(events: readonly OrchestratorEvent[]): {
 				return {
 					key: `agent=${shortAgent(only.agent.id)}`,
 					label: `agent=${shortAgent(only.agent.id)} の引き取り`,
-				};
-			case "human.unmanage_agent":
-				return {
-					key: `agent=${shortAgent(only.agent.id)}`,
-					label: `agent=${shortAgent(only.agent.id)} の返却の対応`,
 				};
 			case "timer.review_plan":
 				return { key: "timer.review_plan", label: "計画の見直し" };
@@ -360,7 +358,7 @@ export interface ForkPorts {
 	 * the orchestrator included. Absent: never held.
 	 */
 	readonly holds?: (subjects: ReadonlySet<string>) => boolean;
-	/** A waiting delivery was dropped as stale. */
+	/** A waiting or held delivery was dropped as stale. */
 	readonly dropped?: (events: readonly OrchestratorEvent[]) => void;
 	/**
 	 * Start a fork of orchestrator `orchestratorId`'s session, labelled
@@ -431,9 +429,15 @@ export interface ForkPorts {
 		agentId: string,
 		text: string,
 		pictures?: readonly string[],
+	) => RouterSend;
+	/**
+	 * A failed fork's delivery went to the router itself, with each of its
+	 * sends (`deliver`'s): it handles these now.
+	 */
+	readonly routed?: (
+		events: readonly OrchestratorEvent[],
+		sends: readonly RouterSend[],
 	) => void;
-	/** A failed fork's delivery went to the router itself: it handles these now. */
-	readonly routed?: (events: readonly OrchestratorEvent[]) => void;
 	readonly now?: () => number;
 	readonly log?: (line: string) => void;
 	readonly setTimer?: (ms: number, run: () => void) => { cancel(): void };
@@ -691,6 +695,12 @@ export class ForkPool {
 
 	/** Every purpose exhausted: nothing starts before this (`#holdExhausted`). */
 	#heldUntil: number | undefined;
+	/**
+	 * What held it (`#holdExhausted`): said on the board until a fork gets
+	 * past the profiles again (it starts, or fails for another reason) or
+	 * nothing waits — not merely until `#heldUntil`, when it tries again.
+	 */
+	#heldBy: PurposesExhausted | undefined;
 
 	constructor(private readonly ports: ForkPorts) {}
 
@@ -960,6 +970,7 @@ export class ForkPool {
 						return;
 					}
 					running.id = id;
+					this.#heldBy = undefined;
 					for (const text of running.later ?? []) this.ports.deliver(id, text);
 					this.ports.started?.({
 						...baseView(running),
@@ -981,6 +992,7 @@ export class ForkPool {
 						return;
 					}
 					// Nothing ran: the router has it at once, as before forks.
+					this.#heldBy = undefined;
 					this.#fail(running, `it could not start: ${words(failure)}`, true);
 				},
 			);
@@ -1038,14 +1050,35 @@ export class ForkPool {
 			failure.until ?? now + EXHAUSTED_RETRY_MS,
 		);
 		this.#heldUntil = until;
+		this.#heldBy = failure;
 		this.ports.exhausted?.(running.delivery.events, failure);
 		this.ports.log?.(
 			`[devhub] orchestrator delivery held: ${failure.message}; ${running.label} waits until ${new Date(until).toISOString()}`,
 		);
 		this.ports.setTimer?.(until - now, () => {
-			this.#heldUntil = undefined;
-			this.pump();
+			if (this.#heldUntil !== until) return;
+			this.retryHeld();
 		});
+		this.ports.changed?.();
+	}
+
+	/**
+	 * Why nothing starts now, every purpose exhausted (`#holdExhausted`);
+	 * undefined: nothing holds the pool.
+	 */
+	held(): PurposesExhausted | undefined {
+		if (this.#queue.length === 0 && this.#running.length === 0)
+			return undefined;
+		return this.#heldBy;
+	}
+
+	/**
+	 * The hold lifted now: what waits tries to start again — held again if
+	 * still exhausted, and said as held meanwhile (`held`).
+	 */
+	retryHeld(): void {
+		this.#heldUntil = undefined;
+		this.pump();
 		this.ports.changed?.();
 	}
 
@@ -1461,20 +1494,34 @@ export class ForkPool {
 		outcome.hold?.cancel();
 		outcome.hold = undefined;
 		outcome.routed = true;
+		// Gone stale while it was held (its escalation withdrawn, its notice
+		// no longer standing): the router is not sent it, as a waiting one
+		// is not started.
+		if (
+			this.ports.stale?.(ended.delivery.events, Number.POSITIVE_INFINITY) ===
+			true
+		) {
+			this.ports.log?.(
+				`[devhub] fork ${ended.key} (${ended.label}) held: no longer needs attention, not sent to the orchestrator`,
+			);
+			this.ports.dropped?.(ended.delivery.events);
+			this.ports.changed?.();
+			return;
+		}
 		this.ports.log?.(
 			`[devhub] the orchestrator itself is sent what fork ${ended.key} (${ended.label}) did not finish`,
 		);
 		this.flushSummaries(ended.orchestratorId);
 		// The person's pictures go with the first message: its words name them.
 		const pictures = picturesOf(ended.delivery.events);
-		ended.delivery.texts.forEach((text, index) => {
+		const sends = ended.delivery.texts.map((text, index) =>
 			this.ports.deliver(
 				ended.orchestratorId,
 				text,
 				index === 0 ? pictures : [],
-			);
-		});
-		this.ports.routed?.(ended.delivery.events);
+			),
+		);
+		this.ports.routed?.(ended.delivery.events, sends);
 		this.ports.changed?.();
 	}
 

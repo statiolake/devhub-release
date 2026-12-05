@@ -57,6 +57,7 @@ import {
 	type HostStatus,
 	type JsonValue,
 	type LspServerConfigWire,
+	type RpcMethods,
 	type UiHostConnect,
 } from "../../ipc/extensionHost.js";
 import type {
@@ -75,7 +76,19 @@ import {
 	uiServersWire,
 	type SettingsPackages,
 } from "./servers.js";
-import type { SettingsTree } from "../../model/workspaceSettings.js";
+import {
+	inAnyFolder,
+	PROGRAM_SETTINGS,
+	programTarget,
+	programValues,
+	settingPath,
+	withoutSetting,
+	type SettingsTree,
+} from "../../model/workspaceSettings.js";
+import {
+	settingsProblemText,
+	type SettingsProblem,
+} from "../../model/settingsProblems.js";
 import {
 	fileKindsWire,
 	type FileKindWire,
@@ -151,6 +164,11 @@ export interface ExtensionHostsPorts {
 	/** The host program's path on `place`, delivered there if need be. */
 	hostProgram(place: ToolchainRuntime): Promise<string>;
 	/**
+	 * The sha256 (hex) of this DevHub's `host.js`: a host that says another
+	 * (`HostIdentity.digest`) is another build, and is stopped, not run.
+	 */
+	hostDigest(): Promise<string>;
+	/**
 	 * The language servers a Workspace's host runs, by its roles, read when
 	 * it starts (`host/configuration`): a toolchain host the settings'
 	 * `[editor.language_servers]`. The parts' declared servers are joined
@@ -166,14 +184,46 @@ export interface ExtensionHostsPorts {
 	/** What resolves a part's server's `package` (decision 23); none: such a server is not run. */
 	readonly packages?: SettingsPackages;
 	/**
-	 * A Workspace's settings tree (decisions 23 and 24: `editor-settings.toml`
-	 * under its own files), read when each of its hosts starts (a machine
+	 * A Workspace's settings tree (`SETTINGS_LAYERS`), read when each of its hosts starts (a machine
 	 * host runs the `machine` parts' servers), with what of it could not be
 	 * read, which goes into each host's log; `{}` when not given.
 	 */
 	workspaceSettings?(workspace: string): Promise<{
 		readonly settings: SettingsTree;
-		readonly problems: readonly string[];
+		readonly problems: readonly SettingsProblem[];
+	}>;
+	/**
+	 * Why each program a Workspace's server would run may not
+	 * (`WorkspaceSettings.programsCovered`), or `undefined` when it may:
+	 * `targets` are paths as the place that runs it names them, the
+	 * machine's or its container's (`where`); `workspace` undefined: the UI
+	 * host's, on this Mac, with no folder. One that throws counts every
+	 * one as not allowed.
+	 */
+	programsCovered(
+		workspace: string | undefined,
+		targets: readonly string[],
+		where: "machine" | "toolchain",
+		delivered?: readonly boolean[],
+	): Promise<readonly (string | undefined)[]>;
+	/**
+	 * What of a Workspace's servers was left out for that (`source`: which
+	 * host's), said for the Workspace with its settings' problems; none
+	 * takes it down (`WorkspaceSettings.serverProblems`).
+	 */
+	serverProblems(
+		workspace: string,
+		source: string,
+		problems: readonly SettingsProblem[],
+	): void;
+	/**
+	 * The settings tree of what has no Workspace (`SETTINGS_LAYERS` up to the
+	 * person's), read when the UI host starts, for its servers, which serve
+	 * every Workspace; `{}` when not given.
+	 */
+	personSettings?(): Promise<{
+		readonly settings: SettingsTree;
+		readonly problems: readonly SettingsProblem[];
 	}>;
 	/** DevHub's version: a server's `${devhub.version}` (`SERVER_OPTION_VARIABLES`). */
 	readonly devhubVersion: string;
@@ -186,6 +236,16 @@ export interface ExtensionHostsPorts {
 	 * is not open.
 	 */
 	failed(workspace: string | undefined, message: string): void;
+	/**
+	 * The settings of a Workspace (or, `undefined`, of the UI host) could not
+	 * be read, said while it holds: `message`, or `undefined` once a read
+	 * succeeds again. One standing notice per Workspace, never folded into
+	 * another's.
+	 */
+	settingsUnread(
+		workspace: string | undefined,
+		message: string | undefined,
+	): void;
 	/** `INACTIVE_STOP_MS` unless a test says otherwise. */
 	readonly inactiveStopMs?: number;
 	/**
@@ -236,6 +296,18 @@ interface Run {
 }
 
 interface Supervised {
+	/**
+	 * The servers last given to its host (`host/configuration`,
+	 * `host/servers`), by name: what a program it asks about
+	 * (`host/program`) is judged against.
+	 */
+	sent: ReadonlyMap<string, LspServerConfigWire>;
+	/**
+	 * The servers a refusal at their spawn is said for
+	 * (`<roles> host spawn:<server>`), each with the Workspace it is said
+	 * for: taken down when the server is no longer given.
+	 */
+	readonly spawnRefused: Map<string, string>;
 	readonly roles: readonly HostRole[];
 	state: ExtensionHostStateWire["state"];
 	message: string | undefined;
@@ -298,7 +370,13 @@ export class ExtensionHosts {
 		if (this.#disposed) return;
 		const opened = new Set(open);
 		for (const record of [...this.#workspaces.values()]) {
-			if (!opened.has(record.id)) this.#end(record);
+			if (!opened.has(record.id)) {
+				this.#end(record);
+				this.#lastTrees.delete(record.id);
+				// Closed: what was said of its settings goes with it.
+				if (this.#unread.delete(record.id))
+					this.#ports.settingsUnread(record.id, undefined);
+			}
 		}
 		for (const workspace of open) {
 			const record =
@@ -549,6 +627,8 @@ export class ExtensionHosts {
 				message: undefined,
 				log: [],
 				budget: new RestartBudget(),
+				sent: new Map(),
+				spawnRefused: new Map(),
 				process: undefined,
 				control: undefined,
 			};
@@ -575,13 +655,39 @@ export class ExtensionHosts {
 			"the UI host",
 			async () => ({
 				folder: null,
-				servers: await this.#uiServers(),
+				servers: this.#given(ui, await this.#uiServers()),
+				workspaceSettings: await this.#treeFor(
+					ui,
+					undefined,
+					"the UI host",
+					this.#ports.personSettings,
+				),
 				mounts: null,
 			}),
+			(asked) =>
+				this.#judgeProgram(
+					ui,
+					undefined,
+					undefined,
+					asked,
+					(targets, delivered) =>
+						this.#covered(undefined, targets, "machine", delivered),
+				),
 			() => {
 				if (ui.process !== process) return;
 				ui.state = "running";
 				this.#tellPages(stateOf(ui));
+			},
+			(message) => {
+				if (ui.process !== process) return;
+				// Gone, and not started again: its exit is not one to restart.
+				ui.process = undefined;
+				ui.control?.close();
+				ui.control = undefined;
+				process.kill();
+				this.#ports.extensions.uiHostGone(message);
+				this.#uiDown(ui, message);
+				this.#ports.failed(undefined, message);
 			},
 		);
 		process.connect({ type: "connect", peer: { kind: "main" } }, control.port2);
@@ -674,15 +780,70 @@ export class ExtensionHosts {
 
 	/**
 	 * A Workspace's settings changed (decision 23): its hosts' servers are
-	 * told, and the broker tells `workspace.settings.onDidChange`.
+	 * told, and the broker tells `workspace.settings.onDidChange`. One that
+	 * starts them again (`restart`: trust took a value away) first sends
+	 * each host its servers built again under the trust now, so none is
+	 * started again on a command since refused.
 	 */
-	workspaceSettingsChanged(workspace: string, settings: SettingsTree): void {
-		for (const host of this.#workspaces.get(workspace)?.hosts ?? [])
-			host.run?.control?.notify("host/workspaceSettings", { settings });
+	workspaceSettingsChanged(
+		workspace: string,
+		settings: SettingsTree,
+		restart = false,
+	): void {
+		const record = this.#workspaces.get(workspace);
+		for (const host of record?.hosts ?? []) {
+			const control = host.run?.control;
+			if (control === undefined) continue;
+			// Told in the order they came: a change behind a restart waits
+			// for the restart's servers to be built and sent.
+			const next = (this.#settingsTold.get(control) ?? Promise.resolve()).then(
+				async () => {
+					if (restart)
+						try {
+							const servers = this.#given(
+								host,
+								await this.#servers(record!, host),
+							);
+							if (!control.closed) control.notify("host/servers", { servers });
+						} catch (failure: unknown) {
+							const line = `its servers could not be built again before the restart, so it restarts on those it has; each asks again at its spawn: ${text(failure)}`;
+							this.#ports.log(line);
+							keep(host.log, { level: "error", text: line });
+						}
+					if (!control.closed)
+						control.notify("host/workspaceSettings", {
+							settings,
+							...(restart ? { restart: true } : {}),
+						});
+				},
+			);
+			this.#settingsTold.set(control, next);
+		}
 		this.#ui?.control?.notify("broker/workspaceSettings", {
 			workspace,
 			settings,
 		});
+	}
+
+	/**
+	 * The tree of what has no Workspace changed (`editor-settings.toml`): the
+	 * UI host's servers are told.
+	 */
+	personSettingsChanged(settings: SettingsTree): void {
+		this.#ui?.control?.notify("host/workspaceSettings", { settings });
+		this.#ui?.control?.notify("broker/personSettings", { settings });
+	}
+
+	/**
+	 * The broker hears each tree read (`workspace`'s; none: the person's),
+	 * what its parts' settings are (`extensionSettingsFrom`).
+	 */
+	#tellBroker(workspace: string | undefined, settings: SettingsTree): void {
+		const control = this.#ui?.control;
+		if (control === undefined || control.closed) return;
+		if (workspace === undefined)
+			control.notify("broker/personSettings", { settings });
+		else control.notify("broker/workspaceSettings", { workspace, settings });
 	}
 
 	/** The theme changed: the broker tells `ui.onDidChangeTheme`. */
@@ -732,22 +893,279 @@ export class ExtensionHosts {
 			this.#ports.log(`no ui part's server can run: ${text(failure)}`);
 			return [];
 		}
-		return uiServersWire(
+		const say = (line: string): void => {
+			this.#ports.log(line);
+			if (this.#ui !== undefined)
+				keep(this.#ui.log, { level: "warn", text: line });
+		};
+		const servers = await uiServersWire(
 			config.extensions,
 			() => this.#ports.uiNode(),
 			this.#ports.devhubVersion,
-			(line) => {
-				this.#ports.log(line);
-				if (this.#ui !== undefined)
-					keep(this.#ui.log, { level: "warn", text: line });
-			},
+			say,
 		);
+		// Their defaults that name a program (`PROGRAM_SETTINGS`): with no
+		// folder, one in "the Workspace's folder" is left out, and one by
+		// an absolute path is judged as the person's own (no folder).
+		const asked: { server: number; key: string; value: string }[] = [];
+		servers.forEach((server, at) => {
+			for (const key of PROGRAM_SETTINGS)
+				for (const value of programValues(server.settings, key))
+					asked.push({ server: at, key, value });
+		});
+		const absolute = asked.filter(({ value }) => !inAnyFolder(value));
+		const covered = await this.#covered(
+			undefined,
+			absolute.map(({ key, value }) => programTarget(key, value, "/")),
+			"machine",
+		);
+		const out = [...servers];
+		for (const one of asked) {
+			const at = absolute.indexOf(one);
+			const why =
+				at === -1
+					? "a ui part's server serves every Workspace, so it names no folder's program"
+					: covered[at];
+			if (why === undefined) continue;
+			const server = out[one.server]!;
+			out[one.server] = {
+				...server,
+				settings: withoutSetting(server.settings, one.key),
+			};
+			say(
+				`the server ${server.name}'s default ${JSON.stringify(one.key)} names ${JSON.stringify(one.value)}, and ${why}; it is left out`,
+			);
+		}
+		return out;
 	}
 
 	#tellUiServers(control: RpcPeer): void {
+		const ui = this.#ui;
+		if (ui === undefined) return;
 		void this.#uiServers().then((servers) => {
-			if (!control.closed) control.notify("host/servers", { servers });
+			if (!control.closed)
+				control.notify("host/servers", {
+					servers: this.#given(ui, servers),
+				});
 		});
+	}
+
+	/**
+	 * `servers`, kept as what `host` was last given (`sent`); a refusal at
+	 * the spawn of a server no longer among them is taken down.
+	 */
+	#given(
+		host: Supervised,
+		servers: LspServerConfigWire[],
+	): LspServerConfigWire[] {
+		host.sent = new Map(servers.map((server) => [server.name, server]));
+		for (const [server, workspace] of host.spawnRefused) {
+			if (host.sent.has(server)) continue;
+			this.#spawnRefused(host, workspace, server, undefined);
+		}
+		return servers;
+	}
+
+	/**
+	 * Says, or takes down (`problem` undefined), the refusal of `server`'s
+	 * spawn for `workspace`.
+	 */
+	#spawnRefused(
+		host: Supervised,
+		workspace: string,
+		server: string,
+		problem: SettingsProblem | undefined,
+	): void {
+		if (problem === undefined) {
+			if (!host.spawnRefused.delete(server)) return;
+		} else host.spawnRefused.set(server, workspace);
+		this.#ports.serverProblems(
+			workspace,
+			`${host.roles.join("+")} host spawn:${server}`,
+			problem === undefined ? [] : [problem],
+		);
+	}
+
+	/**
+	 * Why each of `targets` may not run, as `programsCovered` says: one
+	 * that throws, or answers for other than each, counts every one as in
+	 * an untrusted folder.
+	 */
+	async #covered(
+		workspace: string | undefined,
+		targets: readonly string[],
+		where: "machine" | "toolchain",
+		delivered: readonly boolean[] = [],
+	): Promise<readonly (string | undefined)[]> {
+		if (targets.length === 0) return [];
+		try {
+			const covered = await this.#ports.programsCovered(
+				workspace,
+				targets,
+				where,
+				...(delivered.some(Boolean) ? [delivered] : []),
+			);
+			if (covered.length !== targets.length)
+				throw new Error(
+					`${String(covered.length)} answers came for ${String(targets.length)} programs`,
+				);
+			return covered;
+		} catch (failure: unknown) {
+			const why = `where it is could not be told, so it counts as in an untrusted folder: ${text(failure)}`;
+			return targets.map(() => why);
+		}
+	}
+
+	/**
+	 * Whether a host may spawn a server's program (`host/program`), asked
+	 * just before each spawn: what it runs is what is judged here, so a
+	 * program that appeared, or a folder whose trust was taken back, since
+	 * its servers were sent is refused all the same. Judged in the frame of
+	 * the place that runs it (`folder` as that place names it; none: the
+	 * UI host's, which has no folder):
+	 *
+	 * - its program, `argv[0]`, an absolute path (a name the host found on
+	 *   `PATH`);
+	 * - each other word that is an absolute path, and each that is a word
+	 *   of the command it was sent that named `${root}` (`rooted`), by its
+	 *   text wherever it stands (a part's `resolveLaunch` may put words
+	 *   before it);
+	 * - each program its settings name (`PROGRAM_SETTINGS`), as the host
+	 *   gives them to the server.
+	 *
+	 * DevHub's own words (the leading `delivered` ones where they were
+	 * sent: a package's program, or `${node}`; and `extensionWords`, files
+	 * of the delivered extension, by their text) are judged only for being
+	 * in the Workspace's folder; a word that named `${root}` never is. A
+	 * judgement during which trust changed is made again. Why not is said
+	 * for the Workspace (`<roles> host spawn:<server>`), unless the server
+	 * was sent `unavailable` (said where that was decided) or is no longer
+	 * given once judged, and taken down once allowed or no longer given;
+	 * the answer is why not, or `null`.
+	 */
+	async #judgeProgram(
+		host: Supervised & { readonly roles: readonly HostRole[] },
+		workspace: string | undefined,
+		folder: string | undefined,
+		asked: RpcMethods["host/program"]["params"],
+		covered: (
+			targets: readonly string[],
+			delivered: readonly boolean[],
+		) => Promise<readonly (string | undefined)[]>,
+	): Promise<string | null> {
+		const { server } = asked;
+		let refused: string | null = null;
+		for (let tries = 1; ; tries += 1) {
+			const generation = this.#trustGeneration;
+			refused = await this.#judgedOnce(host, folder, asked, covered);
+			if (generation === this.#trustGeneration) break;
+			if (tries === 3) {
+				refused = `which folders are trusted changed each time it was judged (${String(tries)} times), so it is not run`;
+				break;
+			}
+		}
+		const wire = host.sent.get(server);
+		const file =
+			wire === undefined
+				? "the extension host"
+				: wire.source.kind === "settings"
+					? `[editor.language_servers.${server}]`
+					: `${wire.source.extension}'s manifest`;
+		if (refused !== null)
+			keep(host.log, {
+				level: "warn",
+				text: `the server ${server} is not run: ${refused}`,
+			});
+		// A server sent `unavailable` is said where that was decided
+		// (`#gated`, or the server's build), not again here; one no longer
+		// given (servers sent again while it was judged) is not said at all.
+		if (workspace !== undefined)
+			this.#spawnRefused(
+				host,
+				workspace,
+				server,
+				refused === null || wire === undefined || refused === wire.unavailable
+					? undefined
+					: {
+							file,
+							kind: "program",
+							message: `the server ${server} is not run: ${refused}`,
+						},
+			);
+		return refused;
+	}
+
+	/** `#judgeProgram`'s one judgement, under the trust as it is now. */
+	async #judgedOnce(
+		host: Supervised,
+		folder: string | undefined,
+		{ server, argv, programs }: RpcMethods["host/program"]["params"],
+		covered: (
+			targets: readonly string[],
+			delivered: readonly boolean[],
+		) => Promise<readonly (string | undefined)[]>,
+	): Promise<string | null> {
+		const wire = host.sent.get(server);
+		if (wire === undefined)
+			return `DevHub did not give this host a server named ${server}`;
+		if (wire.unavailable !== undefined) return wire.unavailable;
+		const program = argv[0] ?? "";
+		if (!program.startsWith("/"))
+			return `its program ${JSON.stringify(program)} is not an absolute path`;
+		const asked: { what: string; path: string; delivered: boolean }[] = [];
+		const refused: string[] = [];
+		const rooted = new Set((wire.rooted ?? []).map((at) => wire.command[at]));
+		const own = new Set(wire.extensionWords ?? []);
+		argv.forEach((word, at) => {
+			const what = at === 0 ? "its program" : "its argument";
+			// A word that named `${root}` is the folder's, whatever else it is.
+			if (at > 0 && rooted.has(word)) {
+				if (folder === undefined)
+					refused.push(
+						`${JSON.stringify(word)} names a folder, and this host has none`,
+					);
+				else
+					asked.push({
+						what,
+						path: settingPath(word, folder),
+						delivered: false,
+					});
+				return;
+			}
+			if (!word.startsWith("/")) return;
+			// DevHub's own: the leading words it resolved, where it sent
+			// them, and a file of the delivered extension, by its text.
+			const delivered =
+				(at < (wire.delivered ?? 0) && word === wire.command[at]) ||
+				own.has(word);
+			asked.push({ what, path: word, delivered });
+		});
+		for (const { key, value } of programs) {
+			if (folder === undefined && inAnyFolder(value)) {
+				refused.push(
+					`${key} names ${JSON.stringify(value)}, a Workspace's folder, and this host has none`,
+				);
+				continue;
+			}
+			asked.push({
+				what: `the program its ${key} names`,
+				path: programTarget(key, value, folder ?? "/"),
+				delivered: false,
+			});
+		}
+		const answers =
+			asked.length === 0
+				? []
+				: await covered(
+						asked.map(({ path }) => path),
+						asked.map(({ delivered }) => delivered),
+					);
+		asked.forEach(({ what, path }, at) => {
+			const why = answers[at];
+			if (why !== undefined)
+				refused.push(`${what} ${JSON.stringify(path)}: ${why}`);
+		});
+		return refused.length === 0 ? null : refused.join("; ");
 	}
 
 	#configure(control: RpcPeer): void {
@@ -762,9 +1180,27 @@ export class ExtensionHosts {
 		control.notify("broker/configure", config);
 	}
 
-	/** What the broker asks main: approvals, deliveries, `ui` parts. */
+	/** What the broker asks main: approvals, deliveries, `ui` parts, settings trees. */
 	#serveBroker(control: RpcPeer): void {
 		const { extensions } = this.#ports;
+		// A tree the broker was not told yet (a part starting first): read as
+		// a host's is, its failure the same last-good and notice.
+		control.handle("broker/settingsTree", ({ workspace }) => {
+			const ui = this.#ui;
+			if (ui?.control !== control)
+				throw new Error("the UI host that asked has gone");
+			const read =
+				workspace === null
+					? this.#ports.personSettings
+					: this.#ports.workspaceSettings &&
+						(() => this.#ports.workspaceSettings!(workspace));
+			return this.#treeFor(
+				ui,
+				workspace ?? undefined,
+				workspace ?? "the UI host",
+				read,
+			);
+		});
 		control.handle("ext/approve", async ({ repository }) => {
 			const approved = await extensions.approve(repository);
 			// A `ui` part's servers run once it is approved (LS14).
@@ -895,6 +1331,8 @@ export class ExtensionHosts {
 			roles,
 			place,
 			folder: places.info.folder,
+			sent: new Map(),
+			spawnRefused: new Map(),
 			placeWire: {
 				machine: places.info.machine,
 				container: place.id !== places.machine.id,
@@ -995,11 +1433,29 @@ export class ExtensionHosts {
 			control.port1,
 			name,
 			() => this.#configuration(record, host),
+			(asked) => {
+				const frame = this.#frame(host);
+				return this.#judgeProgram(
+					host,
+					record.id,
+					frame.folder,
+					asked,
+					(targets, delivered) =>
+						this.#inFrame(record.id, host, frame, targets, delivered),
+				);
+			},
 			() => {
 				if (host.run !== run) return;
 				// Started again while its Workspace is inactive: it stays so.
 				if (record.suspended) run.control?.notify("host/suspend", null);
 				this.#setState(record, host, "running", undefined);
+			},
+			(message) => {
+				if (host.run !== run) return;
+				// Stopped (its end is then not one to restart), and down.
+				this.#ports.log(message);
+				this.#stop(host);
+				this.#setState(record, host, "down", message);
 			},
 		);
 		if (host.roles.includes("machine")) {
@@ -1100,6 +1556,39 @@ export class ExtensionHosts {
 		record: WorkspaceRecord,
 		host: LinkHost,
 	): Promise<HostConfiguration> {
+		const servers = this.#given(host, await this.#servers(record, host));
+		const workspaceSettings = await this.#treeFor(
+			host,
+			record.id,
+			record.id,
+			this.#ports.workspaceSettings &&
+				(() => this.#ports.workspaceSettings!(record.id)),
+		);
+		return {
+			folder: host.folder,
+			servers,
+			workspaceSettings,
+			files: host.roles.includes("machine") ? this.#fileKinds() : [],
+			mounts:
+				host.place.paths.mounts === undefined
+					? null
+					: host.place.paths.mounts.map(({ type, source, destination }) => ({
+							type,
+							source,
+							destination,
+						})),
+		};
+	}
+
+	/**
+	 * A Workspace host's servers: the settings' and its parts', with no
+	 * program in an untrusted folder (`#gated`). The settings tree is not
+	 * read for them, so building them again (`trustChanged`) tells nothing.
+	 */
+	async #servers(
+		record: WorkspaceRecord,
+		host: LinkHost,
+	): Promise<LspServerConfigWire[]> {
 		const settings = await this.#ports.languageServers(
 			record.id,
 			host.roles,
@@ -1118,40 +1607,264 @@ export class ExtensionHosts {
 			},
 			this.#ports.packages,
 		);
-		let workspaceSettings: SettingsTree = {};
-		if (this.#ports.workspaceSettings)
-			workspaceSettings = await this.#ports.workspaceSettings(record.id).then(
-				({ settings: tree, problems }) => {
-					// Main's log has them already (`WorkspaceSettings`).
-					for (const problem of problems)
-						keep(host.log, {
-							level: "warn",
-							text: `the settings: ${problem}`,
-						});
-					return tree;
-				},
-				(failure: unknown) => {
-					const line = `the settings of ${record.id} could not be read, so its servers start without them: ${text(failure)}`;
-					this.#ports.log(line);
-					keep(host.log, { level: "warn", text: line });
-					return {};
-				},
-			);
+		return this.#gated(record.id, host, [...settings, ...parts]);
+	}
+
+	/**
+	 * Where a Workspace host's programs are judged: its folder as its place
+	 * names it (a container's by its mounts), and which place that is. A
+	 * folder not mounted there (`unmounted`) has no paths there to tell in
+	 * it from out of it, so every program there counts as in the folder.
+	 */
+	#frame(host: LinkHost): Frame {
+		const folder = host.place.paths.toToolchain(host.folder);
+		if (folder === undefined)
+			return {
+				folder,
+				unmounted: `the Workspace's folder, ${host.folder}, is not mounted${host.place.where}, so a program there counts as in it`,
+			};
 		return {
-			folder: host.folder,
-			servers: [...settings, ...parts],
-			workspaceSettings,
-			files: host.roles.includes("machine") ? this.#fileKinds() : [],
-			mounts:
-				host.place.paths.mounts === undefined
-					? null
-					: host.place.paths.mounts.map(({ type, source, destination }) => ({
-							type,
-							source,
-							destination,
-						})),
+			folder,
+			where: host.place.paths.mounts === undefined ? "machine" : "toolchain",
 		};
 	}
+
+	/**
+	 * `targets` judged in `frame`: as its place names them, or, the folder
+	 * not mounted there, each as the folder itself, by its trust on its
+	 * machine.
+	 */
+	async #inFrame(
+		workspace: string,
+		host: LinkHost,
+		frame: Frame,
+		targets: readonly string[],
+		delivered: readonly boolean[] = [],
+	): Promise<readonly (string | undefined)[]> {
+		if (frame.folder !== undefined)
+			return this.#covered(workspace, targets, frame.where, delivered);
+		if (targets.length === 0) return [];
+		const [why] = await this.#covered(workspace, [host.folder], "machine");
+		return targets.map((): string | undefined =>
+			why === undefined ? undefined : `${frame.unmounted}: ${why}`,
+		);
+	}
+
+	/**
+	 * `servers` with no program in an untrusted folder or repository
+	 * (`programsCovered`), as their wires say them, before they are sent
+	 * (`host/program` judges each again at its spawn, which is what keeps
+	 * one from running): a settings server's program relative to the
+	 * Workspace's folder, run as the absolute path it is judged as, and
+	 * each word of a part's command that names `${root}` (`rooted`), make
+	 * the server `unavailable`, with why; such a default
+	 * (`PROGRAM_SETTINGS` in a part's `servers[].settings`) is left out.
+	 * Each is said for the Workspace. All are judged in the frame of the
+	 * host's place (`#frame`).
+	 */
+	async #gated(
+		workspace: string,
+		host: LinkHost,
+		servers: readonly LspServerConfigWire[],
+	): Promise<LspServerConfigWire[]> {
+		type Asked =
+			| { readonly server: number; readonly word: number }
+			| {
+					readonly server: number;
+					readonly key: string;
+					readonly value: string;
+			  };
+		const asked: Asked[] = [];
+		const targets: string[] = [];
+		const frame = this.#frame(host);
+		servers.forEach((server, at) => {
+			const judged = (word: string, index: number): boolean =>
+				server.source.kind === "settings"
+					? index === 0 && word.includes("/") && !word.startsWith("/")
+					: (server.rooted ?? []).includes(index);
+			server.command.forEach((word, index) => {
+				if (!judged(word, index)) return;
+				asked.push({ server: at, word: index });
+				targets.push(
+					frame.folder === undefined ? word : settingPath(word, frame.folder),
+				);
+			});
+			for (const key of PROGRAM_SETTINGS)
+				for (const value of programValues(server.settings, key)) {
+					asked.push({ server: at, key, value });
+					targets.push(
+						frame.folder === undefined
+							? value
+							: programTarget(key, value, frame.folder),
+					);
+				}
+		});
+		const source = `${host.roles.join("+")} host`;
+		if (targets.length === 0) {
+			this.#ports.serverProblems(workspace, source, []);
+			return [...servers];
+		}
+		const covered = await this.#inFrame(workspace, host, frame, targets);
+		// What is run is what was judged: a relative program becomes the
+		// path it was judged as, in the place's own frame.
+		const out = servers.map((server, at) => {
+			const first = asked.findIndex(
+				(one) => one.server === at && "word" in one && one.word === 0,
+			);
+			return first === -1 || server.source.kind !== "settings"
+				? { ...server }
+				: {
+						...server,
+						command: [targets[first]!, ...server.command.slice(1)],
+					};
+		});
+		const problems: SettingsProblem[] = [];
+		asked.forEach((one, at) => {
+			const why = covered[at];
+			if (why === undefined) return;
+			const server = out[one.server]!;
+			const file =
+				server.source.kind === "settings"
+					? `[editor.language_servers.${server.name}]`
+					: `${server.source.extension}'s manifest`;
+			if ("word" in one) {
+				const word = servers[one.server]?.command[one.word] ?? "";
+				const message = `the server ${server.name} runs ${JSON.stringify(word)}, and ${why}, so it is not started`;
+				out[one.server] = {
+					...server,
+					unavailable: server.unavailable ?? message,
+				};
+				problems.push({ file, kind: "program", message });
+			} else {
+				out[one.server] = {
+					...server,
+					settings: withoutSetting(server.settings, one.key),
+				};
+				problems.push({
+					file,
+					kind: "program",
+					message: `the server ${server.name}'s default ${JSON.stringify(one.key)} names ${JSON.stringify(one.value)}, and ${why}, so a program a repository holds would run; it is left out`,
+				});
+			}
+		});
+		for (const problem of problems)
+			keep(host.log, {
+				level: "warn",
+				text: `${problem.file}: ${problem.message}`,
+			});
+		this.#ports.serverProblems(workspace, source, problems);
+		return out;
+	}
+
+	/** Each host's last settings change told (`workspaceSettingsChanged`), by its control port. */
+	readonly #settingsTold = new WeakMap<RpcPeer, Promise<void>>();
+
+	/** Told one more at each trust change (`trustChanged`): an older pass stops. */
+	#trustGeneration = 0;
+
+	/**
+	 * Which folders are trusted changed. Each host's servers are built
+	 * again and sent (`host/servers`), so one whose program is now allowed,
+	 * or not, is started again on what it is now (`client.reconfigure`);
+	 * then each is told to ask again for each server it runs
+	 * (`host/recheck`, `host/program`), and stops one now refused. A host
+	 * that fails is said for its Workspace, and the others are still told.
+	 * A host not yet configured asks for its servers when it is, under the
+	 * trust then. A pass a newer change overtakes stops; the newer one
+	 * tells everything.
+	 */
+	async trustChanged(): Promise<void> {
+		const generation = ++this.#trustGeneration;
+		const ui = this.#ui;
+		const uiControl = ui?.control;
+		if (ui !== undefined && uiControl !== undefined && !uiControl.closed)
+			try {
+				const servers = this.#given(ui, await this.#uiServers());
+				if (generation !== this.#trustGeneration) return;
+				if (!uiControl.closed) {
+					uiControl.notify("host/servers", { servers });
+					uiControl.notify("host/recheck", null);
+				}
+			} catch (failure: unknown) {
+				const line = `the UI host's servers could not be judged again after the trust changed: ${text(failure)}`;
+				this.#ports.log(line);
+				keep(ui.log, { level: "error", text: line });
+			}
+		for (const record of [...this.#workspaces.values()])
+			for (const host of record.hosts ?? []) {
+				if (generation !== this.#trustGeneration) return;
+				const control = host.run?.control;
+				if (control === undefined || control.closed) continue;
+				try {
+					const servers = this.#given(host, await this.#servers(record, host));
+					if (generation !== this.#trustGeneration) return;
+					if (control.closed) continue;
+					control.notify("host/servers", { servers });
+					control.notify("host/recheck", null);
+				} catch (failure: unknown) {
+					const message = `its servers could not be judged again after the trust changed, so each asks again as it runs: ${text(failure)}`;
+					keep(host.log, { level: "error", text: message });
+					this.#ports.serverProblems(
+						record.id,
+						`${host.roles.join("+")} host`,
+						[{ file: "the trust", kind: "program", message }],
+					);
+					if (!control.closed) control.notify("host/recheck", null);
+				}
+			}
+	}
+
+	/**
+	 * A host's settings tree from `read` (none: `{}`), what of it could not
+	 * be taken in the host's log (main's log has it already). A read that
+	 * fails (`read` says what it could not take rather than failing, so
+	 * this is its Workspace gone, or a fault) is said in both logs and to
+	 * the person (`failed`), and what `read` last gave for `workspace`
+	 * stands (`{}` if nothing did), so the servers still start.
+	 */
+	async #treeFor(
+		host: { readonly log: HostLog[] },
+		workspace: string | undefined,
+		whose: string,
+		read:
+			| (() => Promise<{
+					readonly settings: SettingsTree;
+					readonly problems: readonly SettingsProblem[];
+			  }>)
+			| undefined,
+	): Promise<SettingsTree> {
+		if (read === undefined) return {};
+		const lastKey = workspace ?? "";
+		try {
+			const { settings, problems } = await read();
+			for (const problem of problems)
+				keep(host.log, {
+					level: "warn",
+					text: `the settings: ${settingsProblemText(problem)}`,
+				});
+			this.#lastTrees.set(lastKey, settings);
+			if (this.#unread.delete(lastKey))
+				this.#ports.settingsUnread(workspace, undefined);
+			this.#tellBroker(workspace, settings);
+			return settings;
+		} catch (failure: unknown) {
+			const last = this.#lastTrees.get(lastKey);
+			const line = `the settings of ${whose} could not be read, so its servers start with ${last === undefined ? "none" : "what they last were"}: ${text(failure)}`;
+			this.#ports.log(line);
+			keep(host.log, { level: "warn", text: line });
+			// A Workspace closed meanwhile has nobody to tell.
+			if (workspace === undefined || this.#workspaces.has(workspace)) {
+				this.#unread.add(lastKey);
+				this.#ports.settingsUnread(workspace, line);
+			}
+			return last ?? {};
+		}
+	}
+
+	/** What `#treeFor` last read, by Workspace (`""`: the UI host's). */
+	readonly #lastTrees = new Map<string, SettingsTree>();
+	/** Whose settings `settingsUnread` says now could not be read, by the same key. */
+	readonly #unread = new Set<string>();
 
 	/** Main's end of a host's control port: its hello, its log, its configuration. */
 	#controlPeer(
@@ -1159,7 +1872,11 @@ export class ExtensionHosts {
 		port: MeshPort,
 		name: string,
 		configuration: () => HostConfiguration | Promise<HostConfiguration>,
+		program: (
+			asked: RpcMethods["host/program"]["params"],
+		) => Promise<string | null>,
 		hello: () => void,
+		otherBuild: (message: string) => void,
 	): RpcPeer {
 		const control = new RpcPeer(channelOfPort(port), {
 			name,
@@ -1168,18 +1885,63 @@ export class ExtensionHosts {
 				keep(host.log, { level: "warn", text: line });
 			},
 		});
+		// Its build is what it speaks: a host of another `host.js` (one
+		// rebuilt under a running DevHub, a file changed on its place) is
+		// told nothing, and goes down rather than being started again.
+		let ours: Promise<boolean> | undefined;
 		control.on("host/hello", (identity) => {
+			// Said once: a second hello does not undo what the first decided.
+			if (ours !== undefined) {
+				keep(host.log, { level: "warn", text: "said hello again; not heard" });
+				return;
+			}
 			keep(host.log, {
 				level: "info",
 				text: `hello from pid ${String(identity.pid)} on Node ${identity.node}`,
 			});
-			hello();
+			ours = this.#ports.hostDigest().then(
+				(want) => {
+					const got = (identity.digest as string | undefined) ?? "";
+					if (got === want) {
+						hello();
+						return true;
+					}
+					const message = `${name} runs a host.js other than this DevHub's (sha256 ${got === "" ? "none said" : `${got.slice(0, 16)}…`}, this DevHub's ${want.slice(0, 16)}…), so it is stopped and not started again: on this Mac, reopen DevHub (its host.js changed while it ran); on a host or in a container, remove extension-host/${want.slice(0, 16)} from its data folder so the next start delivers it again`;
+					keep(host.log, { level: "error", text: message });
+					otherBuild(message);
+					return false;
+				},
+				(failure: unknown) => {
+					const message = `${name} could not be held to this DevHub's host.js, so it is stopped: ${text(failure)}`;
+					keep(host.log, { level: "error", text: message });
+					otherBuild(message);
+					return false;
+				},
+			);
 		});
 		control.on("host/log", (line) => keep(host.log, line));
-		control.handle("host/configuration", configuration);
+		control.handle("host/configuration", async () => {
+			if (ours === undefined || !(await ours))
+				throw new Error(
+					"this host has not said it is this DevHub's build, so it is told nothing",
+				);
+			return configuration();
+		});
+		control.handle("host/program", async (asked) => {
+			if (ours === undefined || !(await ours))
+				throw new Error(
+					"this host has not said it is this DevHub's build, so it is told nothing",
+				);
+			return { refused: await program(asked) };
+		});
 		return control;
 	}
 }
+
+/** Where a Workspace host's programs are judged (`#frame`). */
+type Frame =
+	| { readonly folder: string; readonly where: "machine" | "toolchain" }
+	| { readonly folder: undefined; readonly unmounted: string };
 
 /** A Workspace whose places could not be had, as its page shows it. */
 function placingState(message: string): ExtensionHostStateWire {

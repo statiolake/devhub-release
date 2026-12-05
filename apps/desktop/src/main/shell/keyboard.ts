@@ -164,13 +164,13 @@ export interface ChordHost {
 	reopenInContainer(workspaceId: string): void;
 	/** `DevHub: Open Container Terminal`. */
 	openContainerTerminal(workspaceId: string): void;
-	/** Manage with Orchestrator / Stop Managing (`set_workspace_managed`). */
-	setWorkspaceManaged(workspaceId: string, managed: boolean): void;
+	/** Manage with Orchestrator (`set_workspace_managed`). */
+	manageWorkspace(workspaceId: string): void;
 	/**
 	 * The same for the selected Agent (`set_agent_managed`): the person
-	 * handing it to the orchestrator, which is told, or taking it back.
+	 * handing it to the orchestrator, which is told.
 	 */
-	setAgentManaged(agentId: string, managed: boolean): void;
+	manageAgent(agentId: string): void;
 	/** Put away whichever failure the window in front is showing. */
 	dismissAlert(): void;
 	/** Open or close the notice center, with the keyboard in it. */
@@ -393,11 +393,11 @@ function perform(
 		case "open-container-terminal":
 			host.openContainerTerminal(effect.workspaceId);
 			return;
-		case "set-workspace-managed":
-			host.setWorkspaceManaged(effect.workspaceId, effect.managed);
+		case "manage-workspace":
+			host.manageWorkspace(effect.workspaceId);
 			return;
-		case "set-agent-managed":
-			host.setAgentManaged(effect.agentId, effect.managed);
+		case "manage-agent":
+			host.manageAgent(effect.agentId);
 			return;
 		case "reopen-closed":
 			host.reopenClosed();

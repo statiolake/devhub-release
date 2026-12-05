@@ -15,8 +15,7 @@
  *    `event_prompt` template, so the orchestrator reads it as the person's
  *    own input. They are what the person did (`by_person`, `mode.ts`), and
  *    nothing holds them in any mode, off included. With no orchestrator
- *    running the answers wait for one, and so does an agent the person
- *    took back (`human.unmanage_agent`); a request is kept by the task store
+ *    running the answers wait for one; a request is kept by the task store
  *    (`#releaseRequests`); an agent handed over (`human.manage_agent`) is
  *    dropped — the next start's board says it (`no_task`);
  * 3. keeps the rest **pending** as action items, not a history: **one line
@@ -40,16 +39,12 @@
  *    The router's turn never does; the handlers' own limits are theirs
  *    (`forks.ts`). A delivery with nothing to carry is not sent.
  *
- * **States: said once, on their onset** (`STATE_TYPES`:
- * `gate.check`, `agent.untasked`). None is ever pending: what
- * stands is read off the invariant at each delivery (`standing`), and a
- * subject's line goes when its **edge** moves (`edgeKey`,
- * `InvariantWatch.edge`): it enters the state, it changes for real (a
- * reason that was not there, a new failing head, more unresolved threads),
- * or the ladder retries it once. Nothing is re-sent on a clock but
- * `gate.check` (`GATE_CHECK_EVERY_MS`, on the clock's slots). Every
- * subject that enters is said at least once: one held by off or the line
- * cap stays due until it goes.
+ * **States** (`STATE_TYPES`: `gate.check`, `agent.untasked`) are rows of
+ * the ledger (`model/standing.ts`): the loop dispatches one as any event
+ * when its row is due — a subject entering the state, or a gate's check
+ * on its next slot (`GATE_CHECK_EVERY_MS`, on the clock's slots) — and the
+ * line carries the rows it says (`StateEvent.conditions`), so it goes
+ * stale when they no longer stand. Nothing here keeps what was said.
  *
  * **One event, one fork.** Each line goes to a fork of its own (`#send`,
  * `forks.ts`): nothing it reads refers to another line, and none assumes
@@ -66,7 +61,7 @@
  * The timers are off too: a
  * `timer.elapsed` that comes while off is dropped
  * (`dropped`, reason `off`), never sent later. `resume` sends at once
- * everything held — pending and standing — each line on its own. The sources start again alongside:
+ * everything held, each line on its own. The sources start again alongside:
  * what their catch-up finds goes with the next delivery.
  *
  * A template that invokes a skill (`/make-progress {EVENT}`) invokes it
@@ -80,7 +75,8 @@
  * With no orchestrator assigned there is nobody to tell, and an
  * event is dropped (and kept in the log as dropped): the next start's `devhub.init`
  * sends it to the board anyway. The person's answers are not: they wait
- * until one runs (and a request is kept by `requests.ts` for the same).
+ * until one runs (and a request is kept on its task for the same:
+ * `OrchestratorService.#releaseRequests`).
  *
  * Every event, whatever came of it, is kept in a short log (`log`) for
  * `devhub --tell orchestrator events`.
@@ -90,7 +86,9 @@
  */
 
 import { injected } from "../../model/injectedTexts.js";
+import type { Condition } from "../../model/standing.js";
 import { withGrant } from "../../model/orchestratorPermissions.js";
+import { subjectKey, taskSubject } from "../../model/subject.js";
 import { goesWhileOff, onTime, type OrchestratorMode } from "./mode.js";
 import {
 	EVENT_JSON_PLACEHOLDER,
@@ -202,17 +200,10 @@ export type OrchestratorEvent =
 	 * the orchestrator adopts it — binds it to a task, or makes one — and
 	 * decides its next step. Its own message, at once (`humanMessages`).
 	 */
-	| AgentHandover<"human.manage_agent">
-	/**
-	 * The person took an agent back from the orchestrator (Stop Managing):
-	 * it is theirs again — not to be sent to or resumed, its task binding
-	 * undone. Its own message, at once; while off, or with no orchestrator,
-	 * it waits for one.
-	 */
-	| AgentHandover<"human.unmanage_agent">
+	| AgentHandover
 	/**
 	 * A state (`STATE_TYPES`): a condition that holds about a subject, said
-	 * once, on its onset (and again only on a real change: `InvariantWatch`).
+	 * while its rows of the ledger are due (`StateEvent.conditions`).
 	 */
 	| StateEvent
 	/**
@@ -280,6 +271,11 @@ export type OrchestratorEvent =
 			readonly type: "task.notice";
 			readonly task: EventTask;
 			readonly text: string;
+			/**
+			 * The notices its text gives, by kind and marks: it needs attention
+			 * only while every one of them still stands (`relevant`).
+			 */
+			readonly conditions: readonly Condition[];
 	  }
 	/**
 	 * A member's escalation for the leader's screening turn
@@ -287,7 +283,27 @@ export type OrchestratorEvent =
 	 * task's leader work like any other, and naming the escalation it judges.
 	 */
 	| ScreeningEvent
-	| { readonly type: `custom.${string}`; readonly text: string };
+	/**
+	 * A member's question for a leader turn of its own
+	 * (`custom.member_question`): about its task, so the turn is that
+	 * task's leader work like any other.
+	 */
+	| QuestionEvent
+	| {
+			readonly type: `custom.${string}`;
+			readonly text: string;
+			/** The rows of the ledger it says, if a rule of DevHub's says it. */
+			readonly conditions?: readonly Condition[];
+	  };
+
+/** The line a member's question goes to its leader by (`QUESTION_EVENT`). */
+export interface QuestionEvent {
+	readonly type: typeof QUESTION_EVENT;
+	readonly task: EventTask;
+	readonly text: string;
+	/** Its row of the ledger (`question`). */
+	readonly conditions: readonly Condition[];
+}
 
 /** The line a member's escalation is screened through (`SCREENING_EVENT`). */
 export interface ScreeningEvent {
@@ -295,17 +311,27 @@ export interface ScreeningEvent {
 	readonly task: EventTask;
 	readonly escalationId: number;
 	readonly text: string;
+	/** Its row of the ledger (`screening`). */
+	readonly conditions: readonly Condition[];
 }
 
 /**
- * An agent the person handed to the orchestrator or took back
- * (`human.manage_agent`, `human.unmanage_agent`): who it is and where, and what it was
- * doing — enough to adopt it, or let go of it, without a call first.
+ * The rows of the ledger a line says (`docs/orchestrator.md`, "The
+ * ledger"): counted as said when it is handed to the leader
+ * (`EventDelivery.delivered`), never before; none for a line no rule of
+ * DevHub's says.
  */
-export interface AgentHandover<
-	T extends "human.manage_agent" | "human.unmanage_agent",
-> {
-	readonly type: T;
+export function conditionsOf(event: OrchestratorEvent): readonly Condition[] {
+	return "conditions" in event ? (event.conditions ?? []) : [];
+}
+
+/**
+ * An agent the person handed to the orchestrator (`human.manage_agent`):
+ * who it is and where, and what it was doing — enough to adopt it without
+ * a call first.
+ */
+export interface AgentHandover {
+	readonly type: "human.manage_agent";
 	readonly agent: EventAgent;
 	/** Its Workspace as `ws=` names it (`workspaceToken`). */
 	readonly ws: string;
@@ -319,18 +345,9 @@ export interface AgentHandover<
 	readonly request?: string;
 }
 
-/** `human.manage_agent` or `human.unmanage_agent`. */
-export type AgentHandoverEvent =
-	| AgentHandover<"human.manage_agent">
-	| AgentHandover<"human.unmanage_agent">;
-
-/** The person handed an agent over, or took it back. */
-export function isHandover(
-	event: OrchestratorEvent,
-): event is AgentHandoverEvent {
-	return (
-		event.type === "human.manage_agent" || event.type === "human.unmanage_agent"
-	);
+/** The person handed an agent over. */
+export function isHandover(event: OrchestratorEvent): event is AgentHandover {
+	return event.type === "human.manage_agent";
 }
 
 /**
@@ -340,10 +357,9 @@ export function isHandover(
  * - **events (通知)** — said once: a discrete fact (the person's acts,
  *   `devhub.init`, a settings timer, `custom.*`), or the plan as a whole in
  *   `timer.review_plan`, the half-hourly re-plan;
- * - **states (状態)** — a checkable condition: said once, on its onset, and
- *   again only on a real change of it (`InvariantWatch`: a reason that was
- *   not there, a new failing head, more unresolved threads). Never re-sent
- *   on a clock — `gate.check` keeps its own slots;
+ * - **states (状態)** — a checkable condition, a row of the ledger: said
+ *   once while it holds, and again only when it settles and comes back.
+ *   Never re-sent on a clock — `gate.check` keeps its own slots;
  *
  * A task nobody moves is not a state line: the loop (`OrchestratorService.#pass`)
  * nags its member or asks the leader for one, and delivers what its member
@@ -377,10 +393,10 @@ export interface StateEvent {
 	 */
 	readonly lines?: readonly string[];
 	/**
-	 * How long it holds before it is said again; absent: never
-	 * (`gate.check`: `GATE_CHECK_EVERY_MS`, its own slots).
+	 * The rows of the ledger it says (`agent_untasked`, a `gate_check` per
+	 * gate): it needs attention while every one of them stands.
 	 */
-	readonly resendMs?: number;
+	readonly conditions: readonly Condition[];
 }
 
 export function isState(event: OrchestratorEvent): event is StateEvent {
@@ -411,19 +427,11 @@ export interface Breach {
 	};
 	/**
 	 * What it is about and what to do, as its line says it — whole, on its
-	 * own; not part of its edge (a detail moving is not said again).
+	 * own; not part of its marks (a detail moving is not said again).
 	 */
 	readonly detail?: string;
 	/** What made it hold, told on the line that says it started. */
 	readonly onset?: string;
-	/**
-	 * What its edge is made of (`InvariantWatch`): one token per thing that
-	 * holds (`ci_failing pr=acme/app#9@abc123`), and a count where more is
-	 * new (`unresolved_comments pr=…` → 3). A token that was not there, or a
-	 * count that grew, is a real change and said again; one that drops out
-	 * and comes back too. Absent: the clause alone.
-	 */
-	readonly marks?: Readonly<Record<string, number>>;
 }
 
 /** A breach in a word, as the board and `status` show it: its clause (`untasked`). */
@@ -473,7 +481,6 @@ export const EVENT_TYPES = [
 	"human.answered",
 	"human.new_request",
 	"human.manage_agent",
-	"human.unmanage_agent",
 	"timer.elapsed",
 	"custom.*",
 	"timer.review_plan",
@@ -497,11 +504,11 @@ export type HumanInputEvent =
 				type: "human.answered" | "human.new_request";
 			}
 	  >
-	| AgentHandoverEvent;
+	| AgentHandover;
 
 /**
  * The person's own words (sent as they typed them), or their own act — an
- * agent handed over or taken back: sent at once, as a message of its own.
+ * agent handed over: sent at once, as a message of its own.
  */
 export function isHumanInput(
 	event: OrchestratorEvent,
@@ -524,12 +531,11 @@ export function isAnswer(event: OrchestratorEvent): boolean {
 
 /**
  * What waits for an orchestrator to start when there is none: the person's
- * answers, and an agent taken back from it — which must reach it before it
- * resumes that agent. An agent handed over does not wait: the next start's
- * board says it (`no_task`).
+ * answers. An agent handed over does not wait: the next start's board says
+ * it (`no_task`).
  */
 export function waitsForOrchestrator(event: OrchestratorEvent): boolean {
-	return isAnswer(event) || event.type === "human.unmanage_agent";
+	return isAnswer(event);
 }
 
 /**
@@ -718,17 +724,13 @@ function linePartsOf(event: OrchestratorEvent, _now: number): LineParts {
 		case "task.notice":
 			return { head: [taskToken(event.task)], summary: event.text };
 		case "human.manage_agent":
-		case "human.unmanage_agent":
 			return {
 				head: [
 					agentToken(event.agent),
 					`ws=${event.ws}`,
 					...(event.task === undefined ? [] : [taskToken(event.task)]),
 				],
-				summary:
-					event.type === "human.manage_agent"
-						? "マスターが管理下に移しました"
-						: "マスターが管理から外しました",
+				summary: "マスターが管理下に移しました",
 			};
 		default:
 			// DevHub's own lines are read whole (their instructions and
@@ -778,6 +780,14 @@ export function isScreening(event: OrchestratorEvent): event is ScreeningEvent {
 	return event.type === SCREENING_EVENT && "escalationId" in event;
 }
 
+/** The line a member's question goes to its leader by (`QuestionEvent`). */
+export const QUESTION_EVENT = "custom.member_question";
+
+/** Whether `event` is a member's question to its leader (`QuestionEvent`). */
+export function isQuestion(event: OrchestratorEvent): event is QuestionEvent {
+	return event.type === QUESTION_EVENT && "task" in event;
+}
+
 /** The escalation a screening line is about. */
 export function screeningIdOf(event: OrchestratorEvent): number | undefined {
 	return isScreening(event) ? event.escalationId : undefined;
@@ -797,6 +807,7 @@ const DEVHUB_CUSTOM: ReadonlySet<string> = new Set([
 	"custom.member_question",
 	"custom.gate_removed",
 	"custom.workflow_reset",
+	"custom.links_changed",
 ]);
 
 /** What every answer adds: the decision may settle the other open questions too. */
@@ -854,11 +865,11 @@ export function humanMessage(
 }
 
 /**
- * The message an agent handed over (`human.manage_agent`) or taken back
- * (`human.unmanage_agent`) goes as: who and where it is, its link, what it was
- * doing, and what the orchestrator does now.
+ * The message an agent handed over (`human.manage_agent`) goes as: who and
+ * where it is, its link, what it was doing, and what the orchestrator does
+ * now.
  */
-export function handoverMessage(event: AgentHandoverEvent): string {
+export function handoverMessage(event: AgentHandover): string {
 	const agent = shortId(event.agent.id);
 	const where = [
 		...(event.agent.name === undefined ? [] : [excerpt(event.agent.name, 40)]),
@@ -875,25 +886,14 @@ export function handoverMessage(event: AgentHandoverEvent): string {
 		event.task === undefined
 			? undefined
 			: `${taskToken(event.task)} に紐づいています`;
-	if (event.type === "human.manage_agent") {
-		const adopt =
-			event.task === undefined
-				? `引き取ってください: 中身を devhub --tell agent read ${agent} で確かめ、合う開いたタスクがあれば devhub --tell task bind <タスク> ${agent}、なければ devhub --tell task new --title … で作って task bind ${agent} し、次の一手を決める。`
-				: `引き取ってください: 中身を devhub --tell agent read ${agent} で確かめ、そのタスクのまま進めるか (合わなければ別のタスクに task bind し直す)、次の一手を決める。`;
-		return [
-			`マスターが${who} をあなたの管理下に移しました。${link}`,
-			`状態: ${event.status}。${request}。${task ?? "どのタスクにも紐づいていません"}。`,
-			adopt,
-		].join("\n");
-	}
-	const release =
+	const adopt =
 		event.task === undefined
-			? "このエージェントにはもう送らず、再開もしないでください。追うのをやめるだけです。"
-			: `このエージェントにはもう送らず、再開もしないでください。devhub --tell task unbind ${String(event.task.id)} ${agent} で外し、そのタスクは続けるか (別のエージェントで)、計画を変えるか、終わっていれば task done かを決める。`;
+			? `引き取ってください: 中身を devhub --tell agent read ${agent} で確かめ、合う開いたタスクがあれば devhub --tell task bind <タスク> ${agent}、なければ devhub --tell task new --title … で作って task bind ${agent} し、次の一手を決める。`
+			: `引き取ってください: 中身を devhub --tell agent read ${agent} で確かめ、そのタスクのまま進めるか (合わなければ別のタスクに task bind し直す)、次の一手を決める。`;
 	return [
-		`マスターが${who} をあなたの管理から外しました。マスターが自分で進めます。${link}`,
-		`状態: ${event.status}。${task ?? "どのタスクにも紐づいていません"}。`,
-		release,
+		`マスターが${who} をあなたの管理下に移しました。${link}`,
+		`状態: ${event.status}。${request}。${task ?? "どのタスクにも紐づいていません"}。`,
+		adopt,
 	].join("\n");
 }
 
@@ -963,24 +963,24 @@ export function subjectOf(event: OrchestratorEvent): string {
 		case "human.answered":
 		case "human.new_request":
 		case "task.notice":
-			return `task ${String(event.task.id)}`;
+			return taskSubject(event.task.id);
 		case "human.manage_agent":
-		case "human.unmanage_agent":
-			return `agent ${event.agent.id}`;
+			return subjectKey({ kind: "agent", id: event.agent.id });
 		case "timer.review_plan":
 			return "plan review";
 		case "gate.check":
 		case "agent.untasked":
 			return event.subject.kind === "agent"
-				? `agent ${event.subject.agent.id}`
+				? subjectKey({ kind: "agent", id: event.subject.agent.id })
 				: event.subject.kind === "plan"
 					? `plan ${event.subject.key}`
-					: `item ${prKey(event.subject.item)}`;
+					: subjectKey({ kind: "item", key: prKey(event.subject.item) });
 		case "timer.elapsed":
 			return `timer ${event.name}`;
 		default:
-			// A screening is its escalation's task's: one leader turn at a time.
-			if (isScreening(event)) return `task ${String(event.task.id)}`;
+			// A screening, a member's question: its task's, one leader turn at a time.
+			if (isScreening(event) || isQuestion(event))
+				return taskSubject(event.task.id);
 			return `${event.type} ${event.text}`;
 	}
 }
@@ -1010,8 +1010,6 @@ export type EventFate =
 	| "coalesced"
 	/** No longer needed attention when it would have gone (`reason`). */
 	| "dropped-stale"
-	/** Beyond a delivery's cap: counted in its last line, not sent. */
-	| "overflow"
 	| "dropped";
 
 export interface EventLogEntry {
@@ -1031,6 +1029,12 @@ export const EVENT_LOG_SIZE = 200;
 /** The most lines one delivery carries; the rest are counted on a last line. */
 export const MAX_DELIVERY_LINES = 50;
 
+/**
+ * A send to the router (`EventDelivery.deliver`): settled when its CLI took
+ * the words (true) or never will (false); void when taken at once.
+ */
+export type RouterSend = void | Promise<boolean>;
+
 export interface EventDelivery {
 	/** The agent to tell, while one is assigned. */
 	readonly orchestrator: () => string | undefined;
@@ -1048,21 +1052,28 @@ export interface EventDelivery {
 	};
 	/**
 	 * Queue `text` for `agentId` as the person's message (held mid-turn),
-	 * with the person's pictures as its image blocks.
+	 * with the person's pictures as its image blocks. Settled when its CLI
+	 * took the words (true) or never will (false); nothing: taken at once.
 	 */
 	readonly deliver: (
 		agentId: string,
 		text: string,
 		pictures?: readonly string[],
-	) => void;
+	) => RouterSend;
 	/**
 	 * Offer one delivery — the message(s) `deliver` would queue for the
 	 * orchestrator `agentId`, and the events they carry — to a fork of its
 	 * session (`forks.ts`): true, a fork has it and nothing is queued for the
 	 * orchestrator; false, or absent, it is delivered as before.
 	 */
-	/** Events the router itself was sent (not forked), as they went. */
-	readonly routed?: (events: readonly OrchestratorEvent[]) => void;
+	/**
+	 * Events the router itself was sent (not forked), as they went, with
+	 * each of its sends (`deliver`'s).
+	 */
+	readonly routed?: (
+		events: readonly OrchestratorEvent[],
+		sends: readonly RouterSend[],
+	) => void;
 	readonly forward?: (
 		agentId: string,
 		texts: readonly string[],
@@ -1080,29 +1091,27 @@ export interface EventDelivery {
 	 */
 	readonly relevant?: (event: OrchestratorEvent) => boolean;
 	/**
+	 * An event handed over (`delivered`) was dropped as `dropped-stale`
+	 * from a fork's queue or hold before a leader took it up: what was
+	 * counted for it is given back. A line dropped before it was handed
+	 * over was never counted, and is not told here.
+	 */
+	readonly droppedStale?: (event: OrchestratorEvent) => void;
+	/**
 	 * The pause moved: the sources that cost something follow it. A resume
 	 * does not wait for them.
 	 */
 	readonly paused?: (paused: boolean) => void;
-	/**
-	 * A standing change line's edge as DevHub reads it — since when
-	 * its subject has needed action, and its clause (`InvariantWatch.edge`):
-	 * a line goes when this differs from what it was when the line last went.
-	 * Undefined, or absent: the clause alone.
-	 */
-	readonly edgeKey?: (event: OrchestratorEvent) => string | undefined;
 	/**
 	 * The mode, read where it is kept (`OrchestratorModeControl`): the
 	 * dispatcher keeps no copy. Absent: full (tests).
 	 */
 	readonly mode?: () => OrchestratorMode;
 	/**
-	 * What stands now besides what is pending, read just before a delivery:
-	 * the invariant's change lines (`InvariantWatch.due`). Only their
-	 * edges go (see "edges" above).
+	 * These events are handed over now (to the router, or a fork's pool):
+	 * told before they are sent, so a store write it makes and the pass it
+	 * sets off see them said, never pending and gone from the queue.
 	 */
-	readonly standing?: () => readonly OrchestratorEvent[];
-	/** These events have just gone out (queued for the orchestrator). */
 	readonly delivered?: (events: readonly OrchestratorEvent[]) => void;
 	/** The pause, or what is pending, changed. */
 	readonly changed?: () => void;
@@ -1128,11 +1137,6 @@ export class EventDispatcher {
 	readonly #log: EventLogEntry[] = [];
 	#seq = 0;
 	#timer: { cancel(): void } | undefined;
-	/** Each standing subject as its line last went: its edge, and when. */
-	readonly #said = new Map<
-		string,
-		{ readonly key: string; readonly at: number }
-	>();
 
 	constructor(private readonly delivery: EventDelivery) {
 		this.#was = this.#mode;
@@ -1175,22 +1179,6 @@ export class EventDispatcher {
 		];
 	}
 
-	/**
-	 * The event queue's part here, in the order it goes: the held events
-	 * (`held`), then each standing line that is due and not yet said — a
-	 * task that entered 放置 is 確認中 from that instant.
-	 */
-	queued(): readonly OrchestratorEvent[] {
-		const held = this.held();
-		const subjects = new Set(held.map(subjectOf));
-		return [
-			...held,
-			...this.#due(this.#standing(), this.#now()).filter(
-				(event) => !subjects.has(subjectOf(event)),
-			),
-		];
-	}
-
 	/** The last `last` events, oldest first, whatever came of them. */
 	recent(last: number): readonly EventLogEntry[] {
 		return this.#log.slice(Math.max(0, this.#log.length - last));
@@ -1199,6 +1187,21 @@ export class EventDispatcher {
 	/** What `{EVENT}` would hold for `event` now. */
 	line(event: OrchestratorEvent): string {
 		return eventLine(event, this.#now());
+	}
+
+	/**
+	 * Whether a dispatch of `event` now would be taken: someone to tell it
+	 * to, and the person's `[orchestrator] events` patterns let it through.
+	 * Read only. A rule of DevHub's that says a row of the ledger asks
+	 * first, so a line it cannot say is not dispatched (and logged as
+	 * dropped or filtered) again on every pass; the row stays due, and is
+	 * said once it can be.
+	 */
+	takes(event: OrchestratorEvent): boolean {
+		return (
+			this.delivery.orchestrator() !== undefined &&
+			eventAllowed(event.type, this.delivery.settings().events)
+		);
 	}
 
 	dispatch(event: OrchestratorEvent): EventLogEntry {
@@ -1212,8 +1215,7 @@ export class EventDispatcher {
 		if (this.#log.length > EVENT_LOG_SIZE)
 			this.#log.splice(0, this.#log.length - EVENT_LOG_SIZE);
 		const orchestrator = this.delivery.orchestrator();
-		// An answer (or an agent taken back) waits for an orchestrator to
-		// start; the rest has nobody.
+		// An answer waits for an orchestrator to start; the rest has nobody.
 		if (orchestrator === undefined && !waitsForOrchestrator(event)) {
 			entry.fate = "dropped";
 			this.delivery.log?.(
@@ -1290,22 +1292,20 @@ export class EventDispatcher {
 		const now = this.#now();
 		const entry = line.entry;
 		if (this.delivery.relevant?.(entry.event) === false) {
-			entry.fate = "dropped-stale";
-			entry.reason = "no longer needs attention";
-			entry.settledAt = now;
+			this.#stale1(entry, now);
 			return;
 		}
 		const settings = this.delivery.settings();
 		const text = eventsMessage([entry.event], settings, now, {});
-		// A fork's context is not the orchestrator's: the skill is not
-		// invoked in the orchestrator's by it.
-		if (this.delivery.forward?.(agentId, [text], [entry.event]) !== true) {
-			this.delivery.deliver(agentId, text);
-			this.delivery.routed?.([entry.event]);
-		}
 		entry.fate = "delivered";
 		entry.settledAt = now;
 		this.delivery.delivered?.([entry.event]);
+		// A fork's context is not the orchestrator's: the skill is not
+		// invoked in the orchestrator's by it.
+		if (this.delivery.forward?.(agentId, [text], [entry.event]) !== true) {
+			const send = this.delivery.deliver(agentId, text);
+			this.delivery.routed?.([entry.event], [send]);
+		}
 	}
 
 	/** The person's words, now, as messages of their own. */
@@ -1314,21 +1314,22 @@ export class EventDispatcher {
 		if (!isHumanInput(event)) return;
 		const messages = humanDeliveries(event);
 		const texts = messages.map((one) => one.text);
-		if (this.delivery.forward?.(agentId, texts, [event]) !== true) {
-			for (const one of messages)
-				this.delivery.deliver(agentId, one.text, one.pictures);
-			this.delivery.routed?.([event]);
-		}
 		entry.fate = "delivered";
 		entry.settledAt = this.#now();
 		this.delivery.delivered?.([event]);
+		if (this.delivery.forward?.(agentId, texts, [event]) !== true) {
+			const sends = messages.map((one) =>
+				this.delivery.deliver(agentId, one.text, one.pictures),
+			);
+			this.delivery.routed?.([event], sends);
+		}
 	}
 
 	/**
 	 * The mode moved (`OrchestratorModeControl`). Into off: hold everything
 	 * but the person's answers, and drop the timers as they fire. Out of
 	 * off: stop holding, and deliver at once — the person's held words, then
-	 * what is pending and the change edges not yet told: the person asked
+	 * what is pending: the person asked
 	 * for them. Between full and saving: what waits is looked at again now.
 	 * How many lines went out.
 	 */
@@ -1352,9 +1353,9 @@ export class EventDispatcher {
 		this.delivery.paused?.(false);
 		const count = this.#lines.length + this.#human.length;
 		this.#releaseHuman();
-		const standing = this.#flush();
+		this.#flush();
 		this.delivery.changed?.();
-		return count - this.#lines.length - this.#human.length + standing;
+		return count - this.#lines.length - this.#human.length;
 	}
 
 	/**
@@ -1381,13 +1382,13 @@ export class EventDispatcher {
 		else {
 			const settings = this.delivery.settings();
 			const text = eventsMessage([event], settings, entry.at, {});
-			if (this.delivery.forward?.(orchestrator, [text], [event]) !== true) {
-				this.delivery.deliver(orchestrator, text);
-				this.delivery.routed?.([event]);
-			}
 			entry.fate = "delivered";
 			entry.settledAt = entry.at;
 			this.delivery.delivered?.([event]);
+			if (this.delivery.forward?.(orchestrator, [text], [event]) !== true) {
+				const send = this.delivery.deliver(orchestrator, text);
+				this.delivery.routed?.([event], [send]);
+			}
 		}
 		this.delivery.changed?.();
 		return true;
@@ -1403,16 +1404,6 @@ export class EventDispatcher {
 		let sent = 0;
 		for (const entry of [...this.#human]) {
 			this.#human.splice(this.#human.indexOf(entry), 1);
-			// An agent taken back, then handed over again while it waited.
-			if (
-				isHandover(entry.event) &&
-				this.delivery.relevant?.(entry.event) === false
-			) {
-				entry.fate = "dropped-stale";
-				entry.reason = "no longer needs attention";
-				entry.settledAt = this.#now();
-				continue;
-			}
 			this.#sendHuman(agentId, entry);
 			sent += 1;
 		}
@@ -1429,153 +1420,37 @@ export class EventDispatcher {
 	/** Drop what no longer needs attention. */
 	#dropStale(now: number): void {
 		for (const line of this.#stale()) {
-			line.entry.fate = "dropped-stale";
-			line.entry.reason = "no longer needs attention";
-			line.entry.settledAt = now;
+			this.#stale1(line.entry, now);
 			this.#lines.splice(this.#lines.indexOf(line), 1);
 		}
 	}
 
-	/** A standing line's edge: since when, and its clause. */
-	#edgeOf(event: OrchestratorEvent): string {
-		const key = this.delivery.edgeKey?.(event);
-		if (key !== undefined) return key;
-		return isState(event) ? breachWords(event.breach) : "";
-	}
-
-	/** How long `event` stands before it is said again; undefined: never. */
-	#resendMs(event: StateEvent): number | undefined {
-		// No re-sends (they cost tokens): a state is said once, on its
-		// onset. Only a line that carries its own cadence (`gate.check`: the
-		// checks due on the clock's slots) is said again.
-		return event.resendMs;
+	/** One pending entry dropped as no longer needing attention. */
+	#stale1(entry: EventLogEntry, now: number): void {
+		entry.fate = "dropped-stale";
+		entry.reason = "no longer needs attention";
+		entry.settledAt = now;
 	}
 
 	/**
-	 * The standing lines that are due now (`standing`: all of them): each
-	 * edge — new, or changed for real — and each that has stood its own
-	 * cadence (`resendMs`: `gate.check` only) since it was last said. One per subject, however many
-	 * re-sends fell due while it was held. Reads, changes nothing.
+	 * Deliver what is pending, if the orchestrator can take it now. Called
+	 * on every projection (its status moved) and by the retry timer.
 	 */
-	#due(
-		standing: readonly OrchestratorEvent[],
-		now: number,
-	): readonly OrchestratorEvent[] {
-		return standing.flatMap((event): OrchestratorEvent[] => {
-			if (!isState(event)) return [];
-			const said = this.#said.get(subjectOf(event));
-			if (said === undefined || said.key !== this.#edgeOf(event))
-				return [event];
-			const again = this.#resendMs(event);
-			if (again === undefined || now - said.at < again) return [];
-			// A re-send is the plain state: its onset was told when it began.
-			const { onset: _onset, ...breach } = event.breach;
-			return [{ ...event, breach }];
-		});
+	flush(): void {
+		this.#flush();
 	}
 
-	/**
-	 * The periodic sweep's enqueue (`docs/orchestrator.md`, "The loop"):
-	 * each event goes into the queue as a line of its own, unless a line of
-	 * its subject already waits there (the queue merges per subject anyway).
-	 * Its edge counts as said, so the standing line is not sent twice. The
-	 * mode is the queue's to apply (off holds the line);
-	 * nothing here thins it. How many went in.
-	 */
-	enqueue(events: readonly OrchestratorEvent[]): number {
-		let added = 0;
-		for (const event of events) {
-			const subject = subjectOf(event);
-			if (this.#lines.some((line) => line.subject === subject)) continue;
-			this.#markSaid([event], this.#now());
-			const entry = this.dispatch(event);
-			if (
-				entry.fate !== "dropped" &&
-				entry.fate !== "filtered" &&
-				entry.fate !== "dropped-stale"
-			)
-				added += 1;
-		}
-		return added;
-	}
-
-	/** The standing lines that went: each edge is told, and when. */
-	#markSaid(events: readonly OrchestratorEvent[], now: number): void {
-		for (const event of events)
-			if (isState(event))
-				this.#said.set(subjectOf(event), { key: this.#edgeOf(event), at: now });
-	}
-
-	/**
-	 * Wake when the next re-send is due, if one is and nothing else will
-	 * look sooner (a projection, the retry timer).
-	 */
-	#armResend(standing: readonly OrchestratorEvent[], now: number): void {
-		let next: number | undefined;
-		for (const event of standing) {
-			if (!isState(event)) continue;
-			const said = this.#said.get(subjectOf(event));
-			const again = this.#resendMs(event);
-			if (said === undefined || again === undefined) continue;
-			if (said.key !== this.#edgeOf(event)) continue;
-			const at = said.at + again;
-			if (next === undefined || at < next) next = at;
-		}
-		if (next !== undefined) this.#retry(Math.max(1_000, next - now));
-	}
-
-	/** Forget what was said of a subject that no longer stands. */
-	#forgetSettled(standing: readonly OrchestratorEvent[]): void {
-		const now = new Set(standing.map(subjectOf));
-		for (const subject of [...this.#said.keys()])
-			if (!now.has(subject)) this.#said.delete(subject);
-	}
-
-	/** The change lines a delivery now would carry. */
-	#standing(): readonly OrchestratorEvent[] {
-		const events = this.delivery.settings().events;
-		return (this.delivery.standing?.() ?? []).filter((event) =>
-			eventAllowed(event.type, events),
-		);
-	}
-
-	/** Each standing line as a log entry: it went out with this delivery. */
-	#logged(event: OrchestratorEvent, now: number): PendingLine {
-		const entry: EventLogEntry = {
-			seq: ++this.#seq,
-			at: now,
-			event,
-			fate: "pending",
-		};
-		this.#log.push(entry);
-		if (this.#log.length > EVENT_LOG_SIZE)
-			this.#log.splice(0, this.#log.length - EVENT_LOG_SIZE);
-		return { subject: subjectOf(event), entry };
-	}
-
-	/**
-	 * Deliver what is pending, and the invariant's standing lines, if the
-	 * orchestrator can take them now. Called on every projection (its
-	 * status moved) and by the retry timer. How many standing lines went.
-	 */
-	flush(): number {
-		return this.#flush();
-	}
-
-	#flush(): number {
+	#flush(): void {
 		this.#timer?.cancel();
 		this.#timer = undefined;
 		const released = this.#human.length > 0 ? this.#releaseHuman() : 0;
 		// Off holds everything but a pinned task's lines.
 		if (
 			this.paused &&
-			!this.#lines.some((line) => this.#modeOf(line.entry.event) !== "off") &&
-			!this.#due(this.#standing(), this.#now()).some(
-				(event) => this.#modeOf(event) !== "off",
-			)
+			!this.#lines.some((line) => this.#modeOf(line.entry.event) !== "off")
 		) {
 			if (released > 0) this.delivery.changed?.();
-			return 0;
+			return;
 		}
 		const agentId = this.delivery.orchestrator();
 		if (agentId === undefined) {
@@ -1583,40 +1458,26 @@ export class EventDispatcher {
 			const gone = this.#lines.filter(
 				(line) => this.#modeOf(line.entry.event) !== "off",
 			);
-			if (gone.length === 0) return 0;
+			if (gone.length === 0) return;
 			for (const line of gone) {
 				this.#lines.splice(this.#lines.indexOf(line), 1);
 				line.entry.fate = "dropped";
 			}
 			this.delivery.changed?.();
-			return 0;
+			return;
 		}
-		const standingNow = this.#standing();
-		this.#forgetSettled(standingNow);
+		if (this.#lines.length === 0) return;
 		const now = this.#now();
-		if (this.#lines.length === 0 && this.#due(standingNow, now).length === 0) {
-			this.#armResend(standingNow, now);
-			return 0;
-		}
 		this.#dropStale(now);
-		const all = this.#standing();
 		// What goes now: each line in its own mode (`#modeOf`) — off holds it.
-		const standing = this.#due(all, now).filter(
-			(event) => this.#modeOf(event) !== "off",
-		);
-		const going = this.#lines.filter(
+		const lines = this.#lines.filter(
 			(line) => this.#modeOf(line.entry.event) !== "off",
 		);
-		if (going.length === 0 && standing.length === 0) {
+		if (lines.length === 0) {
 			this.delivery.changed?.();
-			this.#armResend(all, now);
-			return 0;
+			return;
 		}
-		for (const line of going) this.#lines.splice(this.#lines.indexOf(line), 1);
-		const lines = [
-			...going,
-			...standing.map((event) => this.#logged(event, now)),
-		];
+		for (const line of lines) this.#lines.splice(this.#lines.indexOf(line), 1);
 		const settings = this.delivery.settings();
 		const plan = composeDelivery(
 			[],
@@ -1626,34 +1487,17 @@ export class EventDispatcher {
 		);
 		const sent = lines.slice(0, plan.events.length);
 		const over = lines.slice(plan.events.length);
-		this.#send(agentId, plan);
+		// Past the line cap: the rest go back where they were, at the next
+		// look, never lost — queued still while these are handed over.
+		this.#lines.unshift(...over);
 		for (const line of sent) {
 			line.entry.fate = "delivered";
 			line.entry.settledAt = now;
 		}
-		// Past the line cap: the rest go at the next look, never lost. A
-		// pending line goes back where it was; a standing one is still due.
-		const back = over.filter((line) => going.includes(line));
-		this.#lines.unshift(...back);
-		for (const line of over) {
-			if (back.includes(line)) continue;
-			line.entry.fate = "overflow";
-			line.entry.settledAt = now;
-		}
-		this.#markSaid(
-			sent.map((line) => line.entry.event),
-			now,
-		);
 		this.delivery.delivered?.(sent.map((line) => line.entry.event));
+		this.#send(agentId, plan);
 		this.delivery.changed?.();
-		// Edges past the line cap are still due: they go with the next look.
-		if (
-			back.length > 0 ||
-			this.#due(all, now).some((event) => this.#modeOf(event) === "full")
-		)
-			this.#retry(0);
-		else this.#armResend(all, now);
-		return standing.length;
+		if (over.length > 0) this.#retry(0);
 	}
 
 	/**
@@ -1674,8 +1518,8 @@ export class EventDispatcher {
 				forked = true;
 				return;
 			}
-			this.delivery.deliver(agentId, text);
-			this.delivery.routed?.([event]);
+			const send = this.delivery.deliver(agentId, text);
+			this.delivery.routed?.([event], [send]);
 		});
 		return forked;
 	}
@@ -1741,23 +1585,23 @@ export class EventDispatcher {
 				entry.fate = "dropped-stale";
 				entry.settledAt = now;
 			}
+		for (const event of events) this.delivery.droppedStale?.(event);
 		this.delivery.changed?.();
 	}
 
 	/**
 	 * What the next delivery would send if it went now, and when it will go:
 	 * the person's held words, each its own message, then each line as its
-	 * own message — what is pending (the stale left out) and the standing
-	 * lines — composed as a
+	 * own message — what is pending, the stale left out — composed as a
 	 * delivery composes it (`composeDelivery`). Nothing is marked, logged,
 	 * scheduled or changed.
 	 */
 	preview(): DeliveryPreview {
 		const now = this.#now();
 		const stale = new Set(this.#stale());
-		const live = this.#lines.filter((line) => !stale.has(line));
-		const due = this.#due(this.#standing(), now);
-		const going = [...live.map((line) => line.entry.event), ...due];
+		const going = this.#lines
+			.filter((line) => !stale.has(line))
+			.map((line) => line.entry.event);
 		const plan = composeDelivery(
 			this.#human.flatMap((entry) =>
 				isHumanInput(entry.event) ? [entry.event] : [],
@@ -1836,7 +1680,7 @@ export interface DeliveryPreview extends DeliveryPlan {
 
 /**
  * What one delivery sends, composed: `human` (the person's words) as their
- * messages, then `lines` — pending and standing, in that order — each as a
+ * messages, then `lines` — what is pending — each as a
  * message of its own, cut at `MAX_DELIVERY_LINES`. Pure: a delivery and the preview
  * both compose with it.
  */

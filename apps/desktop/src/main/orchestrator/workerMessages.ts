@@ -145,7 +145,7 @@ export function nagMessage(
 	);
 }
 
-/** The task's events, to its member, in one message (`Task.events`). */
+/** The task's rows of the ledger to its member, in one message (`deliver`). */
 export function eventsMessage(
 	task: { readonly id: number; readonly title: string },
 	events: readonly { readonly text: string }[],

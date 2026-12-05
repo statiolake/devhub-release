@@ -14,7 +14,7 @@
 import type { GitHubApiWire } from "../ipc/contract.js";
 import { CLAUDE_EFFORTS } from "./cliDefaults.js";
 import { apiLimited, rateVerdict } from "./githubBudget.js";
-import { isSlug } from "./domain.js";
+import { isSlug, ORCHESTRATOR_LAUNCH_ID } from "./domain.js";
 import {
   DEFAULT_ORCHESTRATOR_PERMISSIONS,
   permissionProblem,
@@ -440,18 +440,23 @@ export const EVENT_JSON_PLACEHOLDER = "{EVENT_JSON}";
  */
 export const DEFAULT_ORCHESTRATOR_EVENTS: readonly string[] = ["*"];
 
+/** Why an agent taken back from the orchestrator is said no more. */
+const NO_TAKING_BACK =
+  "the person no longer takes an agent back from the orchestrator: a task freed is another agent's, and the person talks to a member directly (`direct_talk`)";
+
 /**
  * Event types a past DevHub said and this one does not, with the families
  * that have nothing left in them. A pattern in `events` naming one (or `!`
- * one) loads, is left out, and is said once as a retired setting
- * (`retiredEventPatterns`), as a retired key is (`config.ts`).
+ * one) is refused, saying this, as a retired key is (`config.ts`,
+ * `REFUSED_KEYS`).
  */
 export const RETIRED_EVENT_TYPES: Readonly<Record<string, string>> = {
   init: "renamed `devhub.init`",
   escalation_answered: "renamed `human.answered`",
   request: "renamed `human.new_request`",
   agent_managed: "renamed `human.manage_agent`",
-  agent_unmanaged: "renamed `human.unmanage_agent`",
+  agent_unmanaged: NO_TAKING_BACK,
+  "human.unmanage_agent": NO_TAKING_BACK,
   "plan.review": "renamed `timer.review_plan`",
   "task.idle":
     "a task nobody moves goes through the loop: its member is nagged, or the leader asked for one (`task.notice`); a second nag with nothing changed raises `stalled` to the leader",
@@ -576,13 +581,6 @@ export const DEFAULT_EVENT_PROMPT =
 
 /** Where the orchestrator runs when `[orchestrator] root` is not set. */
 export const DEFAULT_ORCHESTRATOR_ROOT = "~/orchestrator";
-
-/**
- * The id the orchestrator's sessions launch under: not a profile of the
- * settings (`[orchestrator] profile` is gone) but the one DevHub makes from
- * `[orchestrator] model`, `effort` and `env` (`orchestratorLaunchProfile`).
- */
-export const ORCHESTRATOR_LAUNCH_ID = "devhub-orchestrator";
 
 /**
  * What the orchestrator's sessions run: Claude Code — the command of the
@@ -970,7 +968,7 @@ export function savingThresholdProblem(threshold: number): boolean {
 }
 
 export const ORCHESTRATOR_SAVING_THRESHOLD_RULE =
-  "orchestrator.saving_threshold is a whole percent from 1 to 100 (80): at or over it, in any plan window, a full Orchestrator switches to saving.";
+  "orchestrator.saving_threshold is a whole percent from 1 to 100 (80): at or over it, in any account window (not a per-model week), a full Orchestrator switches to saving.";
 
 /** `root` is an absolute path, `~`, or one starting with `~/`. */
 export function orchestratorRootProblem(root: string): boolean {

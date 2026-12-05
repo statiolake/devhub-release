@@ -86,10 +86,10 @@ export function openRowMenu(
 
 /**
  * What a right-click on a Workspace offers: on every Workspace but Scratch,
- * which is today's folder and is never closed, Manage with Orchestrator (or
- * Stop Managing, on a managed one: `Workspace.managed`, which `Cmd+Q
- * Shift+M` toggles too) and the close the row's own button is. Empty for
- * Scratch.
+ * which is today's folder and is never closed, Manage with Orchestrator
+ * while it is not managed (`Workspace.managed`, which `Cmd+Q Shift+M` sets
+ * too; nothing takes it out) and the close the row's own button is. Empty
+ * for Scratch.
  */
 export function workspaceMenuItems(
   workspace: WorkspaceSnapshot,
@@ -109,18 +109,18 @@ export function workspaceMenuItems(
 ): RowMenuItem[] {
   const items: RowMenuItem[] = [];
   if (!actions.fixed) {
-    const managed = workspace.managed === true;
-    items.push({
-      id: "manage",
-      label: managed ? "Stop Managing" : "Manage with Orchestrator",
-      run: () => {
-        actions.dispatch({
-          type: "set_workspace_managed",
-          workspaceId: workspace.id,
-          managed: !managed,
-        });
-      },
-    });
+    if (workspace.managed !== true)
+      items.push({
+        id: "manage",
+        label: "Manage with Orchestrator",
+        run: () => {
+          actions.dispatch({
+            type: "set_workspace_managed",
+            workspaceId: workspace.id,
+            managed: true,
+          });
+        },
+      });
     items.push({
       // The ellipsis is the row button's promise: a question follows.
       id: "attach-container",
@@ -169,9 +169,9 @@ export function workspaceMenuItems(
  * Continue in Terminal / Continue in GUI are here and nowhere else on a
  * healthy Agent (`agentContinuation` says when); Stop Agent is the row's own
  * button and what `Cmd+Q X` does to an Agent, the last item and apart.
- * Manage with Orchestrator (Stop Managing, on a managed one:
- * `Agent.managed`, which `Cmd+Q Shift+M` toggles on the selected Agent) is
- * where the Workspace's is, ahead of the links: the person handing the
+ * Manage with Orchestrator, on a GUI Agent not managed (`Agent.managed`,
+ * which `Cmd+Q Shift+M` sets on the selected Agent; nothing takes it out),
+ * is where the Workspace's is, ahead of the links: the person handing the
  * Agent to the Orchestrator, which main tells to adopt it — its Workspace
  * goes under management with it. Never on the Orchestrator itself
  * (`orchestratorAgentId`).
@@ -234,20 +234,23 @@ export function agentMenuItems(
       },
     });
   }
-  if (agent.id !== orchestratorAgentId) {
-    const managed = agent.managed === true;
+  // A terminal is never put under management (`turnReadable`).
+  if (
+    agent.id !== orchestratorAgentId &&
+    agent.managed !== true &&
+    agent.presentation === "gui"
+  )
     items.push({
       id: "manage",
-      label: managed ? "Stop Managing" : "Manage with Orchestrator",
+      label: "Manage with Orchestrator",
       run: () => {
         dispatch({
           type: "set_agent_managed",
           agentId: agent.id,
-          managed: !managed,
+          managed: true,
         });
       },
     });
-  }
   if (copyLink !== undefined)
     items.push(...copyLinkItems({ kind: "agent", agent: agent.id }, copyLink));
   if (agent.controlState.kind !== "stopping") {

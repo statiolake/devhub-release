@@ -7,14 +7,14 @@
  * - **A task's observations** (`InvariantReading.observations`): what its
  *   member must hear about its own pull requests — a failing check on a
  *   head, unresolved review threads, a pull request open under a closed
- *   Issue. The loop records each as one of the task's `events` (none while
- *   the mode suppresses it) and delivers it to the member.
+ *   Issue. The loop records each as a row of the ledger about the task, to
+ *   its member (none while the mode suppresses it), and delivers it.
  * - **A task's rule-kind conditions** (`InvariantReading.leader`): what
  *   only the leader can settle — a gate past its expected time
  *   (`gate_overdue`), a workflow's wait with no gate (`wait_unrecorded`),
  *   an Issue in no workflow state (`workflow_unmatched`). The loop raises
- *   each as its rule kind to the leader (`OrchestratorService.#raiseRuleKinds`),
- *   again only when its marks move.
+ *   each as a notice to the leader on the task (`OrchestratorService.#noticeConditions`),
+ *   counted again only when its marks move.
  * - **A managed agent** bound to no open task: `agent.untasked`.
  * - **The plan's** subjects (`PlanNeed`): the external gates due a check.
  *
@@ -29,10 +29,11 @@ import {
 	type CardsState,
 } from "../../model/cardTree.js";
 import { injected } from "../../model/injectedTexts.js";
+import type { Condition } from "../../model/standing.js";
+import { subjectKey, taskSubject } from "../../model/subject.js";
 import {
 	breachWords,
 	stateTypeOf,
-	isState,
 	needsActionWords,
 	shortId,
 	subjectOf,
@@ -40,7 +41,6 @@ import {
 	type StateEvent,
 	type EventAgent,
 	type EventItem,
-	type OrchestratorEvent,
 	type PlanSubject,
 } from "./events.js";
 
@@ -53,8 +53,10 @@ export interface PlanNeed {
 	readonly breach: Breach;
 	/** Lines under it, each whole (`gate.check`: one per gate due). */
 	readonly lines?: readonly string[];
-	/** How long it stands before it is said again (absent: never). */
-	readonly resendMs?: number;
+	/** The rows of the ledger it says (a `gate_check` per gate due). */
+	readonly conditions: readonly Condition[];
+	/** Since when it has needed action. */
+	readonly since: number;
 }
 
 /**
@@ -311,8 +313,11 @@ export interface NeedsActionSubject {
 	readonly breach: Breach;
 	/** Lines under it, each whole (`gate.check`). */
 	readonly lines?: readonly string[];
-	readonly resendMs?: number;
-	/** Its state, `key=value`: not said, and not an edge (`edge`). */
+	/** The rows of the ledger it says (`StateEvent.conditions`). */
+	readonly conditions: readonly Condition[];
+	/** Since when it has needed action, when the reading knows (the plan's). */
+	readonly since?: number;
+	/** Its state, `key=value`: not said. */
 	readonly facts: readonly string[];
 }
 
@@ -327,7 +332,7 @@ export interface AgentStanding {
 
 /**
  * The rule kinds read off a task (`InvariantReading.leader`), each raised
- * to the leader on its own (`OrchestratorService.#raiseRuleKinds`).
+ * to the leader as a notice on the task (`OrchestratorService.#noticeConditions`).
  */
 export type LeaderReason =
 	| "gate_overdue"
@@ -359,14 +364,11 @@ export interface ItemStanding {
 }
 
 /**
- * What a task's member must hear (`Task.events`): its condition's key
- * (`ci_failing <pr>@<head>`), a count where more is new (unresolved
- * threads), and its words.
+ * What a task's member must hear: a condition of the ledger's about the
+ * task, of a kind said to the member (`ci_failing`, marks `<pr>@<head>`),
+ * a count where more is new (unresolved threads), and its words.
  */
-export interface Observation {
-	readonly key: string;
-	readonly count?: number;
-	readonly text: string;
+export interface Observation extends Condition {
 	/**
 	 * Recorded as already delivered: a baseline (a card's comments as first
 	 * read) or what DevHub's side wrote itself — said to nobody.
@@ -381,7 +383,7 @@ export interface InvariantReading {
 	readonly items: ReadonlyMap<string, ItemStanding>;
 	/** Each open task's rule-kind conditions, when it needs the leader. */
 	readonly leader: ReadonlyMap<number, LeaderCondition>;
-	/** Each open task's observations for its member (`Task.events`). */
+	/** Each open task's observations for its member (rows `to: member`). */
 	readonly observations: ReadonlyMap<number, readonly Observation[]>;
 	/** The population is known (GitHub's items read in full). */
 	readonly known: boolean;
@@ -474,6 +476,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 		const resolve: string[] = [];
 		const marks: Record<string, number> = {};
 		const seen: Observation[] = [];
+		const subject = taskSubject(task.id);
 		const orphans = task.cards?.orphans ?? [];
 		// Its own pull requests, explicitly linked to it: what they say is
 		// its member's to hear.
@@ -504,7 +507,9 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			const ref = one.pull.url ?? one.ref;
 			const head = one.pull.head;
 			seen.push({
-				key: `ci_failing ${one.key}@${head ?? "?"}`,
+				subject,
+				kind: "ci_failing",
+				marks: `${one.key}@${head ?? "?"}`,
 				text: injected("event_ci_failing", {
 					PR: head === undefined ? ref : `${ref} (head ${head.slice(0, 7)})`,
 				}),
@@ -512,7 +517,9 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 		}
 		for (const one of open.filter((pr) => pr.pull.unresolved > 0))
 			seen.push({
-				key: `review_comments ${one.key}`,
+				subject,
+				kind: "review_comments",
+				marks: one.key,
 				count: one.pull.unresolved,
 				text: injected("event_review_comments", {
 					PR: one.pull.url ?? one.ref,
@@ -521,7 +528,9 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			});
 		for (const one of orphans)
 			seen.push({
-				key: `pr_under_closed_issue ${one.pr} ${one.issue}`,
+				subject,
+				kind: "pr_under_closed_issue",
+				marks: `${one.pr} ${one.issue}`,
 				text: injected("pr_under_closed_issue", {
 					ID: id,
 					PAIRS: `PR ${one.pr} (Issue ${one.issue})`,
@@ -535,7 +544,9 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			const last = comments.last;
 			const where = item.item.url ?? issueToken(item.item);
 			seen.push({
-				key: `comment ${issueUrlKey(where)}`,
+				subject,
+				kind: "comment",
+				marks: issueUrlKey(where),
 				count: comments.count,
 				text: injected("event_comment", {
 					WHERE: last?.url ?? where,
@@ -550,7 +561,9 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 		for (const one of open)
 			if (byKey.get(one.key)?.conflict === true)
 				seen.push({
-					key: `conflict ${one.key}`,
+					subject,
+					kind: "conflict",
+					marks: one.key,
 					text: injected("event_conflict", { PR: one.pull.url ?? one.ref }),
 				});
 		// The viewer mentioned, or asked for a review, on a card: once per
@@ -559,7 +572,9 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			if (item.asked === undefined) continue;
 			const where = item.item.url ?? issueToken(item.item);
 			seen.push({
-				key: `mention ${issueUrlKey(where)}@${item.asked.at}`,
+				subject,
+				kind: "mention",
+				marks: `${issueUrlKey(where)}@${item.asked.at}`,
 				text: injected("event_mention", {
 					WHERE: where,
 					WHAT:
@@ -578,7 +593,9 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			const state = one.pull.state;
 			if (state !== "closed" && !(state === "merged" && issueOpen)) continue;
 			seen.push({
-				key: `pr_closed ${key} ${state}`,
+				subject,
+				kind: "pr_closed",
+				marks: `${key} ${state}`,
 				text: injected("event_pr_closed", {
 					PR: one.pull.url ?? one.ref,
 					WHAT:
@@ -668,6 +685,14 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			agent: { id: agent.id, name: agent.name },
 			ws: agent.ws,
 			breach,
+			conditions: [
+				{
+					subject: subjectKey({ kind: "agent", id: agent.id }),
+					kind: "agent_untasked",
+					marks: "untasked",
+					text: breach.detail ?? breach.clause,
+				},
+			],
 			facts: [
 				`status=${agent.stopping ? "stopping" : agent.status}`,
 				...pullFacts(agent.pull),
@@ -687,7 +712,8 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			},
 			breach: need.breach,
 			...(need.lines === undefined ? {} : { lines: need.lines }),
-			...(need.resendMs === undefined ? {} : { resendMs: need.resendMs }),
+			conditions: need.conditions,
+			since: need.since,
 			facts: [],
 		});
 	return {
@@ -737,6 +763,11 @@ export interface NeedsActionView {
 
 export interface InvariantWatchPorts {
 	readonly now: () => number;
+	/**
+	 * Since when `subject` has needed action, when the reading does not say
+	 * (an agent's: its row of the ledger); undefined: from now.
+	 */
+	readonly since?: (subject: NeedsActionSubject) => number | undefined;
 }
 
 /** The event a subject is said as. */
@@ -753,40 +784,15 @@ export function eventOf(subject: NeedsActionSubject): StateEvent {
 		...(subject.ws === undefined ? {} : { ws: subject.ws }),
 		breach: subject.breach,
 		...(subject.lines === undefined ? {} : { lines: subject.lines }),
-		...(subject.resendMs === undefined ? {} : { resendMs: subject.resendMs }),
+		conditions: subject.conditions,
 	};
 }
 
-/** A subject's onset, as the watch keeps it. */
-interface Episode {
-	readonly since: number;
-	/** Bumped on each real change: a new edge, said again. */
-	edge: number;
-	/** What held at the last reading (`Breach.marks`). */
-	marks: Readonly<Record<string, number>>;
-}
-
-function marksOf(breach: Breach): Readonly<Record<string, number>> {
-	return breach.marks ?? { [breach.clause]: 1 };
-}
-
 /**
- * Whether `next` is a real change from `prev`: a mark that was not there
- * (a reason, a failing head, a gate), or a count past its high-water
- * mark (unresolved threads). A mark dropping out is not; it coming back is.
+ * The invariant's last reading, for the board and `status`. What is said
+ * of it, and when, is the ledger's (`OrchestratorService.#sayStates`).
  */
-export function refires(
-	prev: Readonly<Record<string, number>>,
-	next: Readonly<Record<string, number>>,
-): boolean {
-	return Object.entries(next).some(
-		([mark, count]) => prev[mark] === undefined || count > prev[mark],
-	);
-}
-
 export class InvariantWatch {
-	/** Each subject that needs action now: its onset and its edges. */
-	readonly #episodes = new Map<string, Episode>();
 	#reading: InvariantReading = {
 		needsAction: [],
 		agents: new Map(),
@@ -795,12 +801,6 @@ export class InvariantWatch {
 		observations: new Map(),
 		known: false,
 	};
-	/**
-	 * The reading's subjects by what their events are about (`subjectOf`):
-	 * the reading itself, keyed as `#find` looks it up, made with it and
-	 * replaced with it — not one scan of every subject per event asked of.
-	 */
-	#bySubject = new Map<string, NeedsActionSubject>();
 
 	constructor(private readonly ports: InvariantWatchPorts) {}
 
@@ -808,83 +808,8 @@ export class InvariantWatch {
 		return this.#reading;
 	}
 
-	/**
-	 * A new reading: since when each subject has stood, and whether it
-	 * changed for real (`refires`) — a new edge.
-	 */
 	observe(reading: InvariantReading): void {
-		const now = this.ports.now();
 		this.#reading = reading;
-		this.#bySubject = new Map();
-		for (const one of reading.needsAction) {
-			const subject = subjectOf(eventOf(one));
-			// The first, as a scan in order would find.
-			if (!this.#bySubject.has(subject)) this.#bySubject.set(subject, one);
-		}
-		const keys = new Set(reading.needsAction.map((one) => one.key));
-		for (const key of [...this.#episodes.keys()])
-			if (!keys.has(key)) this.#episodes.delete(key);
-		for (const subject of reading.needsAction) {
-			const marks = marksOf(subject.breach);
-			const episode = this.#episodes.get(subject.key);
-			if (episode === undefined) {
-				this.#episodes.set(subject.key, {
-					since: now,
-					edge: 0,
-					marks,
-				});
-				continue;
-			}
-			if (refires(episode.marks, marks)) episode.edge += 1;
-			// A count keeps its high-water mark while it holds: only more
-			// than ever in this episode is new.
-			episode.marks = Object.fromEntries(
-				Object.entries(marks).map(([mark, count]) => [
-					mark,
-					Math.max(count, episode.marks[mark] ?? 0),
-				]),
-			);
-		}
-	}
-
-	/** What a delivery says of the invariant: one change per subject. */
-	due(): readonly OrchestratorEvent[] {
-		return this.#reading.needsAction.map((subject) => eventOf(subject));
-	}
-
-	#find(event: OrchestratorEvent): NeedsActionSubject | undefined {
-		if (!isState(event)) return undefined;
-		return this.#bySubject.get(subjectOf(event));
-	}
-
-	/**
-	 * A change line's edge (`EventDelivery.edgeKey`): its onset, each real
-	 * change since. A new one is said; the same one
-	 * again is not (the facts under it — an agent's status, a detail's words
-	 * — are `status`'s, not a reason to say it again). Undefined: the
-	 * subject does not need action now.
-	 */
-	edge(event: OrchestratorEvent): string | undefined {
-		const one = this.#find(event);
-		if (one === undefined) return undefined;
-		const episode = this.#episodes.get(one.key);
-		return `${String(episode?.since ?? 0)} ${String(episode?.edge ?? 0)} ${one.breach.clause}`;
-	}
-
-	/**
-	 * 「リトライ」 on its rule's escalation: the subject's edge moved on,
-	 * its onset, as a new edge, so it is said again.
-	 */
-	restart(event: OrchestratorEvent): void {
-		const one = this.#find(event);
-		const episode = one === undefined ? undefined : this.#episodes.get(one.key);
-		if (episode === undefined) return;
-		episode.edge += 1;
-	}
-
-	/** The subject a state is about, as it stands now. */
-	subject(event: OrchestratorEvent): NeedsActionSubject | undefined {
-		return this.#find(event);
 	}
 
 	/** How an agent stands, as of the last reading. */
@@ -906,7 +831,7 @@ export class InvariantWatch {
 			kind: subject.kind,
 			line: needsActionWords(event),
 			clause: breachWords(subject.breach),
-			since: this.#episodes.get(subject.key)?.since ?? this.ports.now(),
+			since: subject.since ?? this.ports.since?.(subject) ?? this.ports.now(),
 		};
 	}
 

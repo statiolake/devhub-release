@@ -208,12 +208,8 @@ export type ChordEffect =
 	| { readonly kind: "restart-agent"; readonly agentId: string }
 	/** Close it, and delete the worktree if that is what it is. */
 	| { readonly kind: "close-workspace"; readonly workspaceId: string }
-	/** Put it under the orchestrator's management, or take it out. */
-	| {
-			readonly kind: "set-workspace-managed";
-			readonly workspaceId: string;
-			readonly managed: boolean;
-	  }
+	/** Put it under the orchestrator's management. */
+	| { readonly kind: "manage-workspace"; readonly workspaceId: string }
 	/** Choose a container on its machine to attach (`DevHub: Attach Container…`). */
 	| { readonly kind: "attach-container"; readonly workspaceId: string }
 	/** Its toolchain is the machine again (`DevHub: Detach Container`). */
@@ -221,12 +217,8 @@ export type ChordEffect =
 	| { readonly kind: "reopen-in-container"; readonly workspaceId: string }
 	/** A window of its terminal in the container (`DevHub: Open Container Terminal`). */
 	| { readonly kind: "open-container-terminal"; readonly workspaceId: string }
-	/** Hand the Agent to the orchestrator, or take it back. */
-	| {
-			readonly kind: "set-agent-managed";
-			readonly agentId: string;
-			readonly managed: boolean;
-	  }
+	/** Hand the Agent to the orchestrator. */
+	| { readonly kind: "manage-agent"; readonly agentId: string }
 	/**
 	 * Stop this Workspace's VS Code (`Cmd+Q Shift+E`): closed as a long frozen
 	 * one is discarded, back to the placeholder Enter starts it from.
@@ -570,28 +562,23 @@ export function resolveChord(
 		case "toggle_workspace_managed":
 			// The small thing if you are standing on one, as Close is: the
 			// selected Agent (`agentMenuItems`' rule: never the orchestrator),
-			// else its Workspace.
+			// else its Workspace. One managed already has nothing to do: the
+			// person never takes one out.
 			if (agent) {
-				if (agent.id === snapshot.orchestratorAgentId) return undefined;
-				return {
-					kind: "set-agent-managed",
-					agentId: agent.id,
-					managed: agent.managed !== true,
-				};
+				if (agent.id === snapshot.orchestratorAgentId || agent.managed === true)
+					return undefined;
+				return { kind: "manage-agent", agentId: agent.id };
 			}
 			// The rule the row menu reads (`workspaceMenuItems`): Scratch and
 			// the Orchestrator row's own are rows of their own.
 			if (
 				!workspace ||
 				workspace.id === snapshot.scratchWorkspaceId ||
-				workspace.id === snapshot.orchestratorWorkspaceId
+				workspace.id === snapshot.orchestratorWorkspaceId ||
+				workspace.managed === true
 			)
 				return undefined;
-			return {
-				kind: "set-workspace-managed",
-				workspaceId: workspace.id,
-				managed: workspace.managed !== true,
-			};
+			return { kind: "manage-workspace", workspaceId: workspace.id };
 
 		case "attach_container":
 		case "detach_container":

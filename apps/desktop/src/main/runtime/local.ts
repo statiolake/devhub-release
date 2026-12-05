@@ -408,9 +408,9 @@ export class LocalRuntime implements Runtime {
 		text: string,
 		mode: number,
 	): Promise<boolean> {
+		let handle;
 		try {
-			await writeFile(path, text, { mode, flag: "wx" });
-			return true;
+			handle = await open(path, "wx", mode);
 		} catch (error: unknown) {
 			if (
 				typeof error === "object" &&
@@ -421,6 +421,29 @@ export class LocalRuntime implements Runtime {
 			}
 			throw fileError(path, error);
 		}
+		// Created here, so a write that fails part way (a full disk) takes the
+		// file with it: half of it is nobody's file.
+		try {
+			await handle.writeFile(text, "utf8");
+			await handle.close();
+		} catch (error: unknown) {
+			const also: string[] = [];
+			await handle.close().catch((closing: unknown) => {
+				also.push(`it could not be closed: ${failureText(closing)}`);
+			});
+			await rm(path, { force: true }).catch((removal: unknown) => {
+				also.push(
+					`the partly written file could not be removed: ${failureText(removal)}`,
+				);
+			});
+			throw fileError(
+				path,
+				also.length === 0
+					? error
+					: new Error([failureText(error), ...also].join("; and ")),
+			);
+		}
+		return true;
 	}
 
 	async readdir(path: string): Promise<readonly DirEntry[]> {

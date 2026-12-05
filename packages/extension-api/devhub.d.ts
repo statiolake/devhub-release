@@ -34,7 +34,7 @@
 // ---- the module a part exports ---------------------------------------------------------
 
 /** The extension API version this file describes: a manifest's `apiVersion`. */
-export declare const apiVersion: 1;
+export declare const apiVersion: 2;
 
 /** What a part's bundled file exports. */
 export interface PartModule {
@@ -230,7 +230,12 @@ export interface ExtensionContext {
     method: string,
     fn: (...args: Json[]) => Json | void | Promise<Json | void>,
   ): Disposable;
-  /** The extension's settings, as `settings.toml` sets them over the manifest's defaults. */
+  /**
+   * The extension's settings: each declared one's value under the
+   * extension's name in the settings tree (`[<name>] <setting> = …` in
+   * `editor-settings.toml` or the Workspace's files; a `ui` part reads the
+   * person's), else the manifest's default.
+   */
   readonly settings: Settings;
   /** The extension's own storage, DevHub-wide, kept by DevHub on this Mac. */
   readonly storage: Storage;
@@ -540,7 +545,7 @@ export interface Workspace {
   readonly editor: Editor;
   /** The extension's storage for this Workspace (its folder and machine), kept on this Mac. */
   readonly storage: Storage;
-  /** The Workspace's settings: the person's `editor-settings.toml` under `.vscode/settings.json` under `.devhub/settings.toml` (decisions 23, 24). */
+  /** The Workspace's settings tree (`WorkspaceSettings`). */
   readonly settings: WorkspaceSettings;
   readonly terminal: Terminal;
   /** Attaches a container as the Workspace's toolchain (`docs/container-workspaces.md`). `workspaces.attach`. */
@@ -548,11 +553,11 @@ export interface Workspace {
 }
 
 /**
- * A Workspace's settings (decisions 23 and 24): the person's
- * `editor-settings.toml` (beside DevHub's `settings.toml`), the Workspace's
- * `.vscode/settings.json` (JSON with comments) and its
- * `.devhub/settings.toml`, read as one tree in that order, the later
- * winning. A top-level dotted key and a nested one are the same setting
+ * A Workspace's settings tree: its files, lowest first,
+ * `editor-settings.toml` < `.vscode/settings.json` < `.devhub/editor-settings.toml`
+ * (the person's, beside DevHub's `settings.toml`; VS Code's, JSON with
+ * comments; DevHub's, in the Workspace's folder), read as one tree, the
+ * later winning. A top-level dotted key and a nested one are the same setting
  * (`"python.analysis.typeCheckingMode"`). What its language servers are
  * answered from, over a part's own defaults for its server.
  */
@@ -560,7 +565,7 @@ export interface WorkspaceSettings {
   /** A setting or a section (`"python.analysis"`), or all of them; `undefined` where there is none. `settings.read`. */
   get<T extends Json = Json>(section?: string): Promise<T | undefined>;
   /**
-   * Write a setting to `.devhub/settings.toml` (edited in place; never
+   * Write a setting to `.devhub/editor-settings.toml` (edited in place; never
    * `.vscode/settings.json` nor `editor-settings.toml`); `undefined`
    * removes it, and `null` is refused (TOML has none). The Workspace's
    * servers and every `onDidChange` hear it. `settings.write`.

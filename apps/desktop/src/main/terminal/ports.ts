@@ -17,6 +17,7 @@ import type { AppErrorCodeWire } from "../../ipc/appShell.js";
 import type { ResourceInspection } from "../../model/domain.js";
 import { errorWireAt, NamedFailure, withDetail } from "../../model/wire.js";
 import type { RuntimeId } from "../runtime/runtime.js";
+import type { SecretLocation } from "../secrets/secretStore.js";
 
 /** Why a runtime operation could not complete. */
 export type PortErrorCode =
@@ -96,6 +97,8 @@ const PORT_FAILURE_SHOWN_AS: Readonly<Record<PortErrorCode, AppErrorCodeWire>> =
 export class PortFailure extends NamedFailure {
 	readonly code: PortErrorCode;
 	readonly detail: string | undefined;
+	/** See `PortFailureOptions.settled`. */
+	readonly settled: Promise<void> | undefined;
 
 	constructor(code: PortErrorCode, options?: PortFailureOptions) {
 		super(
@@ -108,12 +111,35 @@ export class PortFailure extends NamedFailure {
 		this.name = "PortFailure";
 		this.code = code;
 		this.detail = options?.detail;
+		this.settled = options?.settled?.then(
+			() => undefined,
+			() => undefined,
+		);
 	}
 }
 
 export interface PortFailureOptions extends ErrorOptions {
 	/** One short sentence: what was asked for, and what it was told. */
 	readonly detail?: string;
+	/**
+	 * A refusal that holds only until this settles, however it settles: a
+	 * terminal refused while its host is opened. The one refused is asked
+	 * again then (`terminal/service.ts`), whether the opening connected, met
+	 * a master already up, or failed — each of which it says for itself.
+	 */
+	readonly settled?: Promise<unknown>;
+}
+
+/** The `settled` of a refusal, wherever it is in `failure`'s causes. */
+export function refusalSettled(failure: unknown): Promise<void> | undefined {
+	for (let at: unknown = failure, depth = 0; depth < 8; depth += 1) {
+		if (at instanceof PortFailure && at.settled !== undefined) {
+			return at.settled;
+		}
+		if (!(at instanceof Error)) return undefined;
+		at = at.cause;
+	}
+	return undefined;
 }
 
 export function portFailure(
@@ -352,6 +378,14 @@ export interface AgentSessionCommand {
 	readonly args: readonly string[];
 	/** Extra variables for this Agent only, on top of the server's. */
 	readonly env: Readonly<Record<string, string>>;
+	/**
+	 * Variables whose values are in DevHub's secret store, by where each is
+	 * (`[[agent_profiles]] secrets`). The launch script reads each one just
+	 * before it starts the program (`TmuxTerminalRuntime`), so a value is in
+	 * no argv and no file DevHub writes. Only on this machine, whose store it
+	 * is: a launch elsewhere with any is refused.
+	 */
+	readonly secrets?: Readonly<Record<string, SecretLocation>>;
 }
 
 /**

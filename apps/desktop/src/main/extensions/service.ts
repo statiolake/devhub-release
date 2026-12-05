@@ -6,7 +6,7 @@
 
 import { existsSync } from "node:fs";
 import type { Config } from "../../model/config.js";
-import { describeProblems } from "../../ipc/extensionManifest.js";
+import { manifestRefusal, otherApi } from "../../ipc/extensionManifest.js";
 import type { ExtensionStatusWire } from "../../ipc/extensions.js";
 import { checkExtensionConfig, type LinkCandidate } from "./checks.js";
 import {
@@ -112,8 +112,10 @@ export class ExtensionService {
 		if (!manifest.ok) {
 			return {
 				...base,
-				state: "damaged",
-				problems: [describeProblems(manifest.problems)],
+				// Installing the same version again would not mend another API.
+				state:
+					otherApi(manifest.problems) === undefined ? "damaged" : "other-api",
+				problems: [manifestRefusal(manifest.problems)],
 			};
 		}
 		const checked = manifest.manifest;

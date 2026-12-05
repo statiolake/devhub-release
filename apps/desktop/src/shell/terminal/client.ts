@@ -45,8 +45,12 @@ export interface TerminalClient {
   control(request: ControlRequest): Promise<void>;
   /** "Restart Terminals": the pty host started afresh, every terminal attached again. */
   restart(): Promise<void>;
-  /** The terminals were restarted, from this page or any other; the unsubscribe. */
-  onRevived(listener: () => void): () => void;
+  /**
+   * Attach again if without a client: the terminals were restarted (no key),
+   * or this surface's machine connected after its attach failed (its key).
+   * The unsubscribe.
+   */
+  onRevived(listener: (surfaceKey?: string) => void): () => void;
 }
 
 /**

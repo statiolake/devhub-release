@@ -22,6 +22,7 @@ import {
 	forkSubject,
 	handledWhileQueued,
 	forksSession,
+	PurposesExhausted,
 	routerSummaryMessage,
 	summaryLine,
 	type ForkAgentNow,
@@ -29,7 +30,6 @@ import {
 	type ForkPorts,
 } from "./forks.js";
 import { TaskStore } from "./taskStore.js";
-import { kindKey } from "../../model/escalations.js";
 import { taskRef } from "../../model/plan.js";
 import { OrchestratorService, type LiveAgent } from "./orchestratorService.js";
 
@@ -57,6 +57,14 @@ function needs(task: number): OrchestratorEvent {
 		type: "task.notice",
 		task: { id: task, title: `t${String(task)}` },
 		text: "メンバーを付けて進める",
+		conditions: [
+			{
+				subject: `task ${String(task)}`,
+				kind: "start_member",
+				marks: "none",
+				text: "メンバーを付けて進める",
+			},
+		],
 	};
 }
 
@@ -197,7 +205,7 @@ describe("the fork's arguments", () => {
 			],
 			env: new Map<string, string>(),
 		};
-		const cli = guiAgentCli(profile);
+		const cli = guiAgentCli(profile, { env: {} });
 		expect(cli.args.slice(0, 7)).toEqual([
 			"--permission-mode",
 			"auto",
@@ -930,6 +938,8 @@ describe("the service with forks", () => {
 			invariant?: boolean;
 			/** Every fork fails to launch. */
 			startFails?: boolean;
+			/** No profile can run a fork while this says so (`PurposesExhausted`). */
+			exhausted?: () => boolean;
 			/** The ports' `transcript`. */
 			transcript?: (agentId: string) => Promise<string | undefined>;
 			/** The mode it starts in; absent: full (off for a launch). */
@@ -949,11 +959,15 @@ describe("the service with forks", () => {
 				workspaceLabel: "w",
 				status: "idle",
 				stopping: false,
+				presentation: "gui",
 			},
 		];
 		const service = new OrchestratorService({
 			store: TaskStore.inMemory(),
-			agents: () => agents,
+			// Every agent here is DevHub's own, a managed Claude agent
+			// (`followOf`), unless the test says otherwise.
+			agents: () =>
+				agents.map((one) => ({ managed: true, kind: "claude", ...one })),
 			gateRule: () => false,
 			settings: () => ({
 				...DEFAULT_ORCHESTRATOR,
@@ -971,6 +985,21 @@ describe("the service with forks", () => {
 				start: (request) => {
 					if (options.startFails === true)
 						return Promise.reject(new Error("claude: spawn failed"));
+					if (options.exhausted?.() === true)
+						return Promise.reject(
+							new PurposesExhausted(
+								"no profile can run a leader",
+								clock.now + 3_600_000,
+								[
+									{
+										profile: "claude-max",
+										provider: "anthropic",
+										why: "上限に達した",
+										until: clock.now + 3_600_000,
+									},
+								],
+							),
+						);
 					if (!router.session)
 						return Promise.reject(
 							new NoRouterSession("the orchestrator has no session yet"),
@@ -984,6 +1013,7 @@ describe("the service with forks", () => {
 						workspaceLabel: "w",
 						status: "idle",
 						stopping: false,
+						presentation: "gui",
 						sending: true,
 					});
 					return Promise.resolve(`fork-${String(started.length)}`);
@@ -1065,6 +1095,7 @@ describe("the service with forks", () => {
 			workspaceLabel: "w",
 			status: "idle",
 			stopping: false,
+			presentation: "gui",
 		});
 		run.service.assign(fresh);
 		run.service.observe();
@@ -1088,7 +1119,78 @@ describe("the service with forks", () => {
 		);
 	});
 
-	it("raises a handler that could not start as a DevHub bug, once per task: repeats are counted on it", async () => {
+	it("says no usable profile on the board while the pool is held, about no task: 「リトライ」 tries now, and it goes once nothing holds", async () => {
+		let exhausted = true;
+		const run = world({ exhausted: () => exhausted });
+		run.service.assign(ORCH);
+		run.service.observe();
+		const task = run.service.newTask({ title: "移行" });
+		const rows = () =>
+			run.service
+				.board()
+				.filter((one) => one.subject?.startsWith("no_profile ") === true);
+		run.service.events.dispatch({
+			type: "custom.check",
+			text: `%${String(task.id)}`,
+		});
+		await tick();
+		await tick();
+		const [row] = rows();
+		expect(row).toMatchObject({ source: "alarm", origin: "devhub" });
+		expect(row!.taskId).toBeUndefined();
+		expect(row!.question.markdown).toContain(
+			"claude-max (anthropic): 上限に達した",
+		);
+		expect(run.service.wire().devhub).toEqual([row]);
+		// It holds no task's work: no task waits on the person for it.
+		expect(run.service.taskStates().get(task.id)?.kind).not.toBe("answer");
+		// Level: the same row while the pool is held.
+		run.service.observe();
+		expect(rows()).toEqual([row]);
+		// Its time come while still exhausted: the same row, never off
+		// the board between tries.
+		run.clock.now += 2 * 3_600_000;
+		run.service.observe();
+		expect(rows()).toEqual([row]);
+		// 「リトライ」 while still exhausted: held again, the same row.
+		await run.service.answer(row!.id, "リトライ", "リトライ");
+		run.service.observe();
+		expect(rows()).toEqual([row]);
+		await tick();
+		await tick();
+		run.service.observe();
+		expect(rows()).toEqual([row]);
+		// A profile usable again: 「リトライ」 starts it, and the row goes.
+		exhausted = false;
+		await run.service.answer(row!.id, "リトライ", "リトライ");
+		await tick();
+		await tick();
+		run.service.observe();
+		expect(rows()).toEqual([]);
+	});
+
+	it("puts a handler with no task that could not start on the board as DevHub's alarm, once while it stands", async () => {
+		const run = world({ startFails: true });
+		run.service.assign(ORCH);
+		run.service.observe();
+		const alarms = () =>
+			run.service.board().filter((one) => one.source === "alarm");
+		for (let again = 0; again < 3; again += 1) {
+			run.service.events.dispatch({ type: "custom.check", text: "x" });
+			await tick();
+			await tick();
+		}
+		expect(alarms()).toEqual([
+			expect.objectContaining({
+				subject: expect.stringMatching(/^devhub_bug handler_start_failed /u),
+			}),
+		]);
+		expect(alarms()[0]!.taskId).toBeUndefined();
+		expect(alarms()[0]!.title).toContain("起動できなかった");
+		expect(run.service.wire().devhub).toEqual(alarms());
+	});
+
+	it("puts a handler that could not start on the board as DevHub's alarm on its task, once while it stands", async () => {
 		const run = world({ startFails: true });
 		run.service.assign(ORCH);
 		run.service.observe();
@@ -1106,13 +1208,18 @@ describe("the service with forks", () => {
 		await tick();
 		const bugs = () =>
 			run.service
-				.escalations()
-				.filter((esc) => esc.title.startsWith("DevHub の不具合"));
-		expect(bugs().map((esc) => kindKey(esc))).toEqual([
-			`devhub_bug handler_start_failed %${String(task.id)}`,
+				.board()
+				.filter((esc) => esc.source === "alarm" && esc.taskId === task.id);
+		expect(bugs().map((esc) => [esc.taskId, esc.title])).toEqual([
+			[task.id, expect.stringMatching(/^DevHub の不具合: /u)],
 		]);
 		expect(bugs()[0]!.question.markdown).toContain("claude: spawn failed");
-		// The same again: no second escalation, its count goes up.
+		expect(
+			run.service.taskWire(run.service.task(task.id)!).escalations,
+		).toEqual(bugs());
+		// The same again: the same row, under the same number (a delivery
+		// about no task is DevHub's alarm of its own).
+		const [first] = bugs();
 		run.service.events.dispatch({
 			type: "custom.retry",
 			text: `%${String(task.id)}`,
@@ -1124,8 +1231,7 @@ describe("the service with forks", () => {
 		} as OrchestratorEvent);
 		await tick();
 		await tick();
-		expect(bugs()).toHaveLength(1);
-		expect(bugs()[0]!.repeats?.count).toBe(2);
+		expect(bugs()).toEqual([first]);
 	});
 
 	it("sends init to the orchestrator, and forks an answer instead of sending it", async () => {
@@ -1179,6 +1285,7 @@ describe("the service with forks", () => {
 			workspaceLabel: "w",
 			status: "idle",
 			stopping: false,
+			presentation: "gui",
 		});
 		const task = run.service.newTask({ title: "移行" });
 		run.service.bindTask(task.id, [WORKER]);
@@ -1212,6 +1319,7 @@ describe("the service with forks", () => {
 			workspaceLabel: "w",
 			status: "idle",
 			stopping: false,
+			presentation: "gui",
 		});
 		const task = run.service.newTask({ title: "移行" });
 		run.service.bindTask(task.id, [WORKER]);
@@ -1261,6 +1369,7 @@ describe("the service with forks", () => {
 			workspaceLabel: "w",
 			status: "working",
 			stopping: false,
+			presentation: "gui",
 		});
 		const task = run.service.newTask({ title: "移行" });
 		run.service.bindTask(task.id, [WORKER]);
@@ -1558,6 +1667,7 @@ describe("the service at launch: the router has no session to fork yet", () => {
 					workspaceLabel: "w",
 					status: router.status,
 					stopping: false,
+					presentation: "gui",
 				},
 			],
 			gateRule: () => false,

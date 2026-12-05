@@ -40,6 +40,7 @@ import {
 import {
   TERMINAL_PROTOCOL_VERSION,
   TerminalFailure,
+  revivesSurface,
 } from "../../../ipc/terminal";
 import { FrameAcks } from "./frameAcks";
 import { GridFit } from "./gridFit";
@@ -2628,7 +2629,10 @@ export function ControlTerminalSurface({
     if (!live.current.hidden) input.focus();
     // "Restart Terminals", from here or anywhere: a surface without a
     // client attaches again (one with a client was told its host ended).
-    const offRevived = boundClient.onRevived(() => {
+    // With a key, only that surface: its machine connected after its attach
+    // failed — a Tailscale sign-in finished — so its failure is out of date.
+    const offRevived = boundClient.onRevived((only) => {
+      if (!revivesSurface(only, surfaceKey)) return;
       if (!disposed && receipt === undefined) void attach();
     });
 

@@ -95,14 +95,17 @@ describe("Run in Background through a real host", () => {
 			args: [FAKE_AGENT],
 			env: new Map<string, string>(),
 		} as const;
-		const command = hostSessionCommand(directory, guiAgentCli(profile));
+		const command = hostSessionCommand(
+			directory,
+			guiAgentCli(profile, { env: {} }),
+		);
 		spawnHostGroup(command.file, command.args, {
 			env: { ...process.env, FAKE_AGENT_SCRIPT: FIXTURE },
 		});
 
 		const conversation = new AgentConversation(
 			hostOn(new HostLink(new LocalRuntime(), directory), (session) =>
-				guiAgentCli(profile, session),
+				guiAgentCli(profile, { env: {} }, session),
 			),
 			new ClaudeAdapter("boot-a"),
 			() => undefined,

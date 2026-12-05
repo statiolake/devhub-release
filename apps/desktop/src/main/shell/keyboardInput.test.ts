@@ -128,8 +128,8 @@ function host(zoomActs = true) {
 			interactions.push(url);
 		},
 		swapSplitFocus: record("swapSplitFocus"),
-		setWorkspaceManaged: record("setWorkspaceManaged"),
-		setAgentManaged: record("setAgentManaged"),
+		manageWorkspace: record("manageWorkspace"),
+		manageAgent: record("manageAgent"),
 		cyclePaneFocus: record("cyclePaneFocus"),
 		toggleTerminal: record("toggleTerminal"),
 		switchSideTab: record("switchSideTab"),

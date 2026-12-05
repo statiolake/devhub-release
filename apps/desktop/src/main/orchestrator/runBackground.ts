@@ -17,26 +17,28 @@
  * - **In the plan order**: the waiting runs start by their task's place
  *   (`order`), then by when they were accepted. A run of a task done or
  *   gone meanwhile never starts.
- * - **Handed over is not over.** A run whose words the agent took (a start
- *   or resume came up, a send was taken) stays `working(task)` until the
- *   task's agent is seen at work since (`seen`: at work now, or a turn
- *   recorded since), or `HANDOVER_MS` passed — that one logged, never
- *   silently. Between the handover and the agent's first observed turn the
- *   task is not idle: a pass there must not nag it, nor resume its stopped
- *   session a second time (the sim's F18: two agents on one session, 350 ms
- *   apart, "with the instruction" then "with the nag").
+ * - **Handed over is not over.** A run whose words the agent took is held
+ *   until its agent is seen at work (`handover.ts`), and counts here as it
+ *   did started.
+ * - **Past the limit, counted once handed.** A run that starts past the
+ *   limit (an instruction: it goes even while the member works) starts at
+ *   once, and counts only once its words were taken.
+ * - **Which words are on their way** (`fields`): a run says what it
+ *   carries, so the loop never sends the same words twice meanwhile.
  * - **At most one start or resume of a task in flight**, from anyone:
  *   accepted, started, or handed over and not seen yet. A second is refused
  *   here (`accept` returns false), the one place that holds it.
  */
 
-/** How long a run handed over may go unseen before it is released anyway. */
-export const HANDOVER_MS = 120_000;
+import { Handovers, type HandoverPorts } from "./handover.js";
 
 /** A start or resume of the task's agent, or words sent into its open one. */
 export type MemberRunKind = "start" | "send";
 
-export interface MemberRunPorts {
+/** The task's words a run carries to its member. */
+export type MemberRunField = "instruction" | "events" | "nag";
+
+export interface MemberRunPorts extends HandoverPorts {
 	/** Whether a task is open: a run of one done or gone never starts. */
 	readonly open: (task: number) => boolean;
 	/** The limit now (`max_running`, at most 2 unless full). */
@@ -47,15 +49,8 @@ export interface MemberRunPorts {
 	readonly pinned: (task: number) => boolean;
 	/** The task's place in the plan order (lower: first). */
 	readonly order: (task: number) => number;
-	readonly log?: (line: string) => void;
 	/** Something started or finished: the loop looks again. */
 	readonly changed?: () => void;
-	readonly now: () => number;
-	/**
-	 * Whether task `task`'s agent was seen at work since `since`: at work
-	 * now, or a turn of it recorded (`workedAt`) at or after it.
-	 */
-	readonly seen: (task: number, since: number) => boolean;
 }
 
 interface Run {
@@ -63,18 +58,24 @@ interface Run {
 	readonly task: number;
 	readonly label: string;
 	readonly kind: MemberRunKind;
+	/** The words it carries; absent: none of the task's fields (a start). */
+	readonly field?: MemberRunField;
+	/** It starts past the limit, and counts only once handed over. */
+	readonly pastLimit: boolean;
 	/** Resolves true once the agent took the words; false: nothing went. */
 	readonly start: () => Promise<boolean>;
 	started: boolean;
-	/** When the agent took the words: held until it is seen at work. */
-	handedAt?: number;
 }
 
 export class MemberRuns {
 	readonly #runs: Run[] = [];
+	/** The runs whose words the agent took, until it is seen at work. */
+	readonly #handed: Handovers;
 	#seq = 0;
 
-	constructor(private readonly ports: MemberRunPorts) {}
+	constructor(private readonly ports: MemberRunPorts) {
+		this.#handed = new Handovers(ports);
+	}
 
 	/**
 	 * Accept a run for `task`: it starts now when the limit allows, else
@@ -88,6 +89,10 @@ export class MemberRuns {
 		label: string,
 		start: () => Promise<boolean>,
 		kind: MemberRunKind = "send",
+		carries: {
+			readonly field?: MemberRunField;
+			readonly pastLimit?: boolean;
+		} = {},
 	): boolean {
 		if (kind === "start") {
 			const other = this.inFlightStart(task);
@@ -104,6 +109,8 @@ export class MemberRuns {
 			task,
 			label,
 			kind,
+			...(carries.field === undefined ? {} : { field: carries.field }),
+			pastLimit: carries.pastLimit === true,
 			start,
 			started: false,
 		});
@@ -111,43 +118,45 @@ export class MemberRuns {
 		return true;
 	}
 
-	/**
-	 * Words sent into `task`'s open agent outside the limiter (an
-	 * instruction goes even while it works) and taken: held as a run handed
-	 * over, until its agent is seen at work.
-	 */
-	handed(task: number, label: string): void {
-		this.#seq += 1;
-		this.#runs.push({
-			seq: this.#seq,
-			task,
-			label,
-			kind: "send",
-			start: () => Promise.resolve(true),
-			started: true,
-			handedAt: this.ports.now(),
-		});
+	/** The task's words on their way to its member now: accepted, or running. */
+	fields(task: number): ReadonlySet<MemberRunField> {
+		const fields = new Set<MemberRunField>();
+		for (const one of this.#runs)
+			if (one.task === task && one.field !== undefined) fields.add(one.field);
+		return fields;
+	}
+
+	/** Whether words of `task` were taken and its agent is not seen at work yet. */
+	handedOver(task: number): boolean {
+		return this.#handed.tasks().includes(task);
 	}
 
 	/** The start or resume of `task` in flight, by its label; undefined: none. */
 	inFlightStart(task: number): string | undefined {
-		return this.#runs.find((one) => one.task === task && one.kind === "start")
-			?.label;
+		return (
+			this.#runs.find((one) => one.task === task && one.kind === "start")
+				?.label ?? this.#handed.startOf(task)
+		);
 	}
 
-	/** Whether a run of `task` is accepted or running. */
+	/** Whether a run of `task` is accepted, running, or handed over and not seen yet. */
 	working(task: number): boolean {
-		return this.#runs.some((one) => one.task === task);
+		return this.#runs.some((one) => one.task === task) || this.handedOver(task);
 	}
 
 	/** The tasks counted against the limit now. */
 	#counted(): Set<number> {
 		const counted = new Set(this.ports.busy());
-		for (const one of this.#runs) if (one.started) counted.add(one.task);
+		for (const one of this.#runs)
+			if (one.started && !one.pastLimit) counted.add(one.task);
+		for (const task of this.#handed.tasks()) counted.add(task);
 		return counted;
 	}
 
-	/** The counts the header shows: running of the limit, and all accepted. */
+	/**
+	 * The counts the header shows: running of the limit, and all accepted. A
+	 * run past the limit shows in neither until it is handed over.
+	 */
 	counts(): {
 		readonly running: number;
 		readonly limit: number;
@@ -156,7 +165,10 @@ export class MemberRuns {
 		return {
 			running: this.#counted().size,
 			limit: this.ports.limit(),
-			accepted: new Set(this.#runs.map((one) => one.task)).size,
+			accepted: new Set([
+				...this.#runs.filter((one) => !one.pastLimit).map((one) => one.task),
+				...this.#handed.tasks(),
+			]).size,
 		};
 	}
 
@@ -174,28 +186,9 @@ export class MemberRuns {
 			);
 	}
 
-	/**
-	 * Release the runs handed over whose agent was seen at work since (or
-	 * whose task is done), and, logged, those unseen for `HANDOVER_MS`.
-	 * Whether any went.
-	 */
+	/** Release the runs handed over that are over (`Handovers.settle`). Whether any went. */
 	settle(): boolean {
-		const now = this.ports.now();
-		let released = false;
-		for (const run of [...this.#runs]) {
-			if (run.handedAt === undefined) continue;
-			const open = this.ports.open(run.task);
-			const seen = open && this.ports.seen(run.task, run.handedAt);
-			const late = now - run.handedAt >= HANDOVER_MS;
-			if (open && !seen && !late) continue;
-			if (open && !seen)
-				this.ports.log?.(
-					`[run.start] %${String(run.task)}: ${run.label}: handed over ${String(Math.round((now - run.handedAt) / 1000))}s ago and its agent never seen at work: released`,
-				);
-			this.#runs.splice(this.#runs.indexOf(run), 1);
-			released = true;
-		}
-		return released;
+		return this.#handed.settle();
 	}
 
 	/** Start every waiting run the limit allows now; a done task's go. */
@@ -211,6 +204,7 @@ export class MemberRuns {
 			}
 			const counted = this.#counted();
 			if (
+				!run.pastLimit &&
 				!counted.has(run.task) &&
 				!this.ports.pinned(run.task) &&
 				counted.size >= this.ports.limit()
@@ -224,12 +218,10 @@ export class MemberRuns {
 		run.started = true;
 		this.ports.log?.(`[run.start] %${String(run.task)}: ${run.label}`);
 		const finish = (handed: boolean): void => {
-			// Taken: held until its agent is seen at work (`settle`).
-			if (handed) run.handedAt = this.ports.now();
-			else {
-				const at = this.#runs.indexOf(run);
-				if (at >= 0) this.#runs.splice(at, 1);
-			}
+			const at = this.#runs.indexOf(run);
+			if (at >= 0) this.#runs.splice(at, 1);
+			// Taken: held until its agent is seen at work (`handover.ts`).
+			if (handed) this.#handed.hold(run.task, run.label, run.kind);
 			this.pump();
 			this.ports.changed?.();
 		};

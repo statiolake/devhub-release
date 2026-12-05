@@ -72,7 +72,10 @@ import type {
 	TrustUnitWire,
 } from "../../ipc/trust.js";
 import type { Runtime, RuntimeId } from "../runtime/runtime.js";
-import type { FolderIdentity } from "./folderIdentity.js";
+import type { FolderIdentity, WorkTree } from "./folderIdentity.js";
+import { programPlaces, type PlacedDirectory } from "./programPlaces.js";
+import type { PathMap } from "../runtime/pathMap.js";
+import { failureText } from "../../model/wire.js";
 import { identityLine, mcpIdentity, type McpProbe } from "./mcpIdentity.js";
 import {
 	CONFIG_MAX_BYTES,
@@ -238,9 +241,27 @@ export function parentChoices(realFolder: string): readonly string[] {
 		.filter((path) => path !== "/");
 }
 
+/** The work tree a directory on `machine` is in, by `folderIdentity.ts`'s `readWorkTree`. */
+export type WorkTreeOf = (
+	runtime: Runtime,
+	machine: RuntimeId,
+	directory: string,
+) => Promise<WorkTree>;
+
+/**
+ * Where a Workspace's servers run when that is not its machine: a
+ * container, its folder there, and its mounts (`PathMap`).
+ */
+export interface ProgramToolchain {
+	readonly runtime: Pick<Runtime, "exec" | "where">;
+	readonly folder: string;
+	readonly paths: PathMap;
+}
+
 export interface FolderTrustOptions {
 	readonly ask: AskTrust;
 	readonly identify: IdentifyFolder;
+	readonly workTree: WorkTreeOf;
 	/** What resolving server identities asks of a machine (`mcpProbe.ts`). */
 	readonly probe: (runtime: Runtime, machine: RuntimeId) => McpProbe;
 	readonly now?: () => Date;
@@ -250,6 +271,7 @@ export class FolderTrust {
 	readonly #path: string;
 	readonly #ask: AskTrust;
 	readonly #identify: IdentifyFolder;
+	readonly #workTree: WorkTreeOf;
 	readonly #probe: (runtime: Runtime, machine: RuntimeId) => McpProbe;
 	readonly #now: () => Date;
 	readonly #units: Map<string, UnitGrant>;
@@ -265,6 +287,7 @@ export class FolderTrust {
 		this.#path = path;
 		this.#ask = options.ask;
 		this.#identify = options.identify;
+		this.#workTree = options.workTree;
 		this.#probe = options.probe;
 		this.#now = options.now ?? (() => new Date());
 		this.#units = state.units;
@@ -605,6 +628,182 @@ export class FolderTrust {
 		}
 		this.#legacy.delete(configKey(machine, root));
 		this.#write();
+	}
+
+	/**
+	 * Whether `root` on `machine` is trusted now, by a grant already made
+	 * (its repository's, its own, or a parent's); nothing is asked. A
+	 * Workspace's settings read its own files' person-only keys by it
+	 * (`model/workspaceSettings.ts`, `TreeRules`).
+	 */
+	async trusted(
+		runtime: Runtime,
+		machine: RuntimeId,
+		root: string,
+	): Promise<boolean> {
+		const identity = await this.#identify(runtime, machine, root);
+		const unit = trustUnitOf(machine, root, identity);
+		const realFolder = await runtime.realpath(root);
+		return this.#covering(unit, root, realFolder) !== undefined;
+	}
+
+	/**
+	 * For each program `targets` names (absolute, as the place that runs it
+	 * names them), the untrusted unit it is in: why it may not run, or
+	 * `undefined` when it may. The one place that is decided
+	 * (`docs/editor-extensions.md`, "A program in the folder"):
+	 *
+	 * - a program in the Workspace's `folder` (by `[ -ef ]`,
+	 *   `programPlaces.ts`), when that folder is not trusted;
+	 * - a program in a repository's work tree (git's `--show-toplevel`,
+	 *   tracked or not), when that repository is not trusted — another
+	 *   clone, the rest of a monorepo, a clone inside a trusted folder;
+	 * - a program under a parent grant is trusted, and one in no repository
+	 *   outside the folder is the machine's own.
+	 *
+	 * `folder` undefined: no Workspace (the person's tree, for the servers of
+	 * every Workspace). `toolchain`: the servers run in a container; its
+	 * paths are looked at there, and taken to the machine through its binds.
+	 * A path under no mount is the container's own; one under a mount that
+	 * is not a bind of the machine's cannot be told. What cannot be looked
+	 * at or told counts as in an untrusted unit, with why.
+	 */
+	async programsCovered(
+		runtime: Runtime,
+		machine: RuntimeId,
+		folder: string | undefined,
+		targets: readonly string[],
+		toolchain?: ProgramToolchain,
+		delivered: readonly boolean[] = [],
+	): Promise<readonly (string | undefined)[]> {
+		if (targets.length === 0) return [];
+		let workspaceTrusted = false;
+		let trustUnknown: string | undefined;
+		if (folder !== undefined)
+			try {
+				workspaceTrusted = await this.trusted(runtime, machine, folder);
+			} catch (failure: unknown) {
+				trustUnknown = failureText(failure);
+			}
+		const frame = toolchain ?? { runtime, folder: folder ?? "" };
+		let places;
+		try {
+			places = await programPlaces(frame.runtime, frame.folder, targets);
+		} catch (failure: unknown) {
+			const why = `where it is could not be looked at${frame.runtime.where}, so it counts as in an untrusted folder: ${failureText(failure)}`;
+			return targets.map(() => why);
+		}
+		const trees = new Map<string, Promise<WorkTree>>();
+		const treeOf = (directory: string): Promise<WorkTree> => {
+			let tree = trees.get(directory);
+			if (tree === undefined) {
+				tree = this.#workTree(runtime, machine, directory);
+				trees.set(directory, tree);
+			}
+			return tree;
+		};
+		const own =
+			folder === undefined ? undefined : treeOf(folder).catch(() => undefined);
+		const judge = async (
+			place: PlacedDirectory,
+			ownOnly: boolean,
+		): Promise<string | undefined> => {
+			if ("failed" in place)
+				return `${place.failed}${frame.runtime.where}, so it counts as in an untrusted folder`;
+			if (place.inFolder && !workspaceTrusted)
+				return trustUnknown === undefined
+					? `it is in the Workspace's folder ${folder ?? ""}, which is not trusted (Settings ▸ Trust)`
+					: `it is in the Workspace's folder ${folder ?? ""}, and whether that is trusted could not be told (${trustUnknown})`;
+			// DevHub's own, delivered: only whether it is in the folder.
+			if (ownOnly) return undefined;
+			let directory = place.directory;
+			if (toolchain !== undefined) {
+				const mapped = toolchain.paths.toMachine(place.directory);
+				if (mapped === undefined) {
+					const mounted = (toolchain.paths.mounts ?? []).some((mount) =>
+						isUnder(place.directory, mount.destination),
+					);
+					return mounted
+						? `${place.directory} is under a mount of the container that is not a folder of the machine, so whose it is cannot be told`
+						: undefined;
+				}
+				directory = mapped;
+			}
+			if (this.#parentGranted(machine, directory)) return undefined;
+			let tree: WorkTree;
+			try {
+				tree = await treeOf(directory);
+			} catch (failure: unknown) {
+				return `which repository ${directory} is in could not be told${runtime.where}, so it counts as untrusted: ${failureText(failure)}`;
+			}
+			if (tree.kind === "none") {
+				if (tree.reason === "not-a-repository") return undefined;
+				return place.inFolder
+					? undefined
+					: `git is not there${runtime.where}, so which repository ${directory} is in cannot be told, and it counts as untrusted`;
+			}
+			if (this.#repositoryGranted(machine, tree)) return undefined;
+			// In the trusted folder, and its repository the folder's own
+			// (not a clone inside it): the folder's trust covers it.
+			const folderTree = await own;
+			if (
+				place.inFolder &&
+				folderTree?.kind === "repository" &&
+				folderTree.toplevel === tree.toplevel &&
+				folderTree.commonDir === tree.commonDir
+			)
+				return undefined;
+			return place.inFolder
+				? `it is in the repository at ${tree.toplevel}, which is not trusted (Settings ▸ Trust)`
+				: `it is in the repository at ${tree.toplevel}, which is not trusted: trusting ${tree.toplevel} (Settings ▸ Trust, a parent folder) runs it`;
+		};
+		return Promise.all(
+			places.map(async (three, at) => {
+				for (const place of three) {
+					const why = await judge(place, delivered[at] === true);
+					if (why !== undefined) return why;
+				}
+				return undefined;
+			}),
+		);
+	}
+
+	/** A parent grant on `machine` covers `path`. */
+	#parentGranted(machine: RuntimeId, path: string): boolean {
+		for (const grant of this.#units.values())
+			if (
+				grant.unit.kind === "parent" &&
+				grant.unit.machine === machine &&
+				isUnder(path, grant.unit.path)
+			)
+				return true;
+		return false;
+	}
+
+	/** The repository of `tree` is trusted: its own grant, its top's, or a parent's. */
+	#repositoryGranted(
+		machine: RuntimeId,
+		tree: Extract<WorkTree, { kind: "repository" }>,
+	): boolean {
+		return (
+			this.#units.has(
+				unitKey({
+					kind: "repository",
+					machine,
+					commonDir: tree.commonDir,
+					worktree: repositoryFolder(tree.commonDir),
+				}),
+			) ||
+			this.#units.has(
+				unitKey({
+					kind: "folder",
+					machine,
+					path: tree.toplevel,
+					reason: "granted-before",
+				}),
+			) ||
+			this.#parentGranted(machine, tree.toplevel)
+		);
 	}
 
 	/**

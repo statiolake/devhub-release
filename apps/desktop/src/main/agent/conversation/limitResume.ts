@@ -212,6 +212,13 @@ export class LimitResumer {
 		this.#armed = undefined;
 	}
 
+	/** The conversation is followed again after a stop: what was decided is timed again. */
+	resume(): void {
+		if (!this.#stopped) return;
+		this.#stopped = false;
+		this.#decide();
+	}
+
 	#decide(): void {
 		const standing = this.#standing;
 		if (standing === undefined || this.#armed !== undefined) return;

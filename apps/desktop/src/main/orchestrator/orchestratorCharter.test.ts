@@ -1,3 +1,6 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { NO_BACKGROUND_WAIT } from "./backgroundWait.js";
 import {
@@ -9,6 +12,7 @@ import {
 import { forkMessage, gateCheckMessage } from "./forks.js";
 import { reviewGatesWords } from "./events.js";
 import {
+	orchestratorLaunchSkill,
 	orchestratorSkillPaths,
 	withOrchestratorSkill,
 } from "./orchestratorSkill.js";
@@ -107,7 +111,7 @@ describe("the charter, by role", () => {
 				"**番を終えても条件が続いていれば、もう一度だけ届き",
 				"既定の選択肢「リトライ」",
 				"**DevHub の通知 ([通知] %T …)**: ルールが見つけた、あなたが動くべきこと。エスカレーションではない",
-				"**1 時間たったとき (種類を問わない)**",
+				"**そして 1 時間たったとき**",
 				"decisions search <語> (マスターの答え・訂正・指示",
 				"ほかの開いている件にも同じ番で当てはめる",
 			])
@@ -168,7 +172,7 @@ describe("the charter, by role", () => {
 			const text = charterFor(role);
 			for (const rule of [
 				"取り消せない・壊す・外に届く判断",
-				"DevHub が上げるエスカレーション (マスターのボード)",
+				"DevHub の警報 (マスターのボード)",
 				"DevHub が start_member の通知で担当を頼む",
 				"stalled (一度促したのに担当が何も変えず止まった)",
 			])
@@ -196,13 +200,21 @@ describe("the charter, by role", () => {
 			});
 	});
 
-	it("appends the role's charter to the system prompt", () => {
-		const skill = { ...orchestratorSkillPaths("/u"), role: "fork" as const };
-		const made = withOrchestratorSkill(
-			{ kind: "claude" as const, args: [] },
-			skill,
-		);
-		expect(made.args.at(-1)).toBe(charterFor("fork"));
+	it("appends the role's charter to the system prompt, from its file", () => {
+		const userData = mkdtempSync(join(tmpdir(), "dh-charter-"));
+		try {
+			const made = withOrchestratorSkill(
+				{ kind: "claude" as const, args: [] },
+				orchestratorLaunchSkill(
+					{ ...orchestratorSkillPaths("/u"), role: "fork" as const },
+					userData,
+				),
+			);
+			expect(made.args.at(-2)).toBe("--append-system-prompt-file");
+			expect(readFileSync(made.args.at(-1)!, "utf8")).toBe(charterFor("fork"));
+		} finally {
+			rmSync(userData, { recursive: true, force: true });
+		}
 	});
 
 	it("guides the team setup cheapest first, completion and the lanes, in role names", () => {
@@ -231,11 +243,19 @@ describe("the charter, by role", () => {
 		const text = charterFor("fork", guide);
 		expect(text).toContain(guide);
 		expect(text).not.toContain(DEFAULT_WORKER_GUIDE);
-		const made = withOrchestratorSkill(
-			{ kind: "claude" as const, args: [] },
-			{ ...orchestratorSkillPaths("/u"), workerGuide: guide },
-		);
-		expect(made.args.at(-1)).toContain(guide);
+		const userData = mkdtempSync(join(tmpdir(), "dh-charter-"));
+		try {
+			const made = withOrchestratorSkill(
+				{ kind: "claude" as const, args: [] },
+				orchestratorLaunchSkill(
+					{ ...orchestratorSkillPaths("/u"), workerGuide: guide },
+					userData,
+				),
+			);
+			expect(readFileSync(made.args.at(-1)!, "utf8")).toContain(guide);
+		} finally {
+			rmSync(userData, { recursive: true, force: true });
+		}
 	});
 
 	it("gives the gate checker a minimal brief: met or not, no appropriateness", () => {

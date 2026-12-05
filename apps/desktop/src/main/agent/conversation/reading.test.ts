@@ -12,7 +12,9 @@ import {
 } from "../../../model/conversation.js";
 import { HostLinkFailure } from "./hostLink.js";
 import { errorWireAt, NamedFailure, withDetail } from "../../../model/wire.js";
-import { observeConversation } from "./reading.js";
+import { followsAgain, observeConversation } from "./reading.js";
+import { portFailure } from "../../terminal/ports.js";
+import { errorFromWire, errorToWire } from "../../agentEngine/protocol.js";
 
 const running: ConversationEvent[] = [
 	{ type: "state", state: { phase: "ready", turn: "running" } },
@@ -82,9 +84,18 @@ describe("reading a conversation", () => {
 			activity: undefined,
 			failure: {
 				code: "conversation_host_lost",
-				detail: "the journal stopped",
+				detail:
+					"the journal stopped DevHub tries again each round, and goes on from where it stopped once it can.",
 			},
 		});
+		// Host files gone are not tried again, and it does not say they are.
+		expect(
+			observeConversation({
+				transcript: EMPTY_TRANSCRIPT,
+				lost: new HostLinkFailure("state_missing", "gone for good", 0),
+				crashed: undefined,
+			}).failure,
+		).toEqual({ code: "conversation_host_lost", detail: "gone for good" });
 	});
 
 	it("is an error, saying what went wrong, when DevHub could not follow it at all", () => {
@@ -149,5 +160,39 @@ describe("reading a conversation", () => {
 			detail: `DevHub could not use its settings file. ${wire.detail ?? ""}`,
 		});
 		expect(observed.failure?.detail).not.toContain("{");
+	});
+});
+
+/**
+ * Whether Retry is offered for what stopped DevHub following a conversation:
+ * the machine failing it, read the same wherever the conversation runs.
+ */
+describe("following again", () => {
+	it("is offered when the machine did not answer, could not be reached or could not run the command", () => {
+		for (const code of ["timed_out", "unavailable", "failed"] as const) {
+			const failure = portFailure(code);
+			expect(followsAgain(failure)).toBe(true);
+			// Across the conversation engine's wire, from main's runtime.
+			expect(followsAgain(errorFromWire(errorToWire(failure)))).toBe(true);
+		}
+		expect(
+			observeConversation({
+				transcript: EMPTY_TRANSCRIPT,
+				lost: undefined,
+				crashed: portFailure("timed_out"),
+			}).failure,
+		).toEqual({
+			code: "conversation_failed",
+			detail: "The machine did not answer in time. terminal runtime timed out",
+			retryable: true,
+		});
+	});
+
+	it("is not offered for DevHub's own failure, nor for one that is not the machine's", () => {
+		expect(followsAgain(new TypeError("a bug of DevHub's own"))).toBe(false);
+		expect(
+			followsAgain(new NamedFailure(errorWireAt("settings_refused"))),
+		).toBe(false);
+		expect(followsAgain(portFailure("cancelled"))).toBe(false);
 	});
 });

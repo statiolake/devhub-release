@@ -20,11 +20,11 @@ import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
 	CONFIG_FILE_NAME,
-	EDITOR_SETTINGS_FILE_NAME,
 	LEGACY_CONFIG_FILE_NAME,
 	LOCAL_CONFIG_FILE_NAME,
 } from "../model/config.js";
 import type { ProfileLocations } from "../model/profile.js";
+import { USER_SETTINGS } from "../model/workspaceSettings.js";
 
 export type SeedOutcome =
 	/** The default profile: its settings are the ones being copied *from*. */
@@ -66,14 +66,11 @@ export function seedProfileSettings(
 	const to = join(locations.configDirectory, CONFIG_FILE_NAME);
 	mkdirSync(locations.configDirectory, { recursive: true, mode: 0o700 });
 	copyFileSync(from, to);
-	const editorSettings = join(
-		defaultLocations.configDirectory,
-		EDITOR_SETTINGS_FILE_NAME,
-	);
+	const editorSettings = join(defaultLocations.configDirectory, USER_SETTINGS);
 	if (existsSync(editorSettings))
 		copyFileSync(
 			editorSettings,
-			join(locations.configDirectory, EDITOR_SETTINGS_FILE_NAME),
+			join(locations.configDirectory, USER_SETTINGS),
 		);
 	return { kind: "copied", from, to };
 }

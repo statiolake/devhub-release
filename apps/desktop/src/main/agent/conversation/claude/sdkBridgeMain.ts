@@ -15,6 +15,7 @@ import { promises as fs } from "node:fs";
 import { dirname } from "node:path";
 import { createInterface } from "node:readline";
 import { query } from "@anthropic-ai/claude-agent-sdk";
+import { readSecretFile } from "../../../secrets/secretFile.js";
 import { runSdkBridge, type BridgeQueryFunction } from "./sdkBridge.js";
 import {
 	CLI_FLAG,
@@ -84,13 +85,9 @@ export async function readApiKey(
 			key = environment[place.name];
 			break;
 		case "file": {
-			const stat = await fs.stat(place.path).catch(() => undefined);
-			if (stat !== undefined && (stat.mode & 0o077) !== 0)
-				throw new NoApiKey(
-					`${place.path} can be read by others; DevHub reads a secret only from a 0600 file`,
-				);
-			key =
-				stat === undefined ? undefined : await fs.readFile(place.path, "utf8");
+			const read = await readSecretFile(place.path);
+			if (read.kind === "refused") throw new NoApiKey(read.why);
+			key = read.kind === "read" ? read.text : undefined;
 			break;
 		}
 		case "keychain":

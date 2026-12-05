@@ -383,7 +383,7 @@ A pane on a host has a `devhub` on its PATH, and it is DevHub's own. A tmux
 pane inherits the tmux **server's** environment, the session's own
 `new-session -e` entries and, for `PATH`, the environment of the client that
 created the session (see "The PATH a pane gets", below), so the control socket
-is written *into* the shim rather than exported.
+is written _into_ the shim rather than exported.
 
 It speaks DevHub's own control protocol over the socket that is **already**
 reverse-forwarded onto the host. Nothing new is opened:
@@ -408,7 +408,7 @@ fields, because they answer two questions:
 - `machine` — `DEVHUB_MACHINE`, written into the shim (`ssh:<host>`, or the
   container's id): which computer the **paths** in the request are on. A file
   opens in the Workspace on that machine whose root contains it, `devhub
-  --tell workspace open .` opens the host's folder on the host, and a `<w>`
+--tell workspace open .` opens the host's folder on the host, and a `<w>`
   given as a folder (`--workspace /srv/app`, or `.`, made absolute where it was
   typed) matches only Workspaces on that machine — the host's `/srv/app` is
   never this Mac's. `--tell` carries it too, so a `devhub` run outside a
@@ -509,10 +509,27 @@ one it is holding.
   created on that machine's tmux, and `send-keys` and `capture-pane` go the
   same way. A failure is the Agent's, reported on its row.
 - **At startup**, the Agents restored from the state file reconcile on their own
-  machines, and the stray-session sweep runs once per machine that has a
-  Workspace on it. A host that is unreachable then is not fatal and adds no
-  state: its Workspaces come up with the runtime failure that names the host,
-  and the next successful round is when they recover.
+  machines, and the stray-session sweep runs once per machine, side by side.
+  A machine a Workspace is on is opened as for anything else. A host only
+  the persisted set names (`session_machines`: its last Workspace closed,
+  its sessions possibly left behind) is opened *quietly* — swept when its
+  master is up, or when a connection gets through without asking; one that
+  would put a Tailscale sign-in in front of the person is let go of at once,
+  with no notice and nothing latched, and stays pending until something
+  next connects to it (`SshRuntime#openQuietly`). Something the person asks
+  for on that host while the quiet opening runs joins it, and it is theirs:
+  a check is asked once, as for any opening. Quiet covers what ssh asks:
+  ssh runs with `BatchMode=yes` (as every DevHub ssh does), so it prompts
+  for no password or passphrase. It does not cover what the ssh agent asks
+  on its own — a 1Password approval, an `ssh-add -c` confirmation, a FIDO
+  key's touch — which can appear at startup for such a host; no ssh option
+  turns those off short of not using the agent. A master opened quietly is
+  the ordinary master: it lingers for `ControlPersist` (10 min) after the
+  sweep and then exits by itself, and the next command opens the host
+  again. A host that is unreachable
+  then is not fatal and adds no state: its Workspaces come up with the
+  runtime failure that names the host, and the next successful round is when
+  they recover.
 - **A machine no Workspace is on any more is let go of** — its tmux adapter, its
   `devhub` command installation and its ssh connection together. The sessions over
   there are untouched; reopening a Workspace on that host finds them again by
@@ -533,7 +550,7 @@ source run started by `apps/desktop/scripts/dev.sh` will do. In order:
 1. `ls -l ~/.devhub/terminal/` on the host after opening an ssh Workspace:
    `bin-<tag>/devhub` is there, mode 0755.
 2. `ls -l ~/.devhub/terminal/control-*.sock` is a socket, and `devhub
-   --version` in a pane there answers. If it does not, the forward is the
+--version` in a pane there answers. If it does not, the forward is the
    thing that failed; check whether the host's sshd left a stale socket, and
    whether `AllowStreamLocalForwarding` is on (some hardened sshd
    configurations turn it off, and that is a refusal DevHub cannot work
@@ -564,6 +581,150 @@ source run started by `apps/desktop/scripts/dev.sh` will do. In order:
     and `tr '\0' '\n' < /proc/<pid>/environ | grep SHELL` for the CLI shows
     `CLAUDE_CODE_SHELL` pointing at it — while a terminal on
     the same host still runs the person's own shell.
+
+## Opening a host, and Tailscale SSH's check mode
+
+Every command and stream on a host waits while the host is not connected, and
+one ssh opens it (`SshRuntime#opened`): an `ssh -o ControlMaster=auto … host --
+'exit 0'` that leaves the master behind, under the budget the first command
+used to have (20 s). So however many Workspaces on the host ask at once — at
+startup, every restored one — there is one connection being opened, not one
+per command.
+
+A host reached through **Tailscale SSH** whose rule says `check` holds that
+connection in authentication until the person has signed in again in a
+browser. What arrives is an SSH auth banner — the control plane's message,
+printed by OpenSSH on stderr whatever `BatchMode` says, as long as `LogLevel`
+is `INFO` (the opening ssh pins it):
+
+```
+# Tailscale SSH requires an additional check.
+# To authenticate, visit: https://login.tailscale.com/a/…
+```
+
+**Not yet seen from a real tailnet.** The shape is `tailssh.go`'s
+(`SendAuthBanner(action.Message)`, then a long poll of `HoldAndDelegate`) and
+headscale's (`hscontrol/noise.go`, which sends the same three lines in one
+message — `# Authentication checked with Headscale SSH.` among them, before
+anyone has approved); the wording is what people quote, because the control
+plane's text is not public. The fake ssh the tests run against
+(`runtime/fakeSsh.fixture.ts`) prints that shape. What is read as a check is
+strict about the shape — `#` lines that are the control server's: naming
+Tailscale (or headscale) in words, or Tailscale by a `*.tailscale.com` link,
+and plainly asking for a check; or carrying Tailscale's own sign-in link
+(`login.tailscale.com`, or `/a/…` on `tailscale.com`) and asking anything. A
+headscale server counts by its name in the words only — a host name is
+anyone's to pick — and a link with a user name or password in it
+(`https://login.tailscale.com@evil.example/…`) is no link at all. A banner that comes close (`#`, Tailscale, a link) and is not
+read as one is logged, so a wording this did not foresee is a line to find
+rather than a silent 20 s time-out. A real banner captured from a tailnet
+should replace the quoted wording in the fixture.
+
+Before, the first command's 20 s deadline killed it, and OpenSSH would have
+anyway: it bounds every read during authentication by `ServerAliveInterval` ×
+`ServerAliveCountMax`, 45 s with DevHub's options. Each command opened its own
+connection, so each got its own check and its own URL, and the person saw
+`DevHub is not getting an answer from ssh:<host>.`
+
+Now (`runtime/tailscaleCheck.ts` reads the banner):
+
+- The opening ssh that sees a check ends, and a **hold** connection takes its
+  place: no master, `ServerAliveInterval=0` (no read timeout), DevHub's
+  backstop at 40 minutes — above Tailscale's own 30 (it then says
+  `tailscale: failed to fetch next SSH action` and disconnects). A master's
+  keepalive options are fixed for its life, so the master cannot be the one
+  that waits without losing its liveness check.
+- While it waits, the machine's reading says so (`tailscaleSignIn`, in
+  `devhub --metrics` too, with the link cut to its host) and a notice names
+  the host, shows Tailscale's words and URL, and offers **Open
+  login.tailscale.com** — the button names the page's host (a long one cut
+  to its last 40 characters, the end being what tells hosts apart), and the
+  notice names it whole when it is not `tailscale.com` (a self-hosted control
+  server, or one only calling itself Tailscale's) — and **Cancel**. The URL is read in main, from the runtime
+  (`SshRuntime#tailscaleSignIn`), and only an `https:` one is opened. It is not put
+  away by the notice clock. Commands waiting on the host do not spend their
+  own deadlines meanwhile; their callers can still let them go.
+- Put away, the notice stays away from a repeat — but opening or choosing
+  a Workspace on that host while the sign-in stands (waiting, or not
+  finished) puts it back on screen (`TailscaleSignInNotices#again`), by any
+  route the selection moves. One still on screen is left as it is. Opening
+  the sign-in page does not put it away.
+- Approved, the hold ends, the master opens (a check is approved for the
+  rule's check period), and the notice goes — it is reconciled from the
+  runtimes, so it stands exactly as long as the sign-in does.
+- A sign-in that does not finish is said with its reason and **latched**:
+  commands on the host fail at once with it, and nothing asks again until the
+  person presses **Sign In Again**, because asking again is a new prompt
+  every round. Not finishing is: the person's Cancel; DevHub's backstop; or
+  the connection ended in authentication by the server's choice — Tailscale's
+  `tailscale: …` words, a rule's reject message (unprefixed), or the server
+  closing the connection without a word (`Connection closed by …`). That
+  last one cannot be told from tailscaled restarting on the host, or a relay
+  dropping, while the hold waits: those are latched too, and one press of
+  **Sign In Again** tries again.
+- **Sign In Again** takes the latch down and opens the host. A sign-in that
+  does not finish latches again. An opening let go of (DevHub quitting) is
+  said to nobody. A host it cannot reach — refused or timed out — is not
+  latched: the press puts up the machine's own "not answering", in the slot
+  its Agents' rounds use (so the two are never side by side), and the host's
+  next connection takes it down; the next command opens the host again.
+  Anything else (ssh refusing the key, a changed host key) goes back onto the
+  notice.
+- A connection that ends after Tailscale said the check was passed (its
+  `# Authentication checked …` line, for a check whose link is on
+  `tailscale.com`) ended after the sign-in finished: it is **not** latched,
+  and is said as the connection it was. From that line on the connection
+  has the ordinary connect budget again (20 s), however long the wait was,
+  and a check and its accept heard in one piece of output are a check
+  already passed.
+- A connection lost under the wait — a broken pipe, a reset, a time-out on
+  the hold, a network unreachable — says nothing about the sign-in. It is **not**
+  latched: it is a host DevHub could not reach, and the next command opens
+  the host again (and is asked again, if Tailscale still wants a check).
+  `heldConnectionEnd` (`runtime/tailscaleCheck.ts`) is the one rule for both,
+  at both stages below.
+- The Mac waking (`resumed()`) with an opening in flight lets it go and starts
+  a new one: a hold has no keepalive, so across a sleep it would otherwise sit
+  on a dead connection for the backstop's forty minutes. Nothing is latched;
+  the commands waiting on the old opening wait on the new one, which asks
+  afresh.
+- Banner words that read as a check but carry no URL are still a check: the
+  notice shows the raw words, links in them cut.
+- A check sent again on the waiting connection moves the notice's link only
+  when it carries Tailscale's own sign-in link (`/a/…` on `tailscale.com`) or,
+  for a self-hosted server, one to the same server as before (`newCheck`); a
+  rule's reject that carries some other link is the reason the connection
+  ended, not a new place to sign in. A banner read while it is still arriving
+  is taken again when the line it was cut in grows, so a link split mid-host
+  or mid-port is not kept cut. Why a connection ended is read from the end of
+  what ssh said (`TailscaleBanners` keeps the last 16 Ki characters, from a
+  whole line; ssh's own copy is its first 8 KiB); when the check itself has
+  scrolled out of that, the reason is the last `#` block and the last line.
+- A link never goes into a log line, a failure or a reading: it is cut to its
+  host (`withoutLinks`), written with its scheme or without it
+  (`login.tailscale.com/a/…`); the sentence's own full stop or bracket after
+  it stays. The link is a one-time credential. Only the notice, and the
+  button that opens it, have it whole; a link-less check's words in the
+  notice keep a bare Tailscale link whole (it is what to sign in at) and cut
+  the rest.
+
+A rule that checks every connection (no check period) asks again when the
+master opens after the hold. That connection keeps OpenSSH's 45 s read
+timeout; it puts the same notice up with its own link, and the same **Cancel**
+ends it — one cancellation covers the whole opening, and the notice says to
+approve within those 45 s. What ends it is judged by the same rule as the
+hold, with one difference: ssh's read time-out there (`Connection to … timed
+out`) is most likely the second check left unapproved for those 45 s — ssh
+cannot tell it from a network gone quiet — and it is latched, saying so, so
+that the person is asked once rather than sent a new link every round.
+
+The notice follows the latest banner on the connection: a link sent again
+replaces the spent one, and Tailscale's accept (`# Authentication checked
+with Tailscale SSH.`, a banner of its own after the person signs in) takes the
+notice down then, not when the connection after it is through. Headscale's
+same words come inside its check, before anyone approves, and are never taken
+for an accept: a headscale notice goes when the hold is let through
+(`TailscaleBanners`, `runtime/tailscaleCheck.ts`).
 
 ## Two facts about running one by hand
 
@@ -735,7 +896,7 @@ and the environment its attaching client runs in all come from that one answer.
 
 That is a rule and not a filter, because the filter was the bug. The adapter
 used to be given `launchEnvironment(process.env)` — this Mac's — and `ssh.ts`
-merges what it is given *over* the login environment, so a host's tmux server
+merges what it is given _over_ the login environment, so a host's tmux server
 came up with a Mac `PATH` naming directories that are not there, a Mac `TMPDIR`
 naming a `/var/folders/…` no host has ever had (so `os.tmpdir()` in a pane
 answered with it and `devhub -` and `devhub --wait` both failed with ENOENT),

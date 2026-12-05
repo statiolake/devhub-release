@@ -1,6 +1,6 @@
 {
   "name": "@devhub/api",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "The API of DevHub's extensions and its standard library; provided by DevHub's hosts at run time (docs/editor-extensions.md).",
   "license": "MIT",
   "private": true,

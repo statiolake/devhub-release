@@ -23,6 +23,7 @@
 
 import type { TellCommand } from "../cli/tell/command.js";
 import {
+	isQuestion,
 	isScreening,
 	screeningIdOf,
 	type OrchestratorEvent,
@@ -513,7 +514,7 @@ export function deliveryContext(
 			tasks.add(event.task.id);
 			escalations.add(event.escalationId);
 		} else if (event.type === "human.new_request") tasks.add(event.task.id);
-		else if (isScreening(event)) tasks.add(event.task.id);
+		else if (isScreening(event) || isQuestion(event)) tasks.add(event.task.id);
 		else if (event.type === "gate.check" || event.type === "agent.untasked") {
 			const subject = event.subject;
 			if (subject.kind === "plan") {
