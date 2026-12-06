@@ -1,7 +1,7 @@
 /**
  * One language server: one (name, root) of `docs/editor-extensions.md`,
  * "What the client does". It is started at its first document, given
- * `initialize` with phase 2's capabilities, fed its documents, asked the
+ * `initialize` with this client's capabilities, fed its documents, asked the
  * page's requests, and answers what the server asks of the client.
  *
  * - **Its process** runs where the host runs: the program is resolved on
@@ -174,12 +174,12 @@ export interface LanguageServerOptions {
   readonly now: () => number;
   /** The host's environment: the server's, `PATH` included. */
   readonly env: NodeJS.ProcessEnv;
-  /** A part's server's: its parts' hold on it, through the broker (decision 14). */
+  /** A part's server's: its parts' hold on it, through the broker. */
   readonly link?: PartLink;
   /**
    * Its workspace folders, as the server names them; `[root]` when not
    * given. A `ui` part's server in the UI host is told each Workspace's
-   * that holds one of its documents (LS14, `setFolders`).
+   * that holds one of its documents (`setFolders`).
    */
   readonly folders?: readonly string[];
   /**
@@ -208,14 +208,14 @@ export interface PartHookSet {
   readonly receive: ReadonlySet<string>;
 }
 
-/** A part's server's way to its parts (`languages`, decision 14), through the broker. */
+/** A part's server's way to its parts (`languages`), through the broker. */
 export interface PartLink {
   /** The broker's set now; none when no part holds anything of it. */
   hooks(): PartHookSet | undefined;
   notification(method: string, params: Json): void;
   request(method: string, params: Json): Promise<Json>;
   hook(hook: "send" | "receive", method: string, value: Json): Promise<Json>;
-  /** Its launch, asked of its part before each start (`resolveLaunch`, decision 23): what to start instead, or `null`. */
+  /** Its launch, asked of its part before each start (`resolveLaunch`): what to start instead, or `null`. */
   launch(launch: LspLaunchWire): Promise<{
     readonly command?: readonly string[];
     readonly env?: { readonly [name: string]: string };
@@ -352,7 +352,7 @@ export class LanguageServer {
 
   /**
    * Start it: the command its settings choose (`interpreters.ts`), then, for
-   * a part's server, the launch its part resolves (decision 23: the part
+   * a part's server, the launch its part resolves (the part
    * is started first, so a `resolveLaunch` it registers in `activate` is
    * asked), then run.
    */
@@ -556,7 +556,7 @@ export class LanguageServer {
     child.stdin.on("error", (error) => {
       this.#log(`[stdin] ${error.message}`);
     });
-    // Back-pressure (LS1): after the reader's own `data` listener, the
+    // Back-pressure: after the reader's own `data` listener, the
     // chunk read, stop reading while the host's way out is full.
     child.stdout.on("data", () => {
       const outbound = this.#options.outbound;
@@ -591,7 +591,7 @@ export class LanguageServer {
   }
 
   /**
-   * Its workspace folders now (LS14): a running server that takes
+   * Its workspace folders now: a running server that takes
    * `workspace/didChangeWorkspaceFolders` is told what was added and
    * removed; one that does not keeps those of its `initialize`, said once
    * in its log; either way a start again is given these.
@@ -877,7 +877,7 @@ export class LanguageServer {
   }
 
   /**
-   * DevHub's own news of it to its parts (CP1, `LSP_INLINE_EVENTS`): heard
+   * DevHub's own news of it to its parts (`LSP_INLINE_EVENTS`): heard
    * by the parts of its extension that listen for `method`, never sent to
    * the server. Whether anyone heard it.
    */
@@ -935,7 +935,7 @@ export class LanguageServer {
 
   /**
    * `initializationOptions`: the settings section the server takes there
-   * (`initOptionsSection`, decision 23), its own defaults under the tree,
+   * (`initOptionsSection`), its own defaults under the tree,
    * over its part's `initializationOptions` (`initOptions`), the lowest
    * layer; those alone without a section.
    */

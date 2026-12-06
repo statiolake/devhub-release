@@ -1,5 +1,5 @@
 /**
- * The engine's read-only view mode (XV1, `docs/editor-extensions.md` "Code
+ * The engine's read-only view mode (`docs/editor-extensions.md` "Code
  * in a page"): the registry a page's `codeView` or `diffView` runs.
  *
  * - **Kept**: every motion and text object (counts, `/ ? n N * #`, `gg G`,

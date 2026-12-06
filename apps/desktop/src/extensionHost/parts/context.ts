@@ -5,7 +5,7 @@
  * their subscription.
  *
  * Pure (no `node:`): a `machine` or `toolchain` part's process uses it over
- * Node IPC (`runner.ts`), and a `ui` part's Worker (XT4) over its port.
+ * Node IPC (`runner.ts`), and a `ui` part's Worker over its port.
  *
  * The wire form is `API_MEMBERS`' (`extensionManifest.ts`): a member's
  * arguments in order, as JSON; a Workspace's members carry the Workspace's
@@ -56,7 +56,7 @@ export interface PartTransport {
 }
 
 /**
- * How a part reads a file of a directory it served (`frames.serve`, XT14):
+ * How a part reads a file of a directory it served (`frames.serve`):
  * a process part's own `readConfined` under its permissions, base64. A
  * `ui` part has none (it serves nothing).
  */

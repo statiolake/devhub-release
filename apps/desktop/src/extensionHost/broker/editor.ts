@@ -1,13 +1,13 @@
 /**
  * A Workspace's `editor`, but for `open` (`docs/editor-extensions.md`, "The
- * API"; XT15): the broker asks the Workspace's Editor page over its port
+ * API"): the broker asks the Workspace's Editor page over its port
  * (`editor/*`), naming files as the machine does.
  *
  * - **Places.** A `toolchain` part's files are mapped to the machine's by
  *   main (`ext/paths`, the toolchain's `PathMap`) before the page is asked,
  *   and the page's files back into the part's place; a file not under a
  *   mount is refused going in and left out coming back.
- * - **No Editor page** (decision 16: the hosts are up before it): `documents`
+ * - **No Editor page** (the hosts are up before it): `documents`
  *   is empty, `read` is the disk's (main), and `edit` and `listBuffer` are
  *   refused in words. Decorations and diagnostics are kept here and given
  *   to each Editor page of the Workspace as it attaches, so a reload or a

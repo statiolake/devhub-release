@@ -1,6 +1,6 @@
 /**
  * An extension page's web frames (`docs/editor-extensions.md`, "Web
- * frames"; XT14): `devhub-frame://<token>/<path>`.
+ * frames"): `devhub-frame://<token>/<path>`.
  *
  * A `frame` node is a sandboxed iframe (`sandbox="allow-scripts"`, so an
  * opaque origin) on the Editor page or a right area. Its page makes a random

@@ -1,5 +1,5 @@
 /**
- * LS3: `gd` `gD` `CTRL-]` `CTRL-W ]` `grt` `gri` through the fake port.
+ * `gd` `gD` `CTRL-]` `CTRL-W ]` `grt` `gri` through the fake port.
  */
 
 import { describe, expect, it } from "vitest";

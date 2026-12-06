@@ -35,7 +35,7 @@ export const TOKEN_GROUPINGS: readonly TokenGrouping[] = [
 export type TokenView = "raw" | "weighted";
 
 /**
- * Who ran a session: the Orchestrator, an Agent it manages (a worker), an
+ * Who ran a session: the Orchestrator, an Agent it manages (a managed agent), an
  * Agent nobody manages, or no Agent of DevHub's (the CLI run outside it, or
  * before DevHub kept track).
  */

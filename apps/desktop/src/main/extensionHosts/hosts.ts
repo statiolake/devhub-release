@@ -10,7 +10,7 @@
  *   (`electron.ts`), started with the first Workspace's hosts and kept until
  *   DevHub quits.
  * - **A Workspace's hosts** are started when the Workspace opens
- *   (`sync`, decision 16), on its places: one process with `--machine
+ *   (`sync`), on its places: one process with `--machine
  *   --toolchain` when the toolchain is the machine (no container), else a
  *   machine host on the machine and a toolchain host on the toolchain. Each
  *   is the place's `nodeProgram()` running the host program there
@@ -20,7 +20,7 @@
  *   each host, and main ↔ each host for control. No port joins the machine
  *   host and the toolchain host, nor two Workspaces.
  *
- * **Lifecycle** (decision 16).
+ * **Lifecycle**.
  * - A Workspace's hosts live while it is open (`sync`). Its Editor page
  *   attaches to them when it is first shown (`attachPage`): each host's
  *   end for the page is kept, unstarted, until then. A page that goes
@@ -124,7 +124,7 @@ export interface WorkspacePlaces {
 }
 
 /**
- * What the broker asks main about extensions (XT3,
+ * What the broker asks main about extensions (
  * `main/extensions/running.ts`): main answers on the UI host's control
  * port, and carries none of the parts' messages.
  */
@@ -138,14 +138,14 @@ export interface HostsExtensions {
 	/** The extension's directory on `place`, delivered there if need be. */
 	deliver(repository: string, place: ToolchainRuntime): Promise<string>;
 	/**
-	 * Start a `ui` part in the UI part runner (XT4, `uiRunner.ts`) with
+	 * Start a `ui` part in the UI part runner (`uiRunner.ts`) with
 	 * `port`, its end of its port to the broker; settles once the runner has
 	 * it (main then connects the other end to the UI host as that part).
 	 */
 	runUi(repository: string, port: MeshPort): Promise<void>;
 	/** A member main answers the broker (`ext/service`; `extensions/services.ts`). */
 	service(params: MainServiceParams): Promise<JsonValue>;
-	/** A toolchain's paths named in the other place (`ext/paths`, XT15); `null` for one not under a mount. */
+	/** A toolchain's paths named in the other place (`ext/paths`); `null` for one not under a mount. */
 	paths(
 		workspace: string,
 		paths: readonly string[],
@@ -179,9 +179,9 @@ export interface ExtensionHostsPorts {
 		roles: readonly HostRole[],
 		place: ToolchainRuntime,
 	): Promise<readonly LspServerConfigWire[]>;
-	/** This Mac's Node (`localRuntime().nodeProgram()`): a `ui` part's server's `${node}` (LS14). */
+	/** This Mac's Node (`localRuntime().nodeProgram()`): a `ui` part's server's `${node}`. */
 	uiNode(): Promise<NodeProgram>;
-	/** What resolves a part's server's `package` (decision 23); none: such a server is not run. */
+	/** What resolves a part's server's `package`; none: such a server is not run. */
 	readonly packages?: SettingsPackages;
 	/**
 	 * A Workspace's settings tree (`SETTINGS_LAYERS`), read when each of its hosts starts (a machine
@@ -258,7 +258,7 @@ export interface ExtensionHostsPorts {
 
 /**
  * How long a Workspace is inactive before its parts and language servers
- * stop (decision 16).
+ * stop.
  */
 export const INACTIVE_STOP_MS = 5 * 60_000;
 
@@ -354,7 +354,7 @@ export class ExtensionHosts {
 	readonly #workspaces = new Map<string, WorkspaceRecord>();
 	#ui: UiHost | undefined;
 	#disposed = false;
-	/** Each Workspace's right area, by the Workspace: its port to the UI host for its extension tabs (XT6). */
+	/** Each Workspace's right area, by the Workspace: its port to the UI host for its extension tabs. */
 	readonly #sides = new Map<string, { ends: PageEnds; generation: number }>();
 
 	constructor(ports: ExtensionHostsPorts) {
@@ -364,7 +364,7 @@ export class ExtensionHosts {
 	/**
 	 * The open Workspaces and the active ones, on each change of the model:
 	 * a Workspace opened has its hosts started, one closed has them ended,
-	 * and each follows its activity (decision 16).
+	 * and each follows its activity.
 	 */
 	sync(open: readonly string[], active: ReadonlySet<string>): void {
 		if (this.#disposed) return;
@@ -456,7 +456,7 @@ export class ExtensionHosts {
 		this.#ports.files?.(record.id, undefined);
 	}
 
-	// --- activity (decision 16) ---------------------------------------------
+	// --- activity ---------------------------------------------
 
 	#activity(record: WorkspaceRecord, active: boolean): void {
 		record.active = active;
@@ -511,7 +511,7 @@ export class ExtensionHosts {
 
 	/**
 	 * A Workspace's right area (`side.html`) wants its port to the UI host,
-	 * for its extension tabs (XT6): a new one replaces the one it had.
+	 * for its extension tabs: a new one replaces the one it had.
 	 */
 	attachSide(workspace: string, ends: PageEnds): void {
 		if (this.#disposed) return;
@@ -739,7 +739,7 @@ export class ExtensionHosts {
 
 	/**
 	 * A file link followed beside an Agent of `workspace`: offered to the
-	 * extension that holds `links.handleFile` (XT12). `true` when it took it.
+	 * extension that holds `links.handleFile`. `true` when it took it.
 	 */
 	async offerFile(
 		workspace: string,
@@ -757,7 +757,7 @@ export class ExtensionHosts {
 	}
 
 	/**
-	 * A palette entry of an extension (decision 15): the broker runs its
+	 * A palette entry of an extension: the broker runs its
 	 * command `id` for `workspace`, starting its part if need be; the part's
 	 * failure is the rejection.
 	 */
@@ -779,7 +779,7 @@ export class ExtensionHosts {
 	}
 
 	/**
-	 * A Workspace's settings changed (decision 23): its hosts' servers are
+	 * A Workspace's settings changed: its hosts' servers are
 	 * told, and the broker tells `workspace.settings.onDidChange`. One that
 	 * starts them again (`restart`: trust took a value away) first sends
 	 * each host its servers built again under the trust now, so none is
@@ -881,7 +881,7 @@ export class ExtensionHosts {
 	}
 
 	/**
-	 * The servers `ui` parts declare (LS14), as the UI host runs them: read
+	 * The servers `ui` parts declare, as the UI host runs them: read
 	 * at its start, and sent again (`host/servers`) at each change of the
 	 * extensions and after an approval.
 	 */
@@ -1203,7 +1203,7 @@ export class ExtensionHosts {
 		});
 		control.handle("ext/approve", async ({ repository }) => {
 			const approved = await extensions.approve(repository);
-			// A `ui` part's servers run once it is approved (LS14).
+			// A `ui` part's servers run once it is approved.
 			this.#tellUiServers(control);
 			return { approved };
 		});
@@ -1228,7 +1228,7 @@ export class ExtensionHosts {
 			);
 			return null;
 		});
-		// A page's Workspace, for `pages.open` (XT6): its facts, the folder the
+		// A page's Workspace, for `pages.open`: its facts, the folder the
 		// machine's, whether or not its Editor page is open.
 		control.handle("ext/workspace", async ({ workspace }) => {
 			const known = this.#workspaces.get(workspace)?.places;

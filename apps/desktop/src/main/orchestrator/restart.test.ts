@@ -9,7 +9,7 @@ function ports(options: { running?: string; yes?: boolean } = {}) {
 	const calls: string[] = [];
 	const value: OrchestratorRestartPorts = {
 		agentId: () => ("running" in options ? options.running : "orch"),
-		requeueHandlers: () => {
+		requeueLeaderTurns: () => {
 			calls.push("requeue");
 			return 2;
 		},

@@ -13,7 +13,6 @@ import {
 	type DeliveryResult,
 	IDLE_READINGS_BEFORE_SEND,
 	IDLE_SETTLE_MS,
-	statusAfterSend,
 } from "./injection.js";
 
 const AGENT = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
@@ -253,7 +252,7 @@ describe("the Agent injection queue", () => {
 		const rounds = new Rounds(queue);
 		queue.queue(AGENT, confirmed("do the thing"));
 		rounds.step("idle", ENOUGH);
-		queue.sent(AGENT, "written");
+		queue.sent(AGENT, { kind: "written", written: 1 });
 		expect(rounds.step("idle", 30).every((o) => o === undefined)).toBe(true);
 	});
 
@@ -264,7 +263,7 @@ describe("the Agent injection queue", () => {
 		queue.queue(AGENT, confirmed("first", "one"));
 		queue.queue(AGENT, confirmed("second", "two"));
 		rounds.step("idle", ENOUGH);
-		queue.sent(AGENT, "written");
+		queue.sent(AGENT, { kind: "written", written: 1 });
 		expect(rounds.step("idle").at(-1)).toBeUndefined();
 		expect(rounds.step("idle", ENOUGH).some((o) => o === "second")).toBe(true);
 	});
@@ -283,6 +282,38 @@ describe("the Agent injection queue", () => {
 		expect(rounds.step("idle", ENOUGH).some((o) => o === "do the thing")).toBe(
 			true,
 		);
+	});
+
+	/**
+	 * The stuck clock: words agreed and waiting at an idle prompt are silence
+	 * the Agent owes. A failed write does not start that silence again, a busy
+	 * reading does (the Agent was doing something), and a send ends it.
+	 */
+	it("says since when agreed words have waited at a free prompt, through failed sends", () => {
+		const queue = new AgentInjectionQueue();
+		const rounds = new Rounds(queue);
+		queue.queue(AGENT, confirmed("do the thing"));
+		expect(queue.state(AGENT, "idle").silentSince).toBeUndefined();
+		rounds.step("idle");
+		const since = rounds.now;
+		expect(queue.state(AGENT, "idle").silentSince).toBe(since);
+		rounds.step("idle", ENOUGH);
+		queue.failed(AGENT, "the host link broke");
+		rounds.step("idle", 2);
+		expect(queue.state(AGENT, "idle").silentSince).toBe(since);
+		rounds.step("working");
+		expect(queue.state(AGENT, "working").silentSince).toBeUndefined();
+		rounds.step("idle", ENOUGH);
+		queue.sent(AGENT, { kind: "written", written: 1 });
+		expect(queue.state(AGENT, "idle").silentSince).toBeUndefined();
+	});
+
+	it("keeps no stuck clock for words still under review", () => {
+		const queue = new AgentInjectionQueue();
+		const rounds = new Rounds(queue);
+		queue.queue(AGENT, underReview("draft"));
+		rounds.step("idle", ENOUGH);
+		expect(queue.state(AGENT, "idle").silentSince).toBeUndefined();
 	});
 
 	it("says why it is holding text, in the Agent's own terms", () => {
@@ -389,7 +420,7 @@ describe("the Agent injection queue", () => {
 		const rounds = new Rounds(queue);
 		queue.queue(AGENT, confirmed("do the thing"));
 		rounds.step("idle", ENOUGH);
-		queue.sent(AGENT, "written");
+		queue.sent(AGENT, { kind: "written", written: 1 });
 		expect(queue.state(AGENT, "idle").lastResult).toEqual({ kind: "sent" });
 	});
 
@@ -451,10 +482,14 @@ describe("what became of a message", () => {
 		queue.queue(AGENT, intent("first", "one"));
 		queue.queue(AGENT, intent("second", "two"));
 		rounds.step("idle", ENOUGH);
-		queue.sent(AGENT, "written");
+		queue.sent(AGENT, { kind: "written", written: 4 });
 		rounds.step("idle", ENOUGH);
-		queue.sent(AGENT, "terminal");
-		expect(results).toEqual([{ kind: "written" }, { kind: "terminal" }]);
+		queue.sent(AGENT, { kind: "terminal" });
+		// Where it was written: the receipt its facts reach (`WriteReceipt`).
+		expect(results).toEqual([
+			{ kind: "written", written: 4 },
+			{ kind: "terminal" },
+		]);
 		expect(sent).toEqual([true, true]);
 	});
 
@@ -474,8 +509,8 @@ describe("what became of a message", () => {
 		queue.queue(AGENT, { ...intent("draft", "one"), state: "pending-review" });
 		queue.confirm(AGENT, "one", "agreed");
 		rounds.step("idle", ENOUGH);
-		queue.sent(AGENT, "written");
-		expect(results).toEqual([{ kind: "written" }]);
+		queue.sent(AGENT, { kind: "written", written: 1 });
+		expect(results).toEqual([{ kind: "written", written: 1 }]);
 	});
 
 	it("says nothing yet of a send that failed: it is still queued", () => {
@@ -486,14 +521,64 @@ describe("what became of a message", () => {
 	});
 });
 
-describe("the round that sends", () => {
-	// The sim's F3: the round read the Agent idle, sent its first message,
+describe("words in flight", () => {
+	// The round read the Agent idle, sent its first message,
 	// and reported that idle with an empty queue — a fork was closed as
-	// done before its turn. Sent, it is at its words.
-	it("reports an Agent it just sent to as working, not the idle it was read at", () => {
-		expect(statusAfterSend("idle", true)).toBe("working");
-		expect(statusAfterSend("background", true)).toBe("working");
-		expect(statusAfterSend("idle", false)).toBe("idle");
-		expect(statusAfterSend("waiting", false)).toBe("waiting");
+	// done before its turn. The reading is what it is; the words are in
+	// flight past it, off their receipt.
+	function sentAt(written: number) {
+		const queue = new AgentInjectionQueue();
+		queue.queue(AGENT, confirmed("go"));
+		const rounds = new Rounds(queue);
+		rounds.step("idle", ENOUGH);
+		queue.sent(AGENT, { kind: "written", written });
+		return queue;
+	}
+
+	it("are in flight in the round that wrote them, read before the write", () => {
+		const state = sentAt(4).state(AGENT, "idle", {
+			written: 3,
+			sending: false,
+		});
+		expect(state).toMatchObject({ queued: 0, written: 3, inFlight: true });
+	});
+
+	it("are in flight once folded while the conversation still sends them", () => {
+		expect(
+			sentAt(4).state(AGENT, "idle", { written: 4, sending: true }).inFlight,
+		).toBe(true);
+	});
+
+	it("are not in flight once a turn took them", () => {
+		expect(
+			sentAt(4).state(AGENT, "idle", { written: 4, sending: false }).inFlight,
+		).toBeUndefined();
+	});
+
+	it("written by someone else (the person's composer) are in flight while the conversation sends them", () => {
+		const queue = new AgentInjectionQueue();
+		expect(
+			queue.state(AGENT, "idle", { written: 2, sending: true }),
+		).toMatchObject({ queued: 0, written: 2, inFlight: true });
+	});
+
+	it("says the earlier of the queue's and the conversation's silent clocks", () => {
+		const queue = new AgentInjectionQueue();
+		queue.queue(AGENT, confirmed("go"));
+		queue.due(AGENT, "idle", 500);
+		expect(
+			queue.state(AGENT, "idle", {
+				written: 0,
+				sending: false,
+				silentSince: 900,
+			}).silentSince,
+		).toBe(500);
+		expect(
+			queue.state(AGENT, "idle", {
+				written: 0,
+				sending: false,
+				silentSince: 100,
+			}).silentSince,
+		).toBe(100);
 	});
 });

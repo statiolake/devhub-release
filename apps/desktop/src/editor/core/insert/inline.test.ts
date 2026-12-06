@@ -1,5 +1,5 @@
 /**
- * CP1: ghost text in insert mode over the `InlineSuggestions` port: asked
+ * Ghost text in insert mode over the `InlineSuggestions` port: asked
  * by typing, its keys, cancelled by a move and by leaving insert mode, and
  * the accepted text in the insert log.
  */

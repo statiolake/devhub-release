@@ -1,5 +1,5 @@
 /**
- * Hot exit (`docs/editor.md` "Hot exit", decision 8): each Workspace's
+ * Hot exit (`docs/editor.md` "Hot exit"): each Workspace's
  * modified buffers, kept so they survive a restart of DevHub and a reload of
  * the Editor page (`:restart`), as VS Code's working-copy backups.
  *
@@ -53,7 +53,7 @@ export const HOT_EXIT_DIRECTORY = "editor-hot-exit";
 const SUFFIX = ".backup";
 
 /**
- * A backup's first line. Version 3 may say `on` (a container file's, CW6);
+ * A backup's first line. Version 3 may say `on` (a container file's);
  * a version-2 backup is read (it has none), and an older DevHub sets a
  * version-3 one aside rather than restore a container's path on the machine.
  */

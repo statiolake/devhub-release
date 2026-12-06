@@ -114,7 +114,7 @@ export type CardsState =
   /**
    * Its workflow state not decided — unread, several states matching, or
    * none (「ステップ未確定」, docs/orchestrator.md "Reading and entering"):
-   * never a hold, the task is not suppressed for it.
+   * never a hold, the task is not kept waiting for it.
    */
   | { readonly kind: "undecided" }
   | { readonly kind: "held"; readonly why: readonly HeldWhy[] };

@@ -813,13 +813,7 @@ export function taskWorkspaces(
 
 /** A task's open questions, oldest first. */
 function openQuestions(task: TaskWire): readonly EscalationWire[] {
-  const open = task.escalations.filter((one) => one.state === "open");
-  // A permission prompt stands beside the task's question and holds its
-  // agent now: it comes first, where the popover answers.
-  return [
-    ...open.filter((one) => one.kind === "permission"),
-    ...open.filter((one) => one.kind !== "permission"),
-  ];
+  return task.escalations.filter((one) => one.state === "open");
 }
 
 /**
@@ -1077,7 +1071,7 @@ function StackPage({
           {
             <>
               <GraphSummary board={board} graph={under} />
-              <DevhubAlarms board={board} now={now} />
+              <UntaskedEscalations board={board} now={now} />
               <PlanGraphView
                 board={board}
                 now={now}
@@ -1564,7 +1558,7 @@ function nodeFlags(
   node: GraphNode,
 ): readonly { readonly word: string; readonly tone: string }[] {
   return [
-    // A gate past its expected time (`gate_overdue` on the tasks it holds).
+    // A gate past its expected time (`gate_overdue`, the gate's own row).
     ...(node.kind === "gate" && node.stalled
       ? [{ word: "Past due", tone: "danger" }]
       : []),
@@ -2573,22 +2567,30 @@ function TaskDetails({
 
 /** A popover with no question takes no answer. */
 /**
- * DevHub's alarms about no task (`OrchestratorBoardWire.devhub`), over the
- * plan: each with its number, what and why, and its answer (「リトライ」 or
- * words to the main leader).
+ * The escalations about no task (`OrchestratorBoardWire.untasked`), over
+ * the plan: each open one with its number, what and why, and its answer
+ * (for the main leader; 「リトライ」 where DevHub offers it); the closed
+ * ones folded below, findable.
  */
-function DevhubAlarms({
+function UntaskedEscalations({
   board,
   now,
 }: {
   readonly board: OrchestratorBoardWire;
   readonly now: number;
 }) {
-  const alarms = board.devhub ?? [];
-  if (alarms.length === 0) return null;
+  const all = board.untasked ?? [];
+  const open = all.filter((one) => one.state === "open");
+  const closed = all.filter(
+    (one) => one.state === "answered" || one.state === "withdrawn",
+  );
+  if (open.length === 0 && closed.length === 0) return null;
   return (
-    <section className="orchestrator-devhub-alarms" aria-label="DevHub alarms">
-      {alarms.map((one) => (
+    <section
+      className="orchestrator-untasked"
+      aria-label="Escalations about no task"
+    >
+      {open.map((one) => (
         <article
           key={one.id}
           className="orchestrator-entry orchestrator-question"
@@ -2596,18 +2598,47 @@ function DevhubAlarms({
           data-escalation-id={one.id}
         >
           <div className="orchestrator-entry-byline">
-            <span className="orchestrator-card-id">!{one.id}</span> DevHub:{" "}
-            {one.title}
+            <span className="orchestrator-card-id">!{one.id}</span> {one.title}
             <span className="orchestrator-entry-time">
               {span(now - one.question.at)} ago
             </span>
           </div>
-          <div className="orchestrator-entry-body orchestrator-alarm-body">
+          <div className="orchestrator-entry-body orchestrator-untasked-body">
             {one.question.markdown}
           </div>
           <AnswerComposer escalation={one} />
         </article>
       ))}
+      {closed.length === 0 ? null : (
+        <details className="orchestrator-untasked-past">
+          <summary>Closed ({closed.length})</summary>
+          {closed.map((one) => (
+            <article
+              key={one.id}
+              className="orchestrator-entry"
+              data-role="orchestrator"
+              data-escalation-id={one.id}
+              data-state={one.state}
+            >
+              <div className="orchestrator-entry-byline">
+                <span className="orchestrator-card-id">!{one.id}</span>{" "}
+                {one.title}
+                <span className="orchestrator-entry-time">
+                  {one.state}{" "}
+                  {span(
+                    now -
+                      (one.withdrawn?.at ?? one.answer?.at ?? one.question.at),
+                  )}{" "}
+                  ago
+                </span>
+              </div>
+              <div className="orchestrator-entry-body orchestrator-untasked-body">
+                {one.question.markdown}
+              </div>
+            </article>
+          ))}
+        </details>
+      )}
     </section>
   );
 }
@@ -2802,10 +2833,8 @@ function questionKind(question: EscalationWire): string {
       return "DevHub bug";
     case "done":
       return "Done";
-    case "permission":
-      return "Permission";
-    case "member_question":
-      return "Question";
+    case "observed":
+      return "Observed";
   }
 }
 
@@ -3268,7 +3297,7 @@ const TaskView = memo(function TaskView({
           </div>
         )}
         {task.request === undefined ? null : (
-          <article className="orchestrator-entry" data-role="human">
+          <article className="orchestrator-entry" data-role="person">
             <div className="orchestrator-entry-byline">
               You · request
               <span className="orchestrator-entry-time">
@@ -3333,7 +3362,9 @@ const TaskView = memo(function TaskView({
           <div className="orchestrator-closed-note">
             {task.state === "waiting"
               ? "Waiting on earlier tasks or gates. It can run once they are done."
-              : "This task is in progress. If something needs your decision, a question appears here."}
+              : task.state === "unread"
+                ? "Its cards are not read from GitHub yet. Your words go; DevHub says nothing of its own about it until they are."
+                : "This task is in progress. If something needs your decision, a question appears here."}
           </div>
         ) : null}
       </div>

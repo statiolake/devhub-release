@@ -1,6 +1,6 @@
 /**
  * An extension's secrets (`secrets.get`, `secrets.set`;
- * `docs/editor-extensions.md`, "Secrets"; XT11): DevHub's secret store, by
+ * `docs/editor-extensions.md`, "Secrets"): DevHub's secret store, by
  * the name the person mapped a declared slot to (`[extensions."o/r"] secrets
  * = { slot = "name" }`). The broker has checked that the slot is declared
  * for the calling part, that it is mapped, and the per-host grant; this is

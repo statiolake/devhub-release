@@ -1,6 +1,6 @@
 /**
  * What an extension keeps (`ctx.storage`, `workspace.storage`;
- * `docs/editor-extensions.md`, "The API"; XT11): main's, on this Mac,
+ * `docs/editor-extensions.md`, "The API"): main's, on this Mac,
  * `<userData>/extensions/storage/<owner>__<repo>.json`. One file per
  * extension: its DevHub-wide keys and, per Workspace (its folder on its
  * machine, so a container attached or not is the same Workspace), its own.

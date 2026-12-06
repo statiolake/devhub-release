@@ -1,5 +1,5 @@
 /**
- * The view harness (XV1): `vim(…)` over the engine's read-only view mode
+ * The view harness: `vim(…)` over the engine's read-only view mode
  * (`core/view/mode.ts`), with a page's `actions` bound, reading as
  * `viewVim("a|b", { actions }).keys("x")` and recording what the view
  * handed the page (`taken`, `helps`).

@@ -78,7 +78,7 @@ const api: SideBridge = {
 };
 
 // A port cannot cross the context bridge: the area's end to the UI host is
-// posted into the page's own world as it comes (XT6).
+// posted into the page's own world as it comes.
 ipcRenderer.on(
 	CHANNELS.extensionHostPort,
 	(event, end: ExtensionHostEndWire) => {

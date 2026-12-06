@@ -124,7 +124,7 @@ export interface ChordHost {
 	 */
 	showSideTab(workspaceId: string, tab: SideTab): void;
 	/**
-	 * `show_page:<owner/repo>` (decision 13): show that extension's page
+	 * `show_page:<owner/repo>`: show that extension's page
 	 * as one of the Workspace's, where `routePage` says.
 	 */
 	showPage(workspaceId: string, repository: string): void;

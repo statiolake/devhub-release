@@ -536,7 +536,7 @@ popup, the prefix — the `send-keys` line sent and tmux's `%end` or
 `%error`) and main's. Keys are named (`C-b`, `Enter`); a
 printable key is kept as `printable` and text by its length, so a dump never
 holds what was typed. Run it the moment keys stop working and send it with
-the report.
+the report. It is the person's: refused to an Agent.
 
 ### When typing reaches tmux but nothing new is drawn
 

@@ -81,7 +81,7 @@ function main(): void {
   }
 
   // The UI host's broker, or a link host's parts: each takes its ports'
-  // peers as they connect (XT3).
+  // peers as they connect.
   let log: (level: "info" | "warn" | "error", text: string) => void = () =>
     undefined;
   const broker =
@@ -125,7 +125,7 @@ function main(): void {
   process.on("exit", () => host.endServers());
 
   if (parsed.kind === "ui") {
-    // The `ui` parts' servers are this process's own (LS14): the broker
+    // The `ui` parts' servers are this process's own: the broker
     // reaches its LSP client over an in-process port.
     if (broker !== undefined) {
       const [lsp, brokers] = localChannels();

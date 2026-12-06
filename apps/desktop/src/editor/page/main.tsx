@@ -151,9 +151,9 @@ async function start(): Promise<void> {
     removePath: (path) => bridge.deleteEditorPath(path),
   });
   started = controller;
-  // Web frames of the Editor's extension pages (XT14): main asks for their files.
+  // Web frames of the Editor's extension pages: main asks for their files.
   controller.pages.surface.useFrames(bridge.frames);
-  // The extension hosts (X4): the page's ends come as window messages from
+  // The extension hosts: the page's ends come as window messages from
   // its preload, the port transferred with each; then the page asks for
   // its Workspace's hosts, which ends any it had and starts new ones.
   window.addEventListener("message", (event) => {
@@ -236,7 +236,7 @@ async function start(): Promise<void> {
       bridge.tellEditorClosed(path);
     },
   });
-  // `show_page` of an Editor extension's page (decision 13).
+  // `show_page` of an Editor extension's page.
   bridge.onEditorShowPage((show) => {
     controller.apply(
       openPage(controller.session, {
@@ -245,7 +245,7 @@ async function start(): Promise<void> {
       }),
     );
   });
-  // An extension's info or log, from the palette (decision 15).
+  // An extension's info or log, from the palette.
   bridge.onEditorShowExtension((show) => {
     void controller.showExtension(show.extension, show.what);
   });
@@ -339,7 +339,7 @@ async function start(): Promise<void> {
         tree.fromEditor();
         return;
       }
-      // An extension's page in the current window (XT6): its keys, before
+      // An extension's page in the current window: its keys, before
       // the engine's, as the tree's are; `CTRL-W` and `:` come back
       // for the engine, and the key after `CTRL-W` is the engine's (it is
       // pending then).

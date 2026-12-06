@@ -1,6 +1,6 @@
 /**
  * A part talks to its own servers (`languages`; `docs/editor-extensions.md`,
- * "A part talks to its own servers", the master's decision 14). The broker
+ * "A part talks to its own servers"). The broker
  * has checked the capability; what is here is the rest:
  *
  * - **Whose server.** Only one the calling part's own manifest entry
@@ -8,7 +8,7 @@
  *   that runs the part (a part's servers are given to the host of its
  *   role), so that host is where a message goes, and that host checks
  *   again that the server is the extension's. A `ui` part's servers are
- *   the UI host's own (LS14), DevHub's rather than a Workspace's: its
+ *   the UI host's own, DevHub's rather than a Workspace's: its
  *   messages go to this process's LSP client over an in-process port
  *   (`attachUi`), the same wire.
  * - **What the host is told.** Which methods the parts hear (`onNotification`),
@@ -17,11 +17,11 @@
  * - **What the host asks.** The server's notification and request, and a
  *   hooked message, to the subscriptions of the parts in that Workspace;
  *   hooks run one after another, in the order they were set.
- * - **Its launch** (decision 23): before each start of a part's server
+ * - **Its launch**: before each start of a part's server
  *   the host asks (`lsp/part/launch`); the declaring part is started first
  *   (its `activate` run), then each `resolveLaunch` hook is given the
  *   launch as the one before left it and returns another or nothing.
- * - **A part's word on its server** (`setStatus`, CP2): held here per part
+ * - **A part's word on its server** (`setStatus`): held here per part
  *   and sent with its hooks, so a part that ends takes it with it
  *   (`ended`).
  */
@@ -179,7 +179,7 @@ function strings(value: JsonValue | undefined): string[] {
 
 export class BrokerLanguages {
   readonly #broker: LanguagesBroker;
-  /** The UI host's own LSP client: the `ui` parts' servers (LS14). */
+  /** The UI host's own LSP client: the `ui` parts' servers. */
   #ui: RpcPeer | undefined;
   /** What each part says of its servers (`languages.setStatus`), by `statusKey`. */
   readonly #statuses = new Map<
@@ -267,7 +267,7 @@ export class BrokerLanguages {
   }
 
   /**
-   * The UI host's own LSP client (LS14), on an in-process port: what the
+   * The UI host's own LSP client, on an in-process port: what the
    * `ui` parts' servers send to them. Those servers are DevHub's, so a
    * subscription's Workspace is `null`, as a `ui` part's is.
    */

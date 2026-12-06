@@ -1,5 +1,5 @@
 /**
- * A page's `form` (XT8), pure: which field has the keys, whether it is being
+ * A page's `form`, pure: which field has the keys, whether it is being
  * typed in, and the draft. The keys are as the design's "The page" says:
  * `j`/`k` (and `gg`, `G`) move between the fields; `i`, `a` or `<CR>` enters
  * a text or number field (the view gives its input the keys, as the filter's)

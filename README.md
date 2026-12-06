@@ -251,9 +251,9 @@ devhub --tell commands | run <command-id>             # the command palette
 devhub --tell focus A|W | notify TEXT
 devhub --tell usage [--json]                          # each CLI's plan limits as the Sidebar shows them: per window % and reset, or no plan limits; last read and why not since (never reads itself)
 devhub --tell usage --by agent|task|workspace|role|model [--since window|today|week|7d|12h|DATE] [--until DATE] [--cache raw|weighted] [--json]   # who used how many tokens, from the transcripts: raw, or weighted by list price with the hit rate and an estimated cost
-devhub --tell orchestrator events [--last N] [--json]  # the orchestrator's recent events, one line each: delivered, pending, filtered, coalesced, dropped-stale
-devhub --tell orchestrator emit --type custom.NAME --text TEXT|-   # a custom event, through the same filter and coalescing
-devhub --tell orchestrator timer list | set NAME INTERVAL | clear NAME   # its timers (timer.elapsed), changed for this session
+devhub --tell orchestrator events [--last N] [--json]  # the orchestrator's recent events, one line each: delivered, filtered, dropped (why), dropped-stale
+devhub --tell orchestrator emit --type custom.NAME --text TEXT|-   # a script's event: at once while on; kept while off (or none runs) and said once on; a type [orchestrator] events filters out is refused (non-zero exit)
+devhub --tell orchestrator timer list                 # the person's timers (timer.elapsed); the orchestrator sets none
 devhub --tell terminal open [--command C] [--focus]  # your own terminal, beside your pane (Cmd+Q v)
 devhub --tell terminal status | show                 # open/visible/focused, tmux handle, every tmux pane and where
 devhub --tell terminal close
@@ -341,7 +341,7 @@ Assign Issue — is not, and the orchestrator agent itself never is. The
 person hands an existing one over from its row's **Manage with
 Orchestrator** (or `Cmd+Q Shift+M` on the selected agent), and the
 orchestrator is told at once to adopt it — bind it to a task, or make one
-(`human.manage_agent`). The flag
+(`person.manage_agent`). The flag
 is a field of the agent, kept in `state.json` and under its CLI session in
 `session-meta.json` like its metadata, so a restart or a resume keeps it.
 `agents`, `agent status` and `sessions` say `managed`, and the Agent row
@@ -411,7 +411,7 @@ DevHub; none registered, none) is linked by a task — and says each subject
 that breaks it as a state of its own type, a short paragraph that stands
 alone — what it is, what to do and what settles it, `[task.needs_handling[not_blocked]] %12「…」 ws=web — 担当 … が止まった。… 対応が必要 (not_blocked)。…`
 — at once, each line to a fork of its own,
-once on its onset — a handler pass that moves nothing gets one retry, then DevHub raises an escalation to you. Tasks wait in a
+once on its onset — a leader turn that moves nothing gets one retry, then DevHub raises an escalation to you. Tasks wait in a
 run queue (descending task priority, `task priority`) for one of `max_running` slots (5; a task
 awaiting an answer takes none); every half hour while a task is open and
 something moved, a plan review has it re-check the plan and its
@@ -419,7 +419,7 @@ priorities; at night (20:00–05:00, every hour) it switches itself off; the
 person's answers
 go at once, as typed. At
 every start DevHub also gives the orchestrator its own short charter — drive
-every assigned item to closed, never do hands-on work (the worker agents
+every assigned item to closed, never do hands-on work (the member agents
 read logs and fix), hand each delivered line to a background fork subagent
 and return, keep the invariant, one task per piece of work, one question
 per escalation, and DevHub's conventions. See

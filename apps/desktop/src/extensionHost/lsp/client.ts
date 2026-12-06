@@ -4,14 +4,14 @@
  * other.
  *
  * - **Its servers** are the ones main names in `host/configuration`: the
- *   settings' (`[editor.language_servers]`), and with XT3 a part's, each
+ *   settings' (`[editor.language_servers]`), and a part's, each
  *   with its `source`. Until main has answered, every page message waits
  *   for it, in order.
  * - **One server per (name, root).** A document of one of its languages
  *   starts it under the root its markers find (the nearest ancestor of the
  *   file holding one; else the Workspace's folder, as the server names it).
  *   It stops 1 minute after its last document closes.
- * - **The UI host's** (LS14, `folderOf` given): the `ui` parts' servers are
+ * - **The UI host's** (`folderOf` given): the `ui` parts' servers are
  *   DevHub's, one per name, fed by every Editor page, the paths as each
  *   page has them; each is told the folders of the Workspaces holding its
  *   documents, and one path from two pages is given the first only.
@@ -86,7 +86,7 @@ export interface LspClientOptions {
   /** To main's log. */
   readonly log: (level: HostLogLevel, text: string) => void;
   /**
-   * The UI host's (LS14): a Workspace's folder, asked of main. Given, the
+   * The UI host's: a Workspace's folder, asked of main. Given, the
    * servers are DevHub's — one per name, fed by every Editor page, told
    * the folder of each Workspace holding one of their documents — rather
    * than one per (name, root) of one Workspace.
@@ -121,7 +121,7 @@ interface OpenDoc extends ServedDoc {
 }
 
 interface Ready {
-  /** Main's answer; its servers replaced by `host/servers` (LS14). */
+  /** Main's answer; its servers replaced by `host/servers`. */
   configuration: HostConfiguration;
   readonly paths: Paths;
 }
@@ -138,7 +138,7 @@ export class LspClient {
   readonly #pages = new Set<Page>();
   readonly #servers = new Map<string, LanguageServer>();
   /**
-   * Its Workspace is inactive (decision 16, `host/suspend`): every server
+   * Its Workspace is inactive (`host/suspend`): every server
    * is stopped, its documents kept, and a new one is not started.
    */
   #suspended = false;
@@ -152,9 +152,9 @@ export class LspClient {
   #broker: RpcPeer | undefined;
   /** What the parts hear, answer and hook, by server name (the broker's set). */
   readonly #partHooks = new Map<string, PartHookSet>();
-  /** Launches waiting for the broker's port (decision 23). */
+  /** Launches waiting for the broker's port. */
   readonly #brokerWaiters: ((rpc: RpcPeer) => void)[] = [];
-  /** What a server's part says of it (`languages.setStatus`, CP2), by server name. */
+  /** What a server's part says of it (`languages.setStatus`), by server name. */
   readonly #partStatus = new Map<string, LspServerStatus>();
 
   constructor(options: LspClientOptions) {
@@ -247,7 +247,7 @@ export class LspClient {
         this.#close(doc);
       }),
     );
-    // An inline completion item shown or partly accepted (CP1): to the
+    // An inline completion item shown or partly accepted: to the
     // parts of its server's extension that listen.
     rpc.on("lsp/inline", (params) =>
       after(() => {
@@ -368,7 +368,7 @@ export class LspClient {
   }
 
   /**
-   * Its servers again (`host/servers`, the UI host's, LS14): a server no
+   * Its servers again (`host/servers`, the UI host's): a server no
    * longer named, or named with another command, is stopped and forgotten;
    * a new one is given every open document of its languages, as a page
    * opening them would; the pages hear the list (`lsp/serversChanged`).
@@ -401,7 +401,7 @@ export class LspClient {
   }
 
   /**
-   * The Workspace's settings again (`host/workspaceSettings`, decision 23):
+   * The Workspace's settings again (`host/workspaceSettings`):
    * kept for every start from now, and each running server told; with
    * `restart` (a value taken only on trust is gone), each is started again
    * on them, as `lsp/restart` does.
@@ -449,7 +449,7 @@ export class LspClient {
 
   /** The host is ending: every server is killed now. */
   /**
-   * The broker's port (decision 14): a part's messages to its own servers
+   * The broker's port: a part's messages to its own servers
    * here, and what they hear, answer and hook of them.
    */
   attachBroker(rpc: RpcPeer): void {
@@ -607,7 +607,7 @@ export class LspClient {
       if (server === undefined) continue;
       // One URI is one document to a server: the UI host's servers are
       // fed by every Workspace's page, and two machines may each have the
-      // same path (LS14). The second is not sent, and said.
+      // same path. The second is not sent, and said.
       const same = [...server.docs].find(
         (one) => one.uri === doc.uri && one !== doc,
       );
@@ -633,7 +633,7 @@ export class LspClient {
 
   #close(doc: OpenDoc): void {
     // A server stays while its Workspace is active, documents or none: it
-    // stops when the Workspace is inactive (decision 16, `suspend`).
+    // stops when the Workspace is inactive (`suspend`).
     for (const server of doc.servers) {
       server.close(doc);
       this.#foldersChanged(server);
@@ -642,7 +642,7 @@ export class LspClient {
   }
 
   /**
-   * A DevHub server's workspace folders (LS14): the folder of each
+   * A DevHub server's workspace folders: the folder of each
    * Workspace holding one of its documents, in the order they came, the
    * last one kept while it has none.
    */
@@ -699,7 +699,7 @@ export class LspClient {
     return server;
   }
 
-  /** A server's key: (name, root), or the name alone for DevHub's (LS14). */
+  /** A server's key: (name, root), or the name alone for DevHub's. */
   #idOf(name: string, root: string): string {
     return this.#options.folderOf === undefined ? `${name}\0${root}` : name;
   }
@@ -936,7 +936,7 @@ export class LspClient {
 
   /**
    * The pages holding one of the server's documents, else every page: a
-   * UI host's server serves several Workspaces' pages (LS14), and one's
+   * UI host's server serves several Workspaces' pages, and one's
    * message is not another's.
    */
   #pagesOf(server: LanguageServer): ReadonlySet<Page> {

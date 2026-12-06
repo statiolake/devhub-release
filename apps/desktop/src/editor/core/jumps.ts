@@ -200,7 +200,7 @@ export function formatChanges(
   return lines.join("\n");
 }
 
-/** `:jumps` as a table (decision 9): `describe` gives the line's text or another buffer's name. */
+/** `:jumps` as a table: `describe` gives the line's text or another buffer's name. */
 export function jumpsTable(
   list: JumpList,
   describe: (entry: JumpEntry) => TableCell,

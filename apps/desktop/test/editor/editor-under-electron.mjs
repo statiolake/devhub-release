@@ -33,7 +33,7 @@
  * - Scrolls animate: frames between for `CTRL-D`, the caret block on its
  *   text in every one; quick and held `CTRL-D` land exactly, never queued;
  *   `:set noscrollanimation` jumps.
- * - Monaco's phase 2 features (XM): the suggest widget, ghost text, semantic
+ * - Monaco's features the extension design uses: the suggest widget, ghost text, semantic
  *   tokens and markers, fed by fake providers and driven only by commands,
  *   against the key path, the IME, `readOnly`, the carets, N cursors, undo,
  *   the mouse and the theme.
@@ -198,7 +198,7 @@ const themeWire = () => ({
   fontSize: 13,
 });
 /**
- * The page's extension host (X4), faked: one `machine+toolchain` end per
+ * The page's extension host, faked: one `machine+toolchain` end per
  * `startExtensionHosts`, a newer generation each time, whose servers the
  * test sets. It keeps each document as the page sent it, and says a server
  * provides `hover` for each one it is given.
@@ -210,17 +210,17 @@ const fakeHost = {
   starts: 0,
   docs: new Map(),
   log: [],
-  /** What its server provides for each document (LS10 adds completion). */
+  /** What its server provides for each document (completion among them). */
   provides: { name: "fake-ls", features: ["hover"] },
   /** The completion requests, as asked (`at`). */
   completions: [],
-  /** The semantic tokens it answers (LS12), in DevHub's legend, and how often they were asked. */
+  /** The semantic tokens it answers, in DevHub's legend, and how often they were asked. */
   tokens: [],
   tokenRequests: 0,
   /** The `resultId` each answer had, and the one each request named (`previousResultId`). */
   tokenIds: 0,
   tokenNamed: [],
-  /** CP1: the inline completion requests (`at`), what it answers, the events and commands it was told. */
+  /** The inline completion requests (`at`), what it answers, the events and commands it was told. */
   inline: [],
   inlineText: "42;",
   inlineSlow: false,
@@ -228,7 +228,7 @@ const fakeHost = {
   commands: [],
   cancels: [],
 };
-/** The fake server's completion items (LS10): no range, as pyright gives them. */
+/** The fake server's completion items: no range, as pyright gives them. */
 const FAKE_ITEMS = ["foo", "fooBar", "food"].map((label) => ({
   label,
   kind: "function",
@@ -321,7 +321,7 @@ function startFakeHost(contents) {
   });
 }
 /**
- * The UI host's broker for the extension pages (XT6), faked: `ext/info`
+ * The UI host's broker for the extension pages, faked: `ext/info`
  * names one extension, `pager`, whose page is an Editor page; `page/open`
  * and `page/event` are kept as the page sent them.
  */
@@ -356,7 +356,7 @@ function startFakeUi(contents) {
   });
   rpc.on("page/event", (params) => fakeUi.events.push(params));
   rpc.on("ui/active", () => undefined);
-  // The broker hears every change the hosts are sent (`editor.onDidChange`, XT15).
+  // The broker hears every change the hosts are sent (`editor.onDidChange`).
   rpc.on("editor/changed", () => undefined);
   contents.postMessage(
     CHANNELS.extensionHostPort,
@@ -567,7 +567,7 @@ const workPath = (path) =>
   path.startsWith("/work/") && existsSync(join(WORK, path.slice(6)))
     ? join(WORK, path.slice(6))
     : path;
-// The attached container (CW6): its files are `CONTAINER`'s, by their path
+// The attached container: its files are `CONTAINER`'s, by their path
 // in it (`container:/usr/lib/x.rs` is `CONTAINER/usr/lib/x.rs`).
 const CONTAINER = join(scratch, "container");
 const CONTAINER_NAME = "api";
@@ -1340,7 +1340,7 @@ async function main() {
       id: "markdown",
       blockComment: ["<!--", "-->"],
     });
-    // DevHub's own grammars (LS16): Nim's nesting block comment
+    // DevHub's own grammars: Nim's nesting block comment
     assert.deepEqual(await facts("nim"), {
       id: "nim",
       lineComment: "#",
@@ -1392,7 +1392,7 @@ async function main() {
       await page(`document.querySelectorAll(".devhub-editor-title").length`),
       2,
     );
-    // one status bar for the page, in the UI font (decision 9)
+    // one status bar for the page, in the UI font
     assert.equal(
       await page(
         `document.querySelectorAll(".devhub-editor-statusbar").length`,
@@ -1908,7 +1908,7 @@ async function main() {
     let pager = await probe("pager()");
     assert.ok(pager);
     assert.equal(pager.focused, true);
-    // a listing is a table (decision 9)
+    // a listing is a table
     assert.equal(pager.title, "Jumps");
     assert.deepEqual(pager.columns, ["Jump", "Line", "Col", "File / Text"]);
     // Opens and `:e`, `:b` of the tests before are jumps too (the list is
@@ -3189,7 +3189,7 @@ async function main() {
         )) ?? "",
       ),
     );
-    // LS2: the server's diagnostics are squiggles, counted in the status bar,
+    // The server's diagnostics are squiggles, counted in the status bar,
     // and `]d` goes to one.
     fakeHost.rpc.notify("lsp/diagnostics", {
       doc: number,
@@ -3807,7 +3807,7 @@ async function main() {
     }
   });
 
-  // ---- XM: Monaco's features for phase 2, driven by commands ------------------
+  // ---- Monaco's features, driven by commands ----------------------------
   //
   // Suggest, inline completions, semantic tokens and markers are loaded
   // (`monaco/load.ts`) with options that start nothing by themselves
@@ -3970,9 +3970,9 @@ async function main() {
         `# XM undo: o, then an item, takes ${String(prefixThenItem[0])} u by the command, ${String(prefixThenItem[1])} without its stops`,
       );
       // The command's stop before the item splits the insert there; without
-      // it the prefix and the item are one step (LS10 accepts that way).
+      // it the prefix and the item are one step (the completion accepts that way).
       assert.deepEqual(prefixThenItem, [2, 1]);
-      // `.` repeats the insert log, which has no accepted text (LS10's).
+      // `.` repeats the insert log, which has no accepted text (the completion's).
       await openSuggest("fo\nfo\n");
       await probe(`command("acceptSelectedSuggestion")`);
       await key("Escape");
@@ -4503,7 +4503,7 @@ async function main() {
         assert.equal(s.detail, "fn()", "the focused row's detail");
         // Monaco sets the editor's monospace on each row's label inline, and
         // sizes the widget by it. `editor.css` puts the labels in the UI's
-        // font (decision 9, LS10), as the command line's menu has them, and
+        // font, as the command line's menu has them, and
         // they still fit.
         assert.doesNotMatch(s.font, /monospace/u);
         assert.equal(
@@ -4525,7 +4525,7 @@ async function main() {
     }
   });
 
-  // A press on a row is `<C-y>` (LS10): the engine accepts it, so nothing
+  // A press on a row is `<C-y>`: the engine accepts it, so nothing
   // changes outside it, and `.` types it again.
   await test("XM, LS10: a click on a row accepts it through the engine, as <C-y>", async () => {
     try {
@@ -4827,7 +4827,7 @@ async function main() {
     win.webContents.copy();
     await until("copied", async () => clipboard.readText() !== "");
     assert.equal(clipboard.readText(), "alpha\nbeta");
-    // XV1: the drag is the diff's engine's visual selection and gives the
+    // The drag is the diff's engine's visual selection and gives the
     // diff the keys; `c` hands it over in the view's lines with both
     // numbers, and `x` says E21 under the view.
     const current = () =>

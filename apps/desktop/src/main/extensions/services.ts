@@ -1,9 +1,9 @@
 /**
  * What main answers the broker (`ext/service`; `docs/editor-extensions.md`,
- * "The API"; XT10): the members that are the Mac's, not a part's or the
+ * "The API"): the members that are the Mac's, not a part's or the
  * Editor page's. The broker has checked the capability; this checks what
  * the argument says (an `http`/`https` URL, a Workspace that is open).
- * Each member is one case of `call`; XT11's secrets and storage and XT12's
+ * Each member is one case of `call`; the secrets and storage and the agents'
  * Agents are added to it by their rows.
  */
 
@@ -60,7 +60,7 @@ export interface ExtensionServicesPorts {
 	sendToAgent(agent: string, text: string): void;
 	/**
 	 * Hand `path` (the machine's) to the Workspace's Editor, showing its tab
-	 * when `reveal`, in a new split or tab page when `split` (XT15).
+	 * when `reveal`, in a new split or tab page when `split`.
 	 */
 	openInEditor(
 		workspace: string,
@@ -69,12 +69,12 @@ export interface ExtensionServicesPorts {
 		reveal: boolean,
 		split?: "horizontal" | "vertical" | "tab",
 	): Promise<void>;
-	/** The Workspace's container attachment (`attachContainer`, CW3); refuses what it cannot find or what mounts nothing of the folder. */
+	/** The Workspace's container attachment (`attachContainer`); refuses what it cannot find or what mounts nothing of the folder. */
 	attachContainer(workspace: string, ref: ContainerRef): Promise<void>;
 	writeClipboard(text: string): void;
 	readClipboard(): string;
 	openExternal(url: string): Promise<void>;
-	/** The Workspaces' settings (decision 23): read, and written to the layer DevHub writes (`WRITTEN_LAYER`). */
+	/** The Workspaces' settings: read, and written to the layer DevHub writes (`WRITTEN_LAYER`). */
 	readonly settings: {
 		get(workspace: string, section: string | undefined): Promise<JsonValue>;
 		set(
@@ -444,7 +444,7 @@ export class ExtensionServices {
 	/**
 	 * A toolchain part's `paths` as the machine names them (`to: "machine"`),
 	 * or the machine's as the toolchain does (`to: "place"`); `null` for one
-	 * not under a mount (`ext/paths`, XT15).
+	 * not under a mount (`ext/paths`).
 	 */
 	async paths(
 		workspace: string,

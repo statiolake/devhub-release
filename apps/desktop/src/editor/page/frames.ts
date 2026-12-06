@@ -1,7 +1,6 @@
 /**
  * Where everything on the Editor page goes (`docs/editor.md` "Buffers,
- * windows, tab pages", "The chrome";
- * decision 9): pure, from the session and the page's size, so the one
+ * windows, tab pages", "The chrome"): pure, from the session and the page's size, so the one
  * layout owner inside the page is this function and `layoutRects`.
  *
  * Laid as VS Code lays its editor area: the tab strip on top (one tab per
@@ -141,7 +140,7 @@ export interface TabLineItem {
   /** Some window of the tab page shows a modified buffer. */
   readonly modified: boolean;
   readonly current: boolean;
-  /** Its current window shows a container file (CW6): `[container]`. */
+  /** Its current window shows a container file: `[container]`. */
   readonly container: boolean;
 }
 
@@ -179,7 +178,7 @@ export interface WindowState {
 export interface StatusLine {
   /**
    * The buffer's name (`src/a.ts`, `[No Name]`); a container file's is its
-   * path after the container's name (`api:/usr/lib/x.rs`, CW6).
+   * path after the container's name (`api:/usr/lib/x.rs`).
    */
   readonly name: string;
   readonly modified: boolean;
@@ -237,30 +236,30 @@ export interface StatusBar extends StatusLine {
   readonly language: string;
   /** `Spaces: 2` or `Tab Size: 4`. */
   readonly indent: string;
-  /** `UTF-8` (decision 5). */
+  /** `UTF-8`. */
   readonly encoding: string;
   /** `LF` or `CRLF`. */
   readonly eol: string;
   /** `Recording @q` while a macro is recorded. */
   readonly recording?: string;
-  /** `rust-analyzer: textDocument/definition` while a command has waited for it 300 ms (X2). */
+  /** `rust-analyzer: textDocument/definition` while a command has waited for it 300 ms. */
   readonly waiting?: string;
   /** A large file (Monaco's large-file mode): what is turned off for it, as VS Code says. */
   readonly largeFile?: { readonly label: string; readonly detail: string };
-  /** The language servers that take the buffer's language, and their states (X4). */
+  /** The language servers that take the buffer's language, and their states. */
   readonly servers?: {
     readonly label: string;
     readonly detail: string;
     /** Drawn in the warning role, or the error's (`HostsStatus`). */
     readonly tone?: "warning" | "error";
   };
-  /** The buffer's errors and warnings from its servers and extensions (LS2), as VS Code counts them. */
+  /** The buffer's errors and warnings from its servers and extensions, as VS Code counts them. */
   readonly diagnostics?: {
     readonly label: string;
     readonly detail: string;
     /** There is an error: drawn in the error role, else the warning's. */
     readonly errors: boolean;
   };
-  /** A Workspace's extension host, or the UI host, disconnected or down (X4). */
+  /** A Workspace's extension host, or the UI host, disconnected or down. */
   readonly hosts?: { readonly label: string; readonly detail: string };
 }

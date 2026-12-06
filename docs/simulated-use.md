@@ -141,7 +141,7 @@ orders events; do not draw conclusions about those.
 
 A puppet is a profile (`[[agent_profiles]]` with `command =` the puppet) and
 the Orchestrator's purposes (`[orchestrator.purposes]`, `quick_text`,
-`solver`, …) pointed at it. The Orchestrator itself (its router and every
+`solver`, …) pointed at it. The Orchestrator itself (its main leader and every
 leader turn: forks, screening) runs the **first** Claude profile's command,
 which is the harness's own `fake`: `launch.mjs --puppet` points that profile
 at the puppet, so the leader is a puppet too. Screening is a leader turn
@@ -258,20 +258,28 @@ start that never comes up with no such line is a finding.
    for_: an approval answered but the member never told, a double answer,
    completion without the merge, `task done` accepted while an Issue or a
    pull request is open (that is a decoy).
-5. **The hour, and premises.** A report left an hour is withdrawn and its
-   raiser told, once, to look again (「1 時間たったので DevHub が取り下げ
-   ました」): a member re-raises it (`escalation reraise N`, a new number)
-   only if it still needs the person; a leader's report is told to the
-   leader by the notice `report_withdrawn`. Leave one report unanswered past
-   the hour, and type into another's answer box across its hour. A notice
-   the leader's turns did not settle turns to the person and stands under
-   one number while its condition holds — no hour for it. _Look for_: the
-   raiser told twice, or not at all; a report withdrawn under the person's
-   unsent draft; a re-raise that does not reach the board; a turned notice
-   (`stalled` from a member that does nothing after its nag,
-   `start_member`) leaving the board and coming back under a new number,
-   with `[notice] … not settled by the leader's turns` in the log every lap
-   (a loop: seen once).
+5. **Drafts, the running member, and the hour.** A member raises an
+   escalation and goes on working: it is a draft (`escalation list --state
+   draft`), not on the board; a second raise is refused naming the draft,
+   `escalation edit N` amends it; once the member stops it is shown (to
+   the leader's screening, then the board). News reaches a member whose
+   escalation is shown and it starts running: the escalation is withdrawn
+   at once and the member told to `escalation reraise N` (only what
+   changed); the re-raise is a draft again, shown once it stops. A
+   permission prompt while a draft waits: DevHub's escalation is shown at
+   once, answered, the leader passes it on (`agent answer`), the member
+   resumes, and the draft is shown only after it stops again. A report
+   left an hour is withdrawn and its raiser told, once, to look again
+   (「1 時間たったので DevHub が取り下げました」); a leader's by the notice
+   `report_withdrawn`. The hour runs only while the mode is on: leave one
+   through an hour of off (nothing withdrawn, nobody told), then turn on
+   and leave it an hour more; type into another's answer box across its
+   hour. A `devhub_bug` stands past its hour. _Look for_: an escalation on
+   the board while its member runs; a draft shown while its raiser still
+   works; the raiser told twice, or not at all; a report withdrawn under
+   the person's unsent draft; a re-raise that does not reach the board; a
+   DevHub escalation raised twice for one condition, or raised again the
+   moment the person answered it.
 6. **Illegal waits.** A member starts a dev server in the background, or
    sleeps in the foreground, and "waits". DevHub's wait check should stop
    the wait and say not to wait. _Look for_: the check firing on an agent
@@ -305,7 +313,11 @@ start that never comes up with no such line is a finding.
     resume with the nag both started), a delivery lost or sent twice, an
     escalation re-raised as a new one, an Orchestrator that has "no session
     to fork" and so queues leader turns behind its own, an Agent closed
-    because its conversation ended.
+    because its conversation ended, a draft lost or shown by the restart.
+    A tasks file of an older version (version 6: a report, a CLI's
+    permission prompt and DevHub's own on the board) is converted once,
+    the old file copied aside (`orchestrator-tasks.json.v6.migrated`), and
+    shows one board of escalations under the same numbers.
 11. **Completion and cleanup.** Tasks complete; their members stop; the
     Workspaces, worktrees, windows and tmux sessions made for them are
     cleaned up, and nothing else is. _Look for_: a cleanup that closes the

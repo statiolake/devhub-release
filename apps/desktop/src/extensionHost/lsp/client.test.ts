@@ -362,7 +362,7 @@ describe("the LSP client", () => {
       token: 1,
     });
     expect(hover).toEqual({ markdown: "hover at 0:3" });
-    // Semantic tokens (LS12): re-encoded in DevHub's legend, the type it
+    // Semantic tokens: re-encoded in DevHub's legend, the type it
     // lacks dropped (`function` is 12, `variable` 8, `readonly` bit 0).
     expect(
       await page.request("lsp/request", {
@@ -376,7 +376,7 @@ describe("the LSP client", () => {
       resultId: expect.any(String) as string,
       data: [0, 0, 7, 12, 0, 0, 10, 1, 8, 1],
     });
-    // Signature help (LS11): the label, the active parameter, and the
+    // Signature help: the label, the active parameter, and the
     // trigger characters (`,` is `retriggerCharacters`) in the provides.
     expect(
       (
@@ -404,7 +404,7 @@ describe("the LSP client", () => {
       active: 0,
       activeParameter: 1,
     });
-    // Completion (LS10): the items, each replacing the word before the
+    // Completion: the items, each replacing the word before the
     // position, as the host read the opened text.
     const completion = await page.request("lsp/request", {
       doc: 1,
@@ -1518,7 +1518,7 @@ describe("the LSP client", () => {
         token: 1,
       })) as { markdown: string };
       expect(hover.markdown).toContain("greet");
-      // Completion (LS10): pyright's trigger characters, and `greet` among
+      // Completion: pyright's trigger characters, and `greet` among
       // the items after `gr`. Pyright gives no range: the page replaces the
       // word before the cursor (`page/completion.ts`).
       expect(
@@ -1540,7 +1540,7 @@ describe("the LSP client", () => {
       expect(completion.items).toContainEqual(
         expect.objectContaining({ label: "greet", insertText: "greet" }),
       );
-      // Signature help (LS11): just after `greet(`.
+      // Signature help: just after `greet(`.
       const help = (await page.request("lsp/request", {
         doc: 1,
         server: "pyright",
@@ -1550,7 +1550,7 @@ describe("the LSP client", () => {
       })) as { signatures: { label: string }[]; activeParameter?: number };
       expect(help.signatures[0]?.label).toBe("(name: str) -> str");
       expect(help.activeParameter).toBe(0);
-      // Semantic tokens (LS12): pyright has none, and says so.
+      // Semantic tokens: pyright has none, and says so.
       expect(
         (
           heard.filter((h) => h.method === "lsp/provides").at(-1)?.params as
@@ -1576,7 +1576,7 @@ describe("the LSP client", () => {
           },
         },
       ]);
-      // A rename (LS6's applier takes it): every use of `greet` in this
+      // A rename (the applier takes it): every use of `greet` in this
       // file, at the page's version.
       const renamed = (await page.request("lsp/request", {
         doc: 1,
@@ -1725,7 +1725,7 @@ describe("a part's word on its server (CP2)", () => {
     const { a, b } = pair();
     client.attachBroker(new RpcPeer(a, { name: "host", anomaly: () => {} }));
     const broker = new RpcPeer(b, { name: "broker", anomaly: () => {} });
-    // A part's server asks its launch before each start (decision 23).
+    // A part's server asks its launch before each start.
     broker.handle("lsp/part/launch", () => null);
     page.notify("doc/open", {
       doc: 1,

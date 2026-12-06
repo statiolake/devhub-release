@@ -1,5 +1,5 @@
 /**
- * A `list` drawn (XT6, XT7): Explorer's look, the UI font, 22 px rows with a
+ * A `list` drawn: Explorer's look, the UI font, 22 px rows with a
  * chevron twisty, the description dimmed and a badge pill. A section is a
  * sticky heading (its title, a badge, a chevron) over its rows; `m` or
  * `<S-F10>` opens the focused row's menu in the quick pick (`model.ts`).

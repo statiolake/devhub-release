@@ -4,7 +4,7 @@
  * process, shared by the module a part imports and the context that throws
  * it, so `instanceof PermissionError` holds in the part's code.
  *
- * Pure: a `ui` part's Worker (XT4) provides the same module.
+ * Pure: a `ui` part's Worker provides the same module.
  */
 
 import {

@@ -76,10 +76,9 @@ function uploadOf(image: ImageRef): PictureUpload {
 
 /**
  * The pictures attached to one unsent message, kept in `memory.pictures`
- * under `key` (closing the popover loses none). `refused`: why this message
- * takes none — a picture offered says so instead of being attached.
+ * under `key` (closing the popover loses none).
  */
-function usePictures(key: string, refused: string | undefined) {
+function usePictures(key: string) {
   const [images, setImagesState] = useState<readonly ImageRef[]>(
     () => memory.pictures.get(key) ?? [],
   );
@@ -99,10 +98,6 @@ function usePictures(key: string, refused: string | undefined) {
   const attach = useCallback(
     (files: readonly File[]) => {
       if (files.length === 0) return;
-      if (refused !== undefined) {
-        setProblem(refused);
-        return;
-      }
       setProblem(undefined);
       void readImages(files).then(
         (read) => {
@@ -113,7 +108,7 @@ function usePictures(key: string, refused: string | undefined) {
         },
       );
     },
-    [refused, setImages],
+    [setImages],
   );
   const remove = useCallback(
     (image: ImageRef) => {
@@ -290,13 +285,6 @@ function yesLabel(text: string): string {
   return [...flat].length > 40 ? `${[...flat].slice(0, 39).join("")}…` : flat;
 }
 
-/** Why an answer to `escalation` takes no pictures; undefined: it takes them. */
-function picturesRefused(escalation: EscalationWire): string | undefined {
-  return escalation.source === "prompt"
-    ? `!${String(escalation.id)} の答えはエージェントの CLI に直接届き、届くのは言葉だけです: 画像は付けられません。`
-    : undefined;
-}
-
 /**
  * Why `option`, pressed for `escalation`, takes no pictures (main refuses
  * them: nothing reads them there); undefined: it takes them. 「完了」 on a
@@ -331,7 +319,7 @@ export function AnswerComposer({
   readonly escalation: EscalationWire;
   /**
    * The answer went out: its task's id. Absent: nothing follows on the
-   * page (DevHub's alarm about no task: it leaves the board by itself).
+   * page (an escalation about no task: the main leader takes the answer).
    */
   readonly onAnswered?: (taskId: number | undefined) => void;
 }) {
@@ -355,10 +343,7 @@ export function AnswerComposer({
     },
     [escalation.id, reportFailure],
   );
-  const pictures = usePictures(
-    `answer ${String(escalation.id)}`,
-    picturesRefused(escalation),
-  );
+  const pictures = usePictures(`answer ${String(escalation.id)}`);
   const [sending, setSending] = useState(false);
   // Why the last send did not go; the draft stays, and so does the view.
   const [failed, setFailed] = useState<string | undefined>(undefined);
@@ -535,7 +520,7 @@ export function InstructComposer({
     },
     [task.id],
   );
-  const pictures = usePictures(`instruct ${String(task.id)}`, undefined);
+  const pictures = usePictures(`instruct ${String(task.id)}`);
   const [sending, setSending] = useState(false);
   const [failed, setFailed] = useState<string | undefined>(undefined);
   const [sent, setSentState] = useState(() => memory.instructed.has(task.id));
@@ -587,9 +572,7 @@ export function InstructComposer({
       }}
     >
       {question === undefined ? null : (
-        <p className="orchestrator-option-hint">
-          {instructNote(question, memory.drafts.has(question.id))}
-        </p>
+        <p className="orchestrator-option-hint">{instructNote(question)}</p>
       )}
       {failed === undefined ? null : (
         <p className="orchestrator-composer-error" role="alert">
@@ -619,16 +602,13 @@ export function InstructComposer({
   );
 }
 
-/** What an instruction does to the question pending on its task. */
-function instructNote(question: EscalationWire, drafted: boolean): string {
-  const id = `!${String(question.id)}`;
-  // A prompt's or an alarm's life is its condition's: an instruction
-  // leaves it. A report moves with its task.
-  if (question.source !== "escalation")
-    return `指示はメンバーに届きます。${id} はそのまま残ります。`;
-  return drafted
-    ? `指示でタスクが動きます。${id} は回答の下書きがあるので残ります。`
-    : `指示でタスクが動き、${id} は取り下げられます (メンバーに伝わります)。`;
+/**
+ * What an instruction does to the escalation shown on its task: the
+ * member runs, and no escalation is shown on a task while it does
+ * (docs/orchestrator.md, "An escalation and a running member").
+ */
+function instructNote(question: EscalationWire): string {
+  return `指示でメンバーが動き出すので、!${String(question.id)} は取り下げられます (上げた者には上げ直し方が伝わります)。`;
 }
 
 /** The popover foot's two modes, with a question pending. */

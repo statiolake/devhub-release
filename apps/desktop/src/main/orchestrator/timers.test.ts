@@ -94,6 +94,7 @@ describe("the orchestrator's timers", () => {
 			}),
 			deliver: (_agent, text) => {
 				sent.push(text);
+				return {};
 			},
 		});
 		const timers = new OrchestratorTimers({
@@ -116,7 +117,6 @@ describe("the orchestrator's timers", () => {
 		expect(
 			sent.find((one) => one.startsWith("[timer.elapsed] thread")),
 		).toContain("マスターが settings に置いたもの");
-		expect(dispatcher.held()).toEqual([]);
 	});
 
 	it("are off while off: each firing is dropped, logged, nothing is sent on turning on, and the next goes on schedule", () => {
@@ -132,6 +132,7 @@ describe("the orchestrator's timers", () => {
 			}),
 			deliver: (_agent, text) => {
 				sent.push(text);
+				return {};
 			},
 		});
 		const timers = new OrchestratorTimers({
@@ -145,7 +146,6 @@ describe("the orchestrator's timers", () => {
 		});
 		timers.sync();
 		time.advance(150_000);
-		expect(dispatcher.held()).toEqual([]);
 		expect(
 			dispatcher.recent(10).map((entry) => [entry.fate, entry.reason]),
 		).toEqual([

@@ -1,8 +1,8 @@
 /**
  * An answer that comes later (`docs/editor-extensions.md` "Async results"):
  * what a command waits for with `ChangeContext.awaitResult`, and what a
- * deferred motion (`MotionResult.defer`) jumps to. X2's: the engine is what
- * waits on it. `languageFeatures.ts` (X3) answers its requests with it, and
+ * deferred motion (`MotionResult.defer`) jumps to. The engine is what
+ * waits on it. `languageFeatures.ts` answers its requests with it, and
  * the harness has a fake one it settles (`testing/pending.ts`).
  */
 
@@ -58,7 +58,7 @@ export function allPending<T>(pendings: readonly Pending<T>[]): Pending<T[]> {
   };
 }
 
-/** A file as a language server names it: `FileRef` of the Editor bridge's wire types (CW1), structurally. */
+/** A file as a language server names it: `FileRef` of the Editor bridge's wire types, structurally. */
 export interface FileName {
   readonly on: "machine" | "toolchain";
   readonly path: string;
@@ -67,7 +67,7 @@ export interface FileName {
 /**
  * Where a deferred motion goes (`MotionResult.defer`): `pos` in `file`, in
  * the buffer `buffer`, or, with neither, in the buffer the motion ran in.
- * X3's `Location` is mapped to it by the motion (its range's start).
+ * the `Location` is mapped to it by the motion (its range's start).
  */
 export interface JumpLocation {
   readonly pos: Pos;

@@ -7,8 +7,8 @@
  *
  * The core only holds the types and the empty implementations. The page
  * gives the real ports to `createEngine` (the language facts from
- * `monaco/languageConfig.ts`; the features over the toolchain host, X4;
- * the menu, LS10; the ghost text, CP1), and a test gives fakes
+ * `monaco/languageConfig.ts`; the features over the toolchain host;
+ * the menu; the ghost text), and a test gives fakes
  * (`testing/languageFeatures.ts`).
  *
  * Positions and ranges are the core's own (`types.ts`): LSP's UTF-16
@@ -45,7 +45,7 @@ export interface Languages {
 /**
  * A file an answer names: a path on the Workspace's machine, or a container
  * file (a path in the toolchain outside every mount,
- * `docs/container-workspaces.md` "Path mapping"). The same shape as CW1's
+ * `docs/container-workspaces.md` "Path mapping"). The same shape as the container's
  * wire type.
  */
 export interface FileRef {
@@ -63,7 +63,7 @@ export interface Location {
  * A language server's edit (LSP's `WorkspaceEdit`), its steps in order: text
  * edits to a file (each edit's range in the file before any of that step's
  * edits) and file operations. The page's edit applier carries it out
- * (`page/workspaceEdit.ts`, LS6; a command through `ChangeContext.edits`).
+ * (`page/workspaceEdit.ts`; a command through `ChangeContext.edits`).
  */
 export type WorkspaceEdit = readonly WorkspaceEditStep[];
 
@@ -244,7 +244,7 @@ export interface Completion {
   readonly incomplete: boolean;
 }
 
-/** One of a server's inline completions (ghost text, CP1). */
+/** One of a server's inline completions (ghost text). */
 export interface InlineItem {
   /** What accepting it types (never a snippet). */
   readonly insertText: string;
@@ -303,7 +303,7 @@ export interface Requests {
   };
   completion: { at: { pos: Pos; trigger?: string }; answer: Completion };
   /**
-   * Ghost text at the primary cursor (CP1). `invoked`: a person asked
+   * Ghost text at the primary cursor. `invoked`: a person asked
    * (`<M-]>`), else typing did; `tabSize` and `insertSpaces` are the
    * buffer's, as for formatting.
    */
@@ -349,7 +349,7 @@ export type Answer<F extends RequestFeature> = Requests[F]["answer"];
 
 /**
  * A request on its way: who answers and what is asked (the wait's
- * messages), and its answer. X2's, the one type the engine waits on
+ * messages), and its answer. The one type the engine waits on
  * (`pending.ts`, `ChangeContext.awaitResult`).
  */
 export type { Pending } from "./pending";
@@ -520,7 +520,7 @@ export const noPrompts: Prompts = {
 // ---- the insert-mode ports ---------------------------------------------------------
 
 /**
- * Ghost text (inline completions, Copilot; CP1: Monaco's inline
+ * Ghost text (inline completions, Copilot: Monaco's inline
  * completions, `page/inline.ts`): `<Tab>` accepts it when it is `shown()`
  * (`insert/basic.ts`), the other keys are `insert/inline.ts`'s. Every
  * method runs inside the key's engine call.
@@ -542,7 +542,7 @@ export interface InlineSuggestions {
 }
 
 /**
- * The completion menu (LS10: Monaco's suggest widget, `page/completion.ts`):
+ * The completion menu (Monaco's suggest widget, `page/completion.ts`):
  * `<C-y>` accepts and `<C-e>` cancels when it is `visible()`
  * (`insert/keys.ts`, Vim's `:help popupmenu-keys`); `<C-n>` `<C-p>`
  * `<C-x><C-o>` and `'autocomplete'` open it (`insert/completion.ts`).
@@ -575,7 +575,7 @@ export interface AcceptedItem {
 }
 
 /**
- * The window's signature help (LS11, `page/signature.ts`): the servers asked
+ * The window's signature help (`page/signature.ts`): the servers asked
  * and the answer shown in the float, above the cursor, kept up to date
  * while the arguments are typed. Every method runs inside the key's engine call.
  */

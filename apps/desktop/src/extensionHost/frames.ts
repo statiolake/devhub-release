@@ -1,5 +1,5 @@
 /**
- * A web frame's files (`docs/editor-extensions.md`, "Web frames"; XT14),
+ * A web frame's files (`docs/editor-extensions.md`, "Web frames"),
  * read where they are: by the UI host from an extension's `page/`, or by a
  * `machine` or `toolchain` part's own process from a directory it served
  * (`frames.serve`), under its own `--permission`. Both read through

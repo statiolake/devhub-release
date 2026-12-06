@@ -160,7 +160,7 @@ export function dockerRefusal(result: {
 
 /**
  * A ref's own name, short, as the Editor marks a container file with it
- * (`api:`, CW6): the container's name, a Compose service's, or for a dev
+ * (`api:`): the container's name, a Compose service's, or for a dev
  * container the folder its `devcontainer.json` is for.
  */
 export function containerRefName(ref: ContainerRef): string {

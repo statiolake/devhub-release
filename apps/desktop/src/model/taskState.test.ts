@@ -42,18 +42,18 @@ describe("a task's state", () => {
     );
   });
 
-  it("is 待機 while the loop suppresses it, with why", () => {
+  it("is 待機 while the loop keeps it waiting, with why", () => {
     expect(
-      taskStateWords(taskStateOf({ ...none, suppressed: { kind: "off" } })),
+      taskStateWords(taskStateOf({ ...none, waitReason: { kind: "off" } })),
     ).toBe("待機 (オフ)");
     expect(
-      taskStateWords(taskStateOf({ ...none, suppressed: { kind: "plan" } })),
+      taskStateWords(taskStateOf({ ...none, waitReason: { kind: "gated" } })),
     ).toBe("待機 (前が未了)");
     expect(
       taskStateWords(
         taskStateOf({
           ...none,
-          suppressed: {
+          waitReason: {
             kind: "cards",
             cards: { kind: "held", why: ["parked"] },
           },
@@ -87,7 +87,7 @@ describe("a task's state", () => {
       member: true,
       leader: true,
       answer: true,
-      suppressed: { kind: "plan" },
+      waitReason: { kind: "gated" },
     };
     expect(taskStateOf(all).kind).toBe("processing");
     expect(taskStateOf({ ...all, member: false }).kind).toBe("checking");
@@ -107,10 +107,27 @@ describe("a task's state", () => {
       direct: true,
       leader: true,
       answer: true,
-      suppressed: why,
+      waitReason: why,
     };
     expect(taskStateOf(all)).toEqual({ kind: "waiting", why });
     expect(taskStateOf({ ...all, done: true })).toEqual({ kind: "done" });
+  });
+});
+
+describe("a task whose cards are not read yet", () => {
+  it("is 未読, never 待機: nothing known holds it", async () => {
+    const { taskStateDisplayWords } = await import("./taskState.js");
+    const unread: TaskStateFacts = {
+      ...none,
+      waitReason: { kind: "cards", cards: { kind: "unknown" } },
+    };
+    const state = taskStateOf(unread);
+    expect(state).toEqual({ kind: "unread" });
+    expect(taskStateWords(state)).toBe("未読 (カード未読)");
+    expect(taskStateDisplayWords(state)).toBe("Not read");
+    // Below 回答待ち, above nothing else that waits.
+    expect(taskStateOf({ ...unread, answer: true }).kind).toBe("answer");
+    expect(taskStateOf({ ...unread, leader: true }).kind).toBe("checking");
   });
 });
 
@@ -154,7 +171,7 @@ describe("what the screen says of waiting and of the workflow step", () => {
     expect(taskStateDisplayWords({ kind: "waiting", why })).toBe("Waiting");
     expect(leftAlone(why)).toBe(true);
     expect(leftAlone({ kind: "off" })).toBe(true);
-    expect(leftAlone({ kind: "plan" })).toBe(false);
+    expect(leftAlone({ kind: "gated" })).toBe(false);
     expect(leftAlone(undefined)).toBe(false);
   });
 

@@ -1,4 +1,4 @@
-/** A `chart`'s geometry (XT13): nice ticks and the plotted points, pure. */
+/** A `chart`'s geometry: nice ticks and the plotted points, pure. */
 
 export interface Scale {
   readonly min: number;

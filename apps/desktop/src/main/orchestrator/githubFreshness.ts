@@ -6,11 +6,12 @@
  * from GitHub").
  *
  * **What is asked, each round** (one token read a round):
- * - **the population's membership**: `GET /issues?filter=assigned&state=open`
- *   (the open Issues and pull requests assigned to the viewer, up to
- *   `POPULATION_PAGES` pages) — a change in *which* items it lists wakes a
- *   full pass (`wake`); a change of an item's content is not one (its own
- *   watch below says so);
+ * - **the population's membership**, while a Project is registered (with
+ *   none, nothing is searched, so there is none to watch): `GET
+ *   /issues?filter=assigned&state=open` (the open Issues and pull requests
+ *   assigned to the viewer, up to `POPULATION_PAGES` pages) — a change in
+ *   *which* items it lists wakes a full pass (`wake`); a change of an
+ *   item's content is not one (its own watch below says so);
  * - **each registered Project's cards**: `GET /{orgs|users}/{owner}/
  *   projectsV2/{number}/items?q=is:open assignee:@me` (up to `BOARD_PAGES`
  *   pages) — a card added, removed or moved (its `updated_at`) wakes a pass,
@@ -72,17 +73,22 @@ const ASKING_REASONS = new Set(["mention", "team_mention", "review_requested"]);
 
 /**
  * What REST says of an item that GraphQL's reading does not carry
- * (`docs/orchestrator.md`, "Events"): a pull request that can no longer
+ * (`docs/orchestrator.md`, "News for the member"): a pull request that can no longer
  * merge cleanly (`mergeable_state` `dirty`), and the newest notification
  * that mentions the viewer or asks it for a review.
  */
 export interface RestSignals {
-	readonly conflict?: true;
+	/** Read for this pull request: whether it conflicts. Absent: not read yet. */
+	readonly conflict?: boolean;
+	/**
+	 * The notifications read: the newest asking the viewer, or null (none).
+	 * Absent: not read yet (since a start, or never readable).
+	 */
 	readonly asked?: {
 		readonly reason: "mention" | "review_requested";
 		/** The thread's `updated_at`: one mark per notification. */
 		readonly at: string;
-	};
+	} | null;
 }
 
 /** One item the source reads, as this watches it. */
@@ -175,18 +181,20 @@ export class GitHubFreshness {
 	readonly #boardOwners = new Map<string, "orgs" | "users">();
 	/** Notifications: the newest `updated_at` seen; off once refused. */
 	#notifiedUpTo: string | undefined;
-	/** Each pull request REST read as conflicting, by key (`o/r#5`). */
-	readonly #conflicts = new Set<string>();
+	/** Whether REST last read each pull request as conflicting, by key (`o/r#5`); absent: not read. */
+	readonly #conflicts = new Map<string, boolean>();
 	/** The newest notification asking something of the viewer, by item key. */
 	readonly #asked = new Map<string, NonNullable<RestSignals["asked"]>>();
 
 	/** What REST says of `repo#number` beyond GraphQL's reading. */
 	signals(repo: string, number: number): RestSignals {
 		const key = keyOf(repo, number);
-		const asked = this.#asked.get(key);
+		const conflict = this.#conflicts.get(key);
 		return {
-			...(this.#conflicts.has(key) ? { conflict: true as const } : {}),
-			...(asked === undefined ? {} : { asked }),
+			...(conflict === undefined ? {} : { conflict }),
+			...(this.#notifiedUpTo === undefined
+				? {}
+				: { asked: this.#asked.get(key) ?? null }),
 		};
 	}
 	#notificationsOff: string | undefined;
@@ -282,21 +290,25 @@ export class GitHubFreshness {
 			const token = credentials.token;
 			let moved = false;
 			const refresh = new Set<string>();
-			// The population's membership.
-			const assigned = await get(
-				"/issues?filter=assigned&state=open&sort=created&direction=desc&per_page=100",
-				token,
-				POPULATION_PAGES,
-			);
-			if (!Array.isArray(assigned.body))
-				throw new Error("GitHub did not list the items assigned to me.");
-			const members = (assigned.body as unknown[])
-				.map((one) => String(record(one)?.["html_url"] ?? ""))
-				.sort()
-				.join(" ");
-			if (this.#members !== undefined && this.#members !== members)
-				moved = true;
-			this.#members = members;
+			// The population's membership: none to watch with no Project
+			// registered (nothing is searched).
+			if (this.ports.boards().length === 0) this.#members = undefined;
+			else {
+				const assigned = await get(
+					"/issues?filter=assigned&state=open&sort=created&direction=desc&per_page=100",
+					token,
+					POPULATION_PAGES,
+				);
+				if (!Array.isArray(assigned.body))
+					throw new Error("GitHub did not list the items assigned to me.");
+				const members = (assigned.body as unknown[])
+					.map((one) => String(record(one)?.["html_url"] ?? ""))
+					.sort()
+					.join(" ");
+				if (this.#members !== undefined && this.#members !== members)
+					moved = true;
+				this.#members = members;
+			}
 			// Each registered Project's cards.
 			for (const ref of this.ports.boards()) {
 				const cards = await this.#readBoard(ref, token, get);
@@ -483,9 +495,10 @@ export class GitHubFreshness {
 			const stamps = [pull.stamp];
 			// `mergeable_state` `dirty`: it no longer merges cleanly.
 			const key = keyOf(item.repo, item.number);
-			if (record(pull.body)?.["mergeable_state"] === "dirty")
-				this.#conflicts.add(key);
-			else this.#conflicts.delete(key);
+			this.#conflicts.set(
+				key,
+				record(pull.body)?.["mergeable_state"] === "dirty",
+			);
 			const head = record(record(pull.body)?.["head"]);
 			const sha = typeof head?.["sha"] === "string" ? head["sha"] : undefined;
 			if (item.open && sha !== undefined) {

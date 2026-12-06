@@ -1,7 +1,7 @@
 /**
  * A dev container's build log: what `devcontainer up` said, on this Mac
  * (`docs/container-workspaces.md`, "Attaching and creating"; restored from
- * `e9f5c8d6^` for CW7).
+ * `e9f5c8d6^`).
  *
  * The CLI prints its log — the image pull, the build, the lifecycle commands
  * the definition asks for — on stderr while it runs, and its one JSON answer

@@ -105,7 +105,7 @@ describe("the servers a host runs", () => {
 				rootMarkers: ["Cargo.toml"],
 				rootRequired: false,
 				disable: [],
-				// The settings tree's alone (decision 24): no defaults of its own.
+				// The settings tree's alone: no defaults of its own.
 				settings: {},
 				initOptions: {},
 			},
@@ -210,7 +210,7 @@ describe("the servers a host runs", () => {
 				delivered: 3,
 				// The word that named `${root}`, where the package put it.
 				rooted: [4],
-				// The manifest's own options, filled, reach the wire (CP2's).
+				// The manifest's own options, filled, reach the wire.
 				initOptions: { editor: "9.9.9" },
 				settings: { ruff: { nullable: null } },
 			}),

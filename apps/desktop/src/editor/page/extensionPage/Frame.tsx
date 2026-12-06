@@ -1,5 +1,5 @@
 /**
- * A `frame` node (XT14, `docs/editor-extensions.md`, "Web frames"): the
+ * A `frame` node (`docs/editor-extensions.md`, "Web frames"): the
  * extension's web content in a sandboxed iframe (`allow-scripts` alone, so
  * an opaque origin; no permission, no referrer), loading
  * `devhub-frame://<token>/<entry>` once its token is registered with main

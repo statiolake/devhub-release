@@ -47,14 +47,14 @@ export interface ListContent {
   readonly title: string;
   readonly text: string;
   readonly from?: WindowId;
-  /** An extension's list buffer (`editor.listBuffer`, XT15): its text's language. */
+  /** An extension's list buffer (`editor.listBuffer`): its text's language. */
   readonly language?: string;
   /** An extension's list buffer: a window on its last line stays there as text is appended. */
   readonly follow?: boolean;
 }
 
 /**
- * An extension's page shown as a buffer (`kind: "page"`, XT6): the extension
+ * An extension's page shown as a buffer (`kind: "page"`): the extension
  * by its repository and the page's title (the manifest's, kept so `:ls` and
  * a restart name it before the part answers). Its `ui` part draws it.
  */
@@ -77,7 +77,7 @@ export interface BufferEntry {
    */
   readonly path?: string;
   /**
-   * `toolchain`: a **container file** (CW6, `container-workspaces.md` "Path
+   * `toolchain`: a **container file** (`container-workspaces.md` "Path
    * mapping"), read, written and polled through the Workspace's toolchain:
    * `FileRef.on`. Absent: the machine's, as every other file is.
    */
@@ -228,7 +228,7 @@ export type Effect =
       readonly force: boolean;
     }
   /**
-   * `:restart` (decision 2): reload the Editor page, last of a step's
+   * `:restart`: reload the Editor page, last of a step's
    * effects. The page sends what it has not sent yet as it goes, and main
    * gives the reloaded page the session and the modified buffers
    * (`editor.md` "Hot exit").

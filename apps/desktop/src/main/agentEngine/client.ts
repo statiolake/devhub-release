@@ -30,6 +30,7 @@ import { APP_ROOT } from "../shell/appRoot.js";
 import type {
 	ConversationFacts,
 	ConversationHost,
+	WriteReceipt,
 } from "../agent/conversation/conversation.js";
 import { ConversationStopped } from "../agent/conversation/failures.js";
 import type {
@@ -165,6 +166,8 @@ const FIRST_FACTS: ConversationFacts = {
 	sessionId: undefined,
 	mcpServers: undefined,
 	silentSince: undefined,
+	written: 0,
+	sending: false,
 };
 
 function engineGone(facts: ConversationFacts, why: string): ConversationFacts {
@@ -284,7 +287,8 @@ export class EngineClient {
 			},
 			followAgain: () => call("followAgain"),
 			snapshot: () => call<ConversationSnapshot>("snapshot"),
-			command: (command) => call("command", command),
+			// The engine's answer is the receipt (`result.value`).
+			command: (command) => call<WriteReceipt>("command", command),
 			rewind: (message) => call("rewind", message),
 			submit: (text, images) => call("submit", text, images),
 			startEditingPending: (id) => call("startEditingPending", id),

@@ -45,10 +45,10 @@ function expectRefusedPatterns(patterns: readonly string[]): void {
 }
 import {
   DEFAULT_ORCHESTRATOR,
-  DEFAULT_WORKER_PURPOSE,
+  DEFAULT_PURPOSE,
   PURPOSES,
   PURPOSE_FALLBACK,
-  WORKER_PURPOSES,
+  AGENT_PURPOSES,
   autoOffDue,
   nextAutoOffAt,
   DEFAULT_ORCHESTRATOR_EVENTS,
@@ -202,8 +202,8 @@ describe("[orchestrator] settings", () => {
       review_light: ["review_light", "review_deep", "solver"],
       review_deep: ["review_deep", "solver"],
     });
-    expect(DEFAULT_WORKER_PURPOSE).toBe("solver");
-    expect(WORKER_PURPOSES).toEqual(
+    expect(DEFAULT_PURPOSE).toBe("solver");
+    expect(AGENT_PURPOSES).toEqual(
       expect.arrayContaining(["solver", "review_light", "review_deep"]),
     );
   });
@@ -324,10 +324,10 @@ describe("[orchestrator] settings", () => {
     expect(
       deliveryPurpose(["gate.check", "task.needs_handling"]),
     ).toBeUndefined();
-    expect(deliveryPurpose(["human.answered"])).toBeUndefined();
+    expect(deliveryPurpose(["person.answered"])).toBeUndefined();
     expect(deliveryPurpose(["timer.review_plan"])).toBeUndefined();
     // Screening is a leader turn: the leader's own model.
-    expect(deliveryPurpose(["custom.escalation_screening"])).toBeUndefined();
+    expect(deliveryPurpose(["devhub.screening"])).toBeUndefined();
   });
 
   it("refuses [orchestrator] profile on load, naming the keys that replaced it", () => {
@@ -439,14 +439,14 @@ describe("[orchestrator] settings", () => {
   it("reads events, [orchestrator.github] and [[orchestrator.timers]]", () => {
     const config = interpretConfig({
       orchestrator: {
-        events: ["human.*", "!human.new_request", "gate.check"],
+        events: ["person.*", "!person.new_request", "gate.check"],
         github: { projects: ["my-org/7"], interval: "2m" },
         timers: [{ name: "tick", interval: "5m" }],
       },
     });
     expect(config.orchestrator.events).toEqual([
-      "human.*",
-      "!human.new_request",
+      "person.*",
+      "!person.new_request",
       "gate.check",
     ]);
     expect(config.orchestrator.github).toEqual({
@@ -459,7 +459,7 @@ describe("[orchestrator] settings", () => {
     expect(orchestratorProblem(config.orchestrator)).toBeUndefined();
     // And writes them back as tables.
     expect(configDocument(config)["orchestrator"]).toMatchObject({
-      events: ["human.*", "!human.new_request", "gate.check"],
+      events: ["person.*", "!person.new_request", "gate.check"],
       github: { projects: ["my-org/7"], interval: "2m" },
       timers: [{ name: "tick", interval: "5m" }],
     });
@@ -576,6 +576,22 @@ describe("[orchestrator] settings", () => {
     ]);
   });
 
+  it("refuses the person's event types by their old name, naming the new", () => {
+    for (const [old, now] of [
+      ["human.answered", "person.answered"],
+      ["!human.new_request", "person.new_request"],
+      ["human.manage_agent", "person.manage_agent"],
+      ["human.*", "person.*"],
+    ] as const)
+      expect(refusalOf({ orchestrator: { events: ["*", old] } })).toMatchObject(
+        {
+          code: "invalid_orchestrator",
+          path: "orchestrator.events",
+          hint: expect.stringContaining(`renamed \`${now}\``),
+        },
+      );
+  });
+
   it("defaults the events to the 待機中 and 停滞 ones, without 不明; an old unaccounted pattern is valid and matches nothing", () => {
     for (const type of ["escalation.stalled", "waiting.changed"])
       expect(eventAllowed(type, DEFAULT_ORCHESTRATOR_EVENTS)).toBe(true);
@@ -591,7 +607,7 @@ describe("[orchestrator] settings", () => {
 
   it("filters by the last matching pattern, and always lets init through", () => {
     const patterns = ["task.*", "!task.human_direct", "task.needs_handling"];
-    expect(eventAllowed("human.answered", patterns)).toBe(false);
+    expect(eventAllowed("person.answered", patterns)).toBe(false);
     expect(eventAllowed("task.changed", patterns)).toBe(true);
     expect(eventAllowed("task.human_direct", patterns)).toBe(false);
     expect(eventAllowed("task.needs_handling", patterns)).toBe(true);

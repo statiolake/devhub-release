@@ -763,7 +763,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         key: "agent_profiles[].advisor",
         type: "string (kind claude only)",
         means:
-          "The model Claude's advisor tool consults, as --advisor <model> after the profile's args (an --advisor in args wins). For a Sonnet worker that asks Opus.",
+          "The model Claude's advisor tool consults, as --advisor <model> after the profile's args (an --advisor in args wins). For a Sonnet agent that asks Opus.",
         example: '"opus"',
       },
     ],
@@ -978,7 +978,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: "number 1-100 (percent)",
         default: "80",
         means:
-          "Full switches to saving at this percent of any account window (a per-model week such as 7-day Opus does not count), back after it resets. Saving is full with lower concurrency (at most 2 handlers and 2 running tasks); nothing else differs.",
+          "Full switches to saving at this percent of any account window (a per-model week such as 7-day Opus does not count), back after it resets. Saving is full with lower concurrency (at most 2 leader turns and 2 running tasks); nothing else differs.",
         example: "70",
       },
       {
@@ -1008,7 +1008,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         key: "orchestrator.purposes.quick_text",
         type: "a GUI profile's id, or a list of them by priority",
         means:
-          "One-shot text steps with no tools and no session: picking the open escalations a worded answer touches when more than 5 are open, after the answer has gone (unset: all are listed; no fallback for that step), summarising each of the master's decisions for the decision log (unset: their words are kept as written), and text-only workers (--purpose quick_text). Falls back to chore, then solver (workers). The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
+          "One-shot text steps with no tools and no session: picking the open escalations a worded answer touches when more than 5 are open, after the answer has gone (unset: all are listed; no fallback for that step), summarising each of the master's decisions for the decision log (unset: their words are kept as written), and text-only agents (--purpose quick_text). Falls back to chore, then solver (for those agents). The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
         example: '["claude"]',
       },
       {
@@ -1022,35 +1022,35 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         key: "orchestrator.purposes.chore",
         type: "a GUI profile's id, or a list of them by priority",
         means:
-          "Workers on a simple, mechanical chore (--purpose chore). Falls back to solver. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
+          "Agents on a simple, mechanical chore (--purpose chore). Falls back to solver. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
         example: '["claude"]',
       },
       {
         key: "orchestrator.purposes.research",
         type: "a GUI profile's id, or a list of them by priority",
         means:
-          "Workers that investigate and report, changing no code (--purpose research). Falls back to solver. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
+          "Agents that investigate and report, changing no code (--purpose research). Falls back to solver. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
         example: '["claude"]',
       },
       {
         key: "orchestrator.purposes.solver",
         type: "a GUI profile's id, or a list of them by priority",
         means:
-          "Workers that implement (--purpose solver); also a worker started without --purpose or --profile. The end of every chain; none: the orchestrator's own profile. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
+          "Agents that implement (--purpose solver); also an agent started without --purpose or --profile. The end of every chain; none: the orchestrator's own profile. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
         example: '["claude"]',
       },
       {
         key: "orchestrator.purposes.review_light",
         type: "a GUI profile's id, or a list of them by priority",
         means:
-          "Workers reviewing a change for plain mistakes (--purpose review_light). Falls back to review_deep, then solver. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
+          "Agents reviewing a change for plain mistakes (--purpose review_light). Falls back to review_deep, then solver. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
         example: '["claude"]',
       },
       {
         key: "orchestrator.purposes.review_deep",
         type: "a GUI profile's id, or a list of them by priority",
         means:
-          "Workers reviewing at the level of analysis and design (--purpose review_deep). Falls back to solver. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
+          "Agents reviewing at the level of analysis and design (--purpose review_deep). Falls back to solver. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
         example: '["claude"]',
       },
     ],
@@ -1064,7 +1064,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: 'string array "OWNER/NUMBER"',
         default: "[]",
         means:
-          "Projects (v2) boards whose open items assigned to the person are the population.",
+          "Projects (v2) boards whose open items assigned to the person are the population. Optional: with none the population is empty, and the items the tasks link (and their pull requests' details) are read all the same.",
         example: '["my-org/7"]',
       },
       {

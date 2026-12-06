@@ -21,7 +21,8 @@
  *   - `notice` kinds go to one leader turn about the task with its other
  *     notices; `screening` and `question` each by a leader turn of their
  *     own. Those that retry are given once and once more (the leader's one
- *     retry); then the row itself goes onto the person's board (`then`).
+ *     retry); then DevHub raises an escalation on it (`then`: a
+ *     `devhub_bug`, `#raiseExhausted`), its condition the row's.
  *   - `own` kinds are said by a turn or message their rule sends itself
  *     (`untracked_issue`, `gate_check`, `illegal_wait`, …).
  *   - `member` kinds (`ci_failing`, `review_comments`, `comment`, …) are
@@ -29,7 +30,7 @@
  *     that wait in one message, each said once while it holds.
  *   - A **one-off** (`direct_talk`, `report_withdrawn`, `workflow_check`,
  *     and DevHub's own to the main leader: `gate_removed`, `links_changed`,
- *     `workflow_reset`) is said once and gone: it has no condition that
+ *     `workflow_reset`, and a script's `emitted` while off) is said once and gone: it has no condition that
  *     stands.
  *
  * Pure.
@@ -49,11 +50,6 @@ export const STANDING_KINDS_LIST = [
   "report_withdrawn",
   "screening",
   "question",
-  "github_unread",
-  "devhub_bug",
-  "no_profile",
-  "question_untasked",
-  "permission",
   "untracked_issue",
   "dependency_sync",
   "sync_refused",
@@ -63,6 +59,7 @@ export const STANDING_KINDS_LIST = [
   "gate_removed",
   "links_changed",
   "workflow_reset",
+  "emitted",
   "ci_failing",
   "review_comments",
   "pr_under_closed_issue",
@@ -85,18 +82,12 @@ export interface KindRule {
    * What says it: a leader turn about the task with its other notices
    * (`notice`, the loop's `notify`), one of its own (`screening`,
    * `question`), a turn or an act its rule sends or does itself (`own`),
-   * the loop's message to the task's member with the task's other
-   * observations (`member`, the loop's `deliver`), or the person's board
-   * (`board`: a row to the person is on the board with its number,
-   * `Standing.board`, as it is recorded — a prompt or an alarm).
+   * or the loop's message to the task's member with the task's other
+   * observations (`member`, the loop's `deliver`). Nothing of the ledger
+   * goes to the person: what needs the person is an escalation
+   * (`model/escalations.ts`).
    */
-  readonly via:
-    | "notice"
-    | "screening"
-    | "question"
-    | "own"
-    | "member"
-    | "board";
+  readonly via: "notice" | "screening" | "question" | "own" | "member";
   /** How many times it is said per marks: once, or once and its one retry. */
   readonly limit: 1 | 2;
   /** Said once and gone: it has no condition that stands. */
@@ -109,27 +100,14 @@ export interface KindRule {
    */
   readonly stale?: false;
   /**
-   * What DevHub does once it was said `limit` times and still holds: turn
-   * the row itself to the person, on the board under its number (`board`)
-   * — as DevHub's alarm (`devhub_bug`: a failure that is almost always
-   * DevHub's own or a design error), or as the prompt it is (`forward`: a
-   * member's question, which the person can answer); absent: nothing
-   * more.
+   * What DevHub does once it was said `limit` times and still holds: raise
+   * an escalation on it (`model/escalations.ts`) — a DevHub bug
+   * (`devhub_bug`: a failure that is almost always DevHub's own or a design
+   * error, 「リトライ」 counting it afresh), or the member's question it is
+   * (`forward`, which the person can answer); absent: nothing more. While
+   * that escalation is pending, the row is said no more.
    */
   readonly then?: "devhub_bug" | "forward";
-  /**
-   * A row to the person: what its 「リトライ」 has DevHub do, in a line
-   * (the board's recommendation). Absent: the person answers in words.
-   */
-  readonly retry?: string;
-  /**
-   * A row to the person about a failure (`devhub_bug`): no condition
-   * stands, so answered it goes, and 「リトライ」 takes it off for DevHub
-   * to find again. Absent: a condition's row — answered, it stays off the
-   * board while it holds; 「リトライ」 tries the condition again, the row
-   * standing until it no longer holds.
-   */
-  readonly failure?: true;
 }
 
 /** Every kind's rule: the one place a kind's handling is read from. */
@@ -172,7 +150,7 @@ export const STANDING_KINDS: Readonly<Record<StandingKind, KindRule>> = {
   gate_overdue: {
     title: "ゲートが予定を過ぎた",
     to: "leader",
-    via: "notice",
+    via: "own",
     limit: 1,
   },
   deadline_passed: {
@@ -190,7 +168,8 @@ export const STANDING_KINDS: Readonly<Record<StandingKind, KindRule>> = {
     stale: false,
   },
   report_withdrawn: {
-    title: "リーダーの報告を 1 時間で取り下げた",
+    title:
+      "リーダーの報告を取り下げた (1 時間たった、またはメンバーが動き出した)",
     to: "leader",
     via: "notice",
     limit: 1,
@@ -211,40 +190,7 @@ export const STANDING_KINDS: Readonly<Record<StandingKind, KindRule>> = {
     limit: 2,
     then: "forward",
   },
-  github_unread: {
-    title: "タスクがリンクするカードを GitHub から読めていない",
-    to: "person",
-    via: "board",
-    limit: 1,
-    retry: "カードを読めたかをもう一度確かめ、まだなら改めて挙げる",
-  },
-  devhub_bug: {
-    title: "DevHub の不具合",
-    to: "person",
-    via: "board",
-    limit: 1,
-    retry: "DevHub が失敗したことをやり直す",
-    failure: true,
-  },
-  no_profile: {
-    title: "使えるプロファイルがない",
-    to: "person",
-    via: "board",
-    limit: 1,
-    retry: "保留中の配信をいま起動し直す",
-  },
-  question_untasked: {
-    title: "タスクのない管理下のエージェントが質問して待っている",
-    to: "person",
-    via: "board",
-    limit: 1,
-  },
-  permission: {
-    title: "エージェントの CLI が権限の確認で止まっている",
-    to: "person",
-    via: "board",
-    limit: 1,
-  },
+
   untracked_issue: {
     title: "担当になった未追跡の Issue",
     to: "leader",
@@ -299,6 +245,14 @@ export const STANDING_KINDS: Readonly<Record<StandingKind, KindRule>> = {
   },
   workflow_reset: {
     title: "起動時にワークフローの入口へ入れた",
+    to: "leader",
+    via: "own",
+    limit: 1,
+    oneOff: true,
+    stale: false,
+  },
+  emitted: {
+    title: "off の間にスクリプトが送った知らせ (orchestrator emit)",
     to: "leader",
     via: "own",
     limit: 1,
@@ -368,24 +322,6 @@ export interface Standing {
   readonly count?: number;
   /** How many times it was said. */
   readonly given: number;
-  /**
-   * When the person answered it on the board: off the board while it
-   * holds (a prompt's answer is on its way to the CLI, so while the
-   * prompt still reads nothing more is given for it).
-   */
-  readonly answered?: number;
-  /**
-   * Why it is on the board, when who put it there said (a member's
-   * question the leader forwarded, its words).
-   */
-  readonly note?: string;
-  /**
-   * Its number on the person's board (`!N`, from the escalations' own
-   * count): a row to the person has it from when it is recorded, and keeps
-   * it while it stands — a restart included. On the board while it stands
-   * unanswered (`onBoard`).
-   */
-  readonly board?: number;
 }
 
 /**
@@ -395,7 +331,7 @@ export interface Standing {
  */
 export function withOneOffs(
   rows: readonly Standing[],
-  kind: "gate_removed" | "links_changed" | "workflow_reset",
+  kind: "gate_removed" | "links_changed" | "workflow_reset" | "emitted",
   texts: readonly string[],
   at: number,
 ): readonly Standing[] {
@@ -404,6 +340,8 @@ export function withOneOffs(
     const row: Standing = {
       subject: "devhub",
       kind,
+      // Identical texts fold into one row (an `emitted` text starts with
+      // its type: the same type and text are one).
       marks: text,
       text,
       at,
@@ -412,45 +350,6 @@ export function withOneOffs(
     if (!out.some((one) => sameCondition(one, row))) out.push(row);
   }
   return out;
-}
-
-/** A row on the person's board, by its number. */
-export type BoardRow = Standing & { readonly board: number };
-
-/** Whether `row` waits on the person's board: numbered, and not answered. */
-export function onBoard(row: Standing): row is BoardRow {
-  return row.board !== undefined && row.answered === undefined;
-}
-
-/**
- * Whether `row` is a notice turned to the person (`then`), on the board:
- * a row whose reader is the leader or the member, said to the person
- * because its sayings did not settle it. It is its condition said, never
- * a fact that condition reads: "the member waits on the person" does not
- * count it, or the condition, read off its own row, would clear it and
- * find itself again next pass under a new number.
- */
-export function turnedOnBoard(row: Standing): row is BoardRow {
-  return onBoard(row) && STANDING_KINDS[row.kind].to !== "person";
-}
-
-/**
- * `rows` with each row to the person numbered (`Standing.board`), in
- * order from `next`: a row to the person is said by being on the board,
- * so it is said once numbered (`given` 1). The next number after them.
- */
-export function numberedRows(
-  rows: readonly Standing[],
-  next: number,
-): { readonly rows: readonly Standing[]; readonly next: number } {
-  let at = next;
-  const out = rows.map((one) => {
-    if (one.board !== undefined || STANDING_KINDS[one.kind].to !== "person")
-      return one;
-    at += 1;
-    return { ...one, board: at - 1, given: Math.max(one.given, 1) };
-  });
-  return { rows: at === next ? rows : out, next: at };
 }
 
 /** What a rule finds holding now. */
@@ -482,15 +381,32 @@ export function sameCondition(
 }
 
 /**
+ * What a rule could not read now, as a test on a row's condition: a row it
+ * covers stands as it is — its count, its turns, its number on the board —
+ * neither cleared nor said afresh, until the rule reads it. NotRead is not
+ * false: a row is cleared only when its rule read the condition false.
+ * Every rule says it (`standingsNow`); one that read everything in its
+ * scope says `READ_IN_FULL`.
+ */
+export type NotRead = (
+  row: Pick<Standing, "subject" | "kind" | "marks">,
+) => boolean;
+
+/** A rule that read every condition in its scope now. */
+export const READ_IN_FULL: NotRead = () => false;
+
+/**
  * The rows a rule looked at (`before`, its scope), after it found
- * `holding`: each condition holding now kept (with its count when its
- * marks are the same, else afresh), a one-off kept until it was said,
- * everything else gone. `added`: one-offs raised since (direct talk
- * ended).
+ * `holding` and could not read `notRead`: each condition holding now kept
+ * (with its count when its marks are the same, else afresh), a one-off
+ * kept until it was said, a row it could not read kept as it stands,
+ * everything else — read and false — gone. `added`: one-offs raised since
+ * (direct talk ended).
  */
 export function standingsNow(
   before: readonly Standing[],
   holding: readonly Condition[],
+  notRead: NotRead,
   now: number,
   added: readonly Condition[] = [],
 ): readonly Standing[] {
@@ -511,12 +427,15 @@ export function standingsNow(
         : { ...was, text: one.text },
     );
   }
+  for (const one of before)
+    if (notRead(one) && !out.some((kept) => sameCondition(kept, one)))
+      out.push(one);
   return out;
 }
 
 /**
- * The rows to be said now by `via`: under their limit, neither on the
- * board nor answered.
+ * The rows to be said now by `via`: under their limit (the caller leaves
+ * out those an escalation stands for).
  */
 export function standingsDue(
   rows: readonly Standing[],
@@ -525,16 +444,14 @@ export function standingsDue(
   return rows.filter(
     (one) =>
       STANDING_KINDS[one.kind].via === via &&
-      one.board === undefined &&
-      one.answered === undefined &&
       one.given < STANDING_KINDS[one.kind].limit,
   );
 }
 
 /**
  * The rows said `limit` times that still hold, of a kind with something
- * that follows (`then`), not yet followed: not on the person's board
- * (`board`), and not answered there.
+ * that follows (`then`): an escalation raised on each (the caller leaves
+ * out those one stands for already).
  */
 export function standingsExhausted(
   rows: readonly Standing[],
@@ -542,30 +459,7 @@ export function standingsExhausted(
   return rows.filter(
     (one) =>
       STANDING_KINDS[one.kind].then !== undefined &&
-      one.answered === undefined &&
-      one.board === undefined &&
       one.given >= STANDING_KINDS[one.kind].limit,
-  );
-}
-
-/**
- * What 「リトライ」 on `row` has DevHub do, in a line; undefined: it has
- * none (the person answers in words). A row turned to the person
- * (`promoted`) is counted afresh for the leader.
- */
-export function retryOf(row: Standing): string | undefined {
-  return promoted(row)
-    ? "通知を数え直して、もう一度リーダーに知らせる"
-    : STANDING_KINDS[row.kind].retry;
-}
-
-/**
- * Whether `row` is on the board because its sayings did not settle it
- * (`then: "devhub_bug"`): a row to the leader turned to the person.
- */
-export function promoted(row: Standing): boolean {
-  return (
-    row.board !== undefined && STANDING_KINDS[row.kind].then === "devhub_bug"
   );
 }
 
@@ -582,58 +476,36 @@ export function standingsGiven(
 }
 
 /**
- * `rows` after a turn that said `given` was dropped before its reader saw
- * it (stale: another of them no longer stood): each still standing gets
- * back the saying counted for it, so none runs out on sayings never heard.
- */
-export function standingsTakenBack(
-  rows: readonly Standing[],
-  given: readonly Pick<Standing, "subject" | "kind" | "marks">[],
-): readonly Standing[] {
-  return rows.map((one) =>
-    one.given > 0 && given.some((each) => sameCondition(each, one))
-      ? { ...one, given: one.given - 1 }
-      : one,
-  );
-}
-
-/**
- * The ledger read back, and the stored rows that do not read (`unread`,
+ * The ledger read back, and the stored rows that do not parse (`unparsed`,
  * as stored): left out, and said by the store's load, never dropped in
  * silence.
  */
 export function readStandings(value: unknown): {
   readonly standings: readonly Standing[];
-  readonly unread: readonly unknown[];
+  readonly unparsed: readonly unknown[];
 } {
   // Absent: none. Anything else that is not a list does not read, whole.
-  if (value === undefined) return { standings: [], unread: [] };
-  if (!Array.isArray(value)) return { standings: [], unread: [value] };
-  const unread: unknown[] = [];
+  if (value === undefined) return { standings: [], unparsed: [] };
+  if (!Array.isArray(value)) return { standings: [], unparsed: [value] };
+  const unparsed: unknown[] = [];
   const standings = value.flatMap((one: unknown): Standing[] => {
     const read = standingFrom(one);
-    if (read === undefined) unread.push(one);
+    if (read === undefined) unparsed.push(one);
     return read === undefined ? [] : [read];
   });
-  return { standings, unread };
+  return { standings, unparsed };
 }
 
 /** One stored row, read back; undefined when it does not read. */
 function standingFrom(one: unknown): Standing | undefined {
   if (typeof one !== "object" || one === null) return undefined;
   const record = one as Record<string, unknown>;
-  const {
-    subject,
-    kind,
-    marks,
-    text,
-    at,
-    given,
-    count,
-    answered,
-    note,
-    board,
-  } = record;
+  const { subject, kind, marks, text, at, given, count } = record;
+  // A row of the person's board before version 7 (`board`, `answered`,
+  // `note`): an escalation now, converted once on load — never read as a
+  // row and its number dropped in silence.
+  if ("board" in record || "answered" in record || "note" in record)
+    return undefined;
   if (
     typeof subject !== "string" ||
     typeof kind !== "string" ||
@@ -652,9 +524,6 @@ function standingFrom(one: unknown): Standing | undefined {
     at,
     given,
     ...(typeof count === "number" ? { count } : {}),
-    ...(typeof answered === "number" ? { answered } : {}),
-    ...(typeof note === "string" ? { note } : {}),
-    ...(typeof board === "number" ? { board } : {}),
   };
 }
 
@@ -665,4 +534,31 @@ export function taskStandings(
 ): readonly Standing[] {
   const subject = taskSubject(id);
   return rows.filter((one) => one.subject === subject);
+}
+
+/**
+ * The escalation DevHub raises on row `row` its sayings did not settle
+ * (`then: "devhub_bug"`): almost always a DevHub bug or a design error —
+ * what the row says, and that the leader was told it `given` times.
+ */
+export function unsettledNotice(row: Standing): {
+  readonly title: string;
+  readonly markdown: string;
+} {
+  const rule = STANDING_KINDS[row.kind];
+  const about = row.subject.startsWith("task ")
+    ? `%${row.subject.slice("task ".length)} の `
+    : "";
+  return {
+    title:
+      `DevHub の不具合: ${about}${row.kind} がリーダーの ${String(rule.limit)} 回の番で片づかない`.slice(
+        0,
+        200,
+      ),
+    markdown: [
+      `DevHub は ${row.kind} (${rule.title}) をリーダーに ${String(row.given)} 回知らせたが、条件が続いている。たいていは DevHub の不具合か設計の誤り。`,
+      "",
+      row.text,
+    ].join("\n"),
+  };
 }

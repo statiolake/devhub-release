@@ -292,7 +292,8 @@ describe("a profile as its program's environment", () => {
  * A host whose `exec` runs here, in `home`. `cut` sends only that many bytes
  * of stdin, as a connection cut while sending would; `hangUp` sends some,
  * waits for the copy's temporary file, and hangs up on the script's whole
- * process group, as a dropped connection does.
+ * process group, its stdin broken with it, as a dropped connection does.
+ * `bin`: a folder ahead of `PATH`, its programs in place of the host's.
  */
 function hostAt(
 	home: string,
@@ -301,6 +302,7 @@ function hostAt(
 		readonly hangUp?: boolean;
 		/** What is sent in place of what DevHub sends. */
 		readonly instead?: Buffer;
+		readonly bin?: string;
 	} = {},
 ) {
 	return {
@@ -317,10 +319,18 @@ function hostAt(
 				stderr: Buffer;
 			}>((resolve) => {
 				const child = spawn(file!, args, {
-					env: { PATH: process.env.PATH, HOME: home },
+					env: {
+						PATH:
+							how.bin === undefined
+								? process.env.PATH
+								: `${how.bin}:${process.env.PATH ?? ""}`,
+						HOME: home,
+					},
 					// Where a backquote in a name, were it run, would leave `ran`.
 					cwd: scratch,
-					detached: how.hangUp === true,
+					// A group of its own, as a connection's is: a hang-up
+					// reaches the whole of it, and nothing of the test's.
+					detached: how.hangUp === true || how.bin !== undefined,
 				});
 				const out: Buffer[] = [];
 				const err: Buffer[] = [];
@@ -351,6 +361,7 @@ function hostAt(
 							return;
 						clearInterval(waiting);
 						process.kill(-child.pid!, "SIGHUP");
+						child.stdin.destroy();
 					}, 10);
 					return;
 				}
@@ -452,6 +463,42 @@ describe("a secret's copy on another machine", () => {
 		await expect(
 			placeSecret(hostAt(home, { hangUp: true }), "openai-key", VALUE),
 		).rejects.toThrow("DevHub could not put the secret openai-key");
+		expect(readdirSync(join(home, ".devhub", "secrets"))).toEqual([]);
+	});
+
+	it("leaves nothing behind at any moment of a hang-up: the clean-up knows the copy's name before the file exists", async () => {
+		const home = join(scratch, "home");
+		mkdirSync(home);
+		const bin = join(scratch, "bin");
+		mkdirSync(bin);
+		// The hang-up (to the whole group, as a dropped connection's) comes
+		// the moment the copy's file exists: made by a helper (`mktemp`, as
+		// the script once did, ended before it said the name), or, made,
+		// while the value is read into it.
+		writeFileSync(
+			join(bin, "mktemp"),
+			'#!/bin/sh\n: > "$HOME/.devhub/secrets/.devhub-secret.made"\nls -a "$HOME/.devhub/secrets" > "$HOME/seen"\nkill -HUP 0\necho "$HOME/.devhub/secrets/.devhub-secret.made"\n',
+			{ mode: 0o755 },
+		);
+		writeFileSync(
+			join(bin, "cat"),
+			'#!/bin/sh\nls -a "$HOME/.devhub/secrets" > "$HOME/seen"\nkill -HUP 0\nexit 0\n',
+			{ mode: 0o755 },
+		);
+		const failure = await placeSecret(
+			hostAt(home, { bin }),
+			"openai-key",
+			VALUE,
+		).then(
+			() => undefined,
+			(error: unknown) => error,
+		);
+		expect(String(failure)).toContain(
+			"DevHub could not put the secret openai-key",
+		);
+		expect(readFileSync(join(home, "seen"), "utf8")).toMatch(
+			/\.devhub-secret\./u,
+		);
 		expect(readdirSync(join(home, ".devhub", "secrets"))).toEqual([]);
 	});
 

@@ -1,5 +1,5 @@
 /**
- * Signature help (LS11, `docs/editor-extensions.md` "As built (LS11)"):
+ * Signature help (`docs/editor-extensions.md` "Floats"):
  * insert `<C-s>` shows it in a float above the cursor; a server's trigger
  * character typed asks for it, and while it shows every character typed
  * asks again (the active parameter moves with the commas; a server that

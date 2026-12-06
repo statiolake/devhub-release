@@ -1,5 +1,5 @@
 /**
- * A page's `form` (XT8): labelled fields in the UI font, one per row, the
+ * A page's `form`: labelled fields in the UI font, one per row, the
  * focused one with the accent (as a list's row) while the page has the keys.
  * A text or number field being typed in is a real input that takes the
  * keys (`PAGE_INPUT`); `<Esc>` leaves it, and so does `<CR>` in a one-line

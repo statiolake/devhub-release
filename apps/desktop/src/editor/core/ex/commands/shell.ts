@@ -7,7 +7,7 @@
  *   container, else its machine), in its folder as the toolchain names it,
  *   and the tests' fake answers by hand. The modifier `:machine {cmd}`
  *   (`:machine !ls`, `:machine r !git log -1`, `:machine 1,3!sort`) runs the
- *   command on the machine instead (`container-workspaces.md`, decision 1);
+ *   command on the machine instead (`container-workspaces.md`);
  *   before anything else than a shell command it is an error. The command's output
  *   is stdout and stderr as written. The engine waits for the answer
  *   (`Engine.waiting`): keys are dropped, CTRL-C cancels (`:help CTRL-C`).

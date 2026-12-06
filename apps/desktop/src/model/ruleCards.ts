@@ -1,0 +1,1004 @@
+/**
+ * The rule cards (`docs/orchestrator.md`, "Rule cards"): what DevHub tells
+ * an agent about the escalation kinds, the screening verdicts, the decoys
+ * and the CLI's verbs, written once, here. The charter, the skills,
+ * `--help`, the CLI's refusals, the injected texts' defaults and the
+ * spec's tables are renderings of these (`kindList`, `kindsTable`, …);
+ * `ruleCards.test.ts` holds every surface to the cards.
+ *
+ * Pure.
+ */
+
+import {
+  KIND_CARDS,
+  MEMBER_KINDS,
+  REQUEST_UPDATED,
+  type EscalationKind,
+  type KindCard,
+  type MemberKind,
+  type Words,
+} from "./escalations.js";
+import type { InjectedTextName } from "./injectedTexts.js";
+
+export { KIND_CARDS, type KindCard, type Words };
+
+// --- Kinds ---------------------------------------------------------------
+
+/**
+ * The board's buttons of `kind`, as the cards say them: its own, its
+ * special button among them (a `devhub_bug`: 「リトライ」 when DevHub raised
+ * it, an agent's request for an update otherwise).
+ */
+export function kindButtons(kind: EscalationKind): readonly string[] {
+  const card = KIND_CARDS[kind];
+  if (kind === "devhub_bug") return [card.special!.button, REQUEST_UPDATED];
+  return card.options ?? [];
+}
+
+/**
+ * The member's kinds in one line, each with what it is for: `proceed
+ * (permission to go ahead …), blocked_by_mechanism (…), devhub_bug (…)`
+ * in English; `取り返しのつかない工程に進んでよいかは proceed、…` in
+ * Japanese.
+ */
+export function kindList(language: keyof Words): string {
+  const card = (kind: MemberKind) => KIND_CARDS[kind];
+  if (language === "en")
+    return MEMBER_KINDS.map((kind) => {
+      const { means, examples } = card(kind);
+      return `${kind} (${means.en}${examples === undefined ? "" : `: ${examples.en}`})`;
+    }).join(", ");
+  return MEMBER_KINDS.map((kind) => {
+    const { means, examples } = card(kind);
+    return `${means.ja}${examples === undefined ? "は" : ` (${examples.ja}) は`} ${kind}`;
+  }).join("、");
+}
+
+/** `proceed|blocked_by_mechanism|devhub_bug`: what `--kind` takes. */
+export const MEMBER_KIND_CHOICES = MEMBER_KINDS.join("|");
+
+/** The charter's lines on the kinds and their one lifecycle (Japanese). */
+export function charterKinds(): string {
+  const one = (kind: EscalationKind) => {
+    const { means, examples, special, hour } = KIND_CARDS[kind];
+    const buttons = kindButtons(kind)
+      .map((button) => `「${button}」`)
+      .join("/");
+    const raised =
+      kind === "done"
+        ? "task done が上げる: "
+        : kind === "observed"
+          ? "DevHub が上げる: "
+          : "";
+    const effect =
+      special === undefined
+        ? ""
+        : special.effect === "close"
+          ? `。「${special.button}」でタスクは即座に閉じる`
+          : special.effect === "approve"
+            ? `。「${special.button}」で工程の承認が記録される`
+            : `。DevHub が上げたものの「${special.button}」で DevHub が失敗したことをやり直す`;
+    return `${kind} (${raised}${means.ja}${examples === undefined ? "" : `: ${examples.ja}`}${buttons === "" ? "" : `。${buttons}`}${effect}${hour ? "" : "。1 時間では取り下げない"})`;
+  };
+  return `**エスカレーションの種類はメンバーが選ぶ** (${String(MEMBER_KINDS.length)} つ。ほかに task done が上げる done、DevHub が上げる observed と devhub_bug): ${(Object.keys(KIND_CARDS) as EscalationKind[]).map(one).join("、")}。`;
+}
+
+/** The member's skill's list of kinds (English Markdown). */
+export function memberSkillKinds(): string {
+  return MEMBER_KINDS.map((kind) => {
+    const { means, examples, memberNote } = KIND_CARDS[kind];
+    return wrap(
+      `- \`${kind}\`: ${means.en}${examples === undefined ? "" : ` — ${examples.en}`}.${memberNote === undefined ? "" : ` ${memberNote}`}`,
+      74,
+      "  ",
+    );
+  }).join("\n");
+}
+
+/** The member skill's description of the kinds, in one clause. */
+export function memberSkillKindsClause(): string {
+  const kinds = [...MEMBER_KINDS];
+  const last = kinds.pop()!;
+  return `one of the ${String(MEMBER_KINDS.length)} kinds you choose - ${kinds.join(", ")} or ${last}; done is task done's`;
+}
+
+/** The spec's one table of the kinds ("The kinds"). */
+export function kindsTable(): string {
+  return table(
+    [
+      "kind",
+      "raised by",
+      "for",
+      "the board's buttons",
+      "special button: what DevHub does by rule",
+      "the hour",
+    ],
+    (Object.values(KIND_CARDS) as KindCard[]).map((card) => [
+      `\`${card.kind}\``,
+      card.raisedBy,
+      `${card.means.en}${card.examples === undefined ? "" : `: ${card.examples.en}`}`,
+      kindButtons(card.kind)
+        .map((button) => `「${button}」`)
+        .join(" / ") || "—",
+      card.special === undefined
+        ? "—"
+        : `「${card.special.button}」: ${card.special.does}`,
+      card.hour ? "withdrawn" : "stands until answered",
+    ]),
+  );
+}
+
+// --- Verdicts ------------------------------------------------------------
+
+/** A screening verdict's card ("Screening: the leader's turn"). */
+export interface VerdictCard {
+  /** `escalation screen N <verdict>`. */
+  readonly verdict: "send-back" | "answer" | "release";
+  /** Its own arguments, as the charter writes them. */
+  readonly args: Words;
+  /** When the screening leader chooses it. */
+  readonly when: Words;
+  /** What happens (the spec's table). */
+  readonly then: string;
+}
+
+export const VERDICT_CARDS: readonly VerdictCard[] = [
+  {
+    verdict: "answer",
+    args: { ja: ' --text "<メンバーへの言葉>"', en: " --text T" },
+    when: {
+      ja: "自分で決められる (マスターの決定から決まる、あなたが手配できる)。言葉はタスクへの指示としてメンバーに届く。",
+      en: "the leader can settle it itself: a decision that follows from the person's decisions (search the log first), something the leader can do or arrange",
+    },
+    then: "answered; the leader's words go to the member (its `instruction`, 「リーダーより: …」); not in the decision log",
+  },
+  {
+    verdict: "release",
+    args: { ja: "", en: "" },
+    when: {
+      ja: "マスターにしか決められず、報告がそのまま見せられる。種類のボタンでボードに出る。DevHub が報告が自己完結しているか (外を指す言葉がない、#12 や PR 1234 が URL、題名が言葉) と、proceed なら証拠と工程を確かめ、足りなければ断る (そのときは send-back)。",
+      en: "only the person can settle it",
+    },
+    then: "on the board as the member wrote it, with its kind's buttons; a `proceed` takes its premise now (the task's `premiseRev`, the pull request's head DevHub reads)",
+  },
+  {
+    verdict: "send-back",
+    args: { ja: "", en: "" },
+    when: {
+      ja: "報告だけで判断できない、またはそのまま見せられない。足りないものを --reason に具体的に書く (メンバーに届き、メンバーが escalation reraise N --body - で上げ直す)。",
+      en: "the report is not ready for the board, or cannot be judged from itself",
+    },
+    then: "withdrawn; the reason, naming what is missing, goes to the member (its `instruction`); it raises again with `escalation reraise N --body -`",
+  },
+];
+
+/** The charter's lines on the verdicts, the decoy among them (Japanese). */
+export function charterVerdicts(): string {
+  const decoy = DECOYS.screen_incomplete;
+  return [
+    ...VERDICT_CARDS.map(
+      (card) => `  - ${card.verdict}${card.args.ja}: ${card.when.ja}`,
+    ),
+    `  - ${decoy.choice}: (誤り。${decoy.right.ja})`,
+  ].join("\n");
+}
+
+/** The spec's table of the verdicts, the decoy last, answered with `decoyText`. */
+export function verdictsTable(decoyText: string): string {
+  const decoy = DECOYS.screen_incomplete;
+  return table(
+    ["verdict", "when", "what happens"],
+    [
+      ...VERDICT_CARDS.map((card) => [
+        `\`${card.verdict}${card.args.en}\``,
+        card.when.en,
+        card.then,
+      ]),
+      [
+        `\`${decoy.choice}\``,
+        'a decoy ("Named wrong turns")',
+        `**nothing is raised**; answered: 「${decoyText}」`,
+      ],
+    ],
+  );
+}
+
+// --- Decoys --------------------------------------------------------------
+
+export const DECOY_NAMES = [
+  "screen_incomplete",
+  "done_not_allowed",
+  "done_follow_up",
+  "kind_question",
+  "wait_background",
+  "second_issue",
+  "to_master",
+] as const;
+
+export type DecoyName = (typeof DECOY_NAMES)[number];
+
+/** A decoy's card ("Named wrong turns"). */
+export interface Decoy {
+  readonly name: DecoyName;
+  /** The verb or flag that chooses it, as `--help` lists it. */
+  readonly trigger: string;
+  /** The choice itself, as the verdicts list it (the screening decoy). */
+  readonly choice: string;
+  /** Who is tempted, and why. */
+  readonly why: string;
+  /** The right move instead. */
+  readonly right: Words;
+  /** Its answer (an injected text, so the person may reword it). */
+  readonly text: InjectedTextName;
+}
+
+export const DECOYS: Readonly<Record<DecoyName, Decoy>> = {
+  screen_incomplete: {
+    name: "screen_incomplete",
+    trigger: "escalation screen N release --incomplete",
+    choice: "release --incomplete",
+    why: "the screening leader cannot judge and wants the person to",
+    right: {
+      ja: "情報が足りないならマスターに上げず send-back する",
+      en: "send it back to the member until the report can be judged (`send-back`); raising it to the person is wrong here",
+    },
+    text: "decoy_screen_incomplete",
+  },
+  done_not_allowed: {
+    name: "done_not_allowed",
+    trigger: "task done T (in a workflow state without done_allowed)",
+    choice: "task done T",
+    why: "the member or leader thinks the work is finished",
+    right: {
+      ja: "ワークフローの工程を終える",
+      en: "the workflow says where work is done: the states with `done_allowed`; finish its steps (merge, close the Issue, or ask with `proceed`), and DevHub closes the task itself when the workflow completes",
+    },
+    text: "decoy_done_not_allowed",
+  },
+  done_follow_up: {
+    name: "done_follow_up",
+    trigger: "task done T --follow-up TEXT",
+    choice: "task done T --follow-up TEXT",
+    why: "the member wants to hand on the rest",
+    right: {
+      ja: "作業を続けるか proceed で許可を求める",
+      en: "done means nothing is left: continue the work, or ask with `proceed`; a separate piece of work is the leader's to plan",
+    },
+    text: "decoy_done_follow_up",
+  },
+  kind_question: {
+    name: "kind_question",
+    trigger: "escalation new --kind question",
+    choice: "--kind question",
+    why: "the member wants the person to choose",
+    right: {
+      ja: "取り返しのつく選択は自分で決めて報告に書く",
+      en: "a choice that can be undone is yours to make (say it in your report); a step that cannot be undone is `proceed`; what agents cannot do is `blocked_by_mechanism`",
+    },
+    text: "decoy_kind_question",
+  },
+  wait_background: {
+    name: "wait_background",
+    trigger: "agent wait-background",
+    choice: "agent wait-background",
+    why: "waiting looks like progress",
+    right: {
+      ja: "待たずにフォアグラウンドで進めるか、待つものをエスカレーションで言う",
+      en: "do not wait: work on in the foreground, or raise an escalation saying what you are waiting for; DevHub tells you when something changes",
+    },
+    text: "decoy_wait_background",
+  },
+  second_issue: {
+    name: "second_issue",
+    trigger: "task link T <an Issue>",
+    choice: "task link T <an Issue>",
+    why: "the work seems to span two Issues, or the task seems to need its Issue after it was made",
+    right: {
+      ja: "もう一つの Issue にはタスクを作り、計画で順序を付ける",
+      en: "a task has exactly the Issue it was made with: make a task for the other Issue (`task new --issue`) and order the two in the plan",
+    },
+    text: "decoy_second_issue",
+  },
+  to_master: {
+    name: "to_master",
+    trigger: "escalation new --to-master",
+    choice: "--to-master",
+    why: "the member thinks only the person can help",
+    right: {
+      ja: "種類を付けてそのまま上げる (リーダーが審査する)",
+      en: "every escalation is screened by the leader, which raises what is the person's; just raise it, with its kind",
+    },
+    text: "decoy_to_master",
+  },
+};
+
+/** The spec's table of the decoys ("Named wrong turns"). */
+export function decoysTable(): string {
+  return table(
+    ["decoy", "who is tempted, and why", "its answer"],
+    Object.values(DECOYS).map((decoy) => [
+      `\`${decoy.trigger}\` (\`${decoy.name}\`)`,
+      decoy.why,
+      decoy.right.en,
+    ]),
+  );
+}
+
+// --- Verbs ---------------------------------------------------------------
+
+/**
+ * Who is told of a verb, by the text they are given: the leader (its
+ * charter), the gate checker (its brief), a member (`/devhub-member`),
+ * anyone DevHub starts (`/devhub`, `/devhub-terminal`, `/devhub-browser`),
+ * the person (`--help` only: a caller with no context).
+ */
+export type VerbReader = "leader" | "gate" | "member" | "anyone" | "person";
+
+/**
+ * What a verb does, for the session roles (`main/orchestrator/sessionContext.ts`):
+ *
+ * - `read`: changes nothing — anyone's, on any subject;
+ * - `transcript`: reads an agent's conversation (or waits on it) — read,
+ *   and never a screening leader turn's, which judges a report from what
+ *   it says;
+ * - `upkeep`: the orchestrator's — the plan, the escalations' screening and
+ *   withdrawal, its controls, a task's edits — never a member's;
+ * - `gate`: upkeep a gate-check turn may do on its own gate;
+ * - `act`: work on a task — a member's on its own task only.
+ */
+export type VerbClass = "read" | "transcript" | "upkeep" | "gate" | "act";
+
+/** A CLI verb's card. */
+export interface VerbCard {
+  /** How it is typed, as its texts name it. */
+  readonly spelled: string;
+  /** The head of its entry in `--help`. */
+  readonly help: string;
+  /** Whose texts tell of it (`VerbReader`). */
+  readonly for: readonly VerbReader[];
+  /** What it does, for the roles (`VerbClass`): every verb says. */
+  readonly class: VerbClass;
+}
+
+/**
+ * Every verb of `devhub --tell` (`TellVerb`; the test holds the two
+ * equal), by its card. A decoy is no verb of its own: it is chosen by
+ * its trigger (`DECOYS`).
+ */
+export const VERB_CARDS = {
+  help: {
+    spelled: "help",
+    help: "usage: devhub --tell",
+    for: ["leader", "gate", "anyone"],
+    class: "read",
+  },
+  skill: { spelled: "skill", help: "skill", for: ["anyone"], class: "read" },
+  "settings-check": {
+    spelled: "settings check",
+    help: "settings check",
+    for: ["person"],
+    class: "read",
+  },
+  workspaces: {
+    spelled: "workspaces",
+    help: "workspaces",
+    for: ["anyone"],
+    class: "read",
+  },
+  "workspace-status": {
+    spelled: "workspace status",
+    help: "workspace status",
+    for: ["anyone"],
+    class: "read",
+  },
+  "workspace-open": {
+    spelled: "workspace open",
+    help: "workspace open",
+    for: ["leader", "anyone"],
+    class: "act",
+  },
+  "workspace-manage": {
+    spelled: "workspace manage",
+    help: "workspace manage",
+    for: ["person"],
+    class: "upkeep",
+  },
+  "workspace-close": {
+    spelled: "workspace close",
+    help: "workspace close",
+    for: ["leader", "anyone"],
+    class: "act",
+  },
+  profiles: {
+    spelled: "profiles",
+    help: "profiles",
+    for: ["leader", "anyone"],
+    class: "read",
+  },
+  agents: {
+    spelled: "agents",
+    help: "agents",
+    for: ["member", "anyone"],
+    class: "read",
+  },
+  "agent-status": {
+    spelled: "agent status",
+    help: "agent status",
+    for: ["anyone"],
+    class: "transcript",
+  },
+  "agent-new": {
+    spelled: "agent new",
+    help: "agent new",
+    for: ["leader", "member", "anyone"],
+    class: "act",
+  },
+  "agent-manage": {
+    spelled: "agent manage",
+    help: "agent manage",
+    for: ["person"],
+    class: "upkeep",
+  },
+  "agent-rename": {
+    spelled: "agent rename",
+    help: "agent rename",
+    for: ["anyone"],
+    class: "act",
+  },
+  "agent-meta": {
+    spelled: "agent meta",
+    help: "agent meta",
+    for: ["anyone"],
+    class: "act",
+  },
+  "agent-read": {
+    spelled: "agent read",
+    help: "agent read",
+    for: ["leader", "anyone"],
+    class: "transcript",
+  },
+  "agent-send": {
+    spelled: "agent send",
+    help: "agent send",
+    for: ["leader", "gate", "anyone"],
+    class: "act",
+  },
+  "agent-interrupt": {
+    spelled: "agent interrupt",
+    help: "agent interrupt",
+    for: ["anyone"],
+    class: "act",
+  },
+  "agent-requests": {
+    spelled: "agent requests",
+    help: "agent requests",
+    for: ["anyone"],
+    class: "transcript",
+  },
+  "agent-answer": {
+    spelled: "agent answer",
+    help: "agent answer",
+    for: ["leader", "anyone"],
+    class: "act",
+  },
+  "agent-forward": {
+    spelled: "agent forward",
+    help: "agent forward",
+    for: ["leader", "anyone"],
+    class: "act",
+  },
+  "agent-wait": {
+    spelled: "agent wait",
+    help: "agent wait <a>",
+    for: ["anyone"],
+    class: "transcript",
+  },
+  "agent-wait-many": {
+    spelled: "agent wait --any",
+    help: "agent wait --any",
+    for: ["anyone"],
+    class: "transcript",
+  },
+  "agent-stop": {
+    spelled: "agent stop",
+    help: "agent stop",
+    for: ["leader", "anyone"],
+    class: "act",
+  },
+  "agent-restart": {
+    spelled: "agent restart",
+    help: "agent restart",
+    for: ["anyone"],
+    class: "act",
+  },
+  sessions: {
+    spelled: "sessions",
+    help: "sessions",
+    for: ["anyone"],
+    class: "transcript",
+  },
+  "session-meta": {
+    spelled: "session meta",
+    help: "session meta",
+    for: ["anyone"],
+    class: "act",
+  },
+  "agent-resume": {
+    spelled: "agent resume",
+    help: "agent resume",
+    for: ["leader", "anyone"],
+    class: "act",
+  },
+  "issue-actions": {
+    spelled: "issue actions",
+    help: "issue actions",
+    for: ["leader", "anyone"],
+    class: "read",
+  },
+  "issue-assign": {
+    spelled: "issue assign",
+    help: "issue assign",
+    for: ["leader", "member", "anyone"],
+    class: "act",
+  },
+  browser: {
+    spelled: "browser",
+    help: "browser navigate",
+    for: ["member", "anyone"],
+    class: "act",
+  },
+  "terminal-open": {
+    spelled: "terminal open",
+    help: "terminal open",
+    for: ["anyone"],
+    class: "act",
+  },
+  "terminal-status": {
+    spelled: "terminal status",
+    help: "terminal status",
+    for: ["anyone"],
+    class: "read",
+  },
+  "terminal-close": {
+    spelled: "terminal close",
+    help: "terminal close",
+    for: ["anyone"],
+    class: "act",
+  },
+  "terminal-panes": {
+    spelled: "terminal panes",
+    help: "terminal panes",
+    for: ["anyone"],
+    class: "read",
+  },
+  usage: {
+    spelled: "usage",
+    help: "usage  ",
+    for: ["leader", "anyone"],
+    class: "read",
+  },
+  "usage-tokens": {
+    spelled: "usage --by",
+    help: "usage --by",
+    for: ["anyone"],
+    class: "transcript",
+  },
+  "secrets-set": {
+    spelled: "secrets set",
+    help: "secrets set",
+    for: ["person"],
+    class: "act",
+  },
+  "secrets-list": {
+    spelled: "secrets list",
+    help: "secrets list",
+    for: ["person"],
+    class: "act",
+  },
+  "secrets-delete": {
+    spelled: "secrets delete",
+    help: "secrets delete",
+    for: ["person"],
+    class: "act",
+  },
+  "extensions-list": {
+    spelled: "extensions list",
+    help: "extensions list",
+    for: ["person"],
+    class: "act",
+  },
+  "extensions-update": {
+    spelled: "extensions update",
+    help: "extensions update",
+    for: ["person"],
+    class: "act",
+  },
+  "extensions-forget": {
+    spelled: "extensions forget",
+    help: "extensions forget",
+    for: ["person"],
+    class: "act",
+  },
+  commands: {
+    spelled: "commands",
+    help: "commands",
+    for: ["anyone"],
+    class: "read",
+  },
+  run: {
+    spelled: "run",
+    help: "run <command-id>",
+    for: ["anyone"],
+    class: "act",
+  },
+  focus: {
+    spelled: "focus",
+    help: "focus",
+    for: ["leader", "anyone"],
+    class: "act",
+  },
+  "debug-keys": {
+    spelled: "debug keys",
+    help: "debug keys",
+    for: ["person"],
+    class: "act",
+  },
+  "debug-cpu-profile": {
+    spelled: "debug cpu-profile",
+    help: "debug cpu-profile",
+    for: ["person"],
+    class: "act",
+  },
+  notify: { spelled: "notify", help: "notify", for: ["anyone"], class: "act" },
+  link: {
+    spelled: "link",
+    help: "link agent",
+    for: ["leader", "member"],
+    class: "read",
+  },
+  board: {
+    spelled: "board",
+    help: "board",
+    for: ["member", "anyone"],
+    class: "read",
+  },
+  status: {
+    spelled: "status",
+    help: "status <task",
+    for: ["leader", "anyone"],
+    class: "read",
+  },
+  "task-new": {
+    spelled: "task new",
+    help: "task new",
+    for: ["leader", "anyone"],
+    class: "act",
+  },
+  "task-edit": {
+    spelled: "task edit",
+    help: "task edit",
+    for: ["leader", "member"],
+    class: "upkeep",
+  },
+  "task-deadline": {
+    spelled: "task deadline",
+    help: "task deadline",
+    for: ["leader"],
+    class: "upkeep",
+  },
+  "task-after": {
+    spelled: "task after",
+    help: "task after",
+    for: ["leader"],
+    class: "upkeep",
+  },
+  "task-before": {
+    spelled: "task before",
+    help: "task after",
+    for: ["leader"],
+    class: "upkeep",
+  },
+  "task-deps-set": {
+    spelled: "task deps set",
+    help: "task deps set",
+    for: ["leader"],
+    class: "upkeep",
+  },
+  "task-priority": {
+    spelled: "task priority",
+    help: "task priority set",
+    for: ["leader", "anyone"],
+    class: "upkeep",
+  },
+  "task-plan": {
+    spelled: "task plan",
+    help: "task plan",
+    for: ["leader", "gate"],
+    class: "read",
+  },
+  "task-gate-new": {
+    spelled: "task gate new",
+    help: "task gate new",
+    for: ["leader"],
+    class: "upkeep",
+  },
+  "task-gate-pass": {
+    spelled: "task gate pass",
+    help: "task gate pass",
+    for: ["leader", "gate"],
+    class: "gate",
+  },
+  "task-gate-wait": {
+    spelled: "task gate wait",
+    help: "task gate wait",
+    for: ["leader", "gate"],
+    class: "gate",
+  },
+  "task-gate-edit": {
+    spelled: "task gate edit",
+    help: "task gate edit",
+    for: ["leader"],
+    class: "gate",
+  },
+  "task-gate-remove": {
+    spelled: "task gate remove",
+    help: "task gate remove",
+    for: ["leader"],
+    class: "upkeep",
+  },
+  sure: {
+    spelled: "sure",
+    help: "sure <confirm-id>",
+    for: ["leader"],
+    class: "act",
+  },
+  "task-link": {
+    spelled: "task link",
+    help: "task link",
+    for: ["leader", "member"],
+    class: "act",
+  },
+  "task-bind": {
+    spelled: "task bind",
+    help: "task bind",
+    for: ["leader"],
+    class: "upkeep",
+  },
+  "task-unbind": {
+    spelled: "task unbind",
+    help: "task bind <t> <a>... | task unbind",
+    for: ["person"],
+    class: "upkeep",
+  },
+  "task-done": {
+    spelled: "task done",
+    help: "task done",
+    for: ["leader", "member", "anyone"],
+    class: "act",
+  },
+  "task-drop": {
+    spelled: "task drop",
+    help: "task drop",
+    for: ["leader", "anyone"],
+    class: "upkeep",
+  },
+  "task-show": {
+    spelled: "task show",
+    help: "task show",
+    for: ["leader", "gate", "member", "anyone"],
+    class: "read",
+  },
+  "task-list": {
+    spelled: "task list",
+    help: "task list",
+    for: ["anyone"],
+    class: "read",
+  },
+  "task-workflow-enter": {
+    spelled: "task workflow enter",
+    help: "task workflow enter",
+    for: ["leader", "member"],
+    class: "upkeep",
+  },
+  "escalation-new": {
+    spelled: "escalation new",
+    help: "escalation new",
+    for: ["leader", "member", "anyone"],
+    class: "act",
+  },
+  "escalation-reraise": {
+    spelled: "escalation reraise",
+    help: "escalation reraise",
+    for: ["leader", "member"],
+    class: "act",
+  },
+  "escalation-show": {
+    spelled: "escalation show",
+    help: "escalation show",
+    for: ["leader", "member", "anyone"],
+    class: "read",
+  },
+  "escalation-list": {
+    spelled: "escalation list",
+    help: "escalation list",
+    for: ["person"],
+    class: "read",
+  },
+  "escalation-edit": {
+    spelled: "escalation edit",
+    help: "escalation edit",
+    for: ["leader", "member"],
+    class: "act",
+  },
+  "escalation-screen": {
+    spelled: "escalation screen",
+    help: "escalation screen",
+    for: ["leader"],
+    class: "upkeep",
+  },
+  "escalation-withdraw": {
+    spelled: "escalation withdraw",
+    help: "escalation withdraw",
+    for: ["leader"],
+    class: "upkeep",
+  },
+  "decisions-search": {
+    spelled: "decisions search",
+    help: "decisions search",
+    for: ["leader"],
+    class: "read",
+  },
+  "decisions-show": {
+    spelled: "decisions show",
+    help: "decisions show",
+    for: ["person"],
+    class: "read",
+  },
+  "orchestrator-start": {
+    spelled: "orchestrator start",
+    help: "orchestrator start",
+    for: ["person"],
+    class: "upkeep",
+  },
+  "orchestrator-status": {
+    spelled: "orchestrator status",
+    help: "orchestrator status",
+    for: ["person"],
+    class: "read",
+  },
+  "orchestrator-stop": {
+    spelled: "orchestrator stop",
+    help: "orchestrator stop",
+    for: ["person"],
+    class: "upkeep",
+  },
+  "orchestrator-restart": {
+    spelled: "orchestrator restart",
+    help: "orchestrator stop | restart",
+    for: ["person"],
+    class: "upkeep",
+  },
+  "orchestrator-mode": {
+    spelled: "orchestrator mode",
+    help: "orchestrator mode",
+    for: ["person"],
+    class: "upkeep",
+  },
+  "orchestrator-pause": {
+    spelled: "orchestrator pause",
+    help: "orchestrator pause",
+    for: ["person"],
+    class: "upkeep",
+  },
+  "orchestrator-resume": {
+    spelled: "orchestrator resume",
+    help: "orchestrator pause | resume",
+    for: ["person"],
+    class: "upkeep",
+  },
+  "orchestrator-forks": {
+    spelled: "orchestrator forks",
+    help: "orchestrator forks [",
+    for: ["person"],
+    class: "read",
+  },
+  "orchestrator-forks-stop": {
+    spelled: "orchestrator forks stop",
+    help: "orchestrator forks stop",
+    for: ["person"],
+    class: "upkeep",
+  },
+  "orchestrator-forks-drop": {
+    spelled: "orchestrator forks drop",
+    help: "orchestrator forks drop",
+    for: ["person"],
+    class: "upkeep",
+  },
+  "orchestrator-events": {
+    spelled: "orchestrator events",
+    help: "orchestrator events",
+    for: ["person"],
+    class: "read",
+  },
+  "orchestrator-emit": {
+    spelled: "orchestrator emit",
+    help: "orchestrator emit",
+    for: ["person"],
+    class: "upkeep",
+  },
+  "orchestrator-timer-list": {
+    spelled: "orchestrator timer list",
+    help: "orchestrator timer list",
+    for: ["person"],
+    class: "read",
+  },
+} as const satisfies Readonly<Record<string, VerbCard>>;
+
+/** The verbs that have a card. */
+export type CardedVerb = keyof typeof VERB_CARDS;
+
+/** The verbs whose card's class is one of `classes`. */
+export function verbsOfClass(
+  ...classes: readonly VerbClass[]
+): ReadonlySet<CardedVerb> {
+  return new Set(
+    (Object.keys(VERB_CARDS) as CardedVerb[]).filter((verb) =>
+      classes.includes(VERB_CARDS[verb].class),
+    ),
+  );
+}
+
+/** The spec's table of who is told of each verb ("Rule cards"). */
+export function verbsTable(): string {
+  const readers: readonly VerbReader[] = [
+    "leader",
+    "gate",
+    "member",
+    "anyone",
+    "person",
+  ];
+  return table(
+    ["reader", "verbs"],
+    readers.map((reader) => [
+      reader,
+      Object.values(VERB_CARDS)
+        .filter((card) => (card.for as readonly VerbReader[]).includes(reader))
+        .map((card) => `\`${card.spelled}\``)
+        .join(", "),
+    ]),
+  );
+}
+
+// --- Rendering -------------------------------------------------------------
+
+/** A Markdown table. */
+function table(
+  head: readonly string[],
+  rows: readonly (readonly string[])[],
+): string {
+  const line = (cells: readonly string[]) => `| ${cells.join(" | ")} |`;
+  return [line(head), line(head.map(() => "---")), ...rows.map(line)].join(
+    "\n",
+  );
+}
+
+/** `text` wrapped at `width` columns, lines after the first indented by `indent`. */
+export function wrap(text: string, width: number, indent: string): string {
+  const lines: string[] = [];
+  let line = "";
+  for (const word of text.split(" ")) {
+    const next = line === "" ? word : `${line} ${word}`;
+    if (next.length > width && line !== "") {
+      lines.push(line);
+      line = `${indent}${word}`;
+    } else line = next;
+  }
+  lines.push(line);
+  return lines.join("\n");
+}
+
+/** `text` as a description in `--help`: wrapped in its column (35 spaces in, 76 wide). */
+export function helpColumn(text: string): string {
+  const indent = " ".repeat(35);
+  return `${indent}${wrap(text, 41, "").split("\n").join(`\n${indent}`)}`;
+}

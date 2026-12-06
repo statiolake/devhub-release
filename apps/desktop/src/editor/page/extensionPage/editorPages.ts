@@ -1,5 +1,5 @@
 /**
- * The Editor's extension pages (`editor` placement, XT6): each `page`
+ * The Editor's extension pages (`editor` placement): each `page`
  * buffer of the session is a page of the Editor page's surface
  * (`surface.ts`), by the buffer's number. A loaded page buffer is open (a
  * restart draws it again: "Starting…" until its part answers); one gone or
@@ -7,12 +7,12 @@
  * (`onDidShow`), the rest hidden.
  *
  * The palette's `Extension: Show Info of …` and `Show Log of …` rows
- * (decision 15) come here as `EditorController.showExtension`: the info as
+ * come here as `EditorController.showExtension`: the info as
  * a table of the extension's parts and where they run (from the broker), the
  * log as a list buffer in a split below, like `:lsp log`.
  *
  * An Editor extension (`"editor": true`) may add an ex command
- * (`command.ex`, XT5): one `defineEx` made from the manifests main gave the
+ * (`command.ex`): one `defineEx` made from the manifests main gave the
  * page at start (`extensionCommandEntries`): `:Docker stop api` runs its
  * subcommand, the broker starting the command's part if need be; `:Docker`
  * alone opens its page; Tab completes the subcommands and then the part's

@@ -1,6 +1,6 @@
 /**
  * An extension's page, as DevHub holds it (`docs/editor-extensions.md`,
- * "The page"; XT6): the regions the `ui` part last rendered, and what the
+ * "The page"): the regions the `ui` part last rendered, and what the
  * person did to them that the part does not hold — which region has the
  * keys, each list's focused row, its filter, the rows opened or closed.
  * Pure: the keys and the trees in, the state and the effects out. The same
@@ -21,8 +21,8 @@
  * `<S-Tab>` go between the regions that take keys. In the `editor`
  * placement `CTRL-W` and `:` are the Editor's (`engine`); in `side`
  * they are free for the page's actions. `q` is the page's own key in both:
- * no macro recording on a page, no close (decision 13). A row's `menu` (`m`, `<S-F10>`), `g?`
- * and the fields' `i` are XT7's and XT8's.
+ * no macro recording on a page, no close. A row's `menu` (`m`, `<S-F10>`), `g?`
+ * and the fields' `i` are the lists' and the forms'.
  */
 
 import { parseKeys } from "../../core/keys";
@@ -145,9 +145,9 @@ export type PageEffect =
   | { readonly type: "ask"; readonly question: Question }
   /** A code or diff view's selection to the clipboard (`<D-c>`): its text, never the numbers. */
   | { readonly type: "copy"; readonly region: string }
-  /** A key for a code or diff view's read-only Vim (XV1, `viewKeys.ts`). */
+  /** A key for a code or diff view's read-only Vim (`viewKeys.ts`). */
   | { readonly type: "view"; readonly region: string; readonly key: PageKey }
-  /** Into a web frame (XT14): it takes the keys until `<C-w>` or `<Esc><Esc>`. */
+  /** Into a web frame: it takes the keys until `<C-w>` or `<Esc><Esc>`. */
   | { readonly type: "frame"; readonly region: string };
 
 /** A question for the quick pick: what is asked and what is chosen, each choice with its effect. */
@@ -529,7 +529,7 @@ export function pageKey(state: PageState, key: PageKey): PageStep {
   const s: PageState = { ...state, pending: [] };
   const region = focusedRegion(s);
 
-  // A code or diff view's keys are its read-only Vim's (XV1): its counts,
+  // A code or diff view's keys are its read-only Vim's: its counts,
   // its `g` and `z`, its actions; `<Tab>` still goes between the regions.
   if (
     state.pending.length === 0 &&
@@ -625,7 +625,7 @@ export function pageKey(state: PageState, key: PageKey): PageStep {
 
 /**
  * A key in a `codeView` or `diffView`: `<D-c>` copies the selection as
- * drawn (the mouse's or the visual one, XT9); every other key is the view's
+ * drawn (the mouse's or the visual one); every other key is the view's
  * engine's (`viewKeys.ts`), which says whether it beeped or is the Editor's.
  */
 function viewKey(state: PageState, region: string, key: PageKey): PageStep {
@@ -1080,7 +1080,7 @@ export function endField(state: PageState): PageStep {
 }
 
 /** A table row clicked. */
-/** A press in a code or diff view (XV1): that view has the keys. */
+/** A press in a code or diff view: that view has the keys. */
 export function clickView(state: PageState, region: string): PageState {
   return state.region === region
     ? state

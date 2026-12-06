@@ -4,7 +4,7 @@
  * visual mode, `3>`); a visual block shifts the text right of its left edge
  * instead. The cursor keeps its screen column ('nostartofline'), the text
  * moves under it. `=` is a language server's range formatting when one
- * provides it (`formatting.ts`, LS9); without one each line takes the indent
+ * provides it (`formatting.ts`); without one each line takes the indent
  * of the line before it (a blank line is emptied).
  */
 

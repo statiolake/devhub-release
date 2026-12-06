@@ -2,7 +2,7 @@
  * What the jump keys do with a server's `Location`s (`docs/editor-extensions.md`
  * "Features, keys and how each is drawn"): the first as a jump, or all as the
  * text of a result list. Shared by `gd` `gD` (`motions/searchWord.ts`),
- * `CTRL-]` `grt` `gri` (`actions/definition.ts`), and the lists of LS5.
+ * `CTRL-]` `grt` `gri` (`actions/definition.ts`), and the lists of `grr` and `gO`.
  */
 
 import type { ExContext } from "./context";

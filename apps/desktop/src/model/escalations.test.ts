@@ -112,8 +112,15 @@ describe("an escalation: one question, one answer", () => {
   it("round-trips through the file, and refuses one that does not read", () => {
     const one = answerEscalation(asked(), "承認する", 200);
     expect(escalationFrom(JSON.parse(JSON.stringify(one)), "e")).toEqual(one);
+    // About no task: no `taskId` (DevHub's own, an agent on none); one
+    // that names none is refused.
+    const { taskId: _taskId, ...untasked } = one;
+    void _taskId;
+    expect(escalationFrom(JSON.parse(JSON.stringify(untasked)), "e")).toEqual(
+      untasked,
+    );
     expect(() => escalationFrom({ ...one, taskId: 0 }, "e")).toThrow(
-      /belongs to no task/u,
+      /task is not a positive whole number/u,
     );
     expect(() => escalationFrom({ ...one, question: undefined }, "e")).toThrow(
       /no question/u,
@@ -132,11 +139,11 @@ describe("causeWords", () => {
   it("says a delivery's prompt as its first sentence, bounded", () => {
     const prompt = `メンバー (member-7) が !12「直す」(proceed, %3) を上げた。escalation show 12 を読み、${"判定する、".repeat(120)}`;
     const said = causeWords({
-      kinds: ["custom.escalation_screening"],
-      words: `リーダー: custom.escalation_screening ${prompt}`,
+      kinds: ["devhub.screening"],
+      words: `リーダー: devhub.screening ${prompt}`,
     });
     expect(said).toBe(
-      "リーダー: custom.escalation_screening メンバー (member-7) が !12「直す」(proceed, %3) を上げた …",
+      "リーダー: devhub.screening メンバー (member-7) が !12「直す」(proceed, %3) を上げた …",
     );
     const long = causeWords({ kinds: ["x"], words: "あ".repeat(600) });
     expect([...long]).toHaveLength(CAUSE_WORDS_LIMIT);
@@ -154,8 +161,8 @@ describe("causeWords", () => {
   });
 });
 
-describe("what an escalation is: a report on a task, never DevHub's own", () => {
-  it("reads a member's and the leader's; DevHub's own (a row of the ledger since version 4) and a kind it does not know do not read", () => {
+describe("what an escalation is: one store for whoever raised it", () => {
+  it("reads a member's, the leader's and DevHub's own (version 7); an origin or a kind it does not know does not read", () => {
     const stored = JSON.parse(JSON.stringify(asked())) as Record<
       string,
       unknown
@@ -164,9 +171,12 @@ describe("what an escalation is: a report on a task, never DevHub's own", () => 
       origin: "leader",
       kind: "proceed",
     });
-    expect(() =>
+    expect(
       escalationFrom({ ...stored, origin: "devhub" }, "escalation 1"),
-    ).toThrow(/origin "devhub" is not one/u);
+    ).toMatchObject({ origin: "devhub" });
+    expect(() =>
+      escalationFrom({ ...stored, origin: "router" }, "escalation 1"),
+    ).toThrow(/origin "router" is not one/u);
     expect(() =>
       escalationFrom({ ...stored, kind: "permission" }, "escalation 1"),
     ).toThrow(/kind "permission" is not one/u);

@@ -1,6 +1,6 @@
 /**
  * Formatting by a language server (`docs/editor-extensions.md` "As built
- * (LS9)"): what `=`, `gq` (`operators/shift.ts`, `operators/format.ts`) and
+ *"): what `=`, `gq` (`operators/shift.ts`, `operators/format.ts`) and
  * `:lsp format` share. A command asks `rangeFormatting` once per run of
  * lines (overlapping and adjacent ones are one) with the buffer's own
  * indent options, waits for every answer (`allPending`), and makes the

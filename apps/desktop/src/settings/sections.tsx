@@ -184,19 +184,19 @@ const PURPOSE_LABELS: Readonly<Record<Purpose, string>> = {
 
 const PURPOSE_HELP: Readonly<Record<Purpose, string>> = {
   quick_text:
-    "One-shot text steps with no tools: DevHub picks the open escalations a worded answer touches with it, and summarises your decisions for the decision log; also text-only workers (--purpose quick_text). Empty: the step is skipped; a worker falls back to chore, then solver.",
+    "One-shot text steps with no tools: DevHub picks the open escalations a worded answer touches with it, and summarises your decisions for the decision log; also text-only agents (--purpose quick_text). Empty: the step is skipped; such an agent falls back to chore, then solver.",
   gate_checker:
     "A lightweight model that only checks whether each gate's condition is met (a delivery of gate.check events): a short fresh session, not a fork, any kind of profile. Whether a gate is still right is the plan review's. Empty: chore, then solver, then the orchestrator's own profile.",
   chore:
-    "Workers on simple, mechanical chores (--purpose chore). Empty: solver.",
+    "Agents on simple, mechanical chores (--purpose chore). Empty: solver.",
   research:
-    "Workers that investigate and report without changing code (--purpose research). Empty: solver.",
+    "Agents that investigate and report without changing code (--purpose research). Empty: solver.",
   solver:
-    "Workers that implement (--purpose solver), and a worker started without --purpose or --profile. The end of every worker's fallback. Empty: the orchestrator's own model.",
+    "Agents that implement (--purpose solver), and an agent started without --purpose or --profile. The end of every agent's fallback. Empty: the orchestrator's own model.",
   review_light:
-    "Workers that review a change for plain mistakes (--purpose review_light). Empty: review_deep, then solver.",
+    "Agents that review a change for plain mistakes (--purpose review_light). Empty: review_deep, then solver.",
   review_deep:
-    "Workers that review at the level of analysis and design (--purpose review_deep). Empty: solver.",
+    "Agents that review at the level of analysis and design (--purpose review_deep). Empty: solver.",
 };
 
 export function GeneralSection({
@@ -730,7 +730,7 @@ export function GeneralSection({
         </Row>
         <Row
           label="Model"
-          help="The model of the orchestrator's own session (the router, the reviewer). It always runs Claude Code. Left empty, the Claude model under Agents. Handlers run on it too when no standard purpose is set. Its environment is [orchestrator.env], edited in the TOML."
+          help="The model of the orchestrator's own session (the main leader, the reviewer). It always runs Claude Code. Left empty, the Claude model under Agents. Leader turns run on it too when no standard purpose is set. Its environment is [orchestrator.env], edited in the TOML."
         >
           <TextField
             label="Orchestrator model"
@@ -871,7 +871,7 @@ export function GeneralSection({
         </Row>
         <Row
           label="Events"
-          help="Which events reach the orchestrator, by type, comma-separated: gate.check, human.*, timer.*, … ; !type takes one back out. Left empty, all of them."
+          help="Which events reach the orchestrator, by type, comma-separated: gate.check, person.*, timer.*, … ; !type takes one back out. Left empty, all of them."
         >
           <TextField
             label="Orchestrator events"
@@ -940,7 +940,7 @@ export function GeneralSection({
         </Row>
         <Row
           label="Saving threshold"
-          help="At or over this percent of a plan window (Claude's 5-hour or weekly), an Orchestrator in full switches to saving by itself. Saving is full with lower concurrency: at most 2 handlers and 2 running tasks at once, and nothing else differs. It goes back to full when the window resets — unless you chose saving yourself. Off is never left by itself."
+          help="At or over this percent of a plan window (Claude's 5-hour or weekly), an Orchestrator in full switches to saving by itself. Saving is full with lower concurrency: at most 2 leader turns and 2 running tasks at once, and nothing else differs. It goes back to full when the window resets — unless you chose saving yourself. Off is never left by itself."
         >
           <TextField
             label="Orchestrator saving threshold"
@@ -1070,7 +1070,7 @@ export function GeneralSection({
         />
         <Row
           label="GitHub Projects"
-          help="The Projects boards whose open Issues and pull requests assigned to you are the orchestrator's population, as OWNER/NUMBER, comma-separated (none: the population is empty). DevHub only reads them."
+          help="The Projects boards whose open Issues and pull requests assigned to you are the orchestrator's population, as OWNER/NUMBER, comma-separated. Optional: with none the population is empty, and the Issues and pull requests the tasks link are read all the same. DevHub only reads them."
         >
           <TextField
             label="Orchestrator GitHub projects"
@@ -1850,7 +1850,7 @@ export function AgentsSection({
             />
             <Row
               label="Description"
-              help="What work it suits, in a short line (e.g. “cheap, for mechanical edits”). Shown to the orchestrator when it picks a worker's purpose."
+              help="What work it suits, in a short line (e.g. “cheap, for mechanical edits”). Shown to the orchestrator when it picks an agent's purpose."
             >
               <TextField
                 label="Profile description"
@@ -1867,7 +1867,7 @@ export function AgentsSection({
             {profile.kind === "claude" ? (
               <Row
                 label="Advisor"
-                help="The model Claude's advisor tool consults, passed as --advisor (e.g. “opus” for a Sonnet worker). An --advisor in the arguments wins. Empty: no advisor."
+                help="The model Claude's advisor tool consults, passed as --advisor (e.g. “opus” for a Sonnet agent). An --advisor in the arguments wins. Empty: no advisor."
               >
                 <TextField
                   label="Profile advisor"

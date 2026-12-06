@@ -93,14 +93,16 @@ describe("the invariant, about tasks", () => {
 		const reading = readInvariant({
 			items: [issue()],
 			agents: [agent({ status: "idle" }), agent({ id: "zz-9", managed: true })],
-			tasks: [task({ overdueGates: [{ id: 3, detail: "ゲートを動かす" }] })],
+			tasks: [task({ blockedNoGate: true })],
 		});
 		expect(reading.agents.get(AGENT)).toEqual({ settled: true, task: 7 });
 		expect(reading.agents.get("zz-9")).toMatchObject({
 			settled: false,
 			breach: { clause: "untasked" },
 		});
-		expect(reading.leader.get(7)).toMatchObject({ reasons: ["gate_overdue"] });
+		expect(reading.leader.get(7)).toMatchObject({
+			reasons: ["wait_unrecorded"],
+		});
 		expect(findItem(reading, "acme/app#123")?.tasks).toEqual([7]);
 		expect(findItem(reading, URL)?.inPopulation).toBe(true);
 	});
@@ -109,18 +111,20 @@ describe("the invariant, about tasks", () => {
 		const reading = readInvariant({
 			items: [issue()],
 			agents: [agent({ status: "idle" })],
-			tasks: [task({ overdueGates: [{ id: 3, detail: "ゲートを動かす" }] })],
+			tasks: [task({ blockedNoGate: true })],
 		});
 		const watch = new InvariantWatch({ now: () => 0 });
 		watch.observe(reading);
 		expect(watch.needsAction()).toEqual([]);
 		const leader = reading.leader.get(7)!;
-		expect(leader.reasons).toEqual(["gate_overdue"]);
+		expect(leader.reasons).toEqual(["wait_unrecorded"]);
 		expect(leader.onset).toContain(
-			"前のゲートが予定を過ぎても満たされていない (gate=3)",
+			"Issue のワークフロー工程が待ち (waiting) なのに",
 		);
-		expect(leader.detail).toContain("gate_overdue gate=3: ゲートを動かす");
-		expect(leader.marks).toMatchObject({ "gate_overdue g3": 1 });
+		expect(leader.detail).toContain(
+			"wait_unrecorded: 待っているものがあるなら",
+		);
+		expect(leader.marks).toMatchObject({ wait_unrecorded: 1 });
 	});
 
 	it("exempts agent.untasked while the agent is an open escalation's contact", () => {
@@ -163,10 +167,155 @@ function withPull(
 }
 
 const observed = (reading: ReturnType<typeof readInvariant>) =>
-	(reading.observations.get(7) ?? []).map((one) => [
+	(reading.observations.get(7)?.seen ?? []).map((one) => [
 		`${one.subject}: ${one.kind} ${one.marks}`,
 		one.count,
 	]);
+
+describe("what a task's rules could not read now: unread is not false", () => {
+	const ISSUE_KEY = "https://github.com/acme/app/issues/123";
+	const PR_KEY = "https://github.com/acme/app/pull/9";
+	const unreadOf = (input: InvariantInput) =>
+		readInvariant(input).observations.get(7)!.notRead;
+	const row = (kind: string, marks: string) =>
+		({ subject: "task 7", kind, marks }) as Parameters<
+			ReturnType<typeof unreadOf>
+		>[0];
+	const pullItem = (over: Partial<ItemFacts> = {}): ItemFacts => ({
+		item: { repo: "acme/app", number: 9, title: "fix", url: PR },
+		kind: "pr",
+		state: "open",
+		assignedToMe: true,
+		projects: [],
+		pull: {
+			number: 9,
+			url: PR,
+			state: "open",
+			review: "none",
+			unresolved: 0,
+			checks: "passing",
+		},
+		comments: { count: 0 },
+		asked: null,
+		conflict: false,
+		...over,
+	});
+	const readIssue = issue({ comments: { count: 0 }, asked: null });
+
+	it("reads everything of cards read in full: nothing stands unread", () => {
+		const unread = unreadOf({
+			items: [readIssue, pullItem()],
+			agents: [],
+			tasks: [task({ cardUrls: [URL, PR] })],
+		});
+		for (const one of [
+			row("ci_failing", `${PR_KEY}@abc1234`),
+			row("review_comments", PR_KEY),
+			row("comment", ISSUE_KEY),
+			row("mention", `${ISSUE_KEY}@2026-12-01T00:00:00Z`),
+			row("conflict", PR_KEY),
+			row("pr_closed", `${PR_KEY} closed`),
+			row("pr_under_closed_issue", "acme/app#9 acme/app#123"),
+		])
+			expect(unread(one), one.kind).toBe(false);
+	});
+
+	it("a card not read: every row about it stands, and which pull requests stand under a closed Issue", () => {
+		const unread = unreadOf({
+			items: [readIssue],
+			agents: [],
+			tasks: [task({ cardUrls: [URL, PR] })],
+		});
+		expect(unread(row("ci_failing", `${PR_KEY}@abc1234`))).toBe(true);
+		expect(unread(row("conflict", PR_KEY))).toBe(true);
+		expect(unread(row("pr_closed", `${PR_KEY} closed`))).toBe(true);
+		expect(unread(row("pr_under_closed_issue", "acme/app#9 x"))).toBe(true);
+		// The Issue read: its rows are read.
+		expect(unread(row("comment", ISSUE_KEY))).toBe(false);
+	});
+
+	it("a pull request's details not read: its checks and threads stand, not passing nor none", () => {
+		const {
+			review: _r,
+			unresolved: _u,
+			checks: _c,
+			...known
+		} = pullItem().pull!;
+		const unread = unreadOf({
+			items: [readIssue, pullItem({ pull: known })],
+			agents: [],
+			tasks: [task({ cardUrls: [URL, PR] })],
+		});
+		expect(unread(row("ci_failing", `${PR_KEY}@abc1234`))).toBe(true);
+		expect(unread(row("review_comments", PR_KEY))).toBe(true);
+		// What was read of it still is.
+		expect(unread(row("conflict", PR_KEY))).toBe(false);
+		expect(unread(row("pr_closed", `${PR_KEY} closed`))).toBe(false);
+	});
+
+	it("a merged or closed pull request: its checks, threads and conflict are read as none, so their rows go — never kept unread", () => {
+		for (const state of ["merged", "closed"] as const) {
+			const {
+				review: _r,
+				unresolved: _u,
+				checks: _c,
+				...known
+			} = pullItem().pull!;
+			const unread = unreadOf({
+				items: [
+					readIssue,
+					pullItem({
+						state: state === "merged" ? "merged" : "closed",
+						pull: { ...known, state },
+						conflict: undefined,
+					}),
+				],
+				agents: [],
+				tasks: [task({ cardUrls: [URL, PR] })],
+			});
+			expect(unread(row("ci_failing", `${PR_KEY}@abc1234`)), state).toBe(false);
+			expect(unread(row("review_comments", PR_KEY)), state).toBe(false);
+			expect(unread(row("conflict", PR_KEY)), state).toBe(false);
+		}
+	});
+
+	it("a pull request the item says is merged, its details not read: its conflict is no gap", () => {
+		const unread = unreadOf({
+			items: [
+				readIssue,
+				pullItem({ state: "merged", pull: undefined, conflict: undefined }),
+			],
+			agents: [],
+			tasks: [task({ cardUrls: [URL, PR] })],
+		});
+		expect(unread(row("conflict", PR_KEY))).toBe(false);
+	});
+
+	it("REST's signals not read: a card's comments, mention and conflict stand", () => {
+		const unread = unreadOf({
+			items: [
+				issue(),
+				pullItem({
+					comments: undefined,
+					asked: undefined,
+					conflict: undefined,
+				}),
+			],
+			agents: [],
+			tasks: [task({ cardUrls: [URL, PR] })],
+		});
+		expect(unread(row("comment", ISSUE_KEY))).toBe(true);
+		expect(unread(row("mention", `${ISSUE_KEY}@2026-12-01T00:00:00Z`))).toBe(
+			true,
+		);
+		expect(unread(row("conflict", PR_KEY))).toBe(true);
+		expect(unread(row("comment", PR_KEY))).toBe(true);
+		// Not another card's.
+		expect(
+			unread(row("ci_failing", "https://github.com/acme/app/pull/90@abc")),
+		).toBe(false);
+	});
+});
 
 describe("a task's observations: what its member must hear (its rows to the member)", () => {
 	it("says a failing check per head, and nothing while checks run on it", () => {
@@ -212,7 +361,7 @@ describe("a task's observations: what its member must hear (its rows to the memb
 		expect(observed(reading)).toEqual([
 			["task 7: pr_under_closed_issue acme/app#5 acme/app#123", undefined],
 		]);
-		expect(reading.observations.get(7)?.[0]?.text).toContain("acme/app#5");
+		expect(reading.observations.get(7)?.seen[0]?.text).toContain("acme/app#5");
 	});
 
 	it("says a card's comments by their count, quiet when DevHub's side wrote the last", () => {
@@ -228,7 +377,7 @@ describe("a task's observations: what its member must hear (its rows to the memb
 				],
 				agents: [],
 				tasks: [task()],
-			}).observations.get(7)!;
+			}).observations.get(7)!.seen;
 		expect(commented(false)).toEqual([
 			expect.objectContaining({
 				subject: "task 7",

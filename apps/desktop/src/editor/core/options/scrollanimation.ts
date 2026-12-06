@@ -1,6 +1,6 @@
 /**
  * `'scrollanimation'`: whether a scroll animates (`docs/editor.md` "The
- * view: Monaco", decision 9). A DevHub option, not Vim's (Vim's
+ * view: Monaco"). A DevHub option, not Vim's (Vim's
  * 'smoothscroll' is about wrapped lines): on, the scroll keys, `zt zz zb`,
  * the jumps that reveal the cursor and the mouse wheel scroll smoothly, as
  * VS Code's `editor.smoothScrolling` does; off, every scroll jumps. The

@@ -1,5 +1,5 @@
 /**
- * The Python DevHub delivers (decision 22), as it delivers Node: a
+ * The Python DevHub delivers, as it delivers Node: a
  * python-build-standalone CPython (`fetch.ts`, `PYTHON`), pinned per target
  * by sha256, downloaded on this machine when a `pkg:pypi` package first needs
  * it, kept as `<root>/python/<sha256>.tar.gz`, and

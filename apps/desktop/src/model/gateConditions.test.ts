@@ -44,7 +44,9 @@ describe("a gate's conditions (task gate new --until)", () => {
       );
   });
 
-  it("refuses the old one-outcome kinds, and reads them back from the file as changed:", () => {
+  // Was: read back from the file as changed: on every load. Converted once
+  // by version 5 to 6 now (`migrateTasksV5`); the reader does not read them.
+  it("refuses the old one-outcome kinds, and does not read them back from the file", () => {
     for (const kind of [
       "issue-closed",
       "issue-reopened",
@@ -60,10 +62,7 @@ describe("a gate's conditions (task gate new --until)", () => {
       );
       expect(
         conditionFrom({ kind, item: "https://github.com/acme/web/pull/7" }),
-      ).toEqual({
-        kind: "changed",
-        item: "https://github.com/acme/web/pull/7",
-      });
+      ).toBeUndefined();
     }
   });
 
@@ -101,6 +100,9 @@ describe("a gate's conditions (task gate new --until)", () => {
         updatedAt: "2026-11-18T11:00:00Z",
       }),
     ).toBe("Issue #3: 更新あり (コメント・コミット・ラベルなど)");
+    // A pull request's details not read now (absent) are no change.
+    const { review: _r, unresolved: _u, checks: _c, ...unread } = before;
+    expect(changeWords(pr, before, unread)).toBeUndefined();
     const kept = { kind: "changed" as const, item: pr, since: before };
     expect(conditionFrom(JSON.parse(JSON.stringify(kept)))).toEqual(kept);
   });

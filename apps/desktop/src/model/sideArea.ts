@@ -45,7 +45,7 @@ export type BuiltinSideTab = "terminal" | "browser" | "review" | "editor";
 
 /**
  * An extension's page placed in the right area (`page.placement: "side"`,
- * `docs/editor-extensions.md` "The page"; XT6), by its repository: its
+ * `docs/editor-extensions.md` "The page"), by its repository: its
  * title, badge and `Cmd+Q` chord are the manifest's. Drawn by the area's own
  * page, as レビュー is. A tab whose extension is no longer installed is still
  * a tab, and says so.

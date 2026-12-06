@@ -1,6 +1,6 @@
 /**
  * What DevHub's own client honours of the VS Code settings that name a
- * program or an interpreter (decision 23), where it is simple; the rest is
+ * program or an interpreter, where it is simple; the rest is
  * an extension's (`languages.resolveLaunch`):
  *
  * - **`ruff.path`** (a list of executables, as the Ruff extension reads

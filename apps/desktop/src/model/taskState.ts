@@ -5,7 +5,7 @@
  * the task (`is_working()`: a member's run, or a leader turn about it — each
  * started, or accepted by `run_background` and not started yet), whether
  * its escalation waits on the board for the person, and whether the loop
- * suppresses it (`is_suppressed()`). The board, the graph, `task plan` /
+ * keeps it waiting (`is_waiting()`). The board, the graph, `task plan` /
  * `--json`, the Sidebar and the CLI all read it; nothing else decides.
  *
  * - 処理中 (`processing`): a member's run;
@@ -14,7 +14,10 @@
  * - 確認中 (`checking`): a leader turn about it (screening, the start ask,
  *   the person's answer);
  * - 回答待ち (`answer`): its escalation is on the board, for the person;
- * - 待機 (`waiting`): suppressed — the mode is off (and it is not pinned),
+ * - 未読 (`unread`): its cards are not read from GitHub yet, so whether
+ *   they hold it is not known — never folded into 待機, which is a hold
+ *   DevHub knows of;
+ * - 待機 (`waiting`): the loop keeps it waiting — the mode is off (and it is not pinned),
  *   a predecessor before it is not satisfied, or its cards hold it;
  * - 放置 (`neglected`): none of these — what a pass finds before it acts,
  *   never what it leaves;
@@ -24,7 +27,7 @@
  * working exactly as started is, so no state says a task waits for a slot.
  *
  * Precedence, when several hold: 処理中 > 直接対話中 > 確認中 > 回答待ち >
- * 待機 > 放置.
+ * 未読 > 待機 > 放置.
  * A deadline's risk (遅れ気味 / 間に合わない / 期限超過) is a flag beside
  * the state, never a state.
  *
@@ -49,7 +52,7 @@ export function cardsHold(cards: CardsState | undefined): cards is CardsHold {
 }
 
 /**
- * Why the loop suppresses a task (`is_suppressed()`), first that applies:
+ * Why the loop keeps a task waiting (`is_waiting()`), first that applies:
  * an agent bound to it is a terminal, whose turns DevHub cannot read, so
  * nothing is said to it or of it until the person stops it or opens the
  * work again as a GUI agent (`unreadable`, pinned or not); its member is an
@@ -59,11 +62,11 @@ export function cardsHold(cards: CardsState | undefined): cards is CardsHold {
  * the plan is not satisfied (a task not done, a gate not met); or its
  * cards hold it.
  */
-export type Suppression =
+export type WaitReason =
   | { readonly kind: "unreadable"; readonly agent: string }
   | { readonly kind: "unfollowed"; readonly agent: string }
   | { readonly kind: "off" }
-  | { readonly kind: "plan" }
+  | { readonly kind: "gated" }
   | { readonly kind: "cards"; readonly cards: CardsHold };
 
 export type TaskState =
@@ -71,7 +74,8 @@ export type TaskState =
   | { readonly kind: "direct" }
   | { readonly kind: "checking" }
   | { readonly kind: "answer" }
-  | { readonly kind: "waiting"; readonly why: Suppression }
+  | { readonly kind: "unread" }
+  | { readonly kind: "waiting"; readonly why: WaitReason }
   | { readonly kind: "neglected" }
   | { readonly kind: "done" };
 
@@ -88,8 +92,8 @@ export interface TaskStateFacts {
   readonly leader: boolean;
   /** An escalation of it waits on the board for the person. */
   readonly answer: boolean;
-  /** Why the loop suppresses it; absent: it does not. */
-  readonly suppressed?: Suppression | undefined;
+  /** Why the loop keeps it waiting; absent: it does not. */
+  readonly waitReason?: WaitReason | undefined;
 }
 
 /**
@@ -100,14 +104,19 @@ export interface TaskStateFacts {
  */
 export function taskStateOf(facts: TaskStateFacts): TaskState {
   if (facts.done) return { kind: "done" };
-  if (facts.suppressed?.kind === "unreadable")
-    return { kind: "waiting", why: facts.suppressed };
+  if (facts.waitReason?.kind === "unreadable")
+    return { kind: "waiting", why: facts.waitReason };
   if (facts.member) return { kind: "processing" };
   if (facts.direct === true) return { kind: "direct" };
   if (facts.leader) return { kind: "checking" };
   if (facts.answer) return { kind: "answer" };
-  if (facts.suppressed !== undefined)
-    return { kind: "waiting", why: facts.suppressed };
+  if (
+    facts.waitReason?.kind === "cards" &&
+    facts.waitReason.cards.kind === "unknown"
+  )
+    return { kind: "unread" };
+  if (facts.waitReason !== undefined)
+    return { kind: "waiting", why: facts.waitReason };
   return { kind: "neglected" };
 }
 
@@ -117,17 +126,21 @@ export const TASK_STATE_WORDS: Readonly<Record<TaskStateKind, string>> = {
   direct: "直接対話中",
   checking: "確認中",
   answer: "回答待ち",
+  unread: "未読",
   waiting: "待機",
   neglected: "放置",
   done: "完了",
 };
+
+/** Why a task is 未読: a card of it not read from GitHub yet. */
+export const UNREAD_CARDS = "カード未読";
 
 /** Why a task's cards hold it, in words: `ブロック中`, `寝かせ中`, `担当が他の人`. */
 export function cardsHoldWords(cards: CardsHold): string {
   return cards.kind === "blocked"
     ? "ブロック中"
     : cards.kind === "unknown"
-      ? "カード未読"
+      ? UNREAD_CARDS
       : heldWords(cards.why);
 }
 
@@ -135,12 +148,12 @@ export function cardsHoldWords(cards: CardsHold): string {
  * Whether the loop leaves the task alone, saying nothing of it to the
  * leader: off, or a terminal agent bound to it.
  */
-export function leftAlone(why: Suppression | undefined): boolean {
+export function leftAlone(why: WaitReason | undefined): boolean {
   return why?.kind === "off" || why?.kind === "unreadable";
 }
 
-/** Why a task is suppressed, in words: `端末エージェント`, `追跡外のエージェント`, `オフ`, `前が未了`, `寝かせ中`. */
-export function suppressionWords(why: Suppression): string {
+/** Why a task is waiting, in words: `端末エージェント`, `追跡外のエージェント`, `オフ`, `前が未了`, `寝かせ中`. */
+export function waitReasonWords(why: WaitReason): string {
   switch (why.kind) {
     case "unreadable":
       return "端末エージェント";
@@ -148,19 +161,20 @@ export function suppressionWords(why: Suppression): string {
       return "追跡外のエージェント";
     case "off":
       return "オフ";
-    case "plan":
+    case "gated":
       return "前が未了";
     case "cards":
       return cardsHoldWords(why.cards);
   }
 }
 
-/** A state in words: `処理中`, `待機 (オフ)`, `待機 (寝かせ中)`; none: nothing. */
+/** A state in words: `処理中`, `待機 (オフ)`, `未読 (カード未読)`; none: nothing. */
 export function taskStateWords(state: TaskState | undefined): string {
   if (state === undefined) return "";
   const word = TASK_STATE_WORDS[state.kind];
   if (state.kind === "waiting")
-    return `${word} (${suppressionWords(state.why)})`;
+    return `${word} (${waitReasonWords(state.why)})`;
+  if (state.kind === "unread") return `${word} (${UNREAD_CARDS})`;
   return word;
 }
 
@@ -175,6 +189,7 @@ export const TASK_STATE_DISPLAY_WORDS: Readonly<Record<TaskStateKind, string>> =
     direct: "Talking directly",
     checking: "Checking",
     answer: "Needs answer",
+    unread: "Not read",
     waiting: "Waiting",
     done: "Done",
     neglected: "Neglected",
@@ -184,6 +199,8 @@ export const TASK_STATE_DISPLAY_WORDS: Readonly<Record<TaskStateKind, string>> =
  * A state in words for the screen: `In progress`, `Waiting`; none: nothing.
  * Waiting is one word whatever holds it (gate, cards, blocked, parked): the
  * reason stays in `taskStateWords` for the CLI and in the task's facts.
+ * Cards not read yet are `Not read`, never `Waiting`: nothing is known to
+ * hold the task.
  */
 export function taskStateDisplayWords(state: TaskState | undefined): string {
   if (state === undefined) return "";

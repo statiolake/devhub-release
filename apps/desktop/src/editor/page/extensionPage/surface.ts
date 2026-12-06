@@ -1,5 +1,5 @@
 /**
- * A surface's extension pages (XT6): the Editor page's `page` buffers or a
+ * A surface's extension pages: the Editor page's `page` buffers or a
  * right area's side tabs, on the surface's port to the UI host's broker
  * (`extensionHost/broker/pages.ts`). Each page is opened with `page/open`
  * (a long wait: the part may wait on the person's approval), drawn from
@@ -67,18 +67,18 @@ export interface SurfaceOptions {
   readonly placement: PagePlacementWire;
 }
 
-/** What a drawn `codeView` or `diffView` gives its page (XT9): its Monaco's part. */
+/** What a drawn `codeView` or `diffView` gives its page: its Monaco's part. */
 export interface PageView {
   /** The selection's text, in the view's lines alone (no number, no mark). */
   selectedText(): string;
   /**
-   * A key for the view's read-only Vim (XV1, `viewKeys.ts`): taken, a beep,
+   * A key for the view's read-only Vim (`viewKeys.ts`): taken, a beep,
    * or the Editor's around the page (`CTRL-W`, `:` with nothing pending).
    */
   key(key: PageKey): "done" | "beep" | "editor";
 }
 
-/** What a drawn web frame gives its page (XT14). */
+/** What a drawn web frame gives its page. */
 export interface PageFrame {
   /** The `frame` node's id (`page.frame(id)`). */
   readonly id: string;
@@ -268,7 +268,7 @@ export class ExtensionPage {
     this.surface.onLeaveFrame(this, key);
   }
 
-  /** Text to the clipboard: a view's yank (XV1). */
+  /** Text to the clipboard: a view's yank. */
   writeClipboard(text: string): void {
     void this.surface.writeClipboard(text);
   }
@@ -423,7 +423,7 @@ export class PageSurface {
   /** Revealed: the surface shows the page (the Editor its window, the area its tab). */
   onReveal: (page: ExtensionPage) => void = () => undefined;
   /**
-   * A web frame gave the keys back (XT14): the surface takes them, and
+   * A web frame gave the keys back: the surface takes them, and
    * `key` (`<C-w>`) is given as if typed there. Set by the surface's owner.
    */
   onLeaveFrame: (page: ExtensionPage, key: PageKey | undefined) => void = () =>

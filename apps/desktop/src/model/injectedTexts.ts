@@ -10,6 +10,8 @@
  * team's own skill is where the person adds to them.
  */
 
+import { kindList, MEMBER_KIND_CHOICES } from "./ruleCards.js";
+
 export interface InjectedText {
   /** What it is, for the skill's list. */
   readonly about: string;
@@ -22,8 +24,7 @@ const taskHandlingBugReport =
   'DevHubの不具合で作業を進められない場合や、対応済みの通知が繰り返される場合は、通知の内容と実際に確認した状態を添え、devhub --tell escalation new --kind devhub_bug --task {TASK} --title "…" --body - で報告してください。';
 const taskHandlingNoParking =
   "バックグラウンドのタスク (開発サーバー、watcher、長いビルド) を待つために番を終えないでください。バックグラウンドで動いているだけでは進捗になりません。必要なものはフォアグラウンドで待つか、ほかの作業を進めるか、エスカレーションしてください。";
-const raiseHow =
-  "devhub --tell escalation new --kind proceed|blocked_by_mechanism|devhub_bug --title … --body - (種類は自分で選ぶ: 取り返しのつかない工程に進んでよいかは proceed、エージェントには仕組み上できないこと (認証情報・秘密・アクセス) は blocked_by_mechanism、DevHub の不具合は devhub_bug。本文は手を入れずにそのままマスターに見せられるように書く: 状況・証拠・いま要るもの・答えのあと何をするか。スクリーンショットや出力は --attach、PR や Issue は URL で)";
+const raiseHow = `devhub --tell escalation new --kind ${MEMBER_KIND_CHOICES} --title … --body - (種類は自分で選ぶ: ${kindList("ja")}。本文は手を入れずにそのままマスターに見せられるように書く: 状況・証拠・いま要るもの・答えのあと何をするか。スクリーンショットや出力は --attach、PR や Issue は URL で)`;
 const taskHandlingNextSteps =
   "次のどれかを選んでください。\n" +
   "1. 担当分に続きがあれば、作業を続ける。\n" +
@@ -81,13 +82,13 @@ export const INJECTED_TEXTS = {
   },
   withdrawn_moved: {
     about:
-      "to a member, in the message that put its task back in progress: DevHub withdrew its escalation ({ID}, {TITLE})",
+      "to an escalation's raiser (its member, or the leader): its task's member started running, so DevHub withdrew it ({ID}, {TITLE})",
     placeholders: ["ID", "TITLE"],
-    text: "!{ID}「{TITLE}」は状況が変わったので DevHub が取り下げました。下を読んでもまだ必要なら escalation reraise {ID} (変わったことは --body -) で上げ直してください。",
+    text: "!{ID}「{TITLE}」は、メンバーが動き出したので DevHub が取り下げました。まだ必要なら escalation reraise {ID} で上げ直してください (変わったところだけ --title / --body -。下書きになり番を終えると出ます)",
   },
   hour_withdrawn: {
     about:
-      "to a report's raiser (its member, or the leader): it was open an hour and DevHub withdrew it ({ID}, {TITLE})",
+      "to an escalation's raiser (its member, or the leader): it was open an hour and DevHub withdrew it ({ID}, {TITLE})",
     placeholders: ["ID", "TITLE"],
     text: "!{ID}「{TITLE}」は 1 時間たったので DevHub が取り下げました。マスターが DevHub の外で済ませていることが多いので、状況を確かめ直してください。まだマスターの判断が要るときだけ escalation reraise {ID} (何が変わったかは --body -) で上げ直し、要らなければそのまま進めてください。",
   },
@@ -180,7 +181,7 @@ export const INJECTED_TEXTS = {
   },
   leader_notice: {
     about:
-      "to the leader: DevHub's notice about a task ({KIND}: `start_member`, `stalled`, `start_failed`, `wait_unrecorded`, `workflow_unmatched`, `gate_overdue`, `deadline_passed`, `direct_talk`, `report_withdrawn`; {WHAT}: the condition and its evidence; {AGAIN}: the retry's note, or empty)",
+      "to the leader: DevHub's notice about a task ({KIND}: `start_member`, `stalled`, `start_failed`, `wait_unrecorded`, `workflow_unmatched`, `deadline_passed`, `direct_talk`, `report_withdrawn`; {WHAT}: the condition and its evidence; {AGAIN}: the retry's note, or empty)",
     placeholders: ["TASK", "TITLE", "KIND", "WHAT", "AGAIN"],
     text: "[通知] %{TASK}「{TITLE}」: {KIND}。{WHAT}\n{AGAIN}task show {TASK} で読み、対処する: 担当に伝える (agent send)、メンバーを付ける・替える、計画やゲートを直す、task done / task drop。条件がなくなれば DevHub が通知を閉じる。",
   },
@@ -218,7 +219,7 @@ export const INJECTED_TEXTS = {
     about:
       "the answer to the decoy `escalation new --kind question` (a member wants the master to choose)",
     placeholders: [],
-    text: "question という種類はない: 取り返しのつく選択は自分で決めて報告に書く。取り返しのつかない工程に進むなら proceed、エージェントには仕組み上できないこと (認証情報・秘密・アクセス) は blocked_by_mechanism、DevHub の不具合は devhub_bug。何も起票していない。",
+    text: `question という種類はない: 取り返しのつく選択は自分で決めて報告に書く。${kindList("ja")}。何も起票していない。`,
   },
   decoy_wait_background: {
     about:
@@ -284,7 +285,7 @@ export const INJECTED_TEXTS = {
   },
   dependency_sync: {
     about:
-      "to the leader (a turn of its own, `custom.dependency_sync`, held while off), once each: what the sync of the plan's dependencies with GitHub's blocked-by did or could not do ({WHAT})",
+      "to the leader (a turn of its own, `devhub.dependency_sync`; while off its row stays due and is said on the turn-on), once each: what the sync of the plan's dependencies with GitHub's blocked-by did or could not do ({WHAT})",
     placeholders: ["WHAT"],
     text: "[依存の GitHub 同期] {WHAT}。必要なら依存 (task deps set) やタスクを直す。",
   },

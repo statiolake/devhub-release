@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { migrateOldFiles, migrateTasksV1 } from "./taskMigration.js";
+import {
+  migrateOldFiles,
+  migrateTasksV1,
+  migrateTasksV5,
+} from "./taskMigration.js";
 import { isOpen, type Escalation } from "./escalations.js";
 import {
   planOf,
@@ -309,13 +313,14 @@ describe("the conversion from before tasks", () => {
         one.withdrawn === undefined ? null : "withdrawn",
       ]),
     ).toEqual([
-      // Asked, answered, then asked again: the first is past, numbered on.
-      [6, 1, "最初の質問", "staging で確かめて", null],
+      // In number order (version 7 merges each task's pending ones by it).
       [1, 1, "staging で確かめた。マージしてよいか", null, null],
       [2, 2, "案 A か案 B か", "案 A", null],
       [3, 3, "リリースはいつか", null, "withdrawn"],
       [4, 4, "広げてよいか", null, "withdrawn"],
       [5, 5, "30 日でよいか", "90 日に", null],
+      // Asked, answered, then asked again: the first is past, numbered on.
+      [6, 1, "最初の質問", "staging で確かめて", null],
     ]);
     const esc = (id: number) => file.escalations.find((one) => one.id === id)!;
     expect(esc(1).question.options).toEqual(["マージする", "見送る"]);
@@ -523,5 +528,324 @@ describe("version 1 to 2: waits become the plan", () => {
       "waiting",
       "runnable",
     ]);
+  });
+
+  it("makes a one-outcome wait a changed: gate, and says a wait that does not read — never releases the task in silence", () => {
+    const PR = "https://github.com/acme/web/pull/4";
+    const { file: read, said } = migrateTasksV1(
+      {
+        version: 1,
+        nextTask: 3,
+        nextEscalation: 1,
+        tasks: [
+          {
+            id: 1,
+            title: "マージ待ち",
+            status: "waiting",
+            until: [{ kind: "pr-merged", item: PR }],
+            links: [],
+            agents: [],
+            createdAt: 1,
+            updatedAt: 1,
+          },
+          {
+            id: 2,
+            title: "読めない待ち",
+            status: "waiting",
+            until: [{ kind: "nonsense" }, { kind: "time", at: 50 }],
+            links: [],
+            agents: [],
+            createdAt: 2,
+            updatedAt: 2,
+          },
+        ],
+        escalations: [],
+      },
+      10,
+    );
+    const before = (task: number) =>
+      read.edges
+        .filter((edge) => edge.to === `t${String(task)}`)
+        .map(
+          (edge) =>
+            read.gates.find((gate) => `g${String(gate.id)}` === edge.from)
+              ?.conditions,
+        );
+    expect(before(1)).toEqual([[{ kind: "changed", item: PR }]]);
+    expect(before(2)).toEqual([[{ kind: "time", at: 50 }]]);
+    expect(said).toContain(
+      '%2\'s wait condition that did not read was left out: {"kind":"nonsense"}.',
+    );
+  });
+});
+
+describe("version 5 to 6: the answers are facts, the reader reads only what is kept now", () => {
+  /** A version 5 file with task 1 (its agent w1) and `more`. */
+  const v5 = (more: Record<string, unknown> = {}) => ({
+    version: 5,
+    nextTask: 3,
+    nextEscalation: 9,
+    tasks: [
+      {
+        id: 1,
+        title: "ログイン修正",
+        rev: 1,
+        premiseRev: 1,
+        pulls: [],
+        agents: [{ agentId: "w1", name: "W", sessions: [], boundAt: 1 }],
+        createdAt: 1,
+        updatedAt: 1,
+        priority: 2,
+      },
+      {
+        id: 2,
+        title: "済んだ",
+        rev: 1,
+        premiseRev: 1,
+        pulls: [],
+        agents: [],
+        createdAt: 1,
+        updatedAt: 1,
+        done: { at: 5 },
+      },
+    ],
+    escalations: [],
+    gates: [],
+    nextGate: 1,
+    edges: [],
+    ...more,
+  });
+  const event = (type: string, patch: Record<string, unknown> = {}) => ({
+    type,
+    task: { id: 1, title: "古い題" },
+    escalationId: 3,
+    title: "どちらで",
+    agents: [{ id: "w1", name: "W" }],
+    contact: "w1",
+    answers: [{ text: "A で", option: "A", pictures: ["/p/a.png"] }],
+    premiseMoved: ["%1 が動いた"],
+    others: [{ id: 4, taskId: 1, title: "別の問い" }],
+    othersFollow: true,
+    ...patch,
+  });
+
+  it("keeps an answer for the leader as its facts, `human.answered` as `person.answered`, and reads them back", () => {
+    for (const type of ["human.answered", "person.answered"]) {
+      const { file, said } = migrateTasksV5(
+        v5({
+          tasks: [
+            {
+              ...v5().tasks[0],
+              escalationAnswers: [
+                { escalation: 3, at: 50, event: event(type) },
+              ],
+            },
+            v5().tasks[1],
+          ],
+        }),
+        0,
+      );
+      expect(said).toEqual([]);
+      expect(file.version).toBe(TASKS_FILE_VERSION);
+      expect(file.tasks[0]!.escalationAnswers).toEqual([
+        {
+          escalation: 3,
+          at: 50,
+          title: "どちらで",
+          contact: "w1",
+          answers: [{ text: "A で", option: "A", pictures: ["/p/a.png"] }],
+          premiseMoved: ["%1 が動いた"],
+          others: [{ id: 4, taskId: 1, title: "別の問い" }],
+          othersFollow: true,
+        },
+      ]);
+      // Version 6 reads it back as it was written.
+      expect(tasksFromJson(JSON.parse(JSON.stringify(file)))).toEqual(file);
+    }
+  });
+
+  it("says an answer that does not read and leaves it out, never in silence; a done task's go with it", () => {
+    const { file, said } = migrateTasksV5(
+      v5({
+        tasks: [
+          {
+            ...v5().tasks[0],
+            escalationAnswers: [
+              { escalation: 3, at: 50, event: event("person.answered") },
+              { escalation: 4, at: 51, event: { type: "task.mystery" } },
+              { escalation: 5, at: 52 },
+            ],
+          },
+          {
+            ...v5().tasks[1],
+            escalationAnswers: [
+              { escalation: 6, at: 53, event: event("person.answered") },
+            ],
+          },
+        ],
+      }),
+      0,
+    );
+    expect(
+      file.tasks[0]!.escalationAnswers?.map((one) => one.escalation),
+    ).toEqual([3]);
+    expect(said).toEqual([
+      expect.stringMatching(
+        /^%1's answer for the leader did not read and was left out: .*task\.mystery/u,
+      ),
+      expect.stringMatching(
+        /^%1's answer for the leader did not read and was left out: \{"escalation":5/u,
+      ),
+    ]);
+    expect(file.tasks[1]).not.toHaveProperty("escalationAnswers");
+  });
+
+  it("refuses at version 6 an answer kept as an event: the person's answer is never lost in silence", () => {
+    const stored = {
+      ...v5(),
+      version: TASKS_FILE_VERSION,
+      tasks: [
+        {
+          ...v5().tasks[0],
+          escalationAnswers: [
+            { escalation: 3, at: 50, event: event("person.answered") },
+          ],
+        },
+      ],
+    };
+    expect(() => tasksFromJson(stored)).toThrow(
+      /task 1's answer 1 for the leader does not read/u,
+    );
+  });
+
+  it("leaves out a gate past its time kept about each task it held, saying so; a row about the gate stays", () => {
+    const row = (subject: string, marks: string) => ({
+      subject,
+      kind: "gate_overdue",
+      marks,
+      text: "過ぎた",
+      at: 10,
+      given: 1,
+    });
+    const { file, said } = migrateTasksV5(
+      v5({ standings: [row("task 1", "g5 500"), row("gate 6", "700")] }),
+      0,
+    );
+    expect(file.standings).toEqual([row("gate 6", "700")]);
+    expect(said).toEqual([expect.stringContaining("task 1 (g5 500) left out")]);
+  });
+
+  it("is what the reader read from version 5 before, once: a v6 file of it reads the same, and converts nothing again", () => {
+    const { file } = migrateTasksV5(
+      v5({
+        queue: [1],
+        escalations: [
+          {
+            id: 3,
+            taskId: 1,
+            title: "q",
+            question: { markdown: "b", at: 1, options: ["承認"] },
+            links: [],
+            createdAt: 1,
+            review: true,
+          },
+        ],
+      }),
+      0,
+    );
+    expect(file.escalations[0]).toMatchObject({
+      origin: "member",
+      kind: "proceed",
+      agentId: "w1",
+      question: { options: ["すすめてよい"] },
+    });
+    const again = tasksFromJson(JSON.parse(JSON.stringify(file)));
+    expect(again).toEqual(file);
+    expect(
+      migrateTasksV5(
+        {
+          ...(JSON.parse(JSON.stringify(file)) as Record<string, unknown>),
+          version: 5,
+        },
+        0,
+      ),
+    ).toEqual({ file, said: [] });
+  });
+
+  it("converts its gates and edges as version 6 reads them, saying what it leaves out — and version 6 refuses what does not read", () => {
+    const PR = "https://github.com/acme/app/pull/9";
+    const file = v5({
+      gates: [
+        // A one-outcome kind: changed: now.
+        {
+          id: 1,
+          conditions: [{ kind: "pr-approved", item: PR }],
+          by: { kind: "party", name: "human: review" },
+          createdAt: 1,
+        },
+        // lane-left: and one that reads: the one that reads is kept.
+        {
+          id: 2,
+          conditions: [
+            { kind: "lane-left", project: "acme/7", lane: "Review" },
+            { kind: "time", at: 50 },
+          ],
+          by: { kind: "clock" },
+          createdAt: 1,
+        },
+        // A condition that does not read beside one that does: said.
+        {
+          id: 3,
+          conditions: [{ kind: "nonsense" }, { kind: "time", at: 60 }],
+          by: { kind: "clock" },
+          createdAt: 1,
+        },
+      ],
+      nextGate: 4,
+      edges: [
+        { from: "g1", to: "t1" },
+        { from: "g2", to: "t1" },
+        { from: "g3", to: "t1" },
+        // To a task not there, and one that does not read: said.
+        { from: "t7", to: "t1" },
+        { from: "x", to: "t1" },
+      ],
+    });
+    const { file: read, said } = migrateTasksV5(file, 9);
+    expect(read.gates.map((one) => [one.id, one.conditions])).toEqual([
+      [1, [{ kind: "changed", item: PR }]],
+      [2, [{ kind: "time", at: 50 }]],
+      [3, [{ kind: "time", at: 60 }]],
+    ]);
+    expect(read.edges).toEqual([
+      { from: "g1", to: "t1" },
+      { from: "g2", to: "t1" },
+      { from: "g3", to: "t1" },
+    ]);
+    const words = said.join("\n");
+    expect(words).toContain(
+      "gate=2's lane-left: condition was left out (the kind is gone); its other conditions stand.",
+    );
+    expect(words).not.toContain("gate=2 (lane-left:) deleted");
+    expect(words).toContain(
+      'gate=3\'s condition that did not read was left out: {"kind":"nonsense"}',
+    );
+    expect(words).toContain(
+      'named a node not there was left out: {"from":"t7","to":"t1"}',
+    );
+    expect(words).toContain(
+      'did not read was left out: {"from":"x","to":"t1"}',
+    );
+    // The current version reads only what is kept: the same file as it
+    // was refuses. (Version 6 itself is converted first, on load.)
+    expect(() => tasksFromJson({ ...file, version: 7 })).toThrow(
+      /gate 1 of the tasks file does not read/u,
+    );
+    expect(() =>
+      tasksFromJson({ ...v5(), version: 7, edges: [{ from: "t7", to: "t1" }] }),
+    ).toThrow(/an edge of the tasks file names a node that is not there/u);
+    expect(() => tasksFromJson({ ...file, version: 6 })).toThrow(
+      /the tasks file is version 6/u,
+    );
   });
 });

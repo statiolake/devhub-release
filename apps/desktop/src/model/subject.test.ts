@@ -42,8 +42,8 @@ describe("a subject", () => {
     const item = { repo: "acme/app", number: 9 };
     expect([
       subjectOf({ type: "task.notice", task, text: "", conditions: [] }),
-      subjectOf({ type: "human.new_request", task, text: "" }),
-      subjectOf({ type: "human.manage_agent", agent } as never),
+      subjectOf({ type: "person.new_request", task, text: "" }),
+      subjectOf({ type: "person.manage_agent", agent } as never),
       subjectOf({
         type: "agent.untasked",
         subject: { kind: "agent", agent },

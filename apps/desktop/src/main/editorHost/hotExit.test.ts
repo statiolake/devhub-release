@@ -131,7 +131,7 @@ describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 		kept.backup(A, sent(notes));
 		kept.backup(A, sent(container));
 		expect(new EditorHotExit(dir).get(A)).toEqual([notes, container]);
-		// A version-2 backup (before CW6) is read as it is.
+		// A version-2 backup (before container files) is read as it is.
 		const one = join(folderOf(A), "1.backup");
 		const raw = readFileSync(one, "utf8");
 		const end = raw.indexOf("\n");

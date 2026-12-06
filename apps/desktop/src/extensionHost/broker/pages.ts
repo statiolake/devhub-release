@@ -1,5 +1,5 @@
 /**
- * The broker's pages (`docs/editor-extensions.md`, "The page"; XT6): an
+ * The broker's pages (`docs/editor-extensions.md`, "The page"): an
  * extension's page drawn on a surface — the Editor page of a Workspace (a
  * `page` buffer) or a Workspace's right area (a `side` tab) — from the
  * trees its `ui` part renders.
@@ -18,7 +18,7 @@
  *   subscriptions of one page: the surface's `page/event` is sent to them
  *   alone. A page on screen when `onDidShow` is subscribed is said shown
  *   at once.
- * - **Its frames** (XT14). `frame.post` goes to the page's surface
+ * - **Its frames**. `frame.post` goes to the page's surface
  *   (`frame/post`); the surface's `frame/message` goes to the page's
  *   `frame.onMessage` subscriptions of that frame alone. A surface's
  *   `frame/read` is a file of its page's frame: from the extension's

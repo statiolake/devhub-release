@@ -80,7 +80,7 @@
  * Pure: no clock (every reading is handed `now`), no I/O.
  */
 
-import type { DecoyName } from "./decoys.js";
+import type { DecoyName } from "./ruleCards.js";
 import {
   GATE_CHECK_EVERY_MS,
   checkedGate,
@@ -274,41 +274,41 @@ export function estimateMs(estimate: Estimate | undefined): number {
   return ESTIMATE_UNITS[estimate ?? "M"] * UNIT_MS;
 }
 
-/** Edges, each once, read back; any that does not read is left out. */
-export function edgesFrom(value: unknown): readonly PlanEdge[] {
-  if (!Array.isArray(value)) return [];
-  const kept: PlanEdge[] = [];
-  for (const one of value) {
-    if (typeof one !== "object" || one === null) continue;
-    const record = one as Record<string, unknown>;
-    const from = parseNodeRef(String(record["from"] ?? ""));
-    const to = parseNodeRef(String(record["to"] ?? ""));
-    if (from === undefined || to === undefined || from === to) continue;
-    if (kept.some((edge) => edge.from === from && edge.to === to)) continue;
-    kept.push({ from, to });
-  }
-  return kept;
+/**
+ * An edge read back; undefined when it does not read (no node at an end,
+ * or one node at both). Never left out by the reader: an edge dropped
+ * would let the node after it go.
+ */
+export function edgeFrom(value: unknown): PlanEdge | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const record = value as Record<string, unknown>;
+  const from = parseNodeRef(String(record["from"] ?? ""));
+  const to = parseNodeRef(String(record["to"] ?? ""));
+  if (from === undefined || to === undefined || from === to) return undefined;
+  return { from, to };
 }
 
-/** A gate read back; undefined when it does not read. */
+/**
+ * A gate read back; undefined when it, or any of its conditions, does not
+ * read. Never read in part: a condition left out would let the gate's
+ * tasks go on the rest.
+ */
 export function gateFrom(value: unknown): Gate | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const record = value as Record<string, unknown>;
   const id = record["id"];
   if (typeof id !== "number" || !Number.isInteger(id) || id < 1)
     return undefined;
-  const conditions = Array.isArray(record["conditions"])
-    ? record["conditions"].flatMap((one: unknown) => {
-        const read = conditionFrom(one);
-        return read === undefined ? [] : [read];
-      })
-    : [];
+  if (!Array.isArray(record["conditions"])) return undefined;
+  const conditions = record["conditions"].map((one: unknown) =>
+    conditionFrom(one),
+  );
+  if (conditions.some((one) => one === undefined)) return undefined;
   const by = satisfierFrom(record["by"]);
   const createdAt = record["createdAt"];
   if (conditions.length === 0 || by === undefined) return undefined;
   if (typeof createdAt !== "number" || !Number.isFinite(createdAt))
     return undefined;
-  const satisfied = record["satisfied"];
   const num = (key: string) =>
     typeof record[key] === "number" && Number.isFinite(record[key])
       ? { [key]: record[key] }
@@ -336,16 +336,8 @@ export function gateFrom(value: unknown): Gate | undefined {
         }
       : {}),
     createdAt,
-    ...(typeof satisfied === "object" &&
-    satisfied !== null &&
-    typeof (satisfied as Record<string, unknown>)["at"] === "number"
-      ? {
-          satisfied: {
-            at: (satisfied as Record<string, number>)["at"]!,
-            how: String((satisfied as Record<string, unknown>)["how"] ?? ""),
-          },
-        }
-      : {}),
+    // A met gate is deleted (`withGateMet`); one kept met from before was
+    // with version 6 (`migrateTasksV5`): `satisfied` is not read back.
     ...(record["migrated"] === true ? { migrated: true as const } : {}),
   } as Gate;
 }

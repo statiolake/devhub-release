@@ -91,7 +91,7 @@ export interface EditorColors {
   readonly "editorInfo.foreground": string;
   readonly "editorHint.foreground": string;
   /**
-   * A diff's grounds (XT9's `diffView`): an added and a removed line, and the
+   * A diff's grounds (the `diffView`): an added and a removed line, and the
    * characters changed within one, deeper.
    */
   readonly "diffEditor.insertedLineBackground": string;

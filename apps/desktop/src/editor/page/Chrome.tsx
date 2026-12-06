@@ -1,6 +1,6 @@
 /**
  * What DevHub draws around the Monaco editors (`docs/editor.md` "The
- * chrome", decision 9): in the line of VS Code, never of a terminal. The
+ * chrome"): in the line of VS Code, never of a terminal. The
  * tab strip (one tab per tab page), a slim title over each window when the
  * tab page is split, the separators, the status bar along the bottom, the
  * command input while `:` `/` `?` is typed (`CommandLine.tsx`), a one-line

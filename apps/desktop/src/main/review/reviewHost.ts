@@ -4,7 +4,7 @@
  * machine, and the person's comments on it, kept in `review.json`.
  *
  * A comment is sent to the Agent beside the area as the master's words
- * (`workerMessages.ts`) through the same queue every injected text takes:
+ * (`memberMessages.ts`) through the same queue every injected text takes:
  * it reaches the Agent as a turn of its own the moment it can take one, so
  * no Agent has to look anything up to find it. Pending comments wait here,
  * per Workspace, until the person submits them as one review.
@@ -49,7 +49,7 @@ import {
 import {
 	reviewCommentMessage,
 	reviewSubmittedMessage,
-} from "../orchestrator/workerMessages.js";
+} from "../orchestrator/memberMessages.js";
 import type { Runtime, Watcher } from "../runtime/runtime.js";
 import { runGit, type GitCommand } from "../shell/git.js";
 import { failureText } from "../../model/wire.js";

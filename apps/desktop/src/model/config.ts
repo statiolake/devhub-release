@@ -394,12 +394,12 @@ export interface ConfiguredAgentProfile {
   readonly hidden?: boolean;
   /**
    * What work it suits, in a short line: shown to the orchestrator
-   * (`devhub --tell profiles`) when it picks a worker's purpose.
+   * (`devhub --tell profiles`) when it picks an agent's purpose.
    */
   readonly description?: string;
   /**
    * The model Claude's server-side advisor tool consults (`--advisor`), for a
-   * `claude` profile: a Sonnet worker that asks Opus. Absent: no advisor.
+   * `claude` profile: a Sonnet agent that asks Opus. Absent: no advisor.
    */
   readonly advisor?: string;
 }
@@ -849,7 +849,7 @@ export interface LanguageServerConfig {
   /**
    * The section of the settings tree (`SETTINGS_LAYERS`) the server takes as its
    * `initializationOptions`; `""` the whole tree, absent none. The tree is
-   * the one place a server's options are written (decision 24).
+   * the one place a server's options are written.
    */
   readonly initOptionsSection?: string;
   /**
@@ -1364,7 +1364,7 @@ const RETIRED_KEYS: Readonly<Record<string, string>> = {
   "themes.*.neovim_plugin":
     "DevHub draws no Neovim any more, so there is no colorscheme plugin to name with the theme",
   "orchestrator.delivery_interval":
-    "saving no longer coalesces deliveries: it delivers as full does, each event at once to a handler of its own, and saves by running fewer handlers and fewer tasks at once and by nagging less",
+    "saving no longer coalesces deliveries: it delivers as full does, each event at once to a leader turn of its own, and saves by running fewer leader turns and fewer tasks at once and by nagging less",
   "orchestrator.state_resend":
     "nothing is said again on a clock any more (re-sends cost tokens): a state is said once, on its onset, and one nobody acts on is retried once and then raised to you as an escalation; the plan review goes every 30 minutes",
   "agent_actions.issue.*.start":
@@ -1449,7 +1449,7 @@ export const REFUSED_KEYS: Readonly<
     hint: "removed: DevHub no longer moves cards, so there is no lane to move a card to (change a lane on GitHub); delete this key",
   },
   "orchestrator.saving_interval": {
-    hint: "removed: saving no longer queues or paces deliveries — it is full with lower concurrency (fewer handlers and tasks at once), every line delivered on its own as soon as it is due; delete this key",
+    hint: "removed: saving no longer queues or paces deliveries — it is full with lower concurrency (fewer leader turns and tasks at once), every line delivered on its own as soon as it is due; delete this key",
   },
   // The orchestrator always runs Claude Code, on `model`, `effort` and
   // `env` of its own.
@@ -1467,7 +1467,7 @@ export const REFUSED_KEYS: Readonly<
   // screening of a member's escalation is a leader turn: no `screener`.
   "orchestrator.purposes.handler": { code: "retired_orchestrator_handler" },
   "orchestrator.purposes.screener": { code: "retired_orchestrator_handler" },
-  // Decision 24: what a server is told is the settings tree's, one fact in
+  // What a server is told is the settings tree's, one fact in
   // one place.
   "editor.language_servers.*.settings": {
     hint: `moved: a server's settings are in ${USER_SETTINGS} beside this file, VS Code's setting ids as TOML keys (\`rust-analyzer.check.command = "clippy"\` or \`[rust-analyzer.check]\`); move them there and delete this key`,
@@ -1874,7 +1874,7 @@ function validateExtensions(
     for (const [slot, secret] of Object.entries(extension.secrets))
       if (slot === "" || !isSecretName(secret))
         fail("invalid_extension", `${path}.secrets.${slot}`);
-    // The keys and capability names (`ipc/extensionManifest.ts`, XT1);
+    // The keys and capability names (`ipc/extensionManifest.ts`);
     // against the installed manifest, main's `checkHostGrants`.
     const [hostProblem] = parseHostGrants(extension.hosts).problems;
     if (hostProblem) fail("invalid_extension", `${path}.${hostProblem.path}`);

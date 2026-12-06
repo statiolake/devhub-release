@@ -1,6 +1,6 @@
 /**
  * tmux's command syntax, as far as DevHub reads a binding (`list-keys`) to
- * do what tmux does not do for a control client itself (phase 3,
+ * do what tmux does not do for a control client itself (
  * `docs/terminal-mode.md`): the commands of a binding, each its words, and
  * a `display-popup`'s flags.
  *

@@ -1,5 +1,5 @@
 /**
- * One window's signature help (LS11): the core's `SignaturePopup` over the
+ * One window's signature help: the core's `SignaturePopup` over the
  * buffer's language servers and the page's float. Keys are never held for
  * it. An answer that comes after a newer ask, after `close` or from a
  * request the window's text has moved on from is dropped (the newer ask

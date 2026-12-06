@@ -1,9 +1,9 @@
 /**
- * What a `codeView`'s and an inline `diffView`'s gutter and keys need (XT9,
+ * What a `codeView`'s and an inline `diffView`'s gutter and keys need (
  * `docs/editor-extensions.md` "Code in a page"), pure, over the merged
  * lines of `model/lineDiff.ts`. The view's line `n` is `lines[n - 1]`; a
  * part's line on a side (a mark, a thread, the composer) is found by
- * `viewLineOf`. XV1's read-only Vim moves over these lines, and hands an
+ * `viewLineOf`. the read-only Vim moves over these lines, and hands an
  * action the cursor in them with both numbers.
  */
 

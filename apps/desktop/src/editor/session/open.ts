@@ -46,7 +46,7 @@ export function openPath(
   session: Session,
   args: {
     readonly path: string;
-    /** `toolchain`: `path` is a container file's (CW6, `:e container:/…`, a server's answer). */
+    /** `toolchain`: `path` is a container file's (`:e container:/…`, a server's answer). */
     readonly on?: "toolchain";
     readonly window?: WindowId;
     readonly split?: Side;
@@ -122,7 +122,7 @@ export function openPath(
 
 /**
  * Open an extension's page (`show_page`, an Editor extension's `:{Ex}`;
- * XT6): its buffer (one per extension) in a vertical split at the far left,
+ * the page renderer): its buffer (one per extension) in a vertical split at the far left,
  * as FT1's tree is placed; a window of this tab page already showing it is
  * gone to instead.
  */

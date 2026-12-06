@@ -4,7 +4,7 @@
  *
  * A creator finds its agent as the one that appeared since it began, and a
  * profile resolves asynchronously: with two creations in flight each could
- * take the other's agent (a fork read as a task's worker, bound to it). And
+ * take the other's agent (a fork read as a task's member, bound to it). And
  * the agent's launch reads what it is for (`DEVHUB_CONTEXT`) before the
  * agent is in the model — its launch is what puts it there — so that is
  * found here, by the creation running now, never by looking for the agent

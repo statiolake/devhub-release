@@ -234,7 +234,7 @@ export function containerTerminalArgv(input: {
 }
 
 /**
- * The window `terminal.run` opens in a Workspace's container (XT10): `argv`
+ * The window `terminal.run` opens in a Workspace's container: `argv`
  * itself, as the container's user in the Workspace's folder, never through
  * a shell string.
  */

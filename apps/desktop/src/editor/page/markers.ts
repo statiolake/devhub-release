@@ -43,7 +43,7 @@ export class MarkerSync {
 }
 
 /**
- * An extension's decorations (`editor.decorations(ns).set`, XT15) as Monaco
+ * An extension's decorations (`editor.decorations(ns).set`) as Monaco
  * decorations: the range inked in its role's colour (`--devhub-editor-role-*`,
  * the theme's `extensionRoles`), `after` text in the UI font after it. A
  * hover is `K`'s (`ExtensionEditor.hoversAt`): Monaco's mouse hover is off.

@@ -1,7 +1,7 @@
 /**
  * A right area's page (`side.html`), built by Vite from the app's own
  * `vite.config.ts` with only the `side` entry, into the test's own
- * directory, for `extension-host-under-electron.mjs` (XT9: an extension's
+ * directory, for `extension-host-under-electron.mjs` (an extension's
  * side tab drawing a `diffView` with the Editor's Monaco).
  */
 

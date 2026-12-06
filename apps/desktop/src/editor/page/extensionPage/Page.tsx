@@ -1,13 +1,13 @@
 /**
- * An extension's page drawn (XT6): the part's regions top to bottom, from
+ * An extension's page drawn: the part's regions top to bottom, from
  * the model (`model.ts`) its surface keeps (`surface.ts`). The same view in
  * an Editor's `page` window and in a right-area tab. A `list` is drawn here,
  * in Explorer's look (`List.tsx`), a `toolbar` and `empty` in `Toolbar.tsx`,
  * a `form` in `Form.tsx`, a `table` in `Table.tsx`, the display components in
  * `Display.tsx`, a `split` here, a `codeView` and a `diffView` in
- * `CodeView.tsx` and `DiffView.tsx` (XT9: the Editor's Monaco, loaded with
+ * `CodeView.tsx` and `DiffView.tsx` (the Editor's Monaco, loaded with
  * them, so a right area loads Monaco only once it draws one), a `frame` in
- * `Frame.tsx` (XT14: a sandboxed iframe): every component.
+ * `Frame.tsx` (a sandboxed iframe): every component.
  *
  * The keys are not this view's: the surface's listener routes them to the
  * page (`ExtensionPage.key`). A click focuses a row; a double-click

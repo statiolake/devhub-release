@@ -2,11 +2,11 @@
  * The orchestrator's side never waits on its own background work
  * (`docs/orchestrator.md`, "Waiting on background work").
  *
- * The router, a delivery's handler (a fork) and the
+ * The router, a delivery's leader turn (a fork) and the
  * reviewer each run one pass and end it: a pass that started a background
  * shell, a Monitor loop or a background subagent and then sat waiting for
- * it never ends — its task stays 処理中 and the handler slot (saving has
- * one) stays taken. The rule is in the charter and the handlers' messages
+ * it never ends — its task stays 処理中 and the leader turn slot (saving has
+ * one) stays taken. The rule is in the charter and the leader turns' messages
  * (`NO_BACKGROUND_WAIT`); this is DevHub holding it.
  *
  * **How waiting is seen**: off the agent status DevHub already derives from
@@ -24,7 +24,7 @@
  * between, and DevHub sends the session one message (`nudgeMessage`): stop
  * the background work now and end the pass, the work goes to an agent.
  * `BACKGROUND_WAIT_MS` after that nudge, still (or again) in `background`,
- * and DevHub ends the pass itself: a handler is closed as if its turn ended
+ * and DevHub ends the pass itself: a leader turn is closed as if its turn ended
  * (its last message its summary, its slot freed; the loop then reads the
  * task afresh); the
  * router or reviewer has its background tasks stopped and its turn

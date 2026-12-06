@@ -1,5 +1,5 @@
 /**
- * LS9: `=` `gq` `:lsp format` through the fake port, and `gw` left alone.
+ * `=` `gq` `:lsp format` through the fake port, and `gw` left alone.
  */
 
 import { describe, expect, it } from "vitest";

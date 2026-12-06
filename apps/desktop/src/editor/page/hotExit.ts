@@ -1,5 +1,5 @@
 /**
- * The page's half of hot exit (`docs/editor.md` "Hot exit", decision 8):
+ * The page's half of hot exit (`docs/editor.md` "Hot exit"):
  * which buffers main keeps (every modified one, with its text, which buffer
  * it is, the hash of the disk version it was read at and its cursor: a
  * backup each, `hotExitBackup`, sent `backupDelayMs` after it changed), and
@@ -9,7 +9,7 @@
  *
  * - **Placing** (`placeHotExit`): each kept buffer is the session's buffer
  *   of that number when it is the same buffer (kind, path and side: a
- *   container file's `FileRef` is kept whole, CW6), else the session's
+ *   container file's `FileRef` is kept whole), else the session's
  *   buffer of that file, else a new one. Every one is loaded,
  *   shown or not, so the next list sent still has it. Nothing kept is ever
  *   dropped here.

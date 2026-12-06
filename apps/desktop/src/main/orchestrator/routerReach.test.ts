@@ -61,6 +61,7 @@ function pool(options: { start?: () => Promise<string>; summary?: string }) {
 		needsSession: () => undefined,
 		deliver: (_id, text) => {
 			routed.push(text);
+			return {};
 		},
 		setTimer: (_ms, run) => {
 			run();
@@ -113,7 +114,7 @@ describe("what reaches the router with every delivery a fork", () => {
 	it("keeps devhub.init for the router itself", () => {
 		const run = pool({});
 		expect(run.forks.offer(ORCH, delivery({ type: "devhub.init" }))).toBe(
-			false,
+			"router",
 		);
 	});
 

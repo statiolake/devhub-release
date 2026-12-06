@@ -1,6 +1,6 @@
 /**
  * The UI part runner (`docs/editor-extensions.md`, "Hosts and the one RPC";
- * XT4): `out/ui-runner/`, served to its hidden renderer by
+ * the `ui` part runner): `out/ui-runner/`, served to its hidden renderer by
  * `main/extensions/uiRunner.ts` with `UI_RUNNER_CSP` on every response.
  *
  * - `index.html`, which loads `runner.js` (the page, `src/extensionUiRunner/runner.ts`);

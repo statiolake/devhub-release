@@ -1,7 +1,7 @@
 /**
  * `'autocomplete'` (Neovim 0.12's name): typing in insert mode opens the
  * language server's completion menu, as VS Code's quick suggestions do
- * (`docs/editor-extensions.md`, the master's decision 7). On by default;
+ * (`docs/editor-extensions.md`, "Completion: Monaco's widget, spiked"). On by default;
  * `[editor.options] autocomplete = false` keeps Vim's way: nothing opens it
  * by itself, a server's trigger characters included, only `<C-n>` `<C-p>`
  * `<C-x><C-o>` do (`insert/completion.ts`).

@@ -1,5 +1,5 @@
 /**
- * LS8: `gra` through the fake ports.
+ * `gra` through the fake ports.
  */
 
 import { describe, expect, it } from "vitest";

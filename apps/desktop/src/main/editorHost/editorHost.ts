@@ -7,7 +7,7 @@
  *
  * Its files (`files.ts`): read, written and followed on the Workspace's
  * `Runtime`, one `EditorFiles` per page, closed with it; and its container
- * files (CW6, a `FileRef` with `on: "toolchain"`) on a second one, through
+ * files (a `FileRef` with `on: "toolchain"`) on a second one, through
  * the Workspace's container toolchain (`containerFiles`). The page tells
  * which buffers are modified, for a Workspace close's question
  * (`unsaved`).
@@ -64,7 +64,7 @@ export interface EditorWorkspace {
 	/**
 	 * The attached container's name, as a buffer's breadcrumb shows it
 	 * (`api`); absent when none is attached, and container files are then
-	 * refused (CW6).
+	 * refused.
 	 */
 	readonly container?: string;
 }
@@ -92,7 +92,7 @@ export interface EditorHostPorts {
 	readClipboard(): string;
 	/** `[editor.options]`, as the settings have it now. */
 	options(): Readonly<Record<string, boolean | number | string>>;
-	/** The enabled Editor extensions' ex commands (XT5, decision 15): a page defines one `:Name` each. */
+	/** The enabled Editor extensions' ex commands: a page defines one `:Name` each. */
 	extensionCommands(): readonly EditorCommandWire[];
 	/** A question in DevHub's quick pick (the file tree's): the row's index, the text, or -1. */
 	ask(request: QuickPickRequestWire): Promise<number | string>;
@@ -135,7 +135,7 @@ export class EditorHost {
 	private readonly watched = new Set<number>();
 	/**
 	 * Each Editor page's files, by its web contents' id: the machine's, and
-	 * its container files (CW6), read through the toolchain.
+	 * its container files, read through the toolchain.
 	 */
 	private readonly files = new Map<number, PageFiles>();
 	/** Each Editor page's search (`search.ts`), by its web contents' id. */
@@ -451,7 +451,7 @@ export class EditorHost {
 	}
 
 	/**
-	 * `show_page` of an Editor extension (decision 13) to `workspaceId`'s
+	 * `show_page` of an Editor extension to `workspaceId`'s
 	 * Editor pages, once ready. A page not loaded yet is said: the tab was
 	 * just shown, and the chord can be pressed again.
 	 */
@@ -471,7 +471,7 @@ export class EditorHost {
 	}
 
 	/**
-	 * An extension's info or log (the palette, decision 15) in `workspaceId`'s
+	 * An extension's info or log (the palette) in `workspaceId`'s
 	 * Editor pages, once ready.
 	 */
 	showExtension(
@@ -508,7 +508,7 @@ export class EditorHost {
 
 	/**
 	 * The theme or the font changed: tell every Editor page, and every right
-	 * area (an extension page's views wear the Editor's, XT9).
+	 * area (an extension page's views wear the Editor's).
 	 */
 	publishTheme(): void {
 		const wire = this.themeWire();
@@ -765,7 +765,7 @@ export const NO_CONTAINER = "this Workspace has no container";
 
 /**
  * The Workspace's container's toolchain, where its container files are
- * read (CW6): asked for at each look, since a rebuilt container is another
+ * read: asked for at each look, since a rebuilt container is another
  * toolchain, or why there is none. Without a container the toolchain is
  * the machine, and `container:/etc/hosts` is not the machine's
  * `/etc/hosts`: refused.
@@ -784,7 +784,7 @@ export async function containerFiles(
 	return toolchain;
 }
 
-/** Both sides of an Editor page's files (CW6). */
+/** Both sides of an Editor page's files. */
 interface PageFiles {
 	readonly machine: EditorFiles<TreeRuntime>;
 	readonly toolchain: EditorFiles<FilesRuntime>;

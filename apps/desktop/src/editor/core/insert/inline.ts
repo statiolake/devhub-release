@@ -1,5 +1,5 @@
 /**
- * Ghost text in insert mode (CP1, `docs/editor-extensions.md` "Copilot" and
+ * Ghost text in insert mode (`docs/editor-extensions.md` "Copilot" and
  * "Keys that depend on what is shown"): the buffer's servers' inline
  * completions, drawn by the page with Monaco's inline completions
  * (`InsertContext.inline`, `page/inline.ts`).

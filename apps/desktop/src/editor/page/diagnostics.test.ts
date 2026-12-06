@@ -1,5 +1,5 @@
 /**
- * LS2: the diagnostics of a buffer joined from the servers and the
+ * The diagnostics of a buffer joined from the servers and the
  * extensions, and the status bar's counts.
  */
 

@@ -6,6 +6,7 @@ import {
   withPriorities,
 } from "./priority.js";
 import { TASKS_FILE_VERSION, tasksFromJson } from "./tasks.js";
+import { migrateTasksV5 } from "./taskMigration.js";
 
 const open = (id: number, priority?: number) => ({
   id,
@@ -96,10 +97,11 @@ describe("a tasks file's priorities", () => {
     ...more,
   });
 
-  it("migrates the old run-queue list into priorities and drops it", () => {
-    const read = tasksFromJson(
-      file([task(1), task(2), task(3)], { queue: [3, 1] }),
-    );
+  it("migrates the old run-queue list into priorities and drops it, once (version 5 to 6)", () => {
+    const read = migrateTasksV5(
+      file([task(1), task(2), task(3)], { queue: [3, 1], version: 5 }),
+      0,
+    ).file;
     expect(read.tasks.map((one) => one.priority)).toEqual([2, 1, 3]);
     expect(read).not.toHaveProperty("queue");
   });

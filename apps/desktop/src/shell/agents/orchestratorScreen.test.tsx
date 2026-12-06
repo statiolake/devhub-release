@@ -479,18 +479,17 @@ describe("a start waiting on the person's trust answer", () => {
   });
 });
 
-describe("DevHub's alarm about no task, answered", () => {
+describe("an escalation about no task, answered", () => {
   it("sends the answer and clears the field: nothing thrown, no error shown", async () => {
     const { taskId: _taskId, ...alarm } = questionWire({
       id: 40,
-      source: "alarm",
       origin: "devhub",
       kind: "devhub_bug",
       title: "タスクがリンクする 1 枚のカードを GitHub から読めていない",
       question: { markdown: "- 理由: 上限", at: NOW, options: ["リトライ"] },
     });
     void _taskId;
-    mount({ ...BOARD, devhub: [alarm] });
+    mount({ ...BOARD, untasked: [alarm] });
     const field = screen.getByRole("textbox", { name: "Your answer to !40" });
     fireEvent.change(field, { target: { value: "あとで見る" } });
     fireEvent.keyDown(field, { key: "Enter", metaKey: true });
@@ -3625,7 +3624,7 @@ describe("the グラフ tab", () => {
     expect(popover("devhub")).toHaveTextContent("Raised by DevHub");
   });
 
-  it("names DevHub's alarm by what the ledger marks it, its kind once", () => {
+  it("names DevHub's escalation by the condition it was raised on, its kind once", () => {
     motion(true);
     const asking = PLAN.answer[0]!;
     mount({
@@ -3635,7 +3634,6 @@ describe("the グラフ tab", () => {
           ...asking,
           escalations: asking.escalations.map((one) => ({
             ...one,
-            source: "alarm" as const,
             origin: "devhub" as const,
             kind: "devhub_bug" as const,
             subject: "devhub_bug card_read acme/app#5 not-found",
@@ -3957,8 +3955,11 @@ describe("the グラフ tab", () => {
     const instruct = within(foot).getByRole("textbox", {
       name: "Instruction about %1",
     });
-    // What instructing does to the question, said: the answer's draft keeps it.
-    expect(foot).toHaveTextContent("!1 は回答の下書きがあるので残ります");
+    // What instructing does to the question, said: the member runs, so it
+    // is withdrawn, the answer's draft notwithstanding.
+    expect(foot).toHaveTextContent(
+      "指示でメンバーが動き出すので、!1 は取り下げられます",
+    );
     expect(
       within(foot).getByRole("button", { name: "Send instruction about %1" }),
     ).toBeDisabled();

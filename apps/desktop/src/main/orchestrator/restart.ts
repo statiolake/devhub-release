@@ -3,7 +3,7 @@
  * メインリーダーをクリーン再起動, and the palette's commands of the same
  * names (`orchestrator_restart`, `orchestrator_clean_restart`).
  *
- * Both first stop the handlers at work and put their deliveries back in the
+ * Both first stop the leader turns at work and put their deliveries back in the
  * queue (`ForkPool.requeueRunning`): no ladder, no failure, nothing lost and
  * nothing sent twice — each goes again, once, from the restarted
  * orchestrator.
@@ -14,7 +14,7 @@
  * - **Clean restart** asks first, since the conversation is not kept; then
  *   Stop Agent on it and a new one started as the window's Start does
  *   (`startOrchestrator`: `devhub.init` delivered, as on a first start). What
- *   waited for a handler is kept across the gap (`carryAcrossRestart`). The
+ *   waited for a leader turn is kept across the gap (`carryAcrossRestart`). The
  *   plan, tasks, escalations, gates and decision log are DevHub's, not the
  *   session's, and are not touched.
  */
@@ -22,8 +22,8 @@
 export interface OrchestratorRestartPorts {
 	/** The orchestrator agent running now. */
 	readonly agentId: () => string | undefined;
-	/** `OrchestratorService.requeueHandlers`. */
-	readonly requeueHandlers: () => number;
+	/** `OrchestratorService.requeueLeaderTurns`. */
+	readonly requeueLeaderTurns: () => number;
 	/** `OrchestratorService.carryAcrossRestart`. */
 	readonly carryAcrossRestart: () => void;
 	/** The person's yes to discarding the conversation. */
@@ -64,12 +64,12 @@ export async function restartOrchestrator(
 	const was = ports.agentId();
 	if (was === undefined) throw new NoOrchestratorToRestart();
 	if (!clean) {
-		const requeued = ports.requeueHandlers();
+		const requeued = ports.requeueLeaderTurns();
 		await ports.restartSession(was);
 		return { kind: "restarted", agentId: was, requeued };
 	}
 	if (!(await ports.confirmClean())) return { kind: "declined" };
-	const requeued = ports.requeueHandlers();
+	const requeued = ports.requeueLeaderTurns();
 	ports.carryAcrossRestart();
 	await ports.stop(was);
 	const agentId = await ports.start();

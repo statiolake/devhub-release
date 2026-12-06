@@ -1,6 +1,6 @@
 /**
  * The UI part runner (`docs/editor-extensions.md`, "Hosts and the one RPC";
- * XT4): main's side. The broker asks for a `ui` part (`part/runUi`); main
+ * the `ui` part runner): main's side. The broker asks for a `ui` part (`part/runUi`); main
  * reads the part's bundle on this Mac, hands it and the part's port to the
  * runner's page, and only then connects the port's other end to the UI host
  * as that part (`HostPeer` `uiPart`, `hosts.ts`).

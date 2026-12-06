@@ -619,9 +619,9 @@ describe("devhub --tell link", () => {
 		});
 	});
 
-	it("takes --replaces on escalation new: the escalation it is merged with", () => {
+	it("refuses --replaces on escalation new, saying it is gone and what replaces it", () => {
 		expect(
-			told(
+			parseTellArguments([
 				"escalation",
 				"new",
 				"--kind",
@@ -634,12 +634,12 @@ describe("devhub --tell link", () => {
 				"b",
 				"--replaces",
 				"esc=4",
-			),
+			]),
 		).toMatchObject({
-			verb: "escalation-new",
-			kind: "blocked_by_mechanism",
-			task: 2,
-			replaces: 4,
+			kind: "invalid",
+			message: expect.stringMatching(
+				/^--replaces is gone: .*escalation edit <id>.*escalation reraise <id>/u,
+			),
 		});
 	});
 
@@ -750,7 +750,7 @@ describe("devhub --tell task", () => {
 			agent: "c3d4",
 		});
 		expect(refusal("escalation", "edit", "4")).toMatch(
-			/^escalation edit takes --agent <id>/u,
+			/^escalation edit takes --title <t> and\/or --body <text>\|- \(your draft.*or --agent <id>/u,
 		);
 		// The forks: listed, and dropped — the person's words only by key.
 		expect(told("orchestrator", "forks", "--json")).toEqual({

@@ -198,14 +198,22 @@ describe("REST's change detection", () => {
 
 	it("keeps what GraphQL's reading does not say: a pull request in conflict, and the newest mention or review request", async () => {
 		const one = watch();
+		// Nothing read before the first round: not read, not false.
+		expect(one.freshness.signals("acme/app", 9)).toEqual({});
 		one.world.bodies["/repos/acme/app/pulls/9"]!.body = {
 			head: { sha: "abc" },
 			mergeable_state: "dirty",
 		};
 		one.freshness.start();
 		await one.time.advance(0);
-		expect(one.freshness.signals("acme/app", 9)).toEqual({ conflict: true });
-		expect(one.freshness.signals("Acme/App", 5)).toEqual({});
+		// Read: in conflict; the notifications read (the baseline), none asks.
+		expect(one.freshness.signals("acme/app", 9)).toEqual({
+			conflict: true,
+			asked: null,
+		});
+		expect(one.freshness.signals("Acme/App", 5)).toEqual({ asked: null });
+		// An item REST never read: neither, not read is not false.
+		expect(one.freshness.signals("acme/app", 77)).toEqual({ asked: null });
 		// A notification after the baseline that mentions the viewer.
 		const notes = one.world.bodies["/notifications"]!;
 		notes.v = 2;
@@ -225,7 +233,10 @@ describe("REST's change detection", () => {
 		expect(one.freshness.signals("acme/app", 5)).toEqual({
 			asked: { reason: "mention", at: "2026-11-05T00:01:00Z" },
 		});
-		expect(one.freshness.signals("acme/app", 9)).toEqual({});
+		expect(one.freshness.signals("acme/app", 9)).toEqual({
+			conflict: false,
+			asked: null,
+		});
 	});
 
 	it("reads an item again when its own REST answer moves, without a pass", async () => {
@@ -385,7 +396,7 @@ describe("REST's change detection", () => {
 			rest: one.rest,
 			token: () => Promise.resolve({ token: "t" }),
 			tracked: () => many,
-			boards: () => [],
+			boards: () => ["acme/7"],
 			refresh: () => Promise.resolve(),
 			wake: () => undefined,
 			setTimer: (ms, run) => {
@@ -396,10 +407,41 @@ describe("REST's change detection", () => {
 		});
 		freshness.start();
 		await one.time.advance(0);
-		// 3 pages of the assigned items, notifications, 100 Issues.
+		// 3 pages of the assigned items, 5 of the Project's cards,
+		// notifications, 100 Issues.
 		expect(delays.at(-1)).toBe(
-			Math.ceil(((3 + 1 + 100) * 60_000) / REQUESTS_PER_MINUTE),
+			Math.ceil(((3 + 5 + 1 + 100) * 60_000) / REQUESTS_PER_MINUTE),
 		);
+	});
+
+	it("lists no items assigned to me with no Project registered: nothing is searched, so their membership wakes nothing", async () => {
+		const one = watch();
+		let wakes = 0;
+		const freshness = new GitHubFreshness({
+			rest: one.rest,
+			token: () => Promise.resolve({ token: "t" }),
+			tracked: () => [ISSUE],
+			boards: () => [],
+			refresh: () => Promise.resolve(),
+			wake: () => {
+				wakes += 1;
+			},
+			setTimer: (ms, run) => one.time.setTimer(ms, run),
+			now: () => one.time.state.now,
+		});
+		freshness.start();
+		await one.time.advance(0);
+		one.world.bodies["/issues?filter=assigned"] = {
+			v: 2,
+			body: [{ html_url: ISSUE.url }],
+		};
+		await one.time.advance(FRESH_MS);
+		expect(
+			one.rest.asked.filter((path) => path.startsWith("/issues?")),
+		).toEqual([]);
+		expect(one.rest.asked).toContain("/repos/acme/app/issues/5");
+		expect(wakes).toBe(0);
+		expect(freshness.quiet(START)).toBe(true);
 	});
 
 	it("names a notification's subject by repository and number", () => {

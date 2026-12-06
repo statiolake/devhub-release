@@ -1,5 +1,5 @@
 /**
- * A page's `table` (XT8): columns and rows in the UI font, the heading row
+ * A page's `table`: columns and rows in the UI font, the heading row
  * sticky, a sortable column's heading pressed to sort (the person's sort,
  * `tableModel.ts`), the focused row the accent as a list's. The column the sort
  * keys work on is marked in the heading while the table has the keys.

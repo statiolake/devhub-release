@@ -217,7 +217,7 @@ export class Pickers {
     this.cancelSearch();
     const here = currentBuffer(this.controller.session);
     if (here.on === "toolchain") {
-      // The picker's rows open machine paths (left by CW6).
+      // The picker's rows open machine paths.
       this.controller.say(
         "E: the symbols of a container file are not listed yet",
         true,

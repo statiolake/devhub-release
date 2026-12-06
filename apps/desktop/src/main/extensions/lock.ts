@@ -18,7 +18,7 @@ export interface LockEntry {
 	readonly sha256: string;
 	/**
 	 * The capabilities approved for this version, by part role. Absent until
-	 * the approval question is answered (`approval.ts`, XT3, calls
+	 * the approval question is answered (`approval.ts`, calls
 	 * `recordApproval`).
 	 */
 	readonly approved?: Readonly<Record<string, readonly string[]>>;

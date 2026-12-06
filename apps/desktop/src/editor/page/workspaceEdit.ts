@@ -1,5 +1,5 @@
 /**
- * The edit applier (LS6, `docs/editor-extensions.md` "The edit applier"):
+ * The edit applier (`docs/editor-extensions.md` "The edit applier"):
  * a language server's `WorkspaceEdit` (a rename's, a code action's,
  * `workspace/applyEdit`) carried out on the page's buffers and the
  * Workspace's files.
@@ -25,7 +25,7 @@
  *   `ignoreIfNotExists` skip the operation; a delete without `recursive` of
  *   a folder with entries is refused.
  * - **A container file** (`on: "toolchain"`) refuses the whole edit: the
- *   Editor cannot open one yet (CW6).
+ *   Editor cannot open one yet.
  */
 
 import type { EditorListingWire, EditorPathDoneWire } from "../../ipc/contract";

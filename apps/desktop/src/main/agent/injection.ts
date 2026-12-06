@@ -147,13 +147,15 @@ export interface AgentInjectionIntent {
  *   what became of it: there is no conversation to account for it.
  * - `failed`: never delivered — cancelled, or the Agent ended first.
  */
-export type DeliveryResult =
-	| { readonly kind: "written" }
-	| { readonly kind: "terminal" }
-	| { readonly kind: "failed" };
+export type DeliveryResult = Delivered | { readonly kind: "failed" };
 
-/** Where a delivery went: into a conversation, or a terminal's prompt. */
-export type Delivered = "written" | "terminal";
+/**
+ * Where a delivery went: into a conversation, with the conversation's
+ * `written` after it (`WriteReceipt`), or a terminal's prompt.
+ */
+export type Delivered =
+	| { readonly kind: "written"; readonly written: number }
+	| { readonly kind: "terminal" };
 
 /** What `due` hands the caller to send. */
 export interface DueInjection {
@@ -180,6 +182,26 @@ interface Entry {
 	 * to choose whether its own failure is the kind that lingers.
 	 */
 	lastResult: AgentInjectionResult | undefined;
+	/**
+	 * Since when something has waited here while the Agent sat at its
+	 * prompt (`due`), through failed sends: a send that went, the Agent at
+	 * work, or nothing queued ends it. Not `idleSince`, which a failed send
+	 * starts again.
+	 */
+	waitingSince: number | undefined;
+	/** The conversation's `written` after the last words written here (their receipt). */
+	taken: number | undefined;
+}
+
+/**
+ * What the round read of a GUI Agent's conversation, with its status
+ * (`ConversationFacts`): how many lines it has folded, whether a message
+ * written waits untaken, and since when one has waited silent.
+ */
+export interface ConversationNow {
+	readonly written: number;
+	readonly sending: boolean;
+	readonly silentSince?: number;
 }
 
 export class AgentInjectionQueue {
@@ -301,8 +323,11 @@ export class AgentInjectionQueue {
 			// Agent has to be *continuously* idle, not idle as often as not.
 			entry.idleSince = undefined;
 			entry.idleReadings = 0;
+			entry.waitingSince = undefined;
 			return undefined;
 		}
+		entry.waitingSince =
+			first?.state === "confirmed" ? (entry.waitingSince ?? now) : undefined;
 		entry.idleSince ??= now;
 		entry.idleReadings += 1;
 		if (entry.idleReadings < IDLE_READINGS_BEFORE_SEND) return undefined;
@@ -323,6 +348,8 @@ export class AgentInjectionQueue {
 		if (entry === undefined) return;
 		const sent = entry.intents.shift();
 		entry.lastResult = { kind: "sent" };
+		entry.waitingSince = undefined;
+		if (how.kind === "written") entry.taken = how.written;
 		if (sent !== undefined) settle(sent, how);
 		// The next text does not follow immediately: the Agent has just been
 		// given something to do, so it has to be seen idle again on its own,
@@ -346,20 +373,47 @@ export class AgentInjectionQueue {
 		entry.idleReadings = 0;
 	}
 
-	/** What this Agent's queue is doing, for the row to show. */
-	state(agentId: string, status: AgentStatus): AgentInjection {
+	/**
+	 * What this Agent's queue is doing, for the row to show, with what the
+	 * round read of its conversation (`conversation`, a GUI Agent's): words
+	 * are in flight (`inFlight`) from the write until the conversation's
+	 * turn takes them — written past what its facts have folded (the round
+	 * read them before it wrote), or folded and still sending. One fact, read
+	 * off the reading the status came from: never a status made up after a
+	 * send.
+	 */
+	state(
+		agentId: string,
+		status: AgentStatus,
+		conversation?: ConversationNow,
+	): AgentInjection {
 		const entry = this.#entries.get(agentId);
-		if (entry === undefined) return NO_INJECTION;
-		const head = entry.intents[0];
+		const head = entry?.intents[0];
+		const queue: AgentInjection =
+			entry === undefined
+				? NO_INJECTION
+				: {
+						queued: entry.intents.length,
+						waitingFor:
+							head === undefined
+								? "nothing_queued"
+								: head.state === "pending-review"
+									? "awaiting_review"
+									: waitFor(status),
+						lastResult: entry.lastResult,
+					};
+		if (conversation === undefined)
+			return entry?.waitingSince === undefined
+				? queue
+				: { ...queue, silentSince: entry.waitingSince };
+		const silentSince = earlier(entry?.waitingSince, conversation.silentSince);
+		const inFlight =
+			conversation.sending || (entry?.taken ?? 0) > conversation.written;
 		return {
-			queued: entry.intents.length,
-			waitingFor:
-				head === undefined
-					? "nothing_queued"
-					: head.state === "pending-review"
-						? "awaiting_review"
-						: waitFor(status),
-			lastResult: entry.lastResult,
+			...queue,
+			written: conversation.written,
+			...(silentSince === undefined ? {} : { silentSince }),
+			...(inFlight ? { inFlight: true as const } : {}),
 		};
 	}
 
@@ -386,6 +440,8 @@ export class AgentInjectionQueue {
 			idleSince: undefined,
 			idleReadings: 0,
 			lastResult: undefined,
+			waitingSince: undefined,
+			taken: undefined,
 		};
 		this.#entries.set(agentId, created);
 		return created;
@@ -398,7 +454,7 @@ function settle(
 	how: Delivered | undefined,
 ): void {
 	intent.settled?.(how !== undefined);
-	intent.delivered?.({ kind: how ?? "failed" });
+	intent.delivered?.(how ?? { kind: "failed" });
 }
 
 function waitFor(status: AgentStatus): AgentInjectionWait {
@@ -415,14 +471,9 @@ function waitFor(status: AgentStatus): AgentInjectionWait {
 	}
 }
 
-/**
- * The status a round reports for an Agent it read as `status` and then
- * sent its words (`sent`): at them — `working` — not the idle prompt it
- * was read at before the send. The next round reads what it is.
- */
-export function statusAfterSend(
-	status: AgentStatus,
-	sent: boolean,
-): AgentStatus {
-	return sent ? "working" : status;
+function earlier(
+	a: number | undefined,
+	b: number | undefined,
+): number | undefined {
+	return a === undefined ? b : b === undefined ? a : Math.min(a, b);
 }

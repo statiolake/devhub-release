@@ -72,12 +72,6 @@ export interface AgentAdapter {
 		machine: RuntimeId,
 		agentId?: AgentId,
 	): Promise<AgentReconciliationResult>;
-	/**
-	 * Since when a message written to a GUI Agent has waited untaken and
-	 * silent (`ConversationFacts.silentSince`); undefined while none does,
-	 * for a terminal Agent, or one not read yet.
-	 */
-	conversationSilentSince(agentId: AgentId): number | undefined;
 	/** Close every Agent belonging to a workspace. Resolves when they are gone. */
 	closeWorkspaceAgents(workspaceId: WorkspaceId): Promise<void>;
 	/**

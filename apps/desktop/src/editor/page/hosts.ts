@@ -1,6 +1,6 @@
 /**
  * The Editor page's half of the extension hosts' mesh
- * (`docs/editor-extensions.md`, "Hosts and the one RPC"; X4).
+ * (`docs/editor-extensions.md`, "Hosts and the one RPC").
  *
  * - **Ends.** Each of the page's ports, to the UI host or to one of its
  *   Workspace's hosts (by its roles), comes with a generation; a newer one
@@ -140,12 +140,12 @@ export interface PageHostsOptions {
   changed(): void;
   /** Milliseconds a request may wait at most (the core's deadlines are shorter). */
   readonly requestTimeoutMs?: number;
-  /** Each new end to the UI host, for the extension pages' messages (XT6). */
+  /** Each new end to the UI host, for the extension pages' messages. */
   ui(rpc: RpcPeer): void;
-  /** What a server asks of the client, carried out by the page (LS1). */
+  /** What a server asks of the client, carried out by the page. */
   readonly servers: PageServerPorts;
   /**
-   * Buffer `doc` changed, now at `version` (`editor.onDidChange`, XT15):
+   * Buffer `doc` changed, now at `version` (`editor.onDidChange`):
    * every change with its range, a whole text's the old text's extent.
    */
   documentChanged?(
@@ -164,7 +164,7 @@ export interface PageServerPorts {
   ask(ask: LspAsk): Promise<number | null>;
   /** `window/showDocument`: whether it was shown. */
   showDocument(show: LspShowDocument): Promise<boolean>;
-  /** `workspace/applyEdit`: the edit applier (LS6). */
+  /** `workspace/applyEdit`: the edit applier. */
   applyEdit(edit: LspApplyEdit): Promise<LspApplied>;
 }
 
@@ -172,7 +172,7 @@ export interface PageServerPorts {
  * How the answers of several servers are one: `concat`, every server's in
  * order; `hover`, the texts one after another; `completion`, every item,
  * incomplete if any is; `inline`, every ghost text item, each naming its
- * server (CP1); `first`, only the first server is asked (two
+ * server; `first`, only the first server is asked (two
  * formatters, two renames or two outlines are not one).
  */
 export const MERGE: Readonly<
@@ -245,7 +245,7 @@ export interface ServerStatus {
   readonly message?: string;
   /** Its work in progress, the newest: `indexing 40%`. */
   readonly progress?: string;
-  /** What its part says of it (`languages.setStatus`, CP2): `Not signed in`. */
+  /** What its part says of it (`languages.setStatus`): `Not signed in`. */
   readonly status?: LspServerInfo["status"];
   /** `the UI host`, `the machine+toolchain host`. */
   readonly host: string;
@@ -466,7 +466,7 @@ export class PageHosts {
 
   /**
    * An inline completion item of `server`'s was shown or partly accepted
-   * (CP1): to the host that runs `server` for `doc` (`lsp/inline`), whose
+   *: to the host that runs `server` for `doc` (`lsp/inline`), whose
    * parts may tell the server. One no host serves now is dropped: the
    * host went with its items.
    */
@@ -495,7 +495,7 @@ export class PageHosts {
     return sortDiagnostics(all);
   }
 
-  // ---- :lsp (LS1) --------------------------------------------------------------------
+  // ---- :lsp --------------------------------------------------------------------
 
   /** `:lsp info`: every host's servers, by the host's name (`ui`, `machine+toolchain`). */
   async info(): Promise<readonly { host: string; info: LspInfo }[]> {
@@ -738,7 +738,7 @@ export class PageHosts {
   }
 
   #wants(connection: Connection, doc: HostDocument): boolean {
-    // A container file (CW6) is the toolchain's alone: a host on the
+    // A container file is the toolchain's alone: a host on the
     // machine would read its path as the machine's.
     if (
       doc.file.on === "toolchain" &&

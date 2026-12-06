@@ -1,7 +1,7 @@
 /**
  * The Editor's theme and font worn by a page that draws Monaco: the Editor
  * page, and a right area drawing an extension's `codeView` or `diffView`
- * (XT9, `docs/editor-extensions.md` "Code in a page"). Main tells both the
+ * (`docs/editor-extensions.md` "Code in a page"). Main tells both the
  * same `EditorThemeWire` (`getEditorTheme`, `editorThemeChanged`); this
  * defines it as Monaco's theme (one per page: Monaco's theme is global), sets
  * the colours DevHub draws over Monaco on the page's root, and keeps the font

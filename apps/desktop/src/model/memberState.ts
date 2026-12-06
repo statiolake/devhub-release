@@ -71,7 +71,7 @@ export interface MemberFacts {
     | "live"
     | "unfollowed"
     | "resumable"
-    | "unread"
+    | "sessionsNotRead"
     | "none";
   /** Every open GUI agent a record of the task names (not only its member). */
   readonly agents: readonly MemberAgent[];
@@ -96,7 +96,7 @@ export interface MemberState {
    * the person (a permission prompt, or a question while not off),
    * `queued` (a question asked while off: the owner's decision), `idle`.
    * A terminal comes before all; work comes before waiting on the person
-   * (an agent that asks is not itself working, F21; another agent of the
+   * (an agent that asks is not itself working; another agent of the
    * task may be).
    */
   readonly kind: "stuck" | "working" | "waiting" | "queued" | "idle";
@@ -121,7 +121,7 @@ export function waitsOnPerson(agent: MemberAgent): boolean {
 /**
  * An agent at work, as `is_working()` counts it: a turn running (or words
  * on their way to it), not stopping, not an upkeep turn, not stopped on
- * its CLI's prompt or question — even with words queued behind it (F21).
+ * its CLI's prompt or question — even with words queued behind it.
  * Background tasks alone (a dev server left running) are not work. The one
  * per-agent definition: the illegal-waiting watch judges the same turns.
  */
@@ -131,6 +131,31 @@ export function agentWorks(agent: MemberAgent): boolean {
     !agent.stopping &&
     agent.maintenance !== true &&
     !waitsOnPerson(agent)
+  );
+}
+
+/**
+ * An agent running, as an escalation on its task reads it
+ * (docs/orchestrator.md, "An escalation and a running member"): a turn of
+ * work (`agentWorks`; words merely queued are not one yet), not silent on
+ * DevHub's words (a turn stuck so is the person's to see, `member_silent`).
+ */
+export function agentRuns(
+  agent: MemberAgent & { readonly silentSince?: number },
+): boolean {
+  return (
+    agentWorks({ ...agent, sending: false }) && agent.silentSince === undefined
+  );
+}
+
+/**
+ * An agent stopped, as a draft escalation it raised reads it: no turn of
+ * work, no words on their way to it, not on its CLI's prompt or question
+ * (waiting on the person is not stopping), and read (`unknown`: not yet).
+ */
+export function agentStopped(agent: MemberAgent): boolean {
+  return (
+    !agentWorks(agent) && !waitsOnPerson(agent) && agent.status !== "unknown"
   );
 }
 

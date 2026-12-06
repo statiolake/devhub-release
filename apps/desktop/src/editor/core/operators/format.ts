@@ -12,7 +12,7 @@
  * `gq` leaves the cursor on the first non-blank of the last formatted line;
  * `gw` keeps it on the same text (the same word, and the same place in it).
  * `gq` is a language server's range formatter when one provides it
- * (`formatting.ts`, LS9, `docs/editor-extensions.md` "Features, keys and how
+ * (`formatting.ts`, `docs/editor-extensions.md` "Features, keys and how
  * each is drawn"); `gw` never is (`:help gw`: 'formatprg' and 'formatexpr'
  * are not used by it).
  */

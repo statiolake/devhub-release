@@ -1,5 +1,5 @@
 /**
- * A right area's extension tabs (`page.placement: "side"`, XT6): each side
+ * A right area's extension tabs (`page.placement: "side"`): each side
  * page of the configured extensions (`SideWire.pages`) is a tab after
  * DevHub's, with its title, its badge (`page.setBadge`) and its `Cmd+Q`
  * chord (main binds it, `main/shell/chords.ts`). The pages are drawn here,
@@ -10,7 +10,7 @@
  *
  * Keys: the page's, all of them but `Cmd+Q` chords (main's) — there is no
  * Editor around it, so `CTRL-W`, `:` and `q` are free for its actions.
- * They are taken in the capture phase, so a view's Monaco (XT9), which a
+ * They are taken in the capture phase, so a view's Monaco, which a
  * click focuses, never hears one; a `PAGE_INPUT` field keeps its own.
  */
 
@@ -39,10 +39,10 @@ export function sideSurface(): PageSurface {
   const made = new PageSurface({ placement: "side" });
   made.ask = (request) => devhub().askPage(request);
   made.writeClipboard = (text) => devhub().writeClipboard(text);
-  // Web frames (XT14): main asks the area for their files.
+  // Web frames: main asks the area for their files.
   made.useFrames(devhub().frames);
   // The Editor's theme and font, which a page's `codeView` and `diffView`
-  // wear (XT9): Monaco is loaded with it, only once an area has a side page.
+  // wear: Monaco is loaded with it, only once an area has a side page.
   devhub().onEditorTheme((wire) => {
     void import("../../editor/monaco/theme").then(({ wearEditorTheme }) => {
       wearEditorTheme(wire, document);

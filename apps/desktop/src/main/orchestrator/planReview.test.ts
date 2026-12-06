@@ -52,9 +52,10 @@ describe("the plan review's schedule", () => {
 					name: "orchestrator",
 					workspaceId: "w",
 					workspaceLabel: "w",
-					// At its turns throughout: what it is sent is its, never late
-					// (a router never seen at work is a DevHub bug).
-					status: "working",
+					// At rest, taking what it is sent at once: each turn it
+					// carries is over at the next reading, so one review never
+					// waits behind the last (one turn per subject).
+					status: "idle",
 					stopping: false,
 					presentation: "gui",
 				},
@@ -70,6 +71,7 @@ describe("the plan review's schedule", () => {
 			startProblem: () => undefined,
 			deliver: (_agent, text) => {
 				sent.push(text);
+				return {};
 			},
 			publish: () => undefined,
 			now: () => clock.now,
@@ -101,7 +103,11 @@ describe("the plan review's schedule", () => {
 			expect(reviews()).toHaveLength(0);
 			later(1);
 			expect(reviews()).toHaveLength(1);
-			expect(run.lastReviewAt).toBeDefined();
+			// Kept once its turn is over (the next reading): its time, when
+			// it was asked.
+			expect(run.lastReviewAt).toBeUndefined();
+			later(0);
+			expect(run.lastReviewAt).toBe(clock.now);
 			// Nothing moved since: the next ones are skipped.
 			for (let step = 0; step < 3; step++) later(every);
 			expect(reviews()).toHaveLength(1);
@@ -142,6 +148,8 @@ describe("the plan review's schedule", () => {
 		const first = service("full");
 		first.later(30 * MINUTE);
 		expect(first.reviews()).toHaveLength(1);
+		// Its turn over (the next reading): its time kept.
+		first.later(0);
 		const reviewedAt = first.store.reviewedAt;
 		expect(reviewedAt).toBe(first.clock.now);
 		// The next launch, an orchestrator restored (no init): not due again
@@ -213,6 +221,7 @@ describe("external gates: gate.check", () => {
 				startProblem: () => undefined,
 				deliver: (_agent, text) => {
 					sent.push(text);
+					return {};
 				},
 				publish: () => undefined,
 				now: () => clock.now,
@@ -234,7 +243,6 @@ describe("external gates: gate.check", () => {
 			const later = (ms: number) => {
 				clock.now += ms;
 				run.observe();
-				run.events.flush();
 			};
 			const checks = () => sent.filter((text) => text.includes("[gate.check]"));
 			later(17 * MINUTE);
@@ -293,6 +301,7 @@ describe("the person's requests", () => {
 			startProblem: () => undefined,
 			deliver: (_agent, text) => {
 				sent.push(text);
+				return {};
 			},
 			publish: () => undefined,
 			now: () => 5_000,
@@ -311,6 +320,10 @@ describe("the person's requests", () => {
 		expect(sent).toEqual([
 			`%${String(made.id)} マスターからの依頼 (この依頼からタスクを作りました。devhub --tell task edit ${String(made.id)} で題名を整え、エージェントの割り当てで進めてください。Issue のある仕事なら、その Issue のタスクを作り直す (task new --issue)。既存のタスクへの指示として統合できるなら、そのエージェントに伝えたうえでこのタスクはすぐ完了にしてよい):\n請求書 CSV の文字化けを直す\n\n取引先から報告あり`,
 		]);
+		// Taken (`sentAt`) once the turn that carried it is over: here the
+		// main leader's, over at the next reading.
+		expect(run.wire().inProgress[0]?.request?.sentAt).toBeUndefined();
+		run.observe();
 		expect(run.wire().inProgress).toEqual([
 			expect.objectContaining({
 				id: made.id,
@@ -328,7 +341,9 @@ describe("the person's requests", () => {
 		const { run, sent } = service("off");
 		run.request("ログを調べる");
 		expect(sent.some((text) => text.includes("ログを調べる"))).toBe(true);
-		expect(run.wire().inProgress[0]?.request?.sentAt).toBe(5_000);
+		const made = run.wire().inProgress[0]!;
+		run.observe();
+		expect(run.task(made.id)?.request?.sentAt).toBe(5_000);
 	});
 
 	it("sent with no orchestrator running, waits for one, and goes once it starts", () => {
@@ -355,6 +370,7 @@ describe("the person's requests", () => {
 			startProblem: () => undefined,
 			deliver: (_agent, text) => {
 				sent.push(text);
+				return {};
 			},
 			publish: () => undefined,
 			now: () => 5_000,
@@ -364,13 +380,15 @@ describe("the person's requests", () => {
 		expect(sent).toHaveLength(0);
 		assigned = true;
 		run.assign("orch");
-		expect(sent.filter((text) => text.includes("まだ誰もいない"))).toHaveLength(
-			1,
-		);
+		// The request's words (a notice about its task names it too).
+		const request = () =>
+			sent.filter(
+				(text) =>
+					text.includes("まだ誰もいない") && !text.startsWith("[task.notice]"),
+			);
+		expect(request()).toHaveLength(1);
 		// Seen again on the next projection: not sent twice.
 		run.observe();
-		expect(sent.filter((text) => text.includes("まだ誰もいない"))).toHaveLength(
-			1,
-		);
+		expect(request()).toHaveLength(1);
 	});
 });

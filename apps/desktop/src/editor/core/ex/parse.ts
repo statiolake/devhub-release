@@ -279,7 +279,7 @@ export function parseExCommand(
   while (r.i < line.length && (BLANK.test(line[r.i]) || line[r.i] === ":")) {
     r.i++;
   }
-  // The command modifier `:machine` (`container-workspaces.md`, decision 1).
+  // The command modifier `:machine` (`container-workspaces.md`).
   let machine = false;
   while (MACHINE.test(line.slice(r.i))) {
     machine = true;

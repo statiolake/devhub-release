@@ -22,14 +22,14 @@
 // - formatting and range formatting answer one edit that inserts
 //   `fmt tabSize=<n> insertSpaces=<b>` and the range's first line (0 for
 //   the whole document) as a first line: what the client sent is visible;
-// - a part's own messages (decision 14): `fake/echo` answers
+// - a part's own messages: `fake/echo` answers
 //   `{ echo: params }`; `fake/ping` is answered by the notification
 //   `fake/pong` with its params, then the request `fake/ask` with them,
 //   whose answer it says in `fake/answered`;
 // - an inline completion answers `42; // v<version> tab <tabSize>`, with
-//   the command `fake.accepted` (CP1);
+//   the command `fake.accepted`;
 // - with FAKE_FOLDERS=1 in its environment it takes
-//   `workspace/didChangeWorkspaceFolders` (LS14).
+//   `workspace/didChangeWorkspaceFolders`.
 import { Buffer } from "node:buffer";
 import { appendFileSync } from "node:fs";
 import process from "node:process";

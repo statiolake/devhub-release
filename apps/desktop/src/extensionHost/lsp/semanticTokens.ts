@@ -1,6 +1,6 @@
 /**
  * Semantic tokens between a server and the page, compactly
- * (`docs/editor-extensions.md`, "As built (LS12)").
+ * (`docs/editor-extensions.md`, "Floats").
  *
  * A server's tokens are re-encoded into DevHub's legend (`semanticTokensOf`,
  * dropping types the legend lacks and rewriting the next token's deltas), so

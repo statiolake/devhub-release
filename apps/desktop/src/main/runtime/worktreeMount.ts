@@ -1,6 +1,6 @@
 /**
  * What a git worktree needs from its dev container to still be a repository
- * (`docs/container-workspaces.md`: restored from `e9f5c8d6^` for CW7).
+ * (`docs/container-workspaces.md`: restored from `e9f5c8d6^`).
  *
  * Git itself runs on the machine (the Workspace's runtime), so DevHub's own
  * git never needs this. A toolchain that runs git does: a build script that

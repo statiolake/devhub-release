@@ -1,5 +1,5 @@
 /**
- * Async results in the engine (X2, `docs/editor-extensions.md` "Async
+ * Async results in the engine (`docs/editor-extensions.md` "Async
  * results"): `ChangeContext.awaitResult` and `MotionResult.defer`, through
  * stand-ins for the entries the LSP tasks write (`=` with a formatter, `gd`
  * with a definition provider, `:lsp format`), each waiting for a

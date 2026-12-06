@@ -35,23 +35,49 @@ import {
   checkLinks,
   ESCALATION_KINDS,
   isRecord,
+  latestAgentOf,
+  PROCEED_YES,
   type Escalation,
   checkOptions,
+  escalationFrom,
+  TITLE_LIMIT,
 } from "./escalations.js";
 import {
+  answerFrom,
+  latestMoment,
   tasksFromJson,
-  unreadStandings,
+  unparsedStandings,
+  withDirectTalk,
+  withGateMet,
+  withoutEmptyGates,
+  type EscalationAnswer,
   type Task,
   type TaskAgent,
   type TasksFile,
 } from "./tasks.js";
+import { withPriorities } from "./priority.js";
+import {
+  STANDING_KINDS,
+  isStandingKind,
+  unsettledNotice,
+  withOneOffs,
+  type StandingKind,
+} from "./standing.js";
+import { parseSubject } from "./subject.js";
 import {
   conditionFrom,
+  OLD_ITEM_KINDS,
   itemRef as gateItemRef,
   type GateCondition,
   type Satisfier,
 } from "./gateConditions.js";
-import type { Gate, NodeRef, PlanEdge } from "./plan.js";
+import {
+  edgeFrom,
+  gateFrom,
+  type Gate,
+  type NodeRef,
+  type PlanEdge,
+} from "./plan.js";
 import { withOneIssuePerTask } from "./oneIssuePerTask.js";
 
 /**
@@ -552,13 +578,20 @@ export function migrateTasksV1(
   readonly file: TasksFile;
   readonly gates: number;
   readonly edges: number;
-  /** The stored rows of the ledger that do not read (`unreadStandings`). */
-  readonly unread: readonly string[];
+  /** The stored rows of the ledger that do not parse (`unparsedStandings`). */
+  readonly unparsed: readonly string[];
+  /** What version 5 to 6 converted that was not as kept (`migrateTasksV5`). */
+  readonly said: readonly string[];
 } {
+  // Not a file at all: refused as one, by the reader.
   if (!isRecord(value))
-    return { file: tasksFromJson(value), gates: 0, edges: 0, unread: [] };
-  const converted = (raw: Record<string, unknown>): TasksFile =>
-    withOneIssuePerTask(raw, tasksFromJson(raw), now).file;
+    return {
+      file: tasksFromJson(value),
+      gates: 0,
+      edges: 0,
+      unparsed: [],
+      said: [],
+    };
   const raw = list(value["tasks"]).filter(isRecord);
   const ids = new Set(
     raw.flatMap((one) =>
@@ -567,6 +600,8 @@ export function migrateTasksV1(
   );
   const gates: Gate[] = [];
   const edges: PlanEdge[] = [];
+  /** What it left out that did not read: said with version 5 to 6's. */
+  const said: string[] = [];
   const linking = (item: string, self: number) =>
     raw.find(
       (one) =>
@@ -603,8 +638,18 @@ export function migrateTasksV1(
         edges.push(edge);
         continue;
       }
-      const read = conditionFrom(condition);
+      // A one-outcome kind is `changed:` now, as version 5 to 6 has it.
+      const read = conditionFrom(
+        isRecord(condition) &&
+          (OLD_ITEM_KINDS as readonly unknown[]).includes(condition["kind"])
+          ? { kind: "changed", item: condition["item"] }
+          : condition,
+      );
       if (read !== undefined) conditions.push(read);
+      else
+        said.push(
+          `%${String(id)}'s wait condition that did not read was left out: ${JSON.stringify(condition)}.`,
+        );
     }
     const at = num(checkAt);
     if (at !== undefined) conditions.push({ kind: "time", at });
@@ -648,8 +693,8 @@ export function migrateTasksV1(
     });
     return { ...rest, rev: 1 };
   });
-  // Then version 2 to 3 to 4 to 5, on what this made: its tasks' notices
-  // and events become the ledger's rows.
+  // Then version 2 to 3 to 4 to 5 to 6, on what this made: its tasks'
+  // notices and events become the ledger's rows.
   const v5 = migrateTasksV4(
     migrateTasksV3(
       migrateTasksV2({
@@ -662,11 +707,13 @@ export function migrateTasksV1(
     ),
     now,
   );
+  const v6 = migrateTasksV5(v5, now);
   return {
-    file: converted(v5),
+    file: v6.file,
     gates: gates.length,
     edges: edges.length,
-    unread: unreadStandings(v5),
+    unparsed: unparsedStandings(v5),
+    said: [...said, ...v6.said],
   };
 }
 
@@ -695,7 +742,7 @@ function closesCycle(edges: readonly PlanEdge[], edge: PlanEdge): boolean {
  * its `given`, an event's kind and marks its key's first word and the
  * rest, given once delivered. A done task's go with it when the store
  * writes the file (`withoutClosedRows`). A stored one that does not read is carried as it is,
- * about its task, for the load to say (`unreadStandings`): never dropped
+ * about its task, for the load to say (`unparsedStandings`): never dropped
  * in silence. JSON in, JSON out.
  */
 export function migrateTasksV2(
@@ -1019,4 +1066,686 @@ function devhubRaised(
   // Not one this DevHub knows: kept, as the DevHub bug it is, never
   // dropped or guessed.
   return { kind: "bug", subject: `unknown-rule ${rule}` };
+}
+
+/** The note an escalation from before the kinds is withdrawn with (`migrateTasksV5`). */
+export const KINDS_CHANGED_NOTE =
+  "エスカレーションの種類が変わったので取り下げ: 種類を選んで上げ直す (escalation reraise N --kind proceed|blocked_by_mechanism|devhub_bug)";
+
+/** The title a DevHub request was raised with before the kinds. */
+const OLD_REQUEST_PREFIX = "DevHub への要望:";
+
+/**
+ * The class a report was released as before the kinds (or a mark from
+ * before the class: `review`, `secret`, a DevHub request's title).
+ */
+function oldClassOf(value: Record<string, unknown>): string | undefined {
+  if (typeof value["class"] === "string") return value["class"];
+  if (value["review"] === true) return "approval";
+  if (value["secret"] === true) return "secret";
+  if (
+    typeof value["title"] === "string" &&
+    value["title"].trim().startsWith(OLD_REQUEST_PREFIX) &&
+    value["byDevhub"] !== true &&
+    !isRecord(value["screening"]) &&
+    !isRecord(value["screened"])
+  )
+    return "devhub_request";
+  return undefined;
+}
+
+/** An old approval's 承認 (and its 完了 before that), as 「すすめてよい」 now. */
+function proceedOption(option: unknown): unknown {
+  return option === "承認" || option === "完了" ? PROCEED_YES : option;
+}
+
+/**
+ * A stored escalation with its origin and kind. One from before the kinds
+ * gets them by the class it was released as: an approval is a `proceed`
+ * (its 承認 or 完了 「すすめてよい」), a secret `blocked_by_mechanism`, a
+ * DevHub request `devhub_bug`; a question, a report with no class and an
+ * approval sent back are withdrawn (`KINDS_CHANGED_NOTE`: raised again
+ * with a kind), their screening with them. One with both is as it was.
+ */
+function withKind(value: Record<string, unknown>): Record<string, unknown> {
+  const kinded =
+    value["origin"] !== undefined && value["kind"] !== undefined
+      ? value
+      : classified(value);
+  if (kinded["kind"] !== "proceed") return kinded;
+  const question = isRecord(kinded["question"])
+    ? kinded["question"]
+    : undefined;
+  const recommendation = isRecord(kinded["recommendation"])
+    ? kinded["recommendation"]
+    : undefined;
+  return {
+    ...kinded,
+    ...(question !== undefined && Array.isArray(question["options"])
+      ? {
+          question: {
+            ...question,
+            options: question["options"].map(proceedOption),
+          },
+        }
+      : {}),
+    ...(recommendation !== undefined && recommendation["option"] !== undefined
+      ? {
+          recommendation: {
+            ...recommendation,
+            option: proceedOption(recommendation["option"]),
+          },
+        }
+      : {}),
+  };
+}
+
+/** An escalation from before the kinds, given them (`withKind`). */
+function classified(value: Record<string, unknown>): Record<string, unknown> {
+  const was = oldClassOf(value);
+  const origin =
+    value["origin"] ??
+    (was === "devhub_request" &&
+    !isRecord(value["screened"]) &&
+    !isRecord(value["screening"])
+      ? "leader"
+      : "member");
+  const sentBack = isRecord(value["returned"]);
+  const kind =
+    was === "secret"
+      ? "blocked_by_mechanism"
+      : was === "devhub_request"
+        ? "devhub_bug"
+        : "proceed";
+  const withdraw =
+    (was === "approval" && sentBack) ||
+    (kind === "proceed" && was !== "approval");
+  const { class: _class, review: _review, secret: _secret, ...rest } = value;
+  const { screening: _screening, ...unscreened } = rest;
+  return {
+    ...(withdraw ? unscreened : rest),
+    origin,
+    kind,
+    ...(withdraw &&
+    value["answer"] === undefined &&
+    value["withdrawn"] === undefined
+      ? { withdrawn: { at: value["createdAt"], note: KINDS_CHANGED_NOTE } }
+      : {}),
+  };
+}
+
+/**
+ * A task's answer for the leader as version 5 kept it — the leader turn's
+ * event made at the answer, `human.answered` before the person's types
+ * were `person.*` — as the facts version 6 keeps (`EscalationAnswer`);
+ * undefined: it does not read.
+ */
+function answerFacts(one: unknown): EscalationAnswer | undefined {
+  if (!isRecord(one) || !isRecord(one["event"])) return undefined;
+  const event = one["event"];
+  if (event["type"] !== "person.answered" && event["type"] !== "human.answered")
+    return undefined;
+  const accepted = isRecord(event["accepted"]) ? event["accepted"] : undefined;
+  return answerFrom({
+    escalation: one["escalation"],
+    at: one["at"],
+    title: event["title"],
+    ...(typeof event["contact"] === "string"
+      ? { contact: event["contact"] }
+      : {}),
+    answers: event["answers"] ?? [],
+    // What DevHub carried out of it itself (`executed`) and the gates it
+    // released are gone from the event: the recommendation is what is.
+    ...(accepted === undefined
+      ? {}
+      : { accepted: { recommendation: accepted["recommendation"] } }),
+    ...(event["premiseMoved"] === undefined
+      ? {}
+      : { premiseMoved: event["premiseMoved"] }),
+    ...(event["others"] === undefined ? {} : { others: event["others"] }),
+    ...(event["othersFollow"] === true ? { othersFollow: true } : {}),
+  });
+}
+
+/** The stored gates with a `lane-left:` condition (gone: deleted). */
+function laneGates(
+  file: Record<string, unknown>,
+): { readonly id: number; readonly tasks: readonly number[] }[] {
+  return list(file["gates"])
+    .filter(isRecord)
+    .flatMap((gate) => {
+      const id = gate["id"];
+      const conditions = list(gate["conditions"]);
+      // Only lane-left: — the gate goes; beside others, only the lane
+      // condition goes (`planV6` says so).
+      if (
+        typeof id !== "number" ||
+        conditions.length === 0 ||
+        !conditions.every((one) => isRecord(one) && one["kind"] === "lane-left")
+      )
+        return [];
+      const tasks = list(file["edges"])
+        .filter(isRecord)
+        .flatMap((edge) => {
+          const to = /^t(\d+)$/u.exec(String(edge["to"]));
+          return edge["from"] === `g${String(id)}` && to !== null
+            ? [Number(to[1])]
+            : [];
+        });
+      return [{ id, tasks }];
+    });
+}
+
+/**
+ * The gates and edges of a version-5 file as version 6 reads them, which
+ * refuses one that does not read (`tasksFromJson`): what the reader of
+ * version 5 read past, once, and said. A condition of an item kind from
+ * before `changed:` (`OLD_ITEM_KINDS`) is `changed:` now; a `lane-left:`
+ * condition goes (`laneGates` says its gate); any other that does not
+ * read is left out and said, and a gate left with none goes. An edge that
+ * does not read, or names a node not there, is left out — said, but for
+ * one to a gate `lane-left:` took.
+ */
+function planV6(
+  value: Record<string, unknown>,
+  tasks: readonly unknown[],
+  said: string[],
+): { gates?: unknown[]; edges?: unknown[] } {
+  const lanes = new Set(laneGates(value).map((one) => one.id));
+  const gates = list(value["gates"]).flatMap(
+    (gate): Record<string, unknown>[] => {
+      if (!isRecord(gate)) {
+        said.push(
+          `a gate that did not read was left out: ${JSON.stringify(gate)}.`,
+        );
+        return [];
+      }
+      const conditions = list(gate["conditions"]).flatMap((one) => {
+        if (isRecord(one) && one["kind"] === "lane-left") {
+          if (!lanes.has(num(gate["id"]) ?? -1))
+            said.push(
+              `gate=${String(gate["id"])}'s lane-left: condition was left out (the kind is gone); its other conditions stand.`,
+            );
+          return [];
+        }
+        if (
+          isRecord(one) &&
+          (OLD_ITEM_KINDS as readonly unknown[]).includes(one["kind"])
+        )
+          return [{ kind: "changed", item: one["item"] }];
+        if (conditionFrom(one) !== undefined) return [one];
+        said.push(
+          `gate=${String(gate["id"])}'s condition that did not read was left out: ${JSON.stringify(one)}.`,
+        );
+        return [];
+      });
+      const next = { ...gate, conditions };
+      if (gateFrom(next) !== undefined) return [next];
+      if (!lanes.has(num(gate["id"]) ?? -1))
+        said.push(
+          `a gate that did not read (or had no condition left) was left out: ${JSON.stringify(gate)}.`,
+        );
+      return [];
+    },
+  );
+  const gateIds = new Set(gates.map((one) => one["id"]));
+  const taskIds = new Set(
+    tasks.flatMap((one) => (isRecord(one) ? [one["id"]] : [])),
+  );
+  const there = (ref: NodeRef) =>
+    ref.startsWith("t")
+      ? taskIds.has(Number(ref.slice(1)))
+      : gateIds.has(Number(ref.slice(1)));
+  const edges = list(value["edges"]).filter((one) => {
+    const edge = edgeFrom(one);
+    if (edge !== undefined && there(edge.from) && there(edge.to)) return true;
+    const lane =
+      edge !== undefined &&
+      [edge.from, edge.to].some(
+        (ref) => ref.startsWith("g") && lanes.has(Number(ref.slice(1))),
+      );
+    if (!lane)
+      said.push(
+        `an edge that ${edge === undefined ? "did not read" : "named a node not there"} was left out: ${JSON.stringify(one)}.`,
+      );
+    return false;
+  });
+  return {
+    ...(value["gates"] === undefined ? {} : { gates }),
+    ...(value["edges"] === undefined ? {} : { edges }),
+  };
+}
+
+/**
+ * Version 5 → 6 (`TASKS_FILE_VERSION`): what the reader took from older
+ * shapes on every load is converted here, once, and the reader reads only
+ * what is kept now.
+ *
+ * - **The person's answers for the leader** are facts (`EscalationAnswer`),
+ *   not the event made at the answer: `human.answered` and
+ *   `person.answered` alike. One that does not read is said, never lost
+ *   in silence.
+ * - **The person's direct talk** kept as an escalation (`direct-mode
+ *   agent=…`): an open one is that agent's `directTalk` on its open task,
+ *   and none is kept as an escalation.
+ * - **The run-queue list** (`queue`): the order of the open tasks that
+ *   have no priority (`withPriorities`), then dropped.
+ * - **An escalation from before the kinds** gets its origin and kind
+ *   (`withKind`); **one from before the contact agent** the task's most
+ *   recently active agent (`latestAgentOf`).
+ * - **A gate kept met** (`satisfied`) is deleted, its record on the tasks
+ *   after it (`withGateMet`); then every empty gate (`withoutEmptyGates`)
+ *   and every lane gate (`lane-left:`, a `gate_removed` row each).
+ * - **Links kept the old way**: one controlling Issue per task
+ *   (`withOneIssuePerTask`).
+ * - **A gate past its time** was a row about each task it held (`task N`,
+ *   marks `g<gate> …`): those rows go — the time it was expected by, the
+ *   row's marks now, is the plan's to read, and the first pass says each
+ *   gate still past it once, about the gate (`gate N`).
+ *
+ * `said`: a line per thing converted that was not as kept, for the log.
+ */
+export function migrateTasksV5(
+  value: Record<string, unknown>,
+  now: number,
+): { readonly file: TasksFile; readonly said: readonly string[] } {
+  const said: string[] = [];
+  // The person's direct talk, by agent: open since when.
+  const talk = new Map<string, number>();
+  const escalations = list(value["escalations"]).flatMap((one) => {
+    if (!isRecord(one)) return [one];
+    const direct =
+      typeof one["rule"] === "string"
+        ? /^direct-mode agent=(\S+)$/u.exec(one["rule"])
+        : null;
+    if (direct === null) return [withKind(one)];
+    if (one["answer"] === undefined && one["withdrawn"] === undefined)
+      talk.set(direct[1]!, num(one["createdAt"]) ?? 0);
+    return [];
+  });
+  const tasks = list(value["tasks"]).map((one) => {
+    if (!isRecord(one) || one["escalationAnswers"] === undefined) return one;
+    const { escalationAnswers: kept, ...task } = one;
+    if (isRecord(task["done"])) return task;
+    const answers = list(kept).flatMap((answer) => {
+      const read = answerFacts(answer);
+      if (read !== undefined) return [read];
+      said.push(
+        `%${String(one["id"])}'s answer for the leader did not read and was left out: ${JSON.stringify(answer)}.`,
+      );
+      return [];
+    });
+    return answers.length === 0
+      ? task
+      : { ...task, escalationAnswers: answers };
+  });
+  const overdue: string[] = [];
+  const standings = list(value["standings"]).filter((row) => {
+    if (
+      !isRecord(row) ||
+      row["kind"] !== "gate_overdue" ||
+      !String(row["subject"]).startsWith("task ")
+    )
+      return true;
+    overdue.push(`${String(row["subject"])} (${String(row["marks"])})`);
+    return false;
+  });
+  if (overdue.length > 0)
+    said.push(
+      `a gate past its time was a row about each task it held: ${overdue.join(", ")} left out; the first pass says each gate still past its time once, about the gate.`,
+    );
+  // A gate kept met, by id: how and when.
+  const met = list(value["gates"])
+    .filter(isRecord)
+    .flatMap((gate) =>
+      isRecord(gate["satisfied"]) &&
+      typeof gate["id"] === "number" &&
+      typeof gate["satisfied"]["at"] === "number"
+        ? [
+            {
+              id: gate["id"],
+              at: gate["satisfied"]["at"],
+              how: String(gate["satisfied"]["how"] ?? ""),
+            },
+          ]
+        : [],
+    );
+  const plan = planV6(value, tasks, said);
+  const { queue, ...rest } = value;
+  const raw = {
+    ...rest,
+    version: 6,
+    tasks,
+    escalations,
+    ...(value["standings"] === undefined ? {} : { standings }),
+    ...plan,
+  };
+  const v7 = migrateTasksV6(raw);
+  said.push(...v7.said, ...unparsedStandings(v7.value));
+  let file = tasksFromJson(v7.value);
+  // The direct talk on the agent's open task; the run-queue list's order.
+  const legacy = list(queue).filter(
+    (one): one is number => typeof one === "number",
+  );
+  const agentsOf = new Map(file.tasks.map((one) => [one.id, one.agents]));
+  file = {
+    ...file,
+    tasks: withPriorities(
+      file.tasks.map((task) =>
+        task.done !== undefined
+          ? task
+          : [...talk].reduce(
+              (one, [agentId, since]) => withDirectTalk(one, agentId, since),
+              task,
+            ),
+      ),
+      legacy,
+    ),
+    escalations: file.escalations.map((one) => {
+      if (one.agentId !== undefined) return one;
+      if (one.taskId === undefined) return one;
+      const agent = latestAgentOf(agentsOf.get(one.taskId) ?? []);
+      return agent === undefined ? one : { ...one, agentId: agent };
+    }),
+  };
+  for (const gate of met)
+    if (file.gates.some((one) => one.id === gate.id))
+      file = withGateMet(file, gate.id, gate.how, gate.at, false);
+  file = withoutEmptyGates(file, latestMoment(file));
+  const links = withOneIssuePerTask(value, file, now);
+  file = links.file;
+  if (links.said !== undefined) said.push(links.said);
+  const lanes = laneGates(value);
+  if (lanes.length > 0) {
+    file = {
+      ...file,
+      standings: withOneOffs(
+        file.standings ?? [],
+        "gate_removed",
+        lanes.map(
+          (one) =>
+            `gate=${String(one.id)} を ${one.tasks.map((task) => `%${String(task)}`).join(", ") || "計画"} から外した: lane-left: は廃止された種類のゲート`,
+        ),
+        now,
+      ),
+    };
+    said.push(
+      `lane gates are gone: ${lanes.map((one) => `gate=${String(one.id)}`).join(", ")} (lane-left:) deleted. A task whose Issue's workflow state is paused waits by itself now, with no gate.`,
+    );
+  }
+  return { file, said };
+}
+
+/** The kinds of the ledger's rows that were the person's own before version 7. */
+const PERSON_ROWS = new Set([
+  "permission",
+  "github_unread",
+  "devhub_bug",
+  "member_silent",
+  "no_profile",
+  "question_untasked",
+]);
+
+/**
+ * A row of a version 6 ledger that was on the person's board, as the
+ * escalation it is in version 7: its number (`board`), when it reached
+ * the board (`at`), its words, and what DevHub raised it on.
+ */
+function rowEscalation(
+  row: Record<string, unknown>,
+  withdrawn?: { readonly at: number; readonly note: string },
+): Record<string, unknown> {
+  const kind = String(row["kind"]);
+  const subject = String(row["subject"]);
+  const at = num(row["at"]) ?? 0;
+  const about = parseSubject(subject);
+  const text = String(row["text"] ?? "");
+  const turned =
+    isStandingKind(kind) && STANDING_KINDS[kind].then !== undefined;
+  // What 「リトライ」 runs again (`retryable`): a failure, deliveries held
+  // for no usable profile.
+  const failure = kind === "devhub_bug" || kind === "no_profile";
+  const bug =
+    failure ||
+    (turned && STANDING_KINDS[kind as StandingKind].then === "devhub_bug");
+  let title: string;
+  let markdown: string;
+  if (turned && kind !== "question") {
+    const said = unsettledNotice({
+      subject,
+      kind: kind as StandingKind,
+      marks: String(row["marks"]),
+      text,
+      at,
+      given: num(row["given"]) ?? 0,
+    });
+    title = said.title;
+    markdown = said.markdown;
+  } else {
+    const [first = "", ...rest] = text.split("\n");
+    title = first;
+    markdown = rest.join("\n").trim() === "" ? text : rest.join("\n").trim();
+  }
+  // One line, within the limit: a row's first line could hold anything
+  // (a CLI's words), and the version 7 reader refuses a title that is not.
+  title = [
+    ...title
+      // eslint-disable-next-line no-control-regex
+      .replace(/[\u0000-\u001f\u007f]+/gu, " ")
+      .replace(/\s+/gu, " ")
+      .trim(),
+  ]
+    .slice(0, TITLE_LIMIT)
+    .join("");
+  if (title === "")
+    title =
+      kind === "github_unread"
+        ? "GitHub のカードを読めていない"
+        : `DevHub が上げたもの (${kind})`;
+  if (markdown.trim() === "")
+    markdown =
+      kind === "github_unread"
+        ? "タスクがリンクするカードを GitHub から読めていなかった。どのカードかは移行前の記録に残っていない: まだ読めなければ DevHub がもう一度上げる。"
+        : `移行前の記録 (${kind}、${subject} ${String(row["marks"])}) に本文がない。`;
+  if (typeof row["note"] === "string")
+    markdown = `${markdown}\n\nリーダーから: ${row["note"]}`;
+  const agent =
+    about?.kind === "agent"
+      ? about.id
+      : /(?:^|\s)agent=(\S+)/u.exec(String(row["marks"]))?.[1];
+  return {
+    id: num(row["board"]),
+    ...(about?.kind === "task" ? { taskId: about.id } : {}),
+    title,
+    question: {
+      markdown,
+      at,
+      ...(bug ? { options: ["リトライ"] } : {}),
+    },
+    links: [],
+    createdAt: at,
+    ...(bug
+      ? {
+          recommendation: {
+            text: "リトライ: DevHub が失敗したことをやり直す (通知なら数え直してリーダーにもう一度知らせる)",
+            option: "リトライ",
+            reversible: true,
+          },
+        }
+      : {}),
+    origin: "devhub",
+    kind: bug ? "devhub_bug" : "observed",
+    ...(agent === undefined ? {} : { agentId: agent }),
+    // Unread cards were one alarm keyed by the URLs they listed; in
+    // version 7 it is one condition, `cards` (`#observeUnread`), so a
+    // standing one is not raised a second time beside it.
+    condition: {
+      subject,
+      kind,
+      marks: kind === "github_unread" ? "cards" : String(row["marks"]),
+    },
+    ...(withdrawn === undefined ? {} : { withdrawn }),
+  };
+}
+
+/**
+ * Version 6 → 7 (`TASKS_FILE_VERSION`): one store for everything that asks
+ * the person (`docs/orchestrator.md`, "Escalations"), on the file as
+ * parsed. The ledger's rows on the board (a CLI's prompt, DevHub's alarm,
+ * a notice turned to the person) become escalations under the same
+ * numbers; the past alarms become withdrawn ones; a notice the person
+ * answered goes back to the leader (its count starts again). One task
+ * shows one (the old board let a report, a prompt and an alarm stand side
+ * by side): an agent's keeps the task (it has a contact, and may be in
+ * its screening), else the lowest-numbered; DevHub's others go on about no
+ * task (their condition names it), said. A row that would not read is
+ * left out, said; a title made one line. A report's `workflowState` (its
+ * withdrawal on a workflow move) and a withdrawal's `stale` are gone.
+ */
+export function migrateTasksV6(value: Record<string, unknown>): {
+  readonly value: Record<string, unknown>;
+  readonly said: readonly string[];
+} {
+  const said: string[] = [];
+  const escalations: Record<string, unknown>[] = list(value["escalations"])
+    .filter(isRecord)
+    .map((one) => {
+      const { workflowState: _state, ...rest } = one;
+      void _state;
+      // How a premise had moved (`withdrawn.stale`) is not kept.
+      if (isRecord(rest["withdrawn"])) {
+        const { stale: _stale, ...withdrawn } = rest["withdrawn"];
+        void _stale;
+        return { ...rest, withdrawn };
+      }
+      return rest;
+    });
+  // A row of the board that does not make an escalation the version 7
+  // reader takes is left out, said: never the whole file for one row.
+  const converted = (
+    one: Record<string, unknown>,
+    what: string,
+  ): Record<string, unknown> | undefined => {
+    try {
+      escalationFrom(one, what);
+      return one;
+    } catch (error) {
+      said.push(
+        `${what} (!${String(one["id"])}) did not make an escalation and was left out: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return undefined;
+    }
+  };
+  const standings: unknown[] = [];
+  for (const row of list(value["standings"])) {
+    if (!isRecord(row)) {
+      standings.push(row);
+      continue;
+    }
+    const board = typeof row["board"] === "number";
+    const answered = row["answered"] !== undefined;
+    const person = board && PERSON_ROWS.has(String(row["kind"]));
+    const { board: _board, answered: _answered, note: _note, ...kept } = row;
+    void _board;
+    void _answered;
+    void _note;
+    // A row to the leader or the member stays theirs; answered (on the
+    // board or off it since), its count starts again (the person's answer
+    // went to the leader).
+    if (!person) standings.push(answered ? { ...kept, given: 0 } : kept);
+    if (board && !answered) {
+      const one = converted(
+        rowEscalation(row),
+        `the board's ${JSON.stringify(row["kind"])} row`,
+      );
+      if (one !== undefined) escalations.push(one);
+    }
+  }
+  const ids = new Set(escalations.map((one) => num(one["id"])));
+  for (const past of list(value["pastAlarms"])) {
+    if (
+      !isRecord(past) ||
+      !isRecord(past["row"]) ||
+      !isRecord(past["withdrawn"])
+    )
+      continue;
+    const row = past["row"];
+    const id = num(row["board"]);
+    if (id === undefined || ids.has(id)) {
+      said.push(
+        `a past alarm (${JSON.stringify(row["kind"])} !${String(id)}) shares its number with an escalation kept, and was left out.`,
+      );
+      continue;
+    }
+    ids.add(id);
+    const one = converted(
+      rowEscalation(row, {
+        at: num(past["withdrawn"]["at"]) ?? 0,
+        note: String(past["withdrawn"]["note"] ?? ""),
+      }),
+      `a past alarm (${JSON.stringify(row["kind"])})`,
+    );
+    if (one !== undefined) escalations.push(one);
+  }
+  // One shown per task: an agent's (no condition: it has a contact, and
+  // may be screening) keeps it, else the lowest number. DevHub's others go
+  // on about no task, their condition naming the task, their numbers kept;
+  // a second agent's (the old board did not allow one) is withdrawn, kept
+  // for its raiser to raise again.
+  const pending = (one: Record<string, unknown>) =>
+    one["answer"] === undefined && one["withdrawn"] === undefined;
+  const byId = (a: Record<string, unknown>, b: Record<string, unknown>) =>
+    (num(a["id"]) ?? 0) - (num(b["id"]) ?? 0);
+  const first = new Map<number, Record<string, unknown>>();
+  for (const one of [...escalations].sort(
+    (a, b) =>
+      Number(a["condition"] !== undefined) -
+        Number(b["condition"] !== undefined) || byId(a, b),
+  )) {
+    const task = num(one["taskId"]);
+    if (task !== undefined && pending(one) && !first.has(task))
+      first.set(task, one);
+  }
+  const out: Record<string, unknown>[] = [];
+  for (const one of [...escalations].sort(byId)) {
+    const task = num(one["taskId"]);
+    const keeper = task === undefined ? undefined : first.get(task);
+    if (task === undefined || !pending(one) || keeper === one || !keeper) {
+      out.push(one);
+      continue;
+    }
+    if (one["condition"] !== undefined) {
+      const { taskId: _taskId, ...untasked } = one;
+      void _taskId;
+      out.push(untasked);
+      said.push(
+        `%${String(task)} had more than one escalation pending: DevHub's !${String(one["id"])} goes on about no task beside !${String(keeper["id"])} (one shown per task).`,
+      );
+      continue;
+    }
+    const { screening: _screening, draft: _draft, ...rest } = one;
+    void _screening;
+    void _draft;
+    out.push({
+      ...rest,
+      withdrawn: {
+        at: num(one["createdAt"]) ?? 0,
+        note: `移行: %${String(task)} には !${String(keeper["id"])} が出ている (タスクに 1 件)。まだ要るなら escalation reraise ${String(one["id"])}`,
+      },
+    });
+    said.push(
+      `%${String(task)} had two agents' escalations pending: !${String(one["id"])} is withdrawn beside !${String(keeper["id"])} (one shown per task), kept for its raiser to raise again.`,
+    );
+  }
+  const { pastAlarms: _past, ...rest } = value;
+  void _past;
+  return {
+    value: {
+      ...rest,
+      version: 7,
+      escalations: out,
+      ...(value["standings"] === undefined ? {} : { standings }),
+    },
+    said,
+  };
 }

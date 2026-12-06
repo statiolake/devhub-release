@@ -89,7 +89,7 @@ export function sendLinksToTheBrowser(contents: Electron.WebContents): void {
 	// `srcdoc` — stays on the document it was given. Anything else would be a
 	// stranger's page fetched into DevHub's, by a link or a `<meta refresh>`
 	// nobody clicked; it is refused, not sent to the browser.
-	// An extension page's web frame (XT14) loads its own registered
+	// An extension page's web frame loads its own registered
 	// `devhub-frame://` token and nothing else.
 	contents.on("will-frame-navigate", (event) => {
 		if (

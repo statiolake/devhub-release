@@ -9,6 +9,11 @@ import {
 	type SessionContext,
 } from "./sessionContext.js";
 import type { TellCommand } from "../cli/tell/command.js";
+import {
+	VERB_CARDS,
+	verbsOfClass,
+	type CardedVerb,
+} from "../../model/ruleCards.js";
 import type { OrchestratorEvent } from "./events.js";
 import { withContext } from "../shell/agentWiring.js";
 
@@ -68,7 +73,13 @@ describe("a delivery's context", () => {
 	const task = { id: 3, title: "t" };
 	it("names the one task and escalation of a worded answer", () => {
 		const events = [
-			{ type: "human.answered", task, escalationId: 5, title: "q", agents: [] },
+			{
+				type: "person.answered",
+				task,
+				escalationId: 5,
+				title: "q",
+				agents: [],
+			},
 		] as unknown as OrchestratorEvent[];
 		expect(deliveryContext("fork-2", events)).toEqual(handler);
 	});
@@ -116,8 +127,8 @@ describe("a delivery's context", () => {
 	});
 	it("names no task when the delivery is about several", () => {
 		const events = [
-			{ type: "human.new_request", task },
-			{ type: "human.new_request", task: { id: 4, title: "u" } },
+			{ type: "person.new_request", task },
+			{ type: "person.new_request", task: { id: 4, title: "u" } },
 		] as unknown as OrchestratorEvent[];
 		expect(deliveryContext("fork-9", events)).toEqual({
 			role: "handler",
@@ -205,6 +216,31 @@ describe("defaults from the context", () => {
 });
 
 describe("the rule table", () => {
+	it("is each verb's card's class: a member is refused all upkeep on its own task, and no read is refused anyone", () => {
+		for (const verb of Object.keys(VERB_CARDS) as CardedVerb[]) {
+			const { class: kind } = VERB_CARDS[verb];
+			// The verb's own fields beside: only what the rule reads matters.
+			const member = judge(
+				worker,
+				cmd({ verb, id: 12, task: 12, sets: [], order: [] }),
+			);
+			if (kind === "upkeep" || kind === "gate")
+				expect(member.refusal, verb).toMatch(/upkeep/u);
+			else expect(member.refusal, verb).toBeUndefined();
+			if (kind === "read" || kind === "transcript")
+				for (const context of [worker, gateCheck, handler])
+					expect(
+						judge(context, cmd({ verb, id: 99, sets: [], order: [] })),
+						verb,
+					).toEqual({
+						also: false,
+					});
+		}
+		expect(verbsOfClass("gate")).toEqual(
+			new Set(["task-gate-pass", "task-gate-wait", "task-gate-edit"]),
+		);
+	});
+
 	it("a worker: its own task's acts allowed, another task's and upkeep refused", () => {
 		expect(
 			judge(worker, cmd({ verb: "task-link", id: 12, links: [] })),
@@ -216,7 +252,15 @@ describe("the rule table", () => {
 		expect(judge(worker, cmd({ verb: "task-show", id: 7 }))).toEqual({
 			also: false,
 		});
-		expect(judge(worker, cmd({ verb: "task-edit", id: 7 })).refusal).toMatch(
+		// A task's edits and its workflow entry are the leader's (their
+		// cards' class, `upkeep`): refused on its own task too. This pinned
+		// only "another task's" before, while its own went through.
+		for (const verb of ["task-edit", "task-workflow-enter"])
+			for (const id of [7, 12])
+				expect(judge(worker, cmd({ verb, id })).refusal).toMatch(
+					/does not do the orchestrator's upkeep/u,
+				);
+		expect(judge(worker, cmd({ verb: "task-done", id: 7 })).refusal).toMatch(
 			/acts on its own task only: %7/u,
 		);
 		expect(judge(worker, cmd({ verb: "agent-new", task: 7 })).refusal).toMatch(
@@ -308,7 +352,7 @@ it("a leader turn screening: never an agent's conversation; the rest as any lead
 it("a screening delivery is a leader turn with screen= set, kept through DEVHUB_CONTEXT", () => {
 	const context = deliveryContext("fork-4", [
 		{
-			type: "custom.escalation_screening",
+			type: "devhub.screening",
 			task: { id: 3 },
 			escalationId: 12,
 			// Its words name another escalation first: the field decides.
@@ -327,7 +371,7 @@ it("a screening delivery is a leader turn with screen= set, kept through DEVHUB_
 	expect(
 		deliveryContext("fork-5", [
 			{
-				type: "custom.escalation_screening",
+				type: "devhub.screening",
 				task: { id: 3 },
 				escalationId: 12,
 				text: "メンバー が !12「x」(%3) を起票した",

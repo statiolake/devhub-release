@@ -1,6 +1,6 @@
 /**
  * The command line's completion menu (`core/cmdlineComplete.ts`), in the
- * look of VS Code's suggest widget (`docs/editor.md` decision 9): the UI
+ * look of VS Code's suggest widget (`docs/editor.md`, "The master's decisions"): the UI
  * font, one row per match with a glyph for its kind, the typed part of the
  * name highlighted, a dim detail at the right, the selected row filled
  * with the accent. It opens below the command input at the word being

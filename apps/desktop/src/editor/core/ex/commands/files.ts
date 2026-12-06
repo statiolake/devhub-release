@@ -12,12 +12,12 @@
  *
  * File names are `core/fileNames.ts`'s: relative to the Workspace's
  * folder, `~`, `%` and `#` with modifiers. `container:/etc/hosts` is a
- * **container file** (CW6, `container-workspaces.md` "Path mapping"): `:e`,
+ * **container file** (`container-workspaces.md` "Path mapping"): `:e`,
  * `:sp`, `:tabe` open one, and its buffer's own `:w` writes it; `:r`,
  * `:sav` and `:w {file}` take machine files alone (a container file's
  * buffer may be written to one), and say so. `:w !cmd`, `:r !cmd` and `:r!`
  * are E6's (`shell.ts`), which these commands hand over to. `++enc=` and the
- * like are not supported (UTF-8 only, decision 5): E474.
+ * like are not supported (UTF-8 only): E474.
  *
  * `ZZ` is `:x` and `ZQ` is `:q!`, run as ex lines: closing windows and
  * the write-then-quit rules are `ex/commands/windows.ts`'s (E4).

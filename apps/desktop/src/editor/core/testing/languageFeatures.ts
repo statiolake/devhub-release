@@ -230,7 +230,7 @@ export class FakeFloats implements Floats {
 }
 
 /**
- * The edit applier for a test (`ChangeContext.edits`, LS6's): the text
+ * The edit applier for a test (`ChangeContext.edits`): the text
  * steps naming `here` (by path) are made through the command's context, as
  * the page's applier makes them; every edit is kept in `applied`, and
  * `refuse` makes the next one fail with that error.

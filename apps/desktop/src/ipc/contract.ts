@@ -23,7 +23,7 @@ import type {
 } from "../model/review.js";
 import type { SideTab } from "../model/sideArea.js";
 import type { TaskState, TaskStateKind } from "../model/taskState.js";
-import type { BoardKind } from "../model/escalations.js";
+import type { EscalationKind } from "../model/escalations.js";
 import type { EditorTheme } from "../model/themes/monacoTheme.js";
 import type { ExtensionHostStateWire } from "./extensionHost.js";
 import type { ShellPalette } from "./palette.js";
@@ -680,23 +680,18 @@ export interface AgentOrchestrationWire {
 
 /** One question to the person, and their answer. See `model/escalations.ts`. */
 export interface EscalationWire {
-	/** Its number on the board (`!N`), one count for every row of the board. */
+	/** Its number (`!N`): one count for every escalation. */
 	readonly id: number;
-	/**
-	 * What waits on the person (docs/orchestrator.md, "The board: what waits
-	 * on the person"): a report on a task (`escalation`), a CLI's prompt
-	 * (`prompt`), or DevHub's alarm (`alarm`) — the last two rows of the
-	 * ledger, standing while their condition does.
-	 */
-	readonly source: "escalation" | "prompt" | "alarm";
-	/** The task it is about: an alarm about none (DevHub itself) has none. */
+	/** The task it is about; none: about DevHub itself, or an agent on no task. */
 	readonly taskId?: number;
 	readonly title: string;
 	/**
+	 * `draft`: an agent's raise not shown yet (it is shown once its raiser
+	 * stops, its task's member is not running and the task has no other);
 	 * `screening`: a member's escalation waiting for the leader's screening
-	 * turn; not on the board.
+	 * turn. Neither is on the board.
 	 */
-	readonly state: "screening" | "open" | "answered" | "withdrawn";
+	readonly state: "draft" | "screening" | "open" | "answered" | "withdrawn";
 	/** The leader's screening turn released it: who and why. */
 	readonly screened?: { readonly by: string; readonly reason: string };
 	/** The task's agent it is from and the answer is for: the one pill it shows. */
@@ -734,7 +729,6 @@ export interface EscalationWire {
 	readonly withdrawn?: {
 		readonly at: number;
 		readonly note?: string;
-		readonly stale?: readonly string[];
 	};
 	readonly links: readonly string[];
 	/** What a link is, in a line (`--link URL=LABEL`), by the link. */
@@ -753,12 +747,11 @@ export interface EscalationWire {
 	/** Who raised it: a task's member, the leader (or an outside caller), DevHub. */
 	readonly origin: "member" | "leader" | "devhub";
 	/**
-	 * What it is: a report's kind (`proceed`, `blocked_by_mechanism`,
-	 * `devhub_bug`, `done`); a prompt's (`permission`, a member's question
-	 * `member_question`); an alarm's `devhub_bug`.
+	 * What it is (`model/escalations.ts`, `KIND_CARDS`): `proceed`,
+	 * `blocked_by_mechanism`, `done`, `devhub_bug`, `observed`.
 	 */
-	readonly kind: BoardKind;
-	/** What its kind is about beyond its task (a DevHub bug's own kind and subject). */
+	readonly kind: EscalationKind;
+	/** What DevHub raised it on (its condition's kind and marks), when DevHub did. */
 	readonly subject?: string;
 	/** A `proceed`'s workflow step. */
 	readonly step?: string;
@@ -973,7 +966,7 @@ export interface TaskWire {
 	 * what every view and the CLI say (`done` for a done one).
 	 */
 	readonly state: TaskStateKind;
-	/** 待機: why, in words (`suppressionWords`): `端末エージェント`, `オフ`, `前が未了`, `寝かせ中`, with `· 保留中の指示あり` / `· 保留中の質問あり`. */
+	/** 待機: why, in words (`waitReasonWords`): `端末エージェント`, `オフ`, `前が未了`, `寝かせ中`, with `· 保留中の指示あり` / `· 保留中の質問あり`. */
 	readonly waitingWhy?: string;
 	/** A custom timer's scratch task (`Task.ephemeral`): never on the board. */
 	readonly ephemeral?: true;
@@ -1069,29 +1062,6 @@ export interface TaskWire {
 	 * Absent: no start of it waits on trust.
 	 */
 	readonly trustWait?: string;
-}
-
-/**
- * The next delivery, as it would go now (`EventDispatcher.preview`): the
- * person's held words, each a message of its own, then each line as a
- * message of its own — the `event_prompt` with `{EVENT}` filled — and when
- * it goes.
- */
-export interface OrchestratorNextDeliveryWire {
-	readonly human: readonly string[];
-	/** Each line's own message, in order: one delivery each. */
-	readonly messages: readonly string[];
-	/** How many lines go, and how many more wait for the next look. */
-	readonly lines: number;
-	readonly more: number;
-	/**
-	 * `now`, `paused` until resumed, `nobody` with no orchestrator. Absent:
-	 * nothing to send.
-	 */
-	readonly when?:
-		| { readonly kind: "now" }
-		| { readonly kind: "paused" }
-		| { readonly kind: "nobody" };
 }
 
 /** The Orchestrator's mode, as the board and the commands say it. */
@@ -1220,7 +1190,7 @@ export interface OrchestratorBoardWire {
 		readonly model?: string;
 		readonly problem?: string;
 	};
-	/** Events are held, not delivered, until resumed: `mode` is off. */
+	/** `mode` is off: only the person's words go until it is turned on. */
 	readonly paused: boolean;
 	/**
 	 * Full, saving or off (`main/orchestrator/mode.ts`). Off at every
@@ -1249,16 +1219,6 @@ export interface OrchestratorBoardWire {
 	readonly inProgressTasks?: number;
 	/** When the last plan review (`timer.review_plan`) went to the orchestrator, and when the next is due. */
 	readonly planReview?: { readonly lastAt?: number; readonly nextAt?: number };
-	/**
-	 * Events pending: held by the pause, or waiting for the orchestrator to
-	 * finish its turn (they then go out together, as one message).
-	 */
-	readonly held: number;
-	/**
-	 * What the next delivery would send now, for the mode control's hover
-	 * card. Always set by main; absent reads as nothing to send.
-	 */
-	readonly nextDelivery?: OrchestratorNextDeliveryWire;
 	/**
 	 * GitHub polling: `active`; `suspended` while events are paused (nothing
 	 * is asked of GitHub, the last reading is kept); `idle` with no
@@ -1301,9 +1261,10 @@ export interface OrchestratorBoardWire {
 		readonly assigned?: number;
 		/**
 		 * The registered Projects (`[orchestrator.github] projects`,
-		 * `OWNER/NUMBER`), with their title when DevHub has one.
+		 * `OWNER/NUMBER`), with their title when DevHub has one. Always
+		 * sent: empty is "no Project registered", which every reader says.
 		 */
-		readonly boards?: readonly {
+		readonly boards: readonly {
 			readonly ref: string;
 			readonly title?: string;
 		}[];
@@ -1335,10 +1296,12 @@ export interface OrchestratorBoardWire {
 	/** 回答待ち: the oldest open question first. */
 	readonly answer: readonly TaskWire[];
 	/**
-	 * DevHub's alarms about no task (DevHub itself, an agent): on the board
-	 * beside the tasks, the oldest first. Absent: none.
+	 * The escalations no open task's row shows (about no task — DevHub
+	 * itself, an agent on none — or about a task closed or gone), open and
+	 * closed: on the board beside the tasks, the oldest first. Absent:
+	 * none.
 	 */
-	readonly devhub?: readonly EscalationWire[];
+	readonly untasked?: readonly EscalationWire[];
 	/** 処理中: the longest untouched first. */
 	readonly inProgress: readonly TaskWire[];
 	/** 待機 (waiting in the plan): the soonest latest finish first, then the oldest. */
@@ -1387,8 +1350,7 @@ export const EMPTY_BOARD: OrchestratorBoardWire = {
 	start: {},
 	paused: true,
 	mode: "off",
-	held: 0,
-	github: { state: "idle" },
+	github: { state: "idle", boards: [] },
 	needsAction: [],
 	agentStates: {},
 	answer: [],
@@ -3152,14 +3114,14 @@ export interface BrowserChromeWire {
 export interface SideWire {
 	readonly workspaceId: string;
 	readonly tab: SideTab;
-	/** Its extension tabs (XT6): each side page's title, after DevHub's tabs. */
+	/** Its extension tabs: each side page's title, after DevHub's tabs. */
 	readonly pages: readonly SidePageWire[];
 	/** Whether its terminal's session is up: the ターミナル tab's empty state when not. */
 	readonly terminal: boolean;
 	readonly browser: BrowserChromeWire;
 }
 
-/** An extension's side page's tab (XT6), from its manifest. */
+/** An extension's side page's tab, from its manifest. */
 export interface SidePageWire {
 	readonly tab: `page:${string}`;
 	readonly repository: string;
@@ -3330,7 +3292,7 @@ export interface SideBridge extends PageBridge {
 	reviewAct(action: ReviewAction): Promise<void>;
 	/**
 	 * The area (re)started and wants its port to the UI host, for its
-	 * extension tabs (XT6): it arrives as a window message
+	 * extension tabs: it arrives as a window message
 	 * (`EXTENSION_HOST_PORT_MESSAGE`, the port transferred with it), posted
 	 * by this preload, as the Editor page's do.
 	 */
@@ -3342,17 +3304,17 @@ export interface SideBridge extends PageBridge {
 	askPage(request: QuickPickRequestWire): Promise<number | string>;
 	/**
 	 * The Editor's theme and font, for an extension page's `codeView` and
-	 * `diffView` (XT9): the Editor page's own (`EditorBridge.onEditorTheme`),
+	 * `diffView`: the Editor page's own (`EditorBridge.onEditorTheme`),
 	 * told again on every change.
 	 */
 	onEditorTheme(listener: (theme: EditorThemeWire) => void): () => void;
-	/** A view's `<D-c>` (XT9): main's clipboard, as the Editor page's. */
+	/** A view's `<D-c>`: main's clipboard, as the Editor page's. */
 	writeClipboard(text: string): Promise<void>;
-	/** An extension page's web frames (XT14). */
+	/** An extension page's web frames. */
 	readonly frames: WebFramesBridge;
 }
 
-/** Main asks a page for a file of one of its web frames (XT14). */
+/** Main asks a page for a file of one of its web frames. */
 export interface WebFrameReadWire {
 	readonly id: number;
 	/** The frame's token: the host of its `devhub-frame://` URL. */
@@ -3367,7 +3329,7 @@ export type WebFrameAnswerWire =
 	| { readonly id: number; readonly error: string };
 
 /**
- * A page's web frames (XT14, `main/shell/framesProtocol.ts`): a frame's
+ * A page's web frames (`main/shell/framesProtocol.ts`): a frame's
  * token is registered before its iframe loads (main serves
  * `devhub-frame://<token>/` only to the page that registered it), and main
  * asks the page for each file the frame loads.
@@ -3391,7 +3353,7 @@ export interface EditorStartWire {
 	readonly session?: string;
 	/** `[editor.options]`: the options to start with, by name (the page checks them). */
 	readonly options: Readonly<Record<string, boolean | number | string>>;
-	/** The enabled Editor extensions' ex commands (XT5, decision 15): one `:Name` each, defined at start. */
+	/** The enabled Editor extensions' ex commands: one `:Name` each, defined at start. */
 	readonly commands: readonly EditorCommandWire[];
 	/** Hot exit (`main/editorHost/hotExit.ts`): the modified buffers kept for this Workspace. */
 	readonly hotExit?: readonly EditorHotExitBufferWire[];
@@ -3544,7 +3506,7 @@ export interface EditorFileChangeWire {
 }
 
 /**
- * `show_page:<owner/repo>` of an Editor extension (decision 13): show its
+ * `show_page:<owner/repo>` of an Editor extension: show its
  * page's split. It never hides it: hiding is the right area's toggle.
  */
 export interface EditorShowPageWire {
@@ -3552,7 +3514,7 @@ export interface EditorShowPageWire {
 	readonly title: string;
 }
 
-/** An extension's `info` or `log` for the Editor to show (the palette, decision 15). */
+/** An extension's `info` or `log` for the Editor to show (the palette). */
 export interface EditorShowExtensionWire {
 	/** Its `owner/repo`. */
 	readonly extension: string;
@@ -3570,7 +3532,7 @@ export interface EditorOpenWire {
 	readonly line?: number;
 	readonly column?: number;
 	readonly wait: boolean;
-	/** An extension's `editor.open` (XT15): a new window as `:sp`, `:vs` or `:tabe` makes it. */
+	/** An extension's `editor.open`: a new window as `:sp`, `:vs` or `:tabe` makes it. */
 	readonly split?: "horizontal" | "vertical" | "tab";
 }
 
@@ -3667,7 +3629,7 @@ export type EditorSearchEventWire =
 	  };
 
 export interface EditorBridge extends PageBridge {
-	/** An extension page's web frames (XT14). */
+	/** An extension page's web frames. */
 	readonly frames: WebFramesBridge;
 	getEditorStart(): Promise<EditorStartWire>;
 	/** Keep the session (debounced and written by main). */
@@ -3705,7 +3667,7 @@ export interface EditorBridge extends PageBridge {
 	openEditorLink(url: string): Promise<void>;
 	/**
 	 * A file of the Workspace (`docs/editor.md` "Files"): on its machine, or
-	 * a container file through its toolchain (CW6; refused without a
+	 * a container file through its toolchain (refused without a
 	 * container). `large`: read it even past the large-file confirmation
 	 * limit (the person said so). `atMost`: a file of more bytes is said to
 	 * be large, not read (the picker's preview).
@@ -3717,7 +3679,7 @@ export interface EditorBridge extends PageBridge {
 	): Promise<EditorFileReadWire>;
 	/**
 	 * The attached container's name (`api`), for a container file's
-	 * breadcrumb; `null` with none attached (CW6).
+	 * breadcrumb; `null` with none attached.
 	 */
 	getEditorContainer(): Promise<string | null>;
 	/** Write a buffer, checked against the hash it was read at unless `force`. */
@@ -3757,7 +3719,7 @@ export interface EditorBridge extends PageBridge {
 	 * about to be discarded): send it, then `editorFlushed`.
 	 */
 	onEditorFlush(listener: () => void): () => void;
-	/** `show_page` for an Editor extension's page (decision 13). */
+	/** `show_page` for an Editor extension's page. */
 	onEditorShowPage(listener: (toggle: EditorShowPageWire) => void): void;
 	onEditorShowExtension(
 		listener: (show: EditorShowExtensionWire) => void,
@@ -3800,7 +3762,7 @@ export interface EditorBridge extends PageBridge {
 }
 
 export const CHANNELS = {
-	/** An extension page's web frames (XT14, `WebFramesBridge`). */
+	/** An extension page's web frames (`WebFramesBridge`). */
 	frameRegister: "devhub:frame:register",
 	frameUnregister: "devhub:frame:unregister",
 	frameRead: "devhub:frame:read",

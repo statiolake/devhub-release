@@ -1,6 +1,6 @@
 /**
  * Windows and quitting (`:help :split`, `:help :quit`, `docs/editor.md`
- * "Buffers, windows, tab pages", decision 2): `:sp :vs :new :vne`, `:q :q!
+ * "Buffers, windows, tab pages"): `:sp :vs :new :vne`, `:q :q!
  * :clo :on`, `:wq :x :exit`, `:qa :qa! :wqa :xa`, and `:restart`. They are the session's
  * operations (`editor/session/`), run once however many cursors there are;
  * a step that fails fails the command (E444, E37 / E162).
@@ -227,7 +227,7 @@ export const xall = defineEx({
 });
 
 /**
- * `:restart`: restart the Editor (decision 2): the page reloads, keeping
+ * `:restart`: restart the Editor: the page reloads, keeping
  * the session and the unsaved buffers (hot exit), so nothing asks.
  */
 export const restart = defineEx({

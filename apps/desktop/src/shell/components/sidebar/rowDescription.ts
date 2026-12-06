@@ -771,7 +771,8 @@ export function agentTooltipFacts(
       ? undefined
       : {
           icon:
-            orchestration.task.state === "waiting"
+            orchestration.task.state === "waiting" ||
+            orchestration.task.state === "unread"
               ? "orchestratorWaiting"
               : "orchestrator",
           text: `%${String(orchestration.task.id)} (${TASK_STATE_WORDS[orchestration.task.state]}): ${orchestration.task.title}`,

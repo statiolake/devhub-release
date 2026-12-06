@@ -1290,7 +1290,7 @@ kind = "codex"
       expect(code('version = "v1"\n[extensions."o/r".hosts]\nh = "x"')).toBe(
         "invalid_type",
       );
-      // Keys and capability names, by `parseHostGrants` (XT1).
+      // Keys and capability names, by `parseHostGrants`.
       expect(
         code('version = "v1"\n[extensions."o/r".hosts]\nlocal = ["secrets"]'),
       ).toBe("invalid_extension");

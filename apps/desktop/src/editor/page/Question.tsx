@@ -1,6 +1,6 @@
 /**
  * A command's question (`ChangeContext.ask`, `:s///c`) while it waits, as
- * VS Code asks one (decision 9): a notification at the bottom right of the
+ * VS Code asks one: a notification at the bottom right of the
  * windows, in the UI font, the quoted buffer text in the editor's, and each
  * answer as a keybinding label and what it does. The keys go to the
  * engine, not to this.

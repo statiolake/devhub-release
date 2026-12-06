@@ -81,13 +81,13 @@ export function commandPaletteRows(input: {
   readonly bindings: readonly KeyBinding[];
   readonly recent: readonly PaletteCommandId[];
   readonly available: (commandId: CommandId) => boolean;
-  /** The enabled extensions' pages, each a `show_page` row (decision 13). */
+  /** The enabled extensions' pages, each a `show_page` row. */
   readonly pages?: readonly {
     readonly repository: string;
     readonly title: string;
   }[];
   /**
-   * The enabled extensions' commands (decision 15): each `palette` entry of
+   * The enabled extensions' commands: each `palette` entry of
    * its manifest is a row titled as the manifest says (`Review: Open
    * Current File`), and each extension has an info and a log row.
    */

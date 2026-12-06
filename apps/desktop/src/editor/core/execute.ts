@@ -230,7 +230,7 @@ export interface Services {
 }
 
 /**
- * What an engine is given of its buffer's language (X3,
+ * What an engine is given of its buffer's language (
  * `languageFeatures.ts`): each has an empty default.
  */
 export interface LanguagePorts {
@@ -244,7 +244,7 @@ export interface LanguagePorts {
   readonly symbols?: SymbolPicker;
   /** DevHub's quick pick (`CommandContext.prompts`); default: none (asking is an error). */
   readonly prompts?: Prompts;
-  /** The page's edit applier (`ChangeContext.edits`, LS6); default: refused. */
+  /** The page's edit applier (`ChangeContext.edits`); default: refused. */
   readonly edits?: WorkspaceEdits;
   /** The window's ghost text (`InsertContext.inline`); default: never shown. */
   readonly inline?: InlineSuggestions;
@@ -398,7 +398,7 @@ class Run
   fail(): void {
     this.failed = true;
   }
-  // ---- the buffer's language (X3) ----
+  // ---- the buffer's language ----
   get language(): Language {
     const { options, language } = this.services;
     const id = options.has("filetype")
@@ -1002,7 +1002,7 @@ function jumpTo(ctx: Run, to: JumpLocation): void {
   let buffer = to.buffer;
   let session: Session | undefined;
   if (to.file !== undefined) {
-    // A container file (CW6) opens as one: its own buffer, marked.
+    // A container file opens as one: its own buffer, marked.
     const added = addBuffer(
       ctx.session.state,
       to.file.path,
@@ -1490,7 +1490,7 @@ export interface CreateEngine {
   readonly registry: Registry;
   /**
    * The buffer is never changed, session or not: a page's `codeView` or
-   * `diffView` (XV1, `core/view/mode.ts`). Every change is refused with
+   * `diffView` (`core/view/mode.ts`). Every change is refused with
    * E21, as for the session's read-only buffers.
    */
   readonly readOnly?: boolean;
@@ -1520,7 +1520,7 @@ export interface CreateEngine {
   readonly clock?: Clock;
   /** How a later answer enters the engine (`EngineOptions.wake`); default: at once. */
   readonly wake?: (f: () => void) => void;
-  /** The buffer's language facts and servers, the window's ghost text and menu (X3). */
+  /** The buffer's language facts and servers, the window's ghost text and menu. */
   readonly language?: LanguagePorts;
   /**
    * The stores the engines of one editor share (the page's windows: a yank

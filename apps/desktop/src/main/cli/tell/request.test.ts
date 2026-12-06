@@ -32,7 +32,7 @@ describe("devhub --tell's words, as the app reads them", () => {
 		).toEqual({
 			kind: "invalid",
 			message:
-				"permission prompts are answered in DevHub, by the person, and never from the command line.",
+				"--allow and --deny are not options: a permission prompt is answered by its choice's number (--option <n>, as agent requests numbers them), and only by the leader passing on the person's answer.",
 		});
 	});
 

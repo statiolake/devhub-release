@@ -203,7 +203,7 @@ function Strip({
 }) {
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
   const unviewed = useUnviewed();
-  // DevHub's tabs, then the extensions' side pages (XT6).
+  // DevHub's tabs, then the extensions' side pages.
   const tabs: readonly SideTab[] = [
     ...TABS.map((one) => one.tab),
     ...side.pages.map((page) => page.tab),

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   loopNotice,
+  loopReads,
   loopStep,
+  loopTells,
   type LoopAction,
   type LoopTask,
 } from "./loop.js";
@@ -58,10 +60,10 @@ describe("loopStep", () => {
     ).toEqual([]);
   });
 
-  it("does nothing for a task with a terminal agent bound: no words to it, no leader turn about it", () => {
+  it("does nothing for a task with a terminal agent bound but give the person's answer to a leader turn: no words to it, no other leader turn about it", () => {
     const terminal = {
       ...base,
-      suppressed: { kind: "unreadable" as const, agent: "t1" },
+      waitReason: { kind: "unreadable" as const, agent: "t1" },
     };
     expect(
       kinds(
@@ -74,15 +76,30 @@ describe("loopStep", () => {
           notices: true,
         }),
       ),
+    ).toEqual(["answer"]);
+    expect(
+      kinds(
+        loopStep({
+          ...terminal,
+          instruction: true,
+          events: true,
+          question: true,
+          notices: true,
+        }),
+      ),
+    ).toEqual([]);
+    expect(
+      kinds(loopStep({ ...terminal, answer: true, leaderWorking: true })),
     ).toEqual([]);
     expect(kinds(loopStep({ ...terminal, member: "none" }))).toEqual([]);
-    expect(loopNotice({ ...terminal, member: "none" })).toBeUndefined();
+    expect(noticeOf({ ...terminal, member: "none" })).toBeUndefined();
     expect(
-      loopNotice({
+      noticeOf({
         ...terminal,
         nag: { count: 1, fingerprint: base.fingerprint },
       }),
     ).toBeUndefined();
+    expect(loopTells(terminal)).toBe(false);
   });
 
   it("sends the instruction even while the member works", () => {
@@ -92,7 +109,7 @@ describe("loopStep", () => {
   });
 
   it("sends the person's words in off, and nothing else", () => {
-    const off = { ...base, suppressed: { kind: "off" as const } };
+    const off = { ...base, waitReason: { kind: "off" as const } };
     expect(
       kinds(loopStep({ ...off, instruction: true, events: true })),
     ).toEqual(["instruct:send"]);
@@ -101,8 +118,44 @@ describe("loopStep", () => {
     expect(kinds(loopStep(off))).toEqual([]);
   });
 
+  it("with its cards not read yet, sends the person's words and nothing of DevHub's own", () => {
+    const unknown = {
+      ...base,
+      waitReason: {
+        kind: "cards" as const,
+        cards: { kind: "unknown" as const },
+      },
+    };
+    expect(
+      kinds(loopStep({ ...unknown, instruction: true, events: true })),
+    ).toEqual(["instruct:send"]);
+    expect(
+      kinds(
+        loopStep({ ...unknown, answer: true, notices: true, question: true }),
+      ),
+    ).toEqual(["answer"]);
+    // News, a notice, a question's turn, a screening, a nag: they wait.
+    expect(kinds(loopStep({ ...unknown, events: true }))).toEqual([]);
+    expect(kinds(loopStep({ ...unknown, notices: true }))).toEqual([]);
+    expect(kinds(loopStep({ ...unknown, question: true }))).toEqual([]);
+    expect(
+      kinds(loopStep({ ...unknown, escalated: true, screening: true })),
+    ).toEqual([]);
+    expect(kinds(loopStep(unknown))).toEqual([]);
+    // Read, and holding it (a gate): DevHub's own go as for any gate.
+    expect(
+      kinds(
+        loopStep({
+          ...unknown,
+          events: true,
+          waitReason: { kind: "cards", cards: { kind: "blocked" } },
+        } as LoopTask),
+      ),
+    ).toEqual(["deliver:send"]);
+  });
+
   it("a gate stops only the nagging: words, answers, events and screening still go", () => {
-    const gated = { ...base, suppressed: { kind: "plan" as const } };
+    const gated = { ...base, waitReason: { kind: "gated" as const } };
     expect(
       kinds(loopStep({ ...gated, instruction: true, answer: true })),
     ).toEqual(["instruct:send", "answer"]);
@@ -120,7 +173,7 @@ describe("loopStep", () => {
     // A workflow state that holds it is a gate too.
     const parked = {
       ...base,
-      suppressed: {
+      waitReason: {
         kind: "cards" as const,
         cards: { kind: "held" as const, why: ["parked" as const] },
       },
@@ -192,7 +245,7 @@ describe("loopStep", () => {
       "answer",
     ]);
     expect(
-      kinds(loopStep({ ...base, notices: true, suppressed: { kind: "off" } })),
+      kinds(loopStep({ ...base, notices: true, waitReason: { kind: "off" } })),
     ).toEqual([]);
   });
 
@@ -244,7 +297,7 @@ function stateOf(
     member: task.memberWorking || world.waiting.has(task.id),
     leader: task.leaderWorking,
     answer: task.onBoard,
-    suppressed: task.suppressed,
+    waitReason: task.waitReason,
   }).kind;
 }
 
@@ -307,10 +360,15 @@ function carryOut(world: World, action: LoopAction): void {
 
 /**
  * The loop's own notice, read off the same facts as the service does
- * (`loopNotice`), before it asks.
+ * (`loopNotice`), before it asks: what holds the task past the mode.
  */
+function noticeOf(task: LoopTask): ReturnType<typeof loopNotice> {
+  const held = task.waitReason?.kind === "off" ? undefined : task.waitReason;
+  return loopNotice({ ...task, held });
+}
+
 function withNotices(task: LoopTask): LoopTask {
-  return { ...task, notices: loopNotice(task) !== undefined };
+  return { ...task, notices: noticeOf(task) !== undefined };
 }
 
 function pass(world: World): Map<number, readonly LoopAction[]> {
@@ -338,13 +396,13 @@ function randomTask(
   const onBoard = next() < 0.15;
   return {
     id,
-    suppressed: pick([
+    waitReason: pick([
       undefined,
       undefined,
       undefined,
       { kind: "off" as const },
       { kind: "unreadable" as const, agent: "t1" },
-      { kind: "plan" as const },
+      { kind: "gated" as const },
     ]),
     instruction: next() < 0.2,
     answer: next() < 0.15,
@@ -385,7 +443,7 @@ function weather(world: World, next: () => number): void {
     if (changed.onBoard && next() < 0.1) {
       changed = { ...changed, onBoard: false, escalated: false, answer: true };
     }
-    if (next() < 0.03) changed.suppressed = undefined;
+    if (next() < 0.03) changed.waitReason = undefined;
     world.tasks.set(id, changed);
   }
   // A slot frees: the waiting runs start in order.
@@ -400,7 +458,7 @@ function weather(world: World, next: () => number): void {
 }
 
 describe("the loop over many passes", () => {
-  it("leaves nothing behind: after every pass no unsuppressed task is 放置", () => {
+  it("leaves nothing behind: after every pass no task that is not waiting is 放置", () => {
     for (let seed = 1; seed <= 300; seed += 1) {
       const next = rng(seed);
       const world: World = {
@@ -419,7 +477,7 @@ describe("the loop over many passes", () => {
             `seed ${String(seed)} round ${String(round)} ${JSON.stringify(task)}`,
           ).not.toBe("neglected");
           // The person's words never wait behind anything but a running turn.
-          if (task.suppressed === undefined || task.suppressed.kind === "off") {
+          if (task.waitReason === undefined || task.waitReason.kind === "off") {
             if (task.instruction) expect(task.member === "live").toBe(false);
             if (task.answer) expect(task.leaderWorking).toBe(true);
           }
@@ -496,11 +554,12 @@ describe("no task is left behind (every fact, every combination)", () => {
   const both = [false, true] as const;
   /** Every consistent set of one task's facts: a screening is a pending escalation. */
   function* everyTask(): Generator<LoopTask> {
-    for (const suppressed of [
+    for (const waitReason of [
       undefined,
       { kind: "off" as const },
-      { kind: "plan" as const },
+      { kind: "gated" as const },
       { kind: "cards" as const, cards: { kind: "blocked" as const } },
+      { kind: "cards" as const, cards: { kind: "unknown" as const } },
     ])
       for (const direct of both)
         for (const instruction of both)
@@ -516,7 +575,7 @@ describe("no task is left behind (every fact, every combination)", () => {
                             if (screening && !escalated) continue;
                             const facts: LoopTask = {
                               ...base,
-                              suppressed,
+                              waitReason,
                               direct,
                               instruction,
                               answer,
@@ -540,9 +599,9 @@ describe("no task is left behind (every fact, every combination)", () => {
     for (const task of everyTask()) {
       seen += 1;
       const actions = loopStep(task);
-      const off = task.suppressed?.kind === "off";
-      const terminal = task.suppressed?.kind === "unreadable";
-      const gated = task.suppressed !== undefined && !off && !terminal;
+      const off = task.waitReason?.kind === "off";
+      const terminal = task.waitReason?.kind === "unreadable";
+      const gated = task.waitReason !== undefined && !off && !terminal;
       const why = [
         terminal && "a terminal agent's (nothing DevHub can read)",
         task.memberWorking && "member working",
@@ -563,7 +622,11 @@ describe("no task is left behind (every fact, every combination)", () => {
       if (task.question !== true || task.direct === true) continue;
       const actions = loopStep(task);
       const asked = actions.some((one) => one.kind === "question");
-      const due = !task.leaderWorking && task.suppressed?.kind !== "off";
+      const unknown =
+        task.waitReason?.kind === "cards" &&
+        task.waitReason.cards.kind === "unknown";
+      const due =
+        !task.leaderWorking && task.waitReason?.kind !== "off" && !unknown;
       // The person's answer to the leader goes first, then the question.
       expect(asked, JSON.stringify(task)).toBe(due && !task.answer);
       if (asked)
@@ -578,11 +641,12 @@ describe("no task is left behind (every fact, every combination)", () => {
 
   it("gives the loop's own notice at once when nothing else is about the task", () => {
     for (const task of everyTask()) {
-      if (loopNotice(task) === undefined) continue;
+      if (noticeOf(task) === undefined) continue;
       const actions = loopStep(task);
       // A notice that stands is given now, unless a leader turn is about
-      // the task already or the mode is off: never one that waits on nothing.
-      if (!task.leaderWorking && task.suppressed?.kind !== "off")
+      // the task already, the mode is off or the person talks with its
+      // member: never one that waits on nothing.
+      if (!task.leaderWorking && loopTells(task))
         expect(
           actions.some(
             (one) =>
@@ -593,5 +657,47 @@ describe("no task is left behind (every fact, every combination)", () => {
           JSON.stringify(task),
         ).toBe(true);
     }
+  });
+  it("reads the loop's own notice past the mode and direct talk: they stop only its saying", () => {
+    for (const task of everyTask()) {
+      const plain = {
+        ...task,
+        direct: false,
+        waitReason:
+          task.waitReason?.kind === "off" ? undefined : task.waitReason,
+      };
+      if (task.waitReason?.kind === "off" || task.direct === true) {
+        expect(noticeOf(task), JSON.stringify(task)).toBe(noticeOf(plain));
+        expect(loopTells(task), JSON.stringify(task)).toBe(false);
+      } else expect(loopTells(task), JSON.stringify(task)).toBe(true);
+    }
+  });
+
+  it("knows no notice while its member or its cards are not read yet: a row standing is kept", () => {
+    const unread = { ...base, member: "sessionsNotRead" as const };
+    expect(loopReads(unread)).toBe(false);
+    expect(
+      noticeOf({ ...unread, nag: { count: 1, fingerprint: base.fingerprint } }),
+    ).toBeUndefined();
+    const cards = {
+      ...base,
+      member: "none" as const,
+      waitReason: {
+        kind: "cards" as const,
+        cards: { kind: "unknown" as const },
+      },
+    };
+    expect(loopReads({ ...cards, held: cards.waitReason })).toBe(false);
+    expect(noticeOf(cards)).toBeUndefined();
+    // Read, and false: gated by a card that holds it, or a terminal bound.
+    for (const held of [
+      { kind: "cards" as const, cards: { kind: "blocked" as const } },
+      { kind: "gated" as const },
+      { kind: "unreadable" as const, agent: "t1" },
+    ]) {
+      expect(loopReads({ ...cards, held })).toBe(true);
+      expect(noticeOf({ ...cards, waitReason: held })).toBeUndefined();
+    }
+    expect(noticeOf({ ...cards, waitReason: undefined })).toBe("start_member");
   });
 });

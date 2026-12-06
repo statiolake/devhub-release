@@ -330,7 +330,7 @@ export interface LinkableTask {
 
 export interface LinkableEscalation {
   readonly id: number;
-  /** Its task: an alarm about no task is read on the Orchestrator row. */
+  /** Its task: an escalation about no task is read on the Orchestrator row. */
   readonly taskId?: number;
   readonly title: string;
   readonly state: string;

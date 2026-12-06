@@ -1,11 +1,9 @@
 /**
- * The board header's mode control (full · saving · off) and pending count, and, on hover or
- * focus of either, a card with what the next delivery would send now — as
- * main composes it (`EventDispatcher.preview`, the board's `nextDelivery`):
- * the person's held words, each as the message of its own it goes as, then
- * the batch, `event_prompt` with `{EVENT}` filled, and when it goes. With
- * nothing to send it says so. The card is the GitHub pill's
- * (`OrchestratorGitHub.tsx`), the messages monospace and scrolled.
+ * The board header's mode control (full · saving · off), and, on hover or
+ * focus, a card with why the mode is as it is: saving entered by itself,
+ * the nightly switch. Nothing waits to be delivered — there is no queue —
+ * so the card has no delivery to show. The card is the GitHub pill's
+ * (`OrchestratorGitHub.tsx`).
  */
 
 import { useRef, type KeyboardEvent } from "react";
@@ -25,17 +23,17 @@ export const MODES: readonly {
   {
     mode: "full",
     label: "Full",
-    hint: "Full: each event goes at once, to a handler of its own.",
+    hint: "Full: each event goes at once, to a leader turn of its own.",
   },
   {
     mode: "saving",
     label: "Saving",
-    hint: "Saving: full with lower concurrency — at most 2 handlers and 2 running tasks at once. Everything else is as in full.",
+    hint: "Saving: full with lower concurrency — at most 2 leader turns and 2 running tasks at once. Everything else is as in full.",
   },
   {
     mode: "off",
     label: "Off",
-    hint: "Off: everything is held, your words too, and GitHub is not polled. Every launch starts off.",
+    hint: "Off: only your words go. Nothing else is sent or kept for later: what still stands is sent when you turn it back on. GitHub is not polled. Every launch starts off.",
   },
 ];
 
@@ -77,25 +75,6 @@ export function autoOffWords(auto: OrchestratorBoardWire["autoOff"]): {
   };
 }
 
-type NextDelivery = NonNullable<OrchestratorBoardWire["nextDelivery"]>;
-
-/** When the next delivery goes, as the card's first line says it. */
-export function deliveryWhenWords(
-  when: NextDelivery["when"],
-  paused: boolean,
-): string | undefined {
-  switch (when?.kind) {
-    case undefined:
-      return paused ? "paused" : undefined;
-    case "now":
-      return "now";
-    case "paused":
-      return "off: sent when the mode is turned to full or saving";
-    case "nobody":
-      return "never: no orchestrator is running";
-  }
-}
-
 export function ModeControl({
   board,
   onChoose,
@@ -130,11 +109,8 @@ export function ModeControl({
     buttons.current[to]?.focus();
     onChoose(MODES[to]!.mode);
   };
-  const next = board.nextDelivery;
-  const human = next?.human ?? [];
-  const messages = next?.messages ?? [];
-  const nothing = human.length === 0 && messages.length === 0;
-  const when = deliveryWhenWords(next?.when, board.paused);
+  // The card says only why the mode is as it is: with nothing to say, none.
+  const card = auto !== undefined || night.next !== undefined;
   return (
     <span className="orchestrator-delivery-wrap" {...wrap}>
       <div
@@ -156,8 +132,8 @@ export function ModeControl({
             className="orchestrator-mode-option"
             data-mode={one.mode}
             aria-checked={one.mode === current}
-            aria-expanded={one.mode === current ? shown : undefined}
-            aria-controls="orchestrator-delivery-card"
+            aria-expanded={one.mode === current && card ? shown : undefined}
+            aria-controls={card ? "orchestrator-delivery-card" : undefined}
             tabIndex={one.mode === current ? 0 : -1}
             title={one.hint}
             onClick={() => {
@@ -181,17 +157,12 @@ export function ModeControl({
           {night.note}
         </span>
       )}
-      {board.held > 0 ? (
-        <span className="orchestrator-pending" tabIndex={0}>
-          {board.held} pending
-        </span>
-      ) : null}
-      {shown ? (
+      {shown && card ? (
         <div
           id="orchestrator-delivery-card"
           className="orchestrator-github-card orchestrator-delivery-card"
           role="dialog"
-          aria-label="Next delivery"
+          aria-label="Orchestrator mode"
         >
           <PopupOpen />
           {auto === undefined ? null : (
@@ -200,32 +171,6 @@ export function ModeControl({
           {night.next === undefined ? null : (
             <div className="orchestrator-github-line">{night.next}</div>
           )}
-          <div className="orchestrator-github-line">
-            <strong>Next delivery</strong>
-            {when === undefined ? null : <span>: {when}</span>}
-          </div>
-          {nothing ? (
-            <p className="orchestrator-delivery-none">Nothing to send</p>
-          ) : null}
-          {human.map((text, index) => (
-            <section key={`human-${String(index)}`}>
-              <h3 className="orchestrator-delivery-label">
-                The person's words, message {index + 1} of {human.length}
-              </h3>
-              <pre className="orchestrator-delivery-text">{text}</pre>
-            </section>
-          ))}
-          {messages.map((text, index) => (
-            <section key={`line-${String(index)}`}>
-              <h3 className="orchestrator-delivery-label">
-                Event {index + 1} of {messages.length}, a delivery of its own
-                {index === messages.length - 1 && (next?.more ?? 0) > 0
-                  ? ` (${String(next?.more ?? 0)} more wait)`
-                  : ""}
-              </h3>
-              <pre className="orchestrator-delivery-text">{text}</pre>
-            </section>
-          ))}
         </div>
       ) : null}
     </span>

@@ -18,7 +18,7 @@
  *
  * The registry's data moving never updates an installed server: a server
  * with no `version` takes the lock's (`lock.ts`). The trust given to the
- * registry is that of its release (the master accepted it, decision 21); a
+ * registry is that of its release (the master accepted it); a
  * package's own files stay checked by the lock.
  */
 

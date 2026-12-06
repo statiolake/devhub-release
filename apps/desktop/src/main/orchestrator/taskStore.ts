@@ -16,11 +16,14 @@
  * new file written, and the old ones moved aside as `<name>.migrated` (the
  * priorities' file too, unread: tasks have no priority).
  *
- * **From versions 1 and 2.** A file of the design before the plan (a
- * stored status, waits with `--until`: `migrateTasksV1`) or before the
- * ledger (a task's notices and events: `migrateTasksV2`) is converted
- * once on load to the current version. The file as read is copied aside
- * (`orchestrator-tasks.json.v1.migrated`, `.v2.migrated`) first, then the
+ * **From versions 1 to 6.** A file of the design before the plan (a
+ * stored status, waits with `--until`: `migrateTasksV1`), before the
+ * ledger (a task's notices and events: `migrateTasksV2`), … before the
+ * answers for the leader were facts (`migrateTasksV5`), or before one
+ * store of escalations (`migrateTasksV6`) is converted once
+ * on load to the current version, each step on what the one before made;
+ * the reader reads the current version alone. The file as read is copied
+ * aside (`orchestrator-tasks.json.v1.migrated`, … `.v6.migrated`) first, then the
  * converted one written; a write that fails leaves the old version where
  * it was until the store's next write (which copies it aside first), and
  * the next start converts it again if there was none.
@@ -32,12 +35,7 @@
  */
 
 import type { IssuePair } from "../../model/issueDependencies.js";
-import { withOneIssuePerTask } from "../../model/oneIssuePerTask.js";
-import {
-	numberedRows,
-	withOneOffs,
-	type Standing,
-} from "../../model/standing.js";
+import { withOneOffs, type Standing } from "../../model/standing.js";
 import { parseSubject } from "../../model/subject.js";
 import {
 	existsSync,
@@ -50,10 +48,9 @@ import { dirname, join } from "node:path";
 import { itemLinkKey } from "./invariant.js";
 import {
 	EscalationError,
-	escalationState,
-	isMemberKind,
-	isPending,
-	withdrawEscalation,
+	closedAt,
+	standsFor,
+	type EscalationCondition,
 	type Escalation,
 	type EscalationAnsweredBy,
 	type NewEscalation,
@@ -78,7 +75,7 @@ import {
 	planOf,
 	setDeadline,
 	tasksFromJson,
-	unreadStandings,
+	unparsedStandings,
 	unbindAgent,
 	markWorked,
 	withDirectTalk,
@@ -102,6 +99,8 @@ import {
 	migrateTasksV2,
 	migrateTasksV3,
 	migrateTasksV4,
+	migrateTasksV5,
+	migrateTasksV6,
 	type OldFiles,
 } from "../../model/taskMigration.js";
 import {
@@ -132,10 +131,19 @@ import {
 	type PriorityPlace,
 } from "../../model/priority.js";
 import {
+	CLOSED_KEPT,
+	editDraft,
+	promoteDraft,
+	raiseByDevhub,
 	releaseScreened,
 	reraiseRequest,
 	answerInFile,
 	raiseEscalation,
+	withdrawInFile,
+	detachInFile,
+	type DevhubRaise,
+	type DevhubRaised,
+	type DraftChanges,
 	type AnswerOutcome,
 	type BranchHeads,
 	type RaiseOptions,
@@ -281,69 +289,30 @@ export class DuplicateTask extends Error {
 	}
 }
 
-/** The stored gates with a `lane-left:` condition (gone: deleted on load). */
-function laneGates(
-	parsed: unknown,
-): { readonly id: number; readonly tasks: readonly number[] }[] {
-	const file =
-		typeof parsed === "object" && parsed !== null
-			? (parsed as Record<string, unknown>)
-			: {};
-	const list = (value: unknown): Record<string, unknown>[] =>
-		Array.isArray(value)
-			? value.filter(
-					(one): one is Record<string, unknown> =>
-						typeof one === "object" && one !== null,
-				)
-			: [];
-	return list(file["gates"]).flatMap((gate) => {
-		const id = gate["id"];
-		if (
-			typeof id !== "number" ||
-			!list(gate["conditions"]).some((one) => one["kind"] === "lane-left")
-		)
-			return [];
-		const tasks = list(file["edges"]).flatMap((edge) => {
-			const to = /^t(\d+)$/u.exec(String(edge["to"]));
-			return edge["from"] === `g${String(id)}` && to !== null
-				? [Number(to[1])]
-				: [];
-		});
-		return [{ id, tasks }];
-	});
-}
-
 /**
- * `file` without its closed escalations: the store holds the escalations
- * still pending, and the last one withdrawn on each open task that can be
- * raised again (`escalation reraise`: a member's or the leader's kind, not
- * DevHub's own), nothing else of the past ones.
+ * `file` without the closed escalations past the last `CLOSED_KEPT`: the
+ * store holds every pending one and draft — of an open task or not: one
+ * outlives its task until its hour or its answer — and the most recently
+ * closed, for the board's past, `escalation show` and `escalation
+ * reraise`.
  */
 export function withoutClosed(file: TasksFile): {
 	readonly file: TasksFile;
 	readonly closed: readonly Escalation[];
 } {
-	const openTasks = new Set(
-		file.tasks.filter((task) => task.done === undefined).map((task) => task.id),
-	);
-	const lastWithdrawn = new Map<number, number>();
-	for (const one of file.escalations)
-		if (
-			escalationState(one) === "withdrawn" &&
-			openTasks.has(one.taskId) &&
-			(isMemberKind(one.kind) || one.kind === "done")
-		)
-			lastWithdrawn.set(
-				one.taskId,
-				Math.max(lastWithdrawn.get(one.taskId) ?? 0, one.id),
-			);
-	const kept = (one: Escalation) =>
-		isPending(one) || lastWithdrawn.get(one.taskId) === one.id;
-	const closed = file.escalations.filter((one) => !kept(one));
+	const closedOnes = file.escalations
+		.filter((one) => closedAt(one) !== undefined)
+		.sort((a, b) => closedAt(b)! - closedAt(a)! || b.id - a.id);
+	const kept = new Set(closedOnes.slice(0, CLOSED_KEPT).map((one) => one.id));
+	const closed = closedOnes.filter((one) => !kept.has(one.id));
 	if (closed.length === 0) return { file, closed };
+	const gone = new Set(closed.map((one) => one.id));
 	return {
 		closed,
-		file: { ...file, escalations: file.escalations.filter(kept) },
+		file: {
+			...file,
+			escalations: file.escalations.filter((one) => !gone.has(one.id)),
+		},
 	};
 }
 
@@ -469,84 +438,76 @@ export class TaskStore {
 			// written before the converted file, and never moved: a write that
 			// fails leaves the old version in place, converted again next time.
 			let aside: string | undefined;
-			if (
-				typeof parsed === "object" &&
-				parsed !== null &&
-				(parsed as Record<string, unknown>)["version"] === 1
-			) {
+			const version =
+				typeof parsed === "object" && parsed !== null
+					? (parsed as Record<string, unknown>)["version"]
+					: undefined;
+			if (version === 1) {
 				const converted = migrateTasksV1(parsed, now);
 				aside = `${path}.v1.migrated`;
 				file = converted.file;
 				changed = true;
 				said.push(
-					`the tasks file was converted to the plan and the ledger (version 5): no stored status, ${String(converted.gates)} gates and ${String(converted.edges)} edges made from the 待機 tasks' waits, the tasks' notices and events rows of its standings; the old file is copied aside as ${aside} before the converted one is written.`,
-					...converted.unread,
+					`the tasks file was converted to the plan and the ledger (version 7): no stored status, ${String(converted.gates)} gates and ${String(converted.edges)} edges made from the 待機 tasks' waits, the tasks' notices and events rows of its standings; the old file is copied aside as ${aside} before the converted one is written.`,
+					...converted.unparsed,
+					...converted.said,
 				);
-			} else {
+			} else if (
+				version === 2 ||
+				version === 3 ||
+				version === 4 ||
+				version === 5
+			) {
 				// Version 2: the tasks' notices become the ledger's rows
 				// (`migrateTasksV2`); version 3: DevHub's own escalations
 				// become its rows to the person (`migrateTasksV3`); version 4:
 				// what was kept for the main leader becomes one-off rows
-				// (`migrateTasksV4`). The file as read is copied aside first.
-				const version =
-					typeof parsed === "object" && parsed !== null
-						? (parsed as Record<string, unknown>)["version"]
-						: undefined;
+				// (`migrateTasksV4`); version 5: what the reader took from
+				// older shapes, and the answers kept as events, are converted
+				// (`migrateTasksV5`). The file as read is copied aside first.
 				const record = parsed as Record<string, unknown>;
-				const raw: unknown =
+				const v5 =
 					version === 2
 						? migrateTasksV4(migrateTasksV3(migrateTasksV2(record)), now)
 						: version === 3
 							? migrateTasksV4(migrateTasksV3(record), now)
 							: version === 4
 								? migrateTasksV4(record, now)
-								: parsed;
-				file = tasksFromJson(raw);
-				if (version === 2 || version === 3 || version === 4) {
-					aside = `${path}.v${String(version)}.migrated`;
+								: record;
+				const converted = migrateTasksV5(v5, now);
+				file = converted.file;
+				aside = `${path}.v${String(version)}.migrated`;
+				changed = true;
+				said.push(
+					version === 2
+						? `the tasks file was converted to the ledger (version 7): the tasks' notices and events are rows of its standings, DevHub's own escalations kept as escalations under their numbers, what was kept for the main leader its one-off rows, and the person's answers for the leader facts; the old file is copied aside as ${aside} before the converted one is written.`
+						: version === 3
+							? `the tasks file was converted to version 7: DevHub's own escalations are kept as escalations under their numbers, what was kept for the main leader its one-off rows, and the person's answers for the leader facts; the old file is copied aside as ${aside} before the converted one is written.`
+							: version === 4
+								? `the tasks file was converted to version 7: the gates DevHub took off and the links it changed, kept for the main leader, are one-off rows of the ledger, and the person's answers for the leader facts; the old file is copied aside as ${aside} before the converted one is written.`
+								: `the tasks file was converted to version 7: the person's answers for the leader are facts, and what was read from older shapes on every load is converted once; the old file is copied aside as ${aside} before the converted one is written.`,
+					...converted.said,
+				);
+			} else if (version === 6) {
+				// Version 6: the person's rows of the ledger, the past alarms
+				// and the escalations become one store of escalations
+				// (`migrateTasksV6`). The file as read is copied aside first.
+				const converted = migrateTasksV6(parsed as Record<string, unknown>);
+				file = tasksFromJson(converted.value);
+				aside = `${path}.v6.migrated`;
+				changed = true;
+				said.push(
+					`the tasks file was converted to version 7: the escalations and what else was on the board (a CLI's prompt, what DevHub raised itself, open or closed) are one store of escalations, numbers kept; the old file is copied aside as ${aside} before the converted one is written.`,
+					...converted.said,
+					...unparsedStandings(converted.value),
+				);
+			} else {
+				// This version, or one this DevHub does not read: refused.
+				file = tasksFromJson(parsed);
+				const unparsed = unparsedStandings(parsed);
+				if (unparsed.length > 0) {
 					changed = true;
-					said.push(
-						version === 2
-							? `the tasks file was converted to the ledger (version 5): the tasks' notices and events are rows of its standings, DevHub's own escalations its rows to the person, and what was kept for the main leader its one-off rows; the old file is copied aside as ${aside} before the converted one is written.`
-							: version === 3
-								? `the tasks file was converted to version 5: DevHub's own escalations are its rows to the person, on the board with their numbers, and what was kept for the main leader its one-off rows; the old file is copied aside as ${aside} before the converted one is written.`
-								: `the tasks file was converted to version 5: the gates DevHub took off and the links it changed, kept for the main leader, are one-off rows of the ledger; the old file is copied aside as ${aside} before the converted one is written.`,
-					);
-				}
-				// A stored row that does not read is left out: said, and the
-				// file written without it.
-				const unread = unreadStandings(raw);
-				if (unread.length > 0) {
-					changed = true;
-					said.push(...unread);
-				}
-				// One controlling Issue per task: links kept the old way are
-				// converted, once (`model/oneIssuePerTask.ts`).
-				const links = withOneIssuePerTask(raw, file, now);
-				if (links.said !== undefined) {
-					file = links.file;
-					changed = true;
-					said.push(links.said);
-				}
-				// Lane gates (`lane-left:`) are gone: a stored one is deleted.
-				const removed = laneGates(raw);
-				if (removed.length > 0) {
-					file = {
-						...file,
-						standings: withOneOffs(
-							file.standings ?? [],
-							"gate_removed",
-							removed.map(
-								(one) =>
-									`gate=${String(one.id)} を ${one.tasks.map((task) => `%${String(task)}`).join(", ") || "計画"} から外した: lane-left: は廃止された種類のゲート`,
-							),
-							now,
-						),
-					};
-					changed = true;
-					said.push(
-						`lane gates are gone: ${removed.map((one) => `gate=${String(one.id)}`).join(", ")} (lane-left:) deleted on load. A task whose Issue's workflow state is paused waits by itself now, with no gate.`,
-					);
+					said.push(...unparsed);
 				}
 			}
 			const store = new TaskStore(path, io, file);
@@ -576,12 +537,9 @@ export class TaskStore {
 				}
 				return { store, refused: undefined, migrated: said.join(" ") };
 			}
-			// Done tasks and closed questions kept from before leave now.
-			if (
-				file.tasks.some((one) => one.done !== undefined) ||
-				withoutClosed(file).closed.length > 0
-			)
-				store.#commit(file);
+			// A file of this version is as the store wrote it (`#settled`):
+			// nothing to convert. Done tasks and closed questions kept from
+			// before went with the conversion (its commit settles the file).
 			return { store, refused: undefined };
 		} catch (error: unknown) {
 			if (
@@ -694,23 +652,17 @@ export class TaskStore {
 	}
 
 	/**
-	 * Tasks `ids` dropped (not done): gone with their edges, their queue
-	 * place and their pending questions withdrawn first, so nothing is left
-	 * resting on them.
+	 * Tasks `ids` dropped (not done): gone with their edges and their queue
+	 * place. Their escalations and drafts stay until the hour, which
+	 * withdraws them (`#reviewHour`).
 	 */
-	drop(ids: readonly number[], why: string, now: number): void {
+	drop(ids: readonly number[]): void {
 		const gone = new Set(ids.filter((id) => this.task(id) !== undefined));
 		if (gone.size === 0) return;
 		this.#commit(
 			withoutTasks(
-				{
-					...this.#file,
-					escalations: this.#file.escalations.map((one) =>
-						gone.has(one.taskId) && isPending(one)
-							? withdrawEscalation(one, why, now)
-							: one,
-					),
-				},
+				// Its escalations and draft stay until the hour (`#reviewHour`).
+				this.#file,
 				gone,
 			),
 		);
@@ -725,7 +677,7 @@ export class TaskStore {
 		if (found === undefined)
 			throw new EscalationError(
 				this.wasClosed(id)
-					? `!${String(id)} is already closed: nothing changed (DevHub keeps only open escalations).`
+					? `!${String(id)} is closed and no longer kept: nothing changed (DevHub keeps the last ${String(CLOSED_KEPT)} closed escalations).`
 					: `there is no escalation !${String(id)}. Run 'devhub --tell escalation list'.`,
 			);
 		return found;
@@ -975,28 +927,6 @@ export class TaskStore {
 	}
 
 	/**
-	 * The rows `select` picks put on the person's board, each numbered from
-	 * the board's count (`Standing.board`): a row its sayings did not
-	 * settle, or a member's question the leader forwarded, turned to the
-	 * person (`KindRule.then`), with why when said (`note`). One already
-	 * there keeps its number.
-	 */
-	toBoard(select: (one: Standing) => boolean, note?: string): void {
-		let next = this.#file.nextEscalation;
-		const standings = this.standings().map((one) => {
-			if (!select(one) || one.board !== undefined) return one;
-			next += 1;
-			return {
-				...one,
-				board: next - 1,
-				...(note === undefined ? {} : { note }),
-			};
-		});
-		if (next === this.#file.nextEscalation) return;
-		this.#commit({ ...this.#file, standings, nextEscalation: next });
-	}
-
-	/**
 	 * The ledger's rows `select` picks, replaced by what `change` makes of
 	 * them; the others as they were. A row about a task not open is never
 	 * written.
@@ -1026,16 +956,7 @@ export class TaskStore {
 			...withoutEmptyGates(file, latestMoment(file), this.#file),
 			version: TASKS_FILE_VERSION,
 		};
-		const settled = withoutClosedRows(withoutDone(withoutClosed(next).file));
-		// A row to the person is on the board with its number from the
-		// escalations' own count: one `!N` for everything on the board.
-		const { rows, next: after } = numberedRows(
-			settled.standings ?? [],
-			settled.nextEscalation,
-		);
-		return after === settled.nextEscalation
-			? settled
-			: { ...settled, standings: rows, nextEscalation: after };
+		return withoutClosedRows(withoutDone(withoutClosed(next).file));
 	}
 
 	/**
@@ -1334,7 +1255,7 @@ export class TaskStore {
 	 * row of the ledger, until it is said.
 	 */
 	addOneOff(
-		kind: "gate_removed" | "links_changed" | "workflow_reset",
+		kind: "gate_removed" | "links_changed" | "workflow_reset" | "emitted",
 		words: readonly string[],
 		now: number,
 	): void {
@@ -1488,20 +1409,14 @@ export class TaskStore {
 	}
 
 	/**
-	 * `task done`: completed. A question still pending on it no longer
-	 * stands: it is withdrawn with the completion, never left waiting on a
-	 * task that is over.
+	 * `task done`: completed. An escalation or draft still on it stays until
+	 * the hour, which withdraws it (`#reviewHour`).
 	 */
 	complete(id: number, note: string | undefined, now: number): Task {
 		const done = completeTask(this.requireTask(id), note, now);
 		this.#commit({
 			...this.#file,
 			tasks: this.#file.tasks.map((one) => (one.id === id ? done : one)),
-			escalations: this.#file.escalations.map((one) =>
-				one.taskId === id && isPending(one)
-					? withdrawEscalation(one, "タスク完了で取り下げ", now)
-					: one,
-			),
 		});
 		return done;
 	}
@@ -1606,32 +1521,41 @@ export class TaskStore {
 
 	// --- escalations ---------------------------------------------------------------
 
-	/** Registered by the rules (`escalationRules.ts`): refused when it would break them. */
+	/**
+	 * An agent's raise (`escalation new`, `task done`, `escalation reraise`):
+	 * the task's draft (`raiseEscalation`), refused while it has one. `by`:
+	 * the raising agent, the only one that may amend it (`editDraft`).
+	 */
 	raise(
 		request: NewEscalation,
 		now: number,
 		options: RaiseOptions = {},
 	): Escalation {
-		return this.raiseReplacing(request, now, options).escalation;
+		const { file, escalation } = raiseEscalation(this.#file, request, now, {
+			...options,
+			finished: (id) => this.wasFinished(id),
+		});
+		this.#commit(file);
+		return escalation;
 	}
 
-	/** `raise`, with the one it replaced (`--replaces`), withdrawn. */
-	raiseReplacing(
-		request: NewEscalation,
-		now: number,
-		options: RaiseOptions = {},
-	): {
-		readonly escalation: Escalation;
-		readonly withdrawn: readonly Escalation[];
-	} {
-		const { file, escalation, withdrawn } = raiseEscalation(
-			this.#file,
-			request,
-			now,
-			{ ...options, finished: (id) => this.wasFinished(id) },
-		);
-		// An escalation raised: the task's nag was for the condition before
-		// it (`Task.nag`), in the same write.
+	/** Draft `id` amended by its raiser `by` (`escalation edit`). */
+	editDraft(
+		id: number,
+		by: string | undefined,
+		changes: DraftChanges,
+	): Escalation {
+		const { file, escalation } = editDraft(this.#file, id, by, changes);
+		this.#commit(file);
+		return escalation;
+	}
+
+	/**
+	 * Draft `id` shown (`promoteDraft`): its hour starts now. The task's nag
+	 * was for the condition before it (`Task.nag`): cleared in the same write.
+	 */
+	promote(id: number, now: number): Escalation {
+		const { file, escalation } = promoteDraft(this.#file, id, now);
 		this.#commit({
 			...file,
 			tasks: file.tasks.map((one) => {
@@ -1640,7 +1564,21 @@ export class TaskStore {
 				return rest;
 			}),
 		});
-		return { escalation, withdrawn };
+		return escalation;
+	}
+
+	/** DevHub's raise, shown at once (`raiseByDevhub`). */
+	raiseByDevhub(raise: DevhubRaise, now: number): DevhubRaised {
+		if (raise.taskId !== undefined) {
+			const task = this.task(raise.taskId);
+			if (task === undefined || task.done !== undefined)
+				throw new EscalationError(
+					`%${String(raise.taskId)} is not open: DevHub raises about open work, or about none.`,
+				);
+		}
+		const { file, raised } = raiseByDevhub(this.#file, raise, now);
+		if (raised.kind !== "stands") this.#commit(file);
+		return raised;
 	}
 
 	/**
@@ -1708,30 +1646,64 @@ export class TaskStore {
 	}
 
 	/**
-	 * Withdrawn escalation `id` raised again (`escalation reraise`): a new
-	 * one with its kind, step, title, body, links and contact, `changes`
-	 * applied, by the rules of its kind (`raiseEscalation`). `screeningBy`:
-	 * held for the leader's screening (a member's); absent: on the board.
+	 * Withdrawn escalation `id` raised again (`escalation reraise`): the
+	 * task's draft, with its kind, step, title, body, links and contact,
+	 * `changes` applied (`reraiseRequest`), raised by `by` like any agent's.
 	 */
 	reraise(
 		id: number,
 		changes: ReraiseChanges,
 		now: number,
+		by: string | undefined,
 		extra: Partial<NewEscalation> = {},
 	): Escalation {
 		const request = reraiseRequest(this.#file, id, changes);
-		return this.raiseReplacing({ ...request, ...extra }, now).escalation;
+		return this.raise({ ...request, ...extra }, now, {
+			...(by === undefined ? {} : { by }),
+		});
 	}
 
-	withdraw(id: number, note: string | undefined, now: number): Escalation {
-		const withdrawn = withdrawEscalation(this.requireEscalation(id), note, now);
+	/** Escalation `id` withdrawn into the past (`withdrawInFile`). */
+	withdraw(
+		id: number,
+		note: string | undefined,
+		now: number,
+	): { readonly escalation: Escalation } {
+		this.requireEscalation(id);
+		const { file, escalation } = withdrawInFile(this.#file, id, note, now);
+		this.#commit(file);
+		return { escalation };
+	}
+
+	/**
+	 * DevHub's pending escalation `id` taken off its task, its number kept
+	 * (`detachInFile`): about no task now, its condition naming the task.
+	 */
+	detach(id: number): Escalation {
+		const { file, escalation } = detachInFile(this.#file, id);
+		this.#commit(file);
+		return escalation;
+	}
+
+	/**
+	 * The text of what stands for DevHub's `condition` with `text`
+	 * appended: a transcript read after the raise.
+	 */
+	appendToDevhub(condition: EscalationCondition, text: string): void {
+		const one = this.#file.escalations.find((each) =>
+			standsFor(each, condition),
+		);
+		if (one === undefined) return;
+		const next: Escalation = {
+			...one,
+			question: { ...one.question, markdown: one.question.markdown + text },
+		};
 		this.#commit({
 			...this.#file,
-			escalations: this.#file.escalations.map((one) =>
-				one.id === id ? withdrawn : one,
+			escalations: this.#file.escalations.map((each) =>
+				each.id === one.id ? next : each,
 			),
 		});
-		return withdrawn;
 	}
 
 	#replace(next: Task): Task {

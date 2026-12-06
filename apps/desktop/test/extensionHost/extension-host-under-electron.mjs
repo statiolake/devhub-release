@@ -12,10 +12,10 @@
  *   machine+toolchain host (`LocalRuntime`'s Node and `spawnStream`): a
  *   message through every pair; the UI host killed and started again, with
  *   the Workspace's host and the page's ends made again.
- * - A part (XT3) in that host: forked by the host on Electron's Node with
+ * - A part in that host: forked by the host on Electron's Node with
  *   `ELECTRON_RUN_AS_NODE` for itself alone, under `--permission`, given
  *   `@devhub/api` by the resolve hook, its log reaching the broker.
- * - The UI part runner (XT4, `main/extensions/uiRunner.ts`): a `ui` part in
+ * - The UI part runner (`main/extensions/uiRunner.ts`): a `ui` part in
  *   a Worker of the sandboxed renderer answering a call on its port;
  *   `fetch` (its own origin and the network) and `require` failing in it;
  *   WebAssembly from bytes; a hung Worker and a throwing one terminated
@@ -23,11 +23,11 @@
  *   the runner's renderer crashed and made again; and through the real UI
  *   host, a `ui` part activated by the page's event, and again after the
  *   UI host was made again.
- * - XT9: a right area's page (`side.html`, built by `build-side-page.mjs`)
+ * - a right area's page (`side.html`, built by `build-side-page.mjs`)
  *   with an extension's side tab, its `ui` part in the runner through the
  *   real UI host drawing a side-by-side `diffView` with the Editor's Monaco,
  *   in the Editor's theme, its thread in a view zone in the UI font.
- * - XT14: a web frame in that side tab, served by a machine part from its
+ * - a web frame in that side tab, served by a machine part from its
  *   folder (`frames.serve`) through main's `devhub-frame:` handler: the
  *   theme's variables, messages both ways, `<CR>` into it and `<Esc><Esc>`
  *   and `<C-w>` out of it, and no network (a local server never reached by
@@ -62,7 +62,7 @@ const {
 
 // `main.ts` registers DevHub's page scheme; this test is its own main.
 protocol.registerSchemesAsPrivileged([
-  // XT14's frames (`main.ts` registers both).
+  // the frames (`main.ts` registers both).
   {
     scheme: "devhub-frame",
     privileges: {
@@ -242,7 +242,7 @@ async function main() {
     assert.deepEqual(await answer, ["before", "the close", "close"]);
   });
 
-  // --- the UI part runner (XT4) ------------------------------------------
+  // --- the UI part runner ------------------------------------------
 
   const runnerDirectory = await buildUiRunner(join(scratch, "ui-runner"));
   // `add(i32, i32) -> i32`, as a bundle carries it (esbuild's `binary` loader).
@@ -644,7 +644,7 @@ exports.activate = (ctx) => ctx.log.info(
         );
       });
 
-      // XT4: a ui part, activated by the page's event, in the runner.
+      // A ui part, activated by the page's event, in the runner.
       await uiPartThroughUiHost(page);
 
       // The UI host dies: it is started again, and with it the Workspace's
@@ -673,7 +673,7 @@ exports.activate = (ctx) => ctx.log.info(
         "host:machine+toolchain=answered",
         "page=answered",
       ]);
-      // XT4: the ui part in the runner, through the UI host made again.
+      // The ui part in the runner, through the UI host made again.
       await uiPartThroughUiHost(page);
     } finally {
       hosts.dispose();
@@ -1312,7 +1312,7 @@ window.addEventListener("load", async () => {
       now: () => Date.now(),
       log: (line) => console.log(`# ${line}`),
     });
-    // The XT9 test's main is replaced by this one's.
+    // The code view test's main is replaced by this one's.
     for (const channel of [
       CHANNELS.startSidePages,
       CHANNELS.startExtensionHosts,

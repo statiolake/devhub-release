@@ -1,11 +1,11 @@
 /**
- * A `diffView` (XT9, `docs/editor-extensions.md` "Code in a page").
+ * A `diffView` (`docs/editor-extensions.md` "Code in a page").
  *
  * - **Inline**: one read-only model of the merged lines (`model/lineDiff.ts`):
  *   unchanged, removed and added in order, the gutter showing both numbers
  *   (old, new), the removed and added grounds decorations in the theme's
  *   diff roles. Not Monaco's diff editor, so a cursor can stand on a removed
- *   line (XV1) and a thread or the composer can stand under it.
+ *   line and a thread or the composer can stand under it.
  * - **Side by side**: Monaco's diff editor over two read-only models, each
  *   side with its own numbers, marks and zones.
  *

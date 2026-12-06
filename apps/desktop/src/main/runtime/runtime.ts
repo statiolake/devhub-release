@@ -796,7 +796,7 @@ export type ToolchainReading = Omit<RuntimeReading, "id"> & {
  * The toolchain is where language servers, `:!`, builds and the `toolchain`
  * extension parts run: the container attached to the Workspace, else the
  * machine. A machine's `Runtime` is one as it stands (`paths` is the
- * identity); a container's is `ContainerToolchain` (CW2), composed on its
+ * identity); a container's is `ContainerToolchain`, composed on its
  * machine's runtime. What is not here (a pty, tmux, the `devhub` command, a
  * git watch) cannot be asked of a toolchain, because nothing should.
  *

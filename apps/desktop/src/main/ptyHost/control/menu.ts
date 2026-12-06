@@ -1,5 +1,5 @@
 /**
- * `display-menu` for a control client (phase 3, `docs/terminal-mode.md`),
+ * `display-menu` for a control client (`docs/terminal-mode.md`),
  * and the `if-shell -F` a binding wraps one in (tmux's right-click menu).
  *
  * tmux draws a menu as an overlay on the client and takes the client's next

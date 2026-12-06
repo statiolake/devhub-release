@@ -13,17 +13,17 @@
  * (`F1d`): its keys are never bound (the capture listener takes every key and
  * `options.ts` hides its gutter), the engine drives it through `viewFolding.ts`.
  *
- * Phase 2's (XM, `docs/editor-extensions.md` "Completion: Monaco's widget,
+ * The extension design's (`docs/editor-extensions.md` "Completion: Monaco's widget,
  * spiked"), each driven only by `editor.trigger` commands, with `options.ts`
  * turning off everything they would start by themselves:
  *
  * - **suggest**: `suggestController.js` itself. 0.58's
  *   `features/suggest/register.js` loads only the suggest-as-inline-completions
  *   bridge, not the widget. Its controller's internals are read here alone
- *   (`suggestInternals`, LS10's menu).
- * - **inline completions** (ghost text, CP1). It imports `suggestController`
+ *   (`suggestInternals`, the menu).
+ * - **inline completions** (ghost text). It imports `suggestController`
  *   as well (its suggest-widget adapter), and the snippet controller. Its
- *   controller's model is read here alone (`inlineInternals`, CP1's port).
+ *   controller's model is read here alone (`inlineInternals`, the port).
  * - **semantic tokens**: the full-document provider path
  *   (`documentSemanticTokens.js`), which `features/semanticTokens` leaves out
  *   (it loads the viewport range provider alone), and the viewport one.
@@ -37,7 +37,7 @@
  * grammar Monaco ships is registered (its ids are what
  * `[editor.language_servers.*].languages` matches), and DevHub registers
  * the rest itself (`registerLanguage` below, `docs/editor-extensions.md`
- * "Languages, roots and feature switches (LS16)"): `terraform`, `terraform-vars` and `hcl` over Monaco's HCL
+ * "Languages, roots and feature switches"): `terraform`, `terraform-vars` and `hcl` over Monaco's HCL
  * grammar, and its own `json`, `jsonc`, `toml` and `nim` (`grammars/`).
  */
 
@@ -306,7 +306,7 @@ interface SuggestControllerInternals {
 const NO_UNDO_STOPS = 1 | 2;
 
 /**
- * The suggest widget of one editor (XM, LS10): whether it is open, its
+ * The suggest widget of one editor: whether it is open, its
  * focused item, and accepting that item without the command's undo stops.
  */
 export interface SuggestInternals {
@@ -388,7 +388,7 @@ interface InlineModelInternals {
 }
 
 /**
- * The ghost text of one editor (CP1): Monaco's inline completions model,
+ * The ghost text of one editor: Monaco's inline completions model,
  * which exists only while the editor is editable (insert mode). Each
  * method acts at once (an accept edits before its first `await`), so it
  * runs inside the key's engine call; what it settles later is the
@@ -460,7 +460,7 @@ export function inlineInternals(
  * a request superseded or stopped, which is the rule working. Monaco
  * leaves some unhandled where VS Code's `onUnexpectedError` drops them:
  * the inline completions controller's accessibility signal waits 50 ms on
- * a token its next change cancels (CP1), so two ghost text changes within
+ * a token its next change cancels, so two ghost text changes within
  * 50 ms reject with nobody listening.
  */
 export function isMonacoCancellation(reason: unknown): boolean {

@@ -1,6 +1,6 @@
 /**
  * A float (`docs/editor-extensions.md` "Floats"), drawn as VS Code draws a
- * hover (`docs/editor.md` decision 9): the UI font, a widget with a border
+ * hover (`docs/editor.md`, "The master's decisions"): the UI font, a widget with a border
  * and a shadow, prose as the conversation view's Markdown, code coloured by
  * Monaco's tokenizers in the editor's font. It is anchored at a text cell
  * of a window and sits above it, or below where there is no room.

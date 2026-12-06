@@ -1,5 +1,5 @@
 /**
- * LS2: `]d` `[d` `]D` `[D` and `CTRL-W d` over the fake port.
+ * `]d` `[d` `]D` `[D` and `CTRL-W d` over the fake port.
  */
 
 import { describe, expect, it } from "vitest";

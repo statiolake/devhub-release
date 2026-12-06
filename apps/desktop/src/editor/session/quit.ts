@@ -1,5 +1,5 @@
 /**
- * `:qa` (`docs/editor.md` "Buffers, windows, tab pages", decision 2).
+ * `:qa` (`docs/editor.md` "Buffers, windows, tab pages").
  * `:q` and its rules are `closeWindow` (`windows.ts`).
  */
 

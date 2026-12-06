@@ -19,7 +19,7 @@ export class ExtensionDiagnostics {
    * `editor.diagnostics(source).set(file, items)`: `items` replace the
    * source's for the file (none clears them). The source names each item
    * that names none. Two extensions' sources of one name are apart
-   * (`extension`, XT15).
+   * (`extension`).
    */
   set(
     source: string,
@@ -42,7 +42,7 @@ export class ExtensionDiagnostics {
     this.changed();
   }
 
-  /** Every extension's, gone (a new broker gives its own again, XT15). */
+  /** Every extension's, gone (a new broker gives its own again). */
   clear(): void {
     if (this.#by.size === 0) return;
     this.#by.clear();

@@ -1,5 +1,5 @@
 /**
- * The engine's read-only view mode (XV1): each kept command in a view, a
+ * The engine's read-only view mode: each kept command in a view, a
  * changing key's E21, an action on a free key and an override, a visual
  * range handed over, one cursor.
  */
@@ -13,7 +13,7 @@ import { checkViewActions, type ViewAction } from "./mode";
 const E21 = { text: MODIFIABLE_OFF, error: true };
 const TEXT = "|one two\nthree four\nfive six\nseven\neight";
 
-/** Review's keys in the file (`editor-extensions.md` decision 12). */
+/** Review's keys in the file (`editor-extensions.md`, "A view's keys: the view mode"). */
 const REVIEW: readonly ViewAction[] = [
   { name: "comment", key: "c" },
   { name: "submit", key: "S" },

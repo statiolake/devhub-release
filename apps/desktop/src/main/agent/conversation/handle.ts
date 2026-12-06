@@ -22,7 +22,11 @@ import type {
 	RewindOutcome,
 	Transcript,
 } from "../../../model/conversation.js";
-import type { AgentConversation, ConversationFacts } from "./conversation.js";
+import type {
+	AgentConversation,
+	ConversationFacts,
+	WriteReceipt,
+} from "./conversation.js";
 import type { ConversationCommand, SettingName } from "./protocolAdapter.js";
 
 export interface ConversationSnapshot {
@@ -45,7 +49,8 @@ export interface ConversationHandle {
 	 * (`ipc/conversation.ts`) rather than through main.
 	 */
 	readonly pagePort: boolean;
-	command(command: ConversationCommand): Promise<void>;
+	/** Write `command`: its receipt (`WriteReceipt`), the facts' `written` once they fold it. */
+	command(command: ConversationCommand): Promise<WriteReceipt>;
 	rewind(message: EntryId): Promise<RewindOutcome>;
 	submit(text: string, images: readonly ImageRef[]): Promise<void>;
 	startEditingPending(id: PendingId): Promise<void>;

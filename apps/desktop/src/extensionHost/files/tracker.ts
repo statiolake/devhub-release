@@ -1,6 +1,6 @@
 /**
  * The file kinds of a Workspace (`files` in extensions' manifests,
- * `docs/editor-extensions.md` "As built (file kinds and `when`)"): which of
+ * `docs/editor-extensions.md` "File kinds and `when`"): which of
  * its files match each kind, kept by the machine host, where the files are.
  *
  * Level-triggered: what it publishes is a function of the files now, never

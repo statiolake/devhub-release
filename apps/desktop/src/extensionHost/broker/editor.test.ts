@@ -1,5 +1,5 @@
 /**
- * A Workspace's `editor` in the broker (XT15), through a fake part (its
+ * A Workspace's `editor` in the broker, through a fake part (its
  * calls as the broker's services take them), a fake Editor page on an
  * in-memory port and a fake main mapping a toolchain's paths.
  */

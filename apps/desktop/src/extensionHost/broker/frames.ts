@@ -1,6 +1,6 @@
 /**
  * The broker's served directories (`docs/editor-extensions.md`, "Web
- * frames"; XT14). `frames.serve(dir)` from a `machine` or `toolchain` part
+ * frames"). `frames.serve(dir)` from a `machine` or `toolchain` part
  * is a call that holds a subscription: the broker answers the source a
  * `frame` node names (`{ served, path: "index.html" }`) and asks that
  * subscription for each file a frame of the extension's page wants
@@ -9,7 +9,7 @@
  *
  * - **The id** is the broker's, the same for one extension, role,
  *   Workspace and directory every time: a part started again (a crash, the
- *   Workspace active again, decision 16) serves it again under the id its
+ *   Workspace active again) serves it again under the id its
  *   page's tree already names.
  * - **Who may read** a served id: a page of the same extension, in the
  *   Workspace whose part served it. Nothing else names it.
@@ -41,7 +41,7 @@ export interface FramesBroker {
     filter: (subscription: SubscriptionView) => boolean,
     what: string,
   ): Promise<JsonValue>;
-  /** Whether `workspace` is inactive and its parts stopped (decision 16). */
+  /** Whether `workspace` is inactive and its parts stopped. */
   suspended(workspace: string): boolean;
 }
 

@@ -17,8 +17,8 @@ import {
 	spoken,
 	MASTER,
 	VAGUE_FRAMINGS,
-	WORKER_SPEAKERS,
-} from "./workerMessages.js";
+	MEMBER_SPEAKERS,
+} from "./memberMessages.js";
 
 const REVIEW_COMMENT = {
 	id: 1,
@@ -52,7 +52,7 @@ const WORKER_BOUND: Record<string, readonly [string, string]> = {
 		LEADER,
 		decidedMessage(answererOf("router"), 3, "順番", "先に API", "前と同じ"),
 	],
-	decidedByHandler: [
+	decidedByLeaderTurn: [
 		LEADER,
 		decidedMessage(answererOf("handler"), 3, "順番", "先に API", "前と同じ"),
 	],
@@ -66,11 +66,11 @@ const WORKER_BOUND: Record<string, readonly [string, string]> = {
 		MASTER,
 		reviewSubmittedMessage("/w", "全体に良い", [REVIEW_COMMENT]),
 	],
-	agentSendByHandler: [LEADER, spoken(LEADER, "続けて")],
+	agentSendByLeaderTurn: [LEADER, spoken(LEADER, "続けて")],
 };
 
 const PREFIX = new RegExp(
-	`^(?:${WORKER_SPEAKERS.map((one) => (one === SYSTEM_NOTICE ? one : `${one}より`)).join("|")}): `,
+	`^(?:${MEMBER_SPEAKERS.map((one) => (one === SYSTEM_NOTICE ? one : `${one}より`)).join("|")}): `,
 	"u",
 );
 
@@ -125,7 +125,7 @@ describe("model-facing prose calls everyone by role", () => {
 			expect(text).not.toContain("タスクリーダー");
 		});
 	it("says every orchestrator-side speaker is リーダー", () => {
-		expect(WORKER_SPEAKERS).not.toContain("タスクリーダー");
+		expect(MEMBER_SPEAKERS).not.toContain("タスクリーダー");
 		expect(answererOf("handler")).toBe(LEADER);
 	});
 	for (const [name, text] of Object.entries(texts))

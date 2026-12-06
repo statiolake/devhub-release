@@ -1585,6 +1585,25 @@ export interface AgentInjection {
   readonly waitingFor: AgentInjectionWait;
   /** How the last one ended, until the next one ends differently. */
   readonly lastResult: AgentInjectionResult | undefined;
+  /**
+   * A GUI Agent's conversation's `written` (`ConversationFacts.written`),
+   * read with the status in the same reading: a write's receipt is folded
+   * into the status once this reaches it. Absent for a terminal Agent.
+   */
+  readonly written?: number;
+  /**
+   * Since when DevHub's words have waited for it, not taken: written and
+   * silent (`ConversationFacts.silentSince`), or queued here while it sat at
+   * its prompt and nothing was written (`AgentInjectionQueue`) — the
+   * earlier. Absent while nothing so waits.
+   */
+  readonly silentSince?: number;
+  /**
+   * DevHub's words are in flight in a GUI Agent's conversation: written and
+   * not yet taken by a turn (`AgentInjectionQueue.state`). It reads as
+   * sending, as queued words do.
+   */
+  readonly inFlight?: true;
 }
 
 function sameResult(
@@ -2078,6 +2097,9 @@ export class Agent {
     if (
       current.queued === injection.queued &&
       current.waitingFor === injection.waitingFor &&
+      current.written === injection.written &&
+      current.silentSince === injection.silentSince &&
+      current.inFlight === injection.inFlight &&
       sameResult(current.lastResult, injection.lastResult)
     ) {
       return false;

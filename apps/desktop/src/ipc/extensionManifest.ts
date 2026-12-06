@@ -97,7 +97,7 @@ export function isCapability(value: string): value is Capability {
  * The wire form of a message is its name and the member's arguments, in
  * order, as JSON (a callback becomes the subscription; a `Uint8Array` is
  * base64; a Workspace's members carry the Workspace's id first, a page's
- * the page's, a list buffer's its own). X1's `src/ipc/extensionHost.ts`
+ * the page's, a list buffer's its own). the `src/ipc/extensionHost.ts`
  * carries them as `ext/<name>` and `part/<name>`.
  */
 export type ApiMemberKind =
@@ -364,7 +364,7 @@ export interface PageManifest {
 	 * `side`: a view of the right area's activity bar. `editor`: a split of
 	 * the Editor, only for an Editor extension (`ExtensionManifest.editor`).
 	 * Either way the person shows and hides it with the command
-	 * `show_page:<owner/repo>`; the manifest names no key (decision 13).
+	 * `show_page:<owner/repo>`; the manifest names no key.
 	 */
 	readonly placement: "editor" | "side";
 }
@@ -373,7 +373,7 @@ export interface CommandManifest {
 	/**
 	 * The ex command, a Vim user command's name: an upper-case letter first.
 	 * Only an Editor extension (`ExtensionManifest.editor`) may add one
-	 * (decision 15); every other extension's commands are `palette` entries.
+	 *; every other extension's commands are `palette` entries.
 	 */
 	readonly ex?: string;
 	/** The part that registers the subcommands, which `command` activates. */

@@ -1,6 +1,6 @@
 /**
  * Which keys a control client may pass to tmux, before DevHub draws what tmux
- * does not draw for control clients (phase 3, `docs/terminal-mode.md`).
+ * does not draw for control clients (`docs/terminal-mode.md`).
  *
  * A key reaches tmux through `send-keys -K`, which runs the client's key
  * tables: the prefix, the bindings, `switch-client -T`. Some commands wait on

@@ -250,7 +250,7 @@ describe.each([
 			.request("host/ping", null);
 		expect(second.pid).not.toBe(pid);
 
-		// EOF on its stdin when the Workspace closes (decision 16): it ends.
+		// EOF on its stdin when the Workspace closes: it ends.
 		supervisor.sync([], new Set());
 		await expect
 			.poll(() => alive(second.pid), { timeout: STARTS_MS })

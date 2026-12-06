@@ -16,210 +16,17 @@ import {
 	SEARCH_QUERY,
 } from "./githubItems.js";
 import { readInvariant, type InvariantAgent } from "./invariant.js";
+import {
+	ME,
+	START,
+	answerFrom,
+	node,
+	url,
+	type GitHub,
+	type Node,
+} from "./githubFake.testKit.js";
 
-// --- fixtures: a GitHub that answers what is asked -----------------------------
-
-const ME = "me";
-const REPO = { nameWithOwner: "acme/app" };
-const START = Date.parse("2026-11-05T00:00:00Z");
-
-function url(number: number, kind: "issues" | "pull") {
-	return `https://github.com/acme/app/${kind}/${String(number)}`;
-}
-
-interface Node {
-	kind: "Issue" | "PullRequest";
-	id: string;
-	number: number;
-	state?: string;
-	assignees?: string[];
-	/** The Projects it is on (`owner/number`), each with its lane. */
-	boards?: { ref: string; lane?: string | null }[];
-	linked?: { id: string; number: number; state?: string }[];
-	/** For a pull request: the Issues it closes (`Fixes #n`), by number. */
-	closes?: number[];
-	/** Development links: the other side's URL. */
-	connected?: string[];
-	/** Development links taken off later (a DisconnectedEvent after the connect). */
-	disconnected?: string[];
-	/** GitHub gave no link fields (a partial answer). */
-	noLinks?: true;
-	/** Its repository's `owner/name` (else acme/app): a tracker's, say. */
-	repo?: string;
-}
-
-function node(one: Node) {
-	const boards = {
-		nodes: (one.boards ?? [{ ref: "acme/7" }]).map((board) => {
-			const [owner, number] = board.ref.split("/");
-			return {
-				status:
-					board.lane === null
-						? null
-						: {
-								name: board.lane ?? "Todo",
-								optionId: `opt-${board.lane ?? "Todo"}`,
-							},
-				project: {
-					number: Number(number),
-					title: `Board ${board.ref}`,
-					owner: { login: owner },
-				},
-			};
-		}),
-	};
-	return {
-		__typename: one.kind,
-		id: one.id,
-		number: one.number,
-		title: `#${String(one.number)}`,
-		url:
-			one.repo === undefined
-				? url(one.number, one.kind === "Issue" ? "issues" : "pull")
-				: `https://github.com/${one.repo}/${one.kind === "Issue" ? "issues" : "pull"}/${String(one.number)}`,
-		state: one.state ?? "OPEN",
-		isDraft: false,
-		repository: one.repo === undefined ? REPO : { nameWithOwner: one.repo },
-		assignees: {
-			nodes: (one.assignees ?? [ME]).map((login) => ({ login })),
-		},
-		projectItems: boards,
-		...(one.noLinks === true
-			? {}
-			: {
-					timelineItems: {
-						nodes: [
-							...(one.connected ?? []).map((link) => ({
-								__typename: "ConnectedEvent",
-								subject: { url: link },
-							})),
-							...(one.disconnected ?? []).map((link) => ({
-								__typename: "DisconnectedEvent",
-								subject: { url: link },
-							})),
-						],
-					},
-				}),
-		...(one.kind === "PullRequest" && one.noLinks !== true
-			? {
-					closingIssuesReferences: {
-						nodes: (one.closes ?? []).map((n) => ({ url: url(n, "issues") })),
-					},
-				}
-			: {}),
-		...(one.kind === "Issue"
-			? {
-					closedByPullRequestsReferences: {
-						nodes: (one.linked ?? []).map((pull) => ({
-							id: pull.id,
-							number: pull.number,
-							title: `PR ${String(pull.number)}`,
-							url: url(pull.number, "pull"),
-							state: pull.state ?? "OPEN",
-							isDraft: false,
-							repository: REPO,
-						})),
-					},
-				}
-			: {}),
-	};
-}
-
-interface Details {
-	decision?: string;
-	unresolved?: number;
-	checks?: string;
-	additions?: number;
-	deletions?: number;
-}
-
-/** What GitHub holds; the fake answers each request from it. */
-interface GitHub {
-	/** The search's result, in order: paged by `ITEMS_PER_PAGE`, or by `pageSize`. */
-	assigned: Node[];
-	pageSize?: number;
-	/** Items read by URL. */
-	byUrl?: Record<string, Node>;
-	details?: Record<string, Details>;
-	/** Projects GitHub has; any other is answered as nothing. */
-	projects?: string[];
-	remaining?: number;
-	resetAt?: number;
-	/** Throw instead of answering. */
-	failing?: boolean;
-}
-
-function answerFrom(
-	github: GitHub,
-	body: { query: string; variables: Record<string, unknown> },
-) {
-	const v = body.variables;
-	const data: Record<string, unknown> = {
-		viewer: { login: ME },
-		rateLimit: {
-			cost: 1,
-			remaining: github.remaining ?? 4900,
-			limit: 5000,
-			resetAt: new Date(github.resetAt ?? START + 3_600_000).toISOString(),
-		},
-	};
-	if ("q" in v) {
-		const size = github.pageSize ?? ITEMS_PER_PAGE;
-		const from = v["after"] === null ? 0 : Number(v["after"]);
-		const page = github.assigned.slice(from, from + size);
-		const more = from + size < github.assigned.length;
-		data["search"] = {
-			pageInfo: {
-				hasNextPage: more,
-				endCursor: more ? String(from + size) : null,
-			},
-			nodes: page.map(node),
-		};
-	}
-	for (let index = 0; `o${String(index)}` in v; index += 1) {
-		const ref = `${String(v[`o${String(index)}`])}/${String(v[`n${String(index)}`])}`;
-		data[`p${String(index)}`] = (
-			github.projects ?? ["acme/7", "corp/2"]
-		).includes(ref)
-			? { projectV2: { title: `Board ${ref}` } }
-			: null;
-	}
-	for (let index = 0; `u${String(index)}` in v; index += 1) {
-		const one = github.byUrl?.[String(v[`u${String(index)}`])];
-		data[`l${String(index)}`] = one === undefined ? null : node(one);
-	}
-	if (Array.isArray(v["pulls"]))
-		data["pulls"] = (v["pulls"] as string[]).map((id) => {
-			const one = github.details?.[id] ?? {};
-			return {
-				id,
-				state: "OPEN",
-				isDraft: false,
-				reviewDecision: one.decision ?? null,
-				...(one.additions === undefined ? {} : { additions: one.additions }),
-				...(one.deletions === undefined ? {} : { deletions: one.deletions }),
-				reviewThreads: {
-					nodes: [
-						...Array.from({ length: one.unresolved ?? 0 }, () => ({
-							isResolved: false,
-						})),
-						{ isResolved: true },
-					],
-				},
-				commits: {
-					nodes: [
-						{
-							commit: {
-								statusCheckRollup:
-									one.checks === undefined ? null : { state: one.checks },
-							},
-						},
-					],
-				},
-			};
-		});
-	return { data };
-}
+// --- fixtures: a GitHub that answers what is asked (`githubFake.testKit.ts`) ---
 
 /** A source over `github`, with a clock and timers the test runs. */
 function world(
@@ -250,6 +57,17 @@ function world(
 			asked.push(one);
 			if (github.failing === true)
 				return Promise.reject(new Error("GitHub answered 502."));
+			if (typeof github.failing === "string")
+				return Promise.reject(new Error(github.failing));
+			if (
+				github.flakyLater !== undefined &&
+				one.variables["after"] !== undefined &&
+				one.variables["after"] !== null
+			) {
+				github.laterAsked = (github.laterAsked ?? 0) + 1;
+				if (github.laterAsked % 2 === 1)
+					return Promise.reject(new Error(github.flakyLater));
+			}
 			return Promise.resolve(answerFrom(github, one));
 		},
 		setTimer: (ms, run) => {
@@ -401,10 +219,14 @@ describe("the GitHub items", () => {
 		});
 		await run.next();
 		// Known now, its details not yet: the extras alone follow at once.
+		// Not read is not none: no review, threads or checks are said yet.
 		expect(run.source.items()?.[0]).toMatchObject({
 			kind: "pr",
-			pull: { number: 9, state: "open", review: "none" },
+			pull: { number: 9, state: "open" },
 		});
+		expect(run.source.items()?.[0]?.pull).not.toHaveProperty("review");
+		expect(run.source.items()?.[0]?.pull).not.toHaveProperty("unresolved");
+		expect(run.source.items()?.[0]?.pull).not.toHaveProperty("checks");
 		expect(run.delays.at(-1)).toBe(0);
 		await run.next();
 		expect(run.asked[1]?.variables).toMatchObject({ pulls: ["P9"] });
@@ -607,11 +429,160 @@ describe("the GitHub items", () => {
 		expect(run.source.items()).toHaveLength(5);
 	});
 
-	it("has an empty population, and asks GitHub nothing, with no Project registered", () => {
-		const run = world({ assigned: [] }, { projects: [] });
-		expect(run.source.items()).toEqual([]);
+	it("reads the cards the tasks link, and their pull requests' details, with no Project registered: no search, a pass one request at the interval, the population empty and known", async () => {
+		const pr = url(9, "pull");
+		const run = world(
+			{
+				assigned: [{ kind: "Issue", id: "I1", number: 1 }],
+				byUrl: { [pr]: { kind: "PullRequest", id: "P9", number: 9 } },
+				details: { P9: { checks: "FAILURE" } },
+			},
+			{ projects: [], linked: [pr] },
+		);
+		// Followed as with a Project: active, its first pass at once.
+		expect(run.source.state().mode).toBe("active");
+		expect(run.pending?.ms).toBe(0);
+		expect(run.source.items()).toBeUndefined();
+		expect(run.source.state().reading).toContain("no Project registered");
+		await run.next();
+		// The pass: the linked card by URL, nothing searched, no Project.
+		expect(searches(run.asked)).toEqual([]);
+		expect(run.asked[0]?.variables).toMatchObject({ u0: pr });
+		expect(run.asked[0]?.query).not.toContain("repositoryOwner");
+		// Known: the population empty, the linked card read.
+		expect(run.source.items()).toMatchObject([
+			{ kind: "pr", item: { number: 9 }, projects: [] },
+		]);
+		expect(run.source.state()).toMatchObject({ assigned: 0, projects: [] });
+		expect(run.source.state().reading).toBeUndefined();
+		// Its pull request's details, never read yet, follow at once.
+		expect(run.delays.at(-1)).toBe(0);
+		await run.next();
+		expect(run.asked[1]?.variables["pulls"]).toEqual(["P9"]);
+		expect(searches(run.asked)).toEqual([]);
+		expect(run.source.items()?.[0]?.pull).toMatchObject({
+			number: 9,
+			checks: "failing",
+		});
+		expect(run.source.backlog()).toBeUndefined();
+		// Read through the invariant: its task's card is read, not unknown,
+		// and the failing checks are an observation for the member.
+		const reading = readInvariant({
+			items: run.source.items()!,
+			agents: [],
+			tasks: [
+				{
+					id: 1,
+					title: "x",
+					cardUrls: [pr],
+					agents: [],
+					escalations: [],
+				},
+			],
+		});
+		expect(reading.observations.get(1)?.seen.map((one) => one.kind)).toContain(
+			"ci_failing",
+		);
+		// The next pass at the interval: one request, the card and its
+		// details together, still nothing searched.
+		expect(run.delays.at(-1)).toBe(90_000);
+		await run.next();
+		expect(run.asked).toHaveLength(3);
+		expect(searches(run.asked)).toEqual([]);
+		expect(run.asked[2]?.variables).toMatchObject({ u0: pr, pulls: ["P9"] });
+		// No orchestrator: idle, forgotten.
+		run.source.follow(false);
 		expect(run.source.state().mode).toBe("idle");
-		expect(run.pending).toBeUndefined();
+		expect(run.source.items()).toBeUndefined();
+	});
+
+	it("never reuses a search read under other Projects: one taken off and put back reads afresh, unknown till then", async () => {
+		const github: GitHub = {
+			assigned: [{ kind: "Issue", id: "I1", number: 1 }],
+		};
+		const run = world(github);
+		await run.next();
+		expect(run.source.items()?.map((one) => one.item.number)).toEqual([1]);
+		// Taken off: no Project, the population empty.
+		run.settings.projects = [];
+		await run.next();
+		expect(run.source.items()).toEqual([]);
+		// Meanwhile #1 is no longer mine; the Project is put back.
+		github.assigned = [];
+		run.settings.projects = ["acme/7"];
+		expect(run.source.items()).toBeUndefined();
+		while (run.source.items() === undefined) await run.next();
+		expect(run.source.items()).toEqual([]);
+	});
+
+	it("reads a search afresh when another Project is registered, the old one not standing for the new set, and a pass under way starts again", async () => {
+		const github: GitHub = {
+			assigned: [
+				{ kind: "Issue", id: "I1", number: 1 },
+				{ kind: "Issue", id: "I2", number: 2, boards: [{ ref: "acme/8" }] },
+			],
+			pageSize: 1,
+		};
+		const run = world(github);
+		while (run.source.items() === undefined) await run.next();
+		expect(run.source.items()?.map((one) => one.item.number)).toEqual([1]);
+		// A second Project: what was read under the first alone is not it.
+		run.settings.projects = ["acme/7", "acme/8"];
+		expect(run.source.items()).toBeUndefined();
+		// Its first page read, then the set changes back mid-pass: that
+		// pass starts again under the set it is read for.
+		do await run.next();
+		while (searches(run.asked).at(-1)?.variables["after"] !== null);
+		const asked = run.asked.length;
+		await run.next();
+		run.settings.projects = ["acme/7"];
+		await run.next();
+		expect(run.asked.length).toBeGreaterThan(asked);
+		expect(searches(run.asked).at(-1)?.variables["after"]).toBeNull();
+		while (run.source.items() === undefined) await run.next();
+		expect(run.source.items()?.map((one) => one.item.number)).toEqual([1]);
+	});
+
+	it("raises nothing with no Project registered and no card linked, GitHub failing every pass: the error is said, nothing is unread", async () => {
+		const run = world(
+			{ assigned: [], failing: true },
+			{ projects: [], linked: [] },
+		);
+		for (let pass = 0; pass <= UNREAD_PASSES + 1; pass += 1) {
+			await run.next().catch(() => undefined);
+			run.clock.now += 90_000;
+		}
+		expect(run.asked.length).toBeGreaterThan(UNREAD_PASSES);
+		expect(run.source.state().problem).toContain("502");
+		expect(run.source.backlog()).toBeUndefined();
+	});
+
+	it("reports a linked card unread for its own limits with no Project registered as with one, and nothing for there being none", async () => {
+		const urls = Array.from({ length: 30 }, (_, index) =>
+			url(100 + index, "issues"),
+		);
+		const run = world(
+			{
+				assigned: [],
+				byUrl: Object.fromEntries(
+					urls.map((one, index) => [
+						one,
+						{
+							kind: "Issue" as const,
+							id: `I${String(index)}`,
+							number: 100 + index,
+						},
+					]),
+				),
+			},
+			{ projects: [], linked: urls },
+		);
+		expect(run.source.backlog()).toBeUndefined();
+		await run.next();
+		// Read fairly, a pass at a time: none unread for good.
+		for (let pass = 0; pass < UNREAD_PASSES + 2; pass += 1) await run.next();
+		expect(run.source.backlog()).toBeUndefined();
+		expect(run.source.items()).toHaveLength(30);
 	});
 
 	it("runs only while there is an orchestrator, and forgets when it stops", async () => {
@@ -1341,6 +1312,87 @@ describe("reading every capped list fairly (no starvation)", () => {
 		github.remaining = 4900;
 		for (let pass = 0; pass < 3; pass += 1) await run.next();
 		expect(run.source.backlog()).toBeUndefined();
+	});
+
+	it("reports every linked item unread when GitHub's error keeps the first pass from completing: never silently 未読", async () => {
+		const { github, urls } = uncovered(3);
+		github.failing = true;
+		const run = world(github, { linked: urls });
+		await run.next();
+		expect(run.source.items()).toBeUndefined();
+		// An error just said: the pass is on its way again.
+		expect(run.source.backlog()).toBeUndefined();
+		run.clock.now += UNREAD_PASSES * 90_000;
+		await run.next();
+		const backlog = run.source.backlog()!;
+		expect([...backlog.unread].sort()).toEqual([...urls].sort());
+		expect(backlog.why).toContain("最初の一巡");
+		expect(backlog.why).toContain("502");
+		// Read in the end: nothing reported.
+		github.failing = false;
+		await run.next();
+		expect(run.source.items()).toBeDefined();
+		expect(run.source.backlog()).toBeUndefined();
+	});
+
+	it("keeps the error's hour while the first pass keeps failing in other words: the alarm still comes", async () => {
+		const { github, urls } = uncovered(3);
+		let pass = 0;
+		github.failing = "GitHub answered 502 (request 0).";
+		const run = world(github, { linked: urls });
+		await run.next();
+		expect(run.source.items()).toBeUndefined();
+		// Each pass fails with words of its own (a request id, a time in
+		// them): the failing is one, from its first word on.
+		for (let at = 0; at < UNREAD_PASSES; at += 1) {
+			pass += 1;
+			github.failing = `GitHub answered 502 (request ${String(pass)}).`;
+			run.clock.now += 90_000;
+			await run.next();
+		}
+		const backlog = run.source.backlog();
+		expect(backlog).toBeDefined();
+		expect([...backlog!.unread].sort()).toEqual([...urls].sort());
+		expect(backlog!.why).toContain("最初の一巡");
+		expect(backlog!.why).toContain(`request ${String(pass)}`);
+	});
+
+	it("does not report a first pass failing while suspended: it is halted, and a resume measures it anew", async () => {
+		const { github, urls } = uncovered(3);
+		github.failing = "GitHub answered 502.";
+		const run = world(github, { linked: urls });
+		await run.next();
+		run.source.follow(true, true);
+		run.clock.now += 10 * UNREAD_PASSES * 90_000;
+		expect(run.source.backlog()).toBeUndefined();
+		// Resumed, still failing: the alarm comes UNREAD_PASSES intervals on.
+		run.source.follow(true, false);
+		await run.source.caughtUp();
+		expect(run.source.backlog()).toBeUndefined();
+		for (let at = 0; at < UNREAD_PASSES; at += 1) {
+			run.clock.now += 90_000;
+			await run.next();
+		}
+		expect(run.source.backlog()?.why).toContain("最初の一巡");
+	});
+
+	it("reports the first pass failing when its pages each read only on a retry: a page that reads does not end the failing", async () => {
+		const { github, urls } = uncovered(3);
+		github.assigned = Array.from({ length: 40 }, (_, index) => ({
+			kind: "Issue" as const,
+			id: `I${String(index + 1)}`,
+			number: index + 1,
+		}));
+		github.pageSize = 1;
+		github.flakyLater = "GitHub answered 502.";
+		const run = world(github, { linked: urls });
+		// An odd count of requests: the last one read.
+		for (let at = 0; at < 3 * UNREAD_PASSES; at += 1) await run.next();
+		expect(github.laterAsked! % 2).toBe(0);
+		expect(run.source.items()).toBeUndefined();
+		const backlog = run.source.backlog();
+		expect(backlog?.why).toContain("最初の一巡");
+		expect([...backlog!.unread].sort()).toEqual([...urls].sort());
 	});
 
 	it("says the rate limit and its reset when that is why", async () => {

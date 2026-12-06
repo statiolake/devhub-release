@@ -1,8 +1,8 @@
 /**
- * Parts and the broker for real (XT3): an extension of three parts, its
+ * Parts and the broker for real: an extension of three parts, its
  * `machine` and `toolchain` parts each a process under its seat belt in the
  * real host program, on this machine and over the fake ssh, its `ui` part
- * an in-process stand-in for the runner's Worker (XT4) with the same
+ * an in-process stand-in for the runner's Worker with the same
  * context. Every call between them goes through the broker in the UI host
  * (here the same program's core in this process), and is in its log.
  */
@@ -68,7 +68,7 @@ const MANIFEST = {
 			main: "dist/toolchain.js",
 			node: { exec: ["pwd"], fs: { read: ["${root}"] } },
 			capabilities: ["languages"],
-			// The LSP client's fake server (decision 14: a part talks to it).
+			// The LSP client's fake server (a part talks to it).
 			servers: [
 				{
 					id: "fake",
@@ -132,7 +132,7 @@ export async function activate(ctx) {
     workspace: ctx.workspace.info.id,
   }));
   ctx.handle("machine", () => ctx.part("machine").call("hello", "toolchain"));
-  // Its own server, both ways (decision 14).
+  // Its own server, both ways.
   ctx.handle("lsp", async () => {
     const heard = [];
     ctx.languages.onNotification("fake", "fake/pong", (p) => heard.push(p));
@@ -294,7 +294,7 @@ function run(
 			kill: () => host.closeAll(),
 		};
 	};
-	/** The runner's Worker for the ui part (XT4's), here in this process. */
+	/** The runner's Worker for the ui part (the runner's), here in this process. */
 	const runUi = (repository: string, port: MeshPort): Promise<void> => {
 		const rpc = new RpcPeer(channelOfPort(port), {
 			name: "the broker",

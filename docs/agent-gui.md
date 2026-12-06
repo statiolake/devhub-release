@@ -1114,7 +1114,7 @@ runtime (`main/agent/conversation/pathLinks.ts`), and its answer is kept for
 as long as the conversation is on screen. A relative path is looked for under
 the conversation's directory, then its Workspace's folder, and — in the
 orchestrator's conversation and its forks', whose words are about the
-workers' files — each managed agent's folder on the same machine; the first
+the agents' files — each managed agent's folder on the same machine; the first
 that has it is the one linked (`resolveInFolders`). On the Orchestrator
 screen, a task's question is looked up in its agents' folders, the
 latest first, then the orchestrator's (`taskPlaces`). A link followed to a

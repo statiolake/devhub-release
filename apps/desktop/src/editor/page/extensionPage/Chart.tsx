@@ -1,5 +1,5 @@
 /**
- * A `chart` (XT13): line and scatter series drawn as plain SVG, with axes
+ * A `chart`: line and scatter series drawn as plain SVG, with axes
  * and a legend, in the UI font and the page's colour roles (so light and
  * dark follow the theme). The figure takes focus (Tab) and carries a
  * written summary; a "Data" disclosure holds every point as a table. A

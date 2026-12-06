@@ -16,6 +16,7 @@
  */
 
 import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
 
 import type { ConfiguredAgentProfile } from "../../model/config.js";
 import {
@@ -140,13 +141,13 @@ export async function secretUnreadable(
  * `~/.devhub/secrets/<name>`, and say where it is there: the value on the
  * connection's stdin (`umask 077; cat >`), never in an argv. The directory is
  * this login's own, 0700 and not a symlink (`privateDirectoryLines`); the
- * value goes into a file of its own made there (`mktemp`), 0600, which is
- * renamed over the last copy, so two launches at once each write whole and
- * the last one stays. The value's length goes ahead of it, as the first
+ * value goes into a file of its own made there (named by a random token
+ * DevHub sends, made exclusively), 0600, which is renamed over the last
+ * copy, so two launches at once each write whole and the last one stays. The value's length goes ahead of it, as the first
  * line of stdin: what arrives short (a connection cut while it was sent) is
  * refused, never kept. One that fails, or is ended by a hang-up, an
  * interrupt or a termination, removes its temporary file: the clean-up is
- * in place before the file is made. A kill no shell can catch (SIGKILL)
+ * in place, knowing the file's name, before the file is made. A kill no shell can catch (SIGKILL)
  * leaves it, as a dotted file beside the secrets that nothing reads.
  */
 export async function placeSecret(
@@ -166,15 +167,21 @@ export async function placeSecret(
 		'IFS= read -r want || { printf "%s\\n" "DevHub sent no length ahead of the secret, so it kept none" >&2; exit 1; }',
 		// What came in its place is never said: it may be the secret itself.
 		'case $want in "" | *[!0-9]*) printf "%s\\n" "DevHub sent no length it can read ahead of the secret, so it kept none" >&2; exit 1 ;; esac',
-		// Gone however this ends before the rename: an exit, or a hang-up
-		// of the connection, an interrupt or a kill, each as its own code.
-		// In place before the file is made, so no moment leaves it behind.
-		"t=",
-		'trap \'[ -z "$t" ] || rm -f "$t"\' EXIT',
-		'trap \'[ -z "$t" ] || rm -f "$t"; exit 129\' HUP',
-		'trap \'[ -z "$t" ] || rm -f "$t"; exit 130\' INT',
-		'trap \'[ -z "$t" ] || rm -f "$t"; exit 143\' TERM',
-		't=$(mktemp "$d/.devhub-secret.XXXXXX") || exit 1',
+		// The copy's own file, named before it exists by a random token
+		// DevHub sends (`$2`; a process id is unique only in one PID
+		// namespace, and two hosts may share this home), made exclusively:
+		// a name taken fails, never overwrites. Gone however this ends
+		// before the rename: an exit, or a hang-up of the connection, an
+		// interrupt or a kill, each as its own code. The clean-up knows the
+		// name before the file is made, so no moment leaves it behind —
+		// `t=$(mktemp …)` did: a hang-up between the file made and its name
+		// kept left it.
+		't="$d/.devhub-secret.$2"',
+		"trap 'rm -f \"$t\"' EXIT",
+		"trap 'rm -f \"$t\"; exit 129' HUP",
+		"trap 'rm -f \"$t\"; exit 130' INT",
+		"trap 'rm -f \"$t\"; exit 143' TERM",
+		'(set -C && : >"$t") || exit 1',
 		'cat >"$t" || exit 1',
 		'n=$(wc -c <"$t" | tr -d " ")',
 		'[ "$n" = "$want" ] || { printf "%s\\n" "DevHub sent $want bytes of the secret and $n arrived, so it kept none" >&2; exit 1; }',
@@ -184,7 +191,14 @@ export async function placeSecret(
 	].join("\n");
 	const bytes = Buffer.from(value, "utf8");
 	const result = await host.exec({
-		argv: ["/bin/sh", "-c", script, "devhub-secret", name],
+		argv: [
+			"/bin/sh",
+			"-c",
+			script,
+			"devhub-secret",
+			name,
+			randomBytes(12).toString("hex"),
+		],
 		stdin: Buffer.concat([Buffer.from(`${String(bytes.length)}\n`), bytes]),
 		deadline: OperationDeadline.in(30_000),
 		cancel: new CancellationToken(),

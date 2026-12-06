@@ -18,7 +18,7 @@ export type PackageFetcher = (
  * mason-registry: the release its own workflow cuts on every push
  * (`mason-org/actions/registry-release`), whose `registry.json.zip` is the
  * compiled registry and whose `checksums.txt` states its sha256. DevHub
- * follows the latest one (`registryFeed.ts`, decision 21).
+ * follows the latest one (`registryFeed.ts`).
  */
 export const MASON_REGISTRY = {
 	repository: "mason-org/mason-registry",
@@ -27,7 +27,7 @@ export const MASON_REGISTRY = {
 } as const;
 
 /**
- * The Python DevHub delivers for a `pkg:pypi` package (decision 22):
+ * The Python DevHub delivers for a `pkg:pypi` package:
  * python-build-standalone's `install_only_stripped` CPython (Astral's
  * builds: a relocatable CPython whose top is `python/`, pip inside), one per
  * target, pinned by release and sha256 (from the release's `SHA256SUMS`).

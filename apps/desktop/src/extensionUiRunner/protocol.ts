@@ -1,6 +1,6 @@
 /**
  * The UI part runner's messages (`docs/editor-extensions.md`, "Hosts and
- * the one RPC"; XT4): main → the runner page (through its port bridge, the
+ * the one RPC"): main → the runner page (through its port bridge, the
  * preload), and the runner page ↔ each `ui` part's Worker.
  *
  * - **main → the page**: `UI_RUNNER_PART` with a `UiPartStart` and the

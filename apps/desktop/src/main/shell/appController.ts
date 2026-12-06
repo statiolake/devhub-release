@@ -22,7 +22,7 @@ import {
 } from "../../model/devhubEscalation.js";
 import {
 	formatContext,
-	workerContext,
+	memberContext,
 	type SessionContext,
 } from "../orchestrator/sessionContext.js";
 import { mainKeyTrace } from "../diagnostics/mainKeyTrace.js";
@@ -525,7 +525,7 @@ import {
 	pictureFolder,
 	pictureUploads,
 } from "../orchestrator/personPictures.js";
-import { workspaceToken } from "../orchestrator/events.js";
+import { type Taken, workspaceToken } from "../orchestrator/events.js";
 import { GitHubItemSource } from "../orchestrator/githubItems.js";
 import {
 	ISSUE_LINK_KEY,
@@ -772,7 +772,7 @@ import type {
 } from "../../model/config.js";
 import {
 	orchestratorLaunchProfile,
-	DEFAULT_WORKER_PURPOSE,
+	DEFAULT_PURPOSE,
 	PURPOSES,
 	pickPurposeProfile,
 	purposeProfile,
@@ -1329,7 +1329,7 @@ export class AppController {
 	private readonly paneTrackers = new Map<RuntimeId, PaneActivityTracker>();
 	private readonly terminalActivityFailures = new FailureOnce();
 	private stopWatchingConfig: (() => void) | undefined;
-	/** `editor-settings.toml`'s watch (decision 24), stopped with the config's. */
+	/** `editor-settings.toml`'s watch, stopped with the config's. */
 	private stopWatchingEditorSettings: (() => void) | undefined;
 	/** The settings tree's files, read (`settings check --workspace` asks it too). */
 	private readonly workspaceSettingsStore: WorkspaceSettings;
@@ -1580,14 +1580,14 @@ export class AppController {
 			log: (line) => console.warn(`[language servers] ${line}`),
 		});
 		// mason-registry's latest release is asked for at start only when the
-		// settings name a package; otherwise at the first need (decision 21).
+		// settings name a package; otherwise at the first need.
 		if (
 			Object.values(this.config.editor.languageServers).some(
 				(server) => server.package !== undefined,
 			)
 		)
 			languageServerPackages.feed.startNow();
-		// The settings tree (decisions 23 and 24): the person's
+		// The settings tree: the person's
 		// `editor-settings.toml` under each Workspace's own files; its
 		// servers' and its extensions'.
 		const editorSettingsFile = this.settings.editorSettingsFile;
@@ -3327,21 +3327,21 @@ export class AppController {
 	}
 
 	/**
-	 * The configured extensions with a side page (XT6), in the
+	 * The configured extensions with a side page, in the
 	 * configuration's order: read again when the extensions change
 	 * (`extensionsChanged`), never per publish (it reads the lock and the
 	 * manifests).
 	 */
 	private sidePageExtensionsValue: readonly BrokerExtension[] = [];
 
-	/** Every enabled extension: the palette's entries and the Editor pages' ex commands come from it (decision 15). */
+	/** Every enabled extension: the palette's entries and the Editor pages' ex commands come from it. */
 	private enabledExtensionsValue: readonly BrokerExtension[] = [];
 
 	private sidePageExtensions(): readonly BrokerExtension[] {
 		return this.sidePageExtensionsValue;
 	}
 
-	/** Every enabled extension with a page, either placement (decision 13). */
+	/** Every enabled extension with a page, either placement. */
 	private pageExtensionsValue: readonly BrokerExtension[] = [];
 
 	private readSidePageExtensions(): void {
@@ -3369,7 +3369,7 @@ export class AppController {
 
 	/**
 	 * The extensions changed (settings, an install): the broker hears it,
-	 * and the side pages' tabs and chords follow (XT6).
+	 * and the side pages' tabs and chords follow.
 	 */
 	private extensionsChanged(): void {
 		this.extensionHosts?.reconfigure();
@@ -3416,7 +3416,7 @@ export class AppController {
 		);
 	}
 
-	/** A Workspace's right area's extension tabs (XT6): each side page whose `when` holds there. */
+	/** A Workspace's right area's extension tabs: each side page whose `when` holds there. */
 	private sidePages(workspaceId: string): readonly SidePageWire[] {
 		return this.sidePageExtensions()
 			.filter((extension) =>
@@ -3543,7 +3543,7 @@ export class AppController {
 	}
 
 	/**
-	 * `show_page:<owner/repo>` (decision 13): the extension's page as one of
+	 * `show_page:<owner/repo>`: the extension's page as one of
 	 * the Workspace's, where `showWorkspacePage` puts them. A side page is a
 	 * view of the right area's
 	 * activity bar: shown, or switched to. An Editor page shows the エディタ tab
@@ -3949,7 +3949,7 @@ export class AppController {
 	}
 
 	/**
-	 * An extension's palette row (decision 15) for the Workspace in view: its
+	 * An extension's palette row for the Workspace in view: its
 	 * command through the broker (the Editor's current file and cursor reach
 	 * the part as `ui.active`), or its info and log in the Editor. A failure
 	 * is said, never swallowed.
@@ -5071,7 +5071,7 @@ export class AppController {
 	}
 
 	/**
-	 * A container DevHub started while opening a Workspace's toolchain (CW2's
+	 * A container DevHub started while opening a Workspace's toolchain (the
 	 * `docker start`): each Workspace on that machine and folder still
 	 * attached by that ref remembers the id, so its close may apply the
 	 * definition's `shutdownAction`.
@@ -5206,7 +5206,7 @@ export class AppController {
 	>();
 
 	/**
-	 * `workspace.terminal.run` (XT10): a window in the Workspace's tmux
+	 * `workspace.terminal.run`: a window in the Workspace's tmux
 	 * session running `argv` on its machine, or in its container.
 	 */
 	private async runExtensionTerminal(
@@ -5248,7 +5248,7 @@ export class AppController {
 	}
 
 	/**
-	 * `workspace.attachContainer(ref)` for an extension (XT16): the same
+	 * `workspace.attachContainer(ref)` for an extension: the same
 	 * attachment the quick pick makes, found and checked the same way.
 	 */
 	async attachContainerRef(
@@ -5639,7 +5639,7 @@ export class AppController {
 					.flatMap((workspace) => workspace.agents)
 					.find((each) => !before.has(each.id));
 			},
-			task === undefined ? undefined : workerContext(task),
+			task === undefined ? undefined : memberContext(task),
 		);
 		if (created === undefined) {
 			throw new Error("DevHub did not start the Agent.");
@@ -6982,7 +6982,7 @@ export class AppController {
 				.map((workspace) => workspaceTerminalSurfaceKey(workspace.id)),
 		);
 		// Every open Workspace's extension hosts run; its parts and language
-		// servers follow whether it is the one on screen (decision 16).
+		// servers follow whether it is the one on screen.
 		const selectedWorkspace = this.coordinator.model.selectedWorkspaceId();
 		const boardEditorWorkspace = this.boardEditorWorkspace(snapshot);
 		const openWorkspaces = this.coordinator.model.workspaces
@@ -10448,7 +10448,7 @@ export class AppController {
 	}
 
 	/**
-	 * `editor.open` for an extension (XT12): the file, checked like a link's,
+	 * `editor.open` for an extension: the file, checked like a link's,
 	 * handed to the Workspace's Editor at `at`; the エディタ page is shown
 	 * (`showWorkspacePage`) only when `reveal`. The person did not ask, so it is no navigation
 	 * move (no `personStartedAction`).
@@ -11104,7 +11104,7 @@ export class AppController {
 	 * (`orchestrator/sessionContext.ts`): the router; a handler, from its
 	 * delivery (said by its start while it is being made, then the running
 	 * fork's); an agent being made, what its creator said
-	 * (`creatingAgent`); else a worker, from the open task it is bound to
+	 * (`creatingAgent`); else a member, from the open task it is bound to
 	 * (a relaunch). Else none.
 	 *
 	 * Read while the agent launches, before it is in the model (its launch
@@ -11134,7 +11134,7 @@ export class AppController {
 					one.done === undefined &&
 					one.agents.some((a) => a.agentId === agentId),
 			);
-		return task === undefined ? undefined : formatContext(workerContext(task));
+		return task === undefined ? undefined : formatContext(memberContext(task));
 	}
 
 	/** Whether `agentId` is (or is being started as) the orchestrator agent. */
@@ -11630,7 +11630,7 @@ export class AppController {
 			this.coordinator.model.workspaceForAgent(context.agentId)?.id ===
 				workspace.id
 		) {
-			// The extension that holds file links is asked first (XT12); it
+			// The extension that holds file links is asked first; it
 			// takes the link or passes it on.
 			const line = fileSelection(range)?.line;
 			if (await this.extensionHosts?.offerFile(workspace.id, target.path, line))
@@ -11866,30 +11866,27 @@ export class AppController {
 					pictures,
 				);
 			},
-			answerRequest: async (agentId, request, answer) => {
-				const wiring = this.agentWiring;
-				if (wiring === undefined)
-					throw new Error("DevHub's agents are not running yet");
-				const conversation = await wiring.conversations.of(
-					parseAgentId(agentId),
-				);
-				await conversation.command({
-					kind: "answer",
-					request: requestId(request),
-					answer,
-				});
-			},
-			// Settled when the agent's CLI took the words (or never will).
+			// Settled when the agent's CLI took the words, with the write's
+			// receipt (or never will).
 			deliver: (agentId, text, pictures) =>
-				new Promise<boolean>((settle) => {
+				new Promise<Taken | false>((settle) => {
 					const queued = agents()?.queueInjection(
 						parseAgentId(agentId),
 						text,
 						"event",
 						false,
 						false,
-						settle,
+						undefined,
 						pictures,
+						(result) => {
+							settle(
+								result.kind === "failed"
+									? false
+									: result.kind === "written"
+										? { written: result.written }
+										: {},
+							);
+						},
 					);
 					if (queued === undefined) {
 						console.error(
@@ -11920,8 +11917,9 @@ export class AppController {
 				// An escalation gone from it may be all Back had left to go to.
 				this.sendSnapshot(this.snapshot());
 			},
-			// A paused orchestrator costs no GitHub quota: polling is suspended.
-			// A resume polls at once, and delivers without waiting for it.
+			// A paused orchestrator costs no GitHub quota: polling is suspended
+			// (unless a task is pinned: its cards are read as in full). A
+			// resume polls at once, and delivers without waiting for it.
 			paused: (paused) => {
 				this.followGitHub(paused);
 			},
@@ -11958,7 +11956,7 @@ export class AppController {
 						graphql: apis.graphql,
 					},
 					...(state.assigned === undefined ? {} : { assigned: state.assigned }),
-					...(boards.length === 0 ? {} : { boards }),
+					boards,
 					...(state.problem === undefined ? {} : { problem: state.problem }),
 					...(state.problemAt === undefined
 						? {}
@@ -12378,7 +12376,7 @@ export class AppController {
 			managed: agent.managed,
 			kind: agent.kind,
 			...(agent.session === undefined ? {} : { session: agent.session }),
-			...(agent.queued > 0 ? { sending: true } : {}),
+			...(agent.queued > 0 || agent.inFlight === true ? { sending: true } : {}),
 			...(agent.maintenance ? { maintenance: true } : {}),
 			...(agent.contextKey === undefined
 				? {}
@@ -12387,10 +12385,10 @@ export class AppController {
 				? {}
 				: { permission: agent.permission }),
 			...(agent.question === undefined ? {} : { question: agent.question }),
-			...(() => {
-				const silentSince = agents()?.conversationSilentSince(agent.id);
-				return silentSince === undefined ? {} : { silentSince };
-			})(),
+			...(agent.written === undefined ? {} : { written: agent.written }),
+			...(agent.silentSince === undefined
+				? {}
+				: { silentSince: agent.silentSince }),
 		}));
 	}
 
@@ -12490,10 +12488,11 @@ export class AppController {
 
 	/**
 	 * GitHub polling follows the orchestrator: active while one runs,
-	 * suspended while its events are paused, idle (forgotten) without one.
+	 * suspended while it is off with no task pinned (`githubPaused`), idle
+	 * (forgotten) without one.
 	 */
 	private followGitHub(
-		paused = this.orchestrator?.events.paused ?? false,
+		paused = this.orchestrator?.githubPaused ?? false,
 	): void {
 		this.githubItems.follow(
 			this.orchestrator?.orchestratorAgentId !== undefined,
@@ -12539,7 +12538,9 @@ export class AppController {
 				// A maintenance turn is read at the status before it (the service).
 				status: agent.status,
 				stopping: agent.controlState.kind !== "running",
-				...(agent.injection.queued > 0 ? { sending: true } : {}),
+				...(agent.injection.queued > 0 || agent.injection.inFlight === true
+					? { sending: true }
+					: {}),
 				...(agent.meta?.[ISSUE_LINK_KEY] === undefined
 					? {}
 					: { issue: agent.meta[ISSUE_LINK_KEY] }),
@@ -12702,8 +12703,8 @@ export class AppController {
 		});
 	}
 
-	/** A worker's profile for `purpose`: the usable one, else the first named. */
-	private workerPurposeProfile(purpose: Purpose): string | undefined {
+	/** An agent's profile for `purpose`: the usable one, else the first named. */
+	private profileForPurpose(purpose: Purpose): string | undefined {
 		const pick = this.pickPurpose(purpose);
 		return pick.kind === "profile"
 			? pick.profile
@@ -12726,7 +12727,7 @@ export class AppController {
 		const ports = this.tellPorts();
 		await restartOrchestrator(clean, {
 			agentId: () => service.orchestratorAgentId,
-			requeueHandlers: () => service.requeueHandlers(),
+			requeueLeaderTurns: () => service.requeueLeaderTurns(),
 			carryAcrossRestart: () => {
 				service.carryAcrossRestart();
 			},
@@ -12964,12 +12965,12 @@ export class AppController {
 			workspaces: () => this.tellWorkspaces(),
 			// The person answers in the window (`CHANNELS.answerEscalation`);
 			// a command answers only for them, as DevHub's handler, within
-			// `handlerAnswerRefusal` (`orchestrator.answerFor`).
+			// `leaderTurnAnswerRefusal` (`orchestrator.answerFor`).
 			orchestrator: {
 				board: () => orchestrator().wire(),
 				isFork: (agentId) => this.isOrchestratorFork(agentId),
 				forkContext: (agentId) => this.orchestrator?.forkContext(agentId),
-				handlerActed: (acts) => this.orchestrator?.handlerActed(acts),
+				leaderTurnActed: (acts) => this.orchestrator?.leaderTurnActed(acts),
 				standing: (agentId) => orchestrator().standing(agentId),
 				status: (target) => orchestrator().status(target),
 				cardState: (url) => orchestrator().cardState(url),
@@ -13076,7 +13077,7 @@ export class AppController {
 						? undefined
 						: { ...found, task: o.taskWire(found.task) };
 				},
-				escalations: () => orchestrator().board(),
+				escalations: () => orchestrator().escalations().map(escalationWire),
 				acknowledge: (id) => {
 					orchestrator().acknowledge(id);
 				},
@@ -13106,9 +13107,6 @@ export class AppController {
 							...(request.recommendation === undefined
 								? {}
 								: { recommendation: request.recommendation }),
-							...(request.replaces === undefined
-								? {}
-								: { replaces: request.replaces }),
 							...(request.agentId === undefined
 								? {}
 								: { agentId: request.agentId }),
@@ -13130,7 +13128,11 @@ export class AppController {
 							: this.withEscalationFiles(
 									changes.markdown,
 									o.nextEscalationId(),
-									[...o.requireTask(old.taskId).agents]
+									[
+										...(old.taskId === undefined
+											? []
+											: (o.task(old.taskId)?.agents ?? [])),
+									]
 										.reverse()
 										.map((one) => one.agentId),
 								);
@@ -13162,8 +13164,8 @@ export class AppController {
 							: {}),
 					};
 				},
-				editEscalation: (id, change) =>
-					escalationWire(orchestrator().editEscalation(id, change)),
+				editEscalation: (id, change, by) =>
+					escalationWire(orchestrator().editEscalation(id, change, by)),
 				withdraw: (id, note) =>
 					escalationWire(orchestrator().withdraw(id, note)),
 				forwardQuestion: (agentId, request, note) =>
@@ -13372,12 +13374,10 @@ export class AppController {
 					agentId: parseAgentId(agentId),
 				});
 			},
-			// A worker's purpose: its first usable profile now; every one
+			// An agent's purpose: its first usable profile now; every one
 			// exhausted, the first named (the start says why it fails).
-			orchestratorAgentProfile: () =>
-				this.workerPurposeProfile(DEFAULT_WORKER_PURPOSE),
-			orchestratorPurposeProfile: (purpose) =>
-				this.workerPurposeProfile(purpose),
+			orchestratorAgentProfile: () => this.profileForPurpose(DEFAULT_PURPOSE),
+			orchestratorPurposeProfile: (purpose) => this.profileForPurpose(purpose),
 			manageAgent: async (agentId) => {
 				await this.dispatchAwaiting({
 					type: "set_agent_managed",
@@ -14130,7 +14130,7 @@ export class AppController {
 	/**
 	 * Where a relative path in Agent `agentId`'s conversation is looked for
 	 * after its directory, in order: its Workspace's folder; and for the
-	 * orchestrator and its forks — whose words are about the workers' files —
+	 * orchestrator and its forks — whose words are about the members' files —
 	 * each managed agent's folder on the same machine. The first that names
 	 * a file is the one linked.
 	 */

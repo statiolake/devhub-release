@@ -1,5 +1,5 @@
 /**
- * A page's `table` (XT8), pure: the focused row, the column the sort keys
+ * A page's `table`, pure: the focused row, the column the sort keys
  * work on and the sort. The sort is the person's and local — the table has
  * no action for it: `s` on a sortable column sorts ascending, again
  * descending, again as the part gave the rows; a click on its heading is

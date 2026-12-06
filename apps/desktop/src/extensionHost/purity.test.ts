@@ -10,12 +10,12 @@
  * `vitest`), and the bundle itself, which must hold no `electron` and no
  * module but those.
  *
- * The `main/` module is LS1's: the LSP client maps paths through the
- * `PathMap` (CW1's), one fact in one place. It may import nothing but
+ * The `main/` module is the LSP client's: the LSP client maps paths through the
+ * `PathMap`, one fact in one place. It may import nothing but
  * `node:`.
  *
- * The packages are the LSP's wire and types, Microsoft's official ones (the
- * master's decision 14): `vscode-jsonrpc` and
+ * The packages are the LSP's wire and types, Microsoft's official ones
+ * (`docs/editor-extensions.md`, "Microsoft's wire, DevHub's client"): `vscode-jsonrpc` and
  * `vscode-languageserver-protocol`, with `vscode-languageserver-types`, the
  * protocol's own dependency, in the bundle beside them. No other.
  */
@@ -31,7 +31,7 @@ const SRC = fileURLToPath(new URL("..", import.meta.url));
 const HOST = join(SRC, "extensionHost");
 /**
  * The modules the host shares: pure, with no `node:` import. The manifest's
- * module (the broker checks capabilities with it, XT3) brings the chord
+ * module (the broker checks capabilities with it) brings the chord
  * grammar it validates `side` chords with.
  */
 const SHARED = [
@@ -42,7 +42,7 @@ const SHARED = [
   "ipc/extensionFiles.ts",
   "model/chordKeys.ts",
   "model/keyNotation.ts",
-  // The Workspace's settings tree (decision 23), and the shape of what it
+  // The Workspace's settings tree, and the shape of what it
   // could not take: no import but each other.
   "model/workspaceSettings.ts",
   "model/settingsProblems.ts",
@@ -53,7 +53,7 @@ const SHARED = [
  */
 const API_PACKAGE = resolve(SRC, "..", "..", "..", "packages", "extension-api");
 
-/** The packages the host may import (decision 14), and their `/node` entries. */
+/** The packages the host may import, and their `/node` entries. */
 const PACKAGES = new Set([
   "vscode-jsonrpc/node",
   "vscode-languageserver-protocol/node",

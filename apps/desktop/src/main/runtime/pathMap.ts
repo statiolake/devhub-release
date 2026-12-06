@@ -6,7 +6,7 @@
  * The Editor's buffers are machine paths; a language server in the container
  * names the container's paths. This is the table between the two, made from
  * `docker inspect`'s `Mounts` and nothing else, so it is pure: no realpath, no
- * Docker Desktop prefix stripped. The caller (the container toolchain, CW2)
+ * Docker Desktop prefix stripped. The caller (the container toolchain)
  * canonicalises each bind's `Source` through the machine runtime before it
  * builds the map, because a Workspace's root is canonical and Docker's
  * `Source` is the spelling the container was created with.

@@ -1,6 +1,6 @@
 /**
  * What DevHub reads off GitHub's items, the agents and the plan for the
- * orchestrator (`docs/orchestrator.md`, "Events" and "What goes to the
+ * orchestrator (`docs/orchestrator.md`, "News for the member" and "What goes to the
  * leader, and how"): never a task's state — that is the loop's
  * (`model/taskState.ts`, `OrchestratorService.#pass`).
  *
@@ -8,11 +8,12 @@
  *   member must hear about its own pull requests — a failing check on a
  *   head, unresolved review threads, a pull request open under a closed
  *   Issue. The loop records each as a row of the ledger about the task, to
- *   its member (none while the mode suppresses it), and delivers it.
+ *   its member (none while the mode keeps it waiting), and delivers it.
  * - **A task's rule-kind conditions** (`InvariantReading.leader`): what
- *   only the leader can settle — a gate past its expected time
- *   (`gate_overdue`), a workflow's wait with no gate (`wait_unrecorded`),
- *   an Issue in no workflow state (`workflow_unmatched`). The loop raises
+ *   only the leader can settle — a workflow's wait with no gate
+ *   (`wait_unrecorded`), an Issue in no workflow state
+ *   (`workflow_unmatched`). (A gate past its expected time is the gate's,
+ *   not its tasks': `OrchestratorService.#sayGatesOverdue`.) The loop raises
  *   each as a notice to the leader on the task (`OrchestratorService.#noticeConditions`),
  *   counted again only when its marks move.
  * - **A managed agent** bound to no open task: `agent.untasked`.
@@ -29,7 +30,7 @@ import {
 	type CardsState,
 } from "../../model/cardTree.js";
 import { injected } from "../../model/injectedTexts.js";
-import type { Condition } from "../../model/standing.js";
+import type { Condition, StandingKind, NotRead } from "../../model/standing.js";
 import { subjectKey, taskSubject } from "../../model/subject.js";
 import {
 	breachWords,
@@ -113,15 +114,20 @@ export interface PullFacts {
 	readonly number: number;
 	readonly url?: string;
 	readonly state: "open" | "draft" | "closed" | "merged";
-	/** GitHub's review decision; `none` when it has none. */
-	readonly review:
+	/**
+	 * GitHub's review decision; `none` when it has none. Absent: its details
+	 * are not read yet — unread, never `none` (nor its threads 0, nor its
+	 * checks `none`: those three are read together).
+	 */
+	readonly review?:
 		| "approved"
 		| "changes_requested"
 		| "review_required"
 		| "none";
-	readonly unresolved: number;
-	/** Its head commit's checks; `none` when nothing reported. */
-	readonly checks: "passing" | "failing" | "pending" | "none";
+	/** Its unresolved review threads; absent: not read yet. */
+	readonly unresolved?: number;
+	/** Its head commit's checks; `none` when nothing reported; absent: not read yet. */
+	readonly checks?: "passing" | "failing" | "pending" | "none";
 	/** Its head commit (`oid`), when read: a new failing head is a new onset. */
 	readonly head?: string;
 	readonly title?: string;
@@ -181,13 +187,20 @@ export interface ItemFacts {
 	readonly nodeId?: string;
 	/** Its conversation comments, when read: how many, and the last. */
 	readonly comments?: ItemComments;
-	/** A pull request that no longer merges cleanly, as REST read it. */
-	readonly conflict?: true;
-	/** The newest notification mentioning the viewer or asking its review (REST). */
+	/**
+	 * A pull request that no longer merges cleanly, as REST read it: true or
+	 * false once read; absent while REST has not read it (unread, not false).
+	 */
+	readonly conflict?: boolean;
+	/**
+	 * The newest notification mentioning the viewer or asking its review
+	 * (REST); null: the notifications were read and none does; absent: not
+	 * read yet.
+	 */
 	readonly asked?: {
 		readonly reason: "mention" | "review_requested";
 		readonly at: string;
-	};
+	} | null;
 	/**
 	 * An Issue's blockers (GitHub's "blocked by"), when GitHub gave them in
 	 * full (`ReadItem.blockedBy`): what the dependency sync reads.
@@ -245,15 +258,6 @@ export interface InvariantTask {
 	 */
 	readonly voidGates?: readonly number[];
 	/**
-	 * Mechanical gates before it past their expected time (`gate_overdue`):
-	 * each with its whole words (what it waits on, who satisfies it, what
-	 * moves it).
-	 */
-	readonly overdueGates?: readonly {
-		readonly id: number;
-		readonly detail: string;
-	}[];
-	/**
 	 * Its cards (`model/cardTree.ts`): the Issue and its pull requests by key, each card's class
 	 * (undefined: not read), and its standing from them. Absent: none read
 	 * (its links alone, as a plain task).
@@ -276,7 +280,7 @@ export interface InvariantInput {
 	/**
 	 * Every item on the registered Projects as last read, and the ones tasks
 	 * link; undefined while the population is not known (GitHub not read, or
-	 * not in full yet). Empty with no Project registered.
+	 * not in full yet). With no Project registered, the ones tasks link alone.
 	 */
 	readonly items: readonly ItemFacts[] | undefined;
 	/** Every agent but the orchestrator. */
@@ -334,10 +338,7 @@ export interface AgentStanding {
  * The rule kinds read off a task (`InvariantReading.leader`), each raised
  * to the leader as a notice on the task (`OrchestratorService.#noticeConditions`).
  */
-export type LeaderReason =
-	| "gate_overdue"
-	| "wait_unrecorded"
-	| "workflow_unmatched";
+export type LeaderReason = "wait_unrecorded" | "workflow_unmatched";
 
 /** What a task needs the leader for, read off it now. */
 export interface LeaderCondition {
@@ -348,7 +349,7 @@ export interface LeaderCondition {
 	/** What each is about and what settles it. */
 	readonly detail: string;
 	/**
-	 * One token per thing that holds (`gate_overdue g5`, `workflow <name>`):
+	 * One token per thing that holds (`wait_unrecorded`, `workflow <name>`):
 	 * a rule kind the leader settled is raised again only when they move.
 	 */
 	readonly marks: Readonly<Record<string, number>>;
@@ -376,6 +377,35 @@ export interface Observation extends Condition {
 	readonly quiet?: true;
 }
 
+/** A task's observations, and what of them could not be read now. */
+export interface TaskObservations {
+	readonly seen: readonly Observation[];
+	readonly notRead: NotRead;
+}
+
+/**
+ * What of a task's member rows could not be read: those of `kind` (any,
+ * absent) about `card` (any, absent) — a row's marks name its card first
+ * (`key`, `key@…`, `key …`).
+ */
+interface ReadGap {
+	readonly kind?: StandingKind;
+	readonly card?: string;
+}
+
+function gapsNotRead(gaps: readonly ReadGap[]): NotRead {
+	if (gaps.length === 0) return () => false;
+	return (row) =>
+		gaps.some(
+			(gap) =>
+				(gap.kind === undefined || gap.kind === row.kind) &&
+				(gap.card === undefined ||
+					row.marks === gap.card ||
+					row.marks.startsWith(`${gap.card}@`) ||
+					row.marks.startsWith(`${gap.card} `)),
+		);
+}
+
 export interface InvariantReading {
 	readonly needsAction: readonly NeedsActionSubject[];
 	readonly agents: ReadonlyMap<string, AgentStanding>;
@@ -383,8 +413,12 @@ export interface InvariantReading {
 	readonly items: ReadonlyMap<string, ItemStanding>;
 	/** Each open task's rule-kind conditions, when it needs the leader. */
 	readonly leader: ReadonlyMap<number, LeaderCondition>;
-	/** Each open task's observations for its member (rows `to: member`). */
-	readonly observations: ReadonlyMap<number, readonly Observation[]>;
+	/**
+	 * Each open task's observations for its member (rows `to: member`), and
+	 * what of them could not be read now (`NotRead`: a card not read, a pull
+	 * request's details or REST's signals not read yet): its rows stand.
+	 */
+	readonly observations: ReadonlyMap<number, TaskObservations>;
 	/** The population is known (GitHub's items read in full). */
 	readonly known: boolean;
 }
@@ -424,9 +458,9 @@ function pullFacts(pull: PullFacts | undefined): string[] {
 	return [
 		`pr=#${String(pull.number)}`,
 		`pr_state=${pull.state}`,
-		`review=${pull.review}`,
-		`unresolved=${String(pull.unresolved)}`,
-		`checks=${pull.checks}`,
+		`review=${pull.review ?? "unread"}`,
+		`unresolved=${pull.unresolved === undefined ? "unread" : String(pull.unresolved)}`,
+		`checks=${pull.checks ?? "unread"}`,
 	];
 }
 
@@ -441,7 +475,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 	const standings = new Map<string, AgentStanding>();
 	const itemStandings = new Map<string, ItemStanding>();
 	const leader = new Map<number, LeaderCondition>();
-	const observations = new Map<number, readonly Observation[]>();
+	const observations = new Map<number, TaskObservations>();
 	const byKey = new Map<string, ItemFacts>();
 	for (const one of items ?? [])
 		if (one.item.url !== undefined) {
@@ -502,6 +536,41 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 		const open = [...pulls]
 			.map(([key, one]) => ({ key, ...one }))
 			.filter((one) => one.pull.state === "open" || one.pull.state === "draft");
+		// What could not be read now: its rows stand as they are. A card not
+		// read (none before GitHub's first complete pass; the cap, the rate
+		// limit, an error), a pull request's details not read yet, REST's
+		// signals not read yet.
+		const gaps: ReadGap[] = [];
+		const unreadCards = cardKeys(task).filter((key) => !byKey.has(key));
+		for (const card of unreadCards) gaps.push({ card });
+		// Which pull requests stand under a closed Issue needs every card.
+		if (unreadCards.length > 0) gaps.push({ kind: "pr_under_closed_issue" });
+		// A merged or closed pull request has been read, and found to say
+		// none of these (they are read only of an open one, and its rules
+		// read only open ones): no gap, so its rows go — never kept unread,
+		// to be said again.
+		for (const one of open) {
+			if (one.pull.checks === undefined)
+				gaps.push({ kind: "ci_failing", card: one.key });
+			if (one.pull.unresolved === undefined)
+				gaps.push({ kind: "review_comments", card: one.key });
+		}
+		const openKeys = new Set(open.map((one) => one.key));
+		for (const item of linkedItems(task)) {
+			const card = issueUrlKey(item.item.url ?? issueToken(item.item));
+			if (item.comments === undefined) gaps.push({ kind: "comment", card });
+			if (item.asked === undefined) gaps.push({ kind: "mention", card });
+			// Read as merged or closed (the item, or its pull request's
+			// details): its conflict is read no more, so no gap. Its details
+			// not read yet: what the item says decides.
+			if (
+				item.kind === "pr" &&
+				item.conflict === undefined &&
+				item.state === "open" &&
+				(openKeys.has(card) || !pulls.has(card))
+			)
+				gaps.push({ kind: "conflict", card });
+		}
 		// A head whose checks still run says nothing yet: the outcome decides.
 		for (const one of open.filter((pr) => pr.pull.checks === "failing")) {
 			const ref = one.pull.url ?? one.ref;
@@ -515,15 +584,15 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 				}),
 			});
 		}
-		for (const one of open.filter((pr) => pr.pull.unresolved > 0))
+		for (const one of open.filter((pr) => (pr.pull.unresolved ?? 0) > 0))
 			seen.push({
 				subject,
 				kind: "review_comments",
 				marks: one.key,
-				count: one.pull.unresolved,
+				count: one.pull.unresolved ?? 0,
 				text: injected("event_review_comments", {
 					PR: one.pull.url ?? one.ref,
-					COUNT: String(one.pull.unresolved),
+					COUNT: String(one.pull.unresolved ?? 0),
 				}),
 			});
 		for (const one of orphans)
@@ -569,7 +638,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 		// The viewer mentioned, or asked for a review, on a card: once per
 		// notification.
 		for (const item of linkedItems(task)) {
-			if (item.asked === undefined) continue;
+			if (item.asked === undefined || item.asked === null) continue;
 			const where = item.item.url ?? issueToken(item.item);
 			seen.push({
 				subject,
@@ -605,7 +674,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 				}),
 			});
 		}
-		if (seen.length > 0) observations.set(task.id, seen);
+		observations.set(task.id, { seen, notRead: gapsNotRead(gaps) });
 		if (task.blockedNoGate === true) {
 			reasons.push("wait_unrecorded");
 			marks["wait_unrecorded"] = 1;
@@ -614,19 +683,6 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			);
 			resolve.push(
 				`wait_unrecorded: 待っているものがあるなら task gate new --before ${id} --until <cmd:/external:/time:/changed:(タスク外のもの)> --by <満たす者> --expect <期間> でゲートとして記録する。本当は待っていないなら、担当エージェントに GitHub で Issue を工程に合うように動かさせる (agent send。DevHub はレーンを動かさない)。解決: ゲートが付くか、Issue が待ちの工程を出る`,
-			);
-		}
-		if (task.overdueGates !== undefined && task.overdueGates.length > 0) {
-			reasons.push("gate_overdue");
-			for (const gate of task.overdueGates)
-				marks[`gate_overdue g${String(gate.id)}`] = 1;
-			onset.push(
-				`前のゲートが予定を過ぎても満たされていない (${task.overdueGates.map((gate) => `gate=${String(gate.id)}`).join("、")})`,
-			);
-			resolve.push(
-				...task.overdueGates.map(
-					(gate) => `gate_overdue gate=${String(gate.id)}: ${gate.detail}`,
-				),
 			);
 		}
 		if (task.workflowUnmatched === true) {

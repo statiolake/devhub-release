@@ -1,5 +1,5 @@
 /**
- * The settings tree (decisions 23 and 24): `editor-settings.toml` under
+ * The settings tree: `editor-settings.toml` under
  * `.vscode/settings.json` (JSONC) under `.devhub/editor-settings.toml`, one tree;
  * writes to `.devhub/editor-settings.toml`, in place.
  */

@@ -114,7 +114,7 @@ export function laneOf(
 			statuses.add(
 				state === "answer"
 					? "answer"
-					: state === "waiting"
+					: state === "waiting" || state === "unread"
 						? "waiting"
 						: state === "done"
 							? "done"

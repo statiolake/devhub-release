@@ -1,5 +1,5 @@
 /**
- * The Editor page's half of an extension's `editor` (XT15), on a real
+ * The Editor page's half of an extension's `editor`, on a real
  * session with fake models: documents and versions, an edit refused for
  * another version and for a buffer not modifiable (E21), decorations' hovers
  * and diagnostics joined, and a list buffer appended to and closed.

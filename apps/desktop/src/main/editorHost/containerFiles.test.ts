@@ -1,5 +1,5 @@
 /**
- * The Editor's container files (CW6): `EditorFiles` over a container's
+ * The Editor's container files: `EditorFiles` over a container's
  * toolchain, against the `docker` that is a script (`fakeDocker.fixture.ts`).
  * Every `docker exec` DevHub composes runs for real on this machine, so a
  * "container" path is a path here, under the test's own directory.
@@ -179,7 +179,7 @@ describe("the Editor's container files, through a container's toolchain", () => 
 				said.split("\n").some((line) => line.startsWith("start ")),
 			);
 		expect(await started()).toBe(false);
-		// CW2's rule: a command may first find it stopped and be refused;
+		// the rule: a command may first find it stopped and be refused;
 		// the next asking for the toolchain starts it.
 		let read = await files.read(path);
 		if (read.kind === "refused") {

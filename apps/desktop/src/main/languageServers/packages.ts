@@ -217,7 +217,7 @@ export class LanguageServerPackages {
 			rootMarkers: [...server.rootMarkers],
 			rootRequired: server.rootRequired,
 			disable: [...server.disable],
-			// The settings tree's alone (decision 24), as `languageServersWire`.
+			// The settings tree's alone, as `languageServersWire`.
 			settings: {},
 			initOptions: {},
 			...(server.initOptionsSection === undefined

@@ -444,7 +444,7 @@ export function writeClipboard(text: string): Promise<void> {
 	return ipcRenderer.invoke(CHANNELS.writeClipboard, text) as Promise<void>;
 }
 
-/** An extension page's web frames (XT14): the Editor page's and a right area's. */
+/** An extension page's web frames: the Editor page's and a right area's. */
 export function webFramesBridge(): WebFramesBridge {
 	return {
 		register: (token) =>

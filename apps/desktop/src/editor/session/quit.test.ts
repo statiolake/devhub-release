@@ -1,5 +1,5 @@
 /**
- * `:qa` (`docs/editor.md` decision 2), with devhubVim's "what stops a quit"
+ * `:qa` (`docs/editor.md`, "The master's decisions"), with devhubVim's "what stops a quit"
  * ported (Neovim's check_changed_any).
  */
 

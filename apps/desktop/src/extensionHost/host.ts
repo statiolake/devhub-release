@@ -15,9 +15,9 @@
  * - `host/configuration`, asked of main once its port is there: the
  *   servers this host runs, its Workspace's folder and its path mounts;
  * - the LSP client (`lsp/client.ts`) on every page's port: `doc/*` and
- *   `lsp/*` (LS1);
+ *   `lsp/*`;
  * - `host/suspend` and `host/resume` from main: its servers stop and come
- *   back with its Workspace's activity (decision 16);
+ *   back with its Workspace's activity;
  * - a machine host's file kinds (`files/tracker.ts`): which of its
  *   Workspace's files match each kind the enabled extensions declare,
  *   `host/files` to main, the kinds from `host/configuration` and
@@ -74,7 +74,7 @@ export interface ExtensionHostOptions {
   readonly env?: NodeJS.ProcessEnv;
   /**
    * Each port's peer, once its `host/*` is answered: the UI host's broker
-   * and a link host's parts take theirs (XT3, `entry.ts`).
+   * and a link host's parts take theirs (`entry.ts`).
    */
   readonly attach?: (
     peer: HostPeer,
@@ -122,7 +122,7 @@ export class ExtensionHost {
         );
         return refused ?? undefined;
       },
-      // The UI host's servers are DevHub's, fed by every page (LS14): each
+      // The UI host's servers are DevHub's, fed by every page: each
       // is told the folders of the Workspaces it serves, asked of main.
       ...(options.roles.includes("ui")
         ? {
@@ -179,21 +179,21 @@ export class ExtensionHost {
           .map((other) => this.#ping(other)),
       ),
     }));
-    // The page's documents and requests: the LSP client's (LS1).
+    // The page's documents and requests: the LSP client's.
     if (peer.kind === "page") this.#lsp.attachPage(rpc, peer.workspace);
-    // A part's messages to its own servers, from the broker (decision 14).
+    // A part's messages to its own servers, from the broker.
     if (peer.kind === "ui") this.#lsp.attachBroker(rpc);
     this.#options.attach?.(peer, rpc, place);
     if (peer.kind === "main") {
       this.#main = rpc;
-      // Its Workspace's activity (decision 16): the servers follow it.
+      // Its Workspace's activity: the servers follow it.
       rpc.on("host/suspend", () => this.#lsp.suspend());
       rpc.on("host/resume", () => this.#lsp.resume());
-      // The UI host's servers again, after an install or an approval (LS14).
+      // The UI host's servers again, after an install or an approval.
       rpc.on("host/servers", ({ servers }) => this.#lsp.reconfigure(servers));
       // Trust changed: each running server's program asked again.
       rpc.on("host/recheck", () => this.#lsp.recheck());
-      // The Workspace's settings, changed by DevHub (decision 23).
+      // The Workspace's settings, changed by DevHub.
       rpc.on("host/workspaceSettings", ({ settings, restart }) =>
         this.#lsp.setWorkspaceSettings(settings, restart === true),
       );
@@ -234,8 +234,8 @@ export class ExtensionHost {
   }
 
   /**
-   * The UI host's own broker, in this process (LS14): a `ui` part's
-   * messages to its servers (decision 14) on `channel`, one end of an
+   * The UI host's own broker, in this process: a `ui` part's
+   * messages to its servers on `channel`, one end of an
    * in-process pair (`localChannels`) whose other end the broker holds.
    */
   connectBroker(channel: RpcChannel): void {
@@ -295,7 +295,7 @@ export class ExtensionHost {
 }
 
 /**
- * Two ends of a port inside one process (LS14: the UI host's broker and
+ * Two ends of a port inside one process (the UI host's broker and
  * its LSP client), so their messages are the same wire as between
  * processes. A message is copied as a port would (JSON), delivered a turn
  * later, and held until the other end listens; a close is both ends'.

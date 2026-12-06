@@ -1,8 +1,8 @@
 /**
- * The probe's half for XM's spike (`docs/editor-extensions.md` "Completion:
+ * The probe's half for the spike (`docs/editor-extensions.md` "Completion:
  * Monaco's widget, spiked"): Monaco's suggest widget, inline completions,
  * markers and semantic tokens, each fed by a fake provider and driven only
- * by `editor.trigger` commands, as LS2, LS10, LS12 and CP1 will drive them.
+ * by `editor.trigger` commands, as the diagnostics, the semantic tokens and the ghost text drive them.
  *
  * A command runs inside an engine call (`EditorController.run`), as a key's
  * handler would run it, so a change it makes is not counted as one outside

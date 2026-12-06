@@ -488,6 +488,12 @@ export interface RosterAgent {
   readonly kind: string;
   /** Messages waiting to be typed into it. */
   readonly queued: number;
+  /** Its conversation's `written`, read with its status (`AgentInjection.written`); GUI only. */
+  readonly written?: number;
+  /** Since when DevHub's words have waited for it (`AgentInjection.silentSince`). */
+  readonly silentSince?: number;
+  /** DevHub's words written to it and not yet taken (`AgentInjection.inFlight`). */
+  readonly inFlight?: true;
   readonly maintenance: boolean;
   readonly contextKey?: string;
   /** The permission prompt it waits on (`permissionAsk`); GUI only. */
@@ -1077,6 +1083,13 @@ export class AppModel {
         managed: agent.managed === true,
         kind: agent.profile.kind,
         queued: agent.injection.queued,
+        ...(agent.injection.written === undefined
+          ? {}
+          : { written: agent.injection.written }),
+        ...(agent.injection.silentSince === undefined
+          ? {}
+          : { silentSince: agent.injection.silentSince }),
+        ...(agent.injection.inFlight === true ? { inFlight: true } : {}),
         maintenance: agent.maintenance,
         ...(agent.contextKey === undefined
           ? {}

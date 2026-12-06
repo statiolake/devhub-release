@@ -1,6 +1,6 @@
 /**
  * A Workspace's `editor` for extensions, the Editor page's half
- * (`docs/editor-extensions.md`, "The API"; XT15): what the broker asks over
+ * (`docs/editor-extensions.md`, "The API"): what the broker asks over
  * the page's port to the UI host (`editor/*`), files named as the machine
  * names them (the broker maps a toolchain part's).
  *
@@ -9,7 +9,7 @@
  *   is the hosts' (`PageHosts.version`), the one `ui.active`, `read`,
  *   `onDidChange` tell and `edit` is checked against.
  * - **`edit`**: the file's buffer must be loaded and at the version, and
- *   modifiable (E21); then the edit applier (LS6) checks the ranges and
+ *   modifiable (E21); then the edit applier checks the ranges and
  *   makes it one undo step, the reload path's.
  * - **`onDidChange`**: every change the hosts are sent (`documentChanged`),
  *   told to the broker, a whole text's with the old text's extent.

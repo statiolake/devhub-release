@@ -1,5 +1,5 @@
 /**
- * A page's display components (XT8): `markdown`, `text`, `badge`,
+ * A page's display components: `markdown`, `text`, `badge`,
  * `progress` and `kbd`, in the UI font and the page's colours. Nothing here
  * takes the keys. A `markdown` is GitHub-flavoured and its raw HTML is
  * dropped (`skipHtml`: the text is the part's); a link is drawn, not

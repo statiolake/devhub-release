@@ -112,7 +112,7 @@ if (!app.requestSingleInstanceLock()) {
 				codeCache: true,
 			},
 		},
-		// Extension pages' web frames (XT14, shell/framesProtocol.ts).
+		// Extension pages' web frames (shell/framesProtocol.ts).
 		FRAME_SCHEME_PRIVILEGES,
 	]);
 

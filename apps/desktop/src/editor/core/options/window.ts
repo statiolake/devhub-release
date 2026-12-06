@@ -6,7 +6,7 @@
  * BOM, shown by `:set` and never set here (`info`: the file keeps its own,
  * written back as it was read).
  *
- * The defaults are the Editor's look (decision 9), not Vim's where they
+ * The defaults are the Editor's look, not Vim's where they
  * differ: line numbers are on, as in VS Code.
  */
 

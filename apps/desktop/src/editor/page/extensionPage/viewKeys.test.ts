@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * A view's keys over a real Monaco under jsdom (XV1, `viewKeys.ts`): an
+ * A view's keys over a real Monaco under jsdom (`viewKeys.ts`): an
  * action handed both numbers of an inline diff's line, a side by side's
  * side, the composer by `a`, a changing key's beep, the Editor's keys.
  */
@@ -155,7 +155,7 @@ describe("a view's keys", () => {
     expect(keys.message?.text).toMatch(/^E21: /u);
     expect(keys.key(":")).toBe("editor");
     expect(keys.key("<C-w>")).toBe("editor");
-    // `q` is no macro in a view (decision 13: the page's own, unbound here).
+    // `q` is no macro in a view (the page's own, unbound here).
     expect(keys.key("q")).toBe("beep");
     // `m` waits for its mark: `:` is no mark, and not the Editor's then.
     expect(keys.key("m")).toBe("done");

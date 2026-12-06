@@ -18,8 +18,8 @@
  *   (`order`), then by when they were accepted. A run of a task done or
  *   gone meanwhile never starts.
  * - **Handed over is not over.** A run whose words the agent took is held
- *   until its agent is seen at work (`handover.ts`), and counts here as it
- *   did started.
+ *   until the agent's facts read them (`handover.ts`), and counts here as
+ *   it did started.
  * - **Past the limit, counted once handed.** A run that starts past the
  *   limit (an instruction: it goes even while the member works) starts at
  *   once, and counts only once its words were taken.
@@ -30,7 +30,7 @@
  *   here (`accept` returns false), the one place that holds it.
  */
 
-import { Handovers, type HandoverPorts } from "./handover.js";
+import { Handovers, type HandoverPorts, type WriteAt } from "./handover.js";
 
 /** A start or resume of the task's agent, or words sent into its open one. */
 export type MemberRunKind = "start" | "send";
@@ -62,8 +62,11 @@ interface Run {
 	readonly field?: MemberRunField;
 	/** It starts past the limit, and counts only once handed over. */
 	readonly pastLimit: boolean;
-	/** Resolves true once the agent took the words; false: nothing went. */
-	readonly start: () => Promise<boolean>;
+	/**
+	 * Resolves once the agent took the words — where they were written, or
+	 * true (a start came up) — or false: nothing went.
+	 */
+	readonly start: () => Promise<boolean | WriteAt>;
 	started: boolean;
 }
 
@@ -79,15 +82,16 @@ export class MemberRuns {
 
 	/**
 	 * Accept a run for `task`: it starts now when the limit allows, else
-	 * when it does. `start` resolves true when the run has been handed over
-	 * (the agent took the words, the start came up), false when nothing
-	 * went, and rejects when it failed. False, and nothing accepted: a start
-	 * while another start or resume of the task is in flight.
+	 * when it does. `start` resolves when the run has been handed over —
+	 * where the agent's conversation took the words (`WriteAt`), or true
+	 * (the start came up) — false when nothing went, and rejects when it
+	 * failed. False, and nothing accepted: a start while another start or
+	 * resume of the task is in flight.
 	 */
 	accept(
 		task: number,
 		label: string,
-		start: () => Promise<boolean>,
+		start: () => Promise<boolean | WriteAt>,
 		kind: MemberRunKind = "send",
 		carries: {
 			readonly field?: MemberRunField;
@@ -126,7 +130,7 @@ export class MemberRuns {
 		return fields;
 	}
 
-	/** Whether words of `task` were taken and its agent is not seen at work yet. */
+	/** Whether words of `task` were taken and its agent's facts do not read them yet. */
 	handedOver(task: number): boolean {
 		return this.#handed.tasks().includes(task);
 	}
@@ -136,6 +140,20 @@ export class MemberRuns {
 		return (
 			this.#runs.find((one) => one.task === task && one.kind === "start")
 				?.label ?? this.#handed.startOf(task)
+		);
+	}
+
+	/**
+	 * Whether `task`'s member is about to run by DevHub: a run accepted or
+	 * running, or words handed over and not seen yet — but a nag not
+	 * started, which is dropped when its turn comes if the member reported
+	 * meanwhile (its draft shown).
+	 */
+	coming(task: number): boolean {
+		return (
+			this.#runs.some(
+				(one) => one.task === task && (one.field !== "nag" || one.started),
+			) || this.handedOver(task)
 		);
 	}
 
@@ -217,15 +235,21 @@ export class MemberRuns {
 	#start(run: Run): void {
 		run.started = true;
 		this.ports.log?.(`[run.start] %${String(run.task)}: ${run.label}`);
-		const finish = (handed: boolean): void => {
+		const finish = (handed: boolean | WriteAt): void => {
 			const at = this.#runs.indexOf(run);
 			if (at >= 0) this.#runs.splice(at, 1);
-			// Taken: held until its agent is seen at work (`handover.ts`).
-			if (handed) this.#handed.hold(run.task, run.label, run.kind);
+			// Taken: held until its agent's facts read it (`handover.ts`).
+			if (handed !== false)
+				this.#handed.hold(
+					run.task,
+					run.label,
+					run.kind,
+					handed === true ? undefined : handed,
+				);
 			this.pump();
 			this.ports.changed?.();
 		};
-		let begun: Promise<boolean>;
+		let begun: Promise<boolean | WriteAt>;
 		try {
 			begun = run.start();
 		} catch (error: unknown) {

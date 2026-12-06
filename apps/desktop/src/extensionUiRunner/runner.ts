@@ -1,6 +1,6 @@
 /**
  * The UI part runner's page (`docs/editor-extensions.md`, "Hosts and the
- * one RPC"; XT4): a hidden, sandboxed renderer with no Node and no network
+ * one RPC"): a hidden, sandboxed renderer with no Node and no network
  * (`UI_RUNNER_CSP`), in which each `ui` part is a dedicated Worker.
  *
  * The page holds each part's port to the broker and relays it to the

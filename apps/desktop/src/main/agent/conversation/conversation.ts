@@ -348,6 +348,28 @@ export interface ConversationFacts {
 	 * while none does.
 	 */
 	readonly silentSince: number | undefined;
+	/**
+	 * How many lines DevHub has written to the conversation's host: the
+	 * length of what it wrote (`in.log`), read back with the journal after
+	 * a restart of the engine, so it grows only and is the same for the same
+	 * line. A write's receipt (`WriteReceipt`) is this number after it: facts
+	 * at or past it have folded the write.
+	 */
+	readonly written: number;
+	/**
+	 * Whether a message DevHub wrote is not taken yet (`Transcript.sending`):
+	 * written and folded, its turn not opened.
+	 */
+	readonly sending: boolean;
+}
+
+/**
+ * What a command wrote (`AgentConversation.command`): the conversation's
+ * `written` after its lines — the revision a reader waits for the facts to
+ * reach before it reads the turn off them.
+ */
+export interface WriteReceipt {
+	readonly written: number;
 }
 
 export interface ConversationReading {
@@ -411,6 +433,8 @@ export class AgentConversation {
 	 */
 	readonly #fold = new TranscriptFold(undefined, { ledger: false });
 	#revision = 0;
+	/** `ConversationFacts.written`: lines written to the host, replayed ones too. */
+	#written = 0;
 	/** `ConversationFacts.silentSince`, kept across events (`writtenSilentSince`). */
 	#silentSince: number | undefined;
 	/** The journal, consumed up to here. */
@@ -712,6 +736,8 @@ export class AgentConversation {
 			sessionId: transcript.session.sessionId,
 			mcpServers: transcript.mcp.servers,
 			silentSince: this.#silentSince,
+			written: this.#written,
+			sending: transcript.sending.length > 0,
 		};
 	}
 
@@ -722,13 +748,15 @@ export class AgentConversation {
 
 	/**
 	 * Carry out one command: its lines written to the host, then taken back as
-	 * sent. Rejects if it could not be — a write that failed leaves no trace.
+	 * sent: its receipt. Rejects if it could not be — a write that failed
+	 * leaves no trace.
 	 */
-	async command(command: ConversationCommand): Promise<void> {
+	async command(command: ConversationCommand): Promise<WriteReceipt> {
 		await this.#wake();
 		return this.#serial(async () => {
 			this.#refuseIfBusy();
 			await this.#write(this.#adapter.encode(command));
+			return { written: this.#written };
 		});
 	}
 
@@ -1602,7 +1630,7 @@ export class AgentConversation {
 	/** Feed back what DevHub wrote after the journal reached `offset`. */
 	#feedSentUpTo(offset: number): void {
 		while (this.#replay.length > 0 && this.#replay[0]!.afterOffset <= offset) {
-			this.#take(this.#adapter.sent(this.#replay.shift()!.line));
+			this.#sent(this.#replay.shift()!.line);
 		}
 	}
 
@@ -1610,8 +1638,14 @@ export class AgentConversation {
 	async #write(lines: readonly string[]): Promise<void> {
 		for (const line of lines) {
 			await this.#host.write(line, this.#offset);
-			this.#take(this.#adapter.sent(line));
+			this.#sent(line);
 		}
+	}
+
+	/** A line DevHub wrote, now or read back from `in.log`: counted, then folded. */
+	#sent(line: string): void {
+		this.#written += 1;
+		this.#take(this.#adapter.sent(line));
 	}
 
 	#take(step: AdapterStep): void {

@@ -29,7 +29,7 @@ import {
 } from "./model";
 
 /**
- * 2: a container file's buffer says so (`on`, CW6). A version-1 session is
+ * 2: a container file's buffer says so (`on`). A version-1 session is
  * read (it has none); an older DevHub starts afresh from a version-2 one
  * rather than open a container's path on the machine.
  */

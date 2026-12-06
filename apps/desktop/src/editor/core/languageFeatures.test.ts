@@ -1,5 +1,5 @@
 /**
- * X3: `ctx.language` and `'filetype'`, the `LanguageFeatures` port's fake,
+ * `ctx.language` and `'filetype'`, the `LanguageFeatures` port's fake,
  * the insert-mode ports `<Tab>` `<C-y>` `<C-e>` check first, and the LSP
  * keys that say there is no server until their tasks land.
  */
@@ -169,7 +169,7 @@ describe("<Tab> and the ghost text", () => {
       .is("\tx\n|x");
     inline.text = "shown now";
     v.keys(".").is("\tx\n|\tx");
-    // Not accepted; the replay's <Esc> leaves insert mode, which dismisses it (CP1).
+    // Not accepted; the replay's <Esc> leaves insert mode, which dismisses it.
     expect(inline.done).toEqual(["dismiss"]);
   });
 

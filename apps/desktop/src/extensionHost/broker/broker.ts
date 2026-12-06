@@ -22,7 +22,7 @@
  * part another part calls) asks main once per version for the approval
  * (`ext/approve`), has main deliver the extension to the part's place
  * (`ext/deliver`), and starts the part in its host (`part/start`) or, for
- * a `ui` part, in the runner (`part/runUi`, XT4). A part that dies is
+ * a `ui` part, in the runner (`part/runUi`). A part that dies is
  * started again under the restart rule (5 in 3 minutes), then is `down`.
  */
 
@@ -211,15 +211,15 @@ export class Broker {
   readonly #uiParts = new Map<string, UiPartConnection>();
   readonly #uiWaiters = new Map<string, ((c: UiPartConnection) => void)[]>();
   readonly #pages = new Map<string, RpcPeer>();
-  /** Extensions' pages on the Editor pages and right areas (XT6). */
+  /** Extensions' pages on the Editor pages and right areas. */
   readonly #pagesOf: BrokerPages;
-  /** UI state, the clipboard, the browser, the terminal, other Workspaces (XT10). */
+  /** UI state, the clipboard, the browser, the terminal, other Workspaces. */
   readonly #servicesOf: BrokerServices;
-  /** A part's messages to its own servers (decision 14). */
+  /** A part's messages to its own servers. */
   readonly #languagesOf: BrokerLanguages;
-  /** A Workspace's `editor` on its Editor page (XT15). */
+  /** A Workspace's `editor` on its Editor page. */
   readonly #editorOf: BrokerEditor;
-  /** The directories parts serve to web frames (XT14). */
+  /** The directories parts serve to web frames. */
   readonly #framesOf: BrokerFrames;
   readonly #instances = new Map<string, Instance>();
   /**
@@ -239,7 +239,7 @@ export class Broker {
   readonly #retiring = new Map<string, BrokerExtension>();
   #main: RpcPeer | undefined;
   /**
-   * The Workspaces inactive (decision 16, `broker/suspend`): the
+   * The Workspaces inactive (`broker/suspend`): the
    * `instanceKey` of each part stopped, started again by `broker/resume`.
    */
   readonly #suspended = new Map<
@@ -582,7 +582,7 @@ export class Broker {
     }));
   }
 
-  /** A Workspace's right area (`side.html`): its extension tabs (XT6). */
+  /** A Workspace's right area (`side.html`): its extension tabs. */
   attachSide(rpc: RpcPeer, workspace: string): void {
     this.#pagesOf.attach(rpc, workspace, "side");
   }
@@ -631,7 +631,7 @@ export class Broker {
   }
 
   /**
-   * The UI host's own LSP client (LS14), on an in-process port: the `ui`
+   * The UI host's own LSP client, on an in-process port: the `ui`
    * parts' messages to their servers and what those servers send them.
    */
   attachUiServers(rpc: RpcPeer): void {
@@ -639,7 +639,7 @@ export class Broker {
   }
 
   /**
-   * A `ui` part's Worker in the runner (XT4): its port is who it is. The
+   * A `ui` part's Worker in the runner: its port is who it is. The
    * runner says why it ended a Worker (`part/exited`) and closes the port;
    * a port that closes while its part runs is a crash, restarted under the
    * rule (a runner that died says nothing: its ports just close).
@@ -684,7 +684,7 @@ export class Broker {
     }
   }
 
-  // --- activity (decision 16) ---------------------------------------------------
+  // --- activity ---------------------------------------------------
 
   /**
    * `workspace` is inactive: its `machine` and `toolchain` parts stop
@@ -1363,7 +1363,7 @@ export class Broker {
     }
   }
 
-  /** The services XT3 builds itself; the rest are `serve`d by their rows. */
+  /** The services the broker builds itself; the rest are `serve`d by their rows. */
   #serviceOf(member: string, _connection: Connection): Service | undefined {
     if (member === "settings.onDidChange" || member === "commands.register")
       return () => null;
@@ -1431,7 +1431,7 @@ export class Broker {
 
   // --- the palette's info and log, the commands ------------------------------------------------------
 
-  /** The enabled extensions' commands: palette entries, and an Editor extension's ex command (decision 15). */
+  /** The enabled extensions' commands: palette entries, and an Editor extension's ex command. */
   commands(): { readonly commands: readonly ExtensionCommandWire[] } {
     return {
       commands: [...this.#extensions.values()].flatMap(

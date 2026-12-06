@@ -62,7 +62,7 @@ export interface BrowserHostPorts {
 	shell(): BrowserHostShell | undefined;
 	/** Which tab a Workspace's right area is on (the model's). */
 	sideTab(workspaceId: string): SideTab;
-	/** A Workspace's right area's extension tabs (XT6): those whose `when` holds there. */
+	/** A Workspace's right area's extension tabs: those whose `when` holds there. */
 	sidePages(workspaceId: string): readonly SidePageWire[];
 	/** Show a Workspace's right area on a tab, the keys in it on `focus`. */
 	showSide(workspaceId: string, tab: SideTab, focus: boolean): void;

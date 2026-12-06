@@ -85,7 +85,7 @@ export const MONARCH_SCOPES: readonly (readonly [string, string])[] = [
 ];
 
 /**
- * Each semantic token (LS12) by the TextMate scope it stands for, named as
+ * Each semantic token by the TextMate scope it stands for, named as
  * Monaco matches them: the type, then its modifiers, dotted
  * (`variable.readonly`; the legend orders the modifiers the theme styles
  * first, `SEMANTIC_TOKEN_MODIFIERS`). The types that share a name with a
@@ -174,7 +174,7 @@ export function editorTheme(theme: Theme): EditorTheme {
   const bg = c["editor.background"];
   const fg = c["editor.foreground"];
   const clear = "#00000000";
-  // Monaco's widgets (the suggest widget, XM, LS10) in the look of the
+  // Monaco's widgets (the suggest widget) in the look of the
   // command line's completion menu: one surface and one selected row, given
   // to `editor.css` as `--devhub-editor-widget` and `-widget-selected`.
   const widget = mix(bg, fg, 0.06);
@@ -218,12 +218,12 @@ export function editorTheme(theme: Theme): EditorTheme {
       "scrollbarSlider.activeBackground": `${mix(bg, fg, 0.35)}cc`,
       "editorOverviewRuler.border": clear,
       "widget.shadow": clear,
-      // Markers' squiggles in the theme's roles (LS2).
+      // Markers' squiggles in the theme's roles.
       "editorError.foreground": c["editorError.foreground"],
       "editorWarning.foreground": c["editorWarning.foreground"],
       "editorInfo.foreground": c["editorInfo.foreground"],
       "editorHint.foreground": c["editorHint.foreground"],
-      // The suggest widget and its details (LS10).
+      // The suggest widget and its details.
       "editorWidget.background": widget,
       "editorWidget.foreground": fg,
       "editorWidget.border": c["editorGroup.border"],
@@ -235,7 +235,7 @@ export function editorTheme(theme: Theme): EditorTheme {
       "editorSuggestWidget.highlightForeground": accent,
       "editorSuggestWidget.focusHighlightForeground": accent,
       "list.hoverBackground": mix(widget, fg, 0.06),
-      // A diff (XT9): the side-by-side diff editor's grounds; the inline
+      // A diff: the side-by-side diff editor's grounds; the inline
       // view draws the same roles as decorations (the properties below).
       "diffEditor.insertedLineBackground":
         c["diffEditor.insertedLineBackground"],
@@ -245,7 +245,7 @@ export function editorTheme(theme: Theme): EditorTheme {
       "diffEditor.removedTextBackground": c["diffEditor.removedTextBackground"],
       "diffEditor.border": c["editorGroup.border"],
       "diffEditor.diagonalFill": clear,
-      // Ghost text (CP1): dim, as a comment.
+      // Ghost text: dim, as a comment.
       "editorGhostText.foreground": c["tab.inactiveForeground"],
     },
   };
@@ -288,7 +288,7 @@ export function editorTheme(theme: Theme): EditorTheme {
       "--devhub-editor-warn": c["editorWarning.foreground"],
       "--devhub-editor-diff-inserted": c["diffEditor.insertedLineBackground"],
       "--devhub-editor-diff-removed": c["diffEditor.removedLineBackground"],
-      // An extension's decorations (`editor.decorations`, XT15): `ui.theme()`'s roles.
+      // An extension's decorations (`editor.decorations`): `ui.theme()`'s roles.
       ...Object.fromEntries(
         Object.entries(extensionRoles(theme)).map(([role, color]) => [
           `--devhub-editor-role-${role}`,

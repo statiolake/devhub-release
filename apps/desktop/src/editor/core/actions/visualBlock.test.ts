@@ -2,7 +2,7 @@
  * Visual-block mode. Ported from devhubVim's `vimEngine.test.ts` ("block
  * visual: d c r $D y p", "block visual I and A", "block visual O", "p P gp gP
  * ]p", blockwise), with N cursors added. After a block insert `<Esc>` keeps
- * one cursor per line, as `docs/editor.md` decision 3 says (Vim keeps one),
+ * one cursor per line, as `docs/editor.md`, "The master's decisions" says (Vim keeps one),
  * and a second `<Esc>` collapses them to the primary.
  */
 

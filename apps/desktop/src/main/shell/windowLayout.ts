@@ -242,7 +242,7 @@ export interface LayoutState {
 	 *
 	 * Two renderers, so that a conversation being drawn — a long transcript
 	 * is seconds of a renderer's thread — never holds the terminal Agents'
-	 * keys (docs/process-model.md, phase 6).
+	 * keys (docs/process-model.md).
 	 */
 	readonly conversation?: "whole" | "beside-board";
 	/**

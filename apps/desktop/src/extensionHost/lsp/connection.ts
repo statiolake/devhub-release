@@ -2,7 +2,7 @@
  * One language server's JSON-RPC: Microsoft's `vscode-jsonrpc` over the
  * server's stdin and stdout (`StreamMessageReader`/`StreamMessageWriter`,
  * `createMessageConnection`), with what DevHub needs of it on top
- * (`docs/editor-extensions.md`, the master's decision 14):
+ * (`docs/editor-extensions.md`, "Microsoft's wire, DevHub's client"):
  *
  * - **A server's death** fails every call waiting with `LSP_GONE` and
  *   `"<why> before it answered <method>"`, and a call or notification after
@@ -131,7 +131,7 @@ export class LspConnection {
 
   /**
    * What hears a notification and answers a request no handler here takes
-   * (a part's, decision 14): `false` and `undefined` when it does not.
+   * (a part's): `false` and `undefined` when it does not.
    */
   onOther(
     notification: (method: string, params: Json) => boolean,
@@ -156,7 +156,7 @@ export class LspConnection {
       this.#pending.add(call);
       const failed = (failure: unknown): void => {
         // The library closed with the server's pipes, which can come before
-        // its exit: the call waits for `end`, and fails as LS1's did.
+        // its exit: the call waits for `end`, and fails as the did.
         if (failure instanceof ConnectionError) return;
         if (this.#pending.delete(call))
           reject(

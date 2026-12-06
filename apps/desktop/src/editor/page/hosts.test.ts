@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * The page's client of the extension hosts (`hosts.ts`, X4) over a fake
+ * The page's client of the extension hosts (`hosts.ts`) over a fake
  * channel, with a fake host at its far end that keeps each document as the
  * page sent it: real models' edits, undos and line ends reach it in order,
  * and its copy is the buffer's text after each.
@@ -93,7 +93,7 @@ class FakeHost {
   readonly log: string[] = [];
   readonly requests: LspRequest[] = [];
   readonly cancelled: number[] = [];
-  /** The inline completion events it was told (CP1). */
+  /** The inline completion events it was told. */
   readonly inline: unknown[] = [];
   answer: (request: LspRequest) => JsonValue | Promise<JsonValue> = () => null;
 

@@ -40,7 +40,7 @@ export function electronUiHost(): UiHostProcess {
 			serviceName: "DevHub UI Host",
 			// Main's environment as it is now, after the login environment's
 			// import, as the conversation engine's: what a server a `ui` part
-			// declares runs in (LS14).
+			// declares runs in.
 			env: { ...process.env },
 			stdio: "pipe",
 		},
@@ -132,7 +132,7 @@ export function installExtensionHostIpc(
 	workspaceOf: (contents: Electron.WebContents) => string | undefined,
 	sideOf: (contents: Electron.WebContents) => string | undefined,
 ): void {
-	// A right area's port to the UI host, for its extension tabs (XT6).
+	// A right area's port to the UI host, for its extension tabs.
 	const sides = new Map<number, PageEnds>();
 	listen(CHANNELS.startSidePages, (event) => {
 		const contents = event.sender;

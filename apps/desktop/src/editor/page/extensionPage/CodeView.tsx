@@ -1,8 +1,8 @@
 /**
- * A `codeView` (XT9, `docs/editor-extensions.md` "Code in a page"): one
+ * A `codeView` (`docs/editor-extensions.md` "Code in a page"): one
  * read-only model in the Editor's Monaco, Monarch's colouring, the file's
  * line numbers (a range's from its first line), folding off, the marks in
- * the column before the numbers. Its keys are read-only Vim's (XV1,
+ * the column before the numbers. Its keys are read-only Vim's (
  * `viewKeys.ts`), in the view's own lines (a range's first is line 1).
  */
 

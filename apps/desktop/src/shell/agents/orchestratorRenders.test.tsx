@@ -205,11 +205,10 @@ describe("what updates that are not about the board draw again", () => {
   });
 });
 
-describe("DevHub's alarms about no task", () => {
-  it("are over the plan, each with its number and its answer", () => {
-    const { taskId: _taskId, ...alarm } = questionWire({
+describe("escalations about no task", () => {
+  it("are over the plan, each with its number, its body and its options", () => {
+    const { taskId: _taskId, ...untasked } = questionWire({
       id: 40,
-      source: "alarm",
       origin: "devhub",
       kind: "devhub_bug",
       title: "タスクがリンクする 1 枚のカードを GitHub から読めていない",
@@ -217,15 +216,37 @@ describe("DevHub's alarms about no task", () => {
     });
     void _taskId;
     const { container } = render(
-      page({ ...base, board: { ...BOARD, devhub: [alarm] } }, snapshot()),
+      page({ ...base, board: { ...BOARD, untasked: [untasked] } }, snapshot()),
     );
     const article = container.querySelector('[data-escalation-id="40"]');
     expect(article).not.toBeNull();
     expect(article).toHaveTextContent("!40");
-    expect(article).toHaveTextContent("DevHub:");
     expect(article).toHaveTextContent("- 理由: 上限");
-    expect(screen.getByRole("region", { name: "DevHub alarms" })).toBe(
-      article?.parentElement,
+    expect(article).toHaveTextContent("リトライ");
+    expect(
+      screen.getByRole("region", { name: "Escalations about no task" }),
+    ).toBe(article?.parentElement);
+  });
+
+  it("keeps one the hour withdrew findable, under its number, with nothing to answer", () => {
+    const { taskId: _taskId, ...untasked } = questionWire({
+      id: 41,
+      origin: "devhub",
+      kind: "observed",
+      title: "黙ったメンバー: 夜のあいだに起きた",
+      state: "withdrawn",
+      withdrawn: { at: 0, note: "1 時間経過: 状況を再確認" },
+      question: { markdown: "- 理由: 夜", at: 0 },
+    });
+    void _taskId;
+    const { container } = render(
+      page({ ...base, board: { ...BOARD, untasked: [untasked] } }, snapshot()),
     );
+    const article = container.querySelector('[data-escalation-id="41"]');
+    expect(article).toHaveAttribute("data-state", "withdrawn");
+    expect(article).toHaveTextContent("!41");
+    expect(article).toHaveTextContent("- 理由: 夜");
+    expect(container).toHaveTextContent("Closed (1)");
+    expect(article?.querySelector("textarea")).toBeNull();
   });
 });

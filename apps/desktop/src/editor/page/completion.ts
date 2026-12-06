@@ -1,5 +1,5 @@
 /**
- * The completion menu (LS10, `docs/editor-extensions.md` "Completion:
+ * The completion menu (`docs/editor-extensions.md` "Completion:
  * Monaco's widget, spiked"): the core's `CompletionMenu` port over Monaco's
  * suggest widget, driven by its controller alone, and the one completion
  * provider the widget asks, which asks the buffer's language servers.

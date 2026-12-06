@@ -1,5 +1,5 @@
 /**
- * Ghost text (CP1, `docs/editor-extensions.md` "Copilot"): the core's
+ * Ghost text (`docs/editor-extensions.md` "Copilot"): the core's
  * `InlineSuggestions` port over Monaco's inline completions, driven by its
  * controller alone (`inlineSuggest.enabled` stays off, so Monaco asks for
  * nothing by itself and brings no keys), and the one inline completions

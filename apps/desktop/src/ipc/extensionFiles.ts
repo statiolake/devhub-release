@@ -1,7 +1,7 @@
 /**
  * The file kinds of extensions' manifests (`files`, `when`) on the wire
  * between main and a Workspace's machine host
- * (`docs/editor-extensions.md`, "As built (file kinds and `when`)").
+ * (`docs/editor-extensions.md`, "File kinds and `when`").
  *
  * - Main tells the host which kinds to keep: `HostConfiguration.files` at its
  *   start, and `host/files/configure` when the extensions change.

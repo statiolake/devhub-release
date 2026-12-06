@@ -24,7 +24,7 @@ export function taskWire(overrides: TaskOverrides = {}): TaskWire {
         : "checking");
   const place: TaskWire["plan"]["place"] =
     state === "waiting"
-      ? { kind: "waiting", why: { kind: "plan" } }
+      ? { kind: "waiting", why: { kind: "gated" } }
       : { kind: state };
   return {
     id: 1,
@@ -52,7 +52,6 @@ export function questionWire(
 ): EscalationWire {
   return {
     id: 1,
-    source: "escalation",
     taskId: 1,
     title: "どちらの方法で直すか",
     state: "open",

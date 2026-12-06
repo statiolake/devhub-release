@@ -1,5 +1,5 @@
 /**
- * Copy mode (and view mode) on a control client (phase 3,
+ * Copy mode (and view mode) on a control client (
  * `docs/terminal-mode.md`). Copy mode is tmux's: a key in it goes through
  * the mode's key table (the person's `copy-mode-vi`), and tmux moves the
  * cursor, selects, searches and copies. What tmux does not do for a control

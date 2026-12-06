@@ -74,7 +74,7 @@ function go(ctx: ChangeContext, feature: Jumping, options: Options): void {
   );
 }
 
-/** `CTRL-W ]`: a window above shows the location (a container file as its own marked buffer, CW6). */
+/** `CTRL-W ]`: a window above shows the location (a container file as its own marked buffer). */
 function jumpInSplit(ctx: ExContext, location: Location): void {
   const session = ctx.session;
   const added = addBuffer(

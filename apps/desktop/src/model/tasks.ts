@@ -49,14 +49,12 @@ import {
   checkNote,
   checkTitle,
   escalationFrom,
-  latestAgentOf,
   finiteTime,
   isRecord,
   strings,
   type Escalation,
 } from "./escalations.js";
 import { conditionShort } from "./gateConditions.js";
-import { withPriorities } from "./priority.js";
 import { readStandings, type Standing } from "./standing.js";
 import { taskSubject } from "./subject.js";
 import { FOLLOWED_KINDS } from "./sessionNames.js";
@@ -67,13 +65,14 @@ import {
   isTaskRef,
   refId,
   refWords,
-  edgesFrom,
+  edgeFrom,
   gateFrom,
   gateRef,
   normalizeScope,
   type Deadline,
   type Estimate,
   type Gate,
+  type NodeRef,
   type PlanEdge,
   type Ownership,
 } from "./plan.js";
@@ -333,12 +332,48 @@ export interface TaskWords {
   readonly pictures?: readonly string[];
 }
 
-/** The person's answer to a task's escalation, for the leader (`Task.escalationAnswers`). */
+/**
+ * The person's answer to a task's escalation, for the leader
+ * (`Task.escalationAnswers`): what they said and what stood when they
+ * said it, kept as facts. The leader turn's event (`person.answered`) is
+ * made of it when it is sent (`answeredEvent`), with the task's title and
+ * agents as they are then.
+ */
 export interface EscalationAnswer {
+  /** The escalation's number, or the board row's (`!N`). */
   readonly escalation: number;
   readonly at: number;
-  /** The leader turn's subject (`human.answered`), as it was made at the answer. */
-  readonly event: Readonly<Record<string, unknown>>;
+  /** The escalation's title (a row's first line), as it was answered. */
+  readonly title: string;
+  /** Its contact agent (`escalation new --agent`): the answer is for it. */
+  readonly contact?: string;
+  /** What they said: their words, the option they pressed, their pictures. */
+  readonly answers: readonly AnswerWords[];
+  /** "Yes": the recommendation taken — what to carry out. */
+  readonly accepted?: { readonly recommendation: string };
+  /** Its premise had moved when the answer came (how): it is withdrawn. */
+  readonly premiseMoved?: readonly string[];
+  /** The other open escalations the answer may settle. */
+  readonly others?: readonly AnsweredOther[];
+  /** Too many to list: the related ones follow in a message of their own. */
+  readonly othersFollow?: true;
+}
+
+/** The person's words in an answer (`PersonWords`). */
+export interface AnswerWords {
+  readonly text: string;
+  /** The quick reply pressed, when it was one of the question's options. */
+  readonly option?: string;
+  /** Their pictures' paths in the escalation's folder. */
+  readonly pictures?: readonly string[];
+}
+
+/** Another open escalation, as an answer names it (`OtherEscalation`). */
+export interface AnsweredOther {
+  readonly id: number;
+  /** Its task; none: about DevHub, or an agent on no task. */
+  readonly taskId?: number;
+  readonly title: string;
 }
 
 /** A start that failed to launch, and why. */
@@ -424,19 +459,89 @@ function waitVerdictFrom(value: unknown): Pick<Task, "waitVerdict"> {
   };
 }
 
+/**
+ * A task's answers waiting for the leader, read back. One that does not
+ * read is the person's answer lost: the file is refused, never read
+ * without it (`answerFrom`).
+ */
 function escalationAnswersFrom(
   value: unknown,
+  where: string,
 ): Pick<Task, "escalationAnswers"> {
-  if (!Array.isArray(value)) return {};
-  const answers = value.flatMap((one): EscalationAnswer[] =>
-    isRecord(one) &&
-    typeof one["escalation"] === "number" &&
-    typeof one["at"] === "number" &&
-    isRecord(one["event"])
-      ? [{ escalation: one["escalation"], at: one["at"], event: one["event"] }]
-      : [],
-  );
+  if (value === undefined) return {};
+  if (!Array.isArray(value))
+    refuse(`${where}'s answers for the leader are not a list.`);
+  const answers = value.map((one: unknown, at: number) => {
+    const read = answerFrom(one);
+    if (read === undefined)
+      refuse(
+        `${where}'s answer ${String(at + 1)} for the leader does not read: ${JSON.stringify(one)}.`,
+      );
+    return read;
+  });
   return answers.length === 0 ? {} : { escalationAnswers: answers };
+}
+
+/** One answer for the leader as kept (`EscalationAnswer`); undefined: it does not read. */
+export function answerFrom(value: unknown): EscalationAnswer | undefined {
+  if (
+    !isRecord(value) ||
+    typeof value["escalation"] !== "number" ||
+    typeof value["at"] !== "number" ||
+    typeof value["title"] !== "string" ||
+    !Array.isArray(value["answers"])
+  )
+    return undefined;
+  const answers: AnswerWords[] = [];
+  for (const one of value["answers"]) {
+    if (!isRecord(one) || typeof one["text"] !== "string") return undefined;
+    answers.push({
+      text: one["text"],
+      ...(typeof one["option"] === "string" ? { option: one["option"] } : {}),
+      ...picturesFrom(one["pictures"]),
+    });
+  }
+  const others: AnsweredOther[] = [];
+  if (value["others"] !== undefined) {
+    if (!Array.isArray(value["others"])) return undefined;
+    for (const one of value["others"]) {
+      if (
+        !isRecord(one) ||
+        typeof one["id"] !== "number" ||
+        (one["taskId"] !== undefined && typeof one["taskId"] !== "number") ||
+        typeof one["title"] !== "string"
+      )
+        return undefined;
+      others.push({
+        id: one["id"],
+        ...(typeof one["taskId"] === "number" ? { taskId: one["taskId"] } : {}),
+        title: one["title"],
+      });
+    }
+  }
+  const accepted = value["accepted"];
+  const moved = value["premiseMoved"];
+  return {
+    escalation: value["escalation"],
+    at: value["at"],
+    title: value["title"],
+    ...(typeof value["contact"] === "string"
+      ? { contact: value["contact"] }
+      : {}),
+    answers,
+    ...(isRecord(accepted) && typeof accepted["recommendation"] === "string"
+      ? { accepted: { recommendation: accepted["recommendation"] } }
+      : {}),
+    ...(Array.isArray(moved)
+      ? {
+          premiseMoved: moved.filter(
+            (one): one is string => typeof one === "string",
+          ),
+        }
+      : {}),
+    ...(value["others"] === undefined ? {} : { others }),
+    ...(value["othersFollow"] === true ? { othersFollow: true as const } : {}),
+  };
 }
 
 /** A start failure read back; undefined when it does not read. */
@@ -488,6 +593,7 @@ export function escalationsByTask(
 ): ReadonlyMap<number, readonly Escalation[]> {
   const byTask = new Map<number, Escalation[]>();
   for (const one of escalations) {
+    if (one.taskId === undefined) continue;
     const list = byTask.get(one.taskId);
     if (list === undefined) byTask.set(one.taskId, [one]);
     else list.push(one);
@@ -1107,7 +1213,7 @@ export function agentsTaken<
  * member: nothing of it is read, so nothing else is true of the task);
  * else its member's record (`pickTaskAgent`) — `live`, open, followed and
  * not stopping; `unfollowed`, open and not followed; `resumable`, closed
- * with a session of a kind that resumes; `unread`, closed while the
+ * with a session of a kind that resumes; `sessionsNotRead`, closed while the
  * roster's sessions are not read yet (a launch, before the first save
  * reads them: an agent going on with its session would not be seen);
  * `none`, the rest. `record` is the member's record, its `agentId` the
@@ -1122,7 +1228,7 @@ export type Holder<A extends PresenceAgent = PresenceAgent> =
       readonly record: TaskAgent;
     }
   | { readonly kind: "resumable"; readonly record: TaskAgent }
-  | { readonly kind: "unread"; readonly record: TaskAgent }
+  | { readonly kind: "sessionsNotRead"; readonly record: TaskAgent }
   | { readonly kind: "none" };
 
 export function holderOf<
@@ -1153,7 +1259,7 @@ export function holderOf<
       ? { kind: "none" }
       : { kind: "live", agent: presence.agent, record };
   }
-  if (!sessionsRead) return { kind: "unread", record: picked };
+  if (!sessionsRead) return { kind: "sessionsNotRead", record: picked };
   if (picked.sessions.length > 0 && FOLLOWED_KINDS.has(picked.kind ?? ""))
     return { kind: "resumable", record: picked };
   return { kind: "none" };
@@ -1206,14 +1312,22 @@ export function observedAgent(
 // --- on disk ------------------------------------------------------------------
 
 /**
- * 5: what DevHub keeps for the main leader (a gate it took off, the links
+ * 7: the escalations, the ledger's rows to the person and the past alarms
+ * are one store of escalations (`migrateTasksV6`).
+ * 6: the person's answers waiting for the leader are facts, the event made
+ * of them when it goes (`EscalationAnswer`); what the reader once took
+ * from older shapes on every load is converted once instead (a direct
+ * talk's escalation, the run-queue list, a met gate kept, an escalation
+ * from before the kinds or the contact agent, `human.*` answers, a gate
+ * past its time about each task it held). 5: what DevHub keeps for the main leader (a gate it took off, the links
  * it changed) is rows of the ledger, not lists of its own. 4: prompts and
  * alarms are rows of the ledger to the person, numbered on the board. 3: the ledger beside the tasks (`standings`). 2: the plan — no
  * stored status, gates and edges beside the tasks. An older file is
  * converted once on load (`model/taskMigration.ts`, `migrateTasksV1`,
- * `migrateTasksV2`, `migrateTasksV3`, `migrateTasksV4`).
+ * `migrateTasksV2`, `migrateTasksV3`, `migrateTasksV4`, `migrateTasksV5`,
+ * `migrateTasksV6`).
  */
-export const TASKS_FILE_VERSION = 5;
+export const TASKS_FILE_VERSION = 7;
 
 export interface TasksFile {
   readonly version: typeof TASKS_FILE_VERSION;
@@ -1364,8 +1478,8 @@ function taskFrom(value: unknown, index: number): Task {
         }
       : {}),
     // A file from before one controlling Issue (`links`, `linkLabels`,
-    // `relations`) is converted on load (`model/oneIssuePerTask.ts`), from
-    // the file as read; here only what the task keeps now is read.
+    // `relations`) was converted with version 6 (`migrateTasksV5`,
+    // `model/oneIssuePerTask.ts`): only what the task keeps now is read.
     ...(typeof value["issue"] === "string"
       ? { issue: checkIssueUrl(value["issue"]) }
       : {}),
@@ -1413,7 +1527,7 @@ function taskFrom(value: unknown, index: number): Task {
     ...(isRecord(done) ? {} : wordsFrom(value["instruction"])),
     ...(isRecord(done)
       ? {}
-      : escalationAnswersFrom(value["escalationAnswers"])),
+      : escalationAnswersFrom(value["escalationAnswers"], where)),
     // `nag` is not read back: a restart resets it (`Task.nag`).
     ...(isRecord(done) ? {} : waitVerdictFrom(value["waitVerdict"])),
     ...(!isRecord(done) && value["pinned"] === true
@@ -1462,9 +1576,9 @@ function approvalsFrom(value: unknown): { approvals?: Task["approvals"] } {
  * do not read (`readStandings`): one line each, for the load to say —
  * left out, never in silence.
  */
-export function unreadStandings(value: unknown): readonly string[] {
+export function unparsedStandings(value: unknown): readonly string[] {
   if (!isRecord(value)) return [];
-  return readStandings(value["standings"]).unread.map(
+  return readStandings(value["standings"]).unparsed.map(
     (one) =>
       `a stored row of the ledger does not read and was left out: ${JSON.stringify(one)}`,
   );
@@ -1485,37 +1599,7 @@ export function tasksFromJson(value: unknown): TasksFile {
     );
   if (!Array.isArray(value["tasks"]) || !Array.isArray(value["escalations"]))
     refuse("the tasks file has no list of tasks and escalations.");
-  // The person's direct talk was an escalation of its own (`direct-mode
-  // agent=…`) before it was the agent's `directTalk`: an open one becomes
-  // that, once, and none is kept as an escalation.
-  const talk = new Map<string, number>();
-  const rawEscalations = value["escalations"].filter((one: unknown) => {
-    if (!isRecord(one) || typeof one["rule"] !== "string") return true;
-    const direct = /^direct-mode agent=(\S+)$/u.exec(one["rule"]);
-    if (direct === null) return true;
-    if (one["answer"] === undefined && one["withdrawn"] === undefined)
-      talk.set(
-        direct[1]!,
-        typeof one["createdAt"] === "number" ? one["createdAt"] : 0,
-      );
-    return false;
-  });
-  const read = value["tasks"]
-    .map(taskFrom)
-    .map((task) =>
-      task.done !== undefined
-        ? task
-        : [...talk].reduce(
-            (one, [agentId, since]) => withDirectTalk(one, agentId, since),
-            task,
-          ),
-    );
-  // An old file's order (the run-queue list, then by id) becomes the
-  // priorities of the open tasks that have none; the list is not kept.
-  const legacy = Array.isArray(value["queue"])
-    ? value["queue"].filter((one): one is number => typeof one === "number")
-    : [];
-  const tasks = withPriorities(read, legacy);
+  const tasks = value["tasks"].map(taskFrom);
   const seen = new Map<number, number>();
   for (const one of tasks) {
     if (one.done !== undefined || one.priority === undefined) continue;
@@ -1526,48 +1610,72 @@ export function tasksFromJson(value: unknown): TasksFile {
       );
     seen.set(one.priority, one.id);
   }
-  const agentsOf = new Map(tasks.map((one) => [one.id, one.agents]));
-  const escalations = rawEscalations.flatMap((one: unknown, at: number) => {
-    const read = escalationFrom(one, `escalation ${String(at + 1)}`);
-    if (read.agentId !== undefined) return [read];
-    // Kept from before the contact agent: the task's most recently active.
-    const agent = latestAgentOf(agentsOf.get(read.taskId) ?? []);
-    return [agent === undefined ? read : { ...read, agentId: agent }];
-  });
+  const escalations = value["escalations"].map((one: unknown, at: number) =>
+    escalationFrom(one, `escalation ${String(at + 1)}`),
+  );
   const taskIds = new Set(tasks.map((one) => one.id));
   if (taskIds.size !== tasks.length)
     refuse("the tasks file has two tasks with one id.");
   const escalationIds = new Set(escalations.map((one) => one.id));
   if (escalationIds.size !== escalations.length)
     refuse("the tasks file has two escalations with one id.");
-  for (const one of escalations)
-    if (!taskIds.has(one.taskId))
-      refuse(
-        `!${String(one.id)} belongs to %${String(one.taskId)}, which is not there.`,
-      );
+  // An escalation outlives its task (closed or gone) until its hour or
+  // its answer: one naming a task not held is kept as it is. What the
+  // board held apart before version 7 is not here (`migrateTasksV6`).
+  if (value["pastAlarms"] !== undefined)
+    refuse(
+      "the tasks file has `pastAlarms`, which version 7 keeps as escalations: a file of an older DevHub is converted when it is read.",
+    );
+  if (Array.isArray(value["standings"]))
+    for (const row of value["standings"])
+      if (
+        isRecord(row) &&
+        (row["board"] !== undefined ||
+          row["answered"] !== undefined ||
+          row["note"] !== undefined)
+      )
+        refuse(
+          `a row of the ledger is on the person's board (${JSON.stringify(row)}), which version 7 keeps as an escalation: a file of an older DevHub is converted when it is read.`,
+        );
   const orchestrator = value["orchestratorAgentId"];
   if (orchestrator !== undefined && typeof orchestrator !== "string")
     refuse("the tasks file's orchestrator is not an agent id.");
   const reviewedAt = value["reviewedAt"];
   const devhubVersion = value["devhubVersion"];
-  const gates = Array.isArray(value["gates"])
-    ? value["gates"].flatMap((one: unknown) => {
-        const gate = gateFrom(one);
-        return gate === undefined ? [] : [gate];
-      })
-    : [];
+  // A gate or an edge that does not read refuses the file: one left out
+  // would let the tasks after it go.
+  const listed = (key: string): readonly unknown[] => {
+    const one = value[key];
+    if (one === undefined) return [];
+    if (!Array.isArray(one)) refuse(`the tasks file's ${key} are not a list.`);
+    return one;
+  };
+  const gates = listed("gates").map((one, at) => {
+    const gate = gateFrom(one);
+    if (gate === undefined)
+      refuse(
+        `gate ${String(at + 1)} of the tasks file does not read: ${JSON.stringify(one)}`,
+      );
+    return gate;
+  });
   const gateIds = new Set(gates.map((one) => one.id));
   if (gateIds.size !== gates.length)
     refuse("the tasks file has two gates with one id.");
-  // An edge to a node not there is left out: it says nothing.
-  const edges = edgesFrom(value["edges"]).filter((edge) =>
-    [edge.from, edge.to].every((ref) =>
-      ref.startsWith("t")
-        ? taskIds.has(Number(ref.slice(1)))
-        : gateIds.has(Number(ref.slice(1))),
-    ),
-  );
-  let file: TasksFile = {
+  const there = (ref: NodeRef) =>
+    ref.startsWith("t")
+      ? taskIds.has(Number(ref.slice(1)))
+      : gateIds.has(Number(ref.slice(1)));
+  const edges: PlanEdge[] = [];
+  for (const one of listed("edges")) {
+    const edge = edgeFrom(one);
+    if (edge === undefined || !there(edge.from) || !there(edge.to))
+      refuse(
+        `an edge of the tasks file ${edge === undefined ? "does not read" : "names a node that is not there"}: ${JSON.stringify(one)}`,
+      );
+    if (!edges.some((kept) => kept.from === edge.from && kept.to === edge.to))
+      edges.push(edge);
+  }
+  return {
     version: TASKS_FILE_VERSION,
     nextTask: nextNumber(value["nextTask"], Math.max(0, ...taskIds)),
     nextEscalation: nextNumber(
@@ -1642,19 +1750,6 @@ export function tasksFromJson(value: unknown): TasksFile {
       return standings.length === 0 ? {} : { standings };
     })(),
   };
-  // Kept from when a met gate stayed in the plan: deleted now, its record
-  // on the tasks after it (`withGateMet`).
-  for (const gate of gates)
-    if (gate.satisfied !== undefined)
-      file = withGateMet(
-        file,
-        gate.id,
-        gate.satisfied.how,
-        gate.satisfied.at,
-        false,
-      );
-  // Kept from before empty gates were deleted: deleted now, on load.
-  return withoutEmptyGates(file, latestMoment(file));
 }
 
 /**

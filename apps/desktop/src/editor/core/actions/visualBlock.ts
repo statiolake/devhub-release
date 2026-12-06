@@ -13,7 +13,7 @@
  *   its left edge, or after its right edge (`$A`: at every line end). `I`
  *   leaves out a line too short to reach the block, `A` pads it with spaces
  *   first (except after `$`). Typing is multi-cursor typing, and `<Esc>`
- *   keeps the cursors (decision 3), a second `<Esc>` collapses them. In
+ *   keeps the cursors, a second `<Esc>` collapses them. In
  *   characterwise visual mode they are linewise: at the start of the first
  *   line, at the end of the last. They are operators bound in visual mode
  *   (Vim's OP_INSERT, OP_APPEND), so `.` repeats them, with what was typed,

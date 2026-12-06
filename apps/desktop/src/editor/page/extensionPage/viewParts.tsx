@@ -1,5 +1,5 @@
 /**
- * What a `codeView` and a `diffView` share (XT9, `docs/editor-extensions.md`
+ * What a `codeView` and a `diffView` share (`docs/editor-extensions.md`
  * "Code in a page"): the Editor's Monaco (`monaco/load.ts`) read-only with
  * its theme and font (`monaco/theme.ts`), the mark column (Monaco's glyph
  * margin, before the numbers), and the view zones that hold a diff's
@@ -12,7 +12,7 @@
  * selects in Monaco, and `<D-c>` copies that selection's text: the numbers
  * are the gutter's, never the text's.
  *
- * The keys of a view are its engine's in read-only view mode (XV1,
+ * The keys of a view are its engine's in read-only view mode (
  * `viewKeys.ts`); its `/` and `?` line is `ViewLine` here, under the view.
  */
 
@@ -381,7 +381,7 @@ function ActionButton({
   );
 }
 
-/** A thread: its comments in the UI font, its actions as buttons (their keys are XV1's). */
+/** A thread: its comments in the UI font, its actions as buttons (their keys are the view mode's). */
 export function ThreadView({
   page,
   node,
@@ -589,7 +589,7 @@ function leave(element: HTMLElement): void {
   back?.focus();
 }
 
-// ---- the view's search line and its refused actions (XV1) ------------------------
+// ---- the view's search line and its refused actions ------------------------
 
 function useViewKeys(keys: ViewKeys | undefined): number {
   return useSyncExternalStore(

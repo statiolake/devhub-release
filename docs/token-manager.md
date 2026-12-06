@@ -37,7 +37,7 @@ window is open. The page asks for a report while it is visible (every
   Workspace, machine, role and models; its subagents' usage counted in it and
   broken out under it — the main conversation and each subagent by what it
   was asked to do), per **task** (what its bound Agents used while bound), per
-  **Workspace**, per **role** — the Orchestrator, workers (Agents it
+  **Workspace**, per **role** — the Orchestrator, managed Agents (Agents it
   manages), unmanaged Agents, and Outside DevHub — or per **model**. A
   task's, Workspace's or role's row opens to the Agents in it.
 - **The view**, in the toolbar: **Without cache** — every token as

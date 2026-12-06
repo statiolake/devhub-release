@@ -146,10 +146,9 @@ describe("the Orchestrator row", () => {
     expect(button.getAttribute("aria-label")).not.toMatch(/unaccounted/u);
   });
 
-  it("counts DevHub's alarms about no task among those waiting for an answer", () => {
+  it("counts the open escalations about no task among those waiting for an answer, not the closed", () => {
     const { taskId: _taskId, ...alarm } = questionWire({
       id: 40,
-      source: "alarm",
       origin: "devhub",
       kind: "devhub_bug",
     });
@@ -158,7 +157,15 @@ describe("the Orchestrator row", () => {
       ...EMPTY_BOARD,
       orchestratorAgentId: "orch",
       answer: [askingTask(1)],
-      devhub: [alarm],
+      untasked: [
+        alarm,
+        {
+          ...alarm,
+          id: 41,
+          state: "withdrawn",
+          withdrawn: { at: 0, note: "1 時間経過: 状況を再確認" },
+        },
+      ],
     });
     const row = treeItems()[0]!;
     expect(row.querySelector(".orchestrator-badge")).toHaveTextContent("2");

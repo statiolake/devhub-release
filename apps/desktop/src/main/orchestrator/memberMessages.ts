@@ -1,18 +1,18 @@
 /**
- * Every text DevHub itself puts into a worker's conversation, in one place.
+ * Every text DevHub itself puts into a member's conversation, in one place.
  *
- * The team is an organisation, and each worker-bound text says who speaks,
+ * The team is an organisation, and each member-bound text says who speaks,
  * by role, as its first words (`<role>より: `, or `システム通知: `):
  *
  * - マスター: the person — their own words and answers, quoted;
  * - リーダー: the router (the orchestrator's own session) and every fork of
- *   it — a handler is a fork, so it shares the leader's mind and name;
+ *   it — a leader turn is a fork, so it shares the leader's mind and name;
  * - システム通知: DevHub's own rule-based notice no role owns.
  *
- * The worker is a メンバー; the master's word wins (its skill says so).
+ * The member is a メンバー; the master's word wins (its skill says so).
  * Nobody but the master speaks in the person's name: a decision taken
  * for the person is the leader's, said as theirs.
- * `workerMessages.test.ts` holds every builder here to these rules. Each
+ * `memberMessages.test.ts` holds every builder here to these rules. Each
  * text is the person's to replace by name (`model/injectedTexts.ts`).
  */
 
@@ -23,12 +23,12 @@ export const MASTER = "マスター";
 export const LEADER = "リーダー";
 export const SYSTEM_NOTICE = "システム通知";
 
-/** Every speaker a worker-bound text may start with. */
-export const WORKER_SPEAKERS = [MASTER, LEADER, SYSTEM_NOTICE] as const;
-export type WorkerSpeaker = (typeof WORKER_SPEAKERS)[number];
+/** Every speaker a member-bound text may start with. */
+export const MEMBER_SPEAKERS = [MASTER, LEADER, SYSTEM_NOTICE] as const;
+export type MemberSpeaker = (typeof MEMBER_SPEAKERS)[number];
 
 /** `text`, said by `speaker`. */
-export function spoken(speaker: WorkerSpeaker, text: string): string {
+export function spoken(speaker: MemberSpeaker, text: string): string {
 	return `${injected(
 		speaker === MASTER
 			? "master_prefix"
@@ -39,12 +39,12 @@ export function spoken(speaker: WorkerSpeaker, text: string): string {
 }
 
 /** The speaker of an answer DevHub's orchestrator side gave. */
-export function answererOf(_kind: "router" | "handler"): WorkerSpeaker {
+export function answererOf(_kind: "router" | "handler"): MemberSpeaker {
 	return LEADER;
 }
 
 /**
- * The old vague framings, gone from every worker-bound text: who speaks is
+ * The old vague framings, gone from every member-bound text: who speaks is
  * said by role, never as "the user's input" or "the orchestrator's order".
  */
 export const VAGUE_FRAMINGS: readonly RegExp[] = [
@@ -68,9 +68,9 @@ export function directLeaveMessage(): string {
 	return spoken(SYSTEM_NOTICE, injected("direct_leave"));
 }
 
-/** The leader's decision on the worker's question (`escalation answer`). */
+/** The leader's decision on the member's question (`escalation answer`). */
 export function decidedMessage(
-	speaker: WorkerSpeaker,
+	speaker: MemberSpeaker,
 	id: number,
 	title: string,
 	words: string,

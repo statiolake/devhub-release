@@ -1182,7 +1182,7 @@ export function isCommandId(id: string): id is CommandId {
 }
 
 /**
- * An extension's page as a command (decision 13): `show_page:` and the
+ * An extension's page as a command: `show_page:` and the
  * extension's `owner/repo`. Not in `COMMANDS` (a person's installs make
  * them), so a chord is bound to one in `[keybindings.chords]` by its text:
  * the table can say it before the extension is there, and a chord whose
@@ -1209,7 +1209,7 @@ export function pageCommandRepository(id: PageCommandId): string {
 }
 
 /**
- * An extension's palette row (decision 15): one of its commands, or its
+ * An extension's palette row: one of its commands, or its
  * management (`info`, `log`). Not a command a chord can be bound to: only
  * the palette lists them, each as `ext:<owner/repo>:<what>`.
  */

@@ -1,5 +1,5 @@
 /**
- * A command's structured output (`docs/editor.md` decision 9, "The command
+ * A command's structured output (`docs/editor.md`, "The master's decisions", "The command
  * line, messages and status lines"): a listing (`:ls`, `:reg`, `:marks` …)
  * is a table the page draws as one, not text aligned with spaces, and a
  * shell command's output (`:!`) is terminal text the page draws monospace.

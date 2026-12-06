@@ -50,10 +50,11 @@ export const GATE_ITEM_KINDS = ["checks-passed", "checks-failed"] as const;
 export type GateItemKind = (typeof GATE_ITEM_KINDS)[number];
 
 /**
- * The item kinds there were, one per outcome: a stored gate with one is
- * read as `changed:` (`conditionFrom`), and `--until` refuses them.
+ * The item kinds there were, one per outcome: a gate with one is
+ * converted to `changed:` once, with version 6 (`migrateTasksV5`), and
+ * `--until` refuses them.
  */
-const OLD_ITEM_KINDS = [
+export const OLD_ITEM_KINDS = [
   "issue-closed",
   "issue-reopened",
   "pr-merged",
@@ -512,13 +513,9 @@ export function conditionFrom(value: unknown): GateCondition | undefined {
   const item = record["item"];
   if (typeof item !== "string" || !/^https:\/\/github\.com\//u.test(item))
     return undefined;
-  // One kind per outcome, from before `changed:`: read as `changed:`, its
-  // change counted from the first reading of the item once it is armed.
-  if (
-    kind === "changed" ||
-    (OLD_ITEM_KINDS as readonly unknown[]).includes(kind)
-  ) {
-    const since = kind === "changed" ? changeFrom(record["since"]) : undefined;
+  // Its change counted from the first reading of the item once it is armed.
+  if (kind === "changed") {
+    const since = changeFrom(record["since"]);
     return { kind: "changed", item, ...(since === undefined ? {} : { since }) };
   }
   return (GATE_ITEM_KINDS as readonly unknown[]).includes(kind)
@@ -574,14 +571,28 @@ export function changeWords(
   const from = (a: unknown, b: unknown) => `${String(a)}→${String(b)}`;
   if (before.state !== now.state)
     parts.push(`状態 ${from(before.state, now.state)}`);
-  if ((before.review ?? "none") !== (now.review ?? "none"))
+  // A pull request's details compare only where both readings read them:
+  // not read (absent) is not none.
+  if (
+    before.review !== undefined &&
+    now.review !== undefined &&
+    before.review !== now.review
+  )
     parts.push(
-      `レビュー ${from(REVIEW_WORDS[before.review ?? "none"] ?? before.review, REVIEW_WORDS[now.review ?? "none"] ?? now.review)}`,
+      `レビュー ${from(REVIEW_WORDS[before.review] ?? before.review, REVIEW_WORDS[now.review] ?? now.review)}`,
     );
-  if ((before.unresolved ?? 0) !== (now.unresolved ?? 0))
-    parts.push(`未解決 ${from(before.unresolved ?? 0, now.unresolved ?? 0)}`);
-  if ((before.checks ?? "none") !== (now.checks ?? "none"))
-    parts.push(`checks ${from(before.checks ?? "none", now.checks ?? "none")}`);
+  if (
+    before.unresolved !== undefined &&
+    now.unresolved !== undefined &&
+    before.unresolved !== now.unresolved
+  )
+    parts.push(`未解決 ${from(before.unresolved, now.unresolved)}`);
+  if (
+    before.checks !== undefined &&
+    now.checks !== undefined &&
+    before.checks !== now.checks
+  )
+    parts.push(`checks ${from(before.checks, now.checks)}`);
   if (before.lanes.join(", ") !== now.lanes.join(", "))
     parts.push(
       `レーン ${from(before.lanes.join(", ") || "なし", now.lanes.join(", ") || "なし")}`,

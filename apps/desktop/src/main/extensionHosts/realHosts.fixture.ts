@@ -1,6 +1,6 @@
 /**
  * The extension hosts for real, shared by the tests that run them
- * (`hosts.real.test.ts`, XT3's `parts.real.test.ts`): the host program
+ * (`hosts.real.test.ts`, the `parts.real.test.ts`): the host program
  * bundled, a fake `ssh` that runs its command here with its own home, the
  * test's Node delivered as a host's, and mesh ports of Node's.
  */

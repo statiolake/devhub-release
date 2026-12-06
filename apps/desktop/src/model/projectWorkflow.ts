@@ -132,7 +132,7 @@ export type WorkflowReading =
       readonly candidates: readonly WorkflowState[];
     }
   | { readonly kind: "unmatched" }
-  | { readonly kind: "unread" };
+  | { readonly kind: "notRead" };
 
 /** Whether a step is approved now; undefined: not known yet. */
 export type Approved = (step: string) => boolean | undefined;
@@ -158,7 +158,7 @@ export function readWorkflow(
     );
     if (conditions.includes(false)) continue;
     if (conditions.includes(undefined) || approval === undefined)
-      return { kind: "unread" };
+      return { kind: "notRead" };
     found.push(state);
   }
   if (found.length > 1) return { kind: "ambiguous", candidates: found };

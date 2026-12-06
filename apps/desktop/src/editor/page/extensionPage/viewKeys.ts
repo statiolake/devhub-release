@@ -1,5 +1,5 @@
 /**
- * The keys of a drawn `codeView` or `diffView` (XV1, `docs/editor-extensions.md`
+ * The keys of a drawn `codeView` or `diffView` (`docs/editor-extensions.md`
  * "Code in a page"): the Editor's engine in its read-only view mode
  * (`core/view/mode.ts`) over the view's Monaco, one engine per side.
  *

@@ -31,13 +31,28 @@ import {
 	type GateCondition,
 } from "../../../model/gateConditions.js";
 import {
-	BOARD_KINDS,
+	ESCALATION_KINDS,
 	MEMBER_KINDS,
 	isMemberKind,
-	type BoardKind,
+	type EscalationKind,
 	type MemberKind,
 } from "../../../model/escalations.js";
-import { decoyAnswer, type DecoyName } from "../../../model/decoys.js";
+import { decoyAnswer } from "../../../model/decoys.js";
+
+/**
+ * The kinds the leader raises to the person itself (`escalation new
+ * --kind … --task`): the member's, but a DevHub bug, which has a line of
+ * its own.
+ */
+const LEADER_ROUTE_KINDS = MEMBER_KINDS.filter(
+	(kind) => kind !== "devhub_bug",
+).join("|");
+import {
+	helpColumn,
+	kindList,
+	MEMBER_KIND_CHOICES,
+	type DecoyName,
+} from "../../../model/ruleCards.js";
 import { parseNodeRef, type NodeRef } from "../../../model/plan.js";
 import type { PriorityPlace } from "../../../model/priority.js";
 import {
@@ -47,7 +62,7 @@ import {
 } from "../../../model/agentMeta.js";
 import { modelProblem } from "../../../model/agentModel.js";
 import {
-	WORKER_PURPOSES,
+	AGENT_PURPOSES,
 	isPurpose,
 	type Purpose,
 } from "../../../model/orchestratorSettings.js";
@@ -498,11 +513,15 @@ export type TellCommand =
 			/** `escalation edit ID --agent A`: another of the task's agents to contact. */
 			readonly verb: "escalation-edit";
 			readonly id: number;
-			readonly agent: string;
+			/** `--agent`: the task's agent to contact. */
+			readonly agent?: string;
+			/** `--title`, `--body`: the raiser's draft amended. */
+			readonly title?: string;
+			readonly body?: string;
 	  }
 	| {
 			/**
-			 * An escalation (`docs/orchestrator.md`, "Raising one"): the
+			 * An escalation (`docs/orchestrator.md`, "Raising one: a draft"): the
 			 * member's kind, a title, a body, attachments and links — the
 			 * leader screens it. Or a DevHub bug of the leader's, straight
 			 * to the board.
@@ -524,8 +543,6 @@ export type TellCommand =
 			readonly linkLabels?: Readonly<Record<string, string>>;
 			/** `--attach`: pictures drawn under the body (`## 添付`). */
 			readonly attachments?: readonly TellAttachment[];
-			/** `--replaces N`: withdraws !N, merged into this one, in the same step. */
-			readonly replaces?: number;
 			/** `--agent`: the task's agent the report is from, and the answer for. */
 			readonly agent?: string;
 	  }
@@ -570,10 +587,10 @@ export type TellCommand =
 	  }
 	| {
 			readonly verb: "escalation-list";
-			readonly state?: "screening" | "open";
+			readonly state?: "draft" | "screening" | "open";
 			readonly task?: number;
 			/** `--kind proceed`: of that kind. */
-			readonly kind?: BoardKind;
+			readonly kind?: EscalationKind;
 			/** `--cause gate.check`: raised in that kind of delivery (every state). */
 			readonly cause?: string;
 	  }
@@ -668,7 +685,7 @@ export type TellCommand =
 	  }
 	| { readonly verb: "decisions-show"; readonly id: number }
 	| {
-			/** `orchestrator forks stop <fork-N>`: a running handler stopped. */
+			/** `orchestrator forks stop <fork-N>`: a running leader turn stopped. */
 			readonly verb: "orchestrator-forks-stop";
 			readonly key: string;
 	  }
@@ -759,14 +776,14 @@ export type TellCommand =
 			readonly words?: true;
 			readonly allWaiting?: true;
 	  }
-	/** The recent events: delivered, pending, filtered, coalesced, dropped. */
+	/** The recent events: delivered, filtered, dropped-stale, dropped. */
 	| {
 			readonly verb: "orchestrator-events";
 			readonly last: number;
 			/** `--json` after the verb, as well as before it. */
 			readonly json?: true;
 	  }
-	/** A `custom.NAME` event, through the same filter and coalescing. */
+	/** A `custom.NAME` event: at once, or kept until on; filtered: refused. */
 	| {
 			readonly verb: "orchestrator-emit";
 			readonly type: string;
@@ -927,7 +944,7 @@ agents
                                    From the orchestrator's side: a task
                                    that links an Issue is refused here (use
                                    issue assign <url> --task T --name <n>,
-                                   which binds a worker and makes its worktree), --name is
+                                   which binds a member and makes its worktree), --name is
                                    required, and a clone's main checkout as
                                    --workspace is replaced by a worktree of
                                    --branch in the folder --worktree-name
@@ -967,11 +984,15 @@ agents
   agent send <a> <text>|-          say something to an agent; queued while
                                    it is busy, like the composer does
   agent interrupt <a>              stop the agent's current turn
-  agent requests <a>               the questions it is waiting on, with ids
-                                   (permission prompts are listed, but are
-                                   answered in DevHub only)
+  agent requests <a>               the questions and permission prompts it
+                                   is waiting on, with ids and numbered
+                                   choices
   agent answer <a> <request> [--option <n>]... [--text <t>]
-                                   answer an AskUserQuestion-style question
+                                   answer an AskUserQuestion-style question;
+                                   a permission prompt: the leader passes on
+                                   the person's answer to the escalation
+                                   DevHub raised for it (one --option, and
+                                   --text where the choice takes a reason)
   agent answer <a> <request> --q <question> [--option <n>]... [--text <t>]
                            [--q <question> ...]...
                                    answer a request of several questions in
@@ -982,10 +1003,11 @@ agents
                                    its own words (--text, where it takes
                                    Other). Every question must be answered
   agent forward <a> <request> [--note <why>]
-                                   the leader passes a managed member's
-                                   question to the master, on the board
-                                   (only what only the master can decide);
-                                   the master's answer goes to the question
+                                   the leader raises a managed member's
+                                   question to the master as an escalation
+                                   on its task (only what only the master
+                                   can decide); their answer comes back to
+                                   the leader, which answers the question
   agent wait <a> [--until idle|waiting|any] [--timeout <seconds>]
                                    return when the agent is idle, waiting on
                                    somebody, or either (default: any)
@@ -1182,6 +1204,12 @@ app
                                    anthropic-api-key < key.txt
   secrets list                     the names in the store, never a value
   secrets delete <name>            take one out of the store
+  extensions list                  the installed extensions: version, state,
+                                   enabled, problems
+  extensions update                as list, checking each for a newer version
+  extensions forget <owner/repo>   the person only: drop an extension's
+                                   approval and pinned bytes (the next
+                                   install asks again)
   commands                         list the command palette's commands
   run <command-id>                 run one of them, exactly as the palette
                                    does - only those that move nothing in
@@ -1270,8 +1298,8 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    delivery (its fork, or the main leader
                                    in the turn it was sent the timer
                                    itself) — off the board, no
-                                   workflow, closed at once by task done. A task a handler makes is that
-                                   handler's (確認中, never 放置) until its
+                                   workflow, closed at once by task done. A task a leader turn makes is that
+                                   turn's (確認中, never 放置) until its
                                    pass ends: give it its owner (agent
                                    new --task / task bind) in that pass
   task edit <t> [--title <t>] [--estimate S|M|L] [--scope <path>]...
@@ -1404,54 +1432,33 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
   task show <t>                    the task, its agents and its open
                                    questions
   task list                        the open tasks (DevHub keeps no other)
-  escalation new --kind proceed|blocked_by_mechanism|devhub_bug --title <t>
+  task workflow enter <t> [<state>] [--project <owner/n>]
+                                   the leader or the person: put the task's
+                                   Issue in its workflow's entry state (or
+                                   the named one)
+  escalation new --kind ${MEMBER_KIND_CHOICES} --title <t>
                  --body <text>|- [--step <s>] [--attach <file>[=<caption>]]...
-                 [--link <url>[=<label>]]... [--replaces <esc>]
-                                   a member's escalation about its task, of
-                                   the kind it chooses: proceed (permission
-                                   to go ahead with a step hard to undo;
-                                   --step: the workflow's approval step it
-                                   enters, implied when there is one),
-                                   blocked_by_mechanism (a credential, a
-                                   secret, access: what agents cannot do),
-                                   devhub_bug. Written ready for the
-                                   master, who reads it as is: what was
-                                   done and why, evidence (--attach, the
-                                   PR's URL), what is needed, what follows.
-                                   A leader turn screens it first. One per
-                                   task (--replaces replaces yours; a
-                                   DevHub bug overrides). --kind done is
-                                   task done's; --kind question and
-                                   --to-master are decoys
+                 [--link <url>[=<label>]]...
+${helpColumn(`a member's escalation about its task, of the kind it chooses: ${kindList("en")}. --step: the workflow's approval step a proceed enters, implied when there is one. Written ready for the master, who reads it as is: what was done and why, evidence (--attach, the PR's URL), what is needed, what follows. It is your task's draft until your turn ends (amend it meanwhile with escalation edit), then a leader turn screens it. One per task: refused while the task has a draft. --kind done is task done's; --kind question and --to-master are decoys`)}
   escalation new --kind devhub_bug --title <t> --body - [--task <t>]
-                                   the leader or anyone: a DevHub bug,
-                                   straight to the board; no --task: DevHub
-                                   makes a task to track it
-  escalation new --kind proceed|blocked_by_mechanism --task <t> --body -
+                                   the leader or anyone: a DevHub bug, the
+                                   task's draft until your turn ends, then
+                                   on the board; no --task: DevHub makes a
+                                   task to track it
+  escalation new --kind ${LEADER_ROUTE_KINDS} --task <t> --body -
                                    the leader's own route to the person,
                                    for what a screening wrongly sent back
                                    or answered (an effect outside, what
                                    only the person has): the member's
                                    report and why it is the person's in
-                                   the body; straight to the board as the
-                                   leader's (--replaces the member's)
+                                   the body; the task's draft until your
+                                   turn ends, then on the board
   escalation reraise <id> [--body <text>|-] [--title <t>] [--kind <k>]
-                                   raise a withdrawn escalation again (the
-                                   hour, the task moved, the leader's DevHub
-                                   bug, sent back): its kind, title, body,
-                                   links and attachments kept
+${helpColumn("raise a withdrawn escalation again (the hour, the member running, sent back): its kind, title, body, links and attachments kept, only what you give changed. It is the task's draft, shown as a new one once your turn ends; refused while the task has a draft")}
   escalation show <id> [--body]    the question (--body: Markdown only)
-  escalation list [--state screening|open] [--task <t>] [--kind <k>]
+  escalation list [--state draft|screening|open] [--task <t>] [--kind <k>]
                 [--cause <kind>]
-                                   every pending one, its state shown
-                                   (screening: waiting for the leader's
-                                   screening turn, on no board yet) unless
-                                   --state; --kind: proceed,
-                                   blocked_by_mechanism, devhub_bug, done,
-                                   permission, member_question;
-                                   --cause: raised in that kind of delivery
-                                   (gate.check, timer.review_plan, router,
-                                   unknown …); each shows 起票のきっかけ
+${helpColumn(`every pending one of every kind, its state shown (screening: waiting for the leader's screening turn, on no board yet) unless --state (draft: raised, not shown until its raiser's turn ends); --kind: ${ESCALATION_KINDS.join(", ")}; --cause: raised in that kind of delivery (gate.check, timer.review_plan, router, unknown …); each shows 起票のきっかけ`)}
   decisions search <words> [--task <t>] [--since 3d|2026-11-12]
                 [--kind answer|correction|instruction] [--last <n>]
                                    the master's decisions, newest first:
@@ -1460,10 +1467,8 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    instructions (DevHub keeps it; search
                                    only)
   decisions show <id>              one decision, whole
-  escalation edit <id> --agent <a>
-                                   another of the task's agents to contact:
-                                   the answer is for it (the words are fixed
-                                   once asked)
+  escalation edit <id> [--title <t>] [--body <text>|-] [--agent <a>]
+${helpColumn("--title, --body: your draft amended (only its raiser, before it is shown); --agent: another of the task's agents to contact, the answer for it")}
   escalation screen <id> release|send-back --reason "<why>"
   escalation screen <id> answer --text <words> --reason "<why>" [--decision <id>]
                                    the leader's screening turn on a
@@ -1506,9 +1511,9 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    and goes off by itself at every hour on
                                    the hour in [orchestrator.auto_off]
                                    (20:00-05:00; never on by itself)
-  orchestrator pause | resume      mode off / mode full: turning on delivers
-                                   the held ones at once, the person's words
-                                   each alone, then the rest as one message
+  orchestrator pause | resume      mode off / mode full: off sends only the
+                                   person's words and keeps nothing for
+                                   later; turning on says what still stands
   orchestrator forks [--json]      the forks of its session for each delivery:
                                    waiting, running, the last few that
                                    ended (failed ones say why)
@@ -1519,12 +1524,14 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    the person's own words only by key, with
                                    --words
   orchestrator events [--last <n>] the recent events, one line each, and what
-                                   came of them: delivered, pending, filtered,
-                                   coalesced, dropped-stale, dropped
+                                   came of them: delivered, filtered,
+                                   dropped-stale, dropped
                                    (default 20; --json: data)
   orchestrator emit --type custom.<name> --text <text>|-
-                                   send a custom event, through the same
-                                   filter and coalescing as DevHub's own
+                                   send a script's event: at once, or kept
+                                   while off (or none runs) and said once
+                                   on; a type [orchestrator] events filters
+                                   out is refused (non-zero exit)
   orchestrator timer list          the person's [[orchestrator.timers]]
                                    (timer.elapsed); the orchestrator sets no
                                    timers of its own: a wait is a gate
@@ -1599,7 +1606,7 @@ function secretName(name: string): string {
 /** Flags DevHub no longer takes, each refused with where its job went. */
 const RETIRED_FLAGS: Readonly<Record<string, () => string>> = {
 	"--tier": () =>
-		`--tier is gone: name the work's purpose with --purpose (${WORKER_PURPOSES.join(", ")}).`,
+		`--tier is gone: name the work's purpose with --purpose (${AGENT_PURPOSES.join(", ")}).`,
 	"--memo": () =>
 		"--memo is gone: tasks have no memo. Tell the member in the prompt.",
 	"--clear-memo": () => "--clear-memo is gone: tasks have no memo.",
@@ -2443,13 +2450,13 @@ function modelFlag(flags: Flags): string | undefined {
 	return value;
 }
 
-/** `--purpose <one of WORKER_PURPOSES>`; never with `--profile`. */
+/** `--purpose <one of AGENT_PURPOSES>`; never with `--profile`. */
 function purposeFlag(flags: Flags): Purpose | undefined {
 	const value = one(flags, "--purpose")?.trim();
 	if (value === undefined) return undefined;
-	if (!isPurpose(value) || !WORKER_PURPOSES.includes(value))
+	if (!isPurpose(value) || !AGENT_PURPOSES.includes(value))
 		throw new Refusal(
-			`--purpose takes ${WORKER_PURPOSES.join(", ")}, not ${JSON.stringify(value)}.`,
+			`--purpose takes ${AGENT_PURPOSES.join(", ")}, not ${JSON.stringify(value)}.`,
 		);
 	if (one(flags, "--profile") !== undefined)
 		throw new Refusal(
@@ -2540,7 +2547,7 @@ function attachFlags(flags: Flags): {
 
 /**
  * The flags of the old classifications, gone: the member picks one of the
- * kinds (`docs/orchestrator.md`, "Raising one"). Refused by name.
+ * kinds (`docs/orchestrator.md`, "Raising one: a draft"). Refused by name.
  */
 const RETIRED_RAISE_VALUES = [
 	"--option",
@@ -2575,7 +2582,7 @@ function refuseRetiredRaise(flags: Flags): void {
 function memberKind(value: string | undefined): MemberKind | "question" {
 	if (value === undefined)
 		throw new Refusal(
-			`--kind is required: what the escalation is, your choice — proceed (permission to go ahead with a step that is hard to undo), blocked_by_mechanism (something agents cannot do: a credential, a secret, access), devhub_bug (DevHub misbehaving). A choice that can be undone is yours to make.`,
+			`--kind is required: what the escalation is, your choice — ${kindList("en")}. A choice that can be undone is yours to make.`,
 		);
 	if (value === "question") return value;
 	if (value === "done")
@@ -2629,7 +2636,10 @@ function parseEscalation(
 				throw new Refusal("--step goes with --kind proceed only.");
 			if (body === undefined)
 				throw new Refusal("--body is required (Markdown, or - for stdin).");
-			const replaces = one(flags, "--replaces");
+			if (flags.values.has("--replaces"))
+				throw new Refusal(
+					"--replaces is gone: what you raise is your task's draft until your turn ends (one per task), so there is nothing to replace. Amend the draft with escalation edit <id> --title <t> --body -; a withdrawn one is raised again with escalation reraise <id>.",
+				);
 			return {
 				verb: "escalation-new",
 				kind,
@@ -2638,19 +2648,27 @@ function parseEscalation(
 				body,
 				...linkFlags(flags),
 				...attachFlags(flags),
-				...(replaces === undefined ? {} : { replaces: escalationId(replaces) }),
 				...defined({ agent: one(flags, "--agent") }),
 			};
 		}
 		case "edit": {
-			const flags = readFlags(rest, { values: ["--agent"], switches: [] });
+			const flags = readFlags(rest, {
+				values: ["--agent", "--title", "--body"],
+				switches: [],
+			});
 			const [id] = positionals(flags, ["<id>"]);
 			const agent = one(flags, "--agent");
-			if (agent === undefined)
+			const title = one(flags, "--title");
+			const body = one(flags, "--body");
+			if (agent === undefined && title === undefined && body === undefined)
 				throw new Refusal(
-					"escalation edit takes --agent <id>: the task's agent the question is from and the answer is for. Its words are fixed once asked: a different question is a new escalation.",
+					"escalation edit takes --title <t> and/or --body <text>|- (your draft, before it is shown: only its raiser amends it), or --agent <id> (the task's agent the question is from and the answer is for). Once shown, its words are fixed: a different question is raised again (escalation reraise) once it is closed.",
 				);
-			return { verb: "escalation-edit", id: escalationId(id), agent };
+			return {
+				verb: "escalation-edit",
+				id: escalationId(id),
+				...defined({ agent, title, body }),
+			};
 		}
 		case "show": {
 			const flags = readFlags(rest, { values: [], switches: ["--body"] });
@@ -2693,9 +2711,10 @@ function parseEscalation(
 			positionals(flags, []);
 			if (flags.values.has("--class"))
 				throw new Refusal(
-					"--class is gone: an escalation is its kind (--kind proceed|blocked_by_mechanism|devhub_bug|done|permission|member_question).",
+					`--class is gone: an escalation is its kind (--kind ${ESCALATION_KINDS.join("|")}).`,
 				);
 			const closedState = one(flags, "--state");
+
 			if (closedState === "answered" || closedState === "withdrawn")
 				throw new Refusal(
 					`--state ${closedState} is gone: DevHub keeps only pending escalations (and the last withdrawn one of a task, to raise again). The master's answers are in decisions search.`,
@@ -2704,12 +2723,21 @@ function parseEscalation(
 				throw new Refusal(
 					`--state ${closedState} is gone: an escalation is pending (screening, open) or closed; one sent back is withdrawn, raised again with escalation reraise.`,
 				);
+			const kind = one(flags, "--kind");
+			if (kind === "permission" || kind === "member_question")
+				throw new Refusal(
+					`--kind ${kind} is gone: a CLI's ${kind === "permission" ? "permission prompt" : "question"} DevHub raises to the person is --kind observed.`,
+				);
 			return {
 				verb: "escalation-list",
 				...defined({
 					cause: one(flags, "--cause"),
-					state: oneOf(flags, "--state", ["screening", "open"] as const),
-					kind: oneOf(flags, "--kind", BOARD_KINDS),
+					state: oneOf(flags, "--state", [
+						"draft",
+						"screening",
+						"open",
+					] as const),
+					kind: oneOf(flags, "--kind", ESCALATION_KINDS),
 					task: taskFlag(flags),
 				}),
 			};
@@ -2758,6 +2786,9 @@ function parseEscalation(
 	}
 }
 
+/** The verdicts `escalation screen ID <verdict>` takes. */
+export const SCREEN_VERDICTS = ["release", "send-back", "answer"] as const;
+
 /**
  * `escalation screen ID release|send-back --reason WHY`, or `ID answer
  * --text T --reason WHY [--decision ID]`. `release --incomplete` is a
@@ -2784,8 +2815,7 @@ function parseScreen(rest: readonly string[]): TellCommand {
 					? 'escalation screen … leader is gone: you are the leader now — settle it yourself with escalation screen ID answer --text "<words for the member>" --reason "<why>".'
 					: 'escalation screen … withdraw is gone: escalation withdraw ID --note "<why>".',
 		);
-	const verdicts = ["release", "send-back", "answer"] as const;
-	if (!(verdicts as readonly string[]).includes(verdict ?? ""))
+	if (!(SCREEN_VERDICTS as readonly string[]).includes(verdict ?? ""))
 		throw new Refusal(
 			"escalation screen ID takes a verdict: release, send-back, or answer --text T (--reason WHY with each).",
 		);
@@ -3565,7 +3595,7 @@ function parseAgent(
 			const [agent, request, ...words] = rest;
 			if (words.includes("--allow") || words.includes("--deny"))
 				throw new Refusal(
-					"permission prompts are answered in DevHub, by the person, and never from the command line.",
+					"--allow and --deny are not options: a permission prompt is answered by its choice's number (--option <n>, as agent requests numbers them), and only by the leader passing on the person's answer.",
 				);
 			if (agent === undefined || request === undefined)
 				throw new Refusal(

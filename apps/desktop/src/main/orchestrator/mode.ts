@@ -13,25 +13,27 @@
  *   of its own** (`events.ts`, `#send`): one event, one forked turn that
  *   knows nothing else.
  * - **saving** is full with lower concurrency, and nothing else: fewer
- *   handlers at once (`SAVING_FORK_CAP`) and fewer tasks running at once
+ *   leader turns at once (`SAVING_FORK_CAP`) and fewer tasks running at once
  *   (`SAVING_MAX_RUNNING`). Every interval, every retry and every delivery
  *   is full's. It cuts new work, never what the master waits on: the
- *   person's words and a worker's escalation to screen get full's handlers
+ *   person's words and a member's escalation to screen get full's leader turns
  *   (`OrchestratorService.#forkCap`).
- * - **off** holds everything else, and GitHub is not polled but for the
- *   items the open tasks link, every `OFF_LINKED_INTERVAL` (`githubItems.ts`).
- *   One class goes through (`goesWhileOff`): **what the person did** in the
- *   window (`by_person`: their answers, their direct words to an agent,
- *   their requests, an agent handed over) at once, as in
- *   full — the person is right there, and acted. A state is held, and goes
- *   once on turning on however many re-sends fell due. The timers are off:
- *   a timer (`[[orchestrator.timers]]`) that comes due while
- *   off is dropped, not sent when the mode turns on (`events.ts`:
- *   `offDrops`). A time gate is the plan's, not a timer: it is met when its
- *   time comes in every mode, and what it frees waits as state does.
+ * - **off** sends **what the person did** (their answers, their direct
+ *   words to an agent, their requests, an agent handed over: `isPersonInput`)
+ *   at once, as in full — the person is right there, and acted — and
+ *   nothing else: there is no queue, so what comes up meanwhile is dropped
+ *   (`events.ts`, reason `off`), and a rule of DevHub's does not even
+ *   dispatch it (`EventDispatcher.takes`): its row of the ledger stays due,
+ *   and the first pass once the mode turns on says it, once, however long
+ *   it stood. The timers are off: a timer (`[[orchestrator.timers]]`) that
+ *   comes due while off is dropped, and its next firing is on its
+ *   schedule. A time gate is the plan's, not a timer: it is met when its
+ *   time comes in every mode, and what it frees is a state like any other.
+ *   GitHub is not polled but for the items the open tasks link, every
+ *   `OFF_LINKED_INTERVAL` (`githubItems.ts`).
  *
  * **A pinned task** (`Task.pinned`) goes as in full whatever the mode:
- * past off's hold and every cap, counted toward the
+ * through off and past every cap, counted toward the
  * caps (`docs/orchestrator.md`, "Pinned tasks").
  *
  * **Off at every launch.** Nothing of the mode is written anywhere: a DevHub
@@ -58,7 +60,6 @@
 
 import type { UsageLimitsWire } from "../../ipc/contract.js";
 import { accountWindows } from "../agent/claudeBilling.js";
-import type { StateType, OrchestratorEvent } from "./events.js";
 
 export type OrchestratorMode = "full" | "saving" | "off";
 
@@ -86,111 +87,12 @@ export const OFF_LINKED_INTERVAL_MS = 20 * 60_000;
 
 /**
  * Saving is full with lower concurrency: **at most `SAVING_FORK_CAP`
- * handlers at once** (full: `FORK_CAP`, 3), and at most
+ * leader turns at once** (full: `FORK_CAP`, 3), and at most
  * `SAVING_MAX_RUNNING` tasks running (`orchestratorSettings.ts`). Two: one
- * long handler does not make the person's words wait behind it, and a burst
+ * long leader turn does not make the person's words wait behind it, and a burst
  * costs at most two turns at a time. Nothing else differs.
  */
 export const SAVING_FORK_CAP = 2;
-
-/**
- * How a line goes (`docs/orchestrator.md`, "Modes"):
- *
- * - `by_person` — an event: the person's own act in the window (their
- *   answer, their request, an agent they handed over). Sent
- *   at once, as a message of its own, in **every** mode — never held or
- *   dropped (with no orchestrator, it waits for one:
- *   `waitsForOrchestrator`);
- * - `on_time` — an event: one of the person's `[[orchestrator.timers]]`
- *   (`timer.elapsed`): sent at its time, alone — in full and saving alike
- *   (`onTime`). Off drops it: the timers are off with the mode;
- * - `event` — an event that is neither (`devhub.init`, `custom.*`,
- *   `timer.review_plan`): at once, as a delivery of its own, in full and
- *   saving alike; held while off;
- * - `state` — a state (`STATE_TYPES`): at once, as a delivery of its own,
- *   once while its row of the ledger stands, never re-sent (`gate.check`
- *   keeps its slots);
- *   held while off.
- */
-export type DeliveryClass = "by_person" | "on_time" | "event" | "state";
-
-/**
- * Every kind of line the dispatcher handles, finer than the event's type
- * where the class depends on it (`deliveryKindOf`).
- */
-export type DeliveryKind =
-	| "devhub.init"
-	| "human.answered"
-	| "human.new_request"
-	| "human.manage_agent"
-	| "timer.elapsed"
-	| "custom.*"
-	| "timer.review_plan"
-	| "task.notice"
-	| StateType;
-
-/** The classification, explicitly, for every kind: the doc's table is this. */
-export const DELIVERY_CLASSES: Readonly<Record<DeliveryKind, DeliveryClass>> = {
-	"human.answered": "by_person",
-	"human.new_request": "by_person",
-	"human.manage_agent": "by_person",
-	"timer.elapsed": "on_time",
-	"devhub.init": "event",
-	"custom.*": "event",
-	"timer.review_plan": "event",
-	"task.notice": "event",
-	"gate.check": "state",
-	"agent.untasked": "state",
-};
-
-/** A line's kind. */
-export function deliveryKindOf(event: OrchestratorEvent): DeliveryKind {
-	switch (event.type) {
-		case "timer.elapsed":
-		case "devhub.init":
-		case "human.answered":
-		case "human.new_request":
-		case "human.manage_agent":
-		case "gate.check":
-		case "agent.untasked":
-		case "timer.review_plan":
-		case "task.notice":
-			return event.type;
-		default:
-			return "custom.*";
-	}
-}
-
-export function deliveryClassOf(event: OrchestratorEvent): DeliveryClass {
-	return DELIVERY_CLASSES[deliveryKindOf(event)];
-}
-
-/**
- * A wake-up the orchestrator set itself: sent on time.
- */
-export function onTime(event: OrchestratorEvent): boolean {
-	return deliveryClassOf(event) === "on_time";
-}
-
-/** Caused by the person's own act: at once, in every mode (`by_person`). */
-export function byPerson(event: OrchestratorEvent): boolean {
-	return deliveryClassOf(event) === "by_person";
-}
-
-/**
- * What goes while off, and how: `at_once` — the person's acts, each as a
- * message of its own; `dropped` —
- * the timers, which are off with the mode; `held` — everything else, until
- * the mode turns on.
- */
-export function goesWhileOff(
-	event: OrchestratorEvent,
-): "at_once" | "held" | "dropped" {
-	const kind = deliveryClassOf(event);
-	if (kind === "by_person") return "at_once";
-	if (kind === "on_time") return "dropped";
-	return "held";
-}
 
 /** A window at or over the threshold: why saving was entered automatically. */
 export interface UsageOver {
@@ -349,5 +251,5 @@ export function windowWords(over: Pick<UsageOver, "cli" | "window">): string {
 export function savingNotice(change: ModeChange): string | undefined {
 	if (change.by !== "usage" || change.over === undefined) return undefined;
 	const over = change.over;
-	return `Orchestrator switched to saving: ${windowWords(over)} is at ${String(Math.round(over.usedPercent))}% (saving_threshold ${String(over.threshold)}%). Everything goes as in full, with fewer handlers and tasks at once; nothing is dropped. It goes back to full when the window resets.`;
+	return `Orchestrator switched to saving: ${windowWords(over)} is at ${String(Math.round(over.usedPercent))}% (saving_threshold ${String(over.threshold)}%). Everything goes as in full, with fewer leader turns and tasks at once; nothing is dropped. It goes back to full when the window resets.`;
 }

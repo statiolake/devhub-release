@@ -6,11 +6,9 @@ import {
 	answerAbout,
 	STATE_TYPES,
 	stateTypeOf,
-	MAX_DELIVERY_LINES,
-	composeDelivery,
 	eventLine,
 	eventsMessage,
-	humanMessages,
+	personMessages,
 	shortId,
 	workspaceToken,
 	type OrchestratorEvent,
@@ -47,7 +45,6 @@ function world(
 		interval?: string;
 		/** `state_resend`; absent: off. */
 		resend?: string;
-		relevant?: (event: OrchestratorEvent) => boolean;
 		orchestrator?: () => string | undefined;
 		mode?: "full" | "saving" | "off";
 		/** Offered each delivery first (a fork); true: it took it. */
@@ -57,9 +54,9 @@ function world(
 	} = {},
 ) {
 	const sent: string[] = [];
-	const delivered: OrchestratorEvent[] = [];
+	/** The events handed to the leader's turns (`forward`), in order. */
+	const handed: OrchestratorEvent[] = [];
 	const state = { now: 1_000_000 };
-	const timers: { at: number; run: () => void }[] = [];
 	const dispatcher = dispatcherIn({
 		orchestrator: options.orchestrator ?? (() => ORCH),
 		settings: () => ({
@@ -70,36 +67,21 @@ function world(
 		}),
 		deliver: (_agent, text) => {
 			sent.push(text);
-		},
-		delivered: (events) => {
-			delivered.push(...events);
+			return {};
 		},
 		...(options.mode === undefined ? {} : { mode: options.mode }),
-		...(options.forward === undefined
-			? {}
-			: { forward: (_agent, texts) => options.forward!(texts) }),
-		...(options.relevant === undefined ? {} : { relevant: options.relevant }),
+		forward: (_agent, texts, events) => {
+			handed.push(...events);
+			if (options.forward?.(texts) !== true) sent.push(...texts);
+		},
 		...(options.pinned === undefined ? {} : { pinned: options.pinned }),
 		now: () => state.now,
-		setTimer: (ms, run) => {
-			const timer = { at: state.now + ms, run };
-			timers.push(timer);
-			return {
-				cancel: () => {
-					timers.splice(timers.indexOf(timer), 1);
-				},
-			};
-		},
 	});
-	/** Move the clock and run what is due. */
+	/** Move the clock: nothing is armed, there is nothing to run. */
 	const advance = (ms: number) => {
 		state.now += ms;
-		for (const timer of timers.filter((one) => one.at <= state.now)) {
-			timers.splice(timers.indexOf(timer), 1);
-			timer.run();
-		}
 	};
-	return { dispatcher, sent, delivered, state, advance };
+	return { dispatcher, sent, handed, state, advance };
 }
 
 describe("an event's line", () => {
@@ -121,7 +103,7 @@ describe("an event's line", () => {
 		);
 		const line = eventLine(
 			{
-				type: "custom.untracked_issues",
+				type: "devhub.untracked_issues",
 				text: ["担当になった未追跡の Issue。", ...issues].join("\n"),
 			},
 			now,
@@ -160,8 +142,8 @@ describe("an event's line", () => {
 	});
 
 	it("an answer asks to apply the decision to the other open questions; a request, to fold into a task", () => {
-		const [answer] = humanMessages({
-			type: "human.answered",
+		const [answer] = personMessages({
+			type: "person.answered",
 			task: TASK,
 			escalationId: 12,
 			title: "q",
@@ -171,8 +153,8 @@ describe("an event's line", () => {
 		expect(answer).toBe(
 			`!12 「はい」\n${answerAbout(TASK, 12, "q")}\nこの判断で他の開いているエスカレーションも片づかないか確認すること: 審査待ちのものなら審査し (escalation screen … answer --reason)、ボード上のもの (答えるのはマスターだけ) はもう成り立たないなら取り下げる`,
 		);
-		const [request] = humanMessages({
-			type: "human.new_request",
+		const [request] = personMessages({
+			type: "person.new_request",
 			task: { id: 3, title: "依頼" },
 			text: "調べて",
 		});
@@ -289,8 +271,8 @@ describe("the person's words", () => {
 		const text = "公開は午後に\n\n> 引用も [type] もそのまま\n```\nfence\n```";
 		// An option pressed with words written: both, the words as its supplement.
 		expect(
-			humanMessages({
-				type: "human.answered",
+			personMessages({
+				type: "person.answered",
 				task: TASK,
 				escalationId: 12,
 				title: "本番DB",
@@ -304,8 +286,8 @@ describe("the person's words", () => {
 
 	it("an answer is the escalation and the words: an option picked is its own text", () => {
 		const answer = (answers?: { text: string; option?: string }[]) =>
-			humanMessages({
-				type: "human.answered",
+			personMessages({
+				type: "person.answered",
 				task: TASK,
 				escalationId: 12,
 				title: "本番DBマイグレーション承認",
@@ -324,13 +306,13 @@ describe("the person's words", () => {
 		]);
 	});
 
-	it("are sent at once, whatever is pending, and never in the template", () => {
-		const { dispatcher, sent, delivered } = world({
+	it("are sent at once, whatever else came while off, and never in the template", () => {
+		const { dispatcher, sent, handed } = world({
 			mode: "off",
 		});
 		dispatcher.dispatch(needsActionIssue());
 		dispatcher.dispatch({
-			type: "human.answered",
+			type: "person.answered",
 			task: TASK,
 			escalationId: 3,
 			title: "t",
@@ -340,17 +322,21 @@ describe("the person's words", () => {
 		expect(sent).toEqual([
 			`!3 「はい」\n${answerAbout(TASK, 3, "t")}\n${ANSWER_SPREAD}`,
 		]);
-		expect(delivered.map((one) => one.type)).toEqual(["human.answered"]);
-		expect(dispatcher.held()).toHaveLength(1);
+		expect(handed.map((one) => one.type)).toEqual(["person.answered"]);
+		// The line before it was dropped, not kept behind it: nothing waits.
+		expect(dispatcher.recent(2).map((one) => one.fate)).toEqual([
+			"dropped",
+			"delivered",
+		]);
 	});
 
-	it("go while off, each alone, as in full — a request too; the rest waits for resume", async () => {
+	it("go while off, each alone, as in full — a request too; the rest is dropped, and resume sends nothing of it", async () => {
 		const { dispatcher, sent } = world();
 		dispatcher.pause();
 		dispatcher.dispatch(needsActionIssue());
 		for (const text of ["一つ目", "二つ目"])
 			dispatcher.dispatch({
-				type: "human.answered",
+				type: "person.answered",
 				task: TASK,
 				escalationId: 3,
 				title: "t",
@@ -358,7 +344,7 @@ describe("the person's words", () => {
 				answers: [{ text }],
 			});
 		dispatcher.dispatch({
-			type: "human.new_request",
+			type: "person.new_request",
 			task: { id: 4, title: "依頼" },
 			text: "依頼",
 		});
@@ -367,10 +353,10 @@ describe("the person's words", () => {
 			`!3 「二つ目」\n${answerAbout(TASK, 3, "t")}\n${ANSWER_SPREAD}`,
 			expect.stringMatching(/^%4 マスターからの依頼 .*\n依頼$/u),
 		]);
-		await dispatcher.resume();
-		expect(sent.slice(3)).toEqual([
-			expect.stringContaining("[agent.untasked] agent=a1b2c3d4"),
-		]);
+		dispatcher.resume();
+		// What still stands is the ledger's to say again (the service's
+		// pass on the mode change), never the dispatcher's from a queue.
+		expect(sent.slice(3)).toEqual([]);
 	});
 });
 
@@ -387,33 +373,38 @@ describe("full: every delivery goes the moment it is queued", () => {
 });
 
 describe("the dispatcher", () => {
-	it("keeps one line per subject: the latest says how it stands", () => {
+	it("keeps nothing: what comes while off is dropped with its reason, and turning on sends none of it", () => {
 		const { dispatcher, sent } = world({
 			mode: "off",
 		});
-		dispatcher.dispatch({
+		const kept = dispatcher.dispatch({
 			...needsActionTask(),
 			breach: { clause: "untasked" },
 		} as OrchestratorEvent);
-		dispatcher.dispatch(needsActionTask());
+		dispatcher.dispatch({ type: "custom.x", text: "y" });
+		expect(kept).toMatchObject({ fate: "dropped", reason: "off" });
+		expect(
+			dispatcher.recent(2).map((entry) => [entry.fate, entry.reason]),
+		).toEqual([
+			["dropped", "off"],
+			["dropped", "off"],
+		]);
 		dispatcher.setMode("full");
-		expect(sent).toEqual(["handle: [gate.check] — 満たされていますか？"]);
-	});
-
-	it("keeps one pending event per timer", () => {
-		const { dispatcher, advance, sent } = world();
-		dispatcher.dispatch({ type: "timer.elapsed", name: "t", interval: "5m" });
-		dispatcher.dispatch({ type: "timer.elapsed", name: "t", interval: "5m" });
-		advance(300);
-		expect(sent[0]?.match(/\[timer\.elapsed\]/gu)).toHaveLength(1);
-	});
-
-	it("drops what no longer needs attention when it would go", () => {
-		const { dispatcher, sent, advance } = world({ relevant: () => false });
-		dispatcher.dispatch(needsActionIssue());
-		advance(300);
 		expect(sent).toEqual([]);
-		expect(dispatcher.recent(1)[0]?.fate).toBe("dropped-stale");
+	});
+
+	it("sends each line at once as it is dispatched, the same subject twice too: nothing merges or goes stale in between", () => {
+		const { dispatcher, sent } = world();
+		const first = dispatcher.dispatch({
+			type: "timer.elapsed",
+			name: "t",
+			interval: "5m",
+		});
+		dispatcher.dispatch({ type: "timer.elapsed", name: "t", interval: "5m" });
+		expect(first).toMatchObject({ fate: "delivered" });
+		expect(first.settledAt).toBe(first.at);
+		expect(sent).toHaveLength(2);
+		expect(sent.every((one) => one.includes("[timer.elapsed] t"))).toBe(true);
 	});
 
 	it("applies the events filter", () => {
@@ -427,43 +418,19 @@ describe("the dispatcher", () => {
 		expect(sent[0]).not.toContain("timer.elapsed");
 	});
 
-	it("caps a backlog at one line per subject and counts the rest", () => {
-		const { dispatcher, sent } = world({
-			mode: "off",
-		});
-		for (let index = 0; index < MAX_DELIVERY_LINES + 3; index += 1)
+	// A pending line past a cap was once spliced out and marked `overflow`:
+	// lost for good (a worker's screening line among them). With no queue
+	// there is no cap to fall past: a burst goes whole, each its own.
+	it("sends a burst whole, each line its own delivery: no cap, nothing left for a next look", () => {
+		const { dispatcher, sent } = world();
+		for (let index = 0; index < 25; index += 1)
 			dispatcher.dispatch({
-				type: "agent.untasked",
-				subject: {
-					kind: "agent",
-					agent: { id: `${String(index).padStart(8, "0")}-0000`, name: "a" },
-				},
-				breach: { clause: "untasked" },
-				conditions: [],
-			});
-		dispatcher.setMode("full");
-		// Each line its own delivery, up to the cap a look; the rest next.
-		expect(sent).toHaveLength(MAX_DELIVERY_LINES);
-		expect(sent.every((one) => one.split("\n").length === 1)).toBe(true);
-	});
-
-	// A pending line past the cap was once spliced out and marked
-	// `overflow`: lost for good (a worker's screening line among them, its
-	// escalation then never reached the leader).
-	it("keeps the pending lines past the cap, and sends them at the next look", () => {
-		const { dispatcher, sent, advance } = world({ mode: "off" });
-		for (let index = 0; index < MAX_DELIVERY_LINES + 3; index += 1)
-			dispatcher.dispatch({
-				type: "custom.escalation_screening",
+				type: "devhub.gate_removed",
 				text: `!${String(index + 1)} screen it`,
 			});
-		dispatcher.setMode("full");
-		expect(sent).toHaveLength(MAX_DELIVERY_LINES);
-		expect(dispatcher.held()).toHaveLength(3);
-		advance(0);
-		expect(sent).toHaveLength(MAX_DELIVERY_LINES + 3);
-		expect(sent.at(-1)).toContain(`!${String(MAX_DELIVERY_LINES + 3)} `);
-		expect(dispatcher.held()).toHaveLength(0);
+		expect(sent).toHaveLength(25);
+		expect(sent.every((one) => one.split("\n").length === 1)).toBe(true);
+		expect(sent.at(-1)).toContain("!25 ");
 	});
 
 	it("drops events with nobody to tell", () => {
@@ -525,7 +492,7 @@ describe("one event, one fork", () => {
 		const [stalled] = run.dispatcher
 			.recent(5)
 			.filter((entry) => entry.event.type === "gate.check");
-		run.dispatcher.droppedStale([stalled!.event]);
+		run.dispatcher.dropped([stalled!.event], "stale");
 		expect(run.dispatcher.recent(5).map((entry) => entry.fate)).toEqual([
 			"delivered",
 			"dropped-stale",
@@ -584,9 +551,9 @@ describe("the message", () => {
 	});
 });
 
-describe("the preview", () => {
+describe("nothing waits", () => {
 	const answer = (text: string): OrchestratorEvent => ({
-		type: "human.answered",
+		type: "person.answered",
 		task: TASK,
 		escalationId: 3,
 		title: "t",
@@ -594,110 +561,25 @@ describe("the preview", () => {
 		answers: [{ text }],
 	});
 
-	it("is exactly what the next delivery sends, and changes nothing", () => {
-		const { dispatcher, sent } = world({
-			mode: "full",
-			relevant: (event) => event.type !== "custom.gone",
-		});
-		dispatcher.dispatch({ type: "devhub.init" });
-		dispatcher.pause();
-		sent.length = 0;
-		dispatcher.dispatch({ type: "custom.t", text: "t" });
-		dispatcher.dispatch(needsActionTask());
-		dispatcher.dispatch({ type: "custom.gone", text: "t" });
-		const log = dispatcher.recent(200).map((entry) => ({ ...entry }));
-		const held = dispatcher.held();
-		const preview = dispatcher.preview();
-		// Nothing marked, logged or dropped by looking.
-		expect(dispatcher.recent(200)).toEqual(log);
-		expect(dispatcher.held()).toEqual(held);
-		expect(dispatcher.preview()).toEqual(preview);
-		expect(preview.human).toEqual([]);
-		// Each line a delivery of its own: never gathered into one message.
-		expect(preview.messages).toEqual([
-			"handle: [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): t",
-			"handle: [gate.check] — 満たされていますか？",
-		]);
-		expect(preview.when).toEqual({ kind: "paused" });
-		dispatcher.setMode("full");
-		expect(sent).toEqual(preview.messages);
-		// Told: nothing is on the next one.
-		expect(dispatcher.preview().messages).toEqual([]);
-	});
-
-	it("says nothing to send, and no time, when nothing would go", () => {
-		const { dispatcher } = world();
-		expect(dispatcher.preview()).toEqual({
-			human: [],
-			events: [],
-			more: 0,
-			messages: [],
-		});
-	});
-
-	it("while paused: the person's acts went already; the batch waits, as resume sends it", () => {
-		const { dispatcher, sent } = world();
-		dispatcher.pause();
-		dispatcher.dispatch(needsActionIssue());
-		dispatcher.dispatch(answer("一つ目"));
-		dispatcher.dispatch({
-			type: "human.new_request",
-			task: { id: 1, title: "依頼" },
-			text: "一つ目",
-		});
-		expect(sent).toEqual([
-			`!3 「一つ目」\n${answerAbout(TASK, 3, "t")}\n${ANSWER_SPREAD}`,
-			expect.stringMatching(/^%1 マスターからの依頼 .*\n一つ目$/u),
-		]);
-		sent.length = 0;
-		dispatcher.dispatch({ type: "custom.x", text: "y" });
-		const preview = dispatcher.preview();
-		expect(preview.when).toEqual({ kind: "paused" });
-		expect(preview.human).toEqual([]);
-		expect(sent).toEqual([]);
-		dispatcher.resume();
-		expect(sent).toEqual(preview.messages);
-	});
-
-	it("with no orchestrator: the person's answers each alone first, then the batch, once one runs", () => {
+	// The person's answers once waited here for an orchestrator to start, a
+	// double of the task's `escalationAnswers` that the loop gives a leader
+	// turn once one runs (`turn`). Nothing waits here now: with nobody to
+	// tell, every line is dropped, the person's too, and one starting later
+	// is sent nothing of it.
+	it("with no orchestrator: every line is dropped, an answer too, and one running later gets none of it", () => {
 		const running: { id?: string } = {};
 		const { dispatcher, sent } = world({ orchestrator: () => running.id });
-		dispatcher.dispatch(answer("一つ目"));
-		dispatcher.dispatch(answer("二つ目"));
-		expect(dispatcher.preview().when).toEqual({ kind: "nobody" });
-		expect(dispatcher.preview().human).toHaveLength(2);
+		expect(dispatcher.dispatch(answer("一つ目")).fate).toBe("dropped");
+		expect(dispatcher.dispatch(needsActionIssue()).fate).toBe("dropped");
 		running.id = ORCH;
-		dispatcher.flush();
+		dispatcher.setMode("saving");
+		dispatcher.setMode("full");
+		expect(sent).toEqual([]);
+		// The loop's turn is what gives the answer, once one runs.
+		expect(dispatcher.turn(answer("一つ目"))).toBe(true);
 		expect(sent).toEqual([
 			`!3 「一つ目」\n${answerAbout(TASK, 3, "t")}\n${ANSWER_SPREAD}`,
-			`!3 「二つ目」\n${answerAbout(TASK, 3, "t")}\n${ANSWER_SPREAD}`,
 		]);
-	});
-
-	it("is composed by the delivery's own composer, cut at the cap", () => {
-		const lines = Array.from(
-			{ length: MAX_DELIVERY_LINES + 2 },
-			(_, index): OrchestratorEvent => ({
-				type: "custom.x",
-				text: String(index),
-			}),
-		);
-		const plan = composeDelivery(
-			[],
-			lines,
-			{ event_prompt: "{EVENT}", init_prompt: undefined },
-			0,
-		);
-		expect(plan.events).toHaveLength(MAX_DELIVERY_LINES);
-		expect(plan.more).toBe(2);
-		// One message per line, none carrying another.
-		expect(plan.messages).toEqual(
-			plan.events.map((event) =>
-				event.type === "custom.x"
-					? `[custom.x] — スクリプトか別のツールが送った知らせ (custom.x): ${event.text}`
-					: "",
-			),
-		);
 	});
 });
 
@@ -718,33 +600,23 @@ describe("a skill the template invokes", () => {
 });
 
 describe("turning events on", () => {
-	it("delivers at once on resume", () => {
+	it("sends at once again once resumed; what came while off stays dropped", () => {
 		const { dispatcher, sent } = world({ mode: "saving" });
 		dispatcher.dispatch({ type: "devhub.init" });
 		expect(sent).toHaveLength(1);
 		dispatcher.pause();
 		dispatcher.dispatch({ type: "custom.a", text: "a" });
-		expect(dispatcher.resume()).toBe(1);
+		dispatcher.dispatch(needsActionIssue());
+		dispatcher.resume();
+		expect(sent).toHaveLength(1);
+		dispatcher.dispatch({ type: "custom.b", text: "b" });
 		expect(sent).toEqual([
 			expect.any(String),
-			"handle: [custom.a] — スクリプトか別のツールが送った知らせ (custom.a): a",
+			"handle: [custom.b] — スクリプトか別のツールが送った知らせ (custom.b): b",
 		]);
 	});
 
-	it("sends the states that came while off at once, each alone", () => {
-		const { dispatcher, sent } = world();
-		dispatcher.pause();
-		dispatcher.dispatch(needsActionIssue());
-		dispatcher.dispatch(needsActionTask());
-		expect(sent).toEqual([]);
-		dispatcher.resume();
-		expect(sent).toEqual([
-			"handle: [agent.untasked] agent=a1b2c3d4 (API fix) — どのタスクにも紐づいていない",
-			"handle: [gate.check] — 満たされていますか？",
-		]);
-	});
-
-	it("off sends a pinned task's lines at once, as full does, and holds the rest; turning on does not say them again", () => {
+	it("off sends a pinned task's lines at once, as full does, and drops the rest; turning on sends nothing of either", () => {
 		const { dispatcher, sent } = world({
 			mode: "off",
 			pinned: (event) => event.type === "gate.check",
@@ -753,12 +625,14 @@ describe("turning events on", () => {
 		dispatcher.dispatch(needsActionIssue());
 		dispatcher.dispatch(needsActionTask());
 		expect(sent).toEqual(["handle: [gate.check] — 満たされていますか？"]);
+		expect(dispatcher.recent(3).map((one) => one.fate)).toEqual([
+			"dropped",
+			"dropped",
+			"delivered",
+		]);
 		sent.length = 0;
 		dispatcher.resume();
-		expect(sent).toHaveLength(2);
-		expect(sent[0]).toContain("custom.a");
-		expect(sent[1]).toContain("agent.untasked");
-		expect(sent.join("\n")).not.toContain("gate.check");
+		expect(sent).toEqual([]);
 	});
 
 	it("saving sends a pinned task's line at once, as everything else", () => {
@@ -781,14 +655,13 @@ describe("turning events on", () => {
 		dispatcher.pause();
 		dispatcher.dispatch({ type: "custom.b", text: "b" });
 		dispatcher.dispatch(needsActionIssue());
-		dispatcher.flush();
 		expect(sent).toEqual([]);
 	});
 });
 
 describe("an agent the person hands over", () => {
 	const handed: OrchestratorEvent = {
-		type: "human.manage_agent",
+		type: "person.manage_agent",
 		agent: AGENT,
 		ws: "web",
 		branch: "fix/login",
@@ -797,7 +670,7 @@ describe("an agent the person hands over", () => {
 	};
 
 	it("says who and where it is, its link, what it was doing, and to adopt it", () => {
-		const [text] = humanMessages(handed as never);
+		const [text] = personMessages(handed as never);
 		expect(text).toBe(
 			[
 				`マスターがエージェント agent=a1b2c3d4 (API fix, ws=web, branch=fix/login) をあなたの管理下に移しました。devhub:agent/${AGENT.id}`,
@@ -805,11 +678,11 @@ describe("an agent the person hands over", () => {
 				"引き取ってください: 中身を devhub --tell agent read a1b2c3d4 で確かめ、合う開いたタスクがあれば devhub --tell task bind <タスク> a1b2c3d4、なければ devhub --tell task new --title … で作って task bind a1b2c3d4 し、次の一手を決める。",
 			].join("\n"),
 		);
-		const [bound] = humanMessages({ ...handed, task: TASK } as never);
+		const [bound] = personMessages({ ...handed, task: TASK } as never);
 		expect(bound).toContain("%7「ログイン修正」 に紐づいています");
 		expect(bound).toContain("そのタスクのまま進めるか");
 		expect(eventLine({ ...handed, task: TASK }, 0)).toBe(
-			"[human.manage_agent] agent=a1b2c3d4 (API fix) ws=web %7「ログイン修正」 — マスターが管理下に移しました",
+			"[person.manage_agent] agent=a1b2c3d4 (API fix) ws=web %7「ログイン修正」 — マスターが管理下に移しました",
 		);
 	});
 
@@ -837,7 +710,7 @@ describe("an agent the person hands over", () => {
 		const { dispatcher, sent } = world({ orchestrator: () => running.id });
 		expect(dispatcher.dispatch(handed).fate).toBe("dropped");
 		running.id = ORCH;
-		dispatcher.flush();
+		dispatcher.setMode("saving");
 		expect(sent).toEqual([]);
 	});
 });
@@ -854,18 +727,18 @@ describe("the router's own deliveries", () => {
 			}),
 			deliver: (_agent, text) => {
 				raw.push(text);
+				return {};
 			},
 		});
 		dispatcher.dispatch({ type: "custom.x", text: "y" });
 		dispatcher.dispatch({
-			type: "human.answered",
+			type: "person.answered",
 			task: TASK,
 			escalationId: 3,
 			title: "q",
 			agents: [],
 			answers: [{ text: "はい" }],
 		});
-		dispatcher.flush();
 		const batch = raw.find((one) => one.startsWith("[custom.x]"))!;
 		expect(batch).toBe(
 			"[custom.x] — スクリプトか別のツールが送った知らせ (custom.x): y",

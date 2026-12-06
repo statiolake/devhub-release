@@ -5,8 +5,8 @@
  * main's `openContainerTerminal`) and waits for the answer as a command
  * waits for a server (`awaitResult`): the keys typed meanwhile are held, and
  * a Workspace without a container is an error in the host's words, nothing
- * opened. There is no terminal inside the Editor (decision 9 of
- * `docs/editor.md`): the window is the terminal's own, beside the Editor.
+ * opened. There is no terminal inside the Editor (`docs/editor.md`,
+ * "The master's decisions"): the window is the terminal's own, beside the Editor.
  *
  * Vim's `:terminal {cmd}` is not supported: it takes no argument (E488).
  */

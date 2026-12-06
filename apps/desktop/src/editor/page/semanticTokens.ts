@@ -1,5 +1,5 @@
 /**
- * Semantic tokens (LS12, `docs/editor-extensions.md` "As built (LS12)"): the
+ * Semantic tokens (`docs/editor-extensions.md` "Floats"): the
  * page's one full-document provider, and its one range provider for the
  * viewport, for every language, over the buffer's language servers. The legend is DevHub's fixed one (the host re-encodes
  * each server's tokens into it: `SEMANTIC_TOKEN_TYPES`); the colours are the

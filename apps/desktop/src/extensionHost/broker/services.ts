@@ -1,6 +1,6 @@
 /**
  * The members of `@devhub/api` that DevHub answers rather than another part
- * (`docs/editor-extensions.md`, "The broker"; XT10-XT12). The broker has
+ * (`docs/editor-extensions.md`, "The broker"). The broker has
  * already checked the capability and the host's grant for each; what is
  * here is where the answer comes from:
  *
@@ -11,7 +11,7 @@
  *   container's);
  * - **main** (`ext/service`): the clipboard, the browser, the Workspace's
  *   terminal, notifications and questions, the theme, other Workspaces,
- *   and (XT11, XT12) secrets, storage, Agents. The broker adds the caller's
+ *   and secrets, storage, Agents. The broker adds the caller's
  *   Workspace and never anything else of its own;
  * - **itself**: the subscriptions (`ui.onDidChangeTheme`,
  *   `workspaces.onDidOpen`), which main's `broker/themeChanged` and a new
@@ -358,7 +358,7 @@ export class BrokerServices {
     this.#broker.publish("ui.onDidChangeTheme", [], () => true);
   }
 
-  /** main: a Workspace's settings changed (decision 23). */
+  /** main: a Workspace's settings changed. */
   settingsChanged(
     workspace: string,
     settings: { readonly [key: string]: JsonValue },

@@ -80,8 +80,8 @@ const LAST = Date.UTC(2026, 10, 5, 3, 0, 0);
 const NEXT = LAST + 90_000;
 
 describe("the mode control", () => {
-  it("names the modes in words, and the pending count beside it", () => {
-    mount({ mode: "full", paused: false, held: 2 });
+  it("names the modes in words, with no pending count: nothing waits", () => {
+    mount({ mode: "full", paused: false });
     expect(
       screen.getByRole("radiogroup", { name: "Orchestrator mode" }),
     ).toHaveTextContent(/^FullSavingOff$/u);
@@ -89,19 +89,23 @@ describe("the mode control", () => {
       "aria-checked",
       "true",
     );
-    expect(screen.getByText("2 pending")).toBeInTheDocument();
+    expect(screen.queryByText(/pending/u)).toBeNull();
   });
 });
 
 describe("the GitHub pill", () => {
   it.each([
-    [{ state: "active" } as const, "active"],
-    [{ state: "suspended" } as const, "suspended"],
-    [{ state: "idle" } as const, "idle"],
-    [{ state: "active", problem: "HTTP 502" } as const, "backing_off"],
+    [{ state: "active", boards: [] } as const, "active"],
+    [{ state: "suspended", boards: [] } as const, "suspended"],
+    [{ state: "idle", boards: [] } as const, "idle"],
+    [
+      { state: "active", boards: [], problem: "HTTP 502" } as const,
+      "backing_off",
+    ],
     [
       {
         state: "active",
+        boards: [],
         apis: {
           rest: { rates: [] },
           graphql: {
@@ -136,6 +140,7 @@ describe("the GitHub pill", () => {
     mount({
       github: {
         state: "active",
+        boards: [],
         lastAt: LAST,
         nextAt: NEXT,
         restPoll: { at: LAST + 1_000, outcome: "ok" },
@@ -196,6 +201,7 @@ describe("the GitHub pill", () => {
     mount({
       github: {
         state: "active",
+        boards: [],
         lastAt: now - 60_000,
         lastOutcome: "failed",
         problem: "searching: GitHub answered 403: secondary rate limit.",
@@ -248,6 +254,7 @@ describe("the GitHub pill", () => {
     mount({
       github: {
         state: "active",
+        boards: [],
         apis: {
           rest: {
             lastOkAt: now - 7_200_000,
@@ -301,7 +308,12 @@ describe("the GitHub pill", () => {
 
   it("says when the last request was sent and how it went, and never a next poll before it", () => {
     mount({
-      github: { state: "active", lastAt: LAST, lastOutcome: "in_flight" },
+      github: {
+        state: "active",
+        boards: [],
+        lastAt: LAST,
+        lastOutcome: "in_flight",
+      },
     });
     expect(card()).toHaveTextContent(
       `Last poll (GraphQL)${clockTime(LAST)}: in flight`,
@@ -311,6 +323,7 @@ describe("the GitHub pill", () => {
     mount({
       github: {
         state: "active",
+        boards: [],
         lastAt: LAST,
         lastOutcome: "ok",
         nextAt: LAST - 1_000,
@@ -322,6 +335,7 @@ describe("the GitHub pill", () => {
     mount({
       github: {
         state: "active",
+        boards: [],
         lastAt: LAST,
         lastOutcome: "failed",
         nextAt: NEXT,
@@ -331,6 +345,14 @@ describe("the GitHub pill", () => {
     expect(card()).toHaveTextContent(
       `Last poll (GraphQL)${clockTime(LAST)}: failed, see Last error`,
     );
+  });
+
+  it("says none are assigned with no Project registered, and that the tasks' cards are read all the same", () => {
+    mount({ github: { state: "active", boards: [], assigned: 0 } });
+    expect(card()).toHaveTextContent(
+      "Assigned to menone: no Project registered (the cards the tasks link are read all the same)",
+    );
+    expect(within(card()).queryByRole("list", { name: "Projects" })).toBeNull();
   });
 
   it("counts the open items assigned to me, and lists the lanes' Projects", () => {
@@ -352,6 +374,7 @@ describe("the GitHub pill", () => {
     mount({
       github: {
         state: "active",
+        boards: [],
         lastAt: LAST,
         nextAt: NEXT,
         problem: "GitHub answered 502",
@@ -367,6 +390,7 @@ describe("the GitHub pill", () => {
     mount({
       github: {
         state: "active",
+        boards: [],
         reading: "searching the open items assigned to me, page 2",
       },
     });
@@ -379,6 +403,7 @@ describe("the GitHub pill", () => {
     mount({
       github: {
         state: "active",
+        boards: [],
         reading: "searching the open items assigned to me, page 1",
         problem:
           "Project acme/7: Your token has not been granted the required scopes",
@@ -390,26 +415,27 @@ describe("the GitHub pill", () => {
       `Last errorsince ${clockTime(LAST)}: Project acme/7: Your token has not been granted the required scopes`,
     );
     cleanup();
-    mount({ github: { state: "suspended" } });
+    mount({ github: { state: "suspended", boards: [] } });
     expect(card()).toHaveTextContent(
       "Assigned to menot known: events are paused",
     );
     cleanup();
-    mount({ github: { state: "idle" } });
+    mount({ github: { state: "idle", boards: [] } });
     expect(card()).toHaveTextContent("Assigned to menot polled");
   });
 
   it("says suspended, and idle with why", () => {
-    mount({ github: { state: "suspended", lastAt: LAST } });
+    mount({ github: { state: "suspended", boards: [], lastAt: LAST } });
     expect(card()).toHaveTextContent("Suspended: events are paused");
     expect(card()).not.toHaveTextContent("Next poll");
     cleanup();
-    mount({ github: { state: "idle" } });
-    expect(card()).toHaveTextContent(
-      "Idle: [orchestrator.github] projects names no Project: the population is empty",
-    );
+    mount({ github: { state: "idle", boards: [] } });
+    expect(card()).toHaveTextContent("Idle: GitHub is not followed yet");
     cleanup();
-    mount({ orchestratorAgentId: undefined, github: { state: "idle" } });
+    mount({
+      orchestratorAgentId: undefined,
+      github: { state: "idle", boards: [] },
+    });
     expect(card()).toHaveTextContent("Idle: no orchestrator is running");
   });
 
@@ -436,9 +462,13 @@ describe("the GitHub pill", () => {
 
   it("shows one header card at a time: the one left goes as the next opens", () => {
     vi.useFakeTimers();
-    mount({ github: { state: "active" } });
+    // The mode card has something to say: when the nightly switch next is.
+    mount({
+      github: { state: "active", boards: [] },
+      autoOff: { nextAt: NEXT },
+    });
     const mode = screen.getByRole("radio", { name: "Off" });
-    // A click on the mode control focuses it: its delivery card shows.
+    // A click on the mode control focuses it: its card shows.
     fireEvent.mouseEnter(mode.closest(".orchestrator-delivery-wrap")!);
     fireEvent.focus(mode);
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
@@ -455,17 +485,23 @@ describe("the GitHub pill", () => {
     fireEvent.blur(pill(), { relatedTarget: mode });
     fireEvent.focus(mode);
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
-    expect(screen.getByRole("dialog")).toHaveAccessibleName("Next delivery");
+    expect(screen.getByRole("dialog")).toHaveAccessibleName(
+      "Orchestrator mode",
+    );
   });
 
   it("is a popup while it shows, so the board's view goes over the terminal under it", () => {
     vi.useFakeTimers();
-    mount({ github: { state: "active" } });
+    // The mode card has something to say: when the nightly switch next is.
+    mount({
+      github: { state: "active", boards: [] },
+      autoOff: { nextAt: NEXT },
+    });
     expect(popupOpen()).toBe(false);
     const mode = screen.getByRole("radio", { name: "Off" });
     fireEvent.mouseEnter(mode.closest(".orchestrator-delivery-wrap")!);
     fireEvent.focus(mode);
-    // The delivery card, then the GitHub card: each a popup, one at a time.
+    // The mode card, then the GitHub card: each a popup, one at a time.
     expect(popupOpen()).toBe(true);
     fireEvent.mouseLeave(mode.closest(".orchestrator-delivery-wrap")!);
     fireEvent.blur(mode, { relatedTarget: pill() });
@@ -482,7 +518,7 @@ describe("the GitHub pill", () => {
   });
 
   it("opens from the keyboard too", () => {
-    mount({ github: { state: "active" } });
+    mount({ github: { state: "active", boards: [] } });
     fireEvent.focus(pill());
     expect(screen.getByRole("dialog")).toHaveTextContent("Active");
   });

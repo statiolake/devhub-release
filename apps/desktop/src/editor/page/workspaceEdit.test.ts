@@ -1,4 +1,4 @@
-/** The edit applier (LS6) over a fake controller: buffers as `StringBuffer`s, files as a map. */
+/** The edit applier over a fake controller: buffers as `StringBuffer`s, files as a map. */
 
 import { describe, expect, it } from "vitest";
 import type { EditorListingWire } from "../../ipc/contract";

@@ -86,11 +86,11 @@ describe("card classes, and the task's state from them", () => {
 
   it("makes a held or blocked task 待機 with its reason, and leaves a task with no cards as it was", () => {
     const base = { done: false, member: false, leader: false, answer: false };
-    // The loop's `is_suppressed()`: the cards' hold, when they hold it.
+    // The loop's `is_waiting()`: the cards' hold, when they hold it.
     const of = (cards: Parameters<typeof cardsHold>[0]) =>
       taskStateOf({
         ...base,
-        ...(cardsHold(cards) ? { suppressed: { kind: "cards", cards } } : {}),
+        ...(cardsHold(cards) ? { waitReason: { kind: "cards", cards } } : {}),
       });
     expect(of(undefined)).toEqual({ kind: "neglected" });
     expect(of({ kind: "none" })).toEqual({ kind: "neglected" });
@@ -108,7 +108,7 @@ describe("card classes, and the task's state from them", () => {
       taskStateOf({
         ...base,
         member: true,
-        suppressed: { kind: "cards", cards: { kind: "blocked" } },
+        waitReason: { kind: "cards", cards: { kind: "blocked" } },
       }),
     ).toEqual({ kind: "processing" });
   });

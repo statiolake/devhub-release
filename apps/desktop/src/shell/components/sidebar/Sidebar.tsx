@@ -920,7 +920,8 @@ function AgentMarks({
   readonly orchestration: AgentOrchestrationWire | undefined;
 }) {
   const marks: GlyphName[] = [
-    ...(orchestration?.task?.state === "waiting"
+    ...(orchestration?.task?.state === "waiting" ||
+    orchestration?.task?.state === "unread"
       ? (["orchestratorWaiting"] as const)
       : []),
     ...(orchestration?.needsAction === undefined
@@ -1259,14 +1260,14 @@ function OrchestratorRow({
   const agent = snapshot.workspaces
     .flatMap((workspace) => workspace.agents)
     .find((one) => one.id === snapshot.orchestratorAgentId);
-  // The questions waiting for the person's answer, on every task, and
-  // DevHub's alarms about no task (`board.devhub`).
+  // The escalations waiting for the person's answer, on every task and
+  // about none (`board.untasked`).
   const waiting =
     board.answer.reduce(
       (sum, task) =>
         sum + task.escalations.filter((one) => one.state === "open").length,
       0,
-    ) + (board.devhub ?? []).length;
+    ) + (board.untasked ?? []).filter((one) => one.state === "open").length;
   const total = groups.reduce((sum, group) => sum + group.items.length, 0);
   // The rail draws the group as well, row for row: the same lanes, folded
   // the same way, each heading a quiet mark and each item its mark, so that

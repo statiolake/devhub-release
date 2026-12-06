@@ -7,7 +7,7 @@
  * copy the file across by hand. So the first launch does it: the default
  * profile's `settings.toml` is copied in, once, when the new profile's
  * directory holds no settings of its own, and its `editor-settings.toml`
- * (decision 24) with it when there is one: a profile with the servers but
+ * with it when there is one: a profile with the servers but
  * not what they are told would be half a copy.
  *
  * Copied, never symlinked. The two profiles are meant to drift — that is what

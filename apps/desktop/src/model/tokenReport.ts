@@ -382,7 +382,7 @@ interface GroupHead {
 
 const ROLE_LABEL: Readonly<Record<TokenRole, string>> = {
   orchestrator: "Orchestrator",
-  worker: "Workers (managed)",
+  worker: "Managed Agents",
   unmanaged: "Unmanaged Agents",
   outside: "Outside DevHub",
 };

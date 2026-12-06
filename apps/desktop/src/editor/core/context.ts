@@ -171,7 +171,7 @@ export interface MotionResult {
    */
   readonly buffer?: BufferId;
   /**
-   * The motion's answer comes later (`gd` with a language server, X2): the
+   * The motion's answer comes later (`gd` with a language server): the
    * executor waits for it as `ChangeContext.awaitResult` does (keys held,
    * `<C-c>`, the deadline `DEADLINE_MS.short`), then jumps there with one
    * cursor: the jump list, and the session's `jumpToBuffer` for another
@@ -248,7 +248,7 @@ export interface CommandContext {
   set<T>(ref: StateRef<T>, value: T): void;
   /** Show a message. */
   message(text: string): void;
-  /** Show a listing: `table` in the panel, `text` its plain form (decision 9). */
+  /** Show a listing: `table` in the panel, `text` its plain form. */
   table(table: Table, text: string): void;
   /** Show a shell command's output, monospace in the panel. */
   output(text: string): void;
@@ -257,7 +257,7 @@ export interface CommandContext {
   /** Fail the command with no message (Vim's beep): a macro stops, `.` records nothing. */
   fail(): void;
 
-  // ---- the buffer's language (X3, `languageFeatures.ts`) ----
+  // ---- the buffer's language (`languageFeatures.ts`) ----
   /**
    * The buffer's language: `'filetype'` and its comment strings, from
    * Monaco's language configuration (`monaco/languageConfig.ts`).
@@ -356,8 +356,8 @@ export interface ChangeContext extends MotionContext {
    */
   readonly cursorsNow: CursorSet;
   /**
-   * Ask for one key (`:s///c`): the page shows `question` (decision 9:
-   * UI, not a Vim prompt) until one of its answers is typed; other keys are
+   * Ask for one key (`:s///c`): the page shows `question` (UI, not a
+   * Vim prompt) until one of its answers is typed; other keys are
    * dropped. `answer` then runs as a command of its own (on the text and
    * cursors as they are then: `ctx` is its context), and may ask again.
    * The command and every answer are one undo step. False, and nothing is
@@ -396,7 +396,7 @@ export interface ChangeContext extends MotionContext {
     },
   ): boolean;
   /**
-   * The page's edit applier (LS6): a language server's `WorkspaceEdit`
+   * The page's edit applier: a language server's `WorkspaceEdit`
    * applied with this command's buffer as `here`
    * (`ctx.edits.apply(edit, ctx)`); default: refused.
    */
@@ -407,7 +407,7 @@ export interface ChangeContext extends MotionContext {
    * Jump to `to` as a deferred motion does (`MotionResult.defer`): one
    * cursor there, in this buffer or in the buffer of its file (opened when
    * the session has none), the jump list told. A container file opens as
-   * one (CW6): its buffer is `on: "toolchain"`.
+   * one: its buffer is `on: "toolchain"`.
    */
   jumpTo(to: JumpLocation): void;
   /**
@@ -513,7 +513,7 @@ export interface InsertContext extends CommandContext {
   /** What the last insert typed (`i_CTRL-A`, `".`), or `undefined` before any. */
   readonly lastInserted: string | undefined;
 
-  // ---- what is shown over the text (X3, `languageFeatures.ts`) ----
+  // ---- what is shown over the text (`languageFeatures.ts`) ----
   /**
    * The ghost text (`<Tab>` accepts it when shown). Never shown while keys
    * are fed or `.` replays: a macro and `.` type what they recorded.
@@ -593,7 +593,7 @@ export interface ExCommand {
 }
 
 /**
- * One command for the shell (E6, CW5): `sh -c command` in the Workspace's
+ * One command for the shell (E6): `sh -c command` in the Workspace's
  * toolchain (its container, else its machine), in its folder, with `stdin` (a filter's lines, `:w !`'s text).
  */
 export interface ShellRequest {
@@ -729,7 +729,7 @@ export interface HookContext {
   readonly menu: CompletionMenu;
   /** The window's signature help as shown, even while keys are fed. */
   readonly signature: SignaturePopup;
-  /** The window's ghost text as shown, even while keys are fed (CP1: a replay's move dismisses it). */
+  /** The window's ghost text as shown, even while keys are fed (a replay's move dismisses it). */
   readonly inline: InlineSuggestions;
 }
 

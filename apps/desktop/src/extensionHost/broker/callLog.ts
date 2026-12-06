@@ -8,7 +8,7 @@
  *   else, and every member not in the table, is logged as its type and size
  *   alone: buffer text, clipboard contents, edits and bodies never appear.
  * - **Secrets never.** Every value DevHub handed out (`Redactions`, which
- *   XT11's secrets add to) is replaced by exact match in every line, the
+ *   the secrets add to) is replaced by exact match in every line, the
  *   part's own `log.*` lines included.
  * - It is never written to disk.
  */
@@ -136,7 +136,7 @@ export function summarizeArguments(
 export class Redactions {
   readonly #values = new Set<string>();
 
-  /** A value handed out (a secret, XT11): never in a line from now on. */
+  /** A value handed out (a secret): never in a line from now on. */
   add(value: string): void {
     if (value.length > 0) this.#values.add(value);
   }

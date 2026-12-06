@@ -1,8 +1,8 @@
 /**
- * The core's `LanguageFeatures` port over the extension hosts (X4): one per
+ * The core's `LanguageFeatures` port over the extension hosts: one per
  * engine, for the buffer its window shows, answered by `PageHosts`, which
  * merges the servers of every host (`hosts.ts`). An extension's decorations'
- * hovers join the servers' in `K` (XT15).
+ * hovers join the servers' in `K`.
  */
 
 import type {

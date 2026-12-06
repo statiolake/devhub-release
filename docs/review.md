@@ -103,7 +103,7 @@ and both on every composer:
   or not; always sent at once, and the Agent is told to answer rather than
   change code.
 
-A message is the master's (`workerMessages.ts`: `reviewCommentMessage`,
+A message is the master's (`memberMessages.ts`: `reviewCommentMessage`,
 `reviewSubmittedMessage`; the texts `review_comment`, `review_submitted`,
 `review_question` in `[orchestrator.texts]`), each comment with its
 `path:line` range, the lines quoted as a diff, and what was said. It is

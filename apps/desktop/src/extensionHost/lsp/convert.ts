@@ -327,7 +327,7 @@ export function featuresOfRegistration(
 // ---- the client's capabilities ----------------------------------------------------
 
 /**
- * What this client tells a server it does: phase 2's, `utf-16` alone, no
+ * What this client tells a server it does: `utf-16` alone, no
  * snippets (`docs/editor-extensions.md`, "What the client does").
  */
 export const CLIENT_CAPABILITIES: ClientCapabilities = {
@@ -488,7 +488,7 @@ export function requestParams(
   uri: string,
   at: Json,
   diagnostics: readonly Json[],
-  /** The document's version, which an inline completion names (CP1). */
+  /** The document's version, which an inline completion names. */
   version?: number,
 ): Json {
   const textDocument = { uri };

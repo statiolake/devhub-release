@@ -1,5 +1,5 @@
 /**
- * Main's side of running extensions (XT3; `docs/editor-extensions.md`,
+ * Main's side of running extensions (`docs/editor-extensions.md`,
  * "Activation and processes"): what the broker may run, the approval, and
  * the extension unpacked in a part's place. Main carries none of the
  * parts' messages.
@@ -9,7 +9,7 @@
  *   approved for that version (`approvedFor`), its `hosts` grants and its
  *   settings over the manifest's defaults.
  * - **At DevHub's start** (`installConfigured`): each enabled extension not
- *   installed at its tag is installed (XT2's `installExtension`), and the
+ *   installed at its tag is installed (the `installExtension`), and the
  *   broker is told again; a failure is said, never skipped in silence.
  * - **Delivery** (`deliver`): on this Mac a part runs from the unpacked
  *   directory; elsewhere the locked asset is unpacked by digest

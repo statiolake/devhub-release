@@ -37,7 +37,7 @@ import { closeWindow } from "./windows";
 
 /**
  * The buffer of `path`, if the session has one: the machine's file, or
- * with `on` a container file's (CW6). A machine path and the same path in
+ * with `on` a container file's. A machine path and the same path in
  * the container are two buffers.
  */
 export function bufferForPath(
@@ -91,7 +91,7 @@ export function addList(
 
 /**
  * `text` added at the end of list buffer `buffer`'s (an extension's
- * `listBuffer.append`, XT15); the page puts it in the buffer's model.
+ * `listBuffer.append`); the page puts it in the buffer's model.
  */
 export function appendList(
   session: Session,
@@ -107,7 +107,7 @@ export function appendList(
 }
 
 /**
- * The buffer of an extension's page (XT6): the one the session has (one
+ * The buffer of an extension's page: the one the session has (one
  * page buffer per extension), or a new one, read-only.
  */
 export function addPage(
@@ -237,7 +237,7 @@ export function editAlternate(
 
 /**
  * The five flag columns of one `:ls` line (`:help :ls`): u, %/#, a/h, -, +;
- * and a sixth, `c`, for a container file alone (CW6).
+ * and a sixth, `c`, for a container file alone.
  */
 export function bufferFlags(session: Session, entry: BufferEntry): string {
   const win = currentWindow(session);
@@ -268,7 +268,7 @@ export function formatBufferLine(session: Session, entry: BufferEntry): string {
   return `${head}${" ".repeat(pad)}line ${String(current || entry.loaded ? Math.max(line, 1) : line)}`;
 }
 
-/** What a buffer's flags say, in words (`:ls`'s table, decision 9). */
+/** What a buffer's flags say, in words (`:ls`'s table). */
 function bufferState(session: Session, entry: BufferEntry): string {
   const win = currentWindow(session);
   return [

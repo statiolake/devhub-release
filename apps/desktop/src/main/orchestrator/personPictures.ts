@@ -13,7 +13,7 @@
  * - an instruction's into its task's folder, `tasks/<id>/` (`instruction-…`).
  *
  * The record that carries the words (`Task.instruction`, the answer's
- * `human.answered` event) holds the copies' paths, and nothing else holds
+ * `person.answered` event) holds the copies' paths, and nothing else holds
  * them: no bytes in `orchestrator-tasks.json`, no second copy. The bytes are
  * read again only when the words are sent (`readPersonPicture`), as the
  * image blocks of the message — so the pictures wait wherever the words wait

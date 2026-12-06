@@ -35,7 +35,7 @@
  *   that it is gone. A path being written is
  *   not looked at until the write is done.
  *
- * **Container files** (CW6, `docs/container-workspaces.md` "Path
+ * **Container files** (`docs/container-workspaces.md` "Path
  * mapping") are read, written and polled the same way, through the
  * Workspace's container toolchain: `EditorFiles` asks for its runtime at
  * every look, so a rebuilt container (another toolchain) is read anew, and
@@ -145,7 +145,7 @@ export function hashText(text: string): string {
 /**
  * What reading, writing and following files needs of where they are: a
  * `ToolchainRuntime` has it, so a container's files are read and written
- * the same way (CW6).
+ * the same way.
  */
 export type FilesRuntime = Pick<
 	ToolchainRuntime,

@@ -200,7 +200,7 @@ export class RunningSettings implements SettingsReader {
 	}
 
 	/**
-	 * `editor-settings.toml` beside the file (decision 24): the user layer of
+	 * `editor-settings.toml` beside the file: the user layer of
 	 * the language servers' settings tree. Not read here: it is not this
 	 * file's, and `WorkspaceSettings` reads it with the Workspaces' files.
 	 */
@@ -359,7 +359,7 @@ export function settingsPaths(file: string): readonly string[] {
 
 /**
  * Follow `file`'s edits made outside the app: `check` when its folder says it
- * changed (`RunningSettings.watch`, and `editor-settings.toml`'s, decision 24).
+ * changed (`RunningSettings.watch`, and `editor-settings.toml`'s).
  * The returned function stops it.
  *
  * The folder and not the file, because editors save by writing a new file

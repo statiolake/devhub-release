@@ -175,7 +175,7 @@ class FakePage implements PageEnds {
 	}
 }
 
-/** No extension: the broker's questions are refused (XT3's tests ask them). */
+/** No extension: the broker's questions are refused (the tests ask them). */
 const NO_EXTENSIONS: HostsExtensions = {
 	config: () => ({ extensions: [] }),
 	approve: () => Promise.reject(new Error("no extension here")),

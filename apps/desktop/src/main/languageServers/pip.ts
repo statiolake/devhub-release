@@ -1,5 +1,5 @@
 /**
- * A `pkg:pypi` language server (decision 22), installed on this machine for
+ * A `pkg:pypi` language server, installed on this machine for
  * the place it runs on, then delivered like any package:
  *
  * - **pip** is the one inside DevHub's Python for this machine (`python.ts`),

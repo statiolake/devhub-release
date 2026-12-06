@@ -1,5 +1,5 @@
 /**
- * The Editor's `page` windows drawn (XT6): each window of the current tab
+ * The Editor's `page` windows drawn: each window of the current tab
  * page that shows a `page` buffer has its extension's page over its
  * Monaco, in the window's own element (a portal), so the window is placed,
  * split, resized and closed as any other. A press in it makes it the

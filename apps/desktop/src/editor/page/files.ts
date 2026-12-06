@@ -12,7 +12,7 @@
  * | Either     | Deleted       | E211: kept and marked modified; `:w` writes it back       |
  * | Untitled   | —             | Not watched                                               |
  *
- * A container file (CW6, `FileRef.on = "toolchain"`) is the same: main
+ * A container file (`FileRef.on = "toolchain"`) is the same: main
  * reads, writes and polls it through the Workspace's toolchain.
  */
 

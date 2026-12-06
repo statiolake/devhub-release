@@ -514,6 +514,69 @@ describe("a command", () => {
 		expect(conversation.snapshot()).toEqual(before);
 		await conversation.stop();
 	});
+
+	it("that was written answers with the facts' write count, which only rises", async () => {
+		const host = new FakeHost();
+		scriptedCli(host);
+		const conversation = new AgentConversation(
+			host,
+			new ClaudeAdapter("boot-a"),
+			() => undefined,
+			resumeOff(),
+		);
+		conversation.start();
+		await settle();
+		const before = conversation.facts().written;
+		host.onWrite = () => undefined;
+		const first = await conversation.command({
+			kind: "send",
+			images: [],
+			text: "one",
+			origin: "injection",
+		});
+		const second = await conversation.command({
+			kind: "send",
+			images: [],
+			text: "two",
+			origin: "injection",
+		});
+		expect(first.written).toBe(before + 1);
+		expect(second.written).toBe(first.written + 1);
+		expect(conversation.facts().written).toBeGreaterThanOrEqual(second.written);
+		await conversation.stop();
+	});
+
+	it("counted before a restart is counted again by the replay, so a receipt is still reached", async () => {
+		const host = new FakeHost();
+		scriptedCli(host);
+		const conversation = new AgentConversation(
+			host,
+			new ClaudeAdapter("boot-a"),
+			() => undefined,
+			resumeOff(),
+		);
+		conversation.start();
+		await settle();
+		host.onWrite = () => undefined;
+		const receipt = await conversation.command({
+			kind: "send",
+			images: [],
+			text: "one",
+			origin: "injection",
+		});
+		await conversation.stop();
+
+		const again = new AgentConversation(
+			host,
+			new ClaudeAdapter("boot-b"),
+			() => undefined,
+			resumeOff(),
+		);
+		again.start();
+		await settle();
+		expect(again.facts().written).toBe(receipt.written);
+		await again.stop();
+	});
 });
 
 describe("a message DevHub injects", () => {

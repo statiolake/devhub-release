@@ -6,11 +6,11 @@
  * Settings that change while DevHub runs move them.
  *
  * Every timer is explicit, and the dispatcher
- * sends it on time, in full and saving (`mode.ts`, `DELIVERY_CLASSES`):
+ * sends it at once, in full and saving (`mode.ts`):
  * what it has the orchestrator do (read Slack, look at a thread) touches
  * other people. Off turns the timers off: they stay armed on their
  * schedule here, and the dispatcher drops each firing while off (`events.ts`,
- * `offDrops`), so turning on sends nothing about the ones missed and the
+ * reason `off`), so turning on sends nothing about the ones missed and the
  * next goes on its time.
  */
 

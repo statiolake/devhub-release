@@ -2517,7 +2517,7 @@ describe.skipIf(TMUX === undefined)(
           const due = queue.due(agentId, status);
           if (due !== undefined) {
             await sessions.inject("local", agentId, workspaceId, due.text);
-            queue.sent(agentId, "terminal");
+            queue.sent(agentId, { kind: "terminal" });
             sends += 1;
             sentAt = Date.now();
           }

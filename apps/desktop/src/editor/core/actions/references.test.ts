@@ -1,5 +1,5 @@
 /**
- * LS5: `grr` and `gO` through the fake port.
+ * `grr` and `gO` through the fake port.
  */
 
 import { describe, expect, it } from "vitest";

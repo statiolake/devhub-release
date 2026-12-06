@@ -57,7 +57,7 @@ describe("Project workflow snapshots", () => {
       "issue.lane": "Consideration",
       "issue.assigned_to_me": true,
     } as const;
-    expect(readWorkflow(states, facts)).toEqual({ kind: "unread" });
+    expect(readWorkflow(states, facts)).toEqual({ kind: "notRead" });
     expect(
       readWorkflow(states, { ...facts, "pull.authored_by_me": true }),
     ).toMatchObject({
@@ -217,7 +217,7 @@ describe('approval = "<step>" on a state', () => {
       readWorkflow(states, open, (step) => step === "deliverable"),
     ).toMatchObject({ kind: "matched", state: { name: "merge" } });
     expect(readWorkflow(states, open, () => undefined)).toEqual({
-      kind: "unread",
+      kind: "notRead",
     });
     const facts = { ...open, "issue.lane": "Elsewhere" };
     expect(workflowEntries(states, facts).map((one) => one.name)).not.toContain(
@@ -381,7 +381,7 @@ describe('the fact approved: { fact = "approved", contains = "<step>" }', () => 
     proceeded = false;
     expect(name(approved)).toBe("実装・レビュー公開の確認");
     // The head unread: the fact is unread, and so the state.
-    expect(name(() => undefined)).toBe("unread");
+    expect(name(() => undefined)).toBe("notRead");
     // Without the condition both states would match once approved.
     const both = parse({
       "acme/7": [

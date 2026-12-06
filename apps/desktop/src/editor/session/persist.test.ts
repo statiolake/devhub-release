@@ -130,7 +130,7 @@ describe("a container file's buffer (CW6)", () => {
       buffers: { on?: string }[];
     };
     expect(stored.version).toBe(2);
-    // A version-1 session (before CW6) is read as it was.
+    // A version-1 session (before container files) is read as it was.
     const { on: _on, ...machine } = stored.buffers[0];
     const one = parseSession(
       JSON.stringify({

@@ -2,7 +2,7 @@
  * JSON and JSON with comments, which Monaco has only as a language service
  * with a worker of its own (`monaco-editor/languages/features/json`, which
  * the Editor does not load: `load.ts`): a minimal Monarch grammar shared by
- * the ids `json` and `jsonc` (`docs/editor-extensions.md` "Languages, roots and feature switches (LS16)").
+ * the ids `json` and `jsonc` (`docs/editor-extensions.md` "Languages, roots and feature switches").
  * Comments are tokenised in both (a server says when they are wrong); only
  * `jsonc`'s configuration names them, for `gc` and `gq`.
  */

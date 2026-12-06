@@ -48,7 +48,7 @@ and at the top of its conversation while it runs on the SDK.
     reset). Both are plain buttons: Tab reaches them, Return or Space
     presses them. One notice says it once for all of them. One answer covers
     every session the same limit stopped — the person's Agents and the
-    Orchestrator's router, handlers and workers alike; nothing is asked per
+    Orchestrator's main leader, leader turns and members alike; nothing is asked per
     session. Unanswered, the question goes away at the reset and the
     subscription's own resume goes on as before. 「待つ」 is not asked again
     for the same limit.

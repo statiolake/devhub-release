@@ -7,7 +7,7 @@
  * - **Who is on a port** (`HostPeer`) and how a link host knows its ports by
  *   number (`HOST_LINK_PORTS`).
  * - **The messages** (`RpcMessage`) and the method table (`RpcMethods`,
- *   `RpcNotifications`): `host/*` is X1's; `doc/*`, `lsp/*`, `part/*`,
+ *   `RpcNotifications`): `host/*` is the host's; `doc/*`, `lsp/*`, `part/*`,
  *   `ext/*` and `page/*` are added to the same two tables by the rows that
  *   build them.
  * - **`RpcPeer`**, one end of one port, over `RpcChannel` — a port of any
@@ -53,11 +53,11 @@ export type HostPeer =
 	| { readonly kind: "main" }
 	/** A Workspace's Editor page. */
 	| { readonly kind: "page"; readonly workspace: string }
-	/** A Workspace's right area (`side.html`), for its extension tabs (XT6). */
+	/** A Workspace's right area (`side.html`), for its extension tabs. */
 	| { readonly kind: "side"; readonly workspace: string }
 	/** The UI host, DevHub's one, with the broker. */
 	| { readonly kind: "ui" }
-	/** A `ui` part's Worker in the UI part runner (XT4): its port is its identity. */
+	/** A `ui` part's Worker in the UI part runner: its port is its identity. */
 	| { readonly kind: "uiPart"; readonly extension: string }
 	/** A Workspace's machine or toolchain host, or both in one. */
 	| {
@@ -107,7 +107,7 @@ export const HOST_LINK_PORTS = {
 export interface UiHostConnect {
 	readonly type: "connect";
 	readonly peer: HostPeer;
-	/** A Workspace's host: where it runs, which the broker trusts (XT3). */
+	/** A Workspace's host: where it runs, which the broker trusts. */
 	readonly place?: HostPlaceWire;
 }
 
@@ -233,7 +233,7 @@ export interface HostLog {
 }
 
 /**
- * The requests, by method: `params` and `result`. Each row of phase 2 that
+ * The requests, by method: `params` and `result`. Each feature that
  * adds methods adds them here.
  */
 export interface RpcMethods extends BrokerMethods {
@@ -258,7 +258,7 @@ export interface RpcNotifications extends BrokerNotifications {
 	"host/log": HostLog;
 	/**
 	 * Main to a Workspace's host: its Workspace has been inactive for
-	 * `INACTIVE_STOP_MS` (decision 16): every language server stops, its
+	 * `INACTIVE_STOP_MS`: every language server stops, its
 	 * documents kept for `host/resume`.
 	 */
 	"host/suspend": null;
@@ -633,7 +633,7 @@ export interface ExtensionHostStateWire {
 	readonly message?: string;
 }
 
-// --- doc/* and lsp/*: the Editor page and the language servers (X4) ------------
+// --- doc/* and lsp/*: the Editor page and the language servers ------------
 
 /**
  * A position as the Editor has it: Monaco's, from 1, its columns UTF-16
@@ -653,7 +653,7 @@ export interface DocRange {
 }
 
 /**
- * A buffer's file as the page names it: CW1's `FileRef`, a machine path or a
+ * A buffer's file as the page names it: the `FileRef`, a machine path or a
  * container file. The host maps a machine path into its own place.
  */
 export interface DocFile {
@@ -714,7 +714,7 @@ export const LSP_FEATURE_METHODS: Readonly<Record<LspRequestFeature, string>> =
 	};
 
 /**
- * What happened to a server's inline completion item on the page (CP1),
+ * What happened to a server's inline completion item on the page,
  * as its extension's parts hear it: a notification with these methods on
  * `languages.onNotification(server, method)`, its params `{ item }` (the
  * item as the server sent it) and, partly accepted, `acceptedLength` (the
@@ -843,7 +843,7 @@ export interface LspServerInfo {
 }
 
 /**
- * A part's word on its own server (`languages.setStatus`, CP2): shown
+ * A part's word on its own server (`languages.setStatus`): shown
  * beside the server's name in the Editor's status bar. `serving: false`
  * withholds it: its documents are told it provides nothing, so no feature
  * is asked of it while the status holds (Copilot signed out).
@@ -874,7 +874,7 @@ export interface LspProvides {
 	}[];
 }
 
-/** A server's trigger characters, by feature: `completion`'s (LS10), `signatureHelp`'s (LS11). */
+/** A server's trigger characters, by feature: `completion`'s, `signatureHelp`'s. */
 export type LspTriggers = Readonly<
 	Partial<Record<LspTriggeredFeature, readonly string[]>>
 >;
@@ -938,11 +938,11 @@ export interface RpcNotifications {
 	"lsp/diagnostics": LspDiagnostics;
 }
 
-// --- host/configuration and the LSP client's rows (LS1) ---------------------------
+// --- host/configuration and the LSP client's rows ---------------------------
 
 /**
  * A language server as a host runs it: `[editor.language_servers.<name>]`
- * (X5's `LanguageServerConfig`) or, with XT3, a `toolchain` part's manifest.
+ * (the `LanguageServerConfig`) or, a `toolchain` part's manifest.
  * `source` says which, so a server is named in its own words.
  */
 export interface LspServerConfigWire {
@@ -966,7 +966,7 @@ export interface LspServerConfigWire {
 	readonly disable: readonly LspClientFeature[];
 	/**
 	 * Its defaults (a part's `servers[].settings`; `{}` for a settings
-	 * server), under `HostConfiguration.workspaceSettings` (decision 24);
+	 * server), under `HostConfiguration.workspaceSettings`;
 	 * together they answer `workspace/configuration`.
 	 */
 	readonly settings: { readonly [key: string]: JsonValue };
@@ -977,7 +977,7 @@ export interface LspServerConfigWire {
 	 */
 	readonly initOptions: { readonly [key: string]: JsonValue };
 	/**
-	 * The section of the settings tree (decisions 23 and 24) the server takes
+	 * The section of the settings tree the server takes
 	 * as its `initializationOptions`, over `initOptions`
 	 * (`init_options_section`; a part's `initOptionsSection`): `""` the whole
 	 * tree, absent none.
@@ -986,7 +986,7 @@ export interface LspServerConfigWire {
 	/**
 	 * Set on top of the host's environment for this server: a `${node}`
 	 * command's Node (`NodeProgram.environment`, Electron's
-	 * `ELECTRON_RUN_AS_NODE` on this Mac; LS14).
+	 * `ELECTRON_RUN_AS_NODE` on this Mac).
 	 */
 	readonly env?: { readonly [name: string]: string };
 	/**
@@ -1089,7 +1089,7 @@ export interface HostConfiguration {
 	readonly folder: string | null;
 	/**
 	 * The servers this host runs: a toolchain host's (a `machine` part's on
-	 * a machine host), and the `ui` parts' on the UI host (LS14), which main
+	 * a machine host), and the `ui` parts' on the UI host, which main
 	 * sends again as `host/servers` when they change.
 	 */
 	readonly servers: readonly LspServerConfigWire[];
@@ -1194,7 +1194,7 @@ export interface LspShowDocument {
 }
 
 /**
- * `workspace/applyEdit`, to the page's edit applier (LS6): `edit` is the
+ * `workspace/applyEdit`, to the page's edit applier: `edit` is the
  * core's `WorkspaceEdit`, in `DocRange`s, its versions the page's.
  */
 export interface LspApplyEdit {
@@ -1235,7 +1235,7 @@ export interface RpcMethods {
 		readonly result: { readonly refused: string | null };
 	};
 	/**
-	 * The UI host to main (LS14): a Workspace's folder on its machine, the
+	 * The UI host to main: a Workspace's folder on its machine, the
 	 * workspace folder its `ui` parts' servers are told of; `null` when it
 	 * has none.
 	 */
@@ -1266,10 +1266,10 @@ export interface RpcMethods {
 }
 
 export interface RpcNotifications {
-	/** The page to a host: an inline completion item was shown or partly accepted (CP1). */
+	/** The page to a host: an inline completion item was shown or partly accepted. */
 	"lsp/inline": LspInlineEvent;
 	/**
-	 * Main to the UI host (LS14): its servers, the `ui` parts', again,
+	 * Main to the UI host: its servers, the `ui` parts', again,
 	 * after an install, a change of the extensions or an approval. The UI
 	 * host lives as long as DevHub, so it does not wait for its next start.
 	 */

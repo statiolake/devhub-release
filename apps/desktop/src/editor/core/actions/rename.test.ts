@@ -1,5 +1,5 @@
 /**
- * LS7: `grn` through the fake ports.
+ * `grn` through the fake ports.
  */
 
 import { describe, expect, it } from "vitest";

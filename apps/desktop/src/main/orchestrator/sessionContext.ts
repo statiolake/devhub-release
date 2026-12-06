@@ -15,13 +15,14 @@
  *     role=router
  *
  * It is the start-time hint. The service reads the live state first — the
- * router's id, a running handler's delivery, the open task an agent is
+ * router's id, a running leader turn's delivery, the open task an agent is
  * bound to now — and the variable only where the live state says nothing
  * (`effectiveContext`): an agent bound to another task since its start is
  * that task's, whatever its environment still says.
  */
 
 import type { TellCommand } from "../cli/tell/command.js";
+import { verbsOfClass } from "../../model/ruleCards.js";
 import {
 	isQuestion,
 	isScreening,
@@ -90,11 +91,11 @@ export function formatContext(context: SessionContext): string {
 
 /**
  * A member's context: the task it is started for, or bound to, and that
- * task's Issue. The one place a worker's context is made — the start that
+ * task's Issue. The one place a member's context is made — the start that
  * creates it says it (`TellService.starting`), and a relaunch reads it off
  * the task it is bound to.
  */
-export function workerContext(task: {
+export function memberContext(task: {
 	readonly id: number;
 	readonly issue?: string | undefined;
 }): SessionContext {
@@ -154,7 +155,7 @@ export function parseContext(
  * The one reader of a recorded context, for the board
  * and anything later: `worker %12`, `handler %3 !5 (fork-2)`,
  * and `, also acted on %7` when the act was about another subject
- * as well (a handler's subject is a focus, not a limit).
+ * as well (a leader turn's subject is a focus, not a limit).
  */
 export function contextWords(
 	context: SessionContext,
@@ -190,12 +191,12 @@ export function contextWords(
  * and in each role's charter section):
  *
  * - worker: anything about its own task (link, escalation new / reraise,
- *   task done, its own sub-agents); nothing about another task, no plan
- *   upkeep, no screening or withdrawing escalations, no orchestrator
- *   controls.
+ *   its own draft's words by escalation edit, task done, its own
+ *   sub-agents); nothing about another task, no plan upkeep, no screening
+ *   or withdrawing escalations, no orchestrator controls.
  * - gate-check: read; say a gate met or still waiting (pass / wait).
  *   Nothing else: whether a gate is right is the plan review's.
- * - handler: anything. Its subject is a focus (the default for what is left
+ * - leader turn: anything. Its subject is a focus (the default for what is left
  *   out, and what it must see handled), not a limit; an act on another
  *   subject is recorded as "also acted on". While it screens an escalation
  *   (`screening`), never an agent's conversation (`TRANSCRIPT_VERBS`): it
@@ -204,7 +205,7 @@ export function contextWords(
  */
 export const ROLE_RULES: Readonly<Record<SessionRole, string>> = {
 	worker:
-		"its own task only: link, escalation new / reraise, task done, its own agents; no other task, no plan order, no escalation edit/withdraw/screen, no orchestrator controls",
+		"its own task only: link, escalation new / reraise, escalation edit (its own draft), task done, its own agents; no other task, no task edit / workflow enter (the leader's), no plan order, no escalation withdraw/screen, no orchestrator controls",
 	"gate-check":
 		"whether each gate is met (task gate pass / wait); otherwise read-only — whether a gate is right is the plan review's",
 	handler:
@@ -213,97 +214,23 @@ export const ROLE_RULES: Readonly<Record<SessionRole, string>> = {
 		"anything; every act recorded. As the main leader (its CLI's subagents too) it alone drops a task without the master's OK (task drop), for housekeeping that changes no work",
 };
 
+// Who may do what is each verb's card's (`VerbCard.class`, `model/ruleCards.ts`).
+
 /** Verbs that change nothing. */
-const READ_ONLY: ReadonlySet<string> = new Set([
-	"help",
-	"skill",
-	"settings-check",
-	"workspaces",
-	"workspace-status",
-	"agents",
-	"agent-status",
-	"agent-read",
-	"agent-wait",
-	"agent-wait-many",
-	"agent-requests",
-	"profiles",
-	"issue-actions",
-	"sessions",
-	"status",
-	"task-list",
-	"task-show",
-	"task-plan",
-	"task-gate-show",
-	"escalation-list",
-	"escalation-show",
-	"decisions-search",
-	"decisions-show",
-	"orchestrator-status",
-	"orchestrator-events",
-	"orchestrator-forks",
-	"orchestrator-timer-list",
-	"usage",
-	"usage-tokens",
-	"board",
-	"commands",
-	"terminal-status",
-	"terminal-panes",
-	"link",
-]);
+const READ_ONLY: ReadonlySet<string> = verbsOfClass("read", "transcript");
 
 /**
  * Verbs that read an agent's conversation (its transcript, its waiting
  * questions, or wait on it): never a screening leader turn's, which judges
  * a report only from what it says.
  */
-export const TRANSCRIPT_VERBS: ReadonlySet<string> = new Set([
-	"agent-read",
-	"agent-status",
-	"agent-wait",
-	"agent-wait-many",
-	"agent-requests",
-	"sessions",
-	"usage-tokens",
-]);
+export const TRANSCRIPT_VERBS: ReadonlySet<string> = verbsOfClass("transcript");
 
-/** Verbs that are the orchestrator's upkeep, never a worker's. */
-const UPKEEP: ReadonlySet<string> = new Set([
-	"task-priority",
-	"task-unqueue",
-	"task-deadline",
-	"task-after",
-	"task-before",
-	"task-deps-set",
-	"task-gate-new",
-	"task-gate-remove",
-	"task-gate-pass",
-	"task-gate-wait",
-	"task-gate-edit",
-	"task-bind",
-	"task-unbind",
-	"task-drop",
-	"escalation-edit",
-	"escalation-withdraw",
-	"escalation-screen",
-	"orchestrator-emit",
-	"orchestrator-forks-drop",
-	"orchestrator-forks-stop",
-	"orchestrator-mode",
-	"orchestrator-pause",
-	"orchestrator-restart",
-	"orchestrator-resume",
-	"orchestrator-start",
-	"orchestrator-stop",
-	"agent-manage",
-	"workspace-manage",
-]);
+/** Verbs that are the orchestrator's upkeep, never a member's. */
+const UPKEEP: ReadonlySet<string> = verbsOfClass("upkeep", "gate");
 
 /** The gate verbs a gate-check handler may use on its own gate. */
-const GATE_VERBS: ReadonlySet<string> = new Set([
-	"task-gate-pass",
-	"task-gate-wait",
-	"task-gate-edit",
-]);
+const GATE_VERBS: ReadonlySet<string> = verbsOfClass("gate");
 
 export function isReadOnly(command: TellCommand): boolean {
 	return READ_ONLY.has(command.verb);
@@ -405,12 +332,12 @@ export function judge(
 			if (UPKEEP.has(command.verb))
 				return {
 					also,
-					refusal: `a worker (${who}) does not do the orchestrator's upkeep: ${command.verb} is the orchestrator's. Ask it (escalation new, or say so in your reply).`,
+					refusal: `a member (${who}) does not do the orchestrator's upkeep: ${command.verb} is the orchestrator's. Ask it (escalation new, or say so in your reply).`,
 				};
 			if (otherTasks.length > 0)
 				return {
 					also,
-					refusal: `a worker (${who}) acts on its own task only: %${String(otherTasks[0])} is another task's. Leave --task out to mean your own.`,
+					refusal: `a member (${who}) acts on its own task only: %${String(otherTasks[0])} is another task's. Leave --task out to mean your own.`,
 				};
 			return { also: false };
 		}
@@ -432,7 +359,7 @@ function given(words: readonly string[], at: number): boolean {
  * `argv` with what the context names put where it was left out: `--task`
  * (its task), the escalation id of `escalation withdraw|edit`, the gate id
  * of `task gate pass|wait|edit`, and a
- * worker's own id as `escalation new --agent`. An argument given is kept:
+ * member's own id as `escalation new --agent`. An argument given is kept:
  * a different `--task` acts on that task as well, judged by `judge`.
  */
 export function withContextDefaults(
@@ -496,7 +423,7 @@ export function screeningContext(
 }
 
 /**
- * A handler's context, from its delivery's events: `gate-check` when every
+ * A leader turn's context, from its delivery's events: `gate-check` when every
  * event is a gate.check, else `handler`; each subject (task, escalation,
  * gate, item) only when the delivery names exactly one — a delivery about
  * several tasks, or none, has no task.
@@ -510,10 +437,10 @@ export function deliveryContext(
 	const gates = new Set<number>();
 	const items = new Set<string>();
 	for (const event of events) {
-		if (event.type === "human.answered") {
+		if (event.type === "person.answered") {
 			tasks.add(event.task.id);
 			escalations.add(event.escalationId);
-		} else if (event.type === "human.new_request") tasks.add(event.task.id);
+		} else if (event.type === "person.new_request") tasks.add(event.task.id);
 		else if (isScreening(event) || isQuestion(event)) tasks.add(event.task.id);
 		else if (event.type === "gate.check" || event.type === "agent.untasked") {
 			const subject = event.subject;

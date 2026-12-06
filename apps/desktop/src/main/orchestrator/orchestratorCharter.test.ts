@@ -109,7 +109,7 @@ describe("the charter, by role", () => {
 				"あなたが答えるのは審査の escalation screen N answer だけ",
 				"他人への連絡や本番反映",
 				"**番を終えても条件が続いていれば、もう一度だけ届き",
-				"既定の選択肢「リトライ」",
+				"特別なボタン「リトライ」",
 				"**DevHub の通知 ([通知] %T …)**: ルールが見つけた、あなたが動くべきこと。エスカレーションではない",
 				"**そして 1 時間たったとき**",
 				"decisions search <語> (マスターの答え・訂正・指示",
@@ -172,7 +172,7 @@ describe("the charter, by role", () => {
 			const text = charterFor(role);
 			for (const rule of [
 				"取り消せない・壊す・外に届く判断",
-				"DevHub の警報 (マスターのボード)",
+				"DevHub が上げるエスカレーション (マスターのボード)",
 				"DevHub が start_member の通知で担当を頼む",
 				"stalled (一度促したのに担当が何も変えず止まった)",
 			])
@@ -191,7 +191,7 @@ describe("the charter, by role", () => {
 			"devhub --tell escalation new --kind proceed|blocked_by_mechanism --task T",
 			"本文にはメンバーの報告",
 			"なぜマスターのものかを書く",
-			"--replaces N で置き換える",
+			"あなたの番が終わり、そのタスクのメンバーが止まっていれば",
 			"選択肢「すすめてよい」 補足「…」",
 		])
 			expect({ words, found: text.includes(words) }).toEqual({
@@ -284,5 +284,34 @@ describe("the charter, by role", () => {
 		expect(
 			reviewGatesWords([{ id: 5, age: "2日", words: "Bob の承認" }]),
 		).toContain("まだ待つのが正しいかを問う");
+	});
+});
+
+describe("what people and agents read names no category of 警報 / alarm (the owner: 「エスカレ・警報・不具合３つの区別いるんだろうか」)", () => {
+	it("the charter of every role, the skills, the injected texts and the notices' titles", async () => {
+		const { INJECTED_TEXTS } = await import("../../model/injectedTexts.js");
+		const { STANDING_KINDS } = await import("../../model/standing.js");
+		const { DEVHUB_SKILLS } = await import("../agent/devhubSkill.js");
+		const { orchestratorSkillText } = await import("./orchestratorSkill.js");
+		const texts: [string, string][] = [
+			["charter fork", charterFor("fork")],
+			["charter gate", charterFor("gate")],
+			["orchestrator skill", orchestratorSkillText("devhub")],
+			...Object.entries(DEVHUB_SKILLS).map(
+				([name, one]) =>
+					[`skill ${name}`, one.text("devhub")] as [string, string],
+			),
+			...Object.entries(INJECTED_TEXTS).map(
+				([name, one]) => [`injected ${name}`, one.text] as [string, string],
+			),
+			...Object.entries(STANDING_KINDS).map(
+				([name, one]) => [`notice ${name}`, one.title] as [string, string],
+			),
+		];
+		for (const [where, text] of texts)
+			expect({ where, found: text.match(/警報|alarm/giu) }).toEqual({
+				where,
+				found: null,
+			});
 	});
 });

@@ -278,7 +278,7 @@ export interface EditorPagePorts {
   /** A web page a server asked to show: in this Workspace's browser, as a clicked link (main's `openLink`). */
   openLink(url: string): Promise<void>;
   /**
-   * A file of the Workspace, on its machine or a container file (CW6).
+   * A file of the Workspace, on its machine or a container file.
    * `large`: even past the large-file confirmation limit (the person said yes).
    */
   readFile(file: FileRef, large?: boolean): Promise<EditorFileReadWire>;
@@ -325,7 +325,7 @@ interface Loaded {
  */
 const DELETED = -1;
 
-/** The engines' clock (`CreateEngine.clock`, X2): a wait's deadline and busy status. */
+/** The engines' clock (`CreateEngine.clock`): a wait's deadline and busy status. */
 const PAGE_CLOCK: Clock = {
   after: (ms, f) => {
     const id = setTimeout(f, ms);
@@ -499,10 +499,10 @@ export class EditorController {
     WindowId,
     { readonly buffer: BufferNumber; readonly state: unknown }
   >();
-  /** Extensions' pages in this Editor's `page` buffers (XT6). */
+  /** Extensions' pages in this Editor's `page` buffers. */
   readonly pages = new EditorPages();
   private readonly registry: Registry;
-  /** The extensions' ex commands by name: the extension each runs (XT5). */
+  /** The extensions' ex commands by name: the extension each runs. */
   private readonly extensionCommands: ReadonlyMap<string, string>;
   private readonly shared: SharedServices;
   private readonly listeners = new Set<() => void>();
@@ -533,11 +533,11 @@ export class EditorController {
   composing = false;
   /** The message row and the pager. */
   readonly messages = new MessageCenter();
-  /** The page's ends of the extension hosts, and the documents sent to them (X4). */
+  /** The page's ends of the extension hosts, and the documents sent to them. */
   readonly hosts: PageHosts;
-  /** The page's semantic tokens provider (LS12). */
+  /** The page's semantic tokens provider. */
   private readonly semantic: SemanticTokensProvider;
-  /** The edit applier (LS6): a language server's `WorkspaceEdit`. */
+  /** The edit applier: a language server's `WorkspaceEdit`. */
   readonly edits: EditApplier;
   /** Who waits for a buffer's file to be read (`EditTarget.load`). */
   private readonly reads = new Map<
@@ -551,7 +551,7 @@ export class EditorController {
   });
   private readonly markers = new MarkerSync();
   private readonly decorations = new DecorationSync();
-  /** A Workspace's `editor` for extensions (XT15): the broker's `editor/*`. */
+  /** A Workspace's `editor` for extensions: the broker's `editor/*`. */
   readonly extensionEditor: ExtensionEditor;
   private readonly hostSources = new WeakMap<
     monaco.editor.ITextModel,
@@ -591,7 +591,7 @@ export class EditorController {
     this.extensionCommands = new Map(
       start.commands.map((one) => [one.ex, one.repository]),
     );
-    // Semantic tokens (LS12): the servers of the buffer a window shows in
+    // Semantic tokens: the servers of the buffer a window shows in
     // that model, never one in Monaco's large-file mode.
     this.semantic = registerSemanticTokens({
       features: (model) => {
@@ -631,18 +631,18 @@ export class EditorController {
     this.edits = new EditApplier(this.editTarget());
     this.extensionEditor = new ExtensionEditor(this.extensionEditorTarget());
     this.pages.surface.ask = (request) => this.ports.ask(request);
-    // A view's `<D-c>` (XT9): the clipboard as `"+y` writes it, so the copy
+    // A view's `<D-c>`: the clipboard as `"+y` writes it, so the copy
     // event's text (`clipboard()`) is the same.
     this.pages.surface.writeClipboard = (text) =>
       this.floatPorts.writeClipboard(text);
-    // A web frame gives the keys back to the Editor (XT14): `<C-w>` is the
+    // A web frame gives the keys back to the Editor: `<C-w>` is the
     // engine's, as typed in the page's window.
     this.pages.surface.onLeaveFrame = (page, key) => {
       this.focus();
       if (key === undefined) return;
       for (const back of page.key(key).engine) this.target.handleKey(back);
     };
-    // The one completion provider (LS10): the servers of the buffer a
+    // The one completion provider: the servers of the buffer a
     // window shows in that model.
     registerCompletion({
       features: (model) => {
@@ -654,7 +654,7 @@ export class EditorController {
         this.say(text, true);
       },
     });
-    // The one inline completions provider (CP1): the servers of the buffer
+    // The one inline completions provider: the servers of the buffer
     // a window shows in that model, their items' events back to them.
     const mountedOf = (model: monaco.editor.ITextModel) => {
       for (const m of this.mounted.values()) if (m.model === model) return m;
@@ -833,7 +833,7 @@ export class EditorController {
         if (this.giveBackFocus()) return;
         if (this.holding(() => this.target.handleKey(key))) return;
         // An error's notification goes with the next key, as VS Code's
-        // toasts go with Esc: it lies over the text (decision 9).
+        // toasts go with Esc: it lies over the text.
         if (this.messages.shown?.error === true) {
           this.messages.shown = undefined;
           this.chromeNow = undefined;
@@ -1169,7 +1169,7 @@ export class EditorController {
     });
   }
 
-  /** The window whose engine waits for the shell or a result (X2): input is its, page-wide. */
+  /** The window whose engine waits for the shell or a result: input is its, page-wide. */
   private shellWaiting(): Mounted | undefined {
     for (const m of this.mounted.values()) if (m.engine.waiting) return m;
     return undefined;
@@ -1669,11 +1669,11 @@ export class EditorController {
     this.restoredViews.delete(window);
     const view = new MonacoView(editor);
     const lines = new EngineBuffer(win.buffer, loaded.model);
-    // Monaco's suggest widget (LS10): a press on a row is `<C-y>`.
+    // Monaco's suggest widget: a press on a row is `<C-y>`.
     const menu = windowMenu(editor, () => {
       this.target.handleKey("<C-y>");
     });
-    // Ghost text (CP1): an accepted item's command goes back to its server.
+    // Ghost text: an accepted item's command goes back to its server.
     const inline = windowInline(editor, {
       command: (_model, item) => {
         if (item.server === undefined || item.command === undefined) return;
@@ -1721,7 +1721,7 @@ export class EditorController {
         this.closeFloat();
       },
     };
-    // Signature help (LS11): the servers and the float, asked by typing.
+    // Signature help: the servers and the float, asked by typing.
     const signature = windowSignature({
       features,
       floats,
@@ -1766,7 +1766,7 @@ export class EditorController {
           else this.target.handleCommit(input.commit);
         }
       },
-      // The hosts' servers (X4), the page's float (X6), the suggest widget (LS10) and the ghost text (CP1).
+      // The hosts' servers, the page's float, the suggest widget and the ghost text.
       language: {
         languages: monacoLanguages,
         features,
@@ -1941,7 +1941,7 @@ export class EditorController {
   }
 
   private unmount(m: Mounted): void {
-    // A command of its waiting for an answer ends unanswered (X2).
+    // A command of its waiting for an answer ends unanswered.
     m.engine.abandon();
     // One left mid-command (`later`) has its window's new editor in its place.
     if (this.mounted.get(m.window) === m) this.mounted.delete(m.window);
@@ -2059,7 +2059,7 @@ export class EditorController {
 
   /**
    * An extension's info (a table message) or call log (a list buffer in a
-   * split below), from the palette (decision 15); a failure is said.
+   * split below), from the palette; a failure is said.
    */
   async showExtension(repository: string, what: "info" | "log"): Promise<void> {
     try {
@@ -2122,7 +2122,7 @@ export class EditorController {
     );
   }
 
-  /** A file buffer's file: on the machine, or a container file (CW6). */
+  /** A file buffer's file: on the machine, or a container file. */
   private fileOf(buffer: BufferNumber): FileRef {
     const file = fileRefOf(bufferOf(this.store.state, buffer));
     if (file === undefined)
@@ -2598,7 +2598,7 @@ export class EditorController {
     };
   }
 
-  /** What an extension's `editor` needs of the page (XT15). */
+  /** What an extension's `editor` needs of the page. */
   private extensionEditorTarget(): ExtensionEditorTarget {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const controller = this;
@@ -2993,7 +2993,7 @@ export class EditorController {
   }
 
   private changed(): void {
-    // The hosts first: `ui.active`'s version is theirs (XT15).
+    // The hosts first: `ui.active`'s version is theirs.
     this.syncHosts();
     this.tellActive();
     this.syncMarkers();
@@ -3004,7 +3004,7 @@ export class EditorController {
   }
 
   /**
-   * The extension pages follow the session (XT6): each loaded `page`
+   * The extension pages follow the session: each loaded `page`
    * buffer open, shown while a window of this tab page has it on screen.
    */
   private syncPages(): void {
@@ -3014,7 +3014,7 @@ export class EditorController {
   }
 
   private uiRpc: RpcPeer | undefined;
-  /** What the broker was last told of the current window (`ui.active`, XT10). */
+  /** What the broker was last told of the current window (`ui.active`). */
   private toldActive: string | undefined;
 
   /**
@@ -3064,7 +3064,7 @@ export class EditorController {
     rpc.notify("ui/active", { active });
   }
 
-  /** The page the current window shows, when it is a `page` buffer's (XT6). */
+  /** The page the current window shows, when it is a `page` buffer's. */
   currentPage(): ExtensionPage | undefined {
     const m = this.mounted.get(currentWindowId(this.store.state));
     return m === undefined ? undefined : this.pages.pageOf(m.buffer);

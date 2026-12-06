@@ -1,5 +1,5 @@
 /**
- * The panel (`docs/editor.md` "The chrome", decision 9): what
+ * The panel (`docs/editor.md` "The chrome"): what
  * a command says in more than one line, docked over the bottom of the
  * windows as VS Code's panel is. A listing (`:ls`, `:reg`, `:marks` …) is
  * a table in the UI font, buffer text in its cells monospace; a shell

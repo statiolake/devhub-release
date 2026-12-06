@@ -1,5 +1,5 @@
 /**
- * LS11: insert `<C-s>`, trigger characters and the label's Markdown.
+ * Insert `<C-s>`, trigger characters and the label's Markdown.
  */
 
 import { describe, expect, it } from "vitest";

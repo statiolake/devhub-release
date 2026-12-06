@@ -4,7 +4,8 @@
  * off (a failed poll, or a low rate limit) — and, on hover or focus, a small
  * card with what `orchestrator status` says of it: how many open items
  * (Issues, pull requests) of the registered Projects are assigned to me
- * — or why that is not known — what is being read until it is, the last
+ * — none, with no Project registered (the cards the tasks link are read
+ * all the same), or why that is not known — what is being read until it is, the last
  * error and where it came from, the Projects (links to them), the state and
  * why, the last poll of each API — GraphQL's pass and REST's round — (when
  * it was sent, and how it went) and the next (when it is to be sent, never
@@ -61,7 +62,9 @@ export function clockTime(at: number): string {
  */
 export function assignedWords(github: OrchestratorBoardWire["github"]): string {
   if (github.assigned !== undefined)
-    return `${String(github.assigned)} open items`;
+    return github.boards.length === 0
+      ? "none: no Project registered (the cards the tasks link are read all the same)"
+      : `${String(github.assigned)} open items`;
   if (github.state === "idle") return "not polled";
   if (github.state === "suspended") return "not known: events are paused";
   if (github.problem !== undefined) return "not known: see Last error";
@@ -145,8 +148,8 @@ export function GitHubPill({
   const idleWhy =
     orchestratorAgentId === undefined
       ? "no orchestrator is running"
-      : "[orchestrator.github] projects names no Project: the population is empty";
-  const boards = github.boards ?? [];
+      : "GitHub is not followed yet";
+  const boards = github.boards;
   const polls = pollTimes(github);
   return (
     <span className="orchestrator-github-wrap" {...wrap}>

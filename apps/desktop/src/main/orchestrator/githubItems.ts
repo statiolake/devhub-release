@@ -17,10 +17,15 @@
  * population when one of those is a registered Project (`[orchestrator.github]
  * projects`); an item on several is one item, with a lane on each. An Issue
  * and a pull request are one thing here, an **item**: a pull request is an
- * item as an Issue is, whether or not an Issue goes with it. With no Project
- * registered there is nothing to read, and the population is empty. No
- * Project is read in full: a Project of thousands of cards (Done, closed)
- * costs nothing more than one of ten.
+ * item as an Issue is, whether or not an Issue goes with it. No Project is
+ * read in full: a Project of thousands of cards (Done, closed) costs
+ * nothing more than one of ten.
+ *
+ * **Projects only add the population.** With no Project registered nothing
+ * is searched — the population is empty, and known so once a pass is in —
+ * and everything else is read as ever: the items the open tasks link, and
+ * their pull requests' details. DevHub works without a Project; one
+ * registered makes the items assigned to the viewer on it candidate tasks.
  *
  * The items the open tasks link (`linked`) that the search did not give —
  * closed, merged, not assigned to the viewer — are read by URL
@@ -43,9 +48,11 @@
  * search's pages (one, as a rule), the first carrying the extras — the pull
  * request details, the linked items, and a look at each registered Project
  * (its title, or that GitHub has no such Project) — and the population is
- * known once its last page is read. Only when the pass found what the
- * extras did not cover yet (at launch: the pull requests just named) does
- * one request of extras alone follow it. So a pass is about one request.
+ * known once its last page is read. With no Project registered a pass is
+ * its extras alone: one request, and no search. Only when the pass found
+ * what the extras did not cover yet (at launch: the pull requests just
+ * named) does one request of extras alone follow it. So a pass is about
+ * one request.
  *
  * **Never silently unread.** Until the population is known, `state()` says
  * what is being read (`reading`: the search, and its page), and every
@@ -858,7 +865,9 @@ const FAILING = new Set([
 ]);
 
 /** A pull request's review decision, as a fact says it. */
-export function reviewWord(decision: string | null): PullFacts["review"] {
+export function reviewWord(
+	decision: string | null,
+): NonNullable<PullFacts["review"]> {
 	switch (decision) {
 		case "APPROVED":
 			return "approved";
@@ -872,7 +881,7 @@ export function reviewWord(decision: string | null): PullFacts["review"] {
 }
 
 /** A checks rollup, as a fact says it. */
-function checksWord(rollup: string | null): PullFacts["checks"] {
+function checksWord(rollup: string | null): NonNullable<PullFacts["checks"]> {
 	if (rollup === null) return "none";
 	if (rollup === "SUCCESS") return "passing";
 	if (FAILING.has(rollup)) return "failing";
@@ -1027,8 +1036,8 @@ export interface GitHubSourcePorts {
 
 /**
  * How the source stands: `active` polls; `suspended` (events paused) asks
- * nothing and keeps what it last read; `idle` (no orchestrator, or no
- * Project registered) has forgotten it.
+ * nothing and keeps what it last read; `idle` (no orchestrator) has
+ * forgotten it. A Project registered or not, it is the same.
  */
 export type GitHubPolling = "active" | "suspended" | "idle";
 
@@ -1075,10 +1084,17 @@ export class GitHubItemSource {
 	#failures = 0;
 	#rate: RateLimit | undefined;
 	#viewer: string | undefined;
-	/** The last complete search: the population's candidates. */
+	/** The last complete search: the population's candidates (`#found`). */
 	#complete: readonly ReadItem[] | undefined;
+	/**
+	 * The registered Projects `#complete` was read under (`#projectsKey`):
+	 * its items' Projects are filtered by them, so it holds for those alone.
+	 */
+	#completeFor: string | undefined;
 	/** The pass being read, page by page. */
 	#partial: ReadItem[] = [];
+	/** The registered Projects the pass under way is read under. */
+	#partialFor: string | undefined;
 	#after: string | null = null;
 	/** Pages of the pass under way read so far; 0 between passes. */
 	#page = 0;
@@ -1092,8 +1108,15 @@ export class GitHubItemSource {
 	#titles = new Map<string, string>();
 	#pulls = new Map<string, PullDetails>();
 	#problem: string | undefined;
-	/** When `#problem` was first said. */
+	/** When GitHub began failing: the first error since the last read that worked. */
 	#problemAt: number | undefined;
+	/**
+	 * Since when the first complete pass has been on its way, and the last
+	 * error said meanwhile: a page that reads does not clear it, so a pass
+	 * that fails at a later page each time is still a first pass failing.
+	 * Gone once a pass is complete, or forgotten.
+	 */
+	#firstPass: { readonly since: number; readonly problem?: string } | undefined;
 	/** When the last request was sent. */
 	#lastAt: number | undefined;
 	#outcome: GitHubPollOutcome | undefined;
@@ -1152,18 +1175,17 @@ export class GitHubItemSource {
 	}
 
 	/**
-	 * Poll while there is an orchestrator and a Project to read, suspended
-	 * while its events are paused; else stop and forget. Resuming polls at
-	 * once (unless the rate limit says to wait), and `caughtUp()` settles
-	 * when that poll is read.
+	 * Poll while there is an orchestrator, a Project registered or not —
+	 * suspended while its events are paused; else stop and forget. Resuming
+	 * polls at once (unless the rate limit says to wait), and `caughtUp()`
+	 * settles when that poll is read.
 	 */
 	follow(active: boolean, paused = false): void {
-		const mode: GitHubPolling =
-			!active || this.#boardRefs().length === 0
-				? "idle"
-				: paused
-					? "suspended"
-					: "active";
+		const mode: GitHubPolling = !active
+			? "idle"
+			: paused
+				? "suspended"
+				: "active";
 		if (mode === this.#mode) return;
 		if (mode === "idle") {
 			this.stop();
@@ -1174,6 +1196,8 @@ export class GitHubItemSource {
 		if (mode === "active") this.#freshness?.start();
 		else this.#freshness?.stop();
 		if (mode === "suspended") {
+			// The first pass is halted, not failing: a resume measures anew.
+			this.#firstPass = undefined;
 			this.#timer?.cancel();
 			this.#timer = undefined;
 			this.#paced = false;
@@ -1209,6 +1233,9 @@ export class GitHubItemSource {
 
 	#forget(): void {
 		this.#complete = undefined;
+		this.#completeFor = undefined;
+		this.#partialFor = undefined;
+		this.#firstPass = undefined;
 		this.#partial = [];
 		this.#after = null;
 		this.#page = 0;
@@ -1278,9 +1305,11 @@ export class GitHubItemSource {
 		const reading =
 			this.#mode === "idle" || items !== undefined
 				? undefined
-				: this.#mode === "active"
-					? `searching the open items assigned to me, page ${String(this.#page + 1)} (the first full pass is not done: card events wait for it)`
-					: "the first full pass is not done (off): card events wait for it";
+				: this.#mode === "suspended"
+					? "the first full pass is not done (off): card events wait for it"
+					: this.#boardRefs().length === 0
+						? "the cards the tasks link (no Project registered: nothing is searched; the first pass is not done: card events wait for it)"
+						: `searching the open items assigned to me, page ${String(this.#page + 1)} (the first full pass is not done: card events wait for it)`;
 		const nextAt =
 			this.#nextAt === undefined || this.#outcome === "in_flight"
 				? undefined
@@ -1334,8 +1363,8 @@ export class GitHubItemSource {
 	 * a registered Project, with their lane on each and their pull request —
 	 * and the items managed agents are linked to outside it (closed,
 	 * unassigned, or on no registered Project: `projects` empty). Undefined
-	 * until the search has been read in full once. With no Project
-	 * registered: none — the population is empty.
+	 * until the first pass is in (`#found`). With no Project registered the
+	 * population is empty: the linked items alone.
 	 */
 	items(): readonly ItemFacts[] | undefined {
 		const viewer = this.#viewer;
@@ -1425,10 +1454,11 @@ export class GitHubItemSource {
 	/** What REST says of `item` beyond this reading (`RestSignals`). */
 	#restSignals(item: ReadItem): Pick<ItemFacts, "conflict" | "asked"> {
 		const signals = this.#freshness?.signals(item.item.repo, item.item.number);
+		// Absent while REST has not read it: unread, not false.
 		return {
-			...(signals?.conflict === true && item.kind === "pr"
-				? { conflict: true as const }
-				: {}),
+			...(signals?.conflict === undefined || item.kind !== "pr"
+				? {}
+				: { conflict: signals.conflict }),
 			...(signals?.asked === undefined ? {} : { asked: signals.asked }),
 		};
 	}
@@ -1436,8 +1466,7 @@ export class GitHubItemSource {
 	/**
 	 * The items `items` gives, as read, with their registered Projects: the
 	 * searched ones on a registered Project, and the linked ones (searched,
-	 * or read by URL). Undefined until the search was read in full; empty
-	 * with no Project registered.
+	 * or read by URL). Undefined until the first pass is in (`#found`).
 	 */
 	#relevant():
 		| readonly {
@@ -1449,8 +1478,7 @@ export class GitHubItemSource {
 		  }[]
 		| undefined {
 		const refs = this.#boardRefs();
-		if (refs.length === 0) return [];
-		const found = this.#complete;
+		const found = this.#found();
 		if (this.#viewer === undefined || found === undefined) return undefined;
 		const linked = this.#linked();
 		const out = new Map<
@@ -1508,9 +1536,15 @@ export class GitHubItemSource {
 						: (details?.draft ?? pull.draft)
 							? "draft"
 							: "open",
-			review: reviewWord(details?.reviewDecision ?? null),
-			unresolved: details?.unresolved ?? 0,
-			checks: checksWord(details?.checks ?? null),
+			// Its details not read yet (they come with the request after the
+			// search's last page, `#extrasDue`): unread, never none.
+			...(details === undefined
+				? {}
+				: {
+						review: reviewWord(details.reviewDecision),
+						unresolved: details.unresolved,
+						checks: checksWord(details.checks),
+					}),
 			...(details?.head === undefined ? {} : { head: details.head }),
 			...(pull.item.title === undefined ? {} : { title: pull.item.title }),
 			...(details?.additions === undefined
@@ -1538,6 +1572,15 @@ export class GitHubItemSource {
 			.projects.filter((ref) => parseProjectRef(ref) !== undefined);
 	}
 
+	/** The registered Projects as one key: which set a search was read under. */
+	#projectsKey(): string {
+		return JSON.stringify(
+			this.#boardRefs()
+				.map((ref) => ref.trim().toLowerCase())
+				.sort(),
+		);
+	}
+
 	/** The items managed agents are linked to: URL key → URL. */
 	#linked(): Map<string, string> {
 		const out = new Map<string, string>();
@@ -1548,7 +1591,22 @@ export class GitHubItemSource {
 	}
 
 	#searchedKeys(): Set<string> {
-		return new Set((this.#complete ?? []).map(keyOf));
+		return new Set((this.#found() ?? []).map(keyOf));
+	}
+
+	/**
+	 * What the population is read from: the last complete search; with no
+	 * Project registered, nothing searched — empty, known once a pass is in
+	 * (its linked items read). Undefined until then.
+	 */
+	#found(): readonly ReadItem[] | undefined {
+		if (this.#boardRefs().length === 0)
+			return this.#passes > 0 ? [] : undefined;
+		// A search read under other Projects is not this population: unknown
+		// until one is read under these (`#read` lets the old one go).
+		return this.#completeFor === this.#projectsKey()
+			? this.#complete
+			: undefined;
 	}
 
 	#random(): number {
@@ -1599,12 +1657,16 @@ export class GitHubItemSource {
 
 	/**
 	 * The linked items unread for DevHub's own reasons, `UNREAD_PASSES`
-	 * passes on: none (undefined) while every one is read in time, or
-	 * before the first complete pass. Never swallowed: the orchestrator
-	 * raises it as a DevHub problem (「DevHub の不具合:」).
+	 * passes on: none (undefined) while every one is read in time. Before
+	 * the first complete pass, every linked item once GitHub's error has
+	 * stood `UNREAD_PASSES` intervals (`#firstPassFailing`): its tasks are
+	 * 未読 meanwhile, and the loop says nothing of its own about them.
+	 * Never swallowed: the orchestrator raises it as a DevHub problem
+	 * (「DevHub の不具合:」).
 	 */
 	backlog(): LinkedBacklog | undefined {
-		if (this.#mode === "idle" || this.#complete === undefined) return undefined;
+		if (this.#mode === "idle") return undefined;
+		if (this.#found() === undefined) return this.#firstPassFailing();
 		const uncovered = this.#uncovered();
 		const unread: string[] = [];
 		const starved: string[] = [];
@@ -1658,6 +1720,33 @@ export class GitHubItemSource {
 	}
 
 	/**
+	 * The first complete pass not in `UNREAD_PASSES` intervals after it
+	 * began, GitHub having erred meanwhile (`#firstPass`): every linked
+	 * item is unread, for the last error. Undefined while none was said
+	 * (the pass is on its way).
+	 */
+	#firstPassFailing(): LinkedBacklog | undefined {
+		const problem = this.#firstPass?.problem;
+		const since = this.#firstPass?.since;
+		if (problem === undefined || since === undefined) return undefined;
+		const base = parseInterval(this.ports.settings().interval) ?? 90_000;
+		const now = this.#now();
+		if (now - since < UNREAD_PASSES * base) return undefined;
+		const unread = [...this.#linked().values()];
+		if (unread.length === 0) return undefined;
+		const next =
+			this.#nextAt === undefined
+				? "次のパスで"
+				: `次のパス (${new Date(this.#nextAt).toISOString()} 頃) で`;
+		return {
+			unread,
+			starved: [],
+			why: `GitHub のエラーで最初の一巡を読み終えられない: ${problem}`,
+			when: `${next}再び読む (エラーが続く限り読めない)`,
+		};
+	}
+
+	/**
 	 * The next tick in `ms`. A pass's own interval is a blind wait (`paced`),
 	 * on the pace; `#nextAt` is when it is due unstretched, the soonest it
 	 * can come.
@@ -1678,12 +1767,16 @@ export class GitHubItemSource {
 	}
 
 	#say(problem: string | undefined): void {
-		if (problem !== undefined && problem !== this.#problem) {
+		if (problem !== undefined && problem !== this.#problem)
 			this.ports.log?.(`[devhub] orchestrator GitHub items: ${problem}`);
-			this.#problemAt = this.#now();
-		}
-		if (problem === undefined) this.#problemAt = undefined;
+		// The failing is one from its first error to the next read that
+		// works, whatever words each error has (a request id or a time in
+		// them differs every pass): its escalation's hour runs from its start.
+		this.#problemAt =
+			problem === undefined ? undefined : (this.#problemAt ?? this.#now());
 		this.#problem = problem;
+		if (problem !== undefined && this.#firstPass !== undefined)
+			this.#firstPass = { ...this.#firstPass, problem };
 	}
 
 	/** The next read while suspended, `OFF_LINKED_INTERVAL_MS` from now. */
@@ -2230,7 +2323,7 @@ export class GitHubItemSource {
 		if (
 			this.#page === 0 &&
 			!this.#extrasDue &&
-			this.#complete !== undefined &&
+			this.#found() !== undefined &&
 			this.#lastPassAt !== undefined &&
 			now - this.#lastPassAt < PASS_FLOOR_MS &&
 			!this.#woken &&
@@ -2243,6 +2336,8 @@ export class GitHubItemSource {
 			return;
 		}
 		this.#lastAt = now;
+		if (this.#found() === undefined && this.#firstPass === undefined)
+			this.#firstPass = { since: now };
 		this.#outcome = "in_flight";
 		this.#nextAt = undefined;
 		this.ports.changed?.();
@@ -2423,7 +2518,10 @@ export class GitHubItemSource {
 		return queued;
 	}
 
-	/** What this tick asks: the pass's next page, or its extras alone. */
+	/**
+	 * What this tick asks: the pass's next page, or its extras alone — a
+	 * pass's own with no Project registered (nothing to search).
+	 */
 	#ask(registered: readonly string[]): GitHubAsk {
 		if (this.#page > 0) return { search: { after: this.#after } };
 		const extras: GitHubAsk = {
@@ -2433,7 +2531,9 @@ export class GitHubItemSource {
 			workflowPulls:
 				Object.keys(this.ports.settings().workflows ?? {}).length > 0,
 		};
-		return this.#extrasDue ? extras : { search: { after: null }, ...extras };
+		return this.#extrasDue || registered.length === 0
+			? extras
+			: { search: { after: null }, ...extras };
 	}
 
 	async #read(): Promise<void> {
@@ -2442,13 +2542,29 @@ export class GitHubItemSource {
 		const registered = this.#boardRefs();
 		const credentials = await this.ports.token();
 		if ("problem" in credentials) throw new Error(credentials.problem);
+		// The registered Projects changed: a search read under others is
+		// theirs (let go, never reused if they come back), and a pass under
+		// way starts again under these.
+		const key = this.#projectsKey();
+		if (this.#completeFor !== undefined && this.#completeFor !== key) {
+			this.#complete = undefined;
+			this.#completeFor = undefined;
+		}
+		if (this.#page > 0 && this.#partialFor !== key) {
+			this.#partial = [];
+			this.#after = null;
+			this.#page = 0;
+		}
+		// A pass begins: its first page, or with no Project its extras.
+		const starts = this.#page === 0 && !this.#extrasDue;
 		const ask = this.#ask(registered);
 		const asked = {
 			search: ask.search !== undefined,
 			boards: ask.boards === undefined ? [] : registered,
 			linked: ask.linked ?? [],
 		};
-		if (ask.search?.after === null) {
+		if (starts) {
+			this.#partialFor = key;
 			this.#passStartAt = this.#now();
 			this.#passAsked = this.#askedNow();
 			this.#woken = false;
@@ -2465,10 +2581,11 @@ export class GitHubItemSource {
 			reading.problems.length === 0 ? undefined : reading.problems.join("; "),
 		);
 		this.#rate = reading.rateLimit ?? this.#rate;
-		this.#apply(reading, ask);
+		this.#apply(reading, ask, starts);
 	}
 
-	#apply(reading: GitHubReading, ask: GitHubAsk): void {
+	/** `starts`: the request began a pass (`#read`). */
+	#apply(reading: GitHubReading, ask: GitHubAsk, starts: boolean): void {
 		if (this.#viewer !== undefined && !same(this.#viewer, reading.viewer)) {
 			this.ports.log?.(
 				`[devhub] orchestrator GitHub items: the viewer is ${reading.viewer} now, not ${this.#viewer}`,
@@ -2490,6 +2607,7 @@ export class GitHubItemSource {
 				const key = issueUrlKey(url);
 				this.#onDemand.delete(key);
 				this.#refreshed.delete(key);
+				this.#offRead.delete(key);
 				this.#linkedItems.set(key, item);
 				this.#linkedReadAt.set(key, readAt);
 				this.#linkedPass.set(key, this.#passes);
@@ -2509,6 +2627,7 @@ export class GitHubItemSource {
 				this.#page += 1;
 			} else {
 				this.#complete = this.#partial;
+				this.#completeFor = this.#partialFor;
 				this.#partial = [];
 				// The search is the latest word on everything it gave again.
 				this.#offRead = new Map();
@@ -2516,23 +2635,9 @@ export class GitHubItemSource {
 					this.#onDemand.delete(keyOf(item));
 					this.#refreshed.delete(keyOf(item));
 				}
-				this.#lastPassAt = this.#passStartAt;
-				this.#after = null;
-				this.#page = 0;
-				this.#passes += 1;
-				// What the extras never read yet (at launch: what the pass just
-				// named): one request of them follows. Ones read before wait
-				// their fair turn at the next pass.
-				this.#extrasDue =
-					this.#watchedPulls().some(
-						(id) => !this.#askedPulls.has(id) && !this.#pullReadAt.has(id),
-					) ||
-					[...this.#uncovered().keys()].some(
-						(key) =>
-							!this.#askedLinked.has(key) && !this.#linkedReadAt.has(key),
-					);
+				this.#passDone();
 			}
-		}
+		} else if (starts) this.#passDone(); // no Project: the pass was its extras
 		const watched = new Set(this.#watchedPulls());
 		for (const id of [...this.#pulls.keys()])
 			if (!watched.has(id)) this.#pulls.delete(id);
@@ -2540,7 +2645,7 @@ export class GitHubItemSource {
 			if (!watched.has(id)) this.#pullReadAt.delete(id);
 		// Linked items: one linked no more, or found by the search, let go; one
 		// newly uncovered starts counting its passes unread now.
-		if (this.#complete !== undefined) {
+		if (this.#found() !== undefined) {
 			const uncovered = this.#uncovered();
 			for (const key of [...this.#linkedItems.keys()])
 				if (!uncovered.has(key)) this.#linkedItems.delete(key);
@@ -2550,5 +2655,27 @@ export class GitHubItemSource {
 				if (!this.#linkedPass.has(key)) this.#linkedPass.set(key, this.#passes);
 		}
 		this.ports.polled?.();
+	}
+
+	/**
+	 * A pass complete: the search's last page read, or with no Project
+	 * registered its extras (`#found`).
+	 */
+	#passDone(): void {
+		this.#firstPass = undefined;
+		this.#lastPassAt = this.#passStartAt;
+		this.#after = null;
+		this.#page = 0;
+		this.#passes += 1;
+		// What the extras never read yet (at launch: what the pass just
+		// named): one request of them follows. Ones read before wait their
+		// fair turn at the next pass.
+		this.#extrasDue =
+			this.#watchedPulls().some(
+				(id) => !this.#askedPulls.has(id) && !this.#pullReadAt.has(id),
+			) ||
+			[...this.#uncovered().keys()].some(
+				(key) => !this.#askedLinked.has(key) && !this.#linkedReadAt.has(key),
+			);
 	}
 }

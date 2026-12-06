@@ -1,5 +1,5 @@
 /**
- * The broker on its own (XT3): fake hosts, a fake main and a fake page on
+ * The broker on its own: fake hosts, a fake main and a fake page on
  * in-memory ports. What the real hosts show end to end is in
  * `main/extensions/parts.real.test.ts`; here, what only a forged or
  * misbehaving peer can show.
@@ -776,7 +776,23 @@ describe("a ui part's port (XT4)", () => {
     };
   }
 
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+  /**
+   * One hop of the fake channel: what was posted before is delivered (it
+   * posts on `setTimeout(0)`, delivered in order).
+   */
+  const hop = () => new Promise((resolve) => setTimeout(resolve, 0));
+  /**
+   * Hops until `holds` (a restart is a few hops: the port closed, the
+   * runner asked, answered), never a fixed wait; a bound so a broken
+   * broker fails here rather than hanging.
+   */
+  const until = async (holds: () => boolean | Promise<boolean>) => {
+    for (let hops = 0; hops < 1_000; hops += 1) {
+      if (await holds()) return;
+      await hop();
+    }
+    throw new Error("the broker never got there");
+  };
 
   it("restarts a Worker the runner ended, and is down past the rule", async () => {
     const { page, workers, state } = withRunner();
@@ -792,10 +808,17 @@ describe("a ui part's port (XT4)", () => {
         stderr: "was terminated: it did not answer for 10 s",
       });
       // This fake drops what is in flight at a close; a real port does not.
-      await settle();
+      await hop();
       worker.close();
-      await settle();
-      // Each of the first five is started again on a port of its own.
+      // Each of the first five is started again on a port of its own, and
+      // runs there again; the sixth is down at once (the close is read
+      // where it happens).
+      if (crash <= 5)
+        await until(
+          async () =>
+            workers.length === crash + 1 && (await state()) === "running",
+        );
+      else expect(await state()).toBe("down");
       expect(workers).toHaveLength(Math.min(crash, 5) + 1);
     }
     expect(await state()).toBe("down");
@@ -806,15 +829,17 @@ describe("a ui part's port (XT4)", () => {
   });
 
   it("starts a stopped part on a new port, and leaves no waiter when the runner refuses", async () => {
-    const { page, workers, refuse } = withRunner();
+    const { page, workers, refuse, state } = withRunner();
     await page.request("ext/activate", { event: "command" });
     // The port closing with no word from the runner (the runner died).
     workers[0]!.close();
-    await settle();
-    expect(workers).toHaveLength(2);
+    await until(
+      async () => workers.length === 2 && (await state()) === "running",
+    );
     refuse();
     workers[1]!.close();
-    await settle();
+    // Its start again refused: no instance left starting.
+    await until(async () => (await state()) === undefined);
     await expect(
       page.request("ext/activate", { event: "command" }),
     ).rejects.toThrow(/down|refused|runner/u);
@@ -1334,7 +1359,7 @@ describe("a part's own servers (decision 14)", () => {
         receive: [],
         status: null,
       });
-    // Its word on the server (CP2): sent with the hooks, checked.
+    // Its word on the server: sent with the hooks, checked.
     rpc.notify("ext/notify", {
       extension: "me/sample",
       role: "machine",

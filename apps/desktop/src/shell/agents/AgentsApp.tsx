@@ -7,7 +7,7 @@
  * streaming is a renderer's whole thread — seconds a frame. In one page with
  * the terminal Agents, that was the thread their keys and their output waited
  * on: switching from a streaming conversation to a terminal Agent and typing
- * took over ten seconds to echo (docs/process-model.md, phase 6). So the GUI
+ * took over ten seconds to echo (docs/process-model.md). So the GUI
  * Agents' panes are a page of their own (`ConversationsApp`, in the
  * Conversations view main lays exactly where this one is) and this page draws
  * the terminal Agents and the Orchestrator's board. Main shows the view with

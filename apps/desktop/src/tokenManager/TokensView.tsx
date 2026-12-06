@@ -88,7 +88,7 @@ const VIEWS: readonly { key: TokenView; label: string; title: string }[] = [
 
 const ROLE_LABEL = {
   orchestrator: "Orchestrator",
-  worker: "Worker",
+  worker: "Managed",
   unmanaged: "Unmanaged",
   outside: "Outside DevHub",
 } as const;

@@ -882,7 +882,7 @@ export type AppIntentWire =
 	/**
 	 * Under the orchestrator's management (`AgentWire.managed`): an Agent
 	 * row's Manage with Orchestrator. Main tells the orchestrator
-	 * (`human.manage_agent`); never the orchestrator itself. The person
+	 * (`person.manage_agent`); never the orchestrator itself. The person
 	 * never takes one out: only DevHub does, not through the page.
 	 */
 	| {
@@ -1715,7 +1715,7 @@ export function clampSplitRatio(ratio: number): number {
 
 /**
  * A right area's tab (`model/sideArea.ts` `SideTab`): DevHub's four, or an
- * extension's side page by its repository (XT6).
+ * extension's side page by its repository.
  */
 export type SideTabWire =
 	| "terminal"

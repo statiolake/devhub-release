@@ -1,5 +1,5 @@
 /**
- * A page's `toolbar` and `empty` (XT7): buttons and selects with their key
+ * A page's `toolbar` and `empty`: buttons and selects with their key
  * hints, in VS Code's look (a view's title actions, `viewsWelcome`), the UI
  * font. They take the keys as the model says (`stripKey`): `h` and `l` move
  * between the items, `<CR>` presses; a button's `key` works wherever the

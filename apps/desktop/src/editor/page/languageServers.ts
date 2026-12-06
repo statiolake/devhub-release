@@ -1,17 +1,17 @@
 /**
- * The page's side of the LSP client (LS1): what a server asks of the
+ * The page's side of the LSP client: what a server asks of the
  * client, carried out here (`PageServerPorts`), and `:lsp` over the hosts
  * (`LspHost`, the core's port).
  *
  * - `window/showMessage` is a message, an error's in the error colour.
  * - `window/showMessageRequest` is DevHub's quick pick: its actions as rows.
  * - `window/showDocument`: a file opens in the current window at the
- *   selection's start, a container file as one (CW6); any other URI opens
+ *   selection's start, a container file as one; any other URI opens
  *   as a link clicked in this Workspace does (main's `openLink`: a web page
  *   in its own browser, another scheme by the system). Copilot's sign-in
  *   page comes this way. A failure is said, and the server told `false`.
  * - `workspace/applyEdit` goes to the edit applier (`workspaceEdit.ts`,
- *   LS6); a refusal is said, with the server's label for the edit.
+ *   the edit applier); a refusal is said, with the server's label for the edit.
  * - `:lsp log {name}` is a list buffer in a split below the current window,
  *   as the result list is.
  */

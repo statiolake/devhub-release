@@ -1,6 +1,6 @@
 /**
  * The command input while `:`, `/` or `?` is typed (`docs/editor.md` "The
- * chrome", decision 9): drawn as VS Code's Quick Input for `:` and as its
+ * chrome"): drawn as VS Code's Quick Input for `:` and as its
  * find widget for `/` `?` (`Chrome.tsx` places it), and the Vim command
  * line underneath: a real one-line `<input>`, always inserting, so the
  * caret, the selection, IME and paste work as in any input. The page's

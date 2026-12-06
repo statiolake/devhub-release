@@ -1,6 +1,6 @@
 /**
  * A `pkg:golang` language server, built on the place it runs on with that
- * place's own `go` (decision 25), as mason.nvim builds it
+ * place's own `go`, as mason.nvim builds it
  * (`installer/managers/golang.lua`): `go install <module>[/<subpath>]@<version>`,
  * then each `extra_packages` entry `@latest`, with `GOBIN` the package's
  * directory; a `golang:<bin>` bin is the file `<bin>` there.

@@ -1,6 +1,6 @@
 /**
  * The language servers a host is told it runs (`host/configuration`): a
- * toolchain host the settings' `[editor.language_servers]` (X5), each with
+ * toolchain host the settings' `[editor.language_servers]`, each with
  * its `source`; and the servers parts declare (`partServersWire`), joined
  * by main's `#configuration` in `hosts.ts`.
  */
@@ -47,7 +47,7 @@ export async function languageServersWire(
 						rootMarkers: [...server.rootMarkers],
 						rootRequired: server.rootRequired,
 						disable: [...server.disable],
-						// What it is told is the settings tree's (decision 24):
+						// What it is told is the settings tree's:
 						// a settings server has no defaults of its own.
 						settings: {},
 						initOptions: {},
@@ -71,7 +71,7 @@ export interface PartServerSource {
 }
 
 /**
- * The servers parts declare (XT3's manifest `servers`), for a host of
+ * The servers parts declare (the manifest `servers`), for a host of
  * `roles` on `place`: each runnable extension's `machine` or `toolchain`
  * part of those roles, approved for that role (declaring a
  * server is part of what the approval shows; the `languages` capability is
@@ -81,7 +81,7 @@ export interface PartServerSource {
  *
  * A name already taken (a settings server's, or another part's) is not
  * run, and said; so is a server whose extension could not be delivered.
- * A server naming a mason-registry `package` (decision 23) is resolved by
+ * A server naming a mason-registry `package` is resolved by
  * `packages` as a settings server is, its arguments' `${extension}` and
  * `${root}` resolved likewise; one that could not be had is `unavailable`.
  */
@@ -204,7 +204,7 @@ export async function partServersWire(
 }
 
 /**
- * The servers `ui` parts declare (LS14), for the UI host on this Mac: each
+ * The servers `ui` parts declare, for the UI host on this Mac: each
  * runnable extension's `ui` part, approved for `ui` (the
  * approval shows the server as `host.exec` with its command). Its
  * `command` has `${extension}` (the extension's directory here) and

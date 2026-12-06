@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 /**
- * An extension's side page as a tab of the right area (XT6): its title
+ * An extension's side page as a tab of the right area: its title
  * on the strip, its badge as its part set it, the tab in front drawn
  * by the Editor's page renderer and given the keys.
  */

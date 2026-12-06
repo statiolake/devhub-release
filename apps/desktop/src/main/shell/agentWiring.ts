@@ -31,7 +31,7 @@ import { AgentActivityReader } from "../agent/activity.js";
 import { AgentStatusDetector } from "../agent/detect/detector.js";
 import {
 	AgentInjectionQueue,
-	statusAfterSend,
+	type ConversationNow,
 	type Delivered,
 	type DueInjection,
 	type DeliveryResult,
@@ -691,11 +691,12 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 				},
 				// Signed in: the server is connected again with the new
 				// credentials, and asked about afresh once it is.
-				signedIn: () =>
-					conversation.command({
+				signedIn: async () => {
+					await conversation.command({
 						kind: "mcp",
 						request: { action: "reconnect", server },
-					}),
+					});
+				},
 			});
 			signIns.set(agentId, run);
 		},
@@ -884,11 +885,6 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 	const detector = new AgentStatusDetector();
 	const activity = new AgentActivityReader();
 	const injections = new AgentInjectionQueue();
-	/**
-	 * Since when a message written to each GUI Agent has waited untaken and
-	 * silent (`ConversationFacts.silentSince`), for the orchestrator.
-	 */
-	const silentSince = new Map<AgentId, number>();
 	// Which Agents have written something since the last round. Without it
 	// every round read every Agent's screen, whether or not there was anything
 	// new on it — see `agent/screenFreshness.ts`.
@@ -1148,7 +1144,6 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 							`[devhub] agent ${id} ended with text never delivered (${undelivered.state}): ${undelivered.text.slice(0, 120)}`,
 						);
 					}
-					silentSince.delete(id);
 					if (about.presentation === "gui") {
 						await endConversation(machine, id, about.name, about.kind);
 					}
@@ -1170,6 +1165,8 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 					readonly failure: AgentFailure | undefined;
 				};
 				let send: (due: DueInjection) => Promise<Delivered>;
+				/** What the conversation says of DevHub's words, read with `reading`. */
+				let conversationNow: ConversationNow | undefined;
 				if (about.presentation === "gui") {
 					const conversation = conversationOn(
 						machine,
@@ -1183,8 +1180,13 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 					// One reading for the round, so what it hands on agrees.
 					const facts = conversation.facts();
 					reading = facts.observation;
-					if (facts.silentSince === undefined) silentSince.delete(id);
-					else silentSince.set(id, facts.silentSince);
+					conversationNow = {
+						written: facts.written,
+						sending: facts.sending,
+						...(facts.silentSince === undefined
+							? {}
+							: { silentSince: facts.silentSince }),
+					};
 					if (about.kind === "claude")
 						options.observeBilling?.({
 							agentId: id,
@@ -1201,13 +1203,13 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 						// which keeps it queued and says why on the row.
 						const images = pictures.map(readPersonPicture);
 						if (interrupts) await conversation.command({ kind: "interrupt" });
-						await conversation.command({
+						const receipt = await conversation.command({
 							kind: "send",
 							text,
 							images,
 							origin,
 						});
-						return "written";
+						return { kind: "written", written: receipt.written };
 					};
 				} else {
 					reading = {
@@ -1237,20 +1239,20 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 							picturesByPath(text, pictures),
 							interrupts,
 						);
-						return "terminal";
+						return { kind: "terminal" };
 					};
 				}
 				// The send happens here, on the reading this round settled on,
 				// because this is the only place that knows the Agent is idle
 				// *now*. A queue that decided on its own clock would be acting
 				// on a status that was true when it was last told about it.
-				const sent = await deliver(injections, id, reading.status, send);
-				// The reading was taken before the send: an agent just given its
-				// words is at them now, not at the idle prompt it was read at —
-				// reported so, with its queue, in the one observation (the sim's
-				// F3: a fork closed as done in the round that typed its first
-				// message; F10: stalled right after the nag).
-				const status = statusAfterSend(reading.status, sent);
+				await deliver(injections, id, reading.status, send);
+				// The reading was taken before the send: the words just written
+				// are in flight past what it read (`inFlight`, off the receipt),
+				// so no reader takes the idle prompt it was read at for a turn
+				// over (seen in simulated use: a fork closed as done in the round
+				// that typed its first message; stalled right after the nag).
+				const status = reading.status;
 				observations.push({
 					agentId: id,
 					status,
@@ -1270,15 +1272,11 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 						? {}
 						: { question: reading.question }),
 					runtimeHealth: health,
-					injection: injections.state(id, status),
+					injection: injections.state(id, status, conversationNow),
 					failure: reading.failure,
 				});
 			}
 			return { observations, exited };
-		},
-
-		conversationSilentSince(agentId: AgentId): number | undefined {
-			return silentSince.get(agentId);
 		},
 
 		queueInjection(
@@ -1602,16 +1600,14 @@ async function deliver(
 	agentId: AgentId,
 	status: AgentStatus,
 	send: (due: DueInjection) => Promise<Delivered>,
-): Promise<boolean> {
+): Promise<void> {
 	const due = injections.due(agentId, status);
-	if (due === undefined) return false;
+	if (due === undefined) return;
 	try {
 		const how = await send(due);
 		injections.sent(agentId, how);
-		return true;
 	} catch (failure: unknown) {
 		injections.failed(agentId, failureText(failure));
-		return false;
 	}
 }
 

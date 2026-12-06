@@ -107,7 +107,7 @@ export interface OrchestratorConfig {
    * `[orchestrator.purposes]`: the profiles each purpose (`PURPOSES`) runs
    * on, by priority. DevHub fixes which purpose its own launches use
    * (`deliveryPurpose` for gate checks, `quick_text` for its one-shot steps);
-   * the orchestrator names a worker's with `--purpose` (`solver` without
+   * the orchestrator names an agent's with `--purpose` (`solver` without
    * one). See `pickPurposeProfile`.
    */
   readonly purposes: OrchestratorPurposes;
@@ -138,16 +138,16 @@ export interface OrchestratorConfig {
  *
  * - `quick_text`: one-shot natural-language steps with no tools and no
  *   session (`quickAsk.ts`): picking the open escalations a worded answer
- *   touches; also text-only workers;
+ *   touches; also text-only agents;
  * - `gate_checker`: a delivery of `gate.check` events alone — a short fresh
  *   session (not a fork) on a lightweight model, any kind, that only says
  *   whether each gate's condition is met (`orchestratorCharter.ts`, `gate`);
  *   whether a gate is still right is the plan review's;
- * - `chore`: a worker on a simple, mechanical chore;
- * - `research`: a worker that investigates and reports, changing nothing;
- * - `solver`: a worker that implements (the default worker);
- * - `review_light`: a worker reviewing a change for plain mistakes;
- * - `review_deep`: a worker reviewing at the level of analysis and design.
+ * - `chore`: an agent on a simple, mechanical chore;
+ * - `research`: an agent that investigates and reports, changing nothing;
+ * - `solver`: an agent that implements (the default agent);
+ * - `review_light`: an agent reviewing a change for plain mistakes;
+ * - `review_deep`: an agent reviewing at the level of analysis and design.
  *
  * There is no `handler` nor `screener`: every other delivery — the
  * screening of a member's escalation included — is a fork of the router on
@@ -163,8 +163,8 @@ export const PURPOSES = [
   "review_deep",
 ] as const;
 export type Purpose = (typeof PURPOSES)[number];
-/** The purposes the orchestrator may start a worker for (`--purpose`). */
-export const WORKER_PURPOSES: readonly Purpose[] = [
+/** The purposes the orchestrator may start an agent for (`--purpose`). */
+export const AGENT_PURPOSES: readonly Purpose[] = [
   "quick_text",
   "chore",
   "research",
@@ -172,8 +172,8 @@ export const WORKER_PURPOSES: readonly Purpose[] = [
   "review_light",
   "review_deep",
 ];
-/** A worker started without `--purpose` or `--profile`. */
-export const DEFAULT_WORKER_PURPOSE: Purpose = "solver";
+/** An agent started without `--purpose` or `--profile`. */
+export const DEFAULT_PURPOSE: Purpose = "solver";
 /**
  * Each purpose's profiles, by priority: the first usable now is the one a new
  * session starts on (`pickPurposeProfile`). The file takes one id or a list.
@@ -188,7 +188,7 @@ export function isPurpose(value: string): value is Purpose {
 
 /**
  * DevHub's fixed fallbacks, the purpose itself first, used when a purpose
- * is unset or every profile of it is unusable. A worker's chain ends at
+ * is unset or every profile of it is unusable. An agent's chain ends at
  * `solver` (`quick_text` and the gate checker's through `chore`); when no
  * purpose in the chain names a profile, the orchestrator's own launch
  * (`[orchestrator] model`). A step that is only an optimisation reads
@@ -295,7 +295,7 @@ export function purposeProfile(
 export const DEFAULT_USAGE_LIMIT_PERCENT = 90;
 
 /** The loop's turn that screens one member's escalation (`events.ts`). */
-export const SCREENING_KIND = "custom.escalation_screening";
+export const SCREENING_KIND = "devhub.screening";
 
 /**
  * The purpose a delivery of these kinds is handled on, fixed by DevHub:
@@ -436,7 +436,7 @@ export const EVENT_JSON_PLACEHOLDER = "{EVENT_JSON}";
 /**
  * What reaches the orchestrator unless the settings say otherwise:
  * everything. Each kind left is a signal it acts on; there is no chatter to
- * filter (`docs/orchestrator.md`, "Events").
+ * filter (`docs/orchestrator.md`, "What goes to the leader, and how").
  */
 export const DEFAULT_ORCHESTRATOR_EVENTS: readonly string[] = ["*"];
 
@@ -452,18 +452,22 @@ const NO_TAKING_BACK =
  */
 export const RETIRED_EVENT_TYPES: Readonly<Record<string, string>> = {
   init: "renamed `devhub.init`",
-  escalation_answered: "renamed `human.answered`",
-  request: "renamed `human.new_request`",
-  agent_managed: "renamed `human.manage_agent`",
+  escalation_answered: "renamed `person.answered`",
+  request: "renamed `person.new_request`",
+  agent_managed: "renamed `person.manage_agent`",
   agent_unmanaged: NO_TAKING_BACK,
   "human.unmanage_agent": NO_TAKING_BACK,
+  "human.answered": "renamed `person.answered`",
+  "human.new_request": "renamed `person.new_request`",
+  "human.manage_agent": "renamed `person.manage_agent`",
+  "human.*": "renamed `person.*`: the person's own words and acts",
   "plan.review": "renamed `timer.review_plan`",
   "task.idle":
     "a task nobody moves goes through the loop: its member is nagged, or the leader asked for one (`task.notice`); a second nag with nothing changed raises `stalled` to the leader",
   "task.maybe_done":
     "a task whose Issue and pull requests are closed or merged is closed by DevHub's completion evaluator, with its cleanup: nothing is said",
   "gate.stalled":
-    "a gate past its expected time raises the rule kind `gate_overdue` to the leader on each task it holds",
+    "a gate past its expected time is said to the leader once, by a turn of its own about the gate (`devhub.gate_overdue`), naming the tasks it holds",
   "task.human_direct":
     "the person talking to a task's member raises `direct_talk` on the task, a rule kind for the leader: catch up on the conversation, then answer it",
   "escalation.withdrawn":
@@ -483,13 +487,13 @@ export const RETIRED_EVENT_TYPES: Readonly<Record<string, string>> = {
   "plan.scope_conflict":
     "an unordered overlap of scopes is refused by `task new` / `task edit --scope`: order them with an edge",
   "escalation.stale":
-    "DevHub no longer withdraws a question whose premise moved: the premise is checked when the answer arrives, and an answer on a moved one is `human.answered`, saying what moved",
+    "DevHub no longer withdraws a question whose premise moved: the premise is checked when the answer arrives, and an answer on a moved one is `person.answered`, saying what moved",
   triage:
     "each thing that needs action is said once, as its own line, on its onset; the plan review is `timer.review_plan`; a gate's check is `gate.check`",
   needs_action:
     "split into one type per thing that needs action, each said once, on its onset: `agent.untasked`, `gate.check`; what the leader settles about a task is a rule kind of escalation",
   escalation_withdrawn:
-    "DevHub no longer withdraws a question whose premise moved: the premise is checked when the answer arrives, and an answer on a moved one is `human.answered`, saying what moved",
+    "DevHub no longer withdraws a question whose premise moved: the premise is checked when the answer arrives, and an answer on a moved one is `person.answered`, saying what moved",
   "task.integration":
     "an integration is an ordinary task now (`task new … --after A --before B`), made by whoever found the conflict: there is nothing to echo",
   unsettled:
@@ -551,11 +555,25 @@ export const RETIRED_EVENT_TYPES: Readonly<Record<string, string>> = {
   "agent.failed":
     "a managed agent that stops with nothing settling it is the loop's: its task's member nagged, or the leader asked for one (`task.notice`); with no task, `agent.untasked`",
   "task.needs_handling":
-    "gone: what only the leader settles about a task is a notice (`task.notice`: `gate_overdue`, `wait_unrecorded`, `workflow_unmatched`, `stalled`, …), given to it; a task nobody moves is nagged by the loop",
+    "gone: what only the leader settles about a task is a notice (`task.notice`: `wait_unrecorded`, `workflow_unmatched`, `stalled`, …), given to it, and a gate past its expected time is `devhub.gate_overdue`; a task nobody moves is nagged by the loop",
   "task.start_member":
     "renamed `task.notice`: the loop's notices to the leader (`start_member` among them), which `events` does not filter",
+  "custom.escalation_screening":
+    "renamed `devhub.screening`: DevHub's own lines are `devhub.*`, which `events` does not filter (`custom.*` is a script's, `orchestrator emit`)",
+  "custom.member_question":
+    "renamed `devhub.member_question`: DevHub's own lines are `devhub.*`, which `events` does not filter (`custom.*` is a script's, `orchestrator emit`)",
+  "custom.untracked_issues":
+    "renamed `devhub.untracked_issues`: DevHub's own lines are `devhub.*`, which `events` does not filter (`custom.*` is a script's, `orchestrator emit`)",
+  "custom.dependency_sync":
+    "renamed `devhub.dependency_sync`: DevHub's own lines are `devhub.*`, which `events` does not filter (`custom.*` is a script's, `orchestrator emit`)",
+  "custom.gate_removed":
+    "renamed `devhub.gate_removed`: DevHub's own lines are `devhub.*`, which `events` does not filter (`custom.*` is a script's, `orchestrator emit`)",
+  "custom.workflow_reset":
+    "renamed `devhub.workflow_reset`: DevHub's own lines are `devhub.*`, which `events` does not filter (`custom.*` is a script's, `orchestrator emit`)",
+  "custom.links_changed":
+    "renamed `devhub.links_changed`: DevHub's own lines are `devhub.*`, which `events` does not filter (`custom.*` is a script's, `orchestrator emit`)",
   "custom.escalation_leader":
-    "gone: what was held for the leader is a notice (`task.notice`), and a member's escalation is screened by a leader turn (`custom.escalation_screening`)",
+    "gone: what was held for the leader is a notice (`task.notice`), and a member's escalation is screened by a leader turn (`devhub.screening`)",
 };
 
 /** Whether an `events` pattern names a retired type (or an emptied family). */
@@ -577,7 +595,7 @@ export const MIN_GITHUB_INTERVAL_MS = 30_000;
 export const MIN_TIMER_INTERVAL_MS = 10_000;
 
 export const DEFAULT_EVENT_PROMPT =
-  "DevHub からの通知です (対象ごとに 1 行)。各行を処理してください。\n{EVENT}";
+  "DevHub からのイベントです (対象ごとに 1 行)。各行を処理してください。\n{EVENT}";
 
 /** Where the orchestrator runs when `[orchestrator] root` is not set. */
 export const DEFAULT_ORCHESTRATOR_ROOT = "~/orchestrator";
@@ -759,7 +777,8 @@ export function eventAllowed(
   type: string,
   patterns: readonly string[],
 ): boolean {
-  if (type === "devhub.init") return true;
+  // DevHub's own lines (its start, the loop's turns) are never filtered.
+  if (type.startsWith("devhub.")) return true;
   let allowed = false;
   for (const pattern of patterns) {
     const negated = pattern.startsWith("!");

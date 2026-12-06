@@ -72,6 +72,7 @@ export function summaryGroups(
   const accepted = run?.accepted?.length ?? 0;
   const answer = of("answer");
   const neglected = of("neglected");
+  const unread = of("unread");
   const checks = run?.checks;
   // With no forks' counts (`fork_deliveries` off): the 確認中 tasks, none
   // of them said to wait (`run_background` is invisible but here).
@@ -116,7 +117,7 @@ export function summaryGroups(
       name: "Leader",
       who: "Leader:",
       title:
-        "The orchestrator: handlers running of the limit, of all running and waiting",
+        "The orchestrator: leader turns running of the limit, of all running and waiting",
       counts: queue({ ...of("checking"), count: checking }, checks?.limit, {
         ...of("checking"),
         count: pending,
@@ -124,9 +125,11 @@ export function summaryGroups(
     },
     {
       name: "Waiting",
-      title: "Held by a gate, a predecessor or their cards",
+      title:
+        "Held by a gate, a predecessor or their cards; or their cards not read yet",
       counts: [
         of("waiting"),
+        ...(unread.count > 0 ? [unread] : []),
         { state: "gate", label: "Gates", count: board.plan.gates.length },
         ...(neglected.count > 0
           ? [{ ...neglected, tone: "warning" as const }]

@@ -180,7 +180,7 @@ function snapshot(
 }
 
 /** How the board files a task: its state, the in-progress ones as 処理中. */
-type Filed = "answer" | "in_progress" | "waiting" | "done";
+type Filed = "answer" | "in_progress" | "waiting" | "unread" | "done";
 
 /** Each agent's task, as the board says it: `[agent, task id, filed]`. */
 function bound(
@@ -305,6 +305,7 @@ describe("which lane an item is in", () => {
           ["r1", 1, "answer"],
           ["x", 3, "in_progress"],
           ["v1", 2, "waiting"],
+          ["u1", 5, "unread"],
         ),
         y: { needsAction: "no_task" },
         d: { task: { id: 9, title: "#9", state: "done" } },
@@ -341,6 +342,8 @@ describe("which lane an item is in", () => {
       "progress",
     );
     expect(laneOf([idle("v1")], undefined, value)).toBe("waiting");
+    // Cards not read yet: 未読, on the waiting side, as the board files it.
+    expect(laneOf([idle("u1")], undefined, value)).toBe("waiting");
     // Needing a task, stopped: 待機, with its △.
     expect(laneOf([idle("y")], undefined, value)).toBe("waiting");
     expect(laneOf([idle("d")], undefined, value)).toBe("closed");

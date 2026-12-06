@@ -1,6 +1,6 @@
 /**
  * Parts and the broker on the one RPC (`docs/editor-extensions.md`, "The
- * broker", "Activation and processes"; XT3): the messages of `part/*` and
+ * broker", "Activation and processes"): the messages of `part/*` and
  * `ext/*`, between a part, its host, the broker in the UI host, main and
  * the Editor page. `RpcMethods` and `RpcNotifications`
  * (`extensionHost.ts`) extend the two tables here.
@@ -21,12 +21,12 @@
  * - **the Editor page → the broker**: `ext/activate` (an activation
  *   event), `ext/info` and `ext/log` (the palette's info and log rows).
  * - **a page's surface (the Editor page, a Workspace's right area) ↔ the
- *   broker** (XT6): `page/open` and `page/event` from the surface,
+ *   broker**: `page/open` and `page/event` from the surface,
  *   `page/render`, `page/badge` and `page/reveal` to it; the broker asks
  *   main for a Workspace's facts with `ext/workspace`. A page's web frames
- *   (XT14): `frame/read` (a file) and `frame/message` from the surface,
+ *  : `frame/read` (a file) and `frame/message` from the surface,
  *   `frame/post` to it.
- * - **the broker ↔ the Editor page** (XT15): a Workspace's `editor` —
+ * - **the broker ↔ the Editor page**: a Workspace's `editor` —
  *   `editor/documents`, `editor/read`, `editor/edit`, `editor/listBuffer`,
  *   `editor/listAppend`, `editor/listClose` asked, `editor/decorations` and
  *   `editor/diagnostics` told, `editor/changed` from the page; the broker
@@ -177,7 +177,7 @@ export interface ExtensionInfoWire {
 	readonly title: string;
 	readonly version: string;
 	readonly tag: string;
-	/** Its page (XT6): its title and where it is placed. */
+	/** Its page: its title and where it is placed. */
 	readonly page: {
 		readonly title: string;
 		readonly placement: PagePlacementWire;
@@ -199,7 +199,7 @@ export interface ExtensionInfoWire {
 }
 
 /**
- * One extension's commands (`ext/commands`, XT5; decision 15): its palette
+ * One extension's commands (`ext/commands`): its palette
  * entries, and, for an Editor extension only, the ex command the Editor
  * page defines.
  */
@@ -211,19 +211,19 @@ export interface ExtensionCommandWire {
 	readonly palette: readonly { readonly id: string; readonly title: string }[];
 }
 
-/** An Editor extension's ex command, as the Editor page defines it (`EditorStartWire.commands`, decision 15). */
+/** An Editor extension's ex command, as the Editor page defines it (`EditorStartWire.commands`). */
 export interface EditorCommandWire {
 	readonly repository: string;
 	readonly name: string;
 	readonly ex: string;
 }
 
-// ---- pages (XT6) -------------------------------------------------------------------------
+// ---- pages -------------------------------------------------------------------------
 
 /** A Workspace's facts, as a `ui` part is given them (`WorkspaceInfo`, the machine's paths). */
 export type WorkspaceInfoWire = NonNullable<PartInit["workspace"]>;
 
-/** The Editor page's current window (`ui.active`, XT10), the machine's paths. */
+/** The Editor page's current window (`ui.active`), the machine's paths. */
 export interface ActiveEditorWire {
 	readonly file: string;
 	readonly languageId: string;
@@ -238,7 +238,7 @@ export interface ActiveEditorWire {
 }
 
 /**
- * A member main answers (`ext/service`; XT10-XT12): the clipboard, the
+ * A member main answers (`ext/service`): the clipboard, the
  * browser, a Workspace's terminal, notifications and questions, secrets,
  * storage, Agents. `workspace` is the caller's own Workspace (a `ui` part's
  * is the page that last activated it; `null` before any); `args` are the
@@ -249,7 +249,7 @@ export interface MainServiceParams {
 	readonly role: PartRole;
 	readonly workspace: string | null;
 	/**
-	 * The Workspaces the caller may reach with its Agents (XT12): a host
+	 * The Workspaces the caller may reach with its Agents: a host
 	 * part's own; a `ui` part's, those it has a page open in.
 	 */
 	readonly reach: readonly string[];
@@ -302,7 +302,7 @@ export interface PageRevealParams {
 }
 
 /**
- * A web frame's source as its surface asks for its files (XT14): the
+ * A web frame's source as its surface asks for its files: the
  * extension's own `page/` directory (`page`: the entry, a path under it) or
  * a directory a part served (`served`: the broker's id, `frames.serve`).
  */
@@ -341,7 +341,7 @@ export interface TextEditWire {
 	readonly text: string;
 }
 
-/** An open buffer of the Editor page (`editor.documents`, XT15), the machine's path. */
+/** An open buffer of the Editor page (`editor.documents`), the machine's path. */
 export interface EditorDocumentWire {
 	readonly file: string;
 	readonly languageId: string;
@@ -401,7 +401,7 @@ export type PartStateWire =
 	| "down";
 
 /**
- * A part's message to or from one of its own servers (decision 14,
+ * A part's message to or from one of its own servers (
  * `languages`), between the broker and the host that runs both: the
  * server by its manifest `id`, of `extension`'s part there.
  */
@@ -412,7 +412,7 @@ export interface LspPartMessage {
 	readonly params: JsonValue;
 }
 
-/** The messages no part's `middleware` sees: the lifecycle's (decision 14). */
+/** The messages no part's `middleware` sees: the lifecycle's. */
 export const LSP_UNHOOKED: ReadonlySet<string> = new Set([
 	"initialize",
 	"initialized",
@@ -437,7 +437,7 @@ export interface LspPartHooks {
 }
 
 /**
- * How a server is started (decision 23): its argv and environment, the
+ * How a server is started: its argv and environment, the
  * root it serves, and the Workspace's settings; what the host asks a part's
  * `languages.resolveLaunch` before it starts its server.
  */
@@ -493,12 +493,12 @@ export interface BrokerMethods {
 		readonly params: { readonly name: string };
 		readonly result: ExtensionInfoWire;
 	};
-	/** The enabled extensions' ex commands (XT5). */
+	/** The enabled extensions' ex commands. */
 	"ext/commands": {
 		readonly params: null;
 		readonly result: { readonly commands: readonly ExtensionCommandWire[] };
 	};
-	/** `:{Ex} words…`: starts the command part if need be, then `commands.run`; the part's failure is the error (XT5). */
+	/** `:{Ex} words…`: starts the command part if need be, then `commands.run`; the part's failure is the error. */
 	"ext/run": {
 		readonly params: {
 			readonly extension: string;
@@ -506,7 +506,7 @@ export interface BrokerMethods {
 		};
 		readonly result: null;
 	};
-	/** Tab on the word after `words` of `:{Ex}`: with none, the subcommand ids; else the part's `complete` (XT5). */
+	/** Tab on the word after `words` of `:{Ex}`: with none, the subcommand ids; else the part's `complete`. */
 	"ext/complete": {
 		readonly params: {
 			readonly extension: string;
@@ -518,9 +518,9 @@ export interface BrokerMethods {
 		readonly params: { readonly name: string };
 		readonly result: { readonly lines: readonly string[] };
 	};
-	/** A surface opens a page (XT6): its part started and told; a long wait (the approval). */
+	/** A surface opens a page: its part started and told; a long wait (the approval). */
 	"page/open": { readonly params: PageOpenParams; readonly result: null };
-	/** A surface asks for a file of a page's frame (XT14): its bytes, base64. */
+	/** A surface asks for a file of a page's frame: its bytes, base64. */
 	"frame/read": {
 		readonly params: FrameReadParams;
 		readonly result: { readonly bytes: string };
@@ -534,18 +534,18 @@ export interface BrokerMethods {
 		readonly params: { readonly workspace: string | null };
 		readonly result: { readonly [key: string]: JsonValue };
 	};
-	/** The broker asks main for a Workspace's facts, for `pages.open` (XT6). */
+	/** The broker asks main for a Workspace's facts, for `pages.open`. */
 	"ext/workspace": {
 		readonly params: { readonly workspace: string };
 		readonly result: WorkspaceInfoWire;
 	};
-	/** The broker asks main to answer a member it does not hold itself (XT10). */
+	/** The broker asks main to answer a member it does not hold itself. */
 	"ext/service": {
 		readonly params: MainServiceParams;
 		readonly result: JsonValue;
 	};
 	/**
-	 * Main runs a palette entry (decision 15): the extension's command `id`
+	 * Main runs a palette entry: the extension's command `id`
 	 * for `workspace`, as `ext/run` does for the Editor page; the part's own
 	 * failure is the error.
 	 */
@@ -558,7 +558,7 @@ export interface BrokerMethods {
 		readonly result: null;
 	};
 	/**
-	 * The broker asks main to name files in another place (XT15): a
+	 * The broker asks main to name files in another place: a
 	 * `toolchain` part's paths as the machine's (`to: "machine"`), or the
 	 * machine's as the part's (`to: "place"`); `null` for one not under a
 	 * mount. Any other role's paths are the machine's already.
@@ -571,7 +571,7 @@ export interface BrokerMethods {
 		};
 		readonly result: { readonly paths: readonly (string | null)[] };
 	};
-	/** The broker to the Editor page: its file buffers, those the hosts have (XT15). */
+	/** The broker to the Editor page: its file buffers, those the hosts have. */
 	"editor/documents": {
 		readonly params: null;
 		readonly result: { readonly documents: readonly EditorDocumentWire[] };
@@ -618,7 +618,7 @@ export interface BrokerMethods {
 	};
 	/**
 	 * Main offers the broker a file link followed beside an Agent of
-	 * `workspace` (`links.handleFile`, XT12): `taken` when a handler took it.
+	 * `workspace` (`links.handleFile`): `taken` when a handler took it.
 	 */
 	"link/file": {
 		readonly params: {
@@ -629,7 +629,7 @@ export interface BrokerMethods {
 		readonly result: { readonly taken: boolean };
 	};
 	/**
-	 * Main to the broker: `workspace` is active again (decision 16): the
+	 * Main to the broker: `workspace` is active again: the
 	 * parts `broker/suspend` stopped start again, and those of its `startup`;
 	 * `failures` says each that did not.
 	 */
@@ -681,11 +681,11 @@ export interface BrokerNotifications {
 	"broker/themeChanged": null;
 	/**
 	 * Main to the broker: `workspace` has been inactive for
-	 * `INACTIVE_STOP_MS` (decision 16): its `machine` and `toolchain` parts
+	 * `INACTIVE_STOP_MS`: its `machine` and `toolchain` parts
 	 * stop (`deactivate`, then the usual stop), remembered for `broker/resume`.
 	 */
 	"broker/suspend": { readonly workspace: string };
-	/** Main to the broker: a Workspace's settings changed (`workspace.settings.onDidChange`, decision 23). */
+	/** Main to the broker: a Workspace's settings changed (`workspace.settings.onDidChange`). */
 	"broker/workspaceSettings": {
 		readonly workspace: string;
 		readonly settings: { readonly [key: string]: JsonValue };
@@ -716,15 +716,15 @@ export interface BrokerNotifications {
 	"page/render": PageRenderParams;
 	"page/badge": PageBadgeParams;
 	"page/reveal": PageRevealParams;
-	/** A frame's `devhub.post`, from its surface (XT14). */
+	/** A frame's `devhub.post`, from its surface. */
 	"frame/message": FrameMessageParams;
-	/** A part's `frame.post`, to the frame's surface (XT14). */
+	/** A part's `frame.post`, to the frame's surface. */
 	"frame/post": FrameMessageParams;
-	/** The broker to the Editor page: an extension's decorations of a file (XT15). */
+	/** The broker to the Editor page: an extension's decorations of a file. */
 	"editor/decorations": EditorMarksParams<EditorDecorationWire>;
-	/** The broker to the Editor page: an extension's diagnostics of a file, `name` the source (XT15). */
+	/** The broker to the Editor page: an extension's diagnostics of a file, `name` the source. */
 	"editor/diagnostics": EditorMarksParams<EditorDiagnosticWire>;
-	/** The Editor page to the broker: a buffer the hosts have changed (`editor.onDidChange`, XT15). */
+	/** The Editor page to the broker: a buffer the hosts have changed (`editor.onDidChange`). */
 	"editor/changed": {
 		readonly file: string;
 		readonly version: number;

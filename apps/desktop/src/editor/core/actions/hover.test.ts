@@ -1,5 +1,5 @@
 /**
- * LS4: `K` through the fake port and the fake float.
+ * `K` through the fake port and the fake float.
  */
 
 import { describe, expect, it } from "vitest";

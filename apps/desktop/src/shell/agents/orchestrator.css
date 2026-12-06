@@ -189,31 +189,14 @@
   white-space: nowrap;
 }
 
-/* How many events wait for the orchestrator (paused, or mid-turn). */
-.orchestrator-pending {
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--wash);
-  color: var(--secondary);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-/* The mode control and the pending count: the card under them is the
-   next delivery, as it would go now. It hangs from the tools' right edge,
-   not the control's: the control sits left of the GitHub pill, and a card
-   as wide as the delivery's text hung from it ran past the pane's left
-   edge. */
+/* The mode control: the card under it says why the mode is as it is. It
+   hangs from the tools' right edge, not the control's: the control sits
+   left of the GitHub pill, and a wide card hung from it ran past the
+   pane's left edge. */
 .orchestrator-delivery-wrap {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-}
-
-.orchestrator-pending:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 1.5px var(--focus-ring);
 }
 
 .orchestrator-github-card.orchestrator-delivery-card {
@@ -221,33 +204,6 @@
   max-width: min(480px, calc(100vw - 32px));
   max-height: 420px;
   overflow-y: auto;
-}
-
-.orchestrator-delivery-none {
-  margin: 3px 0 0;
-  color: var(--secondary);
-}
-
-.orchestrator-delivery-label {
-  margin: 6px 0 2px;
-  color: var(--secondary);
-  font-size: 11px;
-  font-weight: normal;
-}
-
-/* The message as it goes: monospace, its own lines, scrolled when long. */
-.orchestrator-delivery-text {
-  max-height: 220px;
-  padding: 4px 6px;
-  border-radius: 3px;
-  margin: 0 0 3px;
-  background: var(--wash);
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  overflow: auto;
-  white-space: pre-wrap;
-  text-autospace: no-autospace;
-  text-spacing-trim: space-all;
 }
 
 /* GitHub: one word and a dot; the card under it says the rest. */
@@ -863,13 +819,13 @@
 }
 
 /* The person's answer, as the conversation draws the person's messages. */
-.orchestrator-entry[data-role="human"] {
+.orchestrator-entry[data-role="person"] {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
 }
 
-.orchestrator-entry[data-role="human"] .orchestrator-entry-body {
+.orchestrator-entry[data-role="person"] .orchestrator-entry-body {
   max-width: 88%;
   box-sizing: border-box;
   padding: var(--space-2) var(--space-3);
@@ -877,11 +833,11 @@
   background: var(--wash-strong);
 }
 
-.orchestrator-devhub-alarms {
+.orchestrator-untasked {
   margin: var(--space-3) var(--space-3) 0;
 }
 
-.orchestrator-alarm-body {
+.orchestrator-untasked-body {
   white-space: pre-wrap;
 }
 
@@ -1509,6 +1465,12 @@
 
 .orchestrator-node[data-state="waiting"] {
   --node-ink: var(--tertiary);
+}
+
+/* 未読: nothing known holds it; its cards are not read yet. */
+.orchestrator-node[data-state="unread"] {
+  --node-ink: var(--tertiary);
+  border-style: dashed;
 }
 
 /* A gate is not work: a pill, with no ground of its own. */

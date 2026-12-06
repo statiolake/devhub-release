@@ -1,5 +1,5 @@
 /**
- * The UI part runner's lifecycle in main (XT4) with a fake page: made at
+ * The UI part runner's lifecycle in main with a fake page: made at
  * the first part, made again after it went, `down` past the restart rule.
  * The runner itself, in Electron, is `test/extensionHost/`'s.
  */

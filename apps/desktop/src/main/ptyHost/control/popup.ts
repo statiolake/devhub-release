@@ -1,6 +1,6 @@
 /**
  * A `display-popup` a control client's binding opened, run by DevHub
- * (phase 3, `docs/terminal-mode.md`).
+ * (`docs/terminal-mode.md`).
  *
  * tmux runs a popup's command in a pty of its own, no pane's, with the
  * opening pane's `TMUX` and `TMUX_PANE` in its environment: a `tmux`

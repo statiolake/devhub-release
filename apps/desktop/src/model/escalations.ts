@@ -1,28 +1,43 @@
 /**
- * Escalations: one report to the person, raised on one task, answered once
- * (`docs/orchestrator.md`, "Escalations").
+ * Escalations (`docs/orchestrator.md`, "Escalations"): **anything that asks
+ * the person for a judgement** — one store, one number space (`!N`), one
+ * lifecycle, whoever raises it (a task's member, the leader, `task done`,
+ * DevHub) and whatever it is about.
  *
- * A member raises one of the kinds it chooses itself (`MEMBER_KINDS`:
- * permission to `proceed` with a step that is hard to undo, something
- * agents cannot do by construction, a DevHub bug), held for a leader turn
- * that screens it (`screening`): sent back (withdrawn), answered by the
- * leader, or released to the person's board as written — never with its
- * kind changed. `task done` raises `done` straight to the board. DevHub
- * raises none: a CLI's prompt and DevHub's alarm are rows of the ledger
- * on the same board (`model/standing.ts`). Answered or withdrawn, it is
- * closed for good: a follow-up is a new escalation, and a withdrawn one is
- * raised again with `escalation reraise`.
+ * - **Every answer goes to the leader** (a leader turn about its task, or
+ *   the main leader for one about no task): the leader digests the
+ *   person's words and decides — tells the member, acts itself, records
+ *   it. A kind's special button (`KindCard.special`) has DevHub do one
+ *   thing by rule first (「完了」 closes the task, 「すすめてよい」 records
+ *   the approval, 「リトライ」 runs again what failed); the answer still
+ *   goes to the leader.
+ * - **It ends by an answer, at the hour, or with its member running** —
+ *   nothing else takes it off the board: no premise, no condition read
+ *   false, no task moving or closing. Its member running withdraws what
+ *   its task shows (a `devhub_bug` goes off the task instead, its number
+ *   kept). At the hour every kind but `devhub_bug` is withdrawn
+ *   (`KindCard.hour`); whatever still needs the person is raised again by
+ *   whoever raised it (an agent judging again, DevHub's rule reading its
+ *   condition again).
+ * - **Two slots per task**: one shown, one draft. What an agent raises is
+ *   the task's draft (a second is refused, naming it), shown once its
+ *   raiser stops and the slot is free; what DevHub raises is shown at
+ *   once, on the task when its slot is free, else about no task (its
+ *   condition still naming the task), never dropped. One about no task is
+ *   one per DevHub condition (`Escalation.condition`).
  *
- * **Its state is what it holds:** `screening` while it waits for the
- * leader's screening turn; `open` while it waits on the board; `answered`
- * or `withdrawn` once closed. A `proceed` keeps its premise (the task's
- * `premiseRev`, the pull request's head DevHub read at release), checked
- * again when 「すすめてよい」 arrives.
+ * A member's is held for a leader turn that screens it (`screening`):
+ * sent back (withdrawn), answered by the leader, or released to the board
+ * as written. Answered or withdrawn, it is closed for good: a follow-up is
+ * a new one, and a withdrawn one is raised again with `escalation
+ * reraise`.
  *
  * Pure: no clock (every operation is handed `now`), no I/O. The store that
  * keeps them on disk, with their tasks, is `main/orchestrator/taskStore.ts`.
  */
 
+import { REQUEST_UPDATED, RETRY_OPTION } from "./devhubEscalation.js";
+import { STANDING_KINDS, isStandingKind } from "./standing.js";
 import {
   formatDevhubLink,
   isDevhubLink,
@@ -30,17 +45,17 @@ import {
 } from "./devhubLink.js";
 
 /**
- * Who raised it: a task's member, or the leader (or an outside caller).
- * DevHub raises none: its prompts and alarms are rows of the ledger
- * (`model/standing.ts`).
+ * Who raised it: a task's member, the leader (or an outside caller), or
+ * DevHub. Shown on the board; nothing is decided by it but the way in (a
+ * member's is screened by a leader turn first).
  */
-export type EscalationOrigin = "member" | "leader";
+export type EscalationOrigin = "member" | "leader" | "devhub";
 
 /**
  * The kinds a member chooses from (`escalation new --kind`): permission to
  * go ahead with a step that is hard to undo, something agents cannot do by
  * construction (a credential, a secret, access), a DevHub bug. `done` is
- * `task done`'s, never `escalation new`'s.
+ * `task done`'s, never `escalation new`'s; `observed` is DevHub's.
  */
 export const MEMBER_KINDS = [
   "proceed",
@@ -50,142 +65,182 @@ export const MEMBER_KINDS = [
 
 export type MemberKind = (typeof MEMBER_KINDS)[number];
 
-/**
- * Every kind of escalation: the member's, and `done` (`task done`). All
- * are reports on a task; the board's prompts and DevHub's alarms are rows
- * of the ledger (`model/standing.ts`).
- */
-export const ESCALATION_KINDS = [...MEMBER_KINDS, "done"] as const;
+/** Every kind of escalation (`KIND_CARDS`). */
+export const ESCALATION_KINDS = [...MEMBER_KINDS, "done", "observed"] as const;
 
 export type EscalationKind = (typeof ESCALATION_KINDS)[number];
-
-/**
- * Every kind the person's board shows (`EscalationWire.kind`): an
- * escalation's, and a CLI prompt's row (`permission`, a member's question
- * `member_question`); DevHub's alarm shows as `devhub_bug`.
- */
-export const BOARD_KINDS = [
-  ...ESCALATION_KINDS,
-  "permission",
-  "member_question",
-] as const;
-
-export type BoardKind = (typeof BOARD_KINDS)[number];
 
 export function isMemberKind(kind: string): kind is MemberKind {
   return (MEMBER_KINDS as readonly string[]).includes(kind);
 }
 
-/**
- * Each kind of escalation by who raised it, as its properties differ: a
- * `devhub_bug` is two — a member's report, and the leader's (which
- * overrides).
- */
-export type EscalationRole =
-  | "proceed"
-  | "blocked_by_mechanism"
-  | "done"
-  | "member_bug"
-  | "leader_bug";
-
-/** What raising one does to its task's other pending escalations ("One escalation per task"). */
-export type RaiseEffect =
-  /** Refused while another stands (`--replaces N`). */
-  | "one"
-  /** Withdraws the others, saying so. */
-  | "displaces"
-  /** As `displaces`, and while it is pending a report's raise is refused. */
-  | "overrides";
-
-/** The properties of a role: the one table they are read from. */
-export interface RoleRule {
-  /** The board's buttons, as raised or released; absent: the raiser's own. */
-  readonly options?: readonly string[];
-  /** The button that is its go-ahead (`goesAhead`). */
-  readonly goAhead?: string;
-  /** Raised beside the task's others (`RaiseEffect`). */
-  readonly raise: RaiseEffect;
-  /**
-   * May be raised, and stays, on a task a terminal holds: no answer to it
-   * goes to the terminal (a done report, whose 「完了」 closes the task; a
-   * DevHub bug, DevHub's to act on).
-   */
-  readonly onTerminal?: true;
+export function isEscalationKind(kind: string): kind is EscalationKind {
+  return (ESCALATION_KINDS as readonly string[]).includes(kind);
 }
 
-/** Every role's properties (see `RoleRule`). */
-export const ESCALATION_ROLES: Readonly<Record<EscalationRole, RoleRule>> = {
+/** One thing said in both languages: Japanese for the charter and the texts DevHub injects, English for the skills, `--help` and the spec. */
+export interface Words {
+  readonly ja: string;
+  readonly en: string;
+}
+
+/** What a special button has DevHub do by rule, before the answer goes to the leader. */
+export type SpecialEffect =
+  /** 「完了」: the task is closed at once, with the cleanup. */
+  | "close"
+  /** 「すすめてよい」: the step is recorded (`Task.approvals`), its premise unchanged. */
+  | "approve"
+  /** 「リトライ」: DevHub runs again what it raised it on (a failure, a notice the leader's turns did not settle). */
+  | "retry";
+
+/**
+ * A kind's card ("The kinds"): the one place a kind is read from. A kind
+ * is a label and two facts — whether the hour reviews it, and its special
+ * button; everything else about an escalation is the same for every kind.
+ */
+export interface KindCard {
+  readonly kind: EscalationKind;
+  /** What it asks the person for, in a phrase. */
+  readonly means: Words;
+  /** What falls under it. */
+  readonly examples?: Words;
+  /** Who raises it, in words (the spec's table; nothing branches on it). */
+  readonly raisedBy: string;
+  /**
+   * Withdrawn at the hour (`THE_HOUR_MS`) while unanswered: every kind but
+   * `devhub_bug`, which stands until it is answered.
+   */
+  readonly hour: boolean;
+  /** The board's buttons as raised; absent: the raiser's own, or none. */
+  readonly options?: readonly string[];
+  /** Its special button and what DevHub does on it by rule, first. */
+  readonly special?: {
+    readonly button: string;
+    readonly effect: SpecialEffect;
+    /** What it does, in the spec's words. */
+    readonly does: string;
+  };
+  /** What a member is told besides, raising it (the member's skill). */
+  readonly memberNote?: string;
+}
+
+/** Every kind's card: the one table. */
+export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
   proceed: {
+    kind: "proceed",
+    means: {
+      ja: "取り返しのつかない工程に進んでよいか",
+      en: "permission to go ahead with a step that is hard to undo",
+    },
+    examples: {
+      ja: "レビューの公開・マージ・リリース・削除・他人への連絡",
+      en: "publishing a review, merging, releasing, deleting, writing to someone",
+    },
+    raisedBy:
+      "a member (`escalation new --kind proceed [--step S]`), the leader",
+    hour: true,
     options: ["すすめてよい", "直してほしい"],
-    goAhead: "すすめてよい",
-    raise: "one",
+    special: {
+      button: "すすめてよい",
+      effect: "approve",
+      does: 'records the step (`Task.approvals`), its premise unchanged, which lets the task enter the state that needs it ("Workflows")',
+    },
+    memberNote:
+      'With a workflow, a state marked `approval = "<step>"` (`task show` says which) is entered only with the master\'s 「すすめてよい」 on a `proceed` for that step: `--step <step>` (left out when there is one). Show the evidence (real output, test or CI results, screenshots, the pull request).',
   },
   blocked_by_mechanism: {
+    kind: "blocked_by_mechanism",
+    means: {
+      ja: "エージェントには仕組み上できないこと",
+      en: "something agents cannot do by construction",
+    },
+    examples: {
+      ja: "認証情報・秘密・アクセス",
+      en: "a login, a credential or secret, an OAuth approval, access",
+    },
+    raisedBy: "a member, the leader",
+    hour: true,
     options: ["済ませた", "できない"],
-    raise: "one",
+    memberNote:
+      "Say what is needed, where (which machine, which command) and what goes on once done; never the secret itself.",
+  },
+  devhub_bug: {
+    kind: "devhub_bug",
+    means: {
+      ja: "DevHub の不具合",
+      en: "DevHub misbehaving or lacking what the work needs",
+    },
+    examples: {
+      ja: "DevHub が自分で見つけた失敗、リーダーの 2 回の番で片づかない通知、使えるプロファイルがない",
+      en: "a failure DevHub found in itself, a notice the leader's two turns did not settle, no usable profile",
+    },
+    raisedBy: "a member, the leader (or an outside caller), DevHub",
+    hour: false,
+    special: {
+      button: RETRY_OPTION,
+      effect: "retry",
+      does: "DevHub runs again what failed (a notice's count starts again; held deliveries are started now); offered when DevHub raised it",
+    },
   },
   done: {
+    kind: "done",
+    means: {
+      ja: "作業が終わり、残りがない",
+      en: "the work is finished, nothing left",
+    },
+    raisedBy: "`task done` (never `escalation new`)",
+    hour: true,
     options: ["完了", "直してほしい"],
-    goAhead: "完了",
-    raise: "displaces",
-    onTerminal: true,
+    special: {
+      button: "完了",
+      effect: "close",
+      does: 'the task is closed at once, by rule, with the cleanup ("Completion")',
+    },
   },
-  member_bug: { raise: "one", onTerminal: true },
-  leader_bug: { raise: "overrides", onTerminal: true },
+  observed: {
+    kind: "observed",
+    means: {
+      ja: "DevHub が見ていて、マスターにしか決められないこと",
+      en: "something DevHub sees that only the person can settle",
+    },
+    examples: {
+      ja: "メンバーの CLI の権限の確認・質問、黙ったメンバー、読めないカード",
+      en: "a member's CLI on a permission prompt or a question, a silent member, cards DevHub cannot read",
+    },
+    raisedBy: "DevHub; the leader (`agent forward`)",
+    hour: true,
+  },
 };
 
-/** The role of `one`: its kind, a `devhub_bug` told apart by who raised it. */
-export function roleOf(one: {
-  readonly kind: EscalationKind;
-  readonly origin: EscalationOrigin;
-}): EscalationRole {
-  if (one.kind !== "devhub_bug") return one.kind;
-  return one.origin === "leader" ? "leader_bug" : "member_bug";
-}
-
-/** `one`'s properties (`ESCALATION_ROLES`). */
-export function roleRule(one: {
-  readonly kind: EscalationKind;
-  readonly origin: EscalationOrigin;
-}): RoleRule {
-  return ESCALATION_ROLES[roleOf(one)];
-}
-
 /**
- * An escalation that may be raised, and stays open, on a task a terminal
- * holds (`RoleRule.onTerminal`): no answer to it goes to the terminal.
- * Any other waits on an answer no terminal gets.
- */
-export function stillRaisable(one: {
-  readonly kind: EscalationKind;
-  readonly origin: EscalationOrigin;
-}): boolean {
-  return roleRule(one).onTerminal === true;
-}
-
-/**
- * "The hour" (`docs/orchestrator.md`): a report open this long, counted from
- * its raise (`createdAt`), is withdrawn by DevHub and its raiser told to
- * look again — what it asks the person ("may I contact X?", "may I merge Y
- * first?") is most often settled outside DevHub within it, which DevHub
- * cannot see. An alarm of a failure (`KindRule.failure`: no condition
- * DevHub can read again) goes at the same hour; prompts and the alarms of
- * a condition stand while their condition does.
+ * The hour (`docs/orchestrator.md`, "The hour"): an escalation of a kind
+ * the hour reviews (`KindCard.hour`), open this long of the orchestrator's
+ * time from its raise (`createdAt`), is withdrawn by DevHub — what it asks
+ * the person ("may I contact X?", "may I merge Y first?") is most often
+ * settled outside DevHub within it, which DevHub cannot see. Whoever
+ * raised it raises it again if it still needs the person.
  */
 export const THE_HOUR_MS = 60 * 60_000;
 
 /** The board's buttons of a `proceed`: go ahead, or redo. */
-export const PROCEED_OPTIONS = ESCALATION_ROLES.proceed.options!;
+export const PROCEED_OPTIONS = KIND_CARDS.proceed.options!;
 /** The board's buttons of a `blocked_by_mechanism`. */
-export const BLOCKED_OPTIONS = ESCALATION_ROLES.blocked_by_mechanism.options!;
+export const BLOCKED_OPTIONS = KIND_CARDS.blocked_by_mechanism.options!;
 /** The board's buttons of a `done`: close it, or redo. */
-export const DONE_OPTIONS = ESCALATION_ROLES.done.options!;
+export const DONE_OPTIONS = KIND_CARDS.done.options!;
 /** A `proceed`'s go-ahead. */
-export const PROCEED_YES = ESCALATION_ROLES.proceed.goAhead!;
+export const PROCEED_YES = KIND_CARDS.proceed.special!.button;
 /** A `done`'s 「完了」: the task closed at once. */
-export const DONE_YES = ESCALATION_ROLES.done.goAhead!;
+export const DONE_YES = KIND_CARDS.done.special!.button;
+/** An agent's DevHub bug that asks for an update: its one button. */
+export { REQUEST_UPDATED, RETRY_OPTION };
 
-export type EscalationState = "screening" | "open" | "answered" | "withdrawn";
+export type EscalationState =
+  | "draft"
+  | "screening"
+  | "open"
+  | "answered"
+  | "withdrawn";
 
 /** What "yes" means: the recommendation, safe to carry out on its own. */
 export interface Recommendation {
@@ -229,10 +284,10 @@ export interface EscalationAnswer {
   /** What DevHub carried out of it itself (its action), in words. */
   readonly executed?: string;
   /**
-   * Answered by DevHub's handler (or the router) on the person's behalf, not
+   * Answered by DevHub's leader turn (or the router) on the person's behalf, not
    * by the person (`escalation answer`): who, why, and the decision or
    * earlier answer it rests on. Never an irreversible one, a review accepted
-   * as complete, a request for a secret or a DevHub bug (`handlerAnswerRefusal`); the person can see
+   * as complete, a request for a secret or a DevHub bug (`leaderTurnAnswerRefusal`); the person can see
    * it and reverse it.
    */
   readonly by?: EscalationAnsweredBy;
@@ -251,10 +306,15 @@ export interface EscalationAnsweredBy {
 }
 
 export interface Escalation {
-  /** A small number, shown as `#12`; unique per profile, never reused. */
+  /** A small number, shown as `!12`; unique per profile, never reused. */
   readonly id: number;
-  /** The task it is about. */
-  readonly taskId: number;
+  /**
+   * The task it is about; absent: about no task (DevHub itself — no usable
+   * profile, cards it cannot read — or an agent on no task). The task may
+   * have closed or gone since: the escalation stands until its hour (or
+   * its answer) all the same.
+   */
+  readonly taskId?: number;
   readonly title: string;
   readonly question: EscalationQuestion;
   /** Issues, pull requests, documents: `https://` or `devhub:` links. */
@@ -263,34 +323,37 @@ export interface Escalation {
   readonly linkLabels?: Readonly<Record<string, string>>;
   readonly createdAt: number;
   readonly answer?: EscalationAnswer;
-  /** Taken back by the orchestrator: when, and why. */
+  /** Taken back: when, and why. */
   readonly withdrawn?: {
     readonly at: number;
     readonly note?: string;
-    /** An answer arrived on a premise that had moved: how it moved. */
-    readonly stale?: readonly string[];
   };
   /** What "yes" means: the raiser's recommendation. */
   readonly recommendation?: Recommendation;
-  /** A `proceed`'s premise, taken at release. */
+  /**
+   * A `proceed`'s premise, taken at release: read when 「すすめてよい」
+   * arrives, which records the step only if it holds. It ends nothing.
+   */
   readonly premise?: EscalationPremise;
-  /** Who raised it: a member, the leader (or an outside caller). */
+  /** Who raised it (shown; see `EscalationOrigin`). */
   readonly origin: EscalationOrigin;
-  /** What it is: the member's choice, or `task done`'s. */
+  /** Its kind (`KIND_CARDS`). */
   readonly kind: EscalationKind;
   /**
-   * Raised by a member (or a CLI's question) and not yet on the person's
-   * board: a leader turn screens it (`escalation screen`, `agent
-   * answer` / `forward`). `by`: the agent that raised it.
+   * The task's draft: raised by an agent (`escalation new`, `task done`)
+   * whose turn has not stopped yet — not shown, its raiser amending it
+   * (`escalation edit`). The first pass that finds its raiser stopped (`by`
+   * idle or gone; none: an outside caller, at once) and the task's
+   * escalation slot empty makes it the task's escalation (`promoteDraft`).
+   */
+  readonly draft?: { readonly by?: string };
+  /**
+   * Raised by a member and not yet on the person's board: a leader turn
+   * screens it (`escalation screen`). `by`: the agent that raised it.
    */
   readonly screening?: { readonly by: string };
   /** A `proceed`'s workflow step (`--step`): a state's `approval`. */
   readonly step?: string;
-  /**
-   * The task's workflow state when it was raised: a reading of another
-   * withdraws it (the task moved: "One escalation per task").
-   */
-  readonly workflowState?: string;
   /** The leader's screening turn released it to the person (`escalation screen … release`). */
   readonly screened?: {
     readonly at: number;
@@ -298,13 +361,96 @@ export interface Escalation {
     readonly reason: string;
   };
   /**
-   * The agent the question is from and the answer goes to: one of the
-   * task's (`escalation new --agent`). Its pill is the one the question
-   * shows. Absent: the task had no agent when it was asked.
+   * The agent it is from (or about, DevHub's): one of the task's
+   * (`escalation new --agent`). Its pill is the one it shows.
    */
   readonly agentId?: string;
   /** What it was raised in (`EscalationCause`): recorded by DevHub. */
   readonly cause?: EscalationCause;
+  /**
+   * DevHub's: the condition (or failure) it raised it on — what keeps it
+   * from raising the same one again while it is open (`standsFor`).
+   */
+  readonly condition?: EscalationCondition;
+}
+
+/**
+ * What DevHub raised an escalation on (`Escalation.condition`): its rule's
+ * condition — subject, kind and marks, as the ledger keys one — or a
+ * failure (kind `devhub_bug`, marked `<what failed> <subject>`).
+ */
+export interface EscalationCondition {
+  readonly subject: string;
+  readonly kind: string;
+  readonly marks: string;
+}
+
+/**
+ * The marks of a managed agent's permission prompt DevHub raises
+ * (`permission`, docs/orchestrator.md, "Escalations"): one per prompt —
+ * what `agent answer` checks the person answered before the leader passes
+ * their answer to the CLI.
+ */
+export function permissionRule(agentId: string, request: string): string {
+  return `agent=${agentId} request=${request}`;
+}
+
+/** The same condition: one subject, kind and marks. */
+export function sameEscalationCondition(
+  a: EscalationCondition,
+  b: EscalationCondition,
+): boolean {
+  return a.subject === b.subject && a.kind === b.kind && a.marks === b.marks;
+}
+
+/** Whether `one` was raised by DevHub on `condition`. */
+export function raisedOn(
+  one: Escalation,
+  condition: EscalationCondition,
+): boolean {
+  return (
+    one.condition !== undefined &&
+    sameEscalationCondition(one.condition, condition)
+  );
+}
+
+/** Whether pending `one` stands for `condition`: DevHub raised it on it. */
+export function standsFor(
+  one: Escalation,
+  condition: EscalationCondition,
+): boolean {
+  return isPending(one) && raisedOn(one, condition);
+}
+
+/**
+ * Whether `condition` is a row of the ledger turned to the person: a
+ * notice to the leader its turns did not settle (`then: "devhub_bug"`), or
+ * a member's question no leader turn answered (`then: "forward"`). It is
+ * that row said, never a fact the row's own condition reads (the
+ * service's `#escalated` with `turned` false).
+ */
+export function fromLedger(condition: EscalationCondition): boolean {
+  return isStandingKind(condition.kind);
+}
+
+/**
+ * Whether 「リトライ」 has something to run again for `condition`: a
+ * failure (`devhub_bug`: the rule that found it tries again), a notice
+ * to the leader its turns did not settle (counted afresh for the leader),
+ * or deliveries held for no usable profile (`no_profile`: started now).
+ */
+export function retryable(condition: EscalationCondition): boolean {
+  return (
+    condition.kind === "devhub_bug" ||
+    condition.kind === "no_profile" ||
+    (isStandingKind(condition.kind) &&
+      STANDING_KINDS[condition.kind].then === "devhub_bug")
+  );
+}
+
+/** Whether 「リトライ」 is offered on `one`: its condition is `retryable`. */
+export function offersRetry(one: Escalation): boolean {
+  return one.condition !== undefined && retryable(one.condition);
 }
 
 /**
@@ -383,11 +529,15 @@ function refuse(message: string): never {
 export function escalationState(escalation: Escalation): EscalationState {
   if (escalation.answer !== undefined) return "answered";
   if (escalation.withdrawn !== undefined) return "withdrawn";
+  if (escalation.draft !== undefined) return "draft";
   if (escalation.screening !== undefined) return "screening";
   return "open";
 }
 
-/** Not closed: open on the board, or waiting for the leader's screening. */
+/**
+ * The task's escalation (its one slot): open on the board, or waiting for
+ * the leader's screening. Not a draft (`isDraft`), not closed.
+ */
 export function isPending(escalation: Escalation): boolean {
   const state = escalationState(escalation);
   return state === "open" || state === "screening";
@@ -407,13 +557,13 @@ export function isPending(escalation: Escalation): boolean {
  * withdrawn ones never count. Never `isOpen` (on the board for the person:
  * what 回答待ち reads).
  */
-export function standsOnTask(escalation: Escalation): boolean {
-  return isPending(escalation);
+export function escalatedOn(escalations: readonly Escalation[]): boolean {
+  return escalations.some(isPending);
 }
 
-/** Whether any of a task's escalations stands (`standsOnTask`). */
-export function escalatedOn(escalations: readonly Escalation[]): boolean {
-  return escalations.some(standsOnTask);
+/** The task's draft (`Escalation.draft`): not shown, not closed. */
+export function isDraft(escalation: Escalation): boolean {
+  return escalationState(escalation) === "draft";
 }
 
 export function isOpen(escalation: Escalation): boolean {
@@ -542,7 +692,8 @@ export function checkLinks(
 // --- what can happen to one ---------------------------------------------------
 
 export interface NewEscalation {
-  readonly taskId: number;
+  /** The task it is about; absent: about no task (DevHub's). */
+  readonly taskId?: number;
   readonly title: string;
   readonly markdown: string;
   readonly options?: readonly string[];
@@ -556,14 +707,20 @@ export interface NewEscalation {
   readonly kind: EscalationKind;
   /** A `proceed`'s step (a state's `approval`). */
   readonly step?: string;
-  /** The task's workflow state now (`Escalation.workflowState`). */
-  readonly workflowState?: string;
   /** The contact agent (`--agent`): one of the task's. */
   readonly agentId?: string;
   /** What it was raised in, as DevHub found it. */
   readonly cause?: EscalationCause;
   /** A member's: held for the leader's screening (`Escalation.screening`). */
   readonly screeningBy?: string;
+  /**
+   * An agent's (`escalation new`, `task done`): the task's draft until its
+   * raiser stops (`Escalation.draft`); `by` the raiser, absent for an
+   * outside caller.
+   */
+  readonly draft?: { readonly by?: string };
+  /** DevHub's: what it raised it on (`Escalation.condition`). */
+  readonly condition?: EscalationCondition;
 }
 
 /** A recommendation, checked: refused when it is not one. */
@@ -621,7 +778,7 @@ export function createEscalation(
       : checkRecommendation(request.recommendation, options);
   return {
     id,
-    taskId: request.taskId,
+    ...(request.taskId === undefined ? {} : { taskId: request.taskId }),
     title: checkTitle(request.title),
     question: {
       markdown: checkMarkdown(request.markdown),
@@ -634,14 +791,15 @@ export function createEscalation(
     origin: request.origin,
     kind: request.kind,
     ...(request.step === undefined ? {} : { step: request.step }),
-    ...(request.workflowState === undefined
-      ? {}
-      : { workflowState: request.workflowState }),
     ...(request.agentId === undefined ? {} : { agentId: request.agentId }),
     ...(request.cause === undefined ? {} : { cause: request.cause }),
     ...(request.screeningBy === undefined
       ? {}
       : { screening: { by: request.screeningBy } }),
+    ...(request.condition === undefined
+      ? {}
+      : { condition: request.condition }),
+    ...(request.draft === undefined ? {} : { draft: request.draft }),
   };
 }
 
@@ -735,9 +893,8 @@ export function withdrawEscalation(
   escalation: Escalation,
   note: string | undefined,
   now: number,
-  stale?: readonly string[],
 ): Escalation {
-  if (!isPending(escalation))
+  if (!isPending(escalation) && !isDraft(escalation))
     refuse(
       `!${String(escalation.id)} is ${escalationState(escalation)} already.`,
     );
@@ -745,14 +902,14 @@ export function withdrawEscalation(
   // Withdrawn, it waits for no screening: its state is what it holds, and
   // one left `screening` was screened again on every pass (sent back, or
   // withdrawn at its hour, it was sent to the leader for ever).
-  const { screening: _screening, ...rest } = escalation;
+  const { screening: _screening, draft: _draft, ...rest } = escalation;
   void _screening;
+  void _draft;
   return {
     ...rest,
     withdrawn: {
       at: now,
       ...(checked === undefined ? {} : { note: checked }),
-      ...(stale === undefined || stale.length === 0 ? {} : { stale }),
     },
   };
 }
@@ -793,7 +950,8 @@ export function labelsFrom(
 
 /**
  * One escalation read back from the file; refused when it does not read.
- * One from before the kinds is migrated once (`kindOf`).
+ * One from before the kinds was converted with the file's version 6
+ * (`migrateTasksV5`): every one here has its origin and kind.
  */
 export function escalationFrom(value: unknown, where: string): Escalation {
   if (!isRecord(value)) refuse(`${where} is not an escalation.`);
@@ -801,18 +959,30 @@ export function escalationFrom(value: unknown, where: string): Escalation {
   if (typeof id !== "number" || !Number.isInteger(id) || id < 1)
     refuse(`${where}'s id is not a positive whole number.`);
   const taskId = value["taskId"];
-  if (typeof taskId !== "number" || !Number.isInteger(taskId) || taskId < 1)
-    refuse(`${where} belongs to no task.`);
+  if (
+    taskId !== undefined &&
+    (typeof taskId !== "number" || !Number.isInteger(taskId) || taskId < 1)
+  )
+    refuse(`${where}'s task is not a positive whole number.`);
+  for (const gone of [
+    "workflowState",
+    "subject",
+    "repeats",
+    "prompt",
+    "rule",
+    "addenda",
+  ])
+    if (value[gone] !== undefined)
+      refuse(
+        `${where} has \`${gone}\`, which no escalation of this version has (a file of an older DevHub is converted when it is read).`,
+      );
   if (typeof value["title"] !== "string") refuse(`${where} has no title.`);
   const question = value["question"];
   if (!isRecord(question) || typeof question["markdown"] !== "string")
     refuse(`${where} has no question.`);
-  const read = kindOf(value);
-  const proceed = read.kind === "proceed";
+  const read = kindOf(value, where);
   const options = checkOptions(
-    strings(question["options"], `${where}'s options`).map((one) =>
-      proceed ? proceedOption(one) : one,
-    ),
+    strings(question["options"], `${where}'s options`),
   );
   const answer = value["answer"];
   if (answer !== undefined && !isRecord(answer))
@@ -822,7 +992,7 @@ export function escalationFrom(value: unknown, where: string): Escalation {
     refuse(`${where}'s withdrawal is not a record.`);
   return {
     id,
-    taskId,
+    ...(taskId === undefined ? {} : { taskId }),
     title: checkTitle(value["title"]),
     question: {
       markdown: checkMarkdown(question["markdown"]),
@@ -856,16 +1026,6 @@ export function escalationFrom(value: unknown, where: string): Escalation {
             ...answeredByFrom(answer["by"]),
           },
         }),
-    ...(read.withdraw !== undefined &&
-    answer === undefined &&
-    withdrawn === undefined
-      ? {
-          withdrawn: {
-            at: finiteTime(value["createdAt"], `${where}'s creation`),
-            note: read.withdraw,
-          },
-        }
-      : {}),
     ...(withdrawn === undefined || answer !== undefined
       ? {}
       : {
@@ -875,19 +1035,39 @@ export function escalationFrom(value: unknown, where: string): Escalation {
             withdrawn["note"] !== ""
               ? { note: withdrawn["note"] }
               : {}),
-            ...(Array.isArray(withdrawn["stale"])
-              ? {
-                  stale: withdrawn["stale"].filter(
-                    (one): one is string => typeof one === "string",
-                  ),
-                }
-              : {}),
           },
         }),
-    ...ruleFieldsFrom(value, read.kind, read.withdraw !== undefined),
+    ...ruleFieldsFrom(value),
     origin: read.origin,
     kind: read.kind,
+    ...conditionFieldsFrom(value, where),
   };
+}
+
+/** A stored condition (`Escalation.condition`); refused when it does not read. */
+function conditionFrom(value: unknown, where: string): EscalationCondition {
+  if (
+    !isRecord(value) ||
+    typeof value["subject"] !== "string" ||
+    typeof value["kind"] !== "string" ||
+    typeof value["marks"] !== "string"
+  )
+    refuse(`${where}'s condition is not a subject, a kind and marks.`);
+  return {
+    subject: value["subject"],
+    kind: value["kind"],
+    marks: value["marks"],
+  };
+}
+
+/** The condition, read back; refused when it does not read. */
+function conditionFieldsFrom(
+  value: Record<string, unknown>,
+  where: string,
+): Pick<Escalation, "condition"> {
+  return value["condition"] === undefined
+    ? {}
+    : { condition: conditionFrom(value["condition"], where) };
 }
 
 function textList(value: unknown): string[] {
@@ -896,97 +1076,36 @@ function textList(value: unknown): string[] {
     : [];
 }
 
-/**
- * The class a report was released as before the kinds (or a mark from
- * before the class: `review`, `secret`, a DevHub request's title).
- */
-function oldClassOf(value: Record<string, unknown>): string | undefined {
-  if (typeof value["class"] === "string") return value["class"];
-  if (value["review"] === true) return "approval";
-  if (value["secret"] === true) return "secret";
-  // A DevHub request from before its class: its title said it.
-  if (
-    typeof value["title"] === "string" &&
-    value["title"].trim().startsWith(OLD_REQUEST_PREFIX) &&
-    value["byDevhub"] !== true &&
-    !isRecord(value["screening"]) &&
-    !isRecord(value["screened"])
-  )
-    return "devhub_request";
-  return undefined;
-}
-
-/** The title a DevHub request was raised with before the kinds. */
-const OLD_REQUEST_PREFIX = "DevHub への要望:";
-
-/** An old approval's 承認 (and its 完了 before that), as 「すすめてよい」 now. */
-function proceedOption(option: string): string {
-  return option === "承認" || option === "完了" ? PROCEED_YES : option;
-}
-
-/** The note a stored escalation is withdrawn with on load (`kindOf`). */
-export const KINDS_CHANGED_NOTE =
-  "エスカレーションの種類が変わったので取り下げ: 種類を選んで上げ直す (escalation reraise N --kind proceed|blocked_by_mechanism|devhub_bug)";
-
-/** What a stored escalation is now, read once (`escalationFrom`). */
+/** What a stored escalation is (`escalationFrom`). */
 interface ReadKind {
   readonly origin: EscalationOrigin;
   readonly kind: EscalationKind;
-  /** Migrated closed: withdrawn on load, with this note. */
-  readonly withdraw?: string;
 }
 
 /**
- * A stored escalation's kind and origin. One from before the kinds is
- * migrated once: an approval is a `proceed`, a secret
- * `blocked_by_mechanism`, a DevHub request `devhub_bug`; a question, a
- * report still waiting for screening and one sent back are withdrawn
- * (`KINDS_CHANGED_NOTE`: raised again with a kind). DevHub's own (its
- * prompts and alarms, `origin: "devhub"` or a `rule`) became rows of the
- * ledger with version 4 (`migrateTasksV3`): one here does not read, nor
- * does a kind this DevHub does not know.
+ * A stored escalation's origin and kind, both as this DevHub knows them;
+ * refused otherwise. What the board held apart before version 7 (the
+ * ledger's rows to the person) became escalations with it
+ * (`migrateTasksV6`).
  */
-function kindOf(value: Record<string, unknown>): ReadKind {
+function kindOf(value: Record<string, unknown>, where: string): ReadKind {
   const origin = value["origin"];
-  if (origin !== undefined && origin !== "member" && origin !== "leader")
-    refuse(`an escalation's origin ${JSON.stringify(origin)} is not one.`);
+  if (origin !== "member" && origin !== "leader" && origin !== "devhub")
+    refuse(
+      `${where}'s origin ${JSON.stringify(origin)} is not one (member, leader, devhub).`,
+    );
   const kind = value["kind"];
-  if (origin !== undefined && kind !== undefined) {
-    if (typeof kind !== "string") refuse("an escalation's kind is not text.");
-    if (!(ESCALATION_KINDS as readonly string[]).includes(kind))
-      refuse(`an escalation's kind ${JSON.stringify(kind)} is not one.`);
-    return { origin, kind: kind as EscalationKind };
-  }
-  // A report, or a DevHub request: by the class it was released as.
-  const sentBack = isRecord(value["returned"]);
-  const was = oldClassOf(value);
-  const by: EscalationOrigin =
-    origin ??
-    (was === "devhub_request" &&
-    !isRecord(value["screened"]) &&
-    !isRecord(value["screening"])
-      ? "leader"
-      : "member");
-  switch (was) {
-    case "approval":
-      return sentBack
-        ? { origin: by, kind: "proceed", withdraw: KINDS_CHANGED_NOTE }
-        : { origin: by, kind: "proceed" };
-    case "secret":
-      return { origin: by, kind: "blocked_by_mechanism" };
-    case "devhub_request":
-      return { origin: by, kind: "devhub_bug" };
-    default:
-      // A question, or a report with no class yet: not one of the kinds.
-      return { origin: by, kind: "proceed", withdraw: KINDS_CHANGED_NOTE };
-  }
+  if (
+    typeof kind !== "string" ||
+    !(ESCALATION_KINDS as readonly string[]).includes(kind)
+  )
+    refuse(`${where}'s kind ${JSON.stringify(kind)} is not one.`);
+  return { origin, kind: kind as EscalationKind };
 }
 
 /** The recommendation, premise and the rule's fields, read back. */
 function ruleFieldsFrom(
   value: Record<string, unknown>,
-  kind: EscalationKind,
-  withdrawn: boolean,
 ): Partial<
   Pick<
     Escalation,
@@ -995,9 +1114,9 @@ function ruleFieldsFrom(
     | "agentId"
     | "cause"
     | "screening"
+    | "draft"
     | "screened"
     | "step"
-    | "workflowState"
   >
 > {
   const recommendation = value["recommendation"];
@@ -1008,12 +1127,7 @@ function ruleFieldsFrom(
           recommendation: {
             text: recommendation["text"],
             ...(typeof recommendation["option"] === "string"
-              ? {
-                  option:
-                    kind === "proceed"
-                      ? proceedOption(recommendation["option"])
-                      : recommendation["option"],
-                }
+              ? { option: recommendation["option"] }
               : {}),
             reversible: recommendation["reversible"] === true,
             ...(typeof recommendation["undo"] === "string"
@@ -1044,17 +1158,20 @@ function ruleFieldsFrom(
           },
         }
       : {}),
-    ...(!withdrawn &&
-    isRecord(value["screening"]) &&
+    ...(isRecord(value["screening"]) &&
     typeof value["screening"]["by"] === "string"
       ? { screening: { by: value["screening"]["by"] } }
       : {}),
+    ...(isRecord(value["draft"])
+      ? {
+          draft:
+            typeof value["draft"]["by"] === "string"
+              ? { by: value["draft"]["by"] }
+              : {},
+        }
+      : {}),
     ...(typeof value["step"] === "string" && value["step"] !== ""
       ? { step: value["step"] }
-      : {}),
-    ...(typeof value["workflowState"] === "string" &&
-    value["workflowState"] !== ""
-      ? { workflowState: value["workflowState"] }
       : {}),
     ...(isRecord(value["screened"]) &&
     typeof value["screened"]["at"] === "number" &&
@@ -1122,23 +1239,30 @@ function answeredByFrom(value: unknown): { by?: EscalationAnsweredBy } {
 }
 
 /**
- * The board's buttons of `kind`, as raised or released: a `proceed`'s, a
- * `blocked_by_mechanism`'s, a `done`'s; undefined: the raiser's own (a
- * DevHub bug's).
+ * The board's buttons of `kind`, as raised or released (`KindCard.options`);
+ * undefined: the raiser's own (a DevHub bug's, an observation's).
  */
 export function kindOptions(
   kind: EscalationKind,
 ): readonly string[] | undefined {
-  return kind === "devhub_bug" ? undefined : ESCALATION_ROLES[kind].options;
+  return KIND_CARDS[kind].options;
 }
 
 /**
- * Whether answering `escalation` with `markdown` is its go-ahead:
- * 「すすめてよい」 on a `proceed`, 「完了」 on a `done`. Any other kind: never.
+ * The special button `escalation`'s answer `markdown` presses
+ * (`KindCard.special`): 「すすめてよい」 on a `proceed`, 「完了」 on a
+ * `done`, 「リトライ」 on one that offers it (`offersRetry`); undefined:
+ * none — the answer is words (and a quick reply) for the leader.
  */
-export function goesAhead(escalation: Escalation, markdown: string): boolean {
-  const yes = roleRule(escalation).goAhead;
-  return yes !== undefined && markdown.trim() === yes;
+export function specialOf(
+  escalation: Escalation,
+  markdown: string,
+): SpecialEffect | undefined {
+  const said = markdown.trim();
+  const special = KIND_CARDS[escalation.kind].special;
+  if (special !== undefined && special.effect !== "retry")
+    return said === special.button ? special.effect : undefined;
+  return said === RETRY_OPTION && offersRetry(escalation) ? "retry" : undefined;
 }
 
 /**
@@ -1148,7 +1272,7 @@ export function goesAhead(escalation: Escalation, markdown: string): boolean {
  * leader's"): the leader answers what waits for its screening, and nothing
  * on the board.
  */
-export function handlerAnswerRefusal(
+export function leaderTurnAnswerRefusal(
   escalation: Escalation,
 ): string | undefined {
   const id = `!${String(escalation.id)}`;

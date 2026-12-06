@@ -8,7 +8,7 @@
  *
  * The write goes through the place's `exec` alone — `sh`, the bytes on
  * stdin, a staging directory and a rename — so it is the same on a host
- * (`ssh`) and in a container (`docker exec`, CW2): no `kind` is asked.
+ * (`ssh`) and in a container (`docker exec`): no `kind` is asked.
  */
 
 import { createHash } from "node:crypto";

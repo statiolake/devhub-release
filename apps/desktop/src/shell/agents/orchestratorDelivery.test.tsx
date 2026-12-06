@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 
 /**
- * The mode control (full · saving · off), and its hover card: what the next delivery would send now,
- * as main composed it — the person's words, each its own message, the
- * batch, and when it goes — or that there is nothing to send.
+ * The mode control (full · saving · off), and its hover card: why the mode
+ * is as it is (saving by itself, the nightly switch). Nothing waits to be
+ * delivered, so there is no delivery to show and no pending count.
  */
 
 import "@testing-library/jest-dom/vitest";
@@ -13,7 +13,6 @@ import {
   fireEvent,
   render,
   screen,
-  within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppSnapshot } from "../../ipc/appShell";
@@ -72,86 +71,32 @@ function events(): HTMLElement {
 
 function card(): HTMLElement {
   fireEvent.mouseEnter(events().parentElement!);
-  return screen.getByRole("dialog", { name: "Next delivery" });
+  return screen.getByRole("dialog", { name: "Orchestrator mode" });
 }
 
 describe("the mode control's card", () => {
-  it("shows each line as a delivery of its own, monospace, and when", () => {
-    mount({
-      held: 2,
-      nextDelivery: {
-        human: [],
-        messages: [
-          "/make-progress [timer.elapsed] t",
-          "/make-progress [needs_action] issue=acme/app#1 — no_agent",
-        ],
-        lines: 2,
-        more: 0,
-        when: { kind: "now" },
-      },
-    });
-    const box = card();
-    expect(box).toHaveTextContent("Next delivery: now");
-    expect(box).toHaveTextContent("Event 1 of 2, a delivery of its own");
-    expect(box).toHaveTextContent("Event 2 of 2, a delivery of its own");
-    const text = within(box).getByText(/timer\.elapsed/u);
-    expect(text.tagName).toBe("PRE");
-    expect(text.textContent).toBe("/make-progress [timer.elapsed] t");
-  });
-
-  it("shows the person's words each as its own message, paused", () => {
-    mount({
-      paused: true,
-      held: 1,
-      nextDelivery: {
-        human: ["!1 「はい」", "!2 「いいえ」"],
-        messages: [],
-        lines: 0,
-        more: 0,
-        when: { kind: "paused" },
-      },
-    });
-    const box = card();
-    expect(box).toHaveTextContent(
-      "off: sent when the mode is turned to full or saving",
-    );
-    expect(box).toHaveTextContent("message 1 of 2");
-    expect(box).toHaveTextContent("message 2 of 2");
-    expect(box.querySelectorAll("pre")).toHaveLength(2);
-    expect(box).not.toHaveTextContent("a delivery of its own");
-  });
-
-  it("says when there is nothing to send, and opens from the pending count too", () => {
-    mount({ nextDelivery: { human: [], messages: [], lines: 0, more: 0 } });
-    expect(card()).toHaveTextContent("Nothing to send");
-    cleanup();
-    mount({
-      held: 1,
-      nextDelivery: {
-        human: [],
-        messages: ["x"],
-        lines: 1,
-        more: 3,
-        when: { kind: "now" },
-      },
-    });
-    fireEvent.focus(screen.getByText("1 pending"));
-    const box = screen.getByRole("dialog", { name: "Next delivery" });
-    expect(box).toHaveTextContent("Next delivery: now");
-    expect(box).toHaveTextContent(
-      "Event 1 of 1, a delivery of its own (3 more wait)",
-    );
+  it("has no delivery to show and no pending count, in every mode: there is no queue", () => {
+    for (const mode of ["full", "saving", "off"] as const) {
+      mount({ mode, paused: mode === "off" });
+      fireEvent.mouseEnter(events().parentElement!);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.queryByText(/pending/u)).toBeNull();
+      expect(screen.queryByText(/Next delivery/u)).toBeNull();
+      cleanup();
+    }
   });
 
   it("closes a moment after the pointer leaves, and chooses a mode", () => {
     vi.useFakeTimers();
-    mount({ nextDelivery: { human: [], messages: [], lines: 0, more: 0 } });
+    mount({ mode: "full", autoOff: { nextAt: Date.now() + 60_000 } });
     card();
     fireEvent.mouseLeave(events().parentElement!);
     act(() => {
       vi.advanceTimersByTime(GITHUB_CARD_LINGER_MS);
     });
-    expect(screen.queryByRole("dialog", { name: "Next delivery" })).toBeNull();
+    expect(
+      screen.queryByRole("dialog", { name: "Orchestrator mode" }),
+    ).toBeNull();
     fireEvent.click(screen.getByRole("radio", { name: "Saving" }));
     expect(setOrchestratorMode).toHaveBeenCalledWith("saving");
   });
@@ -205,7 +150,6 @@ describe("the mode control", () => {
         threshold: 80,
         resetsAt,
       },
-      nextDelivery: { human: [], messages: [], lines: 0, more: 0 },
     });
     expect(screen.getByText("auto")).toBeInTheDocument();
     expect(card()).toHaveTextContent(
@@ -221,7 +165,6 @@ describe("the mode control", () => {
     mount({
       mode: "full",
       autoOff: { nextAt: at },
-      nextDelivery: { human: [], messages: [], lines: 0, more: 0 },
     });
     expect(screen.queryByText(/に自動で Off/u)).toBeNull();
     expect(card()).toHaveTextContent(

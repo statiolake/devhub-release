@@ -1,6 +1,6 @@
 /**
  * `choose-tree` (`prefix w`, `prefix s`, `find-window`) and `display-panes`
- * for a control client (phase 3, `docs/terminal-mode.md`). tmux draws both
+ * for a control client (`docs/terminal-mode.md`). tmux draws both
  * into the client (a mode in the pane, an overlay) and a control client
  * gets neither, so DevHub draws them: a picker with the tree on the left,
  * the chosen item's pane on the right, and type-to-filter; pane numbers

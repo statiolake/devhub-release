@@ -1,5 +1,5 @@
 /**
- * LS10: insert mode's completion keys over the menu port, `'autocomplete'`
+ * Insert mode's completion keys over the menu port, `'autocomplete'`
  * and trigger characters, and the accepted text in the insert log.
  */
 

@@ -1,5 +1,5 @@
 /**
- * `command-prompt` and `confirm-before` for a control client (phase 3,
+ * `command-prompt` and `confirm-before` for a control client (
  * `docs/terminal-mode.md`). tmux keeps a prompt's state on the client and
  * draws it in the client's status line; a control client has no status
  * line, and tmux says nothing about the prompt's buffer to it. So the prompt

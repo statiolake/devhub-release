@@ -1,5 +1,5 @@
 /**
- * A `ui` part's bundle made a module its Worker imports (XT4): the
+ * A `ui` part's bundle made a module its Worker imports: the
  * `@devhub/api` specifiers rewritten, CommonJS wrapped. Imported here from
  * `data:` URLs, as the Worker imports from `blob:` ones.
  */
