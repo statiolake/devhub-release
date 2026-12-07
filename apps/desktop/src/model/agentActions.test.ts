@@ -18,7 +18,6 @@ import {
   renderAgentAction,
   smartButtonTriggers,
   smartButtonValues,
-  triggerOf,
   type SmartButtonRepository,
 } from "./agentActions.js";
 
@@ -51,16 +50,6 @@ describe("the actions DevHub ships", () => {
       "fix_ci",
       "send_ok",
     ]);
-  });
-
-  it("says what fires each of them, and calls anything else an Issue action", () => {
-    // The extension point: an id DevHub has never heard of is wording somebody
-    // wrote for the Issue flow, which is the one trigger that has a picker.
-    expect(triggerOf("issue_assignment")).toBe("issue");
-    expect(triggerOf("commit_changes")).toBe("commit");
-    expect(triggerOf("push_commits")).toBe("push");
-    expect(triggerOf("open_pull_request")).toBe("pull_request");
-    expect(triggerOf("review_it_instead")).toBe("issue");
   });
 
   it("ships exactly one action per trigger", () => {

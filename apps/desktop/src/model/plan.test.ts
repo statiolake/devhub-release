@@ -125,7 +125,7 @@ describe("waiting is derived", () => {
   });
 });
 
-describe("deadlines: weights, the backward pass, unplaced", () => {
+describe("deadlines: weights, the backward pass, optional deadlines", () => {
   it("weighs tasks by estimate (M when none) and a time gate by its real time", () => {
     const p = plan(
       [task(1, { estimate: "S" }), task(2), task(3, { estimate: "L" })],
@@ -161,7 +161,6 @@ describe("deadlines: weights, the backward pass, unplaced", () => {
     expect(latest.get("t3")).toEqual({ at: 20 * H, from: 3 });
     expect(latest.get("t2")!.at).toBeCloseTo((20 * 2 * H) / 3);
     expect(latest.get("t1")!.at).toBeCloseTo((20 * H) / 3);
-    expect(p.unplaced()).toEqual([]);
   });
 
   it("shares the window over the work as it is now once it grew past W0: no latest finish before the deadline was set", () => {
@@ -243,7 +242,7 @@ describe("deadlines: weights, the backward pass, unplaced", () => {
     expect(latest.get("t1")).toEqual({ at: Math.min(from4, from5), from: 5 });
   });
 
-  it("says a task with neither its own deadline nor a derived one is unplaced", () => {
+  it("gives a task with no deadline, own or after it, no latest finish and no risk: a deadline is optional", () => {
     const p = plan(
       [
         task(1),
@@ -252,7 +251,9 @@ describe("deadlines: weights, the backward pass, unplaced", () => {
       ],
       [edge("t1", "t2")],
     );
-    expect(p.unplaced()).toEqual([3]);
+    const latest = p.latestFinish();
+    expect([...latest.keys()].sort()).toEqual(["t1", "t2"]);
+    expect(p.urgency(3, 100 * H)).toBeUndefined();
   });
 
   it("calls a deadline infeasible when a time gate before it opens after its latest finish", () => {

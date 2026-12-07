@@ -37,6 +37,11 @@ import { currentTabPage } from "../session/model";
 import { FileTreePane, TREE_FILTER_INPUT } from "./fileTree/FileTree";
 import { PAGE_INPUT } from "./extensionPage/List";
 import { PageWindows } from "./extensionPage/PageWindows";
+import { MarkdownPreview } from "./markdownPreview/preview";
+import {
+  PreviewWindows,
+  type PreviewPorts,
+} from "./markdownPreview/PreviewWindows";
 import { FileTree } from "./fileTree/tree";
 import { PickerLayer } from "./picker/Picker";
 import { Pickers, type PickerPorts } from "./picker/pickers";
@@ -245,6 +250,20 @@ async function start(): Promise<void> {
       }),
     );
   });
+  // The Markdown preview (`toggle_markdown_preview`, the palette or a chord).
+  const preview = new MarkdownPreview(controller);
+  bridge.onEditorToggleMarkdownPreview(() => {
+    preview.toggle();
+  });
+  const previewPorts: PreviewPorts = {
+    // As a float's: the engine's clipboard follows, a failure is the root's.
+    writeClipboard: controller.floatPorts.writeClipboard,
+    openLink: (url) => bridge.openEditorLink(url),
+    resolvePaths: (cwd, paths) => bridge.resolveEditorPaths(cwd, paths),
+    readEmbedFile: (path) => bridge.readEditorEmbed(path),
+    embedSignature: (path) => bridge.editorEmbedSignature(path),
+    reportFailure: controller.floatPorts.reportFailure,
+  };
   // An extension's info or log, from the palette.
   bridge.onEditorShowExtension((show) => {
     void controller.showExtension(show.extension, show.what);
@@ -350,6 +369,8 @@ async function start(): Promise<void> {
         }
         return;
       }
+      // The Markdown preview's window: its scroll keys, the rest the engine's.
+      if (preview.current && editorIdle() && preview.key(key)) return;
       if (pickers.fromEditor(key) || pickers.resultKey(key)) return;
       controller.target.handleKey(key);
     },
@@ -399,6 +420,11 @@ async function start(): Promise<void> {
     <StrictMode>
       <FileTreePane tree={tree} />
       <PageWindows controller={controller} tree={tree} />
+      <PreviewWindows
+        controller={controller}
+        preview={preview}
+        ports={previewPorts}
+      />
       <Chrome controller={controller} />
       <PickerLayer
         pickers={pickers}

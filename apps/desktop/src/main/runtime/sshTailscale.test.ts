@@ -38,7 +38,7 @@ import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken, refusalSettled } from "../terminal/ports.js";
 import { onRuntimeConnected } from "./connectivity.js";
 import { signInPageToOpen } from "../shell/tailscaleSignInNotice.js";
-import { FAKE_SSH } from "./fakeSsh.fixture.js";
+import { FAKE_SSH, FAKE_SSH_VERSION } from "./fakeSsh.fixture.js";
 import type { RuntimeId } from "./runtime.js";
 import {
 	AUTHENTICATION_READ_SECONDS,
@@ -103,6 +103,7 @@ function heldRuntime(
 		host: HOST,
 		controlDirectory: control,
 		sshPath: join(bin, "ssh"),
+		sshVersion: FAKE_SSH_VERSION,
 		localEnvironment: {
 			...process.env,
 			SHELL: "/bin/sh",
@@ -964,8 +965,11 @@ describe("a host Tailscale holds for a check", () => {
 			() => runtime.tailscaleSignIn()?.kind === "waiting",
 		);
 		// No socket has been seen yet: that is no master, not a master that
-		// is not known to be gone.
-		expect(() => runtime.ptyPlan(TERMINAL)).toThrow(/opening its connection/u);
+		// is not known to be gone. What the terminal says is the sign-in it
+		// waits on, which is what the person can act on.
+		expect(() => runtime.ptyPlan(TERMINAL)).toThrow(
+			/tailnet-box is waiting for its Tailscale sign-in/u,
+		);
 		expect(await prompts()).toEqual(["open", "hold"]);
 		await writeFile(join(tailscale, "approved"), "");
 		await answer;
@@ -987,7 +991,9 @@ describe("a host Tailscale holds for a check", () => {
 			"the prompt is up",
 			() => runtime.tailscaleSignIn()?.kind === "waiting",
 		);
-		expect(() => runtime.ptyPlan(TERMINAL)).toThrow(/opening its connection/u);
+		expect(() => runtime.ptyPlan(TERMINAL)).toThrow(
+			/waiting for its Tailscale sign-in/u,
+		);
 		await new Promise((resolve) => setTimeout(resolve, 300));
 		expect(await prompts()).toEqual(["open", "hold"]);
 		await writeFile(join(tailscale, "approved"), "");

@@ -63,6 +63,8 @@ durations and curves:
 | a disclosure opening or closing                                          | `--motion-slow`                                                                            | `--ease-standard`                                             | its own block size                                                    |
 | a scroll by the wheel in a terminal ("Scrolling")                        | 120 ms (`GLIDE_MS`)                                                                        | ease-out cubic `1 - (1 - t)³` (`glideOn`), taken on at speed  | the content's `translateY()` only                                     |
 | panes as their layout changes (`docs/pane-motion.md`)                    | 167 ms (zoom 250, a key's step 83, a drag 0; a window switch WinUI's slide, 300 ms)        | WinUI's point to point `(0.55, 0.55, 0, 1)` (`paneMotion.ts`) | `translate()` of nested clips and content, `opacity`                  |
+| the グラフ diagram gliding to a node a count or a mark goes to (`revealNode.ts`) | 240–480 ms by distance (`revealMs`)                                                         | `--ease-standard`                                             | the scroll box's real scroll, landing exactly                         |
+| that node's one beat on arrival                                          | 640 ms swell, 1.2 s light                                                                  | `--ease-enter` up, `--ease-standard` back                     | `scale(1.12)` and back; under Reduce Motion the edge and glow alone   |
 
 Repeating motion (the activity dots, a spinner, the ripple of a グラフ node
 awaiting the person's answer) is what something is doing now; it is the
@@ -130,7 +132,11 @@ speed: a gentle flick went 14 lines up and then 7 back.
 
 **Per surface.**
 
-- **tmux, a shell's history (copy mode):** one WheelUpPane/WheelDownPane
+- **tmux, a shell's history (copy mode):** drawn by the page in the
+  wheel's own frame, from lines of the history tmux sent ahead, when the
+  binding is a plain scroll (`docs/terminal-mode.md`, "The wheel, drawn
+  ahead"); tmux's turn follows and lands on the same picture. One
+  WheelUpPane/WheelDownPane
   binding turn per line, the person's own binding (`-N 1` is a line). The
   tick that puts the pane into copy mode scrolls it too (tmux's
   `copy-mode -e` alone only enters). Lines that come while the last ones

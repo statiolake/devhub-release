@@ -488,13 +488,13 @@ const plain = spawn("sleep", ["5"], { stdio: "ignore" });
 await execed(plain.pid, "sleep");
 result.plain = hasLeaky(plain.pid);
 plain.kill("SIGKILL");
+setExecCleanHelper(${JSON.stringify(helper)});
 const pty = openPty({ file: "/bin/sleep", args: ["5"], cwd: "/", cols: 80, rows: 24,
   pixelWidth: 0, pixelHeight: 0, env: { PATH: process.env.PATH } });
 await execed(pty.pid, "sleep");
 result.pty = hasLeaky(pty.pid);
 result.ptyFds = readdirSync("/proc/" + pty.pid + "/fd").sort();
 pty.kill();
-setExecCleanHelper(${JSON.stringify(helper)});
 const run = runChildHere({ file: "sleep", args: ["5"], cwd: undefined, env: process.env,
   stdin: undefined, stdoutBytes: 1024, stderrBytes: 1024, overflow: "truncate", streamOutput: false });
 // The bounded command's sleep: not the two killed above, which can still be
@@ -517,8 +517,10 @@ process.exit(0);
 
 /**
  * A descriptor a process holds without close-on-exec is not held by what it
- * starts: node-pty's PTYs close them in the child, and children through
- * `childRun` (the process host's) go through `devhub-exec-clean`. Read from
+ * starts: PTYs (`openPty`) and children through `childRun` (the process
+ * host's) go through `devhub-exec-clean`. (node-pty's own closing in the
+ * child stops at the first closed descriptor above 15: one of Electron's
+ * above such a gap reached the PTY's program, now and then.) Read from
  * /proc/<child>/fd, so Linux only.
  */
 test(

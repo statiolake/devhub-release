@@ -27,6 +27,12 @@ export type BrowserHolder = "agent" | "person";
 export interface BrowserAsk {
 	readonly text: string;
 	readonly since: number;
+	/**
+	 * The Agent that asked: the one waiting. An orchestrator's member asking
+	 * is raised to the person as a `browser_handover` escalation on its task
+	 * (`docs/orchestrator.md`, "Handing the browser to the person").
+	 */
+	readonly agentId?: string;
 }
 
 /** The state the pane draws, and `browser status` says. */
@@ -48,7 +54,9 @@ export interface BrowserControlState {
 export type AskAnswer =
 	| { readonly kind: "handed-back" }
 	| { readonly kind: "declined"; readonly words: string }
-	| { readonly kind: "switched-off" };
+	| { readonly kind: "switched-off" }
+	/** The asking command went away, or its Agent did (`withdrawAsk`). */
+	| { readonly kind: "withdrawn" };
 
 /** The Agent may not act now, and why: said to it as is. */
 export class NotTheAgentsTurn extends Error {}
@@ -207,17 +215,34 @@ export class BrowserControl {
 	}
 
 	/**
+	 * Decline the ask Agent `agentId` made at `since`, and only that one —
+	 * the person's 「できない」 on its `browser_handover` escalation, which
+	 * must never answer a later ask. Answers whether it did.
+	 */
+	declineAsk(agentId: string, since: number, words: string): boolean {
+		const ask = this.askValue;
+		if (ask === undefined || ask.agentId !== agentId || ask.since !== since)
+			return false;
+		this.decline(words);
+		return true;
+	}
+
+	/**
 	 * `browser ask`: the browser is the person's at once, and this answers
 	 * when they hand back or decline. One ask at a time per browser: a second
 	 * is refused rather than queued, since the first is on screen.
 	 */
-	ask(text: string): Promise<AskAnswer> {
+	ask(text: string, agentId?: string): Promise<AskAnswer> {
 		if (this.offValue) throw new NotTheAgentsTurn(OFF_MESSAGE);
 		if (this.askValue !== undefined)
 			throw new NotTheAgentsTurn(
 				"you are already waiting for the person in this browser.",
 			);
-		this.askValue = { text, since: this.now() };
+		this.askValue = {
+			text,
+			since: this.now(),
+			...(agentId === undefined ? {} : { agentId }),
+		};
 		this.holder = "person";
 		this.changed();
 		return new Promise((resolve) => {
@@ -225,11 +250,16 @@ export class BrowserControl {
 		});
 	}
 
-	/** The asking command went away (interrupted): its question goes too. */
-	withdrawAsk(): void {
-		if (this.askValue === undefined) return;
-		this.askValue = undefined;
-		this.askAnswer = undefined;
+	/**
+	 * The asking command went away (interrupted, killed, its connection
+	 * closed) or its Agent did: its question goes too, and its wait is
+	 * answered. Only `agentId`'s own ask. The person keeps the browser —
+	 * they may be in the middle of something — and hands it back when done.
+	 */
+	withdrawAsk(agentId: string): void {
+		if (this.askValue === undefined || this.askValue.agentId !== agentId)
+			return;
+		this.answer({ kind: "withdrawn" });
 		this.changed();
 	}
 

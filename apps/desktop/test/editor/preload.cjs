@@ -78,6 +78,19 @@ contextBridge.exposeInMainWorld("devhub", {
     });
   },
   onEditorShowExtension: () => undefined,
+  // The Markdown preview: its toggle as the chord sends it, its links and
+  // pictures answered by the test's main.
+  onEditorToggleMarkdownPreview: (listener) => {
+    ipcRenderer.on(channels.editorToggleMarkdownPreview, () => {
+      listener();
+    });
+  },
+  openEditorLink: (url) => ipcRenderer.invoke(channels.openEditorLink, url),
+  resolveEditorPaths: (cwd, paths) =>
+    ipcRenderer.invoke(channels.resolveEditorPaths, cwd, paths),
+  readEditorEmbed: (path) => ipcRenderer.invoke(channels.readEditorEmbed, path),
+  editorEmbedSignature: (path) =>
+    ipcRenderer.invoke(channels.editorEmbedSignature, path),
   editorFlushed: (views) => {
     ipcRenderer.send(channels.editorFlushed, views);
   },

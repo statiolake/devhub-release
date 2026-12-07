@@ -3151,6 +3151,8 @@ describe.skipIf(TMUX === undefined)(
         profileTag: "0123456789ab",
         settings: AGENTS_OFF,
         limitResumes: memoryRecords(),
+        heldMessages: memoryRecords(),
+        injections: memoryRecords(),
         folderTrust: {
           check: () =>
             Promise.resolve({ servers: [], leftOut: [], projectRoot: "/" }),

@@ -230,7 +230,7 @@ devhub --tell status %T|ITEM|A                    # one subject's whole state: a
 devhub --tell agent rename A NAME | agent rename A --clear   # the row menu's Rename… (--clear: DevHub's label again)
 devhub --tell agent meta A [set KEY VALUE | unset KEY]      # an agent's own key/value pairs
 devhub --tell issue actions                           # Issue actions: id, label, wording (and none)
-devhub --tell issue assign <url> [--repo GITHUB-URL] [--workspace W] --branch 123-fix-login-timeout|--root
+devhub --tell issue assign <url> [--repo GITHUB-URL] [--workspace W] --branch feature/123-fix-login-timeout|--root
               --profile P --gui|--tui --action ID|none --managed|--unmanaged
               [--name N] [--prompt TEXT|-] [--meta K=V]... [--offline]   # Cmd+Q i
 devhub --tell issue assign <url> [--repo GITHUB-URL] [--workspace W] --branch NAME|--root --editor-only [--offline]
@@ -272,7 +272,11 @@ own), whose clone is the one it is already open in as a Workspace (on
 this machine or an SSH host alike), else, with none open, the one on this
 machine, else the one on an SSH host — several or none is refused with each clone and its
 Workspace id, and `--workspace W` names the one to use — a worktree of
-`--branch` or the clone itself (`--root`; with `--branch`, switched to it),
+`--branch` or the clone itself (`--root`; with `--branch`, switched to it;
+for an Issue of another repository than the code's, a tracker's, the
+branch names it as GitHub writes it, `feature/OWNER/TRACKER#123-…`, since
+DevHub reads a worktree's Issue from its branch and a bare number is the
+code repository's own — a branch without it is refused),
 the profile and its mode, and the Issue action (or `none`), whose wording
 is sent as the agent's first message with no review sheet. `--name` names
 the agent from the start, as `agent new --name` does (left out: DevHub's

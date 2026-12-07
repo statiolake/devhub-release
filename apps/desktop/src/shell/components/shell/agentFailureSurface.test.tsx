@@ -413,3 +413,79 @@ describe("a conversation its machine stopped", () => {
     expect(followAgain).toHaveBeenCalledWith("agent-1");
   });
 });
+
+/**
+ * The owner's case: an Agent opened on a machine that waits for its
+ * Tailscale sign-in. The press is never left unanswered: the pane is on
+ * screen at once, with a sheet that says the sign-in is required, shows its
+ * link whole, opens it, and offers Retry.
+ */
+describe("an Agent whose machine waits for its Tailscale sign-in", () => {
+  afterEach(() => {
+    cleanup();
+    dispatch.mockClear();
+    reportFailure.mockClear();
+  });
+
+  const WAITING: AgentFailureStateWire = {
+    code: "machine_sign_in",
+    detail:
+      "Sign in to Tailscale for tailnet-box. DevHub starts this Agent on tailnet-box once it can connect.",
+    signIn: {
+      state: "waiting",
+      host: "tailnet-box",
+      url: "https://login.tailscale.com/a/fake1",
+    },
+    notStarted: true,
+  };
+
+  for (const presentation of ["gui", "tui"] as const) {
+    it(`opens its ${presentation} pane with the sign-in, its link and Retry`, () => {
+      renderPane(WAITING, presentation);
+      const sheet = screen.getByRole("alertdialog");
+      expect(sheet).toHaveAccessibleName("Sign-in required");
+      expect(
+        screen.getByText("https://login.tailscale.com/a/fake1"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getAllByRole("button").map((button) => button.textContent),
+      ).toEqual(["Open Sign-In Page", "Dismiss", "Retry"]);
+    });
+  }
+
+  it("asks main to open the link, and to retry the start", async () => {
+    renderPane(WAITING, "gui");
+    fireEvent.click(screen.getByRole("button", { name: "Open Sign-In Page" }));
+    expect(dispatch).toHaveBeenCalledWith({
+      type: "open_agent_sign_in",
+      agentId: "agent-1",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(dispatch).toHaveBeenCalledWith({
+      type: "retry_agent_start",
+      agentId: "agent-1",
+    });
+    // Still waiting: the same sheet, Retry offered again.
+    await vi.waitFor(() =>
+      expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled(),
+    );
+  });
+
+  it("says a sign-in that did not finish, and offers Retry without a link", () => {
+    renderPane(
+      {
+        code: "machine_sign_in",
+        detail:
+          "The Tailscale sign-in for tailnet-box did not finish (cancelled). Retry signs in again.",
+        signIn: { state: "failed", host: "tailnet-box", reason: "cancelled" },
+      },
+      "gui",
+    );
+    expect(
+      screen.getByText(/did not finish \(cancelled\)/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getAllByRole("button").map((button) => button.textContent),
+    ).toEqual(["Dismiss", "Retry"]);
+  });
+});

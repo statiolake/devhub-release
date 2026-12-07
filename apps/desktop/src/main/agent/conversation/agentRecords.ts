@@ -2,7 +2,8 @@
  * Something main keeps for each GUI Agent across a restart of DevHub, in a
  * file of its own beside `state.json`: an Agent's unsent draft
  * (`drafts.ts`), what DevHub is to do about the usage limit it stopped at
- * (`limitResume.ts`).
+ * (`limitResume.ts`), the person's messages its conversation holds
+ * (`heldMessages.ts`), what DevHub queued to say to it (`injection.ts`).
  *
  * A record lives exactly as long as its Agent, and the store is told which
  * Agents there are (`accounted`) rather than trusting anyone to remember to
@@ -107,6 +108,11 @@ export class AgentRecords<T> implements AgentRecordStore<T> {
 
 	get(agentId: string): T | undefined {
 		return this.#records.get(agentId);
+	}
+
+	/** The Agents that have a record. */
+	agents(): readonly string[] {
+		return [...this.#records.keys()];
 	}
 
 	/**

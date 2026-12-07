@@ -221,7 +221,7 @@ describe("FolderTrust", () => {
 	let answer: (item: TrustItemWire) => TrustAnswer;
 	let world: World;
 	const file = () => join(directory, "folder-trust.json");
-	const load = () =>
+	const loaded = () =>
 		FolderTrust.load(file(), {
 			ask: (request) => {
 				requests.push(request);
@@ -231,7 +231,8 @@ describe("FolderTrust", () => {
 			workTree: unasked,
 			probe: () => probeOf(world),
 			now: () => new Date("2026-11-30T09:00:00.000Z"),
-		}).trust;
+		});
+	const load = () => loaded().trust;
 	const items = () => requests.flatMap((request) => request.items);
 	const servers = () =>
 		items().flatMap((item) =>
@@ -747,136 +748,78 @@ describe("FolderTrust", () => {
 		}).toThrow(/no trust decision/);
 	});
 
-	describe("migrating", () => {
-		const digest = (files: [string, string][]) => {
-			const hash = createHash("sha256");
-			for (const [name, text] of files) hash.update(`${name}\0${text}\0`);
-			return hash.digest("hex");
+	describe("a file of an earlier version", () => {
+		const written = () =>
+			JSON.parse(readFileSync(file(), "utf8")) as Record<string, unknown>;
+		const repository = {
+			unit: {
+				kind: "repository",
+				machine: "local",
+				commonDir: "/work/app/.git",
+				worktree: "/work/app",
+			},
+			grantedAt: "2026-11-01T00:00:00.000Z",
 		};
-		const OPENCODE = JSON.stringify({
-			mcp: { oc: { type: "remote", url: "https://oc.example.com" } },
+		const approval = {
+			machine: "local",
+			folder: "/work/app",
+			digest: "0".repeat(64),
+			files: [".mcp.json"],
+			servers: [],
+			grantedAt: "2026-11-01T00:00:00.000Z",
+		};
+		const grantedBefore = (machine: string, path: string) => ({
+			unit: { kind: "folder", machine, path, reason: "granted-before" },
+			grantedAt: null,
 		});
-		const appFiles = () =>
-			new Map([
-				["/work/app/.mcp.json", MCP],
-				["/work/app/opencode.json", OPENCODE],
+
+		it("version 1: drops every grant, one line each naming the folder, and asks again", async () => {
+			writeFileSync(
+				file(),
+				JSON.stringify({
+					version: 1,
+					folders: {
+						"local\0/work/app": { config: "0".repeat(64) },
+						"ssh:box\0/srv/x": {},
+					},
+				}),
+			);
+			const { trust, dropped, refused } = loaded();
+			expect(refused).toBeUndefined();
+			expect(dropped).toEqual([
+				`${file()}: dropped the trust of the folder /work/app, granted before trust followed repositories (version 1); it is asked about again at its next open.`,
+				`${file()}: dropped the approval of the whole MCP and hook configuration of /work/app, made before servers were trusted one by one (version 2); its servers are asked about again at the next Agent start there.`,
+				`${file()}: dropped the trust of the folder /srv/x on ssh:box, granted before trust followed repositories (version 1); it is asked about again at its next open.`,
 			]);
-		const approved = digest([
-			[".mcp.json", MCP],
-			["opencode.json", OPENCODE],
-		]);
-
-		describe("a version 1 file", () => {
-			beforeEach(() => {
-				writeFileSync(
-					file(),
-					JSON.stringify({
-						version: 1,
-						folders: {
-							"local\0/work/app": { config: approved },
-							"local\0/work/app/sub": {},
-							"local\0/work/app-wt": {},
-							"ssh:box\0/srv/x": {},
-						},
-					}),
-				);
-			});
-
-			it("is written back as version 3 on load, every grant kept", () => {
-				const trust = load();
-				const body = JSON.parse(readFileSync(file(), "utf8")) as {
-					version: number;
-				};
-				expect(body.version).toBe(3);
-				expect(
-					trust
-						.grants()
-						.map((grant) =>
-							grant.kind === "unit" && grant.unit.kind === "folder"
-								? `${grant.unit.machine} ${grant.unit.path}`
-								: grant.kind,
-						),
-				).toEqual([
-					"local /work/app",
-					"local /work/app/sub",
-					"local /work/app-wt",
-					"ssh:box /srv/x",
-					"project-config",
-				]);
-			});
-
-			it("turns a main worktree's grant into the repository's, and its configuration approval into one grant per server of every CLI's file", async () => {
-				const trust = load();
-				await trust.check(
-					machineWith(appFiles()),
-					"local",
-					"/work/app",
-					"x",
-					CLAUDE,
-				);
-				await trust.check(
-					machineWith(new Map()),
-					"local",
-					"/work/app-wt",
-					"x",
-					CLAUDE,
-				);
-				expect(requests).toEqual([]);
-				const after = load().grants();
-				expect(
-					after.filter((grant) => grant.kind === "project-config"),
-				).toEqual([]);
-				expect(
-					after.flatMap((grant) =>
-						grant.kind === "mcp-server" ? [grant.server.name] : [],
-					),
-				).toEqual(["docs", "web", "oc"]);
-				expect(
-					after.flatMap((grant) => (grant.kind === "unit" ? [grant.unit] : [])),
-				).toContainEqual({
-					kind: "repository",
-					machine: "local",
-					commonDir: "/work/app/.git",
-					worktree: "/work/app",
-				});
-				// The opencode server is trusted for an opencode Agent with no question.
-				await load().check(machineWith(appFiles()), "local", "/work/app", "x", {
-					cli: "opencode",
-					partial: true,
-				});
-				expect(requests).toEqual([]);
-			});
+			expect(trust.grants()).toEqual([]);
+			expect(written()).toMatchObject({ version: 3, units: [], servers: [] });
+			expect(written()).not.toHaveProperty("legacyConfigs");
+			expect(loaded().dropped).toEqual([]);
+			await trust.check(
+				machineWith(new Map()),
+				"local",
+				"/work/app",
+				"x",
+				CLAUDE,
+			);
+			expect(requests).toHaveLength(1);
 		});
 
-		it("keeps a version 2 approval whose files changed, and asks per server", async () => {
+		it("version 2: keeps its grants but a version-1 folder's and its configuration approvals, and asks per server", async () => {
 			writeFileSync(
 				file(),
 				JSON.stringify({
 					version: 2,
-					units: [
-						{
-							unit: {
-								kind: "repository",
-								machine: "local",
-								commonDir: "/work/app/.git",
-								worktree: "/work/app",
-							},
-							grantedAt: "2026-11-01T00:00:00.000Z",
-						},
-					],
-					configs: [
-						{
-							machine: "local",
-							folder: "/work/app",
-							digest: digest([[".mcp.json", "{}"]]),
-							files: [".mcp.json"],
-							servers: [],
-							grantedAt: "2026-11-01T00:00:00.000Z",
-						},
-					],
+					units: [repository, grantedBefore("local", "/work/old")],
+					configs: [approval],
 				}),
 			);
-			const trust = load();
+			const { trust, dropped } = loaded();
+			expect(dropped).toEqual([
+				`${file()}: dropped the trust of the folder /work/old, granted before trust followed repositories (version 1); it is asked about again at its next open.`,
+				`${file()}: dropped the approval of the whole MCP and hook configuration of /work/app, made before servers were trusted one by one (version 2); its servers are asked about again at the next Agent start there.`,
+			]);
+			expect(written()).toMatchObject({ version: 3, units: [repository] });
 			await trust.check(
 				machineWith(new Map([["/work/app/.mcp.json", MCP]])),
 				"local",
@@ -889,7 +832,37 @@ describe("FolderTrust", () => {
 				load()
 					.grants()
 					.map((grant) => grant.kind),
-			).toEqual(["unit", "mcp-server", "mcp-server", "project-config"]);
+			).toEqual(["unit", "mcp-server", "mcp-server"]);
+		});
+
+		it("version 3: drops what it still kept from earlier versions and writes itself back without them", () => {
+			writeFileSync(
+				file(),
+				JSON.stringify({
+					version: 3,
+					salt: "s".repeat(32),
+					units: [
+						repository,
+						{ ...grantedBefore("ssh:box", "/srv/x"), fromVersion1: true },
+					],
+					servers: [],
+					legacyConfigs: [approval],
+				}),
+			);
+			const { trust, dropped } = loaded();
+			expect(dropped).toEqual([
+				`${file()}: dropped the trust of the folder /srv/x on ssh:box, granted before trust followed repositories (version 1); it is asked about again at its next open.`,
+				`${file()}: dropped the approval of the whole MCP and hook configuration of /work/app, made before servers were trusted one by one (version 2); its servers are asked about again at the next Agent start there.`,
+			]);
+			expect(trust.grants().map((grant) => grant.id)).toEqual([
+				"repository\0local\0/work/app/.git",
+			]);
+			expect(written()).toEqual({
+				version: 3,
+				salt: "s".repeat(32),
+				units: [repository],
+				servers: [],
+			});
 		});
 
 		it("moves a file it cannot read aside and says so", () => {
@@ -904,6 +877,7 @@ describe("FolderTrust", () => {
 				probe: () => probeOf(world),
 			});
 			expect(loaded.refused).toMatch(/moved to .*\.corrupt/);
+			expect(loaded.dropped).toEqual([]);
 		});
 	});
 });

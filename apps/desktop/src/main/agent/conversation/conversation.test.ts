@@ -51,6 +51,7 @@ import {
 	RESET_MARGIN_MS,
 	SOONEST_MS,
 	type LimitResumeClock,
+	type LimitResumeRecord,
 	type LimitResumeSettings,
 } from "./limitResume.js";
 import {
@@ -61,6 +62,11 @@ import {
 	type ConversationHost,
 } from "./conversation.js";
 import type { CacheKeepSettings } from "./cacheKeeper.js";
+import {
+	MAYBE_SENT,
+	type HeldKeeping,
+	type HeldRecord,
+} from "./heldMessages.js";
 import {
 	HostLink,
 	HostLinkFailure,
@@ -2043,6 +2049,7 @@ async function turns(
 	texts: readonly string[],
 	version?: string,
 	adapter: ClaudeAdapter = new ClaudeAdapter("boot-a"),
+	held?: HeldKeeping,
 ): Promise<{
 	host: FakeHost;
 	conversation: AgentConversation;
@@ -2055,6 +2062,8 @@ async function turns(
 		adapter,
 		() => undefined,
 		resumeOff(),
+		undefined,
+		held,
 	);
 	conversation.start();
 	await settle();
@@ -2344,6 +2353,203 @@ describe("going on with another session", () => {
 	});
 });
 
+/**
+ * Where a test keeps held messages: as main's file would, with each keep
+ * seen beside how many lines the host had been written by then.
+ */
+function heldFile(kept: readonly HeldRecord[] = []): HeldKeeping & {
+	records: readonly HeldRecord[];
+	readonly keeps: { records: readonly HeldRecord[]; written: number }[];
+	host?: FakeHost;
+	refuse?: boolean;
+} {
+	const file = {
+		records: kept,
+		keeps: [] as { records: readonly HeldRecord[]; written: number }[],
+		host: undefined as FakeHost | undefined,
+		refuse: false,
+		get kept() {
+			return file.records;
+		},
+		keep: async (records: readonly HeldRecord[]) => {
+			await Promise.resolve();
+			if (file.refuse) throw new Error("the disk is full");
+			file.records = records;
+			file.keeps.push({ records, written: file.host?.inLog.length ?? 0 });
+		},
+	};
+	return file;
+}
+
+/** A DevHub opened again on `host`, holding what `held` kept. */
+async function openedAgain(
+	host: FakeHost,
+	held: HeldKeeping,
+): Promise<AgentConversation> {
+	const again = new AgentConversation(
+		host,
+		new ClaudeAdapter("boot-b"),
+		() => undefined,
+		resumeOff(),
+		undefined,
+		held,
+	);
+	again.start();
+	await settle();
+	return again;
+}
+
+describe("the person's messages, held across a restart of DevHub", () => {
+	const pending = (conversation: AgentConversation) =>
+		conversation.reading().transcript.pending.map((each) => each.text);
+	const writtenTexts = (host: FakeHost) =>
+		host.inLog.flatMap((each) => {
+			const line = JSON.parse(each.line) as {
+				type: string;
+				message?: { content: unknown };
+			};
+			return line.type === "user" ? [line.message!.content] : [];
+		});
+
+	it("are kept as they change, held again by a DevHub opened again, and written once, when the Agent is idle now", async () => {
+		const file = heldFile();
+		const { host, conversation, cli } = await turns(
+			["first"],
+			undefined,
+			undefined,
+			file,
+		);
+		file.host = host;
+		cli.hold = true;
+		await conversation.submit("second", []);
+		await settle();
+		await conversation.submit("third", []);
+		await conversation.submit("fourth", []);
+		const [, fourth] = conversation.reading().transcript.pending;
+		await conversation.editPending(fourth!.id, "fourth, reworded");
+		expect(file.records.map((each) => each.text)).toEqual([
+			"third",
+			"fourth, reworded",
+		]);
+		await conversation.stop();
+
+		const again = await openedAgain(host, file);
+		// The replay passed the first turn's end, an idle Agent then: nothing
+		// was written for it, as the turn running now is still running.
+		expect(pending(again)).toEqual(["third", "fourth, reworded"]);
+		expect(writtenTexts(host)).toEqual(["first", "second"]);
+
+		endTurn(host);
+		await settle();
+		expect(writtenTexts(host)).toEqual(["first", "second", "third"]);
+		expect(pending(again)).toEqual(["fourth, reworded"]);
+		endTurn(host);
+		await settle();
+		expect(writtenTexts(host)).toEqual([
+			"first",
+			"second",
+			"third",
+			"fourth, reworded",
+		]);
+		expect(pending(again)).toEqual([]);
+		expect(file.records).toEqual([]);
+		await again.stop();
+	});
+
+	it("are written by a DevHub opened again on an Agent that is idle now", async () => {
+		const file = heldFile();
+		const { host, conversation, cli } = await turns(
+			["first"],
+			undefined,
+			undefined,
+			file,
+		);
+		cli.hold = true;
+		await conversation.submit("second", []);
+		await settle();
+		await conversation.submit("third", []);
+		await conversation.stop();
+		// The turn ended while no DevHub followed the host.
+		endTurn(host);
+
+		const again = await openedAgain(host, file);
+		expect(writtenTexts(host)).toEqual(["first", "second", "third"]);
+		expect(pending(again)).toEqual([]);
+		await again.stop();
+	});
+
+	it("mark one as being written before its line is written, and let it go only after", async () => {
+		const file = heldFile();
+		const { host, conversation, cli } = await turns(
+			["first"],
+			undefined,
+			undefined,
+			file,
+		);
+		file.host = host;
+		cli.hold = true;
+		await conversation.submit("second", []);
+		await settle();
+		await conversation.submit("third", []);
+		const before = host.inLog.length;
+		file.keeps.length = 0;
+		endTurn(host);
+		await settle();
+		expect(file.keeps).toEqual([
+			{
+				records: [expect.objectContaining({ text: "third", writing: true })],
+				written: before,
+			},
+			{ records: [], written: before + 1 },
+		]);
+		await conversation.stop();
+	});
+
+	it("hold one whose write was not seen to end saying it may have been sent, and never write it by itself", async () => {
+		const { host, conversation } = await turns(["first"]);
+		await conversation.stop();
+		const file = heldFile([
+			{ id: "held:a", text: "maybe sent", images: [], writing: true },
+		]);
+		const again = await openedAgain(host, file);
+		expect(again.reading().transcript.pending).toEqual([
+			{
+				id: "held:a",
+				text: "maybe sent",
+				images: [],
+				failure: MAYBE_SENT,
+				editing: false,
+			},
+		]);
+		expect(writtenTexts(host)).toEqual(["first"]);
+		// The person, having read the conversation, sends it again.
+		await again.sendPendingNow(again.reading().transcript.pending[0]!.id);
+		await settle();
+		expect(writtenTexts(host)).toEqual(["first", "maybe sent"]);
+		expect(file.records).toEqual([]);
+		await again.stop();
+	});
+
+	it("refuse a message that could not be kept, holding nothing", async () => {
+		const file = heldFile();
+		const { conversation, cli } = await turns(
+			["first"],
+			undefined,
+			undefined,
+			file,
+		);
+		cli.hold = true;
+		await conversation.submit("second", []);
+		await settle();
+		file.refuse = true;
+		await expect(conversation.submit("third", [])).rejects.toThrow(
+			"the disk is full",
+		);
+		expect(pending(conversation)).toEqual([]);
+		await conversation.stop();
+	});
+});
+
 describe("the person's messages, held", () => {
 	const pending = (conversation: AgentConversation) =>
 		conversation.reading().transcript.pending.map((each) => each.text);
@@ -2605,7 +2811,7 @@ describe("a turn a usage limit stopped", () => {
 	async function following(
 		host: FakeHost,
 		clock: HandClock,
-		records: ReturnType<typeof memoryRecords>,
+		records: ReturnType<typeof memoryRecords<LimitResumeRecord>>,
 		settings: LimitResumeSettings = RESUME_ON,
 	): Promise<AgentConversation> {
 		const conversation = new AgentConversation(

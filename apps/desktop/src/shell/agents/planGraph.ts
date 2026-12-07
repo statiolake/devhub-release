@@ -7,7 +7,7 @@
  *   met gates are gone from the diagram.
  * - **Left to right.** The first column is the roots — a node with no open
  *   predecessor: what can be worked on now (a runnable task, a gate being
- *   waited on), and the unplaced tasks. Every other node sits in the
+ *   waited on). Every other node sits in the
  *   column of its longest path from a root, so a join sits right of the
  *   deeper of what it waits on. The columns are the plan's depth (few);
  *   the roots grow downward, so the wheel scrolls through them.
@@ -72,9 +72,10 @@ export interface GraphNode {
   readonly unowned?: true;
   /** A task's state (`TaskPlanWire.place`), its number with it. */
   readonly place?: TaskPlanWire["place"];
+  /** 処理中 held for a member's run slot (`TaskWire.queued`): marked Queued. */
+  readonly queued?: true;
   /** Its deadline at risk. */
   readonly risk?: "behind" | "late" | "overdue";
-  readonly unplaced: boolean;
   /** Pinned by the person (`TaskWire.pinned`): goes as in full in any mode. */
   readonly pinned?: true;
   /** Gates before it that wait only on its own work: they hold nothing. */
@@ -149,12 +150,12 @@ export function planGraph(
         ...(risk === "behind" || risk === "late" || risk === "overdue"
           ? { risk }
           : {}),
-        unplaced: task.plan.unplaced === true,
         ...(task.pinned === true ? { pinned: true as const } : {}),
         ...(task.plan.voidGates === undefined
           ? {}
           : { voidGates: task.plan.voidGates }),
         ...(due === undefined ? {} : { due }),
+        ...(task.queued === true ? { queued: true as const } : {}),
         place: task.plan.place,
       },
       preds: task.plan.after.map((one) => one.ref),
@@ -387,7 +388,6 @@ function gateDraft(gate: GateWire): Draft {
       state: "gate",
       by: gate.by,
       stalled: gate.stalled === true,
-      unplaced: false,
       ...(gate.expectAt === undefined ? {} : { due: gate.expectAt }),
       ...(gate.check === undefined
         ? {}

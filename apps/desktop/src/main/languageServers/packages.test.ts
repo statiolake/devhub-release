@@ -29,7 +29,7 @@ import {
 	fakeContainers,
 	fakeDockerScript,
 } from "../runtime/fakeDocker.fixture.js";
-import { FAKE_SSH } from "../runtime/fakeSsh.fixture.js";
+import { FAKE_SSH, FAKE_SSH_VERSION } from "../runtime/fakeSsh.fixture.js";
 import { LocalRuntime } from "../runtime/local.js";
 import { SshRuntime } from "../runtime/ssh.js";
 import type { HostTool, ToolDelivery } from "../runtime/toolDelivery.js";
@@ -887,6 +887,7 @@ describe("a package installed here and delivered", () => {
 			host: "build-box.example.com",
 			controlDirectory: join(sockets, "c"),
 			sshPath: join(bin, "ssh"),
+			sshVersion: FAKE_SSH_VERSION,
 			localEnvironment: { ...process.env, SHELL: "/bin/sh", HOME: remoteHome },
 			tmux: NO_DELIVERY("tmux"),
 		});
@@ -1356,6 +1357,7 @@ describe("a pypi package on DevHub's Python", () => {
 			host: "py-box.example.com",
 			controlDirectory: join(sockets, "p"),
 			sshPath: join(bin, "ssh"),
+			sshVersion: FAKE_SSH_VERSION,
 			localEnvironment: { ...process.env, SHELL: "/bin/sh", HOME: remoteHome },
 			tmux: NO_DELIVERY("tmux"),
 		});
@@ -1848,6 +1850,7 @@ describe("a golang package, built with the place's go", () => {
 			host: "go-box.example.com",
 			controlDirectory: join(sockets, "g"),
 			sshPath: join(bin, "ssh"),
+			sshVersion: FAKE_SSH_VERSION,
 			localEnvironment: {
 				...process.env,
 				SHELL: "/bin/sh",

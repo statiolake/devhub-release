@@ -49,13 +49,11 @@ function machineOf(grant: TrustGrantWire): string {
 }
 
 function kindOf(grant: TrustGrantWire): string {
-  if (grant.kind === "project-config") return "MCP and hook configuration";
   if (grant.kind === "mcp-server") return "MCP server";
   return unitKind(grant.unit);
 }
 
 function titleOf(grant: TrustGrantWire): string {
-  if (grant.kind === "project-config") return grant.folder;
   if (grant.kind === "mcp-server") return grant.server.name;
   return unitPath(grant.unit);
 }
@@ -87,11 +85,6 @@ function searchable(grant: TrustGrantWire): string {
     parts.push(grant.server.file);
     for (const [label, value] of identityFacts(grant.server.identity))
       parts.push(label, value);
-  }
-  if (grant.kind === "project-config") {
-    parts.push(...(grant.files ?? []));
-    for (const server of grant.servers ?? [])
-      parts.push(server.name, server.target);
   }
   return parts.join("\n").toLowerCase();
 }
@@ -182,8 +175,6 @@ function treeOf(
       .filter((grant) => grant.kind === "mcp-server")
       .sort(byPath))
       add(server, `MCP servers · ${group}`, 0);
-    for (const old of here.filter((grant) => grant.kind === "project-config"))
-      add(old, `Earlier approvals · ${group}`, 0);
   }
   return out;
 }
@@ -544,37 +535,6 @@ export function TrustSection({ trust }: { readonly trust: TrustSettingsApi }) {
                     <span className="sf-trust-path">{value}</span>
                   </Row>
                 ))}
-              </>
-            ) : null}
-            {grant.kind === "project-config" ? (
-              <>
-                <Row label="Folder">
-                  <span className="sf-trust-path">{grant.folder}</span>
-                </Row>
-                <Row
-                  label="Files"
-                  help="Becomes one grant per server the next time an Agent starts in this folder with these files as they were approved."
-                >
-                  <span className="sf-trust-path">
-                    {grant.files === null
-                      ? "Approved before DevHub recorded which"
-                      : grant.files.join(", ")}
-                  </span>
-                </Row>
-                {grant.servers !== null && grant.servers.length > 0 ? (
-                  <Row label="Servers">
-                    <ul className="sf-trust-list">
-                      {grant.servers.map((server) => (
-                        <li
-                          key={`${server.file}\0${server.name}`}
-                          className="sf-trust-path"
-                        >
-                          {server.name} ({server.file}): {server.target}
-                        </li>
-                      ))}
-                    </ul>
-                  </Row>
-                ) : null}
               </>
             ) : null}
             <Row label="Granted">

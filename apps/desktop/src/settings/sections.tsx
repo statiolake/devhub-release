@@ -243,11 +243,11 @@ export function GeneralSection({
 
       <Group
         heading="Notifications"
-        note="When an Agent finishes its turn or is waiting for you, DevHub notifies you unless you are already looking at that Agent. Clicking the notification opens the Agent."
+        note="When an Agent of yours finishes its turn or is waiting for you, or an escalation reaches you, DevHub notifies you unless you are already looking at it. The orchestrator's own agents are not notified turn by turn: their escalations are. Clicking the notification opens the Agent or the escalation."
       >
         <SwitchRow
           label="Agent notifications"
-          help="Show a notification when an Agent goes idle or is waiting for permission or input."
+          help="Show a notification when an Agent of yours goes idle or is waiting for permission or input, and for each escalation."
           checked={config.general.notifyOnIdle}
           onChange={(notifyOnIdle) => {
             update({ ...config, general: { ...config.general, notifyOnIdle } });
@@ -3039,22 +3039,17 @@ function CliStartRows({
 // ------------------------------------------------------------------ editor
 
 /**
- * The Editor's language servers and the extensions, as `settings.toml` has
- * them. A server and an extension's pin are written in the file (their
- * tables are the whole of their settings, and a shell command line does not
- * become a form); what the window adds is what is there, and an extension's
- * switch.
+ * The Editor's language servers, as `settings.toml` has them. A server is
+ * written in the file (its table is the whole of its settings, and a shell
+ * command line does not become a form); what the window adds is what is
+ * there.
  */
 export function EditorSection({
   config,
-  update,
   onReset,
-  extensions,
 }: {
   readonly config: SettingsConfig;
-  readonly update: Update;
   readonly onReset?: () => void;
-  readonly extensions?: ExtensionsSettingsApi;
 }) {
   const servers = Object.entries(config.editor.languageServers);
   return (
@@ -3108,8 +3103,36 @@ export function EditorSection({
           ))
         )}
       </Group>
+    </Form>
+  );
+}
 
-      <ExtensionsGroup config={config} update={update} api={extensions} />
+/**
+ * Settings ▸ Extensions: each extension `settings.toml` declares, its state,
+ * and the presses that install, allow, update and retry it. The file stays
+ * the declaration; nothing is installed or allowed but here.
+ */
+export function ExtensionsSection({
+  config,
+  saved,
+  update,
+  onReset,
+  extensions,
+}: {
+  readonly config: SettingsConfig;
+  readonly saved: SettingsConfig["extensions"];
+  readonly update: Update;
+  readonly onReset?: () => void;
+  readonly extensions?: ExtensionsSettingsApi;
+}) {
+  return (
+    <Form reset={<ResetLink what="extension settings" onReset={onReset} />}>
+      <ExtensionsGroup
+        config={config}
+        saved={saved}
+        update={update}
+        api={extensions}
+      />
     </Form>
   );
 }

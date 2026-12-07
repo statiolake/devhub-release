@@ -21,6 +21,7 @@ import type {
   WindowInfo,
 } from "../../../ipc/terminalControl";
 import { copySelectionSpans } from "../../../ipc/terminalControl";
+import { scrollTo, storeLines, type HistoryStore } from "./copyAhead";
 import { mixColors } from "../../grid/painter";
 import { borders as traceBorders, type BorderLine } from "../../grid/borders";
 import {
@@ -155,6 +156,17 @@ export interface ControlView {
   readonly modes: Map<number, PaneModes>;
   /** Each pane's own style ids, as highlights of the one table. */
   readonly hlIds: Map<string, number>;
+  /** Lines of each pane's history tmux sent (`copyAhead.ts`). */
+  readonly history: Map<number, HistoryStore>;
+  /**
+   * A pane's wheel turn drawn before tmux has done it (`wheelAhead`): its
+   * number, and, when it put the pane into copy mode, the live history
+   * it was drawn from.
+   */
+  readonly ahead: Map<
+    number,
+    { readonly wheel: number; readonly live?: number }
+  >;
 }
 
 /** DevHub's own marks on a pane (`setMarks`). */
@@ -203,6 +215,8 @@ export function newControlView(fallback: {
     selection: mixColors(fallback.foreground, fallback.background, 25),
     modes: new Map(),
     hlIds: new Map(),
+    history: new Map(),
+    ahead: new Map(),
   };
 }
 
@@ -359,6 +373,16 @@ export function applyControl(
     }
     case "pane": {
       const { pane, frame } = message;
+      // A picture older than the wheel turn drawn ahead (its frames are
+      // whole, so the next one stands on its own).
+      const ahead = view.ahead.get(pane);
+      if (
+        ahead !== undefined &&
+        (message.copyTop === undefined
+          ? ahead.live !== undefined
+          : message.copyTop !== view.copyTops.get(pane))
+      )
+        return changes;
       applyFrame(view, String(pane), gridOf(pane), frame, changes);
       if (message.copyTop === undefined) view.copyTops.delete(pane);
       else view.copyTops.set(pane, message.copyTop);
@@ -459,7 +483,19 @@ export function applyControl(
       changes.cursor = true;
       return changes;
     case "copy-mode": {
-      const { kind: _, pane, ...copy } = message;
+      const { kind: _, pane, lines, wheel, ...copy } = message;
+      if (lines !== undefined) {
+        let store = view.history.get(pane);
+        if (store?.history !== copy.history) {
+          store = { history: copy.history, lines: new Map() };
+          view.history.set(pane, store);
+        }
+        storeLines(store, lines, (style) => styleOf(view, style));
+      }
+      const ahead = view.ahead.get(pane);
+      // tmux has not done the turn drawn ahead yet.
+      if (ahead !== undefined && (wheel ?? 0) < ahead.wheel) return changes;
+      view.ahead.delete(pane);
       view.copyClosing.delete(pane);
       const before = view.copy.get(pane);
       view.copy.set(pane, copy);
@@ -476,26 +512,29 @@ export function applyControl(
       changes.cursor = true;
       return changes;
     }
+    case "history": {
+      if (message.lines === undefined || message.history === undefined)
+        view.history.delete(message.pane);
+      else {
+        const store = { history: message.history, lines: new Map() };
+        storeLines(store, message.lines, (style) => styleOf(view, style));
+        view.history.set(message.pane, store);
+      }
+      return changes;
+    }
+    case "wheel-done": {
+      const ahead = view.ahead.get(message.pane);
+      if (ahead === undefined || message.wheel < ahead.wheel) return changes;
+      view.ahead.delete(message.pane);
+      // tmux said nothing of the turn: it did not go into copy mode, and
+      // the pane slides back to its live screen, which comes next whole.
+      if (ahead.live !== undefined) closeCopy(view, message.pane, ahead.live);
+      return changes;
+    }
     case "copy-mode-closed": {
-      // Left by scrolling to the end (`copy-mode -e`), or by a key: the
-      // live screen is the foot of the live history — `scroll` rows down,
-      // and the lines output added while the mode's copy stood still.
-      const before = view.copy.get(message.pane);
-      const rows =
-        before === undefined
-          ? 0
-          : copyScrolled(before, {
-              history: message.history ?? before.history,
-              scroll: 0,
-            });
-      if (rows > 0)
-        view.copyShift.set(
-          message.pane,
-          (view.copyShift.get(message.pane) ?? 0) + rows,
-        );
-      // The live picture comes next (a full frame): the mode's view goes
-      // with it (`copyClosing`).
-      view.copyClosing.add(message.pane);
+      view.ahead.delete(message.pane);
+      view.history.delete(message.pane);
+      closeCopy(view, message.pane, message.history);
       return changes;
     }
     case "notice":
@@ -504,6 +543,168 @@ export function applyControl(
     case "ended":
       return changes;
   }
+}
+
+/**
+ * A pane's copy mode closed, by tmux or a turn drawn ahead that it did not
+ * do: the live screen is the foot of the live history (`history`, else the
+ * mode's) — `scroll` rows down, and the lines output added while the mode's
+ * copy stood still. The live picture comes next (a full frame): the mode's
+ * view goes with it (`copyClosing`).
+ */
+function closeCopy(
+  view: ControlView,
+  pane: number,
+  history: number | undefined,
+): void {
+  const before = view.copy.get(pane);
+  const rows =
+    before === undefined
+      ? 0
+      : copyScrolled(before, { history: history ?? before.history, scroll: 0 });
+  if (rows > 0)
+    view.copyShift.set(pane, (view.copyShift.get(pane) ?? 0) + rows);
+  view.copyClosing.add(pane);
+}
+
+/** A style of lines tmux sent (`copyAhead.ts`), by its look. */
+function styleOf(view: ControlView, style: VtStyle): number {
+  const key = `line:${JSON.stringify(style)}`;
+  let id = view.hlIds.get(key);
+  if (id === undefined) {
+    id = view.hlIds.size + 1;
+    view.hlIds.set(key, id);
+  }
+  view.state.hl.set(id, hlOf(style, view.state.defaults));
+  return id;
+}
+
+/**
+ * The wheel over a pane whose program does not take it, drawn before tmux
+ * has scrolled (`copyAhead.ts`): when its binding is a plain scroll (or
+ * tmux's own WheelUpPane into copy mode) and the page has every line the
+ * scroll shows, the grid takes them, the mode's state is where tmux will
+ * put it, and the view glides there (`GridChanges.scrolled`). None, and
+ * nothing changed, otherwise: tmux's picture is waited for as before.
+ * `wheel` is the turn's number, which tmux's states will carry.
+ */
+export function wheelAhead(
+  view: ControlView,
+  pane: number,
+  up: boolean,
+  lines: number,
+  wheel: number,
+): GridChanges | undefined {
+  const bindings = view.mouseBindings?.wheel;
+  const per = up ? bindings?.up : bindings?.down;
+  const id = gridOf(pane);
+  const grid = view.state.grids.get(id);
+  const store = view.history.get(pane);
+  if (
+    bindings === undefined ||
+    per === undefined ||
+    grid === undefined ||
+    store === undefined ||
+    view.copyClosing.has(pane) ||
+    view.copyShift.has(pane) ||
+    // DevHub's selection is put on the mode's lines as tmux enters it.
+    (view.marks.get(pane)?.selection.length ?? 0) > 0
+  )
+    return undefined;
+  const copy = view.copy.get(pane);
+  const modes = view.modes.get(pane);
+  let top: number;
+  let scroll: number;
+  if (copy !== undefined) {
+    // tmux's selection follows its cursor as the view scrolls.
+    if (copy.selection !== undefined) return undefined;
+    top = copy.history - copy.scroll;
+    if (view.copyTops.get(pane) !== top || store.history !== copy.history)
+      return undefined;
+    scroll = copy.scroll;
+  } else {
+    if (
+      !up ||
+      !bindings.enter ||
+      modes === undefined ||
+      modes.alternateScreen ||
+      modes.mouse !== 0
+    )
+      return undefined;
+    top = store.history;
+    scroll = 0;
+  }
+  const history = store.history;
+  const to = scrollTo(history, scroll, up, per * lines);
+  if (to === undefined) return undefined;
+  const next = history - to;
+  const { width, height } = grid;
+  const chars: string[] = [];
+  const hls = new Int32Array(width * height);
+  const wraps: boolean[] = [];
+  const links = view.linkIds.get(id);
+  const moved = links === undefined ? undefined : new Uint32Array(links.length);
+  const wrapped = view.wrapped.get(id);
+  undraw(view, id);
+  for (let y = 0; y < height; y++) {
+    const line = next + y;
+    const from = line - top;
+    if (from >= 0 && from < height) {
+      for (let x = 0; x < width; x++) {
+        chars.push(grid.chars[from * width + x] ?? " ");
+        hls[y * width + x] = grid.hls[from * width + x] ?? 0;
+        if (moved !== undefined && links !== undefined)
+          moved[y * width + x] = links[from * width + x] ?? 0;
+      }
+      wraps.push(wrapped?.has(from) === true);
+      continue;
+    }
+    const stored = store.lines.get(line);
+    if (stored === undefined || stored.chars.length !== width) {
+      // A line the page does not have: tmux's picture is waited for.
+      drawCopy(view, pane);
+      return undefined;
+    }
+    for (let x = 0; x < width; x++) {
+      chars.push(stored.chars[x] ?? " ");
+      hls[y * width + x] = stored.hls[x] ?? 0;
+    }
+    wraps.push(stored.wrapped);
+  }
+  for (let i = 0; i < chars.length; i++) grid.chars[i] = chars[i] ?? " ";
+  grid.hls.set(hls);
+  if (moved !== undefined) view.linkIds.set(id, moved);
+  const nowWrapped = new Set(wraps.flatMap((w, y) => (w ? [y] : [])));
+  if (nowWrapped.size > 0 || wrapped !== undefined)
+    view.wrapped.set(id, nowWrapped);
+  for (let y = 0; y < height; y++) grid.dirty.add(y);
+  view.copy.set(
+    pane,
+    copy === undefined
+      ? { badge: "", scroll: to, history, matches: [] }
+      : {
+          ...copy,
+          scroll: to,
+          // Rows of the view they were found in, as rows of this one.
+          matches: copy.matches.map((m) => ({ ...m, y: m.y + top - next })),
+        },
+  );
+  view.copyTops.set(pane, next);
+  const before = view.ahead.get(pane);
+  view.ahead.set(pane, {
+    wheel,
+    ...(copy === undefined
+      ? { live: history }
+      : before?.live === undefined
+        ? {}
+        : { live: before.live }),
+  });
+  drawCopy(view, pane);
+  const changes = emptyChanges();
+  changes.grids.add(id);
+  changes.scrolled.set(id, next - top);
+  changes.cursor = true;
+  return changes;
 }
 
 /** A grid's cells drawn over put back to their own look. */

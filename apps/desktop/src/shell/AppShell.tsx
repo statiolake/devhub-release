@@ -37,6 +37,8 @@
 import { useCallback } from "react";
 import { ShellPageProvider, useShellPage } from "./ShellPageContext";
 import { TitleBar } from "./components/shell/TitleBar";
+import { devhub } from "./client";
+import type { PopoverAnchorWire } from "../ipc/contract";
 import { SurfaceViewport } from "./components/shell/SurfaceViewport";
 import type { AppError } from "../ipc/appShell";
 import { Failure, Waiting } from "./components/shell/SurfaceState";
@@ -91,6 +93,11 @@ function ErrorSurface({
       />
     </section>
   );
+}
+
+/** Where the bell is, told to main for the history's popover to point at. */
+function reportBellArea(area: PopoverAnchorWire | null): void {
+  void devhub().reportBellArea(area);
 }
 
 function Workbench() {
@@ -151,11 +158,13 @@ function Workbench() {
         canGoForward={state.snapshot.history?.canGoForward ?? false}
         sideShown={state.snapshot.sideShown === true}
         keepAwake={state.snapshot.keepAwake === true}
+        unreadNotifications={state.snapshot.unreadNotifications ?? 0}
         sideAvailable={
           state.snapshot.selection.context.kind === "agent" &&
           state.snapshot.selection.presentation !== "beside"
         }
         onDispatch={onDispatch}
+        onBellArea={reportBellArea}
       />
       {/* And the same band in the other chrome, where there is no bar to be
           it. Drawn here and not in the Sidebar for the reason the bar is: a

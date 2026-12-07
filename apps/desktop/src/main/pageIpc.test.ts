@@ -238,6 +238,88 @@ describe("the guard every handler is registered through", () => {
 		guard.removeListener("devhub:sync", listener as never);
 		expect(fake.listeners.get("devhub:sync")).toEqual([]);
 	});
+
+	describe("once DevHub has closed its pages on the way out", () => {
+		// What crashed a quit while busy: a page's message, queued as the
+		// window went, reached a handler that asked for the window
+		// (`shell/lifecycle.ts`). The door is shut instead, by design.
+		function closing() {
+			const fake = fakeIpc();
+			let closed = false;
+			const said: string[] = [];
+			const guard = guardIpc(
+				fake.ipc as never,
+				trusted as never,
+				() => undefined,
+				undefined,
+				() => closed,
+				(channel) => said.push(channel),
+			);
+			return {
+				fake,
+				guard,
+				said,
+				close: () => {
+					closed = true;
+				},
+			};
+		}
+		const page = () => event("devhub-app://shell/index.html");
+
+		it("runs no handler, never answers an invoke, and says the channel", async () => {
+			const { fake, guard, said, close } = closing();
+			const ran: unknown[] = [];
+			guard.handle("devhub:toasts-size", (_event, size) => {
+				ran.push(size);
+				return "answered";
+			});
+			close();
+			const answer = fake.handlers.get("devhub:toasts-size")!(page(), 1);
+			const settled = await Promise.race([
+				Promise.resolve(answer).then(() => "settled"),
+				new Promise((resolve) => setTimeout(resolve, 20, "pending")),
+			]);
+			expect(settled).toBe("pending");
+			expect(ran).toEqual([]);
+			expect(said).toEqual(["devhub:toasts-size"]);
+		});
+
+		it("delivers no send, and answers a sendSync null", () => {
+			const { fake, guard, said, close } = closing();
+			const ran: unknown[] = [];
+			guard.on("devhub:raise-failure", (_event, wire) => {
+				ran.push(wire);
+			});
+			close();
+			const sync = { ...(page() as object), returnValue: "unset" };
+			fake.listeners.get("devhub:raise-failure")![0]!(sync, "failure");
+			expect(ran).toEqual([]);
+			expect(sync.returnValue).toBeNull();
+			expect(said).toEqual(["devhub:raise-failure"]);
+		});
+
+		it("answers a channel whose service has let go of it with the closed door, not Electron's 'no handler'", async () => {
+			const { fake, guard, said, close } = closing();
+			guard.handle("devhub:terminal:attach", () => "attached");
+			close();
+			guard.removeHandler("devhub:terminal:attach");
+			const door = fake.handlers.get("devhub:terminal:attach");
+			expect(door).toBeDefined();
+			const settled = await Promise.race([
+				Promise.resolve(door!(page())).then(() => "settled"),
+				new Promise((resolve) => setTimeout(resolve, 20, "pending")),
+			]);
+			expect(settled).toBe("pending");
+			expect(said).toEqual(["devhub:terminal:attach"]);
+		});
+
+		it("removes a handler outright while DevHub runs", () => {
+			const { fake, guard } = closing();
+			guard.handle("devhub:x", () => undefined);
+			guard.removeHandler("devhub:x");
+			expect(fake.handlers.has("devhub:x")).toBe(false);
+		});
+	});
 });
 
 /**

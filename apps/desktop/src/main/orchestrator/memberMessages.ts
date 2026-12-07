@@ -17,7 +17,6 @@
  */
 
 import { injected } from "../../model/injectedTexts.js";
-import { commentText, type ReviewComment } from "../../model/review.js";
 
 export const MASTER = "マスター";
 export const LEADER = "リーダー";
@@ -57,6 +56,15 @@ export const VAGUE_FRAMINGS: readonly RegExp[] = [
 	/DevHub より/u,
 	/from the orchestrator/iu,
 ];
+
+/**
+ * Said with the first message of a member started for a task on a profile
+ * of `[orchestrator] plan_first` (`planFirstProfile`): settle a large
+ * change's plan with the leader first. Every other member is not told.
+ */
+export function planFirstMessage(): string {
+	return spoken(SYSTEM_NOTICE, injected("plan_first"));
+}
 
 /** Said as the person starts talking with the agent directly. */
 export function directEnterMessage(): string {
@@ -174,38 +182,38 @@ export function workflowCorrectionMessage(id: number, outcome: string): string {
 		injected("workflow_correction", { TASK: String(id), OUTCOME: outcome }),
 	);
 }
-
-/** The master's one comment from the レビュー tab, or a question about code. */
-export function reviewCommentMessage(
-	root: string,
-	comment: ReviewComment,
+/**
+ * To a member stopped at its CLI's usage limit, once the limit has reset
+ * (docs/orchestrator.md, "Usage limits"): go on where it stopped.
+ */
+export function limitResumeMessage(
+	task: { readonly id: number; readonly title: string },
+	cli: string,
 ): string {
 	return spoken(
-		MASTER,
-		injected(
-			comment.kind === "question" ? "review_question" : "review_comment",
-			{
-				ROOT: root,
-				COMMENT: commentText(comment),
-			},
-		),
+		SYSTEM_NOTICE,
+		injected("limit_resume", {
+			TASK: String(task.id),
+			TITLE: task.title,
+			CLI: cli,
+		}),
 	);
 }
 
-/** The master's review: its summary, and every pending comment in it. */
-export function reviewSubmittedMessage(
-	root: string,
-	summary: string,
-	comments: readonly ReviewComment[],
+/**
+ * To the member 「閉じて開き直す」 started afresh: take the task over from
+ * `from`, which stopped at its CLI's usage limit.
+ */
+export function reopenMessage(
+	task: { readonly id: number; readonly title: string },
+	from: string,
 ): string {
-	const said = summary.trim();
 	return spoken(
-		MASTER,
-		injected("review_submitted", {
-			ROOT: root,
-			COUNT: String(comments.length),
-			SUMMARY: said === "" ? "" : `${said}\n\n`,
-			COMMENTS: comments.map(commentText).join("\n\n"),
+		SYSTEM_NOTICE,
+		injected("limit_reopen", {
+			TASK: String(task.id),
+			TITLE: task.title,
+			FROM: from,
 		}),
 	);
 }

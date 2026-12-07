@@ -78,14 +78,17 @@ import { RequestButton } from "./OrchestratorRequest";
 import { AnswerComposer, PopoverFoot } from "./OrchestratorComposer";
 import { GitHubPill } from "./OrchestratorGitHub";
 import { GraphSummary } from "./OrchestratorSummary";
+import { OffscreenAnswers } from "./OrchestratorOffscreen";
+import { barFoot } from "./revealNode";
 import { popoverView } from "../../model/orchestratorView";
 import {
+  QUEUED_TITLE,
+  QUEUED_WORDS,
   TASK_STATE_DISPLAY_WORDS,
   taskStateDisplayWords,
   workflowStepWords,
 } from "../../model/taskState";
 import { findUrls } from "../../model/urlText";
-import { causeWords } from "../../model/escalations";
 import {
   initialTab,
   modelView,
@@ -99,6 +102,13 @@ import {
 import { DevhubLink } from "../conversation/DevhubLink";
 import { isDevhubLink } from "../../model/devhubLink";
 import { waitVerdictWords } from "../../model/tasks";
+import {
+  taskCommandContext,
+  taskCommandOffers,
+  workspaceOfTaskAgent,
+  type TaskCommandOffer,
+} from "../../model/taskCommands";
+import type { TaskCommandsWire } from "../../ipc/extensionManifest";
 import {
   NODE_HEIGHT,
   NODE_WIDTH,
@@ -114,8 +124,8 @@ import {
 } from "./orchestratorFocus";
 import {
   memory,
+  releaseOrchestratorMemory,
   rememberTab,
-  reportOrchestratorView,
   type BoardTab,
 } from "./orchestratorMemory";
 
@@ -170,6 +180,15 @@ export function OrchestratorBoard({
   const board = useAgentsPart("board");
   const reportFailure = useAgentsPart("reportFailure");
   const dispatch = useAgentsPart("dispatch");
+  // What a finished task or a closed escalation left in the pane's memory
+  // goes as the board stops showing it; main is told the unsent answers
+  // that are left.
+  useEffect(() => {
+    if (releaseOrchestratorMemory(board))
+      void devhub()
+        .setEscalationDrafts([...memory.drafts.keys()])
+        .catch(reportFailure);
+  }, [board, reportFailure]);
   // The board against the conversation: the model's share, or the drag's.
   const [dragShare, setDragShare] = useState<number | null>(null);
   const boardShare = dragShare ?? snapshot.boardShare ?? DEFAULT_BOARD_SHARE;
@@ -198,7 +217,6 @@ export function OrchestratorBoard({
     if (next !== "terminal") lastPage.current = next;
     setTab(next);
     rememberTab(next);
-    reportOrchestratorView();
   }, []);
   // A tab chosen is the same place, showing another page: the entry on
   // screen is written over (`orchestratorHistory.ts`). Main reads the
@@ -270,10 +288,6 @@ export function OrchestratorBoard({
   useFollowModelView(snapshot, ({ view }) => {
     if (tabOfView(view) !== tab) show(tabOfView(view));
   });
-  // Back on the screen: the title says what it came back to.
-  useEffect(() => {
-    reportOrchestratorView(true);
-  }, []);
   // The mouse's side buttons over the pane are the window's Back and
   // Forward (`historyButtons.ts`), which walk the pane's views too.
   return (
@@ -294,7 +308,7 @@ export function OrchestratorBoard({
       }}
     >
       <header className="orchestrator-board-header">
-        <div className="orchestrator-board-title">
+        <div className="orchestrator-board-title scrollbar-none">
           <div
             className="orchestrator-tabs"
             role="tablist"
@@ -657,6 +671,108 @@ function linkTarget(
 }
 
 /** The open Workspaces a task's links are routed by (`taskLinkTarget`). */
+const NO_TASK_COMMANDS: readonly TaskCommandsWire[] = [];
+
+/** The enabled extensions' task entries (`AppSnapshot.taskCommands`). */
+const TaskCommands = createContext<readonly TaskCommandsWire[]>([]);
+
+/**
+ * The extensions' entries offered on a task's popover, in the extensions'
+ * and manifests' order; one whose `when`
+ * does not hold is not drawn (`model/taskCommands.ts`, main's rule too).
+ */
+function useTaskOffers(task: TaskWire): readonly TaskCommandOffer[] {
+  const commands = useContext(TaskCommands);
+  const workspaces = useContext(LinkWorkspaces);
+  return useMemo(
+    () =>
+      commands.length === 0
+        ? []
+        : taskCommandOffers(
+            commands,
+            taskCommandContext(task, (agent) =>
+              workspaceOfTaskAgent(agent, workspaces ?? []),
+            ),
+          ),
+    [commands, task, workspaces],
+  );
+}
+
+/** An entry's subcommand on the task, through main (which builds the context). */
+function runTaskOffer(
+  task: TaskWire,
+  offer: TaskCommandOffer,
+  reportFailure: (error: unknown) => void,
+): void {
+  void devhub()
+    .runTaskCommand(task.id, offer.repository, offer.entry.id)
+    .catch(reportFailure);
+}
+
+/**
+ * A key pressed in a task's popover: an offered entry's `key`, from
+ * anywhere in the popover but a field. Whether it was taken.
+ */
+function takeTaskKey(
+  event: ReactKeyboardEvent<HTMLElement>,
+  task: TaskWire,
+  offers: readonly TaskCommandOffer[],
+  reportFailure: (error: unknown) => void,
+): boolean {
+  if (
+    event.metaKey ||
+    event.ctrlKey ||
+    event.altKey ||
+    (event.target instanceof HTMLElement &&
+      event.target.closest("input, textarea, [contenteditable]") !== null)
+  )
+    return false;
+  const offer = offers.find((one) => one.entry.key === event.key);
+  if (offer === undefined) return false;
+  event.preventDefault();
+  event.stopPropagation();
+  runTaskOffer(task, offer, reportFailure);
+  return true;
+}
+
+/**
+ * The extensions' task entries (`command.task`) offered on this task, under
+ * its facts; none drawn when none is offered.
+ */
+function TaskEntries({
+  task,
+  offers,
+}: {
+  readonly task: TaskWire;
+  readonly offers: readonly TaskCommandOffer[];
+}) {
+  const reportFailure = useAgentsPart("reportFailure");
+  if (offers.length === 0) return null;
+  return (
+    <div className="orchestrator-popover-entries">
+      {offers.map((offer) => (
+        <button
+          key={`${offer.repository} ${offer.entry.id}`}
+          type="button"
+          className="orchestrator-popover-entry"
+          data-task-entry={`${offer.repository}:${offer.entry.id}`}
+          {...(offer.entry.key === undefined
+            ? {}
+            : { "aria-keyshortcuts": offer.entry.key })}
+          onClick={() => {
+            runTaskOffer(task, offer, reportFailure);
+          }}
+        >
+          {offer.entry.title}
+          {offer.entry.key === undefined ? null : (
+            <kbd className="orchestrator-popover-key">{offer.entry.key}</kbd>
+          )}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 const LinkWorkspaces = createContext<AppSnapshot["workspaces"] | undefined>(
   undefined,
 );
@@ -848,6 +964,7 @@ function StackPage({
   const board = useAgentsPart("board");
   const dispatch = useAgentsPart("dispatch");
   const workspaces = useSameShape(drawnWorkspaces);
+  const taskCommands = useSameShape(snapshot.taskCommands ?? NO_TASK_COMMANDS);
   const now = useNow();
   const under = useRef<HTMLDivElement>(null);
   const all = useMemo(
@@ -867,11 +984,7 @@ function StackPage({
   );
   const { nav, shown, restored, arrived } = stack;
   // Opened, closed and followed as places in Back and Forward.
-  const {
-    open: openTask,
-    close,
-    drop,
-  } = useStackHistory<TaskWire>({
+  const { close, drop } = useStackHistory<TaskWire>({
     stack,
     snapshot,
     dispatch,
@@ -1006,7 +1119,6 @@ function StackPage({
   useEffect(() => {
     memory.task =
       openId === undefined ? undefined : { id: openId, done: openDone };
-    reportOrchestratorView();
   }, [openId, openDone]);
   // Jumping to an agent is a deliberate move: a place in Back and Forward
   // at once, so prefix+h comes back here (`NavigationReason`).
@@ -1043,7 +1155,7 @@ function StackPage({
   const allNow = useRef(all);
   allNow.current = all;
   const answered = useCallback(
-    (taskId: number | undefined) => {
+    (taskId: number) => {
       const task = allNow.current.find((one) => one.id === taskId);
       if (task !== undefined && openQuestions(task).length > 1) return;
       close(task);
@@ -1052,60 +1164,61 @@ function StackPage({
   );
   return (
     <LinkWorkspaces.Provider value={workspaces}>
-      <div
-        className="orchestrator-stage"
-        data-nav={nav}
-        data-arrived={arrived}
-        data-restored={restored ? "true" : undefined}
-        role="tabpanel"
-        id="orchestrator-panel-graph"
-        aria-labelledby="orchestrator-tab-graph"
-      >
+      <TaskCommands.Provider value={taskCommands}>
         <div
-          ref={under}
-          className="orchestrator-layer orchestrator-graph"
-          data-layer="under"
-          inert={reading}
-          aria-hidden={reading ? true : undefined}
+          className="orchestrator-stage"
+          data-nav={nav}
+          data-arrived={arrived}
+          data-restored={restored ? "true" : undefined}
+          role="tabpanel"
+          id="orchestrator-panel-graph"
+          aria-labelledby="orchestrator-tab-graph"
         >
-          {
-            <>
-              <GraphSummary board={board} graph={under} />
-              <UntaskedEscalations board={board} now={now} />
-              <PlanGraphView
-                board={board}
-                now={now}
-                onOpen={openTask}
-                onFocusAgent={focusAgent}
-                onFocusWorkspace={focusWorkspace}
-                workspaces={workspaces}
-                pop={reading ? undefined : pop}
-                onPop={openPop}
-                backTo={trail[trail.length - 1]}
-                onBackPop={backPop}
-                onClosePop={closePop}
-                onClosePopAnswered={closePopAnswered}
-                entry={snapshot.historyEntry}
-              />
-            </>
-          }
+          <div
+            ref={under}
+            className="orchestrator-layer orchestrator-graph"
+            data-layer="under"
+            inert={reading}
+            aria-hidden={reading ? true : undefined}
+          >
+            {
+              <>
+                <GraphSummary board={board} graph={under} />
+                <PlanGraphView
+                  board={board}
+                  now={now}
+                  onFocusAgent={focusAgent}
+                  onFocusWorkspace={focusWorkspace}
+                  workspaces={workspaces}
+                  pop={reading ? undefined : pop}
+                  onPop={openPop}
+                  backTo={trail[trail.length - 1]}
+                  onBackPop={backPop}
+                  onClosePop={closePop}
+                  onClosePopAnswered={closePopAnswered}
+                  entry={snapshot.historyEntry}
+                />
+              </>
+            }
+          </div>
+          <OffscreenAnswers graph={under} hidden={reading} />
+          {open === undefined ? null : (
+            <TaskView
+              key={open.id}
+              task={open}
+              now={now}
+              leaving={!reading}
+              base={taskBase(open, workspaces, board.start.root)}
+              workspaces={workspaces}
+              backTo="Graph"
+              onBack={back}
+              onAnswered={answered}
+              onFocusAgent={focusAgent}
+              onFocusWorkspace={focusWorkspace}
+            />
+          )}
         </div>
-        {open === undefined ? null : (
-          <TaskView
-            key={open.id}
-            task={open}
-            now={now}
-            leaving={!reading}
-            base={taskBase(open, workspaces, board.start.root)}
-            workspaces={workspaces}
-            backTo="Graph"
-            onBack={back}
-            onAnswered={answered}
-            onFocusAgent={focusAgent}
-            onFocusWorkspace={focusWorkspace}
-          />
-        )}
-      </div>
+      </TaskCommands.Provider>
     </LinkWorkspaces.Provider>
   );
 }
@@ -1131,9 +1244,6 @@ function nodeStateWords(node: {
 /** The flags a node has room for beside its state; the rest are a count. */
 const FLAGS_SHOWN = 2;
 
-/** The pin's word: the popover's first flag. */
-const PIN_WORD = "Pinned";
-
 /** One beat of a node's ripple awaiting an answer (orchestrator.css). */
 const RIPPLE_MS = 2400;
 
@@ -1158,7 +1268,6 @@ function rippleDelay(delays: Map<string, string>, ref: string): string {
 const PlanGraphView = memo(function PlanGraphView({
   board,
   now,
-  onOpen,
   onFocusAgent,
   onFocusWorkspace,
   workspaces,
@@ -1172,7 +1281,6 @@ const PlanGraphView = memo(function PlanGraphView({
 }: {
   readonly board: OrchestratorBoardWire;
   readonly now: number;
-  readonly onOpen: (task: TaskWire) => void;
   /** A popover's agent pill: jump to it (a deliberate move). */
   readonly onFocusAgent: (agentId: string) => void;
   /** A task popover's Terminal: go to that Workspace's terminal. */
@@ -1310,6 +1418,11 @@ const PlanGraphView = memo(function PlanGraphView({
           const flags = nodeFlags(node);
           const nodeTask =
             node.taskId === undefined ? undefined : tasks.get(node.taskId);
+          // The contact, as `%N` names it; else the latest bound.
+          const main =
+            nodeTask?.agents.find(
+              (one) => one.agentId === nodeTask.pickedAgentId,
+            ) ?? nodeTask?.agents.at(-1);
           const body = (
             <>
               <span className="orchestrator-node-head">
@@ -1317,7 +1430,10 @@ const PlanGraphView = memo(function PlanGraphView({
                 {/* Its agents' work states, as the sidebar draws them: seen
                   here without opening it (the popover's pills jump). */}
                 {(nodeTask?.agents ?? [])
-                  .filter((one) => one.live && one.status !== undefined)
+                  .filter(
+                    (one) =>
+                      one !== main && one.live && one.status !== undefined,
+                  )
                   .map((one) => (
                     <span
                       key={one.agentId}
@@ -1341,7 +1457,7 @@ const PlanGraphView = memo(function PlanGraphView({
                     key={one.word}
                     className="orchestrator-node-flag"
                     data-tone={one.tone}
-                    title={one.word}
+                    title={one.title ?? one.word}
                   >
                     {one.word}
                   </span>
@@ -1360,7 +1476,32 @@ const PlanGraphView = memo(function PlanGraphView({
                 ) : null}
               </span>
               <span className="orchestrator-node-title">{node.title}</span>
-              {node.check === undefined ? (
+              {node.kind === "task" ? (
+                // Its main agent, as a pill: not a button in a button (the
+                // popover's pills jump). No date: it is DevHub's own guess.
+                <span className="orchestrator-node-meta">
+                  {main === undefined ? null : (
+                    <span
+                      className="orchestrator-chip is-agent orchestrator-node-pill"
+                      title={
+                        main.status === undefined
+                          ? main.name
+                          : `${main.name}: ${main.status}`
+                      }
+                    >
+                      {main.status === undefined ? null : (
+                        <StatusMark
+                          status={main.status as AgentStatus}
+                          unread={undefined}
+                        />
+                      )}
+                      <span className="orchestrator-node-pill-name">
+                        {main.name}
+                      </span>
+                    </span>
+                  )}
+                </span>
+              ) : node.check === undefined ? (
                 <span className="orchestrator-node-meta">
                   {node.by === undefined ? "" : `by ${node.by}`}
                   {node.by !== undefined && node.due !== undefined ? " · " : ""}
@@ -1449,9 +1590,9 @@ const PlanGraphView = memo(function PlanGraphView({
                 className="orchestrator-node"
                 data-task-id={task.id}
                 data-state={node.state}
+                data-queued={node.queued}
                 data-stalled={node.stalled || undefined}
                 data-risk={node.risk}
-                data-unplaced={node.unplaced || undefined}
                 data-pinned={node.pinned}
                 style={style}
                 aria-label={label}
@@ -1511,17 +1652,12 @@ const PlanGraphView = memo(function PlanGraphView({
               <QuestionDetails
                 task={popTask}
                 node={popNode}
-                nodes={nodesByRef}
-                onMove={follow}
                 now={now}
                 places={taskPlaces(
                   popTask,
                   workspaces,
                   taskBase(popTask, workspaces, board.start.root),
                 )}
-                onOpen={() => {
-                  onOpen(popTask);
-                }}
                 onAnswered={onClosePopAnswered}
                 onFocusAgent={onFocusAgent}
                 onFocusWorkspace={onFocusWorkspace}
@@ -1530,12 +1666,7 @@ const PlanGraphView = memo(function PlanGraphView({
               <TaskDetails
                 task={popTask}
                 node={popNode}
-                nodes={nodesByRef}
-                onMove={follow}
                 now={now}
-                onOpen={() => {
-                  onOpen(popTask);
-                }}
                 onFocusAgent={onFocusAgent}
                 onFocusWorkspace={onFocusWorkspace}
               />
@@ -1552,12 +1683,36 @@ const popoverScroll = new Map<string, number>();
 
 /**
  * A node's flags, as its card and its popover say them: stalled and late
- * are the danger's; behind and unplaced a warning; its run-queue place.
+ * are the danger's; behind a warning; its run-queue place.
  */
-function nodeFlags(
-  node: GraphNode,
-): readonly { readonly word: string; readonly tone: string }[] {
+/**
+ * The mark of a 処理中 task held for a member's run slot
+ * (`TaskWire.queued`), beside its state wherever a view says it: the node's
+ * flag, drawn the same in a popover's lists and the task's view.
+ */
+export function QueuedMark() {
+  return (
+    <span
+      className="orchestrator-node-flag"
+      data-tone="queue"
+      title={QUEUED_TITLE}
+    >
+      {QUEUED_WORDS}
+    </span>
+  );
+}
+
+function nodeFlags(node: GraphNode): readonly {
+  readonly word: string;
+  readonly tone: string;
+  readonly title?: string;
+}[] {
   return [
+    // 処理中 held for a run slot: first, so it is never folded into the
+    // count (`TaskWire.queued`). Its state stays 処理中.
+    ...(node.queued === true
+      ? [{ word: QUEUED_WORDS, tone: "queue", title: QUEUED_TITLE }]
+      : []),
     // A gate past its expected time (`gate_overdue`, the gate's own row).
     ...(node.kind === "gate" && node.stalled
       ? [{ word: "Past due", tone: "danger" }]
@@ -1570,7 +1725,6 @@ function nodeFlags(
             tone: node.risk === "behind" ? "warning" : "danger",
           },
         ]),
-    ...(node.unplaced ? [{ word: "Unplaced", tone: "warning" }] : []),
     // A gate on its own PR or Issue holds nothing: said, so nobody waits.
     ...(node.voidGates === undefined
       ? []
@@ -1623,6 +1777,12 @@ function NodeLinks({
                   {" "}
                   {nodeStateWords(node)}
                 </span>
+                {node.queued === true ? (
+                  <>
+                    {" "}
+                    <QueuedMark />
+                  </>
+                ) : null}
               </button>
             )}
           </li>
@@ -1821,14 +1981,8 @@ function GraphPopover({
       if (placed.current && (shown.width <= 16 || shown.height <= 16)) return;
       placed.current = true;
       const origin = canvas.getBoundingClientRect();
-      // The counts bar is sticky at the pane's top (`GraphSummary`): what it
-      // covers is not shown, so the popover is placed below it.
-      const bar = pane.querySelector<HTMLElement>(
-        ":scope > .orchestrator-summary",
-      );
-      const barFoot = bar
-        ? Math.max(shown.top, bar.getBoundingClientRect().bottom)
-        : shown.top;
+      // What the counts bar covers is not shown: the popover goes below it.
+      const foot = barFoot(pane);
       // The area left to it, edge to edge: what the pane shows under the bar,
       // without its scrollbar.
       const gutter = {
@@ -1838,7 +1992,7 @@ function GraphPopover({
       const area = {
         left: shown.left - origin.left,
         right: shown.right - origin.left - gutter.x,
-        top: barFoot - origin.top,
+        top: foot - origin.top,
         bottom: shown.bottom - origin.top - gutter.y,
       };
       const z = fit;
@@ -2202,7 +2356,7 @@ function PinToggle({
           .catch(reportFailure);
       }}
     >
-      {className === "orchestrator-node-pin" ? <PinMark /> : words}
+      <PinMark />
     </button>
   );
 }
@@ -2229,6 +2383,7 @@ function PopoverHead({
   workspaces,
   onFocusWorkspace,
   shortcut,
+  question,
 }: {
   readonly task: TaskWire;
   readonly node: GraphNode;
@@ -2240,26 +2395,44 @@ function PopoverHead({
   readonly onFocusWorkspace: (workspaceId: string) => void;
   /** `t` selects the first (the popover's own key). */
   readonly shortcut: boolean;
+  /** The question the popover is about: its number beside the task's. */
+  readonly question?: EscalationWire;
 }) {
-  // The person's pin first: it is why this node runs past the caps.
-  const flags = [
-    ...(node.pinned === true ? [{ word: PIN_WORD, tone: "pinned" }] : []),
-    ...nodeFlags(node),
-  ];
+  // The pin is the mark at the head's right (as on the board's cards), not
+  // a flag; the state is said once — by its Step, in the state's colour,
+  // when the task has a workflow, else in words.
+  const flags = nodeFlags(node);
   const step = workflowStepWords(task.workflow);
   return (
     <>
       <h3 className="orchestrator-popover-title">
-        <span className="orchestrator-popover-heading">{task.title}</span>
-        <span className="orchestrator-card-id">%{task.id}</span>
+        <span className="orchestrator-card-id">
+          %{task.id}
+          {question === undefined ? "" : ` (!${String(question.id)})`}
+        </span>
+        <span className="orchestrator-popover-heading conversation-selectable">
+          {task.title}
+        </span>
+        {task.done === undefined ? (
+          <PinToggle task={task} className="orchestrator-popover-pin" />
+        ) : null}
       </h3>
       <p className="orchestrator-popover-flags">
-        <span className="orchestrator-node-state">{nodeStateWords(node)}</span>
+        {step === undefined ? (
+          <span
+            className="orchestrator-popover-status"
+            data-state={node.state}
+            data-queued={node.queued}
+          >
+            {nodeStateWords(node)}
+          </span>
+        ) : null}
         {flags.map((one) => (
           <span
             key={one.word}
             className="orchestrator-node-flag"
             data-tone={one.tone}
+            title={one.title}
           >
             {one.word}
           </span>
@@ -2273,10 +2446,16 @@ function PopoverHead({
           <span
             className="orchestrator-popover-step"
             data-anomaly={step.anomaly || undefined}
+            title={nodeStateWords(node)}
           >
             <span className="orchestrator-popover-sub">Step</span>{" "}
             <span
-              className={step.anomaly ? "orchestrator-step-anomaly" : undefined}
+              className={
+                step.anomaly
+                  ? "orchestrator-step-anomaly"
+                  : "orchestrator-popover-status"
+              }
+              data-state={node.state}
             >
               {step.step}
             </span>{" "}
@@ -2321,16 +2500,13 @@ function PopoverHead({
  */
 function TaskFacts({
   task,
-  nodes,
-  onMove,
   now,
   onFocusAgent,
   contact,
   shown,
+  question,
 }: {
   readonly task: TaskWire;
-  readonly nodes: ReadonlyMap<string, GraphNode>;
-  readonly onMove: (ref: string) => void;
   readonly now: number;
   readonly onFocusAgent: (agentId: string) => void;
   /** An open question's agent: where its links open. */
@@ -2340,6 +2516,12 @@ function TaskFacts({
     readonly agentId?: string;
     readonly links: readonly string[];
   };
+  /** The question the popover is about: who raised it and when, as facts. */
+  readonly question?: {
+    readonly at: number;
+    readonly raiser: string | undefined;
+    readonly contact: TaskAgentWire | undefined;
+  };
 }) {
   const links = useTaskLinks(task);
   const due = deadlineOf(task);
@@ -2348,11 +2530,6 @@ function TaskFacts({
   );
   // A task links nothing but its Issue and pull requests, which have rows.
   const chips: readonly string[] = [];
-  const after = task.plan.after.map((one) => one.ref);
-  const name = (ref: string) => {
-    const one = task.plan.after.find((step) => step.ref === ref);
-    return <Titled title={one?.title} id={ref.replace(/^t/u, "%")} />;
-  };
   return (
     <section
       className="orchestrator-popover-context"
@@ -2382,17 +2559,38 @@ function TaskFacts({
         </div>
       )}
       <PassedByScreening task={task} />
-      {task.done === undefined ? (
-        // Buttons say what they do: no row label repeating it.
-        <div
-          className="orchestrator-popover-actions"
-          role="group"
-          aria-label={`Task %${String(task.id)} actions`}
-        >
-          <PinToggle task={task} className="orchestrator-popover-pin" />
-        </div>
-      ) : null}
       <dl className="orchestrator-popover-facts">
+        {question === undefined ? null : (
+          <>
+            <dt>Escalated</dt>
+            <dd>{span(now - question.at)} ago</dd>
+            <dt>Raised by</dt>
+            <dd>
+              {question.contact === undefined ? (
+                question.raiser
+              ) : (
+                <>
+                  {question.raiser === undefined
+                    ? null
+                    : `${question.raiser}, for `}
+                  <AgentPill
+                    agent={question.contact}
+                    onFocusAgent={onFocusAgent}
+                  />
+                </>
+              )}
+            </dd>
+          </>
+        )}
+        {task.request === undefined ? null : (
+          <>
+            <dt>Request</dt>
+            <dd>
+              {task.request.text}
+              {task.request.sentAt === undefined ? " · waiting to send" : ""}
+            </dd>
+          </>
+        )}
         {task.instruction === undefined ? null : (
           <>
             <dt>
@@ -2411,15 +2609,6 @@ function TaskFacts({
             </dd>
           </>
         )}
-        {task.questionQueued === true ? (
-          <>
-            <dt>Member's question</dt>
-            <dd>
-              Queued: the orchestrator is off. It goes to the leader once it is
-              on.
-            </dd>
-          </>
-        ) : null}
         {task.waitVerdict === undefined ? null : (
           <>
             <dt>Wait check</dt>
@@ -2452,39 +2641,6 @@ function TaskFacts({
             <dd>{task.needsAction}</dd>
           </>
         )}
-        {after.length === 0 ? null : (
-          <>
-            <dt>Before</dt>
-            <dd>
-              <NodeLinks
-                refs={after}
-                nodes={nodes}
-                onMove={onMove}
-                fallback={name}
-              />
-              {task.plan.after.map((one) => (
-                <TargetChips
-                  key={one.ref}
-                  urls={one.urls}
-                  target={links(contact)}
-                  except={taskItems(task).keys}
-                />
-              ))}
-            </dd>
-          </>
-        )}
-        {task.plan.before.length === 0 ? null : (
-          <>
-            <dt>After</dt>
-            <dd>
-              <NodeLinks
-                refs={task.plan.before}
-                nodes={nodes}
-                onMove={onMove}
-              />
-            </dd>
-          </>
-        )}
       </dl>
     </section>
   );
@@ -2497,28 +2653,26 @@ function TaskFacts({
 function TaskDetails({
   task,
   node,
-  nodes,
-  onMove,
   now,
-  onOpen,
   onFocusAgent,
   onFocusWorkspace,
 }: {
   readonly task: TaskWire;
   readonly node: GraphNode;
-  readonly nodes: ReadonlyMap<string, GraphNode>;
-  readonly onMove: (ref: string) => void;
   readonly now: number;
-  readonly onOpen: () => void;
   readonly onFocusAgent: (agentId: string) => void;
   readonly onFocusWorkspace: (workspaceId: string) => void;
 }) {
   const workspaces = useTaskWorkspaces(task);
   const first = workspaces[0];
+  const offers = useTaskOffers(task);
+  const reportFailure = useAgentsPart("reportFailure");
   return (
     <div
       className="orchestrator-popover-body"
       onKeyDown={(event) => {
+        // An extension's entry by its key (never `t`: the manifest refuses it).
+        if (takeTaskKey(event, task, offers, reportFailure)) return;
         // `t`: its Workspace, from anywhere in the popover but a field (it
         // has none; a pill's own keys are Enter).
         if (
@@ -2545,20 +2699,8 @@ function TaskDetails({
           shortcut
         />
       </header>
-      <TaskFacts
-        task={task}
-        nodes={nodes}
-        onMove={onMove}
-        now={now}
-        onFocusAgent={onFocusAgent}
-      />
-      <button
-        type="button"
-        className="orchestrator-popover-open"
-        onClick={onOpen}
-      >
-        Open — full view
-      </button>
+      <TaskFacts task={task} now={now} onFocusAgent={onFocusAgent} />
+      <TaskEntries task={task} offers={offers} />
       {/* The instruction, always at the popover's foot. */}
       <PopoverFoot task={task} question={undefined} onAnswered={noAnswer} />
     </div>
@@ -2566,83 +2708,6 @@ function TaskDetails({
 }
 
 /** A popover with no question takes no answer. */
-/**
- * The escalations about no task (`OrchestratorBoardWire.untasked`), over
- * the plan: each open one with its number, what and why, and its answer
- * (for the main leader; 「リトライ」 where DevHub offers it); the closed
- * ones folded below, findable.
- */
-function UntaskedEscalations({
-  board,
-  now,
-}: {
-  readonly board: OrchestratorBoardWire;
-  readonly now: number;
-}) {
-  const all = board.untasked ?? [];
-  const open = all.filter((one) => one.state === "open");
-  const closed = all.filter(
-    (one) => one.state === "answered" || one.state === "withdrawn",
-  );
-  if (open.length === 0 && closed.length === 0) return null;
-  return (
-    <section
-      className="orchestrator-untasked"
-      aria-label="Escalations about no task"
-    >
-      {open.map((one) => (
-        <article
-          key={one.id}
-          className="orchestrator-entry orchestrator-question"
-          data-role="orchestrator"
-          data-escalation-id={one.id}
-        >
-          <div className="orchestrator-entry-byline">
-            <span className="orchestrator-card-id">!{one.id}</span> {one.title}
-            <span className="orchestrator-entry-time">
-              {span(now - one.question.at)} ago
-            </span>
-          </div>
-          <div className="orchestrator-entry-body orchestrator-untasked-body">
-            {one.question.markdown}
-          </div>
-          <AnswerComposer escalation={one} />
-        </article>
-      ))}
-      {closed.length === 0 ? null : (
-        <details className="orchestrator-untasked-past">
-          <summary>Closed ({closed.length})</summary>
-          {closed.map((one) => (
-            <article
-              key={one.id}
-              className="orchestrator-entry"
-              data-role="orchestrator"
-              data-escalation-id={one.id}
-              data-state={one.state}
-            >
-              <div className="orchestrator-entry-byline">
-                <span className="orchestrator-card-id">!{one.id}</span>{" "}
-                {one.title}
-                <span className="orchestrator-entry-time">
-                  {one.state}{" "}
-                  {span(
-                    now -
-                      (one.withdrawn?.at ?? one.answer?.at ?? one.question.at),
-                  )}{" "}
-                  ago
-                </span>
-              </div>
-              <div className="orchestrator-entry-body orchestrator-untasked-body">
-                {one.question.markdown}
-              </div>
-            </article>
-          ))}
-        </details>
-      )}
-    </section>
-  );
-}
-
 function noAnswer(): void {
   throw new Error("a task popover with no question was answered");
 }
@@ -2697,15 +2762,7 @@ function CauseLine({ escalation }: { readonly escalation: EscalationWire }) {
       </p>
     );
   }
-  if (escalation.cause === undefined) return null;
-  return (
-    <p
-      className="orchestrator-cause"
-      data-cause={escalation.cause.kinds.join(" ")}
-    >
-      Filed because: <RefWords text={causeWords(escalation.cause)} linked />
-    </p>
-  );
+  return null;
 }
 
 /**
@@ -2822,22 +2879,6 @@ function AgentPill({
   );
 }
 
-/** What an escalation is, in a word: what the person is asked for. */
-function questionKind(question: EscalationWire): string {
-  switch (question.kind) {
-    case "proceed":
-      return "Proceed";
-    case "blocked_by_mechanism":
-      return "Blocked";
-    case "devhub_bug":
-      return "DevHub bug";
-    case "done":
-      return "Done";
-    case "observed":
-      return "Observed";
-  }
-}
-
 /**
  * The question a node awaits, in one popover that scrolls as one, in the
  * order it is decided in: the head — the task's (as any task popover's),
@@ -2849,22 +2890,16 @@ function questionKind(question: EscalationWire): string {
 function QuestionDetails({
   task,
   node,
-  nodes,
-  onMove,
   now,
   places,
-  onOpen,
   onAnswered,
   onFocusAgent,
   onFocusWorkspace,
 }: {
   readonly task: TaskWire;
   readonly node: GraphNode;
-  readonly nodes: ReadonlyMap<string, GraphNode>;
-  readonly onMove: (ref: string) => void;
   readonly now: number;
   readonly places: ThreadPlaces;
-  readonly onOpen: () => void;
   readonly onAnswered: () => void;
   /** An agent pill: jump to it (the popover stays its entry's). */
   readonly onFocusAgent: (agentId: string) => void;
@@ -2874,6 +2909,8 @@ function QuestionDetails({
   const links = useTaskLinks(task);
   const question = openQuestions(task)[0];
   const workspaces = useTaskWorkspaces(task, question?.agentId);
+  const offers = useTaskOffers(task);
+  const reportFailure = useAgentsPart("reportFailure");
   if (question === undefined) return null;
   const contact = task.agents.find((one) => one.agentId === question.agentId);
   const recommendation = question.recommendation;
@@ -2890,10 +2927,15 @@ function QuestionDetails({
       : question.origin === "leader"
         ? "Orchestrator"
         : contact === undefined
-          ? "a member"
+          ? "A member"
           : undefined;
   return (
-    <div className="orchestrator-popover-body orchestrator-popover-question">
+    <div
+      className="orchestrator-popover-body orchestrator-popover-question"
+      onKeyDown={(event) => {
+        takeTaskKey(event, task, offers, reportFailure);
+      }}
+    >
       <header className="orchestrator-popover-head">
         <PopoverHead
           task={task}
@@ -2901,12 +2943,11 @@ function QuestionDetails({
           workspaces={workspaces}
           onFocusWorkspace={onFocusWorkspace}
           shortcut={false}
+          question={question}
         />
       </header>
       <TaskFacts
         task={task}
-        nodes={nodes}
-        onMove={onMove}
         now={now}
         onFocusAgent={onFocusAgent}
         {...(question.agentId === undefined
@@ -2916,6 +2957,7 @@ function QuestionDetails({
           ...(contact === undefined ? {} : { agentId: contact.agentId }),
           links: question.links,
         }}
+        question={{ at: question.question.at, raiser, contact }}
       />
       <section
         className="orchestrator-popover-escalation"
@@ -2923,35 +2965,10 @@ function QuestionDetails({
       >
         <div className="orchestrator-popover-ask">
           <h4 className="orchestrator-popover-title">
-            <span
-              className="orchestrator-popover-kind"
-              data-kind={questionKind(question).toLowerCase()}
-            >
-              {questionKind(question)}
-            </span>
-            <span className="orchestrator-popover-heading">
+            <span className="orchestrator-popover-heading conversation-selectable">
               {question.title}
             </span>
-            <span className="orchestrator-card-id">!{question.id}</span>
           </h4>
-          <p className="orchestrator-popover-by">
-            {raiser === undefined ? null : (
-              <span className="orchestrator-popover-sub">
-                Raised by {raiser}
-              </span>
-            )}
-            {contact === undefined ? null : (
-              <>
-                <span className="orchestrator-popover-sub">
-                  {raiser === undefined ? "Raised by" : "for"}
-                </span>
-                <AgentPill agent={contact} onFocusAgent={onFocusAgent} />
-              </>
-            )}
-            <span className="orchestrator-popover-sub">
-              {span(now - question.question.at)} ago
-            </span>
-          </p>
           <CauseLine escalation={question} />
         </div>
         <div
@@ -2988,13 +3005,7 @@ function QuestionDetails({
             </div>
           )}
         </div>
-        <button
-          type="button"
-          className="orchestrator-popover-open"
-          onClick={onOpen}
-        >
-          Open — full view
-        </button>
+        <TaskEntries task={task} offers={offers} />
       </section>
       {/* Held at the popover's foot while the question scrolls above it:
           the options, the words and the pictures together, so it reads
@@ -3100,8 +3111,8 @@ const TaskView = memo(function TaskView({
   /** What its relative paths are relative to (`taskBase`). */
   readonly base: string | undefined;
   readonly workspaces: AppSnapshot["workspaces"];
-  /** The person's answer went out. */
-  readonly onAnswered: (taskId: number | undefined) => void;
+  /** The person's answer was sent: at the click, not its round trip. */
+  readonly onAnswered: (taskId: number) => void;
   readonly onFocusAgent: (agentId: string) => void;
   readonly onFocusWorkspace: (workspaceId: string) => void;
 }) {
@@ -3197,9 +3208,14 @@ const TaskView = memo(function TaskView({
               △ {task.needsAction}
             </span>
           )}
-          <span className="orchestrator-state" data-state={task.state}>
+          <span
+            className="orchestrator-state"
+            data-state={task.state}
+            data-queued={task.queued}
+          >
             {taskStateDisplayWords(task.plan.place)}
           </span>
+          {task.queued === true ? <QueuedMark /> : null}
         </div>
         {task.trustWait === undefined ? null : (
           <p className="orchestrator-reading-stale" data-trust-wait>
@@ -3212,8 +3228,8 @@ const TaskView = memo(function TaskView({
             {task.mayBeStale.reasons.join("; ")}
             <span className="orchestrator-reading-stale-note">
               {" "}
-              — as DevHub sees it. Once its workflow is complete too, DevHub
-              closes the task itself.
+              — as DevHub sees it. Once its workflow reads a state with done =
+              "auto", DevHub closes the task itself.
             </span>
           </p>
         ) : null}

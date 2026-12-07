@@ -127,8 +127,8 @@ export function answerWords(piece: PersonWords): string {
 /** An open escalation, as an answer's message lists it. */
 export interface OtherEscalation {
 	readonly id: number;
-	/** Its task; none: about DevHub, or an agent on no task. */
-	readonly taskId?: number;
+	/** Its task (`Escalation.taskId`). */
+	readonly taskId: number;
 	readonly title: string;
 }
 
@@ -814,7 +814,7 @@ export function othersWords(
 	others: readonly OtherEscalation[] | undefined,
 ): string {
 	if (others === undefined || others.length === 0) return ANSWER_SPREAD;
-	return `ほかの開いているエスカレーション: ${others.map((one) => `!${String(one.id)}${one.taskId === undefined ? "" : ` %${String(one.taskId)}`}「${one.title}」`).join("、")}。同じ判断で片づくものは、審査待ちのものならこのセッションで審査し (escalation screen … answer --reason)、ボード上のものはもう成り立たないなら取り下げる。ボード上のものに答えるのはマスターだけ`;
+	return `ほかの開いているエスカレーション: ${others.map((one) => `!${String(one.id)} %${String(one.taskId)}「${one.title}」`).join("、")}。同じ判断で片づくものは、審査待ちのものならこのセッションで審査し (escalation screen … answer --reason)、ボード上のものはもう成り立たないなら取り下げる。ボード上のものに答えるのはマスターだけ`;
 }
 
 /**

@@ -24,7 +24,7 @@
  * share.
  *
  * The dim behind a question is the view's own background, not something the
- * page draws — see `scrimColor`.
+ * page draws — see `scrimColor`. A popover (`isPopover`) has none.
  *
  * Main owns the set that is open, because the pages and main itself open
  * modals, and each answer has to find its way back to whichever asked.
@@ -34,6 +34,7 @@ import { randomUUID } from "node:crypto";
 import { CLEAR, LayerView } from "./layerView.js";
 import {
 	CHANNELS,
+	isPopover,
 	type ModalRequest,
 	type OpenModal,
 	type QuickPickRequestWire,
@@ -192,6 +193,7 @@ export class PickerView {
 				kind:
 					| "command-palette"
 					| "recently-closed"
+					| "notification-history"
 					| "theme-preview"
 					| "voice-consent";
 			}
@@ -245,6 +247,11 @@ export class PickerView {
 
 	//#region presentation
 
+	/** Whether what is open dims the window: any of it but a popover. */
+	private dims(): boolean {
+		return this.open.some((modal) => !isPopover(modal.request));
+	}
+
 	/** Whether anything is being asked, for the owner to place the layer. */
 	isAsking(): boolean {
 		return this.open.length > 0;
@@ -266,8 +273,10 @@ export class PickerView {
 		if (!host || host.window.isDestroyed()) return;
 		const view = this.layer.view;
 		// Clear while parked: the one pixel of it inside the window is not
-		// something to dim.
-		const background = asking ? scrim : CLEAR;
+		// something to dim. Clear too while only popovers are open
+		// (`isPopover`): a popover is beside what it points at, and the
+		// window stays as it was around it.
+		const background = asking && this.dims() ? scrim : CLEAR;
 		if (background !== this.background) {
 			this.background = background;
 			view.setBackgroundColor(background);

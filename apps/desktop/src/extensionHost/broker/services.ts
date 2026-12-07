@@ -11,7 +11,7 @@
  *   container's);
  * - **main** (`ext/service`): the clipboard, the browser, the Workspace's
  *   terminal, notifications and questions, the theme, other Workspaces,
- *   and secrets, storage, Agents. The broker adds the caller's
+ *   and secrets, storage, Agents, `devhub:` links. The broker adds the caller's
  *   Workspace and never anything else of its own;
  * - **itself**: the subscriptions (`ui.onDidChangeTheme`,
  *   `workspaces.onDidOpen`), which main's `broker/themeChanged` and a new
@@ -79,6 +79,7 @@ const MAIN_MEMBERS = [
   "clipboard.write",
   "clipboard.read",
   "browser.open",
+  "browser.pickElement",
   "workspace.terminal.run",
   "storage.get",
   "storage.set",
@@ -88,8 +89,10 @@ const MAIN_MEMBERS = [
   "workspace.settings.set",
   "agents.beside",
   "agents.send",
+  "links.open",
   "workspace.editor.open",
   "workspace.attachContainer",
+  "pages.show",
 ] as const satisfies readonly ApiMemberName[];
 
 /** Of these, the ones whose first argument is a Workspace's id. */
@@ -101,6 +104,7 @@ const WORKSPACE_MEMBERS: ReadonlySet<string> = new Set([
   "workspace.settings.set",
   "workspace.editor.open",
   "workspace.attachContainer",
+  "pages.show",
 ]);
 
 function refused(message: string): RpcError {

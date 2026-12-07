@@ -15,8 +15,8 @@
 
 import { randomBytes } from "node:crypto";
 import { pageIpc } from "../pageIpc.js";
+import { runtimesLetGo } from "../shell/lifecycle.js";
 import {
-	app,
 	webContents,
 	type IpcMainInvokeEvent,
 	type WebContents,
@@ -93,18 +93,26 @@ function ok<T>(value: T): TerminalResult<T> {
 
 /**
  * A refusal the contract has a code for becomes a value; anything else is a
- * defect in this process and is left to the root handler.
+ * defect in this process and is left to the root handler. Exported for its
+ * test (`shell/appControllerQuit.test.ts`).
  */
-function refuse<T>(failure: unknown): TerminalResult<T> {
+export function refuse<T>(failure: unknown): TerminalResult<T> {
 	if (failure instanceof TerminalFailure) {
 		// The wire carries the code and summary only; why is said here.
 		if (failure.cause !== undefined) {
-			console.error(
-				`[devhub] terminal ${failure.code}:`,
+			const why =
 				failure.cause instanceof Error
 					? (failure.cause.stack ?? failure.cause.message)
-					: String(failure.cause),
-			);
+					: String(failure.cause);
+			// A request in flight once the shutdown lets go of the runtimes ends
+			// on that (`shell/lifecycle.ts`), and there is no page left to
+			// answer. Before that, while it stops, or after a shutdown that ran
+			// past its deadline and let go of nothing, a failure is a failure.
+			if (runtimesLetGo())
+				console.log(
+					`[devhub] quit: a terminal request ended on: ${failure.code}: ${why}`,
+				);
+			else console.error(`[devhub] terminal ${failure.code}:`, why);
 		}
 		return { ok: false, error: failure.toWire() };
 	}
@@ -280,10 +288,9 @@ export function registerTerminalService(
 		restart();
 	});
 
-	// Quit detaches every client. The tmux sessions stay: that is the whole
-	// point of the runtime, and they are what the next launch attaches to.
-	const onQuit = () => surfaces.detachAll();
-	app.on("will-quit", onQuit);
+	// Quit detaches every client (`dispose`, a step of the shutdown,
+	// `shell/lifecycle.ts`). The tmux sessions stay: that is the whole point of
+	// the runtime, and they are what the next launch attaches to.
 
 	return {
 		surfaces,
@@ -300,7 +307,6 @@ export function registerTerminalService(
 			stopHearingPool();
 			surfaces.detachAll();
 			stopHearing();
-			app.removeListener("will-quit", onQuit);
 			for (const name of [
 				TERMINAL_CHANNELS.attach,
 				TERMINAL_CHANNELS.detach,

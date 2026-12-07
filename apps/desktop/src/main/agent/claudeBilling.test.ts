@@ -6,9 +6,12 @@ import {
 } from "../secrets/secretStore.js";
 import type { AgentStatus } from "../../model/domain.js";
 import {
+	API_BILLING_RECORDS,
 	ClaudeBilling,
 	RECOVERY_MARGIN_MS,
+	apiBillingOf,
 	apiKeySource,
+	profileKeyVariable,
 	billingChoice,
 	type ApiBillingRecord,
 	type ApiPeriod,
@@ -271,6 +274,65 @@ describe("Claude's two backends", () => {
 		const h = harness();
 		h.billing.observe(h.agent("idle", { resetsAt: undefined }));
 		await settle();
+		h.events.length = 0;
+		h.settings.back = true;
+		h.billing.observe(h.agent("idle"));
+		await settle();
+		expect(h.events).toEqual(["restart a1 on cli"]);
+	});
+
+	it("keeps an Agent a stop put on the API there until that stop's reset, between turns too, though the reader reads the account's windows below", async () => {
+		// A per-model week (7-day Opus) stops the turn; the account's own
+		// windows, all the reader weighs, read below. Taken back while idle,
+		// the next turn would stop again and be switched again: on the API
+		// only while a turn runs.
+		const h = harness();
+		const resetsAt = h.now() + 3_600_000;
+		h.billing.observe(h.agent("idle", { resetsAt }));
+		await settle();
+		expect(h.events).toEqual(["restart a1 on sdk", "go on a1"]);
+		h.events.length = 0;
+		h.settings.back = true;
+		for (const status of ["working", "idle", "working", "idle"] as const) {
+			h.advance(60_000);
+			h.billing.observe(h.agent(status));
+			await settle();
+			expect(h.billing.onApi("a1")).toBe(true);
+		}
+		expect(h.events).toEqual([]);
+		h.advance(resetsAt - h.now() + RECOVERY_MARGIN_MS);
+		h.billing.observe(h.agent("idle"));
+		await settle();
+		expect(h.events).toEqual(["restart a1 on cli"]);
+		expect(h.billing.onApi("a1")).toBe(false);
+	});
+
+	it("keeps a stop's record across a restart of DevHub", async () => {
+		const h = harness();
+		const resetsAt = h.now() + 3_600_000;
+		h.billing.observe(h.agent("idle", { resetsAt }));
+		await settle();
+		const kept = JSON.parse(JSON.stringify(h.records.get("a1"))) as unknown;
+		expect(API_BILLING_RECORDS.decode(kept, "a1")).toEqual({
+			since: h.now(),
+			until: resetsAt,
+			stop: true,
+		});
+		// One written before the field: a window's, as before.
+		expect(
+			API_BILLING_RECORDS.decode({ since: 1, until: undefined }, "a1"),
+		).toEqual({ since: 1, until: undefined });
+		expect(() =>
+			API_BILLING_RECORDS.decode({ since: 1, stop: "yes" }, "a1"),
+		).toThrow();
+	});
+
+	it("still goes back by the reader after a window's switch", async () => {
+		const h = harness({ extra: true });
+		h.billing.noteExhausted(h.now() + 3_600_000);
+		h.billing.observe(h.agent("idle"));
+		await settle();
+		expect(h.billing.onApi("a1")).toBe(true);
 		h.events.length = 0;
 		h.settings.back = true;
 		h.billing.observe(h.agent("idle"));
@@ -801,5 +863,60 @@ describe("whether the key can be read (KeyProbe)", () => {
 		now += 60_000;
 		probe.readable(source);
 		expect(asked).toBe(3);
+	});
+});
+
+describe("whether an Agent's session is billed to an API key", () => {
+	const launch = (
+		kind: string,
+		secrets: Record<string, string> = {},
+		env: Record<string, string> = {},
+	) => ({
+		kind,
+		env: new Map(Object.entries(env)),
+		secrets: new Map(Object.entries(secrets)),
+	});
+
+	it("is the switch's while DevHub put it on the SDK backend", () => {
+		expect(apiBillingOf(true, launch("claude"))).toBe("api_switch");
+		expect(apiBillingOf(true, undefined)).toBe("api_switch");
+	});
+
+	it("is the profile's when its launch hands the CLI a key, by the variable's name alone", () => {
+		const keyed = launch("claude", { ANTHROPIC_API_KEY: "anthropic-api-key" });
+		expect(profileKeyVariable(keyed)).toBe("ANTHROPIC_API_KEY");
+		expect(apiBillingOf(false, keyed)).toBe("profile");
+		expect(
+			apiBillingOf(false, launch("claude", { ANTHROPIC_AUTH_TOKEN: "gw" })),
+		).toBe("profile");
+		// A plain one is refused at the start, but would bill if it ran.
+		expect(
+			apiBillingOf(false, launch("claude", {}, { ANTHROPIC_API_KEY: "x" })),
+		).toBe("profile");
+		// The switch says why first: its band says until when.
+		expect(apiBillingOf(true, keyed)).toBe("api_switch");
+	});
+
+	it("is nobody's for a plan's sign-in, an emptied variable, or another CLI", () => {
+		expect(apiBillingOf(false, launch("claude"))).toBeUndefined();
+		expect(apiBillingOf(false, undefined)).toBeUndefined();
+		expect(
+			apiBillingOf(
+				false,
+				launch(
+					"claude",
+					{ CLAUDE_CODE_OAUTH_TOKEN: "plan" },
+					{
+						CLAUDE_CONFIG_DIR: "/Users/me/.claude-b",
+					},
+				),
+			),
+		).toBeUndefined();
+		expect(
+			apiBillingOf(false, launch("claude", {}, { ANTHROPIC_API_KEY: "" })),
+		).toBeUndefined();
+		expect(
+			apiBillingOf(false, launch("codex", { ANTHROPIC_API_KEY: "k" })),
+		).toBeUndefined();
 	});
 });

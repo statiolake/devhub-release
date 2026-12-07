@@ -16,9 +16,6 @@ import {
 	CHANNELS,
 	type ContextMenuRequestWire,
 	type EditorThemeWire,
-	type ReviewAction,
-	type ReviewFileWire,
-	type ReviewWire,
 	type SideAction,
 	type SideBridge,
 	type SideWire,
@@ -46,17 +43,6 @@ const api: SideBridge = {
 		ipcRenderer.invoke(CHANNELS.showContextMenu, request) as Promise<
 			string | undefined
 		>,
-	getReview: () =>
-		ipcRenderer.invoke(CHANNELS.getReview) as Promise<ReviewWire>,
-	onReview: (listener) => on<ReviewWire>(CHANNELS.reviewChanged, listener),
-	getReviewFile: (path, view) =>
-		ipcRenderer.invoke(
-			CHANNELS.getReviewFile,
-			path,
-			view,
-		) as Promise<ReviewFileWire>,
-	reviewAct: (action: ReviewAction) =>
-		ipcRenderer.invoke(CHANNELS.reviewAct, action) as Promise<void>,
 	askPage: (request) =>
 		ipcRenderer.invoke(CHANNELS.askSidePage, request) as Promise<
 			number | string

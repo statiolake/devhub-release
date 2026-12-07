@@ -1082,6 +1082,21 @@ export class AgentProfile {
     );
   }
 
+  /** This profile with its program as looked up on a machine. */
+  withCommand(command: string): AgentProfile {
+    return AgentProfile.create(
+      this.id,
+      this.displayName,
+      this.kind,
+      command,
+      this.args,
+      this.env,
+      this.presentation,
+      this.chosenModel,
+      this.secrets,
+    );
+  }
+
   equals(other: AgentProfile): boolean {
     if (
       this.id !== other.id ||
@@ -1200,7 +1215,7 @@ export function agentAtPrompt(status: AgentStatus): boolean {
  * and it usually takes its turn again by itself when that ends.
  *
  * **One rule for "is it done yet".** The other half is `agentTurnDone`. What
- * the person is told ("Finished", `agentNotifications.ts`), what the
+ * the person is told of their own Agents ("Finished", `agentNotifications.ts`), what the
  * orchestrator's invariant counts as working (`invariant.ts`, a 処理中
  * task with none of its agents at work is `idle`) all go by these two, so
  * neither says "done" while background work runs.
@@ -1271,6 +1286,13 @@ export const AGENT_FAILURE_CODES = [
    * of its CLI left something it started running. The conversation goes on.
    */
   "conversation_release_failed",
+  /**
+   * The Agent's machine is held for a Tailscale sign-in (`AgentFailure.signIn`
+   * says which, and where): its connection waits on the person, or the
+   * sign-in did not finish. Nothing about the Agent is wrong; nothing of it
+   * can run there until the machine is signed in.
+   */
+  "machine_sign_in",
 ] as const;
 export type AgentFailureCode = (typeof AGENT_FAILURE_CODES)[number];
 
@@ -1411,7 +1433,42 @@ export interface AgentFailure {
    * (`followsAgain` in `main/agent/conversation/reading.ts`, the one rule).
    */
   readonly retryable?: true;
+  /** `machine_sign_in`'s machine, and where its sign-in stands. */
+  readonly signIn?: AgentSignIn;
+  /**
+   * The Agent was opened and has not started: its start waits on its machine,
+   * or failed there (`agentWiring.ts`, `AgentStarts`). Retry starts it again.
+   */
+  readonly notStarted?: true;
 }
+
+/**
+ * A machine's Tailscale sign-in, as an Agent's pane says it: the link to sign
+ * in at while it waits (a one-time credential, shown only on the pane of the
+ * person it is for), or why it did not finish.
+ */
+/** Whether two readings of a machine's sign-in say the same. */
+function sameSignIn(
+  a: AgentSignIn | undefined,
+  b: AgentSignIn | undefined,
+): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  if (a.state === "waiting")
+    return b.state === "waiting" && a.host === b.host && a.url === b.url;
+  return b.state === "failed" && a.host === b.host && a.reason === b.reason;
+}
+
+export type AgentSignIn =
+  | {
+      readonly state: "waiting";
+      readonly host: string;
+      readonly url?: string;
+    }
+  | {
+      readonly state: "failed";
+      readonly host: string;
+      readonly reason: string;
+    };
 
 export const RUNTIME_HEALTHS = [
   "starting",
@@ -1490,6 +1547,17 @@ export function canRetryStop(state: AgentControlState): boolean {
 }
 
 /** Provider-free observation used for one atomic Agent reconciliation. */
+/**
+ * A GUI Agent's conversation standing stopped at a usage limit
+ * (`limitStop` in `conversation.ts`): the stop's turn end, when the CLI said
+ * the limit resets, and the failure's words.
+ */
+export interface AgentLimitStop {
+  readonly entry: string;
+  readonly resetsAt: number | undefined;
+  readonly detail?: string;
+}
+
 export interface AgentObservation {
   readonly agentId: AgentId;
   readonly status: AgentStatus;
@@ -1526,6 +1594,8 @@ export interface AgentObservation {
   readonly permission?: PermissionAsk;
   /** The question a GUI Agent asks through its CLI's question tool. */
   readonly question?: QuestionAsk;
+  /** A GUI Agent's conversation stands stopped at a usage limit (`limitStop`). */
+  readonly limitStop?: AgentLimitStop;
   /** What DevHub is holding for this Agent, and why it has not gone yet. */
   readonly injection: AgentInjection;
   /**
@@ -1710,6 +1780,7 @@ export class Agent {
   private contextKeyValue: string | undefined;
   private permissionValue: PermissionAsk | undefined;
   private questionValue: QuestionAsk | undefined;
+  private limitStopValue: AgentLimitStop | undefined;
   private injectionValue: AgentInjection = NO_INJECTION;
   /**
    * The ids of the actions a person ticked as automatic for this Agent: sent
@@ -1847,6 +1918,7 @@ export class Agent {
     copy.contextKeyValue = this.contextKeyValue;
     copy.permissionValue = this.permissionValue;
     copy.questionValue = this.questionValue;
+    copy.limitStopValue = this.limitStopValue;
     copy.injectionValue = this.injectionValue;
     copy.automaticActionsValue = this.automaticActionsValue;
     copy.metaValue = this.metaValue;
@@ -1956,6 +2028,16 @@ export class Agent {
     return true;
   }
 
+  /** The usage limit its conversation stands stopped at (`limitStop`), if any. */
+  get limitStop(): AgentLimitStop | undefined {
+    return this.limitStopValue;
+  }
+
+  /** Read by main only (the orchestrator): no revision. */
+  setLimitStop(stop: AgentLimitStop | undefined): void {
+    this.limitStopValue = stop;
+  }
+
   setContextKey(key: string | undefined): boolean {
     if (this.contextKeyValue === key) return false;
     this.contextKeyValue = key;
@@ -2017,7 +2099,9 @@ export class Agent {
     if (
       this.failureValue?.code === failure.code &&
       this.failureValue.detail === failure.detail &&
-      this.failureValue.retryable === failure.retryable
+      this.failureValue.retryable === failure.retryable &&
+      this.failureValue.notStarted === failure.notStarted &&
+      sameSignIn(this.failureValue.signIn, failure.signIn)
     ) {
       return false;
     }
@@ -2242,8 +2326,9 @@ function sameWorkspaceState(
  * cannot follow a checkout. A workspace assigned Issue 128 and then switched to
  * `master` went on claiming 128, which is the wrong answer at the moment
  * somebody most needs the right one. The branch is the fact; see
- * `issueNumberFromBranch`, which is now the only way a workspace is linked to
- * an Issue.
+ * `issueFromBranch`, which is now the only way a workspace is linked to
+ * an Issue — a tracker's included, which the branch names in full
+ * (`owner/repo#128`, `branchIssueMark`).
  */
 export class Workspace {
   private readonly agentList: Agent[] = [];

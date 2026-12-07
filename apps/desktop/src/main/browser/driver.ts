@@ -28,7 +28,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { NotTheAgentsTurn } from "./control.js";
+import { NotTheAgentsTurn, type AskAnswer } from "./control.js";
 import type { MuxClient } from "./debuggerMux.js";
 import { agentNavigable } from "./policy.js";
 import { runBrowserScript } from "./script.js";
@@ -181,6 +181,11 @@ export interface DriverCaller {
 	readonly local: boolean;
 	/** Where relative paths are, on this Mac. */
 	readonly cwd: string;
+	/**
+	 * Aborts when the asking command goes away (interrupted, killed, its
+	 * connection closed): its `ask` is withdrawn.
+	 */
+	readonly gone?: AbortSignal;
 }
 
 // -------------------------------------------------------------- the snapshot
@@ -421,6 +426,8 @@ export class BrowserDriver {
 	private current: number | undefined;
 	private readonly gate: () => string | undefined;
 	private readonly unsubscribe: () => void;
+	/** Withdraws this Agent's `ask` waiting on the person; undefined: none. */
+	private asking: (() => void) | undefined;
 
 	constructor(browser: WorkspaceBrowser, gate: () => string | undefined) {
 		this.browser = browser;
@@ -433,6 +440,8 @@ export class BrowserDriver {
 	}
 
 	dispose(): void {
+		// The Agent went: what it asked of the person goes with it.
+		this.asking?.();
 		this.unsubscribe();
 		for (const log of this.logs.values()) log.client.close();
 		this.logs.clear();
@@ -595,7 +604,7 @@ export class BrowserDriver {
 			};
 			const answer =
 				command.verb === "ask"
-					? await this.ask(command.text)
+					? await this.ask(command.text, caller.agentId, caller.gone)
 					: command.verb === "run"
 						? await control.act(describe(command), () =>
 								runBrowserScript(this, this.browser, command, caller),
@@ -616,8 +625,36 @@ export class BrowserDriver {
 		}
 	}
 
-	private async ask(text: string): Promise<DriverAnswer> {
-		const answer = await this.browser.control.ask(text);
+	/**
+	 * `browser ask`, whose request lives exactly as long as the asking
+	 * command waits on it: the command going away (`gone`: interrupted,
+	 * killed, its connection closed) or this Agent's driver going (the
+	 * Agent closed, `dispose`) withdraws it — the pane drops the question,
+	 * and an orchestrator's `browser_handover` on it closes.
+	 */
+	private async ask(
+		text: string,
+		agentId: string,
+		gone: AbortSignal | undefined,
+	): Promise<DriverAnswer> {
+		const control = this.browser.control;
+		if (gone?.aborted === true)
+			throw new NotTheAgentsTurn(
+				"the asking command went away before it asked.",
+			);
+		const asked = control.ask(text, agentId);
+		const withdraw = () => {
+			control.withdrawAsk(agentId);
+		};
+		gone?.addEventListener("abort", withdraw, { once: true });
+		this.asking = withdraw;
+		let answer: AskAnswer;
+		try {
+			answer = await asked;
+		} finally {
+			gone?.removeEventListener("abort", withdraw);
+			if (this.asking === withdraw) this.asking = undefined;
+		}
 		const tab = this.browser.activeTab();
 		switch (answer.kind) {
 			case "handed-back":
@@ -637,6 +674,10 @@ export class BrowserDriver {
 			case "switched-off":
 				throw new NotTheAgentsTurn(
 					"the person switched this workspace's browser off for agents while you waited.",
+				);
+			case "withdrawn":
+				throw new NotTheAgentsTurn(
+					"your request to the person was withdrawn: you stopped waiting for it.",
 				);
 		}
 	}

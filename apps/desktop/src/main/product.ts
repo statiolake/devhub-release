@@ -25,15 +25,24 @@ export interface DevhubProduct {
 	 * its asset's URL and sha256. The app reads only the versions at runtime;
 	 * what it runs and delivers is in `out/`, and nothing is downloaded.
 	 *
-	 * `tools` is DevHub's own release (`scripts/build_tools.py`) holding tmux
-	 * and bash.
+	 * `tools` is DevHub's own release (`scripts/build_tools.py`) holding tmux,
+	 * bash and, from tools-4, OpenSSH. `toolsVersion` is the release this
+	 * tree builds; `toolsDownloadVersion`, when stated, the earlier one it
+	 * still bundles until that release is tagged and pinned
+	 * (`runtime/bundledSsh.ts`, `bundlesOpenssh`).
 	 */
 	readonly toolsVersion?: string;
+	readonly toolsDownloadVersion?: string;
 	readonly tmuxVersion?: string;
 	/** The bash Claude Code runs in: delivered to hosts, and in the app here (`out/bash`). */
 	readonly bashVersion?: string;
 	/** The ripgrep the Editor's search runs: in the app here (`out/rg`), delivered to hosts. */
 	readonly rgVersion?: string;
+	/**
+	 * The OpenSSH client every SSH Workspace runs, here only (`out/openssh`,
+	 * `runtime/bundledSsh.ts`): `ssh -V` must say `OpenSSH_<this>`.
+	 */
+	readonly opensshVersion?: string;
 	/** The Node delivered to hosts and containers (`Runtime.nodeProgram`); here it is Electron's. */
 	readonly nodeVersion?: string;
 	/** Where `docker` and `devcontainer` are, when they are not on `PATH`. */

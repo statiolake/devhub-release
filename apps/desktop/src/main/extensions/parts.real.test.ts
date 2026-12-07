@@ -234,7 +234,6 @@ interface Run {
 	readonly page: TestPage;
 	/** The ui part's context, once the broker activated it. */
 	readonly ui: Promise<PartContext>;
-	readonly approvals: () => number;
 	grant(hostKey: string, capability: "clipboard.read"): void;
 	/** The extension disabled (`false`) or enabled again. */
 	enable(enabled: boolean): void;
@@ -251,9 +250,7 @@ function run(
 	machine: ToolchainRuntime,
 	toolchain: ToolchainRuntime,
 	where: { kind: "local" } | { kind: "ssh"; host: string },
-	options: { readonly approved?: boolean } = {},
 ): Run {
-	let approvals = 0;
 	let enabled = true;
 	let extension: BrokerExtension;
 	const manifest = parseManifest(JSON.stringify(MANIFEST));
@@ -262,7 +259,8 @@ function run(
 		repository: REPOSITORY,
 		manifest: manifest.manifest,
 		tag: "v1.0.0",
-		approved: options.approved ? asked(manifest.manifest) : null,
+		// Allowed in Settings ▸ Extensions: only an allowed one is configured.
+		approved: asked(manifest.manifest),
 		grants: [],
 		directory: extensionDirectory,
 		secrets: {},
@@ -347,13 +345,6 @@ function run(
 		hostDigest: () => Promise.resolve(fixture.script.sha256),
 		extensions: {
 			config: () => ({ extensions: enabled ? [extension] : [] }),
-			approve: () => {
-				approvals += 1;
-				const approved = asked(extension.manifest);
-				// What the lock now holds, as main's config reads it.
-				extension = { ...extension, approved };
-				return Promise.resolve(approved);
-			},
 			deliver: async (_repository, place) =>
 				place.id === local
 					? extensionDirectory
@@ -396,7 +387,6 @@ function run(
 		broker,
 		page,
 		ui,
-		approvals: () => approvals,
 		grant: (hostKey, capability) => {
 			extension = { ...extension, grants: [[hostKey, [capability]]] };
 			hosts.reconfigure();
@@ -463,7 +453,7 @@ describe.each([
 				.toBe("running");
 		}
 		// `startup` from the page: the ui part with the others (already
-		// started by their hosts' startup), the approval asked once.
+		// started by their hosts' startup); nothing asks the person.
 		const { activated } = await page
 			.ui()
 			.request("ext/activate", { event: "startup" }, 60_000);
@@ -472,7 +462,6 @@ describe.each([
 			"toolchain",
 			"ui",
 		]);
-		expect(setup.approvals()).toBe(1);
 		const ui = await setup.ui;
 
 		await expect(call(ui, "machine", "hello", "ui")).resolves.toBe(
@@ -595,7 +584,7 @@ describe("a part's own server (decision 14)", () => {
 	it("talks to it both ways through the broker, and reaches no other", async () => {
 		const machine = new LocalRuntime();
 		// Approved: its server is in the host's configuration from its start.
-		const setup = run(machine, machine, { kind: "local" }, { approved: true });
+		const setup = run(machine, machine, { kind: "local" });
 		const { page, broker } = setup;
 		await expect
 			.poll(() => page.stateOf("machine+toolchain"), { timeout: STARTS_MS })

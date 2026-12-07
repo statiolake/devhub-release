@@ -134,6 +134,10 @@ export interface ChordHost {
 	browserTakeOver(workspaceId: string): void;
 	/** Agents' access to the browser, on or off. */
 	toggleBrowserAgents(workspaceId: string): void;
+	/** Pick an element of the browser's page to comment on, or stop picking. */
+	browserPickElement(workspaceId: string): void;
+	/** The Workspace's Editor, its Markdown preview opened or closed. */
+	toggleMarkdownPreview(workspaceId: string): void;
 	/** Put the keyboard on the Sidebar's selected row — the way into the tree. */
 	focusSidebar(): void;
 	/** Show the Sidebar as its icon rail, or give it its width back. */
@@ -175,6 +179,8 @@ export interface ChordHost {
 	dismissAlert(): void;
 	/** Open or close the notice center, with the keyboard in it. */
 	showNotifications(): void;
+	/** Put up the notification history, every one marked seen. */
+	openNotificationHistory(): void;
 	/**
 	 * Zoom every Agent pane's text one step, or forget the zoom.
 	 *
@@ -336,6 +342,12 @@ function perform(
 		case "toggle-browser-agents":
 			host.toggleBrowserAgents(effect.workspaceId);
 			return;
+		case "browser-pick-element":
+			host.browserPickElement(effect.workspaceId);
+			return;
+		case "toggle-markdown-preview":
+			host.toggleMarkdownPreview(effect.workspaceId);
+			return;
 		case "focus-sidebar":
 			host.focusSidebar();
 			return;
@@ -371,6 +383,9 @@ function perform(
 			return;
 		case "show-notifications":
 			host.showNotifications();
+			return;
+		case "open-notification-history":
+			host.openNotificationHistory();
 			return;
 		case "close-agent":
 			host.closeAgent(effect.agentId);
@@ -488,8 +503,8 @@ export function runCommand(
 	const snapshot = host.snapshot();
 	if (!snapshot) return false;
 	if (isPageCommandId(commandId)) {
-		// The Workspace in view's, where レビュー's chord would go.
-		const effect = resolveChord("show_review", snapshot);
+		// The Workspace in view's, where the Editor tab's chord would go.
+		const effect = resolveChord("show_editor", snapshot);
 		if (effect?.kind !== "show-side-tab") return false;
 		host.showPage(effect.workspaceId, pageCommandRepository(commandId));
 		return true;

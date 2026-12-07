@@ -19,7 +19,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppAppearance, AppSnapshot } from "../../../ipc/appShell";
 import type { ShellPageBridge } from "../../../ipc/contract";
 import { ShellPageProvider } from "../../ShellPageContext";
-import { TitleBar } from "./TitleBar";
+import { notificationsTitle, TitleBar } from "./TitleBar";
 import {
   ON_SCRATCH,
   SCRATCH_ID,
@@ -48,9 +48,11 @@ function mount(
     forward: false,
   },
   keepAwake = false,
+  unreadNotifications = 0,
 ) {
   let publishTitle: (title: string) => void = () => undefined;
   const onDispatch = vi.fn();
+  const onBellArea = vi.fn();
 
   const client = {
     getSnapshot: async () => SNAPSHOT,
@@ -86,13 +88,16 @@ function mount(
         sideShown={false}
         sideAvailable={true}
         keepAwake={keepAwake}
+        unreadNotifications={unreadNotifications}
         onDispatch={onDispatch}
+        onBellArea={onBellArea}
       />
     </ShellPageProvider>,
   );
 
   return {
     onDispatch,
+    onBellArea,
     rename: (title: string) =>
       act(() => {
         publishTitle(title);
@@ -225,5 +230,79 @@ describe("the title bar DevHub draws", () => {
     expect(on.onDispatch.mock.calls).toEqual([
       [{ type: "keep_awake", on: false }],
     ]);
+  });
+
+  it("shows the unseen notifications on the bell, and opens the history", async () => {
+    const quiet = mount(false);
+    await act(async () => undefined);
+    const bell = () =>
+      screen.getByRole("button", { name: /^Notification History/ });
+    expect(bell()).not.toHaveAttribute("data-unread");
+    expect(bell()).toHaveAccessibleName(notificationsTitle(0));
+    act(() => {
+      bell().click();
+    });
+    expect(quiet.onDispatch.mock.calls).toEqual([
+      [{ type: "open_notification_history" }],
+    ]);
+    cleanup();
+
+    mount(false, undefined, false, 3);
+    await act(async () => undefined);
+    expect(bell()).toHaveAttribute("data-unread");
+    expect(bell()).toHaveTextContent("3");
+    expect(bell()).toHaveAccessibleName(`${notificationsTitle(0)}: 3 unread`);
+  });
+
+  it("says where the bell is, for the history's popover to point at", async () => {
+    // jsdom lays nothing out, so the bell's box is given here: where the bar
+    // put it, and then where it is after the window narrowed.
+    let box = { left: 900, top: 6, width: 28, height: 26 };
+    const measured = vi
+      .spyOn(HTMLButtonElement.prototype, "getBoundingClientRect")
+      .mockImplementation(
+        () =>
+          ({
+            ...box,
+            right: box.left + box.width,
+            bottom: box.top + box.height,
+            x: box.left,
+            y: box.top,
+          }) as DOMRect,
+      );
+    try {
+      const bar = mount(false);
+      await act(async () => undefined);
+      expect(bar.onBellArea.mock.calls).toEqual([
+        [{ x: 900, y: 6, width: 28, height: 26 }],
+      ]);
+      box = { left: 700.4, top: 6, width: 28, height: 26 };
+      act(() => {
+        window.dispatchEvent(new Event("resize"));
+      });
+      // Said once more for the move, and not again for a resize that moved
+      // nothing.
+      act(() => {
+        window.dispatchEvent(new Event("resize"));
+      });
+      expect(bar.onBellArea.mock.calls.slice(1)).toEqual([
+        [{ x: 700, y: 6, width: 28, height: 26 }],
+      ]);
+      // A bar not drawn has a bell with no box: there is none to point at.
+      box = { left: 0, top: 0, width: 0, height: 0 };
+      act(() => {
+        window.dispatchEvent(new Event("resize"));
+      });
+      expect(bar.onBellArea).toHaveBeenLastCalledWith(null);
+      // And gone with the bar.
+      box = { left: 700, top: 6, width: 28, height: 26 };
+      act(() => {
+        window.dispatchEvent(new Event("resize"));
+      });
+      cleanup();
+      expect(bar.onBellArea).toHaveBeenLastCalledWith(null);
+    } finally {
+      measured.mockRestore();
+    }
   });
 });

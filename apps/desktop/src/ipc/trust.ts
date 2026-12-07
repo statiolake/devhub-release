@@ -23,14 +23,11 @@ import type { RuntimeId } from "../model/domain.js";
  * - `git-unavailable`: the machine has no git DevHub can run, so DevHub
  *   cannot tell; it asks about the folder alone, which is never more than
  *   was asked.
- * - `granted-before`: a folder trusted before trust followed repositories,
- *   kept as exactly that folder.
  */
 export type TrustFolderReason =
 	| "not-a-repository"
 	| "untracked"
-	| "git-unavailable"
-	| "granted-before";
+	| "git-unavailable";
 
 /**
  * What one trust decision is about: a repository, one folder, or everything
@@ -236,28 +233,6 @@ export type TrustGrantWire =
 			readonly machine: RuntimeId;
 			/** The name and file it was approved under. */
 			readonly server: McpServerWire;
-			readonly grantedAt: string | null;
-	  }
-	| {
-			/**
-			 * An approval of a folder's whole MCP and hook configuration, from
-			 * before servers were trusted one by one. It becomes one grant per
-			 * server the first time an Agent starts in that folder with the
-			 * files as approved; until then it is kept as it was.
-			 */
-			readonly kind: "project-config";
-			readonly id: string;
-			readonly machine: RuntimeId;
-			readonly folder: string;
-			/** Null for an approval kept from before DevHub recorded what it was of. */
-			readonly files: readonly string[] | null;
-			readonly servers:
-				| readonly {
-						readonly name: string;
-						readonly target: string;
-						readonly file: string;
-				  }[]
-				| null;
 			readonly grantedAt: string | null;
 	  };
 

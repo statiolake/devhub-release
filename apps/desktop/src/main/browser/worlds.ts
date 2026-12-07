@@ -37,6 +37,8 @@
  * Pure: the mux asks it (`debuggerMux.ts`), and a test holds it.
  */
 
+import { DEVHUB_WORLD } from "./elementIdentity.js";
+
 /** The name Electron gives the isolated world its preload and sandbox bundle run in. */
 export const ELECTRON_WORLD = "Electron Isolated Context";
 
@@ -85,7 +87,12 @@ export class PageWorlds {
 	/** World names an Agent created, on any session of this page. */
 	private readonly agentWorlds = new Set<string>();
 	/** Names of worlds that are not the Agent's. */
-	private readonly refusedNames = new Set<string>([ELECTRON_WORLD]);
+	private readonly refusedNames = new Set<string>([
+		ELECTRON_WORLD,
+		// DevHub's own, where the person's comments are named and found
+		// (`elementIdentity.ts`): not an Agent's to join by name.
+		DEVHUB_WORLD,
+	]);
 
 	private session(key: string): SessionWorlds {
 		let one = this.sessions.get(key);

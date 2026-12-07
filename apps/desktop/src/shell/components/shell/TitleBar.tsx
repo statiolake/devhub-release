@@ -59,9 +59,22 @@
  * so Agents left running keep running (`main/shell/keepAwake.ts`). It is about
  * the machine, not about any place in the window, so it is always enabled.
  * It starts off at every launch.
+ *
+ * Left of that is the bell: the notification history, every OS notification
+ * DevHub sent (`model/notificationHistory.ts`), put up by main as `Cmd+Q
+ * Shift+B` does. While some are unseen it is lit as Keep awake is when on,
+ * with how many beside it — the count main keeps, read from the snapshot,
+ * so the bell and the list cannot disagree. The history is a popover that
+ * points at the bell whichever way it was opened, so the bar says where the
+ * bell is whenever that moves (`onBellArea`): this page is the window's own
+ * document, laid from the window's corner, so its box is in window
+ * coordinates already. A bell with no box — the bar not drawn, in a window
+ * made without it — is no bell.
  */
 
 import { displayKeys } from "../../../model/keyNotation";
+import { NOTIFICATION_HISTORY } from "../../../model/notificationHistory";
+import type { PopoverAnchorWire } from "../../../ipc/contract";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useShellPage } from "../../ShellPageContext";
 import type { AppIntent } from "../../../ipc/appShell";
@@ -80,7 +93,11 @@ export interface TitleBarProps {
   readonly sideAvailable: boolean;
   /** Whether the Keep awake switch is on — what its button reports. */
   readonly keepAwake: boolean;
+  /** Notifications in the history not seen yet: the bell's count. */
+  readonly unreadNotifications: number;
   readonly onDispatch: (intent: AppIntent) => void;
+  /** Where the bell is now, or `null` once there is none to point at. */
+  readonly onBellArea: (area: PopoverAnchorWire | null) => void;
 }
 
 /**
@@ -138,6 +155,28 @@ function KeepAwakeMark() {
       <path d="M5.5 2.5v2M8.5 2.5v2" />
     </svg>
   );
+}
+
+/** The notification history's mark: a bell, on the same grid. */
+function BellMark() {
+  return (
+    <svg
+      className="sidebar-glyph"
+      viewBox="0 0 16 16"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M4 11.5V7a4 4 0 0 1 8 0v4.5l1 1H3Z" />
+      <path d="M6.5 13.5a1.5 1.5 0 0 0 3 0" />
+    </svg>
+  );
+}
+
+/** What the bell's tooltip and name say, with how many are unseen. */
+export function notificationsTitle(unread: number): string {
+  const head = displayKeys(`${NOTIFICATION_HISTORY} (Cmd+Q Shift+B)`);
+  if (unread === 0) return head;
+  return `${head}: ${String(unread)} unread`;
 }
 
 /** Back and Forward: a chevron, on the same grid as the sidebar mark. */
@@ -240,9 +279,49 @@ export function TitleBar({
   sideShown,
   sideAvailable,
   keepAwake,
+  unreadNotifications,
   onDispatch,
+  onBellArea,
 }: TitleBarProps) {
   const { windowTitle } = useShellPage();
+  const bellRef = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const bell = bellRef.current;
+    if (bell === null) return;
+    let said: string | undefined;
+    const measure = () => {
+      const box = bell.getBoundingClientRect();
+      const area =
+        box.width > 0 && box.height > 0
+          ? {
+              x: Math.round(box.left),
+              y: Math.round(box.top),
+              width: Math.round(box.width),
+              height: Math.round(box.height),
+            }
+          : null;
+      const wire = JSON.stringify(area);
+      if (wire === said) return;
+      said = wire;
+      onBellArea(area);
+    };
+    measure();
+    // The bell moves without changing size when what is beside it does
+    // (Keep awake's label, the window's width), so its row and the window
+    // are watched as well as the bell itself.
+    window.addEventListener("resize", measure);
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? undefined
+        : new ResizeObserver(measure);
+    observer?.observe(bell);
+    if (bell.parentElement !== null) observer?.observe(bell.parentElement);
+    return () => {
+      window.removeEventListener("resize", measure);
+      observer?.disconnect();
+      onBellArea(null);
+    };
+  }, [onBellArea]);
 
   return (
     // A `header`, not a `div`: it is the window's banner, and it is the only
@@ -294,6 +373,24 @@ export function TitleBar({
       */}
       <TitleName text={windowTitle} />
       <div className="title-bar-trailing">
+        <button
+          ref={bellRef}
+          type="button"
+          className="title-bar-button title-bar-notifications"
+          aria-label={notificationsTitle(unreadNotifications)}
+          title={notificationsTitle(unreadNotifications)}
+          {...(unreadNotifications > 0 ? { "data-unread": "" } : {})}
+          onClick={() => {
+            onDispatch({ type: "open_notification_history" });
+          }}
+        >
+          <BellMark />
+          {unreadNotifications > 0 ? (
+            <span className="title-bar-notifications-count">
+              {unreadNotifications > 99 ? "99+" : String(unreadNotifications)}
+            </span>
+          ) : null}
+        </button>
         <button
           type="button"
           className="title-bar-button title-bar-keep-awake"

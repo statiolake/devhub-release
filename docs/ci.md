@@ -3,10 +3,10 @@
 Two workflows answer two different questions, and nothing is done twice:
 
 - **CI** (`.github/workflows/ci.yml`), on every push to `main` and every pull
-  request: *is this change broken?* It is built to answer as fast as possible.
+  request: _is this change broken?_ It is built to answer as fast as possible.
   It packages nothing anyone downloads.
 - **Nightly** (`.github/workflows/nightly.yml`), once a day when `main` has
-  moved (or by hand): *build the product.* The speech recogniser, the zip, the
+  moved (or by hand): _build the product._ The speech recogniser, the zip, the
   tests against that packaged app, and the release.
 
 Neither touches the `vscode` submodule: DevHub has no VS Code to build
@@ -23,12 +23,12 @@ Test: desktop unit tests (macOS) ───────────────�
 Build: DevHub.app test build (macOS) ──> Test: app (macOS) ┘
 ```
 
-| Job | Runner | What it runs |
-| --- | --- | --- |
-| `checks` | ubuntu-latest | `pnpm run fmt`, `pnpm run lint`, `pnpm run typecheck`, `pnpm run test:scripts` |
-| `test-desktop` | macos-15 | `@devhub/desktop` tests: vitest, and node-pty under DevHub's own Electron; the real-tmux tests run the bundled tmux (`build:binaries`) |
-| `build-app` | macos-15 | `scripts/build-app.sh --without-whisper --no-zip`; hands `DevHub.app` on as a tar |
-| `test-app` | macos-15 | the app-level tests against that bundle: today `scripts/smoke_packaged_app.py`, which makes the app answer on its control socket and open a folder (a Workspace, its terminal's tmux session started by the tmux inside the bundle), runs that tmux, and checks that the app's tmux server is the bundled tmux and that a pane's `tmux` runs it |
+| Job            | Runner        | What it runs                                                                                                                                                                                                                                                                                                                                    |
+| -------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `checks`       | ubuntu-latest | `pnpm run fmt`, `pnpm run lint`, `pnpm run typecheck`, `pnpm run test:scripts`                                                                                                                                                                                                                                                                  |
+| `test-desktop` | macos-15      | `@devhub/desktop` tests: vitest, and node-pty under DevHub's own Electron; the real-tmux tests run the bundled tmux (`build:binaries`)                                                                                                                                                                                                          |
+| `build-app`    | macos-15      | `scripts/build-app.sh --without-whisper --no-zip`; hands `DevHub.app` on as a tar                                                                                                                                                                                                                                                               |
+| `test-app`     | macos-15      | the app-level tests against that bundle: today `scripts/smoke_packaged_app.py`, which makes the app answer on its control socket and open a folder (a Workspace, its terminal's tmux session started by the tmux inside the bundle), runs that tmux, and checks that the app's tmux server is the bundled tmux and that a pane's `tmux` runs it |
 
 Together the jobs run everything `pnpm run check` runs, plus a test build and
 the tests that start it.
@@ -49,6 +49,19 @@ app), not a substitute for the full run.
 - `Test: app` is the home of app-level tests. macOS runners have a GUI
   session, so an end-to-end suite adds its steps there, against the bundle
   `build-app` handed on.
+- The local `app` stage also runs a Workspace terminal's scroll
+  (`test/app/terminal-scroll.mjs`) against the source build, not a bundle,
+  beside the smoke test. The local `quit` stage runs after the suites, on
+  its own: quitting DevHub while it is busy (`test/app/quit-fuzz.mjs`, five
+  seeds: Agents starting, the Orchestrator and a fake GitHub, a terminal
+  burst, `devhub` commands in flight, each quit by a signal, twice, after
+  the window hid, or with a command in flight). It fails on any uncaught
+  exception or unhandled rejection in main, any ERROR or quit warning
+  logged by the shutdown, an app that does not end, a `state.json` not
+  marked clean, or a run with nothing under way at the quit. It runs alone because beside
+  vitest its apps took the cores that vitest's clock-timed tests need.
+  Neither test runs in CI yet: `test-app` has the bundle, not a source
+  build.
 
 ## Nightly: the product build
 
@@ -77,8 +90,8 @@ Check the tag ──> Build: tools darwin-arm64, linux-x64, linux-arm64 ──> 
   harness they started DevHub with is kept, `apps/desktop/test/harness/`.
 - **Tools** (`.github/workflows/tools.yml`) is a workflow of its own. It runs
   when a tag `tools-<toolsVersion>` is pushed, and builds DevHub's tools
-  release (`scripts/build_tools.py`: tmux and bash) on macos-15, ubuntu-latest
-  and ubuntu-24.04-arm. It publishes the three tarballs and their `SHA256SUMS`
+  release (`scripts/build_tools.py`: tmux, bash and, since tools-4, the
+  OpenSSH client) on macos-15, ubuntu-24.04 and ubuntu-24.04-arm. It publishes the three tarballs and their `SHA256SUMS`
   as release `tools-<toolsVersion>`, and its summary prints the
   `toolsDownloadSha256` that `apps/desktop/product.json` takes.
 
@@ -91,11 +104,14 @@ Every binary the app bundles and does not compile itself is fetched by one
 step, `build:binaries` (`apps/desktop/scripts/fetch-binaries.mjs`): the tools
 release, pinned in `apps/desktop/product.json`
 by URL and sha256 (the tools release is downloaded with `gh`, so the
-workflows set `GH_TOKEN`). It unpacks this machine's tmux and bash into
-`out/tmux` and `out/bash`, and keeps every Linux host's tools,
+workflows set `GH_TOKEN`). It unpacks this machine's tmux, bash and ssh into
+`out/tmux`, `out/bash` and `out/openssh`, and keeps every Linux host's tools,
 compressed, in `out/host-tools`. The downloads are cached in
 `~/.cache/devhub/downloads`, which `setup-node-pnpm` restores (keyed on
-`product.json`). No job installs a tmux or a bash; the tests run the bundled ones.
+`product.json`). No job installs a tmux, a bash or an ssh client; the tests
+run the bundled ones. The OS's `sshd` is a test fixture
+(`runtime/realSshd.test.ts`: Apple's on the macOS runner, openssh-server
+under `scripts/test-local.sh` on Linux), never what DevHub runs.
 
 ## Shared setup
 

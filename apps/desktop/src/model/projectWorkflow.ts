@@ -14,6 +14,7 @@ const FIELDS = [
   "pull.checks",
   "pull.comments",
   "wait.met",
+  "cards.all_closed",
 ] as const;
 
 type Field = (typeof FIELDS)[number];
@@ -33,18 +34,27 @@ type Condition = {
   readonly not?: boolean;
 };
 
-const WORK_STATES = [
-  "active",
-  "waiting",
-  "deferred",
-  "paused",
-  "complete",
-] as const;
+const WORK_STATES = ["active", "waiting", "deferred", "paused"] as const;
 type WorkState = (typeof WORK_STATES)[number];
+
+/**
+ * How a task is done in a state (docs/orchestrator.md, "Workflows"):
+ * `confirm` — `task done` raises the `done` escalation, the master's
+ * 「完了」 closes the task; `self` — `task done` closes it at once, as
+ * 「完了」 would; `auto` — DevHub closes it by rule as soon as it is read
+ * in the state (the completion evaluator), `task done` there closing it
+ * at once too. Absent: `task done` is refused there.
+ */
+const DONE_MODES = ["confirm", "self", "auto"] as const;
+export type DoneMode = (typeof DONE_MODES)[number];
 
 export interface WorkflowState {
   readonly name: string;
-  readonly work: WorkState;
+  /**
+   * What the member does in the state. Absent exactly on a
+   * `done = "auto"` state: nobody works there, DevHub closes the task.
+   */
+  readonly work?: WorkState;
   readonly when: readonly Condition[];
   readonly instruction?: string;
   readonly entry?: WorkflowEntry;
@@ -73,12 +83,27 @@ export interface WorkflowState {
    */
   readonly approval?: string;
   /**
-   * `task done` is allowed here (docs/orchestrator.md, "Completion"): the
-   * work may be declared done in this state; in every other state of the
-   * workflow it is refused.
+   * How the task is done here (`DoneMode`; docs/orchestrator.md,
+   * "Completion"). Absent: `task done` is refused in this state.
    */
-  readonly done_allowed?: true;
+  readonly done?: DoneMode;
 }
+
+/** `work = "complete"`: gone, said by name with what replaces it. */
+export const WORK_COMPLETE_GONE =
+  'work = "complete" is gone: write done = "auto" in its place (and no work: DevHub closes the task as soon as it is in the state), and add { fact = "cards.all_closed", equals = true } to its when for what complete waited for besides: the Issue and every pull request of the task closed or merged (docs/orchestrator.md, "Workflows")';
+
+/** `done_allowed`: gone, said by name with what replaces it. */
+export const DONE_ALLOWED_GONE =
+  'done_allowed is gone: write done = "confirm" for done_allowed = true (task done asks the master), or done = "self" for done_allowed = true with done_confirm = false (task done closes the task at once), and delete done_allowed (docs/orchestrator.md, "Workflows")';
+
+/** `done_confirm`: gone, said by name with what replaces it. */
+export const DONE_CONFIRM_GONE =
+  'done_confirm is gone: write done = "self" for done_allowed = true with done_confirm = false (task done closes the task at once), or done = "confirm" for done_confirm = true, and delete done_allowed and done_confirm (docs/orchestrator.md, "Workflows")';
+
+/** What `done` takes, said when it is refused. */
+const DONE_RULE =
+  'done takes "confirm" (task done asks the master), "self" (task done closes the task at once) or "auto" (DevHub closes the task as soon as it is in this state)';
 
 /** `requires_review` on a state: gone, said by name with what replaces it. */
 export const REQUIRES_REVIEW_GONE =
@@ -257,35 +282,69 @@ export function parseProjectWorkflows(
               "primary_entry_point",
               "drop",
               "approval",
-              "done_allowed",
+              "done",
             ].includes(key)
           )
             return fail(
               `${path}.${key}`,
-              key === "requires_review" ? REQUIRES_REVIEW_GONE : undefined,
+              key === "requires_review"
+                ? REQUIRES_REVIEW_GONE
+                : key === "done_allowed"
+                  ? DONE_ALLOWED_GONE
+                  : key === "done_confirm"
+                    ? DONE_CONFIRM_GONE
+                    : undefined,
             );
         const { name, work, when, instruction } = entry;
         if (typeof name !== "string" || name.trim() === "" || names.has(name))
           return fail(`${path}.name`);
         names.add(name);
+        if (work === "complete")
+          return fail(`${path}.work`, WORK_COMPLETE_GONE);
+        const done = entry["done"];
+        const doneMode = DONE_MODES.find((one) => one === done);
+        if (done !== undefined && doneMode === undefined)
+          return fail(
+            `${path}.done`,
+            `${DONE_RULE}; the state 「${name}」 has ${JSON.stringify(done)}`,
+          );
+        const auto = doneMode === "auto";
+        // A done = "auto" state is not worked in: the task closes there.
+        if (auto && work !== undefined)
+          return fail(
+            `${path}.work`,
+            `the state 「${name}」 has done = "auto": DevHub closes the task as soon as it is in it, so nobody works there; delete its work`,
+          );
         const workState = WORK_STATES.find((one) => one === work);
-        if (workState === undefined) return fail(`${path}.work`);
+        if (!auto && workState === undefined) return fail(`${path}.work`);
         if (
           !Array.isArray(when) ||
           (when.length === 0 && index < entries.length - 1)
         )
           return fail(`${path}.when`);
+        // Closing by rule is said by the state's own conditions, never by
+        // "whatever else matches": a catch-all would close every task the
+        // other states miss.
+        if (auto && when.length === 0)
+          return fail(
+            `${path}.done`,
+            `the state 「${name}」 has done = "auto" and no conditions: it would close every task no other state matches; say when the work is over in its when (e.g. { fact = "cards.all_closed", equals = true })`,
+          );
         if (instruction !== undefined && typeof instruction !== "string")
           return fail(`${path}.instruction`);
         const entryPoint =
           entry["entry"] === undefined
             ? undefined
             : readEntry(entry["entry"], `${path}.entry`, fail);
-        if (
-          entryPoint !== undefined &&
-          (when.length === 0 || workState === "complete")
-        )
-          return fail(`${path}.entry`);
+        // DevHub enters a task into a state to put work back in; entering
+        // one that closes it would close the work instead.
+        if (entryPoint !== undefined && (when.length === 0 || auto))
+          return fail(
+            `${path}.entry`,
+            auto
+              ? `the state 「${name}」 has done = "auto": entering a task there would close it; DevHub enters only states where work goes on`
+              : undefined,
+          );
         const primary = entry["primary_entry_point"];
         // The primary entry point is entered by DevHub: it needs an entry.
         if (
@@ -299,6 +358,12 @@ export function parseProjectWorkflows(
           (drop !== true || entryPoint !== undefined || primary !== undefined)
         )
           return fail(`${path}.drop`);
+        // Dropped or closed by rule: one state does one.
+        if (drop !== undefined && auto)
+          return fail(
+            `${path}.done`,
+            `the state 「${name}」 has drop = true and done = "auto": DevHub would both drop the task and close it as done there; keep one`,
+          );
         const approval = entry["approval"];
         // Never on the primary entry point: work outside the workflow is
         // put back there unconditionally. Nor on a state DevHub drops by.
@@ -310,12 +375,9 @@ export function parseProjectWorkflows(
             drop !== undefined)
         )
           return fail(`${path}.approval`);
-        const doneAllowed = entry["done_allowed"];
-        if (doneAllowed !== undefined && doneAllowed !== true)
-          return fail(`${path}.done_allowed`);
         return {
           name,
-          work: workState,
+          ...(workState === undefined ? {} : { work: workState }),
           when: when.map((condition: unknown, ordinal) =>
             readCondition(condition, `${path}.when[${String(ordinal)}]`, fail),
           ),
@@ -324,7 +386,7 @@ export function parseProjectWorkflows(
           ...(primary === true ? { primary_entry_point: true as const } : {}),
           ...(drop === true ? { drop: true as const } : {}),
           ...(approval === undefined ? {} : { approval }),
-          ...(doneAllowed === true ? { done_allowed: true as const } : {}),
+          ...(doneMode === undefined ? {} : { done: doneMode }),
         };
       });
       // `approved` names a step of this workflow: some state's approval.
@@ -399,6 +461,7 @@ function readCondition(
     "issue.assigned_to_me",
     "pull.exists",
     "pull.authored_by_me",
+    "cards.all_closed",
   ].includes(fact);
   if (fact === "pull.comments" || fact === "wait.met" || fact === APPROVED) {
     if (typeof contains !== "string" || contains.trim() === "")

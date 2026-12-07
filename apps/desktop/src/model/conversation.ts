@@ -137,9 +137,15 @@ export type TranscriptEntry =
  * Who had DevHub queue a message for an Agent (`AgentInjectionQueue`):
  * a template (`injection`, the configured agent actions), a `devhub --tell`
  * command (`command`: `agent send`, a start's `--prompt`), the Review tab's
- * send (`review`), an extension (`extension`), the orchestrator agent's
+ * send before it was the Review extension's (`review`: no sender writes it
+ * now; a line written then still says it), an extension (`extension`), the orchestrator agent's
  * fork request (`orchestrator`), or DevHub's orchestrator loop delivering
- * its events (`event`).
+ * its events (`event`) — and, of those, the one message that carries the
+ * delivery leaders' summaries to the main leader (`fork-summary`,
+ * `routerSummaryMessage`): its own origin so that a pane can tell it from
+ * the rest by what DevHub wrote, not by its words (`model/forkReports.ts`);
+ * and the person's comments on elements of a page in DevHub's browser,
+ * sent from its comments drawer (`browser-comments`, `docs/browser.md`).
  */
 export const INJECTED_ORIGINS = [
   "injection",
@@ -148,6 +154,8 @@ export const INJECTED_ORIGINS = [
   "extension",
   "orchestrator",
   "event",
+  "fork-summary",
+  "browser-comments",
 ] as const;
 export type InjectedOrigin = (typeof INJECTED_ORIGINS)[number];
 
@@ -2217,10 +2225,13 @@ export function childrenOf(
  * a rewind, another session — ends it, which is the one rule that ends a
  * `LimitResume`.
  */
-export function limitStop(
-  transcript: Transcript,
-):
-  | { readonly entry: EntryId; readonly resetsAt: number | undefined }
+export function limitStop(transcript: Transcript):
+  | {
+      readonly entry: EntryId;
+      readonly resetsAt: number | undefined;
+      /** What the CLI said of the failure (`TurnEndEntry.detail`). */
+      readonly detail?: string;
+    }
   | undefined {
   const { state, requests, pending, sending, entries } = transcript;
   if (state.phase !== "ready" || state.turn !== "none") return undefined;
@@ -2229,11 +2240,129 @@ export function limitStop(
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index]!;
     if (parentOf(entry) !== null) continue;
-    return entry.kind === "turn-end" && entry.limit !== undefined
-      ? { entry: entry.id, resetsAt: entry.limit.resetsAt }
-      : undefined;
+    if (entry.kind !== "turn-end") return undefined;
+    // The adapter's reading of the CLI's own signal first; else a failed
+    // turn whose words are the CLI's usage-limit message
+    // (`usageLimitSaid`).
+    if (
+      entry.limit === undefined &&
+      (entry.outcome !== "failed" || usageLimitSaid(entry.detail) === undefined)
+    )
+      return undefined;
+    return {
+      entry: entry.id,
+      resetsAt: entry.limit?.resetsAt,
+      ...(entry.detail === undefined ? {} : { detail: entry.detail }),
+    };
   }
   return undefined;
+}
+
+/**
+ * When a usage limit lifts, as a CLI's failure says it (`usageLimitSaid`):
+ * an instant, a clock time (the next one after the failure was seen, in
+ * the machine's local time), or a span from then.
+ */
+export type LimitResetSaid =
+  | { readonly kind: "at"; readonly at: number }
+  | { readonly kind: "clock"; readonly hour: number; readonly minute: number }
+  | { readonly kind: "in"; readonly ms: number };
+
+/**
+ * Whether a failed turn's words are its CLI's usage-limit message, and when
+ * they say it lifts (`reset`, absent: they do not say). The one place a
+ * usage limit is read from text, beside the structured readings
+ * (`usedUpReset`, the adapters' `LimitStop`), which come first wherever
+ * they exist:
+ *
+ * - Codex: "You've hit your usage limit. … try again at 5:18 AM." (or
+ *   "try again in 2 hours 5 minutes");
+ * - Claude Code: "Claude AI usage limit reached|1760000000" (the reset in
+ *   epoch seconds), "5-hour limit reached ∙ resets 3pm", "You've hit your
+ *   limit · resets 5:30am (Asia/Tokyo)".
+ *
+ * Undefined: not a usage-limit message — the failure stays what it is.
+ */
+export function usageLimitSaid(
+  text: string | undefined,
+): { readonly reset?: LimitResetSaid } | undefined {
+  if (text === undefined) return undefined;
+  const limited =
+    /you'?ve hit your (?:usage |session |weekly )?limit/iu.test(text) ||
+    /usage limit (?:reached|exceeded)/iu.test(text) ||
+    /\b(?:\d+-hour|weekly|session) limit reached\b/iu.test(text);
+  if (!limited) return undefined;
+  const epoch = /usage limit reached\|(\d{9,11})\b/iu.exec(text);
+  if (epoch !== null)
+    return { reset: { kind: "at", at: Number(epoch[1]) * 1000 } };
+  const clock =
+    /(?:try again at|resets(?: at)?)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/iu.exec(
+      text,
+    );
+  if (clock !== null) {
+    const raw = Number(clock[1]);
+    const minute = clock[2] === undefined ? 0 : Number(clock[2]);
+    const half = clock[3]?.toLowerCase();
+    // A bare hour with no minutes and no am/pm is not a time.
+    if (clock[2] === undefined && half === undefined) return {};
+    const hour =
+      half === undefined ? raw : (raw % 12) + (half === "pm" ? 12 : 0);
+    if (hour > 23 || minute > 59) return {};
+    return { reset: { kind: "clock", hour, minute } };
+  }
+  const span =
+    /try again in\s+((?:~?\d+\s*(?:days?|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b[\s,and]*)+)/iu.exec(
+      text,
+    );
+  if (span !== null) {
+    const units: Record<string, number> = {
+      d: 86_400_000,
+      h: 3_600_000,
+      m: 60_000,
+      s: 1_000,
+    };
+    let ms = 0;
+    for (const part of span[1]!.matchAll(/(\d+)\s*([dhms])/giu))
+      ms += Number(part[1]) * units[part[2]!.toLowerCase()]!;
+    if (ms > 0) return { reset: { kind: "in", ms } };
+  }
+  return {};
+}
+
+/**
+ * When the usage limit a conversation stands stopped at (`limitStop`)
+ * lifts, from the best reading there is: the CLI's own on the turn's end;
+ * else a window of the same CLI's readout used up (`usedUpReset`, the
+ * usage readers' and the agents' reports) and not reset by `now`; else what
+ * the failure's words say (`usageLimitSaid`), read against `now`, when the
+ * stop was first seen. Undefined: nothing says.
+ */
+export function limitResetAt(
+  stop: { readonly resetsAt: number | undefined; readonly detail?: string },
+  windows: readonly RateLimit[] | undefined,
+  now: number,
+): number | undefined {
+  if (stop.resetsAt !== undefined) return stop.resetsAt;
+  const read = usedUpReset(
+    (windows ?? []).filter(
+      (one) => one.resetsAt !== undefined && one.resetsAt > now,
+    ),
+  );
+  if (read !== undefined) return read;
+  const reset = usageLimitSaid(stop.detail)?.reset;
+  if (reset === undefined) return undefined;
+  switch (reset.kind) {
+    case "at":
+      return reset.at;
+    case "in":
+      return now + reset.ms;
+    case "clock": {
+      const at = new Date(now);
+      at.setHours(reset.hour, reset.minute, 0, 0);
+      if (at.getTime() <= now) at.setDate(at.getDate() + 1);
+      return at.getTime();
+    }
+  }
 }
 
 /**
@@ -2421,7 +2550,8 @@ export function isCompactCommand(text: string | undefined): boolean {
  * before the prompt cache goes cold (`CacheKeeper`, origin `auto-compact`:
  * the keep-warm compaction), or the person's own `/compact`. The one
  * predicate (`AgentSnapshot.maintenance`): the orchestrator's escalation
- * notes and `agent.*` events, its 停滞 and the "finished" notification
+ * notes and `agent.*` events, its 停滞 and the "Finished" notification of
+ * the person's own Agents
  * go by the status the Agent had before such a turn, as if it had not run.
  *
  * Read off what started the turn, never its length: the last top-level

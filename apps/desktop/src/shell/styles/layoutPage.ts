@@ -61,6 +61,12 @@ export interface Measured {
   }[];
 }
 
+/** What an element painted: its middle row and column, each pixel `#rrggbb`. */
+export interface Painted {
+  readonly row: readonly string[];
+  readonly column: readonly string[];
+}
+
 export interface MeasuredSample {
   readonly name: string;
   readonly variants: Readonly<Record<string, Measured>>;
@@ -83,6 +89,8 @@ export async function layOut(
   shots?: string,
 ): Promise<{
   readonly samples?: readonly MeasuredSample[];
+  /** Each `[data-pixels=NAME]` element's middle row and column, painted. */
+  readonly pixels?: Readonly<Record<string, Painted>>;
   readonly log: string;
 }> {
   const dir = LAYOUT_DIR;
@@ -132,7 +140,18 @@ export async function layOut(
   let run = await probe();
   if (!run.stdout.includes("LAYOUT ")) run = await probe();
   const line = run.stdout.split("\n").find((one) => one.startsWith("LAYOUT "));
+  const painted = run.stdout
+    .split("\n")
+    .find((one) => one.startsWith("PIXELS "));
   return {
+    ...(painted === undefined
+      ? {}
+      : {
+          pixels: JSON.parse(painted.slice("PIXELS ".length)) as Record<
+            string,
+            Painted
+          >,
+        }),
     ...(line === undefined
       ? {}
       : {

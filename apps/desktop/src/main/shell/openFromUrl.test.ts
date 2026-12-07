@@ -5,7 +5,11 @@
  */
 
 import { describe, expect, it, vi } from "vitest";
-import { DevhubUrlOpens, devhubUrlsIn } from "./openFromUrl.js";
+import {
+	DevhubUrlOpens,
+	devhubUrlsIn,
+	followForExtension,
+} from "./openFromUrl.js";
 import {
 	parseExternalDevhubUrl,
 	resolveDevhubLink,
@@ -111,5 +115,31 @@ describe("links from outside DevHub", () => {
 		expect(() => {
 			queue.answerWith(() => Promise.resolve(), vi.fn());
 		}).toThrow();
+	});
+});
+
+describe("a devhub: link an extension follows (links.open)", () => {
+	it("goes where a chip goes, through the same opener", async () => {
+		const { intents, open } = follower();
+		const report = vi.fn();
+		await followForExtension(`devhub:agent/${AGENT}`, open, report);
+		expect(intents).toEqual([
+			{
+				type: "select_context",
+				context: { kind: "agent", agentId: AGENT },
+				reason: "explicit",
+			},
+		]);
+		expect(report).not.toHaveBeenCalled();
+	});
+
+	it("says a link that leads nowhere once, as the click's notice, and answers the extension", async () => {
+		const { intents, open } = follower();
+		const report = vi.fn();
+		await expect(
+			followForExtension("devhub:agent/ffff0000", open, report),
+		).resolves.toBeUndefined();
+		expect(report).toHaveBeenCalledTimes(1);
+		expect(intents).toEqual([]);
 	});
 });

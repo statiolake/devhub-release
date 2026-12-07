@@ -64,13 +64,14 @@ The rules of DevHub hold throughout:
 | Hover, signature help, a diagnostic   | DevHub-drawn floats in VS Code's hover look ([Floats](#floats))                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | Diagnostics                           | Monaco markers, `]d [d ]D [D`, `CTRL-W d`, counts in the status bar                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | Ghost text                            | Monaco's inline completions feature driven by commands, with one cursor ([Copilot](#copilot))                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| What an extension is                  | A GitHub repository whose release asset `devhub-extension.tgz` holds a manifest and one bundled file per part. It is named and pinned to a tag in `[extensions."owner/repo"]`, fetched with the person's `gh` from an **immutable release** whose attestation names the asset, and locked by sha256 ([Packaging](#packaging-versions-updates)). One repository per extension; a repository may also hold a VS Code front-end over a shared core when the logic really is shared (Pahcer) ([Re-made extensions](#re-made-extensions)) |
+| What an extension is                  | A GitHub repository whose release asset `devhub-extension.tgz` holds a manifest and one bundled file per part. It is named and pinned to a tag in `[extensions."owner/repo"]`, fetched with the person's `gh` from an **immutable release** whose attestation names the asset, and locked by sha256 ([Packaging](#packaging-versions-updates)); installed and allowed only by a press in Settings ▸ Extensions, never at launch. One repository per extension; a repository may also hold a VS Code front-end over a shared core when the logic really is shared (Pahcer) ([Re-made extensions](#re-made-extensions)) |
 | Its process                           | A `machine` or `toolchain` part: one Node process per part instance in its place, under Node's permission model with flags from the manifest (a seat belt, not a sandbox). A `ui` part: a Web Worker in a sandboxed renderer on this Mac, with no Node and no network ([Permissions](#permissions-capabilities-the-broker))                                                                                                                                                                                                          |
 | Calls between parts and into DevHub   | Messages only, through the **broker** in the UI host (DevHub's own code on this Mac). Every capability is declared in the manifest, granted per extension, and, for a part on an SSH host or in a container, per host. Each call is logged to the extension's log buffer ([The broker](#the-broker))                                                                                                                                                                                                                                 |
 | What a part may read                  | Unlike VS Code, a `machine` or `toolchain` part may read the `ui` side: the active editor, buffer and selection, open files, the theme, the Workspace's facts, and may notify and ask through the quick pick. Reads of UI state are granted by default; host-sensitive capabilities never are for a remote part ([Capabilities](#capabilities))                                                                                                                                                                                      |
 | Shared code                           | DevHub's **standard library**: `@devhub/api` and its `std` modules, provided by the hosts at run time and versioned with the API. Third-party libraries through npm, bundled and pinned by the extension ([The standard library](#the-standard-library))                                                                                                                                                                                                                                                                             |
 | WASM                                  | Not the extension runtime now. The API stays capability-based and message-passing only, so a WASM part kind can be added later without an API change. WASM modules inside a part, for pure computation, are allowed now ([WASM](#wasm-not-now-but-not-precluded))                                                                                                                                                                                                                                                                    |
 | Its page                              | Data, not HTML: a tree of DevHub components that DevHub draws and keys, in a `page` buffer of the Editor. Third-party web content is a sandboxed **web frame** inside the page ([The page](#the-page))                                                                                                                                                                                                                                                                                                                               |
+| What DevHub provides                  | Only contribution points that must blend into the UI DevHub manages: a sidebar view, context menus, calls into DevHub's functions, the Editor's component embedded whole. What an extension draws in its own area (a chart) it draws in its own frame with its own library; DevHub ships no component for it ([The API](#the-api))                                                                                                                                                                                                   |
 | When its UI is shown                  | Where the Workspace warrants it: the manifest names **file kinds** (`files`: globs, and optionally top-level YAML/JSON keys) and a page or palette entry says `when: { workspaceHas: <kind> }`. DevHub's machine host keeps the matching files, level-triggered on the shared root watcher, and main shows the tab or row only while a file of that kind is there ([File kinds and `when`](#file-kinds-and-when))                                                                                                                    |
 | Secrets                               | Named in settings, held by `SecretStore` (the `[claude] api_key_secret` pattern), and given to the part that asks over private channels. Never to a page, an argv or a log. Never to a remote part without a per-host grant. The one exception: a third-party server that writes its own credential file (Copilot's) keeps it ([Third-party credentials](#third-party-credentials))                                                                                                                                                  |
 | Copilot                               | A `ui` extension: its server runs on this Mac, fed document text over the RPC, so the sign-in exists only on the Mac and no token goes to a remote machine ([Copilot](#copilot))                                                                                                                                                                                                                                                                                                                                                     |
@@ -190,7 +191,6 @@ outward only, and `ByteStream`'s stdin is "a pipe DevHub holds open and
 never writes to". Closing the source closes stdin, which is still how a
 far program learns that DevHub let go.
 
-
 - **`from`.** `StreamRequest.from?: StreamSource`, Electron's
   `MessagePortMain` shape (`on("message")` with `{ data }`, `on("close")`,
   `start()`, `close()`). Each message is a `Uint8Array` written to stdin as
@@ -283,7 +283,6 @@ page share:
 - **`:restart`** reloads the page, which ends the Workspace's hosts and
   starts new ones (a page after another one has new hosts).
 
-
 - **The program.** `src/extensionHost/` (`entry.ts`, `args.ts`,
   `host.ts`, `stdioLink.ts`), bundled by
   `scripts/build-extension-host.mjs` into `out/extension-host/host.js`, as
@@ -355,7 +354,6 @@ page share:
   ended on its own is restarted under `RestartBudget` (5 in 3 minutes, a
   clock injected), then `down` with its last 5 lines of stderr. A page
   that goes, or starts again, is never charged.
-
 
 - **The page asks for its hosts when it loads** (`page/main.tsx`): it
   listens for its ends (`EXTENSION_HOST_PORT_MESSAGE` from its own window
@@ -515,7 +513,6 @@ exception is `gd`/`gD` (below).
 - **`gc`/`gcc`**, Neovim's built-in commenting, uses `lineComment`, else
   `blockComment`. A language with neither is
   `E: no comment string for <language>`.
-
 
 - `Language` (`core/languageFeatures.ts`) is `{ id, lineComment?,
 blockComment?: [start, end] }`. `ctx.language` is the facts of the
@@ -1248,7 +1245,6 @@ Gaps the master's Neovim setup showed when it moved to DevHub
   server's state. `:lsp info`, `:lsp restart [name]` and
   `:lsp stop [name]` follow Neovim 0.12's `:lsp`.
 
-
 - **Where it runs.** `src/extensionHost/lsp/` (`client.ts` the page's side
   and the servers by (name, root), `server.ts` one server, `connection.ts`
   LSP's framing and JSON-RPC, Microsoft's `vscode-jsonrpc` ("Microsoft's
@@ -1269,7 +1265,7 @@ Gaps the master's Neovim setup showed when it moved to DevHub
   `partServersWire` (`servers.ts`, through `HostsExtensions.config` and
   `deliver`): each runnable extension's `machine`/`toolchain` part of the
   host's roles, approved for that role (declaring a server is
-  in what the approval shows; `languages` is the part's API to its own
+  in what Settings ▸ Extensions shows before Allow; `languages` is the part's API to its own
   servers, not their running), named by its `id`, `${extension}` the
   extension delivered on the place and `${root}` the folder as the place
   sees it; no root markers, settings or init options. A name already
@@ -1396,7 +1392,7 @@ A `ui` part's servers, in the UI host on this Mac:
 
 - **Which.** Main's `uiServersWire` (`main/extensionHosts/servers.ts`):
   each runnable extension's `parts.ui.servers`, bundled or approved for
-  `ui` (the approval shows each as `host.exec` with its command), `source`
+  `ui` (Allow's list shows each as `host.exec` with its command), `source`
   `part`, no root markers, settings or init options. `${extension}` is the
   extension's directory here, `${node}` this Mac's Node
   (`ExtensionHostsPorts.uiNode()`, `localRuntime().nodeProgram()`: the
@@ -1411,8 +1407,7 @@ A `ui` part's servers, in the UI host on this Mac:
   gone).
 - **Live.** The UI host lives as long as DevHub, so its servers are not
   "the next host start's": main sends `host/servers` (main → the UI host)
-  after `reconfigure()` (an install, a change of the extensions) and after
-  each `ext/approve`. `LspClient.reconfigure(servers)`: a server no longer
+  after `reconfigure()` (an install, an Allow, a change of the extensions). `LspClient.reconfigure(servers)`: a server no longer
   named, or named with another command, is stopped and forgotten
   (`#retire`); a new one is given every open document of its languages;
   the pages hear `lsp/serversChanged` and open or close their documents as
@@ -1660,22 +1655,22 @@ How it is loaded (`monaco/load.ts`, `monaco/options.ts`):
 What was measured, in DevHub's Electron (`test/editor/editor-under-electron.mjs`,
 the `XM:` tests, with fake providers from `page/probeFeatures.ts`):
 
-| Concern                           | Found                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Keys                              | The page's capture listener takes every key first. `<CR>`, `<Tab>` and `<Down>` with the widget open are the engine's (a line break, a tab, a cursor move), and nothing reaches Monaco's textarea. The control: without the listener, `<Down>` moves the widget                                                                                                                                                                                                                                                                                                             |
-| Commands                          | `editor.action.triggerSuggest`, `selectNextSuggestion`, `acceptSelectedSuggestion` and `hideSuggestWidget` open, move, accept and hide it, run inside an engine call (no change counted outside the engine). The input keeps the focus throughout                                                                                                                                                                                                                                                                                                                           |
-| Insert-mode authority, `readOnly` | Outside insert mode a trigger opens nothing (the editor is `readOnly`). `<Esc>` closes the widget and the ghost text, and leaves only DevHub's block carets                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| Windows                           | With `:vs`, the widget opens in the current window's editor                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| IME                               | With the widget open, a composition leaves it open and unfiltered (after `fo`, composing `o` still lists `fob`), the commit refilters it (`fob` gone), and the engine hears the commit once                                                                                                                                                                                                                                                                                                                                                                                 |
-| N cursors                         | VS Code's rule. At a cursor whose text before it is the primary's prefix, the item replaces the prefix. Elsewhere the whole item is inserted (`fo`, `ba`, `fo` with `foo` accepted give `foo`, `bafoo`, `foo`)                                                                                                                                                                                                                                                                                                                                                              |
-| Undo stops                        | An accepted item alone is one `u`. Inside an insert the stops are Monaco's typing stops (editor.md "Undo"), so an item followed by typing is two `u`, as `x<CR>y` is, either way. But `acceptSelectedSuggestion` pushes a stop of its own before the item: `o` typed, then an item, is two `u` by the command and one when the item is inserted without the command's stops (`_insertSuggestion` with `NoBeforeUndoStop \| NoAfterUndoStop`, the probe's `acceptWithoutUndoStops`)                                                                                          |
-| `.`                               | The insert log has no accepted text. After `A`, an accepted `foo`, `<Esc>`, `j.` adds nothing. Logging it is LS10's (and CP1's for ghost text; both done)                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| The mouse                         | A click on a row accepts that item in Monaco, outside the engine (one outside change). The pointer is the arrow (`editor.css` already overrides Monaco's hand)                                                                                                                                                                                                                                                                                                                                                                                                              |
-| The theme                         | Monaco's defaults (`vs` / `vs-dark`) without DevHub's colours. `monacoTheme.ts` now gives `editorSuggestWidget.*`, `editorWidget.*` and `list.hoverBackground` the command-line menu's colours (`.devhub-editor-suggest`, `--devhub-editor-widget`: the ground with 6% of the ink, the accent at 28% for the selected row), and `editorError` / `editorWarning.foreground` the roles. The widget, the squiggles and the selected row are drawn in them, light and dark. The numbers are written twice, in `monacoTheme.ts` and `editor.css`                                 |
+| Concern                           | Found                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Keys                              | The page's capture listener takes every key first. `<CR>`, `<Tab>` and `<Down>` with the widget open are the engine's (a line break, a tab, a cursor move), and nothing reaches Monaco's textarea. The control: without the listener, `<Down>` moves the widget                                                                                                                                                                                                                                                                                                                         |
+| Commands                          | `editor.action.triggerSuggest`, `selectNextSuggestion`, `acceptSelectedSuggestion` and `hideSuggestWidget` open, move, accept and hide it, run inside an engine call (no change counted outside the engine). The input keeps the focus throughout                                                                                                                                                                                                                                                                                                                                       |
+| Insert-mode authority, `readOnly` | Outside insert mode a trigger opens nothing (the editor is `readOnly`). `<Esc>` closes the widget and the ghost text, and leaves only DevHub's block carets                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| Windows                           | With `:vs`, the widget opens in the current window's editor                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| IME                               | With the widget open, a composition leaves it open and unfiltered (after `fo`, composing `o` still lists `fob`), the commit refilters it (`fob` gone), and the engine hears the commit once                                                                                                                                                                                                                                                                                                                                                                                             |
+| N cursors                         | VS Code's rule. At a cursor whose text before it is the primary's prefix, the item replaces the prefix. Elsewhere the whole item is inserted (`fo`, `ba`, `fo` with `foo` accepted give `foo`, `bafoo`, `foo`)                                                                                                                                                                                                                                                                                                                                                                          |
+| Undo stops                        | An accepted item alone is one `u`. Inside an insert the stops are Monaco's typing stops (editor.md "Undo"), so an item followed by typing is two `u`, as `x<CR>y` is, either way. But `acceptSelectedSuggestion` pushes a stop of its own before the item: `o` typed, then an item, is two `u` by the command and one when the item is inserted without the command's stops (`_insertSuggestion` with `NoBeforeUndoStop \| NoAfterUndoStop`, the probe's `acceptWithoutUndoStops`)                                                                                                      |
+| `.`                               | The insert log has no accepted text. After `A`, an accepted `foo`, `<Esc>`, `j.` adds nothing. Logging it is LS10's (and CP1's for ghost text; both done)                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| The mouse                         | A click on a row accepts that item in Monaco, outside the engine (one outside change). The pointer is the arrow (`editor.css` already overrides Monaco's hand)                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| The theme                         | Monaco's defaults (`vs` / `vs-dark`) without DevHub's colours. `monacoTheme.ts` now gives `editorSuggestWidget.*`, `editorWidget.*` and `list.hoverBackground` the command-line menu's colours (`.devhub-editor-suggest`, `--devhub-editor-widget`: the ground with 6% of the ink, the accent at 28% for the selected row), and `editorError` / `editorWarning.foreground` the roles. The widget, the squiggles and the selected row are drawn in them, light and dark. The numbers are written twice, in `monacoTheme.ts` and `editor.css`                                             |
 | The look                          | VS Code's own widget: kind icons (codicons, under the page's CSP), the typed part highlighted, the focused row's detail at its right. Monaco sets the editor's monospace on each row's label inline and sizes the widget by it. The modern-editor look wants the UI font there (the labels are not the buffer's text), as E7's menu has: one rule (`.suggest-widget .monaco-list-row > .contents > .main`, `font-family` with `!important`) puts the labels in it, and a long label is not clipped, light or dark. The widget, being sized for monospace, is wider than its labels need |
-                   | Ghost text                        | Shown by `editor.action.inlineSuggest.trigger` and accepted by `editor.action.inlineSuggest.commit`. Drawn as VS Code draws it, in the item's own token colours, italic, at 0.7 opacity (`syntaxHighlightingEnabled`). Only while editable: Monaco drops the inline model while the editor is `readOnly`. Two ghost text changes within 50 ms leave a `CancellationError` unhandled (its accessibility signal), which the page drops                                                                                                                     |
-| Semantic tokens                   | A full-document provider's token takes the theme's rule for its type (`type` drew `greet` in the `type` rule's colour). The legend's types are matched to the Monarch token rules (LS12)                                                                                                                                                                                                                                                                                                                                                                                    |
-| Markers                           | Drawn in the roles' error and warning colours, in normal mode as in insert mode. `editorInfo` and `editorHint` have roles since LS2                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Ghost text                        | Shown by `editor.action.inlineSuggest.trigger` and accepted by `editor.action.inlineSuggest.commit`. Drawn as VS Code draws it, in the item's own token colours, italic, at 0.7 opacity (`syntaxHighlightingEnabled`). Only while editable: Monaco drops the inline model while the editor is `readOnly`. Two ghost text changes within 50 ms leave a `CancellationError` unhandled (its accessibility signal), which the page drops                                                                                                                                                    |
+| Semantic tokens                   | A full-document provider's token takes the theme's rule for its type (`type` drew `greet` in the `type` rule's colour). The legend's types are matched to the Monarch token rules (LS12)                                                                                                                                                                                                                                                                                                                                                                                                |
+| Markers                           | Drawn in the roles' error and warning colours, in normal mode as in insert mode. `editorInfo` and `editorHint` have roles since LS2                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
 What LS10 must do under this verdict:
 
@@ -1789,7 +1784,6 @@ LspTriggers` (by feature: `completion`), from its capabilities'
 - **A version that moved** refuses the whole edit, with a message.
 - **File operations** (create, rename, delete) go through FT1's
   `EditorFiles` `create`, `rename` and `remove`.
-
 
 - **The core's shape.** `WorkspaceEdit` (`core/languageFeatures.ts`) is
   `WorkspaceEditStep[]`, in order: `FileTextEdit` (`{ file, version?,
@@ -2176,7 +2170,7 @@ Notes on the manifest:
   but not the toolchain, or to a `ui` part, for one that needs only
   document text (Copilot's). A `ui` part's server is started by the UI
   host on this Mac, with the Mac's files and network, so declaring one is
-  the `host.exec` capability in effect: the approval shows it as that,
+  the `host.exec` capability in effect: Allow's list shows it as that,
   with its command.
 - **`${root}`** is the Workspace's folder as that part's place sees it.
 - In `src/ipc/extensionManifest.ts`
@@ -2297,7 +2291,7 @@ A key is an SSH host's DevHub name (its machine host: the `machine` part,
 and the `toolchain` part of a Workspace with no container), `<name>/toolchain`
 (its containers' `toolchain` part), or `local/toolchain` (this Mac's
 Docker, remote as every container is); `local` alone is refused, since a
-part on this Mac has its capabilities at approval. A capability that is not
+part on this Mac has its capabilities once allowed. A capability that is not
 host-sensitive, or that no part at that key declares, is a diagnostic.
 `partPlace` says which key a part's place is, and `grantedAt` is the
 broker's check (declared; local; a remote part never `page`; a
@@ -2341,6 +2335,7 @@ server's settings are written.
   `init_options_section` and DevHub's own `ruff.path` and the like are
   all answered from the whole. A part's `initializationOptions` is the
   section's lowest layer, under the tree.
+
 - **TOML, VS Code's keys.** `editor-settings.toml` is TOML like the rest
   of DevHub's files, and a key there means what TOML says: VS Code's
   setting id is written as TOML's dotted key or tables
@@ -2580,6 +2575,7 @@ command = "clippy"` are the same path). A quoted `"rust-analyzer.check.command"`
   `npx`, `bundle exec` or `poetry run` as its program (which run what the
   folder's lockfile names), rust-analyzer's `build.rs` and proc macros,
   tsserver plugins, ESLint's config. A path says nothing of those (below).
+
 - **When trust goes** (`trustChain.ts`). Changes are followed in turn,
   each after the last: first each host's servers are built again and sent
   (`host/servers`: one whose command or default is now refused, or
@@ -2661,7 +2657,7 @@ value)` needs `settings.write`; a part reaches its own Workspace's, and
 fn)`, `languages`, the part's own declared servers only, as "A part talks
   to its own servers" says): before **each** start of a part's server, the host asks the
   broker (`lsp/part/launch`), which first starts the declaring part (its
-  `activate` run, as any call starts it, the approval included), so a hook
+  `activate` run, as any call starts it), so a hook
   `activate` registers is held even for the first start, the one a
   document of its language causes while that same document activates the
   part; then it gives each hook in turn the launch
@@ -2721,10 +2717,17 @@ verify-asset <tag> <file> -R <repo> --format json` checks the asset
   moved. `devhub --tell extensions forget <repo>` lets the person accept
   it again. It stays as a second check beside the attestation: it also
   holds what an earlier install saw.
-- **Updates.** Nothing updates by itself. Main lists each repository's
+- **Nothing installs, updates or asks by itself.** `settings.toml` is the
+  declaration (`[extensions."owner/repo"] version = "…"`, dotfiles'
+  to manage); DevHub's start reads the lock and runs what is installed at
+  the declared tag and allowed, and nothing else. A declared extension not
+  installed or not allowed is a state in Settings ▸ Extensions, not a
+  download, a question or an error at launch.
+- **Updates.** Main lists each repository's
   releases (`gh api`) daily and when the settings window opens, and shows
-  "v1.3.0 available" there. Updating is editing `version`, or the window's
-  Update button writing it. A
+  "v1.3.0 available" there. Updating is the window's Update (install,
+  Allow, which writes `version`), or editing `version` and then the
+  window's "Update to v…". A
   newer release that is not immutable is still offered: Update then
   refuses it with its reason, rather than the window saying nothing.
 - **Delivery.** A part's file is delivered to its place, the machine or
@@ -2774,9 +2777,9 @@ download <tag> -R <repo> -p devhub-extension.tgz --dir <scratch>` (a tag
 - `lock.ts`: `ExtensionLock` over `<userData>/extensions/lock.json`:
   `{ repository, tag, sha256, approved?, installedAt }` per repository. `check`
   says `new`, `same` or `moved` (the message names `devhub --tell extensions
-forget <repo>`); `forget` lets go. **The seams left:** `approved` (capabilities
-  by part role) is written by XT3's approval through `recordApproval`; the
-  same bytes keep it, new bytes clear it; the CLI's `extensions forget` calls
+forget <repo>`); `forget` lets go. `approved` (capabilities
+  by part role) is written by Settings ▸ Extensions' Allow through
+  `recordApproval`; the same bytes keep it, new bytes clear it; the CLI's `extensions forget` calls
   `ExtensionLock.forget` and is not wired here (`cli/` is not this row's). A lock
   that cannot be read throws and is never replaced by an empty one.
 - `checks.ts`: what XT1 left. `checkSettings` (declared key, declared type;
@@ -2796,18 +2799,50 @@ forget <repo>`); `forget` lets go. **The seams left:** `approved` (capabilities
 - **Nothing is bundled**: the app carries no extension and the
   build fetches none; the install above is the only path.
 
-- **The settings window** (Settings ▸ Editor ▸ Extensions,
+- **Settings ▸ Extensions** (its own screen of the settings window,
   `src/settings/ExtensionsGroup.tsx`, `ipc/extensions.ts`,
-  `main/extensions/service.ts`): each configured extension with its state (installed, not installed, damaged), the
-  manifest's problems with the person's `settings`, `secrets` and `hosts`, and
-  "v1.3.0 available" (asked when the window opens, else daily). **Update**
-  installs the new tag (fetch, lock, unpack) and only then writes `version` into
-  the draft, which Save writes like any setting; **Install** does the same for
-  the configured tag. A refusal (a moved tag, another API version, a second
-  `links` holder) is shown as its own sentence. The service reads its lock
-  lazily, so a broken one is said in the window, not at startup.
-  What installs a configured extension at DevHub's start, and what reads
-  `enabled`, is XT3's.
+  `main/extensions/service.ts`): every extension `settings.toml` declares,
+  with its switch (`enabled`) and its state, one fact read in one place
+  (`ExtensionService`: the lock, the unpacked directory, the manifest, the
+  approval, and the broker's instances through `ext/info`):
+  - **not installed**, or "v0.6.0 is installed; the settings name v0.7.0"
+    (an update to install): **Install v…** or **Update to v…**;
+  - **not allowed**: installed at the declared tag and not allowed, or
+    asking for more than was allowed; it does not run. What it asks for is
+    listed under it, part by part, with **Allow v…**;
+  - **installed and allowed**: "starts when used", **running**, or
+    **failed** (a part `down` past the restart rule, or restarting after a
+    crash, with the part's own words) with **Retry**, which has the broker
+    let go of its `down` parts (`broker/retry`) so the next event starts
+    them afresh;
+  - **damaged** (its directory gone, its manifest unreadable): **Install
+    v… again**; **written for another extension API**: no button, a new
+    release is what helps;
+  - the manifest's problems with the person's `settings`, `secrets` and
+    `hosts`, and "v1.3.0 available" (asked when the window opens, else
+    daily) with **Update**.
+
+  **Install** fetches the tag with the person's `gh`, checks it against its
+  release (immutable, `verify-asset`), locks and unpacks it, and answers
+  what it asks for: the row shows that list with **Allow v…** and **Not
+  now**. **Allow** records the approval in the lock; the broker, the side
+  pages and the palette hear it at once (`ExtensionService`'s `changed`).
+  **Update** of a newer release is the same, and its Allow also writes
+  `version` into the draft, which the window saves like any setting. Every
+  press shows that it is working ("Installing v0.7.0…") and the button
+  cannot be pressed again meanwhile; it ends in the row's new state, or in
+  the refusal's own sentence (a moved tag, a mutable release, another API
+  version, a second `links` holder) beside the row with **Retry**. The
+  service reads its lock lazily, so a broken one is said in the window, not
+  at startup.
+- **The one hint.** While an enabled extension waits on Install or Allow,
+  the menu's Settings… says "Settings… (1 extension to install)" and opens
+  the window at Extensions; nothing else announces it. `show_page:<owner/repo>`
+  of such an extension says why it has no page ("Review v0.7.0 is installed
+  and not allowed yet. Its page opens once it is installed and allowed in
+  Settings ▸ Extensions.") with an **Open Extensions** button, which opens
+  the window at that screen (`openSettingsWindow("Extensions")`,
+  `settings.html#Extensions`).
 
 ### Activation and processes
 
@@ -2987,7 +3022,13 @@ gets the same `ExtensionContext`. What differs is `place`, and which
 capabilities are granted: a member whose capability is not granted throws
 `PermissionError`, naming the capability and, for a remote part, the
 `hosts` line that would grant it. Every member is a message to the broker;
-none reaches into DevHub's internals:
+none reaches into DevHub's internals.
+
+DevHub provides only contribution points that must blend into the UI it
+manages (a sidebar view, context menus, calls into DevHub's functions, the
+Editor's component embedded whole). What an extension draws in its own
+area, such as a chart, is its own business: it draws it in its own `frame`
+with whatever library it likes, and DevHub ships no component for it.
 
 ```ts
 export function activate(ctx: ExtensionContext): void | Promise<void>;
@@ -3025,12 +3066,16 @@ interface ExtensionContext {
   readonly commands: {
     register(
       id: string,
-      run: (args: readonly string[]) => void | Promise<void>,
+      run: (
+        args: readonly string[],
+        context?: { task: TaskContext }, // a command.task entry's: { id, workspace?, issue?, prs }
+      ) => void | Promise<void>,
       complete?: (args: readonly string[]) => readonly string[],
     ): Disposable;
   };
   readonly pages: {
     onOpen(fn: (page: Page, workspace: WorkspaceInfo) => void): Disposable;
+    show(workspace: string): Promise<void>; // shown there, opened if need be
   }; // ui part; Page: render, onAction,
   // onDidShow/onDidHide, setBadge, reveal (The page)
   readonly frames: { serve(directory: string): Promise<FrameSource> }; // a web frame's files from this part's place
@@ -3072,7 +3117,10 @@ interface ExtensionContext {
     write(text: string): Promise<void>;
     read(): Promise<string>;
   }; // clipboard.write, clipboard.read
-  readonly browser: { open(url: string): Promise<void> }; // browser.open: http and https only
+  readonly browser: {
+    open(url: string): Promise<void>; // browser.open: http and https only
+    pickElement(workspace: string): Promise<PickedElement | undefined>; // browser.pick
+  };
   readonly host: {
     readFile(path: string): Promise<Uint8Array>; // host.fs: the Mac's files, by the declared paths
     writeFile(path: string, bytes: Uint8Array): Promise<void>;
@@ -3211,7 +3259,8 @@ Notes on the API:
 - **Commands are palette entries**. Each `command.palette`
   entry of the manifest is a row of the shell palette (`Cmd+:`), running the
   registered command of that id with no arguments (one that needs input asks
-  by `ui.input`/`ui.pick`). Only an Editor extension (`"editor": true`) may
+  by `ui.input`/`ui.pick`). A `command.task` entry runs with the task it was
+  chosen on ([Task entries](#task-entries-commandtask)). Only an Editor extension (`"editor": true`) may
   also have `command.ex`, with its registered ids as subcommands
   (`:Docker stop api`); Tab completes the ids and then `complete`'s answers.
   The page's registry is `builtins` plus one `defineEx` per installed
@@ -3231,6 +3280,16 @@ Notes on the API:
   Agent and waits for a busy one's turn. An Agent runs commands with the
   person's authority, so this is host-sensitive: a remote part needs a
   per-host grant. The Review extension's `ui` part uses it.
+- **`links.open`** follows a `devhub:` link as a link chip in DevHub
+  does; any other scheme is refused (`browser.open` is the web's). It
+  reopens Agents, so it is host-sensitive.
+- **`browser.pickElement`** has the person pick one element of the page
+  in front of the Workspace's browser with DevHub's own picker, and answers
+  what finds it (`PickedElement`): the page's URL and title, a selector, an
+  XPath, the tag, its text and its box; `undefined` when picking ends with
+  no element. Nothing of a page goes to an extension the person did not
+  click: no read, no script, no picture. It reads the person's pages, so it
+  is host-sensitive.
 - **`links.handleFile`** takes a file link followed beside an Agent of
   the Workspace (a conversation's link, `devhub:file`) before the Editor
   does; `false` passes it on. One extension may hold it; a second is a
@@ -3264,7 +3323,7 @@ DevHub tag), its `exports` `.` → `devhub.d.ts` and `./std/*` →
   Monaco's `IPosition`/`IRange` (`Pos`, `Range`); `std/lsp` converts LSP's.
 - **Added beside the outline**: `ctx.frames.serve(dir)` (a part's served
   directory, the `FrameSource` a `frame` node names; no capability: the
-  frame is opaque-origin with no network), the `Page` members
+  frame is an origin of its own with no network), the `Page` members
   (`placement`, `render(regions)`, `onAction(name, item)`, `onDidShow`,
   `onDidHide`, `onDidClose`, `setBadge`, `reveal(target?)` to a row, a
   field or a view's line, `frame(id)` with `post`/`onMessage`), and every
@@ -3302,7 +3361,7 @@ commands are palette entries (below).
   the next page. The broker's `ext/commands` says the same list (a fact
   for later rows).
 - **`:Name sub args…`** is `ext/run {extension, words}` on the page's port
-  (`PageSurface.run`, a long wait: the approval may wait on the person).
+  (`PageSurface.run`, a long wait: a host may still be starting).
   The broker starts the manifest's `command.part` for the page's Workspace
   (`ui` for none), then sends `commands.run` to the registration of that
   id (`Broker.ask`; `Subscription` gained `args` and `workspace`, the
@@ -3316,8 +3375,8 @@ commands are palette entries (below).
   `extensionNeeded`): the first word completes to the registered ids, the
   later ones to the part's `complete(args)`, asked by `ext/complete` while
   the line is typed (`CommandLine` keeps the answers per line, as it keeps
-  directory listings). Typing never asks the approval: a part not approved
-  yet completes nothing.
+  directory listings). A part with nothing approved for its role completes
+  nothing.
 
 - **Ex commands.** `command.ex` is optional and refused unless the manifest
   says `"editor": true` (`ipc/extensionManifest.ts`). `EditorStartWire.commands`
@@ -3337,8 +3396,8 @@ Current File`), and `Extension: Show Info of …` / `Show Log of …`. Their
   every enabled extension (`enabledExtensionsValue`).
 - **Running.** `run` goes to the UI host's control port: `command/run
 { workspace, extension, id }` (`ExtensionHosts.runCommand`), which is the
-  broker's `runCommand` as `ext/run` is (the part started if need be; the
-  approval may wait on the person; a failure is shown as an error). The
+  broker's `runCommand` as `ext/run` is (the part started if need be; a
+  failure is shown as an error). The
   Editor's file and cursor are `ui.active()` as always. No arguments: a
   part asks (`ui.input`/`ui.pick`).
 - **Info and log.** The エディタ tab is shown and `CHANNELS.editorShowExtension`
@@ -3347,6 +3406,63 @@ Current File`), and `Extension: Show Info of …` / `Show Log of …`. Their
   (part, place, state, Workspace, what it wants, what is approved,
   message; the grants in the text form, from `ext/info`), or its log, a
   list buffer in a split below (`ext/log`, like `:lsp log`).
+
+#### Task entries (`command.task`)
+
+A contribution point of DevHub's own UI: an extension adds actions to a
+task's action area — the Orchestrator's popover for a node
+(`shell/agents/OrchestratorScreen.tsx`, `TaskEntries`) — and to the
+palette, for the task in view. The Review extension's 差分を開く is one.
+It is a point that blends into UI DevHub manages: the entry is DevHub's
+button and key; what it opens is the extension's own page.
+
+- **The manifest.** `command.task` beside `command.palette`:
+  `[{ id, title, key?, when?: { taskHas: "workspace" | "pr" } }]`
+  (`ipc/extensionManifest.ts`, `TaskEntryManifest`). An id shares the
+  subcommands' one namespace with `palette`'s, so one in both is refused;
+  `key` is one lower-case letter or digit, refused when it is the action
+  area's own (`RESERVED_TASK_KEYS`: `t`, its Workspace) or another entry's
+  of the manifest. Two enabled extensions taking the same key are refused
+  at install (`checks.ts`, `taskKeyConflict`, beside `linksConflict`) and,
+  for the later one in the configuration's order, at load
+  (`running.ts`: it does not run, and that is said). No capability gates
+  it: the context is given only when the person chooses the entry on that
+  task, and carries only ids.
+- **Offered.** `model/taskCommands.ts` is the one rule, for the shell and
+  main alike: `taskCommandContext(task, workspaceOf)` builds the context
+  (`TaskCommandContextWire`: `{ task: { id, workspace?, issue?, prs } }`,
+  `workspace` the open Workspace of the task's first Agent with one —
+  `workspaceOfTaskAgent` — what the popover's `t` goes to; the Issue and
+  pull requests as `{ repo, number, url }`), `taskEntryHolds` decides
+  `when`, and `taskCommandOffers` lists the offers in the extensions'
+  order and each manifest's. One whose `when` does not hold is not drawn
+  (hidden, not greyed). The snapshot carries the enabled extensions'
+  entries (`AppSnapshotWire.taskCommands`, sent again on
+  `extensionsChanged`).
+- **Where.** In both popovers of a task (a task's, and an open question's),
+  under the task's facts, the offers as buttons, each with its key (none
+  drawn when none is offered); the
+  key works anywhere in the popover but a field. In the palette, the
+  offers on the task of the Agent in view (`taskOfAgent`), after DevHub's
+  commands, titled `<title> (#<task>)`, row id
+  `ext:<owner/repo>:task:<id>`.
+- **Running.** The shell sends ids only (`runTaskCommand(task, repository,
+id)`, `CHANNELS.runTaskCommand`); main builds the context again from the
+  task and refuses an entry not offered on it, then runs it in the task's
+  Workspace (else the one selected): `command/run { workspace, extension,
+id, context }` → the broker's `runCommand`, which refuses a context for
+  an id that is not a `command.task` entry and sends `commands.run` as
+  `[args, context]`. The part's `commands.register(id, run)` gets
+  `run([], context)` (`@devhub/api` `CommandContext`, `TaskContext`).
+  (`commands.run` and `commands.complete` carry the words as one list, so
+  `run(args)` gets the array its type says.)
+- **`pages.show(workspace)`** (`page`; another Workspace than a part's own
+  needs `workspaces`): the extension's page shown in that Workspace where
+  its pages are shown, opened if it was not — the path of the person's
+  `show_page:<owner/repo>` (`AppController.pageShown`, which refuses a page
+  whose `when` does not hold there, the refusal reaching the part). It is
+  what a task entry needs to bring a page that was never opened on
+  screen: `page.reveal` needs a page the part was already given.
 
 #### UI services and UI state
 
@@ -3378,7 +3494,20 @@ UI services and UI state.
   per extension; an error stays, the others go after
   `general.notice_seconds`). `clipboard.*` is Electron's clipboard.
   `browser.open` parses the URL and refuses anything but `http`/`https`
-  before `shell.openExternal`. `workspace.terminal.run` opens a window in
+  before `shell.openExternal`. `browser.pickElement(workspace)` (the
+  Workspace must be in `reach`, as for `agents.beside`) is the browser's
+  comment picker for one element (`BrowserComments.pickFor`;
+  [`browser.md`](browser.md), "Comments on a page", "For an extension"):
+  the Workspace's right area shown on ブラウザ, the drawer saying the
+  extension's name with Cancel, and the first click answered, named in
+  DevHub's isolated world; Esc, Cancel, the drawer's own picking, another
+  pick and the tab in front changing answer `null` (`undefined` to the
+  part). Refused with the reason: no web page in front, a tab in a secret
+  container, an element that cannot be named. No picture is taken and
+  nothing is added to the drawer or pinned: the comment is the extension's,
+  in its own list. The area stays on ブラウザ; the extension shows its
+  page again with `pages.show` (its side tab drawn anew, so what was picked
+  is kept in the part, not in the frame). `workspace.terminal.run` opens a window in
   the Workspace's tmux session (`openWorkspaceWindow`): `in: "machine"`
   (default) runs `argv` in the folder; `in: "toolchain"` with a container
   runs it as `docker exec -it -u … -w <folder> <id> argv…`
@@ -3456,6 +3585,20 @@ Agents, links and the Editor's open.
   Agent and waiting for a busy one's turn. It is refused unless the Agent
   belongs to a Workspace in `reach` (the Orchestrator belongs to none). A
   remote part needs the `agents.send` per-host grant (the table).
+- **`links.open(url)`** follows a `devhub:` link as a click on a link chip
+  in DevHub does, through the one opener (`openDevhubUrl`, main's
+  `followForExtension`): the window to the front, the place selected as an
+  explicit move (Back returns), a closed Agent reopened when it can be, and
+  a link that leads nowhere said as that click's one notice
+  (`link_unavailable`). The call then resolves: the notice is the click's
+  answer, so the part need not say it again. Refused, with the reason, are
+  what is not text, longer than 8192 characters, of another scheme, or not
+  readable as a `devhub:` link (`devhub://…` and a trailing slash are read,
+  as from outside). Its own capability, `links.open`, not `links`, which
+  is the one file-link holder's. It acts on the Agents (a reopen resumes a
+  session), so it is host-sensitive: a remote part needs the per-host
+  grant. The Review extension's page draws the Agent its review goes to as
+  a link chip and follows it this way.
 - **`links.handleFile(fn)`.** One extension holds it: a registration while
   another extension holds it is refused naming the holder (at registration,
   not at install), and a `toolchain` part may not (machine paths). Main's
@@ -3760,7 +3903,7 @@ them, and never installs one.
 Either way the page is the command `show_page:<owner/repo>`: it shows
 the page, or switches to it, and never hides it: hiding is the right
 area's toggle (`toggle_side_area`), as for every tab (`show_terminal`,
-`show_browser`, `show_review`, `show_editor`). Hidden is not closed. There is
+`show_browser`, `show_editor`). Hidden is not closed. There is
 no close command, no default key and no manifest chord: the person binds
 the command in `[keybindings.chords]`.
 
@@ -3790,7 +3933,6 @@ lesson, below). The components, in VS Code's look:
 | `empty`                                        | a message with buttons                                                                                                                                                                                                     | `viewsWelcome`               |
 | `form`                                         | `text`, `number`, `select`, `checkbox`, `button`                                                                                                                                                                           | a webview form               |
 | `table`                                        | columns and rows, sortable                                                                                                                                                                                                 | —                            |
-| `chart`                                        | line and scatter series, axes, a legend (the dataviz rules of `themes.md`)                                                                                                                                                 | a webview chart              |
 | `markdown`, `text`, `badge`, `progress`, `kbd` | as named                                                                                                                                                                                                                   | —                            |
 | `split`                                        | two panes, sized                                                                                                                                                                                                           | a panel beside a view        |
 | `codeView`                                     | a read-only file or range of one, drawn by DevHub's Monaco ([Code in a page](#code-in-a-page))                                                                                                                             | a read-only editor           |
@@ -3821,8 +3963,12 @@ are free for the page there, `Cmd+Q` chords stay DevHub's, and `<Tab>`
 walks the toolbar as the Review tab's does today.
 
 **Web frames.** A `frame` is a sandboxed iframe
-(`sandbox="allow-scripts"`, no same origin, a CSP with no network)
-loading `devhub-frame://<frame id>/<path>`. Main's protocol handler asks
+(`sandbox="allow-scripts allow-same-origin"`, a CSP with no network)
+loading `devhub-frame://<frame id>/<path>`: its origin is its own token's,
+never its page's, so it cannot reach the page, and its own scripts are of
+its origin, so what they throw reaches its error listeners in their own
+words (in an opaque origin every file is another origin's, and Chromium
+says only "Script error." and drops the rejections). Main's protocol handler asks
 the page for each resource. The page asks the UI host, which
 reads the extension's `page/`, or asks the part that served a directory
 (`frame.serve(dir)` from a `machine` or `toolchain` part: Pahcer's
@@ -3834,7 +3980,11 @@ DevHub prepends a frame script to each HTML file. It:
 - gives the theme's CSS variables;
 - carries `frame.post`/`onMessage`;
 - returns `<C-w>` and `<Esc><Esc>` to the Editor. While focused, the frame
-  takes every other key, as the Neovim era's `keyboard = 'content'` did.
+  takes every other key, as the Neovim era's `keyboard = 'content'` did;
+- says to the page every error the frame's scripts throw or reject and do
+  not handle themselves (`preventDefault` on the `error` or
+  `unhandledrejection` event is how a frame says it did), with its stack,
+  which DevHub shows over the frame.
 
 #### Drawing a page, and its surfaces
 
@@ -3844,7 +3994,7 @@ DevHub prepends a frame script to each HTML file. It:
   the UI host: `startSidePages` from `side.html`'s preload, main's
   `ExtensionHosts.attachSide`, made again when the UI host restarts). The
   surface → the broker: `page/open` (`{ extension, pageId, placement }`, a
-  long wait: the approval) and `page/event` (`action` with `name` and
+  long wait: a part starting) and `page/event` (`action` with `name` and
   `item`, `show`, `hide`, `close`). The broker → the surface: `page/render`,
   `page/badge`, `page/reveal`. The broker → main: `ext/workspace` (a
   Workspace's facts, `WorkspaceInfoWire`, for `pages.open`, whether or not
@@ -3986,18 +4136,6 @@ DevHub prepends a frame script to each HTML file. It:
   `PageEffect` gains `field`; `PageSurface` pages gain `pressField`,
   `typeField`, `leaveField`, `clickTableRow` and `sortTable`.
 
-#### Charts
-
-- `chart` is drawn by `extensionPage/Chart.tsx` (plain SVG, no library) from
-  `chartModel.ts` (`niceScale`, `summarize`). Line and scatter, nice-number
-  axes with the labels, a legend. Inks are the page roles (`--devhub-page-
-accent`, `warning`, `danger`, mixes, `dim`), so light and dark follow the
-  theme; a series also has its own marker shape (circle, square, triangle,
-  diamond). The UI font throughout; nothing clickable.
-- Keyboard and reading: the plot is a focusable group (Tab) labelled with a
-  written summary (series, point counts, y range); a "Data" disclosure holds
-  every point as a table. No interface change (`ChartNode` as in `devhub.d.ts`).
-
 #### Placements: the right area and the Editor
 
 - **Placements.** The views are drawn the same in the right area (the
@@ -4089,7 +4227,7 @@ Pages as an activity bar, with no close and no default keys.
   Settings window's keyboard list and `--tell commands` stay the static
   registry (left).
 - **Where.** `runCommand` sends it to the Workspace in view, as
-  レビュー's chord goes (`ChordHost.showPage(workspaceId, repository)`;
+  エディタ's chord goes (`ChordHost.showPage(workspaceId, repository)`;
   `AppController.showPage`), shown where every Workspace page is
   (`showWorkspacePage`, `routePage`): beside its Agent, or in the
   Workspace's own view when it has none. It shows and never hides (hiding is
@@ -4268,7 +4406,9 @@ Web frames, as "Web frames" above says, with these facts settled:
   (`WebFramesBridge.register`, `CHANNELS.frameRegister`) before its
   iframe loads; main asks only that page (`frameRead`, answered by
   `frameAnswer` from that page alone; 45 s, then an error), and an unknown
-  token is a 404. `EditorBridge.frames` and `SideBridge.frames`
+  token is a 404; a token unregistered (or its page gone) has what its
+  origin stored cleared (`session.clearStorageData({ origin })`), as no
+  frame will have that origin again. `EditorBridge.frames` and `SideBridge.frames`
   (`preload/bridge.ts`, `webFramesBridge`); `PageSurface.useFrames(bridge)`
   answers main's reads. Every answer, a refusal too, carries `frameCsp`:
   `default-src 'none'`, scripts, styles, images, fonts and media from the
@@ -4276,8 +4416,7 @@ Web frames, as "Web frames" above says, with these facts settled:
   images and media), **`connect-src` its own token** (a visualizer fetches
   its own `.wasm`: DevHub's bytes over the mesh, not the network),
   `frame-src`, `child-src`, `worker-src`, `object-src`, `form-action`,
-  `base-uri` `'none'`; `nosniff`, `Access-Control-Allow-Origin: *` (the
-  frame's origin is opaque), `no-store`. Checked in Electron 43: a host-source
+  `base-uri` `'none'`; `nosniff`, `no-store`. Checked in Electron 43: a host-source
   `devhub-frame://<token>` matches that token alone (another token's file is
   refused). A navigation of the frame is refused by
   `sendLinksToTheBrowser`'s `will-frame-navigate` guard (`isFrameOf`: only a
@@ -4289,7 +4428,10 @@ Web frames, as "Web frames" above says, with these facts settled:
   `--devhub-accent`, `--devhub-accent-ink` and `color-scheme`): `devhub`
   is `{ post, onMessage }` alone; WebRTC's constructors are deleted (its
   traffic is outside CSP); the keys below. `frame.post`s before the
-  document's `load` wait for it.
+  document's `load` wait for it. Its `error` and `unhandledrejection`
+  listeners send `{ kind: "error", text }` (the error's stack, or the
+  message and its place) once the event's dispatch is over (a `setTimeout`
+  0), unless a listener of the frame's called `preventDefault`.
 - **Keys** (`Frame.tsx`, `model.ts`): a frame's region is entered by `<CR>`
   on it or a click, never by being the current region, so `<Esc><Esc>`
   out of it leaves the keys on the page. In the frame, a capture listener on
@@ -4301,18 +4443,26 @@ Web frames, as "Web frames" above says, with these facts settled:
   not checked with a frame focused).
 - **A file that could not be had** is said over the frame ("This frame
   could not be read: …"), the broker's reason.
+- **What the frame's scripts left unhandled** is said over the frame
+  (`Frame.tsx`), each error in the order it came ("This frame's script
+  failed and did not handle it: Error: … at …app.js:12:5"), one that comes
+  again counted, until **Dismiss**; a new document of the frame starts
+  with none.
 - **Checked in Electron** (`test/extensionHost/extension-host-under-electron.mjs`,
   XT14): a side tab's `ui` part draws a frame of its `machine` part's
   served `vis/` (the part forked under `--permission` on a real host): the
   theme's variable, `devhub` with `post`/`onMessage` alone, `parent.document`
   refused, no `RTCPeerConnection`, its own `.wasm` instantiated by
-  `WebAssembly.instantiateStreaming(fetch(…))` (`application/wasm`, CORS
-  from the opaque origin, `wasm-unsafe-eval`), a
+  `WebAssembly.instantiateStreaming(fetch(…))` (`application/wasm`, its
+  own origin, `wasm-unsafe-eval`), a
   file outside the directory a 404, another token's file and a local
   server refused by CSP, an image, a beacon and a navigation to that server
   never reaching it; `frame.post` answered; `<CR>` in, keys typed in it,
   `<Esc><Esc>` and `<C-w>` out, neither the second `<Esc>` nor `<C-w>`
-  reaching it. Electron's `sendInputEvent` reaches the page's main frame
+  reaching it; an error its listener threw and a promise it rejected said
+  over it with their stacks (`app.js:<line>:<column>`, not "Script
+  error."), one it handled (`preventDefault`) not, and Dismiss clearing
+  them. Electron's `sendInputEvent` reaches the page's main frame
   alone (the web frame is a frame of its own process), so the test types
   through DevTools' `Input.dispatchKeyEvent`, which goes to the focused
   frame as the keyboard does.
@@ -4373,7 +4523,8 @@ parts.
 capabilities.
 
 **The page surface is sandboxed for real.** Components are data that
-DevHub draws, and frames are opaque-origin iframes with no network.
+DevHub draws, and frames are sandboxed iframes, each of an origin of its
+own (its token's), with no network.
 
 #### The broker
 
@@ -4415,28 +4566,30 @@ how each is granted:
   container, this Mac's Docker included. A container runs images and build
   scripts from elsewhere, and is as compromisable as an SSH host.
 
-| Capability            | Gives                                                                                                                                                                                    | Local part  | Remote part    |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- | -------------- |
-| `ui.read`             | the active editor (file, language, version, selections, mode), open files, the theme, its Workspace's facts                                                                              | at approval | at approval    |
-| `ui.notify`, `ui.ask` | notifications; `ask`, `input`, `pick` in the quick pick                                                                                                                                  | at approval | at approval    |
-| `page`                | draw its page (a `ui` part's)                                                                                                                                                            | at approval | —              |
-| `editor.read`         | `documents`, `read` of its Workspace's buffers                                                                                                                                           | at approval | at approval    |
-| `editor.write`        | `open`, `edit`, `decorations`, `diagnostics`, `listBuffer` in its Workspace                                                                                                              | at approval | at approval    |
-| `terminal`            | `terminal.run` in its Workspace's machine or toolchain                                                                                                                                   | at approval | at approval    |
-| `languages`           | its own declared servers                                                                                                                                                                 | at approval | at approval    |
-| `clipboard.write`     | write the Mac's clipboard                                                                                                                                                                | at approval | at approval    |
-| `browser.open`        | open an `http`/`https` URL on the Mac                                                                                                                                                    | at approval | at approval    |
-| `links`               | take file links followed beside the Workspace's Agents (`links.handleFile`)                                                                                                              | at approval | at approval    |
-                   | `settings.read`       | `workspace.settings.get`, `onDidChange`: the settings tree, `editor-settings.toml` under its Workspace's `.vscode/settings.json` under `.devhub/editor-settings.toml` | at approval | at approval    |
-| `settings.write`      | `workspace.settings.set`: write its Workspace's `.devhub/editor-settings.toml`                                                                                                           | at approval | at approval    |
-| `workspaces`          | list and reach other Workspaces                                                                                                                                                          | at approval | per-host grant |
-| `workspaces.attach`   | `attachContainer` on its Workspace                                                                                                                                                       | at approval | per-host grant |
-| `agents.send`         | queue text for the Workspace's Agent as the master's words                                                                                                                               | at approval | per-host grant |
-| `clipboard.read`      | read the Mac's clipboard                                                                                                                                                                 | at approval | per-host grant |
-| `secrets`             | its declared slots from DevHub's secret store                                                                                                                                            | at approval | per-host grant |
-| `host.fs`             | the Mac's files, by the declared paths                                                                                                                                                   | at approval | per-host grant |
-| `host.exec`           | run a declared program on the Mac (a `ui` part's server counts as this)                                                                                                                  | at approval | per-host grant |
-| `host.net`            | HTTP from the Mac, as the Mac, to the declared origins                                                                                                                                   | at approval | per-host grant |
+| Capability            | Gives                                                                                                                                                                 | Local part  | Remote part    |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- | -------------- |
+| `ui.read`             | the active editor (file, language, version, selections, mode), open files, the theme, its Workspace's facts                                                           | at approval | at approval    |
+| `ui.notify`, `ui.ask` | notifications; `ask`, `input`, `pick` in the quick pick                                                                                                               | at approval | at approval    |
+| `page`                | draw its page (a `ui` part's)                                                                                                                                         | at approval | —              |
+| `editor.read`         | `documents`, `read` of its Workspace's buffers                                                                                                                        | at approval | at approval    |
+| `editor.write`        | `open`, `edit`, `decorations`, `diagnostics`, `listBuffer` in its Workspace                                                                                           | at approval | at approval    |
+| `terminal`            | `terminal.run` in its Workspace's machine or toolchain                                                                                                                | at approval | at approval    |
+| `languages`           | its own declared servers                                                                                                                                              | at approval | at approval    |
+| `clipboard.write`     | write the Mac's clipboard                                                                                                                                             | at approval | at approval    |
+| `browser.open`        | open an `http`/`https` URL on the Mac                                                                                                                                 | at approval | at approval    |
+| `links`               | take file links followed beside the Workspace's Agents (`links.handleFile`)                                                                                           | at approval | at approval    |
+| `settings.read`       | `workspace.settings.get`, `onDidChange`: the settings tree, `editor-settings.toml` under its Workspace's `.vscode/settings.json` under `.devhub/editor-settings.toml` | at approval | at approval    |
+| `settings.write`      | `workspace.settings.set`: write its Workspace's `.devhub/editor-settings.toml`                                                                                        | at approval | at approval    |
+| `workspaces`          | list and reach other Workspaces                                                                                                                                       | at approval | per-host grant |
+| `workspaces.attach`   | `attachContainer` on its Workspace                                                                                                                                    | at approval | per-host grant |
+| `agents.send`         | queue text for the Workspace's Agent as the master's words                                                                                                            | at approval | per-host grant |
+| `links.open`          | follow a `devhub:` link as a link chip in DevHub does (`links.open`): select its place, reopen a closed Agent                                                         | at approval | per-host grant |
+| `browser.pick`        | have the person pick an element of the Workspace's browser's page and get what finds it (`browser.pickElement`)                                                       | at approval | per-host grant |
+| `clipboard.read`      | read the Mac's clipboard                                                                                                                                              | at approval | per-host grant |
+| `secrets`             | its declared slots from DevHub's secret store                                                                                                                         | at approval | per-host grant |
+| `host.fs`             | the Mac's files, by the declared paths                                                                                                                                | at approval | per-host grant |
+| `host.exec`           | run a declared program on the Mac (a `ui` part's server counts as this)                                                                                               | at approval | per-host grant |
+| `host.net`            | HTTP from the Mac, as the Mac, to the declared origins                                                                                                                | at approval | per-host grant |
 
 The rule behind the table:
 
@@ -4447,15 +4600,19 @@ The rule behind the table:
 - **Host-sensitive capabilities are never granted to a remote part by
   default.** The clipboard's contents, the secret store, the Mac's files,
   programs and network, other Workspaces, and the Agents (which act with
-  the person's authority) are the Mac's, not the remote's. A compromised remote that had them would reach the Mac. Each
+  the person's authority; `agents.send`, and `links.open`, which reopens
+  them), and the person's pages in DevHub's browser (`browser.pick`) are
+  the Mac's, not the remote's. A compromised remote that had them would reach the Mac. Each
   needs a line under `[extensions."o/r".hosts]` naming the host (`local`
   or the SSH host's name, plus `/toolchain` for its containers) and the
   capability.
-- **Approval.** The first activation of a version asks once, in the quick
-  pick, listing each part's role, its `node` flags and its capabilities,
-  with the host-sensitive ones of remote parts marked "not on remote
-  hosts unless granted". The answer is recorded in the lock, and a
-  version that asks for more asks again.
+- **Approval.** Nothing asks at launch or at activation. Settings ▸
+  Extensions shows, before an installed version runs, each part's role,
+  its `node` flags and its capabilities, with the host-sensitive ones of
+  remote parts marked "not on remote hosts unless granted", and an
+  **Allow** button. Allow records them in the lock; until then the
+  version is not configured and does not run. A version that asks for
+  more than was allowed waits for Allow again.
 - **One fact in one place.** The lock holds what the person approved for
   a version; settings hold the per-host grants. A grant in settings for a
   capability the version does not declare is a diagnostic, and grants
@@ -4527,9 +4684,12 @@ passes through DevHub.
   there is no protocol number: a host is held to main's build of
   `host.js`, "The build is the protocol" above). Main → the UI host: `broker/configure`
   (`BrokerConfig`: each extension that may run, its manifest, tag,
-  `approved` by role or `null`, `grants`, this Mac's
-  `directory`; its settings are the settings tree's, [Settings](#settings)). The UI host → main:
-  `ext/approve`, `ext/deliver` (the directory, the folder and the
+  `approved` by role (only an allowed extension is sent), `grants`, this Mac's
+  `directory`; its settings are the settings tree's, [Settings](#settings)),
+  `ext/info` (an extension's parts and their states, for Settings ▸
+  Extensions) and `broker/retry` (its parts that are `down` let go, to
+  start afresh at their next event). The UI host → main:
+  `ext/deliver` (the directory, the folder and the
   Workspace's facts in the part's place), `part/runUi`. The broker → a
   host or a `ui` part: `part/start` (`PartInit` and the `node` flags),
   `part/stop`, `part/call`, `part/event` (a `BROKER_MESSAGES` entry to a
@@ -4589,8 +4749,8 @@ hostsLine? }`), rebuilt as `PermissionError` in the part;
   resolves that file's `require`s outside the hooks, through lookups the
   permission model refuses, which is why `main` is required.
 - **The broker** (`src/extensionHost/broker/broker.ts`, `callLog.ts`).
-  Activation asks main once per version (`ext/approve`, concurrent ones
-  share it; a "no" is not remembered, the next event asks again), delivers
+  Activation runs only what main configured, which is what the person
+  allowed, and asks nothing; it delivers
   (`ext/deliver`), starts; `startup` runs when a host connects, after main's
   configuration has arrived. A `ui` part's `part(role)` reaches the
   Workspace whose page last activated it, or the one it names
@@ -4603,27 +4763,27 @@ hostsLine? }`), rebuilt as `PermissionError` in the part;
   arguments by a table (names, origins, a program's name, text the person
   sees); anything else, and every unknown member, is its type and size.
   `Broker.redactions.add(value)` is XT11's entry for secrets.
-- **Main** (`main/extensions/approval.ts`, `running.ts`,
-  `main/extensionHosts/hosts.ts`). `ExtensionApproval`: the quick pick
-  question (`approvalQuestion`), `effectiveCapabilities` recorded by
-  `recordApproval`, `approvedFor` (`null` when the version asks for more).
-  `RunningExtensions`: the configuration (enabled ones installed at their tag,
-  with what the lock approved),
-  `deliver` (this Mac: the unpacked directory; elsewhere
-  `deliverExtension`), `installConfigured` at DevHub's start.
+- **Main** (`main/extensions/approval.ts`, `running.ts`, `service.ts`,
+  `main/extensionHosts/hosts.ts`). `approval.ts`: `asks` (what Settings ▸
+  Extensions lists before Allow), `asked` (`effectiveCapabilities`, what
+  Allow records with `recordApproval`), `approvedFor` (`null` when not
+  allowed, or the version asks for more). `RunningExtensions`: the
+  configuration (enabled ones installed at their tag and allowed, with what
+  the lock approved), `deliver` (this Mac: the unpacked directory; elsewhere
+  `deliverExtension`). DevHub's start installs nothing and asks nothing.
   `ExtensionHostsPorts.extensions` (`HostsExtensions`) answers the UI
   host; `WorkspacePlaces.info` is the Workspace's facts; `reconfigure()`
   runs on each settings change. `part/runUi` is answered by the `ui` part runner.
-- **For the page (X4, XT5, XT6).** `ext/activate` can wait on the person
-  answering the approval: the page calls it with a long timeout, not
+- **For the page (X4, XT5, XT6).** `ext/activate` can wait on a host
+  starting and a delivery: the page calls it with a long timeout, not
   `RpcPeer`'s 30 s. `pages.open`'s wire arguments are `[pageId,
 placement, workspace]` (`WorkspaceInfo`), and a page's members carry
   `pageId` first (`context.ts`).
 
 ## The Review extension: the API's proving ground
 
-The first extension carved out is today's レビュー tab (`review.md`;
-`shell/side/ReviewTab.tsx`, `main/review/reviewHost.ts`,
+The first extension carved out was the built-in レビュー tab (`review.md`;
+it was `shell/side/ReviewTab.tsx`, `main/review/reviewHost.ts`,
 `model/review.ts`), before Pahcer and Docker. It is moved onto the
 extension API whole, and the in-tree tab is then removed: there is no
 coexistence. It is the API's proving ground: it uses only `@devhub/api`,
@@ -4736,10 +4896,11 @@ review-relay release built against it, and the person moves `version`
 (the settings window's Update) when they take it; an `apiVersion` that is
 not DevHub's is refused at install.
 
-**The in-tree tab goes** once the extension does everything
-`review.md` says (RV4): `shell/side/ReviewTab.tsx`, `main/review/*`, what
-is left of `model/review.ts` and the side pieces are removed, there is no
-coexistence, and `<userData>/review.json` is converted once.
+**The in-tree tab is gone** (RV4): `shell/side/ReviewTab.tsx`,
+`main/review/*`, `model/review.ts` and the side pieces are removed, there
+is no coexistence, and `<userData>/review.json` is converted once
+(`main/extensions/reviewMigration.ts`; [`review.md`](review.md), "From the
+Review tab").
 
 ### What it needs from the API
 
@@ -4789,16 +4950,23 @@ sending to the Agent beside the area, the keys, and the person's chord for `show
   the badge the number still to view), the composers, and sending.
   Capabilities: `page`, `ui.read`, `ui.ask`, `clipboard.write`, `links`,
   `agents.send`, `editor.write` (for `open … reveal`).
+- **Comments on an element.** The page's 要素にコメント has the person
+  pick an element in the Workspace's browser (`browser.pickElement`,
+  `browser.pick`) and keeps the comment in the review with the others: a
+  pending one goes in the review's one message, marked as an element of
+  the browser's page (its URL, selector and text).
 - **State.** Comments, the scope, the revisions and the toggles are
   kept in `workspace.storage` (per folder and machine, on this Mac), as
   `review.json` keeps them today; the marks are the core's, on the
-  machine. RV4 converts `<userData>/review.json` into that storage, and
-  its marks and `refs/devhub-review/<id>` into the core's, once, at the
-  version that removes the tab, as a state-file version bump is
-  converted, and deletes both.
+  machine. RV4 converts `<userData>/review.json` into that storage
+  (`review`), and hands its marks to the `machine` part in it
+  (`devhub-import`, which the part gives to the core's import and empties);
+  DevHub then deletes `refs/devhub-review/<id>` and the key, and
+  `review.json` once every entry is written ([`review.md`](review.md),
+  "From the Review tab").
 - **Texts.** `review_comment`, `review_submitted` and `review_question`
-  move from `[orchestrator.texts]` to the extension's settings; the old
-  keys become a settings diagnostic naming the new place.
+  are the extension's settings (`[review]` in `editor-settings.toml`); in
+  `[orchestrator.texts]` they are refused, naming the new place.
 
 ### The code is a `diffView`
 
@@ -4877,7 +5045,7 @@ component model) rather than Node processes, for a real sandbox.
   DevHub would have to build again as imports.
 - **Where a sandbox does help**, DevHub already has one without WASM: `ui`
   parts are Workers in a sandboxed renderer, pages are data, frames are
-  opaque-origin iframes.
+  sandboxed iframes of an origin of their own.
 
 **The decision**:
 
@@ -4914,7 +5082,7 @@ MIT).
   - a container needs no network to GitHub, and an SSH host no Node for
     it;
   - the part itself stays a sandboxed Worker: the server is declared in
-    its manifest and started by the UI host, which the approval shows as
+    its manifest and started by the UI host, which Allow's list shows as
     `host.exec` with its command.
 - **The server.** The release vendors the pinned npm package's `dist/`
   under `server/` ("it is necessary to retain the entire `dist` directory
@@ -5176,17 +5344,17 @@ PH1 extracts the core behind those ports with the VS Code extension
 
 The four views become one page:
 
-| VS Code                                                    | DevHub page                                                                                                                    |
-| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `pahcerInitialization` webview                             | the page's `empty`/`form` state while not initialised                                                                          |
-| `pahcerRunOptions` webview                                 | a `form` region the toolbar's Run with options… (`O`) shows above the list                                                     |
-| `pahcerResults` tree, by execution or seed, sort, comments | one `list`: `g` the grouping, `o` the sort; AC/WA badge, score, relative score, time; `c` a comment                            |
-| Run (a VS Code task)                                       | `terminal.run(["pahcer", "run"], { in: "toolchain" })`; the results file watched                                               |
-| Open input/output/error                                    | `editor.open` in a split                                                                                                       |
-| Show diff (git)                                            | a unified diff in a `listBuffer` (no diff view yet)                                                                     |
-| Comparison webview (Chart.js)                              | a `chart` in a `split` (`C`), the series from `executionStatsAggregator`; `chartVariables.ts`/`expression.ts` stay in the core |
-| Visualizer (AtCoder's HTML)                                | a `frame` in the `split`, `frame.serve(".pahcer-ui/visualizer")`, the seed and files through `frame.post`                      |
-| Open GitHub, Copy source                                   | `browser.open`, `clipboard.write`                                                                                              |
+| VS Code                                                    | DevHub page                                                                                                                                                                         |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pahcerInitialization` webview                             | the page's `empty`/`form` state while not initialised                                                                                                                               |
+| `pahcerRunOptions` webview                                 | a `form` region the toolbar's Run with options… (`O`) shows above the list                                                                                                          |
+| `pahcerResults` tree, by execution or seed, sort, comments | one `list`: `g` the grouping, `o` the sort; AC/WA badge, score, relative score, time; `c` a comment                                                                                 |
+| Run (a VS Code task)                                       | `terminal.run(["pahcer", "run"], { in: "toolchain" })`; the results file watched                                                                                                    |
+| Open input/output/error                                    | `editor.open` in a split                                                                                                                                                            |
+| Show diff (git)                                            | a unified diff in a `listBuffer` (no diff view yet)                                                                                                                                 |
+| Comparison webview (Chart.js)                              | its own `frame` in the `split`, drawn by the extension with its own chart library; the series from `executionStatsAggregator`, `chartVariables.ts`/`expression.ts` stay in the core |
+| Visualizer (AtCoder's HTML)                                | a `frame` in the `split`, `frame.serve(".pahcer-ui/visualizer")`, the seed and files through `frame.post`                                                                           |
+| Open GitHub, Copy source                                   | `browser.open`, `clipboard.write`                                                                                                                                                   |
 
 ## What the Neovim-era extensions taught
 
@@ -5203,7 +5371,10 @@ These lessons are kept:
 - **The modal engine keeps the keys.** In a page, `j k`, counts, `/` and
   `CTRL-W` behave as everywhere else. A field is entered as insert mode
   is. `keyboard = 'content'` became the frame's rule.
-- **The webview is the escape hatch.** It is not the default.
+- **What blends into DevHub's UI is DevHub's components; the rest is
+  the extension's frame.** A page, a hover or a popup DevHub draws is
+  made of DevHub's components (Markdown among them); what an extension
+  draws in its own area it draws in its own frame.
 - **Logs are a buffer.** Search, yank and `:w` beat styling.
 
 These are not kept:

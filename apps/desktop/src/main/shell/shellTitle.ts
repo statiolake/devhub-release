@@ -23,10 +23,15 @@
  * doing. Which of that and its name leads is `agentLeadingText`, for the same
  * reason.
  *
- * **The Orchestrator's part comes from its page, by id.** The screen reports
- * which task its left pane shows (`reportOrchestratorView`) and
- * main reads the task's title and Workspace off its own store, so the
- * title is the time spent on the project the task is about:
+ * **The Orchestrator's part is the task at work first in the plan.** While
+ * the Orchestrator screen is selected, the title names the highest-priority
+ * task that is 処理中 — the first `processing` one of the board's own list
+ * (`OrchestratorBoardWire.inProgress`, in the plan order) — whatever the
+ * left pane shows: what is being worked on is what the time is spent on.
+ * Its Workspace is its newest bound agent's, so the time lands on the
+ * project the task is about. It moves with the board — a task starting or
+ * finishing, the priorities set again, a task retitled — and with no task
+ * at work it is the bare row's:
  *
  *     {workspace} · {subject} — Orchestrator — DevHub
  *     Orchestrator — DevHub
@@ -63,7 +68,8 @@ import {
 } from "../../ipc/windowTitles.js";
 import { agentLeadingText } from "../../model/domain.js";
 import type {
-	OrchestratorViewWire,
+	TaskAgentWire,
+	TaskWire,
 	WorkspaceRepositoryWire,
 } from "../../ipc/contract.js";
 
@@ -76,10 +82,10 @@ export interface ShellTitleFacts {
 	/** The Orchestrator row's Workspace (`AppSnapshot.orchestratorWorkspaceId`). */
 	readonly orchestratorWorkspaceId?: string | undefined;
 	/**
-	 * What the Orchestrator screen's left pane shows, resolved by main; absent
-	 * is the board.
+	 * The board's 処理中-side tasks (`OrchestratorBoardWire.inProgress`), in
+	 * the plan order: the first `processing` one is the Orchestrator's title.
 	 */
-	readonly orchestratorView?: OrchestratorTitleView | undefined;
+	readonly orchestratorTasks?: readonly OrchestratorTitleTask[] | undefined;
 	/**
 	 * What each Workspace is working on, as the Sidebar's rows have it
 	 * (`RepositoryStatusWire.workspaces`). A Workspace with no row here is one
@@ -88,16 +94,11 @@ export interface ShellTitleFacts {
 	readonly repositories?: readonly WorkspaceRepositoryWire[] | undefined;
 }
 
-/** What the Orchestrator screen shows, as far as its title is concerned. */
-export type OrchestratorTitleView =
-	| { readonly kind: "board" }
-	| {
-			readonly kind: "task";
-			/** The task's title — its subject, never its questions. */
-			readonly subject: string;
-			/** The agents bound to it, in order; the first one's Workspace counts. */
-			readonly agentIds: readonly string[];
-	  };
+/** A board task, as far as the title is concerned: never its questions. */
+export type OrchestratorTitleTask = Pick<TaskWire, "title" | "state"> & {
+	/** Oldest bound first, as the board has them. */
+	readonly agents: readonly Pick<TaskAgentWire, "agentId">[];
+};
 
 /** How long a subject may run in the title, in characters. */
 export const TITLE_TEXT_LIMIT = 80;
@@ -242,41 +243,38 @@ function workspaceName(
 }
 
 /**
- * The Orchestrator screen's element: the task being read — after the
- * Workspace it is about, so the time lands on that project. The board and
- * the Terminal tab have none.
+ * The Orchestrator screen's element: the task at work first in the plan —
+ * after the Workspace it is about, so the time lands on that project. With
+ * none at work, none.
  */
 function orchestratorElement(facts: ShellTitleFacts): string | undefined {
-	const view = facts.orchestratorView;
-	switch (view?.kind) {
-		case undefined:
-		case "board":
-			return undefined;
-		case "task": {
-			const subject = titleText(view.subject);
-			const found = taskWorkspace(facts, view);
-			const workspace =
-				found === undefined ? undefined : workspaceName(facts, found);
-			const parts = [workspace, subject].filter(
-				(part): part is string => part !== undefined && part !== "",
-			);
-			return parts.length === 0 ? undefined : parts.join(SUBJECT_SEPARATOR);
-		}
-	}
+	const task = facts.orchestratorTasks?.find(
+		(one) => one.state === "processing",
+	);
+	if (task === undefined) return undefined;
+	const subject = titleText(task.title);
+	const found = taskWorkspace(facts, task);
+	const workspace =
+		found === undefined ? undefined : workspaceName(facts, found);
+	const parts = [workspace, subject].filter(
+		(part): part is string => part !== undefined && part !== "",
+	);
+	return parts.length === 0 ? undefined : parts.join(SUBJECT_SEPARATOR);
 }
 
 /**
- * The one Workspace a task is about: the first of its agents' that is open.
- * The Orchestrator's own is not one — the title already names it.
+ * The one Workspace a task is about: that of its newest bound agent that is
+ * open. The Orchestrator's own is not one — the title already names it.
  */
 function taskWorkspace(
 	facts: ShellTitleFacts,
-	view: Extract<OrchestratorTitleView, { kind: "task" }>,
+	task: OrchestratorTitleTask,
 ): WorkspaceSnapshot | undefined {
-	const found = view.agentIds
-		.map((id) =>
+	const found = [...task.agents]
+		.reverse()
+		.map(({ agentId }) =>
 			facts.workspaces.find((one) =>
-				one.agents.some((agent) => agent.id === id),
+				one.agents.some((agent) => agent.id === agentId),
 			),
 		)
 		.find((one) => one !== undefined);
@@ -309,22 +307,4 @@ function findAgent(
 		}
 	}
 	throw new Error("the selected agent is not in the model");
-}
-
-/** A page's `reportOrchestratorView`, checked; anything else is nothing. */
-export function orchestratorViewWire(
-	value: unknown,
-): OrchestratorViewWire | undefined {
-	if (typeof value !== "object" || value === null) return undefined;
-	const view = value as Record<string, unknown>;
-	switch (view["kind"]) {
-		case "board":
-			return { kind: "board" };
-		case "task":
-			return typeof view["id"] === "number" && Number.isInteger(view["id"])
-				? { kind: "task", id: view["id"] }
-				: undefined;
-		default:
-			return undefined;
-	}
 }

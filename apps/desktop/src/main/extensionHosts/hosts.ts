@@ -62,11 +62,12 @@ import {
 } from "../../ipc/extensionHost.js";
 import type {
 	BrokerConfig,
+	ExtensionInfoWire,
 	HostPlaceWire,
 	MainServiceParams,
 	PartInit,
 } from "../../ipc/extensionBroker.js";
-import type { Capability, PartRole } from "../../ipc/extensionManifest.js";
+import type { TaskCommandContextWire } from "../../ipc/extensionManifest.js";
 import { failureText } from "../../model/wire.js";
 import type { NodeProgram, ToolchainRuntime } from "../runtime/runtime.js";
 import { CancellationToken } from "../terminal/ports.js";
@@ -131,10 +132,6 @@ export interface WorkspacePlaces {
 export interface HostsExtensions {
 	/** What may run, sent to the broker at each UI host start and change. */
 	config(): BrokerConfig;
-	/** The approval for the installed version, the person asked if need be. */
-	approve(
-		repository: string,
-	): Promise<Readonly<Partial<Record<PartRole, readonly Capability[]>>>>;
 	/** The extension's directory on `place`, delivered there if need be. */
 	deliver(repository: string, place: ToolchainRuntime): Promise<string>;
 	/**
@@ -738,6 +735,32 @@ export class ExtensionHosts {
 	}
 
 	/**
+	 * An extension's parts and their states, as the broker has them, for
+	 * Settings ▸ Extensions; `undefined` with no UI host, or when the broker
+	 * does not run it.
+	 */
+	async info(repository: string): Promise<ExtensionInfoWire | undefined> {
+		const control = this.#ui?.control;
+		if (control === undefined) return undefined;
+		try {
+			return await control.request("ext/info", { name: repository });
+		} catch {
+			return undefined;
+		}
+	}
+
+	/** Settings ▸ Extensions' Retry: the broker lets go of its parts that are down. */
+	async retry(repository: string): Promise<void> {
+		const control = this.#ui?.control;
+		if (control === undefined) {
+			throw new Error(
+				`the UI host is not running, so ${repository} cannot be started again`,
+			);
+		}
+		await control.request("broker/retry", { repository });
+	}
+
+	/**
 	 * A file link followed beside an Agent of `workspace`: offered to the
 	 * extension that holds `links.handleFile`. `true` when it took it.
 	 */
@@ -765,6 +788,7 @@ export class ExtensionHosts {
 		workspace: string,
 		extension: string,
 		id: string,
+		context?: TaskCommandContextWire,
 	): Promise<void> {
 		const control = this.#ui?.control;
 		if (control === undefined) {
@@ -773,7 +797,12 @@ export class ExtensionHosts {
 		// The part may start, and its approval wait on the person.
 		await control.request(
 			"command/run",
-			{ workspace, extension, id },
+			{
+				workspace,
+				extension,
+				id,
+				...(context === undefined ? {} : { context }),
+			},
 			10 * 60_000,
 		);
 	}
@@ -1180,7 +1209,7 @@ export class ExtensionHosts {
 		control.notify("broker/configure", config);
 	}
 
-	/** What the broker asks main: approvals, deliveries, `ui` parts, settings trees. */
+	/** What the broker asks main: deliveries, `ui` parts, settings trees. */
 	#serveBroker(control: RpcPeer): void {
 		const { extensions } = this.#ports;
 		// A tree the broker was not told yet (a part starting first): read as
@@ -1200,12 +1229,6 @@ export class ExtensionHosts {
 				workspace ?? "the UI host",
 				read,
 			);
-		});
-		control.handle("ext/approve", async ({ repository }) => {
-			const approved = await extensions.approve(repository);
-			// A `ui` part's servers run once it is approved.
-			this.#tellUiServers(control);
-			return { approved };
 		});
 		control.handle("part/runUi", async ({ repository }) => {
 			const ui = this.#ui;

@@ -12,15 +12,6 @@
  */
 
 import type { EditorCommandWire } from "./extensionBroker.js";
-import type {
-	ReviewComment,
-	ReviewFile,
-	ReviewListMode,
-	ReviewRow,
-	ReviewScope,
-	ReviewSendMode,
-	ReviewSide,
-} from "../model/review.js";
 import type { SideTab } from "../model/sideArea.js";
 import type { TaskState, TaskStateKind } from "../model/taskState.js";
 import type { EscalationKind } from "../model/escalations.js";
@@ -28,7 +19,11 @@ import type { EditorTheme } from "../model/themes/monacoTheme.js";
 import type { ExtensionHostStateWire } from "./extensionHost.js";
 import type { ShellPalette } from "./palette.js";
 import type { DevhubTerminalApi } from "./terminal.js";
-import type { ConversationApi, FileRange } from "./conversation.js";
+import type {
+	ConversationApi,
+	EmbedFileWire,
+	FileRange,
+} from "./conversation.js";
 import type { VoiceApi, VoiceConsentWire } from "./voice.js";
 import type { TrustAnswerWire, TrustReviewWire } from "./trust.js";
 import type {
@@ -660,6 +655,8 @@ export interface AgentOrchestrationWire {
 		readonly id: number;
 		readonly title: string;
 		readonly state: TaskStateKind;
+		/** 処理中 held for a run slot (`TaskWire.queued`). */
+		readonly queued?: true;
 	};
 	/**
 	 * Needs action — its task's clause (`idle`, `no_agent`), or its own
@@ -682,8 +679,11 @@ export interface AgentOrchestrationWire {
 export interface EscalationWire {
 	/** Its number (`!N`): one count for every escalation. */
 	readonly id: number;
-	/** The task it is about; none: about DevHub itself, or an agent on no task. */
-	readonly taskId?: number;
+	/**
+	 * The task it is on: always one. What names no task (DevHub itself, an
+	 * agent on none) is on a tracking task made for it (`Task.tracking`).
+	 */
+	readonly taskId: number;
 	readonly title: string;
 	/**
 	 * `draft`: an agent's raise not shown yet (it is shown once its raiser
@@ -755,6 +755,8 @@ export interface EscalationWire {
 	readonly subject?: string;
 	/** A `proceed`'s workflow step. */
 	readonly step?: string;
+	/** A `suppress_event`'s event and the pull request it is about (its card key). */
+	readonly suppress?: { readonly event: string; readonly subject: string };
 	readonly createdAt: number;
 }
 
@@ -807,8 +809,6 @@ export interface TaskPlanWire {
 	readonly latestFinish?: { readonly at: number; readonly from: number };
 	/** The worst of what the plan says of it now. */
 	readonly risk?: "overdue" | "late" | "behind" | "scope_conflict";
-	/** No deadline of its own or derived. */
-	readonly unplaced?: true;
 	/** Gates before it that wait only on its own work, and so hold nothing. */
 	readonly voidGates?: readonly number[];
 }
@@ -855,8 +855,6 @@ export interface GateWire {
 	readonly before: readonly string[];
 	/** Past its expected time, with work waiting on it. */
 	readonly stalled?: true;
-	/** Made from a 待機 task's wait: its satisfier is a guess. */
-	readonly migrated?: true;
 	/**
 	 * A gate DevHub cannot check (an `external:` condition): how often the
 	 * review asks about it, its last "still not" (`task gate wait`) and when
@@ -871,12 +869,14 @@ export interface GateWire {
 }
 
 /**
- * Where a link about something opens (`openLink`): the Workspace whose
- * browser it opens in — one fact — and the Agent to show beside it when
- * that Agent is open there (else the Workspace's own, `docs/browser.md`).
+ * Where a link came from, as its page knows it (`openLink`): the Workspace
+ * it is about (a task's, a row's, a terminal's), the Agent it came from, or
+ * both — at least one. Main resolves its Workspace from this (`linkWorkspace`
+ * in `main/shell/linkRoute.ts`, `docs/browser.md`); the Agent is shown
+ * beside it when it is open there.
  */
 export interface LinkTarget {
-	readonly workspaceId: string;
+	readonly workspaceId?: string;
 	readonly agentId?: string;
 }
 
@@ -917,6 +917,15 @@ export interface TaskPullWire {
 	readonly title?: string;
 	readonly state?: "open" | "draft" | "closed" | "merged";
 	readonly checks?: "passing" | "failing" | "pending";
+	/**
+	 * Its CI news to the member is not said (`eventMutes`): held while a
+	 * `suppress_event` about it waits, or muted by the person's
+	 * 「通知を止めてよい」; the escalation's number.
+	 */
+	readonly ciMuted?: {
+		readonly state: "held" | "muted";
+		readonly escalation: number;
+	};
 	readonly additions?: number;
 	readonly deletions?: number;
 }
@@ -952,6 +961,13 @@ export interface TaskWire {
 		readonly name?: string;
 		readonly work?: string;
 		readonly instruction?: string;
+		/**
+		 * How the task is done in the state (its `done`): `confirm` — `task
+		 * done` asks the master's 「完了」; `self` — `task done` closes it at
+		 * once; `auto` — DevHub closes it by rule. Absent: `task done` is
+		 * refused there.
+		 */
+		readonly done?: "confirm" | "self" | "auto";
 		readonly candidates?: readonly string[];
 	};
 	readonly id: number;
@@ -990,6 +1006,14 @@ export interface TaskWire {
 	 * 保留中の質問あり), or beside 回答待ち for the person's own escalation).
 	 */
 	readonly questionQueued?: true;
+	/**
+	 * 処理中, and held for a member's run slot (`max_running`): a run of it
+	 * accepted and not started, nothing of it at work (`MemberRuns.queued`,
+	 * the same facts the limit counts). For the screen alone — 「Queued」
+	 * beside its state, wherever it is drawn: its state, its counting and
+	 * its notices are 処理中's. Absent: running, or not 処理中.
+	 */
+	readonly queued?: true;
 	/** Words for its member waiting to be sent (`Task.instruction`), oldest first. */
 	readonly instruction?: readonly {
 		readonly from: "person" | "leader" | "devhub";
@@ -1295,13 +1319,6 @@ export interface OrchestratorBoardWire {
 	readonly agentStates: Readonly<Record<string, AgentOrchestrationWire>>;
 	/** 回答待ち: the oldest open question first. */
 	readonly answer: readonly TaskWire[];
-	/**
-	 * The escalations no open task's row shows (about no task — DevHub
-	 * itself, an agent on none — or about a task closed or gone), open and
-	 * closed: on the board beside the tasks, the oldest first. Absent:
-	 * none.
-	 */
-	readonly untasked?: readonly EscalationWire[];
 	/** 処理中: the longest untouched first. */
 	readonly inProgress: readonly TaskWire[];
 	/** 待機 (waiting in the plan): the soonest latest finish first, then the oldest. */
@@ -1358,6 +1375,18 @@ export const EMPTY_BOARD: OrchestratorBoardWire = {
 	waiting: [],
 	plan: { gates: [] },
 };
+
+/** The board's tasks: 回答待ち, 処理中 and 待機. */
+export function boardTasks(board: OrchestratorBoardWire): readonly TaskWire[] {
+	return [...board.answer, ...board.inProgress, ...board.waiting];
+}
+
+/** Every escalation on the board: each is on one of its tasks. */
+export function boardEscalations(
+	board: OrchestratorBoardWire,
+): readonly EscalationWire[] {
+	return boardTasks(board).flatMap((task) => task.escalations);
+}
 
 /** The board, read and kept current. The Sidebar's row and the Agents page. */
 export interface OrchestratorBoardBridge {
@@ -1462,6 +1491,12 @@ export interface OrchestratorActionsBridge {
 	 * in full whatever the mode, past every cap, and count toward them.
 	 */
 	setOrchestratorTaskPinned(task: number, pinned: boolean): Promise<void>;
+	/**
+	 * An extension's task entry (`command.task`) on a task, from its action
+	 * area: main builds the task's context and runs the entry's subcommand
+	 * (`model/taskCommands.ts`); one not offered on it is refused.
+	 */
+	runTaskCommand(task: number, repository: string, id: string): Promise<void>;
 	/** The board's +: a 待機 task from the person's words, sent to the orchestrator. */
 	sendOrchestratorRequest(text: string): Promise<void>;
 	/**
@@ -1486,21 +1521,7 @@ export interface OrchestratorActionsBridge {
 	onFocusOrchestratorHalf(
 		listener: (half: OrchestratorFocusHalfWire) => void,
 	): () => void;
-	/**
-	 * What the left pane is showing, for the window's title: main names the
-	 * window (`main/shell/shellTitle.ts`), so the page says only which
-	 * task — an id, never a body.
-	 */
-	reportOrchestratorView(view: OrchestratorViewWire): void;
 }
-
-/**
- * What the Orchestrator screen's left pane shows, for the window's title:
- * the board (or the Terminal tab), or a task read over the board.
- */
-export type OrchestratorViewWire =
-	| { readonly kind: "board" }
-	| { readonly kind: "task"; readonly id: number };
 
 /**
  * What the page has put in the content area.
@@ -2282,6 +2303,13 @@ export interface ShellPageBridge
 	/** A split drag in progress; `null` ends it. */
 	previewLayout(preview: LayoutPreviewWire): Promise<void>;
 	openSettings(): Promise<void>;
+	/**
+	 * Where the title bar's bell is now, in the window's coordinates, or
+	 * `null` once there is none: said when it moves, so the notification
+	 * history main puts up — from the bell, the chord or the palette — points
+	 * at it (`PopoverAnchorWire`).
+	 */
+	reportBellArea(area: PopoverAnchorWire | null): Promise<void>;
 }
 
 /** The Sidebar — `sidebar.html`. Its header states the whole of this. */
@@ -3108,6 +3136,42 @@ export interface BrowserChromeWire {
 		readonly received: number;
 		readonly total: number;
 	}[];
+	/** The person's comments on elements of the pages, waiting to be sent (`docs/browser.md`, "Comments on a page"). */
+	readonly comments?: BrowserCommentsWire;
+}
+
+/** The comments drawer under the toolbar. */
+export interface BrowserCommentsWire {
+	/** Picking an element in the tab in front: hover highlights, a click adds a comment, Esc stops. */
+	readonly picking: boolean;
+	/** Picking one element for this extension (`browser.pickElement`), by its name: not a comment of the drawer's. */
+	readonly for?: string;
+	readonly items: readonly BrowserCommentWire[];
+	/** The Agent Send delivers to, by name; absent when the Workspace has none. */
+	readonly to?: string;
+	/** What the last thing done to the comments came to. */
+	readonly note?: {
+		readonly tone: "done" | "error";
+		readonly text: string;
+	};
+}
+
+/** One comment in the drawer: its number is its pin's. */
+export interface BrowserCommentWire {
+	readonly id: string;
+	readonly n: number;
+	readonly url: string;
+	readonly title: string;
+	readonly tag: string;
+	readonly text: string;
+	readonly selector: string;
+	readonly comment: string;
+	/**
+	 * `here`: on the page in front and found there (its pin is drawn);
+	 * `detached`: on that page, and the page no longer has it; `elsewhere`:
+	 * on another page.
+	 */
+	readonly where: "here" | "detached" | "elsewhere";
 }
 
 /** What a Workspace's right area draws (`model/sideArea.ts`). */
@@ -3162,105 +3226,19 @@ export type SideAction =
 	  }
 	| { readonly kind: "show-download"; readonly id: number }
 	| { readonly kind: "focus-page" }
-	| { readonly kind: "open-in-system-browser" };
-
-/**
- * The right area's レビュー tab (`model/review.ts`, `docs/review.md`): the
- * Workspace's changed files, the comments, where they go. A file's lines
- * are asked for on their own (`getReviewFile`).
- */
-export interface ReviewWire {
-	readonly root: string;
-	readonly scope: ReviewScope;
-	/** What the diff is against, as said to the person (`origin/main @ 1a2b3c4`). */
-	readonly base?: string;
-	readonly loading: boolean;
-	/** Why there is no diff: git's own sentence. */
-	readonly error?: string;
-	readonly files: readonly ReviewFile[];
-	readonly comments: readonly ReviewComment[];
-	readonly mode: ReviewSendMode;
-	/** The revision of the `revision` scope, as the person wrote it. */
-	readonly revision?: string;
-	/** Revisions written before, the latest first. */
-	readonly recent: readonly string[];
-	readonly list: ReviewListMode;
-	/** A file changed since it was viewed opens with only those changes. */
-	readonly sinceViewed: boolean;
-	/** Only the files not viewed (or changed since) are listed. */
-	readonly onlyUnviewed: boolean;
-	/** The Agent comments are sent to: the one beside the area. */
-	readonly agent?: string;
-	/** Bumped whenever git's answer may have changed: files are read again. */
-	readonly generation: number;
-	/** A file main was asked to show (a file link): `seq` tells repeats apart. */
-	readonly reveal?: {
-		readonly path: string;
-		readonly line?: number;
-		readonly seq: number;
-	};
-}
-
-export interface ReviewFileWire {
-	readonly path: string;
-	/** Whether the file differs from the base. */
-	readonly changed: boolean;
-	readonly binary?: true;
-	readonly rows: readonly ReviewRow[];
-	/**
-	 * `since`: the rows are the file as it was viewed against now, only
-	 * what changed since; `full`: against the base.
-	 */
-	readonly view: ReviewFileView;
-	/** In the full view, the new side's lines changed since it was viewed. */
-	readonly sinceLines?: readonly number[];
-}
-
-export type ReviewFileView = "full" | "since";
-
-/** Something the person did on the レビュー tab. */
-export type ReviewAction =
-	| { readonly kind: "refresh" }
+	| { readonly kind: "open-in-system-browser" }
+	/** Pick mode on or off: an element of the tab in front to comment on. */
+	| { readonly kind: "comment-pick"; readonly on: boolean }
 	| {
-			readonly kind: "scope";
-			readonly scope: ReviewScope;
-			/** With the `revision` scope: `X` or `X...` (`parseRevision`). */
-			readonly revision?: string;
+			readonly kind: "comment-edit";
+			readonly id: string;
+			readonly text: string;
 	  }
-	| { readonly kind: "forget-revision"; readonly revision: string }
-	/** Viewed, or not, for every path (a folder's files at once). */
+	| { readonly kind: "comment-remove"; readonly id: string }
+	/** Send every comment to the Agent, with the words as the drawer has them now. */
 	| {
-			readonly kind: "viewed";
-			readonly paths: readonly string[];
-			readonly viewed: boolean;
-	  }
-	/** Forget every viewed mark of the diff shown. */
-	| { readonly kind: "clear-viewed" }
-	| { readonly kind: "list"; readonly list: ReviewListMode }
-	| { readonly kind: "since-viewed"; readonly on: boolean }
-	| { readonly kind: "only-unviewed"; readonly on: boolean }
-	| { readonly kind: "mode"; readonly mode: ReviewSendMode }
-	| {
-			readonly kind: "comment";
-			readonly path: string;
-			readonly side: ReviewSide;
-			readonly start: number;
-			readonly end: number;
-			readonly quote: string;
-			readonly body: string;
-			/** A review comment, or a question (always sent at once). */
-			readonly comment: "comment" | "question";
-			/** Sent now, or kept pending for the review. */
-			readonly now: boolean;
-	  }
-	| { readonly kind: "edit"; readonly id: number; readonly body: string }
-	| { readonly kind: "delete"; readonly id: number }
-	| { readonly kind: "submit"; readonly summary: string }
-	| { readonly kind: "clear-sent" }
-	| {
-			readonly kind: "open-editor";
-			readonly path: string;
-			readonly line?: number;
+			readonly kind: "comment-send";
+			readonly texts: readonly { readonly id: string; readonly text: string }[];
 	  };
 
 /**
@@ -3285,11 +3263,6 @@ export interface SideBridge extends PageBridge {
 	 * in this page's coordinates.
 	 */
 	showContextMenu(request: ContextMenuRequestWire): Promise<string | undefined>;
-	getReview(): Promise<ReviewWire>;
-	onReview(listener: (review: ReviewWire) => void): () => void;
-	/** One file's lines against the base; `path` relative to the root. */
-	getReviewFile(path: string, view: ReviewFileView): Promise<ReviewFileWire>;
-	reviewAct(action: ReviewAction): Promise<void>;
 	/**
 	 * The area (re)started and wants its port to the UI host, for its
 	 * extension tabs: it arrives as a window message
@@ -3724,6 +3697,21 @@ export interface EditorBridge extends PageBridge {
 	onEditorShowExtension(
 		listener: (show: EditorShowExtensionWire) => void,
 	): void;
+	/** `toggle_markdown_preview`: the Markdown preview's window, opened or closed. */
+	onEditorToggleMarkdownPreview(listener: () => void): void;
+	/**
+	 * The Markdown preview's links and pictures: which of `paths`
+	 * (absolute, `~/…`, or relative to `cwd`) name a file on the
+	 * Workspace's machine, each its absolute path or `null`.
+	 */
+	resolveEditorPaths(
+		cwd: string,
+		paths: readonly string[],
+	): Promise<readonly (string | null)[]>;
+	/** A picture the preview draws (an absolute path resolved), or `null` when it is gone. */
+	readEditorEmbed(path: string): Promise<EmbedFileWire | null>;
+	/** What changes when that file does, or `null` when it is gone. */
+	editorEmbedSignature(path: string): Promise<string | null>;
 	/** Everything is sent: with each window's view, for the page made again. */
 	editorFlushed(views: readonly EditorViewWire[]): void;
 	/** The file tree: a directory's entries, on the Workspace's machine. */
@@ -3807,11 +3795,11 @@ export const CHANNELS = {
 	routeOrchestratorFork: "devhub:route-orchestrator-fork",
 	dropOrchestratorFork: "devhub:drop-orchestrator-fork",
 	setOrchestratorTaskPinned: "devhub:set-orchestrator-task-pinned",
+	runTaskCommand: "devhub:run-task-command",
 	sendOrchestratorRequest: "devhub:send-orchestrator-request",
 	sendOrchestratorInstruction: "devhub:send-orchestrator-instruction",
 	openOrchestratorRequest: "devhub:open-orchestrator-request",
 	focusOrchestratorHalf: "devhub:focus-orchestrator-half",
-	reportOrchestratorView: "devhub:report-orchestrator-view",
 	openOrchestratorFile: "devhub:open-orchestrator-file",
 	openLinkedFile: "devhub:open-linked-file",
 	devhubSessionAgent: "devhub:devhub-session-agent",
@@ -3844,6 +3832,8 @@ export const CHANNELS = {
 	saveSlidesPdf: "devhub:save-slides-pdf",
 	saveSlideImages: "devhub:save-slide-images",
 	previewLayout: "devhub:preview-layout",
+	/** The window's own page says where the title bar's bell is. */
+	reportBellArea: "devhub:report-bell-area",
 	/** A page says a popup is open on it, or none is (`reportPopups`). */
 	popupOpen: "devhub:popup-open",
 	/** A page says a lightbox is open on it, or none is (`reportLightboxes`). */
@@ -3916,11 +3906,6 @@ export const CHANNELS = {
 	sideChromeHeight: "devhub:side:chrome-height",
 	/** `Cmd+L`: put the keys in the browser's address. */
 	sideFocusAddress: "devhub:side:focus-address",
-	/** The レビュー tab (`ReviewWire`): asked, pushed, a file, an action. */
-	getReview: "devhub:review:get",
-	reviewChanged: "devhub:review:changed",
-	getReviewFile: "devhub:review:file",
-	reviewAct: "devhub:review:act",
 	getEditorStart: "devhub:editor:get-start",
 	saveEditorSession: "devhub:editor:save-session",
 	getEditorTheme: "devhub:editor:get-theme",
@@ -3942,6 +3927,10 @@ export const CHANNELS = {
 	flushEditor: "devhub:editor:flush",
 	editorShowPage: "devhub:editor:show-page",
 	editorShowExtension: "devhub:editor:show-extension",
+	editorToggleMarkdownPreview: "devhub:editor:toggle-markdown-preview",
+	resolveEditorPaths: "devhub:editor:resolve-paths",
+	readEditorEmbed: "devhub:editor:read-embed",
+	editorEmbedSignature: "devhub:editor:embed-signature",
 	editorFlushed: "devhub:editor:flushed",
 	listEditorDirectory: "devhub:editor:list-directory",
 	createEditorPath: "devhub:editor:create-path",
@@ -4088,6 +4077,51 @@ export interface RecentlyClosedRowWire {
 	readonly detail: string;
 }
 
+/**
+ * One row of the notification history (`model/notificationHistory.ts`): an
+ * OS notification DevHub sent, newest first.
+ */
+export interface NotificationHistoryRowWire {
+	/** What the notification said as its title. */
+	readonly title: string;
+	/** Its kind, how long ago, and its body: `Finished · 5 min ago · …`. */
+	readonly detail: string;
+	/** Not seen yet in the history, nor clicked as a notification. */
+	readonly unread: boolean;
+	/**
+	 * Why what it is about cannot be shown now — the Agent is not open, the
+	 * escalation is no longer on the board. Choosing it still answers: main
+	 * follows its link, which reopens a closed Agent when it can and says why
+	 * when it cannot.
+	 */
+	readonly gone?: string;
+	/** It names nothing to go to (`devhub notify`). */
+	readonly bare?: true;
+}
+
+/**
+ * What a popover on the questions page points at, in **window** coordinates:
+ * the rectangle of a control in the window's own page. The questions page
+ * covers the window from its corner, so these are its own coordinates too.
+ */
+export interface PopoverAnchorWire {
+	readonly x: number;
+	readonly y: number;
+	readonly width: number;
+	readonly height: number;
+}
+
+/**
+ * Whether an open modal is a popover — drawn beside what it points at, over
+ * a layer that is not dimmed — rather than a sheet over a dimmed window. A
+ * click outside it closes it as one outside a sheet does.
+ */
+export function isPopover(request: ModalRequest): boolean {
+	return (
+		request.kind === "notification-history" && request.anchor !== undefined
+	);
+}
+
 export type ModalRequest =
 	| { readonly kind: "workspace-picker" }
 	| { readonly kind: "agent-picker"; readonly workspaceId: string }
@@ -4172,6 +4206,21 @@ export type ModalRequest =
 	| {
 			readonly kind: "recently-closed";
 			readonly rows: readonly RecentlyClosedRowWire[];
+	  }
+	/**
+	 * The notification history, newest first. Closes with the chosen row's
+	 * index; main goes to what that notification was about.
+	 *
+	 * `anchor` is the title bar's bell, where the page last said it is
+	 * (`reportBellArea`): the history is then a popover pointing at it,
+	 * whether the bell or the chord opened it, and the layer is not dimmed
+	 * under it. Without one — the window was made with no title bar, so
+	 * there is no bell — it is a sheet like every other list.
+	 */
+	| {
+			readonly kind: "notification-history";
+			readonly rows: readonly NotificationHistoryRowWire[];
+			readonly anchor?: PopoverAnchorWire;
 	  }
 	/**
 	 * Theme: Preview… — every theme that can be worn. The row under the

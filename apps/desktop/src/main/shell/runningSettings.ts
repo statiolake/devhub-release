@@ -36,6 +36,8 @@ import {
 	ConfigStore,
 	defaultConfig,
 	defaultConfigPaths,
+	retiredConfigFileText,
+	retiredConfigFiles,
 	withProfileRuntimes,
 	withoutReservedProfile,
 	type Config,
@@ -120,7 +122,7 @@ export class RunningSettings implements SettingsReader {
 		);
 		if (seeded.kind === "copied") {
 			console.log(
-				`[devhub] profile ${profile.profile}: seeded ${seeded.to} from ${seeded.from}`,
+				`[devhub] profile ${profile.profile}: seeded ${seeded.to} from ${seeded.from}${seeded.notRead.length === 0 ? "" : `; ${seeded.notRead.join(", ")} in the profile's folder ${seeded.notRead.length === 1 ? "is" : "are"} not read (an old settings file name)`}`,
 			);
 		}
 		return RunningSettings.load(
@@ -134,6 +136,12 @@ export class RunningSettings implements SettingsReader {
 		store: ConfigStore,
 		profile: ProfileLocations,
 	): Promise<RunningSettings> {
+		// A settings file left at a retired name is said once, at start: it is
+		// not read.
+		for (const path of retiredConfigFiles(dirname(store.paths.file)))
+			console.warn(
+				`[devhub] settings: ${path}: ${retiredConfigFileText(basename(path))}`,
+			);
 		try {
 			const loaded = (await store.load()).config;
 			const overridden = withProfileRuntimes(
@@ -143,12 +151,6 @@ export class RunningSettings implements SettingsReader {
 			if (overridden !== undefined) {
 				console.log(
 					`[devhub] profile ${profile.profile}: runtimes.tmux_socket_name = "${overridden}" is ignored here; this profile uses "${profile.tmuxSocketName}"`,
-				);
-			}
-			const migration = store.lastMigration();
-			if (migration.kind === "migrated") {
-				console.log(
-					`[devhub] settings: folded ${migration.from} into settings.toml and kept the old file as ${migration.to}`,
 				);
 			}
 			return new RunningSettings(store, profile, {

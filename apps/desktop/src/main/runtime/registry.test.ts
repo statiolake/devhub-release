@@ -53,6 +53,16 @@ const NO_NODE: ToolDelivery = {
 	directory: toolInstallDirectory(".devhub-server", "node"),
 };
 
+/**
+ * An ssh that is not there: what a build without `out/openssh` has. Nothing
+ * here reaches a host but the one case that asks what such a build says.
+ */
+const NO_SSH = {
+	path: "/nonexistent/devhub-ssh-in-this-test/bin/ssh",
+	version: "0.0p0",
+	build: "0",
+} as const;
+
 const NO_DEVHUB: ToolDelivery = {
 	...NO_TMUX,
 	tool: "devhub",
@@ -76,6 +86,7 @@ beforeAll(async () => {
 		devhub: NO_DEVHUB,
 		rg: NO_RG,
 		node: NO_NODE,
+		ssh: NO_SSH,
 	});
 });
 afterAll(async () => {
@@ -112,6 +123,22 @@ describe("runtimeFor", () => {
 		expect(one.where).toBe(" on build-box");
 	});
 
+	it("gives a remote runtime the profile's ssh, and no other", async () => {
+		// The profile's ssh is missing here, and an ssh is on the PATH of any
+		// machine this runs on: the runtime says the build has none rather than
+		// running that one.
+		const location = workspaceLocation({
+			kind: "ssh",
+			host: "no-ssh-box",
+			path: "/srv/a",
+		});
+		const runtime = runtimeFor(location);
+		await expect(runtime.home()).rejects.toThrow(
+			/has no ssh \(\/nonexistent\/devhub-ssh-in-this-test\/bin\/ssh is missing\).*never one from the PATH/u,
+		);
+		await disposeRuntime(runtime.id);
+	});
+
 	it("refuses a remote Workspace before it has been told which profile", () => {
 		// The local arm never waits for one — this machine is where main is
 		// running. The remote arm does, and a control socket under a directory
@@ -130,6 +157,7 @@ describe("runtimeFor", () => {
 			devhub: NO_DEVHUB,
 			rg: NO_RG,
 			node: NO_NODE,
+			ssh: NO_SSH,
 		});
 	});
 
@@ -143,6 +171,7 @@ describe("runtimeFor", () => {
 				devhub: NO_DEVHUB,
 				rg: NO_RG,
 				node: NO_NODE,
+				ssh: NO_SSH,
 			}),
 		).toThrow(/already been set/u);
 	});

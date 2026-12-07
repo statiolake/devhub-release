@@ -72,6 +72,8 @@ export type Capability =
   | "workspaces"
   | "workspaces.attach"
   | "agents.send"
+  | "links.open"
+  | "browser.pick"
   | "clipboard.read"
   | "secrets"
   | "host.fs"
@@ -306,15 +308,45 @@ export interface Commands {
    * arguments; if it needs input it asks (`ui.input`, `ui.pick`), and the
    * Editor's current file and cursor are `ui.active()`. An Editor extension's
    * `:{Ex} {id} args…` passes the words after the id, and `complete` answers
-   * them, given those typed so far.
+   * them, given those typed so far. A `command.task` entry's command is run
+   * with no words and the task it was chosen on (`context`).
    */
   register(
     id: string,
-    run: (args: readonly string[]) => void | Promise<void>,
+    run: (
+      args: readonly string[],
+      context?: CommandContext,
+    ) => void | Promise<void>,
     complete?: (
       args: readonly string[],
     ) => readonly string[] | Promise<readonly string[]>,
   ): Disposable;
+}
+
+/** What a `command.task` entry's command runs with: the task it was chosen on. */
+export interface CommandContext {
+  readonly task: TaskContext;
+}
+
+/**
+ * A task of DevHub's (the Orchestrator's), by its ids only. What the entry
+ * needs beyond them it asks with its capabilities.
+ */
+export interface TaskContext {
+  readonly id: number;
+  /** The Workspace of its first Agent with one open, if any (`when: { taskHas: "workspace" }`). */
+  readonly workspace?: string;
+  /** Its controlling Issue. */
+  readonly issue?: TaskItem;
+  /** Its Issue's pull requests (`when: { taskHas: "pr" }`: at least one). */
+  readonly prs: readonly TaskItem[];
+}
+
+/** An Issue or a pull request: `repo` is `owner/name`. */
+export interface TaskItem {
+  readonly repo: string;
+  readonly number: number;
+  readonly url: string;
 }
 
 export interface Pages {
@@ -323,6 +355,14 @@ export interface Pages {
    * Workspace) or as a side tab (its Workspace). `page`.
    */
   onOpen(fn: (page: Page, workspace: WorkspaceInfo) => void): Disposable;
+  /**
+   * Shows the extension's page in `workspace` where its pages are shown
+   * (beside its Agent, or in its own view), opening it if it was not
+   * (`onOpen` is told then); as the person's `show_page:<owner/repo>`.
+   * Rejects for a page whose `when` does not hold there. `page`; a
+   * Workspace other than a part's own also needs `workspaces`.
+   */
+  show(workspace: string): Promise<void>;
 }
 
 export interface Frames {
@@ -358,6 +398,15 @@ export interface Links {
       line?: number,
     ) => boolean | Promise<boolean>,
   ): Disposable;
+  /**
+   * Follows a `devhub:` link (`devhub:agent/<id>`, `devhub:file/…`, …) as a
+   * click on a link chip in DevHub does: an Agent's selected, a closed one
+   * reopened when it can be, and a link that leads nowhere said by DevHub
+   * as that click's notice. Resolves once followed or said; rejects only
+   * for what is not a `devhub:` link (another scheme, longer than 8192
+   * characters, not readable as one). `links.open`.
+   */
+  open(url: string): Promise<void>;
 }
 
 export interface Ui {
@@ -398,6 +447,46 @@ export interface Clipboard {
 export interface Browser {
   /** Opens an `http:` or `https:` URL in the person's browser; any other scheme rejects. `browser.open`. */
   open(url: string): Promise<void>;
+  /**
+   * Has the person pick one element of the page in front of the
+   * Workspace's browser in DevHub, with DevHub's own picker (the browser
+   * shown, the element under the pointer highlighted, the drawer saying
+   * for which extension): the first click answers that element, and
+   * picking ends. Resolves `undefined` when the person ends picking without
+   * one (Esc, Cancel, the tab in front changing, another pick started).
+   * Rejects with the reason where there is no web page in front, in a
+   * secret container's tab, and for a Workspace the part does not serve.
+   * The browser stays shown; an extension that wants its page seen again
+   * shows it (`pages.show`), and a side tab's frame is drawn anew then, so
+   * the part keeps what was picked. `browser.pick`.
+   */
+  pickElement(workspace: string): Promise<PickedElement | undefined>;
+}
+
+/**
+ * An element the person picked (`browser.pickElement`): what finds it
+ * again, taken in DevHub's own isolated world when it was clicked. Nothing
+ * else of the page is given.
+ */
+export interface PickedElement {
+  /** The page, as its tab showed it. */
+  readonly url: string;
+  readonly title: string;
+  /** A CSS selector that matched this element alone (a test id, id, label or name; else a path from an anchored ancestor). */
+  readonly selector: string;
+  /** Its XPath from the document's root. */
+  readonly xpath: string;
+  /** `button`, `div`, … */
+  readonly tag: string;
+  /** What it says (or its label, alt, placeholder, title), whitespace folded, at most 200 characters; never a field's value. */
+  readonly text: string;
+  /** Its box in the viewport, in CSS pixels, when it was picked. */
+  readonly box: {
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+  };
 }
 
 export interface Host {
@@ -775,7 +864,6 @@ export type PageNode =
   | EmptyNode
   | FormNode
   | TableNode
-  | ChartNode
   | MarkdownNode
   | TextNode
   | BadgeNode
@@ -939,18 +1027,6 @@ export interface TableNode {
     readonly column: string;
     readonly direction: "ascending" | "descending";
   };
-}
-
-export interface ChartNode {
-  readonly type: "chart";
-  readonly id?: string;
-  readonly kind: "line" | "scatter";
-  readonly x: { readonly label: string };
-  readonly y: { readonly label: string };
-  readonly series: readonly {
-    readonly name: string;
-    readonly points: readonly (readonly [number, number])[];
-  }[];
 }
 
 export interface MarkdownNode {

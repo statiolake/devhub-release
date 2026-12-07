@@ -15,6 +15,7 @@
  */
 
 import type { HubRoute } from "./hubChild.js";
+import { cleanSpawnArgs } from "./cleanSpawn.js";
 import { createRequire } from "node:module";
 
 /** The parts of node-pty's surface DevHub uses. */
@@ -168,7 +169,19 @@ export function terminalEnvironment(
  * so the frame contract stays binary either way.
  */
 export const openPty: PtyFactory = (launch) => {
-	const process_ = nodePty().spawn(launch.file, [...launch.args], {
+	// Through `devhub-exec-clean` (`cleanSpawn.ts`), as every other child: on
+	// Linux node-pty's prebuilt child marks descriptors close-on-exec one by
+	// one and stops at the first closed one above 15 (it is built without
+	// close_range), so one of Electron's that is not close-on-exec (17 and 18
+	// in a utility process) above a gap was inherited by the PTY's program,
+	// whenever the gap was there when it forked.
+	const { file, args } = cleanSpawnArgs(
+		launch.file,
+		launch.args,
+		launch.cwd,
+		launch.env,
+	);
+	const process_ = nodePty().spawn(file, [...args], {
 		name: "xterm-256color",
 		cwd: launch.cwd,
 		cols: launch.cols,

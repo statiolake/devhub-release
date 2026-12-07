@@ -109,7 +109,10 @@ export type CardsState =
   | { readonly kind: "blocked" }
   /** No workable card, and one not read from GitHub: not known, never nudged. */
   | { readonly kind: "unknown" }
-  /** Its workflow reads `complete`: not a hold — the completion evaluator's. */
+  /**
+   * Every card closed, or its workflow state has `done = "auto"` (the
+   * completion evaluator closes it there): not a hold.
+   */
   | { readonly kind: "closed" }
   /**
    * Its workflow state not decided — unread, several states matching, or

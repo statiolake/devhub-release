@@ -40,7 +40,7 @@ const PROFILE = AgentProfile.create(
 );
 
 /** A coordinator with one Agent whose launch is under way, and its completion. */
-function launching() {
+function launching(profile: AgentProfile = PROFILE) {
 	const coordinator = coordinatorFor(scratchModel());
 	let ids = 0;
 	let cursor = 0;
@@ -88,7 +88,7 @@ function launching() {
 						type: "profile_resolution_completed",
 						token: effect.token,
 						workspaceId: WS,
-						result: { kind: "resolved", profile: PROFILE },
+						result: { kind: "resolved", profile },
 					});
 				else if (kind === "generate_agent_id")
 					accept({
@@ -108,7 +108,7 @@ function launching() {
 	dispatch({
 		type: "create_agent",
 		workspaceId: WS,
-		profileId: PROFILE.id,
+		profileId: profile.id,
 		presentation: "full",
 	});
 	run();
@@ -203,6 +203,8 @@ describe("AppController and Claude accounts", () => {
 			repositoryOf: () => undefined,
 			homeOf: () => undefined,
 			directOf: () => false,
+			// The snapshot carries the extensions' task entries: none here.
+			enabledExtensionsValue: [],
 			apiFallback: { onApi: () => true, askOf: () => undefined },
 			claudeAccounts: { movedTo: () => "Claude (B)" },
 			sendSnapshot: (snapshot: AppSnapshotWire) => sent.push(snapshot),
@@ -212,13 +214,113 @@ describe("AppController and Claude accounts", () => {
 			perform: async () => undefined,
 			performEffect: async () => undefined,
 			settle: () => undefined,
+			effectsInFlight: new Map(),
 		});
 
 		app.drain();
 
 		const agents = sent.at(-1)?.workspaces.flatMap((one) => one.agents);
 		expect(agents).toEqual([
-			expect.objectContaining({ account: "Claude (B)", billing: "api" }),
+			expect.objectContaining({
+				account: "Claude (B)",
+				billing: "api",
+				billingVia: "api_switch",
+			}),
+		]);
+	});
+
+	it("says an Agent whose profile hands its CLI a key is on the API, for as long as it runs", () => {
+		const keyed = AgentProfile.create(
+			agentProfileId("claude-key"),
+			"Claude (API key)",
+			"claude",
+			"claude",
+			[],
+			new Map(),
+			"gui",
+			undefined,
+			new Map([["ANTHROPIC_API_KEY", "anthropic-api-key"]]),
+		);
+		const { coordinator, finish } = launching(keyed);
+		finish();
+		const facts = {
+			coordinator,
+			repositoryOf: () => undefined,
+			homeOf: () => undefined,
+			directOf: () => false,
+			enabledExtensionsValue: [],
+		};
+		const agents = (app: { snapshot(): AppSnapshotWire }) =>
+			app.snapshot().workspaces.flatMap((one) => one.agents);
+		// Not switched by DevHub, and before billing is wired at all.
+		for (const app of [
+			controller({
+				...facts,
+				apiFallback: { onApi: () => false, askOf: () => undefined },
+			}),
+			controller(facts),
+		])
+			expect(agents(app)).toEqual([
+				expect.objectContaining({ billing: "api", billingVia: "profile" }),
+			]);
+		// Never the key, nor where it is.
+		expect(JSON.stringify(agents(controller(facts)))).not.toMatch(
+			/anthropic-api-key/u,
+		);
+	});
+
+	it("says nothing of the API for a profile signed in to the plan, once switched back", () => {
+		const { coordinator, finish } = launching();
+		finish();
+		let onApi = true;
+		const app = controller({
+			coordinator,
+			repositoryOf: () => undefined,
+			homeOf: () => undefined,
+			directOf: () => false,
+			enabledExtensionsValue: [],
+			apiFallback: { onApi: () => onApi, askOf: () => undefined },
+		});
+		const agents = () =>
+			(app.snapshot() as AppSnapshotWire).workspaces.flatMap(
+				(one) => one.agents,
+			);
+		expect(agents()).toEqual([
+			expect.objectContaining({ billing: "api", billingVia: "api_switch" }),
+		]);
+		onApi = false;
+		expect(agents()[0]).not.toHaveProperty("billing");
+		expect(agents()[0]).not.toHaveProperty("billingVia");
+	});
+
+	it("hands a dispatch's outcome the same main-side facts as a pushed snapshot", () => {
+		const { coordinator, finish } = launching();
+		finish();
+		const entries = [
+			{ id: "open", title: "Diff", key: "d", when: { taskHas: "workspace" } },
+		];
+		const app = controller({
+			coordinator,
+			repositoryOf: () => undefined,
+			homeOf: () => undefined,
+			directOf: () => false,
+			apiFallback: { onApi: () => true, askOf: () => undefined },
+			claudeAccounts: { movedTo: () => "Claude (B)" },
+			enabledExtensionsValue: [
+				{ repository: "me/review", manifest: { command: { task: entries } } },
+			],
+		});
+		const outcome = app.outcomeOf({
+			kind: "noop",
+			snapshot: coordinator.snapshot(),
+		}) as { snapshot: AppSnapshotWire };
+		// A page draws the last snapshot it got: an outcome without these would
+		// take the task entries and the billing off it until the next push.
+		expect(outcome.snapshot.taskCommands).toEqual([
+			{ repository: "me/review", entries },
+		]);
+		expect(outcome.snapshot.workspaces.flatMap((one) => one.agents)).toEqual([
+			expect.objectContaining({ billing: "api" }),
 		]);
 	});
 });

@@ -3,6 +3,7 @@ import type {
   SettingsError,
   SettingsResetRequestWire,
   SettingsSaveRequestWire,
+  SettingsSectionWire,
   SettingsSnapshot,
   SettingsSocketPreflightWire,
 } from "../ipc/settings";
@@ -27,6 +28,10 @@ export interface SettingsClient {
   socketApply(socketName: string): Promise<SettingsSnapshot>;
   close(): Promise<void>;
   subscribe(listener: (snapshot: SettingsSnapshot) => void): () => void;
+  /** Main asks for a section (Settings ▸ Extensions); absent where there is no main to ask. */
+  subscribeSection?(
+    listener: (section: SettingsSectionWire) => void,
+  ): () => void;
   /** Appearance's colour themes; absent where there is no main to ask. */
   readonly themes?: ThemesClient;
   /** Voice input's setup; absent where there is no main to ask. */
@@ -80,6 +85,7 @@ export function createSettingsClient(
     socketApply: (socketName) => api.socketApply(socketName),
     close: () => api.close(),
     subscribe: (listener) => api.onChanged(listener),
+    subscribeSection: (listener) => api.onShowSection(listener),
     themes: {
       themes: () => api.themes(),
       preview: () => api.previewThemes(),

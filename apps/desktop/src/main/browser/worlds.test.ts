@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DebuggerMux } from "./debuggerMux.js";
 import { PolicyRefusal } from "./policy.js";
+import { DEVHUB_WORLD } from "./elementIdentity.js";
 import { ELECTRON_WORLD, PageWorlds } from "./worlds.js";
 
 const FRAME = "F1";
@@ -27,6 +28,36 @@ function heard(): PageWorlds {
 }
 
 describe("the worlds an Agent may reach", () => {
+	it("keeps DevHub's own world, where the person's comments are named, from every Agent: not told, not reachable, not joinable by name", () => {
+		const worlds = heard();
+		const devhub = {
+			id: 9,
+			name: DEVHUB_WORLD,
+			uniqueId: "u.devhub",
+			auxData: { frameId: FRAME, isDefault: false, type: "isolated" },
+		};
+		expect(
+			worlds.event("Runtime.executionContextCreated", { context: devhub }, ""),
+		).toBe("keep");
+		expect(
+			worlds.refuse("Runtime.evaluate", { expression: "1", contextId: 9 }, ""),
+		).toMatch(/not offered/u);
+		expect(
+			worlds.refuse(
+				"Page.createIsolatedWorld",
+				{ frameId: FRAME, worldName: DEVHUB_WORLD },
+				"",
+			),
+		).toMatch(/not offered/u);
+		expect(
+			worlds.refuse(
+				"Page.addScriptToEvaluateOnNewDocument",
+				{ source: "1", worldName: DEVHUB_WORLD },
+				"",
+			),
+		).toMatch(/not offered/u);
+	});
+
 	it("tells the page's main world and a worker's, and keeps Electron's isolated world", () => {
 		const worlds = new PageWorlds();
 		expect(

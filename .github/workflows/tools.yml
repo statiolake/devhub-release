@@ -1,7 +1,7 @@
 name: Tools
 
 # Publishes the DevHub tools release: the binaries DevHub carries that have no
-# good upstream distribution (tmux and bash today), built per architecture and
+# good upstream distribution (tmux, bash and OpenSSH today), built per architecture and
 # published as one release (scripts/build_tools.py, docs/bundled-binaries.md).
 #
 #   Check the tag ──> Build: tools <target> (x3) ──> Publish: tools release
@@ -90,13 +90,17 @@ jobs:
 
       # musl, not glibc: a statically linked glibc still dlopens the NSS
       # modules of the machine that built it when getpwuid is called, which
-      # tmux and bash both call at startup (scripts/build_tmux.py).
+      # tmux and bash both call at startup (scripts/build_tmux.py). OpenSSH
+      # is the exception: it runs on the desktop, not on hosts, and is linked
+      # against the runner's glibc and MIT Kerberos (libkrb5-dev, for GSSAPI)
+      # dynamically with build-essential's gcc (scripts/build_openssh.py says
+      # why).
       - name: Install the musl toolchain
         if: runner.os == 'Linux'
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends musl-tools build-essential patch qemu-user
+          sudo apt-get install -y --no-install-recommends musl-tools build-essential patch qemu-user libkrb5-dev
 
       - name: Build the tools tarball
         run: scripts/build_tools.py ${{ matrix.target }} --out-dir dist
@@ -143,7 +147,7 @@ jobs:
           sha256sum devhub-tools-*.tar.gz > SHA256SUMS
           cat SHA256SUMS
           {
-            echo "DevHub's own builds of the binaries it carries that have no good upstream distribution: a static tmux (with libevent, ncurses and a small terminfo database) and a static bash, one tarball per architecture. Linux builds are linked with musl."
+            echo "DevHub's own builds of the binaries it carries that have no good upstream distribution: a static tmux (with libevent, ncurses and a small terminfo database), a static bash, and the OpenSSH client SSH Workspaces run (with LibreSSL and zlib linked in), one tarball per architecture. Linux tmux and bash are linked statically with musl; Linux OpenSSH dynamically with glibc and the OS's MIT Kerberos (GSSAPI), and is never sent to a host."
             echo
             echo "The app build downloads these, checks each one against \`toolsDownloadSha256\` in \`apps/desktop/product.json\`, and bundles them. DevHub sends the Linux ones to SSH hosts from inside the app; nothing downloads them at runtime. See docs/bundled-binaries.md."
             echo

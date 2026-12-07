@@ -51,12 +51,16 @@ import { WINDOW_TITLES, type ShellWindowKind } from "../../ipc/windowTitles.js";
 import { ChromeView } from "./chromeView.js";
 import { menuBarOptions } from "./menuBar.js";
 import { supervisePage } from "./pageRecovery.js";
+import { isQuitting } from "./lifecycle.js";
 import { PickerView } from "./pickerView.js";
 import { ToastsView } from "./toastsView.js";
 import { TooltipView } from "./tooltipView.js";
 import { shellThemeIfInstalled } from "./shellTheme.js";
 import { scrimColor, type ShellPalette } from "../../ipc/palette.js";
-import { workspaceTerminalPageId } from "../../ipc/terminal.js";
+import {
+	workspaceOfTerminalPage,
+	workspaceTerminalPageId,
+} from "../../ipc/terminal.js";
 
 /** How long a staged view waits for its page (`LAYOUT_SETTLE_TIMEOUT_MS`). */
 const SETTLE_TIMEOUT_MS = LAYOUT_SETTLE_TIMEOUT_MS;
@@ -477,9 +481,10 @@ export class ShellWindow {
 		// hides, keeping its views, and comes back exactly as it was.
 		//
 		// Quitting is the Quit item or the Command-Q chord, and that is the only
-		// path that ends anything.
+		// path that ends anything. Not even then by a close: the shutdown ends
+		// with `app.exit`, which destroys the window without asking it
+		// (`lifecycle.ts`), so a close while DevHub is stopping is still a hide.
 		this.window.on("close", (event) => {
-			if (quitting) return;
 			event.preventDefault();
 			this.window.hide();
 		});
@@ -727,6 +732,22 @@ export class ShellWindow {
 	sideOf(contents: Electron.WebContents): string | undefined {
 		for (const [id, view] of this.sideViews) {
 			if (view.contents() === contents) return id;
+		}
+		return undefined;
+	}
+
+	/**
+	 * The Workspace whose page `contents` is: its right area's (`sideOf`), or
+	 * its terminal's (the editor area's page). A link clicked in one is that
+	 * Workspace's (`linkWorkspace`).
+	 */
+	workspaceOfPage(contents: Electron.WebContents): string | undefined {
+		const side = this.sideOf(contents);
+		if (side !== undefined) return side;
+		for (const [key, view] of this.editorTerminals) {
+			if (view.contents() !== contents) continue;
+			const id = this.editorTerminalIds.get(key);
+			return id === undefined ? undefined : workspaceOfTerminalPage(id);
 		}
 		return undefined;
 	}
@@ -1544,30 +1565,6 @@ export class ShellWindow {
 }
 
 let current: ShellWindow | undefined;
-
-/**
- * Whether the application is on its way out.
- *
- * The shell window refuses to close right up until this is true, which is what
- * makes the red button a hide and Quit a quit.
- */
-let quitting = false;
-
-/** Called once, when the app has decided to quit. */
-export function beginQuit(): void {
-	quitting = true;
-}
-
-/**
- * Whether DevHub is on its way out.
- *
- * Asked by anything that reacts to something *ending*. Every page, every
- * terminal and every host ends when DevHub quits, and none of those endings is
- * news: there is no page left to tell and nothing left to restart.
- */
-export function isQuitting(): boolean {
-	return quitting;
-}
 
 export function createShellWindow(
 	preloadDirectory: string,

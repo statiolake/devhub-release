@@ -19,18 +19,19 @@
  *   deadline copied), its priority just below T's (N2 right under T, N3
  *   under N2, …), above the next task down; with no number left between
  *   them, below every open task.
- * - **Pull requests** wait for GitHub (`TasksFile.linkChecks`): a task
- *   with an Issue keeps them until DevHub has read which GitHub relates to
- *   that Issue (the others are dropped then); a task with no Issue holds
- *   none meanwhile, and gets the pull requests' single closing Issue as its
- *   Issue, else they are dropped (`linkCheckOutcome`, carried out by the
- *   service once it has read them).
+ * - **Pull requests** of an open task with an Issue stay on it: which of
+ *   them GitHub relates to the Issue is the ordinary pull-request sync's to
+ *   settle once GitHub is read, as for any task. Those of a task with no
+ *   Issue, and of a done task, cannot be placed without reading GitHub, so
+ *   they are dropped: the task starts with none.
  *
  * Every change is a line for the main leader (a `links_changed` row of
- * the ledger), told once. What is right afterwards (titles, which task the agents
+ * the ledger), told once, and every thing dropped a line of its own for the
+ * log (`said`). What is right afterwards (titles, which task the agents
  * belong to, whether one now waits on the other) is the leader's to fix.
  *
- * Idempotent: a file converted has no `links`. Pure.
+ * Idempotent: a file converted has no `links`. Pure. Only the loader
+ * (`taskMigration.ts`) calls it; nothing at run time knows of it.
  */
 
 import { cardKey, cardRef, isPullKey } from "./cardTree.js";
@@ -41,7 +42,6 @@ import { PriorityError, defaultPriority, resolvePriority } from "./priority.js";
 import {
   checkIssueUrl,
   checkPullUrl,
-  type LinkCheck,
   type Task,
   type TasksFile,
 } from "./tasks.js";
@@ -99,14 +99,14 @@ export interface LinkMigration {
   readonly file: TasksFile;
   /** A line per change, for the main leader (`links_changed`). */
   readonly notices: readonly string[];
-  /** A sentence for the log; undefined: nothing was converted. */
-  readonly said?: string;
+  /** A line for the log: what was converted, then each thing dropped. */
+  readonly said: readonly string[];
 }
 
 /**
  * The file (`file`, as `tasksFromJson` read `parsed`) with every task that
  * kept links the old way converted: split into one task per Issue, other
- * links dropped, its pull requests waiting for GitHub (`linkChecks`).
+ * links dropped, the pull requests that need GitHub to be placed dropped.
  */
 export function withOneIssuePerTask(
   parsed: unknown,
@@ -114,21 +114,29 @@ export function withOneIssuePerTask(
   now: number,
 ): LinkMigration {
   const legacy = legacyOf(parsed);
-  if (legacy.size === 0) return { file, notices: [] };
+  if (legacy.size === 0) return { file, notices: [], said: [] };
   const notices: string[] = [];
-  const checks: LinkCheck[] = [...(file.linkChecks ?? [])];
+  const dropped: string[] = [];
   let tasks = [...file.tasks];
   let edges = [...file.edges];
   let next = file.nextTask;
   const splitTasks: string[] = [];
-  /** Give `task` its Issue and pull requests; the pull requests wait for GitHub. */
+  /**
+   * Give `task` its Issue and pull requests: an open task with an Issue
+   * keeps them (the pull-request sync settles them against GitHub); any
+   * other drops them, each said.
+   */
   const settle = (task: Task, issue: string | undefined, prs: string[]) => {
-    const open = task.done === undefined;
-    if (open && prs.length > 0) checks.push({ task: task.id, pulls: prs });
+    const keeps = task.done === undefined && issue !== undefined;
+    if (!keeps)
+      for (const pr of prs)
+        dropped.push(
+          `%${String(task.id)}'s pull request ${pr} was dropped: ${task.done === undefined ? "the task has no Issue, and which Issue the pull request closes cannot be read without GitHub" : "the task is done"}; the task starts with no pull requests.`,
+        );
     return {
       ...task,
       ...(issue === undefined ? {} : { issue: checkIssueUrl(issue) }),
-      pulls: open && issue !== undefined ? prs : [],
+      pulls: keeps ? prs : [],
     };
   };
   for (const original of file.tasks) {
@@ -153,14 +161,23 @@ export function withOneIssuePerTask(
       const list = isPullKey(key) ? prs : issues;
       if (!list.includes(key)) list.push(key);
     }
-    if (other.length > 0)
+    if (other.length > 0) {
       notices.push(
         `- ${ref}: GitHub の Issue・PR でないリンクを外した: ${other.join(" ")}`,
       );
-    if (old.labels > 0)
+      for (const link of other)
+        dropped.push(
+          `%${String(original.id)}'s link ${link} was dropped: a task links only its Issue and that Issue's pull requests.`,
+        );
+    }
+    if (old.labels > 0) {
       notices.push(
         `- ${ref}: リンクのラベルを外した (${String(old.labels)} 件)`,
       );
+      dropped.push(
+        `%${String(original.id)}'s ${String(old.labels)} link label(s) were dropped: links have no labels now.`,
+      );
+    }
     const url = (key: string) => urls.get(key)!;
     // The first Issue stays; each further one is a task of its own.
     const keptPrs = prs.filter((pr) => {
@@ -176,10 +193,22 @@ export function withOneIssuePerTask(
     );
     if (issues.length === 0 && kept.done === undefined && prs.length > 0)
       notices.push(
-        `- ${ref}: Issue がなく PR だけ (${prs.map(cardRef).join(", ")}): GitHub を読んで、PR が閉じる Issue が 1 つならそれをこのタスクの Issue にし、なければ PR を外す (結果は改めて伝える)`,
+        `- ${ref}: Issue がなく PR だけ (${prs.map(cardRef).join(", ")}): PR が閉じる Issue は GitHub を読まないと決められないので、PR を外した。このタスクは Issue なし`,
       );
     const made: { task: number; issue: string }[] = [];
     let anchor = original.id;
+    // A done task is not split: its further Issues, and the pull requests
+    // under them, go with nothing to hold them, each said.
+    if (original.done !== undefined)
+      for (const issue of issues.slice(1))
+        dropped.push(
+          `%${String(original.id)}'s further Issue ${url(issue)}${prs
+            .filter((pr) => old.under.get(pr) === issue)
+            .map((pr) => ` (and its pull request ${url(pr)})`)
+            .join(
+              "",
+            )} was dropped: the task is done, so it is not split into a task per Issue.`,
+        );
     if (original.done === undefined)
       for (const issue of issues.slice(1)) {
         const id = next++;
@@ -256,102 +285,11 @@ export function withOneIssuePerTask(
               now,
             ),
           }),
-      ...(checks.length === 0 ? {} : { linkChecks: checks }),
     },
     notices,
-    said: `a task has one controlling Issue and its pull requests now: ${String(legacy.size)} task(s) converted${splitTasks.length === 0 ? "" : ` (${splitTasks.join("; ")})`}; their pull requests are checked against GitHub once it is read (the main leader is told).`,
+    said: [
+      `a task has one controlling Issue and its pull requests now: ${String(legacy.size)} task(s) converted${splitTasks.length === 0 ? "" : ` (${splitTasks.join("; ")})`}; an open task's pull requests under its Issue are settled against GitHub by the ordinary pull-request sync (the main leader is told).`,
+      ...dropped,
+    ],
   };
-}
-
-/** What GitHub says of one card, for a link check (`linkCheckOutcome`). */
-export interface CheckedCard {
-  /** The items GitHub relates it to, by key; undefined: not known in full. */
-  readonly related: readonly string[] | undefined;
-}
-
-/** What a link check comes to, once GitHub has been read. */
-export type LinkCheckOutcome =
-  /** Not decided yet: a card not read, or its relations not known in full. */
-  | { readonly kind: "wait" }
-  /** The task's pull requests: `kept` stay (by key), the rest are dropped. */
-  | {
-      readonly kind: "pulls";
-      readonly kept: readonly string[];
-      readonly dropped: readonly string[];
-    }
-  /** A task with no Issue: it gets `issue` (by key), and `kept` under it. */
-  | {
-      readonly kind: "issue";
-      readonly issue: string;
-      readonly kept: readonly string[];
-      readonly dropped: readonly string[];
-    }
-  /** A task with no Issue, and no single Issue its pull requests close: all dropped. */
-  | {
-      readonly kind: "none";
-      readonly dropped: readonly string[];
-      readonly issues: readonly string[];
-    };
-
-/**
- * A link check's outcome (`TasksFile.linkChecks`), from what GitHub says
- * of the task's Issue (`issue`, by key; undefined: none) and the checked
- * pull requests (`read`, by key; undefined: not read). A pull request
- * stays when either side relates it to the Issue. `taken`: an Issue that
- * another open task has already, never given to this one.
- */
-export function linkCheckOutcome(
-  check: LinkCheck,
-  issue: string | undefined,
-  read: (key: string) => CheckedCard | undefined,
-  taken: (issue: string) => boolean,
-): LinkCheckOutcome {
-  const prs = check.pulls.flatMap((one) => cardKey(one) ?? []);
-  const facts = prs.map(read);
-  if (facts.some((one) => one?.related === undefined)) return { kind: "wait" };
-  const closes = (at: number) =>
-    facts[at]!.related!.filter((key) => !isPullKey(key));
-  if (issue === undefined) {
-    const issues = [...new Set(prs.flatMap((_, at) => closes(at)))];
-    if (issues.length !== 1 || taken(issues[0]!))
-      return { kind: "none", dropped: prs, issues };
-    const only = issues[0]!;
-    const kept = prs.filter((_, at) => closes(at).includes(only));
-    return {
-      kind: "issue",
-      issue: only,
-      kept,
-      dropped: prs.filter((pr) => !kept.includes(pr)),
-    };
-  }
-  const own = read(issue);
-  if (own?.related === undefined) return { kind: "wait" };
-  const kept = prs.filter(
-    (pr, at) => own.related!.includes(pr) || closes(at).includes(issue),
-  );
-  return {
-    kind: "pulls",
-    kept,
-    dropped: prs.filter((pr) => !kept.includes(pr)),
-  };
-}
-
-/** The main leader's line for a link check carried out (`links_changed`). */
-export function linkCheckLine(
-  task: Pick<Task, "id" | "title">,
-  outcome: Exclude<LinkCheckOutcome, { kind: "wait" }>,
-): string | undefined {
-  const ref = `%${String(task.id)}「${task.title}」`;
-  const dropped =
-    outcome.dropped.length === 0
-      ? ""
-      : `${outcome.dropped.map(cardRef).join(", ")} を外した (この Issue と GitHub 上の関係がない)`;
-  switch (outcome.kind) {
-    case "pulls":
-      return dropped === "" ? undefined : `- ${ref}: ${dropped}`;
-    case "issue":
-      return `- ${ref}: PR が閉じる Issue ${cardRef(outcome.issue)} をこのタスクの Issue にした${outcome.kept.length === 0 ? "" : ` (PR ${outcome.kept.map(cardRef).join(", ")})`}${dropped === "" ? "" : `。${dropped}`}`;
-    case "none":
-      return `- ${ref}: PR ${outcome.dropped.map(cardRef).join(", ")} を外した: ${outcome.issues.length === 0 ? "閉じる Issue がない" : `閉じる Issue が 1 つに決まらない、または別のタスクのもの (${outcome.issues.map(cardRef).join(", ")})`}。このタスクは Issue なし`;
-  }
 }

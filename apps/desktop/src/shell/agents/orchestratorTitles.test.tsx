@@ -69,16 +69,28 @@ describe("the board's titles", () => {
     expect(boardTitles(board)).toBe(titles);
   });
 
-  it("finds an escalation about no task by its number", () => {
-    const { taskId: _taskId, ...alarm } = questionWire({
-      id: 40,
-      origin: "devhub",
-      kind: "devhub_bug",
-      title: "カードを読めていない",
+  it("finds DevHub's escalation on its tracking task by its number", () => {
+    const tracking = taskWire({
+      id: 30,
+      title: "DevHub の不具合: カードを読めていない を追跡",
+      state: "answer",
+      escalations: [
+        questionWire({
+          id: 40,
+          taskId: 30,
+          origin: "devhub",
+          kind: "devhub_bug",
+          title: "カードを読めていない",
+        }),
+      ],
     });
-    void _taskId;
-    expect(boardTitles({ ...board, untasked: [alarm] }).escalation(40)).toBe(
-      "カードを読めていない",
+    const titles = boardTitles({
+      ...board,
+      answer: [...board.answer, tracking],
+    });
+    expect(titles.escalation(40)).toBe("カードを読めていない");
+    expect(titles.task(30)).toBe(
+      "DevHub の不具合: カードを読めていない を追跡",
     );
   });
 

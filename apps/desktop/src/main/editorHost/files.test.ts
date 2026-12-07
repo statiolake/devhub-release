@@ -32,9 +32,14 @@ import {
 	MAX_FILE_BYTES,
 	type FileChange,
 } from "./files.js";
+import {
+	FAKE_SSH_VERSION,
+	FAKE_SSH_VERSION_LINE,
+} from "../runtime/fakeSsh.fixture.js";
 
 /** `ssh [-o …] [-O check|exit] host -- <command>`, the command run here (as `ssh.test.ts`'s). */
 const FAKE_SSH = `#!/bin/sh
+${FAKE_SSH_VERSION_LINE}
 control=''
 operation=''
 host=''
@@ -89,6 +94,7 @@ const runtimes: [string, boolean, () => Runtime][] = [
 				host: "build-box.example.com",
 				controlDirectory: join(sockets, "c"),
 				sshPath: join(bin, "ssh"),
+				sshVersion: FAKE_SSH_VERSION,
 				localEnvironment: { ...process.env, SHELL: "/bin/sh" },
 				tmux: FAKE_TMUX,
 			}),

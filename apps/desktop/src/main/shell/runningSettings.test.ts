@@ -15,7 +15,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppErrorWire } from "../../ipc/appShell.js";
 import {
 	CONFIG_SCHEMA_VERSION,
@@ -296,5 +296,42 @@ describe("an edit made outside the app", () => {
 		expect(settingsPaths(join(directory, "none.toml"))).toEqual([
 			join(directory, "none.toml"),
 		]);
+	});
+});
+
+describe("a settings file left at a retired name", () => {
+	it("is not read, and is said once at start, naming the file", async () => {
+		write(GOOD);
+		writeFileSync(
+			join(directory, "config.toml"),
+			`${VERSION}\n[appearance]\nterminal_font_size = 9\n`,
+		);
+		writeFileSync(join(directory, "settings.local.toml"), "[appearance]\n");
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			const settings = await opened();
+			// Not read: the file's own value is what DevHub runs on.
+			expect(settings.config.appearance.terminalFontSize).toBe(15);
+			const said = warn.mock.calls.map((one) => String(one[0]));
+			expect(said).toEqual([
+				expect.stringContaining(`${join(directory, "config.toml")}: not read:`),
+				expect.stringContaining(
+					`${join(directory, "settings.local.toml")}: not read:`,
+				),
+			]);
+		} finally {
+			warn.mockRestore();
+		}
+	});
+
+	it("says nothing when there is none", async () => {
+		write(GOOD);
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			await opened();
+			expect(warn).not.toHaveBeenCalled();
+		} finally {
+			warn.mockRestore();
+		}
 	});
 });

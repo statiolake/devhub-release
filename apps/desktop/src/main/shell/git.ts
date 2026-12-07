@@ -12,7 +12,7 @@
  * before anything is run.
  */
 
-import { issueNumberFromBranch } from "../../model/github.js";
+import { issueFromBranch, type BranchIssue } from "../../model/github.js";
 import type { Runtime } from "../runtime/runtime.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken, PortFailure } from "../terminal/ports.js";
@@ -673,6 +673,116 @@ export async function readRepository(
 }
 
 /**
+ * Whether a folder is a clone's main checkout, as git on its machine says now:
+ * three answers, because "it is not" and "DevHub could not tell" are
+ * different facts and only the first may refuse what depends on it.
+ */
+export type CheckoutAnswer =
+	/** The top of a clone's own checkout: not a linked worktree, not bare, with an `origin`. */
+	| { readonly kind: "main" }
+	/** git answered, and it is not one; `why` says which way. */
+	| {
+			readonly kind: "not";
+			readonly why:
+				| "no-repository"
+				| "worktree"
+				| "subfolder"
+				| "bare"
+				| "no-origin";
+	  }
+	/** git did not answer (timed out, the host unreachable, git failing): its own reason. */
+	| { readonly kind: "unknown"; readonly reason: string };
+
+/**
+ * Whether a git that failed (`runGit`'s failure) said there is no repository
+ * where it was run — git's own "not a git repository", or, at a mount point
+ * where git stops looking, "Stopping at filesystem boundary": the same fact.
+ * Every other failure (no git, a timeout, a refusal such as "dubious
+ * ownership") says nothing about whether there is one.
+ */
+export function saysNoRepository(error: unknown): boolean {
+	return (
+		error instanceof NamedFailure &&
+		/^fatal: not a git repository|^fatal: .*Stopping at filesystem boundary/iu.test(
+			failureText(error),
+		)
+	);
+}
+
+/**
+ * Is `directory` a clone's main checkout? The one question every caller that
+ * decides by it asks (`agent new --branch`/`--worktree-name`), on the
+ * folder's own machine and at the moment it matters — never read off the
+ * Sidebar's last status round, whose failure (a loaded host's timeout) leaves
+ * no repository facts and so read as "no repository".
+ *
+ * Only git's own "not a git repository" is the answer "no repository"; every
+ * other way git can fail (a timeout, a connection error, an exit with its
+ * stderr) is `unknown`, with git's reason as `runGit` words it. The timeout is
+ * `runGit`'s for a read of the local repository, as for every other such git
+ * on any machine (`LOCAL_TIMEOUT_MS`).
+ */
+export async function readCheckout(
+	command: GitCommand,
+	directory: string,
+	cancel?: CancellationToken,
+): Promise<CheckoutAnswer> {
+	let lines: string[];
+	try {
+		// One git for all four: at the top (`--show-prefix` empty, whatever
+		// symlinks the path was spelled with), and the checkout's own git
+		// directory the repository's common one — a linked worktree's is
+		// `<common>/worktrees/<name>`.
+		lines = (
+			await runGit(
+				command,
+				[
+					"rev-parse",
+					"--is-bare-repository",
+					"--show-prefix",
+					"--git-dir",
+					"--git-common-dir",
+				],
+				{ cwd: directory, ...(cancel === undefined ? {} : { cancel }) },
+			)
+		).split("\n");
+	} catch (error: unknown) {
+		if (!(error instanceof NamedFailure)) {
+			if (error instanceof PortFailure && error.code === "cancelled")
+				throw error;
+			return { kind: "unknown", reason: failureText(error) };
+		}
+		const said = failureText(error);
+		return saysNoRepository(error)
+			? { kind: "not", why: "no-repository" }
+			: { kind: "unknown", reason: said };
+	}
+	const [bare, prefix, gitDir, commonDir] = lines;
+	if (bare?.trim() === "true") return { kind: "not", why: "bare" };
+	if (prefix === undefined || gitDir === undefined || commonDir === undefined)
+		return {
+			kind: "unknown",
+			reason: `git rev-parse answered ${JSON.stringify(lines.join("\n"))}, not four lines (${command.runtime.id}: in ${directory})`,
+		};
+	if (prefix.trim() !== "") return { kind: "not", why: "subfolder" };
+	if (gitDir.trim() !== commonDir.trim())
+		return { kind: "not", why: "worktree" };
+	let remotes: string;
+	try {
+		remotes = await runGit(command, ["remote"], {
+			cwd: directory,
+			...(cancel === undefined ? {} : { cancel }),
+		});
+	} catch (error: unknown) {
+		if (error instanceof PortFailure && error.code === "cancelled") throw error;
+		return { kind: "unknown", reason: failureText(error) };
+	}
+	return remotes.split("\n").some((line) => line.trim() === "origin")
+		? { kind: "main" }
+		: { kind: "not", why: "no-origin" };
+}
+
+/**
  * What a branch is called on the remote, or nothing when it has no remote at
  * all.
  *
@@ -749,10 +859,26 @@ function ownHead(
 ): string | undefined {
 	if (remoteName === branch) return remoteName;
 	if (remoteName === trunk) return undefined;
-	const mine = issueNumberFromBranch(branch);
-	const theirs = issueNumberFromBranch(remoteName);
-	if (theirs !== undefined && theirs !== mine) return undefined;
+	const mine = issueFromBranch(branch);
+	const theirs = issueFromBranch(remoteName);
+	if (theirs !== undefined && !sameBranchIssue(theirs, mine)) return undefined;
 	return remoteName;
+}
+
+/** Two branches name one Issue: the same number, in the same repository. */
+function sameBranchIssue(
+	left: BranchIssue,
+	right: BranchIssue | undefined,
+): boolean {
+	const where = (issue: BranchIssue) =>
+		issue.in === undefined
+			? ""
+			: `${issue.in.owner}/${issue.in.repository}`.toLowerCase();
+	return (
+		right !== undefined &&
+		left.number === right.number &&
+		where(left) === where(right)
+	);
 }
 
 /** `refs/remotes/origin/release-2` under `origin`, as `release-2`. */

@@ -24,6 +24,7 @@ import type { ExecRequest, ExecResult } from "../runtime/runtime.js";
 import {
 	checkExtensionConfig,
 	linksConflict,
+	taskKeyConflict,
 	type LinkCandidate,
 } from "./checks.js";
 import { deliverExtension, type DeliveryPlace } from "./deliver.js";
@@ -425,6 +426,26 @@ describe("checks against the manifest", () => {
 		const candidate = { repository: "a/b", manifest };
 		expect(linksConflict(candidate, [candidate])).toBeUndefined();
 	});
+
+	it("refuses a task key another enabled extension takes, naming both", () => {
+		const withTask = (key: string) => ({
+			...manifest,
+			command: {
+				part: "ui" as const,
+				palette: [],
+				task: [{ id: "open", title: "Open", key }],
+			},
+		});
+		const review = { repository: "o/review", manifest: withTask("d") };
+		const other = { repository: "o/other", manifest: withTask("d") };
+		expect(taskKeyConflict(review, [review])).toBeUndefined();
+		expect(
+			taskKeyConflict(review, [{ repository: "o/x", manifest: withTask("e") }]),
+		).toBeUndefined();
+		expect(taskKeyConflict(other, [review])?.message).toBe(
+			`"${manifest.name}"'s task entry open takes the key d, which the installed "${manifest.name}" (o/review) already takes for open; one key runs one task entry`,
+		);
+	});
 });
 
 describe("the lock", () => {
@@ -573,13 +594,25 @@ describe("readTgz", () => {
 });
 
 describe("the service the settings window asks", () => {
-	it("installs a tag, then reports what of its table the manifest disagrees with", async () => {
+	const declared = (version = "v1.0.0") => ({
+		"me/sample.devhub": {
+			version,
+			enabled: true,
+			secrets: { nope: "a-secret" },
+			hosts: {},
+		},
+	});
+
+	it("installs nothing and asks nothing until a press: Install shows what it asks for, Allow lets it run", async () => {
 		const { ExtensionService } = await import("./service.js");
+		const { RunningExtensions } = await import("./running.js");
 		const asset = extensionAsset({});
 		const root = join(scratch, "extensions");
 		const lock = new ExtensionLock(join(root, "lock.json"));
-		const gh: RunGh = (args) =>
-			args[0] === "api" && args[1]?.includes("/releases?") === true
+		const calls: string[][] = [];
+		const gh: RunGh = (args) => {
+			calls.push([...args]);
+			return args[0] === "api" && args[1]?.includes("/releases?") === true
 				? Promise.resolve({
 						code: 0,
 						stdout: JSON.stringify([
@@ -591,26 +624,133 @@ describe("the service the settings window asks", () => {
 						stderr: "",
 					})
 				: fakeGh({ "v1.0.0": asset })(args);
+		};
+		let changed = 0;
 		const service = new ExtensionService({
 			root,
 			lock: () => lock,
 			gh,
-			config: () => ({
-				"me/sample.devhub": {
-					version: "v1.0.0",
-					enabled: true,
-					secrets: { nope: "a-secret" },
-					hosts: {},
-				},
-			}),
+			config: () => declared(),
+			changed: () => {
+				changed += 1;
+			},
 		});
-		expect((await service.status(true))[0]?.state).toBe("not-installed");
-		const [row] = await service.install("me/sample.devhub", "v1.0.0");
+		const running = new RunningExtensions({
+			root,
+			lock: () => lock,
+			config: () => declared(),
+			localId: "local",
+			log: () => undefined,
+			said: () => undefined,
+		});
+		// DevHub's start: a declared extension not installed is a state, not a
+		// download, and nothing runs.
+		expect(running.config().extensions).toEqual([]);
+		expect(service.awaiting()).toBe(1);
+		expect(service.local("me/sample.devhub")?.state).toBe("not-installed");
+		expect(calls).toEqual([]);
+		const [before] = await service.status(true);
+		expect(before?.state).toBe("not-installed");
+		expect(before?.available).toBe("v1.1.0");
+		// Install: fetched, verified, locked; what it asks for comes back, and
+		// it does not run yet.
+		const installed = await service.install("me/sample.devhub", "v1.0.0");
+		expect(installed).toEqual({
+			repository: "me/sample.devhub",
+			tag: "v1.0.0",
+			title: "Sample",
+			asks: [{ role: "machine", items: ["ui.read"] }],
+		});
+		expect(calls.some((args) => args.includes("verify-asset"))).toBe(true);
+		const [waiting] = await service.status(false);
+		expect(waiting?.state).toBe("not-allowed");
+		expect(waiting?.asks).toEqual(installed.asks);
+		expect(running.config().extensions).toEqual([]);
+		expect(service.awaiting()).toBe(1);
+		// Allow: written to the lock, and it may run.
+		const [row] = await service.allow("me/sample.devhub", "v1.0.0");
 		expect(row?.state).toBe("installed");
-		expect(row?.available).toBe("v1.1.0");
+		expect(lock.get("me/sample.devhub")?.approved).toEqual({
+			machine: ["ui.read"],
+		});
+		expect(running.config().extensions).toHaveLength(1);
+		expect(service.awaiting()).toBe(0);
+		expect(changed).toBe(2);
 		expect(row?.problems[0]).toMatch(
 			/secrets\.nope: .*declares no secret slot "nope"/u,
 		);
+	});
+
+	it("refuses to allow a tag that is not the one installed", async () => {
+		const { ExtensionService } = await import("./service.js");
+		const root = join(scratch, "extensions");
+		const lock = new ExtensionLock(join(root, "lock.json"));
+		const service = new ExtensionService({
+			root,
+			lock: () => lock,
+			gh: fakeGh({ "v1.0.0": extensionAsset({}) }),
+			config: () => declared(),
+		});
+		await expect(service.allow("me/sample.devhub", "v1.0.0")).rejects.toThrow(
+			/v1\.0\.0 is not installed: install it first/u,
+		);
+		await service.install("me/sample.devhub", "v1.0.0");
+		await expect(service.allow("me/sample.devhub", "v2.0.0")).rejects.toThrow(
+			/v2\.0\.0 is not installed \(v1\.0\.0 is\)/u,
+		);
+	});
+
+	it("says a declared version other than the installed one, and what an allowed one's parts do", async () => {
+		const { ExtensionService } = await import("./service.js");
+		const root = join(scratch, "extensions");
+		const lock = new ExtensionLock(join(root, "lock.json"));
+		let version = "v1.0.0";
+		let info: unknown;
+		const retried: string[] = [];
+		const service = new ExtensionService({
+			root,
+			lock: () => lock,
+			gh: fakeGh({ "v1.0.0": extensionAsset({}) }),
+			config: () => declared(version),
+			info: () => Promise.resolve(info as never),
+			retry: (repository) => {
+				retried.push(repository);
+				return Promise.resolve();
+			},
+		});
+		await service.install("me/sample.devhub", "v1.0.0");
+		await service.allow("me/sample.devhub", "v1.0.0");
+		const part = (state: string, message?: string) => ({
+			parts: [
+				{
+					role: "machine",
+					instances: [{ workspace: "w", place: "local", state, message }],
+				},
+			],
+		});
+		info = undefined;
+		expect((await service.status(false))[0]?.runtime).toBeUndefined();
+		info = part("stopped");
+		expect((await service.status(false))[0]?.runtime).toEqual({
+			state: "idle",
+		});
+		info = part("running");
+		expect((await service.status(false))[0]?.runtime).toEqual({
+			state: "running",
+		});
+		info = part("down", "it exited 1");
+		expect((await service.status(false))[0]?.runtime).toEqual({
+			state: "failed",
+			message: "it exited 1",
+		});
+		await service.retry("me/sample.devhub");
+		expect(retried).toEqual(["me/sample.devhub"]);
+		// The settings now name another tag: an update to install.
+		version = "v1.1.0";
+		const [row] = await service.status(false);
+		expect(row?.state).toBe("not-installed");
+		expect(row?.installedTag).toBe("v1.0.0");
+		expect(service.awaiting()).toBe(1);
 	});
 });
 
@@ -661,9 +801,7 @@ describe("an installed extension that does not run", () => {
 		const running = new RunningExtensions({
 			root,
 			lock: () => lock,
-			gh: fakeGh({}),
 			config,
-			approval: {} as never,
 			localId: "local",
 			log: (line) => logged.push(line),
 			said: (repository, why) => said.push([repository, why]),
@@ -678,8 +816,9 @@ describe("an installed extension that does not run", () => {
 		const [row] = await service.status(false);
 		expect(row?.state).toBe("other-api");
 		expect(row?.problems).toEqual([why.replace(/^.* does not run: /u, "")]);
-		// Mended: the notice goes.
+		// Mended and allowed: the notice goes.
 		writeFileSync(path, written);
+		await service.allow("me/sample.devhub", "v1.0.0");
 		expect(running.config().extensions).toHaveLength(1);
 		expect(said.at(-1)).toEqual(["me/sample.devhub", undefined]);
 	});

@@ -18,11 +18,7 @@
 
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import {
-	CONFIG_FILE_NAME,
-	LEGACY_CONFIG_FILE_NAME,
-	LOCAL_CONFIG_FILE_NAME,
-} from "../model/config.js";
+import { CONFIG_FILE_NAME, retiredConfigFiles } from "../model/config.js";
 import type { ProfileLocations } from "../model/profile.js";
 import { USER_SETTINGS } from "../model/workspaceSettings.js";
 
@@ -33,14 +29,20 @@ export type SeedOutcome =
 	| { kind: "already-configured" }
 	/** There was nothing to copy — a first DevHub on this machine. */
 	| { kind: "nothing-to-copy" }
-	| { kind: "copied"; from: string; to: string };
+	| {
+			kind: "copied";
+			from: string;
+			to: string;
+			/**
+			 * Settings files at a retired name in the profile's folder
+			 * (`RETIRED_CONFIG_FILES`): not read, so they do not count as the
+			 * profile's settings; said by the caller.
+			 */
+			notRead: readonly string[];
+	  };
 
 function hasSettings(directory: string): boolean {
-	return [
-		CONFIG_FILE_NAME,
-		LOCAL_CONFIG_FILE_NAME,
-		LEGACY_CONFIG_FILE_NAME,
-	].some((name) => existsSync(join(directory, name)));
+	return existsSync(join(directory, CONFIG_FILE_NAME));
 }
 
 /**
@@ -65,6 +67,7 @@ export function seedProfileSettings(
 	}
 	const to = join(locations.configDirectory, CONFIG_FILE_NAME);
 	mkdirSync(locations.configDirectory, { recursive: true, mode: 0o700 });
+	const notRead = retiredConfigFiles(locations.configDirectory);
 	copyFileSync(from, to);
 	const editorSettings = join(defaultLocations.configDirectory, USER_SETTINGS);
 	if (existsSync(editorSettings))
@@ -72,5 +75,5 @@ export function seedProfileSettings(
 			editorSettings,
 			join(locations.configDirectory, USER_SETTINGS),
 		);
-	return { kind: "copied", from, to };
+	return { kind: "copied", from, to, notRead };
 }

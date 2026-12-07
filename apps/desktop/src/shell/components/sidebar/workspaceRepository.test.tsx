@@ -256,7 +256,33 @@ describe("a workspace row", () => {
     );
   });
 
-  it("names the repository the workspace numbers its Issues in, over the URL's", () => {
+  it("names a tracker's Issue's repository from its URL, not the workspace's own", () => {
+    // `feature/acme/tracker#128-tidy` in a clone of example/widget: GitHub
+    // answered acme/tracker#128, and the row says where it is.
+    mount({
+      sequence: 1,
+      workspaces: [
+        {
+          ...WORKING_ON.workspaces[0],
+          branch: "feature/acme/tracker#128-tidy",
+          repositoryUrl: "https://github.com/example/widget",
+          issueRepository: { owner: "example", repository: "widget" },
+          issue: {
+            url: "https://github.com/acme/tracker/issues/128",
+            number: 128,
+            title: "Tidy the picker",
+            state: "open",
+          },
+        },
+      ],
+    });
+    expect(tipFacts()).toContainEqual({
+      icon: "repository",
+      text: "Issue in acme/tracker",
+    });
+  });
+
+  it("names the repository the workspace numbers its Issues in when the Issue's URL is not GitHub's", () => {
     mount({
       sequence: 1,
       workspaces: [
@@ -322,6 +348,7 @@ describe("a workspace row", () => {
     expect(openLink).toHaveBeenCalledTimes(2);
     expect(openLink).toHaveBeenCalledWith(
       "https://github.com/example/widget/issues/128",
+      "w-1",
     );
   });
 
@@ -1040,6 +1067,7 @@ describe("a workspace row, continued", () => {
     );
     expect(openLink).toHaveBeenCalledWith(
       "https://github.com/example/widget/issues/128",
+      "w-1",
     );
 
     fireEvent.click(
@@ -1047,6 +1075,7 @@ describe("a workspace row, continued", () => {
     );
     expect(openLink).toHaveBeenCalledWith(
       "https://github.com/example/widget/pull/210",
+      "w-1",
     );
   });
 

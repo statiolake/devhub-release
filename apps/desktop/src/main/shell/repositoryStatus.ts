@@ -69,7 +69,7 @@ import type {
 	RepositoryRoundTrigger,
 	WorkspaceRepositoryRound,
 } from "../diagnostics/rounds.js";
-import { issueNumberFromBranch } from "../../model/github.js";
+import { issueFromBranch } from "../../model/github.js";
 import { HeadWatcher } from "./headWatcher.js";
 import type {
 	RepositoryStatusWire,
@@ -178,7 +178,11 @@ function branchKey(reference: BranchReference): string {
 	// different Issues — `feature/130-…` still tracking `feature/128-…` — are
 	// two questions; one key made whichever was answered last show its Issue
 	// on both rows.
-	return `${reference.owner}/${reference.repository}@${reference.headOwner}:${reference.remoteBranch}#${String(reference.issueNumber ?? "")}`;
+	const issueIn =
+		reference.issueIn === undefined
+			? ""
+			: `${reference.issueIn.owner}/${reference.issueIn.repository}#`;
+	return `${reference.owner}/${reference.repository}@${reference.headOwner}:${reference.remoteBranch}#${issueIn}${String(reference.issueNumber ?? "")}`;
 }
 
 /**
@@ -276,7 +280,8 @@ function branchFromLocal(
 	pushBranch: string | undefined,
 ): BranchReading {
 	if (branch === undefined) return { kind: "none" };
-	const number = issueNumberFromBranch(branch);
+	const named = issueFromBranch(branch);
+	const number = named?.number;
 	const head = gitHubRepository(remote);
 	const item = issueRepositoryOf(remote, upstream);
 	if (!head || !item) {
@@ -308,6 +313,9 @@ function branchFromLocal(
 			// have the first time somebody pushes it is the one it has here.
 			remoteBranch: pushBranch ?? branch,
 			...(number === undefined ? {} : { issueNumber: number }),
+			// A tracker's Issue is numbered where the branch says, not where the
+			// checkout numbers its own.
+			...(named?.in === undefined ? {} : { issueIn: named.in }),
 		},
 	};
 }

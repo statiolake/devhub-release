@@ -56,7 +56,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: "int 1-4 (required)",
         default: "4",
         means:
-          "The file's shape. DevHub reads older ones and writes 4; leave it as it is.",
+          "The file's shape. DevHub reads a file of version 1 to 4 as the current shape (nothing is re-read the way an older DevHub read it) and writes 4; leave it as it is.",
         example: "4",
       },
     ],
@@ -78,7 +78,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: "bool",
         default: "true",
         means:
-          "A desktop notification when an Agent you are not looking at finishes its turn or needs you.",
+          "A desktop notification when an Agent of yours you are not looking at finishes its turn or needs you, and each time an escalation reaches you. The orchestrator's own agents (it, its forks, the agents it manages) are not notified turn by turn.",
         example: "false",
       },
       {
@@ -951,6 +951,14 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
           '"""\n実装は通常は Sonnet、重ければ Opus。レビュー系は Codex が得意。調査は安いモデルで。\n"""',
       },
       {
+        key: "orchestrator.plan_first",
+        type: "array of profile ids",
+        default: "[]",
+        means:
+          'The profiles whose members settle their plan with the leader before a large change (several files, the design): a member started on one for a task is told, in its first message, to raise its plan as a proceed and start only on the leader\'s LGTM; the leader answers it itself, never the person. List the weaker models you would not leave to themselves, e.g. ["claude-haiku", "claude-sonnet", "codex-luna-low", "codex-luna-medium", "codex-terra"]; every other profile works on by itself. Each id is an [[agent_profiles]] id.',
+        example: '["claude"]',
+      },
+      {
         key: "orchestrator.texts",
         type: "table NAME = string",
         default: "{}",
@@ -1057,7 +1065,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
   },
   {
     header: "[orchestrator.github]",
-    note: 'A lane means something only through a Project workflow: blocked_lanes and quiet_lanes are gone (refused, naming this). A lane where work waits on its gates is a state with work = "waiting"; one where the person parks cards, work = "paused". States must not overlap (several full matches are a choice, not first-wins):\n\n```toml\n[orchestrator.github]\nprojects = ["my-org/7"]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "work"\nwork = "active"\nprimary_entry_point = true\nentry = { assign_to_me = true }\nwhen = [\n  { fact = "issue.state", equals = "open" },\n  { fact = "issue.assigned_to_me", equals = true },\n  { fact = "issue.lane", equals = "Blocked", not = true },\n  { fact = "issue.lane", equals = "Parked", not = true },\n]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "blocked"\nwork = "waiting"\nwhen = [{ fact = "issue.state", equals = "open" }, { fact = "issue.lane", equals = "Blocked" }]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "parked"\nwork = "paused"\nwhen = [{ fact = "issue.state", equals = "open" }, { fact = "issue.lane", equals = "Parked" }]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "done"\nwork = "complete"\nwhen = [{ fact = "issue.state", equals = "closed" }]\n```\n\nA state the task may enter only with the person\'s permission says so with approval = "<step>" (e.g. a "merge" state with approval = "merge"): it is entered only once the member\'s proceed escalation for that step was answered 「すすめてよい」 on the task\'s premise then; staying there is never gated, and leaving it consumes the permission. Another state says the step is not proceeded yet with { fact = "approved", contains = "<step>", not = true } — two states in one lane, before and after; the step must be some state\'s approval. done_allowed = true on a state lets task done declare the work done there (elsewhere it is refused). A task whose Issue is on no workflow (and with no default_workflow) has no workflow: its work is free and task done is allowed. requires_review and the fact report.accepted are gone (refused, naming approval).',
+    note: 'A lane means something only through a Project workflow: blocked_lanes and quiet_lanes are gone (refused, naming this). A lane where work waits on its gates is a state with work = "waiting"; one where the person parks cards, work = "paused". States must not overlap (several full matches are a choice, not first-wins):\n\n```toml\n[orchestrator.github]\nprojects = ["my-org/7"]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "work"\nwork = "active"\nprimary_entry_point = true\nentry = { assign_to_me = true }\nwhen = [\n  { fact = "issue.state", equals = "open" },\n  { fact = "issue.assigned_to_me", equals = true },\n  { fact = "issue.lane", equals = "Blocked", not = true },\n  { fact = "issue.lane", equals = "Parked", not = true },\n]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "blocked"\nwork = "waiting"\nwhen = [{ fact = "issue.state", equals = "open" }, { fact = "issue.lane", equals = "Blocked" }]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "parked"\nwork = "paused"\nwhen = [{ fact = "issue.state", equals = "open" }, { fact = "issue.lane", equals = "Parked" }]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "done"\ndone = "auto"\nwhen = [{ fact = "issue.state", equals = "closed" }, { fact = "cards.all_closed", equals = true }]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "closed, pull request open"\nwork = "paused"\nwhen = [{ fact = "issue.state", equals = "closed" }, { fact = "cards.all_closed", equals = false }]\n```\n\nA state the task may enter only with the person\'s permission says so with approval = "<step>" (e.g. a "merge" state with approval = "merge"): it is entered only once the member\'s proceed escalation for that step was answered 「すすめてよい」 on the task\'s premise then; staying there is never gated, and leaving it consumes the permission. Another state says the step is not proceeded yet with { fact = "approved", contains = "<step>", not = true } — two states in one lane, before and after; the step must be some state\'s approval. done on a state says how the task is done there: done = "confirm" lets task done declare the work done for the master to confirm (the done escalation); done = "self" lets task done close the task at once, unconfirmed; done = "auto" has DevHub close the task by rule as soon as it is in the state (no agent turn; nobody works there, so it takes no work, no entry, no drop and needs conditions of its own; task done there closes it at once too). Without done, task done is refused in the state. The fact cards.all_closed is true once the task\'s Issue and every pull request of it are read closed or merged. work = "complete", done_allowed and done_confirm are gone (refused, naming done). A task whose Issue is on no workflow (and with no default_workflow) has no workflow: its work is free and task done is allowed. requires_review and the fact report.accepted are gone (refused, naming approval).',
     keys: [
       {
         key: "orchestrator.github.projects",
@@ -1085,9 +1093,9 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         key: "orchestrator.github.workflows",
         type: "table of Project references to arrays of workflow states",
         means:
-          'Classifies a task from its linked Issue and the observed facts of the registered Project. Each state declares its conditions, work mode and optional entry placement. Exactly one state per Project is primary_entry_point = true, with an entry: at DevHub\'s start every task whose Issue matches no state is entered there (logged, and the leader told). A state with approval = "<step>" is entered only with the person\'s 「すすめてよい」 on the member\'s proceed for that step (staying is never gated; leaving consumes it); the fact approved (contains = "<step>", with not = true) matches a state only while that step is not proceeded, for two states in one lane. done_allowed = true lets task done declare the work done in the state (the master\'s 完了 closes it). A task also completes when its state is work = "complete" and its Issue and pull requests are closed: DevHub then stops its agents, removes its worktrees and closes it. A state marked drop = true (never with an entry or as the primary entry point) has its tasks dropped by rule: DevHub stops tracking them and tells the leader; GitHub is not touched. See Project workflows in docs/orchestrator.md.',
+          'Classifies a task from its linked Issue and the observed facts of the registered Project. Each state declares its conditions, work mode and optional entry placement. Exactly one state per Project is primary_entry_point = true, with an entry: at DevHub\'s start every task whose Issue matches no state is entered there (logged, and the leader told). A state with approval = "<step>" is entered only with the person\'s 「すすめてよい」 on the member\'s proceed for that step (staying is never gated; leaving consumes it); the fact approved (contains = "<step>", with not = true) matches a state only while that step is not proceeded, for two states in one lane. done says how the task is done in the state: "confirm" (task done raises done; the master\'s 完了 closes it), "self" (task done closes it at once, unconfirmed, as 完了 would: the decision log and the main leader have it) or "auto" (DevHub closes it by rule as soon as it is in the state — its own when says when, e.g. { fact = "cards.all_closed", equals = true }: its agents stopped, its worktrees removed; such a state has no work and no entry); without done, task done is refused there. A state marked drop = true (never with an entry or as the primary entry point) has its tasks dropped by rule: DevHub stops tracking them and tells the leader; GitHub is not touched. See Project workflows in docs/orchestrator.md.',
         example:
-          '{ "my-org/7" = [{ name = "open", work = "active", primary_entry_point = true, entry = { assign_to_me = true }, when = [{ fact = "issue.state", equals = "open" }] }, { name = "closed", work = "complete", when = [{ fact = "issue.state", equals = "closed" }] }] }',
+          '{ "my-org/7" = [{ name = "open", work = "active", primary_entry_point = true, entry = { assign_to_me = true }, when = [{ fact = "issue.state", equals = "open" }] }, { name = "closed", done = "auto", when = [{ fact = "issue.state", equals = "closed" }, { fact = "cards.all_closed", equals = true }] }] }',
       },
     ],
   },

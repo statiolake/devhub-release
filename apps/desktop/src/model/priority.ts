@@ -28,9 +28,8 @@ export function priorityWords(value: number): string {
 }
 
 /**
- * The open tasks' ids, highest priority first. A task without one (only
- * while a file is being migrated) goes last, by id; equal ones (never
- * stored) by id.
+ * The open tasks' ids, highest priority first. A task without one goes
+ * last, by id; equal ones (never stored) by id.
  */
 export function priorityOrder(tasks: readonly Prioritized[]): number[] {
   return tasks
@@ -127,33 +126,4 @@ export function resolvePriority(
   return "before" in place
     ? between(value, others[at + 1])
     : between(others[at - 1], value);
-}
-
-/**
- * Priorities for the open tasks that have none, in `legacy` order (an old
- * file's run-queue list, then by id): below every one that has a value.
- * The tasks that have one keep it.
- */
-export function withPriorities<T extends Prioritized>(
-  tasks: readonly T[],
-  legacy: readonly number[],
-): T[] {
-  const missing = tasks.filter(
-    (one) => one.done === undefined && one.priority === undefined,
-  );
-  if (missing.length === 0) return [...tasks];
-  const place = new Map(legacy.map((id, at) => [id, at]));
-  missing.sort(
-    (a, b) =>
-      (place.get(a.id) ?? legacy.length) - (place.get(b.id) ?? legacy.length) ||
-      a.id - b.id,
-  );
-  const values = openValues(tasks, undefined);
-  let next =
-    values.length === 0 ? missing.length : Math.floor(Math.min(...values)) - 1;
-  const given = new Map<number, number>();
-  for (const one of missing) given.set(one.id, next--);
-  return tasks.map((one) =>
-    given.has(one.id) ? { ...one, priority: given.get(one.id)! } : one,
-  );
 }

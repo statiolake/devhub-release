@@ -45,6 +45,7 @@ import { GUI_AGENT_INSTRUCTIONS } from "./conversation/linkInstructions.js";
 import {
 	memberSkillKinds,
 	memberSkillKindsClause,
+	MEMBER_KIND_CHOICES,
 } from "../../model/ruleCards.js";
 
 export interface DevhubSkill {
@@ -300,12 +301,18 @@ names an agent, yourself included.
 ## Hand a GitHub Issue (or PR) to a new agent
 
     devhub --tell issue actions
-    devhub --tell issue assign https://github.com/OWNER/REPO/issues/123 --branch 123-fix-login-timeout --profile claude --gui --action issue_assignment --unmanaged --name "123 login fix"
+    devhub --tell issue assign https://github.com/OWNER/REPO/issues/123 --branch feature/123-fix-login-timeout --profile claude --gui --action issue_assignment --unmanaged --name "123 login fix"
 
 - Read the Issue first (title/body, e.g. with \`gh issue view\`) and choose a
-  short descriptive branch name: \`<number>-<a-few-words>\`, lowercase, words
-  joined by \`-\`, e.g. \`123-fix-login-timeout\`. Keep the Issue number first;
-  DevHub links a workspace to its Issue by it. For a pull request pass its own
+  short descriptive branch name: \`feature/<number>-<a-few-words>\`,
+  lowercase, words joined by \`-\`, e.g. \`feature/123-fix-login-timeout\`.
+  Keep the Issue number first after the \`/\`; DevHub links a workspace to
+  its Issue by it. An Issue of another repository than the code's (a
+  tracker's, with \`--repo\`) is named in full, as GitHub writes it:
+  \`feature/OWNER/TRACKER#123-fix-login-timeout\` (a bare number would be
+  the code repository's own #123; a branch without it is refused), and its
+  worktree folder carries the tracker too
+  (\`<repo>_OWNER-TRACKER-123\`). For a pull request pass its own
   branch (\`gh pr view N --json headRefName\`). Either way the new agent is
   linked to the item (meta \`issue=<its URL>\`, written by DevHub): an Issue
   and a pull request are the same kind of item to the leader. An agent
@@ -450,8 +457,9 @@ happens between two calls is missed - always read before waiting again.
   consolidating duplicate tasks or Issues, splitting or merging tasks,
   retitling, reordering (\`task priority\`), fixing dependencies (\`task
   deps set\`). Work is declared done with \`task done T --body -\` where its
-  workflow allows it (a state with \`done_allowed\`, or no workflow): the
-  master's 「完了」 closes it.
+  workflow allows it (a state with \`done\`, or no workflow): the
+  master's 「完了」 closes it (a state with \`done = "self"\` or
+  \`"auto"\`: closed at once, unconfirmed).
 - **Tag the agents you start**: \`--meta parent=YOUR_ID --meta role=reviewer\`
   on \`agent new\` and \`issue assign\`, then find them again with
   \`agents --meta parent=YOUR_ID\`. \`agent meta A [set KEY VALUE | unset
@@ -549,16 +557,19 @@ missing, and reraise it:
     devhub --tell escalation reraise 12 --body - < escalation.md
 
 **Finishing your task.** When the work is finished and nothing is left,
-declare it done where the workflow allows it (a state with
-\`done_allowed\`, \`task show\` says; with no workflow, any time):
+declare it done where the workflow allows it (a state with \`done\`,
+\`task show\` says; with no workflow, any time):
 \`task done 12 --body -\` with a report like an escalation's — what was
 done, its evidence, that nothing is left. It is your draft until your turn
 ends, then goes to the master's board as is; their 「完了」 closes the task at once, stopping its agents and
-removing its worktrees (leave nothing uncommitted or unpushed). Done means
+removing its worktrees (leave nothing uncommitted or unpushed). Where the
+state has \`done = "self"\` (\`task show\` says), nothing goes to
+the master: \`task done\` closes the task then and there, your turn with it
+— commit and push first. Done means
 no follow-up: work that remains is not done (\`--follow-up\` is answered with
 this). Elsewhere \`task done\` is refused: go on with the workflow's
-steps; DevHub closes the task itself when its workflow is complete and
-its cards are closed.
+steps; DevHub closes the task itself once it is in a state with
+\`done = "auto"\`.
 
 **A gate only stops the reminders.** When your task waits behind another
 (待機), DevHub still delivers you what happens (CI, reviews, comments),
@@ -581,7 +592,7 @@ conflicts, mentions, a pull request closed). When nobody moves your task,
 no escalation is pending and no gate holds it, DevHub reminds you once; if
 nothing changes after that, it tells the leader (\`stalled\`).
 
-    devhub --tell escalation new --kind proceed|blocked_by_mechanism|devhub_bug --title T --body - [--step S] [--attach FILE=CAPTION]... [--link URL=LABEL]...
+    devhub --tell escalation new --kind ${MEMBER_KIND_CHOICES} --title T --body - [--step S] [--event ci_failing --pr URL] [--attach FILE=CAPTION]... [--link URL=LABEL]...
     devhub --tell escalation edit 12 --title T --body -   # 12: your draft; amend it before your turn ends
     devhub --tell task done 12 --body -        # the work is done (where the workflow allows it)
     devhub --tell task link 12 <PR URL>        # attach your PR to your task now (12: your task); only a PR GitHub relates to the task's Issue

@@ -51,8 +51,11 @@ import {
   escalationFrom,
   finiteTime,
   isRecord,
+  isSuppressibleEvent,
   strings,
+  TITLE_LIMIT,
   type Escalation,
+  type SuppressedEvent,
 } from "./escalations.js";
 import { conditionShort } from "./gateConditions.js";
 import { readStandings, type Standing } from "./standing.js";
@@ -152,9 +155,11 @@ export interface Task {
    */
   readonly ephemeral?: true;
   /**
-   * Made to track a 「DevHub への要望:」 raised with no `--task`: like an
-   * ephemeral task it follows the default workflow without the approval
-   * step — closed when the leader asks (`task done`).
+   * Made to hold one escalation that names no task, or cannot be shown on
+   * its own (docs/orchestrator.md, "Tracking tasks"): not the person's
+   * work item. Like an ephemeral task it follows the default workflow
+   * without the approval step; it closes at once when its escalation
+   * closes, or on `task done`.
    */
   readonly tracking?: true;
   /** Its own deadline, with the denominators frozen when it was set. */
@@ -193,6 +198,14 @@ export interface Task {
    * state of the step, and leaving consumes it.
    */
   readonly approvals?: Readonly<Record<string, TaskApproval>>;
+  /**
+   * The events the person muted on it (docs/orchestrator.md, "Muting an
+   * event: `suppress_event`"): 「通知を止めてよい」 on a `suppress_event`, by
+   * event and subject (a `ci_failing` by its pull request). Kept across a
+   * restart; dropped when the subject is read closed or merged, and with
+   * the task.
+   */
+  readonly suppressed?: readonly SuppressedEvent[];
   /** Condition descriptions whose gates have been met for this task. */
   readonly metWaits?: readonly string[];
   /**
@@ -232,6 +245,14 @@ export interface Task {
    * failure in a row raises `start_failed` (a rule kind, to the leader).
    */
   readonly startFailure?: StartFailure;
+  /**
+   * Its member stopped at its CLI's usage limit (docs/orchestrator.md,
+   * "Usage limits"): the task waits on the reset and holds no slot
+   * (`max_running`) until `resetsAt`, when DevHub resumes the member on its
+   * session. Kept across a restart; cleared when the resume was taken, the
+   * member was started afresh (「閉じて開き直す」), or the member moved on.
+   */
+  readonly usageWait?: UsageWait;
   /**
    * The last verdict of the watch on illegal waiting (`waitWatch.ts`,
    * `docs/orchestrator.md`, "Waiting on background work"): what, about which
@@ -371,9 +392,23 @@ export interface AnswerWords {
 /** Another open escalation, as an answer names it (`OtherEscalation`). */
 export interface AnsweredOther {
   readonly id: number;
-  /** Its task; none: about DevHub, or an agent on no task. */
-  readonly taskId?: number;
+  /** Its task (`Escalation.taskId`). */
+  readonly taskId: number;
   readonly title: string;
+}
+
+/** A member stopped at a usage limit (`Task.usageWait`). */
+export interface UsageWait {
+  /** The CLI at its limit (`claude`, `codex`). */
+  readonly cli: string;
+  /** The agent that stopped. */
+  readonly agentId: string;
+  /** The stop: its turn end in the agent's conversation. */
+  readonly entry: string;
+  /** When the limit resets (epoch ms); absent: nothing said when. */
+  readonly resetsAt?: number;
+  /** When DevHub first saw the stop. */
+  readonly since: number;
 }
 
 /** A start that failed to launch, and why. */
@@ -508,13 +543,13 @@ export function answerFrom(value: unknown): EscalationAnswer | undefined {
       if (
         !isRecord(one) ||
         typeof one["id"] !== "number" ||
-        (one["taskId"] !== undefined && typeof one["taskId"] !== "number") ||
+        typeof one["taskId"] !== "number" ||
         typeof one["title"] !== "string"
       )
         return undefined;
       others.push({
         id: one["id"],
-        ...(typeof one["taskId"] === "number" ? { taskId: one["taskId"] } : {}),
+        taskId: one["taskId"],
         title: one["title"],
       });
     }
@@ -544,6 +579,29 @@ export function answerFrom(value: unknown): EscalationAnswer | undefined {
   };
 }
 
+/** A usage wait read back; undefined when it does not read. */
+function usageWaitFrom(value: unknown): { usageWait?: UsageWait } {
+  if (!isRecord(value)) return {};
+  const { cli, agentId, entry, resetsAt, since } = value;
+  if (
+    typeof cli !== "string" ||
+    typeof agentId !== "string" ||
+    typeof entry !== "string" ||
+    typeof since !== "number" ||
+    !(resetsAt === undefined || typeof resetsAt === "number")
+  )
+    return {};
+  return {
+    usageWait: {
+      cli,
+      agentId,
+      entry,
+      since,
+      ...(resetsAt === undefined ? {} : { resetsAt }),
+    },
+  };
+}
+
 /** A start failure read back; undefined when it does not read. */
 function startFailureFrom(value: unknown): { startFailure?: StartFailure } {
   if (!isRecord(value)) return {};
@@ -563,15 +621,6 @@ function startFailureFrom(value: unknown): { startFailure?: StartFailure } {
     },
   };
 }
-
-/**
- * The deadline a task gets when it is made with no place in the plan (no
- * deadline of its own nor a task after it that has one): the person's
- * request from the board's +, a task `issue assign` makes for an item. No
- * task is ever unplaced; the orchestrator moves this one to the real time
- * (`task deadline`) once it knows it.
- */
-export const DEFAULT_DEADLINE_MS = 7 * 24 * 3_600_000;
 
 export const REQUEST_LIMIT = 20_000;
 export const TASK_AGENTS_MAX = 8;
@@ -593,7 +642,6 @@ export function escalationsByTask(
 ): ReadonlyMap<number, readonly Escalation[]> {
   const byTask = new Map<number, Escalation[]>();
   for (const one of escalations) {
-    if (one.taskId === undefined) continue;
     const list = byTask.get(one.taskId);
     if (list === undefined) byTask.set(one.taskId, [one]);
     else list.push(one);
@@ -682,6 +730,23 @@ export function checkPullUrl(url: string): string {
 export function sameCard(a: string, b: string): boolean {
   const key = cardKey(a);
   return key !== undefined && key === cardKey(b);
+}
+
+/**
+ * The title of the tracking task made for escalation `title`
+ * (`Task.tracking`): 「DevHub の不具合: … を追跡」 for a DevHub bug, else
+ * 「… を追跡」, at most a title long.
+ */
+export function trackingTitle(title: string, bug: boolean): string {
+  const subject = title
+    .trim()
+    .replace(/^DevHub (?:への要望|の不具合)[:：]\s*/u, "")
+    .trim();
+  const head = bug ? "DevHub の不具合: " : "";
+  const tail = " を追跡";
+  const room = TITLE_LIMIT - [...head].length - [...tail].length;
+  const cut = [...subject];
+  return `${head}${cut.length > room ? `${cut.slice(0, room - 1).join("")}…` : subject}${tail}`;
 }
 
 export function createTask(id: number, request: NewTask, now: number): Task {
@@ -977,10 +1042,12 @@ export function completeTask(
     escalationAnswers: _answers,
     nag: _nag,
     startFailure: _failure,
+    usageWait: _usage,
     waitVerdict: _wait,
     pinned: _pinned,
     priority: _priority,
     approvals: _approvals,
+    suppressed: _suppressed,
     ...rest
   } = task;
   return substantive(
@@ -1327,7 +1394,7 @@ export function observedAgent(
  * `migrateTasksV2`, `migrateTasksV3`, `migrateTasksV4`, `migrateTasksV5`,
  * `migrateTasksV6`).
  */
-export const TASKS_FILE_VERSION = 7;
+export const TASKS_FILE_VERSION = 8;
 
 export interface TasksFile {
   readonly version: typeof TASKS_FILE_VERSION;
@@ -1353,12 +1420,6 @@ export interface TasksFile {
   /** The gates deleted as empty, newest last (`withoutEmptyGates`). */
   readonly emptiedGates?: readonly EmptiedGate[];
   /**
-   * Tasks whose pull requests from before one controlling Issue wait for
-   * GitHub to say which belong (`linkCheckOutcome`): carried out, told
-   * and dropped once read.
-   */
-  readonly linkChecks?: readonly LinkCheck[];
-  /**
    * The provenance of the sync with GitHub's "blocked by": the pairs of
    * Issues (blocked, blocker) last seen on both sides
    * (`model/issueDependencies.ts`). Only these cross a removal.
@@ -1369,13 +1430,6 @@ export interface TasksFile {
    * about, about its subject, with how many times it was said.
    */
   readonly standings?: readonly Standing[];
-}
-
-/** A task's pull requests from before one controlling Issue, to be checked against GitHub. */
-export interface LinkCheck {
-  readonly task: number;
-  /** Their URLs. */
-  readonly pulls: readonly string[];
 }
 
 export const EMPTY_TASKS: TasksFile = {
@@ -1512,8 +1566,10 @@ function taskFrom(value: unknown, index: number): Task {
           },
         }
       : {}),
-    // `lastReview` (the retired 完了 review) is dropped on load.
+    // `lastReview` (the retired 完了 review) is the loader's to drop, said
+    // (`model/taskMigration.ts`, `withoutLeftovers`).
     ...(isRecord(done) ? {} : approvalsFrom(value["approvals"])),
+    ...(isRecord(done) ? {} : suppressedFrom(value["suppressed"])),
     ...(Array.isArray(value["metWaits"])
       ? {
           metWaits: value["metWaits"].filter(
@@ -1522,8 +1578,9 @@ function taskFrom(value: unknown, index: number): Task {
         }
       : {}),
     // The loop's fields (`queuedStart`, `lastNeedsHandling`: the retired
-    // run queue's and reminder's, dropped on load).
+    // run queue's and reminder's) are the loader's to drop, said.
     ...(isRecord(done) ? {} : startFailureFrom(value["startFailure"])),
+    ...(isRecord(done) ? {} : usageWaitFrom(value["usageWait"])),
     ...(isRecord(done) ? {} : wordsFrom(value["instruction"])),
     ...(isRecord(done)
       ? {}
@@ -1539,6 +1596,26 @@ function taskFrom(value: unknown, index: number): Task {
       ? { priority: value["priority"] }
       : {}),
   };
+}
+
+/** A task's `suppressed`, read back; one that does not read is left out. */
+function suppressedFrom(value: unknown): { suppressed?: Task["suppressed"] } {
+  if (!Array.isArray(value)) return {};
+  const suppressed = value.flatMap((one): SuppressedEvent[] => {
+    if (!isRecord(one)) return [];
+    const { event, subject, escalation, at } = one;
+    if (
+      typeof event !== "string" ||
+      !isSuppressibleEvent(event) ||
+      typeof subject !== "string" ||
+      subject === "" ||
+      typeof escalation !== "number" ||
+      typeof at !== "number"
+    )
+      return [];
+    return [{ event, subject, escalation, at }];
+  });
+  return suppressed.length === 0 ? {} : { suppressed };
 }
 
 /** A task's `approvals`, read back; one that does not read is left out. */
@@ -1619,9 +1696,10 @@ export function tasksFromJson(value: unknown): TasksFile {
   const escalationIds = new Set(escalations.map((one) => one.id));
   if (escalationIds.size !== escalations.length)
     refuse("the tasks file has two escalations with one id.");
-  // An escalation outlives its task (closed or gone) until its hour or
-  // its answer: one naming a task not held is kept as it is. What the
-  // board held apart before version 7 is not here (`migrateTasksV6`).
+  // Every escalation is on a task (`escalationFrom` refuses one on none:
+  // version 7's are converted, `migrateTasksV7`); a closed one may name a
+  // task no longer held. What the board held apart before version 7 is
+  // not here (`migrateTasksV6`).
   if (value["pastAlarms"] !== undefined)
     refuse(
       "the tasks file has `pastAlarms`, which version 7 keeps as escalations: a file of an older DevHub is converted when it is read.",
@@ -1698,25 +1776,6 @@ export function tasksFromJson(value: unknown): TasksFile {
     ...(() => {
       const emptied = emptiedFrom(value["emptiedGates"]);
       return emptied.length === 0 ? {} : { emptiedGates: emptied };
-    })(),
-    ...(() => {
-      const raw = value["linkChecks"];
-      const checks = Array.isArray(raw)
-        ? raw.flatMap((one: unknown): LinkCheck[] =>
-            isRecord(one) && typeof one["task"] === "number"
-              ? [
-                  {
-                    task: one["task"],
-                    pulls: strings(
-                      one["pulls"],
-                      "a link check's pull requests",
-                    ),
-                  },
-                ]
-              : [],
-          )
-        : [];
-      return checks.length === 0 ? {} : { linkChecks: checks };
     })(),
     ...(() => {
       const raw = value["issueDependencies"];

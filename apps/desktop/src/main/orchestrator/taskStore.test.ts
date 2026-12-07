@@ -1,22 +1,26 @@
 import {
 	existsSync,
-	mkdtempSync,
 	readFileSync,
 	readdirSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { TASKS_FILE, TaskStore, type TaskStoreIo } from "./taskStore.js";
 import { gateRef, taskRef } from "../../model/plan.js";
-import { tasksFromJson } from "../../model/tasks.js";
+import { EMPTY_TASKS, tasksFromJson } from "../../model/tasks.js";
+import { GUESSED_SATISFIER_NOTE } from "../../model/taskMigration.js";
 import { CLOSED_KEPT } from "../../model/escalationRules.js";
-import { MARKDOWN_LIMIT } from "../../model/escalations.js";
+import {
+	MARKDOWN_LIMIT,
+	TASK_CLOSED_NOTE,
+	type Escalation,
+} from "../../model/escalations.js";
+import { makeTempDir } from "../../model/testTemp.js";
 
 function folder(files: Record<string, unknown> = {}): string {
-	const dir = mkdtempSync(join(tmpdir(), "tasks-"));
+	const dir = makeTempDir("tasks-");
 	for (const [name, value] of Object.entries(files))
 		writeFileSync(
 			join(dir, name),
@@ -50,7 +54,9 @@ describe("the task store on disk", () => {
 		file["version"] = 5;
 		writeFileSync(join(dir, "orchestrator-tasks.json"), JSON.stringify(file));
 		const loaded = TaskStore.load(dir);
-		expect(loaded.migrated).toMatch(/gate=1 \(lane-left:\) deleted\./u);
+		expect(loaded.migrated?.join(" ")).toMatch(
+			/gate=1 \(lane-left:\) deleted\./u,
+		);
 		expect(loaded.store.gates()).toEqual([]);
 		expect(loaded.store.file.edges).toEqual([]);
 		expect(
@@ -89,7 +95,7 @@ describe("the task store on disk", () => {
 			],
 		);
 		store.complete(done.id, undefined, 2);
-		store.drop([dropped.id]);
+		store.drop([dropped.id], 2);
 		expect(store.standings()).toEqual([row(open.id, "ci_failing", 1)]);
 		store.flush();
 		expect(TaskStore.load(dir).store.standings()).toEqual([
@@ -117,10 +123,33 @@ describe("the task store on disk", () => {
 		];
 		writeFileSync(join(dir, "orchestrator-tasks.json"), JSON.stringify(file));
 		const loaded = TaskStore.load(dir);
-		expect(loaded.migrated).toContain(
+		expect(loaded.migrated?.join(" ")).toContain(
 			'a stored row of the ledger does not read and was left out: {"subject":"task 1","kind":"mystery"',
 		);
 		expect(loaded.store.standings()).toEqual([]);
+		expect(TaskStore.load(dir).migrated).toBeUndefined();
+	});
+
+	it("drops what only a conversion wrote from a file of this version, saying so, with the file as read copied aside", () => {
+		const dir = folder();
+		const { store } = TaskStore.load(dir);
+		store.createTask({ title: "A" }, 1);
+		store.flush();
+		const path = join(dir, "orchestrator-tasks.json");
+		const file = JSON.parse(readFileSync(path, "utf8")) as Record<
+			string,
+			unknown
+		>;
+		const before = JSON.stringify({ ...file, linkChecks: [] });
+		writeFileSync(path, before);
+		const loaded = TaskStore.load(dir);
+		expect(loaded.migrated).toEqual([
+			"an empty list of link checks (linkChecks) was dropped: nothing waits on GitHub apart from the pull-request sync.",
+		]);
+		expect(readFileSync(`${path}.v8.migrated`, "utf8")).toBe(before);
+		expect(JSON.parse(readFileSync(path, "utf8"))).not.toHaveProperty(
+			"linkChecks",
+		);
 		expect(TaskStore.load(dir).migrated).toBeUndefined();
 	});
 
@@ -189,11 +218,11 @@ describe("the task store on disk", () => {
 		});
 		const { store, refused, migrated } = TaskStore.load(dir);
 		expect(refused).toBeUndefined();
-		expect(migrated).toContain("version 7");
-		expect(migrated).toContain(
+		expect(migrated?.join(" ")).toContain("version 8");
+		expect(migrated?.join(" ")).toContain(
 			'a stored row of the ledger does not read and was left out: {"subject":"task 1","text":"鍵がない"',
 		);
-		expect(migrated).toContain(
+		expect(migrated?.join(" ")).toContain(
 			'a stored row of the ledger does not read and was left out: {"subject":"task 1","kind":"mystery"',
 		);
 		expect(store.standings()).toEqual([
@@ -322,14 +351,15 @@ describe("the task store on disk", () => {
 		});
 		const { store, refused, migrated } = TaskStore.load(dir);
 		expect(refused).toBeUndefined();
-		expect(migrated).toContain("converted to version 7");
+		expect(migrated?.join(" ")).toContain("converted to version 8");
 		// Version 7: one store. The member's report keeps the task, under its
 		// number; what DevHub had on the board about the task (a notice
 		// turned to the person, a card it could not read, a CLI's permission
 		// prompt, a forwarded question) goes on about no task, its
 		// condition naming the task, under its number; the cards about no
 		// task are an escalation of their own. No usable profile is the
-		// fork pool's to say again; the closed one goes.
+		// fork pool's to say again; the closed one goes. Version 8: each
+		// open one about no task is on a tracking task of its own.
 		expect(store.escalations().map((one) => one.id)).toEqual([
 			6, 7, 8, 10, 11, 12,
 		]);
@@ -339,7 +369,17 @@ describe("the task store on disk", () => {
 			kind: "observed",
 			condition: { subject: "devhub", kind: "github_unread", marks: "cards" },
 		});
-		expect(by.get(7)).not.toHaveProperty("taskId");
+		const tracking = (id: number) => {
+			const task = store.task(by.get(id)!.taskId);
+			return task?.tracking === true ? task.id : undefined;
+		};
+		expect(tracking(7)).toBe(3);
+		expect(store.task(3)?.title).toBe(
+			"タスクがリンクする 1 枚のカードを GitHub から読めていない を追跡",
+		);
+		expect(migrated?.join(" ")).toContain(
+			"!7 「タスクがリンクする 1 枚のカードを GitHub から読めていない」 was open about no task: it is on its tracking task %3",
+		);
 		expect(by.get(10)).toMatchObject({
 			taskId: 1,
 			origin: "member",
@@ -347,19 +387,16 @@ describe("the task store on disk", () => {
 		});
 		expect(by.get(10)).not.toHaveProperty("condition");
 		expect(
-			[6, 8, 11, 12].map((id) => [by.get(id)?.taskId, by.get(id)?.condition]),
+			[6, 8, 11, 12].map((id) => [tracking(id), by.get(id)?.condition]),
 		).toEqual([
-			[undefined, { subject: "task 1", kind: "stalled", marks: "f" }],
+			[2, { subject: "task 1", kind: "stalled", marks: "f" }],
+			[4, { subject: "task 1", kind: "devhub_bug", marks: "card-read %1" }],
 			[
-				undefined,
-				{ subject: "task 1", kind: "devhub_bug", marks: "card-read %1" },
-			],
-			[
-				undefined,
+				5,
 				{ subject: "task 1", kind: "permission", marks: "agent=w1 request=r1" },
 			],
 			[
-				undefined,
+				6,
 				{
 					subject: "task 1",
 					kind: "question",
@@ -367,7 +404,7 @@ describe("the task store on disk", () => {
 				},
 			],
 		]);
-		expect(migrated).toContain(
+		expect(migrated?.join(" ")).toContain(
 			"DevHub's !6 goes on about no task beside !10 (one shown per task)",
 		);
 		// The ledger keeps the rows the leader is told of, off the board.
@@ -438,8 +475,8 @@ describe("the task store on disk", () => {
 			}),
 		);
 		const { store, migrated } = TaskStore.load(dir, undefined, 50);
-		expect(migrated).toContain("converted to version 7");
-		expect(store.file.version).toBe(7);
+		expect(migrated?.join(" ")).toContain("converted to version 8");
+		expect(store.file.version).toBe(8);
 		expect(store.file).not.toHaveProperty("gateNotices");
 		expect(store.file).not.toHaveProperty("linkNotices");
 		expect(store.standings()).toEqual([
@@ -546,7 +583,7 @@ describe("the task store on disk", () => {
 			"orchestrator-priorities.json": { version: 1, priorities: {} },
 		});
 		const { store, migrated } = TaskStore.load(dir, undefined, 5);
-		expect(migrated).toMatch(
+		expect(migrated?.join(" ")).toMatch(
 			/converted to 1 tasks \(1 open\) and 1 escalations/u,
 		);
 		expect(store.task(1)).toMatchObject({ title: "移行" });
@@ -619,8 +656,10 @@ describe("the task store on disk", () => {
 			expect(refused).toContain("converted again at the next start");
 			// What the conversion did is said all the same; the copy aside
 			// is said as what precedes the write, not as done.
-			expect(migrated).toContain("version 7");
-			expect(migrated).toContain("before the converted one is written");
+			expect(migrated?.join(" ")).toContain("version 8");
+			expect(migrated?.join(" ")).toContain(
+				"before the converted one is written",
+			);
 			expect(readFileSync(path, "utf8")).toBe(before);
 			// The session runs on what was read, a done task's rows gone.
 			expect(store.standings()).toEqual([
@@ -637,14 +676,14 @@ describe("the task store on disk", () => {
 			store.setPinned(1, true);
 			store.flush();
 			expect(readFileSync(aside, "utf8")).toBe(before);
-			expect(JSON.parse(readFileSync(path, "utf8")).version).toBe(7);
+			expect(JSON.parse(readFileSync(path, "utf8")).version).toBe(8);
 			writeFileSync(path, before);
 		}
 		rmSync(aside, { force: true });
 		const next = TaskStore.load(dir);
 		expect(next.refused).toBeUndefined();
-		expect(next.migrated).toContain("version 7");
-		expect(JSON.parse(readFileSync(path, "utf8")).version).toBe(7);
+		expect(next.migrated?.join(" ")).toContain("version 8");
+		expect(JSON.parse(readFileSync(path, "utf8")).version).toBe(8);
 		expect(readFileSync(aside, "utf8")).toBe(before);
 	});
 
@@ -709,8 +748,8 @@ describe("the task store on disk", () => {
 			}),
 		);
 		const { store, migrated } = TaskStore.load(dir, undefined, 10);
-		expect(migrated).toMatch(
-			/converted to the plan and the ledger \(version 7\): no stored status, 1 gates and 2 edges/u,
+		expect(migrated?.join(" ")).toMatch(
+			/converted to the plan and the ledger \(version 8\): no stored status, 1 gates and 2 edges/u,
 		);
 		expect(existsSync(`${path}.v1.migrated`)).toBe(true);
 		expect(store.standings()).toEqual([
@@ -731,7 +770,7 @@ describe("the task store on disk", () => {
 				given: 1,
 			},
 		]);
-		expect(JSON.parse(readFileSync(path, "utf8")).version).toBe(7);
+		expect(JSON.parse(readFileSync(path, "utf8")).version).toBe(8);
 		expect(store.file.edges).toEqual([
 			{ from: "t1", to: "t2" },
 			{ from: "g1", to: "t2" },
@@ -862,10 +901,14 @@ describe("version 6 to 7: one store of escalations (the simulated-use fixture's 
 	it("converts once: every shape under its number on one board, DevHub's beside the task's shown one about no task, the old file copied aside; strict thereafter", () => {
 		const dir = folder({ [TASKS_FILE]: v6() });
 		const { store, migrated } = TaskStore.load(dir);
-		expect(migrated).toContain("converted to version 7");
+		expect(migrated?.join(" ")).toContain("converted to version 8");
 		expect(existsSync(join(dir, `${TASKS_FILE}.v6.migrated`))).toBe(true);
 		const by = new Map(store.escalations().map((one) => [one.id, one]));
-		expect([...by.keys()].sort((a, b) => a - b)).toEqual([1, 3, 4, 5, 7]);
+		// Version 8: the closed one about no task (!3) goes, said.
+		expect([...by.keys()].sort((a, b) => a - b)).toEqual([1, 4, 5, 7]);
+		expect(migrated?.join(" ")).toContain(
+			"!3 「カードを読めない」 was closed and about no task: dropped",
+		);
 		// The member's keeps task 1's slot; the prompt goes on about no
 		// task, under its number, its condition naming task 1.
 		expect(by.get(1)).toMatchObject({ origin: "member", taskId: 1 });
@@ -879,23 +922,29 @@ describe("version 6 to 7: one store of escalations (the simulated-use fixture's 
 				marks: `agent=${WORKER} request=r1`,
 			},
 		});
-		expect(by.get(4)).not.toHaveProperty("taskId");
-		expect(migrated).toContain("DevHub's !4 goes on about no task beside !1");
-		// DevHub's past alarm: a withdrawn escalation, its number kept.
-		expect(by.get(3)).toMatchObject({
-			origin: "devhub",
-			kind: "observed",
-			condition: { kind: "github_unread", marks: "cards" },
-			withdrawn: { at: 2 },
+		expect(store.task(by.get(4)!.taskId)).toMatchObject({
+			id: 3,
+			tracking: true,
+			title: "権限の確認: W を追跡",
 		});
-		// No usable profile: DevHub's devhub_bug about no task, with 「リトライ」.
+		expect(migrated?.join(" ")).toContain(
+			"DevHub's !4 goes on about no task beside !1",
+		);
+		expect(migrated?.join(" ")).toContain(
+			"!4 「権限の確認: W」 was open about no task: it is on its tracking task %3",
+		);
+		// No usable profile: DevHub's devhub_bug on its tracking task, with 「リトライ」.
 		expect(by.get(5)).toMatchObject({
 			origin: "devhub",
 			kind: "devhub_bug",
 			condition: { subject: "devhub", kind: "no_profile" },
 			question: { options: ["リトライ"] },
 		});
-		expect(by.get(5)).not.toHaveProperty("taskId");
+		expect(store.task(by.get(5)!.taskId)).toMatchObject({
+			id: 4,
+			tracking: true,
+			title: "DevHub の不具合: 使えるプロファイルがない を追跡",
+		});
 		// The notice turned to the person: DevHub's devhub_bug on task 2; the
 		// notice stays the leader's row.
 		expect(by.get(7)).toMatchObject({
@@ -919,7 +968,7 @@ describe("version 6 to 7: one store of escalations (the simulated-use fixture's 
 		const again = TaskStore.load(dir);
 		expect(again.migrated).toBeUndefined();
 		expect(again.store.escalations()).toEqual(store.escalations());
-		// A version 7 file with a version 6 field is refused, saying so.
+		// A version 8 file with a version 6 field is refused, saying so.
 		const raw = JSON.parse(
 			readFileSync(join(dir, TASKS_FILE), "utf8"),
 		) as Record<string, unknown>;
@@ -973,9 +1022,214 @@ describe("version 6 to 7: one store of escalations (the simulated-use fixture's 
 		expect(by.get(5)?.question.markdown).toContain(
 			"GitHub から読めていなかった",
 		);
-		expect(migrated).toContain(
+		expect(migrated?.join(" ")).toContain(
 			'the board\'s "devhub_bug" row (!6) did not make an escalation and was left out',
 		);
+	});
+});
+
+describe('every escalation is on a task (docs/orchestrator.md, "Tracking tasks")', () => {
+	const unread = (marks: string, taskId?: number) => ({
+		...(taskId === undefined ? {} : { taskId }),
+		condition: { subject: "devhub", kind: "github_unread", marks },
+		title: `未読 ${marks}`,
+		markdown: "カードを読めていない",
+	});
+
+	it("puts DevHub's raise that names no task on a tracking task of its own, one per escalation, with no made-up deadline", () => {
+		const store = TaskStore.inMemory();
+		const a = store.raiseByDevhub(unread("a"), 1);
+		const b = store.raiseByDevhub(unread("b"), 1);
+		expect(a.kind).toBe("raised");
+		expect(b.kind).toBe("raised");
+		const [first, second] = [a, b].map((one) =>
+			store.requireTask(one.escalation.taskId),
+		);
+		expect(first).toMatchObject({ tracking: true, title: "未読 a を追跡" });
+		expect(second).toMatchObject({ tracking: true, title: "未読 b を追跡" });
+		expect(first!.id).not.toBe(second!.id);
+		// A deadline only when one is given: DevHub never invents one.
+		expect(first!.deadline).toBeUndefined();
+		// A DevHub bug's tracking task says so.
+		const bug = store.raiseByDevhub(
+			{
+				condition: { subject: "devhub", kind: "devhub_bug", marks: "x" },
+				title: "DevHub の不具合: 壊れた",
+				markdown: "壊れた",
+			},
+			1,
+		);
+		expect(store.requireTask(bug.escalation.taskId).title).toBe(
+			"DevHub の不具合: 壊れた を追跡",
+		);
+	});
+
+	it("puts it on its task while the slot is free, else on a tracking task, its condition still naming the task", () => {
+		const store = TaskStore.inMemory();
+		const task = store.createTask({ title: "A" }, 1);
+		const on = store.raiseByDevhub(unread("a", task.id), 2);
+		expect(on.escalation.taskId).toBe(task.id);
+		const beside = store.raiseByDevhub(unread("b", task.id), 2);
+		expect(beside.escalation.taskId).not.toBe(task.id);
+		expect(store.requireTask(beside.escalation.taskId).tracking).toBe(true);
+		// Moved off its task (its member runs): onto a tracking task, its
+		// number kept.
+		const moved = store.toTracking(on.escalation.id, 3);
+		expect(moved.id).toBe(on.escalation.id);
+		expect(store.requireTask(moved.taskId).tracking).toBe(true);
+		expect(store.escalationsOf(task.id)).toEqual([]);
+	});
+
+	it("withdraws a task's open escalations and its draft with it when it is done or dropped", () => {
+		const store = TaskStore.inMemory();
+		const done = store.createTask({ title: "done" }, 1);
+		const dropped = store.createTask({ title: "dropped" }, 1);
+		const shown = store.raiseByDevhub(unread("a", done.id), 2).escalation;
+		const draft = store.raise(
+			{
+				taskId: dropped.id,
+				title: "q",
+				markdown: "b",
+				origin: "leader",
+				kind: "proceed",
+				recommendation: { text: "r", reversible: true },
+			},
+			2,
+		);
+		store.complete(done.id, undefined, 3);
+		store.drop([dropped.id], 4);
+		expect(store.escalation(shown.id)?.withdrawn).toEqual({
+			at: 3,
+			note: TASK_CLOSED_NOTE,
+		});
+		expect(store.escalation(draft.id)?.withdrawn).toEqual({
+			at: 4,
+			note: TASK_CLOSED_NOTE,
+		});
+		expect(
+			store.escalations().filter((one) => one.withdrawn === undefined),
+		).toEqual([]);
+	});
+
+	it("never stores one on no task: a DevHub bug, thrown, the store unchanged", () => {
+		const task = {
+			id: 1,
+			title: "A",
+			rev: 1,
+			premiseRev: 1,
+			pulls: [],
+			agents: [],
+			createdAt: 0,
+			updatedAt: 0,
+		};
+		const one = {
+			id: 1,
+			title: "タスクなし",
+			question: { markdown: "x", at: 0 },
+			links: [],
+			createdAt: 0,
+			origin: "devhub",
+			kind: "observed",
+		};
+		expect(() =>
+			TaskStore.inMemory({
+				...EMPTY_TASKS,
+				nextTask: 2,
+				nextEscalation: 2,
+				tasks: [task],
+				escalations: [one as unknown as Escalation],
+			}).createTask({ title: "B" }, 1),
+		).toThrow(/^DevHub bug: escalation !1 is on no task/u);
+	});
+
+	it("converts a version-7 file once: an open one about no task gets a tracking task, a closed one goes, one open on a task gone is withdrawn, each said", () => {
+		const dir = folder();
+		const { store } = TaskStore.load(dir);
+		const open = store.createTask({ title: "open" }, 1);
+		store.raise(
+			{
+				taskId: open.id,
+				title: "q",
+				markdown: "b",
+				origin: "leader",
+				kind: "proceed",
+				recommendation: { text: "r", reversible: true },
+			},
+			2,
+		);
+		store.flush();
+		const path = join(dir, TASKS_FILE);
+		const file = JSON.parse(readFileSync(path, "utf8")) as Record<
+			string,
+			unknown
+		>;
+		const base = (file["escalations"] as Record<string, unknown>[])[0]!;
+		const { taskId: _taskId, draft: _draft, ...untasked } = base;
+		void _taskId;
+		void _draft;
+		const answer = { markdown: "はい", at: 5 };
+		file["version"] = 7;
+		file["nextEscalation"] = 5;
+		file["escalations"] = [
+			{ ...base, answer, draft: undefined },
+			{
+				...untasked,
+				id: 2,
+				title: "DevHub の不具合: 壊れた",
+				kind: "devhub_bug",
+				origin: "devhub",
+				recommendation: undefined,
+				question: { markdown: "x", at: 2, options: ["リトライ"] },
+				condition: { subject: "devhub", kind: "devhub_bug", marks: "x" },
+			},
+			{ ...untasked, id: 3, title: "閉じた", answer },
+			{ ...untasked, id: 4, title: "消えたタスク", taskId: 99 },
+		];
+		// The leader's answer names the one about no task: named on its
+		// tracking task now.
+		(file["tasks"] as Record<string, unknown>[])[0]!["escalationAnswers"] = [
+			{
+				escalation: 1,
+				at: 5,
+				title: "q",
+				answers: [{ text: "はい" }],
+				others: [
+					{ id: 2, title: "DevHub の不具合: 壊れた" },
+					{ id: 3, title: "閉じた" },
+				],
+			},
+		];
+		writeFileSync(path, JSON.stringify(file));
+		const loaded = TaskStore.load(dir, undefined, 10);
+		expect(loaded.refused).toBeUndefined();
+		const now = loaded.store;
+		expect(now.file.version).toBe(8);
+		const tracked = now.escalation(2)!;
+		expect(now.requireTask(tracked.taskId)).toMatchObject({
+			tracking: true,
+			title: "DevHub の不具合: 壊れた を追跡",
+		});
+		expect(now.escalation(3)).toBeUndefined();
+		expect(now.escalation(4)?.withdrawn).toEqual({
+			at: 10,
+			note: TASK_CLOSED_NOTE,
+		});
+		expect(now.requireTask(open.id).escalationAnswers?.[0]?.others).toEqual([
+			{ id: 2, taskId: tracked.taskId, title: "DevHub の不具合: 壊れた" },
+		]);
+		const said = loaded.migrated?.join(" ") ?? "";
+		expect(said).toContain(
+			`!2 「DevHub の不具合: 壊れた」 was open about no task: it is on its tracking task %${String(tracked.taskId)}`,
+		);
+		expect(said).toContain(
+			"!3 「閉じた」 was closed and about no task: dropped",
+		);
+		expect(said).toContain(
+			"!4 「消えたタスク」 was open on %99, which is not open: withdrawn with it.",
+		);
+		expect(said).toContain("named !3, about no task and dropped");
+		expect(existsSync(`${path}.v7.migrated`)).toBe(true);
+		expect(TaskStore.load(dir).migrated).toBeUndefined();
 	});
 });
 
@@ -1276,7 +1530,7 @@ describe("one controlling Issue per task, once (version 5 to 6)", () => {
 		const dir = folder();
 		oldFile(dir, { links: [I1, I2] });
 		const loaded = TaskStore.load(dir, undefined, 5);
-		expect(loaded.migrated).toMatch(
+		expect(loaded.migrated?.join(" ")).toMatch(
 			/a task has one controlling Issue and its pull requests now: 1 task\(s\) converted \(%1 split into %1, %2\)/u,
 		);
 		expect(loaded.store.tasks().map((one) => [one.issue, one.pulls])).toEqual([
@@ -1297,7 +1551,7 @@ describe("one controlling Issue per task, once (version 5 to 6)", () => {
 		]);
 	});
 
-	it("drops other links and labels, and keeps the pull requests waiting for GitHub across a restart", () => {
+	it("drops other links and labels, and keeps the pull requests under the task's Issue across a restart", () => {
 		const dir = folder();
 		oldFile(dir, {
 			links: [I1, P1, "https://example.com/spec", "devhub:task/3"],
@@ -1310,7 +1564,11 @@ describe("one controlling Issue per task, once (version 5 to 6)", () => {
 		expect(loaded.store.task(1)).not.toHaveProperty("linkLabels");
 		expect(loaded.store.task(1)).not.toHaveProperty("relations");
 		const again = TaskStore.load(dir, undefined, 6);
-		expect(again.store.linkChecks()).toEqual([{ task: 1, pulls: [P1] }]);
+		// Settled against GitHub by the pull-request sync, as any task's:
+		// nothing waits apart, and nothing is converted again.
+		expect(again.migrated).toBeUndefined();
+		expect(again.store.task(1)).toMatchObject({ issue: I1, pulls: [P1] });
+		expect(again.store.file).not.toHaveProperty("linkChecks");
 		expect(
 			(again.store.file.standings ?? [])
 				.filter((one) => one.kind === "links_changed")
@@ -1321,26 +1579,109 @@ describe("one controlling Issue per task, once (version 5 to 6)", () => {
 		]);
 	});
 
-	it("holds a PR-only task's pull requests off the task until GitHub says its Issue", () => {
+	it("starts a PR-only task with no pull request, a line of the log for it", () => {
 		const dir = folder();
 		oldFile(dir, { links: [P1] });
-		const { store } = TaskStore.load(dir, undefined, 5);
+		const { store, migrated } = TaskStore.load(dir, undefined, 5);
 		expect(store.task(1)).toMatchObject({ pulls: [] });
 		expect(store.task(1)?.issue).toBeUndefined();
-		expect(store.linkChecks()).toEqual([{ task: 1, pulls: [P1] }]);
-		store.settleLinkCheck(
-			store.linkChecks()[0]!,
-			{ issue: I1, pulls: [P1] },
-			"- line",
-			7,
+		expect(store.file).not.toHaveProperty("linkChecks");
+		expect(migrated?.join(" ")).toContain(
+			`%1's pull request ${P1} was dropped: the task has no Issue, and which Issue the pull request closes cannot be read without GitHub; the task starts with no pull requests.`,
 		);
-		expect(store.task(1)).toMatchObject({ issue: I1, pulls: [P1] });
-		expect(store.linkChecks()).toEqual([]);
+	});
+});
+
+describe("what only a conversion wrote, in a file of this version", () => {
+	const I1 = "https://github.com/acme/app/issues/1";
+	const P1 = "https://github.com/acme/app/pull/10";
+	const P2 = "https://github.com/acme/app/pull/20";
+
+	/** A file of this version with two tasks, patched by `patch`. */
+	function current(dir: string, patch: (raw: Record<string, unknown>) => void) {
+		const { store } = TaskStore.load(dir);
+		store.createTask({ title: "A", issue: I1 }, 1);
+		store.createTask({ title: "B" }, 1);
+		store.flush();
+		const path = join(dir, TASKS_FILE);
+		const raw = JSON.parse(readFileSync(path, "utf8")) as Record<
+			string,
+			unknown
+		>;
+		patch(raw);
+		writeFileSync(path, JSON.stringify(raw));
+	}
+
+	it("drops stored link checks, each said: a task with an Issue keeps its pull requests, one without starts with none", () => {
+		const dir = folder();
+		current(dir, (raw) => {
+			const tasks = raw["tasks"] as Record<string, unknown>[];
+			tasks[0] = { ...tasks[0], pulls: [P1] };
+			raw["linkChecks"] = [
+				{ task: 1, pulls: [P1] },
+				{ task: 2, pulls: [P2] },
+			];
+		});
+		const loaded = TaskStore.load(dir, undefined, 5);
+		expect(loaded.refused).toBeUndefined();
+		expect(loaded.migrated).toEqual([
+			"%1's link check was dropped: its pull requests stay under its Issue and are settled against GitHub by the pull-request sync.",
+			`%2's pull request ${P2}, waiting on a link check, was dropped: the task has no Issue, and which Issue the pull request closes is no longer read from GitHub for a conversion; the task starts with no pull requests.`,
+		]);
+		expect(loaded.store.task(1)).toMatchObject({ issue: I1, pulls: [P1] });
+		expect(loaded.store.task(2)).toMatchObject({ pulls: [] });
+		// The main leader, told the result would follow, is told it.
 		expect(
-			(store.file.standings ?? [])
+			(loaded.store.file.standings ?? [])
 				.filter((one) => one.kind === "links_changed")
-				.map((one) => one.text)
-				.at(-1),
-		).toBe("- line");
+				.map((one) => one.text),
+		).toEqual([
+			"- %2「B」: PR acme/app#20 を外した: PR が閉じる Issue は変換のために GitHub から読まなくなった。このタスクは Issue なし",
+		]);
+		// Written: never again.
+		const again = TaskStore.load(dir, undefined, 6);
+		expect(again.migrated).toBeUndefined();
+		expect(
+			JSON.parse(readFileSync(join(dir, TASKS_FILE), "utf8")),
+		).not.toHaveProperty("linkChecks");
+	});
+
+	it("says a gate made from a wait in its note, and drops the mark", () => {
+		const dir = folder();
+		current(dir, (raw) => {
+			raw["gates"] = [
+				{
+					id: 1,
+					conditions: [{ kind: "external", what: "Bob から" }],
+					by: { kind: "party", name: "unknown" },
+					note: "Bob から",
+					createdAt: 1,
+					migrated: true,
+				},
+				{
+					id: 2,
+					conditions: [{ kind: "time", at: 99 }],
+					by: { kind: "clock" },
+					createdAt: 1,
+					migrated: true,
+				},
+			];
+			raw["nextGate"] = 3;
+			raw["edges"] = [
+				{ from: "g1", to: "t2" },
+				{ from: "g2", to: "t2" },
+			];
+		});
+		const loaded = TaskStore.load(dir, undefined, 5);
+		expect(loaded.migrated).toEqual([
+			'gate=1\'s mark "made from a wait" was dropped: its note says the satisfier was a guess now.',
+			'gate=2\'s mark "made from a wait" was dropped: its satisfier (not a party) was not a guess.',
+		]);
+		expect(loaded.store.gate(1)?.note).toBe(
+			`Bob から ${GUESSED_SATISFIER_NOTE}`,
+		);
+		expect(loaded.store.gate(2)?.note).toBeUndefined();
+		expect(loaded.store.gate(1)).not.toHaveProperty("migrated");
+		expect(TaskStore.load(dir, undefined, 6).migrated).toBeUndefined();
 	});
 });

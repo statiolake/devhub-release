@@ -21,7 +21,7 @@
 import { electron } from "../electron.js";
 import { pageIpc } from "../pageIpc.js";
 import { supervisePage } from "./pageRecovery.js";
-import { isQuitting } from "./shellWindow.js";
+import { isQuitting } from "./lifecycle.js";
 import { WINDOW_TITLES } from "../../ipc/windowTitles.js";
 import {
 	formatBytes,

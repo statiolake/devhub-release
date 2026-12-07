@@ -29,6 +29,9 @@ import {
 } from "./hostCommand.js";
 import { HostLink } from "./hostLink.js";
 import { resumeOff } from "./limitResumeTestKit.js";
+import { withProjectTrust } from "../folderTrust.js";
+import { codexStructuredArgs, resumeArgs, withSession } from "./resume.js";
+import { readFileSync } from "node:fs";
 
 /** The gitignored scratch root; never the OS temp directory. */
 const SCRATCH_ROOT = fileURLToPath(
@@ -77,8 +80,8 @@ const settled = (transcript: Transcript) =>
 
 const profile = {
 	kind: "codex",
-	command: "/bin/sh",
-	args: [FAKE_APP_SERVER],
+	command: FAKE_APP_SERVER,
+	args: [],
 	env: new Map<string, string>(),
 } as const;
 
@@ -182,5 +185,74 @@ describe("a Codex thread closed in one GUI Agent and reopened in another", () =>
 		const reopened = c.conversation.reading().transcript;
 		expect(reopened.state).toEqual({ phase: "ready", turn: "none" });
 		expect(reopened.session.sessionId).toBe(SECOND);
+	}, 30_000);
+});
+
+describe("a resumed Codex GUI Agent's launch", () => {
+	// The report: "The codex of “…” exited with code 1: Error: stdin is not a
+	// terminal". A resumed launch's argv ends with `resume <thread>`
+	// (`withSession`), and the launch put the project's trust after it
+	// (`withProjectTrust`), so the thread was no longer last, stayed in the
+	// argv, and `codex resume <thread> -c projects=… app-server` was Codex's
+	// terminal UI on the host's pipe.
+	it("runs app-server on the thread, not the terminal UI, with the project's trust after the thread", async () => {
+		mkdirSync(SCRATCH_ROOT, { recursive: true });
+		const home = mkdtempSync(join(SCRATCH_ROOT, "devhub-codex-resume-"));
+		scratch.push(home);
+		const resumed = {
+			...profile,
+			args: withSession("codex", profile.args, resumeArgs("codex", FIRST)),
+		};
+		// As the launch composes it (`agentWiring`'s GUI launch).
+		const trusted = withProjectTrust(resumed, {
+			servers: [],
+			leftOut: [],
+			projectRoot: CWD,
+		});
+		const directory = agentStateDirectory(
+			home,
+			"0123456789ab",
+			"00000000-0000-4000-8000-0000000000f4",
+		);
+		mkdirSync(directory, { recursive: true });
+		const command = hostSessionCommand(
+			directory,
+			guiAgentCli(trusted, { env: {} }),
+		);
+		spawnHostGroup(command.file, command.args, {
+			env: {
+				...process.env,
+				FAKE_CODEX_LOCKS: join(home, "locks"),
+				FAKE_CODEX_HANDSHAKE: HANDSHAKE,
+			},
+		});
+		const conversation = new AgentConversation(
+			hostOn(new HostLink(new LocalRuntime(), directory), (session) =>
+				guiAgentCli(trusted, { env: {} }, session),
+			),
+			new CodexAdapter({
+				clientVersion: "0.1.0",
+				cwd: CWD,
+				resumeThreadId: codexStructuredArgs(resumed.args).resumeThreadId,
+			}),
+			() => undefined,
+			resumeOff(),
+		);
+		conversations.push(conversation);
+		conversation.start();
+		// The TUI's exit is the host's end: wait for that too, to say why.
+		for (let tries = 0; tries < 200; tries += 1) {
+			const reading = conversation.reading();
+			if (settled(reading.transcript) || reading.lost !== undefined) break;
+			await new Promise((resolve) => setTimeout(resolve, 25));
+		}
+		expect(readFileSync(join(directory, "err"), "utf8")).not.toMatch(
+			/stdin is not a terminal/u,
+		);
+		expect(conversation.reading().transcript.state).toEqual({
+			phase: "ready",
+			turn: "none",
+		});
+		expect(conversation.reading().transcript.session.sessionId).toBe(FIRST);
 	}, 30_000);
 });

@@ -69,8 +69,10 @@ export interface BufferEntry {
    * `list`: a buffer of no file whose text is made with it (`ListContent`),
    * read-only, shown by its title. `page`: an extension's page
    * (`PageContent`), read-only, drawn by its `ui` part, not by Monaco.
+   * `preview`: the Markdown preview (`docs/editor.md` "Markdown preview"),
+   * read-only, drawn by the page from the Markdown buffer it follows.
    */
-  readonly kind: "file" | "untitled" | "page" | "list";
+  readonly kind: "file" | "untitled" | "page" | "list" | "preview";
   /**
    * A file's absolute path, normalised (`normalisePath`): on the
    * Workspace's machine, or in its container with `on`.
@@ -371,6 +373,9 @@ export function cursorsFor(
 /** The name Vim gives a buffer without a file. */
 export const NO_NAME = "[No Name]";
 
+/** The Markdown preview's name (`:ls`, its tab and window title). */
+export const PREVIEW_NAME = "Markdown Preview";
+
 /** `path` absolute (relative ones are from `root`), with `.` `..` and doubled `/` gone. */
 export function normalisePath(root: string, path: string): string {
   const full = path.startsWith("/") ? path : `${root}/${path}`;
@@ -409,6 +414,7 @@ export function machinePath(
 export function bufferName(session: Session, entry: BufferEntry): string {
   if (entry.list !== undefined) return entry.list.title;
   if (entry.page !== undefined) return entry.page.title;
+  if (entry.kind === "preview") return PREVIEW_NAME;
   if (entry.path === undefined) return NO_NAME;
   if (entry.on === "toolchain") return `${CONTAINER_PREFIX}${entry.path}`;
   const root = normalisePath("/", session.root);

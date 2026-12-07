@@ -82,6 +82,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -89,6 +90,7 @@ import { score } from "../../../model/fuzzy";
 import { isImeComposing } from "../../accessibility/ime";
 import { useInitialFocus } from "../../picker/initialFocus";
 import { PickerHeader, PickerRowText, PickerSearchGlyph } from "./PickerParts";
+import type { PopoverAnchorWire } from "../../../ipc/contract";
 
 /** One row: what is drawn, and what the query is matched against. */
 export interface PickerItem {
@@ -284,6 +286,14 @@ export interface PickerProps {
   readonly onActiveChange?: (item: PickerItem | undefined) => void;
   /** Drawn beside the list: something about the row the person is on. */
   readonly aside?: ReactNode;
+  /**
+   * The control this list drops from, in the page's coordinates: the picker
+   * is then a popover under it, its arrow pointing at the control's middle,
+   * rather than a sheet from the top of the window. Everything else is the
+   * same control — the field, the keys, a click outside closing it — so a
+   * list that drops from a button answers as every other list does.
+   */
+  readonly anchor?: PopoverAnchorWire;
 }
 
 /** What a confirmation's safe row says. */
@@ -328,6 +338,7 @@ export function Picker({
   toolbar,
   onActiveChange,
   aside,
+  anchor,
 }: PickerProps) {
   const [query, setQuery] = useState(initialQuery);
   const [active, setActive] = useState(0);
@@ -661,8 +672,19 @@ export function Picker({
 
   return createPortal(
     <div
-      className="mac-scrim mac"
+      className={`mac-scrim mac${anchor === undefined ? "" : " is-popover"}`}
       role="presentation"
+      // Where the anchor is, for the stylesheet to lay the popover and its
+      // arrow by (`.picker.is-popover` in `macos.css`): its middle and its
+      // foot.
+      style={
+        anchor === undefined
+          ? undefined
+          : ({
+              "--anchor-x": `${String(anchor.x + anchor.width / 2)}px`,
+              "--anchor-bottom": `${String(anchor.y + anchor.height)}px`,
+            } as CSSProperties)
+      }
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onCancel();
       }}
@@ -671,7 +693,7 @@ export function Picker({
         // A confirmation's answers are the question: when the sheet is too
         // short for everything, its words give way (they scroll) and its
         // rows never do. See `.picker.is-confirmation` in `macos.css`.
-        className={`mac-sheet picker${cancelRow === undefined ? "" : " is-confirmation"}`}
+        className={`mac-sheet picker${cancelRow === undefined ? "" : " is-confirmation"}${anchor === undefined ? "" : " is-popover"}`}
         role="dialog"
         aria-modal="true"
         // Named by the heading that is now on screen rather than by a label
@@ -841,6 +863,11 @@ export function Picker({
           </footer>
         ) : null}
       </section>
+      {/* After the popover, so it is drawn over its edge: the two read as
+          one shape, a bubble pointing at what it dropped from. */}
+      {anchor === undefined ? null : (
+        <span className="picker-popover-arrow" aria-hidden="true" />
+      )}
     </div>,
     document.body,
   );

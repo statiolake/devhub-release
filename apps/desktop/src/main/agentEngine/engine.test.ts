@@ -15,6 +15,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ConversationEvent } from "../../model/conversation.js";
 import type { AgentId } from "../../model/domain.js";
 import type { ConversationHost } from "../agent/conversation/conversation.js";
+import type { HeldRecord } from "../agent/conversation/heldMessages.js";
 import { CACHE_KEEP_OFF } from "../agent/conversation/cacheKeeper.js";
 import { ConversationRefused } from "../agent/conversation/failures.js";
 import {
@@ -333,6 +334,8 @@ function wired(now: () => number = Date.now) {
 		return host;
 	};
 	const records: unknown[] = [];
+	/** The held messages main keeps (`keep-held`), handed to each open. */
+	let held: readonly HeldRecord[] = [];
 	const open = () => {
 		const conversation = client.open(
 			AGENT,
@@ -355,13 +358,17 @@ function wired(now: () => number = Date.now) {
 				}),
 				record: () => undefined,
 				setRecord: (record) => records.push(record),
+				held: () => held,
+				keepHeld: (kept) => {
+					held = kept;
+				},
 				instructions: () => undefined,
 			},
 		);
 		conversation.start();
 		return conversation;
 	};
-	return { client, engines, hosts, logged, open };
+	return { client, engines, hosts, logged, open, held: () => held };
 }
 
 describe("a conversation in the engine", () => {
@@ -564,6 +571,25 @@ describe("an engine that ends", () => {
 		expect(transcript.session.sessionId).toBe(
 			"00000000-0000-4000-8000-000000000001",
 		);
+	});
+
+	it("has main keep the held messages, and holds them again when it is started again", async () => {
+		const { engines, open, held } = wired();
+		const conversation = open();
+		await settle();
+		await conversation.submit("Run pwd with Bash", []);
+		await settle();
+		// The permission request is open: the person's next words are held,
+		// and main has them on disk before the submit settles.
+		await conversation.submit("and then ls", []);
+		expect(held().map((each) => each.text)).toEqual(["and then ls"]);
+		engines[0]!.die(9);
+		await settle();
+		expect(engines).toHaveLength(2);
+		const { transcript } = await conversation.snapshot();
+		expect(transcript.pending.map((each) => each.text)).toEqual([
+			"and then ls",
+		]);
 	});
 
 	it("is given up on after ending three times in a minute", async () => {

@@ -252,6 +252,28 @@ export interface MouseBindings {
 	readonly on: boolean;
 	readonly root: readonly string[];
 	readonly copy: readonly string[];
+	/**
+	 * What the wheel's bindings do, where the page can draw it before tmux
+	 * has (`copyAhead.ts`): `up` and `down`, the lines a wheel line scrolls
+	 * when the copy mode's binding is a plain scroll (`scaledWheel`);
+	 * `enter`, the root table's WheelUpPane is tmux's own, which puts a pane
+	 * whose program takes no mouse, off the alternate screen, into copy mode.
+	 */
+	readonly wheel?: {
+		readonly up?: number;
+		readonly down?: number;
+		readonly enter: boolean;
+	};
+}
+
+/**
+ * Lines of a pane's history, as tmux has them (`capture-pane`): line
+ * `first + y` is the frame's row `y`, counted as copy mode counts them —
+ * line `history + y` is the screen's row `y`, 0 the oldest.
+ */
+export interface HistoryLines {
+	readonly first: number;
+	readonly frame: VtFrame;
 }
 
 /** The modes of a pane the page encodes input by. */
@@ -430,6 +452,35 @@ export type ControlToPage =
 			readonly selection?: CopySelection;
 			/** The search's matches, as rows of this state's view. */
 			readonly matches: readonly CopySpan[];
+			/**
+			 * The last wheel turn (`mouse`'s `wheel`) tmux had done when this
+			 * state was read: one the page drew ahead of tmux and is newer is
+			 * not in it (`copyAhead.ts`).
+			 */
+			readonly wheel?: number;
+			/** The mode's lines just above and below its view, read with it. */
+			readonly lines?: HistoryLines;
+	  }
+	/**
+	 * The lines above a pane's live screen, read from tmux (its history,
+	 * `history` lines long): what a wheel's first turn into copy mode shows
+	 * before tmux has drawn it (`copyAhead.ts`). Without `lines`, those sent
+	 * before are not above the screen any more: the screen scrolled.
+	 */
+	| {
+			readonly kind: "history";
+			readonly pane: number;
+			readonly history?: number;
+			readonly lines?: HistoryLines;
+	  }
+	/**
+	 * A wheel turn (`mouse`'s `wheel`) is done and its pane is not in copy
+	 * mode: no copy-mode state will say so.
+	 */
+	| {
+			readonly kind: "wheel-done";
+			readonly pane: number;
+			readonly wheel: number;
 	  }
 	| {
 			readonly kind: "copy-mode-closed";
@@ -528,6 +579,12 @@ export type PageToControl =
 			 * stopped, and glided again. 1 when absent.
 			 */
 			readonly lines?: number;
+			/**
+			 * The wheel's turn, numbered from 1 by the page for this client:
+			 * the page draws a plain scroll before tmux has, and tmux's states
+			 * say which turns they have (`copy-mode`'s `wheel`).
+			 */
+			readonly wheel?: number;
 	  }
 	/** Cmd+C in copy mode: tmux's selection to the system clipboard. */
 	| { readonly kind: "copy-selection"; readonly pane: number }
@@ -678,7 +735,8 @@ export function validateControlRequest(value: unknown): ControlRequest {
 				) ||
 				(m.edge !== undefined && m.edge !== "up" && m.edge !== "down") ||
 				(m.enter !== undefined && m.enter !== true) ||
-				(m.lines !== undefined && !/^(M-)?Wheel(Up|Down)Pane$/.test(m.key)) ||
+				((m.lines !== undefined || m.wheel !== undefined) &&
+					!/^(M-)?Wheel(Up|Down)Pane$/.test(m.key)) ||
 				(m.pane === undefined) === (m.window === undefined)
 			)
 				throw new TerminalFailure("invalid_request");
@@ -702,6 +760,9 @@ export function validateControlRequest(value: unknown): ControlRequest {
 				...(m.lines === undefined
 					? {}
 					: { lines: Math.max(1, count(m.lines, 1000)) }),
+				...(m.wheel === undefined
+					? {}
+					: { wheel: Math.max(1, count(m.wheel, Number.MAX_SAFE_INTEGER)) }),
 			};
 			break;
 		case "copy-selection":

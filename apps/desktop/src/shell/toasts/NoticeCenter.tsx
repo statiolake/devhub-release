@@ -5,7 +5,7 @@
  * already holds every notice and is already a layer over the whole window —
  * a panel here is the stack grown into a list, measured and placed by the
  * same rule (`stackSize.ts`, `toastsView.ts`), with no second copy of the
- * notices in another page. `Cmd+Q M` (Show Notifications) opens it; main puts
+ * notices in another page. `Cmd+Q M` (Show Notices) opens it; main puts
  * the keyboard in this view, and Escape gives it back to the surface.
  *
  * Arrow keys move between entries, Delete removes one, Cmd+C copies one with
@@ -210,7 +210,7 @@ export function NoticeCenter({
       }}
       className="notice-center"
       role="dialog"
-      aria-label="Notifications"
+      aria-label="Notices"
       tabIndex={-1}
       onFocus={(event) => {
         const index = items().indexOf(event.target as HTMLElement);
@@ -273,7 +273,7 @@ export function NoticeCenter({
       }}
     >
       <header className="notice-center-header">
-        <h2 className="notice-center-title">Notifications</h2>
+        <h2 className="notice-center-title">Notices</h2>
         {unreadCount > 0 ? (
           <span className="notice-center-count">{`${String(unreadCount)} new`}</span>
         ) : null}
@@ -300,9 +300,9 @@ export function NoticeCenter({
         </button>
       </header>
       {entries.length === 0 ? (
-        <p className="notice-center-empty">No notifications</p>
+        <p className="notice-center-empty">No notices</p>
       ) : (
-        <ul className="notice-center-list" aria-label="Recent notifications">
+        <ul className="notice-center-list" aria-label="Recent notices">
           {entries.map((entry, index) => (
             <Entry
               key={entry.key}

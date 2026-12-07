@@ -25,8 +25,7 @@ import { CLAUDE_STRUCTURED_FLAGS } from "../agent/conversation/claude/argv.js";
 import { GUI_AGENT_INSTRUCTIONS } from "../agent/conversation/linkInstructions.js";
 import { HOST_NAME, HOST_SCRIPT } from "../agent/conversation/hostScript.js";
 import type { Runtime } from "../runtime/runtime.js";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { installSecretStore } from "../secrets/secretLaunch.js";
 import type { OrchestratorLaunchSkill } from "../orchestrator/orchestratorSkill.js";
@@ -39,6 +38,7 @@ import {
 import { wireAgents } from "./agentWiring.js";
 import { SessionNotResumable } from "../agent/conversation/failures.js";
 import { terminalSession } from "../agent/conversation/resume.js";
+import { makeTempDir } from "../../model/testTemp.js";
 
 // Which session a terminal Agent is in is read from its pane's processes
 // (`resume.test.ts` covers that); a restart only asks.
@@ -107,6 +107,8 @@ function wired(
 			: { orchestratorSkill: () => trust.orchestratorSkill }),
 		settings: AGENTS_OFF,
 		limitResumes: memoryRecords(),
+		heldMessages: memoryRecords(),
+		injections: memoryRecords(),
 		folderTrust: {
 			check:
 				trust.check ??
@@ -202,7 +204,7 @@ describe("an Agent whose profile names secrets", () => {
 	const VALUE = "sk-never-in-a-command";
 	let store: string;
 	beforeEach(() => {
-		store = mkdtempSync(join(tmpdir(), "devhub-secrets-"));
+		store = makeTempDir("devhub-secrets-");
 		writeFileSync(join(store, "openai-key"), `${VALUE}\n`, { mode: 0o600 });
 		installSecretStore({
 			label: "file",
@@ -535,7 +537,7 @@ describe("restarting a terminal Agent", () => {
 	);
 
 	it("is refused, and nothing is killed, when the profile's own prompt file cannot be read for the orchestrator's charter", async () => {
-		const charters = mkdtempSync(join(tmpdir(), "devhub-charters-"));
+		const charters = makeTempDir("devhub-charters-");
 		const absent = join(charters, "absent-prompt.md");
 		const skill: OrchestratorLaunchSkill = {
 			root: charters,

@@ -639,6 +639,79 @@
   max-height: min(520px, 76vh);
 }
 
+/* A picker dropped from a control (`PickerProps.anchor`): the title bar's
+   bell, for the notification history. A popover, drawn as the Orchestrator's
+   are — the panel's radius, the popover's elevation, arriving as a popover
+   does — under the control, its trailing end just past the control's middle
+   so the arrow points up at it, and never past the window's edges. Nothing
+   dims around it: the layer under it is clear (`isPopover`), and the
+   transparent scrim still takes the click outside that closes it. */
+.mac-scrim.is-popover {
+  --popover-gap: 10px;
+  --popover-tail: 28px;
+
+  display: block;
+  background: transparent;
+}
+
+.picker.is-popover {
+  position: fixed;
+  top: calc(var(--anchor-bottom) + var(--popover-gap));
+  right: max(
+    var(--space-2),
+    calc(100vw - var(--anchor-x) - var(--popover-tail))
+  );
+  width: min(
+    400px,
+    calc(var(--anchor-x) + var(--popover-tail) - var(--space-2))
+  );
+  max-height: min(
+    520px,
+    calc(100vh - var(--anchor-bottom) - var(--popover-gap) - var(--space-3))
+  );
+  border-radius: var(--radius-panel);
+  background: var(--material-float);
+  box-shadow: var(--elevation-3);
+  transform-origin: calc(100% - var(--popover-tail)) 0;
+  animation: picker-popover-in var(--motion-base) var(--ease-enter);
+}
+
+/* The arrow: a square turned on its point, half of it over the popover's
+   top band (`.picker-header`, whose ground it wears) and half above it,
+   edged where it stands out as the popover's ring is. */
+.picker-popover-arrow {
+  position: fixed;
+  top: calc(var(--anchor-bottom) + var(--popover-gap) - 6px);
+  left: calc(var(--anchor-x) - 6px);
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  border-top: 1px solid var(--edge);
+  border-left: 1px solid var(--edge);
+  background: var(--chrome);
+  transform: rotate(45deg);
+  animation: picker-popover-arrow-in var(--motion-base) var(--ease-enter);
+  pointer-events: none;
+}
+
+/* `conversation-popover-in`'s arrival, on its tokens: this page does not load
+   the conversation's stylesheet. */
+@keyframes picker-popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(var(--motion-rise) / 2))
+      scale(var(--motion-scale-popover));
+  }
+}
+
+/* The arrow only fades: it is turned, and the popover's arrival would
+   turn it back while it lasted. */
+@keyframes picker-popover-arrow-in {
+  from {
+    opacity: 0;
+  }
+}
+
 /* A confirmation (`cancelRow`): a few rows that are the answers, and words
    about the question around them. In a short window it is the words that give
    way — the question under the title and the note under the list scroll in

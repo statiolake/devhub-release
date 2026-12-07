@@ -4,6 +4,7 @@ import {
   TASK_STATE_DISPLAY_WORDS,
   type TaskStateKind,
 } from "../../model/taskState";
+import { revealNode } from "./revealNode";
 
 /**
  * The counts over the diagram, by who has the next move
@@ -13,14 +14,16 @@ import {
  * does), `of` what it holds in all, waiting included: the tasks holding a
  * run slot, of all 処理中 (a start given past the slots is 処理中 too); the
  * orchestrator's handlers and the deliveries waiting for one (not tasks;
- * with `fork_deliveries` off, the 確認中 tasks, and no limit). These two
- * global counts are the only place the queues show: no task's state says
- * it waits in one (`docs/orchestrator.md`, "Concurrency: `run_background`"). 放置 shows only when there is one: it lasts
+ * with `fork_deliveries` off, the 確認中 tasks, and no limit). No task's
+ * state says it waits in one: a task 処理中 held for a run slot carries
+ * only its Queued mark beside its state (`TaskWire.queued`,
+ * `docs/orchestrator.md`, "Concurrency: `run_background`"). 放置 shows only when there is one: it lasts
  * a moment at most, longer is a DevHub bug. Done tasks are not on the
  * board, so they are not counted.
  *
- * Each count is a button: it puts the keys on the first node in that state
- * and, pressed again, on the next one, round. A zero says so and goes
+ * Each count is a button: it goes to the first node in that state
+ * (`revealNode`: the keys on it, the diagram glides to it, it beats once)
+ * and, pressed again, to the next one, round. A zero says so and goes
  * nowhere.
  */
 
@@ -163,19 +166,8 @@ export function GraphSummary({
     );
     const next = nodes[(at + 1) % nodes.length]!;
     last.current.set(state, next.dataset["ref"] ?? "");
-    next.focus();
-    next.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-    // The bar is sticky over the pane's top: a node brought in at the top
-    // would lie under it, so it is brought down past the bar.
     const pane = graph.current;
-    const bar = pane?.querySelector<HTMLElement>(
-      ":scope > .orchestrator-summary",
-    );
-    if (pane && bar) {
-      const covered =
-        bar.getBoundingClientRect().bottom - next.getBoundingClientRect().top;
-      if (covered > 0) pane.scrollTop -= covered + 8;
-    }
+    if (pane) revealNode(pane, next);
   };
   return (
     <div

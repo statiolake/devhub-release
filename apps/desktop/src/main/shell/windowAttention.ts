@@ -27,7 +27,8 @@
  * focused used to go with the badge; the person found it too noisy for an
  * Agent that has simply finished, and it is gone. There is no Linux urgency
  * hint (`flashFrame`) either, for the same reason. The event itself — a
- * notification and a sound — is `agentNotifications.ts`.
+ * notification and a sound — is `agentNotifications.ts` for the person's own
+ * Agents and `escalationNotifications.ts` for what the orchestrator asks.
  *
  * The retract rule is unchanged and is still one rule computed in one place:
  * the signal holds while some Agent is unread and the selection is not that

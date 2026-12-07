@@ -31,6 +31,13 @@ import { devhub } from "./client";
  *   the sheet away — or brings it back, with the new reason, if following
  *   failed again. A request that was refused is handed to the page's root
  *   and Retry is offered again.
+ * - **Retry**, the primary action, for an Agent whose machine is held for a
+ *   Tailscale sign-in (`machine_sign_in`) or whose start failed there
+ *   (`notStarted`): `retry_agent_start`, main's to answer — it signs in
+ *   again where the last sign-in did not finish and starts the Agent again
+ *   where its start failed. While the sign-in waits the sheet stays, with
+ *   its link shown whole and **Open Sign-In Page**, which main opens in the
+ *   Workspace's browser from the machine's own copy (`open_agent_sign_in`).
  * - **Try again**, the primary action, for a GUI Agent where Restart
  *   Session can be taken (`agentRestart`, the one rule the coordinator
  *   refuses by): the same `restart_agent` as the Sidebar's menu. A CLI that
@@ -86,9 +93,35 @@ export function AgentFailure({
         }
       : undefined;
 
+  // Its machine held for a Tailscale sign-in, or its start failed there:
+  // main signs in again where the last sign-in did not finish, starts it
+  // again where its start failed, and the round puts on the pane what
+  // stands now — the same sheet, with the current link, while the sign-in
+  // still waits.
+  const startAgain =
+    failure.code === "machine_sign_in" || failure.notStarted === true
+      ? () => {
+          setRetrying(true);
+          dispatch({ type: "retry_agent_start", agentId: agent.id })
+            .catch(reportFailure)
+            .finally(() => setRetrying(false));
+        }
+      : undefined;
+  const signInUrl =
+    failure.signIn?.state === "waiting" ? failure.signIn.url : undefined;
+  const openSignIn =
+    signInUrl === undefined
+      ? undefined
+      : () => {
+          dispatch({ type: "open_agent_sign_in", agentId: agent.id }).catch(
+            reportFailure,
+          );
+        };
+
   // A terminal Agent's failures are DevHub's with its tmux pane, not its
   // CLI's: starting the CLI again in the pane is no answer to them.
   const tryAgain =
+    startAgain === undefined &&
     agent.presentation === "gui" &&
     agent.controlState.kind === "running" &&
     agentRestart(agent).kind === "available"
@@ -125,13 +158,18 @@ export function AgentFailure({
           type="button"
           className="mac-button"
           onClick={way.run}
-          {...(agent.billing === "api" && way.run === continueHere
+          {...(agent.billingVia === "api_switch" && way.run === continueHere
             ? { disabled: true, title: ON_SDK_TERMINAL }
             : {})}
         >
           {way.label}
         </button>
       ))}
+      {openSignIn === undefined ? null : (
+        <button type="button" className="mac-button" onClick={openSignIn}>
+          Open Sign-In Page
+        </button>
+      )}
       {dismissed ? null : (
         <button
           type="button"
@@ -139,6 +177,16 @@ export function AgentFailure({
           onClick={() => setDismissed(true)}
         >
           Dismiss
+        </button>
+      )}
+      {startAgain === undefined ? null : (
+        <button
+          type="button"
+          className="mac-button default"
+          disabled={retrying}
+          onClick={startAgain}
+        >
+          {retrying ? "Retrying…" : "Retry"}
         </button>
       )}
       {retry === undefined ? null : (
@@ -176,6 +224,7 @@ export function AgentFailure({
       title={title}
       summary={agentFailureSummary(failure.code)}
       detail={failure.detail}
+      link={signInUrl}
       onDismiss={() => setDismissed(true)}
     >
       {actions}
@@ -187,12 +236,15 @@ function FailureSheet({
   title,
   summary,
   detail,
+  link,
   onDismiss,
   children,
 }: {
   readonly title: string;
   readonly summary: string;
   readonly detail: string | undefined;
+  /** The page the person goes to: shown whole, opened by its button. */
+  readonly link?: string | undefined;
   readonly onDismiss: () => void;
   readonly children: ReactNode;
 }) {
@@ -228,6 +280,11 @@ function FailureSheet({
         </header>
         {detail === undefined || detail.trim().length === 0 ? null : (
           <p className="agent-failure-detail">{withCode(detail)}</p>
+        )}
+        {link === undefined ? null : (
+          <p className="agent-failure-detail">
+            <code>{link}</code>
+          </p>
         )}
         <footer className="picker-footer">
           <div className="picker-actions">{children}</div>

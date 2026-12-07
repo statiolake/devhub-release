@@ -9,9 +9,12 @@
  *
  * - **main → the UI host** (control port): `broker/configure`, the
  *   extensions that may run and what each was approved and granted.
- * - **the UI host → main** (control port): `ext/approve` (ask the person
- *   once per version), `ext/deliver` (the extension's directory on a
- *   Workspace's place), `part/runUi` (start a `ui` part in the runner).
+ * - **the UI host → main** (control port): `ext/deliver` (the extension's
+ *   directory on a Workspace's place), `part/runUi` (start a `ui` part in
+ *   the runner).
+ * - **main → the broker** (control port): `ext/info` (an extension's parts
+ *   and their states, for Settings ▸ Extensions) and `broker/retry` (a
+ *   part down past the restart rule, started afresh).
  * - **the broker → a host or a `ui` part**: `part/start`, `part/stop`,
  *   `part/call` (another part's call, to a `handle`d method) and
  *   `part/event` (a `BROKER_MESSAGES` entry for a subscription).
@@ -46,6 +49,8 @@ import type {
 	Capability,
 	ExtensionManifest,
 	NodeFlags,
+	TaskCommandContextWire,
+	TaskEntryManifest,
 	PartRole,
 } from "./extensionManifest.js";
 import type { JsonValue, LspServerStatus } from "./extensionHost.js";
@@ -70,12 +75,11 @@ export interface BrokerExtension {
 	/** The version's tag. */
 	readonly tag: string;
 	/**
-	 * What the person approved for this version, by role (`lock.json`), or
-	 * `null` until they answer: the first activation asks.
+	 * What the person allowed this version, by role (`lock.json`): an
+	 * extension not allowed is not configured at all (Settings ▸
+	 * Extensions' Allow).
 	 */
-	readonly approved: Readonly<
-		Partial<Record<PartRole, readonly Capability[]>>
-	> | null;
+	readonly approved: Readonly<Partial<Record<PartRole, readonly Capability[]>>>;
 	/** `[extensions."o/r".hosts]`, as `[hostKey, capabilities]`. */
 	readonly grants: readonly (readonly [string, readonly Capability[]])[];
 	/** Its unpacked directory on this Mac (a `ui` part runs from it). */
@@ -209,6 +213,8 @@ export interface ExtensionCommandWire {
 	/** `command.ex`: `Docker`; only an Editor extension has one. */
 	readonly ex?: string;
 	readonly palette: readonly { readonly id: string; readonly title: string }[];
+	/** `command.task`: entries of a task's action area, run with its context. */
+	readonly task: readonly TaskEntryManifest[];
 }
 
 /** An Editor extension's ex command, as the Editor page defines it (`EditorStartWire.commands`). */
@@ -263,7 +269,7 @@ export type PagePlacementWire = "editor" | "side";
 
 /**
  * A surface opens an extension's page (`page/open`): the broker starts its
- * `ui` part (asking the approval: a long wait) and sends it `pages.open`.
+ * `ui` part (a long wait) and sends it `pages.open`.
  * `pageId` is the surface's, unique in it; the broker keys the page by its
  * port and this id.
  */
@@ -390,7 +396,7 @@ export interface EditorMarksParams<T> {
  * A part instance: `starting` (asked for, `activate` not done), `running`,
  * `stopped` (deactivated, its host gone), `crashed` (died, restarting
  * under the rule), `down` (died more often than the rule allows). An
- * instance whose start failed (not approved, `activate` threw) is not
+ * instance whose start failed (no host there, `activate` threw) is not
  * kept: the next event starts it afresh, and the failure is in the log.
  */
 export type PartStateWire =
@@ -453,13 +459,10 @@ export interface LspLaunchWire {
  * asks the broker for another part, and the broker asks the target's host.
  */
 export interface BrokerMethods {
-	"ext/approve": {
+	/** Main: the parts of `repository` that are down are let go, to start afresh at their next event. */
+	"broker/retry": {
 		readonly params: { readonly repository: string };
-		readonly result: {
-			readonly approved: Readonly<
-				Partial<Record<PartRole, readonly Capability[]>>
-			>;
-		};
+		readonly result: null;
 	};
 	"ext/deliver": {
 		readonly params: {
@@ -518,7 +521,7 @@ export interface BrokerMethods {
 		readonly params: { readonly name: string };
 		readonly result: { readonly lines: readonly string[] };
 	};
-	/** A surface opens a page: its part started and told; a long wait (the approval). */
+	/** A surface opens a page: its part started and told; a long wait (a host starting). */
 	"page/open": { readonly params: PageOpenParams; readonly result: null };
 	/** A surface asks for a file of a page's frame: its bytes, base64. */
 	"frame/read": {
@@ -554,6 +557,8 @@ export interface BrokerMethods {
 			readonly workspace: string;
 			readonly extension: string;
 			readonly id: string;
+			/** A `command.task` entry's: the task it runs on. */
+			readonly context?: TaskCommandContextWire;
 		};
 		readonly result: null;
 	};

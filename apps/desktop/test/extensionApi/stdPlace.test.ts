@@ -20,7 +20,10 @@ import { build } from "esbuild";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runtimeUnavailableMessage } from "../../src/ipc/settings";
 import { makeSocketDir } from "../../src/model/testScratch";
-import { FAKE_SSH } from "../../src/main/runtime/fakeSsh.fixture";
+import {
+  FAKE_SSH,
+  FAKE_SSH_VERSION,
+} from "../../src/main/runtime/fakeSsh.fixture";
 import { SshRuntime } from "../../src/main/runtime/ssh";
 import type { ToolDelivery } from "../../src/main/runtime/toolDelivery";
 import { APP_ROOT } from "../../src/main/shell/appRoot";
@@ -168,6 +171,7 @@ describe("std in a machine part's Node", () => {
       host: HOST,
       controlDirectory: join(sockets, "c"),
       sshPath: join(scratch, "bin", "ssh"),
+      sshVersion: FAKE_SSH_VERSION,
       // The "host" is this machine: its login shell gives what it is given here.
       localEnvironment: {
         ...process.env,

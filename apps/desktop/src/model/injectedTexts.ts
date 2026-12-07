@@ -69,6 +69,12 @@ export const INJECTED_TEXTS = {
     placeholders: [],
     text: "マスターとの直接対話が終わりました。\n以後の確認や相談はエスカレーション (`devhub --tell escalation new`) でしてください。リーダーからの連絡も再び届きます。",
   },
+  plan_first: {
+    about:
+      "to a member started for a task on a profile of [orchestrator] plan_first, with its first message: settle the plan of a large change with the leader before implementing it",
+    placeholders: [],
+    text: '方針を先に決めてください (マスターの設定 [orchestrator] plan_first で、このプロファイルのメンバーはそうする)。このタスクで大きな変更 (複数のファイルにまたがる、設計や構造に関わる) をするときは、実装を始める前に方針をエスカレーションで上げ、リーダーの LGTM を受けてから実装を始めてください: devhub --tell escalation new --kind proceed --title "方針: …" --body - (何をどう変えるか、変えるファイル、選ばなかった案とその理由、どう確かめるか)。上げたら実装には手を付けずに番を終えます (調べるのは続けてよい)。方針はリーダーが審査して答え、マスターには上がりません: LGTM なら実装を始め、直す点が返ればそれに沿って方針を直してもう一度上げます。小さく明快な変更 (1 ファイルで済む、機械的な修正) は、方針を上げずにそのまま進めてかまいません。',
+  },
   decided: {
     about: "to a member: the leader decided its escalation",
     placeholders: ["ID", "TITLE", "WORDS", "REASON"],
@@ -92,23 +98,6 @@ export const INJECTED_TEXTS = {
     placeholders: ["ID", "TITLE"],
     text: "!{ID}「{TITLE}」は 1 時間たったので DevHub が取り下げました。マスターが DevHub の外で済ませていることが多いので、状況を確かめ直してください。まだマスターの判断が要るときだけ escalation reraise {ID} (何が変わったかは --body -) で上げ直し、要らなければそのまま進めてください。",
   },
-  review_comment: {
-    about:
-      "to a member: the master's review comment from the レビュー tab, sent on its own",
-    placeholders: ["ROOT", "COMMENT"],
-    text: "レビューコメント ({ROOT}):\n{COMMENT}\nこれに沿って直してください。",
-  },
-  review_submitted: {
-    about:
-      "to a member: the master's review from the レビュー tab, its pending comments sent together",
-    placeholders: ["ROOT", "COUNT", "SUMMARY", "COMMENTS"],
-    text: "レビュー ({ROOT}、コメント {COUNT} 件):\n{SUMMARY}{COMMENTS}\nこれに沿って直してください。",
-  },
-  review_question: {
-    about: "to a member: the master's question about lines of code",
-    placeholders: ["ROOT", "COMMENT"],
-    text: "コードについての質問 ({ROOT}):\n{COMMENT}\n答えてください。質問なので、頼まれない限りコードは変えないでください。",
-  },
   nag: {
     about:
       "to a task's member, once, when nobody moves the task and no escalation is open ({WORKFLOW}: its workflow state's instruction, or empty); the next time DevHub raises `stalled` to the leader instead",
@@ -128,9 +117,10 @@ export const INJECTED_TEXTS = {
     text: `%{TASK}「{TITLE}」について DevHub が見つけたことです。自分の担当に当たる項目に対応してください。\n{EVENTS}\n${taskHandlingNextSteps}`,
   },
   event_ci_failing: {
-    about: "one event line: a pull request's checks fail on its head",
-    placeholders: ["PR"],
-    text: "- CI: {PR} のチェックが失敗しています。ログを確認し、原因を直してください。",
+    about:
+      "one event line: a pull request's checks fail on its head ({PR}: the pull request and its head; {URL}: the pull request alone)",
+    placeholders: ["PR", "URL"],
+    text: "- CI: {PR} のチェックが失敗しています。ログを確認し、原因を直してください。原因が作業の外 (外部サービスの障害など) にあって直せず、この知らせが誤りだと思うなら、devhub --tell escalation new --kind suppress_event --event ci_failing --pr {URL} --title … --body - で、この PR の CI の知らせを止めてよいかマスターに聞けます (聞いている間は保留)。",
   },
   event_comment: {
     about:
@@ -160,6 +150,18 @@ export const INJECTED_TEXTS = {
     about: "one event line: a pull request has unresolved review threads",
     placeholders: ["PR", "COUNT"],
     text: "- レビュー: {PR} に未解決のスレッドが {COUNT} 件あります。読んで、必要な修正や返信をして解決してください。",
+  },
+  limit_resume: {
+    about:
+      "to a member stopped at its CLI's usage limit, once the limit has reset: go on ({CLI}: the CLI)",
+    placeholders: ["TASK", "TITLE", "CLI"],
+    text: "%{TASK}「{TITLE}」: {CLI} の使用上限がリセットされた。止まったところから作業を続けてください。",
+  },
+  limit_reopen: {
+    about:
+      "to a member started afresh by 「閉じて開き直す」 after the task's member stopped at its CLI's usage limit ({FROM}: the stopped member's name)",
+    placeholders: ["TASK", "TITLE", "FROM"],
+    text: "%{TASK}「{TITLE}」の担当を引き継いでください。前の担当 {FROM} は CLI の使用上限で止まったため閉じました。task show {TASK} でタスクと経緯を読み、このワークスペースの作業 (git status、git log) から続けてください。",
   },
   start_member: {
     about:
@@ -207,7 +209,7 @@ export const INJECTED_TEXTS = {
     about:
       "the answer to the decoy `task done T` in a workflow state that does not allow it ({TASK}; {STATE}: its state; {ALLOWED}: the states that allow it)",
     placeholders: ["TASK", "STATE", "ALLOWED"],
-    text: "%{TASK} はいまの工程 ({STATE}) では完了にできない。完了を報告できるのは {ALLOWED} の工程だけ。ワークフローの工程を進める (PR のマージや Issue のクローズ、取り返しのつかない工程は proceed で許可を求める)。ワークフローが complete に届けば DevHub がタスクを閉じる。何も閉じていない。",
+    text: '%{TASK} はいまの工程 ({STATE}) では完了にできない。完了を報告できるのは {ALLOWED} の工程だけ。ワークフローの工程を進める (PR のマージや Issue のクローズ、取り返しのつかない工程は proceed で許可を求める)。工程が done = "auto" の工程に届けば DevHub がタスクを閉じる。何も閉じていない。',
   },
   decoy_done_follow_up: {
     about:
@@ -279,9 +281,9 @@ export const INJECTED_TEXTS = {
   },
   links_migrated: {
     about:
-      "to the main leader, once each time there is something new: what the migration to one controlling Issue per task did — tasks split, links and labels dropped, pull requests checked against GitHub ({LIST}: a line each)",
+      "to the main leader, once each time there is something new: what DevHub changed in the tasks' links — a pull request detached by the pull-request sync (GitHub relates it to the Issue on neither side, or answered that it is not there or not readable), and what the conversion to one controlling Issue per task did: tasks split, links, labels and the pull requests that needed GitHub to place dropped ({LIST}: a line each)",
     placeholders: ["LIST"],
-    text: "DevHub の更新で、タスクは作成時の Issue (制御 Issue) を 1 つだけ持ち、その他のリンクはその Issue の PR (GitHub 上で Issue に関係づいたもの、DevHub が付ける) だけになった。保存されていたタスクを次のように直した:\n{LIST}\nそれぞれ題名・依存 (task deps set)・エージェントの付け先 (task bind)・状態 (重複なら task drop) を整える。Issue がなくなった作業で追跡が要るものは、その Issue のタスクを作る (task new --issue)。",
+    text: "DevHub がタスクのリンク (制御 Issue とその PR。PR は GitHub 上で Issue に関係づいたものだけを DevHub が付ける) を次のように直した:\n{LIST}\nそれぞれ題名・依存 (task deps set)・エージェントの付け先 (task bind)・状態 (重複なら task drop) を整える。外れた PR の作業で追跡が要るものは、PR がその Issue を閉じるようにする (Fixes owner/repo#n) か、その Issue のタスクを作る (task new --issue)。",
   },
   dependency_sync: {
     about:
@@ -334,11 +336,24 @@ export function injected(
   );
 }
 
+/**
+ * Texts that left DevHub with the in-tree レビュー tab (RV4): the Review
+ * extension's settings now, in the settings tree under its name. A
+ * `[orchestrator.texts]` key of these is refused saying where it went.
+ */
+const MOVED_TEXTS: ReadonlySet<string> = new Set([
+  "review_comment",
+  "review_submitted",
+  "review_question",
+]);
+
 /** Why `template` cannot be the text `name`; undefined: it can. */
 export function injectedTextProblem(
   name: string,
   template: string,
 ): string | undefined {
+  if (MOVED_TEXTS.has(name))
+    return `${name} is the Review extension's setting now (statiolake/review-relay): write it as [review] ${name} = "…" in editor-settings.toml, with "マスターより: " at its start if you want it (the extension sends the text as written), and remove it here`;
   if (!Object.hasOwn(INJECTED_TEXTS, name))
     return `there is no injected text ${JSON.stringify(name)} (the /devhub-config skill lists them)`;
   if (template.includes("\0")) return "it holds a null character";

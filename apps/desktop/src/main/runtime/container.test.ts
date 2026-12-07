@@ -50,7 +50,7 @@ import {
 import { LocalRuntime } from "./local.js";
 import { SshRuntime } from "./ssh.js";
 import { testChannel } from "./testPorts.js";
-import { FAKE_SSH } from "./fakeSsh.fixture.js";
+import { FAKE_SSH, FAKE_SSH_VERSION } from "./fakeSsh.fixture.js";
 import type { HostTool, ToolDelivery } from "./toolDelivery.js";
 import {
 	fakeContainers,
@@ -95,6 +95,7 @@ const MACHINES: readonly {
 				host: "build-box.example.com",
 				controlDirectory: join(sockets, "c"),
 				sshPath: join(bin, "ssh"),
+				sshVersion: FAKE_SSH_VERSION,
 				localEnvironment: { ...process.env, SHELL: "/bin/sh" },
 			}),
 	},

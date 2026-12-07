@@ -31,6 +31,7 @@
  * never the whole file. Pure: the files' JSON in, the new file out.
  */
 
+import { join } from "node:path";
 import {
   checkLinks,
   ESCALATION_KINDS,
@@ -40,12 +41,15 @@ import {
   type Escalation,
   checkOptions,
   escalationFrom,
+  TASK_CLOSED_NOTE,
   TITLE_LIMIT,
 } from "./escalations.js";
 import {
   answerFrom,
+  createTask,
   latestMoment,
   tasksFromJson,
+  trackingTitle,
   unparsedStandings,
   withDirectTalk,
   withGateMet,
@@ -55,7 +59,7 @@ import {
   type TaskAgent,
   type TasksFile,
 } from "./tasks.js";
-import { withPriorities } from "./priority.js";
+import { defaultPriority, type Prioritized } from "./priority.js";
 import {
   STANDING_KINDS,
   isStandingKind,
@@ -223,7 +227,14 @@ function workAgent(value: unknown): TaskAgent | undefined {
 }
 
 /** The new file, from whichever of the old ones there were. */
-export function migrateOldFiles(old: OldFiles, now: number): TasksFile {
+export function migrateOldFiles(
+  old: OldFiles,
+  now: number,
+): {
+  readonly file: TasksFile;
+  /** A line for the log per thing converted or dropped (`migrateTasksV1`). */
+  readonly said: readonly string[];
+} {
   const tasks = new Map<number, V1Task>();
   const escalations: Escalation[] = [];
   const oldEscalations = isRecord(old.escalations)
@@ -532,7 +543,7 @@ export function migrateOldFiles(old: OldFiles, now: number): TasksFile {
     if (agents.length !== task.agents.length) put({ ...task, agents });
   }
 
-  return migrateTasksV1(
+  const converted = migrateTasksV1(
     {
       version: 1,
       nextTask,
@@ -547,7 +558,95 @@ export function migrateOldFiles(old: OldFiles, now: number): TasksFile {
       ),
     },
     now,
-  ).file;
+  );
+  return {
+    file: converted.file,
+    said: [...converted.unparsed, ...converted.said],
+  };
+}
+
+/** The files of the design before tasks, by what `migrateOldFiles` calls them. */
+export const OLD_FILES: Readonly<Record<keyof OldFiles, string>> = {
+  escalations: "escalations.json",
+  work: "orchestrator-work.json",
+  memos: "orchestrator-memos.json",
+  requests: "orchestrator-requests.json",
+};
+
+/**
+ * `agent keep`'s file and the priorities': nothing reads them now; moved
+ * aside with the rest, each said.
+ */
+const RETIRED_FILES = [
+  "orchestrator-kept.json",
+  "orchestrator-priorities.json",
+];
+
+/** How `convertOldFiles` reaches the files: the store's own I/O. */
+export interface OldFilesIo {
+  readonly exists: (path: string) => boolean;
+  readonly read: (path: string) => string;
+  readonly moveAside: (from: string, to: string) => void;
+}
+
+/**
+ * The files of the design before tasks in `folder` (`OLD_FILES`),
+ * converted once (`migrateOldFiles`) when there is no tasks file:
+ * `write` has the converted file written, and only then is each old file
+ * (and each retired one, `RETIRED_FILES`) moved aside as
+ * `<name>.migrated`. Undefined: there is none of them.
+ */
+export function convertOldFiles(
+  folder: string,
+  io: OldFilesIo,
+  now: number,
+  write: (file: TasksFile) => void,
+):
+  | {
+      readonly file: TasksFile;
+      /** What could not be read, for the person. */
+      readonly refused?: string;
+      /** A line for the log per thing converted or dropped. */
+      readonly said: readonly string[];
+    }
+  | undefined {
+  const old: Record<string, unknown> = {};
+  const found: string[] = [];
+  const unread: string[] = [];
+  for (const [key, name] of Object.entries(OLD_FILES)) {
+    const at = join(folder, name);
+    if (!io.exists(at)) continue;
+    found.push(at);
+    try {
+      old[key] = JSON.parse(io.read(at));
+    } catch {
+      unread.push(name);
+    }
+  }
+  if (found.length === 0) return undefined;
+  const { file, said } = migrateOldFiles(old as OldFiles, now);
+  write(file);
+  const retired = RETIRED_FILES.map((name) => join(folder, name)).filter((at) =>
+    io.exists(at),
+  );
+  for (const at of [...found, ...retired]) io.moveAside(at, `${at}.migrated`);
+  const open = file.tasks.filter((one) => one.done === undefined).length;
+  return {
+    file,
+    ...(unread.length === 0
+      ? {}
+      : {
+          refused: `${unread.join(", ")} could not be read and was left out of the conversion to tasks (moved aside as .migrated).`,
+        }),
+    said: [
+      `the orchestrator's escalations, work records, memos and requests were converted to ${String(file.tasks.length)} tasks (${String(open)} open) and ${String(file.escalations.length)} escalations; the old files were moved aside as .migrated.`,
+      ...retired.map(
+        (at) =>
+          `${at} was not read (nothing reads it now) and was moved aside as ${at}.migrated.`,
+      ),
+      ...said,
+    ],
+  };
 }
 
 /**
@@ -561,8 +660,9 @@ export function migrateOldFiles(old: OldFiles, now: number): TasksFile {
  *   (`--check-at`), or, with neither, its note as `external:` — one gate
  *   before it, any of, as the wait was. Its satisfier is the clock for a
  *   time alone; for an item, the open task that links it when there is
- *   one, else the item's owner; otherwise `unknown`. Every such gate is
- *   marked `migrated`, so its stalled nudge says to name the real one.
+ *   one, else the item's owner; otherwise `unknown`. A gate whose
+ *   satisfier is such a party says so in its note
+ *   (`withGuessedSatisfier`), so the real one is named.
  * - A wait already met (`wakeMet`), and a 処理中 or done task, get none:
  *   nothing holds them now. A 待機 task with nothing to wait on becomes
  *   runnable.
@@ -676,15 +776,18 @@ export function migrateTasksV1(
               : { kind: "task" as const, task: num(task["id"])! };
           })()
         : { kind: "party", name: "unknown" };
+    // A party satisfier is a guess, and its note says so
+    // (`withGuessedSatisfier`): the clock and a linking task are not.
     const gate: Gate = {
       id: gates.length + 1,
       conditions: conditions.slice(0, 8),
       by,
-      ...(note === undefined || note === ""
-        ? {}
-        : { note: note.slice(0, 500) }),
+      ...(by.kind === "party"
+        ? { note: withGuessedSatisfier(note) }
+        : note === undefined || note === ""
+          ? {}
+          : { note: note.slice(0, 500) }),
       createdAt: num(one["updatedAt"]) ?? num(one["createdAt"]) ?? 0,
-      migrated: true,
     };
     gates.push(gate);
     edges.push({
@@ -715,6 +818,37 @@ export function migrateTasksV1(
     unparsed: unparsedStandings(v5),
     said: [...said, ...v6.said],
   };
+}
+
+/**
+ * Priorities for the open tasks that have none, in `queue` order (a
+ * version-5 file's run-queue list, then by id): below every one that has
+ * a value. The tasks that have one keep it.
+ */
+export function withPriorities<T extends Prioritized>(
+  tasks: readonly T[],
+  queue: readonly number[],
+): T[] {
+  const missing = tasks.filter(
+    (one) => one.done === undefined && one.priority === undefined,
+  );
+  if (missing.length === 0) return [...tasks];
+  const place = new Map(queue.map((id, at) => [id, at]));
+  missing.sort(
+    (a, b) =>
+      (place.get(a.id) ?? queue.length) - (place.get(b.id) ?? queue.length) ||
+      a.id - b.id,
+  );
+  const values = tasks
+    .filter((one) => one.done === undefined && one.priority !== undefined)
+    .map((one) => one.priority!);
+  let next =
+    values.length === 0 ? missing.length : Math.floor(Math.min(...values)) - 1;
+  const given = new Map<number, number>();
+  for (const one of missing) given.set(one.id, next--);
+  return tasks.map((one) =>
+    given.has(one.id) ? { ...one, priority: given.get(one.id)! } : one,
+  );
 }
 
 /** Whether `edge` closes a cycle among `edges`. */
@@ -1422,7 +1556,9 @@ export function migrateTasksV5(
   };
   const v7 = migrateTasksV6(raw);
   said.push(...v7.said, ...unparsedStandings(v7.value));
-  let file = tasksFromJson(v7.value);
+  const v8 = migrateTasksV7(v7.value, now);
+  said.push(...v8.said);
+  let file = v8.file;
   // The direct talk on the agent's open task; the run-queue list's order.
   const legacy = list(queue).filter(
     (one): one is number => typeof one === "number",
@@ -1443,7 +1579,6 @@ export function migrateTasksV5(
     ),
     escalations: file.escalations.map((one) => {
       if (one.agentId !== undefined) return one;
-      if (one.taskId === undefined) return one;
       const agent = latestAgentOf(agentsOf.get(one.taskId) ?? []);
       return agent === undefined ? one : { ...one, agentId: agent };
     }),
@@ -1454,7 +1589,7 @@ export function migrateTasksV5(
   file = withoutEmptyGates(file, latestMoment(file));
   const links = withOneIssuePerTask(value, file, now);
   file = links.file;
-  if (links.said !== undefined) said.push(links.said);
+  said.push(...links.said);
   const lanes = laneGates(value);
   if (lanes.length > 0) {
     file = {
@@ -1627,7 +1762,9 @@ export function migrateTasksV6(value: Record<string, unknown>): {
     what: string,
   ): Record<string, unknown> | undefined => {
     try {
-      escalationFrom(one, what);
+      // On no task it is read as on one: version 7 to 8 gives it its
+      // tracking task (`migrateTasksV7`).
+      escalationFrom({ ...one, taskId: one["taskId"] ?? 1 }, what);
       return one;
     } catch (error) {
       said.push(
@@ -1748,4 +1885,434 @@ export function migrateTasksV6(value: Record<string, unknown>): {
     },
     said,
   };
+}
+
+/** What reading the tasks file came to (`readTasksFile`). */
+export interface TasksFileRead {
+  readonly file: TasksFile;
+  /**
+   * Where the file as read is copied before the converted one is written:
+   * a version conversion ran, or something was dropped from a file of this
+   * version. Undefined: no copy is owed.
+   */
+  readonly aside?: string;
+  /**
+   * A line for the log per thing converted or dropped. Empty: the file is
+   * as the store wrote it, and nothing is written.
+   */
+  readonly said: readonly string[];
+}
+
+/**
+ * The tasks file at `path` (its JSON, `parsed`), as this DevHub keeps it.
+ * The one entry point: the store reads what this returns and knows no
+ * version but its own.
+ *
+ * First what only a conversion or an older build wrote, whatever the
+ * file's version (`withoutLeftovers`): re-read once, each thing said.
+ * Then the file's version converted to the current one
+ * (`convertedToCurrent`), each step on what the one before made.
+ *
+ * What cannot be re-read without GitHub starts empty, and each thing
+ * dropped is a line of `said` of its own. A version this DevHub does not
+ * read is refused by the reader (`tasksFromJson`), whole.
+ */
+export function readTasksFile(
+  parsed: unknown,
+  path: string,
+  now: number,
+): TasksFileRead {
+  if (!isRecord(parsed)) return { file: tasksFromJson(parsed), said: [] };
+  const leftovers = withoutLeftovers(parsed);
+  const converted = convertedToCurrent(leftovers.value, path, now);
+  const file =
+    leftovers.notices.length === 0
+      ? converted.file
+      : {
+          ...converted.file,
+          standings: withOneOffs(
+            converted.file.standings ?? [],
+            "links_changed",
+            leftovers.notices,
+            now,
+          ),
+        };
+  const said = [...leftovers.said, ...converted.said];
+  // Something dropped from a file of this version: the file as read is
+  // copied aside first, as a version conversion's is.
+  const aside =
+    converted.aside ??
+    (leftovers.said.length > 0
+      ? `${path}.v${String(leftovers.value["version"])}.migrated`
+      : undefined);
+  return { file, ...(aside === undefined ? {} : { aside }), said };
+}
+
+/** The file's version, converted to the current one (`readTasksFile`). */
+function convertedToCurrent(
+  value: Record<string, unknown>,
+  path: string,
+  now: number,
+): TasksFileRead {
+  const version = value["version"];
+  if (version === 1) {
+    const converted = migrateTasksV1(value, now);
+    const aside = `${path}.v1.migrated`;
+    return {
+      file: converted.file,
+      aside,
+      said: [
+        `the tasks file was converted to the plan and the ledger (version 8): no stored status, ${String(converted.gates)} gates and ${String(converted.edges)} edges made from the 待機 tasks' waits, the tasks' notices and events rows of its standings; the old file is copied aside as ${aside} before the converted one is written.`,
+        ...converted.unparsed,
+        ...converted.said,
+      ],
+    };
+  }
+  if (version === 2 || version === 3 || version === 4 || version === 5) {
+    // Version 2: the tasks' notices become the ledger's rows
+    // (`migrateTasksV2`); version 3: DevHub's own escalations become its
+    // rows to the person (`migrateTasksV3`); version 4: what was kept for
+    // the main leader becomes one-off rows (`migrateTasksV4`); version 5:
+    // what the reader took from older shapes, and the answers kept as
+    // events, are converted (`migrateTasksV5`).
+    const v5 =
+      version === 2
+        ? migrateTasksV4(migrateTasksV3(migrateTasksV2(value)), now)
+        : version === 3
+          ? migrateTasksV4(migrateTasksV3(value), now)
+          : version === 4
+            ? migrateTasksV4(value, now)
+            : value;
+    const converted = migrateTasksV5(v5, now);
+    const aside = `${path}.v${String(version)}.migrated`;
+    return {
+      file: converted.file,
+      aside,
+      said: [
+        version === 2
+          ? `the tasks file was converted to the ledger (version 8): the tasks' notices and events are rows of its standings, DevHub's own escalations kept as escalations under their numbers, what was kept for the main leader its one-off rows, and the person's answers for the leader facts; the old file is copied aside as ${aside} before the converted one is written.`
+          : version === 3
+            ? `the tasks file was converted to version 8: DevHub's own escalations are kept as escalations under their numbers, what was kept for the main leader its one-off rows, and the person's answers for the leader facts; the old file is copied aside as ${aside} before the converted one is written.`
+            : version === 4
+              ? `the tasks file was converted to version 8: the gates DevHub took off and the links it changed, kept for the main leader, are one-off rows of the ledger, and the person's answers for the leader facts; the old file is copied aside as ${aside} before the converted one is written.`
+              : `the tasks file was converted to version 8: the person's answers for the leader are facts, and what was read from older shapes on every load is converted once; the old file is copied aside as ${aside} before the converted one is written.`,
+        ...converted.said,
+      ],
+    };
+  }
+  if (version === 6) {
+    // Version 6: the person's rows of the ledger, the past alarms and the
+    // escalations become one store of escalations (`migrateTasksV6`).
+    // Then each escalation on a task (`migrateTasksV7`).
+    const converted = migrateTasksV6(value);
+    const v8 = migrateTasksV7(converted.value, now);
+    const aside = `${path}.v6.migrated`;
+    return {
+      file: v8.file,
+      aside,
+      said: [
+        `the tasks file was converted to version 8: the escalations and what else was on the board (a CLI's prompt, what DevHub raised itself, open or closed) are one store of escalations, numbers kept, each on a task; the old file is copied aside as ${aside} before the converted one is written.`,
+        ...converted.said,
+        ...unparsedStandings(converted.value),
+        ...v8.said,
+      ],
+    };
+  }
+  if (version === 7) {
+    // Version 7: every escalation is on a task — one about no task gets a
+    // tracking task of its own (`migrateTasksV7`).
+    const converted = migrateTasksV7(value, now);
+    const aside = `${path}.v7.migrated`;
+    return {
+      file: converted.file,
+      aside,
+      said: [
+        `the tasks file was converted to version 8: every escalation is on a task; the old file is copied aside as ${aside} before the converted one is written.`,
+        ...converted.said,
+        ...unparsedStandings(value),
+      ],
+    };
+  }
+  // This version, or one this DevHub does not read: refused by the reader.
+  return { file: tasksFromJson(value), said: [...unparsedStandings(value)] };
+}
+
+/** The words a gate made from a wait carries: its satisfier was a guess. */
+export const GUESSED_SATISFIER_NOTE =
+  "(made from a wait, its satisfier a guess: task gate edit --by names the real one)";
+
+/** `note`, with the guessed satisfier said after it, within a gate note's 500. */
+export function withGuessedSatisfier(note: string | undefined): string {
+  const room = 500 - GUESSED_SATISFIER_NOTE.length - 1;
+  return note === undefined || note === ""
+    ? GUESSED_SATISFIER_NOTE
+    : `${[...note].slice(0, room).join("")} ${GUESSED_SATISFIER_NOTE}`;
+}
+
+/** A task's keys an older build kept that nothing reads now, and what each was. */
+const RETIRED_TASK_KEYS: Readonly<Record<string, string>> = {
+  lastReview: "the retired 完了 review",
+  queuedStart: "the retired run queue's start",
+  lastNeedsHandling: "the retired reminder's last reading",
+};
+
+/**
+ * `value` (a tasks file of any version, as parsed) without what only a
+ * conversion or an older build wrote, each thing said (`said`), and the
+ * main leader's lines (`notices`):
+ *
+ * - **`linkChecks`** (pull requests from before one controlling Issue,
+ *   waiting for GitHub; written from version 6 on): dropped. An open task
+ *   with an Issue keeps its pull requests, settled against GitHub by the
+ *   ordinary pull-request sync; a task with no Issue held none meanwhile,
+ *   so the check's pull requests are dropped, each said and the main
+ *   leader told, and the task starts with none. The key present at all
+ *   is said, an empty list too.
+ * - **A gate's `migrated`** (made from a wait, its satisfier a guess):
+ *   said in the gate's note (`withGuessedSatisfier`) when its satisfier is
+ *   a party, and the mark dropped.
+ * - **A gate's `checkEveryMs`** (one cadence now) and **a task's retired
+ *   keys** (`RETIRED_TASK_KEYS`): dropped, a line each.
+ */
+function withoutLeftovers(value: Record<string, unknown>): {
+  readonly value: Record<string, unknown>;
+  readonly said: readonly string[];
+  readonly notices: readonly string[];
+} {
+  const said: string[] = [];
+  const notices: string[] = [];
+  const { linkChecks, ...rest } = value;
+  let out: Record<string, unknown> = rest;
+  const tasks = list(value["tasks"]).filter(isRecord);
+  if ("linkChecks" in value) {
+    const checks = list(linkChecks);
+    if (checks.length === 0)
+      said.push(
+        `an empty list of link checks (linkChecks) was dropped: nothing waits on GitHub apart from the pull-request sync.`,
+      );
+    for (const check of checks) {
+      if (!isRecord(check) || typeof check["task"] !== "number") {
+        said.push(
+          `a link check that did not read was dropped: ${JSON.stringify(check)}.`,
+        );
+        continue;
+      }
+      const id = check["task"];
+      const task = tasks.find((one) => one["id"] === id);
+      const pulls = list(check["pulls"]).filter(
+        (one): one is string => typeof one === "string",
+      );
+      if (
+        task !== undefined &&
+        !isRecord(task["done"]) &&
+        typeof task["issue"] === "string"
+      ) {
+        said.push(
+          `%${String(id)}'s link check was dropped: its pull requests stay under its Issue and are settled against GitHub by the pull-request sync.`,
+        );
+        continue;
+      }
+      const why =
+        task === undefined
+          ? "the task is gone"
+          : isRecord(task["done"])
+            ? "the task is done"
+            : "the task has no Issue, and which Issue the pull request closes is no longer read from GitHub for a conversion";
+      if (pulls.length === 0)
+        said.push(
+          `%${String(id)}'s link check, with no pull request, was dropped: ${why}.`,
+        );
+      for (const pr of pulls)
+        said.push(
+          `%${String(id)}'s pull request ${pr}, waiting on a link check, was dropped: ${why}; the task starts with no pull requests.`,
+        );
+      if (task !== undefined && !isRecord(task["done"]) && pulls.length > 0)
+        notices.push(
+          `- %${String(id)}「${String(task["title"])}」: PR ${pulls.map((one) => itemRef(one) ?? one).join(", ")} を外した: PR が閉じる Issue は変換のために GitHub から読まなくなった。このタスクは Issue なし`,
+        );
+    }
+  }
+  if (
+    tasks.some((one) =>
+      Object.keys(RETIRED_TASK_KEYS).some((key) => key in one),
+    )
+  )
+    out = {
+      ...out,
+      tasks: list(value["tasks"]).map((one) => {
+        if (!isRecord(one)) return one;
+        const kept: Record<string, unknown> = { ...one };
+        for (const [key, what] of Object.entries(RETIRED_TASK_KEYS)) {
+          if (!(key in kept)) continue;
+          said.push(
+            `%${String(one["id"])}'s ${key} (${what}) was dropped: nothing reads it now.`,
+          );
+          delete kept[key];
+        }
+        return kept;
+      }),
+    };
+  const gates = list(value["gates"]);
+  if (
+    gates.some(
+      (one) => isRecord(one) && ("migrated" in one || "checkEveryMs" in one),
+    )
+  )
+    out = {
+      ...out,
+      gates: gates.map((one) => {
+        if (!isRecord(one)) return one;
+        const { migrated, checkEveryMs, ...gate } = one;
+        if ("checkEveryMs" in one)
+          said.push(
+            `gate=${String(gate["id"])}'s own check cadence (checkEveryMs ${JSON.stringify(checkEveryMs)}) was dropped: every gate is checked on one cadence now.`,
+          );
+        if (!("migrated" in one)) return gate;
+        const party =
+          migrated === true &&
+          isRecord(gate["by"]) &&
+          gate["by"]["kind"] === "party";
+        said.push(
+          party
+            ? `gate=${String(gate["id"])}'s mark "made from a wait" was dropped: its note says the satisfier was a guess now.`
+            : `gate=${String(gate["id"])}'s mark "made from a wait" was dropped: its satisfier (not a party) was not a guess.`,
+        );
+        return party
+          ? {
+              ...gate,
+              note: withGuessedSatisfier(
+                typeof gate["note"] === "string" ? gate["note"] : undefined,
+              ),
+            }
+          : gate;
+      }),
+    };
+  return { value: out, said, notices };
+}
+
+/**
+ * Version 7 → 8 (`TASKS_FILE_VERSION`): every escalation is on a task
+ * (docs/orchestrator.md, "Tracking tasks"), on the file as parsed, read
+ * then. An open one about no task (DevHub's own, an agent on no task, one
+ * that went off its task) gets a tracking task of its own, made as the
+ * store makes one; a closed one about no task is dropped (nothing
+ * shows it). An open one whose task is not open any more is withdrawn with
+ * it. Each said.
+ */
+export function migrateTasksV7(
+  value: Record<string, unknown>,
+  now: number,
+): { readonly file: TasksFile; readonly said: readonly string[] } {
+  const said: string[] = [];
+  const tasks = list(value["tasks"]).filter(isRecord);
+  const open = new Set(
+    tasks
+      .filter((one) => one["done"] === undefined)
+      .map((one) => num(one["id"])),
+  );
+  let nextTask = num(value["nextTask"]) ?? 1;
+  const made: Task[] = [];
+  const escalations: Record<string, unknown>[] = [];
+  for (const one of list(value["escalations"])) {
+    if (!isRecord(one)) {
+      escalations.push(one as Record<string, unknown>);
+      continue;
+    }
+    const id = String(one["id"]);
+    const pending =
+      one["answer"] === undefined && one["withdrawn"] === undefined;
+    const taskId = num(one["taskId"]);
+    if (taskId === undefined && !pending) {
+      said.push(
+        `!${id} 「${String(one["title"])}」 was closed and about no task: dropped (every escalation is on a task).`,
+      );
+      continue;
+    }
+    if (taskId === undefined) {
+      const task = createTask(
+        nextTask,
+        {
+          title: trackingTitle(
+            String(one["title"] ?? ""),
+            one["kind"] === "devhub_bug",
+          ),
+          tracking: true,
+        },
+        now,
+      );
+      nextTask += 1;
+      made.push(task);
+      escalations.push({ ...one, taskId: task.id });
+      said.push(
+        `!${id} 「${String(one["title"])}」 was open about no task: it is on its tracking task %${String(task.id)} 「${task.title}」 now.`,
+      );
+      continue;
+    }
+    if (pending && !open.has(taskId)) {
+      const { screening: _screening, draft: _draft, ...rest } = one;
+      void _screening;
+      void _draft;
+      escalations.push({
+        ...rest,
+        withdrawn: { at: now, note: TASK_CLOSED_NOTE },
+      });
+      said.push(
+        `!${id} 「${String(one["title"])}」 was open on %${String(taskId)}, which is not open: withdrawn with it.`,
+      );
+      continue;
+    }
+    escalations.push(one);
+  }
+  // An answer on its way to the leader lists the other open escalations
+  // it named: one about no task is named on the task it is on now, or
+  // left out of the list when it was dropped.
+  const onTask = new Map(
+    escalations.flatMap((one) =>
+      isRecord(one) && num(one["taskId"]) !== undefined
+        ? [[num(one["id"]), num(one["taskId"])] as const]
+        : [],
+    ),
+  );
+  const answersOn = (
+    task: Record<string, unknown>,
+  ): Record<string, unknown> => {
+    const answers = task["escalationAnswers"];
+    if (!Array.isArray(answers)) return task;
+    return {
+      ...task,
+      escalationAnswers: answers.map((answer: unknown) => {
+        if (!isRecord(answer) || !Array.isArray(answer["others"]))
+          return answer;
+        const others = answer["others"].flatMap((other: unknown) => {
+          if (!isRecord(other) || other["taskId"] !== undefined) return [other];
+          const taskId = onTask.get(num(other["id"]));
+          if (taskId !== undefined) return [{ ...other, taskId }];
+          said.push(
+            `%${String(task["id"])}'s answer for the leader named !${String(other["id"])}, about no task and dropped: left out of what it names.`,
+          );
+          return [];
+        });
+        return { ...answer, others };
+      }),
+    };
+  };
+  let file = tasksFromJson({
+    ...value,
+    version: 8,
+    nextTask,
+    tasks: [...tasks.map(answersOn), ...made],
+    escalations,
+  });
+  // Each given the default priority, as the store gives a task it makes
+  // (`TaskStore.createTask`); no deadline (one is set only when given).
+  for (const task of made) {
+    const priority = defaultPriority(file.tasks);
+    file = {
+      ...file,
+      tasks: file.tasks.map((one) =>
+        one.id === task.id ? { ...one, priority } : one,
+      ),
+    };
+  }
+  return { file, said };
 }

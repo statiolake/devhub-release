@@ -338,6 +338,25 @@ describe("the pull request a branch is about", () => {
 		);
 	});
 
+	it("asks a tracker's Issue of the tracker, and the pull request of the code repository", async () => {
+		// `feature/acme/tracker#128-tidy` in a clone of example/widget: the
+		// Issue is acme/tracker#128, never example/widget#128.
+		const fetchMock = withPullRequests([]);
+		const status = await readBranchStatus(
+			{ ...REFERENCE, issueIn: { owner: "acme", repository: "tracker" } },
+			"token",
+		);
+		const urls = urlsOf(fetchMock);
+		expect(urls[0]).toContain("/repos/example/widget/pulls?");
+		expect(urls[1]).toBe(
+			"https://api.github.com/repos/acme/tracker/issues/128",
+		);
+		expect(
+			urls.some((url) => url.includes("/repos/example/widget/issues/")),
+		).toBe(false);
+		expect(status.issue?.number).toBe(128);
+	});
+
 	it("is nothing at all when nobody has opened one", async () => {
 		withPullRequests([]);
 		const status = await readBranchStatus(REFERENCE, "token");

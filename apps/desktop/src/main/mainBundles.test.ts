@@ -1,16 +1,16 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { describe, expect, it } from "vitest";
+import { makeTempDir } from "../model/testTemp.js";
 
 // The build of the Node-side bundles (`scripts/build-main-bundles.mjs`) and
 // the stacks of the processes that run them (`scripts/sourceMappedStacks.mjs`).
 
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
-const scratch = mkdtempSync(join(tmpdir(), "devhub-main-bundles-"));
+const scratch = makeTempDir("devhub-main-bundles-");
 
 describe("a bundle's stacks", () => {
 	it("name the source file's lines, once the bundle is registered", async () => {

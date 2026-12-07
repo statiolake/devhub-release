@@ -285,7 +285,8 @@ export function closedEntryDetail(
   return `${agents}${branch} · closed ${ago}`;
 }
 
-function closedAgo(ms: number): string {
+/** How long ago, in words: "just now", "5 min ago", "yesterday". */
+export function closedAgo(ms: number): string {
   const minutes = Math.floor(Math.max(0, ms) / 60_000);
   if (minutes < 1) return "just now";
   if (minutes < 60) return `${minutes} min ago`;

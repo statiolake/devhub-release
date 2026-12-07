@@ -618,6 +618,35 @@ describe("the pull request out from a branch", () => {
 		);
 	});
 
+	it("asks about a tracker's Issue in the repository the branch names", async () => {
+		// A clone of example/widget working on acme/tracker#128: a bare number
+		// would have been read as example/widget#128.
+		readRepository.mockResolvedValue({
+			mainWorktree: "/projects/widget",
+			worktree: "/projects/widget",
+			branch: "feature/acme/tracker#128-tidy",
+			pushBranch: "feature/acme/tracker#128-tidy",
+			remote: "github.com/example/widget",
+		});
+		readBranch.mockResolvedValue("feature/acme/tracker#128-tidy");
+		readDirty.mockResolvedValue(false);
+		readAhead.mockResolvedValue(0);
+
+		await round();
+		expect(readBranchStatus).toHaveBeenCalledWith(
+			{
+				owner: "example",
+				repository: "widget",
+				headOwner: "example",
+				branch: "feature/acme/tracker#128-tidy",
+				remoteBranch: "feature/acme/tracker#128-tidy",
+				issueNumber: 128,
+				issueIn: { owner: "acme", repository: "tracker" },
+			},
+			"token",
+		);
+	});
+
 	it("asks about the branch's name on the remote, not its name here", async () => {
 		// `git push origin HEAD:release-2` leaves a branch called one thing here
 		// and another there. A pull request's head is the remote name, so that is

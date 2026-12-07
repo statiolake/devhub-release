@@ -575,7 +575,6 @@ export function createWebBridge(options: {
         stream: await stream.id(),
       });
     },
-    reportOrchestratorView: () => undefined,
     onOpenOrchestratorRequest: never,
     onFocusOrchestratorHalf: never,
 
@@ -670,6 +669,8 @@ export function createWebBridge(options: {
       ),
     setOrchestratorTaskPinned: (task, pinned) =>
       call("setOrchestratorTaskPinned", task, pinned),
+    runTaskCommand: (task, repository, id) =>
+      call("runTaskCommand", task, repository, id),
     openOrchestratorFile: (path, range) =>
       openOnDesktop(path, range, () =>
         call("openOrchestratorFile", path, range),

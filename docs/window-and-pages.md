@@ -392,13 +392,73 @@ It is drawn by the notices page itself, in place of the stack: that page
 already holds every notice and is already a layer over the whole window, so
 the center is the stack grown into a list, measured and placed by the same
 rule, with no copy of the notices in another page. `Cmd+Q M` (Show
-Notifications, also in the palette) sends `show_notifications` to that page
+Notices, also in the palette) sends `show_notifications` to that page
 and gives its view the keyboard — not under a question, which holds the
 keyboard; the page opens the center, or closes it if it is open. Arrows move
 between entries; Escape, the chord again, or a click elsewhere closes it, and
 Escape hands the keyboard back with `focusSurface`. There is no unread count
 outside the center: the Sidebar and the title bar are other pages with no
 notices in them, and a badge there would be a second copy of this state.
+
+## The notification history
+
+The notices are what the application says on screen; the **notification
+history** (`model/notificationHistory.ts`, `main/shell/notificationLog.ts`)
+is the OS notifications DevHub sends, which are gone from the Mac's corner
+once missed: an Agent of the person's that finished or waits
+(`main/shell/agentNotifications.ts`), an escalation that reached them
+(`main/shell/escalationNotifications.ts`, [orchestrator.md](orchestrator.md)),
+and `devhub notify`. Each is written down in `showNotification`, the one
+place that sends one, as it is sent — so what the notifiers decide not to
+send (notifications off, the person already looking at it) is not in it, and
+nothing else reads the board a second time to make it up. One sent while
+the Mac cannot show notifications is still in it: DevHub decided to say it.
+
+Main owns it, and keeps the last 200 in `<userData>/notification-history.json`
+across restarts, newest first, the oldest dropped first; a file that does not
+read is set aside as `.corrupt` and the history starts empty. Each entry has
+its time, kind (Finished, Waiting, Escalation, Message), title and body, what
+it is about as a `devhub:` link (`devhub:agent/<id>`,
+`devhub:escalation/<n>`; none for `devhub notify`), and whether it has been
+seen. It is unseen until the person opens the history (which marks every
+entry seen as it goes up) or clicks that notification.
+
+It drops from the title bar's bell as a popover on the questions page
+(`notification-history`, `shell/picker/NotificationHistorySheet.tsx`), the
+rows built by main: from the bell, and from `Cmd+Q Shift+B`
+(`open_notification_history`, Notification History… in the palette) all the
+same — the popover points at the bell however it was opened. The window's
+own page says where the bell is whenever it moves (`reportBellArea`, a
+rectangle in window coordinates, or `null` while the bar is not drawn), main
+keeps it and hands it over as the request's `anchor` (and moves a standing
+popover with it: opening the history marks it seen, the count beside the
+bell goes, and the bell moves under the arrow), and the picker draws
+itself under it as a bubble: the popover's radius and elevation, its arrow
+on the bell's middle, as wide as fits between the window's leading edge and
+just past the bell. It is the picker control all the same (the field, the
+arrows, Return, Escape), and the layer under it is not dimmed (`isPopover`
+in `ipc/contract.ts`): it covers the window clear, so a click anywhere
+outside the popover — the bell included — closes it. A window made without
+the title bar has no bell, and there the history is a sheet like every
+other list. The phone's page (`docs/web-ui.md`) has no title bar and does
+not list the history. An unseen row says New. Choosing a row
+goes where its link goes, through `openDevhubUrl` — the move a click on a
+`devhub:` link makes, so an escalation opens its task, and an Agent closed
+since is reopened when it can be. A row whose target is not there now says so
+in its own words (the link's "not found" sentence) and is still chosen like
+any other: the link then says why it leads nowhere, as one notice, never a
+click that does nothing.
+
+It is named once (`NOTIFICATION_HISTORY` in `model/notificationHistory.ts`):
+the palette's command, the bell's tooltip and the popover's title all read
+it. The notice center is the notices (Show Notices, its title Notices), so
+"notifications" names the OS's alone and the two are never one word.
+
+The bell is the one count outside a list: the snapshot carries how many are
+unseen (`unreadNotifications`, added by main in `projected`), and the bell is
+lit as Keep awake is when on, with the number beside it. Unlike the notice
+center's, this state is main's, so a count read from the projection is the
+state itself and not a second copy.
 
 ## The palette is a third audience
 
@@ -583,7 +643,7 @@ somebody in it was the editor reporting its own folder back as a second
 
 Where a DevHub change lost the focus, the change puts it back itself. Notices
 never take the keys (`ToastsView.place`); the notice center does only when
-asked for (Show Notifications), and hands them back with `focusSurface` when
+asked for (Show Notices), and hands them back with `focusSurface` when
 it closes.
 
 **`]` and `[` step from the tab you are on.** Every tab stands on its own row
@@ -655,7 +715,8 @@ the notices.
 Beside a full Agent there is one more pane, **the right area**
 (`model/sideArea.ts`): tabs, drawn like the Orchestrator screen's —
 **ターミナル**, the Workspace's terminal, **ブラウザ**, the Workspace's
-browser ([browser.md](browser.md)), エディタ, レビュー and extensions' pages.
+browser ([browser.md](browser.md)), エディタ, and extensions' side pages
+(レビュー is the Review extension's, [review.md](review.md)).
 They are **the Workspace's pages**, the same pages wherever they are shown:
 beside one of its Agents, or filling the Workspace's own view (the
 Workspace selected full). Nothing needs an Agent to show one.
@@ -685,8 +746,8 @@ button is the switch beside an Agent only: the Workspace's view always
 shows its pages. **Where a page goes** when its Workspace's pages are not
 on screen is one rule, `routePage` (`main/shell/pageRoute.ts`), which every
 way of showing one asks (`AppController.showWorkspacePage`: a file opened
-by `devhub <file>` or `--wait`, a link, the レビュー tab, an extension's
-`editor.open` with `reveal`, the chords below): where they are on screen
+by `devhub <file>` or `--wait`, a link, an extension's `editor.open` with
+`reveal` or `pages.show`, the chords below): where they are on screen
 already; else beside the Agent whose open it is, when it is the
 Workspace's; else beside the Workspace's paired Agent; else in the
 Workspace's own view. Never refused for want of an Agent. The
@@ -707,7 +768,7 @@ own view too); in the Workspace's view or a split, `Cmd+Q V` shows the
 pages on the tab they were left on, as there is nothing to hide; the strip's arrows do the same inside it. Each tab has a
 command that shows the area if it is hidden and switches to the tab, and
 never hides: `show_terminal`, `show_browser` (palette only, bindable),
-`show_review` (`Cmd+Q Cmd+R`), `show_editor` (`Cmd+Q Cmd+E`, and `Cmd+Q E`,
+`show_editor` (`Cmd+Q Cmd+E`, and `Cmd+Q E`,
 `focus_editor`, the same), and an
 extension's page `show_page:<owner/repo>`. Hiding is the one toggle of the
 whole area, `toggle_side_area`, as `toggle_sidebar` is the Sidebar's; there
@@ -866,8 +927,9 @@ Sidebar's row shows, right after the Workspace's name:
 - It is read off the same projection as the row
   (`WorkspaceRepositoryWire`), and the title is recomposed whenever that
   projection is published, so switching branches renames the window as soon
-  as the row changes. The Orchestrator screen names an escalation's Workspace
-  the same way ([orchestrator.md](orchestrator.md)).
+  as the row changes. The Orchestrator screen names the Workspace of the
+  task at work first in the plan the same way, whatever its pane shows
+  ([orchestrator.md](orchestrator.md)).
 
 ## Back and Forward
 

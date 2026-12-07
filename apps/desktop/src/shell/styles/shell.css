@@ -239,6 +239,23 @@
   fill-opacity: 0.35;
 }
 
+/* The bell, lit as Keep awake is when on while some notification is
+   unseen, with how many beside it. */
+.title-bar-notifications[data-unread] {
+  width: auto;
+  gap: 4px;
+  padding: 0 7px;
+  background: color-mix(in srgb, var(--accent, currentcolor) 22%, transparent);
+  color: var(--accent, var(--primary));
+}
+
+.title-bar-notifications-count {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
 /*
  * The one hairline: where the chrome stops and the content begins.
  *
@@ -1590,30 +1607,41 @@ body.is-resizing-sidebar {
    The owner reserves it — `SPLIT_DIVIDER` in `main/shell/windowLayout.ts` —
    and reserves it wide enough to be grabbed, because an element here cannot
    reach over its neighbours any more: outside this strip the pointer belongs
-   to the workbench or to the Agent. It paints a hairline down its middle and
-   the window's chrome either side of it, so what the eye sees is still a seam
-   and what the hand finds is the whole strip. */
+   to the workbench or to the Agent. What the eye sees is one line, and what
+   the hand finds is the whole strip: the strip is the Agent's own ground,
+   `--surface`, which is the theme's background (`shellPaletteOfTheme`) and
+   so the same colour as a terminal Agent's ground (`terminalPaletteOfTheme`)
+   and a conversation's (`.agents-main`), retinted with them whenever the
+   theme changes; it reads as the Agent's edge, and the line is on the
+   strip's far side from the Agent, against its neighbour — the workbench left
+   of a split's Agent, the right area right of (or under) an Agent. A band of
+   the chrome's colour either side of the line used to read as a thick
+   divider of a second colour (project-items#141). */
 .split-seam {
   position: fixed;
   display: flex;
   width: 6px;
-  justify-content: center;
-  background: var(--chrome);
+  background: var(--surface);
 }
 
 .split-divider {
   position: relative;
+  display: flex;
+  justify-content: flex-start;
   width: 100%;
   height: 100%;
   background: transparent;
   cursor: col-resize;
 }
 
+/* The line itself, and the only thing the seam paints apart from the
+   ground: on hover, drag or keyboard focus it takes the accent, the same one
+   pixel. */
 .split-divider::after {
   display: block;
+  flex: none;
   width: 1px;
   height: 100%;
-  margin-inline: auto;
   background: var(--line-strong);
   content: "";
   transition: background-color 120ms ease;
@@ -1629,16 +1657,20 @@ body.is-resizing-sidebar {
   outline: none;
 }
 
-/* The divider between the Agent and its terminal: the same strip, sized by
-   the owner — upright left of a full Agent's terminal, level above a split's,
-   where the terminal sits under the Agent. */
+/* The divider between the Agent and its right area (its terminal, browser
+   and pages): the same strip, sized by the owner — upright right of a full
+   Agent, level under a split's, where the area sits under the Agent. The
+   line is against the area, past the Agent's ground. */
 .terminal-seam {
   width: auto;
 }
 
+.terminal-seam .split-divider {
+  justify-content: flex-end;
+}
+
 .terminal-seam.is-stacked .split-divider {
-  display: flex;
-  align-items: center;
+  align-items: flex-end;
   cursor: row-resize;
 }
 

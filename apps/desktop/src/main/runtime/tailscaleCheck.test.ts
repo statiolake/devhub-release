@@ -18,6 +18,9 @@ import {
 	TailscaleBanners,
 	tailscaleRefusal,
 	tailscaleSaid,
+	tailscaleSignInChanged,
+	type TailscaleSignIn,
+	untilSignInStands,
 	withoutLinks,
 } from "./tailscaleCheck.js";
 
@@ -647,5 +650,45 @@ describe("why a held sign-in ended", () => {
 
 	it("is a rule's own reject message when that is all there is", () => {
 		expect(tailscaleRefusal("Go Away!\n", undefined)).toBe("Go Away!");
+	});
+});
+
+describe("work raced with a machine's sign-in", () => {
+	const WAITING: TailscaleSignIn = {
+		kind: "waiting",
+		host: "box",
+		said: "",
+	};
+
+	it("is held at once when a sign-in stands, its rejection handled", async () => {
+		const work = Promise.reject(new Error("never seen"));
+		expect(await untilSignInStands("ssh:box", () => WAITING, work)).toEqual({
+			kind: "held",
+			signIn: WAITING,
+		});
+	});
+
+	it("is held when the machine comes to wait while it runs", async () => {
+		let standing: TailscaleSignIn | undefined = undefined;
+		const work = new Promise<string>(() => {});
+		const race = untilSignInStands("ssh:box", () => standing, work);
+		// Another machine moving is not this one's.
+		tailscaleSignInChanged("ssh:other");
+		standing = WAITING;
+		tailscaleSignInChanged("ssh:box");
+		expect(await race).toEqual({ kind: "held", signIn: WAITING });
+	});
+
+	it("is the work's answer, or its failure, when nothing stands", async () => {
+		expect(
+			await untilSignInStands("ssh:box", () => undefined, Promise.resolve(3)),
+		).toEqual({ kind: "done", value: 3 });
+		await expect(
+			untilSignInStands(
+				"ssh:box",
+				() => undefined,
+				Promise.reject(new Error("refused")),
+			),
+		).rejects.toThrow("refused");
 	});
 });

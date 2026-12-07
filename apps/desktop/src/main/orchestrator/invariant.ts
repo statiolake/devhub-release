@@ -47,7 +47,7 @@ import {
 
 /** A node of the plan that needs the orchestrator, as the service reads it. */
 export interface PlanNeed {
-	/** Its own line: `t12 unplaced`, `t3~t5 scope_conflict`. */
+	/** Its own line: `t3~t5 scope_conflict`. */
 	readonly key: string;
 	readonly node: string;
 	readonly title?: string;
@@ -106,6 +106,11 @@ export interface ItemComments {
 		 * bracketed marker line (`[devhub]`) — recognisable, so no event.
 		 */
 		readonly devhub: boolean;
+		/**
+		 * Its author is the viewer — the person's own login, whoever typed it
+		 * (the person, or an agent with their token): no event either.
+		 */
+		readonly mine: boolean;
 	};
 }
 
@@ -274,6 +279,13 @@ export interface InvariantTask {
 	};
 	/** Its cards are blocked, no open gate is before it and no agent of it is at work (`wait_unrecorded`). */
 	readonly blockedNoGate?: true;
+	/**
+	 * Its pull requests, by key, whose `ci_failing` is not said now
+	 * (`eventMutes`): held by a `suppress_event` still waiting, or muted by
+	 * the person. Their rows go; held, a failure standing when the hold ends
+	 * is said again.
+	 */
+	readonly ciMuted?: readonly string[];
 }
 
 export interface InvariantInput {
@@ -545,12 +557,15 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 		for (const card of unreadCards) gaps.push({ card });
 		// Which pull requests stand under a closed Issue needs every card.
 		if (unreadCards.length > 0) gaps.push({ kind: "pr_under_closed_issue" });
+		// Its pull requests whose CI news is held or muted (`ciMuted`): not
+		// said, their rows gone, read or not.
+		const ciMuted = new Set(task.ciMuted ?? []);
 		// A merged or closed pull request has been read, and found to say
 		// none of these (they are read only of an open one, and its rules
 		// read only open ones): no gap, so its rows go — never kept unread,
 		// to be said again.
 		for (const one of open) {
-			if (one.pull.checks === undefined)
+			if (one.pull.checks === undefined && !ciMuted.has(one.key))
 				gaps.push({ kind: "ci_failing", card: one.key });
 			if (one.pull.unresolved === undefined)
 				gaps.push({ kind: "review_comments", card: one.key });
@@ -572,7 +587,9 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 				gaps.push({ kind: "conflict", card });
 		}
 		// A head whose checks still run says nothing yet: the outcome decides.
-		for (const one of open.filter((pr) => pr.pull.checks === "failing")) {
+		for (const one of open.filter(
+			(pr) => pr.pull.checks === "failing" && !ciMuted.has(pr.key),
+		)) {
 			const ref = one.pull.url ?? one.ref;
 			const head = one.pull.head;
 			seen.push({
@@ -581,6 +598,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 				marks: `${one.key}@${head ?? "?"}`,
 				text: injected("event_ci_failing", {
 					PR: head === undefined ? ref : `${ref} (head ${head.slice(0, 7)})`,
+					URL: one.pull.url ?? one.key,
 				}),
 			});
 		}
@@ -606,7 +624,8 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 				}),
 			});
 		// Its cards' conversation comments: a new one is said, unless DevHub's
-		// side wrote it. The count is the mark; none yet is a baseline.
+		// side or the person (the viewer: the person, or an agent with their
+		// token) wrote it. The count is the mark; none yet is a baseline.
 		for (const item of linkedItems(task)) {
 			const comments = item.comments;
 			if (comments === undefined) continue;
@@ -622,7 +641,9 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 					WHO: last?.author ?? "?",
 					EXCERPT: last?.excerpt ?? "",
 				}),
-				...(last === undefined || last.devhub ? { quiet: true as const } : {}),
+				...(last === undefined || last.devhub || last.mine
+					? { quiet: true as const }
+					: {}),
 			});
 		}
 		// A pull request that no longer merges cleanly: once per conflict
@@ -674,7 +695,19 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 				}),
 			});
 		}
-		observations.set(task.id, { seen, notRead: gapsNotRead(gaps) });
+		const notRead = gapsNotRead(gaps);
+		observations.set(task.id, {
+			seen,
+			// A muted pull request's CI row goes, even of a card not read.
+			notRead:
+				ciMuted.size === 0
+					? notRead
+					: (row) =>
+							!(
+								row.kind === "ci_failing" &&
+								ciMuted.has(row.marks.replace(/@[^@]*$/u, ""))
+							) && notRead(row),
+		});
 		if (task.blockedNoGate === true) {
 			reasons.push("wait_unrecorded");
 			marks["wait_unrecorded"] = 1;

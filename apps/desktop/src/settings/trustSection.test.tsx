@@ -43,7 +43,7 @@ const GRANTS: readonly TrustGrantWire[] = [
       kind: "folder",
       machine: "ssh:box",
       path: "/srv/scratch",
-      reason: "granted-before",
+      reason: "untracked",
     },
     grantedAt: null,
   },

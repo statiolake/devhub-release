@@ -1,3 +1,4 @@
+import { CardGoneError } from "./cardGone.js";
 import { OFF_LINKED_INTERVAL_MS } from "./mode.js";
 import { describe, expect, it } from "vitest";
 import {
@@ -202,6 +203,57 @@ describe("the GitHub items", () => {
 			assigned: 2,
 			projects: [{ ref: "acme/7", title: "Board acme/7" }, { ref: "CORP/2" }],
 		});
+	});
+
+	it("tells whether the viewer wrote an item's last comment by its author alone: the person and an agent with their token are one author", async () => {
+		const run = world({
+			assigned: [
+				{
+					kind: "Issue",
+					id: "I1",
+					number: 1,
+					comments: {
+						count: 2,
+						last: { author: ME.toUpperCase(), body: "ここも直して" },
+					},
+				},
+				{
+					kind: "Issue",
+					id: "I2",
+					number: 2,
+					comments: {
+						count: 1,
+						last: { author: "carol", body: "[devhub] 進捗" },
+					},
+				},
+				{ kind: "Issue", id: "I3", number: 3, comments: { count: 0 } },
+			],
+		});
+		await run.next();
+		const items = run.source.items()!;
+		expect(items.map((one) => one.comments)).toEqual([
+			{
+				count: 2,
+				last: {
+					url: `${url(1, "issues")}#issuecomment-1`,
+					author: ME.toUpperCase(),
+					excerpt: "ここも直して",
+					devhub: false,
+					mine: true,
+				},
+			},
+			{
+				count: 1,
+				last: {
+					url: `${url(2, "issues")}#issuecomment-1`,
+					author: "carol",
+					excerpt: "[devhub] 進捗",
+					devhub: true,
+					mine: false,
+				},
+			},
+			{ count: 0 },
+		]);
 	});
 
 	it("gives a pull request as an item, with its details read once a pass", async () => {
@@ -464,7 +516,7 @@ describe("the GitHub items", () => {
 			number: 9,
 			checks: "failing",
 		});
-		expect(run.source.backlog()).toBeUndefined();
+		expect(run.source.due()).toEqual({ read: [], unread: [] });
 		// Read through the invariant: its task's card is read, not unknown,
 		// and the failing checks are an observation for the member.
 		const reading = readInvariant({
@@ -554,10 +606,10 @@ describe("the GitHub items", () => {
 		}
 		expect(run.asked.length).toBeGreaterThan(UNREAD_PASSES);
 		expect(run.source.state().problem).toContain("502");
-		expect(run.source.backlog()).toBeUndefined();
+		expect(run.source.due()).toEqual({ read: [], unread: [] });
 	});
 
-	it("reports a linked card unread for its own limits with no Project registered as with one, and nothing for there being none", async () => {
+	it("reads the linked cards with no Project registered as with one, and has nothing due for there being none", async () => {
 		const urls = Array.from({ length: 30 }, (_, index) =>
 			url(100 + index, "issues"),
 		);
@@ -577,11 +629,11 @@ describe("the GitHub items", () => {
 			},
 			{ projects: [], linked: urls },
 		);
-		expect(run.source.backlog()).toBeUndefined();
+		expect(run.source.due()?.read).toEqual([]);
 		await run.next();
 		// Read fairly, a pass at a time: none unread for good.
 		for (let pass = 0; pass < UNREAD_PASSES + 2; pass += 1) await run.next();
-		expect(run.source.backlog()).toBeUndefined();
+		expect(run.source.due()).toEqual({ read: [], unread: [] });
 		expect(run.source.items()).toHaveLength(30);
 	});
 
@@ -1294,117 +1346,119 @@ describe("reading every capped list fairly (no starvation)", () => {
 		const left = urls.filter((one) => !seen[0]!.includes(one));
 		expect(seen[1]!.slice(0, 10).sort()).toEqual(left.sort());
 	});
+});
 
-	it("reports linked items still unread after the passes, with why and when", async () => {
-		const { github, urls } = uncovered(200);
-		const run = world(github, { linked: urls, random: seeded(1) });
-		expect(run.source.backlog()).toBeUndefined();
-		while (searches(run.asked).length < UNREAD_PASSES + 1) await run.next();
+describe("linked items due a read on demand (due)", () => {
+	/** A pass at the interval, past whatever timer a read on demand armed. */
+	const pass = async (run: ReturnType<typeof world>) => {
+		run.clock.now += 90_000;
+		await run.source.tick();
+	};
+
+	it("has a card the pass did not read read on demand within the pass, once, and nothing due once it is read", async () => {
+		const { github, urls } = uncovered(2);
+		const late = url(300, "issues");
+		const run = world(github, { linked: urls });
+		// The first pass on its way reads them itself: nothing due.
+		expect(run.source.due()).toEqual({ read: [], unread: urls });
 		await run.next();
-		const backlog = run.source.backlog();
-		expect(backlog).toBeDefined();
-		expect(backlog!.unread.length).toBeGreaterThan(0);
-		expect(backlog!.why).toContain("200 件");
-		expect(backlog!.when).toContain("パス以内");
-		// Once every one is read (the cap raised by a healthy rate limit, and
-		// fewer linked), nothing is reported.
-		run.linked.urls = urls.slice(0, 20);
-		github.remaining = 4900;
-		for (let pass = 0; pass < 3; pass += 1) await run.next();
-		expect(run.source.backlog()).toBeUndefined();
+		expect(run.source.due()).toEqual({ read: [], unread: [] });
+		// Linked since: due at once, not at the next pass.
+		run.linked.urls = [...urls, late];
+		github.byUrl![late] = { kind: "Issue", id: "L300", number: 300 };
+		expect(run.source.due()).toEqual({ read: [late], unread: [late] });
+		const asked = run.asked.length;
+		const reading = run.source.readNow(late);
+		// In flight: not due again, and the same read for a second ask.
+		expect(run.source.due()?.read).toEqual([]);
+		expect(run.source.readNow(late)).toBe(reading);
+		await reading;
+		expect(run.asked.length).toBe(asked + 1);
+		expect(run.source.due()).toEqual({ read: [], unread: [] });
+		expect(run.source.items()?.map((one) => one.item.number)).toContain(300);
 	});
 
-	it("reports every linked item unread when GitHub's error keeps the first pass from completing: never silently 未読", async () => {
+	it("tries a card GitHub answers as nothing once a pass, with GitHub's words, and again the next pass", async () => {
+		const { github, urls } = uncovered(1);
+		const missing = url(404, "issues");
+		const run = world(github, { linked: [...urls, missing] });
+		await run.next();
+		// The pass asked it and GitHub answered nothing: unread, due now.
+		expect(linkedAsked(run.asked[0]!)).toContain(missing);
+		expect(run.source.due()).toEqual({ read: [missing], unread: [missing] });
+		await expect(run.source.readNow(missing)).rejects.toThrow(
+			/no such Issue or pull request/u,
+		);
+		// Tried this pass: still unread, not tried again until the next.
+		expect(run.source.due()).toEqual({ read: [], unread: [missing] });
+		await pass(run);
+		expect(run.source.due()?.read).toEqual([missing]);
+	});
+
+	it("reads what the cap leaves, MAX_LINKED_ITEMS a pass at most, and a card not read again for UNREAD_PASSES passes is due", async () => {
+		const { github, urls } = uncovered(200);
+		const run = world(github, { linked: urls, random: seeded(1) });
+		await run.next();
+		// The request of extras that follows the pass at once comes first.
+		expect(run.source.due()?.read).toEqual([]);
+		await run.next();
+		const due = run.source.due()!;
+		expect(due.unread).toHaveLength(200 - 2 * MAX_LINKED_ITEMS);
+		expect(due.read).toHaveLength(MAX_LINKED_ITEMS);
+		await Promise.all(due.read.map((one) => run.source.readNow(one)));
+		// The pass's share read on demand: nothing more this pass.
+		expect(run.source.due()?.read).toEqual([]);
+		expect(run.source.due()?.unread).toHaveLength(200 - 3 * MAX_LINKED_ITEMS);
+		// Never read on demand again: what was read goes stale.
+		for (let at = 0; at <= UNREAD_PASSES; at += 1) await pass(run);
+		const stale = run.source
+			.due()!
+			.unread.filter(
+				(one) =>
+					due.read.includes(one) || linkedAsked(run.asked[0]!).includes(one),
+			);
+		expect(stale.length).toBeGreaterThan(0);
+		expect(run.source.due()!.read.length).toBeLessThanOrEqual(MAX_LINKED_ITEMS);
+	});
+
+	it("holds the reads while the rate limit is low, saying its reset, and reads after it", async () => {
+		const { github, urls } = uncovered(1);
+		const late = url(300, "issues");
+		github.remaining = 50;
+		github.resetAt = START + 600_000;
+		const run = world(github, { linked: urls });
+		await run.next();
+		run.linked.urls = [...urls, late];
+		const held = run.source.due()!;
+		expect(held.read).toEqual([]);
+		expect(held.unread).toEqual([late]);
+		expect(held.held).toContain("rate limit");
+		expect(held.held).toContain("残り 50/5000");
+		expect(held.held).toContain(new Date(START + 600_000).toISOString());
+		// Past the reset: read.
+		run.clock.now = START + 600_001;
+		expect(run.source.due()).toEqual({ read: [late], unread: [late] });
+	});
+
+	it("before the first complete pass, has every linked card read on demand once GitHub erred on that pass", async () => {
+		const { github, urls } = uncovered(3);
+		github.failing = true;
+		const run = world(github, { linked: urls });
+		expect(run.source.due()?.read).toEqual([]);
+		await run.next();
+		expect(run.source.items()).toBeUndefined();
+		expect([...run.source.due()!.read].sort()).toEqual([...urls].sort());
+	});
+
+	it("has nothing due while suspended or stopped", async () => {
 		const { github, urls } = uncovered(3);
 		github.failing = true;
 		const run = world(github, { linked: urls });
 		await run.next();
-		expect(run.source.items()).toBeUndefined();
-		// An error just said: the pass is on its way again.
-		expect(run.source.backlog()).toBeUndefined();
-		run.clock.now += UNREAD_PASSES * 90_000;
-		await run.next();
-		const backlog = run.source.backlog()!;
-		expect([...backlog.unread].sort()).toEqual([...urls].sort());
-		expect(backlog.why).toContain("最初の一巡");
-		expect(backlog.why).toContain("502");
-		// Read in the end: nothing reported.
-		github.failing = false;
-		await run.next();
-		expect(run.source.items()).toBeDefined();
-		expect(run.source.backlog()).toBeUndefined();
-	});
-
-	it("keeps the error's hour while the first pass keeps failing in other words: the alarm still comes", async () => {
-		const { github, urls } = uncovered(3);
-		let pass = 0;
-		github.failing = "GitHub answered 502 (request 0).";
-		const run = world(github, { linked: urls });
-		await run.next();
-		expect(run.source.items()).toBeUndefined();
-		// Each pass fails with words of its own (a request id, a time in
-		// them): the failing is one, from its first word on.
-		for (let at = 0; at < UNREAD_PASSES; at += 1) {
-			pass += 1;
-			github.failing = `GitHub answered 502 (request ${String(pass)}).`;
-			run.clock.now += 90_000;
-			await run.next();
-		}
-		const backlog = run.source.backlog();
-		expect(backlog).toBeDefined();
-		expect([...backlog!.unread].sort()).toEqual([...urls].sort());
-		expect(backlog!.why).toContain("最初の一巡");
-		expect(backlog!.why).toContain(`request ${String(pass)}`);
-	});
-
-	it("does not report a first pass failing while suspended: it is halted, and a resume measures it anew", async () => {
-		const { github, urls } = uncovered(3);
-		github.failing = "GitHub answered 502.";
-		const run = world(github, { linked: urls });
-		await run.next();
 		run.source.follow(true, true);
-		run.clock.now += 10 * UNREAD_PASSES * 90_000;
-		expect(run.source.backlog()).toBeUndefined();
-		// Resumed, still failing: the alarm comes UNREAD_PASSES intervals on.
-		run.source.follow(true, false);
-		await run.source.caughtUp();
-		expect(run.source.backlog()).toBeUndefined();
-		for (let at = 0; at < UNREAD_PASSES; at += 1) {
-			run.clock.now += 90_000;
-			await run.next();
-		}
-		expect(run.source.backlog()?.why).toContain("最初の一巡");
-	});
-
-	it("reports the first pass failing when its pages each read only on a retry: a page that reads does not end the failing", async () => {
-		const { github, urls } = uncovered(3);
-		github.assigned = Array.from({ length: 40 }, (_, index) => ({
-			kind: "Issue" as const,
-			id: `I${String(index + 1)}`,
-			number: index + 1,
-		}));
-		github.pageSize = 1;
-		github.flakyLater = "GitHub answered 502.";
-		const run = world(github, { linked: urls });
-		// An odd count of requests: the last one read.
-		for (let at = 0; at < 3 * UNREAD_PASSES; at += 1) await run.next();
-		expect(github.laterAsked! % 2).toBe(0);
-		expect(run.source.items()).toBeUndefined();
-		const backlog = run.source.backlog();
-		expect(backlog?.why).toContain("最初の一巡");
-		expect([...backlog!.unread].sort()).toEqual([...urls].sort());
-	});
-
-	it("says the rate limit and its reset when that is why", async () => {
-		const { github, urls } = uncovered(200);
-		const run = world(github, { linked: urls });
-		while (searches(run.asked).length < UNREAD_PASSES + 1) await run.next();
-		github.remaining = 50;
-		await run.next();
-		const backlog = run.source.backlog()!;
-		expect(backlog.why).toContain("rate limit");
-		expect(backlog.why).toContain("残り 50/5000");
-		expect(backlog.when).toContain("リセット");
+		expect(run.source.due()).toBeUndefined();
+		run.source.follow(false);
+		expect(run.source.due()).toBeUndefined();
 	});
 });
 
@@ -1519,14 +1573,89 @@ describe("reading one card on demand (readNow)", () => {
 		await expect(run.source.readNow(url(9, "issues"))).rejects.toThrow(
 			/no such Issue or pull request/u,
 		);
+		// GitHub answered for the card itself: definitive (`CardGoneError`).
+		await expect(run.source.readNow(url(9, "issues"))).rejects.toBeInstanceOf(
+			CardGoneError,
+		);
 		github.remaining = 50;
 		await run.source.readNow(url(9, "issues")).catch(() => undefined);
 		const asked = run.asked.length;
-		await expect(run.source.readNow(url(9, "issues"))).rejects.toThrow(
+		const limited = run.source.readNow(url(9, "issues"));
+		await expect(limited).rejects.toThrow(
 			/rate limit: 50\/5000 points left, resets at 2026-11-05T01:00:00.000Z/u,
 		);
+		// The rate limit may pass: not a card gone.
+		await expect(limited).rejects.not.toBeInstanceOf(CardGoneError);
 		// Exhausted: not even asked.
 		expect(run.asked.length).toBe(asked);
+	});
+});
+
+describe("readNow: a card GitHub answers is gone", () => {
+	const answering = (errors: readonly Record<string, unknown>[]) =>
+		new GitHubItemSource({
+			settings: () => ({ projects: [], interval: "5m" }),
+			token: () => Promise.resolve({ token: "t" }),
+			post: () =>
+				Promise.resolve({
+					data: { viewer: { login: ME }, l0: null },
+					...(errors.length === 0 ? {} : { errors }),
+				}),
+			setTimer: () => ({ cancel: () => undefined }),
+		});
+	const card = "https://github.com/acme/app/pull/9";
+
+	it("is definitive when GitHub answers nothing for it, or only not found or forbidden", async () => {
+		for (const errors of [
+			[],
+			[{ type: "NOT_FOUND", message: "Could not resolve", path: ["l0"] }],
+			[{ type: "FORBIDDEN", message: "Resource not accessible", path: ["l0"] }],
+		]) {
+			await expect(answering(errors).readNow(card)).rejects.toBeInstanceOf(
+				CardGoneError,
+			);
+		}
+	});
+
+	it("is not when GitHub answered a node DevHub could not read", async () => {
+		const read = new GitHubItemSource({
+			settings: () => ({ projects: [], interval: "5m" }),
+			token: () => Promise.resolve({ token: "t" }),
+			post: () =>
+				Promise.resolve({
+					data: { viewer: { login: ME }, l0: { __typename: "Mystery" } },
+				}),
+			setTimer: () => ({ cancel: () => undefined }),
+		}).readNow(card);
+		await expect(read).rejects.toThrow(/no such Issue or pull request/u);
+		await expect(read).rejects.not.toBeInstanceOf(CardGoneError);
+	});
+
+	it("is not when the token changed: what another account cannot see is not gone", async () => {
+		let who = ME;
+		const run = raw((body) => {
+			const answer = answerFrom({ assigned: [] }, body) as {
+				data: Record<string, unknown>;
+			};
+			return {
+				...answer,
+				data: { ...answer.data, viewer: { login: who }, l0: null },
+			};
+		});
+		await run.source.tick();
+		who = "someone-else";
+		const read = run.source.readNow(card);
+		await expect(read).rejects.toThrow(/the token changed/u);
+		await expect(read).rejects.not.toBeInstanceOf(CardGoneError);
+	});
+
+	it("is not, with any other error beside it: that one may pass", async () => {
+		const read = answering([
+			{ type: "NOT_FOUND", message: "Could not resolve", path: ["l0"] },
+			{ type: "SERVICE_UNAVAILABLE", message: "try again" },
+		]).readNow(card);
+		await expect(read).rejects.toThrow();
+		await expect(read).rejects.not.toBeInstanceOf(CardGoneError);
 	});
 });
 

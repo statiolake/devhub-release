@@ -87,6 +87,25 @@ export function parseGitHubRepositoryUrl(
 }
 
 /**
+ * The repository any page of it is: `https://github.com/owner/repo` and
+ * everything under it (`/issues/128`, `/pull/7/files`, `/blob/main/x.ts`).
+ * GitHub's own top-level sections (`/orgs/…`, `/settings/…`) are pages of
+ * no repository, but read here as one that no checkout is of.
+ */
+export function parseGitHubRepositoryOfPage(
+  url: string,
+): RepositoryReference | undefined {
+  const match = new RegExp(
+    `^https?://(?:www\\.)?github\\.com/(${OWNER})/(${OWNER}?)(?:\\.git)?(?:[/?#].*)?$`,
+    "u",
+  ).exec(url.trim());
+  if (!match) return undefined;
+  const [, owner, repository] = match;
+  if (!owner || !repository) return undefined;
+  return { owner, repository };
+}
+
+/**
  * `https://github.com/owner/repo/issues/128`, and nothing else.
  *
  * A pull request URL is deliberately not an Issue URL *here*: this is what the
@@ -117,16 +136,50 @@ export function gitHubItemUrl(item: GitHubItem): string {
 }
 
 /**
+ * The Issue a branch names: its number, and — when the branch names an Issue
+ * of another repository, a tracker's — that repository (`in`). Absent `in`,
+ * the number is numbered where the checkout numbers its Issues (`upstream` in
+ * a fork, else `origin`: `issueRepositoryOf` in `shell/repositoryStatus.ts`).
+ */
+export interface BranchIssue {
+  readonly number: number;
+  readonly in?: RepositoryReference;
+}
+
+/**
+ * How a branch names an Issue of another repository: `owner/repo#128`, the
+ * reference GitHub itself writes across repositories, anywhere in the name
+ * (`feature/acme/tracker#128-tidy`). The one definition of that form — what
+ * `issueFromBranch` reads, and what DevHub asks a tracker's Issue's branch to
+ * carry (`devhub --tell issue assign`) — so the two cannot disagree.
+ */
+export function branchIssueMark(issue: IssueReference): string {
+  return `${issue.owner}/${issue.repository}#${String(issue.number)}`;
+}
+
+/**
+ * `branchIssueMark`'s form, read back. The owner is a whole path segment (a
+ * GitHub owner: letters, digits and `-`, not starting with `-`); the
+ * repository is the segment's text up to the `#`, and does not end in `-`, so
+ * `feature/fix-#1234-crash` is still Issue 1234 of the checkout's own
+ * repository rather than one of a repository called `fix-`.
+ */
+const QUALIFIED_ISSUE =
+  /(?:^|\/)([A-Za-z0-9][A-Za-z0-9-]*)\/([A-Za-z0-9._-]*[A-Za-z0-9._])#(\d+)/u;
+
+/**
  * The Issue a branch name says it is for, by DevHub's own naming convention.
  *
- * This is the fallback, not the record. A worktree DevHub started for an Issue
- * has the Issue written down against its workspace; this is how a branch made
- * outside DevHub — by hand, by an agent, on another machine — can still be
- * recognised. It is a guess, and it is only ever consulted when there is no
- * record to read instead.
+ * A Workspace is linked to its Issue by this and nothing else (see
+ * `Workspace` in `domain.ts`): a record cannot follow a checkout, and the
+ * branch is what is checked out. It is how a branch made outside DevHub — by
+ * hand, by an agent, on another machine — is recognised too.
  *
- * Two ways of writing it, because there are two things to tell apart and only
- * one of them is ambiguous.
+ * Three ways of writing it, because there are three things to tell apart.
+ *
+ * `acme/tracker#128` names Issue 128 of `acme/tracker` (`branchIssueMark`):
+ * the way a branch in the code repository says it is for a tracker's Issue,
+ * which a bare number would misattribute to the code repository's own #128.
  *
  * `#128` is read wherever it appears. In a branch name `#` means an Issue and
  * means nothing else — no other convention puts one there — so the sigil is the
@@ -151,11 +204,48 @@ export function gitHubItemUrl(item: GitHubItem): string {
  * silence, while `release/2024-q1` was read as Issue 2024. That is backwards,
  * and it is what splitting them fixes.
  */
-export function issueNumberFromBranch(branch: string): number | undefined {
+export function issueFromBranch(branch: string): BranchIssue | undefined {
+  const qualified = QUALIFIED_ISSUE.exec(branch);
+  if (qualified !== null) {
+    const [, owner, repository, number] = qualified;
+    return {
+      number: Number(number),
+      in: { owner: owner!, repository: repository! },
+    };
+  }
   const sigil = /#(\d+)/u.exec(branch)?.[1];
-  if (sigil !== undefined) return Number(sigil);
+  if (sigil !== undefined) return { number: Number(sigil) };
   const bare = /^(?:[^/]*\/)+(\d+)-/u.exec(branch)?.[1];
-  return bare === undefined ? undefined : Number(bare);
+  return bare === undefined ? undefined : { number: Number(bare) };
+}
+
+/**
+ * Whether `branch` names `item`, in a checkout whose Issues are numbered in
+ * `own`: by its full reference, or by its number alone when `item` is
+ * numbered in `own`. Owner and repository compare without case, as GitHub's.
+ */
+export function branchNamesIssue(
+  branch: string,
+  item: IssueReference,
+  own: RepositoryReference,
+): boolean {
+  const named = issueFromBranch(branch);
+  return (
+    named !== undefined &&
+    named.number === item.number &&
+    sameRepositoryName(named.in ?? own, item)
+  );
+}
+
+/** One GitHub repository, compared as GitHub does: without case. */
+export function sameRepositoryName(
+  left: RepositoryReference,
+  right: RepositoryReference,
+): boolean {
+  return (
+    left.owner.toLowerCase() === right.owner.toLowerCase() &&
+    left.repository.toLowerCase() === right.repository.toLowerCase()
+  );
 }
 
 /**
@@ -168,7 +258,7 @@ export function issueNumberFromBranch(branch: string): number | undefined {
  * placeholder, work starts immediately, and the agent is asked to rename it —
  * which is a sentence in a template the person owns, not a rule in here.
  *
- * It matches `issueNumberFromBranch`, so a workspace on it is linked to its
+ * It matches `issueFromBranch`, so a workspace on it is linked to its
  * Issue from the first second, and stays linked through the rename as long as
  * the new name keeps the number.
  */

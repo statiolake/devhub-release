@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  defaultPriority,
-  priorityOrder,
-  resolvePriority,
-  withPriorities,
-} from "./priority.js";
+import { defaultPriority, priorityOrder, resolvePriority } from "./priority.js";
 import { TASKS_FILE_VERSION, tasksFromJson } from "./tasks.js";
 import { migrateTasksV5 } from "./taskMigration.js";
 
@@ -50,30 +45,6 @@ describe("task priority", () => {
     expect(() => resolvePriority(tasks, 3, { before: 99 })).toThrow(
       /not an open task/u,
     );
-  });
-
-  it("gives the open tasks without one a value in the old order, below the rest", () => {
-    const given = withPriorities(
-      [
-        open(1),
-        open(2),
-        open(3, 0),
-        open(4),
-        { id: 5, done: {} as unknown },
-      ] as {
-        id: number;
-        priority?: number;
-        done?: unknown;
-      }[],
-      [4, 1],
-    );
-    expect(given.map((one) => one.priority)).toEqual([
-      -2,
-      -3,
-      0,
-      -1,
-      undefined,
-    ]);
   });
 });
 

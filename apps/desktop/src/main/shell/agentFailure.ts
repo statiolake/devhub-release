@@ -101,6 +101,9 @@ export function portRefusal(error: unknown): {
 	readonly code: AgentFailureCode;
 	readonly detail?: string;
 } {
+	if (error instanceof ProfileUnavailable) {
+		return { code: "agent_profile_unavailable", detail: error.message };
+	}
 	if (error instanceof SessionNotResumable) {
 		const detail = error.wire.detail;
 		return {
@@ -128,6 +131,14 @@ export function portRefusal(error: unknown): {
 						? "workspace_unavailable"
 						: "tmux_command_failed";
 	return { code, ...(detail === undefined ? {} : { detail }) };
+}
+
+/**
+ * A profile whose program is not on the machine its Agent starts on, in the
+ * sentence that says where it was looked for (`executableMissingMessage`).
+ */
+export class ProfileUnavailable extends Error {
+	override readonly name = "ProfileUnavailable";
 }
 
 /**

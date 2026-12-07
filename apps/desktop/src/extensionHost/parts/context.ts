@@ -24,6 +24,7 @@ import type {
   Page,
   PageNode,
   PartRole,
+  PickedElement,
   RevealTarget,
   ServerLaunch,
   Workspace,
@@ -461,6 +462,9 @@ export class PartContext {
       },
       pages: {
         onOpen: (fn) => this.#subscribe("pages.onOpen", [], fn),
+        show: async (workspace) => {
+          await this.#call("pages.show", [workspace]);
+        },
       },
       frames: {
         // A call that holds a subscription: the broker asks it for each
@@ -483,6 +487,9 @@ export class PartContext {
       },
       links: {
         handleFile: (fn) => this.#subscribe("links.handleFile", [], fn),
+        open: async (url) => {
+          await this.#call("links.open", [url]);
+        },
       },
       ui: {
         notify: (kind, text) => this.#notify("ui.notify", [kind, text]),
@@ -506,6 +513,9 @@ export class PartContext {
         open: async (url) => {
           await this.#call("browser.open", [url]);
         },
+        pickElement: async (workspace) =>
+          ((await this.#call("browser.pickElement", [workspace])) ??
+            undefined) as PickedElement | undefined,
       },
       host: {
         readFile: async (path) =>

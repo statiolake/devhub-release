@@ -11,7 +11,7 @@ const definition = {
   "acme/7": [
     {
       name: "closed",
-      work: "complete",
+      done: "auto",
       when: [{ fact: "issue.state", equals: "closed" }],
     },
     {
@@ -228,7 +228,7 @@ describe('approval = "<step>" on a state', () => {
     ).toContain("merge");
   });
 
-  it("is kept through the settings, also on a complete state; refused on the primary entry point, a drop state, or when not a step name", () => {
+  it('is kept through the settings, also on a done = "auto" state; refused on the primary entry point, a drop state, or when not a step name', () => {
     const config = interpretConfig({
       version: 4,
       orchestrator: {
@@ -245,7 +245,7 @@ describe('approval = "<step>" on a state', () => {
         },
       },
     });
-    // A complete state may need the approval: the task closes only then.
+    // A done = "auto" state may need the approval: the task closes only then.
     const done = parse({
       "acme/7": [{ ...closed, approval: "deliverable" }, author, reader],
     })["acme/7"]!;
@@ -454,40 +454,170 @@ describe('the fact approved: { fact = "approved", contains = "<step>" }', () => 
   });
 });
 
-describe("done_allowed = true on a state", () => {
-  const parse = (value: unknown) =>
-    parseProjectWorkflows(value, (path) => {
-      throw new Error(path);
-    });
+describe('done on a state: "confirm", "self" or "auto"', () => {
   const [closed, author, reader] = definition["acme/7"];
+  const settings = (states: readonly unknown[]) => ({
+    version: 4,
+    orchestrator: {
+      github: { projects: ["acme/7"], workflows: { "acme/7": states } },
+    },
+  });
+  const refusal = (states: readonly unknown[]) => {
+    try {
+      interpretConfig(settings(states));
+    } catch (error: unknown) {
+      if (error instanceof ConfigError) return error.message;
+      throw error;
+    }
+    throw new Error("not refused");
+  };
 
-  it("is read, and kept through the settings; refused when it is not true", () => {
-    const read = parse({
-      "acme/7": [closed, { ...author, done_allowed: true }, reader],
-    });
-    expect(read["acme/7"]![1]).toMatchObject({ done_allowed: true });
-    expect(read["acme/7"]![2]).not.toHaveProperty("done_allowed");
-    const config = interpretConfig({
-      version: 4,
-      orchestrator: {
-        github: {
-          projects: ["acme/7"],
-          workflows: {
-            "acme/7": [closed, { ...author, done_allowed: true }, reader],
-          },
+  it("is read, and kept through the settings; absent, task done is refused there", () => {
+    for (const done of ["confirm", "self"] as const) {
+      const config = interpretConfig(
+        settings([closed, { ...author, done }, reader]),
+      );
+      const states = config.orchestrator.github.workflows!["acme/7"]!;
+      expect(states[1]).toMatchObject({ done, work: "active" });
+      expect(states[2]).not.toHaveProperty("done");
+      expect(configDocument(config)).toMatchObject({
+        orchestrator: {
+          github: { workflows: { "acme/7": [{}, { done }, {}] } },
         },
+      });
+    }
+    const auto = interpretConfig(settings([closed, author, reader]));
+    expect(auto.orchestrator.github.workflows!["acme/7"]![0]).toEqual({
+      name: "closed",
+      done: "auto",
+      when: [{ fact: "issue.state", equals: "closed" }],
+    });
+    expect(configDocument(auto)).toMatchObject({
+      orchestrator: {
+        github: { workflows: { "acme/7": [{ done: "auto" }, {}, {}] } },
       },
     });
-    expect(configDocument(config)).toMatchObject({
-      orchestrator: {
-        github: {
-          workflows: { "acme/7": [{}, { done_allowed: true }, {}] },
+    expect(configDocument(auto)).not.toHaveProperty(
+      "orchestrator.github.workflows.acme/7.0.work",
+    );
+  });
+
+  it("is refused, naming the state, for any other value", () => {
+    for (const done of ["yes", true, ""])
+      expect(refusal([closed, { ...author, done }, reader])).toMatch(
+        /acme\/7\[1\]\.done[\s\S]*"confirm"[\s\S]*「author」/u,
+      );
+  });
+
+  it('on a done = "auto" state, refuses a work, an entry, a drop and a catch-all when, each naming the state', () => {
+    expect(refusal([{ ...closed, work: "paused" }, author, reader])).toMatch(
+      /acme\/7\[0\]\.work[\s\S]*「closed」[\s\S]*delete its work/u,
+    );
+    expect(
+      refusal([{ ...closed, entry: { lane: "Done" } }, author, reader]),
+    ).toMatch(/acme\/7\[0\]\.entry[\s\S]*「closed」[\s\S]*would close it/u);
+    expect(refusal([{ ...closed, drop: true }, author, reader])).toMatch(
+      /acme\/7\[0\]\.done[\s\S]*「closed」[\s\S]*drop = true/u,
+    );
+    expect(refusal([author, reader, { ...closed, when: [] }])).toMatch(
+      /acme\/7\[2\]\.done[\s\S]*「closed」[\s\S]*no conditions/u,
+    );
+    // Every other state still needs its work.
+    const { work: _work, ...idle } = author;
+    void _work;
+    expect(refusal([closed, idle, reader])).toMatch(/acme\/7\[1\]\.work/u);
+  });
+
+  it('refuses work = "complete", done_allowed and done_confirm by name, saying what to write', () => {
+    expect(
+      refusal([
+        { ...closed, done: undefined, work: "complete" },
+        author,
+        reader,
+      ]),
+    ).toMatch(
+      /acme\/7\[0\]\.work[\s\S]*work = "complete" is gone[\s\S]*done = "auto"[\s\S]*cards\.all_closed/u,
+    );
+    expect(
+      refusal([closed, { ...author, done_allowed: true }, reader]),
+    ).toMatch(
+      /acme\/7\[1\]\.done_allowed[\s\S]*done_allowed is gone[\s\S]*done = "confirm"[\s\S]*done = "self"/u,
+    );
+    expect(
+      refusal([
+        closed,
+        { ...author, done_allowed: true, done_confirm: false },
+        reader,
+      ]),
+    ).toMatch(/done_allowed is gone|done_confirm is gone/u);
+    expect(
+      refusal([closed, { ...author, done_confirm: false }, reader]),
+    ).toMatch(
+      /acme\/7\[1\]\.done_confirm[\s\S]*done_confirm is gone[\s\S]*done = "self"/u,
+    );
+  });
+});
+
+describe("the fact cards.all_closed", () => {
+  const states = parseProjectWorkflows(
+    {
+      "acme/7": [
+        {
+          name: "over",
+          done: "auto",
+          when: [
+            { fact: "issue.state", equals: "closed" },
+            { fact: "cards.all_closed", equals: true },
+          ],
         },
-      },
+        {
+          name: "closed, pull request open",
+          work: "paused",
+          when: [
+            { fact: "issue.state", equals: "closed" },
+            { fact: "cards.all_closed", equals: false },
+          ],
+        },
+        definition["acme/7"][2],
+      ],
+    },
+    (path) => {
+      throw new Error(path);
+    },
+  )["acme/7"]!;
+
+  it("is a boolean fact: true matches the closing state, false the other, unread leaves the reading unread", () => {
+    const closed = { "issue.state": "closed" } as const;
+    expect(
+      readWorkflow(states, { ...closed, "cards.all_closed": true }),
+    ).toMatchObject({ kind: "matched", state: { name: "over" } });
+    expect(
+      readWorkflow(states, { ...closed, "cards.all_closed": false }),
+    ).toMatchObject({
+      kind: "matched",
+      state: { name: "closed, pull request open" },
     });
+    expect(readWorkflow(states, closed)).toEqual({ kind: "notRead" });
+  });
+
+  it("takes only a boolean", () => {
     expect(() =>
-      parse({ "acme/7": [closed, { ...author, done_allowed: false }, reader] }),
-    ).toThrow("acme/7[1].done_allowed");
+      parseProjectWorkflows(
+        {
+          "acme/7": [
+            {
+              name: "over",
+              done: "auto",
+              when: [{ fact: "cards.all_closed", equals: "yes" }],
+            },
+            definition["acme/7"][2],
+          ],
+        },
+        (path) => {
+          throw new Error(path);
+        },
+      ),
+    ).toThrow("acme/7[0].when[0]");
   });
 });
 

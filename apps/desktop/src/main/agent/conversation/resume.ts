@@ -294,24 +294,41 @@ export function forkedCodexThread(args: readonly string[]): string | undefined {
 
 /**
  * A Codex launch's argv in `app-server` mode, and the thread it resumes or
- * forks (`codexForkArgs`).
+ * forks (`codexForkArgs`): the one place a GUI Codex argv is made from a
+ * profile's, for the host's CLI, its restarts and a listing alike.
+ *
+ * The session's arguments are taken out wherever they are, not only at the
+ * end: what is put after them at a launch (the project's trust,
+ * `withProjectTrust`) left `resume <thread>` in the argv before
+ * `app-server`, and `codex resume <thread> … app-server` is Codex's terminal
+ * UI resuming the thread with "app-server" as its prompt, which on a host's
+ * pipe says "stdin is not a terminal" and exits.
  */
 export function codexStructuredArgs(args: readonly string[]): {
 	readonly args: readonly string[];
 	readonly resumeThreadId: string | undefined;
 	readonly forkThreadId: string | undefined;
 } {
-	const resumeThreadId = resumedSession("codex", args);
-	const forkThreadId =
-		resumeThreadId === undefined ? forkedCodexThread(args) : undefined;
+	const picked: (readonly string[])[] = [];
+	for (let at = 0; at < args.length; at += 1) {
+		const taken = sessionArgumentsAt("codex", args, at);
+		if (taken === 0) continue;
+		picked.push(args.slice(at, at + taken));
+		at += taken - 1;
+	}
+	if (picked.length > 1)
+		throw new Error(
+			`DevHub bug: the Codex argv ${JSON.stringify(args)} picks ${String(picked.length)} threads (${picked.map((one) => one.join(" ")).join(", ")}); one argv picks at most one (withSession)`,
+		);
+	const [word, thread] = picked[0] ?? [];
+	if (word !== undefined && (thread === undefined || thread.startsWith("-")))
+		throw new Error(
+			`a GUI Codex Agent goes on with a thread by its id, and ${JSON.stringify(args)} has \`${picked[0]!.join(" ")}\`: app-server has no such argument`,
+		);
 	return {
-		args: appServerArgs(
-			resumeThreadId === undefined && forkThreadId === undefined
-				? args
-				: args.slice(0, -2),
-		),
-		resumeThreadId,
-		forkThreadId,
+		args: appServerArgs(withSession("codex", args, [])),
+		resumeThreadId: word === "resume" ? thread : undefined,
+		forkThreadId: word === CODEX_FORK_ARG ? thread : undefined,
 	};
 }
 
@@ -2037,9 +2054,10 @@ async function listCodexSessions(
 				"sh",
 				across ? "2 3" : "2",
 				profile.command,
-				// A resumed Agent's snapshot ends with the thread it resumed,
-				// which app-server takes no argument for.
-				...codexStructuredArgs(profile.args).args,
+				// A listing goes on with no thread: whichever the profile's
+				// arguments pick (a resumed Agent's, a terminal profile's
+				// `resume --last`) is left out.
+				...codexStructuredArgs(withSession("codex", profile.args, [])).args,
 			],
 			started.secrets,
 		),

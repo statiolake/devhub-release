@@ -364,14 +364,14 @@ describe("a task's observations: what its member must hear (its rows to the memb
 		expect(reading.observations.get(7)?.seen[0]?.text).toContain("acme/app#5");
 	});
 
-	it("says a card's comments by their count, quiet when DevHub's side wrote the last", () => {
-		const commented = (devhub: boolean) =>
+	it("says a card's comments by their count, quiet when DevHub's side or the person wrote the last", () => {
+		const commented = (devhub: boolean, mine = false) =>
 			readInvariant({
 				items: [
 					issue({
 						comments: {
 							count: 4,
-							last: { author: "carol", excerpt: "質問です", devhub },
+							last: { author: "carol", excerpt: "質問です", devhub, mine },
 						},
 					}),
 				],
@@ -388,6 +388,8 @@ describe("a task's observations: what its member must hear (its rows to the memb
 		]);
 		expect(commented(false)[0]!.quiet).toBeUndefined();
 		expect(commented(true)[0]!.quiet).toBe(true);
+		// The viewer's own: whoever typed it, the same author — said to nobody.
+		expect(commented(false, true)[0]!.quiet).toBe(true);
 	});
 });
 

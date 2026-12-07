@@ -377,7 +377,7 @@ describe("the notice center", () => {
     expect(entries()).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Clear All" }));
     expect(entries()).toHaveLength(0);
-    expect(screen.getByText("No notifications")).toBeInTheDocument();
+    expect(screen.getByText("No notices")).toBeInTheDocument();
     // What was on screen went with it.
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     expect(toasts()).toHaveLength(0);
@@ -387,7 +387,7 @@ describe("the notice center", () => {
     const page = mount();
     page.fail(SAVE);
     page.chord("show_notifications");
-    expect(screen.getByRole("dialog", { name: "Notifications" })).toBeVisible();
+    expect(screen.getByRole("dialog", { name: "Notices" })).toBeVisible();
     expect(toasts()).toHaveLength(0);
     fireEvent.keyDown(entries()[0] as HTMLElement, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -399,7 +399,7 @@ describe("the notice center", () => {
   it("closes when the same chord comes again", () => {
     const page = mount();
     page.chord("show_notifications");
-    expect(screen.getByText("No notifications")).toBeInTheDocument();
+    expect(screen.getByText("No notices")).toBeInTheDocument();
     page.chord("show_notifications");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(page.focusSurface).toHaveBeenCalledTimes(1);

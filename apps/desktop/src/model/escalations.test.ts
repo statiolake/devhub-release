@@ -109,16 +109,36 @@ describe("an escalation: one question, one answer", () => {
     ).toThrow(/not one of its links/u);
   });
 
+  it("is always on a task: constructing one on none is a DevHub bug, thrown loudly", () => {
+    const request = {
+      title: "タスクなし",
+      markdown: "x",
+      origin: "devhub",
+      kind: "observed",
+    } as const;
+    for (const taskId of [undefined, 0, 1.5, -1])
+      expect(() =>
+        createEscalation(
+          9,
+          { ...request, taskId } as unknown as Parameters<
+            typeof createEscalation
+          >[1],
+          100,
+        ),
+      ).toThrow(/^DevHub bug: escalation !9 is on no task/u);
+    expect(createEscalation(9, { ...request, taskId: 3 }, 100).taskId).toBe(3);
+  });
+
   it("round-trips through the file, and refuses one that does not read", () => {
     const one = answerEscalation(asked(), "承認する", 200);
     expect(escalationFrom(JSON.parse(JSON.stringify(one)), "e")).toEqual(one);
-    // About no task: no `taskId` (DevHub's own, an agent on none); one
-    // that names none is refused.
+    // Every escalation is on a task: one on none, or on no real one, is
+    // refused (a file of version 7 is converted first, `migrateTasksV7`).
     const { taskId: _taskId, ...untasked } = one;
     void _taskId;
-    expect(escalationFrom(JSON.parse(JSON.stringify(untasked)), "e")).toEqual(
-      untasked,
-    );
+    expect(() =>
+      escalationFrom(JSON.parse(JSON.stringify(untasked)), "e"),
+    ).toThrow(/task is not a positive whole number/u);
     expect(() => escalationFrom({ ...one, taskId: 0 }, "e")).toThrow(
       /task is not a positive whole number/u,
     );

@@ -7,7 +7,8 @@ has no LSE atomics. A binary that uses one instruction such a CPU lacks dies
 with SIGILL (`Illegal instruction`) before it prints anything. So:
 
 - **Run it on the baseline CPU.** Each ELF executable found is started with
-  `--version` (then `-V`, which is tmux's) under qemu-user with the oldest
+  `--version` (then `-V`, which is tmux's and ssh's; `START_FLAGS` for a
+  program with neither) under qemu-user with the oldest
   CPU model of its architecture: `qemu64` for x86-64 (no SSSE3, no SSE4, no
   AVX) and `cortex-a53` for aarch64 (ARMv8.0-A, no LSE). It must exit 0.
 - **With `--disasm`, read every instruction.** For the binaries DevHub
@@ -198,11 +199,17 @@ def qemu_prefix(binary: Path, musl_root: Path | None) -> tuple[list[str], str | 
 	return args, None
 
 
+# How a program with no version flag is started instead: OpenSSH's PKCS#11
+# helper (`build_openssh.py`) takes only `-v`, and with stdin at its end it
+# starts, reads EOF and exits 0.
+START_FLAGS = {"ssh-pkcs11-helper": ("-v",)}
+
+
 def run_on_baseline(binary: Path, machine: str, prefix: list[str] = []) -> tuple[bool, str]:
-	"""Start `binary --version` (or `-V`) on the baseline CPU model."""
+	"""Start `binary --version` (or `-V`, or its `START_FLAGS`) on the baseline CPU model."""
 	qemu, cpu = QEMU[machine]
 	last = ""
-	for flag in ("--version", "-V"):
+	for flag in START_FLAGS.get(binary.name, ("--version", "-V")):
 		try:
 			done = subprocess.run(
 				[qemu, "-cpu", cpu, *prefix, str(binary), flag],

@@ -606,6 +606,36 @@ describe("the DevHub control socket", () => {
 		});
 	});
 
+	it("tells a tell still at work that its command went away (a browser ask's request is withdrawn then)", async () => {
+		await server?.close();
+		let seen: AbortSignal | undefined;
+		const aborted = new Promise<void>((resolve) => {
+			server = undefined;
+			void startControlServer(socketPath, {
+				...everythingSaysOk(),
+				tell: (_command, _origin, _machine, _as, _context, gone) => {
+					seen = gone;
+					gone?.addEventListener("abort", () => resolve(), { once: true });
+					// Waits on the person, as `browser ask` does.
+					return new Promise(() => undefined);
+				},
+			}).then((started) => {
+				server = started;
+				const socket = connect(socketPath);
+				socket.on("connect", () => {
+					socket.write(
+						`${JSON.stringify({ kind: "tell", argv: ["browser", "ask", "Sign in"], cwd: "/work", home: "/home/d" })}\n`,
+					);
+					// The command interrupted while it waits.
+					setTimeout(() => socket.destroy(), 50);
+				});
+				socket.on("error", () => undefined);
+			});
+		});
+		await aborted;
+		expect(seen?.aborted).toBe(true);
+	});
+
 	it("takes over a socket file a crashed run left behind", async () => {
 		await server?.close();
 		server = undefined;

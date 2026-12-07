@@ -1,12 +1,8 @@
 import { describe, expect, it } from "vitest";
-import {
-	orchestratorViewWire,
-	shellTitleFor,
-	titleText,
-	workReference,
-} from "./shellTitle.js";
+import { shellTitleFor, titleText, workReference } from "./shellTitle.js";
 import type { WorkspaceRepositoryWire } from "../../ipc/contract.js";
-import type { ShellTitleFacts } from "./shellTitle.js";
+import type { OrchestratorTitleTask, ShellTitleFacts } from "./shellTitle.js";
+import type { TaskStateKind } from "../../model/taskState.js";
 import { agentId, workspaceId } from "../../model/domain.js";
 
 const WORKSPACE = workspaceId("63752e9f-c93d-4d49-87f0-70f352eea8b0");
@@ -330,8 +326,16 @@ describe("the shell window's title on the Orchestrator screen", () => {
 	const PAYMENTS = workspaceId("3d4e5f60-7182-493a-a4b5-c6d7e8f90123");
 	const PAYER = agentId("4e5f6071-8293-4a4b-b5c6-d7e8f9012345");
 
+	function running(
+		title: string,
+		agentIds: readonly string[],
+		state: TaskStateKind = "processing",
+	): OrchestratorTitleTask {
+		return { title, state, agents: agentIds.map((id) => ({ agentId: id })) };
+	}
+
 	function orchestrator(
-		view: ShellTitleFacts["orchestratorView"],
+		tasks: ShellTitleFacts["orchestratorTasks"],
 		context: ShellTitleFacts["selection"]["context"] = { kind: "orchestrator" },
 		repositories?: readonly WorkspaceRepositoryWire[],
 	): ShellTitleFacts {
@@ -363,41 +367,58 @@ describe("the shell window's title on the Orchestrator screen", () => {
 			],
 			editorElement: "ignored.ts",
 			orchestratorWorkspaceId: ORCHESTRATOR,
-			orchestratorView: view,
+			orchestratorTasks: tasks,
 			repositories,
 		} as unknown as ShellTitleFacts;
 	}
 
-	it("is Orchestrator — DevHub on the board, whatever the workbench says", () => {
-		expect(shellTitleFor(orchestrator({ kind: "board" }))).toBe(
-			"Orchestrator — DevHub",
-		);
+	it("is Orchestrator — DevHub with no task at work, whatever the workbench says", () => {
+		expect(shellTitleFor(orchestrator([]))).toBe("Orchestrator — DevHub");
 		expect(shellTitleFor(orchestrator(undefined))).toBe(
 			"Orchestrator — DevHub",
 		);
-	});
-
-	it("leads with the task's Workspace — its first open agent's — then its title", () => {
 		expect(
 			shellTitleFor(
-				orchestrator({
-					kind: "task",
-					subject: "本番DBマイグレーション承認",
-					agentIds: ["gone-agent", PAYER, WORKER],
-				}),
+				orchestrator([
+					running("確認中のもの", [PAYER], "checking"),
+					running("直接対話中のもの", [WORKER], "direct"),
+				]),
+			),
+		).toBe("Orchestrator — DevHub");
+	});
+
+	it("names the task at work first in the plan, skipping one above it not at work", () => {
+		const migration = running("本番DBマイグレーション承認", [PAYER]);
+		const login = running("ログイン修正", [WORKER]);
+		const checking = running("方針の確認", [], "checking");
+		expect(shellTitleFor(orchestrator([checking, migration, login]))).toBe(
+			"payments · 本番DBマイグレーション承認 — Orchestrator — DevHub",
+		);
+		// The priorities set again: the other one leads.
+		expect(shellTitleFor(orchestrator([checking, login, migration]))).toBe(
+			"#123 ログイン修正 · ログイン修正 — Orchestrator — DevHub",
+		);
+		// The top one done (off the list): the next at work takes the title.
+		expect(shellTitleFor(orchestrator([checking, login]))).toBe(
+			"#123 ログイン修正 · ログイン修正 — Orchestrator — DevHub",
+		);
+	});
+
+	it("leads with the task's Workspace — its newest open agent's — then its title", () => {
+		expect(
+			shellTitleFor(
+				orchestrator([
+					running("本番DBマイグレーション承認", [WORKER, PAYER, "gone-agent"]),
+				]),
 			),
 		).toBe("payments · 本番DBマイグレーション承認 — Orchestrator — DevHub");
 	});
 
 	it("names the task's Workspace with its Issue", () => {
-		const escalation = {
-			kind: "task",
-			subject: "本番DBマイグレーション承認",
-			agentIds: [PAYER],
-		} as const;
+		const task = [running("本番DBマイグレーション承認", [PAYER])];
 		expect(
 			shellTitleFor(
-				orchestrator(escalation, undefined, [
+				orchestrator(task, undefined, [
 					row(PAYMENTS, {
 						repositoryUrl: "https://github.com/acme/payments",
 						issueRepository: { owner: "acme", repository: "payments" },
@@ -413,7 +434,7 @@ describe("the shell window's title on the Orchestrator screen", () => {
 		);
 		expect(
 			shellTitleFor(
-				orchestrator(escalation, undefined, [
+				orchestrator(task, undefined, [
 					row(PAYMENTS, {
 						repositoryUrl: "https://github.com/acme/payments",
 						issueRepository: { owner: "acme", repository: "payments" },
@@ -429,14 +450,10 @@ describe("the shell window's title on the Orchestrator screen", () => {
 		);
 	});
 
-	it("takes the first bound agent's Workspace", () => {
+	it("takes the newest bound agent's Workspace", () => {
 		expect(
 			shellTitleFor(
-				orchestrator({
-					kind: "task",
-					subject: "本番DBマイグレーション承認",
-					agentIds: [WORKER, CHILD],
-				}),
+				orchestrator([running("本番DBマイグレーション承認", [CHILD, WORKER])]),
 			),
 		).toBe(
 			"#123 ログイン修正 · 本番DBマイグレーション承認 — Orchestrator — DevHub",
@@ -444,44 +461,30 @@ describe("the shell window's title on the Orchestrator screen", () => {
 	});
 
 	it("is the subject alone with no Workspace to name, or only the Orchestrator's", () => {
-		expect(
-			shellTitleFor(
-				orchestrator({
-					kind: "task",
-					subject: "方針の確認",
-					agentIds: [],
-				}),
-			),
-		).toBe("方針の確認 — Orchestrator — DevHub");
-		expect(
-			shellTitleFor(
-				orchestrator({
-					kind: "task",
-					subject: "方針の確認",
-					agentIds: [CHILD],
-				}),
-			),
-		).toBe("方針の確認 — Orchestrator — DevHub");
+		expect(shellTitleFor(orchestrator([running("方針の確認", [])]))).toBe(
+			"方針の確認 — Orchestrator — DevHub",
+		);
+		expect(shellTitleFor(orchestrator([running("方針の確認", [CHILD])]))).toBe(
+			"方針の確認 — Orchestrator — DevHub",
+		);
 	});
 
 	it("calls a child agent of the row what any agent is called", () => {
 		expect(
 			shellTitleFor(
-				orchestrator(
-					{ kind: "task", subject: "x", agentIds: [] },
-					{ kind: "agent", agentId: CHILD },
-				),
+				orchestrator([running("x", [])], { kind: "agent", agentId: CHILD }),
 			),
 		).toBe("helper — Orchestrator — DevHub");
 	});
 
 	it("puts a subject on one line and cuts a long one near 80 characters", () => {
 		const title = shellTitleFor(
-			orchestrator({
-				kind: "task",
-				subject: `承認\n\tお願い\u0007します ${"とても長い件名 ".repeat(20)}`,
-				agentIds: [],
-			}),
+			orchestrator([
+				running(
+					`承認\n\tお願い\u0007します ${"とても長い件名 ".repeat(20)}`,
+					[],
+				),
+			]),
 		);
 		const subject = title.split(" — ")[0] ?? "";
 		expect(subject.startsWith("承認 お願い します とても長い件名")).toBe(true);
@@ -499,22 +502,5 @@ describe("titleText", () => {
 
 	it("cuts at a word when one is near the limit", () => {
 		expect(titleText("alpha beta gamma delta", 15)).toBe("alpha beta…");
-	});
-});
-
-describe("what the Orchestrator screen may report", () => {
-	it("is the board or a task's id, and nothing else", () => {
-		expect(orchestratorViewWire({ kind: "board" })).toEqual({ kind: "board" });
-		expect(orchestratorViewWire({ kind: "task", id: 4, body: "x" })).toEqual({
-			kind: "task",
-			id: 4,
-		});
-		// The Files tab, and the file it showed, are gone.
-		expect(
-			orchestratorViewWire({ kind: "file", path: "a.md" }),
-		).toBeUndefined();
-		expect(orchestratorViewWire({ kind: "task", id: "4" })).toBeUndefined();
-		expect(orchestratorViewWire({ kind: "title", text: "x" })).toBeUndefined();
-		expect(orchestratorViewWire(null)).toBeUndefined();
 	});
 });

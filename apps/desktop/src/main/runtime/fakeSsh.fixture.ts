@@ -52,7 +52,20 @@
  * that contains what it says, as sshd's `MaxSessions` does. `<dir>/down`:
  * the host does not answer at all.
  */
+/**
+ * The OpenSSH version every fake ssh here says it is, and what a runtime over
+ * one is told to expect (`SshRuntimeOptions.sshVersion`): `-V` is asked once
+ * per client before anything else (`sshClient.ts`), and answered before the
+ * argv log, so a test's log holds what it held before DevHub carried its own
+ * ssh.
+ */
+export const FAKE_SSH_VERSION = "0.0p0-fake";
+
+/** The `-V` answer, as the first line of a fake ssh's script. */
+export const FAKE_SSH_VERSION_LINE = `[ "$*" != -V ] || { echo 'OpenSSH_${FAKE_SSH_VERSION}, LibreSSL 0.0.0' >&2; exit 0; }`;
+
 export const FAKE_SSH = `#!/bin/sh
+${FAKE_SSH_VERSION_LINE}
 [ -z "$DEVHUB_FAKE_SSH_LOG" ] || printf '%s\\n' "$*" >> "$DEVHUB_FAKE_SSH_LOG"
 control=''
 operation=''
@@ -78,6 +91,9 @@ case "$operation" in
   check) [ -f "$marker" ] || { echo 'No ControlPath specified' >&2; exit 255; }
          echo "Master running (pid=$(cat "$marker"))"; exit 0;;
   exit)  rm -f "$marker"; echo 'Exit request sent.'; exit 0;;
+  # The sweep of an earlier ssh's masters (\`sshClient.ts\`): the marker is
+  # a file, never a socket, so this is asked only of a test's own socket.
+  stop)  rm -f "$control"; echo 'Stop listening request sent.'; exit 0;;
   forward)
     if [ "$direction" = "-L" ]; then
       # <port>:<remote socket>. A real listener on the port, because the

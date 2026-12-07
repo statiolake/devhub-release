@@ -614,3 +614,56 @@ export function tailscaleSignInChanged(machine: RuntimeId): void {
 		}
 	}
 }
+
+/** What `untilSignInStands` came to. */
+export type SignInRace<T> =
+	| { readonly kind: "done"; readonly value: T }
+	| { readonly kind: "held"; readonly signIn: TailscaleSignIn };
+
+/**
+ * `work`, or the machine's Tailscale sign-in, whichever comes first: the one
+ * rule by which something the person is looking at — an Agent being opened,
+ * a round reading the Agents on a machine — never waits on a sign-in in
+ * silence. A sign-in that stands already (waiting, or not finished) is
+ * `held` at once; one that comes to stand while `work` runs is `held` then.
+ * `work` itself is not stopped: what to do with it is the caller's, which is
+ * why a held race leaves its rejection to the caller as well — handled,
+ * because the caller is told the race was held and may have let it go.
+ */
+export function untilSignInStands<T>(
+	machine: RuntimeId,
+	signIn: (machine: RuntimeId) => TailscaleSignIn | undefined,
+	work: Promise<T>,
+): Promise<SignInRace<T>> {
+	const standing = signIn(machine);
+	if (standing !== undefined) {
+		work.catch(() => undefined);
+		return Promise.resolve({ kind: "held", signIn: standing });
+	}
+	return new Promise<SignInRace<T>>((resolve, reject) => {
+		let settled = false;
+		const stop = onTailscaleSignInChanged((moved) => {
+			if (settled || moved !== machine) return;
+			const now = signIn(machine);
+			if (now === undefined) return;
+			settled = true;
+			stop();
+			work.catch(() => undefined);
+			resolve({ kind: "held", signIn: now });
+		});
+		work.then(
+			(value) => {
+				if (settled) return;
+				settled = true;
+				stop();
+				resolve({ kind: "done", value });
+			},
+			(failure: unknown) => {
+				if (settled) return;
+				settled = true;
+				stop();
+				reject(failure);
+			},
+		);
+	});
+}

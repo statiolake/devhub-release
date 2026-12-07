@@ -49,6 +49,14 @@ describe("devhub --tell's words, as the app reads them", () => {
 			verb: "workspace-open",
 			path: "/home/d/src/app",
 		});
+		// A bare word may be a Workspace's id: kept as typed for the app.
+		expect(
+			command(["workspace", "open", "6f1c2d3e-aaaa"], "/work").command,
+		).toEqual({
+			verb: "workspace-open",
+			path: "/work/6f1c2d3e-aaaa",
+			typed: "6f1c2d3e-aaaa",
+		});
 		// --repo is a GitHub URL, never a path; --workspace may be one.
 		expect(
 			command([

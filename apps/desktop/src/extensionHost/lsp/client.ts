@@ -25,7 +25,7 @@
  *   `:lsp log`.
  */
 
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, opendirSync, type Dir } from "node:fs";
 import { dirname, join } from "node:path";
 
 import {
@@ -1057,32 +1057,51 @@ export function rootOf(
   let dir = dirname(path);
   for (;;) {
     if (names.some((marker) => existsSync(join(dir, marker)))) return dir;
-    if (
-      globs.length > 0 &&
-      entriesOf(dir).some((entry) => globs.some((glob) => glob.test(entry)))
-    )
-      return dir;
+    if (globs.length > 0 && holdsMatch(dir, globs)) return dir;
     const up = dirname(dir);
     if (up === dir) return undefined;
     dir = up;
   }
 }
 
-/** A directory's entry names; none when it is missing or may not be read. */
-function entriesOf(dir: string): string[] {
+/**
+ * Whether one of `dir`'s entries matches one of `globs`, read one entry at a
+ * time and stopped at the first match: a directory on the way up can be
+ * huge (a shared `/tmp`), and its whole listing is read only when nothing
+ * in it matches. A directory missing or not to be read holds none.
+ */
+function holdsMatch(dir: string, globs: readonly RegExp[]): boolean {
+  let handle: Dir;
   try {
-    return readdirSync(dir);
+    handle = opendirSync(dir);
   } catch (failure: unknown) {
-    const code = (failure as NodeJS.ErrnoException).code;
-    if (
-      code === "ENOENT" ||
-      code === "ENOTDIR" ||
-      code === "EACCES" ||
-      code === "EPERM"
-    )
-      return [];
+    if (unreadable(failure)) return false;
     throw failure;
   }
+  try {
+    for (
+      let entry = handle.readSync();
+      entry !== null;
+      entry = handle.readSync()
+    )
+      if (globs.some((glob) => glob.test(entry!.name))) return true;
+    return false;
+  } catch (failure: unknown) {
+    if (unreadable(failure)) return false;
+    throw failure;
+  } finally {
+    handle.closeSync();
+  }
+}
+
+function unreadable(failure: unknown): boolean {
+  const code = (failure as NodeJS.ErrnoException).code;
+  return (
+    code === "ENOENT" ||
+    code === "ENOTDIR" ||
+    code === "EACCES" ||
+    code === "EPERM"
+  );
 }
 
 function takes(config: LspServerConfigWire, language: string): boolean {

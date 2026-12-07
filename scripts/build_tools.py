@@ -3,11 +3,12 @@
 
 DevHub carries two kinds of binary (docs/bundled-binaries.md). ripgrep comes
 from its own upstream release, which publishes exactly what DevHub needs:
-static builds for every architecture, with checksums. tmux and bash have no
-such release. A static, musl-linked
-tmux with its own terminfo database, and a static bash with every upstream
-patch applied, are things DevHub has to build. So it builds them here,
-`build_tmux.py` and `build_bash.py` once each, and publishes all of one
+static builds for every architecture, with checksums. tmux, bash and OpenSSH
+have no such release. A static, musl-linked
+tmux with its own terminfo database, a static bash with every upstream
+patch applied, and an OpenSSH client with LibreSSL and zlib linked in are
+things DevHub has to build. So it builds them here, `build_tmux.py`,
+`build_bash.py` and `build_openssh.py` once each, and publishes all of one
 architecture's in one tarball on one release:
 
     tools-<toolsVersion>/
@@ -18,8 +19,8 @@ architecture's in one tarball on one release:
 
 `toolsVersion` is the release's own version, independent of DevHub's and of
 the tools': `apps/desktop/product.json` pins it, together with each asset's
-sha256 and the tmux and bash versions the release holds. A new pin of either
-tool, or a change to how either is built, is a new `toolsVersion`. A release
+sha256 and the tmux, bash and OpenSSH versions the release holds. A new pin of
+any tool, or a change to how one is built, is a new `toolsVersion`. A release
 never moves: an app built against `tools-1` keeps finding `tools-1`.
 
 The tarball holds each tool's own tarball unchanged, exactly as the tool's
@@ -29,11 +30,13 @@ build script writes it, plus `tools.json`, which names them:
         tools.json        {"toolsVersion", "platform", "tools": {tool: {version, file, sha256}}}
         devhub-tmux-<os>-<arch>-<version>.tar.gz
         devhub-bash-<os>-<arch>-<version>.tar.gz
+        devhub-openssh-<os>-<arch>-<version>.tar.gz
 
 The app build (`apps/desktop/scripts/fetch-binaries.mjs`) unpacks this
-machine's tools into `out/tmux` and `out/bash`. It keeps the Linux tarballs
-compressed in `out/host-tools`, and DevHub sends those to an SSH host as they
-are.
+machine's tools into `out/tmux`, `out/bash` and `out/openssh`. It keeps the
+Linux tmux and bash compressed in `out/host-tools`, and DevHub sends those to
+an SSH host as they are. OpenSSH is this machine's only: it never goes to a
+host.
 
 There is no cross-build. Each architecture builds on a runner of its own
 (`.github/workflows/tools.yml`), because each tool's build runs the binary it
@@ -55,17 +58,20 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import build_bash  # noqa: E402
+import build_openssh  # noqa: E402
 import build_tmux  # noqa: E402
 from build_tmux import REPO_ROOT, TARGETS, host_target  # noqa: E402
 from product_metadata import PRODUCT  # noqa: E402
 
 # The tools in the release and the version each one's build script pins.
-# `product.json` states the same versions (`tmuxVersion`, `bashVersion`). The
+# `product.json` states the same versions (`tmuxVersion`, `bashVersion`,
+# `opensshVersion`). The
 # app build checks a release's `tools.json` against them, and
 # `build_tools_test.py` checks the two statements agree.
 TOOLS = {
 	"tmux": build_tmux.TMUX.version,
 	"bash": build_bash.VERSION,
+	"openssh": build_openssh.OPENSSH.version,
 }
 
 
@@ -146,6 +152,7 @@ def build(target: str, out_dir: Path, work: Path) -> Path:
 	built = {
 		"tmux": build_tmux.build(target, work / "tmux", work / "tmux-build" / target),
 		"bash": build_bash.build(target, work / "bash", work / "bash-build" / target),
+		"openssh": build_openssh.build(target, work / "openssh", work / "openssh-build" / target),
 	}
 	tarball = pack(tools_version(), target, built, out_dir)
 	print(f"{tarball.name}: {tarball.stat().st_size / 1e6:.1f} MB")

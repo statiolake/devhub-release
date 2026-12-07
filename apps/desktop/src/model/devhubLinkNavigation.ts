@@ -28,7 +28,11 @@ import type {
   AppOutcomeWire,
   AppSnapshotWire,
 } from "../ipc/appShell.js";
-import type { OrchestratorBoardWire } from "../ipc/contract.js";
+import {
+  boardEscalations,
+  boardTasks,
+  type OrchestratorBoardWire,
+} from "../ipc/contract.js";
 import type { FileRange } from "../ipc/conversation.js";
 import type { LinkPlaces, ResolvedLink } from "./devhubLink.js";
 
@@ -52,10 +56,8 @@ export function linkPlaces(
         status: agent.status,
       })),
     })),
-    tasks: [...board.answer, ...board.inProgress, ...board.waiting],
-    escalations: [...board.answer, ...board.inProgress, ...board.waiting]
-      .flatMap((task) => task.escalations)
-      .concat(board.untasked ?? []),
+    tasks: boardTasks(board),
+    escalations: boardEscalations(board),
     orchestrator: true,
   };
 }

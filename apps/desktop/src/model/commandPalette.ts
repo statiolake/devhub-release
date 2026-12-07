@@ -99,6 +99,17 @@ export function commandPaletteRows(input: {
       readonly title: string;
     }[];
   }[];
+  /**
+   * The task entries offered on the task in view (`taskCommandOffers`), each
+   * a row after the extensions' palette rows, titled with the task.
+   */
+  readonly task?: {
+    readonly id: number;
+    readonly offers: readonly {
+      readonly repository: string;
+      readonly entry: { readonly id: string; readonly title: string };
+    }[];
+  };
 }): readonly CommandPaletteRow[] {
   const armed = describeChordKey(input.prefix);
   const rows = COMMANDS.filter(
@@ -131,6 +142,12 @@ export function commandPaletteRows(input: {
       chords: [],
       recent: input.recent.includes(commandId),
     });
+  for (const offer of input.task?.offers ?? []) {
+    plain(
+      extensionRowId(offer.repository, { kind: "task", id: offer.entry.id }),
+      `${offer.entry.title} (#${String(input.task?.id)})`,
+    );
+  }
   for (const extension of input.extensions ?? []) {
     for (const entry of extension.palette) {
       plain(

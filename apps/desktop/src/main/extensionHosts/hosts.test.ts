@@ -178,7 +178,6 @@ class FakePage implements PageEnds {
 /** No extension: the broker's questions are refused (the tests ask them). */
 const NO_EXTENSIONS: HostsExtensions = {
 	config: () => ({ extensions: [] }),
-	approve: () => Promise.reject(new Error("no extension here")),
 	deliver: () => Promise.reject(new Error("no extension here")),
 	runUi: () => Promise.reject(new Error("no extension here")),
 	service: () => Promise.resolve(null),
@@ -734,7 +733,8 @@ describe("the UI host's servers (LS14)", () => {
 			}),
 		);
 		if (!manifest.ok) throw new Error(JSON.stringify(manifest));
-		let approved: BrokerExtension["approved"] = null;
+		// Not allowed for `ui` yet (Settings ▸ Extensions' Allow is main's).
+		let approved: BrokerExtension["approved"] = {};
 		const ghost = (): BrokerExtension => ({
 			repository: "o/ghost",
 			manifest: manifest.manifest,
@@ -747,7 +747,7 @@ describe("the UI host's servers (LS14)", () => {
 		const told: unknown[] = [];
 		let configuration: Promise<HostConfiguration> | undefined;
 		let folder: Promise<{ folder: string | null }> | undefined;
-		const { hosts, uis } = setup(
+		const { hosts } = setup(
 			() =>
 				Promise.resolve({
 					machine: machine.runtime,
@@ -757,10 +757,6 @@ describe("the UI host's servers (LS14)", () => {
 				extensions: {
 					...NO_EXTENSIONS,
 					config: () => ({ extensions: [ghost()] }),
-					approve: () => {
-						approved = { ui: ["languages", "host.exec"] };
-						return Promise.resolve({ ui: ["languages", "host.exec"] });
-					},
 				},
 				speak: (main) => {
 					main.on("host/servers", ({ servers }) => told.push(servers));
@@ -777,7 +773,9 @@ describe("the UI host's servers (LS14)", () => {
 		expect(await folder!).toEqual({ folder: "/work" });
 		hosts.reconfigure();
 		await expect.poll(() => told).toEqual([[]]);
-		await uis[0]!.main!.request("ext/approve", { repository: "o/ghost" });
+		// Allowed: the extensions changed, and the servers are told.
+		approved = { ui: ["languages", "host.exec"] };
+		hosts.reconfigure();
 		await expect.poll(() => told.length).toBe(2);
 		expect(told[1]).toEqual([
 			{
@@ -1778,7 +1776,7 @@ describe("file kinds (files, when)", () => {
 			repository: "o/swagger",
 			manifest: manifest.manifest,
 			tag: "v1",
-			approved: null,
+			approved: { ui: ["page"] },
 			grants: [],
 			directory: "/mac/extensions/swagger",
 			secrets: {},

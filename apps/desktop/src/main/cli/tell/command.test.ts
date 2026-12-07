@@ -862,6 +862,13 @@ describe("devhub --tell task", () => {
 			body: "済んだ",
 			links: ["https://github.com/o/r/pull/2"],
 		});
+		expect(told("task", "done", "3", "--body", "b", "--agent", "a1")).toEqual({
+			verb: "task-done",
+			id: 3,
+			agent: "a1",
+			body: "b",
+			links: [],
+		});
 		expect(refusal("task", "done", "3", "--note", "x")).toMatch(
 			/task done --note is gone/u,
 		);
@@ -1101,6 +1108,56 @@ describe("devhub --tell task", () => {
 		).toMatch(/takes a verdict/u);
 	});
 
+	it("takes a suppress_event's --event and --pr: ci_failing only, refused by name otherwise, and only with that kind", () => {
+		const PR = "https://github.com/acme/app/pull/42";
+		const raise = (...extra: string[]) => [
+			"escalation",
+			"new",
+			"--task",
+			"2",
+			"--title",
+			"t",
+			"--body",
+			"b",
+			...extra,
+		];
+		expect(
+			told(
+				...raise(
+					"--kind",
+					"suppress_event",
+					"--event",
+					"ci_failing",
+					"--pr",
+					PR,
+				),
+			),
+		).toMatchObject({
+			kind: "suppress_event",
+			suppress: { event: "ci_failing", pr: PR },
+		});
+		expect(
+			refusal(
+				...raise(
+					"--kind",
+					"suppress_event",
+					"--event",
+					"review_comments",
+					"--pr",
+					PR,
+				),
+			),
+		).toMatch(/--event "review_comments" cannot be muted: only ci_failing/u);
+		expect(refusal(...raise("--kind", "suppress_event", "--pr", PR))).toMatch(
+			/needs --event ci_failing and --pr/u,
+		);
+		expect(
+			refusal(
+				...raise("--kind", "proceed", "--event", "ci_failing", "--pr", PR),
+			),
+		).toMatch(/go with --kind suppress_event only/u);
+	});
+
 	it("takes --kind on escalation new: a member's kinds; done is task done's, question a decoy", () => {
 		expect(
 			told(
@@ -1297,5 +1354,71 @@ describe("devhub --tell agent resume by task", () => {
 			session: "task=1",
 			prompt: "指摘に対応して",
 		});
+	});
+});
+
+/**
+ * Each command's lines in the help: its words (`task done`) and its
+ * synopsis — the left column, wrapped lines included.
+ */
+function helpSynopses(): readonly { words: string[]; synopsis: string }[] {
+	const all: { words: string[]; synopsis: string }[] = [];
+	for (const line of TELL_USAGE.split("\n")) {
+		const head = /^ {2}([a-z].*)$/u.exec(line);
+		if (head !== null) {
+			const left = head[1]!.split(/\s{2,}/u)[0]!;
+			const words: string[] = [];
+			for (const word of left.split(" ")) {
+				if (!/^[a-z][a-z-]*$/u.test(word)) break;
+				words.push(word);
+			}
+			all.push({ words, synopsis: left });
+			continue;
+		}
+		const more = /^( {3,})(\S.*)$/u.exec(line);
+		if (more !== null && more[1]!.length < 35 && all.length > 0)
+			all.at(-1)!.synopsis += ` ${more[2]!.split(/\s{2,}/u)[0]!}`;
+	}
+	return all;
+}
+
+describe("the help, the parser and the refusals agree", () => {
+	it("every option a command's help line shows, its parser takes", () => {
+		const synopses = helpSynopses();
+		expect(synopses.length).toBeGreaterThan(100);
+		const refused: string[] = [];
+		for (const { words, synopsis } of synopses)
+			for (const flag of new Set(synopsis.match(/--[a-z][a-z-]*/gu) ?? [])) {
+				const parsed = parseTellArguments([...words, flag, "x"]);
+				if (
+					parsed.kind === "invalid" &&
+					parsed.message.startsWith(`${flag} is not an option here`)
+				)
+					refused.push(`${words.join(" ")} ${flag}`);
+			}
+		expect(refused).toEqual([]);
+	});
+
+	it("every command whose refusal asks for --agent (a task's contact: the agent it is from and the answer is for) takes it and shows it", () => {
+		const synopsis = (words: string) =>
+			helpSynopses()
+				.filter((one) => one.words.join(" ") === words)
+				.map((one) => one.synopsis)
+				.join(" ");
+		const contact: readonly [string, readonly string[]][] = [
+			[
+				"escalation new",
+				["--kind", "proceed", "--task", "3", "--title", "t", "--body", "b"],
+			],
+			["escalation edit", ["4"]],
+			["task done", ["3", "--body", "b"]],
+		];
+		for (const [words, rest] of contact) {
+			expect(
+				told(...words.split(" "), ...rest, "--agent", "a1"),
+				words,
+			).toMatchObject({ agent: "a1" });
+			expect(synopsis(words), words).toContain("--agent");
+		}
 	});
 });

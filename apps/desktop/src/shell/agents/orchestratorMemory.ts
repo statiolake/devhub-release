@@ -16,9 +16,8 @@
  * from when no snapshot says otherwise.
  */
 
-import type { OrchestratorViewWire } from "../../ipc/contract";
+import type { OrchestratorBoardWire } from "../../ipc/contract";
 import type { ImageRef } from "../../model/conversation";
-import { devhub } from "./client";
 
 /** The plan's diagram, the Terminal, the Editor. */
 export type BoardTab = "graph" | "terminal" | "editor";
@@ -73,7 +72,53 @@ export const memory: OrchestratorMemory = fresh();
 /** For tests: as a fresh page has it. */
 export function forgetOrchestratorMemory(): void {
   Object.assign(memory, fresh());
-  reported = undefined;
+}
+
+/**
+ * What a finished task left here, let go: everything kept per task (its
+ * scroll, its unsent instruction and its pictures, its "sent") and per
+ * escalation (an unsent answer and its pictures) is kept only while the
+ * board still shows that task or escalation. A done task holds nothing
+ * (docs/orchestrator.md, "Completion"). The task whose page is open
+ * (`memory.task`) is one entry and stays: its page says it is done. A
+ * board main has not published yet (revision 0: the page's first, or no
+ * orchestrator) says nothing of what is open, and lets nothing go.
+ * Whether the unsent answers changed (main is told which are being typed).
+ */
+export function releaseOrchestratorMemory(
+  board: Pick<
+    OrchestratorBoardWire,
+    "revision" | "answer" | "inProgress" | "waiting"
+  >,
+): boolean {
+  if (board.revision === 0) return false;
+  const tasks = [...board.answer, ...board.inProgress, ...board.waiting];
+  const taskIds = new Set(tasks.map((one) => one.id));
+  const escalationIds = new Set(
+    tasks.flatMap((one) => one.escalations).map((one) => one.id),
+  );
+  for (const key of [...memory.scroll.keys()])
+    if (!taskIds.has(Number(key.slice("task:".length))))
+      memory.scroll.delete(key);
+  for (const id of [...memory.instructions.keys()])
+    if (!taskIds.has(id)) memory.instructions.delete(id);
+  for (const id of [...memory.instructed])
+    if (!taskIds.has(id)) memory.instructed.delete(id);
+  for (const key of [...memory.pictures.keys()]) {
+    const [kind, id] = key.split(" ");
+    const kept =
+      kind === "instruct"
+        ? taskIds.has(Number(id))
+        : escalationIds.has(Number(id));
+    if (!kept) memory.pictures.delete(key);
+  }
+  let drafts = false;
+  for (const id of [...memory.drafts.keys()])
+    if (!escalationIds.has(id)) {
+      memory.drafts.delete(id);
+      drafts = true;
+    }
+  return drafts;
 }
 
 /**
@@ -97,32 +142,4 @@ export function rememberTab(tab: BoardTab): void {
   } catch {
     // Remembering across a reload is a convenience.
   }
-}
-
-/**
- * What the left pane shows now, by id: the task whose page is open over the
- * diagram, else the board (the diagram, or the Terminal tab). Read off this
- * memory, which every move updates.
- */
-export function orchestratorView(): OrchestratorViewWire {
-  return memory.task === undefined || rememberedTab() !== "graph"
-    ? { kind: "board" }
-    : { kind: "task", id: memory.task.id };
-}
-
-let reported: string | undefined;
-
-/**
- * Tell main what the pane shows, so the window's title follows
- * (`main/shell/shellTitle.ts`) — once per change: open, Back, Forward, a tab;
- * and `again` when the screen comes back, as it was left.
- */
-export function reportOrchestratorView(again = false): void {
-  const view = orchestratorView();
-  const key = JSON.stringify(view);
-  if (key === reported && !again) return;
-  const bridge = devhub();
-  if (typeof bridge.reportOrchestratorView !== "function") return;
-  reported = key;
-  bridge.reportOrchestratorView(view);
 }

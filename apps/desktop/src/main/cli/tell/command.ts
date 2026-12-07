@@ -34,6 +34,7 @@ import {
 	ESCALATION_KINDS,
 	MEMBER_KINDS,
 	isMemberKind,
+	suppressRefusal,
 	type EscalationKind,
 	type MemberKind,
 } from "../../../model/escalations.js";
@@ -162,6 +163,12 @@ export type TellCommand =
 			readonly verb: "workspace-open";
 			/** An absolute path, expanded on the CLI's side against its cwd. */
 			readonly path: string;
+			/**
+			 * The word as it was typed, when expanding it changed it: an open
+			 * Workspace's id names that Workspace's folder on its own machine
+			 * (an SSH Workspace's on its host), not a folder of that name here.
+			 */
+			readonly typed?: string;
 			/** A branch to open a worktree of, made if it is not there yet. */
 			readonly worktree?: string;
 			/**
@@ -531,6 +538,8 @@ export type TellCommand =
 			readonly kind: MemberKind;
 			/** `--step S`: a proceed's workflow step. */
 			readonly step?: string;
+			/** `--event E --pr URL`: what a suppress_event mutes. */
+			readonly suppress?: { readonly event: string; readonly pr: string };
 			/**
 			 * Absent only for a DevHub bug of the leader's: DevHub makes the
 			 * task that tracks it (`TellService.raise`).
@@ -727,6 +736,8 @@ export type TellCommand =
 			 */
 			readonly verb: "task-done";
 			readonly id: number;
+			/** `--agent`: the task's agent it is from and the answer is for. */
+			readonly agent?: string;
 			readonly title?: string;
 			readonly body: string;
 			readonly links: readonly string[];
@@ -871,7 +882,10 @@ workspaces
                                    (the orchestrator, a fork, a managed
                                    agent): nothing is derived there.
                                    Without --worktree, <path> itself:
-                                   nothing here reads a setting
+                                   nothing here reads a setting. An open
+                                   workspace's id for <path> is its folder
+                                   on its own machine (an SSH workspace's
+                                   on its host, git run there)
   workspace manage <w>             put a workspace under the orchestrator's
                                    management (the Sidebar draws it under the
                                    Orchestrator row). A folder the
@@ -1282,8 +1296,11 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    its Issue, with no cards). --after: it waits for these (a task
                                    12, a gate g3); --before: these wait for
                                    it. Its state is derived, never set (task
-                                   plan shows it). --deadline on a goal; the
-                                   tasks before it get a latest finish.
+                                   plan shows it). --deadline: only a real,
+                                   explicit deadline (the person's or the
+                                   Issue's), never a provisional one; none
+                                   by default. The tasks before it get a
+                                   latest finish.
                                    --estimate: S, M (default), L — half a
                                    unit, one, two (a unit ~2h of an agent).
                                    --scope: the paths or areas it changes;
@@ -1339,7 +1356,7 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    回答待ち, 待機),
                                    gates (◇) with who satisfies them,
                                    deadlines and
-                                   their risk, unplaced tasks and stalled
+                                   their risk, and stalled
                                    gates (--all: done ones too). --json
                                    (before the subcommand): tasks with rev,
                                    place (the state), deadline, risk,
@@ -1408,19 +1425,24 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
   task bind <t> <a>... | task unbind <t> <a>
                                    the agents working on it (an agent is on
                                    one open task: binding moves it)
-  task done <t> --body <text>|- [--title <t>] [--attach <file>[=<caption>]]...
-                [--link <url>[=<label>]]...
+  task done <t> --body <text>|- [--title <t>] [--agent <a>]
+                [--attach <file>[=<caption>]]... [--link <url>[=<label>]]...
                                    the work is done, nothing left: its
-                                   member (or the leader) raises the
-                                   task's done escalation, straight to the
-                                   board; the master's 完了 closes the task
-                                   (its agents stopped, its worktrees
-                                   removed). Allowed in a workflow state
-                                   with done_allowed, or with no workflow;
-                                   elsewhere a decoy (finish the workflow's
-                                   steps: DevHub closes the task when it
-                                   reads complete). --follow-up is a decoy
-                                   (done leaves nothing behind). An
+                                   member (or the leader) raises the task's
+                                   done escalation, straight to the board;
+                                   the master's 完了 closes the task (its
+                                   agents stopped, its worktrees removed).
+                                   --agent: the task's agent it is from and
+                                   the answer is for (default: the caller if
+                                   it is the task's, else the agent %T
+                                   names). Allowed in a workflow state with
+                                   done = "confirm" (with done = "self" or
+                                   "auto" there, the task closes at once:
+                                   no escalation, as 完了 would), or with no
+                                   workflow; elsewhere a decoy (finish the
+                                   workflow's steps: DevHub closes the task
+                                   in a done = "auto" state). --follow-up is a
+                                   decoy (done leaves nothing behind). An
                                    ephemeral or tracking task closes at once
   task drop <t>                    the leader only: give up a task whose
                                    every root card is someone else's
@@ -1438,21 +1460,26 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    the named one)
   escalation new --kind ${MEMBER_KIND_CHOICES} --title <t>
                  --body <text>|- [--step <s>] [--attach <file>[=<caption>]]...
-                 [--link <url>[=<label>]]...
-${helpColumn(`a member's escalation about its task, of the kind it chooses: ${kindList("en")}. --step: the workflow's approval step a proceed enters, implied when there is one. Written ready for the master, who reads it as is: what was done and why, evidence (--attach, the PR's URL), what is needed, what follows. It is your task's draft until your turn ends (amend it meanwhile with escalation edit), then a leader turn screens it. One per task: refused while the task has a draft. --kind done is task done's; --kind question and --to-master are decoys`)}
-  escalation new --kind devhub_bug --title <t> --body - [--task <t>]
+                 [--link <url>[=<label>]]... [--event ci_failing --pr <url>]
+${helpColumn(`a member's escalation about its task, of the kind it chooses: ${kindList("en")}. --step: the workflow's approval step a proceed enters, implied when there is one. --event, --pr: a suppress_event's event (ci_failing only) and the task's pull request it is about; that news is held while it waits. Written ready for the master, who reads it as is: what was done and why, evidence (--attach, the PR's URL), what is needed, what follows. It is your task's draft until your turn ends (amend it meanwhile with escalation edit), then a leader turn screens it. One per task: refused while the task has a draft. --kind done is task done's; --kind question and --to-master are decoys`)}
+  escalation new --kind devhub_bug --title <t> --body -
+                 [--task <t> [--agent <a>]]
                                    the leader or anyone: a DevHub bug, the
                                    task's draft until your turn ends, then
                                    on the board; no --task: DevHub makes a
-                                   task to track it
+                                   task to track it. --agent: as below
   escalation new --kind ${LEADER_ROUTE_KINDS} --task <t> --body -
+                 [--agent <a>]
                                    the leader's own route to the person,
                                    for what a screening wrongly sent back
                                    or answered (an effect outside, what
                                    only the person has): the member's
                                    report and why it is the person's in
                                    the body; the task's draft until your
-                                   turn ends, then on the board
+                                   turn ends, then on the board. --agent:
+                                   the task's agent it is from and the
+                                   answer is for, required on a task with
+                                   agents
   escalation reraise <id> [--body <text>|-] [--title <t>] [--kind <k>]
 ${helpColumn("raise a withdrawn escalation again (the hour, the member running, sent back): its kind, title, body, links and attachments kept, only what you give changed. It is the task's draft, shown as a new one once your turn ends; refused while the task has a draft")}
   escalation show <id> [--body]    the question (--body: Markdown only)
@@ -2606,6 +2633,8 @@ function parseEscalation(
 				values: [
 					"--kind",
 					"--step",
+					"--event",
+					"--pr",
 					"--task",
 					"--title",
 					"--body",
@@ -2634,6 +2663,23 @@ function parseEscalation(
 				);
 			if (step !== undefined && kind !== "proceed")
 				throw new Refusal("--step goes with --kind proceed only.");
+			const event = one(flags, "--event");
+			const pr = one(flags, "--pr");
+			if (
+				(event !== undefined || pr !== undefined) &&
+				kind !== "suppress_event"
+			)
+				throw new Refusal(
+					"--event and --pr go with --kind suppress_event only.",
+				);
+			if (kind === "suppress_event") {
+				if (event === undefined || pr === undefined)
+					throw new Refusal(
+						"--kind suppress_event needs --event ci_failing and --pr <the pull request's URL>: which news to mute, about which of your task's pull requests.",
+					);
+				const why = suppressRefusal(event);
+				if (why !== undefined) throw new Refusal(why);
+			}
 			if (body === undefined)
 				throw new Refusal("--body is required (Markdown, or - for stdin).");
 			if (flags.values.has("--replaces"))
@@ -2644,6 +2690,9 @@ function parseEscalation(
 				verb: "escalation-new",
 				kind,
 				...defined({ task, step }),
+				...(event === undefined || pr === undefined
+					? {}
+					: { suppress: { event, pr } }),
 				title,
 				body,
 				...linkFlags(flags),
@@ -3094,6 +3143,7 @@ function parseTask(
 				values: [
 					"--body",
 					"--title",
+					"--agent",
 					"--link",
 					"--attach",
 					"--note",
@@ -3126,7 +3176,10 @@ function parseTask(
 			return {
 				verb: "task-done",
 				id: taskId(id),
-				...defined({ title: one(flags, "--title") }),
+				...defined({
+					title: one(flags, "--title"),
+					agent: one(flags, "--agent"),
+				}),
 				body,
 				...linkFlags(flags),
 				...attachFlags(flags),

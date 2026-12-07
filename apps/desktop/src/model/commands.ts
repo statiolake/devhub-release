@@ -56,10 +56,11 @@
  * | `Cmd+Q V`                   | `toggle_side_area`        |
  * | `Cmd+Q Cmd+V`               | `switch_side_tab`         |
  * | (unbound)                   | `show_terminal` / `show_browser` |
- * | `Cmd+Q Cmd+R`               | `show_review`             |
  * | `Cmd+Q Cmd+E`               | `show_editor`             |
+ * | (palette only)              | `toggle_markdown_preview` |
  * | `Cmd+Q Cmd+T`               | `browser_take_over`       |
  * | (palette only)              | `toggle_browser_agents`   |
+ * | (palette only)              | `browser_pick_element`    |
  * | `Cmd+Q E`                   | `focus_editor`            |
  * | (palette only)              | `focus_sidebar`           |
  * | `Cmd+Q B`                   | `toggle_sidebar`          |
@@ -78,6 +79,7 @@
  * | `Cmd+Q U`                   | `mark_agent_unread`       |
  * | `Cmd+Q D`                   | `dismiss_alert`           |
  * | `Cmd+Q M`                   | `show_notifications`      |
+ * | `Cmd+Q Shift+B`             | `open_notification_history` |
  * | `Cmd+Q Shift+,`             | `open_settings`           |
  * | (palette only)              | `open_log`                |
  * | (palette only)              | `preview_color_theme`     |
@@ -398,6 +400,8 @@ import {
   parseChordKey,
   type ChordKey,
 } from "./chordKeys.js";
+import { NOTIFICATION_HISTORY } from "./notificationHistory.js";
+import { REVIEW_EXTENSION } from "./sideArea.js";
 
 /**
  * The prefix DevHub arms on, as the config's `keybindings.prefix` default.
@@ -455,13 +459,15 @@ export type CommandId =
   | "switch_side_tab"
   | "show_terminal"
   | "show_browser"
-  | "show_review"
   | "show_editor"
+  | "toggle_markdown_preview"
   | "browser_take_over"
   | "toggle_browser_agents"
+  | "browser_pick_element"
   | "refresh_repositories"
   | "dismiss_alert"
   | "show_notifications"
+  | "open_notification_history"
   | "open_settings"
   | "open_log"
   | "preview_color_theme"
@@ -731,24 +737,24 @@ export const COMMANDS: readonly CommandDefinition[] = [
     defaultKeys: [],
   },
   {
-    // The right area's レビュー tab, shown if the area is hidden; never
-    // hides: `R` with Command. `r` (Refresh Repositories) and `R`
-    // (Restart Agent) keep their own.
-    id: "show_review",
-    label: "Show the right area's Review tab",
-    needs: "workspace",
-    category: "Terminal",
-    defaultKeys: ["Cmd+r"],
-  },
-  {
     // The right area's エディタ tab (`docs/editor.md`), shown if the area
-    // is hidden; never hides: `E` with Command, as `Cmd+R` is its レビュー.
+    // is hidden; never hides: `E` with Command.
     // `E` (Focus Editor) keeps its own.
     id: "show_editor",
     label: "Show the right area's Editor tab",
     needs: "workspace",
     category: "Terminal",
     defaultKeys: ["Cmd+e"],
+  },
+  {
+    // The Editor's Markdown preview beside its Markdown buffer, or closed
+    // (`docs/editor.md` "Markdown preview"). Palette only: the free
+    // letters are kept for DevHub-wide moves; bind one in `[keybindings]`.
+    id: "toggle_markdown_preview",
+    label: "Toggle the Editor's Markdown preview",
+    needs: "workspace",
+    category: "View",
+    defaultKeys: [],
   },
   {
     // Take the browser from an Agent, or hand it back (docs/browser.md).
@@ -767,6 +773,16 @@ export const COMMANDS: readonly CommandDefinition[] = [
     label: "Switch Agents' access to the browser on or off",
     needs: "nothing",
     category: "DevHub",
+    defaultKeys: [],
+  },
+  {
+    // Comments on a page (docs/browser.md): pick an element of the page
+    // in front, or stop. Palette only; over the page and the browser's
+    // toolbar it is `Cmd+Shift+C`, as a browser's element picker.
+    id: "browser_pick_element",
+    label: "Comment on an element of the browser's page (pick it)",
+    needs: "workspace",
+    category: "Terminal",
     defaultKeys: [],
   },
   {
@@ -916,12 +932,23 @@ export const COMMANDS: readonly CommandDefinition[] = [
   },
   {
     // The notice center, drawn by the page that has the notices; a second
-    // press closes it.
+    // press closes it. Notices, not notifications: those are the history's
+    // (`NOTIFICATION_HISTORY`), and the two are told apart by their names.
     id: "show_notifications",
-    label: "Show Notifications",
+    label: "Show Notices",
     needs: "nothing",
     category: "DevHub",
     defaultKeys: ["m"],
+  },
+  {
+    // Every OS notification DevHub sent, newest first, as a list to go to
+    // what one was about (`model/notificationHistory.ts`). Also the title
+    // bar's bell, from which it drops as a popover.
+    id: "open_notification_history",
+    label: `${NOTIFICATION_HISTORY}…`,
+    needs: "nothing",
+    category: "DevHub",
+    defaultKeys: ["B"],
   },
 
   {
@@ -1161,10 +1188,12 @@ export const PALETTE_ONLY_COMMANDS: ReadonlySet<CommandId> = new Set([
   "orchestrator_restart",
   "orchestrator_clean_restart",
   "toggle_browser_agents",
+  "browser_pick_element",
   "attach_container",
   "detach_container",
   "reopen_in_container",
   "open_container_terminal",
+  "toggle_markdown_preview",
 ]);
 
 const BY_ID = new Map<string, CommandDefinition>(
@@ -1217,17 +1246,19 @@ export type ExtensionRowId = `ext:${string}`;
 
 export type ExtensionRowAction =
   | { readonly kind: "run"; readonly id: string }
+  /** A `command.task` entry, on the task the palette was opened on. */
+  | { readonly kind: "task"; readonly id: string }
   | { readonly kind: "info" }
   | { readonly kind: "log" };
 
 const EXTENSION_ROW =
-  /^ext:([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+):(info|log|run:(.+))$/;
+  /^ext:([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+):(info|log|(run|task):(.+))$/;
 
 export function extensionRowId(
   repository: string,
   action: ExtensionRowAction,
 ): ExtensionRowId {
-  return `ext:${repository}:${action.kind === "run" ? `run:${action.id}` : action.kind}`;
+  return `ext:${repository}:${action.kind === "run" || action.kind === "task" ? `${action.kind}:${action.id}` : action.kind}`;
 }
 
 export function isExtensionRowId(id: string): id is ExtensionRowId {
@@ -1240,12 +1271,12 @@ export function parseExtensionRowId(id: ExtensionRowId): {
 } {
   const match = EXTENSION_ROW.exec(id);
   if (match === null) throw new Error(`${id} is not an extension's row`);
-  const [, repository, what, run] = match;
+  const [, repository, what, kind, subcommand] = match;
   return {
     repository,
     action:
-      run !== undefined
-        ? { kind: "run", id: run }
+      subcommand !== undefined
+        ? { kind: kind as "run" | "task", id: subcommand }
         : { kind: what as "info" | "log" },
   };
 }
@@ -1321,7 +1352,17 @@ export interface KeybindingProblem {
   readonly code: "invalid_key" | "unknown_command" | "duplicate_key";
   /** The config path, so the diagnostic names the line to go and fix. */
   readonly path: string;
+  /** For a command DevHub no longer has: what to bind instead. */
+  readonly hint?: string;
 }
+
+/**
+ * Commands DevHub no longer has, and what took their place: a binding of
+ * one is refused naming it (no alias).
+ */
+const RETIRED_COMMANDS: Readonly<Record<string, string>> = {
+  show_review: `show_review went with DevHub's own レビュー tab: the Review extension's page is ${pageCommandId(REVIEW_EXTENSION)} (bind that instead, e.g. "Cmd+r" = "${pageCommandId(REVIEW_EXTENSION)}")`,
+};
 
 /**
  * Everything wrong with a `[keybindings]` table, rather than the first thing.
@@ -1373,7 +1414,12 @@ export function checkKeybindings(
     // not checked against the registry.
     if (commandId.length === 0) continue;
     if (!isBoundCommandId(commandId)) {
-      problems.push({ code: "unknown_command", path });
+      const hint = RETIRED_COMMANDS[commandId];
+      problems.push({
+        code: "unknown_command",
+        path,
+        ...(hint === undefined ? {} : { hint }),
+      });
     }
   }
   return problems;

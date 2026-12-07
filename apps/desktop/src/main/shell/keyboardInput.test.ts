@@ -138,6 +138,8 @@ function host(zoomActs = true) {
 		toggleSideTerminal: record("toggleSideTerminal"),
 		browserTakeOver: record("browserTakeOver"),
 		toggleBrowserAgents: record("toggleBrowserAgents"),
+		browserPickElement: record("browserPickElement"),
+		toggleMarkdownPreview: record("toggleMarkdownPreview"),
 		focusSidebar: record("focusSidebar"),
 		toggleSidebar: record("toggleSidebar"),
 		togglePlace: record("togglePlace"),
@@ -150,6 +152,7 @@ function host(zoomActs = true) {
 		markAgentUnread: record("markAgentUnread"),
 		dismissAlert: record("dismissAlert"),
 		showNotifications: record("showNotifications"),
+		openNotificationHistory: record("openNotificationHistory"),
 		terminalZoom: (direction) => {
 			calls.push(`terminalZoom ${direction}`);
 			return zoomActs;

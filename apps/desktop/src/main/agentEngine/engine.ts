@@ -23,7 +23,9 @@
  *   attached, batched per turn of this loop, without main.
  * - **What it keeps.** Nothing that a restart could lose: the journals are
  *   on disk, and a new engine replays each conversation from them. The
- *   usage-limit records are main's (`record`), handed over at `open`.
+ *   usage-limit records are main's (`record`), handed over at `open`, and so
+ *   are the held messages (`held`), each change of which the engine waits
+ *   for main to have on disk (`keep-held`).
  */
 
 import { Buffer } from "node:buffer";
@@ -295,6 +297,12 @@ export class ConversationEngine {
 				...(this.#options.clock === undefined
 					? {}
 					: { clock: this.#options.clock }),
+			},
+			{
+				kept: spec.held,
+				keep: async (records) => {
+					await this.#ask(agentId, { kind: "keep-held", records });
+				},
 			},
 		);
 		const entry: Opened = Object.assign(opened, {

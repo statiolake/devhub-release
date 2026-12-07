@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -8,6 +14,7 @@ import {
 	pictureUploads,
 	picturesByPath,
 	readPersonPicture,
+	releaseFolders,
 } from "./personPictures.js";
 import { MAX_FILE, MAX_TOTAL } from "./attachments.js";
 
@@ -100,5 +107,37 @@ describe("the person's pictures, kept once", () => {
 		expect(picturesByPath("見て", ["/k/a.png"])).toBe(
 			"見て\n\nマスターの添付画像 (このマシンのファイル。開いて見ること):\n- /k/a.png",
 		);
+	});
+});
+
+describe("the subjects' folders, let go with their subjects", () => {
+	it("removes a closed task's and a let-go escalation's folder, and leaves the rest and what is not DevHub's", () => {
+		const root = mkdtempSync(join(tmpdir(), "devhub-release-"));
+		for (const folder of [
+			"tasks/1",
+			"tasks/2",
+			"escalations/3",
+			"escalations/4",
+			"escalations/notes",
+		]) {
+			mkdirSync(join(root, folder), { recursive: true });
+			writeFileSync(join(root, folder, "x.png"), "x");
+		}
+		const removed = releaseFolders(
+			root,
+			(subject) =>
+				(subject.kind === "task" && subject.id === 2) ||
+				(subject.kind === "escalation" && subject.id === 4),
+		);
+		expect(removed).toEqual([
+			join(root, "tasks/1"),
+			join(root, "escalations/3"),
+		]);
+		expect(readdirSync(join(root, "tasks"))).toEqual(["2"]);
+		expect(readdirSync(join(root, "escalations")).sort()).toEqual([
+			"4",
+			"notes",
+		]);
+		rmSync(root, { recursive: true });
 	});
 });

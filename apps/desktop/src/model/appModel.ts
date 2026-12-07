@@ -25,6 +25,7 @@ import {
   Workspace,
   type AgentControlState,
   type AgentFailure,
+  type AgentLimitStop,
   type AgentId,
   type AgentInjection,
   type AgentProfileId,
@@ -500,6 +501,8 @@ export interface RosterAgent {
   readonly permission?: PermissionAsk;
   /** The question it asks through its CLI's question tool; GUI only. */
   readonly question?: QuestionAsk;
+  /** The usage limit its conversation stands stopped at; GUI only. */
+  readonly limitStop?: AgentLimitStop;
 }
 
 export class AppModel {
@@ -568,11 +571,6 @@ export class AppModel {
    * there?" — perfectly well.
    */
   private readonly lastAgentByWorkspace = new Map<WorkspaceId, AgentId>();
-  /**
-   * The Workspace last selected, row or Agent: where a link clicked with
-   * none selected (the Orchestrator's board) opens (`linkWorkspaceId`).
-   */
-  private lastWorkspaceValue: WorkspaceId | undefined;
   /**
    * Where each toggle — `toggle_scratch` (`Cmd+Q Shift+J`) and
    * `toggle_orchestrator` (`Cmd+Q Shift+O`) — jumped out of, whole, by the
@@ -1098,6 +1096,9 @@ export class AppModel {
           ? {}
           : { permission: agent.permission }),
         ...(agent.question === undefined ? {} : { question: agent.question }),
+        ...(agent.limitStop === undefined
+          ? {}
+          : { limitStop: agent.limitStop }),
       }));
     });
   }
@@ -1820,6 +1821,10 @@ export class AppModel {
       ) {
         this.bumpRevision();
       }
+      // Read by main only (the orchestrator's usage waits): no revision.
+      this.requireAgent(observation.agentId).setLimitStop(
+        observation.limitStop,
+      );
       this.setAgentInjection(observation.agentId, observation.injection);
       this.setAgentRuntimeHealth(
         observation.agentId,
@@ -1915,8 +1920,6 @@ export class AppModel {
     }
     const moved = !sameSelection(this.selectionValue, next);
     this.selectionValue = next;
-    this.lastWorkspaceValue =
-      this.selectedWorkspaceId() ?? this.lastWorkspaceValue;
     // Choosing something puts the keyboard in it, out of any terminal pane.
     const leftTerminal = this.sideFocusValue;
     this.sideFocusValue = false;
@@ -2044,19 +2047,6 @@ export class AppModel {
     if (context.kind === "workspace") return context.workspaceId;
     if (context.kind === "orchestrator") return undefined;
     return this.agent(context.agentId)?.workspaceId;
-  }
-
-  /**
-   * The Workspace a link clicked with no Workspace of its own opens in: the
-   * selected one, else the one last selected while it is still open.
-   */
-  linkWorkspaceId(): WorkspaceId | undefined {
-    const selected = this.selectedWorkspaceId();
-    if (selected !== undefined) return selected;
-    const last = this.lastWorkspaceValue;
-    return last !== undefined && this.workspace(last) !== undefined
-      ? last
-      : undefined;
   }
 
   /**

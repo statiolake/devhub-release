@@ -24,9 +24,10 @@
 #   provision   system packages (Linux: Xvfb, Electron's libraries), the
 #               unprivileged test user (under root), `pnpm install`, npm's
 #               Electron (scripts/electron-path.sh) and the desktop build,
-#               which fetches the tmux and bash DevHub bundles into
-#               out/tmux and out/bash (on a Mac it builds that tmux, once)
-#               and needs Go, for the devhub command in cli/.
+#               which fetches the tmux, bash and OpenSSH DevHub bundles
+#               into out/tmux, out/bash and out/openssh (from the tools
+#               release, or DEVHUB_TOOLS_DIR) and needs Go, for the devhub
+#               command in cli/.
 #               Idempotent: a second run is seconds. Not the app bundle:
 #               packaging (scripts/build-app.sh) is macOS-only.
 #   fmt         pnpm run fmt                                       checks
@@ -46,12 +47,18 @@
 #               xvfb-run, which also loads its node-pty and its wasm.  test-app
 #               Then, but against a bundle, a Workspace terminal's scroll
 #               frame by frame on the source build (test/app/).
+#   quit        quitting the source build while it is busy: five seeds of
+#               test/app/quit-fuzz.mjs (every scenario once, every way of
+#               quitting once), one app at a time on an Xvfb display. Not in
+#               CI. Run after the suites, not beside them: its apps take the
+#               cores that vitest's clock-timed tests need.
 #
 # How a run is made short (the heavy suites are run one at a time on this
 # machine, under a lock the agents share, so a run uses every core it has):
 # - The stages that only read the sources (fmt, lint, typecheck, scripts,
 #   cli) run side by side, and then the suites (vitest, pty, app) do, after
-#   the build and the binaries they share are made once. DEVHUB_TEST_SERIAL=1
+#   the build and the binaries they share are made once; quit runs after
+#   them, on its own. DEVHUB_TEST_SERIAL=1
 #   runs one stage at a time instead.
 # - vitest runs as several processes (DEVHUB_TEST_WORKERS, by default one
 #   per CPU as far as free memory allows; about 0.9 GB each), each a share of
@@ -80,7 +87,7 @@ set -uo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 OS="$(uname -s)"
-ALL_STAGES=(provision fmt lint typecheck vitest pty scripts cli app)
+ALL_STAGES=(provision fmt lint typecheck vitest pty scripts cli app quit)
 DEFAULT_STAGES=("${ALL_STAGES[@]}")
 
 STOP=0
@@ -406,12 +413,14 @@ prepare_binaries() {
 
 # --- provision --------------------------------------------------------------
 # Electron's runtime libraries, Xvfb, and what the tests start (ssh, lsof,
-# git). Not tmux: the tests and the app run DevHub's own (out/tmux).
+# git, and sshd: DevHub's own ssh is tested against a real one,
+# `realSshd.test.ts`). Not tmux: the tests and the app run DevHub's own
+# (out/tmux).
 # Debian/Ubuntu package names; only installed when missing.
 LINUX_PACKAGES=(
-	xvfb xauth xdotool fonts-dejavu-core openssh-client lsof git curl ca-certificates build-essential python3
+	xvfb xauth xdotool fonts-dejavu-core openssh-client openssh-server lsof git curl ca-certificates build-essential python3
 	libgtk-3-0t64 libnss3 libasound2t64 libgbm1 libxss1 libxtst6 libxkbfile1 libsecret-1-0
-	libdrm2 libxdamage1 libxrandr2 libxcomposite1 libatk-bridge2.0-0t64 libcups2t64 libkrb5-3
+	libdrm2 libxdamage1 libxrandr2 libxcomposite1 libatk-bridge2.0-0t64 libcups2t64 libkrb5-3 libgssapi-krb5-2
 )
 
 provision_system() {
@@ -439,12 +448,25 @@ provision_system() {
 provision_test_user() {
 	[ "$(id -u)" = 0 ] && [ "${DEVHUB_TEST_USER:-devhub-test}" != root ] || return 0
 	local user="${DEVHUB_TEST_USER:-devhub-test}"
+	# A shell and a home of its own: the real-sshd test (`realSshd.test.ts`)
+	# logs in as this user to an sshd it starts as this user, and sshd runs
+	# the login shell and changes to the home. No password: only the key the
+	# test makes lets anyone in, and only to that sshd.
+	local home=/var/lib/$user
 	if id "$user" >/dev/null 2>&1; then
-		echo "test user: $user exists"
+		if [ "$(getent passwd "$user" | cut -d: -f6,7)" != "$home:/bin/sh" ]; then
+			usermod --shell /bin/sh --home "$home" "$user"
+			echo "test user: $user given /bin/sh and $home"
+		else
+			echo "test user: $user exists"
+		fi
 	else
-		useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "$user"
+		useradd --system --user-group --no-create-home --home-dir "$home" --shell /bin/sh "$user"
 		echo "test user: created $user"
 	fi
+	mkdir -p "$home"
+	chown "$user:" "$home"
+	chmod 700 "$home"
 }
 
 # Each step is skipped when what it depends on has not changed since it last
@@ -540,7 +562,18 @@ stage_vitest() {
 	rm -f "$LOG_DIR"/vitest-*.json "$LOG_DIR"/vitest-*.log
 	if [ -f "$VITEST_TIMINGS" ]; then cp "$VITEST_TIMINGS" "$snapshot"; else echo '{}' >"$snapshot"; fi
 	echo "vitest: $workers processes for the computing files, $waiting_workers for the waiting ones (DEVHUB_TEST_WORKERS, DEVHUB_TEST_WAITING_WORKERS)"
-	local vitest=(node_modules/.bin/vitest run --pool=threads --passWithNoTests --reporter=default --reporter=json)
+	# A test's wall-clock budget (vitest's testTimeout, 5 s) is CI's, where
+	# vitest has the runner to itself. Here the Electron suites and the app
+	# run beside it on the same CPUs, besides one vitest process per CPU, and
+	# a test that computes for most of a second alone (an Orchestrator test
+	# that passes 21 hours of its 30-second sweep) ran out of the 5 s it was
+	# given: the budget grows by 5 s for each suite beside it. It bounds a
+	# hang; no test waits on it. DEVHUB_TEST_TIMEOUT_MS sets it.
+	local beside=0 timeout_ms
+	[ "${DEVHUB_TEST_SERIAL:-0}" = 1 ] || beside="$(in_stages pty app | wc -l | tr -d ' ')"
+	timeout_ms="${DEVHUB_TEST_TIMEOUT_MS:-$((5000 * (1 + beside)))}"
+	echo "vitest: a test's budget ${timeout_ms} ms ($beside suite(s) beside it; DEVHUB_TEST_TIMEOUT_MS)"
+	local vitest=(node_modules/.bin/vitest run --pool=threads --passWithNoTests --reporter=default --reporter=json --testTimeout="$timeout_ms")
 	local pids=() names=() i name
 	for i in $(seq 1 "$workers"); do
 		name="vitest-$i"
@@ -826,6 +859,22 @@ stage_app() {
 	fi
 }
 
+# Quitting while busy (test/app/quit-fuzz.mjs): five seeds, six apart, which
+# are every scenario once and every way of quitting once.
+stage_quit() {
+	local build="$LOG_DIR/quit-build.log"
+	if [ "$BUILT" != 1 ]; then
+		desktop_build >"$build" 2>&1 || { tail -40 "$build"; return 1; }
+		head -1 "$build"
+	fi
+	prepare_binaries >"$LOG_DIR/quit-binaries.log" 2>&1 || { tail -40 "$LOG_DIR/quit-binaries.log"; return 1; }
+	if [ "$OS" = Linux ]; then
+		(cd apps/desktop && xvfb-run -a -n "$((4300 + RANDOM % 4000))" -s "-screen 0 1280x1024x24" node test/app/quit-fuzz.mjs --seeds 5 --stride 6)
+	else
+		(cd apps/desktop && node test/app/quit-fuzz.mjs --seeds 5 --stride 6)
+	fi
+}
+
 summarize() {
 	local total=$((SECONDS - STARTED_ALL)) line
 	printf '\n\033[1m==> summary\033[0m  (%dm%02ds; logs in %s)\n' $((total / 60)) $((total % 60)) "${LOG_DIR#"$REPO_ROOT"/}"
@@ -905,7 +954,7 @@ else
 		printf '\n\033[1m==> before the suites\033[0m  (log: %s)\n' "${LOG_DIR#"$REPO_ROOT"/}/prepare.log"
 		{
 			prepare_test_user &&
-				{ [ -z "$(in_stages app)" ] || [ "$OS" != Linux ] || { desktop_build && BUILT=1; }; } &&
+				{ [ -z "$(in_stages app quit)" ] || [ "$OS" != Linux ] || { desktop_build && BUILT=1; }; } &&
 				prepare_binaries && PREPARED=1
 		} >"$LOG_DIR/prepare.log" 2>&1
 		if [ "$PREPARED" = 1 ]; then
@@ -919,6 +968,7 @@ else
 	elif [ ${#suites[@]} -eq 1 ]; then
 		run_stage "${suites[0]}" "$(stage_function "${suites[0]}")"
 	fi
+	[ -n "$(in_stages quit)" ] && run_stage quit stage_quit
 fi
 summarize
 exit $FAILED

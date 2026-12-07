@@ -45,6 +45,8 @@ export const CAPABILITIES = [
 	"workspaces",
 	"workspaces.attach",
 	"agents.send",
+	"links.open",
+	"browser.pick",
 	"clipboard.read",
 	"secrets",
 	"host.fs",
@@ -63,6 +65,8 @@ export const HOST_SENSITIVE: ReadonlySet<Capability> = new Set<Capability>([
 	"workspaces",
 	"workspaces.attach",
 	"agents.send",
+	"links.open",
+	"browser.pick",
 	"clipboard.read",
 	"secrets",
 	"host.fs",
@@ -140,10 +144,12 @@ export const API_MEMBERS = {
 	"secrets.set": m("call", "secrets"),
 	"commands.register": m("register", null),
 	"pages.onOpen": m("register", "page"),
+	"pages.show": m("call", "page"),
 	"frames.serve": m("call", null),
 	"agents.beside": m("call", "ui.read"),
 	"agents.send": m("call", "agents.send"),
 	"links.handleFile": m("register", "links"),
+	"links.open": m("call", "links.open"),
 	"ui.notify": m("notify", "ui.notify"),
 	"ui.ask": m("call", "ui.ask"),
 	"ui.input": m("call", "ui.ask"),
@@ -155,6 +161,7 @@ export const API_MEMBERS = {
 	"clipboard.write": m("call", "clipboard.write"),
 	"clipboard.read": m("call", "clipboard.read"),
 	"browser.open": m("call", "browser.open"),
+	"browser.pickElement": m("call", "browser.pick"),
 	"host.readFile": m("call", "host.fs"),
 	"host.writeFile": m("call", "host.fs"),
 	"host.exec": m("call", "host.exec"),
@@ -379,6 +386,64 @@ export interface CommandManifest {
 	/** The part that registers the subcommands, which `command` activates. */
 	readonly part: PartRole;
 	readonly palette: readonly PaletteEntryManifest[];
+	/**
+	 * `command.task`: entries in a task's action area (the Orchestrator's
+	 * popover) and the palette, run with the task's context
+	 * (`TaskCommandContext`). Their ids share the subcommands' one namespace
+	 * with `palette`'s.
+	 */
+	readonly task: readonly TaskEntryManifest[];
+}
+
+/**
+ * What a task must have for a `command.task` entry to be offered on it:
+ * a Workspace (one of its Agents' is open) or a pull request.
+ */
+export const TASK_HAS = ["workspace", "pr"] as const;
+export type TaskHas = (typeof TASK_HAS)[number];
+
+/**
+ * The keys a task's action area holds itself (`t`: its Workspace), which an
+ * entry's `key` may not take.
+ */
+export const RESERVED_TASK_KEYS: readonly string[] = ["t"];
+
+/** A `command.task` entry: offered only on a task its `when` holds for, hidden (not greyed) otherwise. */
+export interface TaskEntryManifest {
+	readonly id: string;
+	readonly title: string;
+	/** One lower-case letter or digit, pressed in the task's action area. */
+	readonly key?: string;
+	readonly when?: { readonly taskHas: TaskHas };
+}
+
+/** One enabled extension's task entries, as the shell offers them. */
+export interface TaskCommandsWire {
+	readonly repository: string;
+	readonly entries: readonly TaskEntryManifest[];
+}
+
+/** An Issue or a pull request of a task, as a task entry is told it. */
+export interface TaskItemWire {
+	/** `owner/name`. */
+	readonly repo: string;
+	readonly number: number;
+	readonly url: string;
+}
+
+/**
+ * What a `command.task` entry's subcommand runs with
+ * (`@devhub/api`'s `CommandContext`): the task it was chosen on. Only its
+ * ids: what the entry needs beyond them, it asks with its capabilities.
+ */
+export interface TaskCommandContextWire {
+	readonly task: {
+		readonly id: number;
+		/** The Workspace of its first Agent with one open, if any. */
+		readonly workspace?: string;
+		readonly issue?: TaskItemWire;
+		readonly prs: readonly TaskItemWire[];
+	};
 }
 
 /** A `command.palette` entry: listed only where its `when` holds. */
@@ -569,6 +634,8 @@ const NAME = /^[a-z][a-z0-9-]*$/u;
 const EX = /^[A-Z][A-Za-z0-9]*$/u;
 const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
 const ID = /^[A-Za-z][A-Za-z0-9._-]*$/u;
+/** A task entry's key: one lower-case letter or digit. */
+const TASK_KEY = /^[a-z0-9]$/u;
 const VARIABLE = /\$\{([^}]*)\}/gu;
 const PLACE_VARIABLES = new Set(["root", "extension"]);
 const ORIGIN = /^https?:\/\/[A-Za-z0-9.-]+(?::\d+)?$/u;
@@ -1345,6 +1412,7 @@ export function validateManifest(value: unknown): ManifestResult {
 			"ex",
 			"part",
 			"palette",
+			"task",
 		]);
 		if (commandRecord) {
 			let ex: string | undefined;
@@ -1411,6 +1479,98 @@ export function validateManifest(value: unknown): ManifestResult {
 					});
 				}
 			}
+			const task: TaskEntryManifest[] = [];
+			if (commandRecord.task !== undefined) {
+				if (!Array.isArray(commandRecord.task)) {
+					checker.refuse(
+						"command.task",
+						"must be a list of { id, title, key?, when? }",
+					);
+				} else {
+					const ids = new Set(palette.map((entry) => entry.id));
+					const keys = new Set<string>();
+					commandRecord.task.forEach((item, index) => {
+						const at = `command.task[${index}]`;
+						const entry = checker.object(item, at, [
+							"id",
+							"title",
+							"key",
+							"when",
+						]);
+						if (!entry) return;
+						const id = checker.string(
+							entry.id,
+							join(at, "id"),
+							ID,
+							"a subcommand id",
+						);
+						if (id !== undefined && ids.has(id)) {
+							checker.refuse(
+								join(at, "id"),
+								`${id} is already a subcommand of this manifest's command.palette or command.task: one id runs one subcommand`,
+							);
+							return;
+						}
+						if (id !== undefined) ids.add(id);
+						const entryTitle = checker.string(entry.title, join(at, "title"));
+						let key: string | undefined;
+						if (entry.key !== undefined) {
+							key = checker.string(
+								entry.key,
+								join(at, "key"),
+								TASK_KEY,
+								"one lower-case letter or digit",
+							);
+							if (key !== undefined && RESERVED_TASK_KEYS.includes(key)) {
+								checker.refuse(
+									join(at, "key"),
+									`${key} is the task action area's own key`,
+								);
+								key = undefined;
+							} else if (key !== undefined && keys.has(key)) {
+								checker.refuse(
+									join(at, "key"),
+									`${key} is already another command.task entry's key`,
+								);
+								key = undefined;
+							}
+							if (key !== undefined) keys.add(key);
+						}
+						let taskWhen: { readonly taskHas: TaskHas } | undefined;
+						if (entry.when !== undefined) {
+							const whenRecord = checker.object(entry.when, join(at, "when"), [
+								"taskHas",
+							]);
+							if (whenRecord) {
+								const has = whenRecord.taskHas;
+								if (
+									typeof has !== "string" ||
+									!(TASK_HAS as readonly string[]).includes(has)
+								) {
+									checker.refuse(
+										join(at, "when.taskHas"),
+										`must be ${TASK_HAS.join(" or ")}`,
+									);
+								} else {
+									taskWhen = { taskHas: has as TaskHas };
+								}
+							}
+						}
+						if (
+							id !== undefined &&
+							entryTitle !== undefined &&
+							(entry.key === undefined || key !== undefined) &&
+							(entry.when === undefined || taskWhen !== undefined)
+						)
+							task.push({
+								id,
+								title: entryTitle,
+								...(key === undefined ? {} : { key }),
+								...(taskWhen === undefined ? {} : { when: taskWhen }),
+							});
+					});
+				}
+			}
 			if (
 				typeof owner === "string" &&
 				has(owner as PartRole) &&
@@ -1420,6 +1580,7 @@ export function validateManifest(value: unknown): ManifestResult {
 					...(ex === undefined ? {} : { ex }),
 					part: owner as PartRole,
 					palette,
+					task,
 				};
 			}
 		}
@@ -1784,5 +1945,6 @@ export function extensionCommandWire(extension: {
 		name,
 		...(command.ex === undefined ? {} : { ex: command.ex }),
 		palette: command.palette,
+		task: command.task,
 	};
 }

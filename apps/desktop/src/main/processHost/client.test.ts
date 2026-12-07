@@ -20,6 +20,7 @@ import {
 	setChildRunner,
 } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
+import { failureText } from "../../model/wire.js";
 import type { ExecLimits } from "../runtime/runtime.js";
 import { testChannel } from "../runtime/testPorts.js";
 import {
@@ -441,7 +442,13 @@ describe("a process host that ends", () => {
 		setChildRunner(runner);
 		const held = sh("sleep 5");
 		hosts[0]!.exit(9);
-		await expect(held).rejects.toMatchObject({ code: "failed" });
+		const failure: unknown = await held.catch((error: unknown) => error);
+		expect(failure).toMatchObject({ code: "failed" });
+		// Said in its own words: the toast that showed it read only
+		// "terminal runtime failed".
+		expect(failureText(failure)).toContain(
+			"/bin/sh could not be started: the process host ended (exit code 9)",
+		);
 		expect((await sh("echo again")).stdout.toString()).toBe("again\n");
 		expect(hosts).toHaveLength(2);
 		expect(lines).toEqual([

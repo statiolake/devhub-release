@@ -190,6 +190,8 @@ app
 
 /** The Editor page's main, as `main/editorHost/editorHost.ts` answers it. */
 const failures = [];
+/** The links the page asked main to open (`openEditorLink`). */
+const openedLinks = [];
 const sessions = [];
 let worn = DEVHUB_THEMES.find((theme) => theme.name === "DevHub Light");
 const themeWire = () => ({
@@ -530,6 +532,28 @@ function answerTheEditorPage() {
     })),
   }));
   ipcMain.on(CHANNELS.cancelShell, () => undefined);
+  // The Markdown preview's links and pictures (`EditorHost`, on the
+  // machine): files under `/work` are `WORK`'s; every link followed is kept.
+  ipcMain.handle(CHANNELS.openEditorLink, (_event, url) => {
+    openedLinks.push(url);
+  });
+  ipcMain.handle(CHANNELS.resolveEditorPaths, (_event, cwd, paths) =>
+    paths.map((path) => {
+      const absolute = path.startsWith("/") ? path : join(cwd, path);
+      const there = workPath(absolute);
+      return there !== absolute && existsSync(there) ? absolute : null;
+    }),
+  );
+  ipcMain.handle(CHANNELS.readEditorEmbed, (_event, path) => {
+    const there = workPath(path);
+    if (there === path || !existsSync(there)) return null;
+    return {
+      mediaType: "image/png",
+      bytes: new Uint8Array(readFileSync(there)),
+      signature: "1",
+    };
+  });
+  ipcMain.handle(CHANNELS.editorEmbedSignature, () => "1");
   ipcMain.handle(CHANNELS.askEditor, (_event, request) => {
     treeAsked.push(request);
     return treeAnswers.shift() ?? -1;
@@ -3432,6 +3456,37 @@ async function main() {
     .devhub-editor-window .margin, .devhub-editor-window .margin * { color: transparent !important; }
     .devhub-caret, .selected-text, .core-guide { background: transparent !important; box-shadow: none !important; }
     .devhub-editor-window .view-overlays svg { display: none !important; }`;
+  /** Two frames of the page drawn from now: what was changed before is painted. */
+  const frames = () =>
+    page(
+      "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))",
+    );
+  /**
+   * The page as painted once what the step before changed (and the test's
+   * mask) is on the screen, and stays: not a fixed wait, which a loaded
+   * machine outlasts (its relayout after a `setValue` or a new tab page
+   * painted later, the capture then of the frame before), but captures
+   * frames apart until two agree, the region `measure`d again for each.
+   */
+  async function settledCapture(measure, what) {
+    const deadline = Date.now() + 10_000;
+    let last;
+    for (;;) {
+      await frames();
+      const rect = await measure();
+      const image = await win.webContents.capturePage(rect);
+      const bitmap = image.toBitmap();
+      if (
+        last !== undefined &&
+        JSON.stringify(last.rect) === JSON.stringify(rect) &&
+        last.bitmap.equals(bitmap)
+      )
+        return { rect, image };
+      if (Date.now() > deadline)
+        throw new Error(`${what}: the page never painted the same twice`);
+      last = { rect, bitmap };
+    }
+  }
   /** The pixels around the current window's primary caret, everything but a caret masked. */
   async function caretCrop(what) {
     await until("the caret laid out", () =>
@@ -3440,10 +3495,12 @@ async function main() {
         return !!c && c.getBoundingClientRect().height > 0;
       })()`),
     );
-    const rect = await page(`(() => {
-      const b = document.querySelector(".devhub-editor-window .monaco-editor.focused .devhub-caret").getBoundingClientRect();
-      return { x: Math.round(b.left) - 12, y: Math.round(b.top), width: 36, height: Math.round(b.height) };
-    })()`);
+    const measure = () =>
+      page(`(() => {
+        const b = document.querySelector(".devhub-editor-window .monaco-editor.focused .devhub-caret").getBoundingClientRect();
+        return { x: Math.round(b.left) - 12, y: Math.round(b.top), width: 36, height: Math.round(b.height) };
+      })()`);
+    const rect = await measure();
     // With EDITOR_SHOTS, the crop as it is drawn, at 2x.
     if (SHOTS) {
       const name = what.replace(/[^a-z0-9]+/giu, "-");
@@ -3459,8 +3516,7 @@ async function main() {
       document.head.append(s);
     })()`);
     try {
-      await sleep(100);
-      return await win.webContents.capturePage(rect);
+      return (await settledCapture(measure, what)).image;
     } finally {
       await page(`document.getElementById("devhub-test-mask").remove()`);
     }
@@ -3507,20 +3563,24 @@ async function main() {
         return !!c && c.getBoundingClientRect().height > 0;
       })()`),
     );
-    const rect = await page(`(() => {
-      const b = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect();
-      return { x: Math.round(b.left) - 8, y: Math.round(b.top), width: Math.round(b.width) + 16, height: Math.round(b.height) };
-    })()`);
+    const measure = () =>
+      page(`(() => {
+        const b = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect();
+        return { x: Math.round(b.left) - 8, y: Math.round(b.top), width: Math.round(b.width) + 16, height: Math.round(b.height) };
+      })()`);
     await page(`(() => {
       const s = document.createElement("style");
       s.id = "devhub-test-mask";
       s.textContent = ${JSON.stringify(MASK_TEXT)};
       document.head.append(s);
     })()`);
+    let rect;
     let image;
     try {
-      await sleep(100);
-      image = await win.webContents.capturePage(rect);
+      ({ rect, image } = await settledCapture(
+        measure,
+        `${what}: window ${String(window)}'s caret`,
+      ));
     } finally {
       await page(`document.getElementById("devhub-test-mask").remove()`);
     }
@@ -4303,7 +4363,15 @@ async function main() {
     const failedBefore = failures.length;
     try {
       await key("i");
-      await type("let x = ");
+      // Typed in one turn of the page (the probe's key path, the engine's
+      // as a key event's): Monaco asks DEBOUNCE_MS (75 ms) after the last
+      // typed key, and key events sent one by one reach a loaded renderer
+      // further apart than that, each such pause then asking at its column
+      // (the design: a typist's pause asks, the next key cancels it). What
+      // is claimed here is one ask once typing stopped.
+      await page(
+        `[..."let x = "].forEach((k) => window.devhubEditorProbe.key(k))`,
+      );
       await until("the ghost text", async () => (await ghost()) === "42;");
       await sleep(300);
       // Asked once typing stopped, by typing, with the buffer's indent.
@@ -4658,6 +4726,153 @@ async function main() {
       await page(`!!document.querySelector(".devhub-extension-page")`),
       false,
     );
+    assert.deepEqual(failures.slice(failedBefore), []);
+  });
+
+  await test("Markdown preview: beside the buffer, drawn from unsaved text, a picture beside it, nothing run, links routed, scroll keys, closed again", async () => {
+    const failedBefore = failures.length;
+    await key("Escape");
+    await type(":only");
+    await key("Enter");
+    // A one-pixel PNG beside the file, found relative to its folder.
+    mkdirSync(join(WORK, "notes", "img"), { recursive: true });
+    writeFileSync(
+      join(WORK, "notes", "img", "dot.png"),
+      Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+        "base64",
+      ),
+    );
+    writeFileSync(
+      join(WORK, "notes", "doc.md"),
+      [
+        "# Title",
+        "",
+        "Some *prose* and a [site](https://example.com/page).",
+        "",
+        "```ts",
+        "const x = 1;",
+        "```",
+        "",
+        "| a | b |",
+        "| - | - |",
+        "| 1 | 2 |",
+        "",
+        "![dot](img/dot.png)",
+        "",
+        "<script>window.ranFromMarkdown = true</script>",
+        "",
+        "[bad](javascript:window.ranFromMarkdown=true)",
+        "",
+        ...Array.from({ length: 80 }, (_, i) => `Line ${String(i)}.\n`),
+      ].join("\n"),
+    );
+    // Not Markdown: the toggle says so and opens nothing.
+    await type(":e src/editor/core/fuzzy.ts");
+    await key("Enter");
+    const before = (await probe("session()")).windows;
+    win.webContents.send(CHANNELS.editorToggleMarkdownPreview);
+    await until("the refusal", async () =>
+      /Not a Markdown buffer/u.test(
+        await page(`document.body.textContent ?? ""`),
+      ),
+    );
+    assert.equal((await probe("session()")).windows, before);
+    await type(":e notes/doc.md");
+    await key("Enter");
+    const source = (await probe("windows()")).find((w) => w.current);
+    win.webContents.send(CHANNELS.editorToggleMarkdownPreview);
+    await until("the preview", async () =>
+      page(`!!document.querySelector(".devhub-editor-preview h1")`),
+    );
+    const drawn = (selector) =>
+      page(
+        `[...document.querySelectorAll(".devhub-editor-preview ${selector}")].map((e) => e.textContent)`,
+      );
+    assert.deepEqual(await drawn("h1"), ["Title"]);
+    assert.equal((await drawn("table td")).join(","), "1,2");
+    assert.match((await drawn("pre")).join(""), /const x = 1;/u);
+    // Right of the file's window, which keeps the keys.
+    const windows = await probe("windows()");
+    assert.equal(windows.length, 2);
+    const right = windows.reduce((a, b) => (b.editor.x > a.editor.x ? b : a));
+    assert.notEqual(right.window, source.window);
+    assert.equal(windows.find((w) => w.window === source.window).current, true);
+    // The picture, read beside the file; no script, no javascript: link.
+    await until("the picture", async () =>
+      page(
+        `[...document.querySelectorAll(".devhub-editor-preview img")].some((i) => i.src.startsWith("data:image/png"))`,
+      ),
+    );
+    assert.equal(
+      await page(
+        `document.querySelectorAll(".devhub-editor-preview script").length`,
+      ),
+      0,
+    );
+    assert.equal(
+      await page(
+        `[...document.querySelectorAll(".devhub-editor-preview a")].some((a) => (a.getAttribute("href") ?? "").startsWith("javascript"))`,
+      ),
+      false,
+    );
+    // A link goes through the Editor's link opener.
+    await page(
+      `[...document.querySelectorAll(".devhub-editor-preview a")].find((a) => a.textContent === "site").click()`,
+    );
+    await until("the link", async () =>
+      openedLinks.includes("https://example.com/page"),
+    );
+    assert.equal(await page(`window.ranFromMarkdown === true`), false);
+    // Typed and not saved: drawn again once the text rests.
+    await type("ggo## Added here");
+    await key("Escape");
+    await until("the unsaved heading", async () =>
+      (await drawn("h2")).includes("Added here"),
+    );
+    // The cursor at the end: the drawing follows it down.
+    await type("G");
+    await until(
+      "followed",
+      async () =>
+        (await page(
+          `document.querySelector(".devhub-editor-preview").scrollTop`,
+        )) > 0,
+    );
+    // In the preview's window, its keys scroll it; CTRL-W is still the engine's.
+    await key("w", ["control"]);
+    await key("l");
+    await until(
+      "in the preview",
+      async () =>
+        (await probe("windows()")).find((w) => w.window === right.window)
+          .current,
+    );
+    await key("g");
+    await key("g");
+    await until(
+      "gg",
+      async () =>
+        (await page(
+          `document.querySelector(".devhub-editor-preview").scrollTop`,
+        )) === 0,
+    );
+    await key("j");
+    await until(
+      "j",
+      async () =>
+        (await page(
+          `document.querySelector(".devhub-editor-preview").scrollTop`,
+        )) > 0,
+    );
+    // Asked again: the window goes, the file's stays.
+    win.webContents.send(CHANNELS.editorToggleMarkdownPreview);
+    await until("closed", async () =>
+      page(`!document.querySelector(".devhub-editor-preview")`),
+    );
+    assert.equal((await probe("windows()")).length, 1);
+    await type(":e!");
+    await key("Enter");
     assert.deepEqual(failures.slice(failedBefore), []);
   });
 

@@ -784,10 +784,11 @@ function agentRefusalCode(failure: AgentFailureCode): AppErrorCodeWire {
     case "conversation_refused":
     case "conversation_failed":
     case "conversation_release_failed":
-      // A conversation's failure is a reading a round carries onto its
-      // Agent's row, never the refusal of a port call.
+    case "machine_sign_in":
+      // A conversation's failure, or its machine's sign-in, is a reading a
+      // round carries onto its Agent's row, never the refusal of a port call.
       throw new Error(
-        `${failure} is a reading of a GUI Agent's conversation, not a port refusal`,
+        `${failure} is a reading a round carries onto an Agent, not a port refusal`,
       );
   }
 }
@@ -1312,6 +1313,7 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
         order: wire.order.map((id) => tryParse(() => parseAgentId(id))),
       };
     case "open_workspace_picker":
+    case "open_notification_history":
       // The picker is a shell-side dialog; it never reaches the model.
       return invalid();
     case "retry_workspace":
@@ -1459,6 +1461,12 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
         type: "restart_agent",
         agentId: tryParse(() => parseAgentId(wire.agentId)),
       };
+    case "retry_agent_start":
+    case "open_agent_sign_in":
+      // Main answers these itself, before any intent is made of the wire
+      // (`AppController.dispatchFromPage`): one reaching here is a page
+      // speaking to the model past main.
+      throw new Error(`${wire.type} is main's to answer, not the model's`);
     case "confirm_restart_agent":
       return {
         type: "confirm_restart_agent",

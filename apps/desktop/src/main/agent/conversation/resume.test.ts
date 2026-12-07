@@ -90,6 +90,37 @@ describe("the one spelling of a resume", () => {
 		});
 	});
 
+	it("takes the thread out wherever it is, so options after it never leave app-server a TUI's prompt", () => {
+		const trust = ["-c", 'projects={"/r"={trust_level="trusted"}}'];
+		expect(
+			codexStructuredArgs(["-c", "a=b", "resume", "t1", ...trust]),
+		).toEqual({
+			args: ["-c", "a=b", ...trust, "app-server"],
+			resumeThreadId: "t1",
+			forkThreadId: undefined,
+		});
+		expect(codexStructuredArgs([...codexForkArgs("t1"), ...trust])).toEqual({
+			args: [...trust, "app-server"],
+			resumeThreadId: undefined,
+			forkThreadId: "t1",
+		});
+	});
+
+	it("refuses an argv app-server would not be the subcommand of, as DevHub's bug", () => {
+		expect(() => codexStructuredArgs(["resume", "t1", "fork", "t2"])).toThrow(
+			/^DevHub bug: .* picks 2 threads/u,
+		);
+		expect(() => codexStructuredArgs(["resume", "--last"])).toThrow(
+			/goes on with a thread by its id/u,
+		);
+		expect(() => codexStructuredArgs(["-c", "a=b", "exec"])).toThrow(
+			/^DevHub bug: .* has "exec" where only options belong/u,
+		);
+		expect(() => codexStructuredArgs(["--search", "-m", "x", "hi"])).toThrow(
+			/has "hi" where only options belong/u,
+		);
+	});
+
 	it("becomes thread/fork for Codex's app-server: fork <thread>, as `codex fork` spells it", () => {
 		expect(codexForkArgs("t1")).toEqual(["fork", "t1"]);
 		expect(() => codexForkArgs("--last")).toThrow(/not a thread to fork/u);

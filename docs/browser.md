@@ -34,6 +34,7 @@ mouse-only; no compatibility shims; every decision has a stated meaning.
 | The OS focus        | **Never taken for an Agent**: driving, a tab opened or brought to the front, a popup, the Agent's cursor leave DevHub where it is among the person's apps; the page still behaves as the focused one                                                                                                                                                                                              | The person's apps are theirs: nothing of the browser raises DevHub (**Never in the person's way**)                                                |
 | CDP exposure        | **Never** `remote-debugging-port`; a browser-level endpoint DevHub synthesises over each tab's debugger, through an allowlist                                                                                                                                                                                                                                                                     | A page's own debugger reaches DevHub's UI and quits the app (below)                                                                               |
 | Remote Agents       | The CLI over the control socket already forwarded; CDP refused                                                                                                                                                                                                                                                                                                                                    | A TCP port on a shared host is anyone's on it                                                                                                     |
+| Comments on a page  | The person **picks elements** of the page in front (Chromium's own picker, `Cmd+Shift+C`), writes a comment on each in a **drawer under the toolbar**, and **Send** delivers them as **one message** to the Workspace's Agent, a picture of each element attached; numbered **pins** over the page mark them. Nothing of it is in the page                                                         | "Make this button's padding tighter", with what finds the button, said once                                                                        |
 | Who acts            | **The person's input wins**: any key or press in the page while an Agent drives is a take-over                                                                                                                                                                                                                                                                                                    | There is no lock to find and break                                                                                                                |
 
 ## Where it lives: the right area
@@ -148,28 +149,37 @@ conversation, the Sidebar, a notice, a terminal's hyperlink, a page's
 `target=_blank` — opens in front, on the full session, in the browser of
 the link's Workspace — in the tab there that already shows the page, else
 in a new tab (**A link brings forward the tab showing it**, below) (`AppController.openLink`, routed by
-`routeLink` in `main/shell/linkRoute.ts`): the Workspace it is about, else
-the right area's it was clicked in, else the selected Workspace's, else the
-one last selected. The browser belongs to the Workspace, not to an Agent,
-so a link is routed by Workspace. On the Orchestrator screen a link of a
-task or a question (its links and gate targets, Issue and pull request
-rows, in the popover and on the task's page, the text of its request and
-questions) names the task's Workspace (`taskLinkTarget`), whether or not
-an Agent of it is open: the Workspace of the question's Agent, else of the
-one `%N` names, else of the latest open, else of the latest bound (a
-stopped one's is the open Workspace at its folder); with none of those
-open, the one open Workspace of the repository its Issues and pull
-requests are in (several — worktrees — name none). It opens there, not in
-the last selected one. Where its ブラウザ page is shown is the one rule
-every Workspace page follows (`routePage`, `main/shell/pageRoute.ts`):
-where the Workspace's pages are on screen already (beside its full Agent,
-or in its own view); else beside the task's Agent when it is open there;
-else beside the Workspace's own Agent, which is selected for it when
-another is on screen; else in the Workspace's own view, the Workspace
-selected. A task with no Workspace, and a link outside a task (a gate's
-own popover, the GitHub card's Project), fall to the last selected, by the
-same rule — a Workspace with no Agent opens it in its own view. A link
-with no Workspace to go to, and any scheme but `http(s)` (`mailto:`…), go
+`routeLink` in `main/shell/linkRoute.ts`). Which Workspace a link belongs to
+is one answer (`linkWorkspace`), read from where it came from, never from
+what was on screen: the Workspace it is about (a task's, a Sidebar row's
+Issue or pull request, a Workspace's terminal or editor); else the
+Workspace whose page it was clicked in (the right area's, the terminal's);
+else the Workspace of the Agent it came from (its conversation, its
+terminal); else, for a GitHub Issue or pull request, the one open
+Workspace whose checkout is it (its branch names it, `owner/repo#N`
+included, or it is the Issue or pull request read for the branch); else,
+for any other page of a GitHub repository, the one open checkout of that
+repository (several — worktrees — name none); else Scratch. The
+Orchestrator's own links are about the tasks it runs: for them the GitHub
+checkout comes before the Orchestrator's Workspace. The browser belongs to
+the Workspace, not to an Agent, so a link is routed by Workspace. On the
+Orchestrator screen a link of a task or a question (its links and gate
+targets, Issue and pull request rows, in the popover and on the task's
+page, the text of its request and questions) names the task's Workspace
+(`taskLinkTarget`), whether or not an Agent of it is open: the Workspace of
+the question's Agent, else of the one `%N` names, else of the latest open,
+else of the latest bound (a stopped one's is the open Workspace at its
+folder); with none of those open, the one open Workspace of the repository
+its Issues and pull requests are in (several — worktrees — name none).
+Where its ブラウザ page is shown is the one rule every Workspace page
+follows (`routePage`, `main/shell/pageRoute.ts`): where the Workspace's
+pages are on screen already (beside its full Agent, or in its own view);
+else beside the Agent the link came from when it is open there; else
+beside the Workspace's own Agent, which is selected for it when another is
+on screen; else in the Workspace's own view, the Workspace selected. A task
+with no Workspace, and a link outside a task (a gate's own popover, the
+GitHub card's Project, a row's tooltip), go by the same answer — the
+GitHub checkout they name, else Scratch. Any scheme but `http(s)` (`mailto:`…) goes
 to the system's handler. `devhub:` links (a file: the editor, the レビュー tab)
 are DevHub's own and unchanged.
 
@@ -710,10 +720,155 @@ iframe) is not drawn: its coordinates are the frame's, not the page's.
 authenticator"`: the browser is the person's at once, the right area shows
   ブラウザ with the question under the toolbar, and the verb answers when they
   hand back (exit 0) or press **Can't do it…** with their words (exit 1).
+  The request lives as long as the asking command waits on it: the command
+  going away (interrupted — the person's instruction to an orchestrator's
+  member interrupts its turn — killed, its connection closed) or its Agent
+  closing withdraws it (`BrowserDriver.ask`, told by the control socket's
+  connection closing). The question leaves the toolbar; the person keeps
+  the browser, since they may be in the middle of it, and hands it back
+  when done.
+  An orchestrator's task member asking is also raised to the person as a
+  `browser_handover` escalation on its task, which stands while the member
+  waits (neither the hour nor its running turn withdraws it): handing back
+  closes it and the member goes on, its 「できない」 declines the ask with
+  their words, and its 「ブラウザを開く」 link opens the member beside its
+  browser (`docs/orchestrator.md`, "Handing the browser to the person"). An
+  Agent on no task is asked in the browser alone, as here.
 - **Two Agents** of one Workspace share the browser but each has its current
   tab; they contend only for a site's session (one signing out breaks the
   other). That is declared in the plan as a scope, `browser:<site>`
   (`docs/orchestrator.md`, "Scopes and conflicts").
+
+## Comments on a page
+
+The person points at something on a page and says what is wrong with it,
+and the Agent beside them gets the words with what finds that element:
+"このボタンの余白を詰めて", on the button, sent to the Agent.
+
+**Picking.** The toolbar's pick button (an arrow over a box), `Cmd+Shift+C`
+over the page or the toolbar (Ctrl off the Mac, as a browser's own element
+picker), or the palette's **Comment on an element of the browser's page**
+starts picking in the tab in front. The element under the pointer is
+highlighted in amber, and a click adds a comment on it — and picking goes
+on, so several elements are picked one after another. **Esc** (over the page
+or in the drawer), the button again, or **Done** stops it, and so does the
+tab in front changing. While picking, a click is DevHub's: the page hears no
+press. Only a web page (`http(s)`) is picked in; elsewhere the button is
+disabled and the command says why.
+
+**The drawer**, under the toolbar, in DevHub's own chrome (the page is laid
+under it, as under the notes): while picking, what to do; then each comment,
+numbered as its pin, with the element (`<button> Save`, its selector and
+page on hover) and a field for the words, which takes the keys at each pick;
+a ✕ removes one. Under them, **Send to <Agent>** (`Cmd+Return` in a field):
+the words as written go with it. A comment with no words is sent as context
+("this element"). What the last send came to is said there: sent, delivered,
+or not delivered.
+
+**Pins.** Each comment on the page in front is a numbered amber mark at its
+element's corner and a thin outline round it, drawn — as the Agent's cursor
+is — in a transparent window of DevHub's over the tab that ignores the mouse
+(`commentPins.ts`): never in the page, never in the person's way. Where each
+element is is measured again every 300 ms while the Workspace has comments
+on that page, so a pin follows a scroll, a resize, a zoom and a reload.
+
+**Nothing of it is in the page, or the Agent's.**
+
+- The highlight and the click are Chromium's own picker
+  (`Overlay.setInspectMode`), drawn by the compositor, not by a node; a
+  click is told to DevHub (`Overlay.inspectNodeRequested`) and never
+  reaches the page. Picking off is `Overlay.disable` as well: with the mode
+  `none` alone the page heard no click any more (measured on this Electron).
+- An element is named, and found again, in an **isolated world of
+  DevHub's** (`DEVHUB_WORLD`, `Page.createIsolatedWorld`,
+  `elementIdentity.ts`): it shares the page's DOM and nothing else, so the
+  page sees no global, no node, no listener of DevHub's, and nothing the page
+  redefines (`querySelectorAll`) reaches DevHub's code. The test measures it:
+  the page's globals, its nodes, a `MutationObserver` on its document and
+  its click listeners are the same before and after picking.
+- These commands go through the tab's one attachment by a road of DevHub's
+  own (`DebuggerMux.devhub`): a fixed list of methods, not gated, not drawn
+  by the Agent's cursor. DevHub's world is kept from Agents as Electron's is
+  (**Worlds**): its contexts are never told, it is not reachable by id, and
+  no Agent may create or join a world by its name.
+
+**What finds the element** (`elementIdentity.ts`), taken at the pick:
+
+- **a CSS selector**: the element's test id (`data-testid`, `data-test`,
+  `data-test-id`, `data-cy`), else its `id`, `aria-label` or a field's
+  `name`, when it matches this element alone; else a path of child steps
+  (`tag:nth-of-type(n)` where siblings share the tag) from the nearest
+  ancestor that has one, or from `body`;
+- **an XPath** from the root, indexed where siblings share a tag;
+- **its text** (or label, alt, placeholder, title), folded, at most 200
+  characters — never a field's value, which may be a secret;
+- **its box** in the viewport, in CSS pixels;
+- **a picture**: the element with a margin, cut from the page
+  (`Page.captureScreenshot` with a clip, at most 1200×900, a JPEG), without
+  the highlight.
+
+**When the page changes.** The selector is tried first, then the XPath. A
+comment whose element is found is pinned where it is now; one whose page is
+in front but no longer has it is **detached**: listed as "Not on the page
+now", its pin gone, still sent — said so in the message — and never dropped.
+Found again (the page came back, a reload), it is pinned again. A comment on
+another page says which page. Source locations (a framework's own
+development data) are not looked for.
+
+**Sending.** One message to the Workspace's Agent — the one last selected in
+the Workspace (the one the area is beside), else its only Agent; with none,
+Send is disabled and says so — through the same queue as every message
+DevHub sends (`AgentInjectionQueue`), so it waits for the Agent's prompt.
+While it waits it is the queue's alone, and not kept across a restart of
+DevHub: the drawer waits to hear what became of it (to put the comments
+back if it never went), and a restart ends that wait, so comments waiting
+then are lost (`docs/agent-gui.md`, "What DevHub queued to say to an
+Agent").
+Its origin is `browser-comments`: the conversation marks it _Sent from the
+browser: comments on the page_. The pictures are its image blocks (a
+terminal Agent is told their paths). The text, for each comment in order:
+
+    The person commented on 2 elements in DevHub's browser:
+
+    1. このボタンの余白を詰めて
+       - Page: https://app.example.test/settings (Settings)
+       - Element: <button> "Save"
+       - CSS selector: `[data-testid="save"]`
+       - XPath: `/html/body/main/form/button[1]`
+       - Box: x 100, y 120, 140×40 (CSS px in the viewport, when picked)
+       - Picture: 1 of the attached
+
+Sent comments leave the drawer at once. A delivery that fails (the Agent
+ended, the message was cancelled) puts them back, said. The pictures one
+message carries are at most 20 MB; past that a comment goes without its
+picture.
+
+**For an extension.** An extension's page may ask for one element
+(`browser.pickElement`, the `browser.pick` capability;
+`docs/editor-extensions.md`, "UI services and UI state"): Review Relay's
+"comment on an element", say. It is the same picker on the tab in front, the
+right area shown on ブラウザ, the drawer saying for whom ("Click an element
+on the page for Review Relay", with **Cancel**), and one click: the element is
+named in DevHub's world as above and what finds it — the page's URL and
+title, the selector, the XPath, the tag, its text, its box — is the
+extension's answer, and picking ends. Nothing else of the page goes: no
+picture is taken, and nothing is added to the drawer or pinned, since the
+comment is the extension's, in its own list; the drawer and its pins are
+DevHub's own comments alone. Esc, Cancel, the toolbar's button, the drawer's
+own picking, another extension's pick and the tab in front changing end it
+with no element, which the extension is told. Refused, said to the
+extension, are a page that is not the web and a tab in a secret container,
+nothing of which leaves DevHub. The browser stays shown; the extension shows
+its page again when it wants to (`pages.show`).
+
+**Kept.** A Workspace holds at most 30 comments (one more is refused, said).
+They are its own: kept in memory, and the full session's in
+`<profile>/browser.json` (`comments`: Workspace → comments) across a
+restart; a secret container's comments are this run's only, as nothing of a
+secret container is kept. The pictures are files under
+`<profile>/browser-comments/`; one goes when its comment is removed, and a
+sent one is kept a day for an Agent that reads it by its path. A closed
+Workspace's comments go with it.
 
 ## Out of scope
 

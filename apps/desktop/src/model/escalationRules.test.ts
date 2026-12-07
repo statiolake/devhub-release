@@ -14,14 +14,15 @@ import {
 } from "./escalations.js";
 import {
   answerInFile,
-  detachInFile,
   editDraft,
+  moveInFile,
   premiseProblems,
   promoteDraft,
   raiseByDevhub,
   raiseEscalation,
   releaseScreened,
   reraiseRequest,
+  slotFree,
   withdrawInFile,
   type BranchHeads,
 } from "./escalationRules.js";
@@ -189,7 +190,7 @@ describe("one draft per task", () => {
   });
 });
 
-describe("DevHub's raise beside the task's slots (no addenda: about no task when the slot is taken)", () => {
+describe("DevHub's raise beside the task's slots (no addenda: the store puts it on a tracking task when the slot is taken)", () => {
   const devhub = (marks: string, kind = "devhub_bug") => ({
     taskId: 1,
     condition: { subject: "task 1", kind, marks },
@@ -197,45 +198,20 @@ describe("DevHub's raise beside the task's slots (no addenda: about no task when
     markdown: "壊れた",
   });
 
-  it("goes about no task when the task shows one (its condition still naming the task), the shown one untouched; nothing while one stands for its condition", () => {
-    const shown = raise(
-      fileWith(1),
-      leaderBug(1, {
-        kind: "blocked_by_mechanism",
-        options: undefined,
-        recommendation: undefined,
-      }),
-    );
-    const beside = raiseByDevhub(shown.file, devhub("cleanup"), 20);
-    expect(beside.raised.kind).toBe("raised");
-    expect(beside.raised.escalation).toMatchObject({
-      id: 2,
+  it("is raised on the task it is given while its slot is free; one whose slot is taken (shown or screening) is a DevHub bug, thrown; nothing while one stands for its condition", () => {
+    const free = raiseByDevhub(fileWith(1), devhub("cleanup"), 1, 20);
+    expect(free.raised.kind).toBe("raised");
+    expect(free.raised.escalation).toMatchObject({
+      id: 1,
+      taskId: 1,
       kind: "devhub_bug",
       origin: "devhub",
       condition: { subject: "task 1", kind: "devhub_bug", marks: "cleanup" },
       question: { options: ["リトライ"] },
     });
-    expect(beside.raised.escalation.taskId).toBeUndefined();
-    expect(beside.file.escalations.find((one) => one.id === 1)).toEqual(
-      shown.file.escalations.find((one) => one.id === 1),
-    );
-    expect(raiseByDevhub(beside.file, devhub("cleanup"), 21).raised.kind).toBe(
+    expect(raiseByDevhub(free.file, devhub("cleanup"), 1, 21).raised.kind).toBe(
       "stands",
     );
-    // A slot taken by a screening one is taken: about no task too.
-    const screening = raise(fileWith(1), ask(1));
-    expect(
-      raiseByDevhub(screening.file, devhub("cleanup"), 20).raised.escalation
-        .taskId,
-    ).toBeUndefined();
-    // The slot free: on the task.
-    expect(
-      raiseByDevhub(fileWith(1), devhub("cleanup"), 20).raised.escalation
-        .taskId,
-    ).toBe(1);
-  });
-
-  it("a withdrawal takes only the one withdrawn: DevHub's beside it stands", () => {
     const shown = raise(
       fileWith(1),
       leaderBug(1, {
@@ -244,7 +220,27 @@ describe("DevHub's raise beside the task's slots (no addenda: about no task when
         recommendation: undefined,
       }),
     );
-    const beside = raiseByDevhub(shown.file, devhub("cleanup"), 20).file;
+    expect(slotFree(shown.file, 1)).toBe(false);
+    expect(() => raiseByDevhub(shown.file, devhub("cleanup"), 1, 20)).toThrow(
+      /DevHub bug: .*one escalation per task/u,
+    );
+    const screening = raise(fileWith(1), ask(1));
+    expect(slotFree(screening.file, 1)).toBe(false);
+    expect(slotFree(fileWith(1), 1)).toBe(true);
+    // Not an open task: no slot.
+    expect(slotFree(fileWith(1), 2)).toBe(false);
+  });
+
+  it("a withdrawal takes only the one withdrawn: DevHub's beside it (on another task) stands", () => {
+    const shown = raise(
+      fileWith(2),
+      leaderBug(1, {
+        kind: "blocked_by_mechanism",
+        options: undefined,
+        recommendation: undefined,
+      }),
+    );
+    const beside = raiseByDevhub(shown.file, devhub("cleanup"), 2, 20).file;
     const kept = withdrawInFile(beside, 1, "取り下げ", 30);
     expect(kept.escalation.withdrawn).toEqual({ at: 30, note: "取り下げ" });
     expect(
@@ -252,20 +248,23 @@ describe("DevHub's raise beside the task's slots (no addenda: about no task when
     ).toEqual([2]);
   });
 
-  it("detaches DevHub's pending one from its task, its number and condition kept; refuses an agent's or a closed one", () => {
-    const bug = raiseByDevhub(fileWith(1), devhub("cleanup"), 20);
-    const detached = detachInFile(bug.file, bug.raised.escalation.id);
-    expect(detached.escalation).toMatchObject({
+  it("moves DevHub's pending one to another task whose slot is free, its number and condition kept; refuses an agent's or a closed one", () => {
+    const bug = raiseByDevhub(fileWith(2), devhub("cleanup"), 1, 20);
+    const moved = moveInFile(bug.file, bug.raised.escalation.id, 2);
+    expect(moved.escalation).toMatchObject({
       id: bug.raised.escalation.id,
+      taskId: 2,
       condition: { subject: "task 1" },
     });
-    expect(detached.escalation.taskId).toBeUndefined();
-    const shown = raise(fileWith(1), leaderBug(1));
-    expect(() => detachInFile(shown.file, 1)).toThrow(
+    expect(() => moveInFile(moved.file, bug.raised.escalation.id, 2)).toThrow(
+      /DevHub bug: .*one escalation per task/u,
+    );
+    const shown = raise(fileWith(2), leaderBug(1));
+    expect(() => moveInFile(shown.file, 1, 2)).toThrow(
       /not DevHub's pending escalation/u,
     );
     const closed = withdrawInFile(bug.file, bug.raised.escalation.id, "x", 30);
-    expect(() => detachInFile(closed.file, bug.raised.escalation.id)).toThrow(
+    expect(() => moveInFile(closed.file, bug.raised.escalation.id, 2)).toThrow(
       /not DevHub's pending escalation/u,
     );
   });
@@ -584,11 +583,12 @@ describe("the two slots: what a raise does beside what the task holds", () => {
   // The rules as docs/orchestrator.md says them ("One escalation per
   // task", "Raising one: a draft"): an agent's raise is the task's draft,
   // refused while one is there; DevHub's is shown at once: on the task
-  // when nothing is shown or screened on it, else about no task.
+  // when nothing is shown or screened on it, else on a tracking task (the
+  // store's: `TaskStore.raiseByDevhub`).
   const expected = (slot: Slot, raiser: "agent" | "devhub"): string => {
     if (raiser === "agent") return slot === "draft" ? "refused" : "draft";
     return slot === "screening" || slot === "open"
-      ? "raised about no task"
+      ? "on a tracking task"
       : "raised on the task";
   };
 
@@ -611,17 +611,25 @@ describe("the two slots: what a raise does beside what the task holds", () => {
             `${slot} (${otherKind}/${otherOrigin}), ${kind}/${origin} raised`,
           ).toBe(expected(slot, "agent"));
         }
-        const raised = raiseByDevhub(
-          file,
-          {
-            taskId: 1,
-            condition: { subject: "task 1", kind: "devhub_bug", marks: "x" },
-            title: "DevHub",
-            markdown: "壊れた",
-          },
-          3,
-        ).raised;
-        const devhub = `${raised.kind} ${raised.escalation.taskId === 1 ? "on the task" : "about no task"}`;
+        const devhub = slotFree(file, 1)
+          ? `${
+              raiseByDevhub(
+                file,
+                {
+                  taskId: 1,
+                  condition: {
+                    subject: "task 1",
+                    kind: "devhub_bug",
+                    marks: "x",
+                  },
+                  title: "DevHub",
+                  markdown: "壊れた",
+                },
+                1,
+                3,
+              ).raised.kind
+            } on the task`
+          : "on a tracking task";
         expect(
           devhub,
           `${slot} (${otherKind}/${otherOrigin}), DevHub raised`,
@@ -637,13 +645,13 @@ describe("the two slots: what a raise does beside what the task holds", () => {
     expect([...seen]).toEqual(SLOTS);
   });
 
-  it("gives each kind its hour and its special button, and nothing else", () => {
+  it("gives each kind its hour and its special buttons, and nothing else", () => {
     const seen = (Object.keys(KIND_CARDS) as EscalationKind[]).map((kind) =>
       [
         kind,
         KIND_CARDS[kind].hour ? "hour" : "stands",
-        KIND_CARDS[kind].special?.button ?? "-",
-        KIND_CARDS[kind].special?.effect ?? "-",
+        KIND_CARDS[kind].specials?.map((one) => one.button).join("・") ?? "-",
+        KIND_CARDS[kind].specials?.map((one) => one.effect).join("・") ?? "-",
         kindOptions(kind)?.join("・") ?? "-",
       ].join(" "),
     );
@@ -653,6 +661,9 @@ describe("the two slots: what a raise does beside what the task holds", () => {
       "devhub_bug stands リトライ retry -",
       "done hour 完了 close 完了・直してほしい",
       "observed hour - - -",
+      "usage_limit stands 上限回復まで待つ・閉じて開き直す wait_reset・reopen 上限回復まで待つ・閉じて開き直す",
+      "suppress_event stands 通知を止めてよい suppress 通知を止めてよい・通知を続ける",
+      "browser_handover stands できない decline_browser できない",
     ]);
   });
 });

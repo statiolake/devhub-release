@@ -15,7 +15,7 @@ import {
   projectsTooltip,
 } from "../../../model/projectStatus";
 import { agentLeadingText } from "../../../model/domain";
-import { TASK_STATE_WORDS } from "../../../model/taskState";
+import { QUEUED_TEXT_WORDS, TASK_STATE_WORDS } from "../../../model/taskState";
 import { statusLabel } from "./status";
 import { isGitHubPage } from "../../githubPage";
 import { unreadShows } from "./StatusMark";
@@ -201,20 +201,22 @@ export function issueLabel(
 /**
  * Which repository the Issue is in, as `owner/name`, for its tooltip.
  *
- * The repository the workspace numbers its Issues in (`issueRepository`) when
- * main said, and otherwise what the Issue's own GitHub URL names. Undefined
- * when neither says — a number with a guessed repository is a wrong link.
+ * What the Issue's own GitHub URL names — a tracker's, when the branch named
+ * one (`owner/repo#128`), is not where the workspace numbers its Issues — and
+ * otherwise the repository the workspace numbers its Issues in
+ * (`issueRepository`). Undefined when neither says — a number with a guessed
+ * repository is a wrong link.
  */
 export function issueRepositoryName(
   repository: WorkspaceRepositoryWire | undefined,
   issue: NonNullable<WorkspaceRepositoryWire["issue"]>,
 ): string | undefined {
-  const named = repository?.issueRepository;
-  if (named !== undefined) return `${named.owner}/${named.repository}`;
   const match = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/issues\//u.exec(
     issue.url,
   );
-  return match === null ? undefined : `${match[1]}/${match[2]}`;
+  if (match !== null) return `${match[1]}/${match[2]}`;
+  const named = repository?.issueRepository;
+  return named === undefined ? undefined : `${named.owner}/${named.repository}`;
 }
 
 /**
@@ -775,7 +777,8 @@ export function agentTooltipFacts(
             orchestration.task.state === "unread"
               ? "orchestratorWaiting"
               : "orchestrator",
-          text: `%${String(orchestration.task.id)} (${TASK_STATE_WORDS[orchestration.task.state]}): ${orchestration.task.title}`,
+          // 処理中 held for a run slot says so (`TaskWire.queued`).
+          text: `%${String(orchestration.task.id)} (${TASK_STATE_WORDS[orchestration.task.state]}${orchestration.task.queued === true ? ` · ${QUEUED_TEXT_WORDS}` : ""}): ${orchestration.task.title}`,
           style: "muted",
         },
     orchestration?.needsAction === undefined

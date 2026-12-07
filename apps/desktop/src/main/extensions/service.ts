@@ -1,13 +1,23 @@
 /**
- * What main knows about the extensions, for the settings window: each
- * configured one (installed or not, its settings checked against its
- * manifest, a newer release), and installing a tag.
+ * What main knows about the extensions, for Settings ▸ Extensions: each
+ * configured one (installed or not, allowed or not, its settings checked
+ * against its manifest, what its parts are doing, a newer release), and the
+ * window's presses: Install (a tag fetched, verified, locked, unpacked),
+ * Allow (what that tag asks for, written to the lock) and Retry. Nothing
+ * here runs but on a press: DevHub's start installs and asks nothing.
  */
 
 import { existsSync } from "node:fs";
 import type { Config } from "../../model/config.js";
 import { manifestRefusal, otherApi } from "../../ipc/extensionManifest.js";
-import type { ExtensionStatusWire } from "../../ipc/extensions.js";
+import type { ExtensionInfoWire } from "../../ipc/extensionBroker.js";
+import type {
+	ExtensionInstalledWire,
+	ExtensionRuntimeWire,
+	ExtensionStateWire,
+	ExtensionStatusWire,
+} from "../../ipc/extensions.js";
+import { approvedFor, asked, asks } from "./approval.js";
 import { checkExtensionConfig, type LinkCandidate } from "./checks.js";
 import {
 	installExtension,
@@ -25,7 +35,24 @@ export interface ExtensionServiceOptions {
 	readonly lock: () => ExtensionLock;
 	readonly gh: RunGh;
 	readonly config: () => Config["extensions"];
+	/** The broker's view of an extension's parts; `undefined` when it has none (no UI host yet). */
+	readonly info?: (
+		repository: string,
+	) => Promise<ExtensionInfoWire | undefined>;
+	/** Start a part that failed past the restart rule afresh. */
+	readonly retry?: (repository: string) => Promise<void>;
+	/** The lock changed (an install, an Allow): the broker and the shell hear it. */
+	readonly changed?: () => void;
 }
+
+/** What is on this Mac for one configured extension: no network asked. */
+type Local = Omit<ExtensionStatusWire, "available" | "updateError" | "runtime">;
+
+/** The states a press in Settings ▸ Extensions answers. */
+const AWAITING: ReadonlySet<ExtensionStateWire> = new Set([
+	"not-installed",
+	"not-allowed",
+]);
 
 export class ExtensionService {
 	readonly #options: ExtensionServiceOptions;
@@ -65,6 +92,31 @@ export class ExtensionService {
 		return this.#options.lock().forget(repository);
 	}
 
+	/**
+	 * A configured extension's state on this Mac, or `undefined` when the
+	 * settings do not name it: what `show_page` of one that does not run says.
+	 */
+	local(repository: string): Local | undefined {
+		const config = this.#options.config()[repository];
+		return config === undefined ? undefined : this.#local(repository, config);
+	}
+
+	/**
+	 * How many enabled extensions wait on a press (Install or Allow): the
+	 * one quiet hint on the way to the settings window. A lock that cannot
+	 * be read is the window's to say, not this count's.
+	 */
+	awaiting(): number {
+		try {
+			return Object.entries(this.#options.config()).filter(
+				([repository, config]) =>
+					config.enabled && AWAITING.has(this.#local(repository, config).state),
+			).length;
+		} catch {
+			return 0;
+		}
+	}
+
 	async status(refresh: boolean): Promise<readonly ExtensionStatusWire[]> {
 		const configured = Object.entries(this.#options.config());
 		return Promise.all(
@@ -74,26 +126,20 @@ export class ExtensionService {
 		);
 	}
 
-	async #row(
-		repository: string,
-		config: Config["extensions"][string],
-		refresh: boolean,
-	): Promise<ExtensionStatusWire> {
-		const update = await this.#updates.check(
-			repository,
-			config.version,
-			refresh,
-		);
+	#local(repository: string, config: Config["extensions"][string]): Local {
 		const base = {
 			repository,
 			version: config.version,
 			enabled: config.enabled,
-			...(update.kind === "available" ? { available: update.tag } : {}),
-			...(update.kind === "unknown" ? { updateError: update.reason } : {}),
 		};
 		const locked = this.#options.lock().get(repository);
 		if (locked?.tag !== config.version) {
-			return { ...base, state: "not-installed", problems: [] };
+			return {
+				...base,
+				state: "not-installed",
+				...(locked === undefined ? {} : { installedTag: locked.tag }),
+				problems: [],
+			};
 		}
 		const directory = versionDirectory(
 			this.#options.root,
@@ -121,19 +167,78 @@ export class ExtensionService {
 		const checked = manifest.manifest;
 		return {
 			...base,
-			state: "installed",
+			state:
+				approvedFor(locked, checked) === null ? "not-allowed" : "installed",
 			title: checked.title,
+			asks: asks(checked),
 			problems: checkExtensionConfig(checked, config).map(
 				(problem) => `${problem.path}: ${problem.message}`,
 			),
 		};
 	}
 
+	async #row(
+		repository: string,
+		config: Config["extensions"][string],
+		refresh: boolean,
+	): Promise<ExtensionStatusWire> {
+		const update = await this.#updates.check(
+			repository,
+			config.version,
+			refresh,
+		);
+		const local = this.#local(repository, config);
+		const runtime =
+			local.state === "installed" && config.enabled
+				? await this.#runtime(repository)
+				: undefined;
+		return {
+			...local,
+			...(update.kind === "available" ? { available: update.tag } : {}),
+			...(update.kind === "unknown" ? { updateError: update.reason } : {}),
+			...(runtime === undefined ? {} : { runtime }),
+		};
+	}
+
+	/** The broker's instances, read as one state; no UI host yet is none. */
+	async #runtime(
+		repository: string,
+	): Promise<ExtensionRuntimeWire | undefined> {
+		let info: ExtensionInfoWire | undefined;
+		try {
+			info = await this.#options.info?.(repository);
+		} catch {
+			return undefined;
+		}
+		if (info === undefined) return undefined;
+		const instances = info.parts.flatMap((part) => part.instances);
+		const failed = instances.find(
+			(instance) => instance.state === "down" || instance.state === "crashed",
+		);
+		if (failed !== undefined) {
+			return {
+				state: "failed",
+				...(failed.message === undefined ? {} : { message: failed.message }),
+			};
+		}
+		return instances.some(
+			(instance) =>
+				instance.state === "running" || instance.state === "starting",
+		)
+			? { state: "running" }
+			: { state: "idle" };
+	}
+
+	/**
+	 * Install: `tag` fetched, verified against its release's attestation,
+	 * locked and unpacked. It does not run until allowed: the answer is what
+	 * it asks for, for the window's Allow.
+	 */
 	async install(
 		repository: string,
 		tag: string,
-	): Promise<readonly ExtensionStatusWire[]> {
-		await installExtension(
+	): Promise<ExtensionInstalledWire> {
+		const installed = await installExtension(
 			{
 				root: this.#options.root,
 				lock: this.#options.lock(),
@@ -143,6 +248,44 @@ export class ExtensionService {
 			repository,
 			tag,
 		);
+		// A reinstall of an allowed version runs again at once.
+		this.#options.changed?.();
+		return {
+			repository,
+			tag,
+			title: installed.manifest.title,
+			asks: asks(installed.manifest),
+		};
+	}
+
+	/** Allow: the installed `tag` is approved what it asks for, in the lock. */
+	async allow(
+		repository: string,
+		tag: string,
+	): Promise<readonly ExtensionStatusWire[]> {
+		const lock = this.#options.lock();
+		const locked = lock.get(repository);
+		if (locked?.tag !== tag) {
+			throw new Error(
+				`${repository} ${tag} is not installed${locked === undefined ? "" : ` (${locked.tag} is)`}: install it first`,
+			);
+		}
+		const manifest = readInstalledManifest(
+			versionDirectory(this.#options.root, repository, tag, locked.sha256),
+		);
+		if (!manifest.ok) {
+			throw new Error(
+				`${repository} ${tag} cannot be allowed: ${manifestRefusal(manifest.problems)}`,
+			);
+		}
+		lock.recordApproval(repository, asked(manifest.manifest));
+		this.#options.changed?.();
+		return this.status(false);
+	}
+
+	/** Retry: a part down past the restart rule is started afresh. */
+	async retry(repository: string): Promise<readonly ExtensionStatusWire[]> {
+		await this.#options.retry?.(repository);
 		return this.status(false);
 	}
 }

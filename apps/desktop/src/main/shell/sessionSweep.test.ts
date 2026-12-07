@@ -1,10 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
 	SessionSweeper,
 	sweepAccounting,
 	unaccountedSessions,
 } from "./sessionSweep.js";
 import { freshState, heldAgentIds } from "../../model/persistence.js";
+import { portFailure } from "../terminal/ports.js";
 import type {
 	AgentHostFiles,
 	SessionSweepWorld,
@@ -576,6 +577,61 @@ describe("sweeping the GUI Agents' host files", () => {
 
 		expect(outcome).toEqual({ kind: "postponed", reason: "permission denied" });
 		expect(world.postponements).toEqual([["local", "permission denied"]]);
+	});
+
+	it("ends a sweep DevHub stopped on its way out as stopped, not as a machine that failed", async () => {
+		const world = new FakeWorld();
+		world.adapters.set("local", new FakeMachine([]));
+		let fail: (error: Error) => void = () => undefined;
+		world.hostFilesFor = () =>
+			new Promise((_resolve, reject) => {
+				fail = reject;
+			});
+		const said = vi.spyOn(console, "info").mockImplementation(() => undefined);
+		const sweeper = new SessionSweeper(world);
+		const sweeping = sweeper.sweep("local");
+		await new Promise((resolve) => setTimeout(resolve, 0));
+
+		// The quit stops the sweep; what it was waiting on then fails under it.
+		sweeper.stop();
+		fail(portFailure("cancelled"));
+
+		expect(await sweeping).toEqual({
+			kind: "postponed",
+			reason: "DevHub is going",
+		});
+		expect(world.postponements).toEqual([]);
+		expect(sweeper.pending).toEqual([]);
+		expect(String(said.mock.calls.at(-1)?.[0])).toContain(
+			"stopped as DevHub goes (it ended on: The request was cancelled.",
+		);
+		said.mockRestore();
+	});
+
+	it("still says a sweep that failed for another reason after it was stopped", async () => {
+		const world = new FakeWorld();
+		world.adapters.set("local", new FakeMachine([]));
+		let fail: (error: Error) => void = () => undefined;
+		world.hostFilesFor = () =>
+			new Promise((_resolve, reject) => {
+				fail = reject;
+			});
+		const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const sweeper = new SessionSweeper(world);
+		const sweeping = sweeper.sweep("local");
+		await new Promise((resolve) => setTimeout(resolve, 0));
+
+		// Stopped, but what failed is not the stop: the pages are still served
+		// and the runtimes still there, so it is the machine's failure.
+		sweeper.stop();
+		fail(new Error("permission denied"));
+
+		expect((await sweeping).kind).toBe("postponed");
+		expect(sweeper.pending).toEqual(["local"]);
+		expect(String(said.mock.calls.at(-1)?.[0])).toContain(
+			"local could not be swept (permission denied)",
+		);
+		said.mockRestore();
 	});
 
 	it("says a postponed machine until a sweep of it finishes", async () => {

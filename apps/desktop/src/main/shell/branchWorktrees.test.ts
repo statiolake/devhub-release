@@ -205,6 +205,22 @@ describe("a session of another worktree, gone on with there", () => {
 		expect(await repositoryWorktrees(command, plain)).toBeUndefined();
 	});
 
+	it("is refused with git's reason when git fails for anything but there being no repository, never read as none", async () => {
+		// A git that cannot read the repository's config, as one does whose
+		// file the person cannot read: a failure, not "not a git repository".
+		const refusing = join(parent, "refusing-git");
+		await writeFile(
+			refusing,
+			"#!/bin/sh\necho \"fatal: unable to access '$PWD/.git/config': Permission denied\" >&2\nexit 128\n",
+			{ mode: 0o755 },
+		);
+		await expect(
+			repositoryWorktrees({ ...command, git: refusing }, repository),
+		).rejects.toThrow(
+			/could not read the worktrees of the repository .* is in, so the sessions of its other worktrees cannot be listed: fatal: unable to access '.*\/\.git\/config': Permission denied/u,
+		);
+	});
+
 	it("is its own folder while that is there", async () => {
 		await commitOn("topic", 1_000_000_000);
 		const topic = await ensureWorktree(command, repository, BRANCH, "topic");

@@ -102,11 +102,17 @@
   background: var(--chrome);
 }
 
+/* The tabs give way to the tools in a narrow pane: the header keeps its
+   38px (main lays the Terminal tab's view under it), so rather than wrap or
+   run under Full · Saving · Off, the tabs scroll sideways in their room. */
 .orchestrator-board-title {
   display: flex;
   min-width: 0;
+  flex: 0 1 auto;
   align-items: baseline;
   gap: var(--space-2);
+  /* Its scrollbar hidden by the shared `scrollbar-none` (tokens.css). */
+  overflow-x: auto;
 }
 
 .orchestrator-board-title h1 {
@@ -757,6 +763,12 @@
   color: var(--primary);
 }
 
+/* Held for a run slot: the quiet pill, beside its Queued mark. */
+.orchestrator-state[data-state="processing"][data-queued] {
+  background: var(--wash);
+  color: var(--secondary);
+}
+
 .orchestrator-reading-refs {
   display: flex;
   flex-wrap: wrap;
@@ -782,8 +794,9 @@
   outline: none;
 }
 
-/* What the renderer draws keeps to the pane: a code block or a table
-   scrolls (the conversation's own rules), a picture or a diagram scales. */
+/* What the renderer draws keeps to the pane: a table scrolls (the
+   conversation's own rule), a picture or a diagram scales, and a snippet
+   wraps at its right edge (below). */
 .orchestrator-entry,
 .orchestrator-entry-body {
   min-width: 0;
@@ -794,9 +807,19 @@
   max-width: 100%;
 }
 
-.orchestrator-entry-body pre {
+/* A snippet in an escalation or a request wraps at the pane's right edge
+   (the person: 「エスカレや回答にあるスニペットを右端で折り返すようにしたい」):
+   a long command or path is read in place, not scrolled sideways to. The
+   conversation's code blocks keep their lines (`conversation.css`). */
+.orchestrator-entry-body pre,
+.orchestrator-entry-body .conversation-code pre {
   max-width: 100%;
-  overflow-x: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.orchestrator-entry-body :not(pre) > code {
+  overflow-wrap: anywhere;
 }
 
 .orchestrator-entry + .orchestrator-entry {
@@ -831,14 +854,6 @@
   padding: var(--space-2) var(--space-3);
   border-radius: 1.1em 1.1em 0.35em 1.1em;
   background: var(--wash-strong);
-}
-
-.orchestrator-untasked {
-  margin: var(--space-3) var(--space-3) 0;
-}
-
-.orchestrator-untasked-body {
-  white-space: pre-wrap;
 }
 
 .orchestrator-closed-note {
@@ -944,15 +959,19 @@
 .orchestrator-start {
   position: absolute;
   display: flex;
-  align-items: center;
-  justify-content: center;
+  overflow: auto;
   padding: var(--space-5);
   background: var(--surface);
   inset: 0;
 }
 
+/* Centred by its margins, not the flex box's alignment: a pane shorter or
+   narrower than the card scrolls to all of it rather than cutting it off. */
 .orchestrator-start-card {
+  min-width: 0;
   max-width: 420px;
+  margin: auto;
+  overflow-wrap: anywhere;
   color: var(--secondary);
   font-size: 12.5px;
   line-height: 1.55;
@@ -960,6 +979,7 @@
 
 .orchestrator-start-card h2 {
   margin: 0 0 var(--space-2);
+  overflow-wrap: normal;
   color: var(--primary);
   font-size: 15px;
   font-weight: 600;
@@ -977,19 +997,13 @@
 }
 
 .orchestrator-start-card dd {
+  min-width: 0;
   margin: 0;
   color: var(--primary);
 }
 
 .orchestrator-start-problem {
   color: var(--danger);
-}
-
-/* An option pressed with words written: both go (the words as its supplement). */
-.orchestrator-option-hint {
-  margin: 0 0 var(--space-2);
-  color: var(--secondary);
-  font-size: 11.5px;
 }
 
 /* A send that did not go: said where it was written, the draft kept. */
@@ -1456,6 +1470,13 @@
   --node-ink: var(--status-waiting);
 }
 
+/* 処理中 held for a run slot (`TaskWire.queued`): its state said quietly,
+   beside its Queued mark, so what runs now stands out in the working
+   colour. Still 処理中: only the drawing differs. */
+.orchestrator-node[data-state="processing"][data-queued] {
+  --node-ink: var(--secondary);
+}
+
 /* 放置: in no queue. The sweep enqueues it at once; seen for longer, it is a
    DevHub bug (`taskStateOf`). No state at all likewise. */
 .orchestrator-node[data-state="neglected"],
@@ -1620,6 +1641,59 @@
   }
 }
 
+/* Arrived at from a count or an off-screen mark (`revealNode.ts`): the node
+   beats once, so the eye finds which card it was taken to. It swells to
+   1.12 and back in 640ms — rising on `--ease-enter`, settling on
+   `--ease-standard` — well past the ripple's 8px, and its edge goes to the
+   accent with a brighter glow that holds, then fades back over 1.2s. The
+   swell ends 12.5px out at most (104 x 0.12), inside the diagram's 16px
+   padding and its 48px columns, so the scroll box never grows for it; it
+   is drawn over its neighbours and their lines while it lasts. The light's
+   end takes `data-beat` off. Under Reduce Motion it does not swell: the
+   edge and the glow alone say it. */
+.orchestrator-node[data-beat] {
+  z-index: var(--z-raised);
+  animation:
+    orchestrator-node-arrive 640ms var(--ease-enter),
+    orchestrator-node-arrive-light 1200ms var(--ease-standard);
+}
+
+@keyframes orchestrator-node-arrive {
+  0% {
+    transform: scale(1);
+  }
+
+  35% {
+    transform: scale(1.12);
+    animation-timing-function: var(--ease-standard);
+  }
+
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes orchestrator-node-arrive-light {
+  0%,
+  50% {
+    box-shadow:
+      inset 0 0 0 2px var(--node-call),
+      0 0 24px color-mix(in srgb, var(--node-call) 55%, transparent);
+  }
+
+  100% {
+    box-shadow:
+      inset 0 0 0 var(--node-edge-width) var(--node-edge),
+      var(--node-glow);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orchestrator-node[data-beat] {
+    animation: orchestrator-node-arrive-light 1200ms var(--ease-standard);
+  }
+}
+
 .orchestrator-node-head {
   display: flex;
   min-width: 0;
@@ -1666,6 +1740,13 @@
 .orchestrator-node-flag[data-tone="quiet"] {
   background: color-mix(in srgb, var(--secondary) 14%, transparent);
   color: var(--secondary);
+}
+
+/* The Queued mark (`QueuedMark`): an hourglass before its word, the same
+   chip wherever it is drawn, out of its accessible name. */
+.orchestrator-node-flag[data-tone="queue"]::before {
+  margin-right: 3px;
+  content: "⧗" / "";
 }
 
 /* The counts over the diagram (`OrchestratorSummary.tsx`), by whose move it
@@ -1787,6 +1868,24 @@
   font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A task's main agent, in the node's third line. */
+.orchestrator-node-meta > .orchestrator-node-pill {
+  display: inline-flex;
+  max-width: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  font-size: 10.5px;
+  line-height: 14px;
+}
+
+.orchestrator-node-pill-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .orchestrator-node-meta {
@@ -1940,6 +2039,11 @@
   color: var(--status-working);
 }
 
+/* CI news held or muted for the member (suppress_event): seen, not silent. */
+.orchestrator-pull-ci-muted {
+  color: var(--secondary);
+}
+
 .orchestrator-pull-size [data-sign="+"] {
   color: var(--status-idle);
 }
@@ -2032,25 +2136,6 @@
   display: flex;
   flex-direction: column;
   gap: 3px;
-}
-
-/* What the person is asked for: Question, Review, Secret. */
-.orchestrator-popover-kind {
-  flex: none;
-  padding: 0 6px;
-  border-radius: var(--radius-control);
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-  color: var(--accent);
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.orchestrator-popover-by {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 6px;
-  margin: 0;
 }
 
 .orchestrator-popover-step {
@@ -2188,6 +2273,8 @@
 
 .orchestrator-popover-facts {
   display: grid;
+  /* Each row's key on its value's first line, a pill's words included. */
+  align-items: baseline;
   /* minmax(0, …): an unbroken word wraps rather than widening the grid. */
   grid-template-columns: max-content minmax(0, 1fr);
   gap: 4px 10px;
@@ -2241,8 +2328,15 @@
   color: var(--primary);
 }
 
-.orchestrator-popover-open {
-  align-self: flex-start;
+/* The extensions' task entries (command.task), under the task's facts. */
+.orchestrator-popover-entries {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.orchestrator-popover-entry {
   padding: 2px 8px;
   border: 0;
   border-radius: var(--radius-control);
@@ -2253,38 +2347,134 @@
   font-size: 11.5px;
 }
 
-.orchestrator-popover-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 8px;
+.orchestrator-popover-entry:hover {
+  background: var(--wash);
+  color: var(--primary);
 }
 
+.orchestrator-popover-key {
+  margin-left: 6px;
+  color: var(--tertiary);
+  font: inherit;
+}
+
+/* The pin, as on the board's cards: at the head's right, shown while the
+   pointer is over the popover (or it has the keys), and always once pinned,
+   in the pin's yellow. */
 .orchestrator-popover-pin {
-  padding: 0 8px;
+  display: flex;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  margin-left: auto;
+  padding: 0;
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;
-  box-shadow: inset 0 0 0 1px var(--line-soft);
-  color: var(--secondary);
-  font: inherit;
-  font-size: 11.5px;
+  color: var(--tertiary);
+  opacity: 0;
+  align-self: flex-start;
 }
 
-.orchestrator-popover-pin[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--pinned) 16%, transparent);
-  color: var(--pinned);
-  box-shadow: none;
+.orchestrator-graph-popover:hover .orchestrator-popover-pin,
+.orchestrator-popover-pin:focus-visible {
+  opacity: 1;
 }
 
 .orchestrator-popover-pin:hover {
   background: var(--wash);
-  color: var(--primary);
+  color: var(--secondary);
 }
 
-.orchestrator-popover-open:hover {
-  background: var(--wash);
-  color: var(--primary);
+.orchestrator-popover-pin[aria-pressed="true"] {
+  color: var(--pinned);
+  opacity: 1;
+}
+
+/* The task's state in the popover's head (its Step, when it has a
+   workflow), in the colour its node is drawn in. */
+.orchestrator-popover-status {
+  --node-ink: var(--primary);
+  color: var(--node-ink);
+  font-weight: 600;
+}
+
+.orchestrator-popover-status[data-state="answer"] {
+  --node-ink: var(--node-call);
+}
+
+.orchestrator-popover-status[data-state="processing"],
+.orchestrator-popover-status[data-state="direct"],
+.orchestrator-popover-status[data-state="checking"] {
+  --node-ink: var(--status-working);
+}
+
+.orchestrator-popover-status[data-state="queued"],
+.orchestrator-popover-status[data-state="pending"],
+.orchestrator-popover-status[data-state="gate"] {
+  --node-ink: var(--status-waiting);
+}
+
+.orchestrator-popover-status[data-state="processing"][data-queued] {
+  --node-ink: var(--secondary);
+}
+
+.orchestrator-popover-status[data-state="neglected"],
+.orchestrator-popover-status[data-state="none"] {
+  --node-ink: var(--danger);
+}
+
+.orchestrator-popover-status[data-state="waiting"],
+.orchestrator-popover-status[data-state="unread"] {
+  --node-ink: var(--tertiary);
+}
+
+/* The answer's composer in the popover's foot stands on the popover's own
+   ground: not the board composer's band (a darker strip round the field). */
+.orchestrator-popover-foot .orchestrator-composer.conversation-composer {
+  padding: 0;
+  border-top: 0;
+  background: transparent;
+}
+
+/* Questions awaiting an answer outside what the diagram shows, at the edge
+   they lie past (`OrchestratorOffscreen.tsx`). Over the diagram: nothing
+   moves when one comes or goes. */
+.orchestrator-offscreen {
+  position: absolute;
+  z-index: var(--z-sticky);
+  padding: 3px 10px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.orchestrator-offscreen[data-side="top"] {
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.orchestrator-offscreen[data-side="bottom"] {
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.orchestrator-offscreen[data-side="left"] {
+  top: 50%;
+  left: 8px;
+}
+
+.orchestrator-offscreen[data-side="right"] {
+  top: 50%;
+  right: 14px;
 }
 
 /* ------------------------------------------------------------- focus */
@@ -2320,49 +2510,6 @@
   margin: 0 0 var(--space-2);
   color: var(--secondary);
   font-size: 11.5px;
-}
-
-/* 回答 !N · 指示 %M: which the foot's one field writes, as the mode
-   control's segments — the chosen one the strong wash, never a bar. */
-.orchestrator-foot-modes {
-  display: inline-flex;
-  align-self: flex-start;
-  height: 22px;
-  align-items: center;
-  gap: 1px;
-  padding: 1px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-control);
-}
-
-.orchestrator-foot-mode {
-  display: inline-flex;
-  height: 18px;
-  align-items: center;
-  padding: 0 8px;
-  border: 0;
-  border-radius: calc(var(--radius-control) - 2px);
-  background: transparent;
-  color: var(--secondary);
-  font: inherit;
-  font-size: 11px;
-  transition: background-color var(--motion-fast) var(--ease-standard);
-}
-
-.orchestrator-foot-mode:hover {
-  background: var(--wash);
-  color: var(--primary);
-}
-
-.orchestrator-foot-mode[aria-checked="true"] {
-  background: var(--wash-strong);
-  color: var(--primary);
-  font-weight: 600;
-}
-
-.orchestrator-foot-mode:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 1.5px var(--focus-ring);
 }
 
 /* A task in a workflow that matches no step: an anomaly, said outright. */

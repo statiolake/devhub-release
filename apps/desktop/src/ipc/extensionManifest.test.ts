@@ -98,6 +98,7 @@ describe("validateManifest", () => {
 		expect(manifest.command).toEqual({
 			part: "ui",
 			palette: [{ id: "open", title: "Docker: Show Containers" }],
+			task: [],
 		});
 		expect(manifest.parts.machine?.node).toEqual({
 			fs: { read: ["${root}"], write: [] },
@@ -760,6 +761,59 @@ describe("file kinds and when", () => {
 		const manifest = valid(docker());
 		expect(manifest.files).toEqual({});
 		expect(manifest.page?.when).toBeUndefined();
+	});
+
+	it("takes command.task entries beside the palette's, in their order", () => {
+		const draft = docker() as Draft;
+		draft.command.task = [
+			{
+				id: "diff",
+				title: "差分を開く",
+				key: "d",
+				when: { taskHas: "workspace" },
+			},
+			{ id: "pr", title: "PR を見る", when: { taskHas: "pr" } },
+			{ id: "plain", title: "Plain" },
+		];
+		expect(valid(draft).command?.task).toEqual([
+			{
+				id: "diff",
+				title: "差分を開く",
+				key: "d",
+				when: { taskHas: "workspace" },
+			},
+			{ id: "pr", title: "PR を見る", when: { taskHas: "pr" } },
+			{ id: "plain", title: "Plain" },
+		]);
+	});
+
+	it("refuses a task entry's reserved or repeated key, an id the palette has, and another when", () => {
+		expect(
+			refusals((m) => {
+				m.command.task = [
+					{ id: "a", title: "A", key: "t" },
+					{ id: "b", title: "B", key: "d" },
+					{ id: "c", title: "C", key: "d" },
+					{ id: "open", title: "Open" },
+					{ id: "e", title: "E", key: "Enter" },
+					{ id: "f", title: "F", when: { taskHas: "issue" } },
+					{ id: "g", title: "G", when: { workspaceHas: "x" } },
+				];
+			}),
+		).toEqual([
+			"command.task[0].key: t is the task action area's own key",
+			"command.task[2].key: d is already another command.task entry's key",
+			"command.task[3].id: open is already a subcommand of this manifest's command.palette or command.task: one id runs one subcommand",
+			"command.task[4].key: must be one lower-case letter or digit",
+			"command.task[5].when.taskHas: must be workspace or pr",
+			"command.task[6].when.workspaceHas: is not a key here (taskHas)",
+			"command.task[6].when.taskHas: must be workspace or pr",
+		]);
+		expect(
+			refusals((m) => {
+				m.command.task = { id: "a" };
+			}),
+		).toEqual(["command.task: must be a list of { id, title, key?, when? }"]);
 	});
 
 	it("refuses a when naming a kind not declared, or another predicate", () => {

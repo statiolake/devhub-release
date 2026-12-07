@@ -77,6 +77,7 @@ import {
   KeyboardSection,
   TerminalSection,
   EditorSection,
+  ExtensionsSection,
   WorkspacesSection,
 } from "./sections";
 import "../shell/styles/tokens.css";
@@ -99,6 +100,7 @@ const SECTIONS = [
   "Keyboard",
   "Terminal",
   "Editor",
+  "Extensions",
   "Trust",
   "Advanced",
 ] as const;
@@ -123,7 +125,8 @@ const SECTION_SCOPE: Readonly<
   Actions: ["agentActions"],
   Keyboard: ["keybindings"],
   Terminal: ["appearance", "terminal"],
-  Editor: ["editor", "extensions"],
+  Editor: ["editor"],
+  Extensions: ["extensions"],
   // Not in the settings file: what is trusted is revoked one by one.
   Trust: [],
   Advanced: ["runtimes"],
@@ -197,6 +200,11 @@ const SECTION_GLYPHS: Readonly<Record<Section, ReactNode>> = {
     <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
       <path d="M4 3.4h8l3.6 3.6v9.6H4z" />
       <path d="M11.6 3.6v3.6h3.6M6.8 10.4h6.4M6.8 13.2h4" />
+    </svg>
+  ),
+  Extensions: (
+    <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+      <path d="M4 7.2h3.2a1.8 1.8 0 1 1 3.6 0H14v3.2a1.8 1.8 0 1 1 0 3.6v3.2H4z" />
     </svg>
   ),
   Trust: (
@@ -337,6 +345,12 @@ function socketQuestion(preflight: SettingsSocketPreflightWire): {
 
 // -------------------------------------------------------------------- app
 
+/** The section a URL's hash names (`#Extensions`), else General. */
+function sectionOf(hash: string): Section {
+  const named = decodeURIComponent(hash.replace(/^#/u, ""));
+  return SECTIONS.find((one) => one === named) ?? "General";
+}
+
 /** How long the debounced save waits for a burst of changes to end. */
 export const SAVE_DELAY_MS = 400;
 
@@ -354,7 +368,18 @@ export function SettingsApp({
 
   const [snapshot, setSnapshot] = useState<SettingsSnapshot>();
   const [draft, setDraft] = useState<SettingsConfig>();
-  const [section, setSection] = useState<Section>("General");
+  // Opened at a section (`settings.html#Extensions`: a `show_page` of an
+  // extension not installed, the menu's hint), or asked for one while open.
+  const [section, setSection] = useState<Section>(() =>
+    sectionOf(window.location.hash),
+  );
+  useEffect(
+    () =>
+      transport.subscribeSection?.((next) => {
+        setSection(next);
+      }),
+    [transport],
+  );
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string>();
   // The socket is asked for, not typed into effect: `socketDraft` is the
@@ -781,8 +806,12 @@ export function SettingsApp({
           />
         ) : null}
         {section === "Editor" ? (
-          <EditorSection
+          <EditorSection config={draft} onReset={resetSection} />
+        ) : null}
+        {section === "Extensions" ? (
+          <ExtensionsSection
             config={draft}
+            saved={snapshot.config.extensions}
             update={update}
             onReset={resetSection}
             extensions={transport.extensions}

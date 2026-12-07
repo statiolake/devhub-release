@@ -12,6 +12,8 @@
  * snapshot from either implementation reads the same.
  */
 
+import type { TaskCommandsWire } from "./extensionManifest.js";
+
 export const APP_SHELL_SCHEMA_VERSION = 1 as const;
 export const MAX_SAFE_JS_INTEGER = 9007199254740991 as const;
 export const MIN_SIDEBAR_WIDTH = 200 as const;
@@ -141,7 +143,8 @@ export type AgentFailureWire =
 	| "conversation_not_signed_in"
 	| "conversation_refused"
 	| "conversation_failed"
-	| "conversation_release_failed";
+	| "conversation_release_failed"
+	| "machine_sign_in";
 
 export interface AgentFailureStateWire {
 	readonly code: AgentFailureWire;
@@ -149,6 +152,25 @@ export interface AgentFailureStateWire {
 	readonly detail?: string;
 	/** Following the conversation again can get past it: the pane offers Retry. */
 	readonly retryable?: true;
+	/**
+	 * `machine_sign_in`: the machine's Tailscale sign-in, as it stands. The
+	 * pane shows the link and offers to open it (`open_agent_sign_in`, which
+	 * main opens from the machine's own copy, never this one) and Retry
+	 * (`retry_agent_start`).
+	 */
+	readonly signIn?:
+		| {
+				readonly state: "waiting";
+				readonly host: string;
+				readonly url?: string;
+		  }
+		| {
+				readonly state: "failed";
+				readonly host: string;
+				readonly reason: string;
+		  };
+	/** The Agent has not started: Retry starts it (`retry_agent_start`). */
+	readonly notStarted?: true;
 }
 
 export interface AgentWire {
@@ -180,11 +202,17 @@ export interface AgentWire {
 	 */
 	readonly direct?: true;
 	/**
-	 * The Claude Agent runs on its Agent SDK backend with the API key, put
-	 * there while the subscription is out (`[claude] api_switch`); absent:
-	 * the CLI on its subscription.
+	 * The Agent's session is billed to an API key, for as long as it is, not
+	 * only while a turn runs (`apiBillingOf`, `main/agent/claudeBilling.ts`);
+	 * absent: the CLI on its subscription.
 	 */
 	readonly billing?: "api";
+	/**
+	 * Why, with `billing`: `"api_switch"`, the Agent SDK backend DevHub put it
+	 * on while the subscription is out (`[claude] api_switch`); `"profile"`,
+	 * its profile hands the CLI a key (`ANTHROPIC_API_KEY` in its `secrets`).
+	 */
+	readonly billingVia?: "api_switch" | "profile";
 	/**
 	 * The Claude account (a profile's name) the Agent was moved to when the
 	 * one it started on ran out (`[claude] accounts`); absent: the account of
@@ -834,6 +862,8 @@ export type AppIntentWire =
 			readonly spot?: SmartButtonsSpotWire;
 	  }
 	| { readonly type: "open_workspace_picker" }
+	/** The title bar's bell: main puts up the notification history. */
+	| { readonly type: "open_notification_history" }
 	| {
 			readonly profileId: string;
 			/**
@@ -927,6 +957,15 @@ export type AppIntentWire =
 			readonly type: "confirm_continue_agent";
 	  }
 	| { readonly agentId: string; readonly type: "restart_agent" }
+	/**
+	 * An Agent's pane's Retry for its machine or its start
+	 * (`AgentFailureStateWire.signIn`, `notStarted`): the machine's sign-in
+	 * asked again when it did not finish, and the Agent started when it has
+	 * not. Main's, not the model's: `AppController.retryAgentStart`.
+	 */
+	| { readonly agentId: string; readonly type: "retry_agent_start" }
+	/** Open the sign-in page of the Agent's machine, in its Workspace's browser. */
+	| { readonly agentId: string; readonly type: "open_agent_sign_in" }
 	| {
 			readonly confirmationId: string;
 			readonly type: "confirm_restart_agent";
@@ -998,6 +1037,12 @@ export interface AppSnapshotWire {
 	 */
 	readonly orchestratorAgentId?: string;
 	/**
+	 * The enabled extensions' task entries (`command.task`), in the
+	 * configuration's order: a task's action area offers those whose `when`
+	 * holds (`model/taskCommands.ts`). Absent: none.
+	 */
+	readonly taskCommands?: readonly TaskCommandsWire[];
+	/**
 	 * The Workspace that is the Orchestrator row's (the orchestrator's
 	 * folder), as Scratch's is Scratch's: never one of the ordinary rows, its
 	 * other agents drawn under the Orchestrator row. Absent while none is
@@ -1025,6 +1070,12 @@ export interface AppSnapshotWire {
 	readonly sideFocus?: true;
 	/** The Keep awake switch is on: the Mac is kept from idle sleep. */
 	readonly keepAwake?: true;
+	/**
+	 * How many notifications in the notification history the person has not
+	 * seen (`model/notificationHistory.ts`): the title bar's bell. Main's,
+	 * added to the model's snapshot (`projected`); absent: none.
+	 */
+	readonly unreadNotifications?: number;
 	/**
 	 * Where each presentation's Smart Buttons were dragged to; a presentation
 	 * that is absent has them in their default spot.
@@ -1573,6 +1624,29 @@ export function orchestratorsAgent(agent: {
 }
 
 /**
+ * Whether `agent`, in `workspace`, is the orchestrator's own: the
+ * orchestrator agent and the helpers in its Workspace (its forks, its leader
+ * turns), or one it manages (`orchestratorsAgent`) — what the Orchestrator
+ * row is and draws under it (`orchestratorItems`). What the person is told
+ * of them is the escalations they raise, never their turns
+ * (`main/shell/agentNotifications.ts`).
+ */
+export function orchestratorOwns(
+	snapshot: { readonly orchestratorWorkspaceId?: string | undefined },
+	workspace: { readonly id: string },
+	agent: {
+		readonly managed?: boolean | undefined;
+		readonly direct?: boolean | undefined;
+	},
+): boolean {
+	return (
+		(snapshot.orchestratorWorkspaceId !== undefined &&
+			workspace.id === snapshot.orchestratorWorkspaceId) ||
+		orchestratorsAgent(agent)
+	);
+}
+
+/**
  * A managed Workspace with an agent of the person's own in it (one not the
  * orchestrator's, `orchestratorsAgent`): drawn under the Orchestrator row
  * with the orchestrator's agents, and among the person's rows with theirs.
@@ -1714,12 +1788,7 @@ export function clampSplitRatio(ratio: number): number {
 }
 
 /**
- * A right area's tab (`model/sideArea.ts` `SideTab`): DevHub's four, or an
+ * A right area's tab (`model/sideArea.ts` `SideTab`): DevHub's three, or an
  * extension's side page by its repository.
  */
-export type SideTabWire =
-	| "terminal"
-	| "browser"
-	| "review"
-	| "editor"
-	| `page:${string}`;
+export type SideTabWire = "terminal" | "browser" | "editor" | `page:${string}`;

@@ -40,6 +40,7 @@ import {
 import {
   TERMINAL_PROTOCOL_VERSION,
   TerminalFailure,
+  linkTargetOfSurface,
   revivesSurface,
 } from "../../../ipc/terminal";
 import { FrameAcks } from "./frameAcks";
@@ -89,6 +90,7 @@ import {
   paneBoxes,
   pictureTop,
   setMarks,
+  wheelAhead,
   type ControlView,
 } from "./paneGrids";
 import { CONTROL_Z, controlZStyle } from "./stacking";
@@ -1359,6 +1361,8 @@ export function ControlTerminalSurface({
     };
     host.addEventListener("mousedown", onMenuMouseDown, true);
 
+    /** The wheel turns drawn ahead of tmux, numbered for this client. */
+    let wheelTurn = 0;
     const schedule = (changes: ReturnType<typeof applyControl>) => {
       pendingChanges.push(changes);
       if (frameRequested) return;
@@ -1506,6 +1510,9 @@ export function ControlTerminalSurface({
       if (previous !== undefined) void detach(previous);
       // Each client numbers its frames from 1 (`FrameAcks`).
       acks.reset();
+      // And its wheel turns (`wheelAhead`).
+      wheelTurn = 0;
+      view.ahead.clear();
       setConnection("connecting");
       const size = gridFit.attaching();
       startupMark("terminal:attach");
@@ -1960,7 +1967,7 @@ export function ControlTerminalSurface({
         return;
       }
       surfaceBridge()
-        .openLink(uri)
+        .openLink(uri, linkTargetOfSurface(surfaceKey))
         .catch((error: unknown) => {
           say(error instanceof Error ? error.message : String(error));
         });
@@ -2475,6 +2482,13 @@ export function ControlTerminalSurface({
       // scrolls them in one turn and the pane glides once (`lines`).
       if (!hit.reports) {
         if (hit.pane.pane < 0) return;
+        // Drawn now when the page has the lines it shows (`copyAhead.ts`):
+        // in this frame, not after tmux's round trip.
+        const ahead = wheelAhead(view, hit.pane.pane, up, n, wheelTurn + 1);
+        if (ahead !== undefined) {
+          wheelTurn += 1;
+          schedule(ahead);
+        }
         send({
           kind: "mouse",
           key: up ? "WheelUpPane" : "WheelDownPane",
@@ -2482,6 +2496,7 @@ export function ControlTerminalSurface({
           x: hit.pane.x + hit.x,
           y: hit.pane.y + hit.y,
           ...(n > 1 ? { lines: n } : {}),
+          ...(ahead === undefined ? {} : { wheel: wheelTurn }),
         });
         return;
       }

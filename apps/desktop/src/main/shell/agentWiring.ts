@@ -35,6 +35,7 @@ import {
 	type Delivered,
 	type DueInjection,
 	type DeliveryResult,
+	type InjectionRecord,
 } from "../agent/injection.js";
 import { AgentScreenFreshness } from "../agent/screenFreshness.js";
 import { AgentSessions } from "../agent/sessions.js";
@@ -61,6 +62,7 @@ import {
 } from "../agent/conversation/failures.js";
 import { McpSignInRun } from "../agent/conversation/mcpSignIn.js";
 import type { AgentRecordStore } from "../agent/conversation/agentRecords.js";
+import type { HeldRecord } from "../agent/conversation/heldMessages.js";
 import type { CacheKeepSettings } from "../agent/conversation/cacheKeeper.js";
 import type { Config } from "../../model/config.js";
 import type { SettingsReader } from "./runningSettings.js";
@@ -105,6 +107,7 @@ import type {
 	AgentId,
 	AgentFailure,
 	AgentInjection,
+	AgentLimitStop,
 	AgentProfile,
 	AgentPresentation,
 	AgentReconciliation,
@@ -133,6 +136,12 @@ import {
 } from "../secrets/secretLaunch.js";
 import { portRefusal } from "./agentFailure.js";
 import { failureText } from "../../model/wire.js";
+import { CancellationToken } from "../terminal/ports.js";
+import {
+	type TailscaleSignIn,
+	untilSignInStands,
+	withoutLinks,
+} from "../runtime/tailscaleCheck.js";
 import {
 	picturesByPath,
 	readPersonPicture,
@@ -151,7 +160,11 @@ export interface AgentWiringOptions {
 	 * Say something app-wide about an Agent that is no longer there to say it
 	 * on: how a GUI Agent's CLI ended, once its row is gone.
 	 */
-	readonly report: (message: string) => void;
+	readonly report: (
+		message: string,
+		/** DevHub's own failure, said as one, not as the Agent's ending. */
+		code?: "unexpected_failure",
+	) => void;
 	/** DevHub's version, which a protocol that asks who the client is is told. */
 	readonly clientVersion: string;
 	/** This DevHub profile's tag, which keeps its host files apart from another profile's. */
@@ -172,6 +185,10 @@ export interface AgentWiringOptions {
 	readonly folderTrust: Pick<FolderTrust, "check">;
 	/** What each GUI Agent's conversation decided about a usage limit, kept across restarts. */
 	readonly limitResumes: AgentRecordStore<LimitResumeRecord>;
+	/** The person's messages each GUI Agent's conversation holds, kept across restarts (`heldMessages.ts`). */
+	readonly heldMessages: AgentRecordStore<readonly HeldRecord[]>;
+	/** What DevHub queued to say to each Agent and keeps across restarts (`injection.ts`). */
+	readonly injections: AgentRecordStore<readonly InjectionRecord[]>;
 	/**
 	 * DevHub's conversation engine (`agentEngine/`), where the GUI Agents'
 	 * conversations run. Without it, or once it has been given up on, they
@@ -236,7 +253,41 @@ export interface AgentWiringOptions {
 		root: string,
 		kind: AgentProfile["kind"],
 	) => Promise<ListingContext>;
+	/**
+	 * The machine's Tailscale sign-in while one stands (`SshRuntime`), and
+	 * none for a machine that has none. What an Agent's start and a round
+	 * race (`untilSignInStands`), and what the panes of the Agents on that
+	 * machine say meanwhile.
+	 */
+	readonly signInOf?: (machine: RuntimeId) => TailscaleSignIn | undefined;
+	/**
+	 * An Agent that was not started on `machine` has started, or its start
+	 * failed or began again: a round of that machine says it on its pane.
+	 */
+	readonly startChanged?: (agentId: AgentId, machine: RuntimeId) => void;
+	/**
+	 * `profile` with its command looked up on `machine`, as a launch runs it
+	 * (`AppController.locateProfile`, the one lookup), refused with
+	 * `ProfileUnavailable` where it is not there. A command already looked up
+	 * is handed back as it is.
+	 */
+	readonly locateProfile?: (
+		machine: RuntimeId,
+		profile: AgentProfile,
+	) => Promise<AgentProfile>;
 }
+
+/**
+ * Where the start of an Agent the person opened stands, while it has not
+ * started: under way (waiting on its machine), or failed there.
+ */
+export type AgentStartState =
+	| { readonly kind: "starting"; readonly machine: RuntimeId }
+	| {
+			readonly kind: "failed";
+			readonly machine: RuntimeId;
+			readonly failure: unknown;
+	  };
 
 /** What the rest of main reaches of the Agents: their sessions, and the GUI ones' conversations. */
 export interface AgentWiring {
@@ -256,6 +307,17 @@ export interface AgentWiring {
 	 * cannot be told — never started on a new conversation instead.
 	 */
 	restartTerminal(agentId: AgentId): Promise<void>;
+	/**
+	 * An Agent the person opened that has not started (`AgentStarts`): its
+	 * start under way on a machine held for a sign-in, or failed there.
+	 * Undefined for every Agent that started.
+	 */
+	startOf(agentId: AgentId): AgentStartState | undefined;
+	/**
+	 * Start again an Agent whose start failed (the pane's Retry). One still
+	 * starting is left to its start: it is waiting on its machine already.
+	 */
+	retryStart(agentId: AgentId): void;
 }
 
 export interface GuiConversations {
@@ -303,6 +365,20 @@ export interface GuiConversations {
 	/** Put away a sign-in that has ended. */
 	dismissSignIn(agentId: AgentId): Promise<void>;
 	readonly registry: ConversationRegistry;
+}
+
+/** One Agent's start that did not finish before its machine was held (`starts`). */
+interface AgentStart {
+	readonly machine: RuntimeId;
+	/** Start it (again): the launch's own steps, from the profile on. */
+	readonly run: () => Promise<void>;
+	/** The start under way; undefined once it failed. */
+	running: Promise<void> | undefined;
+	/** Why the last start failed. */
+	failure: unknown;
+	/** Resolves once it has started, however many starts that took. */
+	readonly started: Promise<void>;
+	readonly markStarted: () => void;
 }
 
 export function wireAgents(options: AgentWiringOptions): AgentWiring {
@@ -475,6 +551,9 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 		/** The host as main opens it: for a conversation run here, or the engine's on another machine. */
 		const mainsHost = () =>
 			openedLater(async () => {
+				// An Agent opened on a machine held for a sign-in has no host
+				// until its start is over: its conversation waits for it.
+				await untilStarted(agentId);
 				const skilled = await skilledProfile();
 				const directory = await stateDirectory(machine, agentId);
 				return hostOn(
@@ -535,6 +614,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 					},
 					{
 						prepareHost: async () => {
+							await untilStarted(agentId);
 							const skilled = await skilledProfile();
 							return {
 								directory: await stateDirectory(machine, agentId),
@@ -554,12 +634,21 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 								)
 							).env,
 						host: mainsHost,
-						journal: async () => ({
-							runtime: options.machineRuntime(machine),
-							directory: await stateDirectory(machine, agentId),
-						}),
+						journal: async () => {
+							await untilStarted(agentId);
+							return {
+								runtime: options.machineRuntime(machine),
+								directory: await stateDirectory(machine, agentId),
+							};
+						},
 						record: () => options.limitResumes.get(agentId),
 						setRecord: (record) => options.limitResumes.set(agentId, record),
+						held: () => options.heldMessages.get(agentId) ?? [],
+						keepHeld: (records) =>
+							options.heldMessages.set(
+								agentId,
+								records.length === 0 ? undefined : records,
+							),
 						instructions: () =>
 							kind === "codex" && prepared
 								? developerInstructions()
@@ -596,6 +685,15 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 						clock: REAL_CLOCK,
 					},
 					{ settings: () => cacheKeepSettingsOf(options.settings.config) },
+					{
+						kept: options.heldMessages.get(agentId) ?? [],
+						keep: async (records) => {
+							options.heldMessages.set(
+								agentId,
+								records.length === 0 ? undefined : records,
+							);
+						},
+					},
 				),
 			),
 		);
@@ -806,8 +904,17 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 		if (!stopping.has(agentId)) {
 			try {
 				const ending = await new HostLink(runtime, directory).ending();
-				const sentence = endingSentence(name, kind, ending);
-				if (sentence !== undefined) options.report(sentence);
+				if (wantedTerminal(ending)) {
+					// The GUI host runs its CLI with no terminal, by design: a
+					// CLI that asked for one was started the wrong way, which is
+					// DevHub's own bug, not the Agent's ending.
+					const bug = `DevHub started the ${kind} of “${name}” without a terminal, on its interactive path, which needs one. This is a bug in DevHub, not in the Agent${said(ending.stderrTail)}`;
+					console.error(`[devhub] ${agentId}: ${bug}`);
+					options.report(bug, "unexpected_failure");
+				} else {
+					const sentence = endingSentence(name, kind, ending);
+					if (sentence !== undefined) options.report(sentence);
+				}
 			} catch (failure: unknown) {
 				// The machine not answering the read, or refusing it while its
 				// sign-in stands, is tried again next time, files and all
@@ -850,6 +957,13 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 		machine: RuntimeId,
 		agentId: AgentId,
 	): Promise<void> => {
+		// Not started: there is no session to stop, and its machine — held
+		// for a sign-in, as like as not — is not asked. The session its start
+		// may still make is stopped once made (`follow`).
+		if (starts.delete(agentId)) {
+			await registry.close(agentId);
+			return;
+		}
 		const agent = options.model().agent(agentId);
 		const gui = agent?.presentation === "gui";
 		if (gui) stopping.set(agentId, (stopping.get(agentId) ?? 0) + 1);
@@ -882,9 +996,113 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 		const workspace = options.model().workspaceForAgent(agentId);
 		return workspace ? options.machineOf(workspace.id) : undefined;
 	};
+	const signInOf = options.signInOf ?? (() => undefined);
+	/**
+	 * The Agents the person opened whose start did not finish before their
+	 * machine came to be held for a Tailscale sign-in — or that failed after
+	 * that. Each is in the model from the moment it was opened, so its pane is
+	 * on screen at once and says what it waits on (`startObservation`); its
+	 * start goes on underneath, and is over once its session is there. A
+	 * round leaves each out of its exits: there is no session to find yet.
+	 */
+	const starts = new Map<AgentId, AgentStart>();
+	/** Run `entry`'s start, and keep what became of it. */
+	const follow = (
+		agentId: AgentId,
+		entry: AgentStart,
+		running: Promise<void>,
+	): void => {
+		entry.running = running;
+		entry.failure = undefined;
+		running.then(
+			() => {
+				if (starts.get(agentId) !== entry) {
+					// Closed while it started: the session it made is nobody's.
+					void sessions
+						.terminate(entry.machine, agentId)
+						.catch((failure: unknown) => {
+							options.report(
+								`DevHub could not stop the session of an Agent closed while it started: ${failureText(failure)}`,
+							);
+						});
+					return;
+				}
+				starts.delete(agentId);
+				entry.markStarted();
+				options.startChanged?.(agentId, entry.machine);
+			},
+			(failure: unknown) => {
+				if (starts.get(agentId) !== entry) return;
+				entry.running = undefined;
+				entry.failure = failure;
+				console.warn(
+					`[devhub] agent ${agentId} did not start on ${entry.machine}: ${withoutLinks(failureText(failure))}`,
+				);
+				options.startChanged?.(agentId, entry.machine);
+			},
+		);
+	};
+	/** Resolves once `agentId` has started; at once for one that has. */
+	const untilStarted = (agentId: AgentId): Promise<void> =>
+		starts.get(agentId)?.started ?? Promise.resolve();
+	/**
+	 * What the pane of an Agent on a held machine says: the sign-in, where
+	 * to make it, and — for one that has not started — that it starts once
+	 * the machine is there.
+	 */
+	const machineSignInFailure = (
+		signIn: TailscaleSignIn,
+		notStarted: boolean,
+	): AgentFailure => {
+		const then = notStarted
+			? `DevHub starts this Agent on ${signIn.host} once it can connect.`
+			: `DevHub follows this Agent on ${signIn.host} again once it can connect.`;
+		return signIn.kind === "waiting"
+			? {
+					code: "machine_sign_in",
+					detail: `Sign in to Tailscale for ${signIn.host}. ${then}`,
+					signIn: {
+						state: "waiting",
+						host: signIn.host,
+						...(signIn.url === undefined ? {} : { url: signIn.url }),
+					},
+					...(notStarted ? { notStarted: true as const } : {}),
+				}
+			: {
+					code: "machine_sign_in",
+					detail: `The Tailscale sign-in for ${signIn.host} did not finish (${withoutLinks(signIn.reason)}). Retry signs in again. ${then}`,
+					signIn: {
+						state: "failed",
+						host: signIn.host,
+						reason: withoutLinks(signIn.reason),
+					},
+					...(notStarted ? { notStarted: true as const } : {}),
+				};
+	};
+	/**
+	 * What a round reads of an Agent that has not started, without asking
+	 * its machine for anything: its machine's sign-in, or why its start
+	 * failed. Nothing while it starts on a machine that is not held.
+	 */
+	const startObservation = (
+		agentId: AgentId,
+		machine: RuntimeId,
+	): AgentFailure | undefined => {
+		const entry = starts.get(agentId);
+		const signIn = signInOf(machine);
+		if (signIn !== undefined)
+			return machineSignInFailure(signIn, entry !== undefined);
+		if (entry === undefined || entry.running !== undefined) return undefined;
+		const refusal = portRefusal(entry.failure);
+		return {
+			code: refusal.code,
+			detail: refusal.detail ?? failureText(entry.failure),
+			notStarted: true,
+		};
+	};
 	const detector = new AgentStatusDetector();
 	const activity = new AgentActivityReader();
-	const injections = new AgentInjectionQueue();
+	const injections = new AgentInjectionQueue(options.injections);
 	// Which Agents have written something since the last round. Without it
 	// every round read every Agent's screen, whether or not there was anything
 	// new on it — see `agent/screenFreshness.ts`.
@@ -902,6 +1120,131 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 	 */
 	const lastMarkers = new Map<string, string | undefined>();
 
+	/**
+	 * A round's reading of an Agent its machine was not asked about: what it
+	 * read last, and `failure` on its pane.
+	 */
+	const standingObservation = (agentId: AgentId, failure: AgentFailure) => {
+		const status = options.model().agent(agentId)?.status ?? "unknown";
+		return {
+			agentId,
+			status,
+			activity: undefined,
+			runtimeHealth: "unavailable" as const,
+			injection: injections.state(agentId, status, undefined),
+			failure,
+		};
+	};
+	/**
+	 * The round of a machine held for a Tailscale sign-in: no Agent of it
+	 * ended, and each of their panes says the sign-in. Its GUI Agents' links
+	 * are followed again, as on a round the machine failed, so each
+	 * conversation goes on by itself once the machine is there.
+	 */
+	const heldRound = (
+		asked: ReadonlyMap<AgentId, { readonly presentation: AgentPresentation }>,
+		signIn: TailscaleSignIn,
+	): AgentReconciliation => {
+		const observations = [];
+		for (const [id, about] of asked) {
+			if (options.model().workspaceForAgent(id) === undefined) continue;
+			if (about.presentation === "gui" && !starts.has(id))
+				registry.get(id)?.reattach();
+			observations.push(
+				standingObservation(id, machineSignInFailure(signIn, starts.has(id))),
+			);
+		}
+		return { observations, exited: [] };
+	};
+	/**
+	 * The launch's own steps, from the profile on: what a start that waited
+	 * on its machine runs again when the person asks (`retryStart`).
+	 *
+	 * A profile resolved while its machine was held for a sign-in is the
+	 * configured command, not yet looked up there (`AppController.profileOn`):
+	 * it is looked up here, on the machine, as the launch would have.
+	 */
+	const startAgent = async (
+		machine: RuntimeId,
+		workspaceId: WorkspaceId,
+		agentId: AgentId,
+		configured: AgentProfile,
+		presentation: AgentPresentation,
+		workspaceRoot: string,
+		name: string,
+	): Promise<void> => {
+		const profile =
+			options.locateProfile === undefined
+				? configured
+				: await options.locateProfile(machine, configured);
+		// The profile as its program's environment, its secrets where
+		// the machine's reader finds them — refused here, in DevHub's
+		// words, before anything is made for it.
+		const started = await profileProcess(profile, () =>
+			options.machineRuntime(machine),
+		);
+		const skilled = withOrchestratorSkill(
+			withDevhubSkill(profile, await options.devhubSkill?.(machine)),
+			options.orchestratorSkill?.(machine, agentId),
+		);
+		// Claude Code's shell, decided on the Agent's machine before
+		// anything is made for it: a host with no bash or zsh refuses here,
+		// in DevHub's words, rather than in the CLI's inside the session.
+		const shell = await agentShellEnvironment(profile.kind, () =>
+			options.machineRuntime(machine),
+		);
+		const cli = underShell(
+			terminalCommand(profile, started, skilled.args),
+			shell,
+		);
+		// The one place the two presentations differ at launch: a GUI
+		// Agent's session runs its CLI under the host, in structured mode.
+		// Everything else about the session — its markers, its tmux, its
+		// Stop — is the same session.
+		let command = cli;
+		if (presentation === "gui") {
+			// Trust before anything of the CLI runs: the session starts it,
+			// and it connects the project's servers as it starts.
+			const trusted = withProjectTrust(
+				skilled,
+				await trustFor(agentId, name, machine, workspaceRoot, profile),
+			);
+			const runtime = options.machineRuntime(machine);
+			const directory = await stateDirectory(machine, agentId);
+			await runtime.makeDirectory(directory);
+			// Claude prints nothing of a resumed session's past, so DevHub
+			// reads it from the session's file and puts it first in the
+			// journal (`resume.ts`); Codex answers `thread/resume` with it.
+			const resumed = resumedSession(profile.kind, profile.args);
+			if (profile.kind === "claude" && resumed !== undefined) {
+				await seedJournal(
+					runtime,
+					directory,
+					await claudeHistory(runtime, profile, workspaceRoot, resumed),
+				);
+			}
+			// A new Claude session starts on the SDK backend while the
+			// subscription's window is full (`claudeBilling.ts`).
+			if (profile.kind === "claude" && machine === "local")
+				options.startsOnApi?.(agentId);
+			command = hostSessionCommand(
+				directory,
+				underShell(
+					billed(profile, agentId, machine, guiAgentCli(trusted, started)),
+					shell,
+				),
+				started.secrets,
+			);
+		}
+		await sessions.launch({
+			machine,
+			agentId,
+			workspaceId,
+			root: workspaceRoot,
+			command: withContext(command, options.sessionContext?.(agentId)),
+		});
+	};
+
 	registerAgentAdapter({
 		async launch(
 			workspaceId: WorkspaceId,
@@ -918,72 +1261,38 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 						"the Workspace this Agent belongs to is no longer open",
 					);
 				}
-				// The profile as its program's environment, its secrets where
-				// the machine's reader finds them — refused here, in DevHub's
-				// words, before anything is made for it.
-				const started = await profileProcess(profile, () =>
-					options.machineRuntime(machine),
-				);
-				const skilled = withOrchestratorSkill(
-					withDevhubSkill(profile, await options.devhubSkill?.(machine)),
-					options.orchestratorSkill?.(machine, agentId),
-				);
-				// Claude Code's shell, decided on the Agent's machine before
-				// anything is made for it: a host with no bash or zsh refuses here,
-				// in DevHub's words, rather than in the CLI's inside the session.
-				const shell = await agentShellEnvironment(profile.kind, () =>
-					options.machineRuntime(machine),
-				);
-				const cli = underShell(
-					terminalCommand(profile, started, skilled.args),
-					shell,
-				);
-				// The one place the two presentations differ at launch: a GUI
-				// Agent's session runs its CLI under the host, in structured mode.
-				// Everything else about the session — its markers, its tmux, its
-				// Stop — is the same session.
-				let command = cli;
-				if (presentation === "gui") {
-					// Trust before anything of the CLI runs: the session starts it,
-					// and it connects the project's servers as it starts.
-					const trusted = withProjectTrust(
-						skilled,
-						await trustFor(agentId, name, machine, workspaceRoot, profile),
+				const run = () =>
+					startAgent(
+						machine,
+						workspaceId,
+						agentId,
+						profile,
+						presentation,
+						workspaceRoot,
+						name,
 					);
-					const runtime = options.machineRuntime(machine);
-					const directory = await stateDirectory(machine, agentId);
-					await runtime.makeDirectory(directory);
-					// Claude prints nothing of a resumed session's past, so DevHub
-					// reads it from the session's file and puts it first in the
-					// journal (`resume.ts`); Codex answers `thread/resume` with it.
-					const resumed = resumedSession(profile.kind, profile.args);
-					if (profile.kind === "claude" && resumed !== undefined) {
-						await seedJournal(
-							runtime,
-							directory,
-							await claudeHistory(runtime, profile, workspaceRoot, resumed),
-						);
-					}
-					// A new Claude session starts on the SDK backend while the
-					// subscription's window is full (`claudeBilling.ts`).
-					if (profile.kind === "claude" && machine === "local")
-						options.startsOnApi?.(agentId);
-					command = hostSessionCommand(
-						directory,
-						underShell(
-							billed(profile, agentId, machine, guiAgentCli(trusted, started)),
-							shell,
-						),
-						started.secrets,
-					);
+				const running = run();
+				// The person opened it: its pane is on screen at once, whatever
+				// its machine is waiting on. A machine held for a Tailscale
+				// sign-in has the Agent in the model now, its pane saying the
+				// sign-in, and its start going on underneath.
+				const race = await untilSignInStands(machine, signInOf, running);
+				if (race.kind === "held") {
+					let markStarted = () => {};
+					const started = new Promise<void>((resolve) => {
+						markStarted = resolve;
+					});
+					const entry: AgentStart = {
+						machine,
+						run,
+						running: undefined,
+						failure: undefined,
+						started,
+						markStarted,
+					};
+					starts.set(agentId, entry);
+					follow(agentId, entry, running);
 				}
-				await sessions.launch({
-					machine,
-					agentId,
-					workspaceId,
-					root: workspaceRoot,
-					command: withContext(command, options.sessionContext?.(agentId)),
-				});
 				return { kind: "started" };
 			} catch (failure: unknown) {
 				// The model needs to know no Agent is running, so this stays a
@@ -1068,6 +1377,16 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 					});
 				}
 			}
+			// The Agents not started yet, read with the rest of what the round
+			// is about: one that starts while the socket is asked is not this
+			// round's to call ended.
+			const notStarted = new Set(
+				[...asked.keys()].filter((id) => starts.has(id)),
+			);
+			// A machine held for a Tailscale sign-in is asked nothing: each of
+			// its Agents' panes says the sign-in, and where to make it.
+			const standing = signInOf(machine);
+			if (standing !== undefined) return heldRound(asked, standing);
 			// Which screens this round will read, decided before it runs.
 			//
 			// The listing and the captures are one tmux invocation, so the
@@ -1090,8 +1409,20 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 			// listings would be two moments, and an Agent could be alive in one
 			// and gone in the other.
 			let round: Awaited<ReturnType<typeof sessions.round>>;
+			const roundCancel = new CancellationToken();
 			try {
-				round = await sessions.round(machine, captureIds);
+				// Not waited on in silence either: a machine that comes to be
+				// held while the round asks it is said as held, now.
+				const race = await untilSignInStands(
+					machine,
+					signInOf,
+					sessions.round(machine, captureIds, roundCancel),
+				);
+				if (race.kind === "held") {
+					roundCancel.cancel();
+					return heldRound(asked, race.signIn);
+				}
+				round = race.value;
 			} catch (failure: unknown) {
 				// A machine that failed the listing fails it for every Agent on
 				// it, and the round says so on the machine. Its GUI Agents' links
@@ -1131,6 +1462,12 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 				// while the screens were being captured is news the model already
 				// has, and reporting it back would name an Agent it cannot find.
 				if (options.model().workspaceForAgent(id) === undefined) continue;
+				if (notStarted.has(id)) {
+					const failure = startObservation(id, machine);
+					if (failure !== undefined)
+						observations.push(standingObservation(id, failure));
+					continue;
+				}
 				if (!live.has(id)) {
 					if (sessions.isLaunching(id)) continue;
 					detector.forget(id);
@@ -1162,6 +1499,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 					readonly contextKey?: string;
 					readonly permission?: PermissionAsk;
 					readonly question?: QuestionAsk;
+					readonly limitStop?: AgentLimitStop;
 					readonly failure: AgentFailure | undefined;
 				};
 				let send: (due: DueInjection) => Promise<Delivered>;
@@ -1271,6 +1609,9 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 					...(reading.question === undefined
 						? {}
 						: { question: reading.question }),
+					...(reading.limitStop === undefined
+						? {}
+						: { limitStop: reading.limitStop }),
 					runtimeHealth: health,
 					injection: injections.state(id, status, conversationNow),
 					failure: reading.failure,
@@ -1418,6 +1759,19 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 		conversations,
 		terminalSession: terminalSessionOf,
 		restartTerminal,
+		startOf(agentId) {
+			const entry = starts.get(agentId);
+			if (entry === undefined) return undefined;
+			return entry.running === undefined
+				? { kind: "failed", machine: entry.machine, failure: entry.failure }
+				: { kind: "starting", machine: entry.machine };
+		},
+		retryStart(agentId) {
+			const entry = starts.get(agentId);
+			if (entry === undefined || entry.running !== undefined) return;
+			follow(agentId, entry, entry.run());
+			options.startChanged?.(agentId, entry.machine);
+		},
 	};
 }
 
@@ -1505,6 +1859,27 @@ function adapterFor(
 	}
 }
 
+/** A CLI's last words, after a colon — or nothing, when it said nothing. */
+function said(tail: string): string {
+	const trimmed = tail.trim();
+	return trimmed.length === 0 ? "" : `: ${trimmed}`;
+}
+
+/**
+ * A GUI Agent's CLI that ended because it wanted a terminal: `stdin is not a
+ * terminal` and the like. Under the GUI host it never has one (its input is
+ * the host's pipe), so this is a CLI started on its interactive path.
+ */
+export function wantedTerminal(
+	ending: Awaited<ReturnType<HostLink["ending"]>>,
+): boolean {
+	return (
+		ending.kind === "exited" &&
+		ending.code !== 0 &&
+		/\b(?:is )?not an? (?:terminal|tty)\b/i.test(ending.stderrTail)
+	);
+}
+
 /**
  * How a GUI Agent's CLI ended, in a sentence — or nothing, when it ended the
  * way a conversation is meant to.
@@ -1514,10 +1889,6 @@ function endingSentence(
 	kind: string,
 	ending: Awaited<ReturnType<HostLink["ending"]>>,
 ): string | undefined {
-	const said = (tail: string) => {
-		const trimmed = tail.trim();
-		return trimmed.length === 0 ? "" : `: ${trimmed}`;
-	};
 	switch (ending.kind) {
 		case "exited":
 			return ending.code === 0

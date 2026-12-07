@@ -80,8 +80,8 @@ description: Every DevHub setting - the keys of settings.toml (sections, types, 
 - \`~/.config/devhub/settings.toml\` (\`$XDG_CONFIG_HOME/devhub/\` when set;
   a non-default DevHub profile \`DEVHUB_PROFILE=<p>\` reads
   \`~/.config/devhub-<p>/settings.toml\`). It is the only settings file of
-  DevHub's own: there is no layering. An old \`settings.local.toml\` or \`config.toml\` is
-  folded in once on start and renamed; never write one.
+  DevHub's own: there is no layering. An old \`settings.local.toml\` or
+  \`config.toml\` is not read; never write one.
 - Unknown keys are refused. The whole file is validated before any of it is
   adopted; DevHub picks up a saved edit at once, and a file that does not
   load leaves the last good settings in effect (the window says why).

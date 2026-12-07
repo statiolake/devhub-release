@@ -47,7 +47,13 @@ export interface ConversationObservation {
 	readonly question?: QuestionAsk;
 	readonly failure: AgentFailure | undefined;
 	/** Stopped at a usage limit (`limitStop`), with when it resets if the CLI said. */
-	readonly limitStop?: { readonly resetsAt: number | undefined };
+	readonly limitStop?: {
+		/** The stop's `turn-end` entry: which stop it is. */
+		readonly entry: string;
+		readonly resetsAt: number | undefined;
+		/** What the CLI said of the failure. */
+		readonly detail?: string;
+	};
 	/** The latest turn was refused for want of API credit (`creditStop`). */
 	readonly creditStop?: true;
 }
@@ -188,7 +194,13 @@ export function observeConversation(
 			const stop = limitStop(transcript);
 			return stop === undefined
 				? {}
-				: { limitStop: { resetsAt: stop.resetsAt } };
+				: {
+						limitStop: {
+							entry: stop.entry,
+							resetsAt: stop.resetsAt,
+							...(stop.detail === undefined ? {} : { detail: stop.detail }),
+						},
+					};
 		})(),
 		...(creditStop(transcript) ? { creditStop: true as const } : {}),
 		promptCache: promptCacheOf(

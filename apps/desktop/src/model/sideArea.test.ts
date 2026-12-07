@@ -85,8 +85,8 @@ describe("the right area: one switch, a tab per Workspace", () => {
     m.showSideArea(true);
     m.selectContext({ kind: "workspace", workspaceId: WS_A });
     expect(m.visibleSide()).toEqual({ workspaceId: WS_A, tab: "terminal" });
-    m.showSideArea(false, { workspaceId: WS_A, tab: "review" });
-    expect(m.visibleSide()).toEqual({ workspaceId: WS_A, tab: "review" });
+    m.showSideArea(false, { workspaceId: WS_A, tab: "editor" });
+    expect(m.visibleSide()).toEqual({ workspaceId: WS_A, tab: "editor" });
     m.selectContext({ kind: "agent", agentId: AG_A }, "beside");
     expect(m.visibleSide()).toBeUndefined();
     // The Workspace's half of the same split draws no pages either.
@@ -221,19 +221,5 @@ describe("where the right area goes", () => {
     expect(clampSideShare(0)).toBe(0.15);
     expect(clampSideShare(1)).toBe(0.85);
     expect(clampSideShare(Number.NaN)).toBe(SIDE_DEFAULT_SHARE);
-  });
-});
-
-describe("the Workspace a link opens in", () => {
-  it("is the selected one, else the one last selected while it is open", () => {
-    const m = model();
-    expect(m.linkWorkspaceId()).toBe(WS_A);
-    m.selectContext({ kind: "agent", agentId: AG_C });
-    expect(m.linkWorkspaceId()).toBe(WS_B);
-    m.selectContext({ kind: "orchestrator" });
-    expect(m.linkWorkspaceId()).toBe(WS_B);
-    m.selectContext({ kind: "workspace", workspaceId: WS_A });
-    m.selectContext({ kind: "orchestrator" });
-    expect(m.linkWorkspaceId()).toBe(WS_A);
   });
 });

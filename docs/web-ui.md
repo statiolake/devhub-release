@@ -194,6 +194,37 @@ window's right-area handlers find the Workspace from the page that asked,
 and the phone is no right area's page. Its pushes reach the phone as the
 window's right area is told them (`BrowserHost.onChanged`).
 
+## When the page cannot start, or stops
+
+**The page is never empty.** From its first moment it says it is connecting
+to DevHub, and every way its start can end is drawn (`src/web/main.tsx`,
+`pageStart.ts`):
+
+- **Signed in**: DevHub's panes.
+- **Signed out**: only when DevHub itself says so — a 401 from
+  `/api/session`, or a code `/api/signin` refused (400, 401). The page says
+  why and how to sign in.
+- **DevHub cannot be reached**: the request failed (no network yet — a phone
+  reloading the page as it comes back from the background often asks before
+  Tailscale is back), did not answer within 15 seconds, or was answered with
+  any other status (`tailscale serve` answers 502 while DevHub restarts). The
+  page says which, with **Try again** (it loads the page again). It does not
+  send the person to a QR code for it: their sign-in is likely fine.
+
+A page that waited on that first request without a word, or whose request
+failed with nothing to draw it, was an empty page: on a phone in dark mode, a
+black screen that said nothing.
+
+Once DevHub's panes are drawn, what nothing caught (`error`,
+`unhandledrejection`) is shown at the page's bottom edge, with whatever was
+raised before the panes were drawn; a pane that threw while drawing is
+replaced by the page's last catch (`shell/PageBoundary.tsx`), which fills
+the screen with the failure, its technical details and **Reload**. A stream
+the server closed is checked the same way as the start: a sign-in that ended
+shows the sign-in, DevHub out of reach or a stream that stopped is said with
+the advice to reload. The phone has no way to main's log; what it shows is
+the report.
+
 ## Signing in a phone
 
 1. In DevHub, open **Settings → General → Phone** and choose **Show QR code**.
@@ -283,7 +314,8 @@ every network the machine is on.
 - `apps/desktop/web.html`, `src/web/`: the page — its router (`router.ts`),
   its bridge (`bridge.ts`), the layout (`WebApp.tsx`) around the desktop's
   components, the browser's control (`BrowserControl.tsx`), menus and the
-  desktop's notices (`phoneUi.tsx`), the long press (`longPress.ts`).
+  desktop's notices (`phoneUi.tsx`), the long press (`longPress.ts`),
+  where the page stands as it starts (`pageStart.ts`).
   `src/ipc/webWire.ts`: bytes on the wire.
 - `apps/desktop/src/main/web/`: `webServer.ts` (serving the page,
   authentication, `/api/call`, `/api/events`), `webCalls.ts` (the allowlist:

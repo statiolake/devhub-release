@@ -80,12 +80,13 @@ import {
 	type RepositoryStatusWire,
 	EMPTY_BOARD,
 	type OrchestratorFocusHalfWire,
-	type OrchestratorViewWire,
 	type ContextMenuRequestWire,
 	type TooltipRequestWire,
 	type UsageLimitsWire,
 	type WorkspacePickerEvent,
+	type PopoverAnchorWire,
 } from "../../ipc/contract.js";
+import { popoverAnchorOf } from "./popoverAnchor.js";
 import {
 	appConditionIdentity,
 	appFailureIdentity,
@@ -237,6 +238,7 @@ import { terminalZoomFactor } from "../../model/terminalZoom.js";
 import {
 	agentSubject,
 	portRefusal,
+	ProfileUnavailable,
 	refusalWire,
 	type OperationRefusal,
 	type RefusedOperation,
@@ -290,6 +292,7 @@ import {
 	type ContentFocus,
 	type ShellWindow,
 } from "./shellWindow.js";
+import { pagesClosed, runtimesLetGo, type ShutdownStep } from "./lifecycle.js";
 import {
 	SIDE_STRIP_HEIGHT,
 	type KeyboardHalf,
@@ -303,15 +306,27 @@ import {
 import {
 	clampSideShare,
 	pageSideTab,
+	REVIEW_EXTENSION,
 	sidePageOf,
 	type SideTab,
 } from "../../model/sideArea.js";
-import type { BrokerExtension } from "../../ipc/extensionBroker.js";
+import type {
+	BrokerExtension,
+	ExtensionInfoWire,
+} from "../../ipc/extensionBroker.js";
 import {
 	extensionCommandWire,
 	extensionTreeRules,
+	type TaskCommandContextWire,
+	type TaskCommandsWire,
 	type WhenManifest,
 } from "../../ipc/extensionManifest.js";
+import {
+	taskCommandContext,
+	taskCommandOffers,
+	taskEntryHolds,
+	workspaceOfTaskAgent,
+} from "../../model/taskCommands.js";
 import {
 	factsOf,
 	whenHolds,
@@ -322,7 +337,7 @@ import { BrowserHost, opensInTheBrowser } from "../browser/browserHost.js";
 import { isLinkTarget, routeLink } from "./linkRoute.js";
 import { routePage } from "./pageRoute.js";
 import { setLinkOpener } from "./externalLinks.js";
-import { ReviewHost } from "../review/reviewHost.js";
+import { followForExtension } from "./openFromUrl.js";
 import { askRequest, EditorHost } from "../editorHost/editorHost.js";
 import { agentSessionName, type MarkedPane } from "../terminal/tmux.js";
 import {
@@ -333,6 +348,10 @@ import {
 import { WindowAttention, platformDock } from "./windowAttention.js";
 import { KeepAwake, platformPowerBlocker } from "./keepAwake.js";
 import { AgentNotifier, type AgentNotification } from "./agentNotifications.js";
+import {
+	EscalationNotifier,
+	type EscalationNotification,
+} from "./escalationNotifications.js";
 
 /**
  * Which app-wide condition the repository watcher's diagnostic is.
@@ -349,6 +368,11 @@ const ORCHESTRATOR_SAVING_CONDITION = "orchestrator_saving";
  * slot — copying again replaces it — taken down after `LINK_COPIED_MS`.
  */
 const LINK_COPIED_CONDITION = "link_copied";
+/** A condition's button to Settings ▸ Extensions (`pointToExtensionSettings`). */
+const OPEN_EXTENSION_SETTINGS = "open-extension-settings";
+/** The notice of a `show_page` whose extension is not installed or allowed. */
+const extensionSettingsSource = (repository: string): string =>
+	`extension-install:${repository}`;
 const LINK_COPIED_MS = 3_000;
 
 /** Why a link from outside names nothing open, by what it names. */
@@ -363,6 +387,15 @@ const LINK_NOT_FOUND: Readonly<Record<DevhubLinkKind, string>> = {
 };
 
 /** A link from outside that leads nowhere: one notice, and why. */
+/**
+ * A machine's Tailscale sign-in while one stands: an SSH machine's own
+ * (`SshRuntime.tailscaleSignIn`), and none for any other.
+ */
+function signInOf(machine: RuntimeId): TailscaleSignIn | undefined {
+	const runtime = liveRuntimes().find((each) => each.id === machine);
+	return runtime instanceof SshRuntime ? runtime.tailscaleSignIn() : undefined;
+}
+
 function linkUnavailable(detail: string): NamedFailure {
 	return new NamedFailure(withDetail(errorWireAt("link_unavailable"), detail));
 }
@@ -379,11 +412,7 @@ import { ConversationStopped } from "../agent/conversation/failures.js";
 import { appearanceMode } from "./appearanceMode.js";
 import { logDirectoryFor, mainLogPath } from "../diagnostics/mainLog.js";
 import { captureCpuProfile } from "../diagnostics/cpuProfile.js";
-import {
-	orchestratorViewWire,
-	shellTitleFor,
-	type OrchestratorTitleView,
-} from "./shellTitle.js";
+import { shellTitleFor } from "./shellTitle.js";
 import type { ShellPalette } from "../../ipc/palette.js";
 import { agents, inspectWorkspaceResources, terminals } from "./adapters.js";
 import { wireTerminals, type TerminalWiring } from "./terminalWiring.js";
@@ -430,6 +459,7 @@ import {
 import {
 	API_BILLING_RECORDS,
 	ClaudeBilling,
+	apiBillingOf,
 	apiKeySource,
 	type ApiBillingRecord,
 	type ApiPeriod,
@@ -524,6 +554,7 @@ import {
 	keepPictures,
 	pictureFolder,
 	pictureUploads,
+	releaseFolders,
 } from "../orchestrator/personPictures.js";
 import { type Taken, workspaceToken } from "../orchestrator/events.js";
 import { GitHubItemSource } from "../orchestrator/githubItems.js";
@@ -554,6 +585,15 @@ import {
 import { VoiceSetup } from "../voice/voiceSetup.js";
 import { voiceModelDirectory, voiceModelPins } from "../voice/voiceModels.js";
 import { AgentDrafts } from "../agent/conversation/drafts.js";
+import {
+	INJECTION_RECORDS,
+	unfinishedSends,
+	type InjectionRecord,
+} from "../agent/injection.js";
+import {
+	HELD_RECORDS,
+	type HeldRecord,
+} from "../agent/conversation/heldMessages.js";
 import { AgentRecords } from "../agent/conversation/agentRecords.js";
 import { SessionMetaFile } from "../agent/conversation/sessionMetaFile.js";
 import { SessionMetaKeeper, type KnownSession } from "./sessionMetaKeeper.js";
@@ -611,6 +651,11 @@ import type { ExtensionService } from "../extensions/service.js";
 import { ExtensionSecrets } from "../extensions/secrets.js";
 import { ExtensionServices } from "../extensions/services.js";
 import { ExtensionStorage } from "../extensions/storage.js";
+import {
+	convertReviewFile,
+	REVIEW_IMPORT_KEY,
+	settleReviewImports,
+} from "../extensions/reviewMigration.js";
 import type { WorkspaceInfoWire } from "../../ipc/extensionBroker.js";
 import { ExtensionHosts } from "../extensionHosts/hosts.js";
 import { languageServersWire } from "../extensionHosts/servers.js";
@@ -682,6 +727,15 @@ import {
 	type ClosedWorktreeRecord,
 } from "../../model/recentlyClosed.js";
 import {
+	notificationRows,
+	type NotificationKind,
+} from "../../model/notificationHistory.js";
+import {
+	NOTIFICATION_HISTORY_FILE,
+	NotificationLog,
+	notificationLogFile,
+} from "./notificationLog.js";
+import {
 	cliDefaultsOf,
 	isCliName,
 	withCliDefaults,
@@ -700,8 +754,17 @@ import {
 } from "./loginEnvironment.js";
 import { onRuntimeConnected } from "../runtime/connectivity.js";
 import { SshRuntime } from "../runtime/ssh.js";
-import { onTailscaleSignInChanged } from "../runtime/tailscaleCheck.js";
-import { TailscaleSignInNotices } from "./tailscaleSignInNotice.js";
+import {
+	onTailscaleSignInChanged,
+	type TailscaleSignIn,
+	untilSignInStands,
+} from "../runtime/tailscaleCheck.js";
+import { bundledSshPath, bundledToolsRelease } from "../runtime/bundledSsh.js";
+import { onSshNotice } from "../runtime/sshClient.js";
+import {
+	signInPageToOpen,
+	TailscaleSignInNotices,
+} from "./tailscaleSignInNotice.js";
 import { NoticeRetries } from "./noticeRetries.js";
 import { SessionSweeper, sweepAccounting } from "./sessionSweep.js";
 import { changeSocket, machineName } from "./socketChange.js";
@@ -739,6 +802,7 @@ import {
 	worktreeForBranch,
 	type GitCommand,
 } from "./git.js";
+import { checkoutAt, placeToOpen } from "./tellOpen.js";
 import { disposeWorktreeFolder, readWorktreeFolder } from "./worktreeFolder.js";
 import { cloneForAssignment, findClones } from "./issues.js";
 import {
@@ -752,7 +816,8 @@ import { onGitHubCallsTurned, readGitHubApis } from "./githubHttp.js";
 import { gitHubRest } from "./githubRest.js";
 import {
 	gitHubItemUrl,
-	issueNumberFromBranch,
+	issueFromBranch,
+	branchNamesIssue,
 	parseGitHubItemUrl,
 } from "../../model/github.js";
 import {
@@ -776,6 +841,7 @@ import {
 	PURPOSES,
 	pickPurposeProfile,
 	purposeProfile,
+	planFirstProfile,
 	type Purpose,
 	type PurposePick,
 	type Unusable,
@@ -1015,6 +1081,9 @@ const NEEDS_PHRASE: Readonly<Record<Exclude<CommandNeeds, "nothing">, string>> =
 /** More rounds than any real chain needs, and fewer than a cycle survives. */
 const MAX_DRAIN_ROUNDS = 512;
 
+/** How long the shutdown waits for the effects under way to end. */
+const EFFECTS_AT_QUIT_MS = 1_000;
+
 /**
  * Where a Workspace a folder open makes goes in the Sidebar.
  *
@@ -1177,6 +1246,10 @@ export class AppController {
 	private readonly automaticActions = new AutomaticActions();
 	/** What each GUI Agent decided about the usage limit it stopped at (`limitResume.ts`). */
 	private readonly limitResumes: AgentRecords<LimitResumeRecord>;
+	/** The person's messages each GUI Agent holds, beside `state.json`. See `heldMessages.ts`. */
+	private readonly heldMessages: AgentRecords<readonly HeldRecord[]>;
+	/** What DevHub queued to say to each Agent, beside `state.json`. See `agent/injection.ts`. */
+	private readonly injections: AgentRecords<readonly InjectionRecord[]>;
 	private readonly folderTrust: FolderTrust;
 	private readonly trustBroker: TrustBroker;
 	/**
@@ -1243,27 +1316,100 @@ export class AppController {
 	private shellFocused = false;
 	private readonly liveNotifications = new Set<Electron.Notification>();
 
-	/** Notifies when an Agent finishes or needs the person. See `agentNotifications.ts`. */
+	/**
+	 * Notifies when an Agent of the person's finishes or needs them. See
+	 * `agentNotifications.ts`.
+	 */
 	private readonly agentNotifier = new AgentNotifier({
-		settings: () => ({
-			enabled: this.config.general.notify_on_idle,
-			sound: this.config.general.notify_sound,
-		}),
+		settings: () => this.notifierSettings(),
 		windowFocused: () => this.shellFocused,
 		snapshot: () => this.snapshot(),
-		notify: (notification) => this.showAgentNotification(notification),
+		notify: (notification) => {
+			this.showAgentNotification(notification);
+		},
 		setTimer: (fn, ms) => setTimeout(fn, ms),
 		clearTimer: (handle) => clearTimeout(handle as NodeJS.Timeout),
 	});
 
+	/**
+	 * Notifies each time an escalation reaches the person. See
+	 * `escalationNotifications.ts`.
+	 */
+	private readonly escalationNotifier = new EscalationNotifier({
+		settings: () => this.notifierSettings(),
+		windowFocused: () => this.shellFocused,
+		snapshot: () => this.snapshot(),
+		board: () => this.orchestrator?.wire() ?? EMPTY_BOARD,
+		notify: (notification) => {
+			this.showEscalationNotification(notification);
+		},
+		setTimer: (fn, ms) => setTimeout(fn, ms),
+		clearTimer: (handle) => clearTimeout(handle as NodeJS.Timeout),
+	});
+
+	private notifierSettings(): { enabled: boolean; sound: boolean } {
+		return {
+			enabled: this.config.general.notify_on_idle,
+			sound: this.config.general.notify_sound,
+		};
+	}
+
 	private showAgentNotification(info: AgentNotification): void {
+		const link = formatDevhubLink({ kind: "agent", agent: info.agentId });
+		this.showNotification(info, info.kind, link, () => {
+			this.dispatchOwn({
+				type: "select_context",
+				context: { kind: "agent", agentId: parseAgentId(info.agentId) },
+				presentation: "full",
+			});
+		});
+	}
+
+	/** Its click opens the escalation as its `devhub:` link does: the graph's and popover's move. */
+	private showEscalationNotification(info: EscalationNotification): void {
+		const link = formatDevhubLink({
+			kind: "escalation",
+			id: info.escalationId,
+		});
+		this.showNotification(info, "escalation", link, () => {
+			this.openDevhubUrl(link).catch((error: unknown) => {
+				this.noteFailure(error);
+			});
+		});
+	}
+
+	/**
+	 * An OS notification whose click brings the window to the front, then
+	 * `open`s. Every one DevHub sends goes through here, and here it is kept
+	 * in the notification history (`model/notificationHistory.ts`): what was
+	 * decided to be said, whether or not this Mac could show it.
+	 */
+	private showNotification(
+		info: {
+			readonly title: string;
+			readonly body: string;
+			/** Absent: the system's own choice, as `devhub notify` has. */
+			readonly sound?: boolean;
+		},
+		kind: NotificationKind,
+		link: string | undefined,
+		open: () => void,
+	): void {
+		const entry = this.notificationLog?.sent({
+			at: Date.now(),
+			kind,
+			title: info.title,
+			body: info.body,
+			...(link === undefined ? {} : { link }),
+		});
+		this.publishSnapshot();
 		const { Notification } = electron;
 		if (!Notification.isSupported()) return;
 		const notification = new Notification({
 			title: info.title,
 			body: info.body,
-			silent: !info.sound,
-			...(info.sound ? { sound: "Glass" } : {}),
+			...(info.sound === undefined ? {} : { silent: !info.sound }),
+			...(info.sound === true ? { sound: "Glass" } : {}),
 		});
 		this.liveNotifications.add(notification);
 		const done = (): void => {
@@ -1271,12 +1417,10 @@ export class AppController {
 		};
 		notification.on("click", () => {
 			done();
+			if (entry !== undefined && this.notificationLog?.seen(entry.id) === true)
+				this.publishSnapshot();
 			this.bringToFront();
-			this.dispatchOwn({
-				type: "select_context",
-				context: { kind: "agent", agentId: parseAgentId(info.agentId) },
-				presentation: "full",
-			});
+			open();
 		});
 		notification.on("close", done);
 		notification.on("failed", done);
@@ -1352,6 +1496,16 @@ export class AppController {
 		private readonly freshState: boolean,
 	) {
 		this.state = state;
+		this.notificationLog = new NotificationLog(
+			notificationLogFile(
+				join(dirname(stateStore.path), NOTIFICATION_HISTORY_FILE),
+				(sentence) => {
+					this.noteStartupFailure(
+						withDetail(errorWireAt("persistence_degraded"), sentence),
+					);
+				},
+			),
+		);
 		// A GitHub request failing (or succeeding after one did) is on the
 		// board's GitHub card at once: the board is published for it, at most
 		// once a second, rather than waiting for something else to publish.
@@ -1447,11 +1601,47 @@ export class AppController {
 				agentId,
 			workspaceOfAgent: (agentId) =>
 				this.coordinator.model.workspaceForAgent(parseAgentId(agentId))?.id,
-			failed: (error) => {
+			failed: (error, doing) => {
 				this.publishError(
-					errorWire(error, "Opening the page in the system browser"),
+					errorWire(error, doing ?? "Opening the page in the system browser"),
 				);
 			},
+			commentTarget: (workspaceId) => {
+				const model = this.coordinator.model;
+				const id = parseWorkspaceId(workspaceId);
+				const members = model.workspace(id)?.agents ?? [];
+				const agentId =
+					model.lastAgentIn(id) ??
+					(members.length === 1 ? members[0]!.id : undefined);
+				if (agentId === undefined) return undefined;
+				return {
+					agentId,
+					name: model.agent(agentId)?.displayName ?? agentId,
+				};
+			},
+			deliverComments: (agentId, text, pictures, done) => {
+				const queued = agents()?.queueInjection(
+					parseAgentId(agentId),
+					text,
+					"browser-comments",
+					false,
+					false,
+					undefined,
+					pictures,
+					(result) => done(result.kind !== "failed"),
+				);
+				if (queued === undefined)
+					throw new Error("DevHub's agents are not running yet.");
+			},
+		});
+		// An Agent's `browser ask` starting or ending is what a task's
+		// `browser_handover` reflects: the orchestrator looks again then
+		// (docs/orchestrator.md, "Handing the browser to the person").
+		const asks = new Map<string, string | undefined>();
+		this.browsers.onChanged((workspaceId, chrome) => {
+			if (asks.get(workspaceId) === chrome.ask) return;
+			asks.set(workspaceId, chrome.ask);
+			this.orchestrator?.observe();
 		});
 		if (this.browsers.refused !== undefined)
 			this.noteStartupFailure(
@@ -1465,43 +1655,6 @@ export class AppController {
 				this.publishError(errorWire(error, `Opening ${url}`));
 			}),
 		);
-		this.reviews = new ReviewHost({
-			userData: dirname(stateStore.path),
-			workspace: (workspaceId) => {
-				const workspace = this.coordinator.model.workspace(
-					parseWorkspaceId(workspaceId),
-				);
-				if (workspace === undefined) return undefined;
-				const machine = runtimeIdFor(workspace.location);
-				return {
-					root: workspace.root,
-					machine,
-					runtime: runtimeById(machine),
-				};
-			},
-			git: (runtime) => this.gitCommand(runtime),
-			agentBeside: (workspaceId) => this.agentBesideIn(workspaceId),
-			deliver: (agentId, text) => {
-				if (
-					agents()?.queueInjection(
-						parseAgentId(agentId),
-						text,
-						"review",
-						false,
-					) === undefined
-				)
-					throw new Error("DevHub's agents are not running yet");
-			},
-			openInEditor: (workspaceId, path, line) =>
-				this.openReviewInEditor(parseWorkspaceId(workspaceId), path, line),
-			sideContents: (workspaceId) =>
-				shellWindowIfCreated()?.sideContents(workspaceId),
-			sideOf: (contents) => shellWindowIfCreated()?.sideOf(contents),
-		});
-		if (this.reviews.refused !== undefined)
-			this.noteStartupFailure(
-				withDetail(errorWireAt("persistence_degraded"), this.reviews.refused),
-			);
 		// The right area's エディタ tab (`docs/editor.md`).
 		this.editors = new EditorHost({
 			userData: dirname(stateStore.path),
@@ -1689,12 +1842,54 @@ export class AppController {
 			editorSettingsFile,
 			() => workspaceSettingsStore.checkUser(),
 		);
+		const extensionStorage = new ExtensionStorage(
+			join(dirname(stateStore.path), "extensions", "storage"),
+			(repository, workspace, key) => {
+				if (
+					repository === REVIEW_EXTENSION &&
+					key === REVIEW_IMPORT_KEY &&
+					workspace !== undefined
+				)
+					void settleReviewImports(reviewMigration, workspace);
+			},
+		);
+		// The Review tab's `review.json`, converted once (`docs/review.md`):
+		// no part reads or writes storage until it is.
+		const reviewMigration = {
+			userData: dirname(stateStore.path),
+			storage: extensionStorage,
+			git: async (machine: string, folder: string, args: readonly string[]) =>
+				runGit(await this.gitCommand(runtimeById(machine as RuntimeId)), args, {
+					cwd: folder,
+				}),
+			log: (line: string) => console.error(`[review] ${line}`),
+			said: (text: string) =>
+				this.noteStartupFailure(
+					withDetail(errorWireAt("persistence_degraded"), text),
+				),
+		};
+		const reviewConverted = convertReviewFile(reviewMigration).then(
+			// Not waited for: it runs git on each folder's machine, which may
+			// be out of reach.
+			() => void settleReviewImports(reviewMigration),
+			(failure: unknown) =>
+				reviewMigration.said(
+					`review.json could not be converted into the Review extension's storage (${failureText(failure)}); it is kept and converted again at the next start`,
+				),
+		);
 		const extensionServices = new ExtensionServices({
 			settings: workspaceSettingsStore,
 			secrets: new ExtensionSecrets(this.secrets),
-			storage: new ExtensionStorage(
-				join(dirname(stateStore.path), "extensions", "storage"),
-			),
+			storage: {
+				get: async (...args) => {
+					await reviewConverted;
+					return extensionStorage.get(...args);
+				},
+				set: async (...args) => {
+					await reviewConverted;
+					return extensionStorage.set(...args);
+				},
+			},
 			workspaces: () =>
 				this.coordinator.model.workspaces
 					.filter(
@@ -1722,6 +1917,8 @@ export class AppController {
 					.config()
 					.extensions.find((one) => one.repository === repository)?.manifest
 					.name ?? repository,
+			showPage: (workspaceId, repository) =>
+				this.pageShown(parseWorkspaceId(workspaceId), repository),
 			notify: (repository, name, kind, text) => {
 				const source = `extension:${repository}`;
 				clearTimeout(this.extensionNotices.get(source));
@@ -1766,6 +1963,19 @@ export class AppController {
 			},
 			readClipboard: () => electron.clipboard.readText(),
 			openExternal: (url) => electron.shell.openExternal(url),
+			pickElement: (workspaceId, title) => {
+				if (this.browsers === undefined)
+					throw new Error("DevHub's browser has not started");
+				return this.browsers.comments.pickFor(workspaceId, title);
+			},
+			openDevhubLink: (url) =>
+				followForExtension(
+					url,
+					(link) => this.openDevhubUrl(link),
+					(error) => {
+						this.noteFailure(error);
+					},
+				),
 			runTerminal: (workspaceId, argv, options) =>
 				this.runExtensionTerminal(workspaceId, argv, options),
 			attachContainer: (workspaceId, ref) =>
@@ -1776,7 +1986,6 @@ export class AppController {
 			launchUiHost: electronUiHost,
 			extensions: {
 				config: () => this.runningExtensions().config(),
-				approve: (repository) => this.runningExtensions().approve(repository),
 				deliver: (repository, place) =>
 					this.runningExtensions().deliver(repository, place),
 				runUi: async (repository, port) => {
@@ -1882,6 +2091,38 @@ export class AppController {
 				withDetail(errorWireAt("persistence_degraded"), limitResumes.refused),
 			);
 		}
+		const heldMessages = AgentRecords.load(
+			join(dirname(stateStore.path), "held-messages.json"),
+			HELD_RECORDS,
+			() => this.modelAgentIds(),
+		);
+		this.heldMessages = heldMessages.records;
+		if (heldMessages.refused !== undefined) {
+			this.noteStartupFailure(
+				withDetail(errorWireAt("persistence_degraded"), heldMessages.refused),
+			);
+		}
+		const injections = AgentRecords.load(
+			join(dirname(stateStore.path), "injections.json"),
+			INJECTION_RECORDS,
+			() => this.modelAgentIds(),
+		);
+		this.injections = injections.records;
+		if (injections.refused !== undefined) {
+			this.noteStartupFailure(
+				withDetail(errorWireAt("persistence_degraded"), injections.refused),
+			);
+		}
+		// What a DevHub that quit was sending may or may not have arrived: it
+		// is not sent again, but said with its words (`unfinishedSends`).
+		for (const { agentId, text } of unfinishedSends(this.injections)) {
+			this.noteStartupFailure(
+				withDetail(
+					errorWireAt("unexpected_failure"),
+					`DevHub quit while it was sending this to ${this.coordinator.model.agent(parseAgentId(agentId))?.displayName ?? agentId}, so it may not have arrived; it is not sent again. Send it again if it did not: ${text}`,
+				),
+			);
+		}
 		// The one trust question, on the modal layer of the window: every
 		// Agent waiting to start asks through it, together
 		// (`trustBroker.ts`). There is no window-less fallback: the window
@@ -1956,6 +2197,8 @@ export class AppController {
 				failed: (line) => console.error(`[folder trust] ${line}`),
 			}),
 		);
+		for (const line of folderTrust.dropped)
+			console.warn(`[devhub] folder trust: ${line}`);
 		if (folderTrust.refused !== undefined) {
 			this.noteStartupFailure(
 				withDetail(errorWireAt("persistence_degraded"), folderTrust.refused),
@@ -2407,15 +2650,33 @@ export class AppController {
 			model: () => this.coordinator.model,
 			machineOf: (workspaceId) => this.machineOf(workspaceId),
 			machineRuntime: (machine) => runtimeById(machine),
-			report: (message) =>
-				this.publishError(withDetail(errorWireAt("agent_exited"), message)),
+			report: (message, code) =>
+				this.publishError(
+					withDetail(errorWireAt(code ?? "agent_exited"), message),
+				),
 			clientVersion: electron.app.getVersion(),
 			profileTag: remoteProfileTag(controlSocketPath(userDataPath)),
 			settings: this.settings,
 			limitResumes: this.limitResumes,
+			heldMessages: this.heldMessages,
+			injections: this.injections,
 			folderTrust: this.folderTrust,
 			listingContext: (runtime, root, kind) =>
 				this.listingContext(runtime, root, kind),
+			signInOf,
+			startChanged: (_agentId, machine) => {
+				void this.reconcileAgentsOn(machine);
+			},
+			locateProfile: async (machine, profile) => {
+				if (posix.isAbsolute(profile.command)) return profile;
+				const resolved = await runtimeById(machine).resolveProgram(
+					profile.command,
+					this.launchEnvironment["PATH"] ?? "",
+				);
+				if (resolved.kind === "unavailable")
+					throw new ProfileUnavailable(this.executableMissingMessage(resolved));
+				return profile.withCommand(resolved.value);
+			},
 		});
 		const agentWiring = this.agentWiring;
 		// Dictation into the GUI Agent composer: the bundled recogniser, if
@@ -2829,9 +3090,10 @@ export class AppController {
 			openWorkspacePicker: () => {
 				this.send(CHANNELS.menuCommand, "open_workspace_picker");
 			},
-			openSettings: () => {
-				openSettingsWindow();
+			openSettings: (section) => {
+				openSettingsWindow(section);
 			},
+			extensionsAwaiting: () => this.extensionsAwaitingValue,
 			openDeveloperTools: () => {
 				this.openDeveloperTools();
 			},
@@ -2993,6 +3255,23 @@ export class AppController {
 			browserTakeOver: (workspaceId) => {
 				this.browsers?.toggleTakeOver(workspaceId);
 			},
+			toggleMarkdownPreview: (workspaceId) => {
+				const id = parseWorkspaceId(workspaceId);
+				this.showWorkspacePage(id, "editor", { focus: true })
+					.then(() => {
+						this.editors?.toggleMarkdownPreview(id);
+					})
+					.catch((failure: unknown) => {
+						this.publishError(errorWire(failure, "The Markdown preview"));
+					});
+			},
+			browserPickElement: (workspaceId) => {
+				void this.browsers
+					?.togglePicking(workspaceId)
+					.catch((error: unknown) => {
+						this.publishError(errorWire(error, "Commenting on an element"));
+					});
+			},
 			toggleBrowserAgents: (workspaceId) => {
 				this.browsers?.setAgentsOn(
 					workspaceId,
@@ -3150,6 +3429,9 @@ export class AppController {
 			},
 			openRecentlyClosed: () => {
 				void this.openRecentlyClosed().catch(report);
+			},
+			openNotificationHistory: () => {
+				void this.openNotificationHistory().catch(report);
 			},
 			reorderEntries: (order, workspaceId) => {
 				// The same intents the Sidebar's own drag raises, through the same
@@ -3341,6 +3623,63 @@ export class AppController {
 		return this.sidePageExtensionsValue;
 	}
 
+	/** The context a task entry runs with on `taskId` (`taskCommandContext`). */
+	private taskContext(taskId: number): TaskCommandContextWire {
+		const orchestrator = this.orchestrator;
+		const task = orchestrator?.task(taskId);
+		if (orchestrator === undefined || task === undefined)
+			throw new Error(`there is no task #${String(taskId)}`);
+		const { workspaces } = this.snapshot();
+		return taskCommandContext(orchestrator.taskWire(task), (agent) =>
+			workspaceOfTaskAgent(agent, workspaces),
+		);
+	}
+
+	/**
+	 * A task entry (`command.task`) of `repository` on the task: its
+	 * subcommand through the broker with the task's context, in the task's
+	 * Workspace (else the one in view). An entry not offered on the task (its
+	 * `when` does not hold, or none such) is refused, never run.
+	 */
+	async runTaskCommand(
+		taskId: number,
+		repository: string,
+		id: string,
+	): Promise<void> {
+		const context = this.taskContext(taskId);
+		const entry = this.enabledExtensionsValue
+			.find((one) => one.repository === repository)
+			?.manifest.command?.task.find((one) => one.id === id);
+		if (entry === undefined)
+			throw new Error(
+				`${repository} has no task entry ${id} (not installed, off, or none such)`,
+			);
+		if (!taskEntryHolds(entry, context))
+			throw new Error(
+				`${entry.title} is not offered on task #${String(taskId)}: it has no ${entry.when?.taskHas === "pr" ? "pull request" : "open Workspace"}`,
+			);
+		const workspace =
+			context.task.workspace ?? this.coordinator.model.selectedWorkspaceId();
+		if (workspace === undefined)
+			throw new Error(
+				`${entry.title} needs a Workspace to run in, and task #${String(taskId)} has none open`,
+			);
+		const hosts = this.extensionHosts;
+		if (hosts === undefined)
+			throw new Error("the extension hosts are not running");
+		await hosts.runCommand(workspace, repository, id, context);
+	}
+
+	/** The enabled extensions' task entries, in the configuration's order. */
+	private taskCommandsWire(): readonly TaskCommandsWire[] {
+		return this.enabledExtensionsValue.flatMap((extension) => {
+			const entries = extension.manifest.command?.task ?? [];
+			return entries.length === 0
+				? []
+				: [{ repository: extension.repository, entries }];
+		});
+	}
+
 	/** Every enabled extension with a page, either placement. */
 	private pageExtensionsValue: readonly BrokerExtension[] = [];
 
@@ -3371,6 +3710,36 @@ export class AppController {
 	 * The extensions changed (settings, an install): the broker hears it,
 	 * and the side pages' tabs and chords follow.
 	 */
+	/**
+	 * How many configured extensions wait on Install or Allow, as of the
+	 * last change of the settings or the lock: the menu's Settings… says so.
+	 */
+	private extensionsAwaitingValue = 0;
+
+	/**
+	 * Settings ▸ Extensions installed or allowed one (`ExtensionService`'s
+	 * `changed`): the broker, the pages and the menu follow.
+	 */
+	extensionsInstalled(): void {
+		this.extensionsChanged();
+	}
+
+	/** An extension's parts as the broker has them (Settings ▸ Extensions). */
+	extensionInfo(repository: string): Promise<ExtensionInfoWire | undefined> {
+		return this.extensionHosts?.info(repository) ?? Promise.resolve(undefined);
+	}
+
+	/** Settings ▸ Extensions' Retry. */
+	async retryExtension(repository: string): Promise<void> {
+		const hosts = this.extensionHosts;
+		if (hosts === undefined) {
+			throw new Error(
+				`extensions are not running yet, so ${repository} cannot be started again`,
+			);
+		}
+		await hosts.retry(repository);
+	}
+
 	private extensionsChanged(): void {
 		this.extensionHosts?.reconfigure();
 		this.workspaceSettingsStore
@@ -3381,8 +3750,17 @@ export class AppController {
 				),
 			);
 		this.readSidePageExtensions();
+		this.extensionsAwaitingValue = this.extensionServiceValue?.awaiting() ?? 0;
+		refreshMenu();
+		// An extension that runs now: its "not installed" notice goes.
+		for (const extension of this.pageExtensionsValue)
+			this.conditions.set({
+				source: extensionSettingsSource(extension.repository),
+			});
 		this.applyChordLayout();
 		for (const id of this.sideShown) this.browsers?.publish(id);
+		// The task entries the action areas offer.
+		this.sendSnapshot(this.snapshot());
 	}
 
 	/**
@@ -3516,15 +3894,23 @@ export class AppController {
 	 * `Cmd+Q Cmd+V`: the Workspace's other page — ブラウザ from ターミナル and
 	 * back — on screen (`showWorkspacePage`) with the keyboard in it. From
 	 * pages not on screen it opens on ブラウザ, the tab the chord is named
-	 * for.
+	 * for. The Orchestrator row's Workspace's pages on screen are its
+	 * board's Terminal or Editor tab.
 	 */
 	switchSideTab(workspaceId: WorkspaceId): void {
 		const model = this.coordinator.model;
-		const onScreen = model.visibleSide()?.workspaceId === workspaceId;
+		const side = model.visibleSide();
+		const view = model.orchestratorView.kind;
+		const shown: SideTab | undefined =
+			side?.workspaceId === workspaceId
+				? side.tab
+				: model.selection.context.kind === "orchestrator" &&
+					  workspaceId === model.orchestratorWorkspaceId &&
+					  (view === "terminal" || view === "editor")
+					? view
+					: undefined;
 		const tab: SideTab =
-			!onScreen || model.sideTab(workspaceId) === "terminal"
-				? "browser"
-				: "terminal";
+			shown === undefined || shown === "terminal" ? "browser" : "terminal";
 		this.showWorkspacePage(workspaceId, tab, { focus: true }).catch(
 			(failure: unknown) => {
 				this.publishError(errorWire(failure, "A keyboard chord"));
@@ -3552,46 +3938,80 @@ export class AppController {
 	 * (not installed, disabled, no page) is said, not swallowed.
 	 */
 	private showPage(workspaceId: WorkspaceId, repository: string): void {
+		if (this.pointToExtensionSettings(repository)) return;
+		this.pageShown(workspaceId, repository).catch((failure: unknown) => {
+			this.publishError(errorWire(failure, "A keyboard chord"));
+		});
+	}
+
+	/**
+	 * `show_page` of an extension the settings name that does not run
+	 * because it is not installed, not allowed or damaged: said as that,
+	 * with a button to Settings ▸ Extensions, where its Install or Allow is.
+	 * `false` when it is not such an extension.
+	 */
+	private pointToExtensionSettings(repository: string): boolean {
+		if (this.pageExtensionsValue.some((one) => one.repository === repository))
+			return false;
+		let local: ReturnType<ExtensionService["local"]>;
+		try {
+			local = this.extensionServiceValue?.local(repository);
+		} catch {
+			// A lock that cannot be read: the window says it.
+			local = undefined;
+		}
+		if (local === undefined || !local.enabled || local.state === "installed")
+			return false;
+		const name = local.title ?? repository;
+		const why =
+			local.state === "not-installed"
+				? local.installedTag === undefined
+					? `${name} is not installed`
+					: `${name} ${local.version} is not installed (${local.installedTag} is)`
+				: local.state === "not-allowed"
+					? `${name} ${local.version} is installed and not allowed yet`
+					: `${name} ${local.version} cannot run: ${local.problems.join("; ")}`;
+		const source = extensionSettingsSource(repository);
+		// Pressed again: said again, not swallowed as the same condition.
+		this.conditions.set({ source });
+		this.conditions.set({
+			source,
+			summary: `${why}. Its page opens once it is installed and allowed in Settings ▸ Extensions.`,
+			actions: [{ action: OPEN_EXTENSION_SETTINGS, label: "Open Extensions" }],
+		});
+		return true;
+	}
+
+	/**
+	 * The page shown, as `showPage` does; a refusal (no page, a `when` that
+	 * does not hold) is the rejection. An extension's `pages.show` too.
+	 */
+	private async pageShown(
+		workspaceId: WorkspaceId,
+		repository: string,
+	): Promise<void> {
 		const extension = this.pageExtensionsValue.find(
 			(one) => one.repository === repository,
 		);
 		const page = extension?.manifest.page;
 		if (page === undefined) {
-			this.publishError(
-				errorWire(
-					new Error(
-						`${repository} has no page to show (not installed, off, or it has none)`,
-					),
-					"A keyboard chord",
-				),
+			throw new Error(
+				`${repository} has no page to show (not installed, off, or it has none)`,
 			);
-			return;
 		}
 		if (!this.whenHoldsIn(workspaceId, repository, page.when)) {
-			this.publishError(
-				errorWire(
-					new Error(
-						`${page.title} is not available in this Workspace: it has no file of the kind "${page.when?.workspaceHas ?? ""}" that ${extension?.manifest.title ?? repository} shows its page for`,
-					),
-					"A keyboard chord",
-				),
+			throw new Error(
+				`${page.title} is not available in this Workspace: it has no file of the kind "${page.when?.workspaceHas ?? ""}" that ${extension?.manifest.title ?? repository} shows its page for`,
 			);
-			return;
 		}
-		const fail = (failure: unknown): void => {
-			this.publishError(errorWire(failure, "A keyboard chord"));
-		};
 		if (page.placement === "side") {
-			this.showWorkspacePage(workspaceId, pageSideTab(repository), {
+			await this.showWorkspacePage(workspaceId, pageSideTab(repository), {
 				focus: true,
-			}).catch(fail);
+			});
 			return;
 		}
-		this.showWorkspacePage(workspaceId, "editor", { focus: true })
-			.then(() => {
-				this.editors?.showPage(workspaceId, repository, page.title);
-			})
-			.catch(fail);
+		await this.showWorkspacePage(workspaceId, "editor", { focus: true });
+		this.editors?.showPage(workspaceId, repository, page.title);
 	}
 
 	private toggleSideTab(agentId: AgentId, tab: SideTab): void {
@@ -3613,30 +4033,33 @@ export class AppController {
 
 	/**
 	 * A link clicked anywhere in DevHub (`docs/browser.md`): a web page opens
-	 * in a Workspace's own browser, on screen — `target`'s (a task's
-	 * Workspace), else the right area's it was clicked in, else the selected
-	 * or last selected one's (`routeLink`). Any other scheme (`mailto:`…), or
-	 * no Workspace to show it in, goes to the system's handler.
+	 * in a Workspace's own browser, on screen — the Workspace `routeLink`
+	 * reads from where it came from (`target`, the page `sender` is), else
+	 * Scratch. Any other scheme (`mailto:`…) goes to the system's handler.
 	 */
 	private async openLink(
 		url: string,
-		sender: Electron.WebContents,
+		sender: Electron.WebContents | undefined,
 		target: LinkTarget | undefined,
 	): Promise<void> {
 		const browsers = this.browsers;
-		const route = routeLink(
-			this.coordinator.model,
-			target,
-			shellWindowIfCreated()?.sideOf(sender),
-		);
-		if (
-			browsers === undefined ||
-			route.kind === "external" ||
-			!opensInTheBrowser(url)
-		) {
+		if (browsers === undefined || !opensInTheBrowser(url)) {
 			await electron.shell.openExternal(url);
 			return;
 		}
+		const page =
+			sender === undefined
+				? undefined
+				: shellWindowIfCreated()?.workspaceOfPage(sender);
+		const route = routeLink(
+			this.coordinator.model,
+			this.lastRepositoryStatus.workspaces,
+			url,
+			{
+				...(target === undefined ? {} : { target }),
+				...(page === undefined ? {} : { page }),
+			},
+		);
 		if (route.select !== undefined)
 			await this.dispatchAwaiting({
 				type: "select_context",
@@ -3658,8 +4081,9 @@ export class AppController {
 	 * `editor.open` with `reveal`), a chord, a link in the browser.
 	 *
 	 * The one Workspace shown elsewhere is the Orchestrator row's: its
-	 * Editor, unless a helper Agent of it asks, is the board's Editor tab,
-	 * and the screen stays the Orchestrator's (`docs/orchestrator.md`).
+	 * terminal and its Editor, unless a helper Agent of it asks, are the
+	 * board's Terminal and Editor tabs, and the screen stays the
+	 * Orchestrator's (`docs/orchestrator.md`).
 	 */
 	private async showWorkspacePage(
 		workspaceId: WorkspaceId,
@@ -3672,12 +4096,12 @@ export class AppController {
 	): Promise<void> {
 		const model = this.coordinator.model;
 		if (
-			tab === "editor" &&
+			(tab === "editor" || tab === "terminal") &&
 			workspaceId === model.orchestratorWorkspaceId &&
 			(options.asker === undefined ||
 				options.asker === model.orchestratorAgentId)
 		) {
-			await this.showOrchestratorEditor(options.reason);
+			await this.showOrchestratorTab(tab, options.reason);
 			return;
 		}
 		const select = routePage(model, workspaceId, options.asker);
@@ -3713,12 +4137,6 @@ export class AppController {
 		options: { readonly focus: boolean },
 	): void {
 		this.sideChromeKeys = false;
-		// The diff is read again each time the tab is shown: the Agent beside
-		// it has gone on working since.
-		if (tab === "review")
-			void this.reviews?.refresh(workspaceId).catch((error: unknown) => {
-				console.error("[devhub] the review could not be read", error);
-			});
 		this.dispatchOwn({
 			type: "side_area_shown",
 			shown: true,
@@ -3889,11 +4307,18 @@ export class AppController {
 		const { prefix, bindings } = resolveBindings(spec);
 		// The extensions' commands run for the Workspace in view, with or
 		// without an Agent.
-		const inView = resolveChord("show_review", snapshot);
+		const inView = resolveChord("show_editor", snapshot);
 		const workspaceId =
 			inView?.kind === "show-side-tab"
 				? parseWorkspaceId(inView.workspaceId)
 				: undefined;
+		// The task entries run on the task of the Agent in view.
+		const besideAgent =
+			workspaceId === undefined ? undefined : this.agentBesideIn(workspaceId);
+		const taskId =
+			besideAgent === undefined
+				? undefined
+				: this.orchestrator?.taskOfAgent(besideAgent.id)?.id;
 		const rows = commandPaletteRows({
 			prefix,
 			bindings,
@@ -3914,6 +4339,17 @@ export class AppController {
 							},
 						],
 			),
+			...(taskId === undefined
+				? {}
+				: {
+						task: {
+							id: taskId,
+							offers: taskCommandOffers(
+								this.taskCommandsWire(),
+								this.taskContext(taskId),
+							),
+						},
+					}),
 			extensions:
 				workspaceId === undefined
 					? []
@@ -3941,8 +4377,20 @@ export class AppController {
 			row.commandId,
 		);
 		if (isExtensionRowId(row.commandId)) {
+			const extensionRow = parseExtensionRowId(row.commandId);
+			if (extensionRow.action.kind === "task") {
+				if (taskId !== undefined)
+					this.runTaskCommand(
+						taskId,
+						extensionRow.repository,
+						extensionRow.action.id,
+					).catch((failure: unknown) => {
+						this.publishError(errorWire(failure, "The command palette"));
+					});
+				return;
+			}
 			if (workspaceId !== undefined)
-				this.runExtensionRow(workspaceId, parseExtensionRowId(row.commandId));
+				this.runExtensionRow(workspaceId, extensionRow);
 			return;
 		}
 		runCommand(host, row.commandId, "explicit");
@@ -3961,6 +4409,10 @@ export class AppController {
 		const fail = (failure: unknown): void => {
 			this.publishError(errorWire(failure, "The command palette"));
 		};
+		if (row.action.kind === "task") {
+			fail(new Error("a task entry runs on a task, not a Workspace"));
+			return;
+		}
 		if (row.action.kind === "run") {
 			const hosts = this.extensionHosts;
 			if (hosts === undefined) {
@@ -4136,15 +4588,7 @@ export class AppController {
 			workspaceId: parseWorkspaceId(workspaceId),
 			worktree,
 		}).then((settled) => {
-			this.raiseCloseConfirmation(
-				outcomeWire(
-					settled,
-					this.coordinator.readiness,
-					this.repositoryOf,
-					this.homeOf,
-					this.directOf,
-				),
-			);
+			this.raiseCloseConfirmation(this.outcomeOf(settled));
 		});
 	}
 
@@ -4371,7 +4815,10 @@ export class AppController {
 	 * What a listing of `root`'s earlier sessions knows beyond the CLI's own
 	 * store: the repository's worktrees, so another branch's sessions are
 	 * listed with it, and the names people gave the Agents that ran them.
-	 * Best effort — a folder git cannot be asked about lists its own.
+	 * A folder git says is in no repository lists its own; a git that cannot
+	 * be asked (none on the machine, a refusal, a timeout) refuses the
+	 * listing with its reason, in every list that reads through here, rather
+	 * than leaving the other worktrees' sessions out without a word.
 	 */
 	private async listingContext(
 		runtime: Runtime,
@@ -4384,10 +4831,9 @@ export class AppController {
 				await this.gitCommand(runtime),
 				await runtime.realpath(root),
 			);
-		} catch {
-			// Not a swallow: no git on that machine is a folder of its own
-			// sessions, which is what the listing reads then.
-			repository = undefined;
+		} catch (error: unknown) {
+			console.warn(`[sessions] ${failureText(error)}`);
+			throw error;
 		}
 		const names = isFollowedKind(kind)
 			? this.sessionNames(kind)
@@ -4653,13 +5099,7 @@ export class AppController {
 			...(focus === undefined ? {} : { focus }),
 			...(model === undefined ? {} : { model }),
 		});
-		return outcomeWire(
-			settled,
-			this.coordinator.readiness,
-			this.repositoryOf,
-			this.homeOf,
-			this.directOf,
-		);
+		return this.outcomeOf(settled);
 	}
 
 	/** `/resume` in a GUI Agent, on a session of another worktree. */
@@ -5315,6 +5755,49 @@ export class AppController {
 		);
 	}
 
+	/**
+	 * `<userData>/notification-history.json`, read when first asked for
+	 * (`notificationLog.ts`). Made in the constructor; absent only on a
+	 * controller a test assembles without one.
+	 */
+	private readonly notificationLog: NotificationLog | undefined;
+
+	/**
+	 * Where the title bar's bell is, as the window's own page last said
+	 * (`reportBellArea`); nothing while there is no bar. The notification
+	 * history is a popover pointing at it.
+	 */
+	private bellArea: PopoverAnchorWire | undefined;
+
+	/**
+	 * `Notification History…` and the title bar's bell: every notification
+	 * DevHub sent, newest first, each marked seen as the list goes up; the
+	 * chosen one's link followed as a `devhub:` link is (`openDevhubUrl`),
+	 * which reopens a closed Agent when it can and says why when it cannot.
+	 */
+	private async openNotificationHistory(): Promise<void> {
+		const entries = [...(this.notificationLog?.entries() ?? [])];
+		const now = Date.now();
+		const places = this.devhubLinkPlaces();
+		const rows = notificationRows(entries, now, (link) => {
+			const parsed = parseExternalDevhubUrl(link);
+			if (!parsed.ok) return parsed.problem;
+			return resolveDevhubLink(parsed.link, places).found
+				? undefined
+				: LINK_NOT_FOUND[parsed.link.kind];
+		});
+		if (this.notificationLog?.seen() === true) this.publishSnapshot();
+		const anchor = this.bellArea;
+		const chosen = await shellWindow().picker.choose({
+			kind: "notification-history",
+			rows,
+			...(anchor === undefined ? {} : { anchor }),
+		});
+		const link = entries[chosen]?.link;
+		if (link === undefined) return;
+		await this.openDevhubUrl(link);
+	}
+
 	/** `Recently Closed…`: the stack as a list, and the chosen one reopened. */
 	private async openRecentlyClosed(): Promise<void> {
 		const entries = [...this.state.recently_closed];
@@ -5764,6 +6247,16 @@ export class AppController {
 			if (!runtime.adapterAvailable) return;
 			reading = await runtime.terminalPanes();
 		} catch (error) {
+			// A round in flight once the shutdown lets go of the runtimes ends on
+			// that (`lifecycle.ts`): said, not counted against the machine.
+			// Before that the runtimes are there, and a failure is the
+			// machine's as ever.
+			if (runtimesLetGo()) {
+				console.log(
+					`[devhub] quit: a terminal activity round on ${machine} ended on: ${failureText(error)}`,
+				);
+				return;
+			}
 			if (this.terminalActivityFailures.failed(machine, failureText(error))) {
 				console.error(
 					`[devhub] terminal activity on ${machine}: ${failureText(error)}`,
@@ -5798,31 +6291,6 @@ export class AppController {
 			},
 		});
 		this.drain();
-		// A `tm-` session is an Agent's own terminal from before the right
-		// area showed its Workspace's terminal instead (`model/sideArea.ts`):
-		// nothing owns one any more, and one still running on a Workspace
-		// open here is closed. A closed Workspace's go with its close.
-		const model = this.coordinator.model;
-		const here = new Set<string>(workspaces);
-		for (const stray of reading.terminals) {
-			if (!here.has(stray.workspaceId)) {
-				continue;
-			}
-			const workspace = model.workspace(parseWorkspaceId(stray.workspaceId));
-			if (!workspace) continue;
-			await wiring.service.surfaces
-				.closePaneTerminal({
-					machine,
-					terminalId: stray.terminalId,
-					workspaceId: workspace.id,
-					root: workspace.root,
-				})
-				.catch((error: unknown) => {
-					console.error(
-						`[devhub] closing the terminal of a gone Agent on ${machine}: ${failureText(error)}`,
-					);
-				});
-		}
 	}
 
 	markReady(): void {
@@ -5832,13 +6300,101 @@ export class AppController {
 	}
 
 	/**
-	 * Record a clean shutdown, so the next launch knows this one ended well.
+	 * The controller's part of the shutdown (`lifecycle.ts`), in order.
 	 *
-	 * Terminals are deliberately *not* closed: a DevHub terminal is a tmux
-	 * session that outlives the app, and quitting detaches the clients rather
-	 * than killing the work. Agents get a bounded chance to shut down.
+	 * `stopping`, with the pages still served: first every producer of new
+	 * work stops — the pollers, the sweeps, the rounds, the Orchestrator's
+	 * passes and timers — so nothing new starts while the rest runs. Then
+	 * what must be kept is written: the clean-shutdown flag and the state, the
+	 * Editor pages' last changes (asked of the pages, which is why they are
+	 * still served), the token usage. Then the effects already under way are
+	 * given a moment to end, and the ones that do not are named.
+	 *
+	 * `stopped`, with the pages closed: the runtimes are let go of. Terminals
+	 * are deliberately *not* closed: a DevHub terminal is a tmux session that
+	 * outlives the app, and quitting detaches the clients rather than killing
+	 * the work. Whatever was still in flight against a runtime fails now,
+	 * because it is gone; with the pages closed that is said on the log, not
+	 * drawn (`publishError`), and the model's moves it causes are not carried
+	 * out (`drain`).
 	 */
-	async shutdown(): Promise<void> {
+	shutdownPlan(): {
+		readonly stopping: readonly ShutdownStep[];
+		readonly stopped: readonly ShutdownStep[];
+	} {
+		return {
+			stopping: [
+				{ name: "stop the work", run: () => this.stopProducers() },
+				{
+					// The flag is written first, and on purpose: it records that the
+					// person asked to quit, which is true whether or not the teardown
+					// below manages to finish. Writing it afterwards would report a
+					// crash every time a runtime was slow to let go.
+					name: "write the clean-quit flag",
+					run: async () => {
+						markCleanShutdown(this.state);
+						await this.saveState();
+					},
+				},
+				{
+					// Hot exit: each Editor page's last changes (`docs/editor.md`).
+					name: "write the Editor pages' changes",
+					run: async () => {
+						await this.editors?.flushPages();
+						this.editors?.flush();
+					},
+				},
+				{
+					name: "write the token usage",
+					run: async () => {
+						await this.tokenUsage?.save();
+					},
+				},
+				{
+					name: "let the effects under way end",
+					run: () => this.effectsEnded(EFFECTS_AT_QUIT_MS),
+				},
+				{
+					// After the effects, not before: one that ended while they were
+					// waited for moved the model, and its `persist_state` may still
+					// be writing. This is the model as the effects left it, written
+					// through the same coalescer, so it comes after any such write.
+					name: "write the state",
+					run: () => this.persistSaves.request(),
+				},
+			],
+			stopped: [
+				{
+					// Quitting detaches clients and leaves every session — an Agent's
+					// as much as a terminal's. That is the point of putting them on
+					// the same runtime: coming back finds the same work still running.
+					name: "detach the terminals",
+					run: () => {
+						this.terminalsWiring?.service.dispose();
+						this.ptyHost?.dispose();
+					},
+				},
+				{
+					// The conversations stop being followed; their hosts run on in
+					// tmux, and the next DevHub replays them from their journals.
+					name: "stop following the conversations",
+					run: () => {
+						this.conversationEngine?.dispose();
+					},
+				},
+				{
+					name: "end the extension hosts",
+					run: () => {
+						this.extensionHosts?.dispose();
+						this.uiRunner?.dispose();
+					},
+				},
+			],
+		};
+	}
+
+	/** Every producer of new work, stopped: the first thing a quit does. */
+	private stopProducers(): void {
 		onGitHubCallsTurned(undefined);
 		clearTimeout(this.githubCallsPublish);
 		// From here a terminal ending is DevHub going, not a person's exit.
@@ -5847,20 +6403,17 @@ export class AppController {
 		this.stopHearingReconnections?.();
 		this.sessionSweeper?.stop();
 		this.stopHearingSignIns();
+		this.stopHearingSsh();
 		// A connection waiting on a Tailscale sign-in would outlive DevHub.
 		for (const runtime of liveRuntimes()) {
 			if (runtime instanceof SshRuntime) runtime.letGoOfOpening();
 		}
-		// The flag is written first, and on purpose: it records that the person
-		// asked to quit, which is true whether or not the teardown below manages
-		// to finish. Writing it afterwards would report a crash every time a
-		// runtime was slow to let go.
-		markCleanShutdown(this.state);
-		await this.saveState();
-		this.orchestrator?.flushStore();
-		// Hot exit: each Editor page's last changes first (`docs/editor.md`).
-		await this.editors?.flushPages();
-		this.editors?.flush();
+		// Its passes, timers and forks; its task store's waiting change is
+		// written as it goes.
+		this.orchestrator?.dispose();
+		// From here every change to the tasks is written as it is made, not
+		// on the store's delayed timer: the exit may come before it fires.
+		this.taskStore?.writeThrough();
 		this.agentReconcilers.stop();
 		this.terminalActivity.stop();
 		this.stopWatchingWake?.();
@@ -5869,17 +6422,42 @@ export class AppController {
 		this.githubItems.stop();
 		this.usageReaders?.stop();
 		if (this.keyProbeTimer !== undefined) clearInterval(this.keyProbeTimer);
-		await this.tokenUsage?.save().catch(() => undefined);
-		// Quitting detaches clients and leaves every session — an Agent's as
-		// much as a terminal's. That is the point of putting them on the same
-		// runtime: coming back finds the same work still running.
-		this.terminalsWiring?.service.dispose();
-		this.ptyHost?.dispose();
-		// The conversations stop being followed; their hosts run on in tmux,
-		// and the next DevHub replays them from their journals.
-		this.conversationEngine?.dispose();
-		this.extensionHosts?.dispose();
-		this.uiRunner?.dispose();
+	}
+
+	/** The effects `drain` started that have not ended, by kind. */
+	private readonly effectsInFlight = new Map<Promise<void>, Effect["kind"]>();
+
+	/**
+	 * Wait, at most `withinMs`, until no effect is under way, and name the ones
+	 * still running then: they are left running, and fail when the runtimes go.
+	 *
+	 * Until none is, not for the ones under way when it began: an effect that
+	 * ends moves the model, and the effects that move starts (a
+	 * `persist_state` among them) are waited for as well.
+	 */
+	private async effectsEnded(withinMs: number): Promise<void> {
+		if (this.effectsInFlight.size === 0) return;
+		let timer: NodeJS.Timeout | undefined;
+		let late = false;
+		const deadline = new Promise<void>((resolve) => {
+			timer = setTimeout(() => {
+				late = true;
+				resolve();
+			}, withinMs);
+		});
+		while (this.effectsInFlight.size > 0 && !late)
+			await Promise.race([
+				Promise.allSettled([...this.effectsInFlight.keys()]),
+				deadline,
+			]);
+		clearTimeout(timer);
+		if (!late) return;
+		const kinds = new Map<string, number>();
+		for (const kind of this.effectsInFlight.values())
+			kinds.set(kind, (kinds.get(kind) ?? 0) + 1);
+		console.warn(
+			`[devhub] quit: ${[...kinds].map(([kind, count]) => `${kind} ×${String(count)}`).join(", ")} still under way after ${String(withinMs)} ms; left to end with the runtimes`,
+		);
 	}
 
 	//#endregion
@@ -6166,15 +6744,45 @@ export class AppController {
 	//#region projections
 
 	snapshot(): AppSnapshotWire {
-		const wire = snapshotWire(
-			this.coordinator.snapshot(),
+		return this.projected(
+			snapshotWire(
+				this.coordinator.snapshot(),
+				this.coordinator.readiness,
+				this.repositoryOf,
+				this.homeOf,
+				this.directOf,
+			),
+		);
+	}
+
+	/**
+	 * The model's snapshot with what main adds to it: the extensions' task
+	 * entries and each Agent's account and billing. Every snapshot a page is
+	 * handed goes through here — the pushed one, a dispatch's outcome and a
+	 * replay's — since a page draws the last one it got: one without these
+	 * would take them off the page until the next push.
+	 */
+	/** A model outcome as a page is handed it: its snapshot `projected`. */
+	private outcomeOf(outcome: IntentOutcome): AppOutcomeWire {
+		const wire = outcomeWire(
+			outcome,
 			this.coordinator.readiness,
 			this.repositoryOf,
 			this.homeOf,
 			this.directOf,
 		);
+		return { ...wire, snapshot: this.projected(wire.snapshot) };
+	}
+
+	private projected(model: AppSnapshotWire): AppSnapshotWire {
+		const taskCommands = this.taskCommandsWire();
+		const unreadNotifications = this.notificationLog?.unseen() ?? 0;
+		const wire = {
+			...model,
+			...(taskCommands.length === 0 ? {} : { taskCommands }),
+			...(unreadNotifications === 0 ? {} : { unreadNotifications }),
+		};
 		const fallback = this.apiFallback;
-		if (fallback === undefined) return wire;
 		const accounts = this.claudeAccounts;
 		const movedTo = (agentId: string): string | undefined => {
 			const profile = this.agentProfileId(agentId);
@@ -6182,15 +6790,30 @@ export class AppController {
 				? undefined
 				: accounts?.movedTo(agentId, profile);
 		};
+		// Billed to an API key for as long as the session is, whether DevHub
+		// switched it (`api_switch`) or its profile hands it a key: the one
+		// decision (`apiBillingOf`), level-triggered, never a turn's.
+		const via = (agentId: string) =>
+			apiBillingOf(
+				fallback?.onApi(agentId) ?? false,
+				this.agentProfile(agentId),
+			);
 		const billed = (agent: AgentWire): AgentWire => {
-			const ask = fallback.askOf(agent.id);
-			const onApi = fallback.onApi(agent.id);
+			const ask = fallback?.askOf(agent.id);
+			const billingVia = via(agent.id);
 			const account = movedTo(agent.id);
-			if (!onApi && ask === undefined && account === undefined) return agent;
+			if (
+				billingVia === undefined &&
+				ask === undefined &&
+				account === undefined
+			)
+				return agent;
 			return {
 				...agent,
 				...(account === undefined ? {} : { account }),
-				...(onApi ? { billing: "api" as const } : {}),
+				...(billingVia === undefined
+					? {}
+					: { billing: "api" as const, billingVia }),
 				...(ask === undefined
 					? {}
 					: {
@@ -6217,8 +6840,8 @@ export class AppController {
 			workspaces: wire.workspaces.map((workspace) =>
 				workspace.agents.some(
 					(agent) =>
-						fallback.onApi(agent.id) ||
-						fallback.askOf(agent.id) !== undefined ||
+						via(agent.id) !== undefined ||
+						fallback?.askOf(agent.id) !== undefined ||
 						movedTo(agent.id) !== undefined,
 				)
 					? { ...workspace, agents: workspace.agents.map(billed) }
@@ -6384,6 +7007,14 @@ export class AppController {
 		for (const workspace of this.coordinator.model.workspaces)
 			for (const agent of workspace.agents)
 				if (agent.id === agentId) return agent.profile.id;
+		return undefined;
+	}
+
+	/** The profile an Agent was launched with (its copy, kept from the launch). */
+	private agentProfile(agentId: string): AgentProfile | undefined {
+		for (const workspace of this.coordinator.model.workspaces)
+			for (const agent of workspace.agents)
+				if (agent.id === agentId) return agent.profile;
 		return undefined;
 	}
 
@@ -6623,6 +7254,8 @@ export class AppController {
 	}
 
 	private send(channel: string, payload: unknown): void {
+		// No page is drawn on once they are closed (`lifecycle.ts`).
+		if (pagesClosed()) return;
 		for (const contents of projectionAudience(shellWindow())) {
 			contents.send(channel, payload);
 		}
@@ -6757,6 +7390,9 @@ export class AppController {
 		payload: unknown,
 		origin?: Electron.WebContents,
 	): void {
+		// No page is drawn on once they are closed (`lifecycle.ts`); a failure
+		// is said on the log by `publishError` before it gets here.
+		if (pagesClosed()) return;
 		for (const contents of displayAudience(shellWindow(), origin)) {
 			contents.send(channel, payload);
 		}
@@ -6806,8 +7442,19 @@ export class AppController {
 			);
 		},
 	});
-	private readonly stopHearingSignIns = onTailscaleSignInChanged(() => {
+	private readonly stopHearingSignIns = onTailscaleSignInChanged((machine) => {
 		this.tailscaleSignIns.reconcile();
+		// The panes of the Agents there say the sign-in as it moves: its link
+		// once there is one, its failure, and nothing once it is over.
+		if (this.agentWiring !== undefined) void this.reconcileAgentsOn(machine);
+	});
+	/**
+	 * What DevHub's own ssh has to say before any host (`sshClient.ts`): a
+	 * client that is not the pinned one, masters an earlier ssh left that
+	 * would not stop, an option in the person's config it was built without.
+	 */
+	private readonly stopHearingSsh = onSshNotice((source, text) => {
+		this.publishCondition(source, text);
 	});
 
 	/** `general.notice_seconds`, to the page that draws the notices. */
@@ -6881,6 +7528,8 @@ export class AppController {
 		// draft with it. `prune` compares before it writes.
 		this.drafts.prune();
 		this.limitResumes.prune();
+		this.heldMessages.prune();
+		this.injections.prune();
 		this.apiBilling?.prune();
 		this.accountRecords?.prune();
 		this.apiFallback?.follow(this.modelAgentIds());
@@ -6897,27 +7546,11 @@ export class AppController {
 	 * on screen calls itself. Nothing is cached, so there is no second copy to
 	 * go stale, and calling this more often than necessary costs a string.
 	 */
-	/**
-	 * What the Orchestrator screen says it shows (`reportOrchestratorView`),
-	 * with the task read off the store: its title and what it is about,
-	 * never its questions.
-	 */
-	private orchestratorTitleView(): OrchestratorTitleView {
-		const view = this.orchestratorView;
-		if (view.kind !== "task") return view;
-		const task = this.orchestrator?.task(view.id);
-		if (task === undefined) return { kind: "board" };
-		return {
-			kind: "task",
-			subject: task.title,
-			agentIds: [...task.agents].reverse().map((one) => one.agentId),
-		};
-	}
-
-	/** What the Orchestrator screen's left pane last said it shows. */
-	private orchestratorView: OrchestratorViewWire = { kind: "board" };
-
 	private refreshWindowTitle(): void {
+		// The title is drawn on the window, which is closed with the pages: a
+		// GitHub round or an Orchestrator move still under way at the quit
+		// publishes after it (`lifecycle.ts`).
+		if (pagesClosed()) return;
 		const shell = shellWindow();
 		if (shell.window.isDestroyed()) return;
 		const snapshot = this.coordinator.snapshot();
@@ -6927,7 +7560,9 @@ export class AppController {
 			// The Editor does not say its file yet (`shellTitle.ts`).
 			editorElement: undefined,
 			orchestratorWorkspaceId: snapshot.orchestratorWorkspaceId,
-			orchestratorView: this.orchestratorTitleView(),
+			// The board's own list, in its plan order: the title is the first
+			// task at work in it (`shellTitle.ts`), so it moves as the board does.
+			orchestratorTasks: this.lastBoard?.inProgress,
 			repositories: this.lastRepositoryStatus.workspaces,
 		});
 		// Asked for on every projection; said only when it moved.
@@ -7062,11 +7697,15 @@ export class AppController {
 		// Every right area shown once has its page, kept like a terminal's
 		// view, so coming back finds its strip and toolbar where they were.
 		if (visibleSide !== undefined) this.sideShown.add(visibleSide.workspaceId);
+		// A Workspace closed (a done task's worktree among them) holds nothing.
 		for (const id of [...this.sideShown]) {
 			if (model.workspace(parseWorkspaceId(id)) === undefined) {
 				this.sideShown.delete(id);
 			}
 		}
+		for (const id of [...this.sideChromeHeight.keys()])
+			if (model.workspace(parseWorkspaceId(id)) === undefined)
+				this.sideChromeHeight.delete(id);
 		shell.syncSideViews([...this.sideShown]);
 		// The エディタ tabs on screen: the right area's, and the Orchestrator's
 		// Editor tab, its Workspace's page laid over the board's body
@@ -7090,14 +7729,6 @@ export class AppController {
 		this.followEditorPages();
 		// Each right area's page says its tab as the model has it.
 		for (const id of this.sideShown) this.browsers?.publish(id);
-		// The Agent beside the area is who comments go to: said again.
-		for (const id of this.sideShown) this.reviews?.publish(id);
-		// The レビュー tab on screen follows its folder: the Agent's edits
-		// show as it makes them (`docs/review.md`, Refreshing).
-		this.reviews?.follow(
-			new Set(visibleSide?.tab === "review" ? [visibleSide.workspaceId] : []),
-		);
-		this.reviews?.prune(new Set(model.workspaces.map((one) => one.id)));
 		this.browsers?.prune(
 			new Set(model.workspaces.map((one) => one.id)),
 			this.modelAgentIds(),
@@ -7198,8 +7829,6 @@ export class AppController {
 	 * what `Cmd+Q Cmd+T` and the on/off switch act on.
 	 */
 	private browsers: BrowserHost | undefined;
-	/** The right area's レビュー tab (`review/reviewHost.ts`). */
-	private reviews: ReviewHost | undefined;
 	/** The right area's エディタ tab (`editorHost/editorHost.ts`). */
 	private editors: EditorHost | undefined;
 	/** The Editor pages' extension hosts (`extensionHosts/hosts.ts`). */
@@ -7223,18 +7852,20 @@ export class AppController {
 		this.publishCondition(`extension-not-running:${repository}`, why);
 	}
 
-	#extensionService: ExtensionService | undefined;
+	private extensionServiceValue: ExtensionService | undefined;
 
 	/** The settings window's and `devhub --tell extensions`' view of the extensions. */
 	setExtensionService(service: ExtensionService): void {
-		this.#extensionService = service;
+		this.extensionServiceValue = service;
+		this.extensionsAwaitingValue = service.awaiting();
+		refreshMenu();
 	}
 
 	private extensionService(): ExtensionService {
-		if (this.#extensionService === undefined) {
+		if (this.extensionServiceValue === undefined) {
 			throw new Error("extensions are not loaded yet");
 		}
-		return this.#extensionService;
+		return this.extensionServiceValue;
 	}
 
 	private runningExtensions(): RunningExtensions {
@@ -7526,6 +8157,9 @@ export class AppController {
 		// every page that draws from the model — `toasts` and `tooltip` have
 		// no model at all and are painted in the Workbench's colours like
 		// everything else. See `chromeAudience` in `publishAudience.ts`.
+		// The system's appearance can change as DevHub quits; nothing is
+		// drawn once the pages are closed (`lifecycle.ts`).
+		if (pagesClosed()) return;
 		for (const contents of chromeAudience(shellWindow())) {
 			contents.send(CHANNELS.themeChanged, palette);
 		}
@@ -7782,6 +8416,23 @@ export class AppController {
 		 */
 		origin?: Electron.WebContents,
 	): void {
+		// With the pages closed (`lifecycle.ts`) there is nobody to draw a
+		// notice for: what failed is said on the log, as what it is. Once the
+		// shutdown lets go of the runtimes, that is work that was in flight on
+		// them; before (a shutdown past its deadline closes the pages without
+		// letting go of anything), it is a failure like any other.
+		if (pagesClosed()) {
+			const said = `${error.code}: ${error.detail ?? error.summary}`;
+			if (runtimesLetGo())
+				console.log(
+					`[devhub] quit: after DevHub closed its pages, not drawn: ${said}`,
+				);
+			else
+				console.error(
+					`[devhub] quit: a failure after DevHub closed its pages, not drawn: ${said}`,
+				);
+			return;
+		}
 		// A failure published before there is a page — or into a window that has
 		// gone — is in the log too. `module` is the source: it is already the
 		// wire's own answer to "which part of DevHub said this", so no raising
@@ -7882,6 +8533,11 @@ export class AppController {
 	 */
 	conditionPressed(source: string, action: string): void {
 		if (action === "retry") this.personStartedAction();
+		if (action === OPEN_EXTENSION_SETTINGS) {
+			this.conditions.set({ source });
+			openSettingsWindow("Extensions");
+			return;
+		}
 		this.tailscaleSignIns.action(source, action);
 	}
 
@@ -7932,8 +8588,13 @@ export class AppController {
 	 * comes back every time the page reloads cannot be dismissed.
 	 */
 	noteStartupFailure(error: AppErrorWire): void {
-		this.startupFailures.push(error);
+		// Noted after the page started listening: it is there to tell now.
+		if (this.noticesListened) this.publishError(error);
+		else this.startupFailures.push(error);
 	}
+
+	/** Whether the notices page has said it is listening (`noticesListening`). */
+	private noticesListened = false;
 
 	/** Every one, in order: a second failure before the page must not hide the first. */
 	private startupFailures: AppErrorWire[] = [];
@@ -8169,8 +8830,39 @@ export class AppController {
 	 * completion back in, which emits more events. The outer drain owns the
 	 * cursor and the inner call just returns.
 	 */
+	/**
+	 * `drain` once the pages are closed: the events are taken, so the cursor
+	 * stays where the coordinator is, and said — an effect not carried out, a
+	 * failure not drawn — instead of performed or published.
+	 */
+	private drainAfterPagesClosed(): void {
+		const subscription = this.coordinator.subscribeFrom(this.cursor);
+		this.cursor = subscription.cursor;
+		for (const { event } of subscription.events) {
+			if (event.kind === "effect" && event.effect.kind === "persist_state")
+				// The state was written as the effects left it before the pages
+				// closed ("write the state"): a change after that is one the quit
+				// does not keep. Said as the loss it may be, not as routine.
+				console.warn(
+					"[devhub] quit: the model moved after DevHub closed its pages; that change is not written to state.json",
+				);
+			else if (event.kind === "effect" && event.effect.kind !== "noop")
+				console.log(
+					`[devhub] quit: ${event.effect.kind} after DevHub closed its pages: not carried out`,
+				);
+			else if (event.kind === "error") this.publishError(event.error.wire);
+		}
+	}
+
 	private drain(): void {
 		if (this.draining) return;
+		// With the pages closed (`lifecycle.ts`) the model's moves are neither
+		// drawn nor carried out: the runtimes the effects would run on are being
+		// let go of, and there is no page to draw on. What moved is said.
+		if (pagesClosed()) {
+			this.drainAfterPagesClosed();
+			return;
+		}
 		this.draining = true;
 		try {
 			// One dispatch settles in a handful of rounds. A chain that does not
@@ -8230,8 +8922,9 @@ export class AppController {
 				for (const effect of effects) {
 					// Effects are performed with nobody waiting on them, so the
 					// same rule applies: a failure goes to the error surface, never
-					// to `unhandledRejection`.
-					void this.perform(effect).catch((error: unknown) => {
+					// to `unhandledRejection`. The shutdown waits a moment for
+					// those under way (`effectsEnded`).
+					const performed = this.perform(effect).catch((error: unknown) => {
 						// An effect that failed because the world did is news, and goes
 						// to the error surface. An effect that failed because DevHub's
 						// own assumption broke is not, and no amount of drawing it
@@ -8242,6 +8935,10 @@ export class AppController {
 							return;
 						}
 						this.publishError(errorWire(error, `Carrying out ${effect.kind}`));
+					});
+					this.effectsInFlight.set(performed, effect.kind);
+					void performed.finally(() => {
+						this.effectsInFlight.delete(performed);
 					});
 				}
 			}
@@ -8511,15 +9208,7 @@ export class AppController {
 			workspaceId: parseWorkspaceId(workspaceId),
 			worktree: answer === "delete" ? "remove-anyway" : "keep",
 		});
-		return this.raiseCloseConfirmation(
-			outcomeWire(
-				settled,
-				this.coordinator.readiness,
-				this.repositoryOf,
-				this.homeOf,
-				this.directOf,
-			),
-		);
+		return this.raiseCloseConfirmation(this.outcomeOf(settled));
 	}
 
 	/**
@@ -8572,13 +9261,10 @@ export class AppController {
 		// Queueing changed the Agent's `injection`, which is what the buttons read
 		// to say a message is waiting — so the page is handed the snapshot that
 		// says so, rather than finding out on the next poll.
-		return outcomeWire(
-			{ kind: "updated", snapshot: this.coordinator.model.snapshot() },
-			this.coordinator.readiness,
-			this.repositoryOf,
-			this.homeOf,
-			this.directOf,
-		);
+		return this.outcomeOf({
+			kind: "updated",
+			snapshot: this.coordinator.model.snapshot(),
+		});
 	}
 
 	/**
@@ -8654,8 +9340,12 @@ export class AppController {
 		action: ConfiguredAgentAction,
 		values: Readonly<Record<string, string>>,
 		review: boolean = action.confirm_before_send,
+		/** Said after the action's words, in the same message (`IssueAssignRequest.appendix`). */
+		appendix?: string,
 	): void {
-		const text = renderAgentAction(action, values, kind);
+		const rendered = renderAgentAction(action, values, kind);
+		const text =
+			appendix === undefined ? rendered : `${rendered}\n\n${appendix}`;
 		const injectionId = agents()?.queueInjection(
 			agentId,
 			text,
@@ -8728,6 +9418,7 @@ export class AppController {
 			action,
 			values,
 			issuePromptReview(action, how),
+			how.appendix,
 		);
 	}
 
@@ -8865,22 +9556,39 @@ export class AppController {
 			resume !== undefined,
 			configured.advisor,
 		);
-		const resolved = await resolveAgentProfile(
-			runtimeFor(location),
-			{
-				...configured,
-				args:
-					resume === undefined
-						? args
-						: withSession(
-								configured.kind,
-								args,
-								resumeArgs(configured.kind, resume),
-							),
-			},
-			[],
-			this.launchEnvironment["PATH"] ?? "",
+		const asked = {
+			...configured,
+			args:
+				resume === undefined
+					? args
+					: withSession(
+							configured.kind,
+							args,
+							resumeArgs(configured.kind, resume),
+						),
+		};
+		const runtime = runtimeFor(location);
+		// The lookup is a command on the machine: one held for a Tailscale
+		// sign-in does not answer it until the person signs in, and the Agent
+		// they opened is on screen meanwhile, saying so. Its command is looked
+		// up on the machine once it is there, by its start (`locateProfile`).
+		const race = await untilSignInStands(
+			runtime.id,
+			signInOf,
+			resolveAgentProfile(
+				runtime,
+				asked,
+				[],
+				this.launchEnvironment["PATH"] ?? "",
+			),
 		);
+		if (race.kind === "held") {
+			return {
+				kind: "resolved",
+				profile: toDomainProfile(asked, this.config.agents, chosenModel),
+			};
+		}
+		const resolved = race.value;
 		if (resolved.kind === "unavailable") {
 			return {
 				kind: "failed",
@@ -9663,13 +10371,7 @@ export class AppController {
 			if (!openBefore.has(workspaceId)) this.placeBelow(workspaceId, anchor);
 		}
 		if (withAgent === undefined) {
-			return outcomeWire(
-				opened,
-				this.coordinator.readiness,
-				this.repositoryOf,
-				this.homeOf,
-				this.directOf,
-			);
+			return this.outcomeOf(opened);
 		}
 		const settled = await this.dispatchAwaiting({
 			type: "create_agent",
@@ -9682,13 +10384,7 @@ export class AppController {
 			// saying they wanted an agent at all.
 			presentation: "full",
 		});
-		return outcomeWire(
-			settled,
-			this.coordinator.readiness,
-			this.repositoryOf,
-			this.homeOf,
-			this.directOf,
-		);
+		return this.outcomeOf(settled);
 	}
 
 	/**
@@ -10193,16 +10889,19 @@ export class AppController {
 				`${target.path} is a folder, not a file to open.`,
 			);
 		}
-		// A file of the Agent's own Workspace opens in the right area's
-		// レビュー tab beside it, its change against the base drawn; the tab's
-		// エディタで開く takes it on to the editor (`docs/review.md`).
+		// A file of the Agent's own Workspace goes first to the extension
+		// that holds file links (the Review extension, `docs/review.md`),
+		// which takes it or passes it on to the Editor.
 		if (
 			!this.isOrchestratorAgent(agentId) &&
-			workspaceRootFor(target.path, [workspace.root]) !== undefined
-		) {
-			await this.revealInReview(workspace, agentId, target.path, selection);
+			workspaceRootFor(target.path, [workspace.root]) !== undefined &&
+			(await this.extensionHosts?.offerFile(
+				workspace.id,
+				target.path,
+				selection?.line,
+			)) === true
+		)
 			return;
-		}
 		const destination = routeAgentOpen(
 			target.path,
 			machine,
@@ -10271,17 +10970,13 @@ export class AppController {
 				"This Agent runs on the API key (its Agent SDK backend), and Claude Code's terminal runs on the subscription, which is out: it can continue in the terminal once it is back on the subscription.",
 			);
 		this.raiseCloseConfirmation(
-			outcomeWire(
+			this.outcomeOf(
 				await this.dispatchSettled({
 					type: "continue_agent",
 					agentId,
 					presentation,
 					session,
 				}),
-				this.coordinator.readiness,
-				this.repositoryOf,
-				this.homeOf,
-				this.directOf,
 			),
 			agentId,
 		);
@@ -10387,64 +11082,6 @@ export class AppController {
 		// to the person's window, and the terminal that caused it is the one
 		// place they will see why it happened.
 		return `${target.path}${at(position)} is open in the workspace at ${root}, in the Editor ${this.pagesShownWhere()}: ${because(destination.reason)}`;
-	}
-
-	/**
-	 * Show a file of `workspace` in its レビュー page, beside `agentId` (the
-	 * Agent whose link it is) unless the Workspace's pages are on screen
-	 * already (`showWorkspacePage`), at the line `position` names.
-	 */
-	private async revealInReview(
-		workspace: Workspace,
-		agentId: AgentId,
-		path: string,
-		position: FileSelection | undefined,
-	): Promise<void> {
-		const reviews = this.reviews;
-		if (reviews === undefined) throw new Error("DevHub is still starting.");
-		reviews.reveal(
-			workspace.id,
-			posix.relative(workspace.root, path),
-			position?.line,
-		);
-		await this.showWorkspacePage(workspace.id, "review", {
-			focus: true,
-			asker: agentId,
-			reason: "explicit",
-		});
-		this.bringToFront();
-	}
-
-	/**
-	 * The レビュー tab's エディタで開く: the file in the Workspace's Editor,
-	 * the page beside it (`showWorkspacePage`), at `line`.
-	 */
-	private async openReviewInEditor(
-		workspaceId: WorkspaceId,
-		path: string,
-		line: number | undefined,
-	): Promise<void> {
-		this.personStartedAction();
-		const workspace = this.coordinator.model.workspace(workspaceId);
-		if (workspace === undefined)
-			throw new Error("the workspace that holds this file is no longer open");
-		const machine = runtimeIdFor(workspace.location);
-		const target = await this.checkLinked(machine, path);
-		if (!target.exists)
-			throw fileNotFound(
-				path,
-				await notThereDetail(runtimeById(machine), path, {
-					base: workspace.root,
-					roots: this.rootsOn(machine),
-				}),
-			);
-		await this.showWorkspacePage(workspaceId, "editor", { focus: true });
-		this.handToEditor(
-			workspace,
-			target,
-			line === undefined ? undefined : { line, column: 1 },
-			undefined,
-		);
 	}
 
 	/**
@@ -11622,27 +12259,22 @@ export class AppController {
 			workspaceRootFor(target.path, [routable.root]) === undefined
 		)
 			throw new Error(`${target.path} is not in ${workspace.root}`);
-		// Beside one of the Workspace's Agents, a link opens in its レビュー tab.
+		// Beside one of the Workspace's Agents, the extension that holds
+		// file links is asked first; it takes the link or passes it on to the
+		// Editor.
 		const context = this.coordinator.model.selection.context;
 		if (
 			context.kind === "agent" &&
 			!this.isOrchestratorAgent(context.agentId) &&
 			this.coordinator.model.workspaceForAgent(context.agentId)?.id ===
-				workspace.id
-		) {
-			// The extension that holds file links is asked first; it
-			// takes the link or passes it on.
-			const line = fileSelection(range)?.line;
-			if (await this.extensionHosts?.offerFile(workspace.id, target.path, line))
-				return;
-			await this.revealInReview(
-				workspace,
-				context.agentId,
+				workspace.id &&
+			(await this.extensionHosts?.offerFile(
+				workspace.id,
 				target.path,
-				fileSelection(range),
-			);
+				fileSelection(range)?.line,
+			)) === true
+		)
 			return;
-		}
 		await this.openRouted(
 			{ kind: "workspace", workspace: routable, reason: "containing" },
 			machine,
@@ -11820,7 +12452,8 @@ export class AppController {
 				errorWire(new Error(refused), "Loading the orchestrator's tasks"),
 			);
 		}
-		if (migrated !== undefined) console.log(`[devhub] ${migrated}`);
+		// A line each: what a conversion changed, and every thing it dropped.
+		for (const line of migrated ?? []) console.warn(`[devhub] tasks: ${line}`);
 		this.orchestrator = new OrchestratorService({
 			store,
 			decisions: DecisionLog.at(join(userDataPath, "devhub"), (line) => {
@@ -11853,6 +12486,40 @@ export class AppController {
 			},
 			forks: this.orchestratorForkPorts(),
 			finishTaskWork: (task) => this.finishTaskWork(task.agentIds),
+			// The person's answer to a `browser_handover`: the member's
+			// `browser ask` declined with their words.
+			declineBrowserAsk: (agentId, since, words) =>
+				this.browsers?.declineAsk(agentId, since, words) ?? false,
+			// A member stopped at a usage limit: the orchestrator resumes it
+			// through `max_running`, so its own resume is called off.
+			cancelLimitResume: (agentId) => {
+				const agent = this.coordinator.model.agent(parseAgentId(agentId));
+				if (agent === undefined || this.agentWiring === undefined) return;
+				void this.agentWiring.conversations
+					.of(agent.id)
+					.then((conversation) => conversation.cancelLimitResume())
+					.catch((error: unknown) => {
+						console.warn(
+							`[devhub] ${agentId}: its resume after the usage limit could not be called off: ${failureText(error)}`,
+						);
+					});
+			},
+			closeAgent: async (agentId) => {
+				await stopAsTheRowDoes(this.cliAgent(agentId), (intent) =>
+					this.dispatchAwaiting(intent),
+				);
+			},
+			reopenProfile: (profileId) => {
+				const purposes = this.config.orchestrator.purposes;
+				const purpose =
+					PURPOSES.find(
+						(one) =>
+							profileId !== undefined &&
+							(purposes[one] ?? []).includes(profileId),
+					) ?? "solver";
+				const pick = this.pickPurpose(purpose);
+				return pick.kind === "profile" ? pick.profile : undefined;
+			},
 			// A managed agent's permission prompt or question, answered on the board: the
 			// same command the person's answer in its conversation sends.
 			// The person's pictures with their words, kept once in the folder
@@ -11866,14 +12533,23 @@ export class AppController {
 					pictures,
 				);
 			},
+			// A closed task's and a let-go escalation's folders go with them.
+			releaseFolders: (held) => {
+				if (this.userDataPath === undefined) return;
+				const removed = releaseFolders(join(this.userDataPath, "devhub"), held);
+				if (removed.length > 0)
+					console.log(
+						`[devhub] orchestrator: let go of ${String(removed.length)} folder(s) of closed tasks and escalations: ${removed.join(", ")}`,
+					);
+			},
 			// Settled when the agent's CLI took the words, with the write's
 			// receipt (or never will).
-			deliver: (agentId, text, pictures) =>
+			deliver: (agentId, text, pictures, origin = "event") =>
 				new Promise<Taken | false>((settle) => {
 					const queued = agents()?.queueInjection(
 						parseAgentId(agentId),
 						text,
-						"event",
+						origin,
 						false,
 						false,
 						undefined,
@@ -11903,12 +12579,13 @@ export class AppController {
 				cards: this.githubItems.onDemandItems(),
 				agents: this.invariantAgents(),
 				...(() => {
-					const unread = this.githubItems.backlog();
-					return unread === undefined ? {} : { unread };
+					const due = this.githubItems.due();
+					return due === undefined ? {} : { due };
 				})(),
 			}),
 			publish: (board) => {
 				this.send(CHANNELS.orchestratorBoardChanged, board);
+				this.escalationNotifier.observe(board);
 				// What is done may have moved: closed when safe, else 要整理.
 				this.lastBoard = board;
 				this.autoCloser.observe();
@@ -12017,6 +12694,19 @@ export class AppController {
 							`[devhub] agent=${agentId}: background task ${task.id} cannot be stopped: ${task.stoppable.reason}`,
 						);
 				return stopped;
+			},
+			// The person's instruction for a member at work: its turn
+			// interrupted through its CLI's own interrupt (the Agent SDK's
+			// `interrupt()`, Codex's `turn/interrupt`); the words follow once
+			// it has ended (`OrchestratorService.#interruptFor`).
+			interruptTurn: async (agentId) => {
+				const wiring = this.agentWiring;
+				if (wiring === undefined)
+					throw new Error("DevHub's agents are not running yet");
+				const conversation = await wiring.conversations.of(
+					parseAgentId(agentId),
+				);
+				await conversation.command({ kind: "interrupt" });
 			},
 			attachmentCount: (id) => this.escalationFileCount(id),
 			// A start held for a slot, carried out by the command's own path
@@ -12365,31 +13055,49 @@ export class AppController {
 
 	/** Every agent, as the board reads it. */
 	private liveAgents(): readonly LiveAgent[] {
-		return this.roster().map((agent) => ({
-			id: agent.id,
-			name: agent.name,
-			workspaceId: agent.workspaceId,
-			workspaceLabel: agent.workspaceLabel,
-			status: agent.status,
-			stopping: agent.stopping,
-			presentation: agent.presentation,
-			managed: agent.managed,
-			kind: agent.kind,
-			...(agent.session === undefined ? {} : { session: agent.session }),
-			...(agent.queued > 0 || agent.inFlight === true ? { sending: true } : {}),
-			...(agent.maintenance ? { maintenance: true } : {}),
-			...(agent.contextKey === undefined
-				? {}
-				: { contextKey: agent.contextKey }),
-			...(agent.permission === undefined
-				? {}
-				: { permission: agent.permission }),
-			...(agent.question === undefined ? {} : { question: agent.question }),
-			...(agent.written === undefined ? {} : { written: agent.written }),
-			...(agent.silentSince === undefined
-				? {}
-				: { silentSince: agent.silentSince }),
-		}));
+		return this.roster().map((agent) => {
+			const ask = this.browsers?.askOf(agent.id);
+			return {
+				id: agent.id,
+				name: agent.name,
+				workspaceId: agent.workspaceId,
+				workspaceLabel: agent.workspaceLabel,
+				status: agent.status,
+				stopping: agent.stopping,
+				presentation: agent.presentation,
+				managed: agent.managed,
+				kind: agent.kind,
+				...(agent.session === undefined ? {} : { session: agent.session }),
+				...(agent.queued > 0 || agent.inFlight === true
+					? { sending: true }
+					: {}),
+				...(agent.maintenance ? { maintenance: true } : {}),
+				...(agent.contextKey === undefined
+					? {}
+					: { contextKey: agent.contextKey }),
+				...(agent.permission === undefined
+					? {}
+					: { permission: agent.permission }),
+				...(agent.question === undefined ? {} : { question: agent.question }),
+				...(agent.written === undefined ? {} : { written: agent.written }),
+				...(agent.silentSince === undefined
+					? {}
+					: { silentSince: agent.silentSince }),
+				...(agent.limitStop === undefined
+					? {}
+					: { limitStop: agent.limitStop }),
+				...(ask === undefined
+					? {}
+					: {
+							browserAsk: {
+								text: ask.text,
+								since: ask.since,
+								url: ask.url,
+								title: ask.title,
+							},
+						}),
+			};
+		});
 	}
 
 	/**
@@ -12602,6 +13310,10 @@ export class AppController {
 				if (stopped?.at !== undefined && agent.profile.kind === provider)
 					limitStops.push(stopped.at);
 			}
+		// The orchestrator's members stopped at a limit, whose own resume it
+		// called off: stopped until their reset just the same.
+		for (const wait of this.orchestrator?.usageWaits() ?? [])
+			if (wait.cli === provider) limitStops.push(wait.until);
 		return purposeUsability(
 			{
 				provider,
@@ -12853,6 +13565,8 @@ export class AppController {
 		machine?: string | undefined,
 		as?: string | undefined,
 		context?: string | undefined,
+		/** The asking command went away (`ControlHandlers.tell`). */
+		gone?: AbortSignal,
 	): Promise<TellAnswer> {
 		const service = new TellService(
 			this.tellPorts(),
@@ -12860,7 +13574,10 @@ export class AppController {
 			this.tellMemory,
 		);
 		return Promise.resolve().then(() =>
-			service.run(command, tellCaller(origin, machine, as, context)),
+			service.run(command, {
+				...tellCaller(origin, machine, as, context),
+				...(gone === undefined ? {} : { gone }),
+			}),
 		);
 	}
 
@@ -13059,12 +13776,20 @@ export class AppController {
 						...(report.agentId === undefined
 							? {}
 							: { agentId: report.agentId }),
+						...(report.contact === undefined
+							? {}
+							: { contact: report.contact }),
 						...(report.raisedBy === undefined
 							? {}
 							: { raisedBy: report.raisedBy }),
 					});
 					return done.closed !== undefined
-						? { closed: o.taskWire(done.closed) }
+						? {
+								closed: o.taskWire(done.closed),
+								...(done.unconfirmed === undefined
+									? {}
+									: { unconfirmed: done.unconfirmed }),
+							}
 						: { escalation: escalationWire(done.escalation) };
 				},
 				dropTask: (id, mainLeader) => orchestrator().dropTask(id, mainLeader),
@@ -13128,11 +13853,7 @@ export class AppController {
 							: this.withEscalationFiles(
 									changes.markdown,
 									o.nextEscalationId(),
-									[
-										...(old.taskId === undefined
-											? []
-											: (o.task(old.taskId)?.agents ?? [])),
-									]
+									[...(o.task(old.taskId)?.agents ?? [])]
 										.reverse()
 										.map((one) => one.agentId),
 								);
@@ -13289,35 +14010,15 @@ export class AppController {
 						template: action.template,
 					})),
 			openWorkspace: async (path, machine, worktree, opener, folderName) => {
-				const place: WorkspacePlaceWire = machine.startsWith("ssh:")
-					? { kind: "ssh", host: machine.slice("ssh:".length), path }
-					: { kind: "local", path };
-				let target = place;
-				if (worktree !== undefined) {
-					// A folder named by the caller (`--worktree-name`, required from
-					// the orchestrator's side) is taken exactly, whatever the branch
-					// says. Otherwise a branch that names an Issue is that Issue's
-					// work, in its folder; one that names none is work with no Issue
-					// yet (the investigation an Issue is written from), in a folder
-					// named for the branch — the picker's New Branch row, made the
-					// same way.
-					const number =
-						folderName === undefined
-							? issueNumberFromBranch(worktree)
-							: undefined;
-					target = {
-						...place,
-						path: await ensureWorktree(
-							await this.gitCommand(runtimeFor(workspaceLocation(place))),
-							place.path,
-							number === undefined
-								? { kind: "branch", create: true }
-								: { kind: "issue", number },
-							worktree,
-							folderName === undefined ? {} : { folderName },
-						),
-					};
-				}
+				// git for the worktree runs on the folder's machine (an SSH
+				// Workspace's host), as every other git of it does.
+				const target = await placeToOpen(
+					path,
+					machine,
+					worktree,
+					folderName,
+					(place) => this.gitCommand(runtimeFor(workspaceLocation(place))),
+				);
 				// `devhub --tell workspace open`: nothing selected, shown or
 				// focused. Under the Orchestrator row (managed) when the
 				// orchestrator's side asked; else the person's — from their shell
@@ -13327,6 +14028,19 @@ export class AppController {
 					requestedLocation(target),
 					"automatic",
 					openerOf(opener === "orchestrator" ? true : undefined),
+				);
+			},
+			checkoutOf: (workspaceId) => {
+				const workspace = this.coordinator.model.workspace(
+					parseWorkspaceId(workspaceId),
+				);
+				if (workspace === undefined)
+					return Promise.resolve({
+						kind: "unknown",
+						reason: `no workspace ${workspaceId} is open`,
+					});
+				return checkoutAt(workspace.root, () =>
+					this.gitCommand(runtimeFor(workspace.location)),
 				);
 			},
 			createAgent: (
@@ -13378,6 +14092,8 @@ export class AppController {
 			// exhausted, the first named (the start says why it fails).
 			orchestratorAgentProfile: () => this.profileForPurpose(DEFAULT_PURPOSE),
 			orchestratorPurposeProfile: (purpose) => this.profileForPurpose(purpose),
+			planFirst: (profile) =>
+				planFirstProfile(this.config.orchestrator, profile),
 			manageAgent: async (agentId) => {
 				await this.dispatchAwaiting({
 					type: "set_agent_managed",
@@ -13545,21 +14261,14 @@ export class AppController {
 			tokens: (query) =>
 				this.tokenReport(query, { remote: "now", deadlineMs: 20_000 }),
 			notify: (text) => {
-				const { Notification } = electron;
-				if (!Notification.isSupported())
+				if (!electron.Notification.isSupported())
 					throw new Error("this Mac does not show notifications.");
-				const notification = new Notification({ title: "DevHub", body: text });
-				this.liveNotifications.add(notification);
-				const done = (): void => {
-					this.liveNotifications.delete(notification);
-				};
-				notification.on("click", () => {
-					done();
-					this.bringToFront();
-				});
-				notification.on("close", done);
-				notification.on("failed", done);
-				notification.show();
+				this.showNotification(
+					{ title: "DevHub", body: text },
+					"message",
+					undefined,
+					() => undefined,
+				);
 			},
 			agentTerminal: async (agentId) => {
 				const model = this.coordinator.model;
@@ -13906,11 +14615,13 @@ export class AppController {
 			const repository = this.lastRepositoryStatus.workspaces.find(
 				(entry) => entry.workspaceId === workspace.id,
 			);
-			const number =
+			const named =
 				repository?.branch === undefined
 					? undefined
-					: issueNumberFromBranch(repository.branch);
-			const issueRepository = repository?.issueRepository;
+					: issueFromBranch(repository.branch);
+			// A tracker's Issue is numbered where the branch says; a bare number
+			// where the checkout numbers its Issues.
+			const issueRepository = named?.in ?? repository?.issueRepository;
 			return {
 				id: workspace.id,
 				name: workspace.label,
@@ -13931,9 +14642,9 @@ export class AppController {
 						: undefined,
 				repositoryUrl: repository?.repositoryUrl,
 				issue:
-					number === undefined || issueRepository === undefined
+					named === undefined || issueRepository === undefined
 						? undefined
-						: `https://github.com/${issueRepository.owner}/${issueRepository.repository}/issues/${String(number)}`,
+						: `https://github.com/${issueRepository.owner}/${issueRepository.repository}/issues/${String(named.number)}`,
 				// The row tooltip's facts, from the same projection it draws.
 				review: tellReview(
 					repository,
@@ -14099,6 +14810,9 @@ export class AppController {
 						? {}
 						: { managed: request.managed }),
 					...(request.model === undefined ? {} : { model: request.model }),
+					...(request.appendix === undefined
+						? {}
+						: { appendix: request.appendix }),
 				},
 			);
 			return this.coordinator.model.workspaces
@@ -14404,6 +15118,15 @@ export class AppController {
 	}
 
 	private async dispatchFromPage(wire: AppIntentWire): Promise<AppOutcomeWire> {
+		if (wire.type === "retry_agent_start" || wire.type === "open_agent_sign_in")
+			return this.answerAgentSignIn(wire.type, wire.agentId as AgentId);
+		// Not awaited: the sheet stands until the person answers it.
+		if (wire.type === "open_notification_history") {
+			void this.openNotificationHistory().catch((error: unknown) => {
+				this.publishError(errorWire(error, "The notification history"));
+			});
+			return { kind: "noop", snapshot: this.snapshot() };
+		}
 		let intent: UserIntent;
 		try {
 			intent = intentFromWire(wire);
@@ -14446,12 +15169,62 @@ export class AppController {
 		// Selecting the Editor activity is the moment its view has to exist. It is
 		// done here rather than in the model because a view is an effect on the
 		// window, and the model does not have windows.
-		return outcomeWire(
-			settled,
-			this.coordinator.readiness,
-			this.repositoryOf,
-			this.homeOf,
-			this.directOf,
+		return this.outcomeOf(settled);
+	}
+
+	/**
+	 * The buttons on the pane of an Agent whose machine is held for a
+	 * Tailscale sign-in, or whose start failed there (`AgentFailure`): main's
+	 * to answer, because the link a sign-in opens is read from the machine
+	 * that holds it, never taken from the page, and a start is main's own.
+	 *
+	 * Retry is the person's: it signs in again where the last sign-in did not
+	 * finish, starts again an Agent whose start failed, and asks the machine
+	 * again — and the round it ends with puts on the pane what stands now, the
+	 * same sign-in with its current link while it still waits.
+	 */
+	private async answerAgentSignIn(
+		action: "retry_agent_start" | "open_agent_sign_in",
+		agentId: AgentId,
+	): Promise<AppOutcomeWire> {
+		const workspace = this.coordinator.model.workspaceForAgent(agentId);
+		if (workspace === undefined)
+			throw namedFailure(new Error(`There is no Agent ${agentId} open.`));
+		const machine = this.machineOf(workspace.id);
+		if (machine === undefined)
+			throw namedFailure(
+				new Error(`${agentId}'s Workspace is on no machine DevHub knows.`),
+			);
+		const runtime = runtimeById(machine);
+		const held = runtime instanceof SshRuntime ? runtime : undefined;
+		if (action === "open_agent_sign_in") {
+			const url = held === undefined ? undefined : signInPageToOpen(held);
+			if (url === undefined) {
+				console.warn(
+					`[devhub] the Tailscale sign-in page of ${machine} was asked for from ${agentId}'s pane, and there is none waiting`,
+				);
+			} else {
+				await this.openLink(url, undefined, { workspaceId: workspace.id });
+			}
+		} else {
+			if (held?.tailscaleSignIn()?.kind === "failed") {
+				// Not awaited: it waits on the person signing in, which the
+				// pane says meanwhile.
+				held.retryTailscaleSignIn().catch((failure: unknown) => {
+					this.machineConditions.pressFailed(
+						machine,
+						`DevHub is not getting an answer from ${machine}. ` +
+							namedFailure(failure, "Retry").wire.summary,
+					);
+				});
+			}
+			this.agentWiring?.retryStart(agentId);
+		}
+		// `outcomeOf`, as every outcome a page is handed: a bare model outcome
+		// would take each Agent's billing and account off the page until the
+		// next push.
+		return this.outcomeOf(
+			await this.dispatchAwaiting({ type: "reconcile_agent", agentId }),
 		);
 	}
 
@@ -14672,13 +15445,7 @@ export class AppController {
 				value: `https://github.com/${item.owner}/${item.repository}/${item.kind === "pull" ? "pull" : "issues"}/${String(item.number)}`,
 			});
 		this.queueIssuePrompt(agentsBefore, item, request.actionId, how);
-		return outcomeWire(
-			settled,
-			this.coordinator.readiness,
-			this.repositoryOf,
-			this.homeOf,
-			this.directOf,
-		);
+		return this.outcomeOf(settled);
 	}
 
 	/**
@@ -14786,9 +15553,10 @@ export class AppController {
 		cancel?: CancellationToken,
 	): Promise<string | undefined> {
 		const branches = await listBranches(git, directory, cancel);
-		return branches.find(
-			(branch) => issueNumberFromBranch(branch) === item.number,
-		);
+		// The flow works in a clone of the item's own repository, so a bare
+		// number is the item's, and a branch naming another repository's Issue
+		// of the same number (a tracker's) is not.
+		return branches.find((branch) => branchNamesIssue(branch, item, item));
 	}
 
 	/** The same three git questions, whichever kind the branch came from. */
@@ -14823,7 +15591,6 @@ export class AppController {
 		const handle = ipc.handle;
 		const receive = ipc.on;
 		this.browsers?.install(handle as never, receive as never);
-		this.reviews?.install(handle as never);
 		this.editors?.install(handle as never, receive as never);
 		if (this.extensionHosts !== undefined) {
 			installExtensionHostIpc(
@@ -14858,13 +15625,7 @@ export class AppController {
 			// Back or Forward with a lightbox open closes the lightbox, and
 			// nothing under it moves (`closeLightboxInstead`).
 			if (intent.type === "navigate_history" && this.closeLightboxInstead())
-				return outcomeWire(
-					{ kind: "noop", snapshot: this.coordinator.snapshot() },
-					this.coordinator.readiness,
-					this.repositoryOf,
-					this.homeOf,
-					this.directOf,
-				);
+				return { kind: "noop", snapshot: this.snapshot() };
 			this.personStartedAction();
 			// An answer to a question — Go to's row, above all — is a move the
 			// person made from the keyboard, and it lands where a chord's does:
@@ -14875,17 +15636,16 @@ export class AppController {
 			}
 			return this.dispatchFromPage(intent);
 		});
-		handle(
-			CHANNELS.replay,
-			(_event, cursor: number): ReplayWire =>
-				replayWire(
-					this.coordinator.replayFrom(cursor),
-					this.coordinator.readiness,
-					this.repositoryOf,
-					this.homeOf,
-					this.directOf,
-				),
-		);
+		handle(CHANNELS.replay, (_event, cursor: number): ReplayWire => {
+			const replay = replayWire(
+				this.coordinator.replayFrom(cursor),
+				this.coordinator.readiness,
+				this.repositoryOf,
+				this.homeOf,
+				this.directOf,
+			);
+			return { ...replay, snapshot: this.projected(replay.snapshot) };
+		});
 
 		handle(CHANNELS.chooseWorkspaceFolder, () => this.pickFolder());
 		handle(CHANNELS.startWorkspacePicker, (_event, query: string) => {
@@ -15357,14 +16117,6 @@ export class AppController {
 				throw namedFailure(error);
 			}
 		});
-		// What the Orchestrator screen shows, for the window's title — by id
-		// and path only; the title is composed here (`shellTitle.ts`).
-		receive(CHANNELS.reportOrchestratorView, (_event, view: unknown) => {
-			const parsed = orchestratorViewWire(view);
-			if (parsed === undefined) return;
-			this.orchestratorView = parsed;
-			this.refreshWindowTitle();
-		});
 		handle(CHANNELS.routeOrchestratorFork, (_event, key: unknown) => {
 			if (typeof key !== "string" || !/^fork-\d+$/u.test(key))
 				throw namedFailure(new Error("a fork is named fork-N"));
@@ -15405,6 +16157,22 @@ export class AppController {
 						new Error("a pin names a task by its number, and on or off"),
 					);
 				this.requireOrchestrator().setPinned(task as number, pinned);
+			},
+		);
+		handle(
+			CHANNELS.runTaskCommand,
+			async (_event, task: unknown, repository: unknown, id: unknown) => {
+				if (
+					!Number.isSafeInteger(task) ||
+					typeof repository !== "string" ||
+					typeof id !== "string"
+				)
+					throw namedFailure(
+						new Error(
+							"a task entry names its task by number, its extension and its id",
+						),
+					);
+				await this.runTaskCommand(task as number, repository, id);
 			},
 		);
 		handle(CHANNELS.restartOrchestrator, async (_event, clean: unknown) => {
@@ -15558,13 +16326,10 @@ export class AppController {
 							"That message is no longer queued — the agent it was for has ended.",
 						);
 					}
-					return outcomeWire(
-						{ kind: "updated", snapshot: this.coordinator.model.snapshot() },
-						this.coordinator.readiness,
-						this.repositoryOf,
-						this.homeOf,
-						this.directOf,
-					);
+					return this.outcomeOf({
+						kind: "updated",
+						snapshot: this.coordinator.model.snapshot(),
+					});
 				} catch (error: unknown) {
 					throw namedFailure(error);
 				}
@@ -15577,13 +16342,10 @@ export class AppController {
 					agents()?.cancelInjection(parseAgentId(agentId), injectionId);
 					// Cancelling something already gone is not a failure: the sheet is
 					// being closed and closing it is what the person asked for.
-					return outcomeWire(
-						{ kind: "updated", snapshot: this.coordinator.model.snapshot() },
-						this.coordinator.readiness,
-						this.repositoryOf,
-						this.homeOf,
-						this.directOf,
-					);
+					return this.outcomeOf({
+						kind: "updated",
+						snapshot: this.coordinator.model.snapshot(),
+					});
 				} catch (error: unknown) {
 					throw namedFailure(error);
 				}
@@ -15665,6 +16427,27 @@ export class AppController {
 		handle(CHANNELS.saveSlideImages, (_event, request: unknown) =>
 			saveSlideImages(slideExport, request),
 		);
+		// Where the title bar's bell is: the one geometric fact the window's
+		// own page has that main has not, kept so the notification history
+		// points at the bell however it was opened (`openNotificationHistory`).
+		handle(CHANNELS.reportBellArea, (event, area: unknown) => {
+			if (event.sender !== shellWindow().window.webContents)
+				throw new Error("Only the window's own page draws the bell.");
+			const anchor = popoverAnchorOf(area);
+			this.bellArea = anchor;
+			// The history standing follows the bell: opening it marks every
+			// entry seen, so the bell's count goes and the bell moves under
+			// the popover's arrow.
+			const picker = shellWindow().picker;
+			for (const modal of picker.openModals()) {
+				if (modal.request.kind !== "notification-history") continue;
+				const { anchor: _was, ...rest } = modal.request;
+				picker.updateModal(modal.id, {
+					...rest,
+					...(anchor === undefined ? {} : { anchor }),
+				});
+			}
+		});
 		handle(CHANNELS.popupOpen, (event, open: boolean) => {
 			const page = shellWindow().popupPageOf(event.sender);
 			if (open) this.popupPages.add(page);
@@ -15836,6 +16619,7 @@ export class AppController {
 		// anywhere to say what went wrong before it existed. See
 		// `noteStartupFailure`.
 		receive(CHANNELS.noticesListening, () => {
+			this.noticesListened = true;
 			this.publishNoticeSettings();
 			this.conditions.replay();
 			const pending = this.startupFailures;
@@ -15903,6 +16687,8 @@ interface IssuePromptHow {
 	readonly managed?: true;
 	/** `issue assign --model`: the model over the profile's own (`agentModel.ts`). */
 	readonly model?: string;
+	/** Said after the action's words: a plan-first member's notice. */
+	readonly appendix?: string;
 }
 
 let current: AppController | undefined;
@@ -15983,6 +16769,14 @@ export async function createAppController(
 			toolInstallDirectory(devhubProduct().serverDataFolderName, "devhub"),
 			join(APP_ROOT, "out", "cli"),
 		),
+		// The ssh every SSH Workspace runs: the app's own OpenSSH, at the
+		// version this build pins. A build that pins none is refused at the
+		// first ssh, saying so (`sshClient.ts`).
+		ssh: {
+			path: bundledSshPath(),
+			version: devhubProduct().opensshVersion ?? "",
+			build: bundledToolsRelease(),
+		},
 	});
 
 	const config = settings.config;

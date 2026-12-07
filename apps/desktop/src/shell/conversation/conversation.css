@@ -4367,9 +4367,13 @@ button.conversation-background-line:hover {
   gap: 2px;
 }
 
+/* In a narrow pane a setting gives way to the send button rather than run
+   under it: its value is cut with an ellipsis (the tooltip says it whole). */
 .conversation-setting {
   position: relative;
   display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* The closed picker, and a setting with nothing to choose from, alike: one
@@ -4377,6 +4381,8 @@ button.conversation-background-line:hover {
    the note and the arrow sit on the line the label does. */
 .conversation-setting-face {
   display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
   align-items: center;
   padding: 2px var(--space-2);
   border: 0;
@@ -4390,6 +4396,7 @@ button.conversation-background-line:hover {
 }
 
 .conversation-setting-value {
+  min-width: 0;
   overflow: hidden;
   max-width: 14em;
   color: var(--secondary);

@@ -3,6 +3,9 @@ import {
   migrateOldFiles,
   migrateTasksV1,
   migrateTasksV5,
+  GUESSED_SATISFIER_NOTE,
+  readTasksFile,
+  withPriorities,
 } from "./taskMigration.js";
 import { isOpen, type Escalation } from "./escalations.js";
 import {
@@ -241,7 +244,7 @@ const OLD = {
 };
 
 describe("the conversion from before tasks", () => {
-  const file = migrateOldFiles(OLD, 1_000);
+  const { file, said } = migrateOldFiles(OLD, 1_000);
   const byTitle = (title: string) =>
     file.tasks.find((one) => one.title === title)!;
   const status = (title: string) =>
@@ -277,7 +280,6 @@ describe("the conversion from before tasks", () => {
         by: { kind: "clock" },
         note: "Bob から Slack で返事が来たら",
         createdAt: expect.any(Number) as number,
-        migrated: true,
       },
     ]);
     expect(file.edges).toEqual([{ from: "g1", to: `t${String(release.id)}` }]);
@@ -288,11 +290,15 @@ describe("the conversion from before tasks", () => {
     // Its rank is dropped: its priority is the fresh one by id.
     const ranked = byTitle("決済のタイムアウトを延ばす修正をマージしてよいか");
     expect(ranked).not.toHaveProperty("priorityNote");
-    // Its pull request alone, with no Issue: held off the task until GitHub
-    // says the Issue it closes (`linkChecks`); its label dropped, and said.
+    // Its pull request alone, with no Issue: which Issue it closes needs
+    // GitHub, so it is dropped (the task starts with none), and said; its
+    // label dropped, and said.
     expect(ranked).toMatchObject({ pulls: [] });
     expect(ranked).not.toHaveProperty("issue");
-    expect(file.linkChecks).toContainEqual({ task: ranked!.id, pulls: [PR] });
+    expect(file).not.toHaveProperty("linkChecks");
+    expect(said).toContain(
+      `%${String(ranked!.id)}'s pull request ${PR} was dropped: the task has no Issue, and which Issue the pull request closes cannot be read without GitHub; the task starts with no pull requests.`,
+    );
     expect(
       (file.standings ?? [])
         .filter((one) => one.kind === "links_changed")
@@ -344,10 +350,9 @@ describe("the conversion from before tasks", () => {
       pulls: [],
       agents: [{ agentId: "d4e5f6a7-0000", sessions: ["s-7"] }],
     });
-    expect(file.linkChecks).toContainEqual({
-      task: byTitle("acme/web#7")!.id,
-      pulls: ["https://github.com/acme/web/pull/7"],
-    });
+    expect(said).toContain(
+      `%${String(byTitle("acme/web#7")!.id)}'s pull request https://github.com/acme/web/pull/7 was dropped: the task has no Issue, and which Issue the pull request closes cannot be read without GitHub; the task starts with no pull requests.`,
+    );
     const open = file.tasks.filter((one) => one.done === undefined);
     const bound = open.flatMap((one) =>
       one.agents.map((agent) => agent.agentId),
@@ -404,7 +409,7 @@ describe("the conversion from before tasks", () => {
         memos: "nonsense",
       },
       1_000,
-    );
+    ).file;
     expect(partial.tasks.map((one) => one.title)).toEqual([
       "ログイン 500 の直し方",
     ]);
@@ -512,11 +517,13 @@ describe("version 1 to 2: waits become the plan", () => {
       // The open task that links the item drives it.
       by: { kind: "task", task: 1 },
       note: "#9 が閉じて checks が通ったら",
-      migrated: true,
     });
+    expect(file.gates[0]).not.toHaveProperty("migrated");
+    // A party satisfier is a guess, and its note says so.
     expect(file.gates[1]).toMatchObject({
       conditions: [{ kind: "external", what: "Slack で Bob から" }],
       by: { kind: "party", name: "unknown" },
+      note: `Slack で Bob から ${GUESSED_SATISFIER_NOTE}`,
     });
   });
 
@@ -838,14 +845,204 @@ describe("version 5 to 6: the answers are facts, the reader reads only what is k
     );
     // The current version reads only what is kept: the same file as it
     // was refuses. (Version 6 itself is converted first, on load.)
-    expect(() => tasksFromJson({ ...file, version: 7 })).toThrow(
+    expect(() => tasksFromJson({ ...file, version: 8 })).toThrow(
       /gate 1 of the tasks file does not read/u,
     );
     expect(() =>
-      tasksFromJson({ ...v5(), version: 7, edges: [{ from: "t7", to: "t1" }] }),
+      tasksFromJson({ ...v5(), version: 8, edges: [{ from: "t7", to: "t1" }] }),
     ).toThrow(/an edge of the tasks file names a node that is not there/u);
     expect(() => tasksFromJson({ ...file, version: 6 })).toThrow(
       /the tasks file is version 6/u,
     );
+  });
+});
+
+describe("a version-5 file's run-queue list, as priorities (`withPriorities`)", () => {
+  const open = (id: number, priority?: number) => ({
+    id,
+    ...(priority === undefined ? {} : { priority }),
+  });
+
+  it("gives the open tasks without one a value in the old order, below the rest", () => {
+    const given = withPriorities(
+      [
+        open(1),
+        open(2),
+        open(3, 0),
+        open(4),
+        { id: 5, done: {} as unknown },
+      ] as {
+        id: number;
+        priority?: number;
+        done?: unknown;
+      }[],
+      [4, 1],
+    );
+    expect(given.map((one) => one.priority)).toEqual([
+      -2,
+      -3,
+      0,
+      -1,
+      undefined,
+    ]);
+  });
+});
+
+describe("what only a conversion or an older build wrote, at every version (`readTasksFile`)", () => {
+  const PR = "https://github.com/acme/app/pull/9";
+  const ISSUE = "https://github.com/acme/app/issues/3";
+  const task = (id: number, more: Record<string, unknown> = {}) => ({
+    id,
+    title: `T${String(id)}`,
+    rev: 1,
+    premiseRev: 1,
+    pulls: [],
+    agents: [],
+    createdAt: 1,
+    updatedAt: 1,
+    ...more,
+  });
+  /** A version 5 file: an open task with no Issue, a done one, one with an Issue. */
+  const v5 = () => ({
+    version: 5,
+    nextTask: 4,
+    nextEscalation: 1,
+    tasks: [
+      task(1, { lastReview: { at: 1 }, queuedStart: 2 }),
+      task(2, { done: { at: 5 } }),
+      task(3, { issue: ISSUE, pulls: [PR], lastNeedsHandling: 3 }),
+    ],
+    escalations: [],
+    gates: [],
+    nextGate: 1,
+    edges: [],
+  });
+  const leftovers = {
+    linkChecks: [
+      { task: 1, pulls: [PR] },
+      { task: 2, pulls: [PR] },
+      { task: 3, pulls: [PR] },
+    ],
+    gates: [
+      {
+        id: 1,
+        conditions: [{ kind: "external", what: "Bob から" }],
+        by: { kind: "party", name: "unknown" },
+        note: "Slack で",
+        createdAt: 1,
+        migrated: true,
+        checkEveryMs: 60_000,
+      },
+      {
+        id: 2,
+        conditions: [{ kind: "time", at: 5_000 }],
+        by: { kind: "clock" },
+        createdAt: 1,
+        migrated: true,
+      },
+    ],
+    nextGate: 3,
+    // Both hold the open task without an Issue, so every version keeps them.
+    edges: [
+      { from: "g1", to: "t1" },
+      { from: "g2", to: "t1" },
+    ],
+  };
+  const leftoverLines = [
+    `%1's pull request ${PR}, waiting on a link check, was dropped: the task has no Issue, and which Issue the pull request closes is no longer read from GitHub for a conversion; the task starts with no pull requests.`,
+    `%2's pull request ${PR}, waiting on a link check, was dropped: the task is done; the task starts with no pull requests.`,
+    "%3's link check was dropped: its pull requests stay under its Issue and are settled against GitHub by the pull-request sync.",
+    "%1's lastReview (the retired 完了 review) was dropped: nothing reads it now.",
+    "%1's queuedStart (the retired run queue's start) was dropped: nothing reads it now.",
+    "%3's lastNeedsHandling (the retired reminder's last reading) was dropped: nothing reads it now.",
+    "gate=1's own check cadence (checkEveryMs 60000) was dropped: every gate is checked on one cadence now.",
+    `gate=1's mark "made from a wait" was dropped: its note says the satisfier was a guess now.`,
+    `gate=2's mark "made from a wait" was dropped: its satisfier (not a party) was not a guess.`,
+  ];
+  const notice =
+    "- %1「T1」: PR acme/app#9 を外した: PR が閉じる Issue は変換のために GitHub から読まなくなった。このタスクは Issue なし";
+
+  /** A file of `version`, from version 5's, with every leftover on it. */
+  const fileAt = (version: 5 | 6 | 7 | 8): Record<string, unknown> => {
+    if (version === 5) return { ...v5(), ...leftovers };
+    const current = migrateTasksV5(v5(), 0).file;
+    const plain = JSON.parse(JSON.stringify(current)) as Record<
+      string,
+      unknown
+    >;
+    const tasks = (plain["tasks"] as Record<string, unknown>[]).map((one) =>
+      one["id"] === 1
+        ? { ...one, lastReview: { at: 1 }, queuedStart: 2 }
+        : one["id"] === 3
+          ? { ...one, lastNeedsHandling: 3 }
+          : one,
+    );
+    return { ...plain, tasks, ...leftovers, version };
+  };
+
+  for (const version of [5, 6, 7, 8] as const) {
+    it(`version ${String(version)}: drops each with a line, tells the main leader, and notes the guessed satisfier`, () => {
+      const { file, said, aside } = readTasksFile(
+        fileAt(version),
+        "/d/tasks.json",
+        99,
+      );
+      expect(file.version).toBe(TASKS_FILE_VERSION);
+      expect(said.slice(0, leftoverLines.length)).toEqual(leftoverLines);
+      expect(aside).toBe(`/d/tasks.json.v${String(version)}.migrated`);
+      expect(file).not.toHaveProperty("linkChecks");
+      for (const one of file.tasks) {
+        expect(one).not.toHaveProperty("lastReview");
+        expect(one).not.toHaveProperty("queuedStart");
+        expect(one).not.toHaveProperty("lastNeedsHandling");
+      }
+      expect(file.tasks.find((one) => one.id === 3)).toMatchObject({
+        issue: ISSUE,
+        pulls: [PR],
+      });
+      expect(
+        (file.standings ?? []).filter((row) => row.kind === "links_changed"),
+      ).toEqual([
+        expect.objectContaining({ subject: "devhub", text: notice, at: 99 }),
+      ]);
+      expect(file.gates[0]).toMatchObject({
+        id: 1,
+        note: `Slack で ${GUESSED_SATISFIER_NOTE}`,
+      });
+      expect(file.gates[0]).not.toHaveProperty("checkEveryMs");
+      expect(file.gates[1]).not.toHaveProperty("note");
+      for (const gate of file.gates)
+        expect(gate).not.toHaveProperty("migrated");
+    });
+  }
+
+  it("this version: an empty list of link checks is said too, and the file as read is copied aside", () => {
+    const plain = JSON.parse(
+      JSON.stringify(migrateTasksV5(v5(), 0).file),
+    ) as Record<string, unknown>;
+    const { said, aside } = readTasksFile(
+      { ...plain, version: TASKS_FILE_VERSION, linkChecks: [] },
+      "/d/tasks.json",
+      99,
+    );
+    expect(said).toEqual([
+      "an empty list of link checks (linkChecks) was dropped: nothing waits on GitHub apart from the pull-request sync.",
+    ]);
+    expect(aside).toBe(`/d/tasks.json.v${String(TASKS_FILE_VERSION)}.migrated`);
+    // Without any, nothing is said and nothing is copied aside.
+    expect(
+      readTasksFile(
+        { ...plain, version: TASKS_FILE_VERSION },
+        "/d/tasks.json",
+        99,
+      ),
+    ).toMatchObject({ said: [] });
+    expect(
+      readTasksFile(
+        { ...plain, version: TASKS_FILE_VERSION },
+        "/d/tasks.json",
+        99,
+      ),
+    ).not.toHaveProperty("aside");
   });
 });

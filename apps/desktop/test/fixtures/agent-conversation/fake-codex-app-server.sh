@@ -17,7 +17,24 @@
 # nothing, as a lock file nobody has locked holds nothing.
 #
 # A thread/start opens $FAKE_CODEX_NEW_THREAD.
+#
+# Its argv is read as Codex reads it: the first word that is neither an
+# option nor the value of one taking a value is the subcommand, and anything
+# but `app-server` (`resume <thread>`, a prompt) is Codex's terminal UI, which
+# on a stdin that is not a terminal says so and exits 1, as Codex 0.166 does.
 set -u
+while [ $# -gt 0 ]; do
+  case $1 in
+    -c|--config|-m|--model|-p|--profile|-s|--sandbox|-a|--ask-for-approval|-C|--cd) shift 2 ;;
+    -*) shift ;;
+    *) break ;;
+  esac
+done
+if [ "${1-}" != app-server ]; then
+  [ -t 0 ] || { echo "Error: stdin is not a terminal" >&2; exit 1; }
+  echo "fake-codex-app-server: no terminal UI here (argv: $*)" >&2
+  exit 1
+fi
 locks=${FAKE_CODEX_LOCKS:?fake-codex-app-server: FAKE_CODEX_LOCKS is not set}
 handshake=${FAKE_CODEX_HANDSHAKE:?fake-codex-app-server: FAKE_CODEX_HANDSHAKE is not set}
 main=00000000-0000-7000-8000-00000000000a

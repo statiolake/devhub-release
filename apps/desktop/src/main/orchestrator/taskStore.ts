@@ -11,19 +11,17 @@
  * this one moves it aside (`.corrupt`) and says so.
  *
  * **From before tasks.** When there is no tasks file yet, the files of the
- * escalation-only design beside it (`escalations.json`, the work records,
- * memos and requests) are converted once (`model/taskMigration.ts`), the
- * new file written, and the old ones moved aside as `<name>.migrated` (the
- * priorities' file too, unread: tasks have no priority).
+ * escalation-only design beside it are converted once by the loader
+ * (`convertOldFiles` in `model/taskMigration.ts`, through this store's I/O),
+ * the new file written, and the old ones moved aside as `<name>.migrated`.
  *
- * **From versions 1 to 6.** A file of the design before the plan (a
- * stored status, waits with `--until`: `migrateTasksV1`), before the
- * ledger (a task's notices and events: `migrateTasksV2`), … before the
- * answers for the leader were facts (`migrateTasksV5`), or before one
- * store of escalations (`migrateTasksV6`) is converted once
- * on load to the current version, each step on what the one before made;
- * the reader reads the current version alone. The file as read is copied
- * aside (`orchestrator-tasks.json.v1.migrated`, … `.v6.migrated`) first, then the
+ * **From versions 1 to 7.** A file of an older version is converted once
+ * on load to the current version by the loader (`readTasksFile` in
+ * `model/taskMigration.ts`, which holds every version and every step);
+ * this store reads what it returns and knows no other version. What the
+ * loader cannot re-read without GitHub starts empty, each thing dropped a
+ * line of the log of its own. The file as read is copied
+ * aside (`orchestrator-tasks.json.v1.migrated`, … `.v7.migrated`) first, then the
  * converted one written; a write that fails leaves the old version where
  * it was until the store's next write (which copies it aside first), and
  * the next start converts it again if there was none.
@@ -49,7 +47,12 @@ import { itemLinkKey } from "./invariant.js";
 import {
 	EscalationError,
 	closedAt,
+	isDraft,
+	isPending,
+	requireEscalationTask,
 	standsFor,
+	TASK_CLOSED_NOTE,
+	withdrawEscalation,
 	type EscalationCondition,
 	type Escalation,
 	type EscalationAnsweredBy,
@@ -62,20 +65,15 @@ import {
 	completeTask,
 	createTask,
 	editTask,
-	checkIssueUrl,
 	linkPull,
-	substantive,
 	syncPulls,
-	type LinkCheck,
 	observedAgent,
 	recordTakes,
 	taskTaking,
 	type PresenceAgent,
-	DEFAULT_DEADLINE_MS,
 	planOf,
 	setDeadline,
-	tasksFromJson,
-	unparsedStandings,
+	trackingTitle,
 	unbindAgent,
 	markWorked,
 	withDirectTalk,
@@ -93,16 +91,7 @@ import {
 	type TaskEdit,
 	type TasksFile,
 } from "../../model/tasks.js";
-import {
-	migrateOldFiles,
-	migrateTasksV1,
-	migrateTasksV2,
-	migrateTasksV3,
-	migrateTasksV4,
-	migrateTasksV5,
-	migrateTasksV6,
-	type OldFiles,
-} from "../../model/taskMigration.js";
+import { convertOldFiles, readTasksFile } from "../../model/taskMigration.js";
 import {
 	GATE_CONDITIONS_MAX,
 	GateConditionError,
@@ -140,7 +129,9 @@ import {
 	answerInFile,
 	raiseEscalation,
 	withdrawInFile,
-	detachInFile,
+	moveInFile,
+	slotFree,
+	standingFor,
 	type DevhubRaise,
 	type DevhubRaised,
 	type DraftChanges,
@@ -212,23 +203,6 @@ const DISK: TaskStoreIo = {
 
 export const TASKS_FILE = "orchestrator-tasks.json";
 
-/** The files of the design before tasks, by what `migrateOldFiles` calls them. */
-export const OLD_FILES: Readonly<Record<keyof OldFiles, string>> = {
-	escalations: "escalations.json",
-	work: "orchestrator-work.json",
-	memos: "orchestrator-memos.json",
-	requests: "orchestrator-requests.json",
-};
-
-/**
- * `agent keep`'s file and the priorities': nothing reads them now; moved
- * aside with the rest.
- */
-const RETIRED_FILES = [
-	"orchestrator-kept.json",
-	"orchestrator-priorities.json",
-];
-
 /**
  * Refused: a gate in `ids` whose satisfier is the task it holds or one
  * after it (`Plan.selfHeld`): it would hold nothing.
@@ -291,10 +265,9 @@ export class DuplicateTask extends Error {
 
 /**
  * `file` without the closed escalations past the last `CLOSED_KEPT`: the
- * store holds every pending one and draft — of an open task or not: one
- * outlives its task until its hour or its answer — and the most recently
- * closed, for the board's past, `escalation show` and `escalation
- * reraise`.
+ * store holds every pending one and draft — each on its open task — and
+ * the most recently closed, for the board's past, `escalation show` and
+ * `escalation reraise`.
  */
 export function withoutClosed(file: TasksFile): {
 	readonly file: TasksFile;
@@ -331,6 +304,26 @@ export function withoutTasks(
 		...file,
 		tasks: file.tasks.filter((one) => !gone.has(one.id)),
 		edges: file.edges.filter((edge) => held(edge.from) && held(edge.to)),
+	};
+}
+
+/**
+ * `file` with the open escalations and drafts on tasks `ids` withdrawn: a
+ * task done or dropped takes them with it (docs/orchestrator.md, "Tracking
+ * tasks"), so no escalation is ever left open on a task that is not.
+ */
+function withTasksClosed(
+	file: TasksFile,
+	ids: ReadonlySet<number>,
+	now: number,
+): TasksFile {
+	return {
+		...file,
+		escalations: file.escalations.map((one) =>
+			ids.has(one.taskId) && (isPending(one) || isDraft(one))
+				? withdrawEscalation(one, TASK_CLOSED_NOTE, now)
+				: one,
+		),
 	};
 }
 
@@ -373,8 +366,10 @@ export type LoopField =
 	| "escalationAnswers"
 	| "nag"
 	| "startFailure"
+	| "usageWait"
 	| "waitVerdict"
-	| "approvals";
+	| "approvals"
+	| "suppressed";
 
 export class TaskStore {
 	#file: TasksFile;
@@ -422,94 +417,18 @@ export class TaskStore {
 	): {
 		readonly store: TaskStore;
 		readonly refused: string | undefined;
-		readonly migrated?: string;
+		/** A line for the log per thing converted or dropped. */
+		readonly migrated?: readonly string[];
 	} {
 		const path = join(folder, TASKS_FILE);
-		if (!io.exists(path)) return TaskStore.#migrate(folder, path, io, now);
+		if (!io.exists(path)) return TaskStore.#fromOldFiles(folder, path, io, now);
 		try {
 			const text = io.read(path);
 			const parsed: unknown = JSON.parse(text);
-			// Each conversion in turn, on what the one before made; written
-			// once, when one changed anything.
-			const said: string[] = [];
-			let file: TasksFile;
-			let changed = false;
-			// Where the file as read is copied, when a version conversion ran:
-			// written before the converted file, and never moved: a write that
-			// fails leaves the old version in place, converted again next time.
-			let aside: string | undefined;
-			const version =
-				typeof parsed === "object" && parsed !== null
-					? (parsed as Record<string, unknown>)["version"]
-					: undefined;
-			if (version === 1) {
-				const converted = migrateTasksV1(parsed, now);
-				aside = `${path}.v1.migrated`;
-				file = converted.file;
-				changed = true;
-				said.push(
-					`the tasks file was converted to the plan and the ledger (version 7): no stored status, ${String(converted.gates)} gates and ${String(converted.edges)} edges made from the 待機 tasks' waits, the tasks' notices and events rows of its standings; the old file is copied aside as ${aside} before the converted one is written.`,
-					...converted.unparsed,
-					...converted.said,
-				);
-			} else if (
-				version === 2 ||
-				version === 3 ||
-				version === 4 ||
-				version === 5
-			) {
-				// Version 2: the tasks' notices become the ledger's rows
-				// (`migrateTasksV2`); version 3: DevHub's own escalations
-				// become its rows to the person (`migrateTasksV3`); version 4:
-				// what was kept for the main leader becomes one-off rows
-				// (`migrateTasksV4`); version 5: what the reader took from
-				// older shapes, and the answers kept as events, are converted
-				// (`migrateTasksV5`). The file as read is copied aside first.
-				const record = parsed as Record<string, unknown>;
-				const v5 =
-					version === 2
-						? migrateTasksV4(migrateTasksV3(migrateTasksV2(record)), now)
-						: version === 3
-							? migrateTasksV4(migrateTasksV3(record), now)
-							: version === 4
-								? migrateTasksV4(record, now)
-								: record;
-				const converted = migrateTasksV5(v5, now);
-				file = converted.file;
-				aside = `${path}.v${String(version)}.migrated`;
-				changed = true;
-				said.push(
-					version === 2
-						? `the tasks file was converted to the ledger (version 7): the tasks' notices and events are rows of its standings, DevHub's own escalations kept as escalations under their numbers, what was kept for the main leader its one-off rows, and the person's answers for the leader facts; the old file is copied aside as ${aside} before the converted one is written.`
-						: version === 3
-							? `the tasks file was converted to version 7: DevHub's own escalations are kept as escalations under their numbers, what was kept for the main leader its one-off rows, and the person's answers for the leader facts; the old file is copied aside as ${aside} before the converted one is written.`
-							: version === 4
-								? `the tasks file was converted to version 7: the gates DevHub took off and the links it changed, kept for the main leader, are one-off rows of the ledger, and the person's answers for the leader facts; the old file is copied aside as ${aside} before the converted one is written.`
-								: `the tasks file was converted to version 7: the person's answers for the leader are facts, and what was read from older shapes on every load is converted once; the old file is copied aside as ${aside} before the converted one is written.`,
-					...converted.said,
-				);
-			} else if (version === 6) {
-				// Version 6: the person's rows of the ledger, the past alarms
-				// and the escalations become one store of escalations
-				// (`migrateTasksV6`). The file as read is copied aside first.
-				const converted = migrateTasksV6(parsed as Record<string, unknown>);
-				file = tasksFromJson(converted.value);
-				aside = `${path}.v6.migrated`;
-				changed = true;
-				said.push(
-					`the tasks file was converted to version 7: the escalations and what else was on the board (a CLI's prompt, what DevHub raised itself, open or closed) are one store of escalations, numbers kept; the old file is copied aside as ${aside} before the converted one is written.`,
-					...converted.said,
-					...unparsedStandings(converted.value),
-				);
-			} else {
-				// This version, or one this DevHub does not read: refused.
-				file = tasksFromJson(parsed);
-				const unparsed = unparsedStandings(parsed);
-				if (unparsed.length > 0) {
-					changed = true;
-					said.push(...unparsed);
-				}
-			}
+			// Every conversion is the loader's (`readTasksFile`): what it
+			// said is what it changed, written once.
+			const { file, aside, said } = readTasksFile(parsed, path, now);
+			const changed = said.length > 0;
 			const store = new TaskStore(path, io, file);
 			if (changed) {
 				try {
@@ -532,10 +451,10 @@ export class TaskStore {
 					return {
 						store,
 						refused: `${path} was read and converted, but the conversion could not be written (${error instanceof Error ? error.message : String(error)}); the file is left as it was until the next change is written (the old file copied aside first), and converted again at the next start if none is.`,
-						migrated: said.join(" "),
+						migrated: said,
 					};
 				}
-				return { store, refused: undefined, migrated: said.join(" ") };
+				return { store, refused: undefined, migrated: said };
 			}
 			// A file of this version is as the store wrote it (`#settled`):
 			// nothing to convert. Done tasks and closed questions kept from
@@ -560,7 +479,12 @@ export class TaskStore {
 		}
 	}
 
-	static #migrate(
+	/**
+	 * No tasks file: the files of the design before tasks converted by the
+	 * loader (`convertOldFiles`), which reads and moves them aside through
+	 * the store's I/O and has the converted file written by the store.
+	 */
+	static #fromOldFiles(
 		folder: string,
 		path: string,
 		io: TaskStoreIo,
@@ -568,46 +492,17 @@ export class TaskStore {
 	): {
 		readonly store: TaskStore;
 		readonly refused: string | undefined;
-		readonly migrated?: string;
+		/** A line for the log per thing converted or dropped. */
+		readonly migrated?: readonly string[];
 	} {
-		const old: Record<string, unknown> = {};
-		const found: string[] = [];
-		const unread: string[] = [];
-		for (const [key, name] of Object.entries(OLD_FILES)) {
-			const at = join(folder, name);
-			if (!io.exists(at)) continue;
-			found.push(at);
-			try {
-				old[key] = JSON.parse(io.read(at));
-			} catch {
-				unread.push(name);
-			}
-		}
-		if (found.length === 0)
-			return {
-				store: new TaskStore(path, io, EMPTY_TASKS),
-				refused: undefined,
-			};
-		const file = migrateOldFiles(old as OldFiles, now);
-		const store = new TaskStore(path, io, file);
-		store.#commit(file);
-		store.flush();
-		for (const at of [
-			...found,
-			...RETIRED_FILES.map((name) => join(folder, name)).filter((at) =>
-				io.exists(at),
-			),
-		])
-			io.moveAside(at, `${at}.migrated`);
-		const open = file.tasks.filter((one) => one.done === undefined).length;
-		return {
-			store,
-			refused:
-				unread.length === 0
-					? undefined
-					: `${unread.join(", ")} could not be read and was left out of the conversion to tasks (moved aside as .migrated).`,
-			migrated: `the orchestrator's escalations, work records, memos and requests were converted to ${String(file.tasks.length)} tasks (${String(open)} open) and ${String(file.escalations.length)} escalations; the old files were moved aside as .migrated.`,
-		};
+		const store = new TaskStore(path, io, EMPTY_TASKS);
+		const converted = convertOldFiles(folder, io, now, (file) => {
+			store.#commit(file);
+			store.flush();
+		});
+		return converted === undefined
+			? { store, refused: undefined }
+			: { store, refused: converted.refused, migrated: converted.said };
 	}
 
 	// --- reading -----------------------------------------------------------------
@@ -653,19 +548,12 @@ export class TaskStore {
 
 	/**
 	 * Tasks `ids` dropped (not done): gone with their edges and their queue
-	 * place. Their escalations and drafts stay until the hour, which
-	 * withdraws them (`#reviewHour`).
+	 * place, their open escalations and drafts withdrawn (`withTasksClosed`).
 	 */
-	drop(ids: readonly number[]): void {
+	drop(ids: readonly number[], now: number): void {
 		const gone = new Set(ids.filter((id) => this.task(id) !== undefined));
 		if (gone.size === 0) return;
-		this.#commit(
-			withoutTasks(
-				// Its escalations and draft stay until the hour (`#reviewHour`).
-				this.#file,
-				gone,
-			),
-		);
+		this.#commit(withoutTasks(withTasksClosed(this.#file, gone, now), gone));
 	}
 
 	escalation(id: number): Escalation | undefined {
@@ -817,21 +705,32 @@ export class TaskStore {
 	 * whose denominators are frozen now.
 	 */
 	createTask(request: NewPlannedTask, now: number): Task {
+		const { file, id } = this.#madeTask(this.#file, request, now);
+		this.#commit(file);
+		return this.requireTask(id);
+	}
+
+	/** `file` with the task `request` made in it, placed (`createTask`), and its id. */
+	#madeTask(
+		given: TasksFile,
+		request: NewPlannedTask,
+		now: number,
+	): { readonly file: TasksFile; readonly id: number } {
 		// Refuse an Issue an open task already has, at the store boundary.
 		const taken = this.openTaskLinking(
 			request.issue === undefined ? [] : [request.issue],
 		);
 		if (taken !== undefined) throw new DuplicateTask(taken.task, taken.link);
-		const id = this.#file.nextTask;
+		const id = given.nextTask;
 		const priority =
 			request.priority === undefined
-				? defaultPriority(this.#file.tasks)
+				? defaultPriority(given.tasks)
 				: this.#priority(undefined, request.priority);
 		const made = { ...createTask(id, request, now), priority };
 		let file: TasksFile = {
-			...this.#file,
+			...given,
 			nextTask: id + 1,
-			tasks: [...this.#file.tasks, made],
+			tasks: [...given.tasks, made],
 		};
 		file = withEdges(
 			file,
@@ -849,12 +748,24 @@ export class TaskStore {
 		);
 		if (request.deadline !== undefined)
 			file = deadlineIn(file, id, request.deadline, now);
-		// The one place a task is made: whatever made it (`task new`, the
-		// person's request), it is never unplaced.
-		else if (planOf(file).unplaced().includes(id))
-			file = deadlineIn(file, id, now + DEFAULT_DEADLINE_MS, now);
-		this.#commit(file);
-		return this.requireTask(id);
+		return { file, id };
+	}
+
+	/**
+	 * `file` with a tracking task made for escalation `title` (`Task.tracking`,
+	 * docs/orchestrator.md "Tracking tasks"), and its id.
+	 */
+	#tracking(
+		file: TasksFile,
+		title: string,
+		bug: boolean,
+		now: number,
+	): { readonly file: TasksFile; readonly id: number } {
+		return this.#madeTask(
+			file,
+			{ title: trackingTitle(title, bug), tracking: true },
+			now,
+		);
 	}
 
 	/** The open task that links one of `links` (as an item), and which. */
@@ -952,6 +863,9 @@ export class TaskStore {
 	 * asked and the work still open, what the board shows.
 	 */
 	#settled(file: TasksFile): TasksFile {
+		// Every escalation is on a task: one on none is DevHub's bug, thrown.
+		for (const one of file.escalations)
+			requireEscalationTask(one.taskId, `!${String(one.id)}`);
 		const next: TasksFile = {
 			...withoutEmptyGates(file, latestMoment(file), this.#file),
 			version: TASKS_FILE_VERSION,
@@ -1185,7 +1099,7 @@ export class TaskStore {
 	): Gate {
 		const gate = this.requireGate(id);
 		if (edit.by?.kind === "task") this.requireTask(edit.by.task);
-		const { migrated: _migrated, expectMs: _ms, expectAt: _at, ...rest } = gate;
+		const { expectMs: _ms, expectAt: _at, ...rest } = gate;
 		const next: Gate = {
 			...(edit.by === undefined ? gate : rest),
 			...(edit.by === undefined ? {} : { by: edit.by }),
@@ -1282,63 +1196,6 @@ export class TaskStore {
 		);
 	}
 
-	/** The link checks waiting for GitHub (`TasksFile.linkChecks`). */
-	linkChecks(): readonly LinkCheck[] {
-		return this.#file.linkChecks ?? [];
-	}
-
-	/**
-	 * Link check `check` carried out: its task's Issue given (a task with
-	 * none, migrated: the one time an Issue is set after creation) and its
-	 * pull requests set to `pulls`; the check dropped, `line` kept for the
-	 * main leader.
-	 */
-	settleLinkCheck(
-		check: LinkCheck,
-		change: { readonly issue?: string; readonly pulls: readonly string[] },
-		line: string | undefined,
-		now: number,
-	): void {
-		const { linkChecks, ...rest } = this.#file;
-		const left = (linkChecks ?? []).filter((one) => one !== check);
-		const file: TasksFile = {
-			...rest,
-			...(left.length === 0 ? {} : { linkChecks: left }),
-			...(line === undefined
-				? {}
-				: {
-						standings: withOneOffs(
-							rest.standings ?? [],
-							"links_changed",
-							[line],
-							now,
-						),
-					}),
-		};
-		const task = file.tasks.find((one) => one.id === check.task);
-		this.#commit(
-			task === undefined || task.done !== undefined
-				? file
-				: {
-						...file,
-						tasks: file.tasks.map((one) =>
-							one.id === check.task
-								? syncPulls(
-										change.issue === undefined
-											? one
-											: substantive(
-													{ ...one, issue: checkIssueUrl(change.issue) },
-													now,
-												),
-										change.pulls,
-										now,
-									)
-								: one,
-						),
-					},
-		);
-	}
-
 	/** Task `id`'s pull requests set to `pulls` (DevHub's reading of its Issue). */
 	syncPulls(id: number, pulls: readonly string[], now: number): Task {
 		const task = this.requireTask(id);
@@ -1409,14 +1266,15 @@ export class TaskStore {
 	}
 
 	/**
-	 * `task done`: completed. An escalation or draft still on it stays until
-	 * the hour, which withdraws it (`#reviewHour`).
+	 * `task done`: completed. An escalation or draft still open on it is
+	 * withdrawn with it (`withTasksClosed`).
 	 */
 	complete(id: number, note: string | undefined, now: number): Task {
 		const done = completeTask(this.requireTask(id), note, now);
+		const file = withTasksClosed(this.#file, new Set([id]), now);
 		this.#commit({
-			...this.#file,
-			tasks: this.#file.tasks.map((one) => (one.id === id ? done : one)),
+			...file,
+			tasks: file.tasks.map((one) => (one.id === id ? done : one)),
 		});
 		return done;
 	}
@@ -1567,17 +1425,32 @@ export class TaskStore {
 		return escalation;
 	}
 
-	/** DevHub's raise, shown at once (`raiseByDevhub`). */
+	/**
+	 * DevHub's raise, shown at once (`raiseByDevhub`): on `raise.taskId`
+	 * when its slot is free (`slotFree`), else on a tracking task made for
+	 * it in the same write. Nothing while one stands for its condition.
+	 */
 	raiseByDevhub(raise: DevhubRaise, now: number): DevhubRaised {
 		if (raise.taskId !== undefined) {
 			const task = this.task(raise.taskId);
 			if (task === undefined || task.done !== undefined)
 				throw new EscalationError(
-					`%${String(raise.taskId)} is not open: DevHub raises about open work, or about none.`,
+					`%${String(raise.taskId)} is not open: DevHub raises about open work.`,
 				);
 		}
-		const { file, raised } = raiseByDevhub(this.#file, raise, now);
-		if (raised.kind !== "stands") this.#commit(file);
+		const standing = standingFor(this.#file, raise.condition);
+		if (standing !== undefined) return { kind: "stands", escalation: standing };
+		const on =
+			raise.taskId !== undefined && slotFree(this.#file, raise.taskId)
+				? { file: this.#file, id: raise.taskId }
+				: this.#tracking(
+						this.#file,
+						raise.title,
+						raise.condition.kind === "devhub_bug",
+						now,
+					);
+		const { file, raised } = raiseByDevhub(on.file, raise, on.id, now);
+		this.#commit(file);
 		return raised;
 	}
 
@@ -1676,11 +1549,19 @@ export class TaskStore {
 	}
 
 	/**
-	 * DevHub's pending escalation `id` taken off its task, its number kept
-	 * (`detachInFile`): about no task now, its condition naming the task.
+	 * DevHub's pending escalation `id` moved off its task to a tracking task
+	 * made for it, its number kept (`moveInFile`), its condition still
+	 * naming the task it was on.
 	 */
-	detach(id: number): Escalation {
-		const { file, escalation } = detachInFile(this.#file, id);
+	toTracking(id: number, now: number): Escalation {
+		const one = this.requireEscalation(id);
+		const on = this.#tracking(
+			this.#file,
+			one.title,
+			one.kind === "devhub_bug",
+			now,
+		);
+		const { file, escalation } = moveInFile(on.file, id, on.id);
 		this.#commit(file);
 		return escalation;
 	}
@@ -1775,10 +1656,26 @@ export class TaskStore {
 		return result;
 	}
 
+	/** Set by `writeThrough`: every change is written as it is made. */
+	#writeThrough = false;
+
+	/**
+	 * DevHub quitting: the change waiting is written now, and every change
+	 * from here on is written as it is made, not `TASKS_WRITE_DELAY_MS` later
+	 * — the exit may come before then, and a change answered must be kept.
+	 * Changes are still accepted: what may change them while DevHub goes (a
+	 * page still served, an Agent's turn ending) is refused or stopped where
+	 * it comes in, not dropped here.
+	 */
+	writeThrough(): void {
+		this.#writeThrough = true;
+		this.flush();
+	}
+
 	/** The file as it is now: written (or held to be) and told. */
 	#published(): void {
 		if (this.path !== undefined) {
-			if (this.io.later === undefined) this.flush(true);
+			if (this.io.later === undefined || this.#writeThrough) this.flush(true);
 			else if (!this.#unwritten) {
 				this.#unwritten = true;
 				this.io.later(() => this.flush());

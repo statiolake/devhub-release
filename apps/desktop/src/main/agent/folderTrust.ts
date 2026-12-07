@@ -41,21 +41,19 @@
  * for a no.
  *
  * What is remembered is kept in `folder-trust.json` beside `state.json`, now
- * version 3. Version 1 kept one grant per machine and folder, version 2 one
- * approval per folder's whole MCP and hook configuration; both are read and
- * migrated without losing a grant: a version-1 folder grant is settled the
- * first time that machine answers for the folder (a main worktree's top
- * becomes the repository's grant, anything else stays exactly that folder),
- * and a configuration approval becomes one grant per server the first time
- * an Agent starts in that folder with the files as they were approved (every
- * server of every CLI's file there). Both wait for the machine because an SSH
- * host can be offline at launch. Asked at each open of an Agent's host (a
+ * version 3. What the earlier versions remembered is not honored any more:
+ * a version-1 folder grant (a folder `granted-before`, settled or not), a
+ * version-2 approval of a folder's whole MCP and hook configuration, and one
+ * still kept unexpanded in a version-3 file (`legacyConfigs`) are dropped as
+ * the file is read, each with a line naming its folder (`load`'s `dropped`),
+ * and the file is written back without them: that folder is asked about
+ * again at its next open, the safe direction. Asked at each open of an Agent's host (a
  * launch, or a DevHub restart finding the Agent again), not at each restart
  * of its CLI. Revoking (Settings ▸ Trust) applies to the next open: an Agent
  * already running keeps running.
  */
 
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import {
 	existsSync,
 	mkdirSync,
@@ -78,31 +76,15 @@ import type { PathMap } from "../runtime/pathMap.js";
 import { failureText } from "../../model/wire.js";
 import { identityLine, mcpIdentity, type McpProbe } from "./mcpIdentity.js";
 import {
-	CONFIG_MAX_BYTES,
 	discoverMcpServers,
 	isUnder,
 	McpConfigUnreadable,
 	selfAndAncestors,
-	serversIn,
 	type GuiCli,
 	type McpServerConfig,
 } from "./mcpServers.js";
 
 const VERSION = 3;
-/**
- * The files of a folder whose whole text a version-2 configuration approval
- * was a hash of, relative to the folder, and the CLI that reads each.
- */
-export const PROJECT_CONFIG_FILES: readonly (readonly [string, GuiCli])[] = [
-	[".mcp.json", "claude"],
-	[".cursor/mcp.json", "cursor"],
-	[".codex/config.toml", "codex"],
-	["opencode.json", "opencode"],
-	["opencode.jsonc", "opencode"],
-	[".opencode/opencode.json", "opencode"],
-	[".opencode/opencode.jsonc", "opencode"],
-];
-
 /** The person said no, or could not be asked. */
 export class FolderTrustRefused extends Error {}
 
@@ -158,30 +140,12 @@ export interface TrustOutcome {
 type UnitGrant = {
 	readonly unit: TrustUnitWire;
 	readonly grantedAt: string | null;
-	/** A version-1 folder grant not yet looked at with git. */
-	readonly fromVersion1?: true;
 };
 
 interface ServerGrant {
 	readonly machine: RuntimeId;
 	readonly key: string;
 	readonly server: McpServerWire;
-	readonly grantedAt: string | null;
-}
-
-/** A version-2 approval of a folder's whole configuration, not yet expanded. */
-interface LegacyConfigGrant {
-	readonly machine: RuntimeId;
-	readonly folder: string;
-	readonly digest: string;
-	readonly files: readonly string[] | null;
-	readonly servers:
-		| readonly {
-				readonly name: string;
-				readonly target: string;
-				readonly file: string;
-		  }[]
-		| null;
 	readonly grantedAt: string | null;
 }
 
@@ -199,10 +163,6 @@ export function unitKey(unit: TrustUnitWire): string {
 
 function serverId(machine: RuntimeId, key: string): string {
 	return `server\0${machine}\0${key}`;
-}
-
-function configKey(machine: RuntimeId, folder: string): string {
-	return `config\0${machine}\0${folder}`;
 }
 
 /** The repository's folder, for a person: the main worktree's, unless bare. */
@@ -276,7 +236,6 @@ export class FolderTrust {
 	readonly #now: () => Date;
 	readonly #units: Map<string, UnitGrant>;
 	readonly #servers: Map<string, ServerGrant>;
-	readonly #legacy: Map<string, LegacyConfigGrant>;
 	/** What hidden values are hashed with: this file's own, never leaving it. */
 	readonly #salt: string;
 	readonly #listeners = new Set<() => void>();
@@ -292,32 +251,41 @@ export class FolderTrust {
 		this.#now = options.now ?? (() => new Date());
 		this.#units = state.units;
 		this.#servers = state.servers;
-		this.#legacy = state.legacy;
 		this.#salt = state.salt;
 	}
 
 	/**
-	 * What is remembered at `path`, nothing when there is no file yet. A
-	 * version-1 or -2 file is migrated and written back as version 3 at once.
-	 * A file that does not read is moved aside to `<path>.corrupt` and
+	 * What is remembered at `path`, nothing when there is no file yet. What
+	 * an earlier version remembered is dropped, one line each in `dropped`
+	 * for the caller to log, and the file is written back as version 3 at
+	 * once. A file that does not read is moved aside to `<path>.corrupt` and
 	 * everything is asked again; `refused` says so, for the caller to tell
 	 * the person.
 	 */
 	static load(
 		path: string,
 		options: FolderTrustOptions,
-	): { readonly trust: FolderTrust; readonly refused: string | undefined } {
+	): {
+		readonly trust: FolderTrust;
+		readonly refused: string | undefined;
+		readonly dropped: readonly string[];
+	} {
 		if (!existsSync(path)) {
 			return {
 				trust: new FolderTrust(path, options, emptyState()),
 				refused: undefined,
+				dropped: [],
 			};
 		}
 		try {
 			const decoded = decode(readFileSync(path, "utf8"));
 			const trust = new FolderTrust(path, options, decoded);
-			if (decoded.migrated) trust.#write();
-			return { trust, refused: undefined };
+			if (decoded.rewrite) trust.#write();
+			return {
+				trust,
+				refused: undefined,
+				dropped: decoded.dropped.map((line) => `${path}: ${line}`),
+			};
 		} catch (error: unknown) {
 			if (
 				!(error instanceof SyntaxError || error instanceof FolderTrustRefused)
@@ -328,6 +296,7 @@ export class FolderTrust {
 			return {
 				trust: new FolderTrust(path, options, emptyState()),
 				refused: `${path} could not be read (${error.message}); it was moved to ${aside}, and every folder is asked about again.`,
+				dropped: [],
 			};
 		}
 	}
@@ -364,7 +333,6 @@ export class FolderTrust {
 	): Promise<TrustOutcome> {
 		const identity = await this.#identify(runtime, machine, root);
 		const unit = trustUnitOf(machine, root, identity);
-		this.#migrate(machine, root, identity, unit);
 		const realFolder = await runtime.realpath(root);
 		const toplevel =
 			identity.kind === "repository" ? identity.toplevel : undefined;
@@ -393,10 +361,9 @@ export class FolderTrust {
 				};
 			}),
 		);
-		await this.#expandLegacy(runtime, machine, root, probe);
 
 		const items: TrustItemWire[] = [];
-		if (this.#covering(unit, root, realFolder) === undefined) {
+		if (this.#covering(unit, realFolder) === undefined) {
 			items.push({
 				kind: "unit",
 				key: unitKey(unit),
@@ -464,7 +431,7 @@ export class FolderTrust {
 				this.#units.set(item.key, { unit: item.unit, grantedAt });
 			}
 		});
-		const unitTrusted = this.#covering(unit, root, realFolder) !== undefined;
+		const unitTrusted = this.#covering(unit, realFolder) !== undefined;
 		items.forEach((item, index) => {
 			if (item.kind !== "mcp-server") return;
 			// Remembered only with its folder's trust: a server of a folder that
@@ -506,7 +473,7 @@ export class FolderTrust {
 		toplevel: string | undefined,
 	): string {
 		if (toplevel === undefined) return root;
-		const covering = this.#covering(unit, root, realFolder);
+		const covering = this.#covering(unit, realFolder);
 		const grant =
 			covering === undefined ? undefined : this.#units.get(covering);
 		if (grant?.unit.kind === "repository") return toplevel;
@@ -516,20 +483,9 @@ export class FolderTrust {
 	}
 
 	/** The grant that covers `unit`, found at `realFolder`; undefined when none does. */
-	#covering(
-		unit: TrustUnitWire,
-		root: string,
-		realFolder: string,
-	): string | undefined {
+	#covering(unit: TrustUnitWire, realFolder: string): string | undefined {
 		const own = unitKey(unit);
 		if (this.#units.has(own)) return own;
-		const exact = unitKey({
-			kind: "folder",
-			machine: unit.machine,
-			path: root,
-			reason: "granted-before",
-		});
-		if (this.#units.has(exact)) return exact;
 		for (const [id, grant] of this.#units) {
 			if (
 				grant.unit.kind === "parent" &&
@@ -539,95 +495,6 @@ export class FolderTrust {
 				return id;
 		}
 		return undefined;
-	}
-
-	/** The version-1 grant of `root`, if it has one, settled now git has answered. */
-	#migrate(
-		machine: RuntimeId,
-		root: string,
-		identity: FolderIdentity,
-		unit: TrustUnitWire,
-	): void {
-		const exact = unitKey({
-			kind: "folder",
-			machine,
-			path: root,
-			reason: "granted-before",
-		});
-		const grant = this.#units.get(exact);
-		if (grant?.fromVersion1 !== true) return;
-		const mainWorktreeTop =
-			identity.kind === "repository" &&
-			identity.top &&
-			identity.gitDir === identity.commonDir;
-		if (mainWorktreeTop) {
-			this.#units.delete(exact);
-			if (!this.#units.has(unitKey(unit))) {
-				this.#units.set(unitKey(unit), { unit, grantedAt: grant.grantedAt });
-			}
-		} else {
-			this.#units.set(exact, { unit: grant.unit, grantedAt: grant.grantedAt });
-		}
-		this.#write();
-	}
-
-	/**
-	 * A version-2 approval of `root`'s configuration, as one grant per server
-	 * of every CLI's file there, when the files are still as approved. Until
-	 * they are, it stays as it was (and approves nothing on its own).
-	 */
-	async #expandLegacy(
-		runtime: Runtime,
-		machine: RuntimeId,
-		root: string,
-		probe: McpProbe,
-	): Promise<void> {
-		const legacy = this.#legacy.get(configKey(machine, root));
-		if (legacy === undefined) return;
-		const base = root.replace(/\/+$/u, "");
-		const texts: (readonly [string, GuiCli, string])[] = [];
-		for (const [name, cli] of PROJECT_CONFIG_FILES) {
-			const file = `${base}/${name}`;
-			if ((await runtime.stat(file)) === "file") {
-				texts.push([
-					file,
-					cli,
-					await runtime.readTextFile(file, CONFIG_MAX_BYTES),
-				]);
-			}
-		}
-		const hash = createHash("sha256");
-		for (const [file, , text] of texts)
-			hash.update(`${file.slice(base.length + 1)}\0${text}\0`);
-		if (hash.digest("hex") !== legacy.digest) return;
-		for (const [file, cli, text] of texts) {
-			let configs: readonly McpServerConfig[];
-			try {
-				configs = serversIn(cli, file, text);
-			} catch (error: unknown) {
-				if (error instanceof McpConfigUnreadable) continue;
-				throw error;
-			}
-			for (const config of configs) {
-				const { identity, key } = await mcpIdentity(
-					machine,
-					config,
-					root,
-					probe,
-					this.#salt,
-				);
-				const id = serverId(machine, key);
-				if (!this.#servers.has(id))
-					this.#servers.set(id, {
-						machine,
-						key,
-						server: { name: config.name, file, identity },
-						grantedAt: legacy.grantedAt,
-					});
-			}
-		}
-		this.#legacy.delete(configKey(machine, root));
-		this.#write();
 	}
 
 	/**
@@ -644,7 +511,7 @@ export class FolderTrust {
 		const identity = await this.#identify(runtime, machine, root);
 		const unit = trustUnitOf(machine, root, identity);
 		const realFolder = await runtime.realpath(root);
-		return this.#covering(unit, root, realFolder) !== undefined;
+		return this.#covering(unit, realFolder) !== undefined;
 	}
 
 	/**
@@ -793,16 +660,7 @@ export class FolderTrust {
 					commonDir: tree.commonDir,
 					worktree: repositoryFolder(tree.commonDir),
 				}),
-			) ||
-			this.#units.has(
-				unitKey({
-					kind: "folder",
-					machine,
-					path: tree.toplevel,
-					reason: "granted-before",
-				}),
-			) ||
-			this.#parentGranted(machine, tree.toplevel)
+			) || this.#parentGranted(machine, tree.toplevel)
 		);
 	}
 
@@ -853,17 +711,6 @@ export class FolderTrust {
 					grantedAt: grant.grantedAt,
 				}),
 			),
-			...[...this.#legacy].map(
-				([id, grant]): TrustGrantWire => ({
-					kind: "project-config",
-					id,
-					machine: grant.machine,
-					folder: grant.folder,
-					files: grant.files,
-					servers: grant.servers,
-					grantedAt: grant.grantedAt,
-				}),
-			),
 		];
 	}
 
@@ -873,11 +720,7 @@ export class FolderTrust {
 	 * throws: a revoke that found nothing to take back is not a success.
 	 */
 	revoke(id: string): void {
-		if (
-			!this.#units.delete(id) &&
-			!this.#servers.delete(id) &&
-			!this.#legacy.delete(id)
-		) {
+		if (!this.#units.delete(id) && !this.#servers.delete(id)) {
 			throw new Error(
 				`there is no trust decision ${JSON.stringify(id)} to revoke`,
 			);
@@ -902,7 +745,6 @@ export class FolderTrust {
 			salt: this.#salt,
 			units: [...this.#units.values()],
 			servers: [...this.#servers.values()],
-			legacyConfigs: [...this.#legacy.values()],
 		};
 		const temporary = `${this.#path}.tmp`;
 		writeFileSync(temporary, `${JSON.stringify(body, null, 2)}\n`, {
@@ -934,7 +776,6 @@ export function describeServer(server: McpServerWire): string {
 interface State {
 	readonly units: Map<string, UnitGrant>;
 	readonly servers: Map<string, ServerGrant>;
-	readonly legacy: Map<string, LegacyConfigGrant>;
 	readonly salt: string;
 }
 
@@ -942,26 +783,38 @@ function emptyState(): State {
 	return {
 		units: new Map(),
 		servers: new Map(),
-		legacy: new Map(),
 		salt: randomBytes(32).toString("hex"),
 	};
 }
 
 const MACHINE = /^(local|ssh:.+)$/u;
 
-function decode(text: string): State & { readonly migrated: boolean } {
+/**
+ * What `text` remembers, with a line for each grant of an earlier version
+ * that is dropped (`dropped`), and whether the file is to be written back
+ * as it now reads (`rewrite`): an earlier version, or anything dropped.
+ */
+function decode(text: string): State & {
+	readonly dropped: readonly string[];
+	readonly rewrite: boolean;
+} {
 	const body = JSON.parse(text) as Record<string, unknown>;
-	if (body["version"] === 1) return { ...decodeVersion1(body), migrated: true };
+	if (body["version"] === 1) {
+		const dropped = version1Grants(body);
+		return { ...emptyState(), dropped, rewrite: true };
+	}
 	if (body["version"] === 2) {
 		const { units, configs } = body;
 		if (!Array.isArray(units) || !Array.isArray(configs)) {
 			throw new FolderTrustRefused("it has no units and configs lists");
 		}
+		const kept = withoutGrantedBefore(units);
+		const dropped = [...kept.dropped, ...configs.map(droppedApproval)];
 		return {
 			...emptyState(),
-			units: unitMap(units),
-			legacy: legacyMap(configs),
-			migrated: true,
+			units: unitMap(kept.units),
+			dropped,
+			rewrite: true,
 		};
 	}
 	if (body["version"] !== VERSION) {
@@ -973,12 +826,12 @@ function decode(text: string): State & { readonly migrated: boolean } {
 	if (
 		!Array.isArray(units) ||
 		!Array.isArray(servers) ||
-		!Array.isArray(legacyConfigs) ||
+		!(legacyConfigs === undefined || Array.isArray(legacyConfigs)) ||
 		typeof salt !== "string" ||
 		salt.length < 32
 	) {
 		throw new FolderTrustRefused(
-			"it has no salt, or no units, servers and legacyConfigs lists",
+			"it has no salt, or no units and servers lists",
 		);
 	}
 	const serverMap = new Map<string, ServerGrant>();
@@ -986,16 +839,21 @@ function decode(text: string): State & { readonly migrated: boolean } {
 		const grant = serverGrant(entry);
 		serverMap.set(serverId(grant.machine, grant.key), grant);
 	}
+	const kept = withoutGrantedBefore(units);
+	const dropped = [
+		...kept.dropped,
+		...((legacyConfigs ?? []) as unknown[]).map(droppedApproval),
+	];
 	return {
-		units: unitMap(units),
+		units: unitMap(kept.units),
 		servers: serverMap,
-		legacy: legacyMap(legacyConfigs),
 		salt,
-		migrated: false,
+		dropped,
+		rewrite: dropped.length > 0 || legacyConfigs !== undefined,
 	};
 }
 
-function unitMap(entries: unknown[]): Map<string, UnitGrant> {
+function unitMap(entries: readonly unknown[]): Map<string, UnitGrant> {
 	const map = new Map<string, UnitGrant>();
 	for (const entry of entries) {
 		const grant = unitGrant(entry);
@@ -1004,21 +862,17 @@ function unitMap(entries: unknown[]): Map<string, UnitGrant> {
 	return map;
 }
 
-function legacyMap(entries: unknown[]): Map<string, LegacyConfigGrant> {
-	const map = new Map<string, LegacyConfigGrant>();
-	for (const entry of entries) {
-		const grant = legacyGrant(entry);
-		map.set(configKey(grant.machine, grant.folder), grant);
-	}
-	return map;
+function onMachine(machine: RuntimeId): string {
+	return machine === "local" ? "" : ` on ${machine}`;
 }
 
-function decodeVersion1(body: Record<string, unknown>): State {
+/** A version-1 file's grants, each one a line: none of them is kept. */
+function version1Grants(body: Record<string, unknown>): string[] {
 	const folders = body["folders"];
 	if (typeof folders !== "object" || folders === null) {
 		throw new FolderTrustRefused("it is a version 1 file with no folders");
 	}
-	const state = emptyState();
+	const dropped: string[] = [];
 	for (const [key, value] of Object.entries(folders)) {
 		const split = key.indexOf("\0");
 		const machine = key.slice(0, split);
@@ -1036,29 +890,60 @@ function decodeVersion1(body: Record<string, unknown>): State {
 				`the version 1 entry ${JSON.stringify(key)} is not a record`,
 			);
 		}
-		const unit: TrustUnitWire = {
-			kind: "folder",
-			machine: machine as RuntimeId,
-			path,
-			reason: "granted-before",
-		};
-		state.units.set(unitKey(unit), {
-			unit,
-			grantedAt: null,
-			fromVersion1: true,
-		});
-		if (config !== undefined) {
-			state.legacy.set(configKey(unit.machine, path), {
-				machine: unit.machine,
-				folder: path,
-				digest: config,
-				files: null,
-				servers: null,
-				grantedAt: null,
-			});
+		dropped.push(droppedFolderLine(machine as RuntimeId, path));
+		if (config !== undefined)
+			dropped.push(droppedApprovalLine(machine as RuntimeId, path));
+	}
+	return dropped;
+}
+
+function droppedFolderLine(machine: RuntimeId, path: string): string {
+	return `dropped the trust of the folder ${path}${onMachine(machine)}, granted before trust followed repositories (version 1); it is asked about again at its next open.`;
+}
+
+function droppedApprovalLine(machine: RuntimeId, folder: string): string {
+	return `dropped the approval of the whole MCP and hook configuration of ${folder}${onMachine(machine)}, made before servers were trusted one by one (version 2); its servers are asked about again at the next Agent start there.`;
+}
+
+/** The units of an earlier file but its version-1 folder grants, each of which is a line. */
+function withoutGrantedBefore(entries: readonly unknown[]): {
+	readonly units: readonly unknown[];
+	readonly dropped: readonly string[];
+} {
+	const units: unknown[] = [];
+	const dropped: string[] = [];
+	for (const entry of entries) {
+		const unit = (entry as { unit?: Record<string, unknown> } | null)?.unit;
+		if (
+			typeof unit === "object" &&
+			unit !== null &&
+			unit["kind"] === "folder" &&
+			unit["reason"] === "granted-before" &&
+			isMachine(unit["machine"]) &&
+			isString(unit["path"])
+		) {
+			dropped.push(droppedFolderLine(unit["machine"], unit["path"]));
+		} else {
+			units.push(entry);
 		}
 	}
-	return state;
+	return { units, dropped };
+}
+
+/** A version-2 configuration approval, as the line saying it is dropped. */
+function droppedApproval(entry: unknown): string {
+	const grant = entry as Record<string, unknown> | null;
+	if (
+		typeof grant !== "object" ||
+		grant === null ||
+		!isMachine(grant["machine"]) ||
+		!isString(grant["folder"])
+	) {
+		throw new FolderTrustRefused(
+			`${JSON.stringify(entry)} is not a configuration approval`,
+		);
+	}
+	return droppedApprovalLine(grant["machine"], grant["folder"]);
 }
 
 function isString(value: unknown): value is string {
@@ -1079,14 +964,12 @@ const REASONS: readonly string[] = [
 	"not-a-repository",
 	"untracked",
 	"git-unavailable",
-	"granted-before",
 ];
 
 function unitGrant(entry: unknown): UnitGrant {
 	const grant = entry as {
 		unit?: Record<string, unknown>;
 		grantedAt?: unknown;
-		fromVersion1?: unknown;
 	} | null;
 	const unit = grant?.unit;
 	if (
@@ -1099,8 +982,6 @@ function unitGrant(entry: unknown): UnitGrant {
 		);
 	}
 	const grantedAt = grantedAtOf(grant?.grantedAt);
-	const fromVersion1 =
-		grant?.fromVersion1 === true ? { fromVersion1: true as const } : {};
 	const machine = unit["machine"];
 	if (
 		unit["kind"] === "repository" &&
@@ -1115,7 +996,6 @@ function unitGrant(entry: unknown): UnitGrant {
 				worktree: unit["worktree"],
 			},
 			grantedAt,
-			...fromVersion1,
 		};
 	}
 	if (
@@ -1132,7 +1012,6 @@ function unitGrant(entry: unknown): UnitGrant {
 				reason: unit["reason"] as TrustFolderReason,
 			},
 			grantedAt,
-			...fromVersion1,
 		};
 	}
 	if (
@@ -1170,44 +1049,6 @@ function serverGrant(entry: unknown): ServerGrant {
 		machine: grant["machine"],
 		key: grant["key"],
 		server: server as unknown as McpServerWire,
-		grantedAt: grantedAtOf(grant["grantedAt"]),
-	};
-}
-
-function legacyGrant(entry: unknown): LegacyConfigGrant {
-	const grant = entry as Record<string, unknown> | null;
-	const files = grant?.["files"];
-	const servers = grant?.["servers"];
-	if (
-		typeof grant !== "object" ||
-		grant === null ||
-		!isMachine(grant["machine"]) ||
-		!isString(grant["folder"]) ||
-		!isString(grant["digest"]) ||
-		!(files === null || (Array.isArray(files) && files.every(isString))) ||
-		!(
-			servers === null ||
-			(Array.isArray(servers) &&
-				servers.every(
-					(server: unknown) =>
-						typeof server === "object" &&
-						server !== null &&
-						isString((server as Record<string, unknown>)["name"]) &&
-						isString((server as Record<string, unknown>)["target"]) &&
-						isString((server as Record<string, unknown>)["file"]),
-				))
-		)
-	) {
-		throw new FolderTrustRefused(
-			`${JSON.stringify(entry)} is not a configuration approval`,
-		);
-	}
-	return {
-		machine: grant["machine"],
-		folder: grant["folder"],
-		digest: grant["digest"],
-		files: files as readonly string[] | null,
-		servers: servers as LegacyConfigGrant["servers"],
 		grantedAt: grantedAtOf(grant["grantedAt"]),
 	};
 }

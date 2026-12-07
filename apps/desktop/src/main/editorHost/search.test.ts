@@ -33,9 +33,14 @@ import type { Runtime, ToolProgram } from "../runtime/runtime.js";
 import { SshRuntime } from "../runtime/ssh.js";
 import type { ToolDelivery } from "../runtime/toolDelivery.js";
 import { EditorSearch, searchArgv } from "./search.js";
+import {
+	FAKE_SSH_VERSION,
+	FAKE_SSH_VERSION_LINE,
+} from "../runtime/fakeSsh.fixture.js";
 
 /** `ssh [-o …] [-O check|exit] host -- <command>`, the command run here (as `ssh.test.ts`'s). */
 const FAKE_SSH = `#!/bin/sh
+${FAKE_SSH_VERSION_LINE}
 control=''
 operation=''
 host=''
@@ -119,6 +124,7 @@ const runtimes: [string, () => Runtime][] = [
 				host: "build-box.example.com",
 				controlDirectory: join(sockets, "c"),
 				sshPath: join(bin, "ssh"),
+				sshVersion: FAKE_SSH_VERSION,
 				localEnvironment: {
 					...process.env,
 					SHELL: "/bin/sh",

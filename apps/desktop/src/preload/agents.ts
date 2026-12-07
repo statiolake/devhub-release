@@ -13,7 +13,6 @@ import {
 	type ContextMenuRequestWire,
 	type OrchestratorFocusHalfWire,
 	type OrchestratorModeWire,
-	type OrchestratorViewWire,
 	type PictureUpload,
 	type RichClipboardWire,
 	type SlideImagesRequestWire,
@@ -86,6 +85,13 @@ const api: AgentsBridge = {
 			task,
 			pinned,
 		) as Promise<void>,
+	runTaskCommand: (task: number, repository: string, id: string) =>
+		ipcRenderer.invoke(
+			CHANNELS.runTaskCommand,
+			task,
+			repository,
+			id,
+		) as Promise<void>,
 	sendOrchestratorRequest: (text: string) =>
 		ipcRenderer.invoke(CHANNELS.sendOrchestratorRequest, text) as Promise<void>,
 	sendOrchestratorInstruction: (
@@ -105,9 +111,6 @@ const api: AgentsBridge = {
 		}),
 	onFocusOrchestratorHalf: (listener) =>
 		on<OrchestratorFocusHalfWire>(CHANNELS.focusOrchestratorHalf, listener),
-	reportOrchestratorView: (view: OrchestratorViewWire) => {
-		ipcRenderer.send(CHANNELS.reportOrchestratorView, view);
-	},
 	openOrchestratorFile: (path, range) =>
 		ipcRenderer.invoke(
 			CHANNELS.openOrchestratorFile,

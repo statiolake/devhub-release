@@ -46,8 +46,8 @@
  * the remaining nodes **in proportion to their estimates**, at the pace
  * fixed when the deadline was set — or, once the work before it has grown
  * past that, over the work as it is now. A task's latest finish is the earliest
- * of its own deadline and every derived one. A task with neither is
- * **unplaced**.
+ * of its own deadline and every derived one. A deadline is optional: a
+ * task with neither has no latest finish, and nothing is said about it.
  *
  * **Urgency.** A deadline is behind when the share of work left exceeds
  * the share of time left: `(W(t) − h) / W0 > (D − t) / R0`. The
@@ -159,8 +159,6 @@ export interface Gate {
   readonly createdAt: number;
   /** Met, once (latched), and how. */
   readonly satisfied?: { readonly at: number; readonly how: string };
-  /** Made from a 待機 task's wait (`taskMigration.ts`): its satisfier is a guess. */
-  readonly migrated?: true;
   /** Its last "still not" (`task gate wait`): when, and what was checked. */
   readonly checked?: { readonly at: number; readonly note: string };
 }
@@ -322,7 +320,8 @@ export function gateFrom(value: unknown): Gate | undefined {
       : {}),
     ...num("expectMs"),
     ...num("expectAt"),
-    // A per-gate `checkEveryMs` stored before is ignored: one cadence.
+    // A per-gate `checkEveryMs` stored before is the loader's to drop, said
+    // (`withoutLeftovers`): one cadence.
     ...(typeof record["checked"] === "object" &&
     record["checked"] !== null &&
     typeof (record["checked"] as Record<string, unknown>)["at"] === "number"
@@ -336,9 +335,6 @@ export function gateFrom(value: unknown): Gate | undefined {
         }
       : {}),
     createdAt,
-    // A met gate is deleted (`withGateMet`); one kept met from before was
-    // with version 6 (`migrateTasksV5`): `satisfied` is not read back.
-    ...(record["migrated"] === true ? { migrated: true as const } : {}),
   } as Gate;
 }
 
@@ -584,7 +580,7 @@ export class Plan {
       if (cards.state.kind === "workable")
         return `%${String(task)} has a workable card (open, assigned to the person, and no workflow state holds it): it is driven, not waited on`;
       if (cards.state.kind === "closed")
-        return `%${String(task)}'s workflow is complete: it is not blocked — DevHub closes it (the completion evaluator)`;
+        return `%${String(task)}'s cards are all closed, or its workflow state has done = "auto" (the completion evaluator closes it there): it is not blocked`;
       if (cards.state.kind === "undecided")
         return `%${String(task)}'s workflow step is not decided (ステップ未確定): nothing says it is blocked — settle its step first (task workflow enter)`;
       if (cards.state.kind === "held")
@@ -973,15 +969,6 @@ export class Plan {
     return out;
   }
 
-  /** The open tasks with neither a deadline of their own nor a derived one. */
-  unplaced(): number[] {
-    const placed = this.latestFinish();
-    return [...this.#tasks.values()]
-      .filter((one) => one.done === undefined && !placed.has(taskRef(one.id)))
-      .map((one) => one.id)
-      .sort((a, b) => a - b);
-  }
-
   /** `W0` for a deadline set on `id` now. */
   weightNow(id: number, now: number): number {
     return this.remaining(taskRef(id), now);
@@ -1105,9 +1092,7 @@ export class Plan {
     const expect = this.expectAt(id);
     if (expect !== undefined && now >= expect)
       why.push(
-        gate.migrated === true && gate.by.kind === "party"
-          ? "past its expected time; its satisfier was not known when it was made from a wait (task gate edit --by)"
-          : `past its expected time${isPerson(gate.by) ? " (the person's)" : ""}`,
+        `past its expected time${isPerson(gate.by) ? " (the person's)" : ""}`,
       );
     return why.length === 0 ? undefined : why.join("; ");
   }

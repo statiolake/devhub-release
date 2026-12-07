@@ -1,7 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import {
   DEFAULT_ORCHESTRATOR_PERMISSIONS,
   GRANT_HEAD,
@@ -12,6 +9,7 @@ import {
 import { withOrchestratorSkill } from "../main/orchestrator/orchestratorSkill.js";
 import { eventsMessage } from "../main/orchestrator/events.js";
 import { parseTellArguments, TELL_USAGE } from "../main/cli/tell/command.js";
+import { makeTempDir } from "./testTemp.js";
 
 /**
  * The leader's commands, as `devhub --tell`'s usage lists them: the command
@@ -122,7 +120,7 @@ describe("orchestrator permissions", () => {
       {
         root: "/r",
         skillFile: "/r/s",
-        charterDirectory: mkdtempSync(join(tmpdir(), "dh-perm-charter-")),
+        charterDirectory: makeTempDir("dh-perm-charter-"),
       },
     );
     expect(skilled.args.some((arg) => arg.startsWith("--allowedTools"))).toBe(

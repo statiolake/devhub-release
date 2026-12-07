@@ -2,7 +2,8 @@
  * What main answers the broker (`ext/service`; `docs/editor-extensions.md`,
  * "The API"): the members that are the Mac's, not a part's or the
  * Editor page's. The broker has checked the capability; this checks what
- * the argument says (an `http`/`https` URL, a Workspace that is open).
+ * the argument says (an `http`/`https` URL, a `devhub:` link, a Workspace
+ * that is open, one the caller serves).
  * Each member is one case of `call`; the secrets and storage and the agents'
  * Agents are added to it by their rows.
  */
@@ -17,6 +18,11 @@ import type { JsonValue } from "../../ipc/extensionHost.js";
 import type { ContainerRef } from "../../model/domain.js";
 import type { PublishedTheme } from "../../model/publishedTheme.js";
 import { extensionRoles } from "../../model/themes/extensionRoles.js";
+import {
+	isDevhubLink,
+	parseExternalDevhubUrl,
+} from "../../model/devhubLink.js";
+import type { PickedElement } from "../browser/comments.js";
 import type { ExtensionSecrets } from "./secrets.js";
 import { workspaceKey, type ExtensionStorage } from "./storage.js";
 import { themeOfPublished } from "../editorHost/editorHost.js";
@@ -33,7 +39,7 @@ export interface ServicePlaces {
 
 export interface ExtensionServicesPorts {
 	readonly secrets: ExtensionSecrets;
-	readonly storage: ExtensionStorage;
+	readonly storage: Pick<ExtensionStorage, "get" | "set">;
 	/** Every open Workspace's facts (the folder the machine's). */
 	workspaces(): readonly WorkspaceInfoWire[];
 	places(workspace: string): Promise<ServicePlaces>;
@@ -69,8 +75,30 @@ export interface ExtensionServicesPorts {
 		reveal: boolean,
 		split?: "horizontal" | "vertical" | "tab",
 	): Promise<void>;
+	/**
+	 * The extension's page shown in the Workspace, where its every page is
+	 * shown (beside its Agent, or in its own view), opened if need be
+	 * (`show_page:<owner/repo>`'s path); refuses an extension with no page,
+	 * or one whose `when` does not hold there.
+	 */
+	showPage(workspace: string, repository: string): Promise<void>;
 	/** The Workspace's container attachment (`attachContainer`); refuses what it cannot find or what mounts nothing of the folder. */
 	attachContainer(workspace: string, ref: ContainerRef): Promise<void>;
+	/**
+	 * Follow a `devhub:` link as a chip's click does (`openDevhubUrl`): a link
+	 * that leads nowhere is said as that click's notice, not rejected.
+	 */
+	openDevhubLink(url: string): Promise<void>;
+	/**
+	 * One element of the Workspace's browser's page in front, picked by the
+	 * person for the extension named `title` (`BrowserComments.pickFor`):
+	 * `undefined` when they ended picking without one; refuses where there is
+	 * nothing to pick in.
+	 */
+	pickElement(
+		workspace: string,
+		title: string,
+	): Promise<PickedElement | undefined>;
 	writeClipboard(text: string): void;
 	readClipboard(): string;
 	openExternal(url: string): Promise<void>;
@@ -90,6 +118,9 @@ export interface ExtensionServicesPorts {
 		options: { readonly title?: string; readonly in: "machine" | "toolchain" },
 	): Promise<void>;
 }
+
+/** The longest link `links.open` follows: a file's path, percent-encoded, with room. */
+export const MAX_LINK_LENGTH = 8192;
 
 function text(value: JsonValue | undefined, what: string): string {
 	if (typeof value !== "string") throw new Error(`${what} must be text`);
@@ -253,6 +284,11 @@ export class ExtensionServices {
 				await ports.openExternal(parsed.href);
 				return null;
 			}
+			case "browser.pickElement": {
+				const id = this.#reachable(params, args[0], "its browser");
+				const picked = await ports.pickElement(id, title);
+				return picked === undefined ? null : (picked as unknown as JsonValue);
+			}
 			case "workspace.terminal.run": {
 				const id = text(args[0], "the Workspace's id");
 				const argv = items(args[1], "the argv").map((one) =>
@@ -304,6 +340,22 @@ export class ExtensionServices {
 				ports.sendToAgent(agent, text(args[1], "the text"));
 				return null;
 			}
+			case "links.open": {
+				const url = text(args[0], "the link").trim();
+				if (url.length > MAX_LINK_LENGTH)
+					throw new Error(
+						`links.open takes a link of at most ${MAX_LINK_LENGTH} characters, not ${url.length}`,
+					);
+				if (!isDevhubLink(url))
+					throw new Error(
+						`links.open takes devhub: links, not ${JSON.stringify(url.slice(0, 80))}`,
+					);
+				const parsed = parseExternalDevhubUrl(url);
+				if (!parsed.ok)
+					throw new Error(`${url} is not a devhub: link: ${parsed.problem}`);
+				await ports.openDevhubLink(url);
+				return null;
+			}
 			case "workspace.editor.open": {
 				const id = text(args[0], "the Workspace's id");
 				const options =
@@ -348,6 +400,12 @@ export class ExtensionServices {
 				);
 				return null;
 			}
+			case "pages.show":
+				await ports.showPage(
+					text(args[0], "the Workspace's id"),
+					params.repository,
+				);
+				return null;
 			case "workspace.editor.read": {
 				// No buffer of it on the Editor page (the broker asked first): the disk's.
 				const id = text(args[0], "the Workspace's id");

@@ -207,14 +207,16 @@ cards and reads nothing; `TaskWire.issue` (one row) and `pulls` nested
 under it on the board, the extra-Issue anomaly and task link chips gone;
 one `controllingIssue()`. The one-time migration on load
 (`model/oneIssuePerTask.ts`): a task with several Issues split as before,
-non-GitHub links and labels dropped, its pull requests kept waiting for
-GitHub (`TasksFile.linkChecks`, read by URL meanwhile, kept across a
-restart) — once read in full, a task with an Issue keeps those either side
-relates to it, a PR-only task gets its pull requests' single closing
-Issue (not one another open task has), else they are dropped — each change
-a line to the main leader (a one-off row of the ledger, `links_changed`,
-said in one `devhub.links_changed` turn, `links_migrated`), told once a
-leader takes it. Adoption makes no task in the
+non-GitHub links and labels dropped; a task with an Issue keeps its pull
+requests, settled against GitHub by the ordinary pull-request sync (which
+detaches, and says, one GitHub relates to the Issue on neither side, or
+answers is not there or not readable); a PR-only task's pull requests,
+which would need GitHub to be placed, are dropped and it starts with none
+(the pending `TasksFile.linkChecks` of an earlier build are dropped the
+same way by the loader, `model/taskMigration.ts`) — each change a line of
+the log and a line to the main leader (a one-off row of the ledger,
+`links_changed`, said in one `devhub.links_changed` turn, `links_migrated`),
+told once a leader takes it. Adoption makes no task in the
 code (the leader's `task new --issue` from `devhub.untracked_issues`);
 `autoLinkTask` was already gone.
 
@@ -363,3 +365,75 @@ escalations an agent's keeps the slot (else the lowest-numbered), DevHub's
 others go on about no task (their condition naming the task) and a second
 agent's is withdrawn, each said; a row that does not make an escalation is
 left out, said, never losing the file.
+
+## Every escalation is on a task
+
+The cut above kept the escalations about no task — DevHub's own, an agent
+on no task asking, DevHub's raise past a taken slot — in a list over the
+plan (`untasked` on the wire, `counts.untasked`). The owner:
+
+> 「devhubの不具合報告のうち自分自身を指定されなかったものは例外的に追跡用のタスクという建前で一つタスクを自動生成してその上にエスカレを置くっていう話だったはず。タスクのないエスカレなんてないです。」
+
+So the rule the leader's `escalation new` without `--task` already
+followed holds for every raiser: an escalation that names no task is on a
+tracking task made for it (docs/orchestrator.md, "Tracking tasks"), one
+per escalation — a task shows one escalation, so the tracking task lives
+exactly as long as its escalation and closes when it closes. An
+escalation on no task is a DevHub bug, thrown where it is made or stored.
+An escalation on a task that closes or is dropped is withdrawn with it.
+
+| Mechanism (where) | Fate | In this spec |
+| --- | --- | --- |
+| the board wire's `untasked`, `status` `counts.untasked`; the screen's section of escalations about no task; the CLI's `(no task)` in `escalation list` and `task: none` in `escalation show` | delete | the tracking task, on the graph and the board like any task |
+| an escalation with no `taskId` (`Escalation.taskId?`, `AnsweredOther.taskId?`) | delete | `taskId` required; `requireEscalationTask` throws |
+| a `devhub_bug` taken off its task in place (`detach`) | change | moved onto a tracking task (`toTracking`) |
+| an escalation left open on a task closed or dropped | change | withdrawn with the task (「タスクが閉じたので取り下げ」) |
+
+**Migration on load** (once, version 7 → 8, the old file copied aside as
+`orchestrator-tasks.json.v7.migrated`): an open escalation about no task
+gets a tracking task; a closed one is dropped; an open one on a task not
+open is withdrawn; each said.
+
+## `task done`: the leader's contact, and a step that is not confirmed
+
+The leader could not declare a task done once it had an agent: `task done`
+went through the escalation's contact check, which asked for `--agent`,
+which `task done` did not take and its help did not show. The done
+escalation's contact is now `--agent` when given (`task done` takes it),
+else the caller when it is one of the task's agents, else the task's
+member (the agent `%T` names): the leader is never asked. Tests hold the
+help and the parser together: every option a help line shows is taken,
+and every command whose refusal asks for `--agent` takes and shows it.
+
+The owner asked, beside `done_allowed`, for a choice of whether `task
+done` there asks the master, the default staying as it was:
+`done_confirm = false` on a `done_allowed` state closes the task at once
+on `task done`, doing what 「完了」 does (the decision log, the main
+leader told, the cleanup), with no `done` escalation.
+
+| Mechanism (where) | Fate | In this spec |
+| --- | --- | --- |
+| the contact check asking `task done` for `--agent` | change | `task done [--agent A]`; left out: the caller, else the task's member |
+| `done_allowed = true` as the only per-state word on completion | change | `done_confirm = false` beside it: closed at once, unconfirmed |
+
+## How a task is done in a state: one key, `done`
+
+`work = "complete"` was the one state DevHub closed by itself, and it
+carried a condition no state could say: every card closed. The owner asked
+why it was special when a state the person defines, with its own
+conditions, could say where the work ends. Removing it outright would have
+lost the close by rule (no agent's turn; a task whose Issue the person
+closed is closed with nobody running), so the rule stays and the special
+case goes: how a task is done is said once per state, `done = "confirm"`
+(`task done` asks the master), `"self"` (`task done` closes it at once)
+or `"auto"` (DevHub closes it as soon as it is in the state), and when is
+said by the state's own `when`, with the new fact `cards.all_closed` for
+what `complete` used to hard-code. `done_allowed` and `done_confirm` were
+two keys for that one fact (`done_confirm` meant nothing without
+`done_allowed`). The old keys are refused on load, each saying what to
+write.
+
+| Mechanism (where) | Fate | In this spec |
+| --- | --- | --- |
+| `work = "complete"`, and the evaluator's built-in "every card closed" | change | `done = "auto"` on a state; when is its `when`, with the fact `cards.all_closed` |
+| `done_allowed = true`, `done_confirm = false` | merge | `done = "confirm"`, `done = "self"` |

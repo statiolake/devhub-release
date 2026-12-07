@@ -87,13 +87,20 @@
  * person can change them, take them back, or have one written at once
  * (`sendPendingNow`), which a running turn takes in as it goes. Each time the
  * Agent becomes idle, the oldest held message is written and starts the next
- * turn. A held message is DevHub's alone, not in the journal: it is lost if
- * DevHub quits before writing it. A write of one that fails leaves it held,
- * saying why, until the person tries again. One the person has open to
- * change (`startEditingPending`) is not written, nor anything behind it,
- * until they save the change (`editPending`) or give it up
+ * turn. A held message is DevHub's alone, not in the journal, so DevHub keeps
+ * it on disk itself (`heldMessages.ts`): every change to the held messages is
+ * kept before it is shown, and a conversation opened again — after a restart
+ * of DevHub or of its engine — holds what was kept. None is written before
+ * the journal is read as far as it was on attaching (`#restored`): a turn
+ * the replay passes through is the past, not the Agent now. A message is
+ * marked as being written before its write and let go only after it, so one
+ * read back still marked is held saying it may have been sent
+ * (`MAYBE_SENT`), never written again by itself. A write of one that fails
+ * leaves it held, saying why, until the person tries again. One the person
+ * has open to change (`startEditingPending`) is not written, nor anything
+ * behind it, until they save the change (`editPending`) or give it up
  * (`stopEditingPending`); the page that had it open going away gives it up
- * (`stopEditingAll`).
+ * (`stopEditingAll`). That it is open is the page's, and not kept.
  *
  * # After a usage limit
  *
@@ -150,10 +157,18 @@ import {
 	type RewindOutcome,
 	type Transcript,
 } from "../../../model/conversation.js";
+import { randomUUID } from "node:crypto";
+
 import { failureText } from "../../../model/wire.js";
 import { writtenSilentSince } from "../../../model/memberState.js";
 import { CancellationToken } from "../../terminal/ports.js";
 import { ConversationRefused, ConversationStopped } from "./failures.js";
+import {
+	HELD_IN_MEMORY,
+	heldRecords,
+	restoredHeld,
+	type HeldKeeping,
+} from "./heldMessages.js";
 import {
 	HostGaveUp,
 	followedAgainByItself,
@@ -484,7 +499,12 @@ export class AgentConversation {
 	#rewind: PendingRewind | undefined;
 	/** Whether the Agent was idle after the last event: becoming idle writes a held message. */
 	#idle = false;
-	#heldCount = 0;
+	/** Where the held messages are kept across a restart of DevHub (`heldMessages.ts`). */
+	readonly #heldKeeping: HeldKeeping;
+	/** What was last kept of them, as written: a change that keeps the same is not written. */
+	#keptHeld: string;
+	/** The held message being written to the CLI now: kept marked so until its write is over. */
+	#writingHeld: PendingId | undefined;
 	/** The CLI is being stopped to sleep (`falling`), or is (see the module's doc). */
 	#sleep: "falling" | "asleep" | undefined;
 	/** Settles once the sleep mark is read, or following ends. */
@@ -529,6 +549,7 @@ export class AgentConversation {
 			readonly settings: () => CacheKeepSettings;
 			readonly clock?: LimitResumeClock;
 		} = { settings: () => CACHE_KEEP_OFF },
+		held: HeldKeeping = HELD_IN_MEMORY,
 	) {
 		this.#host = host;
 		this.#adapter = adapter;
@@ -545,6 +566,12 @@ export class AgentConversation {
 			this.#clock,
 			() => this.#compactBeforeCacheExpires(),
 		);
+		this.#heldKeeping = held;
+		this.#keptHeld = JSON.stringify(held.kept);
+		// What an earlier DevHub held, held again: shown at once, written once
+		// the journal is read up to now and the Agent is idle.
+		if (held.kept.length > 0)
+			this.#apply({ type: "pending", pending: restoredHeld(held.kept) });
 	}
 
 	/** The transcript now, to read at once, never to keep (`TranscriptFold.current`). */
@@ -789,7 +816,11 @@ export class AgentConversation {
 		return this.#serial(async () => {
 			this.#refuseIfBroken();
 			await this.#wakeNow();
-			if (this.#idleNow() && this.#transcript.pending.length === 0) {
+			if (
+				this.#idleNow() &&
+				this.#restored() &&
+				this.#transcript.pending.length === 0
+			) {
 				await this.#write(
 					this.#adapter.encode({
 						kind: "send",
@@ -800,11 +831,10 @@ export class AgentConversation {
 				);
 				return;
 			}
-			this.#heldCount += 1;
-			this.#setPending([
+			await this.#hold([
 				...this.#transcript.pending,
 				{
-					id: pendingId(`held:${this.#heldCount}`),
+					id: pendingId(`held:${randomUUID()}`),
 					text,
 					images,
 					failure: undefined,
@@ -821,7 +851,7 @@ export class AgentConversation {
 	startEditingPending(id: PendingId): Promise<void> {
 		return this.#serial(async () => {
 			this.#held(id);
-			this.#setEditing((each) => each.id === id, true);
+			await this.#setEditing((each) => each.id === id, true);
 		});
 	}
 
@@ -829,7 +859,7 @@ export class AgentConversation {
 	editPending(id: PendingId, text: string): Promise<void> {
 		return this.#serial(async () => {
 			this.#held(id);
-			this.#setPending(
+			await this.#hold(
 				this.#transcript.pending.map((each) =>
 					each.id === id
 						? { ...each, text, failure: undefined, editing: false }
@@ -846,7 +876,7 @@ export class AgentConversation {
 	 */
 	stopEditingPending(id: PendingId): Promise<void> {
 		return this.#serial(async () => {
-			this.#setEditing((each) => each.id === id, false);
+			await this.#setEditing((each) => each.id === id, false);
 		}).then(() => this.#writeNextHeld());
 	}
 
@@ -856,20 +886,20 @@ export class AgentConversation {
 	 */
 	stopEditingAll(): void {
 		void this.#serial(async () => {
-			this.#setEditing(() => true, false);
+			await this.#setEditing(() => true, false);
 		})
 			.then(() => this.#writeNextHeld())
 			.catch((error: unknown) => this.#crash(error));
 	}
 
-	#setEditing(
+	async #setEditing(
 		which: (message: PendingMessage) => boolean,
 		editing: boolean,
-	): void {
+	): Promise<void> {
 		const { pending } = this.#transcript;
 		if (!pending.some((each) => which(each) && each.editing !== editing))
 			return;
-		this.#setPending(
+		await this.#hold(
 			pending.map((each) => (which(each) ? { ...each, editing } : each)),
 		);
 	}
@@ -1196,7 +1226,7 @@ export class AgentConversation {
 	removePending(id: PendingId): Promise<void> {
 		return this.#serial(async () => {
 			this.#held(id);
-			this.#setPending(
+			await this.#hold(
 				this.#transcript.pending.filter((each) => each.id !== id),
 			);
 		});
@@ -1239,11 +1269,15 @@ export class AgentConversation {
 	/**
 	 * Inside the turnstile only: write a held message and let it go, or keep
 	 * it held with the reason its write failed, which it shows. That is the
-	 * one place a held message's failure is reported.
+	 * one place a held message's failure is reported. It is kept marked as
+	 * being written before the write, and let go only after it
+	 * (`heldMessages.ts`): never written twice.
 	 */
 	async #writeHeld(id: PendingId): Promise<void> {
 		const { text, images } = this.#held(id);
+		this.#writingHeld = id;
 		try {
+			await this.#keepHeld(this.#transcript.pending);
 			await this.#write(
 				this.#adapter.encode({
 					kind: "send",
@@ -1253,19 +1287,59 @@ export class AgentConversation {
 				}),
 			);
 		} catch (error: unknown) {
+			this.#writingHeld = undefined;
 			if (!(error instanceof HostLinkFailure)) throw error;
-			this.#setPending(
+			await this.#hold(
 				this.#transcript.pending.map((each) =>
 					each.id === id ? { ...each, failure: error.message } : each,
 				),
 			);
 			return;
 		}
-		this.#setPending(this.#transcript.pending.filter((each) => each.id !== id));
+		this.#writingHeld = undefined;
+		await this.#hold(this.#transcript.pending.filter((each) => each.id !== id));
 	}
 
-	#setPending(pending: readonly PendingMessage[]): void {
+	/**
+	 * Inside the turnstile only: the held messages are now `pending`, kept on
+	 * disk first and shown after. A change that could not be kept rejects and
+	 * is not made.
+	 */
+	async #hold(pending: readonly PendingMessage[]): Promise<void> {
+		await this.#keepHeld(pending);
 		this.#apply({ type: "pending", pending });
+	}
+
+	/** Keep `pending` as the held messages, unless that is what is kept already. */
+	async #keepHeld(pending: readonly PendingMessage[]): Promise<void> {
+		const records = heldRecords(pending, this.#writingHeld);
+		const kept = JSON.stringify(records);
+		if (kept === this.#keptHeld) return;
+		await this.#heldKeeping.keep(records);
+		this.#keptHeld = kept;
+	}
+
+	/**
+	 * The journal has been read as far as it was on attaching: what the
+	 * transcript says of the Agent is about it now, not a past turn the
+	 * replay passes through. Until then no held message is written.
+	 */
+	#restored(): boolean {
+		return this.#attached && this.#offset >= this.#restoringUntil;
+	}
+
+	/**
+	 * Inside the turnstile only, at the moment the conversation is restored
+	 * (`#restored`): what is held goes on — the sleeping CLI is woken for
+	 * it, or the oldest is written if the Agent is idle.
+	 */
+	async #heldGoOn(): Promise<void> {
+		if (this.#transcript.pending.length === 0) return;
+		if (this.#sleep === "asleep") {
+			await this.#wakeNow();
+			return;
+		}
+		this.#writeNextHeld();
 	}
 
 	/** Nothing running, waiting or being taken back: a message written now starts a turn. */
@@ -1296,7 +1370,7 @@ export class AgentConversation {
 		if (writable() === undefined) return;
 		void this.#serial(async () => {
 			const next = writable();
-			if (next === undefined || !this.#idleNow()) return;
+			if (next === undefined || !this.#idleNow() || !this.#restored()) return;
 			await this.#writeHeld(next.id);
 		}).catch((error: unknown) => this.#crash(error));
 	}
@@ -1551,6 +1625,7 @@ export class AgentConversation {
 					}
 					this.#feedSentUpTo(this.#offset);
 					this.#attached = true;
+					if (this.#restored()) await this.#heldGoOn();
 				});
 				this.#recovered();
 			}
@@ -1567,6 +1642,7 @@ export class AgentConversation {
 						this.#sleep = asleep ? "asleep" : undefined;
 					const step = asleep ? SLEPT : this.#adapter.received(line);
 					this.#take(step);
+					const wasRestored = this.#restored();
 					this.#offset = offset;
 					this.#feedSentUpTo(offset);
 					// The journal read as far as it was on attaching: idle, if
@@ -1577,9 +1653,12 @@ export class AgentConversation {
 						this.#idleSince = undefined;
 						this.#idleTimerDisarm();
 						this.#readingChanged();
-						// A message held while it fell asleep.
-						if (this.#transcript.pending.length > 0) await this.#wakeNow();
+						// A message held while it fell asleep; one the replay
+						// passes is woken for once restored, below.
+						if (wasRestored && this.#transcript.pending.length > 0)
+							await this.#wakeNow();
 					}
+					if (!wasRestored && this.#restored()) await this.#heldGoOn();
 					// A line an earlier DevHub read had its replies written then;
 					// they are in `in.log`, and fed back above as sent.
 					return offset <= this.#answeredUpTo ? [] : step.replies;

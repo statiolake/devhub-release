@@ -801,6 +801,70 @@ program's cursor not moved); the double and triple click unbound
 (DevHub's word and line, Shift-click extending); an OSC 8 link and a plain
 URL hovered and Ctrl+clicked, and Ctrl+Shift+O on the copy cursor.
 
+### The wheel, drawn ahead
+
+What the person said: scrolling up in a terminal was one beat late. Each
+turn of the wheel went to tmux and back before anything moved: the page's
+message to the pty host, tmux's turn of the binding (a `confirm-before` and
+its typed `y`), copy mode's state and rows read back (`display-message`,
+`capture-pane -M`), the frame posted on the pty host's next flush, then the
+page's next animation frame. The first tick from the live screen did more:
+`if-shell`'s format decided, `copy-mode -e`, the pane's facts, a whole
+picture of the mode at its foot read and posted before the scrolled one.
+Measured on Xvfb (`deviceScaleFactor` 1, a pane of 800 coloured lines, a
+120 px notch), from the wheel event to the first frame the content moved
+in: 30–50 ms, two to four frames, in copy mode; 50–90 ms, four to six,
+for the tick into it. Per hop, in copy mode: 0.6 ms to the pty host, 5.5
+ms for tmux's turn, 0.6 and 1–2 ms for the state and the rows, 5–11 ms to
+the flush, 1–3 ms to the page, 6–13 ms to its frame.
+
+Now the page draws the scroll itself, in the frame the wheel comes in
+(`shell/terminal/control/copyAhead.ts`, `paneGrids.ts`'s `wheelAhead`),
+from lines of the pane's history tmux has sent it:
+
+- **Above the live screen** (`history`): once a pane's screen has stood
+  still for 150 ms the pty host reads its `#{history_size}` and the
+  `AHEAD_SCREENS` (2) heights of lines above it (`capture-pane -e`), as the
+  answer is read, so they are above the screen its engine has; they are
+  posted after that screen's frame. Output that scrolls the screen (the
+  engine's scrollback moves) says they are not above it any more, before
+  the frame that shows it, and they are read again once it stands still.
+- **Around copy mode's view** (`copy-mode`'s `lines`): every read of the
+  mode captures two of its heights above and below the view with it. The
+  mode's copy is frozen, so a line is the same line for as long as it is
+  open; the page keeps them until it closes.
+
+A wheel over a pane whose program does not take it is drawn ahead when the
+bindings say what tmux will do (`MouseBindings.wheel`): copy mode's
+`WheelUpPane`/`WheelDownPane` a plain scroll of `n` lines (`scaledWheel`),
+and, from the live screen off the alternate screen, the root table's
+`WheelUpPane` tmux's own into copy mode. The view's new place is tmux's
+(`history - scroll`, never past the top); if the page has every line it
+shows, the grid takes them, the mode's state is where tmux will put it,
+and the view glides there (`GridChanges.scrolled`). It is not drawn ahead
+— the page waits for tmux as before — with tmux's selection (it follows
+the copy cursor as the view scrolls), DevHub's own selection on the pane,
+a binding of the person's own, a scroll down to the mode's end (where
+`copy-mode -e` leaves it), or a line it does not have.
+
+The message carries the turn's number (`mouse`'s `wheel`). tmux runs the
+binding as before; each copy-mode state says the last numbered turn tmux
+had done when it was read, and the page passes over states and pictures
+older than the turn it drew (they are whole frames, so nothing is lost),
+and, until tmux is in copy mode, the live screen's frames (the pty host
+sends the next one whole). tmux's own state is then the picture already
+shown, and nothing slides; if tmux did otherwise (output came in between)
+the view slides from there to tmux's. A turn that left the pane out of copy
+mode is said by `wheel-done`, and the page slides back to the live screen.
+
+After: the content moves in the wheel's own frame, the tick into copy mode
+and every one in it, notches and a trackpad's fine deltas alike (the same
+measurement, twelve trials each). Checked end to end by
+`apps/desktop/test/app/terminal-scroll.mjs` ("moves in the frame it comes
+in", and every glide still one way, seamless and resting on tmux's view),
+by `copyAhead.test.ts`, and against a real tmux by
+`controlClient.real.test.ts` ("sends the lines above a live screen").
+
 ### What waits on a control client, until DevHub draws it
 
 A control client cannot answer what tmux would draw for a normal one, and
@@ -969,7 +1033,8 @@ command, DevHub reads the mode's state from tmux's formats (`scroll_position`,
 `copy_position`, `copy_cursor_*`, `selection_*`, `rectangle_toggle`,
 `selection_mode`, `pane_search_string`, and `copy-mode-position-format`
 expanded by tmux for the badge) and the rows it shows with `capture-pane -M`
-(the mode's own frozen copy) from `-scroll_position`; they go into an engine
+(the mode's own frozen copy) from `-scroll_position`, with two of its
+heights above and below them for the page ("The wheel, drawn ahead"); they go into an engine
 of the pane's size drawn in place of the pane's, with the copy cursor as a
 block. Why tmux's lines and not the engine's scrollback: the engine keeps
 2000 lines and tmux `history-limit` (100 000 in the person's tmux.conf), and
@@ -1005,7 +1070,8 @@ the view is in the history. A copy reaches the system clipboard as tmux's
 not send. DevHub's server starts with `set-clipboard on`, so a program's OSC 52
 makes such a buffer too (`docs/clipboard.md`). The wheel over a pane whose program does not take it runs tmux's
 `WheelUpPane`/`WheelDownPane` (into copy mode, then the mode table's
-`scroll-up`), aimed at that pane. A drag, double- and
+`scroll-up`), aimed at that pane, and is drawn before tmux has scrolled
+("The wheel, drawn ahead", below). A drag, double- and
 triple-click are tmux's with the mouse's position ("The mouse: selection and
 links", above). Not drawn: line numbers
 (`copy-mode-line-numbers`), the 0.4 s flash the mock shows on a prompt-mark

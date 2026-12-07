@@ -153,8 +153,13 @@ export function hotExitBackup(
   file: Pick<FileState, "base" | "bom"> | undefined,
   cursor: EditorHotExitBufferWire["cursor"],
 ): EditorBackupWire {
-  // A list's text is the session's own (it is never modified); a page has none.
-  if (entry.kind === "page" || entry.kind === "list")
+  // A list's text is the session's own (it is never modified); a page and
+  // the preview have none.
+  if (
+    entry.kind === "page" ||
+    entry.kind === "list" ||
+    entry.kind === "preview"
+  )
     throw new Error(
       `hot exit: buffer ${String(entry.number)} is a ${entry.kind}`,
     );

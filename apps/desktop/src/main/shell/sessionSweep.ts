@@ -55,8 +55,10 @@
 import { runtimeMachine } from "../runtime/registry.js";
 import {
 	CancellationToken,
+	PortFailure,
 	type OwnedSessionRecord,
 } from "../terminal/ports.js";
+import { runtimesLetGo } from "./lifecycle.js";
 import type { RuntimeId } from "../runtime/runtime.js";
 import { failureText } from "../../model/wire.js";
 
@@ -321,6 +323,20 @@ export class SessionSweeper {
 			}
 		} catch (error: unknown) {
 			const reason = failureText(error);
+			// Stopped on purpose (`stop`, DevHub going), and ended by that stop:
+			// the cancellation itself, or the runtimes the shutdown lets go of
+			// (`lifecycle.ts`). There is no next connection to
+			// ask again at. Said, with what it ended on, but not as a machine that
+			// failed. Any other failure after a stop is still the machine's.
+			if (
+				this.#cancel.isCancelled &&
+				(isCancellation(error) || runtimesLetGo())
+			) {
+				console.info(
+					`[devhub] sweep: ${machine}: stopped as DevHub goes (it ended on: ${reason})`,
+				);
+				return { kind: "postponed", reason: "DevHub is going" };
+			}
 			this.#pending.add(machine);
 			console.error(
 				`[devhub] sweep: ${machine} could not be swept (${reason}); it will ` +
@@ -347,4 +363,14 @@ export class SessionSweeper {
 		}
 		return { kind: "swept", reaped };
 	}
+}
+
+/** Whether `failure`, or a cause of it, is a runtime operation cancelled. */
+function isCancellation(failure: unknown): boolean {
+	for (let at: unknown = failure, depth = 0; depth < 8; depth += 1) {
+		if (at instanceof PortFailure && at.code === "cancelled") return true;
+		if (!(at instanceof Error)) return false;
+		at = at.cause;
+	}
+	return false;
 }

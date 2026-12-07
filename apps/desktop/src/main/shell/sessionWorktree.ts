@@ -24,20 +24,24 @@
  * asks itself when that is not the one the thread ran in.
  */
 
+import { failureText } from "../../model/wire.js";
 import { worktreeSiblingPrefix } from "../../model/worktrees.js";
 import type { RepositoryWorktrees } from "../agent/conversation/resume.js";
 import {
 	ensureWorktree,
 	parseWorktrees,
 	runGit,
+	saysNoRepository,
 	workspaceFailure,
 	type GitCommand,
 } from "./git.js";
 
 /**
  * The checkouts of the repository `root` is in, by their real paths, or
- * nothing when it is in none (or git cannot say): the listing then reads the
- * folder's own sessions, as it always has.
+ * nothing when git says it is in none: the listing then reads the folder's
+ * own sessions. Any other failure of git is refused with git's reason, never
+ * read as "no repository": that would list this folder's sessions alone, the
+ * other worktrees' missing without a word.
  */
 export async function repositoryWorktrees(
 	command: GitCommand,
@@ -48,9 +52,11 @@ export async function repositoryWorktrees(
 		output = await runGit(command, ["worktree", "list", "--porcelain"], {
 			cwd: root,
 		});
-	} catch {
-		// Not a repository, or no git there: a folder of its own sessions.
-		return undefined;
+	} catch (error: unknown) {
+		if (saysNoRepository(error)) return undefined;
+		throw workspaceFailure(
+			`DevHub could not read the worktrees of the repository ${root} is in, so the sessions of its other worktrees cannot be listed: ${failureText(error)}`,
+		);
 	}
 	const records = parseWorktrees(output);
 	const main = records[0];

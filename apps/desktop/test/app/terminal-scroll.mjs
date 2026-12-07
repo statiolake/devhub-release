@@ -298,6 +298,37 @@ try {
       deltaY,
     });
 
+  // The wheel drawn ahead of tmux (`copyAhead.ts`): the content has moved
+  // in the first frame after the wheel — the first notch into copy mode
+  // and those in it — not a round trip of tmux's later; and it rests on
+  // tmux's view as ever.
+  const firstFrame = (deltaY) =>
+    page.evaluate(`new Promise((resolve) => {
+      const el = document.querySelector('.control-grids');
+      const r = el.getBoundingClientRect();
+      // Where the content is: its sample's line and how far in, not its time.
+      const at = () => { const s = window.__sampleNow(); return s ? s.line + ':' + s.at : ''; };
+      const before = at();
+      el.dispatchEvent(new WheelEvent('wheel', { deltaY: ${String(deltaY)}, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2, bubbles: true, cancelable: true }));
+      requestAnimationFrame(() => setTimeout(() => resolve(at() !== before), 0));
+    })`);
+  for (const [name, delta] of [
+    ["into copy mode", -120],
+    ["up in copy mode", -120],
+    ["down in copy mode", 120],
+  ]) {
+    const moved = await firstFrame(delta);
+    await settle();
+    await samples();
+    await check(`a notch ${name}: moves in the frame it comes in`, async () => {
+      assert.ok(moved, "nothing moved in the wheel's frame");
+      await rests(name);
+    });
+  }
+  app.tmux("send-keys", "-t", paneId, "-X", "cancel");
+  await settle();
+  await samples();
+
   // Notches (a Linux wheel's 120 px): each one glide, one way, onto tmux.
   for (const [i, delta] of [-120, -120, -120, -120, 120, 120].entries()) {
     await wheel(delta);

@@ -65,6 +65,17 @@ export interface OrchestratorConfig {
    */
   readonly worker_guide: string | undefined;
   /**
+   * The profiles whose members settle their plan with the leader before a
+   * large change (`plan_first = ["claude-haiku", "codex-luna-medium"]`):
+   * the person's own list of the models that, left to themselves, may go
+   * a long way in a wrong direction. A member started on one of them for a
+   * task is told so in its first message (`planFirstProfile`, the injected
+   * text `plan_first`): before a large change it raises its plan as a
+   * `proceed` and starts only on the leader's LGTM, which the leader gives
+   * itself. Every other profile works on by itself. Empty by default.
+   */
+  readonly plan_first: readonly string[];
+  /**
    * `[orchestrator.texts]`: DevHub's injected texts the person replaced, by
    * name (`model/injectedTexts.ts`); each takes only its own placeholders.
    */
@@ -282,6 +293,17 @@ export function pickPurposeProfile(
   };
 }
 
+/**
+ * Whether a member on `profile` settles its plan with the leader before a
+ * large change: the one place that decides it, `[orchestrator] plan_first`.
+ */
+export function planFirstProfile(
+  config: Pick<OrchestratorConfig, "plan_first">,
+  profile: string,
+): boolean {
+  return config.plan_first.includes(profile);
+}
+
 /** The first profile `purpose`'s chain names, usable or not; undefined: none. */
 export function purposeProfile(
   purposes: OrchestratorPurposes,
@@ -483,7 +505,7 @@ export const RETIRED_EVENT_TYPES: Readonly<Record<string, string>> = {
   "usage.threshold":
     "the orchestrator is not woken over usage any more: saving switches by itself at `saving_threshold`, and `devhub --tell usage` reads the windows",
   "plan.unplaced":
-    "an unplaced task is refused by `task new`: it needs a deadline, or a place before a task that has one",
+    "there are no unplaced tasks any more: a deadline is optional, set only when one is explicitly given, and a task with none is neither refused nor flagged",
   "plan.scope_conflict":
     "an unordered overlap of scopes is refused by `task new` / `task edit --scope`: order them with an edge",
   "escalation.stale":
@@ -645,6 +667,7 @@ export const DEFAULT_ORCHESTRATOR: OrchestratorConfig = {
   event_prompt: DEFAULT_EVENT_PROMPT,
   init_prompt: undefined,
   worker_guide: undefined,
+  plan_first: [],
   texts: {},
   events: DEFAULT_ORCHESTRATOR_EVENTS,
   permissions: DEFAULT_ORCHESTRATOR_PERMISSIONS,
@@ -669,6 +692,7 @@ export const ORCHESTRATOR_KEYS = [
   "event_prompt",
   "init_prompt",
   "worker_guide",
+  "plan_first",
   "texts",
   "events",
   "permissions",
@@ -712,6 +736,7 @@ export function orchestratorProblem(
   if (savingThresholdProblem(config.saving_threshold))
     return "saving_threshold";
   if (maxRunningProblem(config.max_running)) return "max_running";
+  if (config.plan_first.some((one) => !isSlug(one))) return "plan_first";
   for (const [purpose, profiles] of Object.entries(config.purposes))
     if (
       !isPurpose(purpose) ||
@@ -1047,6 +1072,8 @@ export function orchestratorDocument(
     if (value !== undefined) document[key] = value;
   }
   if (Object.keys(config.env).length > 0) document["env"] = { ...config.env };
+  if (config.plan_first.length > 0)
+    document["plan_first"] = [...config.plan_first];
   if (Object.keys(config.texts).length > 0)
     document["texts"] = { ...config.texts };
   if (

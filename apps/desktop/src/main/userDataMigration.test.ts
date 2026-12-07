@@ -1,9 +1,9 @@
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { existsSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { migrateUserDataDirectory } from "./userDataMigration.js";
+import { makeTempDir } from "../model/testTemp.js";
 
 let dataDirectory: string;
 
@@ -13,7 +13,7 @@ function write(path: string, contents: string): void {
 }
 
 beforeEach(() => {
-	dataDirectory = mkdtempSync(join(tmpdir(), "devhub-user-data-"));
+	dataDirectory = makeTempDir("devhub-user-data-");
 	vi.spyOn(console, "log").mockImplementation(() => {});
 });
 

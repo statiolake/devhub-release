@@ -133,6 +133,8 @@ function pool(
 	}[] = [];
 	const closed: string[] = [];
 	const routed: string[] = [];
+	/** The origin each message to the router was written with (absent: `event`). */
+	const routedOrigins: (string | undefined)[] = [];
 	/** The person's pictures with each message routed to the router. */
 	const routedPictures: (readonly string[])[] = [];
 	const summaries = new Map<string, string | undefined>();
@@ -173,8 +175,9 @@ function pool(
 			),
 		close: (id) => closed.push(id),
 		now: () => clock.now,
-		deliver: (_agent, text, pictures) => {
+		deliver: (_agent, text, pictures, origin) => {
 			routed.push(text);
+			routedOrigins.push(origin);
 			routedPictures.push(pictures ?? []);
 			return options.routerSend?.() ?? {};
 		},
@@ -218,6 +221,7 @@ function pool(
 		started,
 		closed,
 		routed,
+		routedOrigins,
 		routedPictures,
 		timers,
 		state,
@@ -475,6 +479,9 @@ describe("the pool", () => {
 		expect(run.routed).toHaveLength(1);
 		expect(run.routed[0]!.split("\n")).toHaveLength(SUMMARY_BATCH + 1);
 		expect(run.forks.pending).toEqual([]);
+		// Written as the summaries, which the main leader's pane can hide by
+		// it (project-items#130), not as DevHub's events.
+		expect(run.routedOrigins).toEqual(["fork-summary"]);
 
 		run.forks.offer(ORCH, delivery(answered(50, 50, "方針変更")));
 		await tick();
@@ -898,6 +905,8 @@ describe("the pool", () => {
 		expect(failing.forks.offer(ORCH, one)).toBe("fork");
 		await tick();
 		expect(failing.routed).toEqual(one.texts);
+		// A delivery the router takes itself is DevHub's events, not a report.
+		expect(failing.routedOrigins).toEqual(one.texts.map(() => undefined));
 
 		const gone = pool();
 		const two = delivery(answered(2, 2, "y"));
@@ -1311,7 +1320,7 @@ describe("the service with forks", () => {
 		);
 	});
 
-	it("raises no usable profile while the pool is held, about no task: it stands past its hour, 「リトライ」 tries now, and nothing new is raised once nothing holds", async () => {
+	it("raises no usable profile while the pool is held, on a tracking task of its own: it stands past its hour, 「リトライ」 tries now, and nothing new is raised once nothing holds", async () => {
 		let exhausted = true;
 		const run = world({ exhausted: () => exhausted });
 		run.service.assign(ORCH);
@@ -1334,11 +1343,15 @@ describe("the service with forks", () => {
 		const [row] = rows();
 		expect(row).toMatchObject({ origin: "devhub", kind: "devhub_bug" });
 		expect(row!.question.options).toContain("リトライ");
-		expect(row!.taskId).toBeUndefined();
+		expect(row!.taskId).not.toBe(task.id);
+		expect(run.service.task(row!.taskId)?.tracking).toBe(true);
 		expect(row!.question.markdown).toContain(
 			"claude-max (anthropic): 上限に達した",
 		);
-		expect(run.service.wire().untasked).toEqual([row]);
+		expect(
+			run.service.wire().answer.find((one) => one.id === row!.taskId)
+				?.escalations,
+		).toEqual([row]);
 		// It holds no task's work: no task waits on the person for it.
 		expect(run.service.taskStates().get(task.id)?.kind).not.toBe("answer");
 		// Level: the same one while the pool is held.
@@ -1371,7 +1384,7 @@ describe("the service with forks", () => {
 		expect(rows()).toEqual([]);
 	});
 
-	it("raises a handler with no task that could not start as DevHub's escalation about no task, once while it stands", async () => {
+	it("raises a handler with no task that could not start as DevHub's escalation on a tracking task, once while it stands", async () => {
 		const run = world({ startFails: true });
 		run.service.assign(ORCH);
 		run.service.observe();
@@ -1387,9 +1400,11 @@ describe("the service with forks", () => {
 				subject: expect.stringMatching(/^devhub_bug handler_start_failed /u),
 			}),
 		]);
-		expect(alarms()[0]!.taskId).toBeUndefined();
+		expect(run.service.task(alarms()[0]!.taskId)?.tracking).toBe(true);
 		expect(alarms()[0]!.title).toContain("起動できなかった");
-		expect(run.service.wire().untasked).toEqual(alarms());
+		expect(run.service.wire().answer.flatMap((one) => one.escalations)).toEqual(
+			alarms(),
+		);
 	});
 
 	it("raises a handler that could not start as DevHub's escalation on its task, once while it stands", async () => {

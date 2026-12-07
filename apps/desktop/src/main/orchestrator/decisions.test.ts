@@ -1,12 +1,17 @@
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { DECISIONS_FILE, DecisionLog, decisionLine } from "./decisions.js";
+import {
+	DECISIONS_FILE,
+	DECISIONS_KEPT,
+	DecisionLog,
+	decisionLine,
+} from "./decisions.js";
+import { makeTempDir } from "../../model/testTemp.js";
 
 describe("the decision log", () => {
 	it("keeps a record searchable at once; its summary replaces it in place", () => {
-		const dir = mkdtempSync(join(tmpdir(), "decisions-"));
+		const dir = makeTempDir("decisions-");
 		const log = DecisionLog.at(dir);
 		const made = log.append(
 			{
@@ -48,7 +53,7 @@ describe("the decision log", () => {
 	});
 
 	it("says which records' summaries never came, and keeps them as written", () => {
-		const dir = mkdtempSync(join(tmpdir(), "decisions-"));
+		const dir = makeTempDir("decisions-");
 		DecisionLog.at(dir).append(
 			{ kind: "instruction", text: "そのまま", words: "w", summarizing: true },
 			1,
@@ -67,5 +72,96 @@ describe("the decision log", () => {
 		expect(() => DecisionLog.inMemory().summarized(9, "x")).toThrow(
 			"decision #9 is not in the log",
 		);
+	});
+
+	describe("bounded: what finished work leaves does not grow", () => {
+		const lines = (dir: string) =>
+			readFileSync(join(dir, DECISIONS_FILE), "utf8").trim().split("\n");
+
+		it("keeps the newest DECISIONS_KEPT records, in memory and on disk, however many are made", () => {
+			const dir = makeTempDir("decisions-");
+			const said: string[] = [];
+			const log = DecisionLog.at(dir, (line) => said.push(line));
+			const made = 5 * DECISIONS_KEPT;
+			for (let n = 1; n <= made; n++) {
+				const one = log.append(
+					{ kind: "answer", text: `決定 ${String(n)}`, summarizing: true },
+					n,
+				);
+				log.summarized(one.id, `決定: ${String(n)}`);
+				expect(lines(dir).length).toBeLessThanOrEqual(2 * DECISIONS_KEPT);
+			}
+			const all = log.search({ limit: Number.MAX_SAFE_INTEGER });
+			expect(all).toHaveLength(DECISIONS_KEPT);
+			expect(all[0]?.id).toBe(made);
+			expect(all.at(-1)?.id).toBe(made - DECISIONS_KEPT + 1);
+			expect(log.show(1)).toBeUndefined();
+			expect(said).toContainEqual(
+				expect.stringMatching(/decision log: compacted .* records up to #/u),
+			);
+			// Read again: the same records, and no id used twice.
+			const again = DecisionLog.at(dir);
+			expect(again.search({ limit: Number.MAX_SAFE_INTEGER })).toEqual(all);
+			expect(again.append({ kind: "instruction", text: "次" }, 0).id).toBe(
+				made + 1,
+			);
+		});
+
+		it("reads a file far past the bound a chunk at a time, keeps the newest and compacts it at once", () => {
+			const dir = makeTempDir("decisions-");
+			const made = 20 * DECISIONS_KEPT;
+			const text = Array.from({ length: made }, (_, at) => {
+				const id = at + 1;
+				const words = `マスターの言葉 ${String(id)}`;
+				return [
+					JSON.stringify({
+						id,
+						at: id,
+						kind: "answer",
+						text: words,
+						words,
+						summarizing: true,
+					}),
+					JSON.stringify({
+						id,
+						at: id,
+						kind: "answer",
+						text: `決定: ${String(id)}`,
+						words,
+					}),
+				].join("\n");
+			}).join("\n");
+			writeFileSync(join(dir, DECISIONS_FILE), `${text}\n`);
+			const said: string[] = [];
+			const log = DecisionLog.at(dir, (line) => said.push(line));
+			const all = log.search({ limit: Number.MAX_SAFE_INTEGER });
+			expect(all).toHaveLength(DECISIONS_KEPT);
+			expect(all[0]).toMatchObject({ id: made, text: `決定: ${String(made)}` });
+			expect(lines(dir)).toHaveLength(DECISIONS_KEPT);
+			expect(said).toEqual([
+				expect.stringContaining(
+					`compacted ${String(2 * made)} line(s) to the newest ${String(DECISIONS_KEPT)} record(s); records up to #${String(made - DECISIONS_KEPT)} let go`,
+				),
+			]);
+			expect(log.append({ kind: "instruction", text: "次" }, 0).id).toBe(
+				made + 1,
+			);
+		});
+
+		it("never gives an id twice, the highest being one of a kind no longer made", () => {
+			const dir = makeTempDir("decisions-");
+			const lines = Array.from({ length: 2 * DECISIONS_KEPT + 1 }, (_, at) =>
+				JSON.stringify({ id: at + 1, at: at + 1, kind: "answer", text: "t" }),
+			);
+			lines.push(
+				JSON.stringify({ id: 9999, at: 1, kind: "plan", text: "old" }),
+			);
+			writeFileSync(join(dir, DECISIONS_FILE), `${lines.join("\n")}\n`);
+			DecisionLog.at(dir);
+			// Compacted at that start; the next start still knows #9999.
+			expect(
+				DecisionLog.at(dir).append({ kind: "instruction", text: "次" }, 0).id,
+			).toBe(10000);
+		});
 	});
 });

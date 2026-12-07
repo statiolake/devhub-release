@@ -88,13 +88,19 @@ export interface ControlHandlers {
 		request: Extract<ControlRequest, { kind: "toolchain" }>,
 		connection: ToolchainConnection,
 	): Promise<number>;
-	/** `devhub --tell`: see `tell/service.ts`. */
+	/**
+	 * `devhub --tell`: see `tell/service.ts`. `gone` aborts when the asking
+	 * command goes away before it is answered — interrupted, killed, its
+	 * connection closed: what waits on its behalf (a `browser ask`) is
+	 * withdrawn then.
+	 */
 	tell(
 		command: TellCommand,
 		origin: string | undefined,
 		machine?: string | undefined,
 		as?: string | undefined,
 		context?: string | undefined,
+		gone?: AbortSignal,
 	): Promise<{ readonly message: string; readonly data: unknown }>;
 	/**
 	 * The words with what the asking session's context names put where they
@@ -197,6 +203,12 @@ function serve(socket: Socket, handlers: ControlHandlers): void {
 	/** Set once the request is a `toolchain`: lines now are its input. */
 	let streaming: ((chunk: string) => void) | undefined;
 	const closeListeners: (() => void)[] = [];
+	// The asking command gone (its connection closed): a tell still at work
+	// for it is told (`ControlHandlers.tell`'s `gone`).
+	const gone = new AbortController();
+	closeListeners.push(() => {
+		gone.abort();
+	});
 
 	const answer = (response: ControlResponse) => {
 		if (closed) return;
@@ -265,7 +277,7 @@ function serve(socket: Socket, handlers: ControlHandlers): void {
 			if (rest.length > 0) streaming(rest);
 			return;
 		}
-		void answerParsed(request, handlers).then(answer);
+		void answerParsed(request, handlers, gone.signal).then(answer);
 	});
 	socket.on("error", (error) => {
 		// A client that vanished is not DevHub's failure to report; anything
@@ -375,13 +387,15 @@ export async function answerControlRequest(
 	} catch (error) {
 		return { ok: false, message: failureText(error) };
 	}
-	return answerParsed(request, handlers);
+	// One line with no connection to go away: nothing aborts it.
+	return answerParsed(request, handlers, new AbortController().signal);
 }
 
 /** `answerControlRequest` once the line is parsed. */
 async function answerParsed(
 	request: ControlRequest,
 	handlers: ControlHandlers,
+	gone: AbortSignal,
 ): Promise<ControlResponse> {
 	if (typedByPerson(request)) handlers.personStarted();
 	try {
@@ -415,7 +429,7 @@ async function answerParsed(
 			case "metrics":
 				return { ok: true, message: await handlers.metrics() };
 			case "tell":
-				return await answerTell(request, handlers);
+				return await answerTell(request, handlers, gone);
 			case "toolchain":
 				// A stream, not an answer: `serve` takes it before it gets here.
 				throw new Error("a toolchain request is answered as a stream");
@@ -447,6 +461,7 @@ async function answerParsed(
 async function answerTell(
 	request: Extract<ControlRequest, { kind: "tell" }>,
 	handlers: ControlHandlers,
+	gone: AbortSignal,
 ): Promise<ControlResponse> {
 	const words = tellFromWords(
 		handlers.tellDefaults?.(request.argv, request.origin, request.context) ??
@@ -482,6 +497,7 @@ async function answerTell(
 					request.machine,
 					words.as,
 					request.context,
+					gone,
 				);
 				return {
 					ok: true,

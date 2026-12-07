@@ -1,21 +1,20 @@
 import {
 	mkdirSync,
-	mkdtempSync,
 	readFileSync,
 	realpathSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
 	EscalationFileError,
 	importEscalationFiles,
 } from "./escalationFiles.js";
+import { makeTempDir } from "../../model/testTemp.js";
 
 function world() {
-	const base = realpathSync(mkdtempSync(join(tmpdir(), "devhub-esc-files-")));
+	const base = realpathSync(makeTempDir("devhub-esc-files-"));
 	const worktree = join(base, "worktrees/web");
 	const orchestrator = join(base, "orchestrator");
 	const elsewhere = join(base, "elsewhere");

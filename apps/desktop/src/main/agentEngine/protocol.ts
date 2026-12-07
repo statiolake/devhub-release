@@ -10,7 +10,8 @@
  * - **engine → main**: each conversation's facts when they change (the
  *   round's reading of it, its session, its MCP servers), its usage, the
  *   results of calls, and what it asks main for: where the host is and what
- *   it runs, a usage-limit record to keep, a host on another machine to use,
+ *   it runs, a usage-limit record to keep, the held messages to keep (and
+ *   to have kept before it goes on), a host on another machine to use,
  *   a stream or a command on that machine.
  * - **page ↔ engine**, over a `MessagePort` main handed out: attach, detach,
  *   and the events of what the page attached, batched per turn of the
@@ -29,6 +30,7 @@ import type { AppErrorWire } from "../../ipc/appShell.js";
 import type { CacheKeepSettings } from "../agent/conversation/cacheKeeper.js";
 import type { ConversationFacts } from "../agent/conversation/conversation.js";
 import type { ConversationHandle } from "../agent/conversation/handle.js";
+import type { HeldRecord } from "../agent/conversation/heldMessages.js";
 import type {
 	HostLinkFailureCode,
 	SentRecord,
@@ -77,6 +79,8 @@ export interface OpenSpec {
 	readonly hostHere: boolean;
 	/** The Agent's usage-limit record, as main keeps it. */
 	readonly record: LimitResumeRecord | undefined;
+	/** The Agent's held messages, as main keeps them (`heldMessages.ts`). */
+	readonly held: readonly HeldRecord[];
 	/** Codex's developer instructions as of now (`instructions` follows). */
 	readonly instructions: string | undefined;
 }
@@ -217,6 +221,11 @@ export type EngineQuestion =
 	 */
 	| { readonly kind: "launch-env"; readonly session: string | null }
 	| { readonly kind: "journal" }
+	/**
+	 * Keep these as the Agent's held messages: answered once they are on
+	 * disk, which a write of one to the CLI waits for (`heldMessages.ts`).
+	 */
+	| { readonly kind: "keep-held"; readonly records: readonly HeldRecord[] }
 	| {
 			readonly kind: "exec";
 			readonly argv: readonly string[];

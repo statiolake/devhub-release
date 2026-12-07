@@ -103,7 +103,7 @@ export async function partServersWire(
 		const declared = (["machine", "toolchain"] as const).flatMap((role) => {
 			const part = extension.manifest.parts[role];
 			if (part === undefined || !roles.includes(role)) return [];
-			if (extension.approved?.[role] === undefined) return [];
+			if (extension.approved[role] === undefined) return [];
 			return part.servers;
 		});
 		if (declared.length === 0) continue;
@@ -224,7 +224,7 @@ export async function uiServersWire(
 	for (const extension of extensions) {
 		const part = extension.manifest.parts.ui;
 		if (part === undefined || part.servers.length === 0) continue;
-		if (extension.approved?.ui === undefined) continue;
+		if (extension.approved.ui === undefined) continue;
 		for (const server of part.servers) {
 			if (server.package !== undefined) {
 				log(

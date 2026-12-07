@@ -1,7 +1,8 @@
 /**
  * A `frame` node (`docs/editor-extensions.md`, "Web frames"): the
- * extension's web content in a sandboxed iframe (`allow-scripts` alone, so
- * an opaque origin; no permission, no referrer), loading
+ * extension's web content in a sandboxed iframe (`allow-scripts` and
+ * `allow-same-origin`: the origin is its token's own, never this page's; no
+ * permission, no referrer), loading
  * `devhub-frame://<token>/<entry>` once its token is registered with main
  * (`main/shell/framesProtocol.ts`), which asks this page's surface for each
  * file and serves it under the frame's own policy.
@@ -10,9 +11,12 @@
  * `postMessage`, and only a message from this iframe's own window is
  * heard: `message` (`devhub.post`, to the part's `onMessage`), `ready` (the
  * document loaded: the part's `frame.post`s waiting are sent), `entered`
- * (it took the focus: its region is the page's current one) and `leave`
- * (`<Esc><Esc>`, or `<C-w>` for the page). A file that could not be had is
- * said over the frame, never left blank.
+ * (it took the focus: its region is the page's current one), `leave`
+ * (`<Esc><Esc>`, or `<C-w>` for the page) and `error` (what the frame's
+ * scripts threw or rejected and did not handle, with its stack). A file that
+ * could not be had is said over the frame, never left blank; so is each
+ * unhandled error, in order (the first is most often the cause), one that
+ * comes again counted, until the person dismisses them.
  */
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -29,6 +33,13 @@ interface FrameScriptMessage {
   readonly kind?: unknown;
   readonly message?: unknown;
   readonly key?: unknown;
+  readonly text?: unknown;
+}
+
+/** An error the frame's scripts left unhandled, and how often it came. */
+interface Thrown {
+  readonly text: string;
+  readonly times: number;
 }
 
 function entryOf(node: FrameNode): string {
@@ -47,6 +58,7 @@ export function FrameView({
 }) {
   const [token, setToken] = useState<string | undefined>();
   const [refused, setRefused] = useState<string | undefined>();
+  const [thrown, setThrown] = useState<readonly Thrown[]>([]);
   const iframe = useRef<HTMLIFrameElement | null>(null);
   const source = JSON.stringify(node.source);
   const failure = useSyncExternalStore(
@@ -112,12 +124,22 @@ export function FrameView({
         page.clickView(region);
       } else if (data.kind === "leave") {
         page.leaveFrame(region, data.key === "<C-w>" ? "<C-w>" : undefined);
+      } else if (data.kind === "error") {
+        const text = String(data.text);
+        setThrown((before) =>
+          before.some((one) => one.text === text)
+            ? before.map((one) =>
+                one.text === text ? { text, times: one.times + 1 } : one,
+              )
+            : [...before, { text, times: 1 }],
+        );
       }
     };
     window.addEventListener("message", listener);
     return () => {
       detach();
       window.removeEventListener("message", listener);
+      setThrown([]);
     };
   }, [page, token, region, node.id]);
 
@@ -133,11 +155,31 @@ export function FrameView({
           A file of this frame could not be read: {said}
         </div>
       )}
+      {thrown.length === 0 ? null : (
+        <div
+          className="devhub-extension-page-status devhub-extension-page-thrown"
+          data-kind="failed"
+          role="alert"
+        >
+          <ol>
+            {thrown.map((one) => (
+              <li key={one.text}>
+                This frame's script failed and did not handle it
+                {one.times === 1 ? "" : ` (${String(one.times)} times)`}:{" "}
+                {one.text}
+              </li>
+            ))}
+          </ol>
+          <button type="button" onClick={() => setThrown([])}>
+            Dismiss
+          </button>
+        </div>
+      )}
       {token === undefined ? null : (
         <iframe
           ref={iframe}
           title={node.id}
-          sandbox="allow-scripts"
+          sandbox="allow-scripts allow-same-origin"
           allow=""
           referrerPolicy="no-referrer"
           src={`${FRAME_SCHEME}://${token}/${entryOf(node)}`}

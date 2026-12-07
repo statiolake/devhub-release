@@ -26,6 +26,13 @@
   `CLAUDE*`, `NVIM*` and host secrets (`GH_TOKEN`, `AWS_*`, ...) stay out; point
   `HOME`, `XDG_*_HOME` and `TMUX_TMPDIR` at a scratch directory (plus its own
   `--user-data-dir`). The test stages already do this.
+- The extension API offers only contribution points that must blend into
+  UI DevHub manages (a sidebar view, context menus, calls into DevHub's
+  functions, the Editor's component embedded whole). What an extension
+  draws in its own area (a chart, say) it draws in its own frame with its
+  own library; never add such a component to DevHub. A component DevHub
+  draws in its own UI (a page, a hover, Markdown) is fine
+  (`docs/decisions/editor-extensions.md`, decisions 26 and 27).
 - See `CONTRIBUTING.md` (Local checks) and `docs/ci.md` for what runs where.
 - At the end of a big change, check it by simulated use (docs/simulated-use.md),
   scoped to what changed.

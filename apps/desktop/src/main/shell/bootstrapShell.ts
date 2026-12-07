@@ -28,12 +28,11 @@ import { electron } from "../electron.js";
 import { installWebFrames } from "./framesProtocol.js";
 import { pageIpc } from "../pageIpc.js";
 import {
-	beginQuit,
 	createShellWindow,
-	isQuitting,
 	openShellPage,
 	shellWindowIfCreated,
 } from "./shellWindow.js";
+import { isQuitting, shutdown, type ShutdownStep } from "./lifecycle.js";
 import { installRendererRecovery } from "./pageRecovery.js";
 import {
 	applySettingsWindowPalette,
@@ -65,7 +64,6 @@ import {
 import { RunningSettings } from "./runningSettings.js";
 import { runGhProgram } from "../extensions/install.js";
 import { localRuntime } from "../runtime/registry.js";
-import { ExtensionApproval } from "../extensions/approval.js";
 import { RunningExtensions } from "../extensions/running.js";
 import { ExtensionLock } from "../extensions/lock.js";
 import { ExtensionService } from "../extensions/service.js";
@@ -75,7 +73,14 @@ import { answerFinderOpens, finderOpen } from "./openFromFinder.js";
 /** How long a quit waits for the runtimes to let go before leaving anyway. */
 const SHUTDOWN_DEADLINE_MS = 3_000;
 
-export async function bootstrapShell(userDataPath: string): Promise<void> {
+/**
+ * `lastSteps`: what the shutdown lets go of after the shell's own, in order
+ * (`main.ts`: the process host, which what shutting down still runs needs).
+ */
+export async function bootstrapShell(
+	userDataPath: string,
+	lastSteps: readonly ShutdownStep[] = [],
+): Promise<void> {
 	// The settings DevHub runs on, loaded before anything is made from them:
 	// the window is made with `appearance.title_bar` and in the colour theme
 	// they name, and everything after asks the same object
@@ -233,8 +238,8 @@ export async function bootstrapShell(userDataPath: string): Promise<void> {
 		clipboardRead: (machine) => controller.clipboardReadFromCli(machine),
 		toolchain: (request, connection) =>
 			controller.toolchainFromCli(request, connection),
-		tell: (command, origin, machine, as, context) =>
-			controller.tellFromCli(command, origin, machine, as, context),
+		tell: (command, origin, machine, as, context, gone) =>
+			controller.tellFromCli(command, origin, machine, as, context, gone),
 		tellDefaults: (argv, origin, context) =>
 			controller.tellDefaultsFromCli(argv, origin, context),
 	});
@@ -307,88 +312,86 @@ export async function bootstrapShell(userDataPath: string): Promise<void> {
 		openShellPage();
 	});
 
-	// The state file records that this run ended on purpose, which is what the
-	// next launch reads to tell a clean exit from a crash.
-	//
-	// The wait is bounded because a quit that does not quit is worse than any
-	// tidying it was waiting for: a runtime that will not let go leaves the
-	// person with an app they cannot close, and the state has already been
-	// written by the time the deadline matters.
+	// Every quit — the menu, Command-Q, a signal (`quitTrace.ts`), the
+	// coordinator's `detach` — arrives here, and every one is the one shutdown
+	// (`lifecycle.ts`): the doors closed, the work stopped, the state written,
+	// the pages closed, the runtimes let go of, in that order, and then
+	// `app.exit`. Electron's own quit never runs: it would close the windows
+	// under the shutdown, which is why the event is refused every time,
+	// including a second quit while the first is under way (it joins it).
 	//
 	// It hangs off `before-quit` rather than `will-quit` because `will-quit`
-	// comes after every window has agreed to close, and a workbench view can
-	// hold that negotiation open — which leaves the person with an app that
-	// will not quit. `before-quit` always fires, so the state is always
-	// written and the deadline always applies.
-	let quitting = false;
+	// comes after every window has agreed to close, and a page can hold that
+	// negotiation open — which leaves the person with an app that will not
+	// quit. `before-quit` always fires, so the state is always written and the
+	// deadline always applies.
 	electron.app.on("before-quit", (event) => {
-		if (quitting) return;
-		quitting = true;
+		event.preventDefault();
+		if (isQuitting()) {
+			console.log(
+				"[devhub] quit: asked again while shutting down; the shutdown under way goes on",
+			);
+			return;
+		}
 		// Whoever asked has said so already (`quitTrace.ts`); this is the one
 		// shutdown, starting.
 		console.log("[devhub] quit: before-quit — shutting down");
-		// From here the shell window is allowed to close: until now it answered
-		// a close by hiding.
-		beginQuit();
-		event.preventDefault();
-		// Nothing new may be accepted from here: the model behind every request
-		// is about to be torn down.
-		void control.close();
-		void web?.close();
-		const deadline = new Promise<void>((resolve) => {
-			setTimeout(() => {
-				console.warn("[devhub] quit: shutdown did not finish in time");
-				resolve();
-			}, SHUTDOWN_DEADLINE_MS);
-		});
-		void Promise.race([controller.shutdown(), deadline]).finally(() => {
+		const plan = controller.shutdownPlan();
+		void shutdown(
+			{
+				stopping: [
+					{
+						// Nothing new is accepted from outside: the model behind every
+						// request is about to be stopped. Not waited for: a
+						// connection open on purpose (an EDITOR's `--wait`, a
+						// toolchain stream) would hold the shutdown to its deadline.
+						name: "close the control socket and the phone's page",
+						run: () => {
+							void control.close();
+							void web?.close();
+						},
+					},
+					...plan.stopping,
+				],
+				stopped: [...plan.stopped, ...lastSteps],
+			},
+			{ deadlineMs: SHUTDOWN_DEADLINE_MS },
+		).then(() => {
 			electron.app.exit(0);
 		});
 	});
 
 	const extensionsRoot = join(userDataPath, "extensions");
 	let extensionLock: ExtensionLock | undefined;
+	const lock = (): ExtensionLock =>
+		(extensionLock ??= new ExtensionLock(join(extensionsRoot, "lock.json")));
+	// Nothing is installed, updated or asked about at start: Settings ▸
+	// Extensions lists each configured extension with its Install, Allow
+	// and Retry, and a press there is the only way one starts to run.
 	const extensionService = new ExtensionService({
 		root: extensionsRoot,
-		lock: () =>
-			(extensionLock ??= new ExtensionLock(join(extensionsRoot, "lock.json"))),
+		lock,
 		gh: runGhProgram(controller.launchEnvironmentValue()),
 		config: () => settings.config.extensions,
+		info: (repository) => controller.extensionInfo(repository),
+		retry: (repository) => controller.retryExtension(repository),
+		changed: () => {
+			controller.extensionsInstalled();
+		},
 	});
 	controller.setExtensionService(extensionService);
 	const extensionLog = (line: string): void =>
 		console.warn(`[extensions] ${line}`);
-	const runningExtensions = new RunningExtensions({
-		root: extensionsRoot,
-		lock: () =>
-			(extensionLock ??= new ExtensionLock(join(extensionsRoot, "lock.json"))),
-		gh: runGhProgram(controller.launchEnvironmentValue()),
-		config: () => settings.config.extensions,
-		approval: new ExtensionApproval({
-			lock: () =>
-				(extensionLock ??= new ExtensionLock(
-					join(extensionsRoot, "lock.json"),
-				)),
-			ask: (request) =>
-				shellWindowIfCreated()?.picker.ask(request) ?? Promise.resolve(-1),
+	controller.setRunningExtensions(
+		new RunningExtensions({
+			root: extensionsRoot,
+			lock,
+			config: () => settings.config.extensions,
+			localId: localRuntime().id,
+			log: extensionLog,
+			said: (repository, why) =>
+				controller.extensionNotRunning(repository, why),
 		}),
-		localId: localRuntime().id,
-		log: extensionLog,
-		said: (repository, why) => controller.extensionNotRunning(repository, why),
-	});
-	controller.setRunningExtensions(runningExtensions);
-	// What is configured but not installed at its tag is installed now (the
-	// settings window's Install, at start); the broker hears what came.
-	// A lock that cannot be read is said here and in the
-	// settings window, never at startup as a failure of DevHub's own.
-	void runningExtensions.installConfigured().then(
-		(any) => {
-			if (any) controller.setRunningExtensions(runningExtensions);
-		},
-		(failure: unknown) =>
-			extensionLog(
-				`no configured extension was installed at start: ${failure instanceof Error ? failure.message : String(failure)}`,
-			),
 	);
 	installSettingsWindow({
 		settings,

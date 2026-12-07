@@ -72,6 +72,36 @@ export function linksConflict(
 }
 
 /**
+ * One extension per task key: a `command.task` entry's `key` is pressed in
+ * the task's action area, so two enabled extensions may not both take it.
+ * `candidate` is being installed (or loaded after `others`, in the
+ * configuration's order); the sentence names the clash, or nothing.
+ */
+export function taskKeyConflict(
+	candidate: LinkCandidate,
+	others: readonly LinkCandidate[],
+): ManifestProblem | undefined {
+	for (const entry of candidate.manifest.command?.task ?? []) {
+		if (entry.key === undefined) continue;
+		for (const other of others) {
+			if (other.repository === candidate.repository) continue;
+			const taken = other.manifest.command?.task.find(
+				(one) => one.key === entry.key,
+			);
+			if (taken === undefined) continue;
+			return {
+				path: "command.task",
+				message:
+					`"${candidate.manifest.name}"'s task entry ${entry.id} takes the key ${entry.key}, ` +
+					`which the installed "${other.manifest.name}" (${other.repository}) already takes for ${taken.id}; ` +
+					"one key runs one task entry",
+			};
+		}
+	}
+	return undefined;
+}
+
+/**
  * Everything the installed manifest says about one entry of
  * `[extensions]`, in the order the person reads them.
  */

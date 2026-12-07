@@ -23,7 +23,13 @@
  * bytes, at most `MAX_FILE` each and `MAX_TOTAL` for one message.
  */
 
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { basename, join } from "node:path";
 import type { PictureUpload } from "../../ipc/contract.js";
 import type { ImageRef } from "../../model/conversation.js";
@@ -53,6 +59,42 @@ export function pictureFolder(
 		subject.kind === "escalation" ? "escalations" : "tasks",
 		String(subject.id),
 	);
+}
+
+/**
+ * The subjects' folders under `devhubRoot` that hold nothing any more,
+ * removed: a task's once it is closed, an escalation's once the store lets
+ * it go (docs/orchestrator.md, "Completion": a done task holds nothing,
+ * and what stays on disk is bounded). `held` says which are still there
+ * (one given its number but not made yet included). What else is in those
+ * folders is not DevHub's and is left. The folders removed.
+ */
+export function releaseFolders(
+	devhubRoot: string,
+	held: (subject: PictureSubject) => boolean,
+): readonly string[] {
+	const removed: string[] = [];
+	for (const kind of ["task", "escalation"] as const) {
+		const parent = join(
+			devhubRoot,
+			kind === "escalation" ? "escalations" : "tasks",
+		);
+		let names: string[];
+		try {
+			names = readdirSync(parent);
+		} catch {
+			continue;
+		}
+		for (const name of names) {
+			if (!/^[1-9][0-9]*$/u.test(name)) continue;
+			const subject = { kind, id: Number(name) };
+			if (held(subject)) continue;
+			const folder = pictureFolder(devhubRoot, subject);
+			rmSync(folder, { recursive: true, force: true });
+			removed.push(folder);
+		}
+	}
+	return removed;
 }
 
 /**

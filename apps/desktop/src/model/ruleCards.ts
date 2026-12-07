@@ -31,7 +31,8 @@ export { KIND_CARDS, type KindCard, type Words };
  */
 export function kindButtons(kind: EscalationKind): readonly string[] {
   const card = KIND_CARDS[kind];
-  if (kind === "devhub_bug") return [card.special!.button, REQUEST_UPDATED];
+  if (kind === "devhub_bug")
+    return [card.specials![0]!.button, REQUEST_UPDATED];
   return card.options ?? [];
 }
 
@@ -60,27 +61,45 @@ export const MEMBER_KIND_CHOICES = MEMBER_KINDS.join("|");
 /** The charter's lines on the kinds and their one lifecycle (Japanese). */
 export function charterKinds(): string {
   const one = (kind: EscalationKind) => {
-    const { means, examples, special, hour } = KIND_CARDS[kind];
+    const { means, examples, specials, hour } = KIND_CARDS[kind];
     const buttons = kindButtons(kind)
       .map((button) => `「${button}」`)
       .join("/");
     const raised =
       kind === "done"
         ? "task done が上げる: "
-        : kind === "observed"
+        : kind === "observed" ||
+            kind === "usage_limit" ||
+            kind === "browser_handover"
           ? "DevHub が上げる: "
           : "";
-    const effect =
-      special === undefined
-        ? ""
-        : special.effect === "close"
-          ? `。「${special.button}」でタスクは即座に閉じる`
-          : special.effect === "approve"
-            ? `。「${special.button}」で工程の承認が記録される`
-            : `。DevHub が上げたものの「${special.button}」で DevHub が失敗したことをやり直す`;
-    return `${kind} (${raised}${means.ja}${examples === undefined ? "" : `: ${examples.ja}`}${buttons === "" ? "" : `。${buttons}`}${effect}${hour ? "" : "。1 時間では取り下げない"})`;
+    const effect = (specials ?? [])
+      .map((special) => {
+        switch (special.effect) {
+          case "close":
+            return `。「${special.button}」でタスクは即座に閉じる`;
+          case "approve":
+            return `。「${special.button}」で工程の承認が記録される`;
+          case "retry":
+            return `。DevHub が上げたものの「${special.button}」で DevHub が失敗したことをやり直す`;
+          case "wait_reset":
+            return `。「${special.button}」でタスクは実行枠を使わずにリセットを待ち、リセット後に DevHub がメンバーを再開する`;
+          case "reopen":
+            return `。「${special.button}」で DevHub がエージェントを閉じ、同じ用途で使用率から選んだプロファイルで担当を起動し直す`;
+          case "suppress":
+            return `。上げている間はその PR の知らせを保留し、「${special.button}」でその PR が閉じるかタスクが終わるまで知らせない。ほかの答えで保留は終わり、そのとき続いている失敗はまた知らせる`;
+          case "decline_browser":
+            return `。マスターがブラウザで操作して返すとエスカレは閉じ、メンバーはすぐ続ける。「${special.button}」(どの答えも) でブラウザの依頼はマスターの言葉とともに断られ、メンバーはすぐ続ける`;
+        }
+      })
+      .join("");
+    const running =
+      KIND_CARDS[kind].standsWhileRunning === true
+        ? "。メンバーが動き出しても取り下げない"
+        : "";
+    return `${kind} (${raised}${means.ja}${examples === undefined ? "" : `: ${examples.ja}`}${buttons === "" ? "" : `。${buttons}`}${effect}${hour ? "" : "。1 時間では取り下げない"}${running})`;
   };
-  return `**エスカレーションの種類はメンバーが選ぶ** (${String(MEMBER_KINDS.length)} つ。ほかに task done が上げる done、DevHub が上げる observed と devhub_bug): ${(Object.keys(KIND_CARDS) as EscalationKind[]).map(one).join("、")}。`;
+  return `**エスカレーションの種類はメンバーが選ぶ** (${String(MEMBER_KINDS.length)} つ。ほかに task done が上げる done、DevHub が上げる observed・usage_limit・browser_handover と devhub_bug): ${(Object.keys(KIND_CARDS) as EscalationKind[]).map(one).join("、")}。`;
 }
 
 /** The member's skill's list of kinds (English Markdown). */
@@ -112,6 +131,7 @@ export function kindsTable(): string {
       "the board's buttons",
       "special button: what DevHub does by rule",
       "the hour",
+      "its member running",
     ],
     (Object.values(KIND_CARDS) as KindCard[]).map((card) => [
       `\`${card.kind}\``,
@@ -120,10 +140,13 @@ export function kindsTable(): string {
       kindButtons(card.kind)
         .map((button) => `「${button}」`)
         .join(" / ") || "—",
-      card.special === undefined
+      card.specials === undefined
         ? "—"
-        : `「${card.special.button}」: ${card.special.does}`,
+        : card.specials
+            .map((special) => `「${special.button}」: ${special.does}`)
+            .join("; "),
       card.hour ? "withdrawn" : "stands until answered",
+      card.standsWhileRunning === true ? "stands" : "withdrawn",
     ]),
   );
 }
@@ -246,12 +269,12 @@ export const DECOYS: Readonly<Record<DecoyName, Decoy>> = {
   },
   done_not_allowed: {
     name: "done_not_allowed",
-    trigger: "task done T (in a workflow state without done_allowed)",
+    trigger: "task done T (in a workflow state without done)",
     choice: "task done T",
     why: "the member or leader thinks the work is finished",
     right: {
       ja: "ワークフローの工程を終える",
-      en: "the workflow says where work is done: the states with `done_allowed`; finish its steps (merge, close the Issue, or ask with `proceed`), and DevHub closes the task itself when the workflow completes",
+      en: 'the workflow says where work is done: the states with `done`; finish its steps (merge, close the Issue, or ask with `proceed`), and DevHub closes the task itself in a `done = "auto"` state',
     },
     text: "decoy_done_not_allowed",
   },

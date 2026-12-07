@@ -34,7 +34,12 @@ import {
 	type ExtensionManifest,
 	type ManifestResult,
 } from "../../ipc/extensionManifest.js";
-import { holdsLinks, linksConflict, type LinkCandidate } from "./checks.js";
+import {
+	holdsLinks,
+	linksConflict,
+	taskKeyConflict,
+	type LinkCandidate,
+} from "./checks.js";
 import type { ExtensionLock, LockEntry } from "./lock.js";
 import { readTgz, writeFiles, type TarFile } from "./tgz.js";
 
@@ -416,6 +421,18 @@ function install(
 				),
 			);
 		}
+	}
+	const keyConflict = taskKeyConflict(
+		{ repository, manifest },
+		environment.others(),
+	);
+	if (keyConflict !== undefined) {
+		return Promise.reject(
+			new InstallRefused(
+				`${repository} ${tag}: ${keyConflict.message}`,
+				"conflict",
+			),
+		);
 	}
 	const directory = versionDirectory(environment.root, repository, tag, sha256);
 	const tgzPath = `${directory}.tgz`;

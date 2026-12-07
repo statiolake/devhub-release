@@ -7,13 +7,11 @@
  * (`.orchestrator-popover-foot`, sticky on `--z-sticky`) while the rest
  * scrolls above it:
  *
- * - no question pending: the instruction's field;
- * - a question pending: **one field with two modes**, 回答 (the default)
- *   and 指示, chosen by a radio group in front of it (one Tab stop, the
- *   arrows switch). Each mode keeps its own draft — words and pictures — so
- *   switching loses nothing, and the answer's draft is still reported to
- *   main while 指示 shows (the question stays held for the person). The
- *   field, its placeholder and Send name whom it goes to (`!N`, `%M`).
+ * - a question pending: the answer to it;
+ * - none: the instruction about the task.
+ *
+ * Nothing on screen says which: the field, its placeholder and Send name
+ * whom it goes to (`!N`, `%M`), and nothing else needs saying.
  *
  * Pictures are pasted or dropped on the box, or picked with the picture
  * button (the phone's page: a phone pastes and drops none), as in the
@@ -29,7 +27,6 @@ import {
   useState,
   type ClipboardEvent,
   type DragEvent,
-  type KeyboardEvent,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -116,12 +113,20 @@ function usePictures(key: string) {
     },
     [setImages],
   );
-  /** Only what was sent goes: anything attached since stays. */
+  /**
+   * Only what was sent goes: anything attached since stays. Kept in
+   * `memory` directly: the field may be gone by the time it went.
+   */
   const sent = useCallback(
     (gone: readonly ImageRef[]) => {
-      setImages((current) => current.filter((one) => !gone.includes(one)));
+      const next = (memory.pictures.get(key) ?? []).filter(
+        (one) => !gone.includes(one),
+      );
+      if (next.length === 0) memory.pictures.delete(key);
+      else memory.pictures.set(key, next);
+      setImagesState(next);
     },
-    [setImages],
+    [key],
   );
   return { images, attach, remove, sent, problem };
 }
@@ -317,11 +322,8 @@ export function AnswerComposer({
   onAnswered,
 }: {
   readonly escalation: EscalationWire;
-  /**
-   * The answer went out: its task's id. Absent: nothing follows on the
-   * page (an escalation about no task: the main leader takes the answer).
-   */
-  readonly onAnswered?: (taskId: number | undefined) => void;
+  /** The answer was sent (at the click, not its round trip): its task's id. Absent: nothing follows on the page. */
+  readonly onAnswered?: (taskId: number) => void;
 }) {
   const reportFailure = useAgentsPart("reportFailure");
   // The unsent answer is kept for the pane's return (`orchestratorMemory`).
@@ -352,12 +354,6 @@ export function AnswerComposer({
   const recommended = escalation.recommendation;
   const options =
     escalation.state === "open" ? escalationQuickReplies(escalation) : [];
-  const supplement = text.trim() !== "" || pictures.images.length > 0;
-  // An option that takes no pictures promises none while some are attached.
-  const takesSupplement = (option: string) =>
-    supplement &&
-    (pictures.images.length === 0 ||
-      optionRefusesPictures(escalation, option) === undefined);
   const send = (words: string, choice?: string) => {
     if (words.trim() === "" || sending) return;
     setSending(true);
@@ -375,11 +371,18 @@ export function AnswerComposer({
       .answerEscalation(escalation.id, words, choice, uploads)
       .then(
         () => {
-          setText("");
+          // Kept until it went, then forgotten in `memory` directly: the
+          // field is gone by now (the board shows it answered).
+          memory.drafts.delete(escalation.id);
+          setTextState("");
+          void devhub()
+            .setEscalationDrafts([...memory.drafts.keys()])
+            .catch(reportFailure);
           pictures.sent(images);
-          onAnswered?.(escalation.taskId);
         },
         (error: unknown) => {
+          // Said where the person is now, and here if the question is still
+          // on screen: it is open again, the words and pictures kept.
           setFailed(message(error));
           reportFailure(error);
         },
@@ -387,6 +390,10 @@ export function AnswerComposer({
       .finally(() => {
         setSending(false);
       });
+    // The click takes effect at once: main shows it answered and its task
+    // 確認中 before anything slow (`OrchestratorService.answer`), so the
+    // page moves on now, never waiting on the answer's round trip.
+    onAnswered?.(escalation.taskId);
   };
   return (
     <div
@@ -413,14 +420,7 @@ export function AnswerComposer({
               className="orchestrator-option"
               data-recommended={isRecommended || undefined}
               title={
-                [
-                  isRecommended
-                    ? `推奨: ${recommended?.text ?? ""}`
-                    : undefined,
-                  takesSupplement(option)
-                    ? "書いた言葉と画像を補足として添えて送る"
-                    : undefined,
-                ]
+                [isRecommended ? `推奨: ${recommended?.text ?? ""}` : undefined]
                   .filter((one) => one !== undefined)
                   .join("\n") || undefined
               }
@@ -453,18 +453,10 @@ export function AnswerComposer({
                   ) : null}
                 </>
               )}
-              {takesSupplement(option) ? (
-                <span className="orchestrator-option-tag">+ 補足</span>
-              ) : null}
             </button>
           );
         })}
       </div>
-      {options.some(takesSupplement) ? (
-        <p className="orchestrator-option-hint">
-          選択肢を押すと、その答えに書いた言葉と画像を補足として添えて送ります。
-        </p>
-      ) : null}
       {failed === undefined ? null : (
         <p className="orchestrator-composer-error" role="alert">
           The answer did not go out: {failed}
@@ -497,14 +489,7 @@ export function AnswerComposer({
  * theirs with no question asked, logged as one (`docs/orchestrator.md`,
  * "The person's words"). Words, pictures, or both.
  */
-export function InstructComposer({
-  task,
-  question,
-}: {
-  readonly task: TaskWire;
-  /** The question pending on it, when one is: what instructing does to it is said. */
-  readonly question?: EscalationWire;
-}) {
+export function InstructComposer({ task }: { readonly task: TaskWire }) {
   const reportFailure = useAgentsPart("reportFailure");
   const [text, setTextState] = useState(
     () => memory.instructions.get(task.id) ?? "",
@@ -571,9 +556,6 @@ export function InstructComposer({
         pressFocusesField(event, input.current);
       }}
     >
-      {question === undefined ? null : (
-        <p className="orchestrator-option-hint">{instructNote(question)}</p>
-      )}
       {failed === undefined ? null : (
         <p className="orchestrator-composer-error" role="alert">
           The instruction did not go out: {failed}
@@ -581,7 +563,7 @@ export function InstructComposer({
       )}
       {sent ? (
         <p className="orchestrator-instruction-sent" role="status">
-          Sent: the loop gives it to {id}&apos;s member
+          Sent
         </p>
       ) : null}
       <ComposerBox
@@ -592,7 +574,7 @@ export function InstructComposer({
           setText(value);
         }}
         label={`Instruction about ${id}`}
-        placeholder={`Instruct ${id}'s member — e.g. This task is no longer needed`}
+        placeholder={`Instruct ${id}'s member`}
         pictures={pictures}
         sendLabel={`Send instruction about ${id}`}
         canSend={canSend}
@@ -603,22 +585,9 @@ export function InstructComposer({
 }
 
 /**
- * What an instruction does to the escalation shown on its task: the
- * member runs, and no escalation is shown on a task while it does
- * (docs/orchestrator.md, "An escalation and a running member").
- */
-function instructNote(question: EscalationWire): string {
-  return `指示でメンバーが動き出すので、!${String(question.id)} は取り下げられます (上げた者には上げ直し方が伝わります)。`;
-}
-
-/** The popover foot's two modes, with a question pending. */
-type FootMode = "answer" | "instruct";
-
-/**
  * The task popover's foot: the one composer, at the popover's bottom.
- * A question pending makes it two modes of one field (回答 first);
- * none, the instruction alone. A done task has none: nothing goes to it.
- * Keyed by the question by its caller, so a new question starts on 回答.
+ * A question pending: its answer; none, the instruction (a done task
+ * takes none: nothing goes to it).
  */
 export function PopoverFoot({
   task,
@@ -627,117 +596,26 @@ export function PopoverFoot({
 }: {
   readonly task: TaskWire;
   readonly question: EscalationWire | undefined;
-  readonly onAnswered: (taskId: number | undefined) => void;
+  readonly onAnswered: (taskId: number) => void;
 }) {
-  const [mode, setMode] = useState<FootMode>("answer");
-  if (task.done !== undefined) {
-    return question === undefined ? null : (
-      <Foot>
-        <AnswerComposer
-          key={question.id}
-          escalation={question}
-          onAnswered={onAnswered}
-        />
-      </Foot>
-    );
-  }
-  if (question === undefined)
+  if (question !== undefined)
     return (
       <Foot>
-        <InstructComposer task={task} />
-      </Foot>
-    );
-  return (
-    <Foot>
-      <FootModes
-        mode={mode}
-        setMode={setMode}
-        question={question}
-        task={task}
-      />
-      {mode === "answer" ? (
         <AnswerComposer
           key={question.id}
           escalation={question}
           onAnswered={onAnswered}
         />
-      ) : (
-        <InstructComposer task={task} question={question} />
-      )}
+      </Foot>
+    );
+  if (task.done !== undefined) return null;
+  return (
+    <Foot>
+      <InstructComposer task={task} />
     </Foot>
   );
 }
 
 function Foot({ children }: { readonly children: ReactNode }) {
   return <div className="orchestrator-popover-foot">{children}</div>;
-}
-
-/**
- * 回答 or 指示: a radio group, one Tab stop; the arrows (and Home, End)
- * choose, and the choice moves the keys with it as a radio does.
- */
-function FootModes({
-  mode,
-  setMode,
-  question,
-  task,
-}: {
-  readonly mode: FootMode;
-  readonly setMode: (mode: FootMode) => void;
-  readonly question: EscalationWire;
-  readonly task: TaskWire;
-}) {
-  const buttons = useRef(new Map<FootMode, HTMLButtonElement>());
-  const modes: readonly { mode: FootMode; label: string }[] = [
-    { mode: "answer", label: `回答 !${String(question.id)}` },
-    { mode: "instruct", label: `指示 %${String(task.id)}` },
-  ];
-  const choose = (next: FootMode) => {
-    setMode(next);
-    buttons.current.get(next)?.focus();
-  };
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const at = modes.findIndex((one) => one.mode === mode);
-    const step =
-      event.key === "ArrowRight" || event.key === "ArrowDown"
-        ? 1
-        : event.key === "ArrowLeft" || event.key === "ArrowUp"
-          ? -1
-          : undefined;
-    if (step !== undefined) {
-      event.preventDefault();
-      choose(modes[(at + step + modes.length) % modes.length]!.mode);
-    } else if (event.key === "Home" || event.key === "End") {
-      event.preventDefault();
-      choose(modes[event.key === "Home" ? 0 : modes.length - 1]!.mode);
-    }
-  };
-  return (
-    <div
-      className="orchestrator-foot-modes"
-      role="radiogroup"
-      aria-label="What you write"
-      onKeyDown={onKeyDown}
-    >
-      {modes.map((one) => (
-        <button
-          key={one.mode}
-          ref={(element) => {
-            if (element === null) buttons.current.delete(one.mode);
-            else buttons.current.set(one.mode, element);
-          }}
-          type="button"
-          role="radio"
-          aria-checked={mode === one.mode}
-          tabIndex={mode === one.mode ? 0 : -1}
-          className="orchestrator-foot-mode"
-          onClick={() => {
-            choose(one.mode);
-          }}
-        >
-          {one.label}
-        </button>
-      ))}
-    </div>
-  );
 }

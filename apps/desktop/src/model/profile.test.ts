@@ -45,8 +45,6 @@ describe("the default profile", () => {
   it("still reads the settings from the directory it always did", () => {
     expect(defaultConfigPaths(HOME, {})).toEqual({
       file: "/home/tester/.config/devhub/settings.toml",
-      local: "/home/tester/.config/devhub/settings.local.toml",
-      legacy: "/home/tester/.config/devhub/config.toml",
       editorSettings: "/home/tester/.config/devhub/editor-settings.toml",
     });
   });

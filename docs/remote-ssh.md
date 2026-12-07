@@ -408,7 +408,9 @@ fields, because they answer two questions:
 - `machine` — `DEVHUB_MACHINE`, written into the shim (`ssh:<host>`, or the
   container's id): which computer the **paths** in the request are on. A file
   opens in the Workspace on that machine whose root contains it, `devhub
---tell workspace open .` opens the host's folder on the host, and a `<w>`
+--tell workspace open .` opens the host's folder on the host (`workspace
+open <an SSH Workspace's id> --worktree <branch>` makes the worktree on
+that Workspace's host, wherever it is typed), and a `<w>`
   given as a folder (`--workspace /srv/app`, or `.`, made absolute where it was
   typed) matches only Workspaces on that machine — the host's `/srv/app` is
   never this Mac's. `--tell` carries it too, so a `devhub` run outside a
@@ -582,6 +584,99 @@ source run started by `apps/desktop/scripts/dev.sh` will do. In order:
     `CLAUDE_CODE_SHELL` pointing at it — while a terminal on
     the same host still runs the person's own shell.
 
+## DevHub's own ssh
+
+Every ssh an SSH Workspace runs — the master, every command, `-G`, `-O
+check|exit|forward|cancel`, the hub, a terminal's `ssh -tt`, the Tailscale
+hold — is DevHub's own OpenSSH client, `out/openssh/bin/ssh` inside the app
+(`runtime/bundledSsh.ts`; how it is built is in `docs/bundled-binaries.md`).
+Never the `ssh` first on the PATH: Apple's patched OpenSSH on one Mac,
+Homebrew's on the next, each parsing `-G`, the mux client's errors and a
+Tailscale banner its own way. The person's `~/.ssh/config`, keys, agent and
+known hosts are read as before; only the program is DevHub's.
+
+**Checked before it is trusted.** The first ssh of a run asks it `-V`
+(`runtime/sshClient.ts`), once per path: a file that is missing, does not
+start (macOS kills a binary whose signature does not match), or reports a
+version other than `product.json`'s `opensshVersion` fails every operation on
+every SSH Workspace with that reason, on a notice and in `devhub --metrics`'s
+`lastFailure`. Nothing falls back. A DevHub at a path with a space in it is
+refused the same way: OpenSSH puts its own path into a `ProxyJump` hop's
+command unquoted. (OpenSSH itself runs `ssh` from the PATH for a jump hop if
+its own path has stopped being executable mid-run — the app replaced under a
+running DevHub. DevHub's own spawn of a vanished client is said as a build
+without one and checked again at the next ssh, but a jump hop's is OpenSSH's.
+Recorded, not handled.) A failed check is never kept: the next ssh asks again.
+
+**Its helpers are its own.** Every ssh DevHub runs gets
+`SSH_PKCS11_HELPER` and `SSH_SK_HELPER` naming `out/openssh/libexec/…`: the
+paths compiled into the binary are `/usr/libexec/…`, which on a Mac are
+Apple's helpers, of another version. `ssh-pkcs11-helper` ships;
+`ssh-sk-helper` does not yet, so a FIDO (`-sk`) key held in an agent works
+and one on disk fails, saying ssh cannot run that helper.
+
+**What a person's config may need.**
+
+- **`UseKeychain`** (and Apple's other keywords) is unknown to upstream
+  OpenSSH, and an unknown keyword is fatal. DevHub does not rewrite the
+  config: it fails with the fix — `IgnoreUnknown UseKeychain` as the first
+  line of `~/.ssh/config` (it applies only to lines after it; Apple's ssh
+  accepts it too). A config DevHub's ssh refuses for any other reason (a key
+  type it no longer knows, `+ssh-dss`) is quoted as ssh said it, and is
+  never reported as a host DevHub cannot reach. The `-G` DevHub asks first
+  sees it, so the refusal comes before any connection.
+- **Keychain passphrases.** DevHub's ssh cannot read a key's passphrase from
+  the macOS Keychain. A key that is only in the Keychain — the state after a
+  login, before any Terminal ssh has added it — is refused; on a Mac the
+  "without a password" failure says so first: `/usr/bin/ssh-add
+  --apple-use-keychain ~/.ssh/<key>` (or `--apple-load-keychain` after each
+  login) puts it in the agent, which DevHub's ssh reads. DevHub never runs
+  `ssh-add` itself.
+- **GSSAPI** is the OS's on both platforms: macOS's Kerberos framework, and
+  on Linux MIT Kerberos's `libgssapi_krb5.so.2`, linked dynamically. So a
+  distribution's own `/etc/ssh/ssh_config` (Ubuntu's sets
+  `GSSAPIAuthentication yes`) is read without a word, and a host that wants
+  Kerberos is reached as the system ssh reaches it.
+- **An option it was built without** (`readconf.c`'s "Unsupported option")
+  is a fault in DevHub's build, not in the config: every option a desktop's
+  own config sets is meant to be in it (the build refuses itself otherwise,
+  `build_openssh.py`'s `verify`). One that appears anyway is said as an
+  error, once per `file line N: option` in a run, on a notice; ssh prints it
+  before every command's own stderr, and DevHub leaves it there.
+
+**Masters an earlier ssh left.** A master outlives the app
+(`ControlPersist`), so after the switch the control directory can hold
+masters Apple's ssh made, and after an update ones an earlier pin made.
+Before a run's first master, each control directory is swept once
+(`controlDirectorySwept`): unless its stamp `<dir>/.openssh` names this
+build (`OpenSSH_<version> tools-<toolsVersion>`), every socket in it is sent `ssh -F none -o ControlPath=<socket> -O
+stop`. `stop`, not `exit`: the master stops listening and removes its socket,
+so nothing new is adopted, while every session already open on it — a
+terminal, an Agent — runs on until it ends; then the master goes, and its
+forwards with it. A forward port such a master still holds is held until
+then, and the forward that wanted it says so. A socket nothing answers on is
+removed; one whose master refuses, or does not answer in time, is said on a
+notice, the stamp is not written, and nothing is kept: the next ssh asks
+again. A sweep that cannot run at all (the
+directory unreadable, the stamp unwritable) fails the operation with the
+reason, on a notice, and is tried again at the next ssh. `-F none` keeps a
+config DevHub's ssh would refuse from stopping the stop.
+
+**What does not reach a jump host.** OpenSSH builds a `ProxyJump` hop's
+command from its own path, `-l`, `-p`, `-J`, `-F` and `-v` only: none of
+DevHub's `-o` options (`BatchMode`, `ConnectTimeout`, the keepalives) reach
+the hop, as they did not with the system's ssh either. Not changed here.
+
+The real binary is tested against a real sshd (`runtime/realSshd.test.ts`:
+the OS's `sshd` as the test user, a wrapper that adds `-F <scratch config>`):
+a command, `-G`'s socket, `-O check`/`forward -L`/`cancel`/`exit`, a banner
+read as a Tailscale check, `UseKeychain` refused with its fix and accepted
+after `IgnoreUnknown` (through a `ProxyJump` too), `Compression`,
+`GSSAPIAuthentication` and `PKCS11Provider none` without a word, this
+machine's own `/etc/ssh/ssh_config` read on DevHub's argv with nothing on
+stderr, and a master with a live session stopped by the sweep while the
+session finishes.
+
 ## Opening a host, and Tailscale SSH's check mode
 
 Every command and stream on a host waits while the host is not connected, and
@@ -649,6 +744,18 @@ Now (`runtime/tailscaleCheck.ts` reads the banner):
   finished) puts it back on screen (`TailscaleSignInNotices#again`), by any
   route the selection moves. One still on screen is left as it is. Opening
   the sign-in page does not put it away.
+- Nothing the person opens waits on it in silence
+  (`untilSignInStands`, the one rule). An Agent opened on the host — from
+  the palette, the Sidebar, the graph — is in the model at once and its
+  pane is on screen with a **Sign-in required** sheet
+  (`machine_sign_in`): the link whole, **Open Sign-In Page** (main opens the
+  runtime's own copy in the Workspace's browser) and **Retry**, which signs
+  in again where the last sign-in did not finish, starts the Agent again
+  where its start failed, and asks the host again; while the sign-in still
+  waits the same sheet stays, with the current link. The start goes on
+  underneath and runs once when the sign-in goes through. A round of a held
+  host asks it nothing: each of its Agents' panes says the sign-in. A
+  terminal pane says the sign-in it waits on, with its Retry.
 - Approved, the hold ends, the master opens (a check is approved for the
   rule's check period), and the notice goes — it is reconciled from the
   runtimes, so it stands exactly as long as the sign-in does.

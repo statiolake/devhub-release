@@ -53,6 +53,7 @@
  */
 
 import { NamedFailure } from "../../model/wire.js";
+import { noteMainError } from "../diagnostics/mainErrors.js";
 
 /**
  * Whether this is somebody having cancelled something.
@@ -96,6 +97,7 @@ export function installMainFailureRoot(
 		if (reason instanceof NamedFailure && reason.wire.reported === true) {
 			return;
 		}
+		noteMainError("unhandled-rejection", reason);
 		root.raiseUnhandled(reason);
 	};
 	on("unhandledRejection", listener);

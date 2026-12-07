@@ -20,9 +20,13 @@
  * - A maintenance turn (`isMaintenanceTurn`: a `/compact`, DevHub's keep-warm
  *   one or the person's) is not work: the Agent is read at the status it had
  *   before it (`workStatus`), so it neither arms nor ends anything.
+ * - Not for the orchestrator's own (`orchestratorOwns`: the orchestrator,
+ *   its forks and leader turns, the agents it manages): their turns end all
+ *   the time and are its to watch. What reaches the person from them is an
+ *   escalation, and that is notified instead (`escalationNotifications.ts`).
  */
 
-import type { AppSnapshotWire } from "../../ipc/appShell.js";
+import { orchestratorOwns, type AppSnapshotWire } from "../../ipc/appShell.js";
 import { workStatus } from "../../model/conversation.js";
 import { agentAtWork, agentTurnDone } from "../../model/domain.js";
 
@@ -89,6 +93,13 @@ export class AgentNotifier {
 			for (const agent of workspace.agents) {
 				seen.add(agent.id);
 				let tracked = this.agents.get(agent.id);
+				if (orchestratorOwns(snapshot, workspace, agent)) {
+					// Forgotten, not paused: put back in the person's hands,
+					// it is seen afresh, and its first turn there arms it.
+					if (tracked) this.cancel(tracked);
+					this.agents.delete(agent.id);
+					continue;
+				}
 				if (!tracked) {
 					tracked = {
 						armed: false,

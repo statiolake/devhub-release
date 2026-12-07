@@ -75,7 +75,9 @@ const { installMenu, refreshMenu } = await import("./menu.js");
 const { EDITING_COMMAND_GROUPS } = await import("./editingCommands.js");
 
 let settingsOpened = 0;
+let settingsSections: (string | undefined)[] = [];
 let devToolsOpened = 0;
+let awaiting = 0;
 
 function host() {
 	return {
@@ -83,9 +85,11 @@ function host() {
 		focusedWindow: () => "shell" as const,
 		closeWorkspace: () => undefined,
 		openWorkspacePicker: () => undefined,
-		openSettings: () => {
+		openSettings: (section?: string) => {
 			settingsOpened += 1;
+			settingsSections.push(section);
 		},
+		extensionsAwaiting: () => awaiting,
 		openDeveloperTools: () => {
 			devToolsOpened += 1;
 		},
@@ -106,6 +110,8 @@ function itemLabelled(menu: FakeMenu | null, label: string) {
 beforeEach(() => {
 	applied = null;
 	settingsOpened = 0;
+	settingsSections = [];
+	awaiting = 0;
 	devToolsOpened = 0;
 	installMenu(host());
 });
@@ -121,6 +127,23 @@ describe("the application menu's Settings and Developer Tools", () => {
 		itemLabelled(applied, "Developer Tools")?.click?.();
 		expect(settingsOpened).toBe(1);
 		expect(devToolsOpened).toBe(1);
+	});
+});
+
+describe("Settings… while an extension waits on Install or Allow", () => {
+	it("says so, quietly, and opens at Settings ▸ Extensions", () => {
+		awaiting = 1;
+		refreshMenu();
+		expect(appMenuLabels(applied)).toContain(
+			"Settings… (1 extension to install)",
+		);
+		itemLabelled(applied, "Settings… (1 extension to install)")?.click?.();
+		expect(settingsSections).toEqual(["Extensions"]);
+		awaiting = 0;
+		refreshMenu();
+		expect(appMenuLabels(applied)).toContain("Settings…");
+		itemLabelled(applied, "Settings…")?.click?.();
+		expect(settingsSections).toEqual(["Extensions", undefined]);
 	});
 });
 

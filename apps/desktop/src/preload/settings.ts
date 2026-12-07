@@ -20,6 +20,7 @@ import {
 	type SettingsApi,
 	type SettingsResetRequestWire,
 	type SettingsSaveRequestWire,
+	type SettingsSectionWire,
 	type SettingsSnapshot,
 	type SettingsSocketPreflightWire,
 	type SettingsThemesWire,
@@ -29,6 +30,7 @@ import { voiceSetupApi } from "./voice.js";
 import type { RuntimeId } from "../model/domain.js";
 import {
 	EXTENSION_CHANNELS,
+	type ExtensionInstalledWire,
 	type ExtensionStatusWire,
 } from "../ipc/extensions.js";
 import {
@@ -85,6 +87,8 @@ const devhubSettings: SettingsApi = {
 	close: () => ipcRenderer.invoke(SETTINGS_CHANNELS.close) as Promise<void>,
 	onChanged: (listener) =>
 		on<SettingsSnapshot>(SETTINGS_CHANNELS.changed, listener),
+	onShowSection: (listener) =>
+		on<SettingsSectionWire>(SETTINGS_CHANNELS.showSection, listener),
 	themes: () =>
 		ipcRenderer.invoke(SETTINGS_CHANNELS.themes) as Promise<SettingsThemesWire>,
 	previewThemes: () =>
@@ -126,7 +130,15 @@ const devhubSettings: SettingsApi = {
 				EXTENSION_CHANNELS.install,
 				repository,
 				tag,
-			) as Promise<readonly ExtensionStatusWire[]>,
+			) as Promise<ExtensionInstalledWire>,
+		allow: (repository: string, tag: string) =>
+			ipcRenderer.invoke(EXTENSION_CHANNELS.allow, repository, tag) as Promise<
+				readonly ExtensionStatusWire[]
+			>,
+		retry: (repository: string) =>
+			ipcRenderer.invoke(EXTENSION_CHANNELS.retry, repository) as Promise<
+				readonly ExtensionStatusWire[]
+			>,
 	},
 	web: {
 		status: () =>

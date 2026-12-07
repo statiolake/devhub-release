@@ -23,7 +23,6 @@ import {
   ProgressView,
   TextView,
 } from "./Display";
-import { ChartView } from "./Chart";
 import { FormView } from "./Form";
 import { FrameView } from "./Frame";
 import { ListRegion } from "./List";
@@ -201,8 +200,6 @@ function NodeView({
         <ProgressView node={node} />
       ) : node.type === "kbd" ? (
         <KbdView node={node} />
-      ) : node.type === "chart" ? (
-        <ChartView node={node} />
       ) : node.type === "frame" ? (
         <FrameView page={page} region={path} node={node} />
       ) : node.type === "codeView" ? (

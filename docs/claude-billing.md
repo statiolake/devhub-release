@@ -20,7 +20,38 @@ business (`main/agent/internalClaudeEnv.test.ts` holds DevHub to it).
 
 The page shows the same Claude Agent either way — the same row, the same
 conversation, its history continuous — with a small **API** tag on its row
-and at the top of its conversation while it runs on the SDK.
+and a one-line band at the top of its conversation while it runs on the SDK.
+
+## The API tag and band
+
+The tag and the band say one fact: **this Agent's session is billed to an
+API key**. One place decides it (`apiBillingOf`,
+`main/agent/claudeBilling.ts`), from main's snapshot projection, and the page
+draws it as long as the snapshot says it — level-triggered, not a turn's or
+a stream's flag, so it stays between turns, while idle, and across a restart
+of DevHub. Two ways put a session there:
+
+- **`api_switch`** (`billingVia: "api_switch"`): DevHub put the Agent on the
+  Agent SDK backend while the subscription is out. The record is
+  `claude-backend.json`, kept across a restart; it goes when the Agent is
+  switched back (or starts on the CLI after all: no key readable, the
+  monthly limit, the bridge's fallback). The band reads *On the API key until
+  Claude's subscription resets*.
+- **The profile** (`billingVia: "profile"`): a Claude profile hands its CLI
+  a key, `secrets = { ANTHROPIC_API_KEY = "<name>" }` (or
+  `ANTHROPIC_AUTH_TOKEN`, a gateway's token) in `[[agent_profiles]]`. Claude
+  Code in `-p` mode bills that key on every turn. It is read off the profile
+  the Agent was launched with (its copy, kept from the launch), by the
+  variable's **name** only: the value, and which secret holds it, never
+  reach the snapshot. The band reads *On the API key its profile gives it*.
+
+Both say so on the Sidebar row's tag too. Only the switch disables *Continue
+in terminal* (the subscription is out); a profile's key goes with the
+profile to the terminal.
+
+Not seen, because DevHub's launch does not say it: a key Claude Code finds by
+itself (an `apiKeyHelper` in its settings, a key in the environment DevHub
+was started with) and a Codex signed in with an API key.
 
 ## Three settings
 
@@ -187,11 +218,19 @@ sleep is:
   CLI's place with the CLI's whole argv, `--resume <the session>` included.
   After a limit stop it is told to go on.
 - **Back to the subscription.** Once the subscription is back — the reset the
-  window or the stop named has passed (plus 30 s), or the usage reader reads
-  every Claude window below its switch point after the switch
-  (`windowsBelowSwitch`) — each Agent on the API is
-  restarted on the CLI on its session, **only while it is idle**. Turning
-  `api_switch` off, or naming no key, brings them back the same way.
+  window or the stop named has passed (plus 30 s), or, for a switch a window
+  made (or a stop that named no reset), the usage reader reads every Claude
+  window below its switch point after the switch (`windowsBelowSwitch`) —
+  each Agent on the API is restarted on the CLI on its session, **only while
+  it is idle**. Turning `api_switch` off, or naming no key, brings them back
+  the same way.
+- **A stop's switch lasts until that stop's reset.** The record says a stop
+  put it there (`stop`), and the reader's account windows are not read
+  against it: they do not show every window that stops a turn (a per-model
+  week, _7-day Opus_). Read so, an Agent a per-model week stopped was taken
+  back while idle, stopped again at its next turn and switched again — on
+  the API only while a turn ran, its tag and band coming and going with
+  each turn.
 - One notice and one log line (`[claude-billing] …`) per switch.
 
 Both backends are Claude Code on the same session file in

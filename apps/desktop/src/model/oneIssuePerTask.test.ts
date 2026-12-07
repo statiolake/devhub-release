@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  linkCheckLine,
-  linkCheckOutcome,
-  withOneIssuePerTask,
-  type CheckedCard,
-} from "./oneIssuePerTask.js";
+import { withOneIssuePerTask } from "./oneIssuePerTask.js";
 import { TASKS_FILE_VERSION, tasksFromJson } from "./tasks.js";
 
 const I1 = "https://github.com/acme/app/issues/1";
@@ -67,7 +62,11 @@ describe("one controlling Issue per task, on load", () => {
         { from: "t1", to: "t3" },
       ],
     );
-    const { file: after, notices } = withOneIssuePerTask(parsed, file, 50);
+    const {
+      file: after,
+      notices,
+      said,
+    } = withOneIssuePerTask(parsed, file, 50);
     const byId = new Map(after.tasks.map((one) => [one.id, one]));
     expect(byId.get(1)).toMatchObject({ issue: I1, pulls: [P1], rev: 2 });
     expect(byId.get(1)!.agents).toHaveLength(1);
@@ -101,10 +100,12 @@ describe("one controlling Issue per task, on load", () => {
       ]),
     );
     expect(after.nextTask).toBe(6);
-    // Every pull request waits for GitHub to say it is its Issue's.
-    expect(after.linkChecks).toEqual([
-      { task: 1, pulls: [P1] },
-      { task: 4, pulls: [P2] },
+    // Every pull request stays under its task's Issue: the pull-request
+    // sync settles it against GitHub, as any task's. Nothing waits apart.
+    expect(after).not.toHaveProperty("linkChecks");
+    // The label dropped is a line of the log of its own.
+    expect(said.slice(1)).toEqual([
+      "%1's 1 link label(s) were dropped: links have no labels now.",
     ]);
     expect(notices).toEqual([
       "- %1「まとめ」: リンクのラベルを外した (1 件)",
@@ -120,133 +121,51 @@ describe("one controlling Issue per task, on load", () => {
     expect(withOneIssuePerTask(again, after, 60)).toEqual({
       file: after,
       notices: [],
+      said: [],
     });
   });
 
-  it("drops what is not a GitHub Issue or pull request, and gives a PR-only task no pull request until GitHub says its Issue", () => {
+  it("drops what is not a GitHub Issue or pull request, and a PR-only task's pull requests, each said", () => {
     const { parsed, file } = stored([
       task(1, { links: ["https://example.com/doc", P1] }),
-      task(2, { links: [I1], done: { at: 5 } }),
+      task(2, { links: [I1, P2, I2], done: { at: 5 } }),
     ]);
-    const { file: after, notices } = withOneIssuePerTask(parsed, file, 50);
+    const {
+      file: after,
+      notices,
+      said,
+    } = withOneIssuePerTask(parsed, file, 50);
+    // Which Issue the pull request closes needs GitHub: it starts empty.
     expect(after.tasks[0]).toMatchObject({ pulls: [] });
     expect(after.tasks[0]).not.toHaveProperty("issue");
-    expect(after.linkChecks).toEqual([{ task: 1, pulls: [P1] }]);
+    expect(after).not.toHaveProperty("linkChecks");
     expect(notices[0]).toBe(
       "- %1「T1」: GitHub の Issue・PR でないリンクを外した: https://example.com/doc",
     );
-    expect(notices[1]).toMatch(/Issue がなく PR だけ \(acme\/app#10\)/u);
-    // A done task keeps its Issue, and nothing is checked for it.
+    expect(notices[1]).toBe(
+      "- %1「T1」: Issue がなく PR だけ (acme/app#10): PR が閉じる Issue は GitHub を読まないと決められないので、PR を外した。このタスクは Issue なし",
+    );
+    // A done task keeps its first Issue; the rest is not split off.
     expect(after.tasks.find((one) => one.id === 2)).toMatchObject({
       issue: I1,
       pulls: [],
     });
+    expect(after.tasks).toHaveLength(2);
+    // One line of the log per thing dropped.
+    expect(said.slice(1)).toEqual([
+      "%1's link https://example.com/doc was dropped: a task links only its Issue and that Issue's pull requests.",
+      `%1's pull request ${P1} was dropped: the task has no Issue, and which Issue the pull request closes cannot be read without GitHub; the task starts with no pull requests.`,
+      `%2's pull request ${P2} was dropped: the task is done; the task starts with no pull requests.`,
+      `%2's further Issue ${I2} was dropped: the task is done, so it is not split into a task per Issue.`,
+    ]);
   });
 
   it("leaves a file from after it as it is", () => {
     const { parsed, file } = stored([task(1, { issue: I1, pulls: [P1] })]);
-    expect(withOneIssuePerTask(parsed, file, 5)).toEqual({ file, notices: [] });
-  });
-});
-
-describe("a link check, once GitHub is read", () => {
-  const read =
-    (facts: Record<string, CheckedCard>) =>
-    (key: string): CheckedCard | undefined =>
-      facts[key];
-  const free = () => false;
-
-  it("waits while a card is unread or its relations are not known in full", () => {
-    const check = { task: 1, pulls: [P1] };
-    expect(linkCheckOutcome(check, undefined, read({}), free)).toEqual({
-      kind: "wait",
+    expect(withOneIssuePerTask(parsed, file, 5)).toEqual({
+      file,
+      notices: [],
+      said: [],
     });
-    expect(
-      linkCheckOutcome(
-        check,
-        undefined,
-        read({ [P1]: { related: undefined } }),
-        free,
-      ),
-    ).toEqual({ kind: "wait" });
-    expect(
-      linkCheckOutcome(check, I1, read({ [P1]: { related: [] } }), free),
-    ).toEqual({ kind: "wait" });
-  });
-
-  it("gives a PR-only task the pull request's single closing Issue", () => {
-    const outcome = linkCheckOutcome(
-      { task: 1, pulls: [P1, P2] },
-      undefined,
-      read({ [P1]: { related: [I1] }, [P2]: { related: [] } }),
-      free,
-    );
-    expect(outcome).toEqual({
-      kind: "issue",
-      issue: I1,
-      kept: [P1],
-      dropped: [P2],
-    });
-    expect(linkCheckLine({ id: 1, title: "A" }, outcome as never)).toBe(
-      "- %1「A」: PR が閉じる Issue acme/app#1 をこのタスクの Issue にした (PR acme/app#10)。acme/app#20 を外した (この Issue と GitHub 上の関係がない)",
-    );
-  });
-
-  it("drops a PR-only task's pull requests with no single closing Issue, or one another task has", () => {
-    expect(
-      linkCheckOutcome(
-        { task: 1, pulls: [P1] },
-        undefined,
-        read({ [P1]: { related: [] } }),
-        free,
-      ),
-    ).toEqual({ kind: "none", dropped: [P1], issues: [] });
-    expect(
-      linkCheckOutcome(
-        { task: 1, pulls: [P1, P2] },
-        undefined,
-        read({ [P1]: { related: [I1] }, [P2]: { related: [I2] } }),
-        free,
-      ),
-    ).toEqual({ kind: "none", dropped: [P1, P2], issues: [I1, I2] });
-    const taken = linkCheckOutcome(
-      { task: 1, pulls: [P1] },
-      undefined,
-      read({ [P1]: { related: [I1] } }),
-      (issue) => issue === I1,
-    );
-    expect(taken).toEqual({ kind: "none", dropped: [P1], issues: [I1] });
-    expect(linkCheckLine({ id: 1, title: "A" }, taken as never)).toMatch(
-      /PR acme\/app#10 を外した: 閉じる Issue が 1 つに決まらない、または別のタスクのもの/u,
-    );
-  });
-
-  it("keeps a task's pull requests either side relates to its Issue, and drops the rest", () => {
-    const outcome = linkCheckOutcome(
-      { task: 1, pulls: [P1, P2] },
-      I1,
-      read({
-        [I1]: { related: [] },
-        [P1]: { related: [I1] },
-        [P2]: { related: [I2] },
-      }),
-      free,
-    );
-    expect(outcome).toEqual({ kind: "pulls", kept: [P1], dropped: [P2] });
-    expect(
-      linkCheckOutcome(
-        { task: 1, pulls: [P2] },
-        I1,
-        read({ [I1]: { related: [P2] }, [P2]: { related: [] } }),
-        free,
-      ),
-    ).toEqual({ kind: "pulls", kept: [P2], dropped: [] });
-    // Nothing dropped: nothing to tell.
-    expect(
-      linkCheckLine(
-        { id: 1, title: "A" },
-        { kind: "pulls", kept: [P1], dropped: [] },
-      ),
-    ).toBeUndefined();
   });
 });

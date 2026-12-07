@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   wipBranchForIssue,
   gitHubItemUrl,
-  issueNumberFromBranch,
+  branchIssueMark,
+  branchNamesIssue,
+  issueFromBranch,
   issueUrl,
   linkNamesItem,
   parseGitHubItemUrl,
@@ -93,34 +95,42 @@ describe("the branch naming convention", () => {
     // And that DevHub's own branch is recognised by DevHub's own convention,
     // so the workspace is linked to the Issue from the first second.
     expect(wipBranchForIssue(128)).toBe("feature/128-wip");
-    expect(issueNumberFromBranch(wipBranchForIssue(128))).toBe(128);
+    expect(issueFromBranch(wipBranchForIssue(128))).toEqual({ number: 128 });
   });
 
   it("recognises an Issue in a branch made outside DevHub", () => {
-    expect(issueNumberFromBranch("feature/128-tidy-the-picker")).toBe(128);
-    expect(issueNumberFromBranch("fix/9-crash")).toBe(9);
+    expect(issueFromBranch("feature/128-tidy-the-picker")).toEqual({
+      number: 128,
+    });
+    expect(issueFromBranch("fix/9-crash")).toEqual({ number: 9 });
   });
 
   it("reads a prefix that is several segments deep", () => {
-    expect(issueNumberFromBranch("alice/fix/128-crash")).toBe(128);
-    expect(issueNumberFromBranch("team/alice/feature/9-thing")).toBe(9);
+    expect(issueFromBranch("alice/fix/128-crash")).toEqual({ number: 128 });
+    expect(issueFromBranch("team/alice/feature/9-thing")).toEqual({
+      number: 9,
+    });
   });
 
   it("reads a prefix that is several segments deep with the number written as an Issue", () => {
     // Reported as not linking, and it does: every part of this name is read
     // here. What was wrong was somewhere else — see the note on
     // `RepositoryStatusWatcher`.
-    expect(issueNumberFromBranch("step/feature/#1234-issue-body")).toBe(1234);
+    expect(issueFromBranch("step/feature/#1234-issue-body")).toEqual({
+      number: 1234,
+    });
   });
 
   it("reads the number whether or not it is written as an Issue", () => {
-    expect(issueNumberFromBranch("feature/#128-tidy-the-picker")).toBe(128);
-    expect(issueNumberFromBranch("alice/fix/#9-crash")).toBe(9);
+    expect(issueFromBranch("feature/#128-tidy-the-picker")).toEqual({
+      number: 128,
+    });
+    expect(issueFromBranch("alice/fix/#9-crash")).toEqual({ number: 9 });
   });
 
   it("reads a name that starts at the slash", () => {
-    expect(issueNumberFromBranch("/128-tidy")).toBe(128);
-    expect(issueNumberFromBranch("/#128-tidy")).toBe(128);
+    expect(issueFromBranch("/128-tidy")).toEqual({ number: 128 });
+    expect(issueFromBranch("/#128-tidy")).toEqual({ number: 128 });
   });
 
   it("reads `#` wherever a person put it", () => {
@@ -129,20 +139,75 @@ describe("the branch naming convention", () => {
     // a branch that names its Issue as plainly as a branch can, which the old
     // pattern read as naming none because the sigil was optional decoration on
     // a shape the *ambiguous* form needs.
-    expect(issueNumberFromBranch("feature/#1234")).toBe(1234);
-    expect(issueNumberFromBranch("step/feature/#1234")).toBe(1234);
-    expect(issueNumberFromBranch("feature/fix-#1234-crash")).toBe(1234);
-    expect(issueNumberFromBranch("#1234")).toBe(1234);
+    expect(issueFromBranch("feature/#1234")).toEqual({ number: 1234 });
+    expect(issueFromBranch("step/feature/#1234")).toEqual({ number: 1234 });
+    expect(issueFromBranch("feature/fix-#1234-crash")).toEqual({
+      number: 1234,
+    });
+    expect(issueFromBranch("#1234")).toEqual({ number: 1234 });
   });
 
   it("does not read a bare number that is not the convention", () => {
     // A bare number is usually not an Issue, so it still has to look like the
     // name DevHub would have made: first in its segment, and a dash after it.
-    expect(issueNumberFromBranch("feature/tidy-128")).toBeUndefined();
-    expect(issueNumberFromBranch("128-tidy")).toBeUndefined();
-    expect(issueNumberFromBranch("feature/128")).toBeUndefined();
-    expect(issueNumberFromBranch("v2-rewrite")).toBeUndefined();
-    expect(issueNumberFromBranch("release/2024")).toBeUndefined();
+    expect(issueFromBranch("feature/tidy-128")).toBeUndefined();
+    expect(issueFromBranch("128-tidy")).toBeUndefined();
+    expect(issueFromBranch("feature/128")).toBeUndefined();
+    expect(issueFromBranch("v2-rewrite")).toBeUndefined();
+    expect(issueFromBranch("release/2024")).toBeUndefined();
+  });
+});
+
+describe("a branch for an Issue of another repository", () => {
+  const TRACKER = {
+    owner: "statiolake",
+    repository: "project-items",
+    number: 111,
+  } as const;
+  const CODE = { owner: "statiolake", repository: "devhub" } as const;
+
+  it("reads the repository the branch names, as GitHub writes it", () => {
+    // In a clone of statiolake/devhub, `feature/111-project-items-…` was read
+    // as statiolake/devhub#111: whose Issue it was could not be read at all.
+    const branch = `feature/${branchIssueMark(TRACKER)}-naming`;
+    expect(branch).toBe("feature/statiolake/project-items#111-naming");
+    expect(issueFromBranch(branch)).toEqual({
+      number: 111,
+      in: { owner: "statiolake", repository: "project-items" },
+    });
+    expect(issueFromBranch("statiolake/project-items#111")).toEqual({
+      number: 111,
+      in: { owner: "statiolake", repository: "project-items" },
+    });
+    expect(issueFromBranch("alice/acme/my.repo_2#7-x")).toEqual({
+      number: 7,
+      in: { owner: "acme", repository: "my.repo_2" },
+    });
+  });
+
+  it("does not take the text before a `-#` for a repository", () => {
+    expect(issueFromBranch("feature/fix-#1234-crash")).toEqual({
+      number: 1234,
+    });
+    expect(issueFromBranch("alice/fix/#9-crash")).toEqual({ number: 9 });
+  });
+
+  it("names an Issue only in the repository it is numbered in", () => {
+    const tracker = `feature/${branchIssueMark(TRACKER)}-naming`;
+    expect(branchNamesIssue(tracker, TRACKER, CODE)).toBe(true);
+    // The code repository's own #111 is another Issue.
+    expect(branchNamesIssue(tracker, { ...CODE, number: 111 }, CODE)).toBe(
+      false,
+    );
+    // A bare number is the checkout's own.
+    expect(
+      branchNamesIssue("feature/111-naming", { ...CODE, number: 111 }, CODE),
+    ).toBe(true);
+    expect(branchNamesIssue("feature/111-naming", TRACKER, CODE)).toBe(false);
+    // Owner and repository compare as GitHub's, without case.
+    expect(
+      branchNamesIssue("feature/Statiolake/Project-Items#111", TRACKER, CODE),
+    ).toBe(true);
   });
 });
 

@@ -38,6 +38,7 @@ import type {
 	ConversationSnapshot,
 } from "../agent/conversation/handle.js";
 import type { LimitResumeRecord } from "../agent/conversation/limitResume.js";
+import type { HeldRecord } from "../agent/conversation/heldMessages.js";
 import { observeConversation } from "../agent/conversation/reading.js";
 import type { HostRuntime } from "../agent/conversation/hostLink.js";
 import { OperationDeadline } from "../terminal/command.js";
@@ -119,6 +120,10 @@ export interface ConversationServices {
 	/** The Agent's usage-limit record now, for a conversation opened (again). */
 	record(): LimitResumeRecord | undefined;
 	setRecord(record: LimitResumeRecord): void;
+	/** The Agent's held messages as kept now, for a conversation opened (again). */
+	held(): readonly HeldRecord[];
+	/** Keep the Agent's held messages; on disk when this returns. */
+	keepHeld(records: readonly HeldRecord[]): void;
 	/** Codex's developer instructions now. */
 	instructions(): string | undefined;
 	/** The SDK backend's launch for a Claude Agent on API billing now; absent or undefined: the CLI. */
@@ -149,7 +154,7 @@ class Overflowed extends Error {}
 
 interface Proxy {
 	readonly agentId: AgentId;
-	readonly spec: Omit<OpenSpec, "record" | "instructions">;
+	readonly spec: Omit<OpenSpec, "record" | "held" | "instructions">;
 	readonly services: ConversationServices;
 	facts: ConversationFacts;
 	instructions: string | undefined;
@@ -257,7 +262,7 @@ export class EngineClient {
 
 	open(
 		agentId: AgentId,
-		spec: Omit<OpenSpec, "record" | "instructions">,
+		spec: Omit<OpenSpec, "record" | "held" | "instructions">,
 		services: ConversationServices,
 	): ConversationHandle {
 		if (this.#proxies.has(agentId))
@@ -351,6 +356,7 @@ export class EngineClient {
 			spec: {
 				...proxy.spec,
 				record: proxy.services.record(),
+				held: proxy.services.held(),
 				instructions: proxy.instructions,
 			},
 		});
@@ -489,6 +495,9 @@ export class EngineClient {
 					proxy.services.launchEnv?.(question.session ?? undefined) ?? null;
 			} else if (question.kind === "backend") {
 				value = proxy.services.backend?.() ?? null;
+			} else if (question.kind === "keep-held") {
+				proxy.services.keepHeld(question.records);
+				value = null;
 			} else if (question.kind === "journal") {
 				const { runtime, directory } = await proxy.services.journal();
 				value = { directory, where: runtime.where } satisfies JournalPlace;

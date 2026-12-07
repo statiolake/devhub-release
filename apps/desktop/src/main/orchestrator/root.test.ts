@@ -1,10 +1,10 @@
-import { mkdtempSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ensureOrchestratorRoot, expandOrchestratorRoot } from "./root.js";
+import { makeTempDir } from "../../model/testTemp.js";
 
-const home = () => mkdtempSync(join(tmpdir(), "devhub-orchestrator-root-"));
+const home = () => makeTempDir("devhub-orchestrator-root-");
 
 describe("the orchestrator's folder", () => {
 	it("expands ~ against the home folder", () => {

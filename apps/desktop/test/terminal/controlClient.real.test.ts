@@ -111,8 +111,13 @@ function page() {
   /** Pane frames since the last copy-mode state: its rows come in the next. */
   let framesSinceCopy = 0;
   let numbers: Extract<ControlToPage, { kind: "display-panes" }> | undefined;
+  /** Every `history` and `wheel-done`, in order. */
+  const histories: Extract<ControlToPage, { kind: "history" }>[] = [];
+  const wheelDone: number[] = [];
   const post = (message: ControlToPage) => {
-    if (message.kind === "layout") layout = message;
+    if (message.kind === "history") histories.push(message);
+    else if (message.kind === "wheel-done") wheelDone.push(message.wheel);
+    else if (message.kind === "layout") layout = message;
     else if (message.kind === "prompt") prompt = message;
     else if (message.kind === "prompt-closed") prompt = undefined;
     else if (message.kind === "menu") menu = message;
@@ -173,6 +178,8 @@ function page() {
     },
     clipboard,
     scrolls,
+    histories,
+    wheelDone,
     get closed() {
       return closed;
     },
@@ -1177,6 +1184,148 @@ describe.skipIf(TMUX === undefined)(
       const closed = await until("the mode closed", () => view.closed);
       expect(closed.history).toBe(liveHistory());
       expect(liveHistory()).toBe(frozen + 5);
+      client.stop();
+      await until("the end", () => view.ended);
+    });
+
+    it("sends the lines above a live screen and around copy mode's view, and says which wheel turns tmux has", async () => {
+      const socket = `devhub-wheel-ahead-${String(process.pid)}`;
+      sockets.push(socket);
+      tmux(
+        socket,
+        "new-session",
+        "-d",
+        "-s",
+        "w",
+        "-x",
+        "80",
+        "-y",
+        "24",
+        "sh",
+      );
+      tmux(
+        socket,
+        "send-keys",
+        "-t",
+        "w",
+        "PS1='$ '; clear; seq 1 200",
+        "Enter",
+      );
+      const view = page();
+      const client = new ControlClient({
+        process: controlProcess(socket, "w"),
+        vt: lib,
+        cols: 80,
+        rows: 24,
+        post: view.post,
+        ended: () => undefined,
+      });
+      view.paints(client);
+      const pane = await until("the pane", () => view.layout?.panes[0]?.pane);
+      await until("the bindings", () => view.layout?.mouse?.wheel);
+      // tmux's own wheel bindings: drawn ahead.
+      expect(view.layout?.mouse?.wheel).toEqual({
+        up: 5,
+        down: 5,
+        enter: true,
+      });
+      const text = (frame: { dirty: readonly { cells: string[] }[] }) =>
+        frame.dirty.map((row) => row.cells.join("").trimEnd());
+      const above = (size: number) =>
+        tmux(
+          socket,
+          "capture-pane",
+          "-p",
+          "-t",
+          "w",
+          "-S",
+          String(-size),
+          "-E",
+          "-1",
+        )
+          .split("\n")
+          .slice(0, size);
+      const history = () =>
+        Number(
+          tmux(socket, "display", "-p", "-t", "w", "#{history_size}").trim(),
+        );
+      // Once the screen stands still: two of its heights above it.
+      const first = await until("the lines above", () =>
+        view.histories.at(-1)?.lines === undefined
+          ? undefined
+          : view.histories.at(-1),
+      );
+      expect(first.history).toBe(history());
+      expect(first.lines?.first).toBe(history() - 48);
+      expect(text(first.lines?.frame ?? { dirty: [] })).toEqual(above(48));
+      // Output that scrolls the screen: they are not above it now, and are
+      // read again once it stands still.
+      const count = view.histories.length;
+      tmux(socket, "send-keys", "-t", "w", "seq 201 230", "Enter");
+      const after = await until("the lines above again", () =>
+        view.histories.length > count + 1 &&
+        view.histories.at(-1)?.lines !== undefined
+          ? view.histories.slice(count)
+          : undefined,
+      );
+      expect(after[0]?.lines).toBe(undefined);
+      expect(after.at(-1)?.history).toBe(history());
+      // A turn the page numbered: copy mode's state says when tmux has it,
+      // with the mode's lines around its view, and then wheel-done.
+      client.receive({
+        kind: "mouse",
+        key: "WheelUpPane",
+        pane,
+        x: 5,
+        y: 5,
+        lines: 2,
+        wheel: 1,
+      });
+      const copy = await until("the turn in copy mode", () =>
+        view.copy?.wheel === 1 ? view.copy : undefined,
+      );
+      expect(copy.scroll).toBe(10);
+      const top = copy.history - copy.scroll;
+      expect(copy.lines?.first).toBe(top - 48);
+      expect(text(copy.lines?.frame ?? { dirty: [] })).toEqual(
+        tmux(
+          socket,
+          "capture-pane",
+          "-M",
+          "-p",
+          "-t",
+          "w",
+          "-S",
+          String(-copy.scroll - 48),
+          "-E",
+          String(23 - copy.scroll + 48),
+        )
+          .split("\n")
+          .slice(0, 48 + 24 + 10),
+      );
+      await until("wheel-done", () => view.wheelDone.includes(1));
+      // A turn of a binding that does not scroll: wheel-done says tmux is
+      // done with it, where no copy-mode state will.
+      tmux(socket, "send-keys", "-t", "w", "-X", "cancel");
+      await until("the mode closed", () => view.closed);
+      tmux(
+        socket,
+        "bind-key",
+        "-T",
+        "root",
+        "WheelUpPane",
+        "display-message",
+        "hi",
+      );
+      client.receive({
+        kind: "mouse",
+        key: "WheelUpPane",
+        pane,
+        x: 5,
+        y: 5,
+        wheel: 2,
+      });
+      await until("wheel-done 2", () => view.wheelDone.includes(2));
       client.stop();
       await until("the end", () => view.ended);
     });

@@ -98,21 +98,122 @@ export function copyState(line: string): CopyState | undefined {
 	};
 }
 
-/** `capture-pane -M` for the rows the mode shows. */
-export function copyCapture(state: CopyState, target: string): string[] {
-	return [
-		"capture-pane",
-		"-M",
-		"-p",
-		"-e",
-		"-N",
-		"-t",
-		target,
-		"-S",
-		String(-state.scroll),
-		"-E",
-		String(state.height - 1 - state.scroll),
-	];
+/**
+ * How many of a pane's heights of lines are read beside what it shows: above
+ * and below copy mode's view (`copyCapture`), above a live screen
+ * (`historyCapture`). The page scrolls into them before tmux has drawn the
+ * scroll (`shell/terminal/control/copyAhead.ts`).
+ */
+export const AHEAD_SCREENS = 2;
+
+/**
+ * `capture-pane -M` for the rows the mode shows, from its own copy, with
+ * `AHEAD_SCREENS` of its heights above and below them as far as the mode
+ * has lines there. `first` is the line its first row is (`HistoryLines`);
+ * the view's rows start at `view` in the answer.
+ */
+export function copyCapture(
+	state: CopyState,
+	target: string,
+): {
+	readonly command: string[];
+	readonly first: number;
+	readonly view: number;
+} {
+	const ahead = AHEAD_SCREENS * state.height;
+	// The rows tmux has: -history (its oldest line) to height - 1.
+	const start = Math.max(-state.history, -state.scroll - ahead);
+	const end = Math.min(
+		state.height - 1,
+		state.height - 1 - state.scroll + ahead,
+	);
+	return {
+		command: [
+			"capture-pane",
+			"-M",
+			"-p",
+			"-e",
+			"-N",
+			"-t",
+			target,
+			"-S",
+			String(start),
+			"-E",
+			String(end),
+		],
+		first: state.history + start,
+		view: -state.scroll - start,
+	};
+}
+
+/**
+ * `capture-pane` for the lines just above a live screen of `height` rows
+ * with `history` lines of history: `AHEAD_SCREENS` of its heights, as far
+ * as there are. `first` is the line its first row is (`HistoryLines`).
+ * None: there is no history.
+ */
+export function historyCapture(
+	history: number,
+	height: number,
+	target: string,
+): { readonly command: string[]; readonly first: number } | undefined {
+	const count = Math.min(history, AHEAD_SCREENS * height);
+	if (count <= 0) return undefined;
+	return {
+		command: [
+			"capture-pane",
+			"-p",
+			"-e",
+			"-N",
+			"-t",
+			target,
+			"-S",
+			String(-count),
+			"-E",
+			"-1",
+		],
+		first: history - count,
+	};
+}
+
+/** Captured lines, one per row from the top, as an engine is written. */
+export function historyScreen(lines: readonly string[]): Uint8Array {
+	const body = lines
+		.map((line, y) => `\u001b[${String(y + 1)};1H${line}\u001b[0m`)
+		.join("");
+	return new TextEncoder().encode(
+		`\u001b[0m\u001b[H\u001b[2J\u001b[?7l${body}\u001b[?25l`,
+	);
+}
+
+/**
+ * Lines a copy mode's wheel binding scrolls per wheel line, when it is a
+ * plain scroll (`scaledWheel`); the direction is the command's.
+ */
+export function wheelScroll(
+	command: string,
+): { readonly lines: number; readonly up: boolean } | undefined {
+	const scaled = scaledWheel(command, 1);
+	if (scaled === undefined) return undefined;
+	const match = /-N (\d+) (scroll-up|scroll-down)$/.exec(scaled);
+	if (match === null) return undefined;
+	return { lines: Number(match[1]), up: match[2] === "scroll-up" };
+}
+
+/**
+ * Whether a root table's WheelUpPane is tmux's own: into copy mode (and
+ * nothing else) over a pane whose program takes no mouse and is off the
+ * alternate screen. A binding of the person's own is theirs to run, and is
+ * not drawn ahead.
+ */
+export function wheelEnters(binding: string | undefined): boolean {
+	if (binding === undefined) return false;
+	const normal = binding.replace(/\s+/g, " ").trim();
+	return (
+		normal ===
+			'if-shell -F "#{||:#{alternate_on},#{pane_in_mode},#{mouse_any_flag}}" { send-keys -M } { copy-mode -e }' ||
+		normal === "copy-mode -e"
+	);
 }
 
 /**

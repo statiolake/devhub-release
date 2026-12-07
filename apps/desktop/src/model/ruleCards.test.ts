@@ -61,7 +61,10 @@ function escape(text: string): string {
 
 /** Whether `text` names the verb spelled `spelled`, as words of its own. */
 function names(text: string, spelled: string): boolean {
-  return new RegExp(`(^|[^a-z-])${escape(spelled)}([^a-z-]|$)`, "u").test(text);
+  // A word of its own: `browser_handover` (a kind) does not name `browser`.
+  return new RegExp(`(^|[^a-z_-])${escape(spelled)}([^a-z_-]|$)`, "u").test(
+    text,
+  );
 }
 
 const CARDS = Object.entries(VERB_CARDS) as [
@@ -178,9 +181,15 @@ describe("the verb cards", () => {
 });
 
 describe("the kind cards", () => {
-  it("are every kind, the member's, task done's and DevHub's own (observed)", () => {
+  it("are every kind, the member's, task done's and DevHub's own (observed, usage_limit, browser_handover)", () => {
     expect(Object.keys(KIND_CARDS).sort()).toEqual(
-      [...MEMBER_KINDS, "done", "observed"].sort(),
+      [
+        ...MEMBER_KINDS,
+        "done",
+        "observed",
+        "usage_limit",
+        "browser_handover",
+      ].sort(),
     );
   });
 
@@ -192,7 +201,7 @@ describe("the kind cards", () => {
     );
     expect(memberSkillText(CLI)).toContain(memberSkillKinds());
     expect(memberSkillText(CLI)).toContain(
-      "one of the 3 kinds you choose - proceed, blocked_by_mechanism or devhub_bug; done is task done's",
+      "one of the 4 kinds you choose - proceed, blocked_by_mechanism, devhub_bug or suppress_event; done is task done's",
     );
     const help = TELL_USAGE.replace(/\n {35}/gu, " ");
     expect(help).toContain(kindList("en"));

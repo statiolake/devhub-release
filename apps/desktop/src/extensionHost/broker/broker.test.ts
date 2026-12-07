@@ -60,7 +60,11 @@ function manifest(): ExtensionManifest {
       version: "1.0.0",
       apiVersion: 2,
       activation: ["command"],
-      command: { part: "machine", palette: [] },
+      command: {
+        part: "machine",
+        palette: [],
+        task: [{ id: "diff", title: "Diff", key: "d" }],
+      },
       parts: {
         machine: {
           main: "dist/machine.js",
@@ -89,7 +93,8 @@ function extension(over: Partial<BrokerExtension> = {}): BrokerExtension {
     repository: "me/sample",
     manifest: manifest(),
     tag: "v1",
-    approved: null,
+    // What Settings ▸ Extensions' Allow wrote: main configures nothing else.
+    approved: { machine: ["clipboard.read", "ui.notify"] },
     grants: [],
     directory: "/ext",
     secrets: {},
@@ -99,18 +104,11 @@ function extension(over: Partial<BrokerExtension> = {}): BrokerExtension {
 
 const anomaly = (): void => undefined;
 
-function setup(config: BrokerExtension, answer = true) {
+function setup(config: BrokerExtension) {
   const broker = new Broker({ now: () => 0, log: () => undefined });
   broker.serve("clipboard.read", () => "the clipboard");
   const [mainEnd, brokerMain] = pair();
   const main = new RpcPeer(mainEnd, { name: "broker", anomaly });
-  let asked = 0;
-  main.handle("ext/approve", async () => {
-    asked += 1;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    if (!answer) throw new Error("not allowed");
-    return { approved: { machine: ["clipboard.read", "ui.notify"] } };
-  });
   main.handle("ext/deliver", ({ workspace }) => ({
     directory: "/ext",
     root: "/work",
@@ -151,7 +149,7 @@ function setup(config: BrokerExtension, answer = true) {
     );
     return new RpcPeer(pageEnd, { name: "broker", anomaly });
   };
-  return { broker, host, page, main, asked: () => asked };
+  return { broker, host, page, main };
 }
 
 const remote: HostPlaceWire = {
@@ -160,40 +158,33 @@ const remote: HostPlaceWire = {
 };
 
 describe("the broker", () => {
-  it("asks once for a version however many activations wait on it", async () => {
-    const { host, page, asked } = setup(extension());
-    host("w1", remote);
+  it("starts what main configured, asking the person nothing", async () => {
+    const { host, page } = setup(extension());
+    const { started } = host("w1", remote);
     const editor = page("w1");
+    // Main answers no approval: the broker never asks for one.
     const [a, b] = await Promise.all([
       editor.request("ext/activate", { event: "command" }),
       editor.request("ext/activate", { event: "command" }),
     ]);
     expect(a.activated).toEqual([{ extension: "me/sample", role: "machine" }]);
     expect(b.activated).toEqual(a.activated);
-    expect(asked()).toBe(1);
+    expect(started).toEqual(["machine"]);
   });
 
-  it("starts nothing the person did not allow, and asks again next time", async () => {
-    const { host, page, asked } = setup(extension(), false);
-    const { started } = host("w1", remote);
-    const editor = page("w1");
-    await expect(
-      editor.request("ext/activate", { event: "command" }),
-    ).rejects.toThrow(/not allowed/u);
-    await expect(
-      editor.request("ext/activate", { event: "command" }),
-    ).rejects.toThrow(/not allowed/u);
-    expect(asked()).toBe(2);
-    expect(started).toEqual([]);
-  });
-
-  it("does not ask about a version the person already approved", async () => {
-    const { host, page, asked } = setup(
-      extension({ approved: approvedAll(manifest()) }),
-    );
-    host("w1", { machine: { kind: "local" }, container: false });
+  it("tells main an extension's parts, and lets a down part start afresh on Retry", async () => {
+    const { host, page, main, broker } = setup(extension());
+    host("w1", remote);
     await page("w1").request("ext/activate", { event: "command" });
-    expect(asked()).toBe(0);
+    const info = await main.request("ext/info", { name: "me/sample" });
+    expect(
+      info.parts.map((part) => part.instances.map((one) => one.state)),
+    ).toEqual([["running"], []]);
+    await expect(
+      main.request("broker/retry", { repository: "me/sample" }),
+    ).resolves.toBeNull();
+    // Nothing was down: what runs keeps running.
+    expect(broker.info("me/sample").parts[0]?.instances).toHaveLength(1);
   });
 
   it("believes a host only about the parts it started there, with that host's grants", async () => {
@@ -405,7 +396,12 @@ describe("the broker", () => {
     });
     const editor = page("w1");
     expect((await editor.request("ext/commands", null)).commands).toEqual([
-      { repository: "me/sample", name: "sample", palette: [] },
+      {
+        repository: "me/sample",
+        name: "sample",
+        palette: [],
+        task: [{ id: "diff", title: "Diff", key: "d" }],
+      },
     ]);
     // The first command starts its part; it has registered nothing yet.
     await expect(
@@ -439,13 +435,72 @@ describe("the broker", () => {
       }),
     ).toEqual({ candidates: ["api", "db"] });
     expect(events).toEqual([
-      ["commands.run", "s1", ["api"]],
-      ["commands.complete", "s1", []],
+      ["commands.run", "s1", [["api"]]],
+      ["commands.complete", "s1", [[]]],
     ]);
   });
 
-  it("completes nothing for a part the person has not approved (typing asks no question)", async () => {
-    const { host, page, asked } = setup(extension());
+  it("runs a task entry with the task's context, and refuses a context to any other subcommand", async () => {
+    const { host, main } = setup(
+      extension({ approved: approvedAll(manifest()) }),
+    );
+    const { rpc } = host("w1", {
+      machine: { kind: "local" },
+      container: false,
+    });
+    const events: unknown[] = [];
+    rpc.handle("part/event", (event) => {
+      events.push([event.message, event.subscription, event.args]);
+      return null;
+    });
+    const context = {
+      task: {
+        id: 7,
+        workspace: "w1",
+        prs: [{ repo: "o/r", number: 3, url: "https://github.com/o/r/pull/3" }],
+      },
+    };
+    // The first run starts the part, which registers its subcommands.
+    await expect(
+      main.request("command/run", {
+        workspace: "w1",
+        extension: "me/sample",
+        id: "diff",
+        context,
+      }),
+    ).rejects.toThrow("Sample has no subcommand diff");
+    for (const [id, subscription] of [
+      ["diff", "s1"],
+      ["stop", "s2"],
+    ] as const)
+      await rpc.request("ext/call", {
+        extension: "me/sample",
+        role: "machine",
+        member: "commands.register",
+        args: [id],
+        subscription,
+      });
+    await main.request("command/run", {
+      workspace: "w1",
+      extension: "me/sample",
+      id: "diff",
+      context,
+    });
+    await expect(
+      main.request("command/run", {
+        workspace: "w1",
+        extension: "me/sample",
+        id: "stop",
+        context,
+      }),
+    ).rejects.toThrow(
+      "Sample stop is not a command.task entry: it takes no task",
+    );
+    expect(events).toEqual([["commands.run", "s1", [[], context]]]);
+  });
+
+  it("completes nothing for a part with nothing approved for its role", async () => {
+    const { host, page } = setup(extension({ approved: {} }));
     host("w1", remote);
     expect(
       await page("w1").request("ext/complete", {
@@ -453,7 +508,6 @@ describe("the broker", () => {
         words: [],
       }),
     ).toEqual({ candidates: [] });
-    expect(asked()).toBe(0);
   });
 });
 
@@ -517,7 +571,6 @@ describe("pages (XT6)", () => {
     const broker = new Broker({ now: () => 0, log: () => undefined });
     const [mainEnd, brokerMain] = pair();
     const main = new RpcPeer(mainEnd, { name: "broker", anomaly });
-    main.handle("ext/approve", () => ({ approved: { ui: ["page"] } }));
     main.handle("ext/workspace", ({ workspace }) => ({
       id: workspace,
       label: "Work",
@@ -767,6 +820,7 @@ describe("a ui part's port (XT4)", () => {
       (await page.request("ext/info", { name: "sample" })).parts[0]
         ?.instances[0]?.state;
     return {
+      broker,
       page,
       workers,
       state,
@@ -794,8 +848,8 @@ describe("a ui part's port (XT4)", () => {
     throw new Error("the broker never got there");
   };
 
-  it("restarts a Worker the runner ended, and is down past the rule", async () => {
-    const { page, workers, state } = withRunner();
+  it("restarts a Worker the runner ended, is down past the rule, and starts afresh on Retry", async () => {
+    const { page, workers, state, broker } = withRunner();
     await page.request("ext/activate", { event: "command" });
     expect(await state()).toBe("running");
     for (let crash = 1; crash <= 6; crash += 1) {
@@ -826,6 +880,11 @@ describe("a ui part's port (XT4)", () => {
     expect(info.parts[0]?.instances[0]?.message).toContain(
       "did not answer for 10 s",
     );
+    // Settings ▸ Extensions' Retry: let go, and the next event starts it.
+    broker.retry("me/sample");
+    expect(await state()).toBeUndefined();
+    await page.request("ext/activate", { event: "command" });
+    expect(await state()).toBe("running");
   });
 
   it("starts a stopped part on a new port, and leaves no waiter when the runner refuses", async () => {
@@ -1027,7 +1086,11 @@ describe("secrets and storage (XT11)", () => {
 });
 
 describe("agents and links (XT12)", () => {
-  const holder = (repository: string, name: string): BrokerExtension => {
+  const holder = (
+    repository: string,
+    name: string,
+    more: readonly string[] = [],
+  ): BrokerExtension => {
     const parsed = parseManifest(
       JSON.stringify({
         name,
@@ -1039,7 +1102,7 @@ describe("agents and links (XT12)", () => {
         parts: {
           machine: {
             main: "dist/machine.js",
-            capabilities: ["links", "agents.send", "ui.read"],
+            capabilities: ["links", "agents.send", "ui.read", ...more],
           },
         },
       }),
@@ -1054,11 +1117,16 @@ describe("agents and links (XT12)", () => {
   const local = { machine: { kind: "local" as const }, container: false };
 
   async function started() {
-    const world = setup(holder("me/sample", "sample"));
+    const world = setup(
+      holder("me/sample", "sample", ["links.open", "browser.pick"]),
+    );
     const { rpc } = world.host("w1", local);
     await new Promise((resolve) => setTimeout(resolve, 20));
     world.broker.configure({
-      extensions: [holder("me/sample", "sample"), holder("me/other", "other")],
+      extensions: [
+        holder("me/sample", "sample", ["links.open", "browser.pick"]),
+        holder("me/other", "other"),
+      ],
     });
     await world.page("w1").request("ext/activate", { event: "command" });
     const forwarded: unknown[] = [];
@@ -1127,6 +1195,45 @@ describe("agents and links (XT12)", () => {
     await expect(
       main.request("link/file", { workspace: "w1", file: "/work/a.ts" }),
     ).resolves.toEqual({ taken: false });
+  });
+
+  it("hands a devhub: link to main for an extension that declares links.open, and refuses one that does not", async () => {
+    const { call, forwarded, broker } = await started();
+    await call("me/sample", "links.open", undefined, "devhub:agent/3f2a9c1e");
+    expect(forwarded).toEqual([
+      expect.objectContaining({
+        repository: "me/sample",
+        member: "links.open",
+        args: ["devhub:agent/3f2a9c1e"],
+      }),
+    ]);
+    expect(broker.logLines("me/sample").join("\n")).toContain(
+      "devhub:agent/3f2a9c1e",
+    );
+    await expect(
+      call("me/other", "links.open", undefined, "devhub:agent/3f2a9c1e"),
+    ).rejects.toMatchObject({ code: RPC_ERRORS.permission });
+    expect(forwarded).toHaveLength(1);
+  });
+
+  it("asks main for a pick in the caller's Workspace for an extension that declares browser.pick, and refuses one that does not", async () => {
+    const { call, forwarded, broker } = await started();
+    await call("me/sample", "browser.pickElement", undefined, "w1");
+    expect(forwarded).toEqual([
+      expect.objectContaining({
+        repository: "me/sample",
+        member: "browser.pickElement",
+        args: ["w1"],
+        reach: ["w1"],
+      }),
+    ]);
+    expect(broker.logLines("me/sample").join("\n")).toContain(
+      "browser.pickElement",
+    );
+    await expect(
+      call("me/other", "browser.pickElement", undefined, "w1"),
+    ).rejects.toMatchObject({ code: RPC_ERRORS.permission });
+    expect(forwarded).toHaveLength(1);
   });
 
   it("tells main which Workspaces the caller may reach with its Agents", async () => {
@@ -1932,5 +2039,42 @@ describe("a Workspace's activity (decision 16)", () => {
       "the machine part of sample did not start again for w1",
     );
     expect(failures[0]).toContain("node is gone");
+  });
+});
+
+describe("an extension configured away", () => {
+  // `parts.real.test.ts` under load: disabled while its toolchain part's
+  // `part/start` was still under way, the part was forgotten without a stop
+  // and its process outlived the disable.
+  it("stops a part that was still starting, once it has started", async () => {
+    const { host, page, broker } = setup(
+      extension({ approved: approvedAll(manifest()) }),
+    );
+    const { rpc } = host("w1", {
+      machine: { kind: "local" },
+      container: false,
+    });
+    let answer: (() => void) | undefined;
+    rpc.handle(
+      "part/start",
+      () =>
+        new Promise<null>((resolve) => {
+          answer = () => resolve(null);
+        }),
+    );
+    const stopped: string[] = [];
+    rpc.handle("part/stop", ({ role }) => {
+      stopped.push(role);
+      return null;
+    });
+    const activating = page("w1").request("ext/activate", { event: "command" });
+    // The host holds the start: the part's process runs, its activate not
+    // yet answered.
+    await expect.poll(() => answer !== undefined).toBe(true);
+    broker.configure({ extensions: [] });
+    expect(stopped).toEqual([]);
+    answer!();
+    await activating.catch(() => undefined);
+    await expect.poll(() => stopped).toEqual(["machine"]);
   });
 });

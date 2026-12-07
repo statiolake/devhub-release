@@ -302,7 +302,7 @@ describe("the servers a host runs", () => {
 							},
 							{ toolchain: [] },
 						),
-						extension("o/unapproved", { toolchain: part("x", ["x"]) }, null),
+						extension("o/unapproved", { toolchain: part("x", ["x"]) }, {}),
 						extension(
 							"o/dup",
 							{ toolchain: part("ra", ["ra"]) },
@@ -383,7 +383,7 @@ describe("the servers a host runs", () => {
 						ui: ["host.exec"],
 					},
 				),
-				extension("o/unapproved", { ui: ui("nope", ["nope"]) }, null),
+				extension("o/unapproved", { ui: ui("nope", ["nope"]) }, {}),
 				extension(
 					"o/rooted",
 					{ ui: ui("rooted", ["r", "${root}"]) },

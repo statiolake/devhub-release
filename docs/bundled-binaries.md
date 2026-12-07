@@ -10,13 +10,16 @@ A program DevHub carries is always named by a path DevHub computed —
 tool's `program`, `process.execPath` — never by a bare name looked up on a
 PATH. What is left is named by a literal, and every such literal is either the
 operating system's (the POSIX bootstrap and base utilities, macOS's own tools)
-or the person's (their shell, their ssh, their git and its credentials, the
-Agent CLIs they chose). The guard test `src/main/bundledBinaries.test.ts`
+or the person's (their shell, their git and its credentials, the Agent CLIs
+they chose). ssh is DevHub's own since tools-4: the person's ssh
+*configuration* is read (`~/.ssh/config`, their keys and agent), their ssh
+*program* is not run. The guard test `src/main/bundledBinaries.test.ts`
 scans the runtime sources for every literal program in an `argv`, a `file`, a
 `spawn`/`execFile`, an array that starts a `-c`, and a script's `#!`, and fails
 on one that is not on its list with a reason; it also fails on any
-`/usr/bin/env` lookup and on a script that starts `sh`, `bash`, `node`, `tmux`,
-`rg`, `python`, `perl` or `ruby` by name.
+`/usr/bin/env` lookup, on a script that starts `sh`, `bash`, `node`, `tmux`,
+`rg`, `ssh`, `python`, `perl` or `ruby` by name, and on a `?? "ssh"`-style
+default that would fall back to the PATH's ssh.
 
 ## What DevHub carries
 
@@ -26,6 +29,7 @@ on one that is not on its list with a reason; it also fails on any
 | Node 24.22.3 (the extension host on a host or in a container, `Runtime.nodeProgram()`) | — (Electron's, above) | delivered from `out/host-tools`, `~/.devhub-server/node/<v>[-glibc-217\|-musl]/bin/node`: the build the host's C library runs (`-glibc-217` on every x64 glibc host), chosen there (see [Node on a host](#node-on-a-host)) |
 | bash 5.3.20 | `out/bash`: DevHub's tools release (`scripts/build_bash.py`); macOS links libSystem only, signed by packaging | delivered from `out/host-tools`, `~/.devhub-server/bash/<v>` (static, musl) |
 | tmux 3.7c | `out/tmux`: DevHub's tools release (`scripts/build_tmux.py`); macOS links libSystem only, signed by packaging. `runtimes.tmux` is retired | delivered from `out/host-tools`, `~/.devhub-server/tmux/<v>` (static, musl) |
+| OpenSSH 10.6p2, the client (every ssh an SSH Workspace runs, `runtime/ssh.ts`), with LibreSSL 4.4.1 and zlib 1.4 linked in | `out/openssh/bin/ssh` and `out/openssh/libexec/ssh-pkcs11-helper`: DevHub's tools release (`scripts/build_openssh.py`); macOS links the OS's libraries only (Kerberos from its framework), Linux glibc and the OS's MIT Kerberos (`libgssapi_krb5.so.2`) dynamically; signed by packaging; `runtime/bundledSsh.ts` | — (never sent to a host: a host's sshd is the host's) |
 | ripgrep 15.2.0 (the Editor's search, `main/editorHost/search.ts`) | `out/rg/rg`: ripgrep's own release (Apple Silicon build), signed by packaging; `Runtime.rgProgram()`, `runtime/bundledRg.ts` | delivered from `out/host-tools`, `~/.devhub-server/rg/<v>/rg` (ripgrep's static musl build) |
 | the `devhub` command (Go) | `out/cli/<os>-<arch>/devhub`, exec'd by the launcher | delivered, `~/.devhub-server/devhub/<digest>` |
 | libghostty-vt | `out/vt/ghostty-vt.wasm` | — |
@@ -53,6 +57,38 @@ the speech model, below.
   not from the URL: it needs the `gh` CLI, logged in (`gh auth login`) or
   with `GH_TOKEN` set, and ends with the reason when it is not. It never
   falls back to an anonymous download.
+- **OpenSSH, built by DevHub, for this machine only.** Since tools-4 the
+  tools release also holds the OpenSSH client (`scripts/build_openssh.py`),
+  and every ssh `SshRuntime` starts is that one, by its path
+  (`runtime/bundledSsh.ts`, given to each runtime by `registry.ts`); a
+  build without it has SSH Workspaces that fail, saying so, and never look
+  for an ssh on the PATH. Before its first use in a run, DevHub asks it
+  `-V` and refuses one that is not `OpenSSH_<opensshVersion>`
+  (`runtime/sshClient.ts`). It is linked against LibreSSL and zlib
+  statically (both pinned and checksummed with OpenSSH's source), and
+  against the OS's Kerberos for GSSAPI (Linux: `libgssapi_krb5.so.2`, so a
+  distribution's own `GSSAPIAuthentication yes` is an option it knows), and
+  against the C library dynamically: glibc on Linux, not musl like tmux,
+  because it runs on the desktop, where an LDAP/sssd user's home is found
+  through NSS and a PKCS#11 provider is `dlopen`ed. The Linux build may need
+  a glibc no newer than 2.39 (`GLIBC_CEILING`, the tools runners' own); it
+  cannot be held to Electron's 2.25 floor without an older build root, and
+  is for development and CI on Linux, DevHub's own platform being macOS.
+  What changes for the person, and why, is in `docs/remote-ssh.md`
+  ("DevHub's own ssh").
+- **Between a tools change and its release.** `toolsVersion` is the release
+  this tree builds (and the tag `tools.yml` accepts), and normally the one
+  `toolsDownloadUrls` and `toolsDownloadSha256` pin: tools-4 now, OpenSSH
+  included. When a tools change lands before its release is tagged,
+  `product.json` states `toolsDownloadVersion`, the release before it, and
+  the build bundles that one until the new one is tagged; the pin commit then
+  drops `toolsDownloadVersion` and points `toolsDownloadUrls` and
+  `toolsDownloadSha256` at the new release (from its `SHA256SUMS`). Were
+  that ever a release without OpenSSH (before tools-4), it is declared so,
+  not inferred: `fetch-binaries.mjs` leaves `out/openssh` out and says so,
+  packaging and the smoke test expect none, `realSshd.test.ts` checks the
+  refusal instead, and every SSH Workspace fails with the reason
+  (`bundledSsh.ts`, `bundledSshMissing`): never the PATH's ssh.
 - **ripgrep, from upstream.** ripgrep publishes exactly what DevHub needs
   (a static musl build for each Linux architecture and one for Apple
   Silicon, with checksums), so it is pinned from its own release
@@ -162,7 +198,8 @@ updates") downloads while DevHub runs: `gh release download <tag> -R
 owner/repo -p devhub-extension.tgz`, with the person's own `gh` and GitHub
 sign-in, for a repository and a tag they wrote in `[extensions."owner/repo"]`.
 It is held to the rules above where they apply: nothing is fetched until the
-person names it; only an immutable release is taken, and the asset must match
+person names it and presses Install or Update in Settings ▸ Extensions
+(DevHub's start fetches nothing); only an immutable release is taken, and the asset must match
 its release attestation (`gh release verify-asset`); the asset is hashed and the sha256 locked
 (`<userData>/extensions/lock.json`), and bytes that differ for a locked tag are
 refused; it is unpacked in Node, never by `tar` on this Mac, refusing any path
@@ -207,13 +244,15 @@ for a pypi package, downloaded at run time, is pinned in
 `main/languageServers/fetch.ts` instead): `<tool>Version`, and per
 `<os>-<arch>` its URL (`<tool>DownloadUrls`) and sha256
 (`<tool>DownloadSha256`) for `tools`, `rg` and `node` (Linux only), plus the
-`tmuxVersion` and `bashVersion` the tools release must hold. One step,
+`tmuxVersion`, `bashVersion` and `opensshVersion` the tools release must hold
+(`opensshVersion` is also what the app expects `ssh -V` to say). One step,
 `build:binaries` (`apps/desktop/scripts/fetch-binaries.mjs`), downloads all
 of them into `~/.cache/devhub/downloads`, checks each against its pin, and
 lays out:
 
 ```
 out/tmux, out/bash, out/rg       this machine's, unpacked (darwin-arm64 in the app)
+out/openssh                       this machine's ssh: bin/ssh, libexec/ssh-pkcs11-helper, licenses/
 out/host-tools/linux-x64/         tmux, bash, rg, node: one .tar.gz each, as published
 out/host-tools/linux-arm64/       the same
 out/host-tools/manifest.json      per tool: version, binary path; per platform: file, sha256, directory
@@ -250,6 +289,7 @@ Every place DevHub starts a program at runtime, with its category:
 | tmux, the server and every client (node-pty, `tmux -C`, bounded commands) | `terminal/tmux.ts`, `ptyHost/`, `surfaces.ts` | bundled (`terminal/bundledTmux.ts`) / delivered, by absolute path |
 | a pane's `tmux` (typed, a binding's `run-shell`, `copy-pipe`, a popup's) | `paneTmuxScript` (`main/terminal/paneTools.ts`), first on every pane's PATH | bundled/delivered, by absolute path (`docs/terminal-mode.md`, "DevHub's tmux") |
 | a pane's `pbcopy`, `pbpaste`, `xclip`, `xsel`, `wl-copy`, `wl-paste` | `clipboardShimScript`, beside the pane's `tmux` | the `devhub` command by path (`devhub clipboard --as`); on this Mac a real tool further down the PATH (macOS's `pbcopy`) is run instead (`docs/clipboard.md`) |
+| `ssh`, every one an SSH Workspace runs (the master, commands, `-G`, `-O`, a terminal's `ssh -tt`, the Tailscale hold) | `runtime/ssh.ts`, `sshClient.ts` | **(b)** bundled (`runtime/bundledSsh.ts`), by absolute path, with `SSH_PKCS11_HELPER`/`SSH_SK_HELPER` naming its own helpers. Was the person's (`sshPath`, default `ssh` on the login PATH); the person's `~/.ssh/config`, keys and agent are still what it reads |
 | `rg`, the Editor's file list and grep | `editorHost/search.ts` through `Runtime.rgProgram()` | bundled (`runtime/bundledRg.ts`) / delivered, by absolute path; never the PATH's |
 | the `devhub` command | the launcher (`cli/install.ts`), a host's shim (`terminal/launcher.ts`) | bundled/delivered |
 | `devhub-exec-clean`, `devhub-footprint`, `devhub-input-source`, `devhub-whisper{,-server}` | `cleanSpawn.ts`, `taskManagerReading.ts`, `inputSourceHelper.ts`, `voice/` | bundled |
@@ -271,7 +311,6 @@ Every place DevHub starts a program at runtime, with its category:
 
 | program | where | why |
 | --- | --- | --- |
-| `ssh` (`sshPath`, default `ssh` on the login PATH) | `runtime/ssh.ts` | the person's keys, agent, `~/.ssh/config`, ProxyJump, FIDO support; a bundled ssh would not read them as theirs does |
 | `git` (`runtimes.git`) | `shell/git.ts`, `repositoryStatus.ts` | the person's repositories, config, hooks, signing and credential helpers |
 | `gh` | `shell/github.ts` | the person's GitHub sign-in |
 | `go` (resolved on the place, `resolveProgram("go", PATH)`) | `languageServers/golang.ts` | builds a mason `pkg:golang` language server on the place it runs on (decision 25 of `editor-extensions.md`): the person's Go, which a Go server's place has by definition; DevHub carries none |
@@ -378,15 +417,20 @@ of `ssh.test.ts` (the delivered Node installed on a fake host, and run; fake
 hosts reporting glibc 2.17, musl and too-old C libraries get their build, its
 `LD_LIBRARY_PATH`, or nothing and the reason; this build's glibc-217 Node
 installed for a host reporting glibc 2.17, and run; an x64 glibc host of any version gets it),
+`runtime/sshClient.test.ts` (the ssh a runtime runs is the one it was
+given, never one first on the PATH; the `-V` check; the helpers' environment
+on every spawn; the sweep), `runtime/realSshd.test.ts` (the bundled ssh
+against a real sshd, `docs/remote-ssh.md`), `scripts/build_openssh_test.py`,
 `runtime/bundledRg.test.ts` (the same for ripgrep and the Editor's
 search; `editorHost/search.test.ts` runs the delivered one on the local runtime
 and a fake host, and fails over to nothing on the PATH), `runtime/agentShell.test.ts` and the host install in `ssh.test.ts`; the
 smoke test (`scripts/smoke_packaged_app.py`) requires `out/bash/bin/bash` in
 the packaged layout and runs it with an empty environment, and so for
-`out/rg/rg`, requires every
+`out/rg/rg`, and for `out/openssh/bin/ssh` (`-V`, with its helper required), requires every
 host tool for both Linux architectures in `out/host-tools` and matching its
 manifest, and requires
 `out/tmux/bin/tmux`, runs it, and checks that the app's tmux server is that
 binary and that a pane's `tmux` runs it. `scripts/check_baseline_cpu.py`
-starts every Linux binary on a baseline CPU (`tools.yml` for tmux and bash,
+starts every Linux binary on a baseline CPU (`tools.yml` for tmux, bash and
+OpenSSH,
 `ci.yml`'s `baseline-cpu` for everything in `out/host-tools`).

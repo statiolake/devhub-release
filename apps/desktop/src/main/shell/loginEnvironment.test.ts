@@ -1,5 +1,4 @@
-import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -13,6 +12,7 @@ import {
 	executableMissingMessage,
 	runtimeUnavailableMessage,
 } from "../../ipc/settings.js";
+import { makeTempDir } from "../../model/testTemp.js";
 
 /**
  * The environment a Finder-launched macOS app inherits from launchd, and the
@@ -29,7 +29,7 @@ const LAUNCHD_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
  * prints. A script that does exactly that is a truthful shell for this purpose.
  */
 function fakeShell(body: string): string {
-	const directory = mkdtempSync(join(tmpdir(), "devhub-loginenv-"));
+	const directory = makeTempDir("devhub-loginenv-");
 	const path = join(directory, "fakeshell");
 	writeFileSync(path, `#!/bin/sh\n${body}\n`);
 	chmodSync(path, 0o755);
@@ -321,7 +321,7 @@ describe("runtime resolution in the imported environment", () => {
 	});
 
 	it("finds an executable the login shell's PATH reaches and launchd's does not", async () => {
-		const directory = mkdtempSync(join(tmpdir(), "devhub-loginenv-bin-"));
+		const directory = makeTempDir("devhub-loginenv-bin-");
 		const tool = join(directory, ABSENT_TOOL);
 		writeFileSync(tool, "#!/bin/sh\nexit 0\n");
 		chmodSync(tool, 0o755);

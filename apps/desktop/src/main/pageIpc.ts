@@ -31,6 +31,7 @@
 import { namedFailure, type NamedFailure } from "../model/wire.js";
 import { electron } from "./electron.js";
 import { SHELL_ORIGIN } from "./shell/shellPageProtocol.js";
+import { pagesClosed } from "./shell/lifecycle.js";
 
 type IpcMain = Electron.IpcMain;
 type InvokeListener = Parameters<IpcMain["handle"]>[1];
@@ -118,17 +119,32 @@ function named(channel: string, listener: InvokeListener): InvokeListener {
  * named (`requestFailure`). A refused `invoke`
  * rejects; a refused `send` is dropped, and a refused `sendSync` answers
  * `null`, so the sender is not left waiting.
+ *
+ * Once `closed` (DevHub has closed its pages on the way out,
+ * `shell/lifecycle.ts`), nothing is served: the handlers behind this door
+ * assume a window and the services the shutdown is letting go of, and a page
+ * still talking is one about to be destroyed with its window. A `send` is
+ * not delivered, an `invoke` is never answered (its page goes before any
+ * answer could reach it, and a refusal would be logged by Electron as a
+ * handler's failure), a `sendSync` answers `null`. Each channel is said once
+ * on the log (`closedTo`).
  */
 export function guardIpc(
 	ipcMain: PageIpc,
 	trusted: (event: IpcSender) => boolean = (event) => isDevhubPage(event),
 	refused: (channel: string, event: IpcSender) => void = warnRefused,
 	handlers?: Map<string, InvokeListener>,
+	closed: () => boolean = () => false,
+	closedTo: (channel: string) => void = sayClosed(),
 ): PageIpc {
 	const wrapped = new Map<string, Map<EventListener, EventListener>>();
 	const wrapInvoke =
 		(channel: string, listener: InvokeListener): InvokeListener =>
 		(event, ...args) => {
+			if (closed()) {
+				closedTo(channel);
+				return new Promise<never>(() => undefined);
+			}
 			if (!trusted(event as unknown as IpcSender)) {
 				refused(channel, event as unknown as IpcSender);
 				throw new Error(refusedSenderMessage(channel));
@@ -140,13 +156,14 @@ export function guardIpc(
 		listener: EventListener,
 	): EventListener => {
 		const guarded: EventListener = (event, ...args) => {
+			if (closed()) {
+				closedTo(channel);
+				answerNothing(event);
+				return;
+			}
 			if (!trusted(event as unknown as IpcSender)) {
 				refused(channel, event as unknown as IpcSender);
-				try {
-					event.returnValue = null;
-				} catch {
-					// Not a synchronous message.
-				}
+				answerNothing(event);
 				return;
 			}
 			listener(event, ...args);
@@ -177,6 +194,14 @@ export function guardIpc(
 		removeHandler: (channel) => {
 			handlers?.delete(channel);
 			ipcMain.removeHandler(channel);
+			// A service let go of once the pages are closed takes its handlers
+			// with it; a page still asking on its channel meets the closed door,
+			// not Electron's own "No handler registered" (logged as a failure).
+			if (closed())
+				ipcMain.handle(channel, () => {
+					closedTo(channel);
+					return new Promise<never>(() => undefined);
+				});
 		},
 		removeListener: (channel, listener) => {
 			ipcMain.removeListener(
@@ -191,6 +216,28 @@ export function guardIpc(
 		},
 	};
 	return guard;
+}
+
+/**
+ * A `sendSync` waits for its `returnValue`: it is answered `null`. Every
+ * `IpcMainEvent` has the property (Electron's typing): for a `sendSync` it is
+ * the answer, for a `send` it answers nobody, so the one assignment serves
+ * both and nothing can go wrong in it to catch.
+ */
+function answerNothing(event: { returnValue: unknown }): void {
+	event.returnValue = null;
+}
+
+/** Each channel a page used after the pages closed, said once. */
+function sayClosed(): (channel: string) => void {
+	const said = new Set<string>();
+	return (channel) => {
+		if (said.has(channel)) return;
+		said.add(channel);
+		console.log(
+			`[devhub] quit: ${channel} from a page after DevHub closed its pages: not served`,
+		);
+	};
 }
 
 function warnRefused(channel: string, event: IpcSender): void {
@@ -215,6 +262,7 @@ export function pageIpc(): PageIpc {
 		(event) => isDevhubPage(event),
 		warnRefused,
 		sharedHandlers,
+		pagesClosed,
 	);
 	return shared;
 }

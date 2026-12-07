@@ -34,6 +34,8 @@ export interface Node {
 	noLinks?: true;
 	/** Its repository's `owner/name` (else acme/app): a tracker's, say. */
 	repo?: string;
+	/** Its conversation comments: how many, and the last one's author and words. */
+	comments?: { count: number; last?: { author: string; body: string } };
 }
 
 export function node(one: Node) {
@@ -72,6 +74,23 @@ export function node(one: Node) {
 			nodes: (one.assignees ?? [ME]).map((login) => ({ login })),
 		},
 		projectItems: boards,
+		...(one.comments === undefined
+			? {}
+			: {
+					comments: {
+						totalCount: one.comments.count,
+						nodes:
+							one.comments.last === undefined
+								? []
+								: [
+										{
+											url: `${url(one.number, "issues")}#issuecomment-1`,
+											body: one.comments.last.body,
+											author: { login: one.comments.last.author },
+										},
+									],
+					},
+				}),
 		...(one.noLinks === true
 			? {}
 			: {

@@ -88,12 +88,11 @@ export function AgentPane({
                 workspaceId={surface.workspaceId}
                 label={surface.label}
                 cli={cliName(snapshot, surface.agentId)}
-                onApi={snapshot.workspaces.some((workspace) =>
-                  workspace.agents.some(
-                    (agent) =>
-                      agent.id === surface.agentId && agent.billing === "api",
-                  ),
-                )}
+                apiBilling={
+                  snapshot.workspaces
+                    .flatMap((workspace) => workspace.agents)
+                    .find((agent) => agent.id === surface.agentId)?.billingVia
+                }
                 apiAsk={
                   snapshot.workspaces
                     .flatMap((workspace) => workspace.agents)
@@ -101,6 +100,7 @@ export function AgentPane({
                 }
                 appearance={appearance}
                 hidden={surface.key !== activeKey}
+                leader={snapshot.orchestratorAgentId === surface.agentId}
               />
             </ComposerFooterExtra.Provider>
           ) : (

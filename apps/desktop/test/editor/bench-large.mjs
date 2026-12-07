@@ -141,7 +141,10 @@ const FILES = [
 
 // ---- main ---------------------------------------------------------------------
 
+// The version the runtime is told to expect, and `-V`'s answer (`sshClient.ts`).
+const FAKE_SSH_VERSION = "0.0p0-fake";
 const FAKE_SSH = `#!/bin/sh
+[ "$*" != -V ] || { echo 'OpenSSH_${FAKE_SSH_VERSION}, LibreSSL 0.0.0' >&2; exit 0; }
 control=''
 operation=''
 host=''
@@ -173,6 +176,7 @@ const ssh = new SshRuntime({
   host: "bench.example.com",
   controlDirectory: join(scratch, "ssh"),
   sshPath: join(bin, "ssh"),
+  sshVersion: FAKE_SSH_VERSION,
   localEnvironment: { ...process.env, SHELL: "/bin/sh" },
   tmux: {
     tool: "tmux",

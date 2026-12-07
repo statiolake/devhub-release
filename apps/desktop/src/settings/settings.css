@@ -109,7 +109,7 @@ body {
   flex-direction: column;
   align-items: center;
   gap: 3px;
-  min-width: 78px;
+  min-width: 66px;
   padding: var(--space-1) var(--space-2) 5px;
   border: 0;
   border-radius: var(--radius-control);
@@ -939,11 +939,6 @@ body {
   user-select: text;
 }
 
-.sf-trust-list {
-  margin: 0;
-  padding-left: var(--space-4);
-}
-
 .sf-list-filter .mac-field:focus-visible,
 .sf-trust-goto .mac-field:focus-visible,
 .sf-trust-goto .mac-button:focus-visible,
@@ -1015,4 +1010,16 @@ body {
   text-overflow: ellipsis;
   vertical-align: bottom;
   white-space: nowrap;
+}
+
+/* Settings ▸ Extensions: what a version asks for, above its Allow. */
+.sf-extension-allow p {
+  margin: 0 0 var(--space-1);
+}
+
+.sf-extension-asks {
+  margin: 0 0 var(--space-2);
+  padding-left: var(--space-4);
+  color: var(--secondary);
+  font-size: 12px;
 }

@@ -9,8 +9,7 @@
  * tab driven, Playwright over the endpoint — is `test/browser`.
  */
 
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 vi.mock("../electron.js", () => ({ electron: {} }));
@@ -35,6 +34,7 @@ import {
 import { agentNavigable, pageMethodAllowed, PolicyRefusal } from "./policy.js";
 import { chromiumUserAgent, pageNavigable, uniquePath } from "./session.js";
 import { acceptKey, decodeFrame, encodeFrame } from "./websocket.js";
+import { makeTempDir } from "../../model/testTemp.js";
 
 describe("what an Agent may send a page", () => {
 	it("refuses everything that reaches past the page: the three attacks measured on DevHub's own UI", () => {
@@ -234,10 +234,7 @@ describe("the audit log", () => {
 		expect(
 			typedLength("Runtime.evaluate", { expression: "x" }),
 		).toBeUndefined();
-		const path = join(
-			mkdtempSync(join(tmpdir(), "audit-")),
-			"browser-audit.jsonl",
-		);
+		const path = join(makeTempDir("audit-"), "browser-audit.jsonl");
 		const log = new AuditLog(path);
 		log.record({
 			agentId: "a",
@@ -268,7 +265,7 @@ describe("the audit log", () => {
 
 	it("folds a burst of reads into one line, and drops lines older than it keeps", () => {
 		let now = 1_000_000;
-		const path = join(mkdtempSync(join(tmpdir(), "audit-")), "log.jsonl");
+		const path = join(makeTempDir("audit-"), "log.jsonl");
 		writeFileSync(
 			path,
 			`${JSON.stringify({ at: now - (KEEP_DAYS + 1) * 86_400_000, agentId: "old" })}\n${JSON.stringify({ at: now - 1, agentId: "new" })}\n`,
@@ -368,6 +365,73 @@ describe("who has the browser", () => {
 		browser.switchOff();
 		await expect(cut).resolves.toEqual({ kind: "switched-off" });
 		expect(browser.state()).toMatchObject({ off: true, holder: "agent" });
+	});
+
+	it("knows which Agent asks, and declines only that ask by name and time (a browser_handover's answer)", async () => {
+		const userData = makeTempDir("devhub-browser-host-");
+		const host = hostFor(userData, { agents: { a1: "w1", a2: "w1" } });
+		await host.act("w1", { kind: "browser-mode", mode: "secret" });
+		const browser = fakeBrowser(host, "w1");
+		expect(host.askOf("a1")).toBeUndefined();
+		const asked = browser.ask("Sign in to the console", "a1");
+		const ask = host.askOf("a1");
+		expect(ask).toMatchObject({
+			text: "Sign in to the console",
+			workspaceId: "w1",
+			url: "",
+		});
+		// Another Agent of the Workspace is not the one waiting.
+		expect(host.askOf("a2")).toBeUndefined();
+		// An older ask's decline reaches nothing; the one asked is declined.
+		expect(host.declineAsk("a1", ask!.since - 1, "no")).toBe(false);
+		expect(host.declineAsk("a2", ask!.since, "no")).toBe(false);
+		expect(host.declineAsk("a1", ask!.since, "not now")).toBe(true);
+		await expect(asked).resolves.toEqual({
+			kind: "declined",
+			words: "not now",
+		});
+		expect(host.askOf("a1")).toBeUndefined();
+		expect(browser.state().holder).toBe("agent");
+	});
+
+	it("withdraws an ask whose asking command went away (interrupted, killed): the question goes, the browser stays the person's", async () => {
+		const userData = makeTempDir("devhub-browser-host-");
+		const host = hostFor(userData);
+		await host.act("w1", { kind: "browser-mode", mode: "secret" });
+		const browser = fakeBrowser(host, "w1");
+		const gone = new AbortController();
+		const asked = host.run(
+			"a1",
+			{ verb: "ask", text: "Sign in" },
+			{ local: true, cwd: "/", gone: gone.signal },
+		);
+		await Promise.resolve();
+		expect(host.askOf("a1")).toMatchObject({ text: "Sign in" });
+		gone.abort();
+		await expect(asked).rejects.toThrow(/withdrawn/);
+		expect(host.askOf("a1")).toBeUndefined();
+		expect(browser.state().ask).toBeUndefined();
+		// The person may be in the middle of it: they keep the browser.
+		expect(browser.state().holder).toBe("person");
+		expect(host.chrome("w1").ask).toBeUndefined();
+	});
+
+	it("withdraws an ask whose Agent went (closed, stopped)", async () => {
+		const userData = makeTempDir("devhub-browser-host-");
+		const host = hostFor(userData);
+		await host.act("w1", { kind: "browser-mode", mode: "secret" });
+		const browser = fakeBrowser(host, "w1");
+		const asked = host.run(
+			"a1",
+			{ verb: "ask", text: "Solve the captcha" },
+			{ local: true, cwd: "/" },
+		);
+		await Promise.resolve();
+		expect(host.askOf("a1")).toBeDefined();
+		host.agentGone("a1");
+		await expect(asked).rejects.toThrow(/withdrawn/);
+		expect(host.askOf("a1")).toBeUndefined();
+		expect(browser.state().ask).toBeUndefined();
 	});
 
 	it("refuses a held command when switched off, rather than running it later", async () => {
@@ -711,7 +775,7 @@ describe("the profile and the address", () => {
 				"Mozilla/5.0 (Macintosh) Chrome/150.0 Electron/43.7.7 Safari/537.36",
 			),
 		).toBe("Mozilla/5.0 (Macintosh) Chrome/150.0 Safari/537.36");
-		const directory = mkdtempSync(join(tmpdir(), "dl-"));
+		const directory = makeTempDir("dl-");
 		writeFileSync(join(directory, "report.pdf"), "");
 		expect(uniquePath(directory, "report.pdf")).toBe(
 			join(directory, "report (2).pdf"),
@@ -777,6 +841,9 @@ function fakeBrowser(host: BrowserHost, workspaceId: string): BrowserControl {
 			tabs: () => [],
 			activeTab: () => undefined,
 			downloads: () => [],
+			onTabClosed: () => () => undefined,
+			setActor: () => undefined,
+			audit: { record: () => undefined },
 		},
 	);
 	return control;
@@ -784,7 +851,7 @@ function fakeBrowser(host: BrowserHost, workspaceId: string): BrowserControl {
 
 describe("the mode for Agents", () => {
 	it("says on to the right area at once, though the Workspace has no browser yet", async () => {
-		const userData = mkdtempSync(join(tmpdir(), "devhub-browser-host-"));
+		const userData = makeTempDir("devhub-browser-host-");
 		const told: unknown[] = [];
 		const host = hostFor(userData, { told });
 		expect(host.side("w1").browser).toMatchObject({
@@ -818,7 +885,7 @@ describe("the mode for Agents", () => {
 	});
 
 	it("sets an unreadable browser.json aside and says so, and writes the next one whole", () => {
-		const userData = mkdtempSync(join(tmpdir(), "devhub-browser-host-"));
+		const userData = makeTempDir("devhub-browser-host-");
 		writeFileSync(join(userData, "browser.json"), "{ not json");
 		const host = hostFor(userData);
 		expect(host.refused).toContain("could not be read");
@@ -828,12 +895,12 @@ describe("the mode for Agents", () => {
 			"{ not json",
 		);
 		expect(
-			hostFor(mkdtempSync(join(tmpdir(), "devhub-browser-host-"))).refused,
+			hostFor(makeTempDir("devhub-browser-host-")).refused,
 		).toBeUndefined();
 	});
 
 	it("is off at launch, whatever an old browser.json says, and drops it", async () => {
-		const userData = mkdtempSync(join(tmpdir(), "devhub-browser-host-"));
+		const userData = makeTempDir("devhub-browser-host-");
 		writeFileSync(
 			join(userData, "browser.json"),
 			JSON.stringify({
@@ -860,7 +927,7 @@ describe("the mode for Agents", () => {
 	});
 
 	it("starts off for a new Workspace, even with another switched on", () => {
-		const host = hostFor(mkdtempSync(join(tmpdir(), "devhub-browser-host-")));
+		const host = hostFor(makeTempDir("devhub-browser-host-"));
 		host.setAgentsOn("w1", true);
 		expect(fakeBrowser(host, "w1").isOff()).toBe(false);
 		expect(fakeBrowser(host, "w3").isOff()).toBe(true);
@@ -868,7 +935,7 @@ describe("the mode for Agents", () => {
 	});
 
 	it("gives on in one Workspace nothing to another's Agents", async () => {
-		const host = hostFor(mkdtempSync(join(tmpdir(), "devhub-browser-host-")), {
+		const host = hostFor(makeTempDir("devhub-browser-host-"), {
 			agents: { a1: "w1", a2: "w2" },
 		});
 		fakeBrowser(host, "w1");
@@ -893,7 +960,7 @@ describe("the mode for Agents", () => {
 	});
 
 	it("refuses an Agent in no Workspace, or one whose Workspace is gone", async () => {
-		const host = hostFor(mkdtempSync(join(tmpdir(), "devhub-browser-host-")), {
+		const host = hostFor(makeTempDir("devhub-browser-host-"), {
 			agents: { a9: "gone" },
 		});
 		await expect(
@@ -908,7 +975,7 @@ describe("the mode for Agents", () => {
 	});
 
 	it("switched off, stops only that Workspace's scripts and CDP connections", () => {
-		const host = hostFor(mkdtempSync(join(tmpdir(), "devhub-browser-host-")), {
+		const host = hostFor(makeTempDir("devhub-browser-host-"), {
 			agents: { a1: "w1", a2: "w2" },
 		});
 		const w1 = fakeBrowser(host, "w1");
@@ -985,7 +1052,7 @@ describe("a link clicked in DevHub", () => {
 
 	it("opens on the full session, whatever container is in front, or brings forward the tab showing it", async () => {
 		const open = vi.fn(async () => undefined);
-		const host = hostFor(mkdtempSync(join(tmpdir(), "devhub-link-")));
+		const host = hostFor(makeTempDir("devhub-link-"));
 		vi.spyOn(host as never, "browser").mockReturnValue({
 			openOrActivate: open,
 		} as never);
@@ -995,7 +1062,7 @@ describe("a link clicked in DevHub", () => {
 	});
 
 	it("is refused by the browser when it is not a web page", async () => {
-		const host = hostFor(mkdtempSync(join(tmpdir(), "devhub-link-")));
+		const host = hostFor(makeTempDir("devhub-link-"));
 		await expect(host.openLink("w1", "mailto:x@example.com")).rejects.toThrow(
 			/not a web page/u,
 		);
@@ -1024,7 +1091,7 @@ describe("the tabs kept across a restart", () => {
 	});
 
 	it("are read back per Workspace, and anything else in the file is dropped", () => {
-		const userData = mkdtempSync(join(tmpdir(), "devhub-kept-"));
+		const userData = makeTempDir("devhub-kept-");
 		writeFileSync(
 			join(userData, "browser.json"),
 			JSON.stringify({
@@ -1044,7 +1111,7 @@ describe("the tabs kept across a restart", () => {
 	});
 
 	it("are dropped for a Workspace seen open this run and then closed, never for one not yet seen", () => {
-		const userData = mkdtempSync(join(tmpdir(), "devhub-kept-"));
+		const userData = makeTempDir("devhub-kept-");
 		const kept = { urls: ["https://a.test/"], front: 0 };
 		writeFileSync(
 			join(userData, "browser.json"),

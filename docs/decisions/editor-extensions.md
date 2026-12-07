@@ -226,3 +226,103 @@ work ledger (`editor-tasks.md`) name it.
     machine, an SSH host, a container) with the `go` found there, and a
     place with none cannot have it, saying so. No package is special-cased
     (gopls is one golang package among them).
+
+## The master's decisions, from 26
+
+Recorded here directly, from 2026-12-06.
+
+26. **DevHub ships only the contribution points that must blend into the
+    UI DevHub manages.** In the master's words: 「devhub側で共通部品として
+    用意するのはdevhub側が管理するUIの中に溶け込ませる必要があるcontribution
+    pointのみです。（e.g. サイドバー、コンテキストメニュー、devhub側の機能の
+    呼び出し、エディタコンポーネントを丸ごと取り込むなど）」. So the API
+    offers a sidebar view, context menus, calls into DevHub's functions,
+    the Editor's component embedded whole, and the like; what an
+    extension draws inside its own area — a chart, for one — is the
+    extension's own business, drawn in its own frame with whatever library
+    it likes, and DevHub ships no component for it. This removes the
+    page's `chart` component (XT13, built in `67971508`) and changes
+    Pahcer's comparison (PH3) from a `chart` in a `split` to its own
+    frame. The `chart` came from the phase-2 design (`c0164aa8`), which
+    mapped Pahcer's Chart.js webview onto a DevHub component after the
+    Neovim era's lesson "the webview is the escape hatch"; no decision of
+    the master's asked for it.
+
+27. **What blends into DevHub's UI stays, Markdown included.** In the
+    master's words: 「markdownはたとえばdevhubのUIとして（ホバーなど）使うので
+    あればdevhub側から提供してもよいです。どのみちdevhubはmarkdownをレンダリング
+    するわけだし、拡張が個別にkatexとかに対応する必要も別にないです。もちろん
+    拡張独自のwebviewを使ってるなら単にじゃまになりそうだけど。それ以外も
+    devhubのuiとの融合であれば残して構いません。」 So decision 26 is read
+    by where a thing is drawn, not by its kind: a component DevHub draws
+    in UI it manages (a sidebar view's page, a hover, a popup) is DevHub's
+    to offer, and Markdown is one, since DevHub renders Markdown anyway
+    (KaTeX and all) and an extension should not carry its own renderer
+    for that. Inside an extension's own frame DevHub offers nothing: the
+    extension draws there with what it likes. The page's components
+    (`list`, `form`, `table`, `markdown`, `text`, `badge`, `progress`,
+    `kbd`, `split`, …) stay on this reading; only `chart`, which drew an
+    extension's own content, went (decision 26).
+
+28. **Extensions are installed and allowed in the settings window, by a
+    press, never at launch.** In the master's words: 「設定画面に拡張機能
+    一覧とか出すべきだし、起動時に勝手にはいるより設定画面で明示的に
+    インストールするほうがいいな。いきなりallow ? みたいなの来ても困る」.
+    A declared `[extensions."owner/repo"] version` had been installed at
+    DevHub's start, and its first activation asked "Allow …?" in the quick
+    pick, out of nowhere; dismissed unseen, the extension never ran and its
+    page never appeared, with nothing to say why. So `settings.toml` stays
+    the declaration, and DevHub's start installs nothing and asks nothing:
+    Settings ▸ Extensions lists every declared extension with its state
+    (not installed, not allowed, running, failed, an update), and its
+    Install shows what the version asks for, part by part, with Allow,
+    which records the approval in the lock as the quick pick's answer did.
+    An installed version not allowed is not configured and does not run.
+    A `show_page` of such an extension says so and opens that screen; the
+    menu's Settings… is the one quiet hint. This replaces the approval
+    asked at the first activation (decision 1's "ask once per version") and
+    the install at start; the lock, the immutable-release check and the
+    attestation (decision 19) are unchanged.
+
+29. **An extension follows a `devhub:` link as DevHub's chips do.** In the
+    master's words (project-items#140): 「review-relayの「送り先」みたいな
+    ところは他と同じpill styleのリンクにしてほしい」. The Review page drew
+    the Agent its review goes to as a pill like DevHub's `devhub:` link
+    chip, but its frame could not follow it, so the pill was a dead click.
+    The API gains `links.open(url)`, one generic call into DevHub's own link
+    opener (`openDevhubUrl`), rather than an Agent-specific reveal: a link
+    an extension follows goes where a chip goes, a closed Agent reopened,
+    one that leads nowhere said as the same `link_unavailable` notice. Only
+    `devhub:` links: the web is `browser.open`'s. It is a capability of its
+    own, `links.open`, since `links` is the one file-link holder's and
+    reusing it would make every extension that opens a link that holder;
+    and host-sensitive, since a reopen resumes an Agent's session, and the
+    Agents are the Mac's. Settings ▸ Extensions lists it at Allow.
+
+30. **An extension has the person pick an element in DevHub's browser.**
+    In the master's words (project-items#149): 「devhub: ブラウザ内で要素を
+    選択してコメントできる機能をreview-relayに実装してほしい。これは
+    contribution pointをdevhubに実装する必要がある」. DevHub's browser
+    already let the person pick an element and send a comment on it to the
+    Agent (its drawer, `browser.md`'s "Comments on a page"); the Review
+    extension's comments on the code went in a review of their own, so a
+    review could not say "and this button". Picking is drawn in UI DevHub
+    manages — the browser, Chromium's highlight, the drawer — so by
+    decision 26 it is DevHub's to offer, and the comment, drawn in the
+    extension's own frame, is the extension's. The API gains
+    `browser.pickElement(workspace)`: the drawer's own picker (one
+    mechanism, not a second one), for one click, answering what finds the
+    element (the page's URL and title, a selector, an XPath, the tag, its
+    text, its box) or nothing when the person ends picking without one.
+    It is a capability of its own, `browser.pick`, listed at Allow, and
+    host-sensitive, since it reads the person's pages; nothing of a page
+    goes without the person's click — no read, no script, no picture
+    (pictures go to an Agent only with DevHub's own comments, and an
+    extension's message is text) — and nothing of a secret container's tab
+    goes at all. The extension's comment is not added to DevHub's drawer
+    nor pinned: the drawer and its pins are DevHub's own comments, and the
+    same comment in two lists would be one fact in two places, sent twice.
+    The drawer only says, while picking, for which extension. No
+    `apiVersion` change: a member and a capability added break no
+    extension, and one that declares `browser.pick` is refused by an older
+    DevHub at install, as `links.open` was.

@@ -41,13 +41,12 @@ export const SIDE_MAX_SHARE = 0.85;
 export const SIDE_DEFAULT_SHARE = 0.4;
 
 /** The right area's own tabs, DevHub's. */
-export type BuiltinSideTab = "terminal" | "browser" | "review" | "editor";
+export type BuiltinSideTab = "terminal" | "browser" | "editor";
 
 /**
  * An extension's page placed in the right area (`page.placement: "side"`,
  * `docs/editor-extensions.md` "The page"), by its repository: its
- * title, badge and `Cmd+Q` chord are the manifest's. Drawn by the area's own
- * page, as レビュー is. A tab whose extension is no longer installed is still
+ * title and badge are the manifest's. Drawn by the area's own page. A tab whose extension is no longer installed is still
  * a tab, and says so.
  */
 export type PageSideTab = `page:${string}`;
@@ -58,9 +57,16 @@ export type SideTab = BuiltinSideTab | PageSideTab;
 export const SIDE_TABS: readonly BuiltinSideTab[] = [
   "terminal",
   "browser",
-  "review",
   "editor",
 ];
+
+/**
+ * The Review extension's repository: where DevHub's own レビュー tab went
+ * (RV4, `docs/review.md`). Named only to carry what the person had there
+ * over to it (the tab, the `show_review` chord's diagnostic, `review.json`);
+ * nothing is bundled.
+ */
+export const REVIEW_EXTENSION = "statiolake/review-relay";
 
 /** The tab of an extension's side page. */
 export function pageSideTab(repository: string): PageSideTab {

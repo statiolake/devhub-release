@@ -3,10 +3,13 @@ import {
 	aimAt,
 	copyCapture,
 	copyState,
+	historyCapture,
 	matchSpans,
 	plainLine,
 	scaledWheel,
 	selectionSpans,
+	wheelEnters,
+	wheelScroll,
 } from "./copyMode.js";
 
 const F = "\u001f";
@@ -58,22 +61,78 @@ describe("copy mode as tmux's formats say it", () => {
 		).toBe(77);
 	});
 
-	it("captures the rows the mode shows, from its own copy", () => {
+	it("captures the rows the mode shows, from its own copy, and two heights beside them", () => {
 		const state = copyState(LINE);
 		if (state === undefined) throw new Error("no state");
-		expect(copyCapture(state, "%1")).toEqual([
-			"capture-pane",
-			"-M",
-			"-p",
-			"-e",
-			"-N",
-			"-t",
-			"%1",
+		// 24 rows, 3 back of 77: from 51 above the view's top (3 + 48) to
+		// the screen's foot, which is 3 below the view's.
+		expect(copyCapture(state, "%1")).toEqual({
+			command: [
+				"capture-pane",
+				"-M",
+				"-p",
+				"-e",
+				"-N",
+				"-t",
+				"%1",
+				"-S",
+				"-51",
+				"-E",
+				"23",
+			],
+			first: 26,
+			view: 48,
+		});
+		// Near the history's top: as far as it goes.
+		const deep = { ...state, scroll: 70 };
+		expect(copyCapture(deep, "%1")).toMatchObject({
+			first: 0,
+			view: 7,
+		});
+		expect(copyCapture(deep, "%1").command.slice(-4)).toEqual([
 			"-S",
-			"-3",
+			"-77",
 			"-E",
-			"20",
+			"1",
 		]);
+	});
+
+	it("captures the lines above a live screen, as far as its history goes", () => {
+		expect(historyCapture(500, 20, "%4")).toEqual({
+			command: [
+				"capture-pane",
+				"-p",
+				"-e",
+				"-N",
+				"-t",
+				"%4",
+				"-S",
+				"-40",
+				"-E",
+				"-1",
+			],
+			first: 460,
+		});
+		expect(historyCapture(7, 20, "%4")?.first).toBe(0);
+		expect(historyCapture(0, 20, "%4")).toBe(undefined);
+	});
+
+	it("says what the wheel's bindings do that can be drawn ahead", () => {
+		expect(wheelScroll("select-pane \\; send-keys -X -N 5 scroll-up")).toEqual({
+			lines: 5,
+			up: true,
+		});
+		expect(wheelScroll("send -X scroll-down")).toEqual({ lines: 1, up: false });
+		expect(wheelScroll("send-keys -X halfpage-up")).toBe(undefined);
+		// tmux 3.7c's own root WheelUpPane, as list-keys writes it.
+		expect(
+			wheelEnters(
+				'if-shell -F "#{||:#{alternate_on},#{pane_in_mode},#{mouse_any_flag}}" { send-keys -M } { copy-mode -e }',
+			),
+		).toBe(true);
+		expect(wheelEnters("copy-mode -e")).toBe(true);
+		expect(wheelEnters("copy-mode -e \\; send -X -N 3 scroll-up")).toBe(false);
+		expect(wheelEnters(undefined)).toBe(false);
 	});
 
 	it("draws the selection as tmux checks it, inclusive, rows between whole", () => {

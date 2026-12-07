@@ -580,7 +580,6 @@ exports.activate = (ctx) => ctx.log.info(
             uiConfig,
           ],
         }),
-        approve: () => Promise.reject(new Error("approved already")),
         deliver: () => Promise.resolve(extension),
         runUi: async (_repository, port) =>
           meshRunner.run(await uiPartStart(uiConfig), port),
@@ -731,7 +730,6 @@ exports.activate = (ctx) => ctx.log.info(
             },
           ],
         }),
-        approve: () => Promise.reject(new Error("approved already")),
         deliver: () => Promise.reject(new Error("not delivered here")),
         runUi: () => Promise.reject(new Error("no ui part runs here")),
         uiHostGone: () => undefined,
@@ -946,7 +944,6 @@ exports.activate = (ctx) => ctx.log.info(
       launchUiHost: electronUiHost,
       extensions: {
         config: () => ({ extensions: [reviewConfig] }),
-        approve: () => Promise.reject(new Error("approved already")),
         deliver: () => Promise.resolve(review),
         runUi: async (_repository, port) =>
           sideRunner.run(await uiPartStart(reviewConfig), port),
@@ -1196,7 +1193,18 @@ window.addEventListener("keydown", (event) => {
   typed.push(event.key);
   devhub.post({ typed });
 });
-devhub.onMessage((message) => devhub.post({ got: message }));
+// What the frame handles itself is its own (\`preventDefault\`); what it
+// does not, thrown in its listener or rejected, DevHub says over the frame.
+window.addEventListener("error", (event) => {
+  if (event.error?.message === "handled by the frame") event.preventDefault();
+});
+devhub.onMessage((message) => {
+  devhub.post({ got: message });
+  if (message?.seed !== 7) return;
+  setTimeout(() => { throw new Error("handled by the frame"); }, 0);
+  setTimeout(() => { Promise.reject(new Error("rejected by the frame")); }, 0);
+  throw new Error("drawn wrong by the frame");
+});
 window.addEventListener("load", async () => {
   let parentDocument;
   try { parentDocument = typeof parent.document; } catch { parentDocument = "refused"; }
@@ -1285,7 +1293,6 @@ window.addEventListener("load", async () => {
       launchUiHost: electronUiHost,
       extensions: {
         config: () => ({ extensions: [visConfig] }),
-        approve: () => Promise.reject(new Error("approved already")),
         deliver: () => Promise.resolve(vis),
         runUi: async (_repository, port) =>
           visRunner.run(await uiPartStart(visConfig), port),
@@ -1451,6 +1458,38 @@ window.addEventListener("load", async () => {
       await until("the seed back", async () =>
         (await said()).some((m) => m.got?.seed === 7),
       );
+      // What the frame threw and did not handle is said over it, in its own
+      // words and with its stack, not as "Script error."; what it handled is
+      // not.
+      const thrown = () =>
+        page(
+          `[...document.querySelectorAll(".side-page .devhub-extension-page-thrown li")].map((li) => li.textContent)`,
+        );
+      const shown = await until(
+        "the frame's errors over it",
+        async () => {
+          const now = await thrown();
+          return now.length >= 2 ? now : undefined;
+        },
+        10_000,
+      ).catch(async (error) => {
+        throw new Error(`${String(error)}: ${JSON.stringify(await thrown())}`);
+      });
+      assert.equal(shown.length, 2, JSON.stringify(shown));
+      assert.match(
+        shown[0],
+        /^This frame's script failed and did not handle it: Error: drawn wrong by the frame\n\s+at .*devhub-frame:\/\/[0-9a-f-]+\/app\.js:\d+:\d+/u,
+      );
+      assert.match(
+        shown[1],
+        /^This frame's script failed and did not handle it: a promise was rejected and not handled: Error: rejected by the frame\n\s+at .*app\.js:\d+:\d+/u,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      assert.equal((await thrown()).length, 2);
+      await page(
+        `document.querySelector(".side-page .devhub-extension-page-thrown button").click()`,
+      );
+      assert.deepEqual(await thrown(), []);
       // The navigation (after 200 ms) was refused: the frame is still there.
       await new Promise((resolve) => setTimeout(resolve, 500));
       assert.equal(
@@ -1505,7 +1544,7 @@ window.addEventListener("load", async () => {
       assert.deepEqual(
         failures.filter(
           (one) =>
-            !/Content Security Policy|ERR_|Failed to load|Not allowed to load/u.test(
+            !/Content Security Policy|ERR_|Failed to load|Not allowed to load|drawn wrong by the frame|rejected by the frame/u.test(
               one,
             ),
         ),

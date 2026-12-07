@@ -99,8 +99,6 @@ export function boardTitles(
       if (pull.title !== undefined || !items.has(keyOf(pull.url)))
         items.set(keyOf(pull.url), { kind: "pull", pull });
   }
-  // The escalations about no task are on the board too: `!N` names them.
-  for (const one of board.untasked ?? []) escalations.set(one.id, one.title);
   const titles: BoardTitles = {
     task: (id) => tasks.get(id),
     escalation: (id) => escalations.get(id),

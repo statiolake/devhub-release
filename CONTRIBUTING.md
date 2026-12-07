@@ -38,7 +38,8 @@ Name stages to run only those (`scripts/test-local.sh vitest pty`;
 CPUs: the source checks side by side, then vitest (in one process per CPU,
 each a share of the files balanced by their last times;
 `DEVHUB_TEST_WORKERS` sets how many), the Electron suites and the app side
-by side; a step whose inputs have not changed (the install, the desktop
+by side, then, on its own, quitting the app while it is busy (the `quit`
+stage, `apps/desktop/test/app/quit-fuzz.mjs`); a step whose inputs have not changed (the install, the desktop
 build) is skipped. It uses every core, so on a machine several agents share,
 run it under the lock they share. While iterating, `scripts/test-local.sh
 --changed` checks only what a change reaches, in well under a minute for a

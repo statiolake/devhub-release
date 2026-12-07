@@ -371,6 +371,23 @@ export function workspaceOfTerminalPage(id: string): string | undefined {
 		: undefined;
 }
 
+/**
+ * Where a link clicked in a terminal came from (`LinkTarget`): an Agent's
+ * terminal is the Agent's, a Workspace's terminal the Workspace's. A pane
+ * terminal says nothing itself: its page does (`workspaceOfPage`).
+ */
+export function linkTargetOfSurface(
+	surfaceKey: string,
+): { readonly workspaceId: string } | { readonly agentId: string } | undefined {
+	if (surfaceKey.startsWith(AGENT_SURFACE_PREFIX))
+		return { agentId: surfaceKey.slice(AGENT_SURFACE_PREFIX.length) };
+	if (surfaceKey.startsWith(WORKSPACE_TERMINAL_SURFACE_PREFIX))
+		return {
+			workspaceId: surfaceKey.slice(WORKSPACE_TERMINAL_SURFACE_PREFIX.length),
+		};
+	return undefined;
+}
+
 /** The surface key for an Agent, from its Agent id. */
 export function agentSurfaceKey(agentId: string): string {
 	return `${AGENT_SURFACE_PREFIX}${agentId}`;

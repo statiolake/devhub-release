@@ -53,6 +53,21 @@
  *
  * Nothing here talks to tmux. It decides *whether* and *what*; the caller
  * sends and reports back, so the rule can be tested without a terminal.
+ *
+ * **Kept across a restart of DevHub.** A confirmed intent nobody waits on
+ * (no `settled`, no `delivered`) is the queue's alone: its caller — a
+ * template, an extension, `devhub tell`, a fork's first words — has let go
+ * of it, so it is kept in `injections.json` beside `state.json`
+ * (`agentRecords.ts`), written on every change to it, and read back into the
+ * queue when the Agent's queue is first touched. One somebody waits on is
+ * that caller's: the orchestrator keeps what it is to deliver on its tasks
+ * and says it again after a restart (docs/orchestrator.md), so keeping it
+ * here too would say it twice; an intent still under review is the sheet's,
+ * which a quit closes. Before an intent is handed out to be sent (`due`) its
+ * record is marked `sending`, and it goes only when the send is over: one
+ * read back still marked may or may not have arrived, so it is not sent
+ * again but said, with its words, for the person to send again if it did
+ * not (`unfinishedSends`).
  */
 
 import {
@@ -63,7 +78,16 @@ import {
 	type AgentInjectionWait,
 	type AgentStatus,
 } from "../../model/domain.js";
-import type { InjectedOrigin } from "../../model/conversation.js";
+import {
+	INJECTED_ORIGINS,
+	type InjectedOrigin,
+} from "../../model/conversation.js";
+import {
+	RecordRefused,
+	type AgentRecords,
+	type AgentRecordsKind,
+	type AgentRecordStore,
+} from "./conversation/agentRecords.js";
 
 /**
  * How long a prompt must have been continuously idle before anything is sent.
@@ -167,8 +191,106 @@ export interface DueInjection {
 	readonly interrupts: boolean;
 }
 
+/** A kept intent as `injections.json` has it: confirmed, and nobody waits on it. */
+export interface InjectionRecord {
+	readonly id: string;
+	readonly text: string;
+	readonly origin: InjectedOrigin;
+	readonly interrupts?: true;
+	readonly pictures?: readonly string[];
+	/** Handed out to be sent (`due`), and not yet said to have gone or failed. */
+	readonly sending?: true;
+}
+
+export const INJECTION_RECORDS: AgentRecordsKind<readonly InjectionRecord[]> = {
+	key: "injections",
+	lost: "what DevHub had queued to say to Agents is gone (its words are in the moved file)",
+	decode: (value, agentId) => {
+		if (!Array.isArray(value))
+			throw new RecordRefused(`the queue of ${agentId} is not a list`);
+		return value.map((each: unknown, index): InjectionRecord => {
+			const record = each as Partial<
+				Record<keyof InjectionRecord, unknown>
+			> | null;
+			if (
+				typeof record !== "object" ||
+				record === null ||
+				typeof record.id !== "string" ||
+				typeof record.text !== "string" ||
+				!(INJECTED_ORIGINS as readonly unknown[]).includes(record.origin) ||
+				!(record.interrupts === undefined || record.interrupts === true) ||
+				!(record.sending === undefined || record.sending === true) ||
+				!(
+					record.pictures === undefined ||
+					(Array.isArray(record.pictures) &&
+						record.pictures.every((one) => typeof one === "string"))
+				)
+			) {
+				throw new RecordRefused(
+					`queued text ${String(index)} of ${agentId} is not an id, words, an origin and a state`,
+				);
+			}
+			return {
+				id: record.id,
+				text: record.text,
+				origin: record.origin as InjectedOrigin,
+				...(record.interrupts === true ? { interrupts: true } : {}),
+				...(record.pictures === undefined
+					? {}
+					: { pictures: record.pictures as readonly string[] }),
+				...(record.sending === true ? { sending: true } : {}),
+			};
+		});
+	},
+};
+
+/**
+ * The kept intents a DevHub that quit was sending (`sending`): taken out of
+ * the file, and said — the Agent, and the words — for the caller to tell the
+ * person. Run once, at load, before the queue reads the file.
+ */
+export function unfinishedSends(
+	records: AgentRecords<readonly InjectionRecord[]>,
+): readonly { readonly agentId: string; readonly text: string }[] {
+	const unfinished: { agentId: string; text: string }[] = [];
+	for (const agentId of records.agents()) {
+		const kept = records.get(agentId) ?? [];
+		const left = kept.filter((each) => each.sending !== true);
+		if (left.length === kept.length) continue;
+		for (const each of kept)
+			if (each.sending === true) unfinished.push({ agentId, text: each.text });
+		records.set(agentId, left.length === 0 ? undefined : left);
+	}
+	return unfinished;
+}
+
+/** Whether the queue keeps `intent` across a restart (see the module's doc). */
+function kept(intent: AgentInjectionIntent): boolean {
+	return (
+		intent.state === "confirmed" &&
+		intent.settled === undefined &&
+		intent.delivered === undefined
+	);
+}
+
+/** A queue that keeps nothing across a restart: a test's. */
+export function injectionsInMemory(): AgentRecordStore<
+	readonly InjectionRecord[]
+> {
+	const records = new Map<string, readonly InjectionRecord[]>();
+	return {
+		get: (agentId) => records.get(agentId),
+		set: (agentId, record) => {
+			if (record === undefined) records.delete(agentId);
+			else records.set(agentId, record);
+		},
+	};
+}
+
 interface Entry {
 	readonly intents: AgentInjectionIntent[];
+	/** The intent `due` handed out to be sent, until it is said to have gone or failed. */
+	sending: string | undefined;
 	/** When the current unbroken run of idle readings began. */
 	idleSince: number | undefined;
 	/** How many idle readings that run contains. */
@@ -206,6 +328,14 @@ export interface ConversationNow {
 
 export class AgentInjectionQueue {
 	readonly #entries = new Map<string, Entry>();
+	/** Where the kept intents are (see the module's doc). */
+	readonly #kept: AgentRecordStore<readonly InjectionRecord[]>;
+
+	constructor(
+		kept: AgentRecordStore<readonly InjectionRecord[]> = injectionsInMemory(),
+	) {
+		this.#kept = kept;
+	}
 
 	/**
 	 * Hold an intent for an Agent until it is both agreed and deliverable.
@@ -225,6 +355,7 @@ export class AgentInjectionQueue {
 		const entry = this.#entry(agentId);
 		entry.intents.push(intent);
 		entry.lastResult = undefined;
+		this.#keep(agentId, entry);
 	}
 
 	/**
@@ -238,7 +369,7 @@ export class AgentInjectionQueue {
 		if (text.trim().length === 0) {
 			throw new Error("an Agent cannot be sent empty text");
 		}
-		const entry = this.#entries.get(agentId);
+		const entry = this.#existing(agentId);
 		const index = entry?.intents.findIndex((one) => one.id === intentId) ?? -1;
 		if (entry === undefined || index === -1) return false;
 		const before = entry.intents[index]!;
@@ -253,6 +384,7 @@ export class AgentInjectionQueue {
 				: { delivered: before.delivered }),
 			...(before.pictures === undefined ? {} : { pictures: before.pictures }),
 		};
+		this.#keep(agentId, entry);
 		return true;
 	}
 
@@ -265,20 +397,19 @@ export class AgentInjectionQueue {
 	 * waiting for a prompt that never comes.
 	 */
 	cancel(agentId: string, intentId: string): boolean {
-		const entry = this.#entries.get(agentId);
+		const entry = this.#existing(agentId);
 		const index = entry?.intents.findIndex((one) => one.id === intentId) ?? -1;
 		if (entry === undefined || index === -1) return false;
 		const [gone] = entry.intents.splice(index, 1);
 		entry.lastResult = { kind: "cancelled" };
+		this.#keep(agentId, entry);
 		if (gone !== undefined) settle(gone, undefined);
 		return true;
 	}
 
 	/** The intent under review for this Agent, if one is. */
 	pending(agentId: string, intentId: string): AgentInjectionIntent | undefined {
-		return this.#entries
-			.get(agentId)
-			?.intents.find((one) => one.id === intentId);
+		return this.#existing(agentId)?.intents.find((one) => one.id === intentId);
 	}
 
 	/**
@@ -299,7 +430,7 @@ export class AgentInjectionQueue {
 		status: AgentStatus,
 		now: number = Date.now(),
 	): DueInjection | undefined {
-		const entry = this.#entries.get(agentId);
+		const entry = this.#existing(agentId);
 		if (entry === undefined) return undefined;
 		const first = entry.intents[0];
 		// An interrupting intent does not wait for the turn to end — that is
@@ -311,6 +442,7 @@ export class AgentInjectionQueue {
 			first?.interrupts === true &&
 			first.state === "confirmed"
 		) {
+			this.#handOut(agentId, entry, first);
 			return {
 				text: first.text,
 				origin: first.origin,
@@ -334,6 +466,7 @@ export class AgentInjectionQueue {
 		if (now - entry.idleSince < IDLE_SETTLE_MS) return undefined;
 		const head = entry.intents[0];
 		if (head === undefined || head.state !== "confirmed") return undefined;
+		this.#handOut(agentId, entry, head);
 		return {
 			text: head.text,
 			origin: head.origin,
@@ -344,9 +477,11 @@ export class AgentInjectionQueue {
 
 	/** The text went, `how`. Drop the intent and say so. */
 	sent(agentId: string, how: Delivered): void {
-		const entry = this.#entries.get(agentId);
+		const entry = this.#existing(agentId);
 		if (entry === undefined) return;
 		const sent = entry.intents.shift();
+		entry.sending = undefined;
+		this.#keep(agentId, entry);
 		entry.lastResult = { kind: "sent" };
 		entry.waitingSince = undefined;
 		if (how.kind === "written") entry.taken = how.written;
@@ -366,8 +501,10 @@ export class AgentInjectionQueue {
 	 * something that will never arrive with nothing to read about it.
 	 */
 	failed(agentId: string, reason: string): void {
-		const entry = this.#entries.get(agentId);
+		const entry = this.#existing(agentId);
 		if (entry === undefined) return;
+		entry.sending = undefined;
+		this.#keep(agentId, entry);
 		entry.lastResult = { kind: "failed", reason };
 		entry.idleSince = undefined;
 		entry.idleReadings = 0;
@@ -387,7 +524,7 @@ export class AgentInjectionQueue {
 		status: AgentStatus,
 		conversation?: ConversationNow,
 	): AgentInjection {
-		const entry = this.#entries.get(agentId);
+		const entry = this.#existing(agentId);
 		const head = entry?.intents[0];
 		const queue: AgentInjection =
 			entry === undefined
@@ -426,17 +563,63 @@ export class AgentInjectionQueue {
 	 * say so where a person will see it.
 	 */
 	forget(agentId: string): readonly AgentInjectionIntent[] {
-		const entry = this.#entries.get(agentId);
+		const entry = this.#existing(agentId);
 		this.#entries.delete(agentId);
+		this.#kept.set(agentId, undefined);
 		for (const one of entry?.intents ?? []) settle(one, undefined);
 		return entry?.intents ?? [];
+	}
+
+	/** `intent`, the head, is handed out to be sent: kept marked so first. */
+	#handOut(agentId: string, entry: Entry, intent: AgentInjectionIntent): void {
+		entry.sending = intent.id;
+		this.#keep(agentId, entry);
+	}
+
+	/** Keep what of the Agent's queue is kept (see the module's doc), as it is now. */
+	#keep(agentId: string, entry: Entry): void {
+		const records = entry.intents.filter(kept).map(
+			(intent): InjectionRecord => ({
+				id: intent.id,
+				text: intent.text,
+				origin: intent.origin,
+				...(intent.interrupts === true ? { interrupts: true } : {}),
+				...(intent.pictures === undefined ? {} : { pictures: intent.pictures }),
+				...(intent.id === entry.sending ? { sending: true } : {}),
+			}),
+		);
+		this.#kept.set(agentId, records.length === 0 ? undefined : records);
+	}
+
+	/**
+	 * The Agent's entry, if it has one: what this queue holds for it, or,
+	 * the first time it is asked after a restart, what was kept for it.
+	 */
+	#existing(agentId: string): Entry | undefined {
+		const entry = this.#entries.get(agentId);
+		if (entry !== undefined) return entry;
+		const kept = this.#kept.get(agentId);
+		if (kept === undefined || kept.length === 0) return undefined;
+		return this.#entry(agentId);
 	}
 
 	#entry(agentId: string): Entry {
 		const existing = this.#entries.get(agentId);
 		if (existing) return existing;
 		const created: Entry = {
-			intents: [],
+			intents: (this.#kept.get(agentId) ?? []).map(
+				(record): AgentInjectionIntent => ({
+					id: record.id,
+					text: record.text,
+					origin: record.origin,
+					state: "confirmed",
+					...(record.interrupts === true ? { interrupts: true } : {}),
+					...(record.pictures === undefined
+						? {}
+						: { pictures: record.pictures }),
+				}),
+			),
+			sending: undefined,
 			idleSince: undefined,
 			idleReadings: 0,
 			lastResult: undefined,

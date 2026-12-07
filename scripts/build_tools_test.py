@@ -23,7 +23,7 @@ from pathlib import Path
 import build_tools
 from build_tools import TOOLS, check_layout, pack, release_tag, tarball_name, top_level_dir
 from build_tmux import TARGETS
-from product_metadata import PRODUCT
+from product_metadata import PRODUCT, bundled_tools_release
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -34,8 +34,18 @@ class Pins(unittest.TestCase):
 			with self.subTest(tool=tool):
 				self.assertEqual(PRODUCT[f"{tool}Version"], version)
 
+	def test_the_bundled_release_is_this_one_or_the_one_before_while_unpinned(self) -> None:
+		# `toolsDownloadVersion` names the release the app bundles while the
+		# one this tree builds (`toolsVersion`) is not yet tagged and pinned;
+		# the pin commit drops it.
+		built = int(build_tools.tools_version())
+		bundled = int(bundled_tools_release(PRODUCT))
+		self.assertIn(bundled, (built, built - 1))
+		if "toolsDownloadVersion" in PRODUCT:
+			self.assertNotEqual(PRODUCT["toolsDownloadVersion"], build_tools.tools_version())
+
 	def test_every_target_has_a_url_on_the_tools_release(self) -> None:
-		version = build_tools.tools_version()
+		version = bundled_tools_release(PRODUCT)
 		urls = PRODUCT["toolsDownloadUrls"]
 		self.assertEqual(set(urls), set(TARGETS))
 		for target in TARGETS:
@@ -51,7 +61,12 @@ class Pins(unittest.TestCase):
 		self.assertEqual(set(pins), set(TARGETS))
 		for target, digest in pins.items():
 			with self.subTest(target=target):
-				self.assertRegex(digest, r"^[0-9a-f]{64}$")
+				self.assertRegex(
+					digest,
+					r"^[0-9a-f]{64}$",
+					f"tools-{bundled_tools_release(PRODUCT)} is not pinned for {target}: tag it, "
+					"and copy toolsDownloadSha256 from the tools workflow's summary",
+				)
 
 	def test_the_only_upstream_binaries_pinned_are_rg_and_node(self) -> None:
 		# Every binary DevHub carries is its own tools release's, but ripgrep,

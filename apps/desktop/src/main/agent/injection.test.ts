@@ -6,9 +6,14 @@
  * built, and the queue's whole job is choosing the instant.
  */
 
-import { describe, expect, it } from "vitest";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { makeScratchDir, removeScratchDir } from "../../model/testScratch.js";
+import { AgentRecords } from "./conversation/agentRecords.js";
 import {
 	AgentInjectionQueue,
+	INJECTION_RECORDS,
+	unfinishedSends,
 	type AgentInjectionIntent,
 	type DeliveryResult,
 	IDLE_READINGS_BEFORE_SEND,
@@ -580,5 +585,92 @@ describe("words in flight", () => {
 				silentSince: 100,
 			}).silentSince,
 		).toBe(100);
+	});
+});
+
+describe("what is queued, across a restart of DevHub", () => {
+	let scratch: string;
+	beforeEach(() => {
+		scratch = makeScratchDir("injections");
+	});
+	afterEach(() => {
+		removeScratchDir(scratch);
+	});
+	/** `injections.json` as main loads it at start, for Agents that are all there. */
+	const loaded = () => {
+		const { records, refused } = AgentRecords.load(
+			join(scratch, "injections.json"),
+			INJECTION_RECORDS,
+			() => new Set([AGENT]),
+		);
+		expect(refused).toBeUndefined();
+		return records;
+	};
+
+	it("keeps a confirmed text nobody waits on, and a DevHub started again sends it, once", () => {
+		const before = new AgentInjectionQueue(loaded());
+		before.queue(AGENT, {
+			...confirmed("commit what is here"),
+			interrupts: false,
+		});
+		before.queue(AGENT, underReview("not agreed yet", "intent-2"));
+		before.queue(AGENT, {
+			...confirmed("the orchestrator's", "intent-3"),
+			delivered: () => undefined,
+		});
+
+		const file = loaded();
+		expect(unfinishedSends(file)).toEqual([]);
+		const after = new AgentInjectionQueue(file);
+		expect(after.state(AGENT, "working").queued).toBe(1);
+		const rounds = new Rounds(after);
+		expect(rounds.step("idle", ENOUGH).at(-1)).toBe("commit what is here");
+		after.sent(AGENT, { kind: "terminal" });
+		expect(loaded().get(AGENT)).toBeUndefined();
+		expect(rounds.step("idle", ENOUGH)).toEqual(
+			Array.from({ length: ENOUGH }, () => undefined),
+		);
+	});
+
+	it("keeps one confirmed after review", () => {
+		const before = new AgentInjectionQueue(loaded());
+		before.queue(AGENT, underReview("draft"));
+		expect(loaded().get(AGENT)).toBeUndefined();
+		before.confirm(AGENT, "intent-1", "draft, read");
+		expect(
+			loaded()
+				.get(AGENT)
+				?.map((each) => each.text),
+		).toEqual(["draft, read"]);
+	});
+
+	it("never sends again one a DevHub that quit was sending, but says it with its words", () => {
+		const before = new AgentInjectionQueue(loaded());
+		before.queue(AGENT, confirmed("maybe arrived"));
+		before.queue(AGENT, confirmed("still to send", "intent-2"));
+		const rounds = new Rounds(before);
+		expect(rounds.step("idle", ENOUGH).at(-1)).toBe("maybe arrived");
+		// DevHub quits here, the send under way.
+		expect(loaded().get(AGENT)?.[0]).toMatchObject({
+			text: "maybe arrived",
+			sending: true,
+		});
+
+		const file = loaded();
+		expect(unfinishedSends(file)).toEqual([
+			{ agentId: AGENT, text: "maybe arrived" },
+		]);
+		const after = new AgentInjectionQueue(file);
+		expect(new Rounds(after).step("idle", ENOUGH).at(-1)).toBe("still to send");
+	});
+
+	it("drops what was kept for an Agent once it has ended", () => {
+		const before = new AgentInjectionQueue(loaded());
+		before.queue(AGENT, confirmed("never told"));
+		const after = new AgentInjectionQueue(loaded());
+		expect(after.forget(AGENT).map((each) => each.text)).toEqual([
+			"never told",
+		]);
+		expect(loaded().get(AGENT)).toBeUndefined();
 	});
 });

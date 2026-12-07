@@ -67,6 +67,12 @@ export type WaitReason =
   | { readonly kind: "unfollowed"; readonly agent: string }
   | { readonly kind: "off" }
   | { readonly kind: "gated" }
+  /** Its member stopped at a usage limit; the task waits on the reset (`Task.usageWait`). */
+  | {
+      readonly kind: "usage";
+      readonly cli: string;
+      readonly resetsAt?: number;
+    }
   | { readonly kind: "cards"; readonly cards: CardsHold };
 
 export type TaskState =
@@ -165,7 +171,17 @@ export function waitReasonWords(why: WaitReason): string {
       return "前が未了";
     case "cards":
       return cardsHoldWords(why.cards);
+    case "usage":
+      return why.resetsAt === undefined
+        ? `${why.cli} の使用上限`
+        : `${why.cli} の使用上限、${clockWords(why.resetsAt)} に再開`;
   }
+}
+
+/** A time of day as the board says it, `05:18`, in this machine's zone. */
+function clockWords(at: number): string {
+  const time = new Date(at);
+  return `${String(time.getHours()).padStart(2, "0")}:${String(time.getMinutes()).padStart(2, "0")}`;
 }
 
 /** A state in words: `処理中`, `待機 (オフ)`, `未読 (カード未読)`; none: nothing. */
@@ -194,6 +210,18 @@ export const TASK_STATE_DISPLAY_WORDS: Readonly<Record<TaskStateKind, string>> =
     done: "Done",
     neglected: "Neglected",
   };
+
+/**
+ * A 処理中 task held for a member's run slot (`TaskWire.queued`), as every
+ * view marks it beside its state — never a state of its own: it is counted,
+ * notified and handled as 処理中. `QUEUED_WORDS` is the screen's mark,
+ * `QUEUED_TEXT_WORDS` the Japanese a line of text says it in (beside
+ * `TASK_STATE_WORDS`), `QUEUED_TITLE` its tooltip.
+ */
+export const QUEUED_WORDS = "Queued";
+export const QUEUED_TEXT_WORDS = "キュー待ち";
+export const QUEUED_TITLE =
+  "Queued: in progress, its member's run waiting for a run slot (max_running) — not running yet";
 
 /**
  * A state in words for the screen: `In progress`, `Waiting`; none: nothing.

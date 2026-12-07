@@ -36,6 +36,25 @@ export type OpenUrl = (url: string) => Promise<unknown>;
 /** Say that a link from outside led nowhere, where DevHub says such things. */
 export type ReportFailure = (error: unknown) => void;
 
+/**
+ * A `devhub:` link an extension follows (`links.open`), as a chip in DevHub
+ * is followed: through the one opener (`openDevhubUrl`), a link that leads
+ * nowhere said where DevHub says such things (`link_unavailable`), once,
+ * and the extension's call answered either way: the notice is the click's
+ * answer, so the extension need not say it again.
+ */
+export async function followForExtension(
+	url: string,
+	open: OpenUrl,
+	report: ReportFailure,
+): Promise<void> {
+	try {
+		await open(url);
+	} catch (error: unknown) {
+		report(error);
+	}
+}
+
 /** The `devhub:` links in a command line, in order: a launch's own, or a second one's. */
 export function devhubUrlsIn(argv: readonly string[]): string[] {
 	return argv.filter((arg) => isDevhubLink(arg.trim()));

@@ -5,8 +5,11 @@
  * `product.json` pins each asset by URL and sha256, one per `<os>-<arch>`:
  *
  * - `tools`: DevHub's own tools release (`scripts/build_tools.py`,
- *   `tools-<toolsVersion>`). Each tarball holds tmux and bash, the tools
- *   with no good upstream distribution, as their build scripts wrote them.
+ *   `tools-<toolsDownloadVersion>`, which is `toolsVersion` unless
+ *   product.json says otherwise). Each tarball holds tmux, bash and, from
+ *   tools-4, OpenSSH, the tools with no good upstream distribution, as
+ *   their build scripts wrote them. OpenSSH is this machine's alone: the ssh every SSH Workspace runs
+ *   (`src/main/runtime/bundledSsh.ts`), never sent to a host.
  * - `rg`: ripgrep's own release (the static musl builds for the Linux
  *   hosts, the Apple Silicon build for this Mac), which the Editor's search
  *   runs (`src/main/editorHost/search.ts`).
@@ -24,8 +27,8 @@
  *
  * What it writes:
  *
- *     out/tmux, out/bash, out/rg      this machine's, unpacked, where the app
- *                                     runs them from
+ *     out/tmux, out/bash, out/rg,     this machine's, unpacked, where the app
+ *     out/openssh                     runs them from
  *     out/host-tools/<os>-<arch>/     each Linux host's tools, as tarballs,
  *                                     sent over SSH as they are
  *                                     (`src/main/runtime/toolDelivery.ts`)
@@ -45,7 +48,7 @@
  *
  * `DEVHUB_TOOLS_DIR=<dir>` takes the `tools` assets from a local
  * `scripts/build_tools.py` run instead of the release. The directory holds
- * `devhub-tools-<toolsVersion>-<os>-<arch>.tar.gz` and their `SHA256SUMS`,
+ * `devhub-tools-<toolsDownloadVersion>-<os>-<arch>.tar.gz` and their `SHA256SUMS`,
  * and that file states their digests instead of `product.json`. This is for
  * testing a tools change before its release exists. A packaged build refuses
  * it (`scripts/package-nightly.py` checks the manifest).
@@ -78,8 +81,27 @@ const product = JSON.parse(readFileSync(join(root, "product.json"), "utf8"));
 const HOSTS = ["linux-x64", "linux-arm64"];
 /** The tools a host is given from the bundle, beside the `devhub` command. */
 const HOST_TOOLS = ["tmux", "bash", "rg", "node"];
+/**
+ * The tools release this build downloads and bundles: `toolsDownloadVersion`,
+ * or `toolsVersion` (the release `scripts/build_tools.py` builds from this
+ * tree) when it states none. The two differ only between a tools change
+ * landing and its release being tagged and pinned: the tree then still
+ * bundles the release before it, as `product.json` declares.
+ */
+const toolsDownloadVersion = String(
+  product.toolsDownloadVersion ?? product.toolsVersion,
+);
+/** The first tools release that holds OpenSSH (`scripts/build_openssh.py`). */
+const OPENSSH_SINCE_TOOLS = 4;
+/**
+ * Whether the release this build bundles holds DevHub's ssh. Declared by
+ * `product.json`, never inferred from what a tarball happens to hold: a
+ * build that bundles none has SSH Workspaces that fail, saying so
+ * (`src/main/runtime/bundledSsh.ts`).
+ */
+const bundlesOpenssh = Number(toolsDownloadVersion) >= OPENSSH_SINCE_TOOLS;
 /** The tools inside DevHub's own tools release. */
-const RELEASE_TOOLS = ["tmux", "bash"];
+const RELEASE_TOOLS = ["tmux", "bash", ...(bundlesOpenssh ? ["openssh"] : [])];
 
 const here = `${process.platform}-${process.arch === "arm64" ? "arm64" : "x64"}`;
 if (!["darwin-arm64", ...HOSTS].includes(here)) {
@@ -127,14 +149,14 @@ function toolsAsset(platform) {
   if (!/^[0-9a-f]{64}$/u.test(pin ?? "")) {
     fail(
       `product.json pins no sha256 for tools ${platform} (${url}). ` +
-        `Copy toolsDownloadSha256 from the tools-${product.toolsVersion} ` +
+        `Copy toolsDownloadSha256 from the tools-${toolsDownloadVersion} ` +
         "release's SHA256SUMS, or build the tools with scripts/build_tools.py " +
         "and set DEVHUB_TOOLS_DIR to their directory.",
     );
   }
   const path = join(
     cache,
-    `tools-${product.toolsVersion}-${platform}-${basename(url)}`,
+    `tools-${toolsDownloadVersion}-${platform}-${basename(url)}`,
   );
   if (existsSync(path) && sha256(readFileSync(path)) === pin) return path;
   console.log(`${LABEL}: ${url}`);
@@ -421,7 +443,7 @@ function releaseAsset(url) {
 }
 
 function localTool(platform) {
-  const name = `devhub-tools-${product.toolsVersion}-${platform}.tar.gz`;
+  const name = `devhub-tools-${toolsDownloadVersion}-${platform}.tar.gz`;
   const path = join(localTools, name);
   const sums = readFileSync(join(localTools, "SHA256SUMS"), "utf8");
   const stated = sums
@@ -460,7 +482,8 @@ function topLevel(archive, binary) {
 }
 
 /** Where the binary is in its tool's directory (`toolBinaryPath`). */
-const binaryPath = (tool) => (tool === "rg" ? tool : `bin/${tool}`);
+const binaryPath = (tool) =>
+  tool === "rg" ? tool : tool === "openssh" ? "bin/ssh" : `bin/${tool}`;
 
 /** Unpacks `archive` into `out/<name>`, unless the stamp says it is there. */
 function unpackInto(name, archive, identity) {
@@ -508,9 +531,9 @@ function openTools(archive, platform) {
   const manifest = JSON.parse(
     readFileSync(join(directory, top, "tools.json"), "utf8"),
   );
-  if (manifest.toolsVersion !== product.toolsVersion) {
+  if (manifest.toolsVersion !== toolsDownloadVersion) {
     fail(
-      `${archive} is tools ${manifest.toolsVersion}; product.json pins ${product.toolsVersion}`,
+      `${archive} is tools ${manifest.toolsVersion}; product.json pins ${toolsDownloadVersion}`,
     );
   }
   const tools = {};
@@ -582,7 +605,26 @@ const unpacked = [
     "tmux",
   unpackInto("bash", release[here].bash.path, release[here].bash.sha256) &&
     "bash",
+  bundlesOpenssh &&
+    unpackInto(
+      "openssh",
+      release[here].openssh.path,
+      release[here].openssh.sha256,
+    ) &&
+    "openssh",
 ].filter(Boolean);
+if (!bundlesOpenssh) {
+  // No ssh of an earlier build left behind: what is in `out/` is what
+  // product.json declares, and the app says why SSH Workspaces cannot run.
+  rmSync(join(out, "openssh"), { recursive: true, force: true });
+  console.warn(
+    `${LABEL}: WARNING: tools-${toolsDownloadVersion} has no OpenSSH, so this ` +
+      "build has no ssh and its SSH Workspaces fail, saying so. Local " +
+      `Workspaces are unaffected. Tag tools-${product.toolsVersion} and pin ` +
+      "it in product.json (toolsDownloadUrls, toolsDownloadSha256, no " +
+      "toolsDownloadVersion) to bundle it.",
+  );
+}
 const reported = execFileSync(join(out, "tmux", "bin", "tmux"), ["-V"], {
   encoding: "utf8",
 }).trim();
@@ -590,6 +632,24 @@ if (reported !== `tmux ${product.tmuxVersion}`) {
   fail(
     `out/tmux/bin/tmux says ${JSON.stringify(reported)}; product.json pins tmux ${product.tmuxVersion}`,
   );
+}
+// `ssh -V` answers on stderr, and with an empty environment: what the app
+// checks at its first ssh (`sshClient.ts`), checked here first.
+if (bundlesOpenssh) {
+  const sshSaid = spawnSync(join(out, "openssh", "bin", "ssh"), ["-V"], {
+    encoding: "utf8",
+    env: {},
+  });
+  const sshFirst = (sshSaid.stderr ?? "").trim().split("\n", 1)[0];
+  if (
+    sshSaid.status !== 0 ||
+    !sshFirst.startsWith(`OpenSSH_${product.opensshVersion},`)
+  ) {
+    fail(
+      `out/openssh/bin/ssh says ${JSON.stringify(sshFirst)} (exit ${sshSaid.status}); ` +
+        `product.json pins OpenSSH_${product.opensshVersion}`,
+    );
+  }
 }
 
 // --- every host's -----------------------------------------------------------
@@ -636,7 +696,8 @@ writeFileSync(
 );
 
 console.log(
-  `${LABEL}: out/tmux, out/bash, out/rg for ${here}` +
+  `${LABEL}: out/tmux, out/bash, out/rg${bundlesOpenssh ? ", out/openssh" : ""} for ${here}` +
+    ` (tools-${toolsDownloadVersion})` +
     (unpacked.length > 0
       ? ` (unpacked ${unpacked.join(", ")})`
       : " (as they were)") +

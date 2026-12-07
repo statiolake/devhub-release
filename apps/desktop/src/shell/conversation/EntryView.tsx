@@ -157,6 +157,8 @@ const ORIGIN_NOTES: Readonly<Record<SentOrigin, string | undefined>> = {
   extension: "Sent by an extension",
   orchestrator: "Sent by the orchestrator",
   event: "Sent by DevHub: orchestrator events",
+  "fork-summary": "Sent by DevHub: the delivery leaders' summaries",
+  "browser-comments": "Sent from the browser: comments on the page",
   "after-limit": "Sent automatically after the limit reset",
   "auto-compact":
     "Sent automatically to compact before the prompt cache expired",

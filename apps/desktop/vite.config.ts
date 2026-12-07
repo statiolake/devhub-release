@@ -21,6 +21,7 @@ const DESKTOP = fileURLToPath(new URL(".", import.meta.url));
  */
 const WAITING = [
   "src/main/runtime/ssh.test.ts",
+  "src/main/runtime/realSshd.test.ts",
   "test/terminal/controlClient.real.test.ts",
   "test/terminal/tmux.real.test.ts",
   "src/main/shell/headWatcher.test.ts",

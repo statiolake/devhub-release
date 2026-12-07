@@ -75,4 +75,12 @@ describe("an Agent's metadata in its tooltip", () => {
       }).map((fact) => [fact.icon, fact.text]),
     ).toContainEqual(["orchestrator", "%3 (処理中): A"]);
   });
+
+  it("says a task 処理中 held for a run slot is queued, beside its state", () => {
+    expect(
+      agentTooltipFacts(agent({ managed: true }), {
+        task: { id: 3, title: "A", state: "processing", queued: true },
+      }).map((fact) => [fact.icon, fact.text]),
+    ).toContainEqual(["orchestrator", "%3 (処理中 · キュー待ち): A"]);
+  });
 });

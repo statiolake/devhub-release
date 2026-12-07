@@ -1054,8 +1054,11 @@ a {
  * Written on the motion tokens, the distances and scales go to nothing, so
  * whatever is drawn with them (a GUI Agent's conversation, the Smart Buttons,
  * the failure banner) still fades — the change of state stays visible — and
- * no longer travels; each of those turns its own looping animations off. Every
- * other page is still cut to an instant here, as it always was. */
+ * no longer travels; each of those turns its own looping animations off. A
+ * グラフ node arrived at (`data-beat`, `revealNode.ts`) keeps its light: its
+ * accent edge and glow fading back are how it is found, and they do not
+ * move (orchestrator.css takes its swell off). Every other page is still cut
+ * to an instant here, as it always was. */
 @media (prefers-reduced-motion: reduce) {
   :root {
     --motion-rise: 0px;
@@ -1071,21 +1074,24 @@ a {
     .conversation-surface *,
     .smart-buttons,
     .smart-buttons *,
-    .agent-failure-banner
+    .agent-failure-banner,
+    .orchestrator-node[data-beat]
   ),
   :not(
     .conversation-surface,
     .conversation-surface *,
     .smart-buttons,
     .smart-buttons *,
-    .agent-failure-banner
+    .agent-failure-banner,
+    .orchestrator-node[data-beat]
   )::before,
   :not(
     .conversation-surface,
     .conversation-surface *,
     .smart-buttons,
     .smart-buttons *,
-    .agent-failure-banner
+    .agent-failure-banner,
+    .orchestrator-node[data-beat]
   )::after {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;

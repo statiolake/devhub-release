@@ -125,6 +125,29 @@ describe("the command palette's rows", () => {
     });
   });
 
+  it("lists the task entries offered on the task in view, after DevHub's commands", () => {
+    const rows = commandPaletteRows({
+      prefix,
+      bindings,
+      recent: [],
+      available: (id) => id === "open_settings",
+      task: {
+        id: 7,
+        offers: [
+          { repository: "me/rev", entry: { id: "open", title: "差分を開く" } },
+        ],
+      },
+    });
+    expect(rows.map((row) => [row.commandId, row.title])).toEqual([
+      ["open_settings", expect.any(String)],
+      ["ext:me/rev:task:open", "差分を開く (#7)"],
+    ]);
+    expect(parseExtensionRowId("ext:me/rev:task:open")).toEqual({
+      repository: "me/rev",
+      action: { kind: "task", id: "open" },
+    });
+  });
+
   it("remembers a run command at the front, once, within the limit", () => {
     let recent: readonly PaletteCommandId[] = [];
     recent = rememberRecentCommand(recent, "open_settings");

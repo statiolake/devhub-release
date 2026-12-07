@@ -95,8 +95,8 @@ export interface LoopTask {
   /**
    * Its member has escalated: an escalation of it is shown — waiting for
    * the leader's screening (`screening` too), on the board for the person
-   * — or its CLI waits on a prompt or question (`escalatedOn`); a draft is
-   * not (its raiser runs). Exempts it from nagging (and `stalled`), and
+   * — or is its draft, or its CLI waits on a prompt or question
+   * (`escalatedOn`). Exempts it from nagging (and `stalled`), and
    * nothing else. For the loop's own notices (`loopNotice`) an escalation
    * DevHub raised on one of them is not counted: it is that notice said,
    * not the member escalating.

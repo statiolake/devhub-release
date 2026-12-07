@@ -28,7 +28,7 @@ import { electron } from "../electron.js";
 import { pageIpc, PageWordedFailure } from "../pageIpc.js";
 import { describeFailure } from "../../model/describeFailure.js";
 import { supervisePage } from "./pageRecovery.js";
-import { isQuitting } from "./shellWindow.js";
+import { isQuitting } from "./lifecycle.js";
 import { WINDOW_TITLES } from "../../ipc/windowTitles.js";
 import {
 	SETTINGS_CHANNELS,
@@ -38,6 +38,7 @@ import {
 	type SettingsErrorWire,
 	type SettingsResetRequestWire,
 	type SettingsSaveRequestWire,
+	type SettingsSectionWire,
 	type SettingsSnapshotWire,
 	type SettingsSocketPreflightWire,
 	type SettingsThemesWire,
@@ -179,9 +180,16 @@ function requireHost(): SettingsHost {
  * somebody asking for Settings, and hiding the window they cannot see would be
  * a keystroke that appears to do nothing.
  */
-export function openSettingsWindow(): void {
+export function openSettingsWindow(section?: SettingsSectionWire): void {
 	const settings = requireHost();
 	if (window && !window.isDestroyed()) {
+		if (section !== undefined) {
+			// Asked for a section: shown at it, never closed.
+			window.webContents.send(SETTINGS_CHANNELS.showSection, section);
+			window.show();
+			window.focus();
+			return;
+		}
 		if (window.isFocused()) {
 			window.close();
 			return;
@@ -216,7 +224,9 @@ export function openSettingsWindow(): void {
 			nodeIntegration: false,
 		},
 	});
-	void window.loadURL(`${SHELL_ORIGIN}/settings.html`);
+	void window.loadURL(
+		`${SHELL_ORIGIN}/settings.html${section === undefined ? "" : `#${section}`}`,
+	);
 	supervisePage(window.webContents, "settings", isQuitting);
 	window.once("ready-to-show", () => {
 		window?.show();
@@ -334,6 +344,7 @@ export function toWireConfig(file: Config): SettingsConfigWire {
 			eventPrompt: config.orchestrator.event_prompt,
 			initPrompt: config.orchestrator.init_prompt,
 			workerGuide: config.orchestrator.worker_guide,
+			planFirst: [...config.orchestrator.plan_first],
 			texts: { ...config.orchestrator.texts },
 			events: config.orchestrator.events,
 			permissions: config.orchestrator.permissions,
@@ -518,6 +529,7 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 			event_prompt: wire.orchestrator.eventPrompt,
 			init_prompt: wire.orchestrator.initPrompt,
 			worker_guide: wire.orchestrator.workerGuide,
+			plan_first: [...wire.orchestrator.planFirst],
 			texts: { ...wire.orchestrator.texts },
 			events: wire.orchestrator.events,
 			permissions: wire.orchestrator.permissions,
@@ -812,6 +824,19 @@ function registerIpc(): void {
 			return requireExtensions().install(repository, tag);
 		},
 	);
+	handle(
+		EXTENSION_CHANNELS.allow,
+		(_event, repository: unknown, tag: unknown) => {
+			if (typeof repository !== "string" || typeof tag !== "string")
+				throw new Error("allowing an extension takes its repository and a tag");
+			return requireExtensions().allow(repository, tag);
+		},
+	);
+	handle(EXTENSION_CHANNELS.retry, (_event, repository: unknown) => {
+		if (typeof repository !== "string")
+			throw new Error("starting an extension again takes its repository");
+		return requireExtensions().retry(repository);
+	});
 	handle(TRUST_CHANNELS.list, () => requireTrust().grants());
 	handle(TRUST_CHANNELS.revoke, (_event, id: unknown) => {
 		if (typeof id !== "string") {

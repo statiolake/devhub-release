@@ -78,6 +78,14 @@ export interface ApiBillingRecord {
 	readonly since: number;
 	/** When the subscription's window that put it there resets; undefined: not said. */
 	readonly until: number | undefined;
+	/**
+	 * A limit stop put it there (the CLI's word, `until` its reset), not a
+	 * window the usage reader read full. With a reset named, that reset alone
+	 * ends it: the reader's account windows do not show every window that
+	 * stops a turn (a per-model week), so reading them below says nothing
+	 * about this one. Absent: a window, or a record kept from before.
+	 */
+	readonly stop?: true;
 }
 
 export const API_BILLING_RECORDS: AgentRecordsKind<ApiBillingRecord> = {
@@ -89,14 +97,70 @@ export const API_BILLING_RECORDS: AgentRecordsKind<ApiBillingRecord> = {
 			typeof value !== "object" ||
 			value === null ||
 			typeof record.since !== "number" ||
-			!(record.until === undefined || typeof record.until === "number")
+			!(record.until === undefined || typeof record.until === "number") ||
+			!(record.stop === undefined || record.stop === true)
 		)
 			throw new RecordRefused(
 				`the API billing of ${agentId} is not a time and a reset`,
 			);
-		return { since: record.since, until: record.until };
+		return {
+			since: record.since,
+			until: record.until,
+			...(record.stop === true ? { stop: true as const } : {}),
+		};
 	},
 };
+
+/**
+ * The variables that make Claude Code bill a key rather than the plan it is
+ * signed in to: the Console API key, and a bearer token (a gateway's, say).
+ * Claude Code in `-p` stream-json mode, a GUI Agent's CLI, uses either one
+ * when its environment has it. (`CLAUDE_CODE_OAUTH_TOKEN` is the plan's.)
+ */
+export const CLAUDE_KEY_VARIABLES: readonly string[] = [
+	"ANTHROPIC_API_KEY",
+	"ANTHROPIC_AUTH_TOKEN",
+];
+
+/** What an Agent's launch was given, as far as its billing goes: names only. */
+export interface LaunchCredentials {
+	readonly kind: string;
+	/** The profile's plain variables (a non-empty key here is refused at the start, but bills if it runs). */
+	readonly env: ReadonlyMap<string, string>;
+	/** The profile's variables read from DevHub's secret store, by the store's name. */
+	readonly secrets: ReadonlyMap<string, string>;
+}
+
+/**
+ * The variable through which a Claude profile hands its CLI a key
+ * (`[[agent_profiles]] secrets = { ANTHROPIC_API_KEY = "<name>" }`), if it
+ * does: read off the launch DevHub built, by name, never the value.
+ */
+export function profileKeyVariable(
+	launch: LaunchCredentials,
+): string | undefined {
+	if (launch.kind !== "claude") return undefined;
+	return CLAUDE_KEY_VARIABLES.find(
+		(name) =>
+			launch.secrets.has(name) || (launch.env.get(name) ?? "").trim() !== "",
+	);
+}
+
+/**
+ * Why an Agent's session is billed to an API key, if it is — the one place
+ * that decides it, for the snapshot's `billing` (its row's tag, the band over
+ * its conversation): put on the SDK backend by `api_switch` (`onApi`), or
+ * started with a key by its profile. Neither: the plan's subscription.
+ */
+export function apiBillingOf(
+	onSwitch: boolean,
+	launch: LaunchCredentials | undefined,
+): "api_switch" | "profile" | undefined {
+	if (onSwitch) return "api_switch";
+	if (launch !== undefined && profileKeyVariable(launch) !== undefined)
+		return "profile";
+	return undefined;
+}
 
 /** How long after a known reset the subscription is taken as back: the CLI's clock and ours differ. */
 export const RECOVERY_MARGIN_MS = 30_000;
@@ -866,6 +930,13 @@ export class ClaudeBilling {
 		const now = this.#options.now();
 		if (record.until !== undefined && now >= record.until + RECOVERY_MARGIN_MS)
 			return true;
+		// A stop that named its reset is over at that reset, not before: the
+		// window that stopped it may be one the reader does not weigh (a
+		// per-model week). Taken back early, the Agent's next turn stops at
+		// the same limit and is switched again: on the API only while a turn
+		// runs, on the subscription between turns, its "API" band coming and
+		// going with each turn.
+		if (record.stop === true && record.until !== undefined) return false;
 		return this.#options.subscriptionBack(record.since);
 	}
 
@@ -878,7 +949,11 @@ export class ClaudeBilling {
 		this.#switching.add(agent.agentId);
 		void (async () => {
 			try {
-				options.records.set(agent.agentId, { since: options.now(), until });
+				options.records.set(agent.agentId, {
+					since: options.now(),
+					until,
+					...(why === "limit" ? { stop: true as const } : {}),
+				});
 				this.#open(agent.agentId);
 				options.changed();
 				await options.restart(agent.agentId);

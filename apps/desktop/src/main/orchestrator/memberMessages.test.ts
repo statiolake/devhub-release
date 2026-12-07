@@ -7,12 +7,13 @@ import {
 	LEADER,
 	directEnterMessage,
 	directLeaveMessage,
+	planFirstMessage,
 	decidedMessage,
 	eventsMessage,
 	nagMessage,
+	limitResumeMessage,
+	reopenMessage,
 	returnedMessage,
-	reviewCommentMessage,
-	reviewSubmittedMessage,
 	SYSTEM_NOTICE,
 	spoken,
 	MASTER,
@@ -20,22 +21,11 @@ import {
 	MEMBER_SPEAKERS,
 } from "./memberMessages.js";
 
-const REVIEW_COMMENT = {
-	id: 1,
-	path: "src/a.ts",
-	side: "new",
-	start: 3,
-	end: 4,
-	quote: "+const a = 1;\n+const b = 2;",
-	body: "名前を変える",
-	kind: "comment",
-	state: "pending",
-} as const;
-
 /** Every text DevHub itself puts into a worker's conversation, and who it says speaks. */
 const WORKER_BOUND: Record<string, readonly [string, string]> = {
 	directEnter: [SYSTEM_NOTICE, directEnterMessage()],
 	directLeave: [SYSTEM_NOTICE, directLeaveMessage()],
+	planFirst: [SYSTEM_NOTICE, planFirstMessage()],
 	nag: [SYSTEM_NOTICE, nagMessage({ id: 4, title: "完了確認" })],
 	nagInWorkflow: [
 		SYSTEM_NOTICE,
@@ -57,16 +47,15 @@ const WORKER_BOUND: Record<string, readonly [string, string]> = {
 		decidedMessage(answererOf("handler"), 3, "順番", "先に API", "前と同じ"),
 	],
 	returned: [LEADER, returnedMessage(5, "確認", "根拠がない")],
-	reviewComment: [MASTER, reviewCommentMessage("/w", REVIEW_COMMENT)],
-	reviewQuestion: [
-		MASTER,
-		reviewCommentMessage("/w", { ...REVIEW_COMMENT, kind: "question" }),
-	],
-	reviewSubmitted: [
-		MASTER,
-		reviewSubmittedMessage("/w", "全体に良い", [REVIEW_COMMENT]),
-	],
 	agentSendByLeaderTurn: [LEADER, spoken(LEADER, "続けて")],
+	limitResume: [
+		SYSTEM_NOTICE,
+		limitResumeMessage({ id: 4, title: "完了確認" }, "codex"),
+	],
+	limitReopen: [
+		SYSTEM_NOTICE,
+		reopenMessage({ id: 4, title: "完了確認" }, "worker"),
+	],
 };
 
 const PREFIX = new RegExp(

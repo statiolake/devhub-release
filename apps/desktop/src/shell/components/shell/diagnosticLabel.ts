@@ -115,6 +115,8 @@ export function agentFailureTitle(code: AgentFailureWire): string {
       return "Conversation stopped";
     case "conversation_release_failed":
       return "Idle CLI still running";
+    case "machine_sign_in":
+      return "Sign-in required";
   }
 }
 
@@ -145,6 +147,8 @@ export function agentFailureSummary(code: AgentFailureWire): string {
       return "DevHub stopped following this Agent's conversation.";
     case "conversation_release_failed":
       return "DevHub could not stop this Agent's idle CLI, or something it started, to free their memory.";
+    case "machine_sign_in":
+      return "This Agent's machine is reached through Tailscale SSH, which asks you to sign in before DevHub can connect.";
   }
 }
 

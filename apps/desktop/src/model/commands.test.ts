@@ -135,9 +135,11 @@ describe("the registry itself", () => {
     expect(commandFor(bindings, "v")).toBe("toggle_side_area");
     expect(commandFor(bindings, "Cmd+v")).toBe("switch_side_tab");
     expect(commandFor(bindings, "Cmd+t")).toBe("browser_take_over");
-    // Its tabs by Command and their letter: レビュー and エディタ.
-    expect(commandFor(bindings, "Cmd+r")).toBe("show_review");
+    // エディタ by Command and its letter. レビュー is the Review extension's
+    // page now: its `show_page:` is the person's to bind, so Cmd+r is free.
     expect(commandFor(bindings, "Cmd+e")).toBe("show_editor");
+    expect(commandFor(bindings, "Cmd+r")).toBeUndefined();
+    expect(isCommandId("show_review")).toBe(false);
     // The other tabs are shown by commands the person binds; none toggles.
     expect(commandById("show_terminal")?.defaultKeys).toEqual([]);
     expect(commandById("show_browser")?.defaultKeys).toEqual([]);
@@ -167,10 +169,12 @@ describe("the registry itself", () => {
       "orchestrator_restart",
       "orchestrator_clean_restart",
       "toggle_browser_agents",
+      "browser_pick_element",
       "attach_container",
       "detach_container",
       "reopen_in_container",
       "open_container_terminal",
+      "toggle_markdown_preview",
     ]);
     expect(keysForCommand(bindings, "focus_sidebar")).toEqual([]);
   });

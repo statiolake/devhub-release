@@ -59,6 +59,7 @@ import { ChordHelpSheet } from "./ChordHelpSheet";
 import { CommandPaletteSheet } from "./CommandPaletteSheet";
 import { QuickPickSheet } from "./QuickPickSheet";
 import { RecentlyClosedSheet } from "./RecentlyClosedSheet";
+import { NotificationHistorySheet } from "./NotificationHistorySheet";
 import { ThemePreviewSheet } from "./ThemePreviewSheet";
 import { VoiceConsentPicker } from "../voice/VoiceConsent";
 import { TrustReviewSheet } from "./TrustReviewSheet";
@@ -225,6 +226,16 @@ function Modal({ modal }: { readonly modal: OpenModal }) {
       return (
         <RecentlyClosedSheet
           rows={request.rows}
+          onDismiss={(chosen) => {
+            close(id, chosen);
+          }}
+        />
+      );
+    case "notification-history":
+      return (
+        <NotificationHistorySheet
+          rows={request.rows}
+          {...(request.anchor === undefined ? {} : { anchor: request.anchor })}
           onDismiss={(chosen) => {
             close(id, chosen);
           }}

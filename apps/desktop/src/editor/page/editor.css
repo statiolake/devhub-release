@@ -1322,6 +1322,42 @@
   --devhub-page-warning: var(--devhub-editor-warn);
 }
 
+/* The Markdown preview in its window (`markdownPreview/PreviewWindows.tsx`):
+   the conversation's Markdown in the Editor's colours, over the window's
+   Monaco, which draws nothing of its own there. */
+.devhub-editor-preview {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-raised);
+  box-sizing: border-box;
+  overflow: auto;
+  padding: 12px 24px 24px;
+  background: var(--devhub-editor-background);
+  color: var(--devhub-editor-foreground);
+  font-family: var(--font-ui, system-ui, sans-serif);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.devhub-editor-preview-name {
+  margin-bottom: 8px;
+  color: var(--devhub-editor-dim);
+  font-size: 12px;
+}
+
+.devhub-editor-preview-empty {
+  color: var(--devhub-editor-dim);
+}
+
+.devhub-editor-preview-body {
+  max-width: 860px;
+  user-select: text;
+}
+
+.devhub-editor-preview-body > :first-child {
+  margin-top: 0;
+}
+
 /* An extension's decorations (`editor.decorations`, XT15): the range's ink in
    its role, `after` text in the UI font after it. */
 .devhub-role-error {

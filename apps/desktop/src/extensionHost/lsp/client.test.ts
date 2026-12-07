@@ -2012,7 +2012,18 @@ describe("the UI host's servers (LS14)", () => {
 
 describe("roots and features a server's settings choose (LS16)", () => {
   it("a glob marker matches a directory's entries, the nearest first", () => {
-    const dir = scratch();
+    // Under the checkout's `.test-scratch/`, not the system's temp directory:
+    // a glob that matches nothing walks up to `/` and lists every directory
+    // on the way, and a shared `/tmp` can hold hundreds of thousands of
+    // entries (other runs' leftovers), each listing then taking a second.
+    // (`model/testScratch.ts`'s place; the host's tests import nothing
+    // outside it, `purity.test.ts`).
+    const scratchRoot = fileURLToPath(
+      new URL("../../../.test-scratch/", import.meta.url),
+    );
+    mkdirSync(scratchRoot, { recursive: true });
+    const dir = realpathSync(mkdtempSync(join(scratchRoot, "lsp-root-glob-")));
+    dirs.push(dir);
     mkdirSync(join(dir, "app", "src"), { recursive: true });
     writeFileSync(join(dir, "All.sln"), "");
     writeFileSync(join(dir, "app", "App.csproj"), "");

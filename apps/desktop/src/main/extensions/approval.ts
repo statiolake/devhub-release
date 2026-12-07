@@ -1,16 +1,15 @@
 /**
- * The approval question (`docs/editor-extensions.md`, "Capabilities"): the
- * first activation of a version asks once, in the quick pick, listing each
- * part's role, its `node` flags and its capabilities, the host-sensitive
- * ones of parts that may run remotely marked "not on remote hosts unless
- * granted". The answer is written to the lock (`recordApproval`), and a
- * version that asks for more than was approved asks again.
+ * The approval (`docs/editor-extensions.md`, "Capabilities"): what a
+ * version asks for is shown in Settings ▸ Extensions, and its Allow writes
+ * it to the lock (`recordApproval`); a version that asks for more than was
+ * approved does not run until allowed again. Nothing asks at launch or at
+ * activation.
  *
  * What is approved is each part's `effectiveCapabilities` (a `ui` part's
  * server counts as `host.exec`), the set the broker checks.
  */
 
-import type { QuickPickRequestWire } from "../../ipc/contract.js";
+import type { ExtensionAskWire } from "../../ipc/extensions.js";
 import {
 	effectiveCapabilities,
 	HOST_SENSITIVE,
@@ -19,13 +18,13 @@ import {
 	type ExtensionManifest,
 	type PartRole,
 } from "../../ipc/extensionManifest.js";
-import type { ExtensionLock, LockEntry } from "./lock.js";
+import type { LockEntry } from "./lock.js";
 
 export type Approved = Readonly<
 	Partial<Record<PartRole, readonly Capability[]>>
 >;
 
-/** Each part's effective capabilities: what the question asks for. */
+/** Each part's effective capabilities: what Allow approves. */
 export function asked(manifest: ExtensionManifest): Approved {
 	const out: Partial<Record<PartRole, readonly Capability[]>> = {};
 	for (const role of PART_ROLES) {
@@ -37,8 +36,8 @@ export function asked(manifest: ExtensionManifest): Approved {
 
 /**
  * What the lock approved for this version, when it covers every part's
- * capabilities; `null` when the person must be asked (never asked, or the
- * version asks for more).
+ * capabilities; `null` when it has not been allowed (never, or the version
+ * asks for more).
  */
 export function approvedFor(
 	entry: LockEntry | undefined,
@@ -55,13 +54,14 @@ export function approvedFor(
 	return approved as Approved;
 }
 
-/** The question, as the quick pick shows it: row 0 allows. */
-export function approvalQuestion(
-	repository: string,
-	tag: string,
-	manifest: ExtensionManifest,
-): QuickPickRequestWire {
-	const parts = PART_ROLES.flatMap((role) => {
+/**
+ * What a version asks for, part by part, as the settings window shows it
+ * before Allow: each part's effective capabilities (the host-sensitive ones
+ * of parts that may run remotely marked "not on remote hosts unless
+ * granted"), its `node` flags and the servers it starts.
+ */
+export function asks(manifest: ExtensionManifest): ExtensionAskWire[] {
+	return PART_ROLES.flatMap((role) => {
 		const part = manifest.parts[role];
 		if (part === undefined) return [];
 		const capabilities = effectiveCapabilities(role, part).map((capability) =>
@@ -83,75 +83,13 @@ export function approvalQuestion(
 		const servers = part.servers.map(
 			(server) => `starts the server ${server.command.join(" ")}`,
 		);
+		const items = [...capabilities, ...flags, ...servers];
 		return [
-			`${role}: ${[...capabilities, ...flags, ...servers].join("; ") || "nothing beyond its own extension"}`,
+			{
+				role,
+				items:
+					items.length === 0 ? ["nothing beyond its own extension"] : items,
+			},
 		];
 	});
-	return {
-		title: `Allow ${manifest.title} ${tag}?`,
-		question: `${repository} ${tag} asks for: ${parts.join(" — ")}`,
-		rows: [
-			{
-				label: "Allow",
-				detail:
-					"Recorded in the lock for this version; a version that asks for more asks again",
-			},
-			{
-				label: "Don't allow",
-				detail: "It does not run; the next use asks again",
-			},
-		],
-	};
-}
-
-export interface ApprovalOptions {
-	readonly lock: () => ExtensionLock;
-	/** The quick pick: the chosen row, or -1 when dismissed. */
-	readonly ask: (request: QuickPickRequestWire) => Promise<number | string>;
-}
-
-/** Asks once per version, however many activations wait on it. */
-export class ExtensionApproval {
-	readonly #options: ApprovalOptions;
-	readonly #asking = new Map<string, Promise<Approved>>();
-
-	constructor(options: ApprovalOptions) {
-		this.#options = options;
-	}
-
-	approve(
-		repository: string,
-		tag: string,
-		manifest: ExtensionManifest,
-	): Promise<Approved> {
-		const known = approvedFor(this.#options.lock().get(repository), manifest);
-		if (known !== null) return Promise.resolve(known);
-		const key = `${repository}@${tag}`;
-		let asking = this.#asking.get(key);
-		if (asking === undefined) {
-			asking = this.#ask(repository, tag, manifest).finally(() =>
-				this.#asking.delete(key),
-			);
-			this.#asking.set(key, asking);
-		}
-		return asking;
-	}
-
-	async #ask(
-		repository: string,
-		tag: string,
-		manifest: ExtensionManifest,
-	): Promise<Approved> {
-		const chosen = await this.#options.ask(
-			approvalQuestion(repository, tag, manifest),
-		);
-		if (chosen !== 0) {
-			throw new Error(
-				`${manifest.title} ${tag} was not allowed to run, so it did not start`,
-			);
-		}
-		const approved = asked(manifest);
-		this.#options.lock().recordApproval(repository, approved);
-		return approved;
-	}
 }

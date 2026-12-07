@@ -1,5 +1,4 @@
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -8,6 +7,7 @@ import {
 	readJsonFileAsync,
 	writeFileAtomic,
 } from "./jsonFile.js";
+import { makeTempDir } from "../../model/testTemp.js";
 
 const list = (value: unknown): readonly number[] => {
 	if (!Array.isArray(value)) throw new JsonShapeRefused("it is not a list");
@@ -16,7 +16,7 @@ const list = (value: unknown): readonly number[] => {
 
 describe("a small JSON file of DevHub's own", () => {
 	it("reads what is there, and nothing, quietly, for a file that is not", async () => {
-		const folder = mkdtempSync(join(tmpdir(), "devhub-json-"));
+		const folder = makeTempDir("devhub-json-");
 		const path = join(folder, "periods.json");
 		expect(readJsonFile(path, list, "x")).toEqual({
 			value: undefined,
@@ -30,7 +30,7 @@ describe("a small JSON file of DevHub's own", () => {
 	});
 
 	it("sets a file that is not JSON, or not its shape, aside and says where", async () => {
-		const folder = mkdtempSync(join(tmpdir(), "devhub-json-"));
+		const folder = makeTempDir("devhub-json-");
 		const path = join(folder, "periods.json");
 		writeFileSync(path, "{ half");
 		const read = readJsonFile(path, list, "the periods start empty");
@@ -53,7 +53,7 @@ describe("a small JSON file of DevHub's own", () => {
 	});
 
 	it("throws what is not the file's own failure, rather than starting empty", () => {
-		const folder = mkdtempSync(join(tmpdir(), "devhub-json-"));
+		const folder = makeTempDir("devhub-json-");
 		// A folder where the file should be: not a document that does not read.
 		expect(() => readJsonFile(folder, list, "x")).toThrow();
 		writeFileAtomic(join(folder, "b.json"), "[1]");

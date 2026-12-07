@@ -1,16 +1,15 @@
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
 	captureCpuProfile,
 	CpuProfileBusy,
 	cpuProfileName,
 } from "./cpuProfile.js";
+import { makeTempDir } from "../../model/testTemp.js";
 
 describe("main's CPU profile on request", () => {
 	it("writes a .cpuprofile into the folder and says where, one at a time", async () => {
-		const dir = mkdtempSync(join(tmpdir(), "devhub-cpu-"));
+		const dir = makeTempDir("devhub-cpu-");
 		let spin = 0;
 		const first = captureCpuProfile(dir, 1, async () => {
 			const until = Date.now() + 50;
@@ -32,7 +31,7 @@ describe("main's CPU profile on request", () => {
 	});
 
 	it("bounds the time and names the file by when it was taken", async () => {
-		const dir = mkdtempSync(join(tmpdir(), "devhub-cpu-"));
+		const dir = makeTempDir("devhub-cpu-");
 		let waited = 0;
 		const result = await captureCpuProfile(dir, 10_000, (ms) => {
 			waited = ms;

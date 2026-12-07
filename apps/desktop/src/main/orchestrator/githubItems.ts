@@ -33,8 +33,17 @@
  * so a task's merged pull request or closed Issue is seen (staleness, a
  * gate met). Every capped list (these, the pull requests' details, the
  * reads while off) is read fairly (`fairPick`): never read first, then the
- * least recently read, ties at random; one left unread `UNREAD_PASSES`
- * passes on is reported (`backlog`).
+ * least recently read, ties at random.
+ *
+ * **Read on demand, transparently.** Conceptually DevHub reads GitHub every
+ * time; the passes and what they keep only make that rarer. So a linked
+ * item the passes have not read — never, or not again for `UNREAD_PASSES`
+ * passes — is due a read now (`due`): the loop reads it on demand as it
+ * sweeps the tasks (`readNow`, as an operation does), each at most once a
+ * pass, `MAX_LINKED_ITEMS` a pass in all, never two at once for one card.
+ * The rate limit holds them until its reset (said, `held`); a read that
+ * was tried and failed is what the loop raises, with GitHub's words —
+ * never being unread alone.
  *
  * For each item, its pull request — a pull request item's own, an Issue's
  * the one that closes it (the open one, else the latest) — with the review
@@ -84,6 +93,7 @@
  * `caughtUp()` settles when that poll is read. Stopping forgets.
  */
 
+import { CARD_GONE_TYPES, CardGoneError } from "./cardGone.js";
 import {
 	parseInterval,
 	parseProjectRef,
@@ -170,8 +180,12 @@ export interface ReadItem {
 	readonly updatedAt?: string;
 	/** An Issue closed: why (`stateReason`, lower case), when GitHub says. */
 	readonly stateReason?: "completed" | "not_planned" | "duplicate";
-	/** Its conversation comments (not review threads): how many, and the last. */
-	readonly comments?: ItemComments;
+	/**
+	 * Its conversation comments (not review threads): how many, and the
+	 * last — whether the viewer wrote it is told with the viewer
+	 * (`#factsOf`).
+	 */
+	readonly comments?: ReadComments;
 	/**
 	 * The URLs of the items it is related to, as GitHub says: an Issue's
 	 * closing pull requests, a pull request's closing Issues (`Fixes #n`
@@ -275,8 +289,8 @@ export const MAX_ITEM_PROJECTS = 20;
  */
 export const MAX_LINKED_BATCHES = 5;
 /**
- * Passes after which a linked item still unread, or not read again, is a
- * DevHub problem (`backlog`): the cap starving it, the rate limit or GitHub.
+ * Passes after which a linked item read once and not read again by a pass
+ * (the cap, GitHub's errors) is stale: due a read on demand (`due`).
  */
 export const UNREAD_PASSES = 3;
 /** How long an on-demand read of one card (`readNow`) may take. */
@@ -324,17 +338,20 @@ export function linkedBatches(
 }
 
 /**
- * The linked items DevHub has not read for its own reasons (the cap, the
- * rate limit, GitHub's errors, not yet): each never read, or not read again,
- * for `UNREAD_PASSES` passes. Why, and when they are expected to be read.
+ * The linked items the passes have not read — never, or not again for
+ * `UNREAD_PASSES` passes — and the ones of them to read on demand now
+ * (`GitHubItemSource.due`).
  */
-export interface LinkedBacklog {
-	/** Never read (their facts unknown). */
+export interface LinkedDue {
+	/**
+	 * To read now (`readNow`): not in flight, not tried this pass, at most
+	 * `MAX_LINKED_ITEMS` a pass in all. Empty while `held`.
+	 */
+	readonly read: readonly string[];
+	/** Every one unread or stale now, read now or not. */
 	readonly unread: readonly string[];
-	/** Read once, not read again for `UNREAD_PASSES` passes (stale). */
-	readonly starved: readonly string[];
-	readonly why: string;
-	readonly when: string;
+	/** Why none is read now: the rate limit, and when it resets. */
+	readonly held?: string;
 }
 
 const BOARDS = `projectItems(first:${String(MAX_ITEM_PROJECTS)}, includeArchived:false){ pageInfo{ hasNextPage } nodes{
@@ -602,8 +619,14 @@ function linksOf(
 	};
 }
 
+/** An item's comments as read, before the viewer is known (`ItemComments`). */
+export interface ReadComments {
+	readonly count: number;
+	readonly last?: Omit<NonNullable<ItemComments["last"]>, "mine">;
+}
+
 /** An item's comments, when GitHub gave them. */
-function commentsOf(node: Json): { comments?: ItemComments } {
+function commentsOf(node: Json): { comments?: ReadComments } {
 	const comments = record(node["comments"]);
 	const count = comments?.["totalCount"];
 	if (typeof count !== "number") return {};
@@ -892,6 +915,22 @@ function same(a: string | undefined, b: string): boolean {
 	return a !== undefined && a.toLowerCase() === b.toLowerCase();
 }
 
+/**
+ * `comments` with whether the viewer wrote the last one: its author's login
+ * is the viewer's. That is all GitHub tells — the person typing it and an
+ * agent posting with their token are the same author — so nothing else
+ * (its words) is guessed from.
+ */
+function commentsAs(comments: ReadComments, viewer: string): ItemComments {
+	const last = comments.last;
+	return {
+		count: comments.count,
+		...(last === undefined
+			? {}
+			: { last: { ...last, mine: same(last.author, viewer) } }),
+	};
+}
+
 /** A pull request card's own identity and state. */
 function pullOf(item: ReadItem): ItemPull | undefined {
 	if (item.kind === "pr")
@@ -1144,6 +1183,10 @@ export class GitHubItemSource {
 	#onDemand = new Map<string, ReadItem>();
 	/** The on-demand reads in flight, by URL key: one request a card. */
 	#readingNow = new Map<string, Promise<ItemFacts | undefined>>();
+	/** The pass (`#passes`) each card (URL key) was last read on demand at, read or not. */
+	#triedAt = new Map<string, number>();
+	/** The linked items the request out asks (URL keys). */
+	#askingLinked = new Set<string>();
 	/** Who the token is, as the last on-demand read was answered. */
 	#onDemandViewer: string | undefined;
 
@@ -1251,6 +1294,8 @@ export class GitHubItemSource {
 		this.#passes = 0;
 		this.#linkedPass = new Map();
 		this.#onDemand = new Map();
+		this.#triedAt = new Map();
+		this.#askingLinked = new Set();
 		this.#refreshed = new Map();
 		this.#passStartAt = undefined;
 		this.#lastPassAt = undefined;
@@ -1445,7 +1490,9 @@ export class GitHubItemSource {
 				...(pull === undefined ? {} : { pull: this.#pullFacts(pull, viewer) }),
 				nodeId: item.id,
 				...(item.blockedBy === undefined ? {} : { blockedBy: item.blockedBy }),
-				...(item.comments === undefined ? {} : { comments: item.comments }),
+				...(item.comments === undefined
+					? {}
+					: { comments: commentsAs(item.comments, viewer) }),
 				...this.#restSignals(item),
 			};
 		}
@@ -1656,93 +1703,66 @@ export class GitHubItemSource {
 	}
 
 	/**
-	 * The linked items unread for DevHub's own reasons, `UNREAD_PASSES`
-	 * passes on: none (undefined) while every one is read in time. Before
-	 * the first complete pass, every linked item once GitHub's error has
-	 * stood `UNREAD_PASSES` intervals (`#firstPassFailing`): its tasks are
-	 * 未読 meanwhile, and the loop says nothing of its own about them.
-	 * Never swallowed: the orchestrator raises it as a DevHub problem
-	 * (「DevHub の不具合:」).
+	 * The linked items the passes have not read, and the ones of them due a
+	 * read on demand now: never read, or read once and not read again for
+	 * `UNREAD_PASSES` passes (stale). The loop reads `read` as it sweeps the
+	 * tasks (`readNow`), and raises only a read that failed. Undefined while
+	 * not polling actively (idle; suspended reads while off on its own).
+	 * Before the first complete pass nothing is due while that pass is on its
+	 * way; once GitHub has erred on it, the linked items never read are,
+	 * each read for its own answer.
 	 */
-	backlog(): LinkedBacklog | undefined {
-		if (this.#mode === "idle") return undefined;
-		if (this.#found() === undefined) return this.#firstPassFailing();
-		const uncovered = this.#uncovered();
+	due(): LinkedDue | undefined {
+		if (this.#mode !== "active") return undefined;
+		const known = this.#found() !== undefined;
+		const candidates = known ? this.#uncovered() : this.#linked();
 		const unread: string[] = [];
-		const starved: string[] = [];
-		for (const [key, url] of uncovered) {
-			const since = this.#linkedPass.get(key);
-			if (since === undefined || this.#passes - since < UNREAD_PASSES) continue;
-			if (
-				this.#linkedItems.has(key) ||
+		const keys: string[] = [];
+		for (const [key, url] of candidates) {
+			const read =
+				this.#linkedReadAt.has(key) ||
 				this.#offRead.has(key) ||
-				this.#onDemand.has(key)
-			)
-				starved.push(url);
-			else unread.push(url);
+				this.#onDemand.has(key);
+			const since = this.#linkedPass.get(key);
+			const stale =
+				read &&
+				known &&
+				since !== undefined &&
+				this.#passes - since >= UNREAD_PASSES;
+			if (read && !stale) continue;
+			unread.push(url);
+			keys.push(key);
 		}
-		if (unread.length + starved.length === 0) return undefined;
-		const now = this.#now();
-		const at = (ms: number) => new Date(ms).toISOString();
-		const budget = MAX_LINKED_ITEMS * linkedBatches(uncovered.size, this.#rate);
+		if (unread.length === 0) return { read: [], unread };
 		const rate = this.#rate;
+		const now = this.#now();
 		if (rate !== undefined && rateLimited(rate, now))
 			return {
+				read: [],
 				unread,
-				starved,
-				why: `GitHub の rate limit: 残り ${String(rate.remaining)}/${String(rate.limit)} points、${at(rate.resetAt)} にリセット`,
-				when: `rate limit のリセット (${at(rate.resetAt)}) の後のパスで`,
+				held: `GitHub の rate limit: 残り ${String(rate.remaining)}/${String(rate.limit)} points、${new Date(rate.resetAt).toISOString()} にリセット (その後に読む)`,
 			};
-		const next =
-			this.#nextAt === undefined
-				? "次のパスで"
-				: `次のパス (${at(this.#nextAt)} 頃) で`;
-		if (this.#problem !== undefined)
-			return {
-				unread,
-				starved,
-				why: `GitHub のエラー: ${this.#problem}`,
-				when: `${next}再び読む (エラーが続く限り読めない)`,
-			};
-		if (uncovered.size > budget)
-			return {
-				unread,
-				starved,
-				why: `1 パスで読む上限 (${String(budget)} 件 = ${String(MAX_LINKED_ITEMS)} 件 × ${String(budget / MAX_LINKED_ITEMS)} バッチ) を超える ${String(uncovered.size)} 件がリンクされ、読めずに後回しになっている`,
-				when: `古い順に読むので遅くとも ${String(Math.ceil(uncovered.size / budget))} パス以内に`,
-			};
+		// The first pass on its way reads them itself, only once it erred;
+		// and the request of extras that follows a pass at once (`#passDone`)
+		// reads what it never asked before any is read on demand.
+		if ((!known && this.#firstPass?.problem === undefined) || this.#extrasDue)
+			return { read: [], unread };
+		const left =
+			MAX_LINKED_ITEMS -
+			[...this.#triedAt.values()].filter((pass) => pass === this.#passes)
+				.length;
+		const open = keys.filter(
+			(key) =>
+				!this.#readingNow.has(key) &&
+				this.#triedAt.get(key) !== this.#passes &&
+				// The request out asks it.
+				!this.#askingLinked.has(key),
+		);
 		return {
+			read: fairPick(open, this.#linkedReadAt, left, () => this.#random()).map(
+				(key) => candidates.get(key)!,
+			),
 			unread,
-			starved,
-			why: "まだ一度も読めていない (上限にも rate limit にもエラーにも当たっていない)",
-			when: next,
-		};
-	}
-
-	/**
-	 * The first complete pass not in `UNREAD_PASSES` intervals after it
-	 * began, GitHub having erred meanwhile (`#firstPass`): every linked
-	 * item is unread, for the last error. Undefined while none was said
-	 * (the pass is on its way).
-	 */
-	#firstPassFailing(): LinkedBacklog | undefined {
-		const problem = this.#firstPass?.problem;
-		const since = this.#firstPass?.since;
-		if (problem === undefined || since === undefined) return undefined;
-		const base = parseInterval(this.ports.settings().interval) ?? 90_000;
-		const now = this.#now();
-		if (now - since < UNREAD_PASSES * base) return undefined;
-		const unread = [...this.#linked().values()];
-		if (unread.length === 0) return undefined;
-		const next =
-			this.#nextAt === undefined
-				? "次のパスで"
-				: `次のパス (${new Date(this.#nextAt).toISOString()} 頃) で`;
-		return {
-			unread,
-			starved: [],
-			why: `GitHub のエラーで最初の一巡を読み終えられない: ${problem}`,
-			when: `${next}再び読む (エラーが続く限り読めない)`,
 		};
 	}
 
@@ -2207,6 +2227,7 @@ export class GitHubItemSource {
 		if (running !== undefined) return running;
 		const reading = this.#readOne(url.trim(), key);
 		this.#readingNow.set(key, reading);
+		this.#triedAt.set(key, this.#passes);
 		const done = () => {
 			if (this.#readingNow.get(key) === reading) this.#readingNow.delete(key);
 		};
@@ -2259,17 +2280,29 @@ export class GitHubItemSource {
 			linked: [url],
 		});
 		this.#rate = reading.rateLimit ?? this.#rate;
-		const item = reading.linked.get(url);
-		if (item === undefined)
-			throw new Error(
-				reading.problems.length > 0
-					? reading.problems.join("; ")
-					: `GitHub answered no such Issue or pull request (not found, or not one this token can read): ${url}`,
-			);
+		// A token changed is said first: what another account cannot see is
+		// not a card gone.
 		if (this.#viewer !== undefined && !same(this.#viewer, reading.viewer))
 			throw new Error(
 				`GitHub answered as ${reading.viewer}, not ${this.#viewer}: the token changed`,
 			);
+		const item = reading.linked.get(url);
+		if (item === undefined) {
+			// Definitive only when GitHub answered the card itself as nothing
+			// (null, not a node DevHub could not parse) with no error but "not
+			// found" or "forbidden"; anything else may pass.
+			const node = record(answer.data)?.["l0"];
+			const gone =
+				(node === null || node === undefined) &&
+				(answer.errors ?? []).every((one) =>
+					CARD_GONE_TYPES.includes(one.type ?? ""),
+				);
+			const words =
+				reading.problems.length > 0
+					? reading.problems.join("; ")
+					: `GitHub answered no such Issue or pull request (not found, or not one this token can read): ${url}`;
+			throw gone ? new CardGoneError(url, words) : new Error(words);
+		}
 		const pull = pullOf(item);
 		if (
 			pull !== undefined &&
@@ -2569,10 +2602,16 @@ export class GitHubItemSource {
 			this.#passAsked = this.#askedNow();
 			this.#woken = false;
 		}
-		const answer = await this.ports.post(
-			githubQuery(this.#withoutBlockedBy(ask)),
-			credentials.token,
-		);
+		this.#askingLinked = new Set(asked.linked.map(issueUrlKey));
+		let answer: Awaited<ReturnType<GitHubSourcePorts["post"]>>;
+		try {
+			answer = await this.ports.post(
+				githubQuery(this.#withoutBlockedBy(ask)),
+				credentials.token,
+			);
+		} finally {
+			this.#askingLinked = new Set();
+		}
 		this.#watchBlockedBy(answer);
 		// Stopped while it was asked: what it says is nobody's.
 		if (this.#mode === "idle") return;

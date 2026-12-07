@@ -1177,7 +1177,11 @@ the Workspace's pull request from: `upstream` in a fork, else `origin`
 not a github.com repository has none, and there a bare `#128` stays text.
 
 **Which Issue and pull request a Workspace has.** The Issue is the one its
-checked-out branch names (`feature/128-…` → #128), and only that one: a pull
+checked-out branch names (`feature/128-…` → #128, numbered where the
+Workspace numbers its Issues; `feature/acme/tracker#128-…` → acme/tracker#128,
+a tracker's Issue worked on in this code repository, named as GitHub writes a
+reference across repositories, so it is never read as the code repository's
+own #128), and only that one: a pull
 request's own title or closing references never replace it, and a branch that
 names none has no Issue on its row. The pull request is the one whose head
 _is_ the branch — matched by the branch's name on the remote and the head
@@ -1208,7 +1212,7 @@ every other — and on the left three pages, as tabs (`docs/orchestrator.md`,
    (処理中, 確認中, 回答待ち, 待機, 放置 —
    `docs/orchestrator.md`, "Task states" —, a gate with its satisfier — or, for one
    DevHub cannot check, its last check and next) and flags (予定超過, 遅れ気味,
-   間に合わない, 期限超過, 未配置) at a glance, with no coloured edges: the
+   間に合わない, 期限超過) at a glance, with no coloured edges: the
    state word says it. Every node opens a popover beside it — a gate in
    full (every condition uncut, its note), a task in full (state, flags,
    queue place or 実行中, deadline and risk, agents, Issue and pull
@@ -1220,15 +1224,16 @@ every other — and on the left three pages, as tabs (`docs/orchestrator.md`,
    task's title and number, its state and flags, its workflow Step, its
    Workspace — a button that selects it as the sidebar does, `t` in a
    task's popover), then the task's controlling Issue and pull request
-   rows, then its other facts (agents, other links, pin, start, deadline,
-   before and after), then the escalation (its kind, title, who raised it,
+   rows, then its other facts (agents, other links, pin, start, deadline;
+   not what is before and after it: the diagram's lines say that), then the escalation (its kind, title, who raised it,
    for which agent, when, what DevHub recorded, its whole body — the keys
    start there and scroll the popover — the choices and the composer).
    Each fact once: an Issue or pull request is one row however many URLs
    name it (case, a comment's anchor, `/pull/` for an Issue), and no chip
    says it again; a task has one controlling Issue, and any other the data
-   has is said once, as an anomaly. 開く opens the full view, and
-   Back returns to the popover. **Popovers are places in Back and
+   has is said once, as an anomaly. There is no button for the full view:
+   the popover says all the page does, and a pane too small for it fills
+   with it. **Popovers are places in Back and
    Forward**: Back closes one, or returns to the one it was reached from;
    Forward opens it again; Escape, a click outside or the node again
    close it as Back does (a popover reached from elsewhere is written
@@ -1255,10 +1260,9 @@ every other — and on the left three pages, as tabs (`docs/orchestrator.md`,
 
 In the strip they stand グラフ, ターミナル (the arrows cycle between them);
 what opens is the tab last shown, else グラフ. There is no questions tab:
-a question is answered in its node's popover, or on its task's full page
-(開く in the popover, or a `devhub:escalation` link), which is a page over
-the diagram — its back link 「← グラフ」 returns to the diagram and the
-popover it came from. The diagram's header says 回答待ち n; a click on it
+a question is answered in its node's popover, or on its task's page
+(a `devhub:escalation` link), which is a page over the diagram — its
+back link 「← グラフ」 returns to the diagram. The diagram's header says 回答待ち n; a click on it
 puts the keys on the first node awaiting an answer.
 
 **`Cmd+Q Cmd+J`** — the binding that elsewhere switches a Workspace's
@@ -1686,8 +1690,34 @@ in the list with the reason, and is sent when you press Send now.
   for it to end. When `priority` is left out, the CLI assumes `next`. The
   field is in the CLI's input schema, but Claude's docs don't describe it.
 
-Waiting messages live in DevHub, not in the CLI or the journal. **If DevHub
-quits while a message is waiting, the message is lost.**
+Waiting messages live in DevHub, not in the CLI or the journal, so DevHub
+keeps them itself: each GUI Agent's are in `held-messages.json` beside
+`state.json`, written whenever one is added, changed, removed or sent
+(`main/agent/conversation/heldMessages.ts`). After a restart of DevHub (or of
+its conversation engine) they are in the list as they were — none open for
+change — and go as waiting messages do: none is sent before the journal has
+been read up to now, so a turn the replay passes through is never taken for
+the Agent being idle. A message is marked as being written before it is
+written and taken off the list only after, so it is never sent twice: one
+DevHub was writing when it quit may or may not have reached the CLI, and
+comes back in the list saying so, as a failure — read the conversation, then
+Send now or remove it. A file that does not read is moved aside to
+`held-messages.json.corrupt` and said at start. They live exactly as long as
+their Agent, as the draft does (below).
+
+**What DevHub queued to say to an Agent** (a template or Smart Button, an
+Issue's first message, `devhub tell`, an extension, the browser's comments,
+a fork's first words) waits in another queue, main's, for the Agent's prompt
+to settle (`main/agent/injection.ts`). The confirmed ones nobody waits on are
+kept the same way, in `injections.json`, and are sent after a restart as
+before. Two kinds are not: one still under its review sheet (quitting closes
+the sheet, as Cancel does), and one whose sender waits to hear what became
+of it — the orchestrator's deliveries, which it keeps on its tasks and says
+again after a restart (`docs/orchestrator.md`), and the browser's comments,
+which are lost with a restart while they wait (their drawer has already let
+go of them). A queued text DevHub was sending when it quit is not sent again:
+it is said at start, with its words, for you to send again if it did not
+arrive.
 
 ### The unsent draft
 
@@ -1699,8 +1729,9 @@ keyboard, a send clears it, the pane goes away or the page unloads. Main
 keeps it in `drafts.json` beside `state.json` and hands it back when the
 pane attaches again, after a restart of DevHub or of the page, and it comes
 back into the composer ahead of anything typed since. The waiting message
-you were changing goes as any waiting message does (lost with a restart of
-DevHub, sent as it was when only the page went away); the words you were
+you were changing goes as any waiting message does (kept as it was before
+the change, and sent so after a restart of DevHub or when only the page
+went away); the words you were
 typing into it come back, in the composer. Sending, or emptying the field, clears the
 draft. Only words are kept: attached images are not, so they do not come
 back. The draft lives exactly as long as its Agent: closing the Agent, or
@@ -1881,8 +1912,10 @@ waits for, a cancel or a failure; in a GUI pane a message that went is not
 said there, because the transcript shows it where it went, marked by who
 had it sent: _Sent by a template_, _Sent with the devhub command_, _Sent
 from the Review tab_, _Sent by an extension_, _Sent by the orchestrator_
-(a fork's request) or _Sent by DevHub: orchestrator events_
-(`INJECTED_ORIGINS`, `model/conversation.ts`)). The two
+(a fork's request), _Sent by DevHub: orchestrator events_, _Sent by
+DevHub: the delivery leaders' summaries_ or _Sent from the browser: comments
+on the page_ (the browser's comments drawer, `docs/browser.md`, "Comments on
+a page") (`INJECTED_ORIGINS`, `model/conversation.ts`)). The two
 are one control: the top right corner of the Agent's own column (a terminal
 is its own column), the same distance in, and the same size whichever it
 says. It starts a GUI Agent from the same profile resuming the
@@ -2038,11 +2071,37 @@ Workspace's folder written last, taken only while an OpenCode runs in the
 Agent's pane: OpenCode keeps no record of which session a running TUI shows.
 With two OpenCode terminals in one folder, the one written to last is taken.
 
-- **Which folder.** The Workspace's own: its root, on its machine. A sibling
-  worktree of the same repository is not included, because a session is its
-  checkout's work, on that checkout's branch, and Claude goes on with a
-  session only in the directory it ran in. Codex is asked with that `cwd`;
-  Claude's listing is that directory's `projects/` folder.
+- **Which folder.** The Workspace's own, on its machine, and every other
+  worktree of its repository (`git worktree list`), including the ones
+  removed since: a session that ran in a folder under DevHub's worktree
+  prefix beside the clone (`<repo>_…`) is that worktree's. Claude's
+  listing reads each checkout's `projects/` folder and every one under that
+  prefix; Codex is asked with every checkout's `cwd`, and its newest
+  threads are looked through for the prefix. A folder git says is in no
+  repository (`not a git repository`) lists its own sessions only. Any
+  other failure of git there (no git on the machine, a refusal, a timeout)
+  refuses the listing with git's reason, in the sheet's note, in `devhub
+  --tell sessions` and on the log (`[sessions]`), rather than listing this
+  folder's sessions alone as if there were no other worktrees.
+- **Another worktree's session** says which, after its time: `topic
+  (worktree widget_topic)`, or `old (worktree widget_old, removed — made
+  again)`. A session is its checkout's work, on that checkout's branch, so
+  taking one goes on with it *there*, never in the Workspace the list was
+  asked for (`sessionWorktree.ts`): that worktree's Workspace is opened (or
+  focused) and a new Agent of the profile starts on the session in it. A
+  removed worktree is made again on the branch the session was on (local,
+  or a remote's checked out as a local branch tracking it), at the folder
+  it ran in when that path is free, which is where Claude looks for the
+  session; otherwise at DevHub's usual name for the branch's worktree, or
+  in the worktree that branch is checked out in already. Claude keeps a
+  session under the directory it ran in and resumes only what is under the
+  one it is started in, so when the folder differs the session's file is
+  copied under the new one's name (the original is left). A branch that is
+  gone everywhere, or a session that recorded none, is refused with that
+  reason and nothing is started. `/resume` inside a GUI Agent does the
+  same: the other worktree's session goes on in a new Agent there, and this
+  one is left as it is. Assign Issue's agent step and the workspace
+  picker's Command gesture list the folder's own sessions only.
 - **Typing** narrows the rows by title (and by profile and branch), the New
   rows too. The highlighted session is previewed beside the list, as
   `/resume` previews it.
@@ -2071,7 +2130,8 @@ With two OpenCode terminals in one folder, the one written to last is taken.
   not the branch: `../<repo>_128` for Issue #128 whichever branch it holds
   (`feature/128-wip`, or the name it is renamed to later), and for a pull
   request the Issue its branch names (`feature/128-…` → `../<repo>_128`, the
-  same rule the Sidebar links a Workspace to its Issue by), or the pull
+  same rule the Sidebar links a Workspace to its Issue by; a tracker's,
+  `feature/acme/tracker#128-…` → `../<repo>_acme-tracker-128`), or the pull
   request's own number when the branch names none. A branch already checked
   out is found by git's record of which worktree holds it, whatever that
   folder is called — the `../<repo>_feature_128-wip` folders earlier versions
@@ -2605,9 +2665,8 @@ machine: its parent grants, each with the repositories and folders it also
 covers stepped in under it, then the repositories and folders no parent
 covers; then that machine's MCP servers, each with its identity (the package
 spec, pinned or not, and the version and hash it was trusted at; or the
-program's path and hash; the URL), the name and file it was trusted under;
-then any approvals of a whole configuration still waiting to become
-per-server grants. The inspector shows the selected one exactly, with what
+program's path and hash; the URL), the name and file it was trusted under.
+The inspector shows the selected one exactly, with what
 covers it. A filter narrows the list by anything shown. `+` adds a parent
 grant without an Agent asking: a machine (this Mac, or an SSH host with an
 open Workspace), and a folder on it, chosen by typing its path or browsing its
@@ -2617,29 +2676,17 @@ keeps running, and the next open of an Agent's host it covered asks again.
 Everything is reachable from the keyboard: the list is one tab stop moved
 with the arrows, the folders are buttons.
 
-**From the grants of before.** Both earlier versions of `folder-trust.json`
-are read and migrated once, when DevHub loads the file, and written back as
-version 3 without losing any grant:
-
-- Version 1 kept one grant per machine and folder: every folder is kept as
-  exactly that folder, marked as from version 1. Which of them is a
-  repository's root can only be told by asking git on that machine, and an
-  SSH host can be offline at launch, so it is settled the first time an Agent
-  opens in that folder: a marked folder that is the top of a repository's
-  main worktree becomes that repository's grant (covering its worktrees from
-  then on); any other (a subfolder, a linked worktree's top, a folder in no
-  repository) stays a grant of exactly that folder and loses the mark.
-- Version 1's and version 2's approvals of a folder's whole MCP and hook
-  configuration (a hash of the texts of its `.mcp.json`, `.cursor/mcp.json`,
-  `.codex/config.toml` and `opencode.json(c)` files) are kept as they were
-  until the first time an Agent starts in that folder with the files as
-  approved; then they become one grant per server of every one of those
-  files there (whichever CLI reads it), at the identity each resolves to
-  then, with the approval's time. One whose files have changed since stays
-  in Settings until revoked, and approves nothing: its servers are asked
-  about, one by one.
-
-Grants from version 1 show no time: it was not recorded.
+**From the grants of before.** What the earlier versions of
+`folder-trust.json` remembered is not honored any more. A version-1 grant of
+a folder (kept, settled or not, as a folder "granted before"), and an
+approval of a folder's whole MCP and hook configuration from version 1 or 2
+(kept unexpanded in version 3 as `legacyConfigs`), are dropped when DevHub
+loads the file, each with a `[devhub] folder trust:` line naming its folder
+and machine, and the file is written back as version 3 without them. That
+folder, and its servers, are asked about again at the next open of an Agent
+there: dropping a grant only ever asks more. The repository, folder, parent
+and server grants of versions 2 and 3 are kept as they are; one showing no
+time is from before DevHub recorded when.
 
 ## Permissions follow your Claude settings
 

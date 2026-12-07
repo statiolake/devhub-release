@@ -7,11 +7,13 @@
  *
  * - **Nothing outside can observe it.** A run accepted and not started is
  *   `working(task)` exactly as a started one is, so a task reads and behaves
- *   the same whether its run waited for a slot or not. Nothing here is kept:
+ *   the same whether its run waited for a slot or not — but for the
+ *   screen's Queued mark beside its state (`queued`). Nothing here is kept:
  *   a restart forgets the accepted runs, and the loop's next pass does again
  *   what is missing.
  * - **The limit counts tasks**: those with an agent at work (`busy`), plus
- *   those with a run started and not finished. A task already counted
+ *   those with a run started and not finished — never one that waits on a
+ *   usage limit's reset (`waits`). A task already counted
  *   starts its next run at once; a pinned task starts past the limit, and
  *   counts.
  * - **In the plan order**: the waiting runs start by their task's place
@@ -35,16 +37,21 @@ import { Handovers, type HandoverPorts, type WriteAt } from "./handover.js";
 /** A start or resume of the task's agent, or words sent into its open one. */
 export type MemberRunKind = "start" | "send";
 
-/** The task's words a run carries to its member. */
-export type MemberRunField = "instruction" | "events" | "nag";
+/** The task's words a run carries to its member (`resume`: after a usage limit reset). */
+export type MemberRunField = "instruction" | "events" | "nag" | "resume";
 
 export interface MemberRunPorts extends HandoverPorts {
-	/** Whether a task is open: a run of one done or gone never starts. */
+	/** Whether a task is open: a run of one done, gone or being closed never starts. */
 	readonly open: (task: number) => boolean;
 	/** The limit now (`max_running`, at most 2 unless full). */
 	readonly limit: () => number;
 	/** The open tasks an agent of which is at work now. */
 	readonly busy: () => ReadonlySet<number>;
+	/**
+	 * Whether a task waits on a usage limit's reset (`Task.usageWait`): it
+	 * holds no slot, whatever of it is busy, started or handed over.
+	 */
+	readonly waits: (task: number) => boolean;
 	/** Whether a task is pinned: its runs start past the limit. */
 	readonly pinned: (task: number) => boolean;
 	/** The task's place in the plan order (lower: first). */
@@ -147,7 +154,7 @@ export class MemberRuns {
 	 * Whether `task`'s member is about to run by DevHub: a run accepted or
 	 * running, or words handed over and not seen yet — but a nag not
 	 * started, which is dropped when its turn comes if the member reported
-	 * meanwhile (its draft shown).
+	 * meanwhile (its draft written).
 	 */
 	coming(task: number): boolean {
 		return (
@@ -162,12 +169,33 @@ export class MemberRuns {
 		return this.#runs.some((one) => one.task === task) || this.handedOver(task);
 	}
 
-	/** The tasks counted against the limit now. */
+	/**
+	 * Whether `task` is held for a slot now: a run of it accepted and not
+	 * started, and nothing of it running — no agent of it at work, no run
+	 * started, no words handed over. Read off the same facts as the count
+	 * (`#counted`), for the screen alone (`TaskWire.queued`): the task is
+	 * 処理中 all the same, and is handled as one.
+	 */
+	queued(task: number): boolean {
+		if (!this.#runs.some((one) => one.task === task && !one.started))
+			return false;
+		if (this.#runs.some((one) => one.task === task && one.started))
+			return false;
+		return !this.handedOver(task) && !this.ports.busy().has(task);
+	}
+
+	/**
+	 * The tasks counted against the limit now. A task that waits on a usage
+	 * limit's reset is never one: its member stopped at the limit and holds
+	 * no slot (the one rule, docs/orchestrator.md "Usage limits").
+	 */
 	#counted(): Set<number> {
 		const counted = new Set(this.ports.busy());
 		for (const one of this.#runs)
 			if (one.started && !one.pastLimit) counted.add(one.task);
 		for (const task of this.#handed.tasks()) counted.add(task);
+		for (const task of counted)
+			if (this.ports.waits(task)) counted.delete(task);
 		return counted;
 	}
 
@@ -216,7 +244,7 @@ export class MemberRuns {
 			if (!this.ports.open(run.task)) {
 				this.#runs.splice(this.#runs.indexOf(run), 1);
 				this.ports.log?.(
-					`[run.start] %${String(run.task)}: ${run.label} dropped: the task is done`,
+					`[run.start] %${String(run.task)}: ${run.label} dropped: the task is done or being closed`,
 				);
 				continue;
 			}

@@ -8,12 +8,8 @@
  * effect while a broken one is on disk — with the diagnostic kept, so "still
  * running on the old config" is a state the app can show rather than a silence.
  *
- * There is one file. DevHub reads it and DevHub writes it. It was two for a
- * while — a shared `settings.toml` symlinked out of a dotfiles repository and
- * never written here, plus a `settings.local.toml` that held what was only
- * true of this machine — but the dotfiles side generates the file now, so the
- * two layers were two answers to one question. `settingsMigration.ts` folds
- * the old local file in, once.
+ * There is one file. DevHub reads it and DevHub writes it, and reads it as
+ * the current shape: no older file name or shape is folded in or re-read.
  *
  * A save keeps the document the person wrote: `tomlDocument.ts` rewrites only
  * the spans whose values actually changed, so comments, grouping, key order and
@@ -22,7 +18,7 @@
 
 import { createHash } from "node:crypto";
 import { injectedTextProblem } from "./injectedTexts.js";
-import { constants } from "node:fs";
+import { constants, existsSync } from "node:fs";
 import {
   chmod,
   mkdir,
@@ -39,7 +35,6 @@ import {
   ACTION_TRIGGERS,
   BUILT_IN_ACTIONS,
   isSmartButtonTrigger,
-  triggerOf,
   type AgentActionTrigger,
 } from "./agentActions.js";
 import {
@@ -105,10 +100,6 @@ import {
   MAX_TERMINAL_FONT_SIZE,
   MIN_TERMINAL_FONT_SIZE,
 } from "./terminalZoom.js";
-import {
-  migrateLocalSettings,
-  type MigrationOutcome,
-} from "./settingsMigration.js";
 import { isHexColor } from "./themes/color.js";
 import {
   DEFAULT_VOICE_MODEL,
@@ -141,42 +132,45 @@ import {
 /**
  * The shape this build writes.
  *
- * 2 says the shortcut buttons send without a review sheet. A file still saying
- * 1 is read with the old default in mind — see `withoutTheOldConfirmDefault` —
- * and comes back as 2, so the answer is migrated once rather than argued with
- * on every load.
- *
- * 3 says a profile's `presentation` is an override of `[agents]
- * default_presentation`. A file older than that wrote `presentation = "tui"`
- * on every profile because it was the only default there was, and that copy is
- * dropped once — see `withoutTheOldPresentationDefault`.
- *
- * 4 was a migration of `[appearance] terminal_theme`, a key since retired
- * with the VS Code themes (`[appearance] theme` and `[themes.*]` replace it,
- * `model/themes/theme.ts`); a file of any readable version loads the same.
+ * A file of any readable version is read as this shape: what it says is what
+ * it means. Nothing is re-read the way an older build would have read it.
  */
 export const CONFIG_SCHEMA_VERSION = 4;
 
-/** The oldest file shape this build knows how to read. */
+/** The oldest version number a file may carry; read as the current shape. */
 const OLDEST_READABLE_VERSION = 1;
 
 export const CONFIG_FILE_NAME = "settings.toml";
-/** The name of the per-machine file the settings were split across, once. */
-export const LOCAL_CONFIG_FILE_NAME = "settings.local.toml";
-/** The single file DevHub kept before that split. */
-export const LEGACY_CONFIG_FILE_NAME = "config.toml";
 
 /**
- * The file the configuration is in, and the two it can arrive from.
- *
- * `file` is the one DevHub reads and writes. `local` is the per-machine half
- * of the old two-file arrangement and `legacy` the pre-split `config.toml`;
- * `load` folds each into `file` once and then never looks at them again.
+ * Settings files by names DevHub no longer reads, and what each was: not
+ * read, and said where found (`retiredConfigFiles`), so a file left behind
+ * is not quietly ignored. The same rule as the settings tree's
+ * `RETIRED_LAYER_FILES`.
  */
+export const RETIRED_CONFIG_FILES: Readonly<Record<string, string>> = {
+  "config.toml": "the one settings file of a DevHub from before settings.toml",
+  "settings.local.toml":
+    "the per-machine half the settings were once split into",
+};
+
+/** What is said of a settings file found by its retired name `name`. */
+export function retiredConfigFileText(name: string): string {
+  const what = RETIRED_CONFIG_FILES[name];
+  if (what === undefined) throw new Error(`${name} is not a retired file name`);
+  return `not read: ${what}. DevHub reads ${CONFIG_FILE_NAME} alone; move what you still want into it, and delete this file`;
+}
+
+/** The retired settings files (`RETIRED_CONFIG_FILES`) in `directory`, by path. */
+export function retiredConfigFiles(directory: string): string[] {
+  return Object.keys(RETIRED_CONFIG_FILES)
+    .map((name) => join(directory, name))
+    .filter((path) => existsSync(path));
+}
+
+/** The file the configuration is in: the one DevHub reads and writes. */
 export interface ConfigPaths {
   readonly file: string;
-  readonly local?: string;
-  readonly legacy?: string;
   /** The settings tree's person layer beside `file` (`USER_SETTINGS`). */
   readonly editorSettings?: string;
 }
@@ -205,8 +199,6 @@ export function defaultConfigPaths(
   const directory = currentProfile(home, environment).configDirectory;
   return {
     file: join(directory, CONFIG_FILE_NAME),
-    local: join(directory, LOCAL_CONFIG_FILE_NAME),
-    legacy: join(directory, LEGACY_CONFIG_FILE_NAME),
     editorSettings: join(directory, USER_SETTINGS),
   };
 }
@@ -464,7 +456,11 @@ export function profilePresentation(
 
 export interface GeneralConfig {
   readonly import_login_environment: boolean;
-  /** Notify (OS notification, in-app toast) when an Agent finishes or needs the person. */
+  /**
+   * Notify (an OS notification) when an Agent of the person's finishes or
+   * needs them, and when an escalation reaches them
+   * (`main/shell/agentNotifications.ts`, `escalationNotifications.ts`).
+   */
   readonly notify_on_idle: boolean;
   /** Play a sound with that notification. */
   readonly notify_sound: boolean;
@@ -2077,6 +2073,12 @@ function validateThemes(themes: readonly CustomThemeConfig[]): void {
 function validateKeybindings(keybindings: KeybindingsSpec): void {
   const problem = checkKeybindings(keybindings)[0];
   if (!problem) return;
+  if (problem.hint !== undefined)
+    throw new ConfigError({
+      code: "unknown_command",
+      path: problem.path,
+      hint: problem.hint,
+    });
   fail(
     problem.code === "unknown_command"
       ? "unknown_command"
@@ -2479,6 +2481,14 @@ export function validateConfig(
         fail("invalid_orchestrator_purpose", path);
     }
   }
+  // Each plan_first id names one of the profiles, as a purpose's does.
+  for (const id of config.orchestrator.plan_first)
+    if (!config.agentProfiles.some((profile) => profile.id === id))
+      throw new ConfigError({
+        code: "invalid_orchestrator",
+        path: "orchestrator.plan_first",
+        hint: `names ${JSON.stringify(id)}, which is no agent profile: each entry is an [[agent_profiles]] id`,
+      });
   for (const [name, text] of Object.entries(config.orchestrator.texts)) {
     const problem = injectedTextProblem(name, text);
     if (problem !== undefined)
@@ -2708,84 +2718,11 @@ function agentActionsToTable(
   return table;
 }
 
-/**
- * The one-time migration of `confirm_before_send` on the shortcut buttons.
- *
- * Every file DevHub has ever written says `confirm_before_send = true` for
- * every action, because that is what the default used to be and DevHub writes
- * the whole table. So doing nothing would leave the sheet in front of the
- * shortcut buttons for everybody who has ever opened Settings, and a "new
- * default" nobody gets is not a default.
- *
- * The rule is narrow, and it is about what a stored `true` can honestly be
- * taken to mean. On a **built-in** action whose wording is still exactly the
- * wording DevHub ships, `true` is a copy of the old default rather than
- * somebody's answer — nobody who never touched the action chose it, because
- * there was nothing else to choose. That one is migrated. An action somebody
- * wrote, and a built-in whose display name or template they have edited, are
- * theirs: the file is answered, and `true` stays `true`.
- *
- * It happens once because the file comes back as the current version, and a
- * file that already says so is taken at its word — which is what makes the
- * Settings toggle mean something again afterwards. A person who wants the
- * sheet back ticks it, and the save that follows writes the current version
- * beside it.
- */
-function withoutTheOldConfirmDefault(
-  actions: readonly ConfiguredAgentAction[],
-  fileVersion: number,
-): ConfiguredAgentAction[] {
-  if (fileVersion >= 2) return [...actions];
-  return actions.map((action) => {
-    const shipped = BUILT_IN_ACTIONS.find(
-      (one) => one.id === action.id && one.trigger === action.trigger,
-    );
-    const untouched =
-      shipped !== undefined &&
-      shipped.confirmBeforeSend === false &&
-      action.confirm_before_send &&
-      action.display_name === shipped.displayName &&
-      action.template === shipped.template;
-    return untouched
-      ? { ...action, confirm_before_send: shipped.confirmBeforeSend }
-      : action;
-  });
-}
-
-/**
- * The one-time migration of a profile's `presentation`.
- *
- * Before `[agents] default_presentation` (version 3), every file DevHub wrote
- * said `presentation = "tui"` on every profile, because that was the only
- * default there was. Read as an override, that copy would pin every existing
- * profile to a terminal and make the new default mean nothing to anybody who
- * had ever saved Settings. So in an older file `"tui"` is taken for what it
- * was — the default — and `"gui"`, which somebody chose, stays theirs.
- */
-function withoutTheOldPresentationDefault(
-  profiles: readonly ConfiguredAgentProfile[],
-  fileVersion: number,
-): ConfiguredAgentProfile[] {
-  if (fileVersion >= 3) return [...profiles];
-  return profiles.map((profile) =>
-    profile.presentation === "tui"
-      ? { ...profile, presentation: undefined }
-      : profile,
-  );
-}
-
 function agentActionsFromValue(
   value: unknown,
   defaults: readonly ConfiguredAgentAction[],
 ): ConfiguredAgentAction[] {
   if (value === undefined) return [...defaults];
-  // A file written before this shape existed. Every entry names its own id, and
-  // the id is what says which action it was — so the trigger is recovered the
-  // way it used to be inferred, and the built-ins the array had dropped come
-  // back because the built-ins are no longer the array's to drop.
-  if (Array.isArray(value)) {
-    return overlay(defaults, value.map(legacyAgentAction));
-  }
   const table = requireTable(value, "agent_actions");
   checkKeys(table, [...ACTION_TRIGGERS], "agent_actions");
   const written: ConfiguredAgentAction[] = [];
@@ -2851,41 +2788,6 @@ function overlay(
       // unequal to itself across a save.
       .map((entry, position) => ({ ...entry.action, order: position })),
   );
-}
-
-/** One entry of the old `[[agent_actions]]` array. */
-function legacyAgentAction(
-  value: unknown,
-  index: number,
-): ConfiguredAgentAction {
-  const prefix = `agent_actions[${String(index)}]`;
-  const table = requireTable(value, prefix);
-  checkKeys(
-    table,
-    ["id", "display_name", "template", "confirm_before_send"],
-    prefix,
-  );
-  const id = optionalString(table, "id", prefix, "");
-  const shipped = BUILT_IN_ACTIONS.find((one) => one.id === id);
-  const trigger = triggerOf(id);
-  return {
-    trigger,
-    id,
-    display_name: optionalString(table, "display_name", prefix, ""),
-    template: optionalString(table, "template", prefix, ""),
-    confirm_before_send: optionalBoolean(
-      table,
-      "confirm_before_send",
-      prefix,
-      shipped?.confirmBeforeSend ?? true,
-    ),
-    button: isSmartButtonTrigger(trigger),
-    enabled: true,
-    // After whatever DevHub ships under the same trigger, in the array's own
-    // order. The old shape had no way to say where an action sat, so the only
-    // honest answer is "where it was written".
-    order: BUILT_IN_ACTIONS.length + index,
-  };
 }
 
 function agentActionFromTable(
@@ -3052,16 +2954,7 @@ function agentProfileFromTable(
   };
 }
 
-/**
- * What the file literally says, before any of it means anything.
- *
- * Kept apart from `interpretConfig` because the one-time migration has to fold
- * the old per-machine file in at exactly this point: after the TOML is
- * understood, before the defaults are filled in. Fold later — once each side
- * is a finished `Config` — and a default the local file never wrote is
- * indistinguishable from a value it did, so it beats the real one beside it.
- * See `settingsMigration.ts`.
- */
+/** What the file literally says, before any of it means anything. */
 export function parseConfigText(input: string): Record<string, unknown> {
   try {
     return parseTomlValue(input);
@@ -3092,10 +2985,9 @@ export function interpretConfig(document: unknown): Config {
   checkKeys(table, TOP_LEVEL_KEYS, "");
 
   const defaults = defaultConfig();
-  // What the file says it is, which is not what it comes back as: a shape this
-  // build still reads is read and then written forward, so the migration below
-  // happens once instead of on every load. A shape it does not know is refused
-  // here rather than half-understood.
+  // What the file says it is, which is not what it comes back as: it is read
+  // as the current shape and written forward as the current version. A
+  // version this build does not know is refused rather than half-understood.
   const fileVersion = optionalNumber(table, "version", "", 0);
   if (
     fileVersion < OLDEST_READABLE_VERSION ||
@@ -3553,6 +3445,12 @@ export function interpretConfig(document: unknown): Config {
         const guide = orchestratorText("worker_guide");
         return guide === undefined || guide.trim() === "" ? undefined : guide;
       })(),
+      plan_first: optionalStringArray(
+        orchestratorTable,
+        "plan_first",
+        "orchestrator",
+        [],
+      ).map((one) => one.trim()),
       texts: (() => {
         const table = requireTable(
           orchestratorTable["texts"] ?? {},
@@ -3661,12 +3559,6 @@ export function interpretConfig(document: unknown): Config {
                       path: at,
                       hint: 'approval = "<step>" names the step the person lets the task proceed to (a proceed escalation) before it may enter this state: a non-empty string, never on the primary_entry_point or a drop state',
                     });
-                  if (path.endsWith(".done_allowed"))
-                    throw new ConfigError({
-                      code: "invalid_type",
-                      path: at,
-                      hint: "done_allowed = true lets task done declare the work done in this state; it takes only true",
-                    });
                   return fail("invalid_type", at);
                 },
               ),
@@ -3765,17 +3657,14 @@ export function interpretConfig(document: unknown): Config {
     agentProfiles:
       rawProfiles === undefined
         ? defaults.agentProfiles
-        : withoutTheOldPresentationDefault(
-            rawProfiles.map(agentProfileFromTable),
-            fileVersion,
-          ),
+        : rawProfiles.map(agentProfileFromTable),
     // The file's word over the actions DevHub ships, rather than in place of
     // them. See `agentActionsFromValue` for why that is the difference between
     // a configuration that keeps working when DevHub adds an action and one
     // that silently loses it.
-    agentActions: withoutTheOldConfirmDefault(
-      agentActionsFromValue(table["agent_actions"], defaults.agentActions),
-      fileVersion,
+    agentActions: agentActionsFromValue(
+      table["agent_actions"],
+      defaults.agentActions,
     ),
   };
 
@@ -4034,19 +3923,10 @@ function ioError(error: unknown): ConfigError {
   return new ConfigError({ code: "io" });
 }
 
-function isNotFound(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    "code" in error &&
-    (error as { code: unknown }).code === "ENOENT"
-  );
-}
-
 /**
  * The one owner of DevHub's settings file in this process.
  *
- * `load` adopts it, folding in an old `config.toml` or `settings.local.toml`
- * first if either is still there; `reload` adopts a newer one, or keeps the
+ * `load` adopts it; `reload` adopts a newer one, or keeps the
  * last good config and records the diagnostic; `save` writes it atomically and
  * only over the revision it was given, so an edit made underneath an open
  * Settings window is a refusal rather than a silent overwrite.
@@ -4077,8 +3957,6 @@ export type ConfigScopeKey =
 export class ConfigStore {
   private active: LoadedConfig | undefined;
   private diagnostic: ConfigDiagnostic | undefined;
-  /** What the last `load` folded in, for the caller that says so in the log. */
-  private migration: MigrationOutcome = { kind: "nothing-to-migrate" };
 
   constructor(readonly paths: ConfigPaths) {}
 
@@ -4098,8 +3976,6 @@ export class ConfigStore {
   }
 
   private async loadOnce(): Promise<LoadedConfig> {
-    await this.adoptLegacyFile();
-    this.migration = await this.adoptLocalFile();
     let text: string;
     try {
       text = await this.read();
@@ -4122,11 +3998,6 @@ export class ConfigStore {
     this.active = loaded;
     this.diagnostic = undefined;
     return loaded;
-  }
-
-  /** What the last `load` folded in. `load` is the only thing that sets it. */
-  lastMigration(): MigrationOutcome {
-    return this.migration;
   }
 
   async reload(): Promise<ReloadOutcome> {
@@ -4235,55 +4106,6 @@ export class ConfigStore {
       config: interpretConfig(document),
       revision: contentRevision(text),
     };
-  }
-
-  /**
-   * Take the pre-split `config.toml` over, if the settings file is not there.
-   *
-   * A rename rather than a copy, and only when there is nothing to overwrite:
-   * either the old file is the settings now or it is gone, so there is never a
-   * moment where two files both look like the settings and DevHub is quietly
-   * reading one of them.
-   */
-  private async adoptLegacyFile(): Promise<void> {
-    const legacy = this.paths.legacy;
-    if (legacy === undefined) {
-      return;
-    }
-    const present = await stat(this.paths.file).then(
-      () => true,
-      () => false,
-    );
-    if (present) {
-      return;
-    }
-    try {
-      await mkdir(dirname(this.paths.file), { recursive: true });
-      await rename(legacy, this.paths.file);
-    } catch (error) {
-      if (!isNotFound(error)) {
-        throw ioError(error);
-      }
-    }
-  }
-
-  /**
-   * Fold `settings.local.toml` into the settings file, once.
-   *
-   * Nothing is caught: a local file that will not parse, or a settings file
-   * that cannot be written, is a startup failure. Running on a configuration
-   * DevHub just decided to rewrite and could not is the one outcome worth
-   * refusing to reach. See `settingsMigration.ts`.
-   */
-  private async adoptLocalFile(): Promise<MigrationOutcome> {
-    const local = this.paths.local;
-    if (local === undefined) {
-      return { kind: "nothing-to-migrate" };
-    }
-    return await migrateLocalSettings(this.paths.file, local, {
-      parse: parseConfigText,
-      write: (_path, text) => this.atomicWrite(text),
-    });
   }
 
   /**

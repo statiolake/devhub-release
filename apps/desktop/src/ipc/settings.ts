@@ -305,6 +305,8 @@ export interface SettingsConfigWire {
 		readonly initPrompt: string | undefined;
 		/** `worker_guide`: the person's policy for choosing members, in words. */
 		readonly workerGuide: string | undefined;
+		/** `plan_first`: the profiles whose members settle their plan with the leader first. */
+		readonly planFirst: readonly string[];
 		/** `[orchestrator.texts]`: injected texts replaced by name. */
 		readonly texts: Readonly<Record<string, string>>;
 		/** Event type patterns (`github.*`, `!agent.started`). */
@@ -696,6 +698,8 @@ export interface SettingsApi {
 	socketApply(socketName: string): Promise<SettingsSnapshot>;
 	close(): Promise<void>;
 	onChanged(listener: (snapshot: SettingsSnapshot) => void): () => void;
+	/** Main asks the open window to show a section (`openSettingsWindow("Extensions")`). */
+	onShowSection(listener: (section: SettingsSectionWire) => void): () => void;
 	themes(): Promise<SettingsThemesWire>;
 	/** Theme: Preview… in the main window. */
 	previewThemes(): Promise<void>;
@@ -705,9 +709,12 @@ export interface SettingsApi {
 	readonly web: WebSignInApi;
 	/** Trust: the decisions remembered, and revoking them (`ipc/trust.ts`). */
 	readonly trust: TrustSettingsApi;
-	/** Extensions: what is installed, updates, installing a tag (`ipc/extensions.ts`). */
+	/** Extensions: what is installed, installing, allowing and retrying (`ipc/extensions.ts`). */
 	readonly extensions: ExtensionsSettingsApi;
 }
+
+/** A section main can open the window at: in the URL's hash, or `showSection` to one open. */
+export type SettingsSectionWire = "Extensions";
 
 export const SETTINGS_CHANNELS = {
 	getSnapshot: "devhub-settings:get-snapshot",
@@ -721,6 +728,7 @@ export const SETTINGS_CHANNELS = {
 	socketApply: "devhub-settings:socket-apply",
 	close: "devhub-settings:close",
 	changed: "devhub-settings:changed",
+	showSection: "devhub-settings:show-section",
 	themes: "devhub-settings:themes",
 	previewThemes: "devhub-settings:preview-themes",
 } as const;

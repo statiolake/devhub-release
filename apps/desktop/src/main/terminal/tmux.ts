@@ -108,6 +108,7 @@ import {
 	USER_ZDOTDIR_VARIABLE,
 } from "./paneTools.js";
 import { CLIPBOARD_TOOLS, clipboardShimScript } from "./clipboardShims.js";
+import { runtimesLetGo } from "../shell/lifecycle.js";
 
 const PROTOCOL_OPTION = "@devhub-protocol";
 const PROTOCOL_VALUE = "1";
@@ -4377,9 +4378,13 @@ export class TmuxTerminalRuntime {
 			);
 			return sessions.some((session) => session.name === name);
 		} catch (failure: unknown) {
-			console.error(
-				`[devhub] after a failed create, DevHub could not read whether ${name} is there${this.where}: ${failureText(failure)}`,
-			);
+			// A create in flight as the shutdown lets go of the runtimes fails on
+			// that, and so does this look after it (`shell/lifecycle.ts`): it is
+			// the quit's, as `refuse` says a terminal request's. Before that, or
+			// after a shutdown past its deadline, not knowing is a failure.
+			const said = `after a failed create, DevHub could not read whether ${name} is there${this.where}: ${failureText(failure)}`;
+			if (runtimesLetGo()) console.log(`[devhub] quit: ${said}`);
+			else console.error(`[devhub] ${said}`);
 			return undefined;
 		}
 	}

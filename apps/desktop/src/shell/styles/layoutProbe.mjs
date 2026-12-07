@@ -5,6 +5,9 @@
 // each variant's measured element (`[data-measure]`) as one JSON line: its
 // box, each child's (`parts`), and what scrolls inside it (`innerScrollers`). With LAYOUT_SHOT set, each
 // `[data-shot=NAME]` element is also captured to `$LAYOUT_SHOT-NAME.png`.
+// Each `[data-pixels=NAME]` element is captured too, and its painted
+// pixels — the row through its middle and the column through its middle,
+// each pixel `#rrggbb` — printed as one more JSON line (`PIXELS `).
 //
 //   electron layoutProbe.mjs <page.html> <scale>
 import { writeFileSync } from "node:fs";
@@ -81,6 +84,40 @@ app.whenReady().then(async () => {
         });
         writeFileSync(`${shot}-${box.name}.png`, image.toPNG());
       }
+    }
+    const pixelBoxes = await win.webContents.executeJavaScript(`
+      [...document.querySelectorAll("[data-pixels]")].map((el) => {
+        const box = el.getBoundingClientRect();
+        return { name: el.dataset.pixels, x: box.x, y: box.y,
+          width: box.width, height: box.height };
+      })
+    `);
+    const pixels = {};
+    for (const box of pixelBoxes) {
+      const image = await win.webContents.capturePage({
+        x: Math.floor(box.x),
+        y: Math.floor(box.y),
+        width: Math.ceil(box.width),
+        height: Math.ceil(box.height),
+      });
+      const { width, height } = image.getSize();
+      const bitmap = image.toBitmap();
+      // BGRA, row by row.
+      const at = (x, y) => {
+        const i = (y * width + x) * 4;
+        return `#${[bitmap[i + 2], bitmap[i + 1], bitmap[i]]
+          .map((one) => one.toString(16).padStart(2, "0"))
+          .join("")}`;
+      };
+      const middleY = Math.floor(height / 2);
+      const middleX = Math.floor(width / 2);
+      pixels[box.name] = {
+        row: Array.from({ length: width }, (_, x) => at(x, middleY)),
+        column: Array.from({ length: height }, (_, y) => at(middleX, y)),
+      };
+    }
+    if (pixelBoxes.length > 0) {
+      process.stdout.write(`PIXELS ${JSON.stringify(pixels)}\n`);
     }
     process.stdout.write(`LAYOUT ${JSON.stringify(result)}\n`);
     app.exit(0);

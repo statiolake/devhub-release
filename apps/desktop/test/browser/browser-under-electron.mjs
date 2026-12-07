@@ -19,6 +19,11 @@
  *   opener, and the CLI and Playwright share one tab's debugger.
  * - A page's zoom is its Workspace's: A's zoomed site leaves B's at 100 %,
  *   a document starts at it, and a restart keeps it.
+ * - The person's comments on a page: an element picked with Chromium's own
+ *   picker and named in DevHub's isolated world, the page's main world none
+ *   the wiser (no global, no node, no click it heard); its pin over the
+ *   page, detached when the page loses it; and Send delivering one message
+ *   with its picture.
  */
 
 import assert from "node:assert/strict";
@@ -48,7 +53,39 @@ const { AuditLog } = await import(new URL("audit.js", OUT).href);
 const { OFF_MESSAGE } = await import(new URL("control.js", OUT).href);
 const { handlePermissions } = await import(new URL("session.js", OUT).href);
 const { BrowserHost } = await import(new URL("browserHost.js", OUT).href);
+const { BrowserComments } = await import(
+  new URL("browserComments.js", OUT).href
+);
 const { guardIpc } = await import(new URL("../pageIpc.js", OUT).href);
+const { shutdown, resetLifecycleForTests } = await import(
+  new URL("../shell/lifecycle.js", OUT).href
+);
+
+/**
+ * DevHub quitting, as the browser host can tell: the one shutdown under way,
+ * held in `stopping` (`shell/lifecycle.ts`). What it returns is the next
+ * DevHub starting: the shutdown let go of, and a process that is running.
+ */
+function quitting() {
+  let release = () => undefined;
+  const done = shutdown(
+    {
+      stopping: [
+        {
+          name: "the test's quit",
+          run: () => new Promise((resolve) => (release = resolve)),
+        },
+      ],
+      stopped: [],
+    },
+    { deadlineMs: 60_000, log: () => undefined, warn: () => undefined },
+  );
+  return async () => {
+    release();
+    await done;
+    resetLifecycleForTests();
+  };
+}
 
 // Made, and removed once Electron has gone, by run-under-electron.sh.
 const scratch = process.env.DEVHUB_TEST_SCRATCH;
@@ -125,6 +162,9 @@ function site() {
       // What the document was drawn at as its first script ran: a zoom set
       // after the page started would show here as 1.
       "/zoom": `<title>Zoom</title><script>window.firstZoom = devicePixelRatio</script><p>zoom`,
+      // What the page itself can see of DevHub: its globals, every
+      // mutation of its document, every click it hears.
+      "/comments": `<title>Comments</title><body style="margin:0"><button data-testid="save" style="position:absolute;left:100px;top:120px;width:140px;height:40px">Save</button><p id=note style="position:absolute;left:100px;top:260px;margin:0">A note</p><script>window.heard={clicks:0,mutations:0};addEventListener("click",()=>heard.clicks++,true);addEventListener("mousedown",()=>heard.clicks++,true);new MutationObserver((m)=>heard.mutations+=m.length).observe(document,{subtree:true,childList:true,attributes:true,characterData:true});window.globalsAtLoad=0;window.globalsAtLoad=Object.getOwnPropertyNames(window).length</script></body>`,
       "/cursor": `<title>Cursor</title><body style="margin:0;height:3000px"><button onclick="window.pressed=(window.pressed||0)+1" style="position:absolute;left:100px;top:300px;width:120px;height:40px">Go</button><input aria-label="Name" style="position:absolute;left:100px;top:400px;width:200px;height:30px"></body>`,
       // A frame on another site (localhost under 127.0.0.1): a sign-in or SSO frame.
       "/embed": `<title>Embed</title><iframe src="http://localhost:${String(req.headers.host).split(":")[1]}/frame" width=400 height=200></iframe>`,
@@ -1446,6 +1486,262 @@ async function main() {
     shown.dispose();
   });
 
+  await test("comments on a page: picked with Chromium's picker, named in DevHub's world, unseen by the page; pinned, detached when gone, sent as one message with its picture", async () => {
+    const shown = workspaceBrowser(audit, ui);
+    shown.place(ui, { x: 0, y: 0, width: 800, height: 600 }, true);
+    const tab = await shown.openTab(`${base}/comments`);
+    await waitFor("the page loaded", () =>
+      tab.contents.executeJavaScript(
+        "document.readyState === 'complete' && !!window.heard",
+      ),
+    );
+    const delivered = [];
+    const folder = join(scratch, "comment-pictures");
+    const comments = new BrowserComments(
+      {
+        folder,
+        browser: () => shown,
+        existing: () => shown,
+        publish: () => undefined,
+        showChrome: () => undefined,
+        target: () => ({ agentId: "a1", name: "claude 1" }),
+        deliver: (agentId, text, pictures, done) =>
+          delivered.push({ agentId, text, pictures, done }),
+        save: () => undefined,
+      },
+      {},
+    );
+    const pageSees = () =>
+      tab.contents.executeJavaScript(
+        "({ heard: window.heard, globals: Object.getOwnPropertyNames(window).length, at: window.globalsAtLoad, nodes: document.querySelectorAll('*').length })",
+      );
+    // The person points at an element and clicks it.
+    const press = async (x, y) => {
+      tab.contents.sendInputEvent({ type: "mouseMove", x, y });
+      await sleep(50);
+      tab.contents.sendInputEvent({
+        type: "mouseDown",
+        x,
+        y,
+        button: "left",
+        clickCount: 1,
+      });
+      tab.contents.sendInputEvent({
+        type: "mouseUp",
+        x,
+        y,
+        button: "left",
+        clickCount: 1,
+      });
+    };
+    // Not picking, a click is the page's.
+    await press(170, 140);
+    await waitFor(
+      "the page hears a click",
+      async () => (await pageSees()).heard.clicks > 0,
+    );
+    await tab.contents.executeJavaScript("heard.clicks = 0");
+    const before = await pageSees();
+    try {
+      await comments.startPicking("w1");
+      assert.equal(comments.isPicking("w1"), true);
+      await press(170, 140);
+      await waitFor(
+        "the pick became a comment",
+        () => comments.list("w1").length === 1,
+      );
+      const [one] = comments.list("w1");
+      assert.equal(one.selector, '[data-testid="save"]');
+      assert.equal(one.xpath, "/html/body/button");
+      assert.equal(one.tag, "button");
+      assert.equal(one.text, "Save");
+      assert.equal(one.url, `${base}/comments`);
+      assert.deepEqual(
+        [one.box.x, one.box.y, one.box.width, one.box.height],
+        [100, 120, 140, 40],
+      );
+      assert.ok(one.screenshot, "a picture of the element");
+      const bytes = readFileSync(one.screenshot);
+      assert.deepEqual([...bytes.subarray(0, 3)], [0xff, 0xd8, 0xff], "a JPEG");
+      // Still picking: a second element is a second comment.
+      assert.equal(comments.isPicking("w1"), true, "picking goes on");
+      await press(120, 268);
+      await waitFor("the second pick", () => comments.list("w1").length === 2);
+      assert.equal(comments.list("w1")[1].selector, "#note");
+      comments.stopPicking("w1");
+      // The page saw nothing of it: no click, no mutation, no global.
+      const after = await pageSees();
+      assert.deepEqual(after.heard, { clicks: 0, mutations: 0 });
+      assert.equal(after.globals, before.globals, "no new global");
+      assert.equal(after.nodes, before.nodes, "no new node");
+      assert.equal(after.globals, after.at, "the same globals as at load");
+      // A click now is the page's own again.
+      await press(170, 140);
+      await waitFor(
+        "the page hears clicks again",
+        async () => (await pageSees()).heard.clicks > 0,
+      );
+      // Pinned where the elements are, numbered as the list.
+      await comments.locate("w1", shown);
+      assert.deepEqual(
+        shown.pins.current().map((pin) => [pin.n, pin.rect.x, pin.rect.y]),
+        [
+          [1, 100, 120],
+          [2, 100, 260],
+        ],
+      );
+      assert.equal(shown.pins.window()?.webContents.isDestroyed(), false);
+      // The page loses the button: its comment is detached, still listed.
+      await tab.contents.executeJavaScript(
+        "document.querySelector('button').remove()",
+      );
+      await comments.locate("w1", shown);
+      assert.deepEqual(
+        comments.wire("w1").items.map((item) => item.where),
+        ["detached", "here"],
+      );
+      assert.deepEqual(
+        shown.pins.current().map((pin) => pin.n),
+        [2],
+      );
+      // Reloaded: the button is back, and so is its pin.
+      tab.contents.reload();
+      await waitFor(
+        "reloaded",
+        async () =>
+          !tab.contents.isLoading() &&
+          (await tab.contents.executeJavaScript(
+            "!!document.querySelector('button')",
+          )),
+      );
+      await waitFor("found again after the reload", async () => {
+        await comments.locate("w1", shown);
+        return comments.wire("w1").items[0].where === "here";
+      });
+      // Send: one message, the picture with it, the list emptied.
+      comments.edit("w1", one.id, "このボタンの余白を詰めて");
+      comments.send("w1", []);
+      assert.equal(delivered.length, 1);
+      assert.equal(delivered[0].agentId, "a1");
+      assert.match(delivered[0].text, /1\. このボタンの余白を詰めて/u);
+      assert.match(
+        delivered[0].text,
+        /CSS selector: `\[data-testid="save"\]`/u,
+      );
+      assert.match(delivered[0].text, /XPath: `\/html\/body\/button`/u);
+      assert.equal(delivered[0].pictures.length, 2);
+      assert.equal(delivered[0].pictures[0], one.screenshot);
+      assert.equal(comments.list("w1").length, 0);
+      // Esc over the page stops picking (Chromium's own cancel).
+      await comments.startPicking("w1");
+      tab.contents.focus();
+      tab.contents.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
+      tab.contents.sendInputEvent({ type: "keyUp", keyCode: "Escape" });
+      await waitFor("Esc stopped picking", () => !comments.isPicking("w1"));
+    } finally {
+      comments.dispose();
+      shown.unplace(ui);
+      shown.dispose();
+    }
+  });
+
+  await test("an element picked for an extension: one click answers what finds it, picking ends, the page none the wiser, the drawer untouched", async () => {
+    const shown = workspaceBrowser(audit, ui);
+    shown.place(ui, { x: 0, y: 0, width: 800, height: 600 }, true);
+    const tab = await shown.openTab(`${base}/comments`);
+    await waitFor("the page loaded", () =>
+      tab.contents.executeJavaScript(
+        "document.readyState === 'complete' && !!window.heard",
+      ),
+    );
+    const folder = join(scratch, "extension-pick-pictures");
+    // The picker is armed once the browser is shown for it (showChrome).
+    let armed = 0;
+    const comments = new BrowserComments(
+      {
+        folder,
+        browser: () => shown,
+        existing: () => shown,
+        publish: () => undefined,
+        showChrome: () => {
+          armed += 1;
+        },
+        target: () => ({ agentId: "a1", name: "claude 1" }),
+        deliver: () => {
+          throw new Error("nothing is delivered for an extension's pick");
+        },
+        save: () => {
+          throw new Error("nothing is kept for an extension's pick");
+        },
+      },
+      {},
+    );
+    const pageSees = () =>
+      tab.contents.executeJavaScript(
+        "({ heard: window.heard, globals: Object.getOwnPropertyNames(window).length, nodes: document.querySelectorAll('*').length })",
+      );
+    const press = async (x, y) => {
+      tab.contents.sendInputEvent({ type: "mouseMove", x, y });
+      await sleep(50);
+      tab.contents.sendInputEvent({
+        type: "mouseDown",
+        x,
+        y,
+        button: "left",
+        clickCount: 1,
+      });
+      tab.contents.sendInputEvent({
+        type: "mouseUp",
+        x,
+        y,
+        button: "left",
+        clickCount: 1,
+      });
+    };
+    try {
+      await tab.contents.executeJavaScript("heard.clicks = 0");
+      const before = await pageSees();
+      const picked = comments.pickFor("w1", "Review Relay");
+      await waitFor("the picker armed", () => armed === 1);
+      assert.equal(comments.wire("w1").for, "Review Relay");
+      await press(170, 140);
+      assert.deepEqual(await picked, {
+        url: `${base}/comments`,
+        title: await tab.contents.getTitle(),
+        selector: '[data-testid="save"]',
+        xpath: "/html/body/button",
+        tag: "button",
+        text: "Save",
+        box: { x: 100, y: 120, width: 140, height: 40 },
+      });
+      assert.equal(comments.isPicking("w1"), false, "one pick, then off");
+      assert.deepEqual(comments.list("w1"), [], "the drawer has none of it");
+      assert.equal(existsSync(folder), false, "no picture taken");
+      const after = await pageSees();
+      assert.deepEqual(after.heard, { clicks: 0, mutations: 0 });
+      assert.equal(after.globals, before.globals, "no new global");
+      assert.equal(after.nodes, before.nodes, "no new node");
+      // The next click is the page's own.
+      await press(170, 140);
+      await waitFor(
+        "the page hears clicks again",
+        async () => (await pageSees()).heard.clicks > 0,
+      );
+      // Esc over the page: picking ends, and the extension gets nothing.
+      const none = comments.pickFor("w1", "Review Relay");
+      await waitFor("the picker armed again", () => armed === 2);
+      tab.contents.focus();
+      tab.contents.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
+      tab.contents.sendInputEvent({ type: "keyUp", keyCode: "Escape" });
+      assert.equal(await none, undefined);
+      assert.equal(comments.isPicking("w1"), false);
+    } finally {
+      comments.dispose();
+      shown.unplace(ui);
+      shown.dispose();
+    }
+  });
+
   // ------------------------------------------------ what is in the page's place
 
   const RECT = { x: 0, y: 40, width: 800, height: 560 };
@@ -1891,13 +2187,14 @@ async function main() {
     );
 
     // A restart: A's tabs come back at A's zoom, B's at 100 %.
-    app.emit("before-quit");
+    const restart = quitting();
     for (const tab of [
       ...host.browser("wA").tabs(),
       ...host.browser("wB").tabs(),
     ])
       tab.contents.close();
     await sleep(100);
+    await restart();
     const second = hostOn(userData).host;
     const againA = second.browser("wA");
     await waitFor(
@@ -2007,7 +2304,7 @@ async function main() {
     });
     assert.deepEqual(kept.tabs.wB, { urls: [`${base}/b1`], front: -1 });
     // DevHub quits: tabs going with it are not closed by the person.
-    app.emit("before-quit");
+    const restart = quitting();
     for (const tab of [...a.tabs(), ...first.browser("wB").tabs()])
       tab.contents.close();
     await sleep(100);
@@ -2017,6 +2314,7 @@ async function main() {
       "quitting kept them as they were",
     );
 
+    await restart();
     const second = hostOn(userData).host;
     const againA = second.browser("wA");
     await waitFor("A's pages", () =>

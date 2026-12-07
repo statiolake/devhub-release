@@ -3,19 +3,20 @@
 	"nameLong": "DevHub",
 	"applicationName": "devhub",
 	"serverDataFolderName": ".devhub-server",
-	"toolsVersion": "3",
+	"toolsVersion": "4",
 	"toolsDownloadUrls": {
-		"darwin-arm64": "https://github.com/statiolake/devhub/releases/download/tools-3/devhub-tools-3-darwin-arm64.tar.gz",
-		"linux-arm64": "https://github.com/statiolake/devhub/releases/download/tools-3/devhub-tools-3-linux-arm64.tar.gz",
-		"linux-x64": "https://github.com/statiolake/devhub/releases/download/tools-3/devhub-tools-3-linux-x64.tar.gz"
+		"darwin-arm64": "https://github.com/statiolake/devhub/releases/download/tools-4/devhub-tools-4-darwin-arm64.tar.gz",
+		"linux-arm64": "https://github.com/statiolake/devhub/releases/download/tools-4/devhub-tools-4-linux-arm64.tar.gz",
+		"linux-x64": "https://github.com/statiolake/devhub/releases/download/tools-4/devhub-tools-4-linux-x64.tar.gz"
 	},
 	"toolsDownloadSha256": {
-		"darwin-arm64": "54f6ee6e953217dd55a32458c96fd7d1daa4351019d0cf00c503050f52f230c4",
-		"linux-arm64": "c7eb1df567db5627afc34d61d44bf80340bbf1a53c236a1edeed6514a7caaf15",
-		"linux-x64": "4fddb2213dfd3a7f0b3632eb0327e0aa5b163a0c023cf0a2e772f7522252e06a"
+		"darwin-arm64": "58305a2bc9903a9eb31b23cf239c9feb5aba9acc542552c3101d2587dc6b848d",
+		"linux-arm64": "92010d77b02dffaefef97255b40beaaf67cacc1c29c9669bf6213f277b15aa1b",
+		"linux-x64": "be93e1d34a68aed6e2607f9311f6487665442ced54009568636fc20c894bbd75"
 	},
 	"tmuxVersion": "3.7c",
 	"bashVersion": "5.3.20",
+	"opensshVersion": "10.6p2",
 	"rgVersion": "15.2.0",
 	"rgDownloadUrls": {
 		"darwin-arm64": "https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-aarch64-apple-darwin.tar.gz",

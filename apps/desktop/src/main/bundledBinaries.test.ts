@@ -60,6 +60,8 @@ const DEVHUB_CARRIES = [
 	"nodejs",
 	"tmux",
 	"rg",
+	// DevHub's own OpenSSH (`runtime/bundledSsh.ts`): never the PATH's.
+	"ssh",
 	"env",
 	"python",
 	"python3",
@@ -140,6 +142,19 @@ describe("the programs DevHub runs", () => {
 		expect(unjustified).toEqual([]);
 	});
 
+	// SSH Workspaces run DevHub's own OpenSSH, from a path `registry.ts`
+	// gives every `SshRuntime`; an option that fell back to `ssh` would run
+	// whatever the PATH holds (`docs/bundled-binaries.md`).
+	it("has no default ssh to fall back to", () => {
+		const fallbacks = sources.flatMap(({ path, text }) =>
+			text
+				.split("\n")
+				.filter((line) => /(?:\?\?|\|\|)\s*"ssh"/u.test(line))
+				.map((line) => `${path}: ${line.trim()}`),
+		);
+		expect(fallbacks).toEqual([]);
+	});
+
 	it("never looks a program up with /usr/bin/env", () => {
 		const lookups = sources
 			.filter(({ text }) => text.includes("/usr/bin/env"))
@@ -149,7 +164,7 @@ describe("the programs DevHub runs", () => {
 
 	// `env -0` prints the login environment and runs nothing, so `env` alone
 	// is not caught here; `/usr/bin/env` is, above.
-	it("starts no bash, node, tmux or rg by name from a script", () => {
+	it("starts no bash, node, tmux, rg or ssh by name from a script", () => {
 		const carried = DEVHUB_CARRIES.filter((name) => name !== "env").join("|");
 		const started = new RegExp(
 			`(?:^|[\\s;|&({\`'"])(?:exec\\s+|command\\s+)?(?:${carried})\\s+-[A-Za-z0-9]`,

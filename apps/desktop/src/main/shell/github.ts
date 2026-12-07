@@ -12,7 +12,10 @@
 
 import { spawn } from "node:child_process";
 import { activityCounters, COUNTER } from "../diagnostics/counters.js";
-import type { IssueReference } from "../../model/github.js";
+import type {
+	IssueReference,
+	RepositoryReference,
+} from "../../model/github.js";
 import {
 	PROJECT_ITEMS_SELECTION,
 	parseProjectLanes,
@@ -63,6 +66,12 @@ export interface BranchReference {
 	readonly remoteBranch: string;
 	/** The Issue the branch names, by DevHub's convention, when it names one. */
 	readonly issueNumber?: number;
+	/**
+	 * Where that Issue is numbered when the branch names its repository — a
+	 * tracker's (`owner/repo#128`, `issueFromBranch`). Absent: `owner` and
+	 * `repository`, like the pull request.
+	 */
+	readonly issueIn?: RepositoryReference;
 }
 
 /** What GitHub says a branch is about. Either half may be absent. */
@@ -678,16 +687,22 @@ export async function readBranchStatus(
 		reference.headOwner,
 	);
 	const issueNumber = reference.issueNumber;
+	const issueRepository = reference.issueIn ?? reference;
+	const issueRepo = repoPath(issueRepository.owner, issueRepository.repository);
+	const issueWhere = `${issueRepository.owner}/${issueRepository.repository}`;
 	let issue: IssueStatus | undefined;
 	if (issueNumber !== undefined) {
 		const missing = () =>
 			new GitHubUnavailable(
-				`GitHub has no issue ${where}#${String(issueNumber)}.`,
+				`GitHub has no issue ${issueWhere}#${String(issueNumber)}.`,
 				404,
 			);
 		let answer;
 		try {
-			answer = await rest.get(`${repo}/issues/${String(issueNumber)}`, token);
+			answer = await rest.get(
+				`${issueRepo}/issues/${String(issueNumber)}`,
+				token,
+			);
 		} catch (error: unknown) {
 			if (error instanceof GitHubUnavailable && error.status === 404)
 				throw missing();
@@ -711,7 +726,7 @@ export async function readBranchStatus(
 			typeof body.html_url !== "string"
 		)
 			throw missing();
-		const key = `${where}#${String(issueNumber)}`;
+		const key = `${issueWhere}#${String(issueNumber)}`;
 		touchMemo(key, now);
 		const memo = projectsMemo.get(key);
 		const projects =
@@ -721,8 +736,8 @@ export async function readBranchStatus(
 				? memo.projects
 				: await readIssueProjects(
 						{
-							owner: reference.owner,
-							repository: reference.repository,
+							owner: issueRepository.owner,
+							repository: issueRepository.repository,
 							number: issueNumber,
 						},
 						token,

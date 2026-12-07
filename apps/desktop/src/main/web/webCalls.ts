@@ -68,6 +68,7 @@ const CHANNEL_CALLS: Readonly<Record<string, string>> = {
 	routeOrchestratorFork: CHANNELS.routeOrchestratorFork,
 	dropOrchestratorFork: CHANNELS.dropOrchestratorFork,
 	setOrchestratorTaskPinned: CHANNELS.setOrchestratorTaskPinned,
+	runTaskCommand: CHANNELS.runTaskCommand,
 	openOrchestratorFile: CHANNELS.openOrchestratorFile,
 	openLinkedFile: CHANNELS.openLinkedFile,
 	devhubSessionAgent: CHANNELS.devhubSessionAgent,

@@ -65,11 +65,38 @@ import {
   deliveryPurpose,
   pickPurposeProfile,
   purposeProfile,
+  planFirstProfile,
   type Unusable,
 } from "./orchestratorSettings.js";
 import { ORCHESTRATOR_LAUNCH_ID } from "./domain.js";
 
 describe("[orchestrator] settings", () => {
+  it("reads plan_first (the profiles whose members settle their plan first), writes it back, and refuses an id that is no profile", () => {
+    expect(defaultConfig().orchestrator.plan_first).toEqual([]);
+    expect(
+      configDocument(defaultConfig())["orchestrator"] ?? {},
+    ).not.toHaveProperty("plan_first");
+    const read = interpretConfig({ orchestrator: { plan_first: ["claude"] } });
+    expect(read.orchestrator.plan_first).toEqual(["claude"]);
+    expect(planFirstProfile(read.orchestrator, "claude")).toBe(true);
+    expect(planFirstProfile(read.orchestrator, "codex")).toBe(false);
+    expect(configDocument(read)["orchestrator"]).toMatchObject({
+      plan_first: ["claude"],
+    });
+    expect(
+      interpretConfig(configDocument(read)).orchestrator.plan_first,
+    ).toEqual(["claude"]);
+    expect(
+      refusalOf({ orchestrator: { plan_first: ["nope-profile"] } }),
+    ).toMatchObject({
+      code: "invalid_orchestrator",
+      path: "orchestrator.plan_first",
+    });
+    expect(refusalOf({ orchestrator: { plan_first: "claude" } })).toMatchObject(
+      { code: "invalid_type", path: "orchestrator.plan_first" },
+    );
+  });
+
   it("reads [orchestrator.purposes] (one id or a list), writes it back, and refuses an unknown purpose or profile, or a terminal one", () => {
     const gui = { default_presentation: "gui" };
     const read = interpretConfig({

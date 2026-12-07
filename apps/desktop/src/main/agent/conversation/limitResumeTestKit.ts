@@ -40,10 +40,10 @@ export const AGENTS_OFF: { readonly config: Config } = {
 };
 
 /** Records kept in memory, per Agent, as the file would keep them. */
-export function memoryRecords(): AgentRecordStore<LimitResumeRecord> & {
-	readonly records: Map<string, LimitResumeRecord>;
+export function memoryRecords<T = LimitResumeRecord>(): AgentRecordStore<T> & {
+	readonly records: Map<string, T>;
 } {
-	const records = new Map<string, LimitResumeRecord>();
+	const records = new Map<string, T>();
 	return {
 		records,
 		get: (agentId) => records.get(agentId),

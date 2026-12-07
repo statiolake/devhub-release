@@ -121,11 +121,11 @@ function profile(children: string) {
 	return {
 		kind: "codex",
 		command: "/bin/sh",
+		// Options only before `app-server` (`appServerArgs`), which is `$0`
+		// here and handed on to the fake as Codex would be given it.
 		args: [
 			"-c",
-			`( trap '' TERM HUP; exec sleep 300 ) & echo $! >>"$0"; exec /bin/sh "$1"`,
-			children,
-			FAKE_APP_SERVER,
+			`( trap '' TERM HUP; exec sleep 300 ) & echo $! >>'${children}'; exec /bin/sh '${FAKE_APP_SERVER}' "$0"`,
 		],
 		env: new Map<string, string>(),
 	} as const;

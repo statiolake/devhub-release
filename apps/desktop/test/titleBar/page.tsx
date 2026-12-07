@@ -51,7 +51,9 @@ createRoot(document.getElementById("root")!).render(
         sideShown={true}
         sideAvailable={true}
         keepAwake={true}
+        unreadNotifications={3}
         onDispatch={() => undefined}
+        onBellArea={() => undefined}
       />
     </ShellPageProvider>
   </div>,

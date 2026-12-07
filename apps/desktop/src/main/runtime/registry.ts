@@ -98,6 +98,18 @@ export interface RuntimeProfile {
 	readonly rg: ToolDelivery;
 	/** The Node the extension host runs on a host (`Runtime.nodeProgram`), beside `tmux`. */
 	readonly node: ToolDelivery;
+	/**
+	 * The ssh every SSH Workspace runs, on this machine: DevHub's own OpenSSH
+	 * (`bundledSsh.ts`) at the version `product.json` pins, which is what
+	 * `ssh -V` must say before it is trusted with a host (`sshClient.ts`).
+	 * Never one from the PATH.
+	 */
+	readonly ssh: {
+		readonly path: string;
+		readonly version: string;
+		/** The tools release it came in, for the control directory's stamp. */
+		readonly build: string;
+	};
 }
 
 let profile: RuntimeProfile | undefined;
@@ -187,6 +199,9 @@ function machineRuntimeFor(
 				devhub: profile.devhub,
 				rg: profile.rg,
 				node: profile.node,
+				sshPath: profile.ssh.path,
+				sshVersion: profile.ssh.version,
+				sshBuild: profile.ssh.build,
 				// Off with DEVHUB_HOST_HUB=0: one ssh session per command again.
 				hub: process.env["DEVHUB_HOST_HUB"] !== "0",
 			});

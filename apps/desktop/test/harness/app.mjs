@@ -111,15 +111,25 @@ function ask(socket, request, timeoutMs = 20_000) {
 /**
  * Options beyond the port and the log: `scale`, the device scale factor; `env`,
  * variables added to the app's environment; `wrap`, ([file, args]) =>
- * [file, args], what actually runs.
+ * [file, args], what actually runs; `seed`, (userData) => void, writes into
+ * the user-data directory before the app starts.
  */
 export async function startApp(
   paths,
-  { port, size = [1400, 900], logPath, scale = 1, env: extraEnv = {}, wrap },
+  {
+    port,
+    size = [1400, 900],
+    logPath,
+    scale = 1,
+    env: extraEnv = {},
+    wrap,
+    seed,
+  },
 ) {
   const env = { ...environment(paths), ...extraEnv };
   const userData = userDataDir(env);
   mkdirSync(userData, { recursive: true });
+  seed?.(userData);
   const args = [
     appDir,
     "--user-data-dir",
@@ -147,13 +157,47 @@ export async function startApp(
     } catch (error) {
       if (error.code !== "ESRCH") throw error;
     }
-    try {
-      execFileSync(tmux, ["-L", `devhub-${PROFILE}`, "kill-server"], {
-        env,
-        stdio: "ignore",
-      });
-    } catch {
-      // no server
+    // DevHub leaves its tmux server running when it quits (its sessions
+    // outlive it), so the run ends the server itself, and is not over until
+    // the server and every pane's process are gone: a pane's bash writes
+    // ~/.bash_history as it is hung up, and that write must not land in a
+    // directory the caller is removing.
+    const ask = (...args) => {
+      try {
+        return execFileSync(tmux, ["-L", `devhub-${PROFILE}`, ...args], {
+          env,
+          stdio: ["ignore", "pipe", "ignore"],
+        })
+          .toString()
+          .split("\n")
+          .filter((line) => line !== "")
+          .map(Number);
+      } catch {
+        return []; // no server
+      }
+    };
+    const owned = new Set([
+      ...ask("list-sessions", "-F", "#{pid}"),
+      ...ask("list-panes", "-a", "-F", "#{pane_pid}"),
+    ]);
+    ask("kill-server");
+    const alive = (pid) => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch (error) {
+        return error.code === "EPERM";
+      }
+    };
+    const deadline = Date.now() + 10_000;
+    for (;;) {
+      const left = [...owned].filter(alive);
+      if (left.length === 0) break;
+      if (Date.now() > deadline)
+        throw new Error(
+          `the tmux server's processes ${left.join(", ")} outlived its kill-server by 10 s`,
+        );
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
     }
   };
   // The app is its own group; this ends it if we end first (see the script).
@@ -190,6 +234,8 @@ export async function startApp(
     child,
     env,
     socket,
+    /** The app's user-data directory: its logs are in `logs/`. */
+    userData,
     port,
     cliPath: cliBinary(),
     cliEnv: {

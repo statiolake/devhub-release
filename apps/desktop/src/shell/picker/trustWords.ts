@@ -26,7 +26,6 @@ export const FOLDER_REASON: Readonly<Record<TrustFolderReason, string>> = {
     "Inside a repository whose commits do not have it, so only this folder, not the repository.",
   "git-unavailable":
     "DevHub cannot run git on this machine to tell its repository, so only this folder.",
-  "granted-before": "Trusted before trust covered whole repositories.",
 };
 
 export function unitPath(unit: TrustUnitWire): string {

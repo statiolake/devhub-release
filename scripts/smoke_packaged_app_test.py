@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 
 import subprocess
 import sys
@@ -136,7 +137,7 @@ class AppLayout(unittest.TestCase):
 
 	def lay_out(self) -> None:
 		self.write("package.json", '{"main": "out/main/main.js"}')
-		self.write("product.json", '{"commit": "abc"}')
+		self.write("product.json", '{"commit": "abc", "toolsVersion": "4"}')
 		for relative in (
 			"out/main/main.js",
 			"out/vt/ghostty-vt.wasm",
@@ -155,6 +156,9 @@ class AppLayout(unittest.TestCase):
 		self.write("out/tmux/bin/tmux", "#!/bin/sh\n")
 		(self.app / "out/tmux/bin/tmux").chmod(0o755)
 		self.write("out/tmux/terminfo/t/tmux-256color")
+		for program in ("out/openssh/bin/ssh", "out/openssh/libexec/ssh-pkcs11-helper"):
+			self.write(program, "#!/bin/sh\n")
+			(self.app / program).chmod(0o755)
 		sums = []
 		for name in ("darwin-arm64", "linux-x64", "linux-arm64"):
 			binary = self.app / "out" / "cli" / name / "devhub"
@@ -240,6 +244,23 @@ class AppLayout(unittest.TestCase):
 		(self.app / "out/tmux/bin/tmux").unlink()
 		faults = check_app_layout(self.app, "linux-x64")
 		self.assertTrue(any("out/tmux/bin/tmux" in fault for fault in faults))
+
+	def test_names_a_missing_ssh_and_its_helper(self) -> None:
+		self.lay_out()
+		(self.app / "out/openssh/bin/ssh").unlink()
+		(self.app / "out/openssh/libexec/ssh-pkcs11-helper").chmod(0o644)
+		faults = check_app_layout(self.app, "linux-x64")
+		self.assertTrue(any("out/openssh/bin/ssh is missing" in fault for fault in faults))
+		self.assertTrue(any("ssh-pkcs11-helper is missing or not executable" in fault for fault in faults))
+
+	def test_wants_no_ssh_from_a_build_declared_without_one(self) -> None:
+		# toolsVersion 4 landed, tools-4 not yet pinned: tools-3 is bundled.
+		self.lay_out()
+		self.write("product.json", '{"commit": "abc", "toolsVersion": "4", "toolsDownloadVersion": "3"}')
+		faults = check_app_layout(self.app, "linux-x64")
+		self.assertTrue(any("out/openssh is there" in fault for fault in faults))
+		shutil.rmtree(self.app / "out/openssh")
+		self.assertEqual(check_app_layout(self.app, "linux-x64"), [])
 
 	def test_names_a_build_that_states_no_commit(self) -> None:
 		self.lay_out()

@@ -144,20 +144,31 @@ async function onReady(): Promise<void> {
 	// tmux, git and the Agents' host scripts are started by a utility process
 	// from here on, not on main's thread (processHost/client.ts), and so are
 	// the long-lived streams, a remote Agent's journal among them, unless
-	// `DEVHUB_BYTESTREAMS_IN_MAIN=1`. Let go of it last: what shutting down
-	// still runs starts in main again.
+	// `DEVHUB_BYTESTREAMS_IN_MAIN=1`. Let go of it last (below).
 	const processHost = processHostRunner();
 	setChildRunner(processHost);
 	if (process.env["DEVHUB_BYTESTREAMS_IN_MAIN"] !== "1") {
 		setStreamRunner(processHost);
 	}
-	app.once("quit", () => {
+	const letGoOfProcessHost = () => {
 		setChildRunner(undefined);
 		setStreamRunner(undefined);
 		processHost.dispose();
-	});
-
-	await bootstrapShell(userDataPath);
+	};
+	// The shutdown's last step lets go of it. A quit before `bootstrapShell`
+	// has its `before-quit` (DevHub still starting) is Electron's own and runs
+	// no shutdown, and a shutdown past its deadline never reaches that step:
+	// then it is let go of at `quit`. Letting go twice is once
+	// (`processHost/client.ts`, `dispose`).
+	app.once("quit", letGoOfProcessHost);
+	await bootstrapShell(userDataPath, [
+		{
+			// The shutdown's last step (`shell/lifecycle.ts`): what runs after
+			// it, and what it still runs itself, starts in main again.
+			name: "let go of the process host",
+			run: letGoOfProcessHost,
+		},
+	]);
 	// Everything the shell projects is available once its runtimes are. Until
 	// then the page shows "Connecting…" rather than an empty shell that looks
 	// like a state.

@@ -15,7 +15,11 @@ import {
 	rateVerdict,
 	rateWords,
 } from "../../../model/githubBudget.js";
-import { LEADER, spoken } from "../../orchestrator/memberMessages.js";
+import {
+	LEADER,
+	planFirstMessage,
+	spoken,
+} from "../../orchestrator/memberMessages.js";
 import {
 	Confirmations,
 	confirmNotFound,
@@ -26,8 +30,11 @@ import type { SecretStore } from "../../secrets/secretStore.js";
 import type { ExtensionStatusWire } from "../../../ipc/extensions.js";
 import { readFile } from "node:fs/promises";
 import {
+	branchIssueMark,
+	branchNamesIssue,
 	parseGitHubItemUrl,
 	parseGitHubRepositoryUrl,
+	type GitHubItem,
 	type RepositoryReference,
 } from "../../../model/github.js";
 import {
@@ -77,9 +84,10 @@ import { taskStateWords } from "../../../model/taskState.js";
 import {
 	causeWords,
 	permissionRule,
-	TITLE_LIMIT,
 	type EscalationKind,
+	type EventSuppression,
 	type MemberKind,
+	type SuppressibleEvent,
 } from "../../../model/escalations.js";
 import type { DecoyCounts } from "../../../model/decoys.js";
 import {
@@ -88,7 +96,7 @@ import {
 	type DecoyName,
 } from "../../../model/ruleCards.js";
 import { cardKey } from "../../../model/cardTree.js";
-import { waitVerdictWords } from "../../../model/tasks.js";
+import { trackingTitle, waitVerdictWords } from "../../../model/tasks.js";
 import { REQUEST_UPDATED } from "../../../model/devhubEscalation.js";
 import type {
 	PendingRequest,
@@ -109,6 +117,7 @@ import type {
 	WorkspaceRepositoryWire,
 } from "../../../ipc/contract.js";
 import type { UsageReport } from "../../shell/usageLimits.js";
+import type { CheckoutAnswer } from "../../shell/git.js";
 import { usageJson, usageText } from "./usage.js";
 import { tokensJson, tokensText } from "./tokens.js";
 import type {
@@ -164,6 +173,7 @@ import {
 	type AnswerPart,
 	type TellCommand,
 } from "./command.js";
+import { isQuitting } from "../../shell/lifecycle.js";
 
 export interface TellAgent {
 	readonly id: string;
@@ -473,6 +483,11 @@ export interface IssueAssignRequest {
 	readonly managed?: true;
 	/** `--model`: the model over the profile's own (`model/agentModel.ts`). */
 	readonly model?: string;
+	/**
+	 * Said after the action's words in the same first message: a member's
+	 * plan-first notice (`planFirstMessage`), when it has an action.
+	 */
+	readonly appendix?: string;
 }
 
 /**
@@ -627,6 +642,12 @@ export interface TellPorts {
 		folderName?: string,
 	): Promise<string>;
 	/**
+	 * Whether the open Workspace's folder is a clone's main checkout, asked
+	 * of git on the Workspace's own machine now (`readCheckout`): `unknown`,
+	 * with git's reason, when git did not answer.
+	 */
+	checkoutOf(workspaceId: string): Promise<CheckoutAnswer>;
+	/**
 	 * Start an Agent; answers its id once it is running. `model`: over the
 	 * profile's own. `name`: the name it starts with, as a person's — what
 	 * its trust question, asked before it is in the model, calls it.
@@ -665,6 +686,8 @@ export interface TellPorts {
 	orchestratorAgentProfile?(): string | undefined;
 	/** The profile `[orchestrator.purposes]` gives `purpose`, with its fallbacks (`purposeProfile`). */
 	orchestratorPurposeProfile?(purpose: Purpose): string | undefined;
+	/** Whether `[orchestrator] plan_first` names `profile` (`planFirstProfile`). */
+	planFirst?(profile: string): boolean;
 	/** Put a workspace under the orchestrator's management (`AppModel.setWorkspaceManaged`). */
 	manageWorkspace(workspaceId: string): Promise<void>;
 	/** Set (or, with undefined, remove) one of an agent's own pairs. */
@@ -776,7 +799,11 @@ export interface TellPorts {
 		run(
 			agentId: string,
 			command: BrowserCommand,
-			caller: { readonly local: boolean; readonly cwd: string },
+			caller: {
+				readonly local: boolean;
+				readonly cwd: string;
+				readonly gone?: AbortSignal;
+			},
 		): Promise<TellAnswer>;
 	};
 	/**
@@ -871,6 +898,8 @@ export interface TellNewEscalation {
 	readonly kind: MemberKind;
 	/** `--step S`: a proceed's workflow step. */
 	readonly step?: string;
+	/** `--event E --pr URL`: a suppress_event's event and pull request. */
+	readonly suppress?: EventSuppression;
 	readonly options?: readonly string[];
 	/** A member's: held for the leader's screening, by that member. */
 	readonly screeningBy?: string;
@@ -1021,14 +1050,16 @@ export interface TellOrchestratorPorts {
 			readonly expectAt?: number;
 		},
 	): GateWire;
-	/** Why a task as `task new` would make it has no place in the plan. */
+	/**
+	 * Why a task as `task new` would make it (or `task edit --scope` leave
+	 * it) cannot be in the plan: an unordered scope overlap.
+	 */
 	placementProblem(request: {
 		readonly id?: number;
 		readonly title?: string;
 		readonly scope?: readonly string[];
 		readonly after?: readonly NodeRef[];
 		readonly before?: readonly NodeRef[];
-		readonly deadline?: number;
 	}): string | undefined;
 	/** Set every open task's priority, in descending order. */
 	setPriorityOrder(order: readonly number[]): void;
@@ -1093,10 +1124,20 @@ export interface TellOrchestratorPorts {
 			readonly linkLabels?: Readonly<Record<string, string>>;
 			readonly attachments?: readonly AttachmentFile[];
 			readonly agentId?: string;
+			/** `--agent`: the contact named (`OrchestratorService.finishTask`). */
+			readonly contact?: string;
 			readonly raisedBy?: string;
 		},
 	): Promise<
-		| { readonly closed: TaskWire; readonly escalation?: undefined }
+		| {
+				readonly closed: TaskWire;
+				readonly escalation?: undefined;
+				/** Closed unconfirmed in this workflow state (`Project の「name」`), by its `done`. */
+				readonly unconfirmed?: {
+					readonly state: string;
+					readonly done: "self" | "auto";
+				};
+		  }
 		| { readonly escalation: EscalationWire; readonly closed?: undefined }
 	>;
 	enterWorkflow?(id: number, state?: string, project?: string): Promise<string>;
@@ -1315,6 +1356,12 @@ export interface TellCaller {
 	 * is for. The live state wins over it (`TellService.sessionContext`).
 	 */
 	readonly context?: SessionContext;
+	/**
+	 * Aborts when the asking command goes away before its answer
+	 * (interrupted, killed, its connection closed): what waits for it — a
+	 * `browser ask` — is withdrawn.
+	 */
+	readonly gone?: AbortSignal;
 }
 
 /** The verbs that act on an agent: refused to the orchestrator in direct talk. */
@@ -1749,6 +1796,15 @@ export class TellService {
 		command: TellCommand,
 		caller: TellCaller | undefined,
 	): Promise<TellAnswer> {
+		// DevHub quitting (`shell/lifecycle.ts`): a request already on a
+		// connection the control socket's close left open still arrives. What
+		// it would change could not be carried through the shutdown (an Agent
+		// started as the runtimes go, a task changed after the Orchestrator
+		// stopped), so it is refused, saying why; reading is still answered.
+		if (isQuitting() && !isReadOnly(command))
+			throw new Error(
+				"DevHub is quitting: nothing is changed now. Ask again once it is running.",
+			);
 		if (command.verb === "sure") return this.sure(command.id, caller);
 		// A verb the person's alone (its card for the person, a deed, `act`):
 		// never an Agent's — secrets, extensions, DevHub's own debugging.
@@ -2016,6 +2072,7 @@ export class TellService {
 			case "workspace-open":
 				return this.openWorkspace(
 					command.path,
+					command.typed,
 					command.worktree,
 					command.worktreeName,
 					caller,
@@ -2171,10 +2228,6 @@ export class TellService {
 				);
 			case "escalation-edit": {
 				const one = this.escalation(command.id);
-				if (command.agent !== undefined && one.taskId === undefined)
-					throw new Error(
-						`!${String(one.id)} is about no task: it has no contact agent to change.`,
-					);
 				if (command.body !== undefined && command.body.trim() === "")
 					throw new Error("the body is empty.");
 				const edited = this.ports.orchestrator.editEscalation(
@@ -2183,7 +2236,7 @@ export class TellService {
 						...(command.agent === undefined
 							? {}
 							: {
-									agentId: this.boundAgentId(one.taskId!, command.agent),
+									agentId: this.boundAgentId(one.taskId, command.agent),
 								}),
 						...(command.title === undefined ? {} : { title: command.title }),
 						...(command.body === undefined ? {} : { markdown: command.body }),
@@ -2224,7 +2277,7 @@ export class TellService {
 					command.note,
 				);
 				return {
-					message: `Withdrew !${String(withdrawn.id)} 「${withdrawn.title}」 (${withdrawn.taskId === undefined ? "no task" : `%${String(withdrawn.taskId)}`}).`,
+					message: `Withdrew !${String(withdrawn.id)} 「${withdrawn.title}」 (%${String(withdrawn.taskId)}).`,
 					data: withdrawn,
 				};
 			}
@@ -2476,13 +2529,19 @@ export class TellService {
 					...(context?.role === "worker" && this.caller?.agentId !== undefined
 						? { agentId: this.caller.agentId }
 						: {}),
+					...(command.agent === undefined
+						? {}
+						: { contact: this.boundAgentId(command.id, command.agent) }),
 					...(this.caller?.agentId === undefined
 						? {}
 						: { raisedBy: this.caller.agentId }),
 				});
 				if (done.closed !== undefined)
 					return {
-						message: `Closed ${taskLine(done.closed)} at once (an ephemeral or tracking task is not the person's work item): its agents were stopped and its worktrees removed.`,
+						message:
+							done.unconfirmed === undefined
+								? `Closed ${taskLine(done.closed)} at once (an ephemeral or tracking task is not the person's work item): its agents were stopped and its worktrees removed.`
+								: `Closed ${taskLine(done.closed)} at once, with no done escalation: its workflow state (${done.unconfirmed.state}) has done = "${done.unconfirmed.done}", so task done there is not confirmed by the master. Its agents were stopped and its worktrees removed; the decision log and the main leader have it.`,
 						data: done.closed,
 					};
 				return {
@@ -2847,8 +2906,6 @@ export class TellService {
 
 	private board(): TellAnswer {
 		const board = this.ports.orchestrator.board();
-		const untasked = board.untasked ?? [];
-		const open = untasked.filter((one) => one.state === "open");
 		const now = this.clock.now();
 		const section = (
 			title: string,
@@ -2875,16 +2932,6 @@ export class TellService {
 								`    ? !${String(one.id)} 「${one.title}」 asked ${span(now - one.question.at)} ago`,
 						),
 			),
-			// The escalations about no task wait for the person too.
-			...(open.length === 0
-				? []
-				: [
-						`escalations about no task — waiting for the person (${String(open.length)}):`,
-						...open.map(
-							(one) =>
-								`    ? !${String(one.id)} 「${one.title}」 asked ${span(now - one.question.at)} ago`,
-						),
-					]),
 			...section("処理中 in_progress", board.inProgress),
 			...section("待機 waiting", board.waiting),
 			...needsActionLines(board, now),
@@ -2896,7 +2943,6 @@ export class TellService {
 				paused: board.paused,
 				mode: board.mode ?? "off",
 				answer: board.answer,
-				untasked,
 				inProgress: board.inProgress,
 				waiting: board.waiting,
 				needsAction: board.needsAction,
@@ -2913,7 +2959,6 @@ export class TellService {
 			title: command.title,
 			...(command.after === undefined ? {} : { after: command.after }),
 			...(command.before === undefined ? {} : { before: command.before }),
-			...(command.deadline === undefined ? {} : { deadline: command.deadline }),
 			...(command.scope === undefined ? {} : { scope: command.scope }),
 		});
 		if (problem !== undefined)
@@ -3172,8 +3217,8 @@ export class TellService {
 	 * escalation at all — an empty body, no task, an attachment that cannot
 	 * be read, a step that is not its workflow's. It goes to the leader's
 	 * screening turn. A DevHub bug of the leader's (or an outside caller's)
-	 * goes straight to the board, on a task made to track it when no
-	 * `--task` is given.
+	 * goes straight to the board, on a tracking task made for it when no
+	 * `--task` is given (docs/orchestrator.md, "Tracking tasks").
 	 */
 	private async raise(
 		command: Extract<TellCommand, { verb: "escalation-new" }>,
@@ -3222,7 +3267,7 @@ export class TellService {
 		const tracking =
 			task === undefined
 				? this.ports.orchestrator.newTask({
-						title: trackingTitle(command.title),
+						title: trackingTitle(command.title, command.kind === "devhub_bug"),
 						tracking: true,
 					})
 				: undefined;
@@ -3235,6 +3280,14 @@ export class TellService {
 				taskId: on.id,
 				kind: command.kind,
 				...(command.step === undefined ? {} : { step: command.step }),
+				...(command.suppress === undefined
+					? {}
+					: {
+							suppress: {
+								event: command.suppress.event as SuppressibleEvent,
+								subject: command.suppress.pr,
+							},
+						}),
 				origin: member ? "member" : "leader",
 				title: command.title,
 				markdown: command.body,
@@ -3346,9 +3399,15 @@ export class TellService {
 		this.acknowledgeEscalation(one);
 		return {
 			message: [
-				one.taskId === undefined
-					? "task: none"
-					: `task: ${taskLine(this.task(one.taskId))}`,
+				`task: ${(() => {
+					// A closed one may name a task closed since.
+					const task = this.ports.orchestrator
+						.tasks()
+						.find((each) => each.id === one.taskId);
+					return task === undefined
+						? `%${String(one.taskId)} (closed)`
+						: taskLine(task);
+				})()}`,
 				...escalationLines(one),
 			].join("\n"),
 			data: one,
@@ -3426,7 +3485,7 @@ export class TellService {
 					: all
 							.map(
 								(one) =>
-									`!${String(one.id)}  ${one.state}  ${one.taskId === undefined ? "(no task)" : `%${String(one.taskId)}`}  ${one.kind}  ${span(now - (one.answer?.at ?? one.withdrawn?.at ?? one.question.at))}  ${one.title}${one.cause === undefined ? "" : `  (起票のきっかけ: ${causeWords(one.cause)})`}`,
+									`!${String(one.id)}  ${one.state}  %${String(one.taskId)}  ${one.kind}  ${span(now - (one.answer?.at ?? one.withdrawn?.at ?? one.question.at))}  ${one.title}${one.cause === undefined ? "" : `  (起票のきっかけ: ${causeWords(one.cause)})`}`,
 							)
 							.join("\n"),
 			data: { escalations: all },
@@ -3505,16 +3564,9 @@ export class TellService {
 				: this.liveAgents().get(board.orchestratorAgentId);
 		const counts = {
 			answer: board.answer.length,
-			untasked: (board.untasked ?? []).filter((one) => one.state === "open")
-				.length,
 			inProgress: board.inProgress.length,
 			waiting: board.waiting.length,
 		};
-		// The escalations about no task wait for the person beside 回答待ち.
-		const untasked =
-			counts.untasked === 0
-				? ""
-				: ` · タスクのないエスカレーション ${String(counts.untasked)}`;
 		return {
 			message: [
 				agent === undefined
@@ -3522,8 +3574,8 @@ export class TellService {
 					: `orchestrator: ${agent.name} (${agent.id}), ${agent.status}${agent.presentation === "gui" ? "" : ", terminal"}`,
 				// The same counts as `task plan`'s header: the queue book's.
 				board.plan.run === undefined
-					? `tasks: 回答待ち ${String(counts.answer)}, 待機 ${String(counts.waiting)}${untasked}`
-					: `tasks: ${runWords(board.plan.run)} · 回答待ち ${String(counts.answer)} · 待機 ${String(counts.waiting)}${untasked}`,
+					? `tasks: 回答待ち ${String(counts.answer)}, 待機 ${String(counts.waiting)}`
+					: `tasks: ${runWords(board.plan.run)} · 回答待ち ${String(counts.answer)} · 待機 ${String(counts.waiting)}`,
 				modeLine(board.mode ?? "off", board.autoSaving),
 				githubPollingLine(board),
 			].join("\n"),
@@ -3595,9 +3647,11 @@ export class TellService {
 					),
 		);
 		const local = (this.caller?.machine ?? "local") === "local";
+		const gone = this.caller?.gone;
 		return browser.run(agent.id, parsed, {
 			local,
 			cwd: command.cwd ?? "/",
+			...(gone === undefined ? {} : { gone }),
 		});
 	}
 
@@ -4129,6 +4183,7 @@ export class TellService {
 
 	private async openWorkspace(
 		path: string,
+		typed: string | undefined,
 		worktree: string | undefined,
 		worktreeName: string | undefined,
 		caller: TellCaller | undefined,
@@ -4146,10 +4201,18 @@ export class TellService {
 			);
 		worktreeNameProblems(worktreeName, missing);
 		refuseMissing(missing);
-		// The path is a path on the machine the asking `devhub` runs on.
-		const machine = caller?.machine ?? "local";
+		// An open Workspace's id is that Workspace's folder on its own machine
+		// — an SSH Workspace's on its host, where its worktree's git runs —
+		// never a folder of that name where `devhub` was typed. Anything else
+		// is a path on the machine the asking `devhub` runs on.
+		const named =
+			typed === undefined
+				? undefined
+				: this.ports.workspaces().find((each) => each.id === typed);
+		const root = named?.root ?? path;
+		const machine = named?.machine ?? caller?.machine ?? "local";
 		const id = await this.ports.openWorkspace(
-			path,
+			root,
 			machine,
 			worktree,
 			this.callerIsOrchestratorSide() ? "orchestrator" : "person",
@@ -4157,8 +4220,8 @@ export class TellService {
 		);
 		const workspace = this.ports.workspaces().find((each) => each.id === id);
 		return {
-			message: `Workspace ${id} is open at ${workspace?.root ?? path}.`,
-			data: { workspaceId: id, root: workspace?.root ?? path },
+			message: `Workspace ${id} is open at ${workspace?.root ?? root}.`,
+			data: { workspaceId: id, root: workspace?.root ?? root },
 		};
 	}
 
@@ -4548,6 +4611,8 @@ export class TellService {
 	 */
 	private async agentWorkspace(
 		command: Extract<TellCommand, { verb: "agent-new" }>,
+		/** `agentNaming`'s answer: the named Workspace is a clone's main checkout. */
+		mainCheckout: boolean,
 	): Promise<TellWorkspace> {
 		const prepared = this.#prepared?.["workspaceId"];
 		if (typeof prepared === "string") {
@@ -4560,7 +4625,7 @@ export class TellService {
 		}
 		const workspace = this.workspace(command.workspace!);
 		const branch = command.branch;
-		if (branch === undefined || !inMainCheckout(workspace)) return workspace;
+		if (branch === undefined || !mainCheckout) return workspace;
 		const id = await this.ports.openWorkspace(
 			workspace.root,
 			workspace.machine,
@@ -4581,12 +4646,15 @@ export class TellService {
 	 * (docs/orchestrator.md, "Managed agents"): `--name`, and in a clone's
 	 * main checkout the worktree's `--branch` and `--worktree-name` (DevHub
 	 * makes up neither). Anywhere else the two are refused: the Workspace is
-	 * the worktree already.
+	 * the worktree already. Answers whether the named Workspace is a clone's
+	 * main checkout (`mainCheckout`), asked of git only when a flag or the
+	 * orchestrator's side depends on it; a start prepared when it was typed
+	 * is not asked again.
 	 */
-	private agentNaming(
+	private async agentNaming(
 		command: Extract<TellCommand, { verb: "agent-new" }>,
 		missing: string[],
-	): void {
+	): Promise<boolean> {
 		const orchestratorSide = this.startsFromOrchestratorSide();
 		if (orchestratorSide && command.name === undefined)
 			missing.push(
@@ -4601,19 +4669,22 @@ export class TellService {
 					: this.workspace(command.workspace);
 		} catch {
 			// An unknown Workspace is refused where it is opened.
-			return;
+			return false;
 		}
-		if (workspace === undefined) return;
+		if (workspace === undefined) return false;
+		if (typeof this.#prepared?.["workspaceId"] === "string") return false;
 		const given = [
 			command.branch === undefined ? undefined : "--branch",
 			command.worktreeName === undefined ? undefined : "--worktree-name",
 		].filter((one) => one !== undefined);
-		if (!inMainCheckout(workspace)) {
+		if (given.length === 0 && !orchestratorSide) return false;
+		const checkout = await this.mainCheckout(workspace);
+		if (checkout.kind !== "main") {
 			if (given.length > 0)
 				missing.push(
-					`${given.join(" and ")} name${given.length === 1 ? "s" : ""} a worktree of a clone's main checkout, and ${workspace.root} is not one (it is the worktree itself, or no repository): leave ${given.length === 1 ? "it" : "them"} out`,
+					`${given.join(" and ")} name${given.length === 1 ? "s" : ""} a worktree of a clone's main checkout, and ${workspace.root} is not one (${NOT_MAIN_CHECKOUT[checkout.why]}): leave ${given.length === 1 ? "it" : "them"} out`,
 				);
-			return;
+			return false;
 		}
 		if (orchestratorSide) {
 			if (command.branch === undefined)
@@ -4628,6 +4699,30 @@ export class TellService {
 			missing.push(
 				"--branch and --worktree-name go together: the worktree's branch and its folder",
 			);
+		return true;
+	}
+
+	/**
+	 * Is `workspace` a clone's main checkout? The one decision `agent new`'s
+	 * `--branch` and `--worktree-name` rest on, asked of git on the
+	 * Workspace's machine (`TellPorts.checkoutOf`, `readCheckout`). The
+	 * Scratch and the orchestrator's Workspace never are. git that did not
+	 * answer is thrown with its reason, never read as "no repository".
+	 */
+	private async mainCheckout(
+		workspace: TellWorkspace,
+	): Promise<
+		{ readonly kind: "main" } | { readonly kind: "not"; readonly why: NotMain }
+	> {
+		if (workspace.scratch) return { kind: "not", why: "scratch" };
+		if (workspace.orchestrator === true)
+			return { kind: "not", why: "orchestrator" };
+		const answer = await this.ports.checkoutOf(workspace.id);
+		if (answer.kind === "unknown")
+			throw new Error(
+				`DevHub could not tell whether ${workspace.root} (${workspace.machine}) is a clone's main checkout, so nothing was started: ${answer.reason}`,
+			);
+		return answer;
 	}
 
 	/**
@@ -4695,14 +4790,20 @@ export class TellService {
 		// Read again when a held start is carried out: the task's agents now.
 		if (task !== undefined) sameMemberProblem(task, command.name, missing);
 		// From the orchestrator's side a task's Issue is started the one way
-		// that links it and makes its worktree: `issue assign`.
+		// that links it and makes its worktree: `issue assign`. Not a start
+		// whose Workspace was settled before (`prepared`): one typed so was
+		// refused here when typed, so the only one is DevHub's own
+		// 「閉じて開き直す」, in the Workspace its stopped member ran in — the
+		// Issue's worktree, made already.
 		const issue =
-			task === undefined || !this.startsFromOrchestratorSide()
+			task === undefined ||
+			!this.startsFromOrchestratorSide() ||
+			typeof this.#prepared?.["workspaceId"] === "string"
 				? undefined
 				: taskIssue(task);
 		if (issue !== undefined)
 			missing.push(this.useIssueAssign(task!, issue, command));
-		this.agentNaming(command, missing);
+		const mainCheckout = await this.agentNaming(command, missing);
 		this.refuseSecondAgent(
 			(command.meta ?? [])
 				.filter((pair) => pair.key === ISSUE_LINK_KEY)
@@ -4717,7 +4818,7 @@ export class TellService {
 		// checkout: a repository workspace is replaced by a worktree of its own
 		// (made, or the one there already), of the --branch in the folder
 		// --worktree-name the caller gave.
-		const workspace = await this.agentWorkspace(command);
+		const workspace = await this.agentWorkspace(command, mainCheckout);
 		this.refuseAwaitingTrust(workspace, profile!.id, command.name);
 		if (this.background(task))
 			return this.accepted(task!, command, { workspaceId: workspace.id });
@@ -4745,8 +4846,13 @@ export class TellService {
 			await this.tag(agentId, command.meta);
 			return { agentId, bound };
 		});
-		if (command.prompt !== undefined)
-			this.ports.queueText(agentId, this.bySpeaker(command.prompt));
+		// The first message, with a plan-first member's notice after the
+		// leader's words (alone when there are none).
+		const first = joined(
+			command.prompt === undefined ? undefined : this.bySpeaker(command.prompt),
+			this.planFirstNote(profile!.id, task),
+		);
+		if (first !== undefined) this.ports.queueText(agentId, first);
 		return {
 			message: `Agent ${agentId} (${profile!.id}, ${command.presentation!.toUpperCase()}${command.model === undefined ? "" : `, model ${command.model}`}) is starting in ${workspace.root}${bound === undefined ? "" : `, bound to %${String(bound.id)}`}${command.prompt === undefined ? "" : "; it is told the prompt once it is ready"}.`,
 			data: {
@@ -4801,6 +4907,12 @@ export class TellService {
 					`--workspace ${command.workspace!} is ${named.root} in ${named.repositoryUrl ?? "no GitHub repository"}, not in https://github.com/${repository.owner}/${repository.repository}`,
 				);
 		}
+		if (
+			command.branch !== undefined &&
+			item !== undefined &&
+			repository !== undefined
+		)
+			trackerBranchProblem(command.branch, item, repository, missing);
 		if (command.branch === undefined && command.place !== "root")
 			missing.push(
 				"--branch <name> or --root is required: --branch NAME works in a worktree of NAME (made if need be), --root in the clone itself (with --branch, switched to NAME; without, as it is)",
@@ -4927,6 +5039,11 @@ export class TellService {
 				missing,
 			);
 		refuseMissing(missing);
+		// A plan-first member is told so with its first message: after the
+		// action's words, else after the prompt (below).
+		const planFirst = command.editorOnly
+			? undefined
+			: this.planFirstNote(profile?.id, given);
 		// The clone, the fetch and the branch's folder are settled now, held or
 		// not (a wrong `--repo` or `--branch` is refused here, as it would be
 		// with a free slot): only the agent's start waits for a slot.
@@ -4947,6 +5064,9 @@ export class TellService {
 			offline: command.offline === true,
 			...(managed ? { managed: true as const } : {}),
 			...(command.model === undefined ? {} : { model: command.model }),
+			...(planFirst !== undefined && action !== undefined
+				? { appendix: planFirst }
+				: {}),
 		};
 		const prepared =
 			this.#prepared === undefined
@@ -4981,17 +5101,22 @@ export class TellService {
 			? trackerNote(command.url, workspace!.repositoryUrl!)
 			: undefined;
 		if (assigned.agentId !== undefined) {
-			if (command.prompt !== undefined)
-				this.ports.queueText(
-					assigned.agentId,
-					this.bySpeaker(
-						tracker === undefined
-							? command.prompt
-							: `${tracker}\n\n${command.prompt}`,
-					),
-				);
-			else if (tracker !== undefined)
-				this.ports.queueText(assigned.agentId, this.bySpeaker(tracker));
+			const leader =
+				command.prompt !== undefined
+					? this.bySpeaker(
+							tracker === undefined
+								? command.prompt
+								: `${tracker}\n\n${command.prompt}`,
+						)
+					: tracker === undefined
+						? undefined
+						: this.bySpeaker(tracker);
+			// With no action, the plan-first notice goes with these words.
+			const words = joined(
+				leader,
+				action === undefined ? planFirst : undefined,
+			);
+			if (words !== undefined) this.ports.queueText(assigned.agentId, words);
 		}
 		// Said, because it is the one thing about the branch that may be old.
 		const stale =
@@ -5106,6 +5231,25 @@ export class TellService {
 		}
 		if (!this.#background && !this.callerIsOrchestratorSide()) return undefined;
 		return this.ports.orchestratorAgentProfile?.();
+	}
+
+	/**
+	 * A member's plan-first notice (`planFirstMessage`): for a start from the
+	 * orchestrator's side for a task, on a profile `[orchestrator] plan_first`
+	 * names. Undefined for any other start, which is not told.
+	 */
+	private planFirstNote(
+		profile: string | undefined,
+		task: TaskWire | undefined,
+	): string | undefined {
+		if (
+			profile === undefined ||
+			task === undefined ||
+			!this.startsFromOrchestratorSide() ||
+			this.ports.planFirst?.(profile) !== true
+		)
+			return undefined;
+		return planFirstMessage();
 	}
 
 	private requiredProfile(
@@ -5444,7 +5588,7 @@ export class TellService {
 			.sort((a, b) => (b.answer?.at ?? 0) - (a.answer?.at ?? 0))[0];
 		if (answered === undefined)
 			throw new Error(
-				`the person has not answered ${agent.name}'s permission prompt ${request.id}: leave it — DevHub raises it to them while it waits (on the member's task, or about no task when that task's slot is taken). Their answer comes to you; then pass it on with agent answer.`,
+				`the person has not answered ${agent.name}'s permission prompt ${request.id}: leave it — DevHub raises it to them while it waits (on the member's task, or on a tracking task made for it when that task's slot is taken). Their answer comes to you; then pass it on with agent answer.`,
 			);
 		if (command.questions !== undefined || command.options.length !== 1)
 			throw new Error(
@@ -7079,22 +7223,6 @@ export function taskIssue(task: TaskWire): string | undefined {
 	return task.issue?.url;
 }
 
-/**
- * The title of the task a DevHub bug raised with no `--task` is put on:
- * 「DevHub の不具合: … を追跡」, at most a title long.
- */
-export function trackingTitle(title: string): string {
-	const subject = title
-		.trim()
-		.replace(/^DevHub (?:への要望|の不具合)[:：]\s*/u, "")
-		.trim();
-	const head = "DevHub の不具合: ";
-	const tail = " を追跡";
-	const room = TITLE_LIMIT - [...head].length - [...tail].length;
-	const cut = [...subject];
-	return `${head}${cut.length > room ? `${cut.slice(0, room - 1).join("")}…` : subject}${tail}`;
-}
-
 /** `owner/repo` of an Issue or pull request URL. */
 function itemRepository(url: string): string | undefined {
 	return /github\.com\/([\w.-]+\/[\w.-]+)\/(?:issues|pull)\//u.exec(url)?.[1];
@@ -7137,7 +7265,29 @@ export function trackerNote(issue: string, codeRepositoryUrl: string): string {
 	const tracker = itemRepository(issue)!;
 	const number = /\/(?:issues|pull)\/(\d+)/u.exec(issue)?.[1] ?? "";
 	const code = repositoryOf(codeRepositoryUrl) ?? codeRepositoryUrl;
-	return `The Issue ${issue} is in the tracker repository ${tracker}; the code changes and the pull request go in the code repository ${code} (this worktree). Reference the Issue in the pull request by its full reference, ${tracker}#${number} (or its URL), not #${number}.`;
+	return `The Issue ${issue} is in the tracker repository ${tracker}; the code changes and the pull request go in the code repository ${code} (this worktree). Reference the Issue in the pull request by its full reference, ${tracker}#${number} (or its URL), not #${number}. The branch names it in full too (${tracker}#${number}): that is how DevHub reads whose Issue this worktree is for, so keep it in the branch's name if you rename the branch — a bare ${number} would read as ${code}#${number}.`;
+}
+
+/**
+ * A tracker's Issue started in another repository's clone (`issue assign
+ * --repo`): its `--branch` must name it in full (`branchIssueMark`), because
+ * the branch is how DevHub reads a worktree's Issue (`issueFromBranch`), and
+ * a bare number there is the code repository's own Issue of that number.
+ * A pull request is its head branch, whatever it is called, and an Issue in
+ * the code repository itself needs no repository in its branch.
+ */
+function trackerBranchProblem(
+	branch: string,
+	item: GitHubItem,
+	code: RepositoryReference,
+	missing: string[],
+): void {
+	if (item.kind !== "issue" || sameRepository(item, code)) return;
+	if (branchNamesIssue(branch, item, code)) return;
+	const mark = branchIssueMark(item);
+	missing.push(
+		`--branch ${branch} does not name ${mark}: a branch in ${code.owner}/${code.repository} for an Issue of another repository names it in full, so DevHub can read whose Issue the worktree is for (a bare number is ${code.owner}/${code.repository}'s own). Put ${mark} in it, e.g. --branch feature/${mark}-<a-few-words>`,
+	);
 }
 
 /** `--worktree-name`'s problem, when one is given, onto `missing`. */
@@ -7150,19 +7300,22 @@ function worktreeNameProblems(
 	if (problem !== undefined) missing.push(problem);
 }
 
-/**
- * A clone's own folder, not a worktree of it nor the Scratch or the
- * orchestrator's workspace: where an agent from the orchestrator's side is
- * never started.
- */
-export function inMainCheckout(workspace: TellWorkspace): boolean {
-	return (
-		!workspace.scratch &&
-		workspace.orchestrator !== true &&
-		workspace.worktreeOf === undefined &&
-		workspace.repositoryUrl !== undefined
-	);
-}
+/** Why a Workspace is not a clone's main checkout: git's answer, or DevHub's own. */
+type NotMain =
+	| Extract<CheckoutAnswer, { kind: "not" }>["why"]
+	| "scratch"
+	| "orchestrator";
+
+/** `NotMain`, as `agent new` refuses it. */
+const NOT_MAIN_CHECKOUT: Readonly<Record<NotMain, string>> = {
+	"no-repository": "git says it is no repository",
+	worktree: "it is a linked worktree itself",
+	subfolder: "it is a folder inside a checkout, not its top",
+	bare: "it is a bare repository",
+	"no-origin": "its repository has no origin remote",
+	scratch: "it is the Scratch",
+	orchestrator: "it is the orchestrator's Workspace",
+};
 
 /** A Workspace as `workspaces --json` and `workspace status --json` give it: one schema. */
 function workspaceRow({ agents, review, ...workspace }: TellWorkspace) {
@@ -8256,6 +8409,15 @@ function taskDetailLines(task: TaskWire, now: number): string[] {
 					...(task.workflow.instruction === undefined
 						? []
 						: [task.workflow.instruction]),
+					...(task.workflow.done === undefined
+						? []
+						: [
+								task.workflow.done === "confirm"
+									? "task done: allowed here (the master's 完了 closes the task)"
+									: task.workflow.done === "self"
+										? 'task done: allowed here, closing the task at once (done = "self": the master does not confirm it)'
+										: 'done = "auto": DevHub closes the task in this state by itself (task done here closes it at once too)',
+							]),
 					...((task.workflow.candidates?.length ?? 0) === 0
 						? []
 						: [`workflow candidates: ${task.workflow.candidates!.join(", ")}`]),
@@ -8527,11 +8689,6 @@ function planLines(task: TaskWire, now: number): string[] {
 		...(plan.risk === undefined
 			? []
 			: [`risk: ${RISK_WORDS[plan.risk]} (${plan.risk})`]),
-		...(plan.unplaced === true
-			? [
-					"unplaced: no deadline of its own or derived — put it before a goal (task before), or give it one (task deadline)",
-				]
-			: []),
 	];
 }
 
@@ -8555,7 +8712,7 @@ function gateLine(gate: GateWire): string {
 		gate.check === undefined
 			? ""
 			: ` — checked every ${String(Math.round(gate.check.everyMs / 60_000))}m${gate.check.lastAt === undefined ? ", never yet" : `, last ${new Date(gate.check.lastAt).toISOString()}`}`;
-	return `gate=${String(gate.id)} ${gate.state} (${gate.conditions.map((one) => one.words).join(" | ")}) by ${gate.by}${gate.before.length === 0 ? "" : ` → ${gate.before.join(" ")}`}${check}${gate.stalled === true ? " — stalled" : ""}${gate.migrated === true ? " — satisfier unknown (made from a wait)" : ""}`;
+	return `gate=${String(gate.id)} ${gate.state} (${gate.conditions.map((one) => one.words).join(" | ")}) by ${gate.by}${gate.before.length === 0 ? "" : ` → ${gate.before.join(" ")}`}${check}${gate.stalled === true ? " — stalled" : ""}`;
 }
 
 /**
@@ -8563,7 +8720,7 @@ function gateLine(gate: GateWire): string {
  * open successor) down through what it comes after, one node a line,
  * marked ▶ runnable, ⏸ waiting, ◇ gate (◆ met), ✓ done, with deadlines,
  * risk and stalls; a node reached twice (a join) is named again with ↑.
- * Then the unplaced tasks, the scope conflicts and the stalled roots.
+ * Then the deadlines at risk, the scope conflicts and the stalled roots.
  */
 export function planText(
 	tasks: readonly TaskWire[],
@@ -8609,7 +8766,7 @@ export function planText(
 						: "";
 			const risk =
 				task.plan.risk === undefined ? "" : ` ⚠ ${RISK_WORDS[task.plan.risk]}`;
-			return `${mark} %${String(task.id)} ${taskStateWords(task.plan.place)} 「${task.title}」${task.plan.priority === undefined ? "" : ` 優先度 ${priorityWords(task.plan.priority)}`}${task.plan.estimate === undefined ? "" : ` [${task.plan.estimate}]`}${deadline}${risk}${task.plan.unplaced === true ? " · 未配置" : ""}${task.pinned === true ? " · ピン留め" : ""}`;
+			return `${mark} %${String(task.id)} ${taskStateWords(task.plan.place)} 「${task.title}」${task.plan.priority === undefined ? "" : ` 優先度 ${priorityWords(task.plan.priority)}`}${task.plan.estimate === undefined ? "" : ` [${task.plan.estimate}]`}${deadline}${risk}${task.pinned === true ? " · ピン留め" : ""}`;
 		}
 		const gate = gates.get(ref);
 		if (gate === undefined) return `◇ ${ref}`;
@@ -8672,12 +8829,6 @@ export function planText(
 		...(lines.length === 0
 			? ["The plan is empty: task new makes a node."]
 			: lines),
-		...section(
-			"unplaced (no deadline, own or derived):",
-			open
-				.filter((one) => one.state !== "done" && one.plan.unplaced === true)
-				.map((one) => ({ line: `%${String(one.id)}「${one.title}」` })),
-		),
 		...section("deadlines at risk:", [
 			...risky("behind"),
 			...risky("late"),
@@ -8708,7 +8859,15 @@ export function cardTreeWords(task: TaskWire): string {
 			: ` (${one.cardClass.replace("_", " ")})`;
 	const lines = ["cards:", `  ${issue.url}${cls(issue)}`];
 	for (const pull of task.pulls ?? [])
-		lines.push(`    └ ${pull.url}${cls(pull)}`);
+		lines.push(
+			`    └ ${pull.url}${cls(pull)}${
+				pull.ciMuted === undefined
+					? ""
+					: pull.ciMuted.state === "muted"
+						? ` — CI の失敗は知らせない (!${String(pull.ciMuted.escalation)} で承認、PR が閉じるまで)`
+						: ` — CI の失敗の知らせを保留中 (!${String(pull.ciMuted.escalation)} の回答待ち)`
+			}`,
+		);
 	return `\n${lines.join("\n")}${task.cardsHold === undefined ? "" : `\n待機: ${task.cardsHold}`}`;
 }
 
@@ -8811,4 +8970,10 @@ function personActs(verb: string): boolean {
  */
 function draftWords(id: number, screened: boolean): string {
 	return `It is shown once your turn ends (and the task's member is not running, and the task shows no other escalation); until then amend it with escalation edit ${String(id)} --title <t> --body -. ${screened ? "A leader turn then screens it from what it says: it answers it, sends it back with what is missing, or raises it to the person as you wrote it." : "It then goes on the person's board until they answer."} It is withdrawn after an hour on the board (a devhub_bug stays until answered), or as soon as the task's member runs again: raise it again with escalation reraise ${String(id)} if it still needs the person. Go on with other work meanwhile; the answer comes to the leader, which acts on it.`;
+}
+
+/** The parts given, one paragraph each; undefined when none is. */
+function joined(...parts: readonly (string | undefined)[]): string | undefined {
+	const given = parts.filter((part): part is string => part !== undefined);
+	return given.length === 0 ? undefined : given.join("\n\n");
 }

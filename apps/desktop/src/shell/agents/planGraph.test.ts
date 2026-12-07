@@ -101,18 +101,9 @@ describe("the plan's diagram", () => {
     expect(at("t2").x - end[0]).toBeLessThanOrEqual(5);
   });
 
-  it("stacks the roots top to bottom: the tasks in the plan order, unplaced last, then the gates", () => {
+  it("stacks the roots top to bottom: the tasks in the plan order, then the gates", () => {
     const drawn = graph(
-      [
-        task(1),
-        task(2),
-        task(3),
-        task(4, [], {
-          plan: { state: "runnable", after: [], before: [], unplaced: true },
-        }),
-        task(5, ["g7"]),
-        task(6, ["t2"]),
-      ],
+      [task(1), task(2), task(3), task(4), task(5, ["g7"]), task(6, ["t2"])],
       [gate(7)],
       [3, 5, 1, 2, 6, 4],
     );
@@ -120,7 +111,7 @@ describe("the plan's diagram", () => {
       .filter((one) => one.layer === 0)
       .sort((a, b) => a.y - b.y)
       .map((one) => one.ref);
-    // The tasks first, in the plan order (unplaced last); the gates below.
+    // The tasks first, in the plan order; the gates below.
     expect(roots).toEqual(["t3", "t1", "t2", "t4", "g7"]);
     // The roots keep the order through the sweeps: re-ordering moves them.
     const again = graph([task(1), task(2), task(3)], [], [2, 3, 1]).nodes.map(
@@ -155,7 +146,7 @@ describe("the plan's diagram", () => {
           plan: { state: "runnable", after: [], before: [] },
         }),
         task(8, [], {
-          plan: { state: "runnable", after: [], before: [], unplaced: true },
+          plan: { state: "runnable", after: [], before: [] },
         }),
       ],
       waiting: [
@@ -185,8 +176,10 @@ describe("the plan's diagram", () => {
       stalled: true,
       layer: 0,
     });
-    // Unplaced tasks are roots, after the other tasks; the gates below.
-    expect(node("t8")).toMatchObject({ unplaced: true, layer: 0 });
+    // A task with no deadline is a root like any other, with no risk; the
+    // gates below the tasks.
+    expect(node("t8")).toMatchObject({ layer: 0 });
+    expect(node("t8").risk).toBeUndefined();
     const roots = drawn.nodes
       .filter((one) => one.layer === 0)
       .sort((a, b) => a.y - b.y)

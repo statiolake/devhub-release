@@ -1,4 +1,4 @@
-import { chmod, readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -29,11 +29,7 @@ import {
 } from "./domain.js";
 import { resolveBindings } from "./commands.js";
 import { isValidFontFamily, MAX_FONT_FAMILY_LENGTH } from "./fontFamily.js";
-import {
-  makeScratchDir,
-  removeScratchDir,
-  skipUnlessHeld,
-} from "./testScratch.js";
+import { makeScratchDir, removeScratchDir } from "./testScratch.js";
 
 function codeOf(run: () => unknown): ValidationCode | undefined {
   try {
@@ -425,10 +421,10 @@ kind = "codex"
     ).toBe("unknown_key");
   });
 
-  // Every file DevHub has ever written says `true` for every action, because
-  // that is what the default was and DevHub writes the whole table. A new
-  // default nobody gets is not a default.
-  it("reads an untouched built-in's stored true as the old default", () => {
+  // A file of an older version number is read as the current shape: what it
+  // says is what it means, and nothing is re-read the way an older build read
+  // it (`CONFIG_SCHEMA_VERSION`).
+  it("reads an older version's stored true as written, and writes the current version", () => {
     const source = [
       "version = 1",
       "",
@@ -441,9 +437,7 @@ kind = "codex"
     expect(
       config.agentActions.find((one) => one.id === "commit_changes")
         ?.confirm_before_send,
-    ).toBe(false);
-    // And the file is written forward, so the answer is migrated once rather
-    // than argued with on every load.
+    ).toBe(true);
     expect(config.version).toBe(CONFIG_SCHEMA_VERSION);
   });
 
@@ -638,12 +632,9 @@ kind = "codex"
     ).toEqual(["commit_in_pieces", "commit_changes"]);
   });
 
-  /**
-   * The damage, and the repair. A file in the old shape is read as what it
-   * meant — these actions, with these words — rather than as "and nothing
-   * else", so the built-ins it had unwittingly deleted come back.
-   */
-  it("reads a file written in the old array shape, and restores what it dropped", () => {
+  // The old `[[agent_actions]]` array is not read any more: it is refused,
+  // naming the key, rather than re-read into the table shape.
+  it("refuses the old array shape of agent_actions, naming the key", () => {
     const source = [
       "version = 1",
       "",
@@ -653,30 +644,8 @@ kind = "codex"
       'template = "mine, edited"',
       "",
     ].join("\n");
-    const actions = parseConfig(source).agentActions;
-    expect(actions.map((one) => one.id)).toEqual([
-      "issue_assignment",
-      "commit_changes",
-      "push_commits",
-      "open_pull_request",
-      "ready_draft_pull_request",
-      "address_review_comments",
-      "fix_ci",
-      "send_ok",
-    ]);
-    // The person's own wording survives the move; the trigger comes back from
-    // the id, which is all the old shape ever said about it.
-    const issue = actions.find((one) => one.id === "issue_assignment");
-    expect(issue?.template).toBe("mine, edited");
-    expect(issue?.trigger).toBe("issue");
-    expect(actions.find((one) => one.id === "push_commits")?.trigger).toBe(
-      "push",
-    );
-    // And it is written back out in the new shape, so the next save is a file
-    // that cannot lose an action again.
-    expect(configToToml(parseConfig(source))).toContain(
-      "[agent_actions.commit.commit_changes]",
-    );
+    expect(codeOf(() => parseConfig(source))).toBe("invalid_type");
+    expect(pathOf(() => parseConfig(source))).toBe("agent_actions");
   });
 
   it("refuses two actions with one identifier", () => {
@@ -764,8 +733,7 @@ kind = "codex"
     const source = [
       "version = 1",
       "",
-      "[[agent_actions]]",
-      'id = "nameless"',
+      "[agent_actions.issue.nameless]",
       'display_name = "  "',
       'template = "a"',
       "",
@@ -1845,23 +1813,17 @@ describe("round trip", () => {
       );
     });
 
-    it("takes the `tui` every older file wrote for the default it was, once", () => {
-      // Before version 3 every save wrote `presentation = "tui"` on every
-      // profile; read as an override it would pin them all to a terminal.
+    it("reads an older version's `tui` as the override it says, and writes the current version", () => {
+      // No re-reading by version: `presentation = "tui"` in a version-2 file
+      // is an override like any other.
       const old = profile("claude", "tui").replace(
         "version = 1",
         'version = 2\n[agents]\ndefault_presentation = "gui"',
       );
-      expect(parseConfig(old).agentProfiles[0]?.presentation).toBeUndefined();
-      expect(effective(old)).toBe("gui");
-      // A GUI somebody chose is theirs.
-      expect(
-        parseConfig(profile("claude", "gui")).agentProfiles[0]?.presentation,
-      ).toBe("gui");
-      // And the written file is the current version, so it happens once.
+      expect(parseConfig(old).agentProfiles[0]?.presentation).toBe("tui");
+      expect(effective(old)).toBe("tui");
       const saved = configOntoDocument(old, parseConfig(old));
       expect(saved).toContain(`version = ${String(CONFIG_SCHEMA_VERSION)}`);
-      expect(saved).not.toContain('presentation = "tui"');
     });
 
     it("writes the app-wide default, and no presentation for a profile that follows it", () => {
@@ -2630,39 +2592,6 @@ describe("store", () => {
     expect(saved.revision).toBe((await new ConfigStore(paths).load()).revision);
   });
 
-  /**
-   * The first save over a file written before `agent_actions` became a table.
-   *
-   * It failed outright: the old `[[agent_actions]]` blocks stayed where they
-   * were and the new `[agent_actions.<trigger>.<id>]` was written beside them,
-   * which defines one key twice and does not parse. Nothing in the Settings
-   * window could be changed at all until the file was edited by hand.
-   */
-  it("saves over a file written in the old array shape", async () => {
-    await writeFile(
-      path,
-      [
-        "version = 1",
-        "",
-        "[[agent_actions]]",
-        'id = "issue_assignment"',
-        'display_name = "Work on the Issue"',
-        'template = "mine, edited"',
-        "",
-      ].join("\n"),
-    );
-    const store = new ConfigStore(paths);
-    const loaded = await store.load();
-    const saved = await store.save(loaded.revision, loaded.config);
-    const text = await readFile(path, "utf8");
-    expect(text).not.toContain("[[agent_actions]]");
-    expect(text).toContain("[agent_actions.issue.issue_assignment]");
-    expect(parseConfig(text).agentActions).toEqual(saved.config.agentActions);
-    // The position within its trigger, counted from the first one.
-    expect(text).toContain("order = 0");
-    expect(text).not.toContain("order = -1");
-  });
-
   it("resets a section back to the defaults", async () => {
     await writeFile(
       path,
@@ -2755,9 +2684,9 @@ describe("saving over a hand-written file", () => {
       .map((line) =>
         line.replace("terminal_font_size = 13", "terminal_font_size = 15"),
       )
-      // The version is the other line a save is allowed to change: a file in
-      // an older shape is read, migrated and written forward, once. See
-      // `withoutTheOldConfirmDefault`.
+      // The version is the other line a save is allowed to change: a file of
+      // an older version number is read as the current shape and written
+      // forward as the current version.
       .map((line) =>
         line === "version = 1"
           ? `version = ${String(CONFIG_SCHEMA_VERSION)}`
@@ -2808,148 +2737,6 @@ describe("saving over a hand-written file", () => {
       // name only survives if the escaping and the parsing agree.
       expect(parseConfig(text).appearance.terminalFontFamily).toBe(family);
     }
-  });
-});
-
-describe("the files a configuration can arrive from", () => {
-  let directory: string;
-  let paths: ConfigPaths;
-
-  beforeEach(() => {
-    directory = makeScratchDir("config-arrival");
-    paths = {
-      file: join(directory, "settings.toml"),
-      local: join(directory, "settings.local.toml"),
-      legacy: join(directory, "config.toml"),
-    };
-  });
-
-  afterEach(() => {
-    removeScratchDir(directory);
-  });
-
-  const localPath = () => paths.local as string;
-  const legacyPath = () => paths.legacy as string;
-
-  it("takes the pre-split file over as the settings file, once", async () => {
-    await writeFile(
-      legacyPath(),
-      "version = 1\n[appearance]\nterminal_font_size = 21\n",
-    );
-
-    const loaded = await new ConfigStore(paths).load();
-    expect(loaded.config.appearance.terminalFontSize).toBe(21);
-    expect(await readFile(paths.file, "utf8")).toContain(
-      "terminal_font_size = 21",
-    );
-    // Gone, rather than left behind for DevHub to keep half-reading.
-    await expect(readFile(legacyPath(), "utf8")).rejects.toThrow();
-  });
-
-  it("leaves the pre-split file alone once there is a settings file", async () => {
-    await writeFile(
-      legacyPath(),
-      "version = 1\n[appearance]\nterminal_font_size = 21\n",
-    );
-    await writeFile(
-      paths.file,
-      "version = 1\n[appearance]\nterminal_font_size = 9\n",
-    );
-
-    const loaded = await new ConfigStore(paths).load();
-    expect(loaded.config.appearance.terminalFontSize).toBe(9);
-    expect(await readFile(legacyPath(), "utf8")).toContain("21");
-  });
-
-  it("does nothing when there is no per-machine file to fold in", async () => {
-    await writeFile(
-      paths.file,
-      "version = 1\n[appearance]\nterminal_font_size = 12\n",
-    );
-    const store = new ConfigStore(paths);
-    const loaded = await store.load();
-    expect(store.lastMigration().kind).toBe("nothing-to-migrate");
-    expect(loaded.config.appearance.terminalFontSize).toBe(12);
-  });
-
-  it("folds the per-machine file in and renames it away", async () => {
-    await writeFile(
-      paths.file,
-      '# Mine.\nversion = 1\n[appearance]\nterminal_font_size = 12\nsidebar_density = "comfortable"\n',
-    );
-    await writeFile(
-      localPath(),
-      "version = 1\n[appearance]\nterminal_font_size = 20\n",
-    );
-
-    const store = new ConfigStore(paths);
-    const loaded = await store.load();
-    expect(store.lastMigration().kind).toBe("migrated");
-    // Local's word, over what the file said, with everything else kept.
-    expect(loaded.config.appearance.terminalFontSize).toBe(20);
-    expect(loaded.config.appearance.sidebarDensity).toBe("comfortable");
-    const text = await readFile(paths.file, "utf8");
-    expect(text).toContain("terminal_font_size = 20");
-    expect(text).toContain("# Mine.");
-    await expect(readFile(localPath(), "utf8")).rejects.toThrow();
-    expect(await readFile(`${localPath()}.migrated`, "utf8")).toContain(
-      "terminal_font_size = 20",
-    );
-  });
-
-  it("folds a per-machine file in when there is no settings file at all", async () => {
-    await writeFile(
-      localPath(),
-      'version = 1\n[runtimes]\nshell = "/bin/bash"\n',
-    );
-    const loaded = await new ConfigStore(paths).load();
-    expect(loaded.config.runtimes.shell).toBe("/bin/bash");
-    expect(await readFile(paths.file, "utf8")).toContain("/bin/bash");
-  });
-
-  it("folds in once: a second start finds nothing to do", async () => {
-    await writeFile(paths.file, "version = 1\n");
-    await writeFile(
-      localPath(),
-      "version = 1\n[appearance]\nterminal_font_size = 20\n",
-    );
-    await new ConfigStore(paths).load();
-
-    // The renamed file is not read again, so a later edit to it changes nothing.
-    await writeFile(
-      `${localPath()}.migrated`,
-      "version = 1\n[appearance]\nterminal_font_size = 9\n",
-    );
-    const second = new ConfigStore(paths);
-    const loaded = await second.load();
-    expect(second.lastMigration().kind).toBe("nothing-to-migrate");
-    expect(loaded.config.appearance.terminalFontSize).toBe(20);
-  });
-
-  it("fails the start when the fold cannot be written", async (context) => {
-    skipUnlessHeld(context);
-    await writeFile(paths.file, "version = 1\n");
-    await writeFile(localPath(), "version = 1\n");
-    // A directory where the temporary file has to go: the write cannot succeed
-    // and must not be reported as a start on a configuration nobody has.
-    await chmod(directory, 0o500);
-    try {
-      await expect(new ConfigStore(paths).load()).rejects.toThrow();
-    } finally {
-      await chmod(directory, 0o700);
-    }
-    // The old file is still there, so the next start can try again.
-    expect(await readFile(localPath(), "utf8")).toContain("version = 1");
-  });
-
-  it("fails the start when the per-machine file will not parse", async () => {
-    await writeFile(paths.file, "version = 1\n");
-    await writeFile(localPath(), "this is not = = toml\n");
-    const failure = await new ConfigStore(paths).load().then(
-      () => undefined,
-      (error: unknown) => error,
-    );
-    expect((failure as ConfigError).code).toBe("parse");
   });
 });
 
@@ -3014,6 +2801,38 @@ version = 1
     });
     expect(written).toContain("# mine");
     expect(written).toContain("previous_tab");
+  });
+
+  it("says where show_review went: the Review extension's page command", () => {
+    expect(
+      refusalOf(`version = 1\n[keybindings.chords]\n"Cmd+r" = "show_review"\n`),
+    ).toMatchObject({
+      code: "unknown_command",
+      hint: expect.stringMatching(
+        /show_review went with DevHub's own レビュー tab: .*show_page:statiolake\/review-relay/u,
+      ) as unknown,
+    });
+  });
+
+  it("says where the Review tab's texts went: the extension's settings", () => {
+    for (const name of [
+      "review_comment",
+      "review_submitted",
+      "review_question",
+    ]) {
+      expect(
+        refusalOf(`version = 1\n[orchestrator.texts]\n${name} = "x"\n`),
+      ).toMatchObject({
+        code: "invalid_orchestrator_text",
+        path: `orchestrator.texts.${name}`,
+        hint: expect.stringMatching(
+          new RegExp(
+            `^${name} is the Review extension's setting now \\(statiolake/review-relay\\): write it as \\[review\\] ${name}`,
+            "u",
+          ),
+        ) as unknown,
+      });
+    }
   });
 
   it("refuses a command id DevHub does not have", () => {

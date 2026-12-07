@@ -1,3 +1,5 @@
+import { planFirstMessage } from "../../orchestrator/memberMessages.js";
+import type { CheckoutAnswer } from "../../shell/git.js";
 import { GRANT_HEAD } from "../../../model/orchestratorPermissions.js";
 import type { SettingsProblem } from "../../../model/settingsProblems.js";
 import type { TreeRules } from "../../../model/workspaceSettings.js";
@@ -11,7 +13,8 @@ import {
 import { ANSWER_SPREAD, answerAbout } from "../../orchestrator/events.js";
 import type { StartCommand } from "../../../model/tasks.js";
 import type { SessionContext } from "../../orchestrator/sessionContext.js";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { resetLifecycleForTests, shutdown } from "../../shell/lifecycle.js";
 import { DecisionLog } from "../../orchestrator/decisions.js";
 import { VERB_CARDS, type CardedVerb } from "../../../model/ruleCards.js";
 import { COMMANDS } from "../../../model/commands.js";
@@ -73,7 +76,7 @@ import {
 	escalationWire,
 } from "../../orchestrator/orchestratorService.js";
 import type { ItemFacts } from "../../orchestrator/invariant.js";
-import type { Escalation } from "../../../model/escalations.js";
+import { TASK_CLOSED_NOTE } from "../../../model/escalations.js";
 import {
 	DEFAULT_ORCHESTRATOR,
 	type OrchestratorConfig,
@@ -425,7 +428,12 @@ class FakePorts implements TellPorts {
 			void _attachments;
 			const done = await this.service.finishTask(id, rest);
 			return done.closed !== undefined
-				? { closed: this.service.taskWire(done.closed) }
+				? {
+						closed: this.service.taskWire(done.closed),
+						...(done.unconfirmed === undefined
+							? {}
+							: { unconfirmed: done.unconfirmed }),
+					}
 				: { escalation: escalationWire(done.escalation) };
 		},
 		dropTask: (id, mainLeader) => this.service.dropTask(id, mainLeader),
@@ -621,6 +629,11 @@ class FakePorts implements TellPorts {
 	orchestratorPurposeProfile(purpose: string) {
 		return this.purposeSetting[purpose];
 	}
+	/** `[orchestrator] plan_first`: the profiles whose members settle their plan first. */
+	planFirstSetting: readonly string[] = [];
+	planFirst(profile: string) {
+		return this.planFirstSetting.includes(profile);
+	}
 	manageAgent(agentId: string) {
 		this.calls.push(`managed ${agentId} true`);
 		this.spaces = this.spaces.map((space) => ({
@@ -657,6 +670,26 @@ class FakePorts implements TellPorts {
 			`open ${path} ${machine} ${worktree ?? "-"}${opener === "orchestrator" ? " managed" : " person's"}${folderName === undefined ? "" : ` in ${folderName}`}`,
 		);
 		return Promise.resolve("w1");
+	}
+	/**
+	 * git's answer, from the row's facts as a status round left them: a
+	 * worktree is not one, a GitHub clone is. A test that needs git's own
+	 * answer (a timeout, a host down) sets `checkouts`.
+	 */
+	checkouts = new Map<string, CheckoutAnswer>();
+	checkoutAsked: string[] = [];
+	checkoutOf(workspaceId: string): Promise<CheckoutAnswer> {
+		this.checkoutAsked.push(workspaceId);
+		const set = this.checkouts.get(workspaceId);
+		if (set !== undefined) return Promise.resolve(set);
+		const space = this.spaces.find((one) => one.id === workspaceId);
+		return Promise.resolve(
+			space === undefined || space.repositoryUrl === undefined
+				? { kind: "not", why: "no-repository" }
+				: space.worktreeOf !== undefined
+					? { kind: "not", why: "worktree" }
+					: { kind: "main" },
+		);
 	}
 	manageWorkspace(workspaceId: string) {
 		this.calls.push(`workspace-managed ${workspaceId} true`);
@@ -2080,26 +2113,12 @@ describe("where a tmux pane is in its window", () => {
  * command sends them in a `tell` control request, taken off the socket and
  * parsed there.
  */
-/**
- * A `task new` placed, as the CLI requires (`placementProblem`): the tests
- * written before it gave none get a far deadline. `UNPLACED` among the
- * words keeps a test's own as it is (and is dropped).
- */
-const UNPLACED = "--as-written";
-
-function placed(argv: readonly string[]): readonly string[] {
-	if (argv.includes(UNPLACED)) return argv.filter((one) => one !== UNPLACED);
-	if (argv[0] !== "task" || argv[1] !== "new") return argv;
-	if (argv.includes("--deadline") || argv.includes("--before")) return argv;
-	return [...argv, "--deadline", "2099-01-01T00:00"];
-}
-
 function viaSocket(
 	service: TellService,
 	given: readonly string[],
 	caller: TellCaller | undefined,
 ) {
-	const argv = placed(given);
+	const argv = given;
 	const request = parseControlRequest(
 		JSON.stringify({ kind: "tell", argv, cwd: "/", home: "/home/d" }),
 	);
@@ -3995,19 +4014,27 @@ describe("no --tell call opens a picker", () => {
 		for (const id of asking) expect(ids).toContain(id);
 	});
 
-	it("refuses unplaced tasks and does not create a task for a managed Issue start", async () => {
+	it("makes a task with no deadline and no place, and does not create a task for a managed Issue start", async () => {
 		const { service, ports } = setup();
-		await expect(
-			viaSocket(
-				service,
-				["task", "new", "--title", "置き場なし", UNPLACED],
-				coordinator,
-			),
-		).rejects.toThrow(/task new refused: it has no place in the plan/u);
 		await expect(viaSocket(service, FULL_ASSIGN, coordinator)).rejects.toThrow(
 			/--task <id> is required/u,
 		);
 		expect(ports.service.tasks()).toHaveLength(0);
+		expect(ports.prepares).toEqual([]);
+		const made = await viaSocket(
+			service,
+			["task", "new", "--title", "期限なし"],
+			coordinator,
+		);
+		expect(made.message).toMatch(/^Made %1 /u);
+		expect(made.message).not.toMatch(
+			/未配置|unplaced|deadline|latest finish|risk/iu,
+		);
+		expect(ports.service.tasks()).toHaveLength(1);
+		expect(ports.service.tasks()[0]!.deadline).toBeUndefined();
+		const plan = await viaSocket(service, ["task", "plan"], coordinator);
+		expect(plan.message).toContain("期限なし");
+		expect(plan.message).not.toMatch(/未配置|unplaced|deadlines at risk/u);
 		expect(ports.prepares).toEqual([]);
 	});
 
@@ -5541,7 +5568,8 @@ describe("the Orchestrator row from the command line", () => {
 		expect(plan.split("\n").slice(3, 6)).toEqual([
 			expect.stringMatching(/^⏸ %2 確認中 「UI を後で」 優先度 -1 ⏰ /u),
 			expect.stringMatching(
-				/^ {2}▶ %1 確認中 「API を先に」 優先度 0 \[L\] ⏰ /u,
+				// No deadline of its own: the latest finish derived from %2's.
+				/^ {2}▶ %1 確認中 「API を先に」 優先度 0 \[L\] \(遅くとも /u,
 			),
 			expect.stringMatching(
 				/^ {2}◇ gate=1 open 「「Bob」」 by upstream maintainer/u,
@@ -5667,14 +5695,9 @@ describe("the Orchestrator row from the command line", () => {
 		);
 	});
 
-	it("refuses an unplaced task, and an unordered scope overlap: an ordinary task between the two orders them", async () => {
+	it("refuses an unordered scope overlap: an ordinary task between the two orders them", async () => {
 		const { service } = orchestrated();
 		const run = (args: string[]) => viaSocket(service, args, coordinator);
-		await expect(
-			run(["task", "new", "--title", "A", UNPLACED]),
-		).rejects.toThrow(
-			/task new refused: it has no place in the plan: no deadline of its own \(--deadline <datetime>\) and no task after it that has one/u,
-		);
 		await run(["task", "new", "--title", "A", "--scope", "src/x.ts"]);
 		await expect(
 			run(["task", "new", "--title", "B", "--scope", "src/"]),
@@ -5985,60 +6008,55 @@ describe("the Orchestrator row from the command line", () => {
 		).toMatchObject({ kind: "invalid" });
 	});
 
-	it("lists, boards and counts an escalation about no task: no %undefined", async () => {
+	it("lists, boards and counts DevHub's escalation that names no task on its tracking task, like any", async () => {
 		const { service, ports } = orchestrated();
-		const real = ports.service.wire();
-		const stored = {
-			id: 40,
-			title: "タスクがリンクする 1 枚のカードを GitHub から読めていない",
-			origin: "devhub",
-			kind: "devhub_bug",
-			condition: {
-				subject: "devhub",
-				kind: "devhub_bug",
-				marks: "card_read acme/app#5 not-found",
+		const raised = ports.store.raiseByDevhub(
+			{
+				condition: {
+					subject: "devhub",
+					kind: "devhub_bug",
+					marks: "card_read acme/app#5 not-found",
+				},
+				title: "タスクがリンクする 1 枚のカードを GitHub から読めていない",
+				markdown: "- 理由: 上限",
 			},
-			question: { markdown: "- 理由: 上限", at: 0, options: ["リトライ"] },
-			links: [],
-			createdAt: 0,
-		} as const satisfies Escalation;
-		const alarm = escalationWire(stored);
-		expect(alarm).toMatchObject({
-			state: "open",
-			subject: "devhub_bug card_read acme/app#5 not-found",
+			Date.now(),
+		).escalation;
+		const on = ports.service.task(raised.taskId)!;
+		expect(on).toMatchObject({
+			tracking: true,
+			title:
+				"DevHub の不具合: タスクがリンクする 1 枚のカードを GitHub から読めていない を追跡",
 		});
-		vi.spyOn(ports.service, "wire").mockReturnValue({
-			...real,
-			untasked: [alarm],
-		});
-		vi.spyOn(ports.service, "board").mockReturnValue([alarm]);
-		vi.spyOn(ports.service, "escalations").mockReturnValue([stored]);
+		const id = String(raised.id);
 		const list = (await viaSocket(service, ["escalation", "list"], coordinator))
 			.message;
-		expect(list).toMatch(/^!40 {2}open {2}\(no task\) {2}devhub_bug /u);
+		expect(list).toContain(`!${id}  open  %${String(on.id)}  devhub_bug `);
 		expect(list).not.toContain("undefined");
 		const board = await viaSocket(service, ["board"], coordinator);
 		expect(board.message).toContain(
-			"escalations about no task — waiting for the person (1):",
+			"回答待ち answer — waiting for the person (1):",
 		);
-		expect(board.message).toContain("? !40 「タスクがリンクする");
-		expect(board.data).toMatchObject({ untasked: [{ id: 40 }] });
+		expect(board.message).toContain(`? !${id} 「タスクがリンクする`);
+		expect(board.message).not.toContain("about no task");
+		expect(board.data).not.toHaveProperty("untasked");
 		const status = await viaSocket(
 			service,
 			["orchestrator", "status"],
 			coordinator,
 		);
-		expect(status.message).toContain("タスクのないエスカレーション 1");
-		expect(status.data).toMatchObject({ counts: { untasked: 1 } });
+		expect(status.message).toContain("回答待ち 1");
+		expect(status.message).not.toContain("タスクのないエスカレーション");
+		expect(status.data).not.toMatchObject({ counts: { untasked: 1 } });
 		expect(status.message).not.toMatch(/警報|alarm/u);
 		// Its kind once: the subject leads with it.
 		const shown = (
-			await viaSocket(service, ["escalation", "show", "40"], coordinator)
+			await viaSocket(service, ["escalation", "show", id], coordinator)
 		).message;
 		expect(shown).toContain(
 			"origin: devhub (devhub_bug card_read acme/app#5 not-found)",
 		);
-		expect(shown).toContain("task: none");
+		expect(shown).toContain(`task: %${String(on.id)}`);
 		expect(shown).not.toMatch(/警報|alarm/u);
 	});
 
@@ -7534,7 +7552,7 @@ describe("resuming the agent that did a task's work", () => {
 				"--action",
 				"none",
 				"--branch",
-				"work",
+				"acme/app#128-work",
 				"--name",
 				"work",
 				"--task",
@@ -8683,7 +8701,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 					TRACKER,
 					"https://github.com/o/app",
 					task.id,
-					"feature/9-kanban-fix-login",
+					"feature/o/kanban#9-fix-login",
 				),
 				prompt: "go",
 			},
@@ -8698,9 +8716,94 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 		const told = ports.queued[0]!;
 		expect(told[0]).toBe("issue-agent");
 		expect(told[1]).toMatch(
-			/in the tracker repository o\/kanban; the code changes and the pull request go in the code repository o\/app .*full reference, o\/kanban#9/u,
+			/in the tracker repository o\/kanban; the code changes and the pull request go in the code repository o\/app .*full reference, o\/kanban#9.*The branch names it in full too \(o\/kanban#9\).*a bare 9 would read as o\/app#9\./u,
 		);
 		expect(told[1]).toContain("go");
+	});
+
+	it("refuses a tracker's Issue on a branch that does not name it in full, and starts nothing", async () => {
+		// In o/app, `feature/9-kanban-…` reads as o/app#9: the worktree would
+		// be shown as another Issue's, and whose Issue it is could not be read.
+		const { ports, service } = world();
+		const task = ports.service.newTask({ title: "Fix login", issue: TRACKER });
+		for (const branch of ["feature/9-kanban-fix-login", "feature/o/app#9-x"])
+			await expect(
+				service.run(
+					assign(TRACKER, "https://github.com/o/app", task.id, branch),
+					coordinator,
+				),
+			).rejects.toThrow(
+				`--branch ${branch} does not name o/kanban#9: a branch in o/app for an Issue of another repository names it in full`,
+			);
+		expect(ports.calls.some((one) => one.startsWith("assign "))).toBe(false);
+		// In the Issue's own repository a bare number is its own: not asked.
+		const own = ports.service.newTask({ title: "Own", issue: ISSUE });
+		await service.run(
+			assign(ISSUE, "https://github.com/o/app", own.id, "feature/123-x"),
+			coordinator,
+		);
+		expect(assigned(ports)).toMatchObject({ branch: "feature/123-x" });
+	});
+
+	it("tells a member on a plan_first profile, in its first message, to settle a large change's plan with the leader; no one else", async () => {
+		const notice = planFirstMessage();
+		expect(notice).toMatch(/^システム通知: /u);
+		expect(notice).toContain("--kind proceed");
+		expect(notice).toContain("リーダーの LGTM を受けてから実装を始めて");
+		// With an action: after the action's words, in the same message.
+		{
+			const { ports, service } = world();
+			ports.planFirstSetting = ["claude"];
+			const task = ports.service.newTask({ title: "Fix login", issue: ISSUE });
+			await service.run(
+				assign(ISSUE, "https://github.com/o/app", task.id, "f/123"),
+				coordinator,
+			);
+			expect(assigned(ports)["appendix"]).toBe(notice);
+			expect(ports.queued).toEqual([]);
+		}
+		// With no action: after the leader's words.
+		{
+			const { ports, service } = world();
+			ports.planFirstSetting = ["claude"];
+			const task = ports.service.newTask({ title: "Fix login", issue: ISSUE });
+			await service.run(
+				{
+					...assign(ISSUE, "https://github.com/o/app", task.id, "f/123"),
+					action: "none",
+					prompt: "go",
+				},
+				coordinator,
+			);
+			expect(assigned(ports)).not.toHaveProperty("appendix");
+			expect(ports.queued).toEqual([
+				["issue-agent", `リーダーより: go\n\n${notice}`],
+			]);
+		}
+		// A task with no Issue, by agent new: the same, after the prompt.
+		{
+			const { ports, service } = world();
+			ports.planFirstSetting = ["claude"];
+			const task = ports.service.newTask({ title: "Investigate" });
+			await viaSocket(
+				service,
+				[...agentNew(task.id), "--prompt", "look"],
+				coordinator,
+			);
+			expect(ports.queued.at(-1)![1]).toBe(`リーダーより: look\n\n${notice}`);
+		}
+		// A profile plan_first does not name: nothing said.
+		{
+			const { ports, service } = world();
+			ports.planFirstSetting = ["codex"];
+			const task = ports.service.newTask({ title: "Fix login", issue: ISSUE });
+			await service.run(
+				assign(ISSUE, "https://github.com/o/app", task.id, "f/123"),
+				coordinator,
+			);
+			expect(assigned(ports)).not.toHaveProperty("appendix");
+			expect(ports.queued).toEqual([]);
+		}
 	});
 
 	it("starts issue assign --task on a task whose card is in a blocked lane", async () => {
@@ -8925,6 +9028,125 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 			undefined,
 		);
 		expect(ports.calls).toContain("open /src/app local investigate person's");
+	});
+
+	describe("a clone on an SSH host (project-items#131)", () => {
+		/**
+		 * w1 is the clone on build-host, and the Sidebar's last status round
+		 * failed there (a loaded host's timeout): it left no repository facts.
+		 */
+		function onHost() {
+			const { ports, service } = world();
+			ports.spaces = ports.spaces.map((one) =>
+				one.id === "w1"
+					? {
+							...one,
+							root: "/home/u/src/app",
+							machine: "ssh:build-host",
+							repositoryUrl: undefined,
+							worktreeOf: undefined,
+						}
+					: one,
+			);
+			return { ports, service };
+		}
+
+		it("its main checkout takes --branch and --worktree-name, as git on the host says, whatever the last status round left", async () => {
+			const { ports, service } = onHost();
+			ports.checkouts.set("w1", { kind: "main" });
+			const task = ports.service.newTask({ title: "Investigate" });
+			await viaSocket(service, agentNew(task.id), coordinator);
+			expect(ports.checkoutAsked).toContain("w1");
+			expect(ports.calls).toContain(
+				"open /home/u/src/app ssh:build-host investigate managed in app_investigate",
+			);
+			expect(ports.calls.some((one) => one.startsWith("create wt"))).toBe(true);
+		});
+
+		it("git that did not answer is the refusal, with git's reason, never 'not one'", async () => {
+			for (const reason of [
+				"git rev-parse did not answer in 30s. (ssh:build-host: git rev-parse --is-bare-repository in /home/u/src/app)",
+				"ssh: connect to host build-host port 22: Connection timed out (ssh:build-host: git rev-parse in /home/u/src/app)",
+			]) {
+				const { ports, service } = onHost();
+				ports.checkouts.set("w1", { kind: "unknown", reason });
+				const task = ports.service.newTask({ title: "Investigate" });
+				const refused = await viaSocket(
+					service,
+					agentNew(task.id),
+					coordinator,
+				).then(
+					() => undefined,
+					(error: unknown) => (error as Error).message,
+				);
+				expect(refused).toContain(
+					"DevHub could not tell whether /home/u/src/app (ssh:build-host) is a clone's main checkout, so nothing was started: ",
+				);
+				expect(refused).toContain(reason);
+				expect(refused).not.toMatch(/is not one/u);
+				expect(
+					ports.calls.filter(
+						(one) => one.startsWith("open") || one.startsWith("create"),
+					),
+				).toEqual([]);
+			}
+		});
+
+		it("the worktree itself is refused as before, saying which it is", async () => {
+			const { ports, service } = onHost();
+			ports.checkouts.set("w1", { kind: "not", why: "worktree" });
+			const task = ports.service.newTask({ title: "Investigate" });
+			await expect(
+				viaSocket(service, agentNew(task.id), coordinator),
+			).rejects.toThrow(
+				/--branch and --worktree-name name a worktree of a clone's main checkout, and \/home\/u\/src\/app is not one \(it is a linked worktree itself\): leave them out/u,
+			);
+		});
+
+		it("the person's agent new with neither flag asks git nothing", async () => {
+			const { ports, service } = onHost();
+			ports.checkouts.set("w1", { kind: "unknown", reason: "down" });
+			await viaSocket(
+				service,
+				[
+					"agent",
+					"new",
+					"--workspace",
+					"w1",
+					"--profile",
+					"claude",
+					"--gui",
+					"--unmanaged",
+				],
+				undefined,
+			);
+			expect(ports.checkoutAsked).toEqual([]);
+			expect(ports.calls.some((one) => one.startsWith("create w1"))).toBe(true);
+		});
+
+		it("workspace open <its id> --worktree opens the worktree on the host, not a folder named for the id here", async () => {
+			const { ports, service } = onHost();
+			await viaSocket(
+				service,
+				[
+					"workspace",
+					"open",
+					"w1",
+					"--worktree",
+					"investigate",
+					"--worktree-name",
+					"app_investigate",
+				],
+				coordinator,
+			);
+			expect(ports.calls).toContain(
+				"open /home/u/src/app ssh:build-host investigate managed in app_investigate",
+			);
+			ports.calls = [];
+			// A path is still a path where devhub was typed.
+			await viaSocket(service, ["workspace", "open", "w2"], undefined);
+			expect(ports.calls).toContain("open //w2 local - person's");
+		});
 	});
 });
 
@@ -9536,7 +9758,7 @@ describe("the session context: live first, its defaults, its rules and its recor
 			{
 				verb: "issue-assign",
 				url: "https://github.com/o/kanban/issues/9",
-				branch: "feature/9-kanban-a",
+				branch: "feature/o/kanban#9-a",
 				worktreeName: "app_9",
 				name: "Work on #9",
 				place: "worktree",
@@ -10063,7 +10285,7 @@ describe("a card an operation needs, read from GitHub on demand", () => {
 		expect(calls).toEqual([CARD, CARD]);
 	});
 
-	it("fails the operation with GitHub's reason; DevHub's escalation goes on about no task beside the task's shown one, 「リトライ」 offered", async () => {
+	it("fails the operation with GitHub's reason; DevHub's escalation goes on a tracking task beside the task's shown one, 「リトライ」 offered", async () => {
 		const { ports, calls, run } = onDemand();
 		ports.items = [];
 		await run(["task", "new", "--title", "API", "--issue", CARD]);
@@ -10102,8 +10324,8 @@ describe("a card an operation needs, read from GitHub on demand", () => {
 		);
 		expect(error?.message).toContain("token's scopes");
 		expect(error?.message).not.toContain("AAAAAAAAAAAAAAAAAAAAAAAA");
-		// One escalation shown per task: !1 keeps it; DevHub's goes on
-		// about no task, its condition naming the card and %1, 「リトライ」
+		// One escalation shown per task: !1 keeps it; DevHub's goes on a
+		// tracking task, its condition naming the card and %1, 「リトライ」
 		// offered.
 		expect(
 			ports.service.board().filter((one) => one.taskId === 1),
@@ -10112,8 +10334,14 @@ describe("a card an operation needs, read from GitHub on demand", () => {
 			ports.service
 				.board()
 				.filter((one) => one.origin === "devhub" && one.state === "open");
-		expect(theirs().map((one) => [one.taskId, one.kind, one.subject])).toEqual([
-			[undefined, "devhub_bug", `devhub_bug card-read ${CARD} not-found %1`],
+		expect(
+			theirs().map((one) => [
+				ports.service.task(one.taskId)?.tracking,
+				one.kind,
+				one.subject,
+			]),
+		).toEqual([
+			[true, "devhub_bug", `devhub_bug card-read ${CARD} not-found %1`],
 		]);
 		const bug = theirs()[0]!;
 		expect(bug.question.options).toContain("リトライ");
@@ -10319,7 +10547,7 @@ describe("an ephemeral task: a custom timer's own scratch work", () => {
 		);
 	});
 
-	it("escalates like any task, and closes at once on task done; what was open on it stays, beside the tasks, for its hour", async () => {
+	it("escalates like any task, and closes at once on task done; what was open on it is withdrawn with it", async () => {
 		const { service, ports } = world();
 		const task = ports.service.newTask({
 			title: "定時の確認",
@@ -10352,11 +10580,9 @@ describe("an ephemeral task: a custom timer's own scratch work", () => {
 		);
 		expect(done.message).toMatch(/^Closed %/u);
 		expect(ports.service.task(task.id)).toBeUndefined();
-		// Only the hour removes it: it stands, about a task no longer open,
-		// beside the tasks.
-		expect(ports.service.escalation(open.id)?.withdrawn).toBeUndefined();
-		expect(ports.service.wire().untasked?.map((one) => one.id)).toContain(
-			open.id,
+		// What was open on it goes with it.
+		expect(ports.service.escalation(open.id)?.withdrawn?.note).toBe(
+			TASK_CLOSED_NOTE,
 		);
 	});
 });
@@ -10428,6 +10654,44 @@ describe("the main leader's housekeeping: task drop, never a close without the w
 		).rejects.toThrow(/工程がまだ決まらない/u);
 		expect(ports.service.tasks().map((one) => one.id)).toEqual([3]);
 	});
+
+	it("the leader's task done on a task with stopped agents goes through as written, with or without --agent: the refusal never asks for what the parser refuses", async () => {
+		const { service, ports } = world();
+		const task = ports.service.newTask({ title: "移行" });
+		ports.service.bindTask(task.id, ["dddd4444-0000", "eeee5555-0000"]);
+		const done = await viaSocket(
+			service,
+			["task", "done", String(task.id), "--body", BRIEF],
+			coordinator,
+		);
+		expect(done.message).toMatch(/^Declared done: !\d+/u);
+		const first = ports.service
+			.escalations()
+			.filter((one) => one.taskId === task.id)
+			.at(-1)!;
+		expect(first.agentId).toBe("eeee5555-0000");
+		ports.service.withdraw(first.id, undefined);
+		const named = await viaSocket(
+			service,
+			[
+				"task",
+				"done",
+				String(task.id),
+				"--agent",
+				"dddd4444-0000",
+				"--body",
+				BRIEF,
+			],
+			coordinator,
+		);
+		expect(named.message).toMatch(/^Declared done: !\d+/u);
+		expect(
+			ports.service
+				.escalations()
+				.filter((one) => one.taskId === task.id)
+				.at(-1)!.agentId,
+		).toBe("dddd4444-0000");
+	});
 });
 
 /** How a fake records the model a start passes: only `--model` chose one. */
@@ -10435,3 +10699,35 @@ function startModel(model: StartModel | undefined): string {
 	if (model === undefined) return "";
 	return ` model ${model.name}${model.chosen ? " (chosen)" : " (carried on)"}`;
 }
+
+describe("devhub --tell while DevHub quits", () => {
+	afterEach(() => {
+		resetLifecycleForTests();
+		vi.restoreAllMocks();
+	});
+
+	it("refuses a change, saying why, and still answers a reading", async () => {
+		const { service } = setup();
+		vi.spyOn(console, "log").mockImplementation(() => undefined);
+		// DevHub held in its shutdown's first step (`shell/lifecycle.ts`).
+		void shutdown(
+			{
+				stopping: [{ name: "held", run: () => new Promise(() => undefined) }],
+				stopped: [],
+			},
+			{
+				deadlineMs: 60_000,
+				setTimer: () => undefined,
+				clearTimer: () => undefined,
+			},
+		);
+		const parsed = parseTellArguments(["task", "new", "--title", "A"]);
+		if (parsed.kind !== "tell") throw new Error(JSON.stringify(parsed));
+		await expect(service.run(parsed.command, undefined)).rejects.toThrow(
+			"DevHub is quitting: nothing is changed now. Ask again once it is running.",
+		);
+		await expect(
+			service.run({ verb: "workspaces" }, undefined),
+		).resolves.toBeDefined();
+	});
+});

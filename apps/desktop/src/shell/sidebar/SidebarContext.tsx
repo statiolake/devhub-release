@@ -59,8 +59,8 @@ export interface SidebarValue {
   readonly board: OrchestratorBoardWire;
   /** Get rid of a workspace, whatever kind. **The one path**; see the bridge. */
   readonly closeWorkspace: (workspaceId: string) => void;
-  /** Hand a destination a row named to the user's browser. */
-  readonly openLink: (url: string) => void;
+  /** A destination a row named, in that row's Workspace's browser. */
+  readonly openLink: (url: string, workspaceId: string) => void;
   /** Carry an Agent on in its other presentation (the row menu's Continue in …). */
   readonly continueAgent: (agentId: string) => void;
   /** Row menu's Attach Container…: main asks which, on the machine. */
@@ -166,8 +166,8 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
   );
 
   const openLink = useCallback(
-    (url: string) => {
-      void bridge.openLink(url).catch(reportFailure);
+    (url: string, workspaceId: string) => {
+      void bridge.openLink(url, { workspaceId }).catch(reportFailure);
     },
     [bridge, reportFailure],
   );

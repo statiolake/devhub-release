@@ -274,7 +274,12 @@ export function runBounded(
 									outcome.error.code === "EACCES"
 									? "unavailable"
 									: "failed",
-								{ cause: errnoError(outcome.error) },
+								{
+									// Its own words, whatever started it: a process host
+									// that threw, a hub that went away.
+									detail: `${spec.file} could not be started: ${outcome.error.message}`,
+									cause: errnoError(outcome.error),
+								},
 							),
 						);
 						return;

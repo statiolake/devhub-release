@@ -39,6 +39,7 @@ import {
 	worktreeForBranch,
 	parseWorktrees,
 	readAhead,
+	readCheckout,
 	readRepository,
 	runGit,
 	unlockWorktree,
@@ -1480,5 +1481,134 @@ describe("a quiet answer is not a swallowed failure", () => {
 		).toBe(false);
 		await unlockWorktree(command, repository, join(parent, "never-made"));
 		await expect(unlockWorktree(broken, repository, other)).rejects.toThrow();
+	});
+});
+
+describe("a clone's main checkout, as git says (project-items#131)", () => {
+	/** A host whose git answers through `answer`, keeping what it was asked. */
+	function host(
+		answer: (request: ExecRequest) => ExecResult | Promise<ExecResult>,
+	): { command: GitCommand; seen: ExecRequest[] } {
+		const seen: ExecRequest[] = [];
+		const runtime = {
+			id: "ssh:loaded-host",
+			where: " on loaded-host",
+			environment: () => Promise.resolve({ HOME: "/home/u" }),
+			exec: async (request: ExecRequest) => {
+				seen.push(request);
+				return answer(request);
+			},
+		} as unknown as Runtime;
+		return { command: { runtime, git: "/usr/bin/git" }, seen };
+	}
+	const said = (code: number, stdout: string, stderr = ""): ExecResult => ({
+		code,
+		signal: null,
+		stdout: Buffer.from(stdout),
+		stderr: Buffer.from(stderr),
+	});
+
+	it("is the clone itself, with its worktrees beside it", async () => {
+		await runGit(
+			command,
+			["remote", "add", "origin", "git@github.com:o/widget.git"],
+			{ cwd: repository },
+		);
+		const worktree = join(parent, "widget_b");
+		await runGit(command, ["worktree", "add", "-b", "b", worktree], {
+			cwd: repository,
+		});
+		expect(await readCheckout(command, repository)).toEqual({ kind: "main" });
+		expect(await readCheckout(command, worktree)).toEqual({
+			kind: "not",
+			why: "worktree",
+		});
+		const sub = join(repository, "sub");
+		await mkdir(sub);
+		expect(await readCheckout(command, sub)).toEqual({
+			kind: "not",
+			why: "subfolder",
+		});
+	});
+
+	it("is not a repository with no origin, nor a plain folder", async () => {
+		expect(await readCheckout(command, repository)).toEqual({
+			kind: "not",
+			why: "no-origin",
+		});
+		const plain = join(parent, "plain");
+		await mkdir(plain);
+		expect(await readCheckout(command, plain)).toEqual({
+			kind: "not",
+			why: "no-repository",
+		});
+	});
+
+	it("is asked of the host's git, in the folder there", async () => {
+		const { command: there, seen } = host((request) =>
+			request.argv[1] === "remote"
+				? said(0, "origin\n")
+				: said(0, "false\n\n.git\n.git\n"),
+		);
+		expect(await readCheckout(there, "/home/u/src/app")).toEqual({
+			kind: "main",
+		});
+		expect(seen.map((one) => [one.argv[0], one.argv[1], one.cwd])).toEqual([
+			["/usr/bin/git", "rev-parse", "/home/u/src/app"],
+			["/usr/bin/git", "remote", "/home/u/src/app"],
+		]);
+	});
+
+	it("could not tell, with the reason, when git timed out: never 'no repository'", async () => {
+		const { command: there } = host(() => {
+			throw new PortFailure("timed_out");
+		});
+		const answer = await readCheckout(there, "/home/u/src/app");
+		expect(answer.kind).toBe("unknown");
+		expect(answer.kind === "unknown" && answer.reason).toMatch(
+			/git rev-parse did not answer in 30s\. \(ssh:loaded-host: \/usr\/bin\/git rev-parse .* in \/home\/u\/src\/app\)/u,
+		);
+	});
+
+	it("could not tell, with ssh's own words, when the connection failed", async () => {
+		const { command: there } = host(() =>
+			said(
+				255,
+				"",
+				"ssh: connect to host loaded-host port 22: Connection timed out\n",
+			),
+		);
+		expect(await readCheckout(there, "/home/u/src/app")).toEqual({
+			kind: "unknown",
+			reason: expect.stringContaining(
+				"ssh: connect to host loaded-host port 22: Connection timed out",
+			) as unknown as string,
+		});
+	});
+
+	it("could not tell when git's remote list failed after the checkout answered", async () => {
+		const { command: there } = host((request) =>
+			request.argv[1] === "remote"
+				? said(128, "", "fatal: unable to read config\n")
+				: said(0, "false\n\n.git\n.git\n"),
+		);
+		const answer = await readCheckout(there, "/home/u/src/app");
+		expect(answer.kind === "unknown" && answer.reason).toMatch(
+			/^fatal: unable to read config/u,
+		);
+	});
+
+	it("is not a repository only on git's own words for it", async () => {
+		const { command: there } = host(() =>
+			said(
+				128,
+				"",
+				"fatal: not a git repository (or any of the parent directories): .git\n",
+			),
+		);
+		expect(await readCheckout(there, "/home/u/plain")).toEqual({
+			kind: "not",
+			why: "no-repository",
+		});
 	});
 });

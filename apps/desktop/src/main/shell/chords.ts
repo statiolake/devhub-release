@@ -161,7 +161,7 @@ export type ChordEffect =
 	| { readonly kind: "switch-side-tab"; readonly workspaceId: string }
 	| { readonly kind: "side-terminal"; readonly agentId: string }
 	/**
-	 * `show_terminal`, `show_browser`, `show_review`, `show_editor`: show the
+	 * `show_terminal`, `show_browser`, `show_editor`: show the
 	 * Workspace's page on `tab`, where `routePage` says — beside its Agent,
 	 * else in its own view — the area shown if it is hidden. Never hides.
 	 */
@@ -171,7 +171,16 @@ export type ChordEffect =
 			readonly tab: SideTab;
 	  }
 	| { readonly kind: "browser-take-over"; readonly workspaceId: string }
+	/**
+	 * The Workspace's Editor shown with the keys, and its Markdown preview
+	 * opened beside the current window or closed.
+	 */
+	| {
+			readonly kind: "toggle-markdown-preview";
+			readonly workspaceId: string;
+	  }
 	| { readonly kind: "toggle-browser-agents"; readonly workspaceId: string }
+	| { readonly kind: "browser-pick-element"; readonly workspaceId: string }
 	/** Close the terminal pane with the keyboard, and its session with it. */
 	/**
 	 * Put the keyboard on the Sidebar's selected row.
@@ -204,6 +213,8 @@ export type ChordEffect =
 	| { readonly kind: "dismiss-alert" }
 	/** The notice center, opened or closed by the page that draws it. */
 	| { readonly kind: "show-notifications" }
+	/** The notification history, as a list to go from (`notificationHistory.ts`). */
+	| { readonly kind: "open-notification-history" }
 	| { readonly kind: "close-agent"; readonly agentId: string }
 	| { readonly kind: "restart-agent"; readonly agentId: string }
 	/** Close it, and delete the worktree if that is what it is. */
@@ -348,7 +359,13 @@ function everyTab(snapshot: AppSnapshotWire): readonly TabOf<string, string>[] {
 	);
 }
 
-/** The workspace the selection is in, whether a row or one of its agents. */
+/**
+ * The workspace the selection is in, whether a row or one of its agents. The
+ * Orchestrator row is its Workspace's row (`orchestratorWorkspaceId`), as
+ * Scratch's row is Scratch's: its board's Terminal and Editor tabs are that
+ * Workspace's pages, so a command on the Workspace in view acts on it there
+ * as from any Workspace's terminal or editor.
+ */
 function selectedWorkspace(
 	snapshot: AppSnapshotWire,
 ): WorkspaceWire | undefined {
@@ -356,8 +373,9 @@ function selectedWorkspace(
 	return snapshot.workspaces.find((workspace) =>
 		context.kind === "workspace"
 			? workspace.id === context.workspaceId
-			: context.kind === "agent" &&
-				workspace.agents.some((agent) => agent.id === context.agentId),
+			: context.kind === "agent"
+				? workspace.agents.some((agent) => agent.id === context.agentId)
+				: workspace.id === snapshot.orchestratorWorkspaceId,
 	);
 }
 
@@ -630,6 +648,9 @@ export function resolveChord(
 		case "show_notifications":
 			return { kind: "show-notifications" };
 
+		case "open_notification_history":
+			return { kind: "open-notification-history" };
+
 		case "open_settings":
 			return { kind: "open-settings" };
 
@@ -742,10 +763,17 @@ export function resolveChord(
 			if (!workspace) return undefined;
 			return { kind: "browser-take-over", workspaceId: workspace.id };
 
+		case "browser_pick_element":
+			if (!workspace) return undefined;
+			return { kind: "browser-pick-element", workspaceId: workspace.id };
+
+		case "toggle_markdown_preview":
+			if (!workspace) return undefined;
+			return { kind: "toggle-markdown-preview", workspaceId: workspace.id };
+
 		case "switch_side_tab":
 		case "show_terminal":
 		case "show_browser":
-		case "show_review":
 		case "show_editor":
 		case "toggle_side_area": {
 			// The right area's tabs are the Workspace's pages: beside a full
@@ -787,8 +815,11 @@ export function resolveChord(
 
 		case "toggle_split": {
 			// Both halves of one pair, side by side — the twin of
-			// `toggle_workspace_agent`, which shows one of the same two.
-			if (!workspace) return undefined;
+			// `toggle_workspace_agent`, which shows one of the same two. The
+			// Orchestrator row has no pair to split: its board and its agent's
+			// pane are side by side already.
+			if (!workspace || snapshot.selection.context.kind === "orchestrator")
+				return undefined;
 			if (snapshot.selection.presentation === "beside") {
 				// Leaving: the half in front is what is selected, and it is what
 				// the single view lands on. Entered from the editor, left to the
@@ -854,11 +885,15 @@ export function resolveChord(
 			if (entries.length < 2) return undefined;
 			// From wherever the selection is, the workspace it belongs to — an
 			// Agent is somewhere in this ring even though it is not a row of it.
+			// The Orchestrator row's Workspace (its helpers' too) is in no ring:
+			// from there it steps as from the row.
 			return step(
 				entries,
-				workspace
-					? { kind: "workspace", workspaceId: workspace.id }
-					: scratchContext(snapshot),
+				workspace === undefined
+					? scratchContext(snapshot)
+					: workspace.id === snapshot.orchestratorWorkspaceId
+						? { kind: "orchestrator" }
+						: { kind: "workspace", workspaceId: workspace.id },
 				direction,
 			);
 		}

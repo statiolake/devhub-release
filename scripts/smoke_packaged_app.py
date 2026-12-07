@@ -68,6 +68,9 @@ import tempfile
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from product_metadata import bundled_tools_release, bundles_openssh  # noqa: E402
+
 
 def probe(socket_path: Path, deadline: float) -> dict:
 	"""Ask the running app for its version, or raise once the deadline passes.
@@ -241,6 +244,19 @@ def check_app_layout(app_dir: Path, platform_name: str) -> list[str]:
 		faults.append("out/tmux/terminfo is missing: the bundled tmux's build is incomplete")
 	product_file = app_dir / "product.json"
 	product = json.loads(product_file.read_text()) if product_file.is_file() else {}
+	if bundles_openssh(product):
+		if not os.access(app_dir / "out" / "openssh" / "bin" / "ssh", os.X_OK):
+			faults.append("out/openssh/bin/ssh is missing or not executable: no SSH Workspace can connect")
+		if not os.access(app_dir / "out" / "openssh" / "libexec" / "ssh-pkcs11-helper", os.X_OK):
+			faults.append(
+				"out/openssh/libexec/ssh-pkcs11-helper is missing or not executable: "
+				"a PKCS#11 key would reach the system's helper"
+			)
+	elif (app_dir / "out" / "openssh").exists():
+		faults.append(
+			f"out/openssh is there, but product.json declares tools-{bundled_tools_release(product)}, "
+			"which has none: the build is not what it says"
+		)
 	if not product.get("commit"):
 		faults.append("product.json states no commit: the app cannot say which DevHub it is")
 	return faults
@@ -397,6 +413,38 @@ def exercise_rg(app_dir: Path) -> str | None:
 	if result.returncode != 0 or not result.stdout.startswith(f"ripgrep {pinned}"):
 		return f"the bundled rg answered {result.stdout.strip() or result.stderr.strip()!r}, and product.json pins ripgrep {pinned}"
 	print(f"    the bundled {result.stdout.splitlines()[0]} ran")
+	return None
+
+
+def exercise_ssh(app_dir: Path) -> str | None:
+	"""Run `out/openssh/bin/ssh -V` with nothing inherited; None, or what was wrong.
+
+	The ssh every SSH Workspace runs (`main/runtime/bundledSsh.ts`): the
+	pinned OpenSSH, which answers on stderr, running from inside the app."""
+	product = json.loads((app_dir / "product.json").read_text())
+	if not bundles_openssh(product):
+		# Declared: SSH Workspaces fail, saying so (`bundledSsh.ts`).
+		print(
+			f"    no bundled ssh: product.json declares tools-{bundled_tools_release(product)}, "
+			"which has no OpenSSH; SSH Workspaces refuse to run"
+		)
+		return None
+	pinned = product.get("opensshVersion")
+	try:
+		result = subprocess.run(
+			[str(app_dir / "out" / "openssh" / "bin" / "ssh"), "-V"],
+			env={},
+			stdin=subprocess.DEVNULL,
+			capture_output=True,
+			text=True,
+			timeout=30,
+		)
+	except (OSError, subprocess.TimeoutExpired) as error:
+		return f"the bundled ssh did not run: {error}"
+	said = result.stderr.strip().split("\n", 1)[0]
+	if result.returncode != 0 or not said.startswith(f"OpenSSH_{pinned},"):
+		return f"the bundled ssh answered {said!r} (exit {result.returncode}); product.json pins OpenSSH_{pinned}"
+	print(f"    the bundled {said} ran")
 	return None
 
 
@@ -614,7 +662,9 @@ def smoke(app: Path, timeout: float, settle: float = 5.0) -> int:
 		return 1
 	print("    Resources/app has its entry, its dependencies, its helpers, its wasm, its bash and its tmux")
 	app_dir = app / "Contents" / "Resources" / "app"
-	problem = exercise_bash(app_dir) or exercise_rg(app_dir) or exercise_tmux(app_dir)
+	problem = (
+		exercise_bash(app_dir) or exercise_rg(app_dir) or exercise_tmux(app_dir) or exercise_ssh(app_dir)
+	)
 	if problem is not None:
 		print(f"    {problem}", file=sys.stderr)
 		return 1
@@ -635,7 +685,9 @@ def smoke_layout(repo: Path, app_dir: Path, timeout: float, settle: float, elect
 			print(f"    {fault}", file=sys.stderr)
 		return 1
 	print("    the layout has its entry, its dependencies, its wasm, its bash and its tmux")
-	problem = exercise_bash(app_dir) or exercise_rg(app_dir) or exercise_tmux(app_dir)
+	problem = (
+		exercise_bash(app_dir) or exercise_rg(app_dir) or exercise_tmux(app_dir) or exercise_ssh(app_dir)
+	)
 	if problem is not None:
 		print(f"    {problem}", file=sys.stderr)
 		return 1

@@ -33,6 +33,8 @@ import {
 	writeFileAtomic,
 } from "../storage/jsonFile.js";
 import { AuditLog } from "./audit.js";
+import { BrowserComments } from "./browserComments.js";
+import { keptComments, readComments, type BrowserComment } from "./comments.js";
 import { CdpEndpoint } from "./cdpEndpoint.js";
 import { NotTheAgentsTurn, OFF_MESSAGE } from "./control.js";
 import {
@@ -42,6 +44,7 @@ import {
 } from "./driver.js";
 import { browserSession, handlePermissions, originOf } from "./session.js";
 import type { BrowserTab } from "./types.js";
+import { isQuitting } from "../shell/lifecycle.js";
 import {
 	AgentBrowser,
 	FULL_SESSION,
@@ -73,10 +76,37 @@ export interface BrowserHostPorts {
 	workspaceExists(workspaceId: string): boolean;
 	agentName(agentId: string): string;
 	workspaceOfAgent(agentId: string): string | undefined;
-	/** Something the person asked for by a key failed: say it to them. */
-	failed(error: unknown): void;
+	/** Something the person asked for by a key failed: say it to them, with what they were doing. */
+	failed(error: unknown, doing?: string): void;
 	/** `[browser]` in the settings: absent, secret containers only. */
 	browserConfig?(): { readonly mode: BrowserMode };
+	/**
+	 * The Agent the person's comments on a page go to: the one last selected
+	 * in the Workspace, else its only one (`browserComments.ts`).
+	 */
+	commentTarget?(
+		workspaceId: string,
+	): { readonly agentId: string; readonly name: string } | undefined;
+	/**
+	 * Queue the comments' message for the Agent, origin `browser-comments`,
+	 * the pictures as its image blocks; `done` told whether it was delivered.
+	 */
+	deliverComments?(
+		agentId: string,
+		text: string,
+		pictures: readonly string[],
+		done: (delivered: boolean) => void,
+	): void;
+}
+
+/** An Agent's `browser ask` waiting on the person (`BrowserHost.askOf`). */
+export interface BrowserAskOf {
+	readonly text: string;
+	readonly since: number;
+	readonly workspaceId: string;
+	/** The page in front of its Workspace's browser; "" when none. */
+	readonly url: string;
+	readonly title: string;
 }
 
 /** What the host needs of the window. */
@@ -110,6 +140,8 @@ interface Stored {
 	 * shares between them. A secret container's is never kept.
 	 */
 	zoom?: KeptZoom;
+	/** Each Workspace's comments on pages, waiting to be sent (`comments.ts`): the full session's only. */
+	comments?: Record<string, BrowserComment[]>;
 }
 
 /**
@@ -171,6 +203,8 @@ export class BrowserHost {
 	private readonly modeOf = new Map<string, BrowserMode>();
 	private session: Electron.Session | undefined;
 	readonly endpoint: CdpEndpoint;
+	/** The person's comments on elements of pages (`docs/browser.md`, "Comments on a page"). */
+	readonly comments: BrowserComments;
 
 	constructor(ports: BrowserHostPorts) {
 		this.ports = ports;
@@ -179,9 +213,36 @@ export class BrowserHost {
 		this.stored = read.stored;
 		this.refused = read.refused;
 		this.audit = new AuditLog(join(ports.userData, "browser-audit.jsonl"));
-		electron.app?.once("before-quit", () => {
-			this.quitting = true;
-		});
+		this.comments = new BrowserComments(
+			{
+				folder: join(ports.userData, "browser-comments"),
+				browser: (workspaceId) => this.browser(workspaceId),
+				existing: (workspaceId) => this.browsers.get(workspaceId),
+				publish: (workspaceId) => this.publish(workspaceId),
+				showChrome: (workspaceId) => {
+					this.ports.showSide(workspaceId, "browser", false);
+					this.ports.keysTo(workspaceId, "chrome");
+				},
+				target: (workspaceId) => ports.commentTarget?.(workspaceId),
+				deliver: (agentId, text, pictures, done) => {
+					if (ports.deliverComments === undefined)
+						throw new Error("DevHub cannot send to an Agent from here.");
+					ports.deliverComments(agentId, text, pictures, done);
+				},
+				save: (all) => {
+					const kept = keptComments(all);
+					if (
+						JSON.stringify(kept) === JSON.stringify(this.stored.comments ?? {})
+					)
+						return;
+					const { comments: _old, ...rest } = this.stored;
+					this.stored =
+						Object.keys(kept).length === 0 ? rest : { ...rest, comments: kept };
+					this.write();
+				},
+			},
+			this.stored.comments ?? {},
+		);
 		this.endpoint = new CdpEndpoint({
 			browserFor: (agentId) => {
 				const workspaceId = ports.workspaceOfAgent(agentId);
@@ -264,6 +325,16 @@ export class BrowserHost {
 		return view;
 	}
 
+	/**
+	 * The palette's and `Cmd+Shift+C`'s: pick an element of the page in
+	 * front to comment on, or stop picking.
+	 */
+	async togglePicking(workspaceId: string): Promise<void> {
+		if (this.comments.isPicking(workspaceId))
+			this.comments.stopPicking(workspaceId);
+		else await this.comments.startPicking(workspaceId);
+	}
+
 	/** `Cmd+Q Cmd+T`: take over a Workspace's browser, or hand it back. */
 	toggleTakeOver(workspaceId: string): void {
 		const browser = this.browsers.get(workspaceId);
@@ -296,6 +367,7 @@ export class BrowserHost {
 			parkIn: () => this.ports.shell()?.window,
 			changed: () => {
 				this.keep(workspaceId);
+				this.comments.changed(workspaceId);
 				this.publish(workspaceId);
 			},
 			relayout: () => this.ports.shell()?.layout(),
@@ -347,15 +419,13 @@ export class BrowserHost {
 	private readonly restoring = new Set<string>();
 	/** Every Workspace `prune` has been told is open, this run. */
 	private readonly seenOpen = new Set<string>();
-	/** DevHub is quitting: tabs going with it are not tabs the person closed. */
-	private quitting = false;
-
 	/** Keep a Workspace's tabs for the next run, when they changed. */
 	private keep(workspaceId: string): void {
 		const browser = this.browsers.get(workspaceId);
 		if (
 			browser === undefined ||
-			this.quitting ||
+			// DevHub quitting: tabs going with it are not tabs the person closed.
+			isQuitting() ||
 			this.restoring.has(workspaceId)
 		)
 			return;
@@ -454,6 +524,7 @@ export class BrowserHost {
 	/** A Workspace closed: its tabs go with it. */
 	forget(workspaceId: string): void {
 		this.dropKept(workspaceId);
+		this.comments.forget(workspaceId);
 		const browser = this.browsers.get(workspaceId);
 		if (browser === undefined) return;
 		this.browsers.delete(workspaceId);
@@ -616,8 +687,10 @@ export class BrowserHost {
 	/** A Workspace's browser as its toolbar draws it: never made by asking. */
 	chrome(workspaceId: string): BrowserChromeWire {
 		const browser = this.browsers.get(workspaceId);
+		const comments = this.comments.wire(workspaceId);
 		if (browser === undefined) {
 			return {
+				...(comments === undefined ? {} : { comments }),
 				mode: this.mode(workspaceId),
 				holder: "agent",
 				driving: false,
@@ -636,6 +709,7 @@ export class BrowserHost {
 		const actor = browser.tabs().find((tab) => tab.actor !== undefined)?.actor;
 		const prompt = this.prompts.get(workspaceId)?.[0];
 		return {
+			...(comments === undefined ? {} : { comments }),
 			mode: this.mode(workspaceId),
 			holder: state.holder,
 			driving: state.driving,
@@ -707,6 +781,26 @@ export class BrowserHost {
 		if (action.kind === "browser-mode") {
 			this.setMode(workspaceId, action.mode);
 			return;
+		}
+		switch (action.kind) {
+			case "comment-pick":
+				if (action.on) await this.comments.startPicking(workspaceId);
+				else this.comments.stopPicking(workspaceId);
+				return;
+			case "comment-edit":
+				if (typeof action.id === "string" && typeof action.text === "string")
+					this.comments.edit(workspaceId, action.id, action.text);
+				return;
+			case "comment-remove":
+				if (typeof action.id === "string")
+					this.comments.remove(workspaceId, action.id);
+				return;
+			case "comment-send":
+				this.comments.send(
+					workspaceId,
+					Array.isArray(action.texts) ? action.texts : [],
+				);
+				return;
 		}
 		const browser = this.browser(workspaceId);
 		const tab = browser.activeTab();
@@ -913,6 +1007,14 @@ export class BrowserHost {
 				this.focusAddress(workspaceId);
 			});
 		}
+		if (input.key === "Escape" && this.comments.isPicking(workspaceId))
+			return take(() => this.comments.escape(workspaceId));
+		if (command && input.shift && !input.alt && key === "c")
+			return take(() => {
+				void this.togglePicking(workspaceId).catch((error: unknown) => {
+					this.ports.failed(error, "Commenting on an element");
+				});
+			});
 		if (command && !input.alt && key === "r")
 			return take(() => tab.contents.reload());
 		if (input.key === "Escape" && tab.contents.isLoading())
@@ -971,7 +1073,12 @@ export class BrowserHost {
 	async run(
 		agentId: string,
 		command: BrowserCommand,
-		caller: { readonly local: boolean; readonly cwd: string },
+		caller: {
+			readonly local: boolean;
+			readonly cwd: string;
+			/** The asking command went away: an `ask` of its is withdrawn. */
+			readonly gone?: AbortSignal;
+		},
 	): Promise<DriverAnswer> {
 		const workspaceId = this.ports.workspaceOfAgent(agentId);
 		if (workspaceId === undefined)
@@ -1024,6 +1131,7 @@ export class BrowserHost {
 				agentName: this.ports.agentName(agentId),
 				local: caller.local,
 				cwd: caller.cwd,
+				...(caller.gone === undefined ? {} : { gone: caller.gone }),
 			});
 		} finally {
 			setTimeout(() => {
@@ -1033,6 +1141,47 @@ export class BrowserHost {
 				}
 			}, 2_100).unref?.();
 		}
+	}
+
+	/**
+	 * Agent `agentId`'s `browser ask` waiting on the person, if any: what it
+	 * asked, since when, and the page in front of its Workspace's browser.
+	 * The one fact the orchestrator's `browser_handover` reflects
+	 * (`docs/orchestrator.md`, "Handing the browser to the person"): it is
+	 * gone the moment the person hands back, declines, or switches the
+	 * browser off for Agents. Never makes a browser.
+	 */
+	askOf(agentId: string): BrowserAskOf | undefined {
+		const workspaceId = this.ports.workspaceOfAgent(agentId);
+		if (workspaceId === undefined) return undefined;
+		const browser = this.browsers.get(workspaceId);
+		const ask = browser?.control.state().ask;
+		if (browser === undefined || ask === undefined || ask.agentId !== agentId)
+			return undefined;
+		const tab = browser.activeTab();
+		const live = tab !== undefined && !tab.contents.isDestroyed();
+		return {
+			text: ask.text,
+			since: ask.since,
+			workspaceId,
+			url: live ? tab.contents.getURL() : "",
+			title: live ? tab.contents.getTitle() : "",
+		};
+	}
+
+	/**
+	 * The person's 「できない」 on a `browser_handover`: the ask Agent
+	 * `agentId` made at `since` is declined with their words — never a later
+	 * one. Answers whether that ask was still waiting.
+	 */
+	declineAsk(agentId: string, since: number, words: string): boolean {
+		const workspaceId = this.ports.workspaceOfAgent(agentId);
+		if (workspaceId === undefined) return false;
+		return (
+			this.browsers
+				.get(workspaceId)
+				?.control.declineAsk(agentId, since, words) ?? false
+		);
 	}
 
 	/**
@@ -1053,6 +1202,10 @@ export class BrowserHost {
 		])) {
 			if (this.seenOpen.has(workspaceId) && !workspaces.has(workspaceId))
 				this.dropKept(workspaceId);
+		}
+		for (const workspaceId of Object.keys(this.stored.comments ?? {})) {
+			if (this.seenOpen.has(workspaceId) && !workspaces.has(workspaceId))
+				this.comments.forget(workspaceId);
 		}
 		for (const workspaceId of workspaces) this.seenOpen.add(workspaceId);
 		for (const agentId of [...this.drivers.keys()]) {
@@ -1104,7 +1257,7 @@ function decodeStored(value: unknown): Stored {
 	try {
 		// Only what is kept: an old `agentsOn` is dropped, since Agents'
 		// access is per Workspace and off at every start.
-		const { permissions, tabs, zoom } = value as Stored;
+		const { permissions, tabs, zoom, comments } = value as Stored;
 		const kept: Record<string, KeptTabs> = {};
 		for (const [workspaceId, one] of Object.entries(tabs ?? {})) {
 			const read = readKept(one);
@@ -1116,6 +1269,9 @@ function decodeStored(value: unknown): Stored {
 			...(Object.keys(readKeptZoom(zoom)).length === 0
 				? {}
 				: { zoom: readKeptZoom(zoom) }),
+			...(Object.keys(readComments(comments)).length === 0
+				? {}
+				: { comments: readComments(comments) }),
 		};
 	} catch (error: unknown) {
 		if (!(error instanceof TypeError)) throw error;

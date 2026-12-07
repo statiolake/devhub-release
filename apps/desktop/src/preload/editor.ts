@@ -27,6 +27,7 @@ import {
 	type OpenTerminalOutcomeWire,
 	type ShellOutcomeWire,
 } from "../ipc/contract.js";
+import type { EmbedFileWire } from "../ipc/conversation.js";
 import {
 	EXTENSION_HOST_PORT_MESSAGE,
 	type ExtensionHostEndWire,
@@ -161,6 +162,24 @@ const api: EditorBridge = {
 			},
 		);
 	},
+	onEditorToggleMarkdownPreview: (listener) => {
+		ipcRenderer.on(CHANNELS.editorToggleMarkdownPreview, () => {
+			listener();
+		});
+	},
+	resolveEditorPaths: (cwd, paths) =>
+		ipcRenderer.invoke(CHANNELS.resolveEditorPaths, cwd, paths) as Promise<
+			readonly (string | null)[]
+		>,
+	readEditorEmbed: (path) =>
+		ipcRenderer.invoke(
+			CHANNELS.readEditorEmbed,
+			path,
+		) as Promise<EmbedFileWire | null>,
+	editorEmbedSignature: (path) =>
+		ipcRenderer.invoke(CHANNELS.editorEmbedSignature, path) as Promise<
+			string | null
+		>,
 	editorFlushed: (views) => {
 		ipcRenderer.send(CHANNELS.editorFlushed, views);
 	},

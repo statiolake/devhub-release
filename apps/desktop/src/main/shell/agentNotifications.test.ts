@@ -13,6 +13,9 @@ let focused = false;
 let enabled = true;
 let present = true;
 let maintenance = false;
+let managed = false;
+let direct = false;
+let orchestratorWorkspace: string | undefined;
 const sent: AgentNotification[] = [];
 
 function snap(): AppSnapshotWire {
@@ -22,9 +25,13 @@ function snap(): AppSnapshotWire {
 				? { kind: "agent", agentId: selected }
 				: { kind: "global" },
 		},
+		...(orchestratorWorkspace === undefined
+			? {}
+			: { orchestratorWorkspaceId: orchestratorWorkspace }),
 		workspaces: present
 			? [
 					{
+						id: "w1",
 						label: "repo",
 						agents: [
 							{
@@ -32,6 +39,8 @@ function snap(): AppSnapshotWire {
 								displayName: "Claude",
 								status,
 								...(maintenance ? { maintenance: true } : {}),
+								...(managed ? { managed: true } : {}),
+								...(direct ? { direct: true } : {}),
 								activity: " did\n it ",
 							},
 						],
@@ -60,6 +69,9 @@ beforeEach(() => {
 	enabled = true;
 	present = true;
 	maintenance = false;
+	managed = false;
+	direct = false;
+	orchestratorWorkspace = undefined;
 	sent.length = 0;
 });
 afterEach(() => vi.useRealTimers());
@@ -183,5 +195,44 @@ describe("agent notifications", () => {
 		expect(snippet("a\n b")).toBe("a b");
 		expect(snippet("x".repeat(200)).length).toBe(100);
 		expect(snippet(undefined)).toBe("");
+	});
+	it("says nothing of an agent the orchestrator manages", () => {
+		const n = make();
+		managed = true;
+		go(n, "working");
+		go(n, "idle");
+		go(n, "working");
+		go(n, "waiting");
+		expect(sent).toHaveLength(0);
+	});
+
+	it("says nothing of the orchestrator, its forks and leader turns", () => {
+		const n = make();
+		orchestratorWorkspace = "w1";
+		go(n, "working");
+		go(n, "idle");
+		go(n, "working");
+		go(n, "waiting");
+		expect(sent).toHaveLength(0);
+	});
+
+	it("drops a turn armed before the orchestrator took the agent", () => {
+		const n = make();
+		go(n, "working");
+		managed = true;
+		go(n, "idle");
+		expect(sent).toHaveLength(0);
+	});
+
+	it("still notifies for the person's own agent, and one in direct talk", () => {
+		const n = make();
+		orchestratorWorkspace = "w-orchestrator";
+		go(n, "working");
+		go(n, "idle");
+		managed = true;
+		direct = true;
+		go(n, "working");
+		go(n, "idle");
+		expect(sent.map((one) => one.kind)).toEqual(["finished", "finished"]);
 	});
 });

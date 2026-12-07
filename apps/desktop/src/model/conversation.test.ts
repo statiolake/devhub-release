@@ -25,6 +25,8 @@ import {
   entryId,
   lastTurnFailed,
   limitStop,
+  limitResetAt,
+  usageLimitSaid,
   CREDIT_EXHAUSTED_NOTICE,
   creditRefusal,
   creditStop,
@@ -1577,6 +1579,99 @@ describe("a conversation a usage limit stopped", () => {
         fold(READY, user("u1", "go"), RUNNING, turnEnd("t1", "failed"), READY),
       ),
     ).toBeUndefined();
+  });
+
+  it("is read off the CLI's own usage-limit words when no signal said it, and off nothing else", () => {
+    const failed = (detail: string) =>
+      fold(
+        READY,
+        user("u1", "go"),
+        RUNNING,
+        {
+          type: "entry",
+          entry: {
+            kind: "turn-end",
+            id: entryId("t1"),
+            outcome: "failed",
+            detail,
+            usage: undefined,
+            durationMs: 10,
+            limit: undefined,
+            answers: [],
+          },
+        },
+        READY,
+      );
+    const codex =
+      "You've hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at 5:18 AM.";
+    expect(limitStop(failed(codex))).toEqual({
+      entry: entryId("t1"),
+      resetsAt: undefined,
+      detail: codex,
+    });
+    for (const other of [
+      "stream disconnected before completion: error sending request",
+      "Rate limit reached for requests; retrying",
+      "unexpected status 500 Internal Server Error",
+    ])
+      expect(limitStop(failed(other)), other).toBeUndefined();
+  });
+
+  it("says when the limit resets: the CLI's reading, else the readout's used-up window, else the words", () => {
+    const now = new Date(2026, 11, 6, 2, 0).getTime();
+    const at518 = new Date(2026, 11, 6, 5, 18).getTime();
+    const words = "You've hit your usage limit. … try again at 5:18 AM.";
+    expect(usageLimitSaid(words)).toEqual({
+      reset: { kind: "clock", hour: 5, minute: 18 },
+    });
+    expect(limitResetAt({ resetsAt: undefined, detail: words }, [], now)).toBe(
+      at518,
+    );
+    // Past 5:18 today: tomorrow's.
+    expect(
+      limitResetAt(
+        { resetsAt: undefined, detail: words },
+        [],
+        new Date(2026, 11, 6, 6, 0).getTime(),
+      ),
+    ).toBe(new Date(2026, 11, 7, 5, 18).getTime());
+    // The readout's used-up window, when it has one, before the words.
+    const window = {
+      window: "5h",
+      durationMinutes: 300,
+      usedPercent: 100,
+      resetsAt: at518 + 60_000,
+    };
+    expect(
+      limitResetAt({ resetsAt: undefined, detail: words }, [window], now),
+    ).toBe(at518 + 60_000);
+    // The CLI's own reading first.
+    expect(limitResetAt({ resetsAt: 42, detail: words }, [window], now)).toBe(
+      42,
+    );
+    // Claude Code's words.
+    expect(usageLimitSaid("Claude AI usage limit reached|1760000000")).toEqual({
+      reset: { kind: "at", at: 1_760_000_000_000 },
+    });
+    expect(usageLimitSaid("5-hour limit reached ∙ resets 3pm")).toEqual({
+      reset: { kind: "clock", hour: 15, minute: 0 },
+    });
+    expect(
+      usageLimitSaid("You've hit your limit · resets 5:30am (Asia/Tokyo)"),
+    ).toEqual({ reset: { kind: "clock", hour: 5, minute: 30 } });
+    expect(
+      limitResetAt(
+        {
+          resetsAt: undefined,
+          detail:
+            "You've hit your usage limit. Try again in 2 hours 5 minutes.",
+        },
+        [],
+        now,
+      ),
+    ).toBe(now + 125 * 60_000);
+    expect(usageLimitSaid("You've hit your usage limit.")).toEqual({});
+    expect(usageLimitSaid("connection reset")).toBeUndefined();
   });
 
   it("stops standing once anything moves it on", () => {

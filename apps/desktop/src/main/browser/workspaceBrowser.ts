@@ -31,6 +31,7 @@
 
 import { AuditLog } from "./audit.js";
 import { AgentCursor } from "./agentCursor.js";
+import { CommentPins } from "./commentPins.js";
 import { BrowserControl } from "./control.js";
 import { DebuggerMux } from "./debuggerMux.js";
 import { pageNavigable } from "./session.js";
@@ -162,6 +163,8 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 
 	/** Where an Agent looks and acts in the tab in front (`agentCursor.ts`). */
 	readonly cursor: AgentCursor;
+	/** The person's comments, drawn over the tab in front (`commentPins.ts`). */
+	readonly pins = new CommentPins();
 
 	setActor(tab: BrowserTab, agentId: string | undefined): void {
 		if (tab.actor === agentId) return;
@@ -540,6 +543,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		if (index < 0) return;
 		this.tabList.splice(index, 1);
 		this.cursor.forget(tab);
+		this.pins.forget(tab);
 		tab.mux.dispose();
 		this.departed.add(tab.view);
 		const wasActive = this.active === tab;
@@ -561,6 +565,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		this.control.switchOff();
 		for (const tab of [...this.tabList]) this.closeTab(tab.id);
 		this.cursor.dispose();
+		this.pins.dispose();
 	}
 
 	/** Move a tab to `index` in the strip: the person's drag, or the keys. */
@@ -598,6 +603,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		}
 		if (!visible || view === undefined || view.webContents.isDestroyed()) {
 			this.cursor.place(this.active, undefined);
+			this.pins.place(this.active, undefined);
 			return;
 		}
 		view.setBounds(rect);
@@ -606,6 +612,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		view.setVisible(true);
 		// The Agent's cursor over it, never in it.
 		this.cursor.place(this.active, { window, rect });
+		this.pins.place(this.active, { window, rect });
 	}
 
 	/**
@@ -621,6 +628,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 	unplace(_window: Electron.BaseWindow): void {
 		for (const tab of this.tabList) this.park(tab);
 		this.cursor.place(undefined, undefined);
+		this.pins.place(undefined, undefined);
 	}
 
 	/**

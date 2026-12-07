@@ -38,10 +38,11 @@ process.
 `out/vt/ghostty-vt.wasm` (libghostty-vt, the control-mode terminal's engine),
 `out/native/` (DevHub's helpers), `out/bash/` (the bash Claude Agents run
 in), `out/rg/` (the ripgrep the Editor's search runs), `out/tmux/` (the tmux
-DevHub runs) and `out/host-tools/` (every Linux host's tools, as tarballs)
-travel inside `out/`. `build:binaries`
-(`apps/desktop/scripts/fetch-binaries.mjs`) puts the bash, ripgrep, tmux and
-host tools there, from the pinned tools release and ripgrep's own.
+DevHub runs), `out/openssh/` (the ssh every SSH Workspace runs) and
+`out/host-tools/` (every Linux host's tools, as tarballs) travel inside
+`out/`. `build:binaries` (`apps/desktop/scripts/fetch-binaries.mjs`) puts
+the bash, ripgrep, tmux, OpenSSH and host tools there, from the pinned tools
+release and ripgrep's own.
 
 Usage:
     scripts/package-nightly.py [--out-dir DIR] [--zip] [--zip-name NAME]
@@ -79,7 +80,14 @@ from build_whisper import (  # noqa: E402
 	ensure as ensure_whisper,
 	install_problems as whisper_install_problems,
 )
-from product_metadata import devhub_commit, devhub_version, packaged_product  # noqa: E402
+from product_metadata import (  # noqa: E402
+	PRODUCT,
+	bundled_tools_release,
+	bundles_openssh,
+	devhub_commit,
+	devhub_version,
+	packaged_product,
+)
 
 
 def fail(message: str) -> "None":
@@ -126,6 +134,16 @@ def check_inputs() -> None:
 		DESKTOP_DIR / "out" / "bash" / "bin" / "bash",
 		DESKTOP_DIR / "out" / "rg" / "rg",
 		DESKTOP_DIR / "out" / "tmux" / "bin" / "tmux",
+		# Only from the tools release that holds it (`bundles_openssh`): a
+		# build of an earlier one ships none, and its SSH Workspaces say why.
+		*(
+			(
+				DESKTOP_DIR / "out" / "openssh" / "bin" / "ssh",
+				DESKTOP_DIR / "out" / "openssh" / "libexec" / "ssh-pkcs11-helper",
+			)
+			if bundles_openssh(PRODUCT)
+			else ()
+		),
 		DESKTOP_DIR / "out" / "cli" / "SHA256SUMS",
 		DESKTOP_DIR / "out" / "extension-host" / "host.js",
 		DESKTOP_DIR / "out" / "ui-runner" / "worker.js",
@@ -457,6 +475,24 @@ def sign_tmux(app: Path) -> None:
 	print(f"    {directory_size(program.parent.parent) / 1e6:.1f} MB")
 
 
+def sign_openssh(app: Path) -> None:
+	"""Give the ssh in `out/openssh` and its PKCS#11 helper an ad-hoc code
+	signature of their own, as tmux is given one.
+
+	A Mach-O under Resources is only sealed as a resource by the bundle's
+	signature, and Apple Silicon kills an arm64 program with no code signature
+	of its own when it is spawned. Signed here, each runs; a file changed
+	after signing is killed at its first `-V`, which DevHub reports as its ssh
+	not starting (`main/runtime/sshClient.ts`)."""
+	directory = app / "Contents" / "Resources" / "app" / "out" / "openssh"
+	if not bundles_openssh(PRODUCT):
+		print(f"    none: tools-{bundled_tools_release(PRODUCT)} has no OpenSSH; SSH Workspaces refuse to run")
+		return
+	for program in (directory / "bin" / "ssh", directory / "libexec" / "ssh-pkcs11-helper"):
+		run(["codesign", "--force", "--sign", "-", str(program)])
+	print(f"    {directory_size(directory) / 1e6:.1f} MB")
+
+
 def node_platform() -> str:
 	machine = os.uname().machine
 	arch = "arm64" if machine in ("arm64", "aarch64") else "x64"
@@ -566,6 +602,8 @@ def main() -> int:
 	sign_rg(app)
 	step("tmux")
 	sign_tmux(app)
+	step("OpenSSH")
+	sign_openssh(app)
 
 	step("ad-hoc signature")
 	# Ad hoc is not notarisation: the first launch of a downloaded zip still

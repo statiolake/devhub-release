@@ -54,6 +54,12 @@ import { EditorHotExit, hotExitBackup } from "./hotExit.js";
 import { EditorSessions, sessionKey } from "./session.js";
 import { ShellJobs } from "./shell.js";
 import { PortFailure } from "../terminal/ports.js";
+import { resolvePathCandidates } from "../agent/conversation/pathLinks.js";
+import {
+	embedSignature,
+	readEmbedFile,
+} from "../agent/conversation/embedFiles.js";
+import { isQuitting } from "../shell/lifecycle.js";
 
 export interface EditorWorkspace {
 	readonly root: string;
@@ -159,8 +165,6 @@ export class EditorHost {
 	private readonly flushedViews = new Map<number, readonly EditorViewWire[]>();
 	/** Each window's view as a discarded page went, by session key, for the page made again. */
 	private readonly views = new Map<string, readonly EditorViewWire[]>();
-	/** Quitting (`flushPages`): nothing is dropped any more. */
-	private quitting = false;
 
 	constructor(private readonly ports: EditorHostPorts) {
 		this.sessions = new EditorSessions(ports.userData);
@@ -298,6 +302,29 @@ export class EditorHost {
 			if (workspaceId === undefined) throw new Error("the Workspace is gone");
 			await this.ports.openLink(url, workspaceId, event.sender);
 		});
+		// The Markdown preview's links and pictures, on the Workspace's
+		// machine, through the conversation's own readers.
+		handle(
+			CHANNELS.resolveEditorPaths,
+			(event, cwd: unknown, paths: unknown) => {
+				if (
+					!Array.isArray(paths) ||
+					!paths.every((path): path is string => typeof path === "string")
+				)
+					throw new Error(`${JSON.stringify(paths)} is not a list of paths`);
+				return resolvePathCandidates(
+					this.workspaceOf(event.sender).runtime,
+					absolute(cwd),
+					paths,
+				);
+			},
+		);
+		handle(CHANNELS.readEditorEmbed, (event, path: unknown) =>
+			readEmbedFile(this.workspaceOf(event.sender).runtime, path),
+		);
+		handle(CHANNELS.editorEmbedSignature, (event, path: unknown) =>
+			embedSignature(this.workspaceOf(event.sender).runtime, path),
+		);
 		listen(CHANNELS.cancelShell, (event, id: unknown) => {
 			if (typeof id === "number") this.shells.cancel(event.sender.id, id);
 		});
@@ -493,6 +520,25 @@ export class EditorHost {
 		}
 	}
 
+	/**
+	 * `toggle_markdown_preview` in `workspaceId`'s Editor pages, once
+	 * ready: the page opens or closes its preview window.
+	 */
+	toggleMarkdownPreview(workspaceId: string): void {
+		let sent = false;
+		for (const contents of this.ports.editorPages()) {
+			if (contents.isDestroyed()) continue;
+			if (this.ports.editorOf(contents) !== workspaceId) continue;
+			contents.send(CHANNELS.editorToggleMarkdownPreview);
+			sent = true;
+		}
+		if (!sent) {
+			throw new Error(
+				"the Editor of this Workspace is not ready to show the Markdown preview; try again",
+			);
+		}
+	}
+
 	private removeMarkers(markers: readonly string[]): void {
 		for (const marker of markers) {
 			const runtime = this.markerRuntimes.get(marker);
@@ -535,8 +581,6 @@ export class EditorHost {
 	 * session, its modified buffers), at most `ms` each; then `flush`.
 	 */
 	async flushPages(ms = 1_000): Promise<void> {
-		// From here a Workspace leaving the model is DevHub going, not a close.
-		this.quitting = true;
 		await Promise.all(
 			this.ports
 				.editorPages()
@@ -618,7 +662,9 @@ export class EditorHost {
 	 * hot exit keeps nothing of them.
 	 */
 	workspaceClosed(workspaceId: string): void {
-		if (this.quitting) return;
+		// DevHub going (`shell/lifecycle.ts`) is not the Workspace's close:
+		// what hot exit keeps is kept.
+		if (isQuitting()) return;
 		const key = this.keys.get(workspaceId);
 		if (key === undefined) return;
 		this.keys.delete(workspaceId);

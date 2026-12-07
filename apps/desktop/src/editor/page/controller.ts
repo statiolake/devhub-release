@@ -1238,6 +1238,20 @@ export class EditorController {
     this.afterCommand(undefined);
   }
 
+  /**
+   * A step asked for from outside the keys (the Markdown preview's toggle,
+   * from the palette or a chord): applied, or its error said as a
+   * command's is.
+   */
+  runStep(step: Step): void {
+    if (isFailed(step)) {
+      this.say(step.error ?? "it could not be done", true);
+      this.changed();
+      return;
+    }
+    this.apply(step);
+  }
+
   private afterCommand(m: Mounted | undefined): void {
     this.tellActive();
     const ran = m ? [m, ...this.handedTo] : [...this.handedTo];
@@ -3379,7 +3393,12 @@ export class EditorController {
     const wanted = new Set<BufferNumber>();
     for (const loaded of this.models.values()) {
       const entry = s.buffers.get(loaded.number);
-      if (entry === undefined || entry.kind === "page" || entry.kind === "list")
+      if (
+        entry === undefined ||
+        entry.kind === "page" ||
+        entry.kind === "list" ||
+        entry.kind === "preview"
+      )
         continue;
       const n = loaded.number;
       const pending = this.restores.get(n);

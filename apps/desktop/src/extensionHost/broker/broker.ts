@@ -19,8 +19,8 @@
  * - **logs** it (`callLog.ts`).
  *
  * Activation (`ext/activate` from a page, `startup` when a host connects, a
- * part another part calls) asks main once per version for the approval
- * (`ext/approve`), has main deliver the extension to the part's place
+ * part another part calls) runs only what main configured, which is
+ * what the person allowed; it has main deliver the extension to the part's place
  * (`ext/deliver`), and starts the part in its host (`part/start`) or, for
  * a `ui` part, in the runner (`part/runUi`). A part that dies is
  * started again under the restart rule (5 in 3 minutes), then is `down`.
@@ -60,6 +60,7 @@ import {
   type ApiMemberName,
   type Capability,
   type PartManifest,
+  type TaskCommandContextWire,
   type PartPlace,
   type PartRole,
 } from "../../ipc/extensionManifest.js";
@@ -230,7 +231,6 @@ export class Broker {
   readonly #trees = new Map<string, { readonly [key: string]: JsonValue }>();
   /** What each part was last given of its settings, as JSON, by `instanceKey`. */
   readonly #given = new Map<string, string>();
-  readonly #approvals = new Map<string, Promise<void>>();
   readonly #subscriptions = new Map<string, Subscription>();
   /** The Workspace a `ui` part's `part(role)` reaches: the last page that activated it. */
   readonly #lastWorkspace = new Map<string, string>();
@@ -508,15 +508,33 @@ export class Broker {
     rpc.handle("broker/resume", async ({ workspace }) => ({
       failures: await this.resume(workspace),
     }));
-    rpc.handle("command/run", ({ workspace, extension, id }) =>
-      this.runCommand(workspace, extension, [id]),
+    rpc.handle("command/run", ({ workspace, extension, id, context }) =>
+      this.runCommand(workspace, extension, [id], context),
     );
+    rpc.handle("ext/info", ({ name }) => this.info(name));
+    rpc.handle("broker/retry", ({ repository }) => {
+      this.retry(repository);
+      return null;
+    });
     rpc.handle("link/file", async ({ workspace, file, line }) => ({
       taken: await this.#servicesOf.offerFile(workspace, file, line),
     }));
     rpc.onClose(() => {
       if (this.#main === rpc) this.#main = undefined;
     });
+  }
+
+  /**
+   * Settings ▸ Extensions' Retry: each part of `repository` that is down
+   * (restarted as often as the rule allows) is let go, so its next event
+   * starts it afresh; a `startup` part starts now.
+   */
+  retry(repository: string): void {
+    for (const [key, instance] of [...this.#instances]) {
+      if (instance.repository === repository && instance.state === "down")
+        this.#instances.delete(key);
+    }
+    for (const host of this.#hosts) void this.#startup(host);
   }
 
   /** What may run, from main: on the UI host's start and on each change. */
@@ -915,9 +933,10 @@ export class Broker {
       (failure: unknown) => {
         started.starting = undefined;
         started.connection = undefined;
-        // Not started is not down: the next event asks again (an
-        // approval said no, a host not there yet).
-        this.#instances.delete(key);
+        // Not started is not down: the next event starts it again (a
+        // host not there yet, activate threw). Unless a stop has
+        // already let it go and another start taken its place.
+        if (this.#instances.get(key) === started) this.#instances.delete(key);
         throw failure;
       },
     );
@@ -931,7 +950,6 @@ export class Broker {
     if (part === undefined) {
       throw refused(`${manifest.name} has no ${instance.role} part`);
     }
-    await this.#approve(extension.repository);
     const log = this.#logOf(extension.repository);
     if (instance.role === "ui") {
       const connection = await this.#runUi(extension.repository);
@@ -1017,28 +1035,6 @@ export class Broker {
       `${this.#time()} ${instance.role}@${instance.placeLabel} activated`,
     );
     return host;
-  }
-
-  /** Once per version: what the person approves . */
-  #approve(repository: string): Promise<void> {
-    const extension = this.#extension(repository);
-    if (extension.approved !== null) {
-      return Promise.resolve();
-    }
-    let asking = this.#approvals.get(repository);
-    if (asking === undefined) {
-      asking = this.#mainPeer()
-        .request("ext/approve", { repository }, PART_CALL_TIMEOUT_MS)
-        .then(({ approved }) => {
-          const now = this.#extensions.get(repository);
-          if (now !== undefined) {
-            this.#extensions.set(repository, { ...now, approved });
-          }
-        })
-        .finally(() => this.#approvals.delete(repository));
-      this.#approvals.set(repository, asking);
-    }
-    return asking;
   }
 
   async #runUi(repository: string): Promise<UiPartConnection> {
@@ -1128,8 +1124,14 @@ export class Broker {
       instance.workspace,
     );
     this.#instances.delete(key);
-    const connection = instance.connection;
+    // One still starting is stopped once it has started: dropped here
+    // without a stop, its process would run on in its host, a part nobody
+    // believes is there (and that refuses the next start as "already
+    // running"), until the Workspace's host ends.
     instance.state = "stopped";
+    await instance.starting?.catch(() => undefined);
+    instance.state = "stopped";
+    const connection = instance.connection;
     if (connection === undefined) return;
     this.#dropSubscriptions(
       (s) =>
@@ -1275,7 +1277,7 @@ export class Broker {
         `${member} needs "${capability}", which ${who} does not declare`,
       );
     }
-    const approved = caller.extension.approved?.[caller.role] ?? [];
+    const approved = caller.extension.approved[caller.role] ?? [];
     if (!approved.includes(capability)) {
       return denied(
         `${member} needs "${capability}", which was not approved for ${who} ${manifest.version}`,
@@ -1476,6 +1478,7 @@ export class Broker {
     workspace: string,
     repository: string,
     words: readonly string[],
+    context?: TaskCommandContextWire,
   ): Promise<null> {
     const { extension, role } = await this.#commandPart(workspace, repository);
     const [id, ...args] = words;
@@ -1496,10 +1499,19 @@ export class Broker {
         `${name} has no subcommand ${id}${known.length === 0 ? "" : ` (${known.sort().join(", ")})`}`,
       );
     }
+    if (
+      context !== undefined &&
+      !extension.manifest.command?.task.some((entry) => entry.id === id)
+    ) {
+      throw refused(
+        `${name} ${id} is not a command.task entry: it takes no task`,
+      );
+    }
+    // `run(args, context)`: the words after the id, and a task entry's task.
     await this.ask(
       "commands.register",
       "commands.run",
-      args,
+      context === undefined ? [args] : [args, context as unknown as JsonValue],
       (s) => mine(s) && s.args[0] === id,
       `${name} ${id}`,
     );
@@ -1512,10 +1524,10 @@ export class Broker {
     repository: string,
     words: readonly string[],
   ): Promise<{ readonly candidates: readonly string[] }> {
-    // Typing is no reason to ask the person's approval: a part not approved yet completes nothing.
+    // A part with nothing approved for its role completes nothing.
     const candidate = this.#extension(repository);
     const part = candidate.manifest.command?.part;
-    if (part === undefined || candidate.approved?.[part] === undefined) {
+    if (part === undefined || candidate.approved[part] === undefined) {
       return { candidates: [] };
     }
     const { role } = await this.#commandPart(workspace, repository);
@@ -1531,7 +1543,7 @@ export class Broker {
     const answer = await this.ask(
       "commands.register",
       "commands.complete",
-      args,
+      [args],
       (s) => mine(s) && s.args[0] === id,
       `${repository} ${String(id)}`,
     );
@@ -1563,7 +1575,7 @@ export class Broker {
         return {
           role,
           capabilities: effectiveCapabilities(role, part),
-          approved: extension.approved?.[role] ?? null,
+          approved: extension.approved[role] ?? null,
           node: part.node ?? null,
           instances: [...this.#instances.values()]
             .filter(

@@ -147,10 +147,7 @@ describe("a request on the board", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Graph" }));
     expect(screen.getByRole("button", { name: /ログを調べる/u })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: /ログを調べる/u }));
-    fireEvent.click(screen.getByRole("button", { name: /^Open/u }));
-    expect(document.querySelector(".orchestrator-reading")).toHaveTextContent(
-      "waiting to send",
-    );
+    expect(screen.getByRole("dialog")).toHaveTextContent("waiting to send");
     // There is no lane of requests apart from the tasks.
     expect(screen.queryByRole("region", { name: "Requests" })).toBeNull();
   });

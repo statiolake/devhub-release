@@ -62,7 +62,6 @@ vi.mock("./planGraph", async (original) => {
 
 window.devhub = {
   onFocusOrchestratorHalf: () => () => undefined,
-  reportOrchestratorView: vi.fn(),
   previewLayout: vi.fn(() => Promise.resolve()),
   setEscalationDrafts: vi.fn(() => Promise.resolve()),
   conversation: { resolvePaths: () => Promise.resolve([]) },
@@ -161,9 +160,17 @@ describe("what typing an answer draws again", () => {
   });
 
   it("on a task's full page: neither the layout nor the Markdown", () => {
-    render(page(base, snapshot()));
-    fireEvent.click(screen.getByRole("button", { name: /task 2\b/u }));
-    fireEvent.click(screen.getByRole("button", { name: /^Open/u }));
+    const { rerender } = render(page(base, snapshot()));
+    rerender(
+      page(base, {
+        ...snapshot(),
+        orchestratorView: {
+          view: { kind: "task", id: 2 },
+          seq: 1,
+          arrived: "open",
+        },
+      }),
+    );
     const field = screen.getByRole("textbox", { name: "Your answer to !2" });
     reset();
     type(field, 30);
@@ -205,48 +212,36 @@ describe("what updates that are not about the board draw again", () => {
   });
 });
 
-describe("escalations about no task", () => {
-  it("are over the plan, each with its number, its body and its options", () => {
-    const { taskId: _taskId, ...untasked } = questionWire({
-      id: 40,
-      origin: "devhub",
-      kind: "devhub_bug",
-      title: "タスクがリンクする 1 枚のカードを GitHub から読めていない",
-      question: { markdown: "- 理由: 上限", at: 0, options: ["リトライ"] },
+describe("an escalation that names no task", () => {
+  it("is on its tracking task, a node of the graph like any task: no section of escalations about no task over the plan", () => {
+    const tracking = askingTask(40, {
+      title: "タスクがリンクする 1 枚のカードを GitHub から読めていない を追跡",
+      escalations: [
+        questionWire({
+          id: 40,
+          taskId: 40,
+          origin: "devhub",
+          kind: "devhub_bug",
+          title: "タスクがリンクする 1 枚のカードを GitHub から読めていない",
+          question: { markdown: "- 理由: 上限", at: 0, options: ["リトライ"] },
+        }),
+      ],
     });
-    void _taskId;
     const { container } = render(
-      page({ ...base, board: { ...BOARD, untasked: [untasked] } }, snapshot()),
+      page(
+        { ...base, board: { ...BOARD, answer: [...TASKS, tracking] } },
+        snapshot(),
+      ),
     );
-    const article = container.querySelector('[data-escalation-id="40"]');
-    expect(article).not.toBeNull();
-    expect(article).toHaveTextContent("!40");
-    expect(article).toHaveTextContent("- 理由: 上限");
-    expect(article).toHaveTextContent("リトライ");
+    const titles = [
+      ...container.querySelectorAll(".orchestrator-node-title"),
+    ].map((one) => one.textContent);
+    expect(titles).toContain(
+      "タスクがリンクする 1 枚のカードを GitHub から読めていない を追跡",
+    );
     expect(
-      screen.getByRole("region", { name: "Escalations about no task" }),
-    ).toBe(article?.parentElement);
-  });
-
-  it("keeps one the hour withdrew findable, under its number, with nothing to answer", () => {
-    const { taskId: _taskId, ...untasked } = questionWire({
-      id: 41,
-      origin: "devhub",
-      kind: "observed",
-      title: "黙ったメンバー: 夜のあいだに起きた",
-      state: "withdrawn",
-      withdrawn: { at: 0, note: "1 時間経過: 状況を再確認" },
-      question: { markdown: "- 理由: 夜", at: 0 },
-    });
-    void _taskId;
-    const { container } = render(
-      page({ ...base, board: { ...BOARD, untasked: [untasked] } }, snapshot()),
-    );
-    const article = container.querySelector('[data-escalation-id="41"]');
-    expect(article).toHaveAttribute("data-state", "withdrawn");
-    expect(article).toHaveTextContent("!41");
-    expect(article).toHaveTextContent("- 理由: 夜");
-    expect(container).toHaveTextContent("Closed (1)");
-    expect(article?.querySelector("textarea")).toBeNull();
+      screen.queryByRole("region", { name: "Escalations about no task" }),
+    ).toBeNull();
+    expect(container.querySelector(".orchestrator-untasked")).toBeNull();
   });
 });

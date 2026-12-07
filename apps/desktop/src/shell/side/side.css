@@ -595,6 +595,178 @@ body {
   font: inherit;
 }
 
+/* ------------------------------------------------- comments on the page */
+
+/* The element picker's button, while picking: on. */
+.browser-icon[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--comment-pin) 22%, transparent);
+  color: var(--primary);
+}
+
+/* Under the toolbar, in DevHub's chrome (the page is laid below it): what
+   picking says, the comments, Send. The pins' amber marks a comment here as
+   over the page, and is not the Agent's accent. */
+.side {
+  --comment-pin: #d97706;
+}
+
+.browser-comments {
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.browser-comments-picking,
+.browser-comments-note,
+.browser-comments-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  line-height: 1.4;
+}
+
+.browser-comments-picking {
+  background: color-mix(in srgb, var(--comment-pin) 10%, var(--surface));
+}
+
+.browser-comments-picking > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--comment-pin);
+}
+
+.browser-comments-picking > span,
+.browser-comments-to {
+  min-width: 0;
+  flex: 1;
+}
+
+.browser-comments-note {
+  color: var(--secondary);
+}
+
+.browser-comments-note[data-tone="error"] {
+  color: var(--danger);
+}
+
+.browser-comments-list {
+  max-height: 40vh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.browser-comment {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--line);
+}
+
+.browser-comment-pin {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border-radius: 9px;
+  background: var(--comment-pin);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.browser-comment[data-where="elsewhere"] .browser-comment-pin,
+.browser-comment[data-where="detached"] .browser-comment-pin {
+  background: var(--wash-strong);
+  color: var(--secondary);
+}
+
+.browser-comment-body {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.browser-comment-element {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--secondary);
+  font-size: 12px;
+}
+
+.browser-comment-element code {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.browser-comment-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.browser-comment-where {
+  flex: none;
+  max-width: 50%;
+  overflow: hidden;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--wash-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.browser-comment-where[data-where="detached"] {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger);
+}
+
+.browser-comment textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--sunken);
+  color: var(--primary);
+  font: inherit;
+  line-height: 1.4;
+  resize: vertical;
+}
+
+.browser-comment textarea:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--focus-ring);
+}
+
+.browser-comments-to {
+  color: var(--secondary);
+}
+
+.browser-comment-remove svg {
+  width: 14px;
+  height: 14px;
+}
+
+.browser-action:disabled {
+  opacity: 0.5;
+}
+
 /* ---------------------------------------------------------- empty states */
 
 .side-empty {
@@ -614,449 +786,6 @@ body {
 .side-empty-actions {
   display: flex;
   gap: var(--space-2);
-}
-
-/* ----------------------------------------------------------- the review */
-
-/* The レビュー tab (`ReviewTab.tsx`): nothing is laid over the page on it,
-   so it fills the area under the strip. Rows are told apart by their
-   ground alone — added, deleted, chosen — never by a bar at their edge. */
-.review {
-  display: flex;
-  min-height: 0;
-  flex: 1;
-  flex-direction: column;
-  outline: none;
-  /* Its width decides where the list goes (`.review-body`, below). */
-  container-type: inline-size;
-}
-
-.review-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid var(--line-soft);
-}
-
-.review-spacer {
-  flex: 1;
-}
-
-.review-base,
-.review-note {
-  color: var(--secondary);
-  font-size: 12px;
-}
-
-.review-button,
-.review-segment-item {
-  height: 22px;
-  padding: 0 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
-  background: var(--raised);
-  color: var(--primary);
-  font: inherit;
-  font-size: 12px;
-  /* A button is one line: a label in Japanese would otherwise give way a
-     character at a time (its min-content is one character). */
-  flex: none;
-  white-space: nowrap;
-}
-
-.review-button[data-primary] {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--accent-ink);
-}
-
-.review-button:disabled {
-  opacity: 0.5;
-}
-
-.review-button kbd {
-  color: inherit;
-  font-family: var(--font-ui);
-  opacity: 0.7;
-  text-autospace: no-autospace;
-  text-spacing-trim: space-all;
-}
-
-.review-segment {
-  display: inline-flex;
-}
-
-.review-segment-item {
-  border-radius: 0;
-}
-
-.review-segment-item:first-child {
-  border-radius: var(--radius-control) 0 0 var(--radius-control);
-}
-
-.review-segment-item:last-child {
-  border-radius: 0 var(--radius-control) var(--radius-control) 0;
-}
-
-.review-segment-item[aria-checked="true"] {
-  background: var(--selection);
-}
-
-.review-button:focus-visible,
-.review-segment-item:focus-visible,
-.review-files-item:focus-visible,
-.review-input:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 1.5px var(--focus-ring);
-}
-
-.review-error {
-  margin: 0;
-  padding: var(--space-2) var(--space-3);
-  color: var(--danger);
-}
-
-.review-body {
-  display: flex;
-  min-height: 0;
-  flex: 1;
-}
-
-.review-files {
-  overflow: auto;
-  width: 30%;
-  min-width: 140px;
-  flex: none;
-  border-right: 1px solid var(--line-soft);
-}
-
-/* At the side area's own width (a third of the window, some 460px) a column
-   of names beside the file leaves neither room: the list goes above the
-   file, the whole width, and the file has the whole width under it. */
-@container (max-width: 640px) {
-  .review-body {
-    flex-direction: column;
-  }
-
-  .review-files {
-    width: auto;
-    min-width: 0;
-    max-height: 32%;
-    border-right: none;
-    border-bottom: 1px solid var(--line-soft);
-  }
-
-  .review-file {
-    min-height: 0;
-  }
-}
-
-.review-files-item {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px var(--space-2);
-  outline: none;
-  font-size: 12px;
-}
-
-.review-files-item[aria-selected="true"] {
-  background: var(--selection);
-}
-
-/* A name shortened in its middle (`middleSplit`): the head gives way, with
-   an ellipsis, before the tail — the file's own name — does at all. */
-.review-name {
-  display: flex;
-  overflow: hidden;
-  min-width: 0;
-  flex: 1;
-  white-space: nowrap;
-}
-
-.review-name[data-mono] {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  text-autospace: no-autospace;
-  text-spacing-trim: space-all;
-}
-
-.review-name-head {
-  overflow: hidden;
-  min-width: 0;
-  flex: 0 1 auto;
-  text-overflow: ellipsis;
-}
-
-.review-name-tail {
-  overflow: hidden;
-  min-width: 0;
-  flex: 0 0.001 auto;
-  text-overflow: ellipsis;
-}
-
-.review-status {
-  flex: none;
-  white-space: nowrap;
-  color: var(--secondary);
-  font-size: 11px;
-}
-
-.review-counts [data-kind="+"] {
-  color: var(--status-idle);
-}
-
-.review-counts [data-kind="-"] {
-  color: var(--danger);
-}
-
-.review-counts,
-.review-comment-count {
-  flex: none;
-  white-space: nowrap;
-}
-
-.review-comment-count {
-  padding: 0 5px;
-  border-radius: 8px;
-  background: var(--wash-strong);
-  font-size: 11px;
-}
-
-.review-file {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  flex-direction: column;
-}
-
-.review-file-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-1) var(--space-3);
-  border-bottom: 1px solid var(--line-soft);
-}
-
-.review-file-head > .review-name {
-  flex: 1 1 12ch;
-}
-
-.review-file-head > .review-note,
-.review-card-head > span:not(.review-spacer) {
-  flex: none;
-  white-space: nowrap;
-}
-
-.review-empty {
-  padding: var(--space-4);
-  color: var(--secondary);
-}
-
-.review-lines {
-  overflow: auto;
-  user-select: text;
-  flex: 1;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  line-height: 18px;
-  text-autospace: no-autospace;
-  text-spacing-trim: space-all;
-}
-
-.review-row {
-  display: flex;
-  min-width: max-content;
-}
-
-.review-row[data-kind="+"] {
-  background: color-mix(in srgb, var(--status-idle) 14%, transparent);
-}
-
-.review-row[data-kind="-"] {
-  background: color-mix(in srgb, var(--danger) 14%, transparent);
-}
-
-.review-row[aria-selected="true"] {
-  background: var(--selection-inactive);
-}
-
-.review:focus .review-row[aria-selected="true"],
-.review:focus-within .review-row[data-cursor] {
-  background: var(--selection);
-}
-
-.review-number,
-.review-mark,
-.review-since {
-  user-select: none;
-}
-
-.review-since {
-  width: 1.5ch;
-  flex: none;
-  color: var(--waiting);
-  text-align: center;
-}
-
-.review-number {
-  width: 4ch;
-  flex: none;
-  padding-right: 1ch;
-  color: var(--tertiary);
-  text-align: right;
-}
-
-.review-mark {
-  width: 2ch;
-  flex: none;
-  color: var(--secondary);
-  text-align: center;
-}
-
-.review-text {
-  white-space: pre;
-}
-
-.review-card,
-.review-submit {
-  margin: var(--space-1) var(--space-3) var(--space-2) 11ch;
-  padding: var(--space-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
-  background: var(--raised);
-  font-family: var(--font-ui, inherit);
-  font-size: 12px;
-  white-space: normal;
-}
-
-.review-card[data-state="sent"] {
-  opacity: 0.7;
-}
-
-.review-submit {
-  margin: var(--space-2) var(--space-3);
-  box-shadow: var(--shadow-raised);
-}
-
-.review-card-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.review-card-body {
-  margin: var(--space-1) 0 0;
-  white-space: pre-wrap;
-}
-
-.review-card-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--space-2);
-  margin-top: var(--space-2);
-}
-
-.review-input {
-  display: block;
-  width: 100%;
-  min-height: 60px;
-  box-sizing: border-box;
-  margin-top: var(--space-1);
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
-  background: var(--surface);
-  color: var(--primary);
-  font: inherit;
-  resize: vertical;
-}
-
-.review-submit-list {
-  margin: var(--space-1) 0;
-  padding-left: var(--space-4);
-}
-
-.review-revision {
-  width: 14ch;
-  height: 22px;
-  box-sizing: border-box;
-  padding: 0 6px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
-  background: var(--surface);
-  color: var(--primary);
-  font-family: var(--font-mono);
-  font-size: 12px;
-  text-autospace: no-autospace;
-  text-spacing-trim: space-all;
-}
-
-.review-revision:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 1.5px var(--focus-ring);
-}
-
-.review-button[aria-pressed="true"] {
-  background: var(--selection);
-}
-
-.review-progress {
-  color: var(--secondary);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-
-/* A file's viewed mark: a box, ticked, or dotted when it changed since. */
-.review-check {
-  display: inline-grid;
-  width: 12px;
-  height: 12px;
-  box-sizing: border-box;
-  flex: none;
-  place-items: center;
-  border: 1px solid var(--line);
-  border-radius: 3px;
-  font-size: 9px;
-  line-height: 1;
-}
-
-.review-check[data-state="viewed"] {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--accent-ink);
-}
-
-.review-check[data-state="changed"],
-.review-check[data-state="some"] {
-  border-color: var(--waiting);
-  color: var(--waiting);
-}
-
-.review-files-item[data-viewed="viewed"] .review-name {
-  color: var(--secondary);
-}
-
-.review-files-item[data-viewed="changed"] .review-status {
-  color: var(--waiting);
-}
-
-.review-folder {
-  color: var(--secondary);
-}
-
-.review-confirm {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid var(--line-soft);
-  font-size: 12px;
 }
 
 /* ------------------------------------------------- a page that shows nothing */

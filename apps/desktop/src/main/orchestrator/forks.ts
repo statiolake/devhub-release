@@ -61,7 +61,10 @@
 import { injected } from "../../model/injectedTexts.js";
 import { describeFailure } from "../../model/describeFailure.js";
 import { deliveryContext, type SessionContext } from "./sessionContext.js";
-import type { TranscriptEntry } from "../../model/conversation.js";
+import type {
+	InjectedOrigin,
+	TranscriptEntry,
+} from "../../model/conversation.js";
 import {
 	codexForkArgs,
 	forkedCodexThread,
@@ -332,6 +335,16 @@ export function routerSummaryMessage(summaries: readonly string[]): string {
 	return [injected("fork_summaries"), ...summaries].join("\n");
 }
 
+/**
+ * The origin `routerSummaryMessage` is written with (`INJECTED_ORIGINS`),
+ * every time it is sent: what the main leader's pane tells it by, to hide
+ * it on the person's word (`model/forkReports.ts`) — never its words.
+ */
+export const SUMMARY_ORIGIN = "fork-summary" satisfies InjectedOrigin;
+
+/** Whom a message to the router is written for: DevHub's events, or the summaries. */
+export type RouterOrigin = "event" | typeof SUMMARY_ORIGIN;
+
 export interface ForkPorts {
 	/** `[orchestrator] fork_deliveries`. */
 	readonly enabled: () => boolean;
@@ -383,6 +396,12 @@ export interface ForkPorts {
 	 * the orchestrator included. Absent: never held.
 	 */
 	readonly holds?: (subjects: ReadonlySet<string>) => boolean;
+	/**
+	 * Whether a delivery waits for the mode to turn on: one off does not
+	 * send (the plan review), queued before the mode went off. Absent:
+	 * never.
+	 */
+	readonly offHeld?: (events: readonly OrchestratorEvent[]) => boolean;
 	/**
 	 * Start a fork of orchestrator `orchestratorId`'s session, labelled
 	 * `label`, with `text` as its first message: the fork agent's id. Refused
@@ -469,6 +488,8 @@ export interface ForkPorts {
 		agentId: string,
 		text: string,
 		pictures?: readonly string[],
+		/** Absent: `event`. */
+		origin?: RouterOrigin,
 	) => RouterSend;
 	/**
 	 * The agents as they stand now, read when a send's receipt comes back
@@ -1053,6 +1074,8 @@ export class ForkPool {
 		const fork = next.carrier === "fork";
 		if (fork && this.#heldUntil !== undefined && now < this.#heldUntil)
 			return `no profile can run a leader until ${new Date(this.#heldUntil).toISOString()}`;
+		if (this.ports.offHeld?.(next.delivery.events) === true)
+			return "the mode is off: it goes once the mode is on";
 		if (fork && !this.#pinned(next)) {
 			// The router's own turns take no slot: it is not a fork.
 			const running = this.#running.filter(
@@ -1961,7 +1984,12 @@ export class ForkPool {
 		if (this.#pending.length === 0) return;
 		const summaries = this.#pending;
 		this.#pending = [];
-		this.ports.deliver(orchestratorId, routerSummaryMessage(summaries));
+		this.ports.deliver(
+			orchestratorId,
+			routerSummaryMessage(summaries),
+			[],
+			SUMMARY_ORIGIN,
+		);
 		this.ports.changed?.();
 	}
 

@@ -877,7 +877,7 @@ describe("projection", () => {
   it("writes nothing down about which Issue a workspace is for", () => {
     // A record cannot follow a checkout, so there is no record: the branch that
     // is checked out is the link, read fresh on every poll. See
-    // `issueNumberFromBranch` and `RepositoryStatusWatcher`.
+    // `issueFromBranch` and `RepositoryStatusWatcher`.
     const state = stateFromSnapshot(populatedModel().snapshot());
     expect(state.workspaces[0]).not.toHaveProperty("issue_url");
   });
@@ -2793,5 +2793,21 @@ describe("a pinned Workspace across a restart", () => {
         .snapshot()
         .workspaces.map((workspace) => workspace.pinned),
     ).toEqual([false, true]);
+  });
+});
+
+describe("the Review tab, the Review extension's side page now (RV4)", () => {
+  it("reads a Workspace's レビュー tab as the extension's page", async () => {
+    const directory = makeScratchDir("state");
+    const path = join(directory, "state.json");
+    const state = stateFromSnapshot(populatedModel().snapshot());
+    (state.workspaces[1] as unknown as Record<string, unknown>)["side_tab"] =
+      "review";
+    await writeFile(path, JSON.stringify(state), { mode: 0o600 });
+    const load = await new JsonStateStore(path).loadState();
+    removeScratchDir(directory);
+    expect(load.state.workspaces[1]?.side_tab).toBe(
+      "page:statiolake/review-relay",
+    );
   });
 });

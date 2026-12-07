@@ -7,7 +7,7 @@
  * tab in front under the strip and the toolbar. So everything here is the
  * top of the area — and, where nothing is laid over it, the empty states.
  *
- * - **The strip**: Terminal, Browser and Review (`ReviewTab.tsx`), drawn like the Orchestrator
+ * - **The strip**: Terminal, Browser, Editor and the extensions' side pages, drawn like the Orchestrator
  *   screen's (`orchestrator.css`), the arrows moving between them as there.
  *   `Cmd+Q Cmd+V` switches them from anywhere. At its right end, the
  *   switch for Agents' access — off by default — whichever tab is selected
@@ -26,6 +26,11 @@
  *   Agent drives, the toolbar takes the accent and names it, with Take over
  *   (`Cmd+Q Cmd+T`); while it waits for the person, the waiting colour, with
  *   Hand back and what it asked under it. No border is drawn round the page.
+ * - **Comments on the page** (`Comments`): the toolbar's pick button
+ *   (`Cmd+Shift+C`) picks elements of the page in front; each pick is a
+ *   comment in the drawer under the toolbar, numbered as its pin over the
+ *   page, and Send delivers them all to the Workspace's Agent. Esc stops
+ *   picking.
  *
  * The chrome's height is measured and said to main, which lays the
  * browser's page under it to the pixel (`reportChromeHeight`).
@@ -43,6 +48,7 @@ import {
 } from "react";
 import type {
   BrowserChromeWire,
+  BrowserCommentsWire,
   BrowserPageProblemWire,
   BrowserTabWire,
   SideAction,
@@ -53,14 +59,12 @@ import type { SideTab } from "../../model/sideArea";
 import { dropIndex, gapOver, stepIndex } from "./tabOrder";
 import { toAppError } from "../failure";
 import { devhub } from "./client";
-import { ReviewTab } from "./ReviewTab";
 import { SidePage, useBadge, useSidePages } from "./SidePages";
 import { displayKeys } from "../../model/keyNotation";
 
 const TABS = [
   { tab: "terminal", label: "Terminal" },
   { tab: "browser", label: "Browser" },
-  { tab: "review", label: "Review" },
   { tab: "editor", label: "Editor" },
 ] as const;
 
@@ -132,6 +136,9 @@ export function SideArea({
               )}
             </div>
             <Notes browser={browser} act={act} />
+            {browser.comments === undefined ? null : (
+              <Comments comments={browser.comments} act={act} />
+            )}
           </>
         ) : null}
       </div>
@@ -141,7 +148,6 @@ export function SideArea({
       {side.tab === "browser" && problem !== undefined ? (
         <PageProblem problem={problem} act={act} />
       ) : null}
-      {side.tab === "review" ? <ReviewTab /> : null}
       {side.pages.map((page) =>
         page.tab === side.tab ? <SidePage key={page.tab} wire={page} /> : null,
       )}
@@ -202,7 +208,6 @@ function Strip({
   readonly state: BrowserState;
 }) {
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
-  const unviewed = useUnviewed();
   // DevHub's tabs, then the extensions' side pages.
   const tabs: readonly SideTab[] = [
     ...TABS.map((one) => one.tab),
@@ -239,23 +244,11 @@ function Strip({
             title={
               one.tab === "browser"
                 ? displayKeys("Browser (Cmd+Q Cmd+V)")
-                : one.tab === "review"
-                  ? displayKeys(
-                      "Review: the workspace's changes and your comments (Cmd+Q Cmd+R)",
-                    )
-                  : displayKeys("Terminal (Cmd+Q Cmd+J)")
+                : displayKeys("Terminal (Cmd+Q Cmd+J)")
             }
             onClick={() => act({ kind: "show-tab", tab: one.tab })}
           >
             {one.label}
-            {one.tab === "review" && unviewed > 0 ? (
-              <span
-                className="side-tab-count"
-                aria-label={`${String(unviewed)} files to review`}
-              >
-                {unviewed}
-              </span>
-            ) : null}
             {one.tab === "browser" &&
             (state === "driving" || state === "asked") ? (
               <span
@@ -639,6 +632,10 @@ function Toolbar({
           event.preventDefault();
           act({ kind: "open-in-system-browser" });
         }
+        if (pickKey(event)) {
+          event.preventDefault();
+          act({ kind: "comment-pick", on: browser.comments?.picking !== true });
+        }
       }}
     >
       <IconButton
@@ -696,6 +693,20 @@ function Toolbar({
           }}
         />
       </label>
+      <IconButton
+        label={
+          browser.comments?.picking === true
+            ? displayKeys("Stop picking (Esc)")
+            : displayKeys("Comment on an element (Cmd+Shift+C)")
+        }
+        pressed={browser.comments?.picking === true}
+        disabled={!/^https?:\/\//iu.test(browser.url)}
+        onClick={() =>
+          act({ kind: "comment-pick", on: browser.comments?.picking !== true })
+        }
+      >
+        <Pick />
+      </IconButton>
       <IconButton
         label={displayKeys("システムブラウザで開く (Cmd+Shift+O)")}
         disabled={browser.url === "" || browser.url.startsWith("about:")}
@@ -929,6 +940,200 @@ function Notes({
   );
 }
 
+/** `Cmd+Shift+C` (Ctrl off the Mac): pick an element, as a browser's own picker. */
+function pickKey(event: KeyboardEvent): boolean {
+  return (
+    (event.metaKey || event.ctrlKey) &&
+    event.shiftKey &&
+    !event.altKey &&
+    event.key.toLowerCase() === "c"
+  );
+}
+
+/**
+ * The person's comments on elements of the pages, under the toolbar
+ * (`docs/browser.md`, "Comments on a page"): what picking says, each comment
+ * numbered as its pin over the page with the element it is on and the
+ * person's words, and Send. The words are this page's until they leave a
+ * field (or are sent): main keeps them from there. Esc stops picking;
+ * `Cmd+Return` in a field sends.
+ */
+export function Comments({
+  comments,
+  act,
+}: {
+  readonly comments: BrowserCommentsWire;
+  readonly act: (action: SideAction) => void;
+}) {
+  const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
+  const list = useRef<HTMLOListElement>(null);
+  const count = useRef(comments.items.length);
+  // A new pick: the keys go to its words.
+  useEffect(() => {
+    const before = count.current;
+    count.current = comments.items.length;
+    if (comments.items.length <= before) return;
+    list.current
+      ?.querySelector<HTMLTextAreaElement>("li:last-child textarea")
+      ?.focus();
+  }, [comments.items.length]);
+  const words = (id: string, comment: string) => drafts[id] ?? comment;
+  const send = () => {
+    act({
+      kind: "comment-send",
+      texts: comments.items.map((item) => ({
+        id: item.id,
+        text: words(item.id, item.comment),
+      })),
+    });
+    setDrafts({});
+  };
+  const items = comments.items;
+  return (
+    <section
+      className="browser-comments"
+      aria-label="Comments on the page"
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && comments.picking) {
+          event.preventDefault();
+          act({ kind: "comment-pick", on: false });
+        } else if (pickKey(event)) {
+          event.preventDefault();
+          act({ kind: "comment-pick", on: !comments.picking });
+        }
+      }}
+    >
+      {comments.picking ? (
+        <div className="browser-comments-picking" role="status">
+          <Pick />
+          {comments.for === undefined ? (
+            <span>
+              Click an element on the page to comment on it, and more to comment
+              on several.
+            </span>
+          ) : (
+            <span>
+              Click an element on the page for {comments.for}: it gets that
+              element, to comment on there.
+            </span>
+          )}
+          <button
+            type="button"
+            className="browser-action"
+            title={
+              comments.for === undefined ? "Stop picking (Esc)" : "Cancel (Esc)"
+            }
+            onClick={() => act({ kind: "comment-pick", on: false })}
+          >
+            {comments.for === undefined ? "Done" : "Cancel"} <kbd>Esc</kbd>
+          </button>
+        </div>
+      ) : null}
+      {comments.note === undefined ? null : (
+        <div
+          className="browser-comments-note"
+          data-tone={comments.note.tone}
+          role={comments.note.tone === "error" ? "alert" : "status"}
+        >
+          {comments.note.text}
+        </div>
+      )}
+      {items.length === 0 ? null : (
+        <>
+          <ol className="browser-comments-list" ref={list}>
+            {items.map((item) => (
+              <li
+                key={item.id}
+                className="browser-comment"
+                data-where={item.where}
+              >
+                <span className="browser-comment-pin" aria-hidden="true">
+                  {item.n}
+                </span>
+                <div className="browser-comment-body">
+                  <div
+                    className="browser-comment-element"
+                    title={`${item.selector}\n${item.url}`}
+                  >
+                    <code>&lt;{item.tag}&gt;</code>
+                    <span className="browser-comment-text">
+                      {item.text === "" ? item.selector : item.text}
+                    </span>
+                    {item.where === "detached" ? (
+                      <span
+                        className="browser-comment-where"
+                        data-where="detached"
+                      >
+                        Not on the page now
+                      </span>
+                    ) : item.where === "elsewhere" ? (
+                      <span className="browser-comment-where">
+                        On {item.title === "" ? item.url : item.title}
+                      </span>
+                    ) : null}
+                  </div>
+                  <textarea
+                    rows={2}
+                    aria-label={`Comment ${String(item.n)}`}
+                    placeholder="What should change here?"
+                    value={words(item.id, item.comment)}
+                    onChange={(event) => {
+                      const text = event.target.value;
+                      setDrafts((now) => ({ ...now, [item.id]: text }));
+                    }}
+                    onBlur={() => {
+                      const text = drafts[item.id];
+                      if (text !== undefined && text !== item.comment)
+                        act({ kind: "comment-edit", id: item.id, text });
+                    }}
+                    onKeyDown={(event) => {
+                      if (
+                        event.key === "Enter" &&
+                        (event.metaKey || event.ctrlKey) &&
+                        comments.to !== undefined
+                      ) {
+                        event.preventDefault();
+                        send();
+                      }
+                    }}
+                  />
+                </div>
+                <button
+                  type="button"
+                  className="browser-tab-close browser-comment-remove"
+                  aria-label={`Remove comment ${String(item.n)}`}
+                  title="Remove this comment"
+                  onClick={() => act({ kind: "comment-remove", id: item.id })}
+                >
+                  <Cross />
+                </button>
+              </li>
+            ))}
+          </ol>
+          <div className="browser-comments-actions">
+            <span className="browser-comments-to">
+              {comments.to === undefined
+                ? "No Agent in this workspace to send to"
+                : `${String(items.length)} to ${comments.to}`}
+            </span>
+            <button
+              type="button"
+              className="browser-action"
+              data-tone="accent"
+              disabled={comments.to === undefined}
+              title={displayKeys("Send to the Agent (Cmd+Return)")}
+              onClick={send}
+            >
+              <Give />
+              Send to {comments.to ?? "Agent"}
+            </button>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
 /** No tab open: the two ways to open one. */
 function Empty({ act }: { readonly act: (action: SideAction) => void }) {
   return (
@@ -1010,11 +1215,14 @@ function PageProblem({
 function IconButton({
   label,
   disabled,
+  pressed,
   onClick,
   children,
 }: {
   readonly label: string;
   readonly disabled?: boolean;
+  /** A switch: whether it is on. */
+  readonly pressed?: boolean;
   readonly onClick: () => void;
   readonly children: ReactNode;
 }) {
@@ -1023,6 +1231,7 @@ function IconButton({
       type="button"
       className="browser-icon"
       aria-label={label}
+      aria-pressed={pressed}
       title={label}
       disabled={disabled}
       onClick={onClick}
@@ -1091,25 +1300,15 @@ const Hand = () => (
     <path d="M5 8V3.8a1 1 0 0 1 2 0V7m0-3.7a1 1 0 0 1 2 0V7m0-2.8a1 1 0 0 1 2 0V8m0-2a1 1 0 0 1 2 0v4a4.5 4.5 0 0 1-8.2 2.6L3 9.8a1 1 0 0 1 1.6-1.2L5 9" />
   </Svg>
 );
+/** The element picker's: a pointer over a box. */
+const Pick = () => (
+  <Svg>
+    <path d="M6.5 13.5h-3a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v3" />
+    <path d="m8 8 6 2.2-2.6.9-.9 2.6Z" />
+  </Svg>
+);
 const Give = () => (
   <Svg>
     <path d="M3 8h9M9 4.5 12.5 8 9 11.5" />
   </Svg>
 );
-
-/**
- * How many of the review's files are still to be viewed (or changed since),
- * as the tab's count: incremental-diff's badge. Only listened for, so a
- * Workspace whose review was never read runs no git for it.
- */
-function useUnviewed(): number {
-  const [count, setCount] = useState(0);
-  useEffect(
-    () =>
-      devhub().onReview((review) => {
-        setCount(review.files.filter((one) => one.viewed !== "viewed").length);
-      }),
-    [],
-  );
-  return count;
-}

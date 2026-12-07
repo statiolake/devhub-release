@@ -42,7 +42,15 @@ export interface MenuHost {
 	focusedWindow(): "shell" | "settings" | "none";
 	closeWorkspace(workspaceId: string): void;
 	openWorkspacePicker(): void;
-	openSettings(): void;
+	/**
+	 * Open Settings; `"Extensions"` opens it at Settings ▸ Extensions.
+	 */
+	openSettings(section?: "Extensions"): void;
+	/**
+	 * How many configured extensions wait on a press in Settings ▸
+	 * Extensions (Install or Allow): the one quiet hint, on Settings….
+	 */
+	extensionsAwaiting(): number;
 	/** Open the Web Inspector on whatever the keyboard is currently in. */
 	openDeveloperTools(): void;
 }
@@ -101,9 +109,16 @@ function editSubmenu(): Electron.MenuItemConstructorOptions[] {
 	]);
 }
 
+/** Settings…, saying so when an extension waits on Install or Allow. */
+export function settingsLabel(awaiting: number): string {
+	if (awaiting === 0) return "Settings…";
+	return `Settings… (${String(awaiting)} extension${awaiting === 1 ? "" : "s"} to install)`;
+}
+
 function template(menuHost: MenuHost): Electron.MenuItemConstructorOptions[] {
 	const snapshot = menuHost.snapshot();
 	const workspace = selectedWorkspace(snapshot);
+	const awaiting = menuHost.extensionsAwaiting();
 
 	return [
 		{
@@ -112,9 +127,9 @@ function template(menuHost: MenuHost): Electron.MenuItemConstructorOptions[] {
 				{ role: "about", label: "About DevHub", registerAccelerator: false },
 				{ type: "separator" },
 				{
-					label: "Settings…",
+					label: settingsLabel(awaiting),
 					click: () => {
-						menuHost.openSettings();
+						menuHost.openSettings(awaiting === 0 ? undefined : "Extensions");
 					},
 				},
 				{
@@ -237,9 +252,10 @@ export function installMenu(next: MenuHost): void {
 export function menuKey(
 	focused: ReturnType<MenuHost["focusedWindow"]>,
 	snapshot: AppSnapshotWire | undefined,
+	awaiting = 0,
 ): string {
 	const workspace = selectedWorkspace(snapshot);
-	return JSON.stringify([focused, workspace?.id, workspace?.label]);
+	return JSON.stringify([focused, workspace?.id, workspace?.label, awaiting]);
 }
 
 /** The bar DevHub last installed, and what it was built from. */
@@ -247,7 +263,11 @@ let installed: { readonly key: string } | undefined;
 
 export function refreshMenu(): void {
 	if (!host) return;
-	const key = menuKey(host.focusedWindow(), host.snapshot());
+	const key = menuKey(
+		host.focusedWindow(),
+		host.snapshot(),
+		host.extensionsAwaiting(),
+	);
 	if (installed?.key === key) return;
 	noteMainActivity("menu rebuild");
 	const menu = electron.Menu.buildFromTemplate(template(host));

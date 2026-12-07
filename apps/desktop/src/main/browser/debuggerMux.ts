@@ -95,6 +95,20 @@ export function refuseOnParameters(
 	return undefined;
 }
 
+/** What `DebuggerMux.devhub` sends: the comments' commands, and nothing else. */
+export type DevHubMethod =
+	| "DOM.enable"
+	| "Overlay.enable"
+	| "Overlay.disable"
+	| "Overlay.setInspectMode"
+	| "Overlay.hideHighlight"
+	| "Page.getFrameTree"
+	| "Page.createIsolatedWorld"
+	| "DOM.resolveNode"
+	| "Runtime.callFunctionOn"
+	| "Runtime.releaseObject"
+	| "Page.captureScreenshot";
+
 export class DebuggerMux {
 	private readonly target: DebuggerTarget;
 	private readonly listeners = new Set<DebuggerEventListener>();
@@ -249,6 +263,30 @@ export class DebuggerMux {
 	): Promise<unknown> {
 		this.ensureAttached();
 		return this.target.debugger.sendCommand(method, params);
+	}
+
+	/**
+	 * DevHub's own commands for the person's comments on the page
+	 * (`browserComments.ts`): picking an element with Chromium's own
+	 * highlight (`Overlay`, drawn by the compositor, never a node of the
+	 * page's), naming it and finding it again in DevHub's isolated world, and
+	 * a picture of it. Outside every Agent's road: not gated, not drawn by
+	 * the cursor, and only these methods.
+	 */
+	async devhub(
+		method: DevHubMethod,
+		params: Readonly<Record<string, unknown>> = {},
+	): Promise<unknown> {
+		if (this.target.isDestroyed()) throw new Error("the tab is closed");
+		this.ensureAttached();
+		return this.target.debugger.sendCommand(method, params);
+	}
+
+	/** Hear the page's events as a client does, without sending as one: DevHub's own. */
+	listen(listener: DebuggerEventListener): () => void {
+		this.ensureAttached();
+		this.listeners.add(listener);
+		return () => this.listeners.delete(listener);
 	}
 
 	/** End every client: the tab closed. */

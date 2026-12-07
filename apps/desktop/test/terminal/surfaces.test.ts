@@ -64,7 +64,8 @@ const TARGET = {
 
 describe("letting go of a terminal", () => {
   it("detaches every client and asks the runtime for nothing", () => {
-    // This is the quit path. `app.on('will-quit')` calls exactly this, and
+    // This is the quit path. The shutdown's "detach the terminals" step
+    // (`shell/lifecycle.ts`, the terminal service's `dispose`) calls exactly this, and
     // if it could reach the runtime, quitting DevHub would end the sessions
     // that are the entire reason the runtime exists.
     const runtime = spyRuntime();

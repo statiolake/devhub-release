@@ -10,6 +10,7 @@ import {
 	ORCHESTRATOR_CHARTER,
 } from "./orchestratorCharter.js";
 import { forkMessage, gateCheckMessage } from "./forks.js";
+import { TELL_USAGE } from "../cli/tell/command.js";
 import { reviewGatesWords } from "./events.js";
 import {
 	orchestratorLaunchSkill,
@@ -31,6 +32,30 @@ const DELEGATION = [
 
 const delegation = (text: string) =>
 	DELEGATION.filter((pattern) => pattern.test(text)).map(String);
+
+describe("deadlines in what the leader is told", () => {
+	const texts = [...CHARTER_ROLES.map((role) => charterFor(role)), TELL_USAGE];
+
+	it("never demands that every task be placed or carry a deadline", () => {
+		for (const text of texts) {
+			expect(text).not.toMatch(/未配置|unplaced/iu);
+			expect(text).not.toMatch(/期限も最遅完了もないタスクは作れない/u);
+			expect(text).not.toMatch(/既定の期限/u);
+			expect(text).not.toMatch(/Every task is placed/u);
+		}
+	});
+
+	it("says a deadline is optional, set only when one is explicitly given, never a provisional one", () => {
+		expect(ORCHESTRATOR_CHARTER).toContain("期限は任意。既定は期限なし。");
+		expect(ORCHESTRATOR_CHARTER).toContain(
+			"締め切りをはっきり示したときだけ付ける",
+		);
+		expect(ORCHESTRATOR_CHARTER).toContain(
+			"仮の期限・目安の期限は決して付けない",
+		);
+		expect(TELL_USAGE).toMatch(/--deadline: only a real,\s+explicit deadline/u);
+	});
+});
 
 describe("the charter's start line", () => {
 	it("passes every flag issue assign requires, --action included", () => {
@@ -147,6 +172,42 @@ describe("the charter, by role", () => {
 		expect(ORCHESTRATOR_CHARTER).toContain(
 			"**開いているゲートは、満たされたかではなく、まだ適切かを問う**",
 		);
+	});
+
+	it("has every leader turn raise a stumble on DevHub, even one wrong operation, as a new task in that turn (#120)", () => {
+		// The router and every fork read the one `fork` charter.
+		const text = charterFor("fork");
+		expect(text).toContain(
+			"**リーダーが DevHub の動作でつまずいたり、DevHub の操作を一度でも誤ったりしたら",
+		);
+		expect(text).toContain(
+			"回避して終わりにせず、その番で「DevHub への要望: …」として新しいタスクに上げる**",
+		);
+		// Today's mechanism: a devhub_bug with no --task gets its tracking task.
+		expect(text).toContain("(--task を省いた devhub_bug。");
+		expect(text).toContain("上げなければ次の fork も同じところでつまずく");
+	});
+
+	it("has the leader answer a plan-first member's plan itself, and release to the person only the three that are theirs (#89)", () => {
+		const text = charterFor("fork");
+		expect(text).toContain(
+			"**審査でマスターに上げる (release する) のは 3 つだけ**",
+		);
+		expect(text).toContain(
+			"(1) 取り消せない外への副作用 (本番への terraform apply",
+		);
+		expect(text).toContain("(2) マスターの手が要る認証情報");
+		expect(text).toContain("(3) DevHub 自身の不具合 (devhub_bug)");
+		expect(text).toContain(
+			"それ以外はマスターに上げずあなたが判断して answer する",
+		);
+		// DevHub's rule-based kinds stay as they are.
+		expect(text).toContain(
+			"DevHub が規則で上げるもの (usage_limit、browser_handover、observed) と suppress_event はこれまでどおり",
+		);
+		expect(text).toContain("**方針の確認はあなたが答える**");
+		expect(text).toContain("[orchestrator] plan_first");
+		expect(text).toContain("**マスターに release しない**");
 	});
 
 	it("keeps the key rules in every handler's and the reviewer's", () => {

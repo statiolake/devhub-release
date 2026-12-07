@@ -9,11 +9,23 @@
  */
 
 import { afterAll, vi } from "vitest";
+import { removeTempDirs } from "../src/model/testTemp.js";
+import {
+  lifecycleLeftForTests,
+  resetLifecycleForTests,
+} from "../src/main/shell/lifecycle.js";
 
 const env = { ...process.env };
 const globals = new Set(Reflect.ownKeys(globalThis));
 
 afterAll(() => {
+  // DevHub's lifecycle is one module's state, and the files of a worker share
+  // their modules: a file that quits and does not reset
+  // (`resetLifecycleForTests`) has every file after it start out quitting.
+  // Said here, against the file that did it, not in the file that meets it.
+  const left = lifecycleLeftForTests();
+  if (left !== undefined) resetLifecycleForTests();
+  removeTempDirs();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -26,5 +38,10 @@ afterAll(() => {
     // vitest's own (`__vitest_worker__` and the like) are its business.
     if (globals.has(key) || String(key).startsWith("__")) continue;
     Reflect.deleteProperty(globalThis, key);
+  }
+  if (left !== undefined) {
+    throw new Error(
+      `this file left DevHub's lifecycle moved (${left}): reset it after each test that quits (resetLifecycleForTests)`,
+    );
   }
 });

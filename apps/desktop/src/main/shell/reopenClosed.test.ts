@@ -90,6 +90,8 @@ function controller() {
 		repositoryOf: () => undefined,
 		homeOf: () => undefined,
 		directOf: () => false,
+		// An outcome's snapshot carries the extensions' task entries: none.
+		enabledExtensionsValue: [],
 	};
 	const app = Object.assign(Object.create(AppController.prototype), fields);
 	const rows = () =>

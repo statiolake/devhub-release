@@ -123,7 +123,6 @@ function supervise(
 		hostDigest: () => Promise.resolve(script.sha256),
 		extensions: {
 			config: () => ({ extensions: [] }),
-			approve: () => Promise.reject(new Error("no extension here")),
 			deliver: () => Promise.reject(new Error("no extension here")),
 			runUi: () => Promise.reject(new Error("no extension here")),
 			service: () => Promise.resolve(null),

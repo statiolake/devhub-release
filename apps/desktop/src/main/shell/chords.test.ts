@@ -1408,7 +1408,7 @@ describe("the right area beside an Agent", () => {
 			[two, { kind: "agent", agentId: "b1" }, "beside"],
 			[empty, { kind: "workspace", workspaceId: "empty" }, "full"],
 		] as const;
-		for (const tab of ["terminal", "browser", "review", "editor"] as const) {
+		for (const tab of ["terminal", "browser", "editor"] as const) {
 			const command = `show_${tab}` as const;
 			expect(run(command, withSide(true))).toEqual({
 				kind: "show-side-tab",
@@ -1472,6 +1472,11 @@ describe("the right area beside an Agent", () => {
 			workspaceId: SCRATCH_ID,
 			tab: "editor",
 		});
+		// The Editor's Markdown preview: the Workspace in view's Editor.
+		expect(run("toggle_markdown_preview", snapshotOf())).toEqual({
+			kind: "toggle-markdown-preview",
+			workspaceId: SCRATCH_ID,
+		});
 	});
 
 	it("cycles to the right area once it is shown", () => {
@@ -1511,6 +1516,15 @@ describe("the right area beside an Agent", () => {
 				}),
 			),
 		).toEqual({ kind: "toggle-browser-agents", workspaceId: "one" });
+		expect(
+			run(
+				"browser_pick_element",
+				snapshotOf({
+					workspaces: [one],
+					context: { kind: "agent", agentId: "a1" },
+				}),
+			),
+		).toEqual({ kind: "browser-pick-element", workspaceId: "one" });
 	});
 
 	it("still focuses the sidebar from the palette", () => {
@@ -1580,6 +1594,64 @@ describe("the Orchestrator row's Workspace", () => {
 		expect(run("select_entry_1", withOrchestrator(SCRATCH))).toEqual(
 			jumps({ kind: "workspace", workspaceId: "one" }),
 		);
+	});
+
+	it("is the Workspace in view on the row: its board's Terminal and Editor take a Workspace's chords", () => {
+		const row = withOrchestrator({ kind: "orchestrator" });
+		expect(run("show_editor", row)).toEqual({
+			kind: "show-side-tab",
+			workspaceId: "orch-ws",
+			tab: "editor",
+		});
+		expect(run("switch_side_tab", row)).toEqual({
+			kind: "switch-side-tab",
+			workspaceId: "orch-ws",
+		});
+		expect(run("toggle_side_area", row)).toEqual({
+			kind: "show-side-tab",
+			workspaceId: "orch-ws",
+			tab: "terminal",
+		});
+		expect(run("browser_take_over", row)).toEqual({
+			kind: "browser-take-over",
+			workspaceId: "orch-ws",
+		});
+		expect(run("add_agent", row)).toEqual({
+			kind: "open-agent-picker",
+			workspaceId: "orch-ws",
+		});
+	});
+
+	it("keeps the row's own answers: no split, no close, its terminal for the Workspace-and-Agent switch", () => {
+		const row = withOrchestrator({ kind: "orchestrator" });
+		expect(run("toggle_split", row)).toBeUndefined();
+		expect(run("close_workspace", row)).toBeUndefined();
+		expect(run("close_selection", row)).toBeUndefined();
+		expect(run("toggle_workspace_managed", row)).toBeUndefined();
+		expect(run("toggle_workspace_agent", row)).toEqual({
+			kind: "orchestrator-toggle-terminal",
+		});
+		expect(run("focus_editor", row)).toEqual({
+			kind: "orchestrator-terminal",
+		});
+	});
+
+	it("steps the workspace cycle from the row, which is above Scratch, from the row and from a helper", () => {
+		expect(
+			run("next_workspace", withOrchestrator({ kind: "orchestrator" })),
+		).toEqual(passes(SCRATCH));
+		expect(
+			run(
+				"next_workspace",
+				withOrchestrator({ kind: "agent", agentId: "helper" }),
+			),
+		).toEqual(passes(SCRATCH));
+		expect(
+			run(
+				"previous_workspace",
+				withOrchestrator({ kind: "agent", agentId: "helper" }),
+			),
+		).toEqual(passes({ kind: "workspace", workspaceId: "one" }));
 	});
 
 	it("does not close it, from its editor or from a helper", () => {

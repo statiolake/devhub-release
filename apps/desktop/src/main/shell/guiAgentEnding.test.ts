@@ -47,7 +47,7 @@ import { portFailure } from "../terminal/ports.js";
 import { signInFailure } from "../runtime/ssh.js";
 import type { TmuxTerminalRuntime } from "../terminal/tmux.js";
 import { agents } from "./adapters.js";
-import { wireAgents } from "./agentWiring.js";
+import { wantedTerminal, wireAgents } from "./agentWiring.js";
 
 const WORKSPACE = workspaceId("00000000-0000-4000-8000-0000000000e1");
 const AGENT = agentId("00000000-0000-4000-8000-0000000000e2");
@@ -253,6 +253,8 @@ function wired(options: WiredOptions = {}) {
 		profileTag: "0123456789ab",
 		settings: AGENTS_OFF,
 		limitResumes: memoryRecords(),
+		heldMessages: memoryRecords(),
+		injections: memoryRecords(),
 		folderTrust: {
 			check: () =>
 				Promise.resolve({ servers: [], leftOut: [], projectRoot: "/" }),
@@ -565,5 +567,39 @@ describe("a GUI Agent whose machine the round cannot list", () => {
 		expect(failure?.detail).toContain(
 			"its Tailscale sign-in did not finish (the person cancelled it)",
 		);
+	});
+});
+
+/**
+ * The person's case: a Codex GUI Agent that ended with "Error: stdin is not
+ * a terminal". The host never gives its CLI a terminal, so a CLI that asked
+ * for one was started on its interactive path: DevHub's bug, said as one.
+ */
+describe("a GUI Agent's CLI that wanted a terminal", () => {
+	it("is told from an Agent's own ending", () => {
+		expect(
+			wantedTerminal({
+				kind: "exited",
+				code: 1,
+				stderrTail: "Error: stdin is not a terminal\n",
+			}),
+		).toBe(true);
+		expect(
+			wantedTerminal({
+				kind: "exited",
+				code: 1,
+				stderrTail: "the input device is not a TTY",
+			}),
+		).toBe(true);
+		expect(
+			wantedTerminal({ kind: "exited", code: 1, stderrTail: "rate limited" }),
+		).toBe(false);
+		expect(
+			wantedTerminal({
+				kind: "exited",
+				code: 0,
+				stderrTail: "stdin is not a terminal",
+			}),
+		).toBe(false);
 	});
 });

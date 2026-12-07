@@ -1,4 +1,4 @@
-import { issueNumberFromBranch, type GitHubItem } from "./github.js";
+import { issueFromBranch, type GitHubItem } from "./github.js";
 
 /**
  * Where the worktree for a piece of work goes.
@@ -27,19 +27,27 @@ import { issueNumberFromBranch, type GitHubItem } from "./github.js";
 export type WorkItem = Pick<GitHubItem, "kind" | "number">;
 
 /**
- * The number a worktree is named by: the Issue's.
+ * What a worktree is named by: the Issue's number.
  *
  * An Issue is its own number. A pull request is named by the Issue it is for
  * when DevHub can tell, and DevHub tells the way it tells everywhere else —
- * by the Issue number its branch carries (`issueNumberFromBranch`, the rule
- * the Sidebar links a Workspace to its Issue by) — so an Issue's worktree and
- * the worktree its pull request is reviewed in are the same folder. A pull
+ * by the Issue its branch names (`issueFromBranch`, the rule the Sidebar
+ * links a Workspace to its Issue by) — so an Issue's worktree and the
+ * worktree its pull request is reviewed in are the same folder. A pull
  * request whose branch names no Issue is named by its own number.
+ *
+ * An Issue of another repository — a tracker's, which the branch names as
+ * `owner/repo#128` — is named with that repository too
+ * (`owner-repo-128`): its number alone would be the folder of the
+ * checkout's own Issue 128.
  */
-export function worktreeNumber(work: WorkItem, branch: string): number {
-  return work.kind === "issue"
-    ? work.number
-    : (issueNumberFromBranch(branch) ?? work.number);
+export function worktreeLabel(work: WorkItem, branch: string): string {
+  const named = issueFromBranch(branch);
+  const number =
+    work.kind === "issue" ? work.number : (named?.number ?? work.number);
+  return named?.in !== undefined && named.number === number
+    ? `${named.in.owner}-${named.in.repository}-${String(number)}`
+    : String(number);
 }
 
 /**
@@ -86,7 +94,7 @@ export function baseName(path: string): string {
 
 /**
  * `{main worktree's parent}/{repo}_{number}` — a sibling of the repository,
- * named for the repository and the Issue (see `worktreeNumber`).
+ * named for the repository and the Issue (see `worktreeLabel`).
  */
 export function worktreeDirectory(
   mainWorktree: string,
@@ -94,7 +102,7 @@ export function worktreeDirectory(
   branch: string,
 ): string {
   const parent = parentDirectory(mainWorktree);
-  const name = `${baseName(mainWorktree)}_${String(worktreeNumber(work, branch))}`;
+  const name = `${baseName(mainWorktree)}_${worktreeLabel(work, branch)}`;
   return parent === "/" ? `/${name}` : `${parent}/${name}`;
 }
 
@@ -103,9 +111,10 @@ export function worktreeDirectory(
  * rows, and a session resumed in a worktree that is gone.
  *
  * The same sibling as an Issue's, under the same rule: a branch that carries
- * an Issue number (`feature/128-short-name`, `issueNumberFromBranch`) is that
+ * an Issue number (`feature/128-short-name`, `issueFromBranch`) is that
  * Issue's work and lands in `{repo}_128`, the folder the Issue flow would have
- * made for it. A branch that names no Issue has nothing steadier than its own
+ * made for it (a tracker's, `feature/acme/tracker#128-…`, in
+ * `{repo}_acme-tracker-128`). A branch that names no Issue has nothing steadier than its own
  * name, so the folder is named for it, every character a folder name would
  * trip on (`/` above all) turned into `-`: `release/2.0` → `{repo}_release-2.0`.
  */
@@ -113,11 +122,11 @@ export function branchWorktreeDirectory(
   mainWorktree: string,
   branch: string,
 ): string {
-  const number = issueNumberFromBranch(branch);
+  const named = issueFromBranch(branch);
   const parent = parentDirectory(mainWorktree);
   const suffix =
-    number !== undefined
-      ? String(number)
+    named !== undefined
+      ? worktreeLabel({ kind: "issue", number: named.number }, branch)
       : branch
           .trim()
           .replace(/[^A-Za-z0-9._-]+/gu, "-")

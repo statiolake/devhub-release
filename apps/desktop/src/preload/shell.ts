@@ -9,6 +9,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 import {
 	CHANNELS,
+	type PopoverAnchorWire,
 	type ShellPageBridge,
 	type WorkbenchAreaWire,
 } from "../ipc/contract.js";
@@ -48,6 +49,8 @@ const api: ShellPageBridge = {
 		>,
 	previewLayout,
 	openSettings,
+	reportBellArea: (area: PopoverAnchorWire | null) =>
+		ipcRenderer.invoke(CHANNELS.reportBellArea, area) as Promise<void>,
 };
 
 contextBridge.exposeInMainWorld("devhub", api);

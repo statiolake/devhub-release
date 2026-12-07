@@ -87,9 +87,11 @@ import {
   terminalZoomFromOffset,
 } from "./terminalZoom.js";
 import {
+  REVIEW_EXTENSION,
   SIDE_DEFAULT_SHARE,
   isSideShare,
   isSideTab,
+  pageSideTab,
   type SideTab,
 } from "./sideArea.js";
 import { isSmartButtonsSpot, type SmartButtonsSpot } from "./smartButtons.js";
@@ -2672,10 +2674,21 @@ function decodeWorkspaceRecord(
     agents: decodeArray(at("agents"), object["agents"]).map((entry, index) =>
       decodeAgentRecord(`${at("agents")}[${index}]`, entry),
     ),
-    ...(isSideTab(object["side_tab"]) && object["side_tab"] !== "terminal"
-      ? { side_tab: object["side_tab"] }
-      : {}),
+    ...decodeSideTab(object["side_tab"]),
   };
+}
+
+/**
+ * A Workspace's right-area tab. `"review"`, DevHub's own レビュー tab
+ * until the Review extension took it (RV4), is that extension's side page
+ * now (`docs/review.md`), so the person comes back to the same place.
+ * Terminal is the default and kept as absent.
+ */
+function decodeSideTab(value: unknown): {
+  side_tab?: Exclude<SideTab, "terminal">;
+} {
+  const tab = value === "review" ? pageSideTab(REVIEW_EXTENSION) : value;
+  return isSideTab(tab) && tab !== "terminal" ? { side_tab: tab } : {};
 }
 
 function decodeNavigation(where: string, value: unknown): NavigationState {

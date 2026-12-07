@@ -8,15 +8,18 @@ import { StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { installMonoFont, installPalette } from "../shell/appearance";
 import { PageBoundary } from "../shell/PageBoundary";
+import { reloadPage } from "../shell/pageReload";
 import { createWebBridge, eventStream, httpTransport } from "./bridge";
 import { installLongPress } from "./longPress";
 import { PhoneUiStore } from "./phoneUi";
 import { createRouter } from "./router";
+import { checkSession, redeemSignInCode, type Standing } from "./pageStart";
 import { FailureStore, WebApp } from "./WebApp";
-import { SignIn } from "./SignIn";
+import { CannotStart, Connecting, SignIn } from "./SignIn";
 import { takeSignInCode } from "./signInCode";
 import "../shell/styles/tokens.css";
 import "../shell/styles/shell.css";
+import "../shell/styles/macos.css";
 import "../shell/sidebar/sidebarPage.css";
 import "../shell/agents/agentsPage.css";
 import "./web.css";
@@ -33,39 +36,50 @@ function showSignIn(message: string): void {
   );
 }
 
-async function signIn(code: string): Promise<string | undefined> {
-  const response = await fetch("/api/signin", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ code }),
-  });
-  if (response.ok) return undefined;
-  const body = (await response.json().catch(() => ({}))) as { error?: string };
-  return body.error ?? "This QR code did not sign in.";
+function showCannotStart(message: string): void {
+  root.render(
+    <StrictMode>
+      <CannotStart message={message} retry={reloadPage} />
+    </StrictMode>,
+  );
 }
 
-async function signedIn(): Promise<string | undefined> {
-  const response = await fetch("/api/session");
-  if (response.ok) return undefined;
-  const body = (await response.json().catch(() => ({}))) as { error?: string };
-  return body.error ?? "Sign in by scanning the QR code in DevHub.";
+/**
+ * What nothing caught is the page's to show. Until DevHub is drawn, that is
+ * the whole page (`CannotStart`), never an empty one; once it is drawn, the
+ * failure area's — with what was raised before it, which a page that went on
+ * to start would otherwise drop.
+ */
+const early: string[] = [];
+let raise = (message: string): void => {
+  early.push(message);
+  showCannotStart(message);
+};
+window.addEventListener("error", (event) => raise(event.message));
+window.addEventListener("unhandledrejection", (event) =>
+  raise(
+    event.reason instanceof Error ? event.reason.message : String(event.reason),
+  ),
+);
+
+/** Where the page stands, drawn: true when it may go on to draw DevHub. */
+function standing(answer: Standing): boolean {
+  if (answer.kind === "signed-in") return true;
+  if (answer.kind === "signed-out") showSignIn(answer.message);
+  else showCannotStart(answer.message);
+  return false;
 }
 
 async function start(): Promise<void> {
+  root.render(
+    <StrictMode>
+      <Connecting />
+    </StrictMode>,
+  );
   const code = takeSignInCode(window);
   const router = createRouter(window);
-  if (code !== undefined) {
-    const refused = await signIn(code);
-    if (refused !== undefined) {
-      showSignIn(refused);
-      return;
-    }
-  }
-  const notSignedIn = await signedIn();
-  if (notSignedIn !== undefined) {
-    showSignIn(notSignedIn);
-    return;
-  }
+  if (code !== undefined && !standing(await redeemSignInCode(code))) return;
+  if (!standing(await checkSession())) return;
   const failures = new FailureStore();
   const phoneUi = new PhoneUiStore();
   const source = new EventSource("/api/events");
@@ -81,19 +95,15 @@ async function start(): Promise<void> {
   // why, rather than going on showing what it last had.
   source.addEventListener("error", () => {
     if (source.readyState !== EventSource.CLOSED || ended) return;
-    void signedIn().then(
-      (refused) => {
-        if (refused !== undefined) signedOut(refused);
-        else
-          failures.raise(
-            "The page stopped receiving updates from DevHub. Reload it to see the latest.",
-          );
-      },
-      () =>
+    void checkSession().then((answer) => {
+      if (answer.kind === "signed-out") signedOut(answer.message);
+      else
         failures.raise(
-          "DevHub cannot be reached. Reload the page once it can.",
-        ),
-    );
+          answer.kind === "unreachable"
+            ? `${answer.message} Reload the page once it can be reached.`
+            : "The page stopped receiving updates from DevHub. Reload it to see the latest.",
+        );
+    });
   });
   const stream = eventStream(source);
   stream.on("signed-out", () =>
@@ -108,15 +118,6 @@ async function start(): Promise<void> {
   });
   // A long press is a right click: every row's menu, as on the desktop.
   installLongPress(document);
-  // What nothing caught is the page's to show.
-  window.addEventListener("error", (event) => failures.raise(event.message));
-  window.addEventListener("unhandledrejection", (event) =>
-    failures.raise(
-      event.reason instanceof Error
-        ? event.reason.message
-        : String(event.reason),
-    ),
-  );
   installPalette(document);
   installMonoFont(document);
   const signOut = () => {
@@ -138,6 +139,10 @@ async function start(): Promise<void> {
       </PageBoundary>
     </StrictMode>,
   );
+  raise = failures.raise;
+  for (const message of early.splice(0)) failures.raise(message);
 }
 
-void start();
+start().catch((error: unknown) =>
+  raise(error instanceof Error ? error.message : String(error)),
+);

@@ -9,9 +9,9 @@
  *   one is there — until its raiser's turn stops and the slot is empty
  *   (`promoteDraft`). What DevHub raises is shown at once
  *   (`raiseByDevhub`): the task's escalation when its slot is free, else
- *   about no task, its condition still naming the task — never dropped,
- *   never mixed into another's. One about no task is one per DevHub
- *   condition.
+ *   on a tracking task made for it (the store's), its condition still
+ *   naming the task — never dropped, never mixed into another's. One
+ *   stands per DevHub condition.
  * - **An escalation touches no gate, no edge and no plan**: it stops its
  *   task's nagging, and nothing else.
  * - **The premise** (a `proceed`'s). Released, it keeps its task's
@@ -108,7 +108,6 @@ export function raiseEscalation(
   options: RaiseOptions = {},
 ): { readonly file: TasksFile; readonly escalation: Escalation } {
   const taskId = request.taskId;
-  if (taskId === undefined) refuse("an escalation is about a task (--task).");
   const task = given.tasks.find((one) => one.id === taskId);
   if (task === undefined)
     refuse(
@@ -234,7 +233,11 @@ export function promoteDraft(
 
 /** What DevHub raises (`raiseByDevhub`): an escalation on its condition. */
 export interface DevhubRaise {
-  /** The task it is about, open; absent: none (DevHub's own, an agent on no task). */
+  /**
+   * The open task to show it on, when it may be shown there; absent: it
+   * names none (DevHub's own, an agent on no task) or may not be shown on
+   * it — the store puts it on a tracking task made for it.
+   */
   readonly taskId?: number;
   readonly condition: EscalationCondition;
   readonly title: string;
@@ -247,6 +250,9 @@ export interface DevhubRaise {
   readonly recommendation?: Escalation["recommendation"];
   /** Why it is raised, when someone said (the leader's `agent forward --note`). */
   readonly origin?: "devhub" | "leader";
+  /** Its links (a `devhub:` link to where the person acts), with labels. */
+  readonly links?: readonly string[];
+  readonly linkLabels?: Readonly<Record<string, string>>;
 }
 
 /** What `raiseByDevhub` did. */
@@ -255,28 +261,50 @@ export type DevhubRaised =
   | { readonly kind: "stands"; readonly escalation: Escalation }
   | { readonly kind: "raised"; readonly escalation: Escalation };
 
+/** What stands for DevHub's `condition` in `file`, if anything. */
+export function standingFor(
+  file: TasksFile,
+  condition: EscalationCondition,
+): Escalation | undefined {
+  return file.escalations.find((one) => standsFor(one, condition));
+}
+
 /**
- * The file with DevHub's escalation `raise` registered (see the module):
- * nothing while one stands for its condition; else raised — on its task
- * when the task's slot is free (nothing pending on it: shown or screened),
- * else about no task, its condition still naming the task; a
- * `devhub_bug` when it has something to run again (`retryable`), else
- * `observed`.
+ * Whether DevHub's raise may be shown on task `taskId` (see the module):
+ * it is open and its slot is free (nothing pending on it: shown or
+ * screened).
+ */
+export function slotFree(file: TasksFile, taskId: number): boolean {
+  const task = file.tasks.find((one) => one.id === taskId);
+  return (
+    task !== undefined &&
+    task.done === undefined &&
+    pendingOn(file, taskId) === undefined
+  );
+}
+
+/**
+ * The file with DevHub's escalation `raise` registered on task `taskId`
+ * (see the module): nothing while one stands for its condition; else
+ * raised on it — a `devhub_bug` when it has something to run again
+ * (`retryable`), else `observed`. The store picks `taskId` (`slotFree`,
+ * else a tracking task): one whose slot is taken is a DevHub bug, thrown.
  */
 export function raiseByDevhub(
   file: TasksFile,
   raise: DevhubRaise,
+  taskId: number,
   now: number,
 ): { readonly file: TasksFile; readonly raised: DevhubRaised } {
-  const standing = file.escalations.find((one) =>
-    standsFor(one, raise.condition),
-  );
+  const standing = standingFor(file, raise.condition);
   if (standing !== undefined)
     return { file, raised: { kind: "stands", escalation: standing } };
-  const onTask =
-    raise.taskId !== undefined && pendingOn(file, raise.taskId) === undefined;
+  if (!slotFree(file, taskId))
+    throw new Error(
+      `DevHub bug: DevHub's escalation on ${raise.condition.kind} ${raise.condition.subject} was put on %${String(taskId)}, which is not open or shows one already (one escalation per task).`,
+    );
   const retry = retryable(raise.condition);
-  const kind: EscalationKind = retry ? "devhub_bug" : "observed";
+  const kind = devhubKindOf(raise.condition);
   const options = [
     ...(raise.options ?? []),
     ...(retry && !(raise.options ?? []).includes(RETRY_OPTION)
@@ -286,7 +314,7 @@ export function raiseByDevhub(
   const made = createEscalation(
     file.nextEscalation,
     {
-      ...(onTask && raise.taskId !== undefined ? { taskId: raise.taskId } : {}),
+      taskId,
       title: raise.title,
       markdown: raise.markdown,
       ...(options.length === 0 ? {} : { options }),
@@ -304,6 +332,10 @@ export function raiseByDevhub(
       origin: raise.origin ?? "devhub",
       kind,
       ...(raise.agentId === undefined ? {} : { agentId: raise.agentId }),
+      ...(raise.links === undefined ? {} : { links: raise.links }),
+      ...(raise.linkLabels === undefined
+        ? {}
+        : { linkLabels: raise.linkLabels }),
       condition: raise.condition,
     },
     now,
@@ -316,6 +348,44 @@ export function raiseByDevhub(
     },
     raised: { kind: "raised", escalation: made },
   };
+}
+
+/**
+ * The condition DevHub raises a `browser_handover` on: a member's `browser
+ * ask` waiting on the person (`browserHandoverMarks`).
+ */
+export const BROWSER_HANDOVER_CONDITION = "browser_handover";
+
+/**
+ * A `browser_handover`'s marks: the agent and when it asked — each ask its
+ * own condition, so a new ask is raised afresh and a decline reaches only
+ * the ask it was raised on.
+ */
+export function browserHandoverMarks(agentId: string, since: number): string {
+  return `agent=${agentId} since=${String(since)}`;
+}
+
+/** The agent and the ask's time a `browser_handover`'s marks name. */
+export function readBrowserHandoverMarks(
+  marks: string,
+): { readonly agentId: string; readonly since: number } | undefined {
+  const match = /^agent=(\S+) since=(\d+)$/u.exec(marks);
+  if (match === null) return undefined;
+  return { agentId: match[1]!, since: Number(match[2]) };
+}
+
+/** The condition DevHub raises a `usage_limit` on (`Task.usageWait`). */
+export const USAGE_LIMIT_CONDITION = "usage_limit";
+
+/**
+ * The kind of what DevHub raises on `condition`: a member stopped at a
+ * usage limit is a `usage_limit`; a failure DevHub runs again on
+ * 「リトライ」 a `devhub_bug`; anything else an `observed`.
+ */
+export function devhubKindOf(condition: EscalationCondition): EscalationKind {
+  if (condition.kind === USAGE_LIMIT_CONDITION) return "usage_limit";
+  if (condition.kind === BROWSER_HANDOVER_CONDITION) return "browser_handover";
+  return retryable(condition) ? "devhub_bug" : "observed";
 }
 
 /** The file with escalation `id` withdrawn (`note`): closed, kept as it was. */
@@ -340,21 +410,26 @@ export function withdrawInFile(
 }
 
 /**
- * The file with DevHub's pending escalation `id` taken off its task, its
- * number and its condition (which names the task) kept: one that stands
- * until answered (`devhub_bug`) when no escalation may be shown on the
- * task (its member runs).
+ * The file with DevHub's pending escalation `id` moved to task `taskId`
+ * (the tracking task the store made for it), its number and its condition
+ * (which names the task it was on) kept: one that stands until answered
+ * (`devhub_bug`) when no escalation may be shown on its task (its member
+ * runs).
  */
-export function detachInFile(
+export function moveInFile(
   file: TasksFile,
   id: number,
+  taskId: number,
 ): { readonly file: TasksFile; readonly escalation: Escalation } {
   const one = file.escalations.find((each) => each.id === id);
   if (one === undefined) refuse(`there is no escalation !${String(id)}.`);
   if (one.condition === undefined || !isPending(one))
     refuse(`!${String(id)} is not DevHub's pending escalation.`);
-  const { taskId: _taskId, ...detached } = one;
-  void _taskId;
+  if (!slotFree(file, taskId))
+    throw new Error(
+      `DevHub bug: !${String(id)} was moved to %${String(taskId)}, which is not open or shows one already (one escalation per task).`,
+    );
+  const detached: Escalation = { ...one, taskId };
   return {
     file: {
       ...file,
@@ -414,6 +489,9 @@ export function reraiseRequest(
     kind,
     origin: old.origin,
     ...(kind === "proceed" && old.step !== undefined ? { step: old.step } : {}),
+    ...(kind === "suppress_event" && old.suppress !== undefined
+      ? { suppress: old.suppress }
+      : {}),
     ...(old.agentId === undefined ? {} : { agentId: old.agentId }),
     ...(kind === "done" ? { options: DONE_OPTIONS } : {}),
   };
@@ -610,7 +688,7 @@ export function answerInFile(
   const special = specialOf(one, decision);
   const yes =
     special !== undefined ||
-    (KIND_CARDS[one.kind].special === undefined &&
+    (KIND_CARDS[one.kind].specials === undefined &&
       one.recommendation !== undefined &&
       isYes(one, decision));
   const reasons = premiseProblems(file, one, heads);

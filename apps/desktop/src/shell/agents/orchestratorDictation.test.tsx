@@ -176,7 +176,7 @@ function open(voice: VoiceApi | undefined): HTMLTextAreaElement {
     addEventListener: () => undefined,
     removeEventListener: () => undefined,
   })) as unknown as typeof window.matchMedia;
-  render(
+  const view = (orchestratorView?: object) => (
     <AgentsValueProvider
       value={
         {
@@ -187,15 +187,15 @@ function open(voice: VoiceApi | undefined): HTMLTextAreaElement {
       }
     >
       <OrchestratorBoard
-        snapshot={{ workspaces: [] } as unknown as AppSnapshot}
+        snapshot={
+          { workspaces: [], orchestratorView } as unknown as AppSnapshot
+        }
       />
-    </AgentsValueProvider>,
+    </AgentsValueProvider>
   );
-  // Its node's popover, then the full page.
-  fireEvent.click(
-    screen.getByRole("button", { name: /本番マイグレーション/u }),
-  );
-  fireEvent.click(screen.getByRole("button", { name: /^Open/u }));
+  const { rerender } = render(view());
+  // Its full page, as a link to the question opens it.
+  rerender(view({ view: { kind: "task", id: 1 }, seq: 1, arrived: "open" }));
   return answer();
 }
 

@@ -18,7 +18,7 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppSnapshot } from "../../../ipc/appShell";
 import { EMPTY_BOARD, type OrchestratorBoardWire } from "../../../ipc/contract";
-import { askingTask, questionWire } from "../../agents/taskFixture";
+import { askingTask, questionWire, taskWire } from "../../agents/taskFixture";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
 import { SidebarContext } from "../../sidebar/SidebarContext";
 import { Sidebar } from "./Sidebar";
@@ -146,25 +146,45 @@ describe("the Orchestrator row", () => {
     expect(button.getAttribute("aria-label")).not.toMatch(/unaccounted/u);
   });
 
-  it("counts the open escalations about no task among those waiting for an answer, not the closed", () => {
-    const { taskId: _taskId, ...alarm } = questionWire({
-      id: 40,
-      origin: "devhub",
-      kind: "devhub_bug",
-    });
-    void _taskId;
+  it("says how many of the tasks in progress are queued for a run slot", () => {
     mount(snapshot(true), {
       ...EMPTY_BOARD,
       orchestratorAgentId: "orch",
-      answer: [askingTask(1)],
-      untasked: [
-        alarm,
-        {
-          ...alarm,
-          id: 41,
-          state: "withdrawn",
-          withdrawn: { at: 0, note: "1 時間経過: 状況を再確認" },
-        },
+      inProgress: [
+        taskWire({ id: 1, state: "processing" }),
+        taskWire({ id: 2, state: "processing", queued: true }),
+      ],
+    });
+    expect(
+      within(treeItems()[0]!).getByRole("button", {
+        name: /2 in progress \(1 queued\)/u,
+      }),
+    ).toBeVisible();
+  });
+
+  it("counts the open escalation on a tracking task among those waiting for an answer, not the closed", () => {
+    const alarm = questionWire({
+      id: 40,
+      taskId: 30,
+      origin: "devhub",
+      kind: "devhub_bug",
+    });
+    mount(snapshot(true), {
+      ...EMPTY_BOARD,
+      orchestratorAgentId: "orch",
+      answer: [
+        askingTask(1),
+        askingTask(30, {
+          escalations: [
+            alarm,
+            {
+              ...alarm,
+              id: 41,
+              state: "withdrawn",
+              withdrawn: { at: 0, note: "1 時間経過: 状況を再確認" },
+            },
+          ],
+        }),
       ],
     });
     const row = treeItems()[0]!;

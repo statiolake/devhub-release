@@ -84,14 +84,15 @@ other page:
   lives ([Pages kept](#pages-kept)).
 
 **The slot: the right area, as a fourth tab** (decision 1). `SideTab` gets
-`"editor"` next to `terminal`, `browser` and `review` (`model/sideArea.ts`).
+`"editor"` next to `terminal` and `browser` (and `review`, until RV4 made
+it the Review extension's page; `model/sideArea.ts`).
 The right area's tabs are **the Workspace's pages**: the same pages beside
 a full Agent or filling the Workspace's own view (the Workspace selected).
 The page is laid under the strip, as the terminal page is
 (`LayoutState.side`). `keyboardChild` gives it the keys while it is drawn.
 `Cmd+Q Cmd+E` (`show_editor`) shows the tab (it never hides:
-`toggle_side_area`, `Cmd+Q V`, does beside an Agent), as `Cmd+Q Cmd+R`
-(`show_review`) does for Review, with or without an Agent. The Workspace's own
+`toggle_side_area`, `Cmd+Q V`, does beside an Agent), as `show_page:`
+does for an extension's page, with or without an Agent. The Workspace's own
 editor area (its terminal) is not touched. That keeps the change
 additive, and it is where the Editor stays: it does not become the
 Workspace's editor area later.
@@ -691,7 +692,7 @@ interface Session {
 }
 interface BufferEntry {
   number;
-  kind: "file" | "untitled" | "page" | "list";
+  kind: "file" | "untitled" | "page" | "list" | "preview";
   path?: string;
   listed: boolean;
   loaded: boolean;
@@ -1324,8 +1325,7 @@ family (`model/fontFamily.ts`).
 ## Files on the Workspace's machine
 
 `main/editorHost/` holds one `EditorFiles` per Workspace. It works on the
-Workspace's `Runtime` (`runtimeById`), the same way the Review tab uses its
-git (`main/review/reviewHost.ts`), so an SSH Workspace edits the files on its
+Workspace's `Runtime` (`runtimeById`), so an SSH Workspace edits the files on its
 host:
 
 - **Read**: `runtime.stat`, the size (`wc -c` on the machine), then
@@ -1675,6 +1675,59 @@ paragraph. Only under `'list'` it is drawn, as a faint hairline box, and
 never as a warning. Likewise **ambiguous-character highlighting is off**:
 Monaco's check flags full-width punctuation and the long vowel mark `ー`
 in ordinary Japanese. A real NBSP in Japanese text is still marked.
+
+## Markdown preview
+
+The Editor draws a Markdown buffer beside itself, as VS Code's "Open
+Preview to the Side" does. It is DevHub's own UI, not an extension's: it
+is drawn by the renderer the conversation, the hovers and the extension
+pages' `markdown` already use (`MarkdownDocument`), so it is a component
+DevHub draws in UI it manages (`decisions/editor-extensions.md`, the
+records on what blends into DevHub's UI and on Markdown), and no
+extension carries a renderer of its own for it.
+
+- **The command.** `toggle_markdown_preview` ("Toggle the Editor's
+  Markdown preview"): in the command palette (`Cmd+Q :`), with no key
+  shipped; a person binds one in `[keybindings]` (`chords = { "m" =
+  "toggle_markdown_preview" }`). It acts on the Workspace in view: its
+  Editor is shown with the keys (as `show_editor`), and the page
+  (`CHANNELS.editorToggleMarkdownPreview`) opens the preview right of the
+  current window, which keeps the keys, or closes the current tab page's
+  preview window. The current window must show Markdown to open it, else
+  `E: Not a Markdown buffer` and nothing opens.
+- **The window.** The session has one `preview` buffer
+  (`session/preview.ts`: `togglePreview`), read-only, named `Markdown
+  Preview`, shown in an ordinary window: split, resized, closed (`:q`),
+  reached by `CTRL-W`, kept by the session and restored with it, as a
+  `page` buffer is. Its Monaco draws nothing there; the drawing is laid
+  over it in the window's element (`page/markdownPreview/PreviewWindows.tsx`).
+  In it `j k <C-d> <C-u> <C-f> gg G`, the arrows, `<PageDown>` and
+  `<PageUp>` scroll the drawing; every other key is the engine's.
+- **What it draws** (`page/markdownPreview/preview.ts`). It follows the
+  file being edited: the buffer of the window last current whose model's
+  language is `markdown` (a `.md` file, or any buffer after `:set
+  ft=markdown`); with none yet, or that one gone, the first Markdown buffer
+  the tab page shows, else a line saying there is none. It draws the
+  buffer's text, saved or not, again 150 ms after the text stops changing,
+  and puts the block the cursor's line is in a third of the way down its
+  window whenever that line changes or the text is drawn again.
+- **What it may do.** Raw HTML is not drawn, a link's unknown scheme
+  (`javascript:`) is emptied, and the page's CSP runs no script but its
+  own, so nothing in a document runs. A link out opens as a link clicked
+  in this Workspace's Editor (`openEditorLink`, main's link routing for
+  the Workspace). A relative link or picture is looked for in the file's
+  folder on the Workspace's machine (`resolveEditorPaths`), a file opens in
+  the window of the buffer drawn, a picture is read from there
+  (`readEditorEmbed`, the conversation's embed reader and its limits) and
+  drawn again when it changes. Pictures from the web are not fetched: the
+  page may not, and opening a file is not a request to fetch what it
+  names; their place says so.
+- **Limits.** A container file's relative pictures and links are not
+  looked for (they are not on the machine). A `#heading` link is not
+  followed within the drawing. A `devhub:` link is drawn as not found:
+  the Editor page does not hold the places a chip resolves. The scroll
+  follows the cursor only one way: scrolling the drawing does not move the
+  cursor. A right-click offers no menu (the page has none).
 
 ## Later: language servers, extensions, Copilot
 

@@ -30,6 +30,7 @@ import {
   type RequestId,
   type Transcript,
 } from "../../model/conversation";
+import { foldForkReports, withoutForkReports } from "../../model/forkReports";
 import { ConversationSurface } from "../conversation/ConversationSurface";
 import { issueRepositoryOf } from "../conversation/issueLinks";
 import { McpPanel, type McpPanelActions } from "../conversation/McpPanel";
@@ -48,8 +49,9 @@ export function ConversationPane({
   cli,
   appearance,
   hidden,
-  onApi = false,
+  apiBilling,
   apiAsk,
+  leader = false,
 }: {
   readonly agentId: string;
   /** The Agent's Workspace: whose GitHub repository a bare `#12` is in. */
@@ -59,10 +61,18 @@ export function ConversationPane({
   readonly cli: string;
   readonly appearance: AppAppearance | undefined;
   readonly hidden: boolean;
-  /** It runs on the Agent SDK backend with the API key (`[claude] api_switch`): said at the top. */
-  readonly onApi?: boolean;
+  /**
+   * Its session is billed to an API key, and why (`AgentWire.billingVia`):
+   * said at the top for as long as it is, between turns too.
+   */
+  readonly apiBilling?: AgentWire["billingVia"];
   /** Claude's 5-hour limit stopped it, and DevHub asks whether to go on with the API key. */
   readonly apiAsk?: AgentWire["apiAsk"];
+  /**
+   * It is the main leader (the Orchestrator row's agent): its conversation
+   * has the band that hides the delivery leaders' reports (`ForkReportsBanner`).
+   */
+  readonly leader?: boolean;
 }) {
   const {
     reportFailure: reportAppFailure,
@@ -77,6 +87,19 @@ export function ConversationPane({
   );
   const issueRepository = useMemo(() => issueRepositoryOf(row), [row]);
   const { transcript, draft } = useConversation(agentId, reportFailure, hidden);
+  // The delivery leaders' reports and the bare 「了解」 to each, left out of
+  // what is drawn while the person says so (`model/forkReports.ts`).
+  const [hidingReports, setHidingReports] = useHideForkReports();
+  const folding = useMemo(
+    () => foldForkReports(transcript.entries),
+    [transcript.entries],
+  );
+  const drawnTranscript = useMemo(
+    () =>
+      hidingReports ? withoutForkReports(transcript, folding) : transcript,
+    [hidingReports, transcript, folding],
+  );
+  const reportsBand = leader || folding.reports > 0;
   // Not declared as `ConversationActions`: that interface grows with the
   // surface (the composer, the header), and what this pane binds is every
   // call the bridge can make for one Agent — the surface takes what it uses.
@@ -94,7 +117,7 @@ export function ConversationPane({
         bridge.saveSlideImages(request),
       showContextMenu: (request: ContextMenuRequestWire) =>
         bridge.showContextMenu(request),
-      openLink: (url: string) => bridge.openLink(url),
+      openLink: (url: string) => bridge.openLink(url, { agentId }),
       send: (text: string, images: readonly ImageRef[]) =>
         bridge.conversation.send(agentId, text, images),
       startEditingPending: (pending: PendingId) =>
@@ -151,7 +174,7 @@ export function ConversationPane({
       signInInput: (text) => bridge.conversation.signInInput(agentId, text),
       cancelSignIn: () => bridge.conversation.cancelSignIn(agentId),
       dismissSignIn: () => bridge.conversation.dismissSignIn(agentId),
-      openLink: (url) => bridge.openLink(url),
+      openLink: (url) => bridge.openLink(url, { agentId }),
       reportFailure,
     };
   }, [agentId, reportFailure]);
@@ -169,7 +192,7 @@ export function ConversationPane({
   const surface = useMemo(
     () => (
       <ConversationSurface
-        transcript={transcript}
+        transcript={drawnTranscript}
         actions={actions}
         appearance={appearance}
         hidden={hidden}
@@ -178,7 +201,15 @@ export function ConversationPane({
         issueRepository={issueRepository}
       />
     ),
-    [transcript, actions, appearance, hidden, label, draft, issueRepository],
+    [
+      drawnTranscript,
+      actions,
+      appearance,
+      hidden,
+      label,
+      draft,
+      issueRepository,
+    ],
   );
   return (
     <>
@@ -200,16 +231,16 @@ export function ConversationPane({
           }
         />
       ) : null}
-      {onApi && !hidden ? (
-        <div
-          className="conversation-billing"
-          title="Claude's subscription window is full: this Agent runs on its Agent SDK backend with the API key until it resets, on the same session."
-        >
-          <span className="billing-tag">API</span>
-          <span className="billing-note">
-            On the API key until Claude's subscription resets
-          </span>
-        </div>
+      {reportsBand && !hidden ? (
+        <ForkReportsBanner
+          hiding={hidingReports}
+          reports={folding.reports}
+          acks={folding.acks}
+          toggle={setHidingReports}
+        />
+      ) : null}
+      {apiBilling !== undefined && !hidden ? (
+        <ApiBillingBand via={apiBilling} />
       ) : null}
       {surface}
       {/* `/mcp`: the Agent's MCP servers, and what can be done about each. */}
@@ -417,6 +448,35 @@ function useConversation(
 }
 
 /**
+ * The one-line band over a conversation whose session is billed to an API
+ * key (`AgentWire.billing`): there for as long as it is, whatever its turns
+ * are doing, and saying why — DevHub's switch while the subscription is out,
+ * or a key its profile hands the CLI.
+ */
+export function ApiBillingBand({
+  via,
+}: {
+  readonly via: NonNullable<AgentWire["billingVia"]>;
+}) {
+  const [note, title] =
+    via === "api_switch"
+      ? [
+          "On the API key until Claude's subscription resets",
+          "Claude's subscription window is full: this Agent runs on its Agent SDK backend with the API key until it resets, on the same session.",
+        ]
+      : [
+          "On the API key its profile gives it",
+          "This Agent's profile hands its CLI an API key (ANTHROPIC_API_KEY in the profile's secrets): every turn of this session is billed to that key, not to Claude's subscription.",
+        ];
+  return (
+    <div className="conversation-billing" title={title}>
+      <span className="billing-tag">API</span>
+      <span className="billing-note">{note}</span>
+    </div>
+  );
+}
+
+/**
  * Claude's 5-hour limit stopped this Agent (`[claude] api_switch_five_hour =
  * "ask"`): go on with the API key now, or wait for the reset. One answer
  * covers every Agent stopped at that limit. Ordinary buttons, so Tab reaches
@@ -484,6 +544,48 @@ export function ApiAskBanner({
 }
 
 /**
+ * A band at the top of a conversation: a few words, cut with an ellipsis in
+ * a narrow pane, and a switch at its end. Shared by the direct-talk band and
+ * the leaders' reports band, so the two look and work alike: the switch is a
+ * button (`role="switch"`), reached with Tab and pressed with Space or Return.
+ */
+function ConversationBand({
+  on,
+  note,
+  label,
+  title,
+  toggle,
+  kind,
+}: {
+  readonly on: boolean;
+  readonly note: string;
+  readonly label: string;
+  readonly title: string;
+  readonly toggle: (on: boolean) => void;
+  /** Which band, for its tests and styles. */
+  readonly kind: string;
+}) {
+  return (
+    <div className="conversation-direct" data-direct={on} data-band={kind}>
+      <span className="direct-note">{note}</span>
+      <button
+        type="button"
+        role="switch"
+        className="direct-switch"
+        aria-checked={on}
+        title={title}
+        onClick={() => toggle(!on)}
+      >
+        <span className="direct-switch-track">
+          <span className="direct-switch-thumb" />
+        </span>
+        {label}
+      </button>
+    </div>
+  );
+}
+
+/**
  * An Agent the orchestrator manages: said at the top of its conversation,
  * with the switch for direct talk (`OrchestratorService.setDirectTalk`). On —
  * switched, or by writing to it — the orchestrator may not cut in and the
@@ -498,29 +600,98 @@ export function DirectTalkBanner({
   readonly toggle: (on: boolean) => void;
 }) {
   return (
-    <div className="conversation-direct" data-direct={direct}>
-      <span className="direct-note">
-        {direct
+    <ConversationBand
+      kind="direct"
+      on={direct}
+      note={
+        direct
           ? "Direct talk: instructions from the orchestrator are held back."
-          : "This agent is managed by the orchestrator."}
-      </span>
-      <button
-        type="button"
-        role="switch"
-        className="direct-switch"
-        aria-checked={direct}
-        title={
-          direct
-            ? "Turning it off ends direct talk: the held instructions go, and the leader catches up on the conversation. End direct talk on the board does the same."
-            : "Turning it on holds the orchestrator's instructions to this agent while you talk with it. Typing to it directly turns it on automatically."
-        }
-        onClick={() => toggle(!direct)}
-      >
-        <span className="direct-switch-track">
-          <span className="direct-switch-thumb" />
-        </span>
-        Hold back the orchestrator’s instructions
-      </button>
-    </div>
+          : "This agent is managed by the orchestrator."
+      }
+      label="Hold back the orchestrator’s instructions"
+      title={
+        direct
+          ? "Turning it off ends direct talk: the held instructions go, and the leader catches up on the conversation. End direct talk on the board does the same."
+          : "Turning it on holds the orchestrator's instructions to this agent while you talk with it. Typing to it directly turns it on automatically."
+      }
+      toggle={toggle}
+    />
   );
+}
+
+function plural(count: number, one: string, many: string): string {
+  return `${String(count)} ${count === 1 ? one : many}`;
+}
+
+/**
+ * The main leader's band (statiolake/project-items#130): the switch that
+ * hides the delivery leaders' reports and the bare 「了解」 to each
+ * (`model/forkReports.ts`), and, while they are hidden, how many are. The
+ * same band as direct talk's (`ConversationBand`). Display only: the
+ * conversation, the leader's context and the notifications are untouched.
+ */
+export function ForkReportsBanner({
+  hiding,
+  reports,
+  acks,
+  toggle,
+}: {
+  readonly hiding: boolean;
+  readonly reports: number;
+  readonly acks: number;
+  readonly toggle: (on: boolean) => void;
+}) {
+  return (
+    <ConversationBand
+      kind="fork-reports"
+      on={hiding}
+      note={
+        hiding
+          ? `Hiding ${plural(reports, "leader report", "leader reports")} and ${plural(acks, "bare 「了解」 reply", "bare 「了解」 replies")}.`
+          : "The delivery leaders’ reports are shown."
+      }
+      label="Hide the leaders’ reports"
+      title={
+        hiding
+          ? "Turning it off shows the delivery leaders' reports and the bare 「了解」 replies again."
+          : "Turning it on hides the delivery leaders' reports and the main leader's bare 「了解」 to each, so your own talk with it is easy to follow. A reply that says more stays. Nothing is removed from the conversation."
+      }
+      toggle={toggle}
+    />
+  );
+}
+
+/**
+ * Whether the leaders' reports are hidden: the person's choice, kept for
+ * this profile in the page's `localStorage` (a per-viewer convenience, as the
+ * dictation language is; each profile has its own user-data folder, and so
+ * its own storage). Shown when there is no storage to read.
+ */
+export const HIDE_FORK_REPORTS_KEY = "devhub.conversation.hideForkReports";
+
+function storage(): Storage | undefined {
+  try {
+    return window.localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+function useHideForkReports(): readonly [boolean, (on: boolean) => void] {
+  const [on, setOn] = useState(() => {
+    try {
+      return storage()?.getItem(HIDE_FORK_REPORTS_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const set = useCallback((next: boolean) => {
+    setOn(next);
+    try {
+      storage()?.setItem(HIDE_FORK_REPORTS_KEY, next ? "1" : "0");
+    } catch {
+      // Not kept: it holds for as long as the page is open.
+    }
+  }, []);
+  return [on, set] as const;
 }

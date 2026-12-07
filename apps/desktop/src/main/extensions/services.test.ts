@@ -1,5 +1,4 @@
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { WorkspaceInfoWire } from "../../ipc/extensionBroker.js";
@@ -9,10 +8,15 @@ import {
 	terminalPaletteOfTheme,
 } from "../../model/themes/theme.js";
 import type { ToolchainRuntime } from "../runtime/runtime.js";
-import { ExtensionServices, type ExtensionServicesPorts } from "./services.js";
+import {
+	ExtensionServices,
+	MAX_LINK_LENGTH,
+	type ExtensionServicesPorts,
+} from "./services.js";
 
 import { ExtensionSecrets } from "./secrets.js";
 import { ExtensionStorage } from "./storage.js";
+import { makeTempDir } from "../../model/testTemp.js";
 
 const info: WorkspaceInfoWire = {
 	id: "w1",
@@ -21,13 +25,15 @@ const info: WorkspaceInfoWire = {
 	machine: { kind: "local" },
 };
 
-const directory = mkdtempSync(join(tmpdir(), "devhub-storage-"));
+const directory = makeTempDir("devhub-storage-");
 
 function make(
 	over: Partial<Omit<ExtensionServicesPorts, "secrets" | "storage">> = {},
 ) {
 	const said: string[] = [];
 	const opened: string[] = [];
+	const followed: string[] = [];
+	const picks: unknown[] = [];
 	const terminals: unknown[] = [];
 	const toolchain = {
 		paths: {
@@ -44,6 +50,7 @@ function make(
 	const sent: string[] = [];
 	const opens: unknown[] = [];
 	const attached: unknown[] = [];
+	const shown: unknown[] = [];
 	const kept = new Map<string, string>();
 	const ports: ExtensionServicesPorts = {
 		secrets: new ExtensionSecrets({
@@ -88,12 +95,40 @@ function make(
 			opened.push(url);
 			return Promise.resolve();
 		},
+		openDevhubLink: (url) => {
+			followed.push(url);
+			return Promise.resolve();
+		},
+		pickElement: (workspace, title) => {
+			picks.push([workspace, title]);
+			return Promise.resolve(
+				workspace === "w1"
+					? {
+							url: "https://app.example.test/settings",
+							title: "Settings",
+							selector: '[data-testid="save"]',
+							xpath: "/html/body/button",
+							tag: "button",
+							text: "Save",
+							box: { x: 100, y: 120, width: 140, height: 40 },
+						}
+					: undefined,
+			);
+		},
 		runTerminal: (w, argv, o) => {
 			terminals.push([w, argv, o]);
 			return Promise.resolve();
 		},
 		attachContainer: (w, ref) => {
 			attached.push([w, ref]);
+			return Promise.resolve();
+		},
+		showPage: (w, repository) => {
+			if (w === "w2")
+				return Promise.reject(
+					new Error("Sample is not available in this Workspace"),
+				);
+			shown.push([w, repository]);
 			return Promise.resolve();
 		},
 		...over,
@@ -112,10 +147,33 @@ function make(
 			member,
 			args: args as never,
 		});
-	return { ports, call, attached, kept, sent, opens, said, opened, terminals };
+	return {
+		ports,
+		call,
+		attached,
+		kept,
+		sent,
+		opens,
+		said,
+		opened,
+		followed,
+		picks,
+		terminals,
+		shown,
+	};
 }
 
 describe("main's services (XT10)", () => {
+	it("shows the caller's own page in a Workspace, and passes a refusal on (pages.show)", async () => {
+		const { call, shown } = make();
+		await call("pages.show", ["w1"], "ui", null);
+		expect(shown).toEqual([["w1", "me/sample"]]);
+		await expect(call("pages.show", ["w2"], "ui", null)).rejects.toThrow(
+			/not available in this Workspace/u,
+		);
+		await expect(call("pages.show", [3], "ui", null)).rejects.toThrow(/text/u);
+	});
+
 	it("opens only http and https URLs", async () => {
 		const { call, opened } = make();
 		await call("browser.open", ["https://example.com/a"]);
@@ -125,6 +183,56 @@ describe("main's services (XT10)", () => {
 		);
 		await expect(call("browser.open", ["nope"])).rejects.toThrow(/not a URL/u);
 		expect(opened).toHaveLength(1);
+	});
+
+	it("has the person pick an element in a Workspace the caller serves, for the extension by its name, and answers null when they picked none", async () => {
+		const { call, picks } = make();
+		await expect(call("browser.pickElement", ["w1"])).resolves.toEqual({
+			url: "https://app.example.test/settings",
+			title: "Settings",
+			selector: '[data-testid="save"]',
+			xpath: "/html/body/button",
+			tag: "button",
+			text: "Save",
+			box: { x: 100, y: 120, width: 140, height: 40 },
+		});
+		expect(picks).toEqual([["w1", "Sample"]]);
+		const other = make();
+		await expect(
+			other.call("browser.pickElement", ["w2"], "ui", "w2"),
+		).resolves.toBeNull();
+		await expect(call("browser.pickElement", ["w2"])).rejects.toThrow(
+			/w2 is not a Workspace this part serves, so it cannot reach its browser/u,
+		);
+		await expect(call("browser.pickElement", [3])).rejects.toThrow(
+			/must be text/u,
+		);
+		expect(picks).toEqual([["w1", "Sample"]]);
+	});
+
+	it("follows devhub: links alone, refusing another scheme, a long one and one that is not a link, with the reason", async () => {
+		const { call, followed, opened } = make();
+		await call("links.open", ["devhub:agent/3f2a9c1e"], "ui", null);
+		await call("links.open", [" devhub://workspace/login-fix/ "]);
+		expect(followed).toEqual([
+			"devhub:agent/3f2a9c1e",
+			"devhub://workspace/login-fix/",
+		]);
+		await expect(call("links.open", ["https://example.com/a"])).rejects.toThrow(
+			/takes devhub: links, not "https:\/\/example.com\/a"/u,
+		);
+		await expect(call("links.open", ["javascript:alert(1)"])).rejects.toThrow(
+			/takes devhub: links/u,
+		);
+		await expect(
+			call("links.open", [`devhub:file/${"a".repeat(MAX_LINK_LENGTH)}`]),
+		).rejects.toThrow(/at most 8192 characters/u);
+		await expect(call("links.open", ["devhub:nowhere/1"])).rejects.toThrow(
+			/is not a devhub: link: devhub:nowhere is not a kind/u,
+		);
+		await expect(call("links.open", [3])).rejects.toThrow(/must be text/u);
+		expect(followed).toHaveLength(2);
+		expect(opened).toEqual([]);
 	});
 
 	it("answers the theme with its kind, roles and the Editor's font", async () => {

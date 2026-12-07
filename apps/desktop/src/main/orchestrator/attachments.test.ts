@@ -1,5 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -8,6 +7,7 @@ import {
 	placeEscalationAttachments,
 } from "./attachments.js";
 import { splitAttachments } from "../../model/escalationAttachments.js";
+import { makeTempDir } from "../../model/testTemp.js";
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 7]);
 const SVG = new TextEncoder().encode(
@@ -15,7 +15,7 @@ const SVG = new TextEncoder().encode(
 );
 
 function folder(): string {
-	return mkdtempSync(join(tmpdir(), "devhub-att-"));
+	return makeTempDir("devhub-att-");
 }
 
 describe("attachments", () => {

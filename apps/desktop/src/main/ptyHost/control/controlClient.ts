@@ -45,7 +45,7 @@ import {
 	type WindowInfo,
 	type WindowTab,
 } from "../../../ipc/terminalControl.js";
-import type { LibGhosttyVt, VtPane } from "../vt/libghosttyVt.js";
+import type { LibGhosttyVt, VtFrame, VtPane } from "../vt/libghosttyVt.js";
 import { KeyRouter, parseBindings, waitingCommand } from "./keyGuard.js";
 import { PopupJob, popupInput, type PopupPty } from "./popup.js";
 import {
@@ -94,9 +94,13 @@ import {
 	copyCapture,
 	copyScreen,
 	copyState,
+	historyCapture,
+	historyScreen,
 	scaledWheel,
 	matchSpans,
 	plainLine,
+	wheelEnters,
+	wheelScroll,
 	type CopyState,
 } from "./copyMode.js";
 import {
@@ -299,7 +303,26 @@ interface Pane {
 				idle?: Promise<void>;
 		  }
 		| undefined;
+	/**
+	 * The lines above its live screen, read from tmux for the page
+	 * (`history`, `#readAbove`): they stay above it while the engine's
+	 * scrollback stands where it stood when they were read. `message` waits
+	 * for the frame of the screen they were read with (`#flush`).
+	 */
+	above:
+		| { readonly scrollback: number; message?: ControlToPage; posted: boolean }
+		| undefined;
+	/** A read of `above` is due once the screen has stopped scrolling. */
+	aboveTimer: unknown;
+	/** An engine the lines read for the page are written into (`#historyFrame`). */
+	lines: VtPane | undefined;
 }
+
+/**
+ * How long a pane's screen has to stand still before the lines above it are
+ * read again (`#readAbove`): output that scrolls reads nothing.
+ */
+const ABOVE_SETTLE_MS = 150;
 
 interface Window {
 	readonly id: TmuxId;
@@ -546,7 +569,11 @@ export class ControlClient {
 				this.#colors = message;
 				for (const pane of this.#panes.values()) {
 					pane.vt.setColors(message);
+					pane.lines?.setColors(message);
 					pane.all = true;
+					// Read in the old colours.
+					this.#dropAbove(pane);
+					this.#aboveSoon(pane);
 				}
 				this.#schedule();
 				return;
@@ -670,6 +697,16 @@ export class ControlClient {
 				}
 				pane.vt.write(event.data);
 				pane.dirty = true;
+				// The screen scrolled: the lines read above it are not there now.
+				if (
+					pane.above !== undefined &&
+					(pane.vt.scrollbackRows !== pane.above.scrollback ||
+						pane.vt.alternateScreen)
+				)
+					this.#dropAbove(pane);
+				// Read once it stands still (a history may have begun).
+				if (pane.above === undefined && pane.copy === undefined)
+					this.#aboveSoon(pane);
 				this.#schedule();
 				return;
 			}
@@ -957,6 +994,7 @@ export class ControlClient {
 			copy: LEFT_MOUSE_KEYS.filter(
 				(key) => this.#router.binding(modeTable, key) !== undefined,
 			),
+			wheel: this.#wheelBindings(modeTable),
 		};
 		const mouseChanged =
 			JSON.stringify(bindings) !== JSON.stringify(this.#mouseBindings);
@@ -968,6 +1006,22 @@ export class ControlClient {
 	}
 
 	#mouseBindings: MouseBindings | undefined;
+
+	/** What the wheel's bindings do that the page can draw ahead (`MouseBindings.wheel`). */
+	#wheelBindings(modeTable: string): NonNullable<MouseBindings["wheel"]> {
+		const scroll = (key: string, up: boolean) => {
+			const bound = this.#router.binding(modeTable, key);
+			const plain = bound === undefined ? undefined : wheelScroll(bound);
+			return plain?.up === up ? plain.lines : undefined;
+		};
+		const up = scroll("WheelUpPane", true);
+		const down = scroll("WheelDownPane", false);
+		return {
+			...(up === undefined ? {} : { up }),
+			...(down === undefined ? {} : { down }),
+			enter: wheelEnters(this.#router.binding("root", "WheelUpPane")),
+		};
+	}
 
 	/**
 	 * A pane left in a mode tmux does not draw for this client (copy mode, a
@@ -1828,8 +1882,12 @@ export class ControlClient {
 		readonly y: number;
 		count: number;
 		started: boolean;
+		/** The page's number of the last turn merged into it (`mouse`'s `wheel`). */
+		wheel: number;
 	}[] = [];
 	#wheelRunning = false;
+	/** The page's number of the last wheel turn done (`copy-mode`'s `wheel`). */
+	#wheelDone = 0;
 
 	#mouse(at: {
 		key: string;
@@ -1841,14 +1899,19 @@ export class ControlClient {
 		edge?: "up" | "down";
 		enter?: boolean;
 		lines?: number;
+		wheel?: number;
 	}): void {
 		if (
 			this.#menu !== undefined ||
 			this.#prompt !== undefined ||
 			this.#popup !== undefined ||
 			this.#chooser !== undefined
-		)
+		) {
+			// Nothing scrolls: a turn the page drew ahead is undone.
+			if (at.wheel !== undefined && at.pane !== undefined)
+				this.#wheelFinished(at.pane, at.wheel);
 			return;
+		}
 		// The wheel over a pane: queued, a flick's lines merged while the
 		// last ones are scrolled (`#wheelTurn`). An event's lines are one
 		// turn (`lines`), never its first line alone and the rest after.
@@ -1863,9 +1926,10 @@ export class ControlClient {
 				!last.started &&
 				last.key === at.key &&
 				last.pane === at.pane
-			)
+			) {
 				last.count += at.lines ?? 1;
-			else
+				last.wheel = Math.max(last.wheel, at.wheel ?? 0);
+			} else
 				this.#wheelQueue.push({
 					key: at.key,
 					pane: at.pane,
@@ -1873,6 +1937,7 @@ export class ControlClient {
 					y: at.y,
 					count: at.lines ?? 1,
 					started: false,
+					wheel: at.wheel ?? 0,
 				});
 			if (!this.#wheelRunning) void this.#wheelTurns();
 			return;
@@ -2155,10 +2220,35 @@ export class ControlClient {
 				next.started = true;
 				await this.#mouseBinding(next, next.count);
 				this.#wheelQueue.shift();
+				if (next.wheel > 0) this.#wheelFinished(next.pane, next.wheel);
 			}
 		} finally {
 			this.#wheelRunning = false;
 		}
+	}
+
+	/**
+	 * A wheel turn the page numbered is done: copy mode is read again, its
+	 * state saying so (`copy-mode`'s `wheel`), and `wheel-done` once that is
+	 * said — then too when the pane is not in copy mode, which no state
+	 * would say (`copyAhead.ts`).
+	 */
+	#wheelFinished(paneId: TmuxId, wheel: number): void {
+		this.#wheelDone = Math.max(this.#wheelDone, wheel);
+		const pane = this.#panes.get(paneId);
+		void (async () => {
+			if (pane?.copy !== undefined) {
+				void this.#readCopy(pane);
+				await pane.copy?.idle;
+			} else if (pane !== undefined) {
+				// The page may have drawn copy mode over the live screen.
+				pane.all = true;
+				pane.dirty = true;
+				this.#schedule();
+			}
+			if (!this.#ended)
+				this.#o.post({ kind: "wheel-done", pane: paneId, wheel });
+		})();
 	}
 
 	/**
@@ -2594,6 +2684,9 @@ export class ControlClient {
 				mode: "",
 				synchronized: sync === "1",
 				copy: undefined,
+				above: undefined,
+				aboveTimer: undefined,
+				lines: undefined,
 			};
 			this.#panes.set(id, pane);
 			this.#modeOf(pane, mode ?? "");
@@ -2601,7 +2694,9 @@ export class ControlClient {
 		}
 		for (const [id, pane] of [...this.#panes]) {
 			if (!seenPanes.has(id)) {
+				this.#dropAbove(pane);
 				pane.vt.dispose();
+				pane.lines?.dispose();
 				this.#panes.delete(id);
 			}
 		}
@@ -2614,6 +2709,7 @@ export class ControlClient {
 	/** Read a pane's state from tmux into its engine (see the file's comment). */
 	async #sync(pane: Pane): Promise<void> {
 		pane.syncing = true;
+		this.#dropAbove(pane);
 		const sync = ++pane.syncs;
 		const target = `%${String(pane.id)}`;
 		const state = await this.#command([
@@ -2662,6 +2758,7 @@ export class ControlClient {
 		pane.syncing = false;
 		pane.dirty = true;
 		pane.all = true;
+		this.#aboveSoon(pane);
 	}
 
 	/**
@@ -2684,6 +2781,8 @@ export class ControlClient {
 		if (pane.mode === mode) return;
 		pane.mode = mode;
 		if (COPY_MODES.has(mode)) {
+			// The mode's own lines are read with it (`#readCopy`).
+			pane.above = undefined;
 			if (pane.copy === undefined) {
 				const vt = this.#o.vt.open(pane.vt.cols, pane.vt.rows, 0);
 				if (this.#colors !== undefined) vt.setColors(this.#colors);
@@ -2706,7 +2805,111 @@ export class ControlClient {
 				...(Number.isInteger(live) && live >= 0 ? { history: live } : {}),
 			});
 			this.#schedule();
+			this.#aboveSoon(pane);
 		}
+	}
+
+	/**
+	 * Lines read from tmux as a frame of an engine of their own, every row
+	 * and style (`HistoryLines`).
+	 */
+	#historyFrame(pane: Pane, cols: number, lines: readonly string[]): VtFrame {
+		const rows = Math.max(1, lines.length);
+		if (pane.lines === undefined) {
+			pane.lines = this.#o.vt.open(cols, rows, 0);
+			if (this.#colors !== undefined) pane.lines.setColors(this.#colors);
+		} else if (pane.lines.cols !== cols || pane.lines.rows !== rows)
+			pane.lines.resize(cols, rows);
+		pane.lines.reset();
+		pane.lines.write(historyScreen(lines));
+		return pane.lines.read(true);
+	}
+
+	/** The lines read above a pane's screen are not above it any more. */
+	#dropAbove(pane: Pane): void {
+		const above = pane.above;
+		pane.above = undefined;
+		if (above?.posted === true && !this.#ended)
+			this.#o.post({ kind: "history", pane: pane.id });
+	}
+
+	/** Read the lines above a live screen once it has stood still a while. */
+	#aboveSoon(pane: Pane): void {
+		if (pane.aboveTimer !== undefined || this.#ended) return;
+		const scrollback = pane.vt.scrollbackRows;
+		pane.aboveTimer = this.#timers().set(() => {
+			pane.aboveTimer = undefined;
+			if (this.#panes.get(pane.id) !== pane) return;
+			if (pane.vt.scrollbackRows !== scrollback) this.#aboveSoon(pane);
+			else void this.#readAbove(pane);
+		}, ABOVE_SETTLE_MS);
+	}
+
+	/**
+	 * The lines above a pane's live screen, from tmux (`history`): what the
+	 * wheel's first turn into copy mode shows before tmux has drawn it. Taken
+	 * as the answer is read, when the engine has the output before it and
+	 * none after, so they are above the screen the engine has; they go to
+	 * the page after that screen's frame (`#flush`).
+	 */
+	async #readAbove(pane: Pane): Promise<void> {
+		if (
+			pane.above !== undefined ||
+			pane.copy !== undefined ||
+			pane.syncing ||
+			pane.vt.alternateScreen
+		)
+			return;
+		const target = `%${String(pane.id)}`;
+		const facts = await this.#command([
+			"display-message",
+			"-p",
+			"-t",
+			target,
+			`#{history_size}${FIELD}#{alternate_on}${FIELD}#{pane_width}`,
+		]);
+		if (!facts.ok || this.#ended || this.#panes.get(pane.id) !== pane) return;
+		const [size, alternate, width] = (facts.lines[0] ?? "").split(FIELD);
+		const history = Number(size);
+		if (alternate === "1" || !Number.isInteger(history) || history < 0) return;
+		const read = historyCapture(history, pane.vt.rows, target);
+		if (read === undefined) return;
+		let scrollback: number | undefined;
+		const capture = await this.#command(read.command, () => {
+			if (!pane.syncing) scrollback = pane.vt.scrollbackRows;
+		});
+		if (
+			!capture.ok ||
+			scrollback === undefined ||
+			this.#ended ||
+			this.#panes.get(pane.id) !== pane ||
+			pane.copy !== undefined ||
+			pane.above !== undefined
+		)
+			return;
+		// Output that came with the answer, after it, has scrolled them away.
+		if (pane.vt.scrollbackRows !== scrollback) {
+			this.#aboveSoon(pane);
+			return;
+		}
+		pane.above = {
+			scrollback,
+			posted: false,
+			message: {
+				kind: "history",
+				pane: pane.id,
+				history,
+				lines: {
+					first: read.first,
+					frame: this.#historyFrame(
+						pane,
+						Number(width) || pane.vt.cols,
+						capture.lines,
+					),
+				},
+			},
+		};
+		this.#schedule();
 	}
 
 	/** Every pane in copy mode read again: a key or a command may have moved it. */
@@ -2735,6 +2938,8 @@ export class ControlClient {
 			do {
 				copy.again = false;
 				const target = `%${String(pane.id)}`;
+				// tmux runs commands in order: this state has every turn done.
+				const wheel = this.#wheelDone;
 				const answer = await this.#command([
 					"display-message",
 					"-p",
@@ -2746,12 +2951,14 @@ export class ControlClient {
 					? copyState(answer.lines.join("\n"))
 					: undefined;
 				if (state === undefined || !COPY_MODES.has(state.mode)) return;
-				const capture = await this.#command(copyCapture(state, target));
+				const read = copyCapture(state, target);
+				const capture = await this.#command(read.command);
 				if (pane.copy !== copy || !capture.ok) return;
+				const shown = capture.lines.slice(read.view, read.view + state.height);
 				if (copy.vt.cols !== state.width || copy.vt.rows !== state.height)
 					copy.vt.resize(state.width, state.height);
 				copy.vt.reset();
-				copy.vt.write(copyScreen(capture.lines, state));
+				copy.vt.write(copyScreen(shown, state));
 				copy.state = state;
 				pane.all = true;
 				pane.dirty = true;
@@ -2764,7 +2971,12 @@ export class ControlClient {
 					...(state.selection === undefined
 						? {}
 						: { selection: state.selection }),
-					matches: matchSpans(capture.lines.map(plainLine), state.search),
+					matches: matchSpans(shown.map(plainLine), state.search),
+					...(wheel === 0 ? {} : { wheel }),
+					lines: {
+						first: read.first,
+						frame: this.#historyFrame(pane, state.width, capture.lines),
+					},
 				});
 				this.#schedule();
 			} while (copy.again && pane.copy === copy && !this.#ended);
@@ -3096,8 +3308,11 @@ export class ControlClient {
 				return;
 			}
 			const pane = this.#panes.get(box.pane);
-			if (pane === undefined || pane.syncing || !(pane.dirty || pane.all))
+			if (pane === undefined || pane.syncing) continue;
+			if (!(pane.dirty || pane.all)) {
+				this.#postAbove(pane);
 				continue;
+			}
 			// A copy mode not read yet has no picture: the live one stays
 			// until its first is in.
 			const copy = pane.copy;
@@ -3110,8 +3325,10 @@ export class ControlClient {
 				frame.dirty.length === 0 &&
 				frame.styles.length === 0 &&
 				cursor === pane.lastCursor
-			)
+			) {
+				this.#postAbove(pane);
 				continue;
+			}
 			pane.lastCursor = cursor;
 			this.#o.post({
 				kind: "pane",
@@ -3123,7 +3340,17 @@ export class ControlClient {
 					? {}
 					: { copyTop: copy.state.history - copy.state.scroll }),
 			});
+			this.#postAbove(pane);
 		}
+	}
+
+	/** The lines read above a screen, once the page has that screen's frame. */
+	#postAbove(pane: Pane): void {
+		const above = pane.above;
+		if (above?.message === undefined) return;
+		this.#o.post(above.message);
+		above.message = undefined;
+		above.posted = true;
 	}
 
 	#timers(): NonNullable<ControlClientOptions["timers"]> {
@@ -3185,8 +3412,10 @@ export class ControlClient {
 		for (const resolve of this.#replies.splice(0))
 			resolve({ ok: false, lines: [] });
 		for (const pane of this.#panes.values()) {
+			if (pane.aboveTimer !== undefined) this.#timers().clear(pane.aboveTimer);
 			pane.vt.dispose();
 			pane.copy?.vt.dispose();
+			pane.lines?.dispose();
 		}
 		this.#panes.clear();
 		this.#o.post({ kind: "ended", reason });

@@ -358,3 +358,152 @@ describe("a page that shows nothing", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 });
+
+describe("comments on the page", () => {
+  const draw = (wire: BrowserChromeWire, acts: SideAction[]) =>
+    render(
+      <SideArea
+        side={side("browser", wire)}
+        act={(action) => acts.push(action)}
+        onChromeHeight={() => undefined}
+      />,
+    );
+  const item = (
+    id: string,
+    n: number,
+    where: "here" | "detached" | "elsewhere",
+  ) => ({
+    id,
+    n,
+    url: "https://example.test/",
+    title: "Example",
+    tag: "button",
+    text: `Button ${id}`,
+    selector: `#${id}`,
+    comment: "",
+    where,
+  });
+
+  it("the toolbar's pick button starts and stops picking, and Cmd+Shift+C does the same", () => {
+    const acts: SideAction[] = [];
+    const { rerender } = draw(browser(1), acts);
+    fireEvent.click(screen.getByLabelText(/Comment on an element/u));
+    fireEvent.keyDown(screen.getByLabelText(/Address/u), {
+      key: "C",
+      shiftKey: true,
+      ctrlKey: true,
+    });
+    expect(acts).toEqual([
+      { kind: "comment-pick", on: true },
+      { kind: "comment-pick", on: true },
+    ]);
+    const picking = {
+      ...browser(1),
+      comments: { picking: true, items: [], to: "claude 1" },
+    };
+    rerender(
+      <SideArea
+        side={side("browser", picking)}
+        act={(action) => acts.push(action)}
+        onChromeHeight={() => undefined}
+      />,
+    );
+    const button = screen.getByLabelText(/Stop picking/u);
+    expect(button).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Click an element on the page",
+    );
+    fireEvent.keyDown(screen.getByRole("status"), { key: "Escape" });
+    expect(acts.at(-1)).toEqual({ kind: "comment-pick", on: false });
+  });
+
+  it("says which extension it picks for while picking for one, and Cancel ends it", () => {
+    const acts: SideAction[] = [];
+    draw(
+      {
+        ...browser(1),
+        comments: {
+          picking: true,
+          for: "Review Relay",
+          items: [],
+          to: "claude 1",
+        },
+      },
+      acts,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Click an element on the page for Review Relay",
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Cancel/u }));
+    expect(acts).toEqual([{ kind: "comment-pick", on: false }]);
+  });
+
+  it("is not offered on a page that is not the web", () => {
+    draw({ ...browser(1), url: "about:blank" }, []);
+    expect(screen.getByLabelText(/Comment on an element/u)).toBeDisabled();
+  });
+
+  it("lists each comment numbered as its pin, says a detached one, and sends the words as written", () => {
+    const acts: SideAction[] = [];
+    draw(
+      {
+        ...browser(1),
+        comments: {
+          picking: false,
+          items: [
+            item("a", 1, "here"),
+            item("b", 2, "detached"),
+            item("c", 3, "elsewhere"),
+          ],
+          to: "claude 1",
+        },
+      },
+      acts,
+    );
+    const rows = document.querySelectorAll(".browser-comment");
+    expect([...rows].map((row) => row.getAttribute("data-where"))).toEqual([
+      "here",
+      "detached",
+      "elsewhere",
+    ]);
+    expect(rows[1]).toHaveTextContent("Not on the page now");
+    expect(rows[2]).toHaveTextContent("On Example");
+    fireEvent.change(screen.getByLabelText("Comment 1"), {
+      target: { value: "このボタンの余白を詰めて" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Send to claude 1/u }));
+    expect(acts).toEqual([
+      {
+        kind: "comment-send",
+        texts: [
+          { id: "a", text: "このボタンの余白を詰めて" },
+          { id: "b", text: "" },
+          { id: "c", text: "" },
+        ],
+      },
+    ]);
+    fireEvent.click(screen.getByLabelText("Remove comment 2"));
+    expect(acts.at(-1)).toEqual({ kind: "comment-remove", id: "b" });
+  });
+
+  it("says when there is no Agent to send to, and what the last send came to", () => {
+    draw(
+      {
+        ...browser(1),
+        comments: {
+          picking: false,
+          items: [item("a", 1, "here")],
+          note: { tone: "error", text: "1 comment could not be delivered" },
+        },
+      },
+      [],
+    );
+    expect(
+      screen.getByRole("button", { name: /Send to Agent/u }),
+    ).toBeDisabled();
+    expect(screen.getByText(/No Agent in this workspace/u)).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "could not be delivered",
+    );
+  });
+});

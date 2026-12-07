@@ -211,7 +211,7 @@ export const DEFAULT_ACTION_ID = "issue_assignment";
  * The Issue assignment prompt.
  *
  * It asks for the branch by name because the branch is the whole of the link
- * between a workspace and its Issue (see `issueNumberFromBranch`): DevHub makes
+ * between a workspace and its Issue (see `issueFromBranch`): DevHub makes
  * `feature/128-wip` so that work can start immediately, and the Agent is asked
  * to rename it to something that says what it is. Nothing enforces that — it is
  * a sentence to a program that reads sentences — which is exactly why it has to
@@ -378,19 +378,6 @@ export const BUILT_IN_ACTIONS: readonly {
     confirmBeforeSend: false,
   },
 ];
-
-/**
- * What fired an action DevHub shipped, by its id.
- *
- * Only for reading a configuration written before the trigger was spelled in
- * the file, where the id was the only thing that said which action an entry
- * was. Anywhere else the trigger is data: see `ConfiguredAgentAction`.
- */
-export function triggerOf(id: string): AgentActionTrigger {
-  return (
-    BUILT_IN_ACTIONS.find((action) => action.id === id)?.trigger ?? "issue"
-  );
-}
 
 /**
  * `{{NAME}}`, replaced.

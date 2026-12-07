@@ -183,6 +183,17 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* The page's last catch (`PageBoundary`): the window lays `.surface` at a
+   rectangle main measured; the phone has none, so it fills the screen, and
+   what it says is centred in it rather than squeezed into a corner. */
+#root > .surface {
+  inset: 0;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    env(safe-area-inset-bottom) env(safe-area-inset-left);
+  justify-content: center;
+  overflow: auto;
+}
+
 .web-signin {
   max-width: 480px;
   margin: 0 auto;

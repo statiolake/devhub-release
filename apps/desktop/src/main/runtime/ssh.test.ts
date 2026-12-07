@@ -52,7 +52,11 @@ import {
 } from "../secrets/secretLaunch.js";
 import type { Pty, PtyLaunch } from "../terminal/pty.js";
 import { describeRuntimeContract } from "./runtime.contract.suite.js";
-import { FAKE_SSH } from "./fakeSsh.fixture.js";
+import {
+	FAKE_SSH,
+	FAKE_SSH_VERSION,
+	FAKE_SSH_VERSION_LINE,
+} from "./fakeSsh.fixture.js";
 import { describeHostLink } from "../agent/conversation/hostLink.suite.js";
 import type { TerminalLauncherSpec } from "./runtime.js";
 import {
@@ -60,6 +64,7 @@ import {
 	CONTROL_PATH_LIMIT,
 	controlPathOf,
 	errnoFromMessage,
+	configRejectedFailure,
 	hostKeyFailure,
 	MuxSessions,
 	parseLoginEnvironment,
@@ -82,6 +87,7 @@ import { resolveAgentProfile } from "../shell/agentProfileCommand.js";
 
 /** An `ssh` that only ever refuses, in the words OpenSSH refuses in. */
 const REFUSING_SSH = (stderr: string) => `#!/bin/sh
+${FAKE_SSH_VERSION_LINE}
 echo ${JSON.stringify(stderr)} >&2
 exit 255
 `;
@@ -166,6 +172,7 @@ function fakeRuntime(): SshRuntime {
 		host: "build-box.example.com",
 		controlDirectory: control,
 		sshPath: join(bin, "ssh"),
+		sshVersion: FAKE_SSH_VERSION,
 		localEnvironment: FAKE_ENVIRONMENT,
 		tmux: FAKE_TMUX,
 	});
@@ -186,6 +193,7 @@ async function refusing(stderr: string): Promise<SshRuntime> {
 		host: "build-box.example.com",
 		controlDirectory: control,
 		sshPath: join(bin, name),
+		sshVersion: FAKE_SSH_VERSION,
 		localEnvironment: FAKE_ENVIRONMENT,
 		tmux: FAKE_TMUX,
 	});
@@ -318,6 +326,8 @@ describe("the ssh DevHub runs", () => {
 				new SshRuntime({
 					host: "h.example.com",
 					controlDirectory: `/${"d".repeat(80)}`,
+					sshPath: join(bin, "ssh"),
+					sshVersion: FAKE_SSH_VERSION,
 				}),
 		).toThrow(/unix socket/u);
 	});
@@ -448,6 +458,101 @@ describe("a host DevHub cannot log into", () => {
 		expect(failureText(failure)).toContain("Connection refused");
 	});
 
+	it("on a Mac, names the Keychain first, which ssh-copy-id would not fix", () => {
+		// DevHub's ssh cannot read a passphrase from the Keychain, so a key
+		// that is on the host but only in the Keychain is refused: the fix is
+		// the agent, not another copy of the key.
+		const mac = unauthenticatedFailure("build-box.example.com", "darwin").wire
+			.summary;
+		expect(mac).toContain(
+			"/usr/bin/ssh-add --apple-use-keychain ~/.ssh/<your key>",
+		);
+		expect(mac.indexOf("--apple-use-keychain")).toBeLessThan(
+			mac.indexOf("ssh-copy-id"),
+		);
+		const linux = unauthenticatedFailure("build-box.example.com", "linux").wire
+			.summary;
+		expect(linux).not.toContain("Keychain");
+		expect(linux).toContain("ssh-copy-id build-box.example.com");
+	});
+
+	it("tells a config DevHub's ssh refuses apart from a host it cannot reach", async () => {
+		// Apple's `UseKeychain` with no `IgnoreUnknown` in front of it: exactly
+		// what to add, never "cannot reach".
+		const runtime = await refusing(
+			"/Users/dev/.ssh/config: line 4: Bad configuration option: usekeychain\n" +
+				"/Users/dev/.ssh/config: terminating, 1 bad configuration options",
+		);
+		const failure = await run(runtime, ["/bin/true"]).catch(
+			(error: unknown) => error,
+		);
+		expect(failure).toBeInstanceOf(NamedFailure);
+		const said = (failure as NamedFailure).wire.summary;
+		expect(said).toContain("IgnoreUnknown UseKeychain");
+		expect(said).toContain("first line of ~/.ssh/config");
+		expect(said).not.toContain("cannot reach");
+		expect(runtime.reading().lastFailure).toContain(
+			"IgnoreUnknown UseKeychain",
+		);
+	});
+
+	it("reads a config refused by a command's ssh as the config's, not the host's", async () => {
+		// `-G` read the config and named the socket; the command's ssh
+		// (through a jump, which reads it again) refused it.
+		const name = `ssh-config-${String(Math.random()).slice(2)}`;
+		await writeFile(
+			join(bin, name),
+			`#!/bin/sh
+${FAKE_SSH_VERSION_LINE}
+case " $* " in *" -G "*) echo "controlpath ${control}/fake-master"; exit 0;; esac
+echo "/home/dev/.ssh/config line 9: Bad key types '+ssh-dss'." >&2
+echo "Connection closed by UNKNOWN port 65535" >&2
+exit 255
+`,
+			{ mode: 0o700 },
+		);
+		await chmod(join(bin, name), 0o700);
+		const runtime = new SshRuntime({
+			host: "build-box.example.com",
+			controlDirectory: control,
+			sshPath: join(bin, name),
+			sshVersion: FAKE_SSH_VERSION,
+			localEnvironment: FAKE_ENVIRONMENT,
+			tmux: FAKE_TMUX,
+		});
+		const failure = await run(runtime, ["/bin/true"]).catch(
+			(error: unknown) => error,
+		);
+		const said = (failure as NamedFailure).wire.summary;
+		expect(said).toContain("refused your ssh configuration");
+		expect(said).toContain("Bad key types '+ssh-dss'");
+		expect(said).not.toContain("cannot reach");
+	});
+
+	it("quotes any other refused line, through a jump's own closing line too", () => {
+		const stderr =
+			"/home/dev/.ssh/config line 9: Bad key types '+ssh-dss'.\n" +
+			"Connection closed by UNKNOWN port 65535";
+		const said = configRejectedFailure("build-box.example.com", 255, stderr)
+			?.wire.summary;
+		expect(said).toContain("Bad key types '+ssh-dss'");
+		expect(said).toContain("refused your ssh configuration");
+		expect(
+			configRejectedFailure(
+				"build-box.example.com",
+				255,
+				"/home/dev/.ssh/config: terminating, 2 bad configuration options",
+			)?.wire.summary,
+		).toContain("terminating, 2 bad configuration options");
+		// A remote command's own 255, or a refusal that is not the config's.
+		expect(
+			configRejectedFailure("build-box.example.com", 255, "Permission denied"),
+		).toBeUndefined();
+		expect(
+			configRejectedFailure("build-box.example.com", 1, stderr),
+		).toBeUndefined();
+	});
+
 	it("reads as disconnected afterwards, and says what went wrong", async () => {
 		const runtime = await refusing("dev@host: Permission denied (publickey).");
 		await run(runtime, ["/bin/true"]).catch(() => undefined);
@@ -492,6 +597,7 @@ describe("a pseudo-terminal on the other machine", () => {
 			host: "build-box.example.com",
 			controlDirectory: control,
 			sshPath: join(bin, "ssh"),
+			sshVersion: FAKE_SSH_VERSION,
 			localEnvironment: FAKE_ENVIRONMENT,
 			tmux: FAKE_TMUX,
 			ptyFactory: (launch) => {
@@ -559,6 +665,7 @@ describe("the terminal launcher on the host", () => {
 			host: "build-box.example.com",
 			controlDirectory: control,
 			sshPath: join(bin, "ssh"),
+			sshVersion: FAKE_SSH_VERSION,
 			localEnvironment: {
 				...FAKE_ENVIRONMENT,
 				HOME: remoteHome,
@@ -819,6 +926,7 @@ describe("the login environment on the host", () => {
 			host: "build-box.example.com",
 			controlDirectory: control,
 			sshPath: join(bin, "ssh"),
+			sshVersion: FAKE_SSH_VERSION,
 			localEnvironment: { ...FAKE_ENVIRONMENT, SHELL: shell, ...extra },
 			tmux: FAKE_TMUX,
 		});
@@ -1079,6 +1187,7 @@ describe("the tmux DevHub installs on a host", () => {
 			host: "build-box.example.com",
 			controlDirectory: control,
 			sshPath: join(bin, "ssh"),
+			sshVersion: FAKE_SSH_VERSION,
 			localEnvironment: { ...FAKE_ENVIRONMENT, HOME: remoteHome },
 			tmux,
 		});
@@ -1249,6 +1358,7 @@ describe("the rg DevHub installs for the Editor's search on a host", () => {
 			host: "build-box.example.com",
 			controlDirectory: control,
 			sshPath: join(bin, "ssh"),
+			sshVersion: FAKE_SSH_VERSION,
 			// A host with an `rg` of its own on its PATH, which is not used.
 			localEnvironment: {
 				...FAKE_ENVIRONMENT,
@@ -1327,10 +1437,15 @@ describe("the Node DevHub installs for the extension host on a host", () => {
 		workshop = await mkdtemp("/tmp/devhub-node-build-");
 		asked = [];
 	});
+	// The bundled-Node tests below leave a whole Node distribution in
+	// `remoteHome` (221 MB, about 5,900 files, npm's mostly), written moments
+	// before. Removing it takes 0.2 s on an idle machine and took over 10 s
+	// (the default hook timeout) under the full suite, its disk busy with
+	// every other stage: the cleanup is bounded like the tests it follows.
 	afterEach(async () => {
 		await rm(remoteHome, { recursive: true, force: true });
 		await rm(workshop, { recursive: true, force: true });
-	});
+	}, 120_000);
 
 	/**
 	 * A Node.js-style `.tar.gz`: one directory, `bin/node` in it. `binary` is
@@ -1377,6 +1492,7 @@ describe("the Node DevHub installs for the extension host on a host", () => {
 			host: "build-box.example.com",
 			controlDirectory: control,
 			sshPath: join(bin, "ssh"),
+			sshVersion: FAKE_SSH_VERSION,
 			// A host with a `node` of its own on its PATH, which is not used.
 			localEnvironment: {
 				...FAKE_ENVIRONMENT,
@@ -1660,6 +1776,7 @@ describe("the bash DevHub installs for Claude Code on a host", () => {
 			host: "nas.example.com",
 			controlDirectory: control,
 			sshPath: join(bin, "ssh"),
+			sshVersion: FAKE_SSH_VERSION,
 			localEnvironment: { ...FAKE_ENVIRONMENT, HOME: remoteHome },
 			tmux: FAKE_TMUX,
 			...(bash === undefined ? {} : { bash }),
@@ -1756,6 +1873,7 @@ describe("carrying the tmux config to a host", () => {
 			host: "build-box.example.com",
 			controlDirectory: control,
 			sshPath: join(bin, "ssh"),
+			sshVersion: FAKE_SSH_VERSION,
 			localEnvironment: { ...FAKE_ENVIRONMENT, HOME: remoteHome },
 			tmux: {
 				tool: "tmux",
@@ -1811,6 +1929,7 @@ describe("a runtime built without a tmux to deliver", () => {
 			host: "build-box.example.com",
 			controlDirectory: control,
 			sshPath: join(bin, "ssh"),
+			sshVersion: FAKE_SSH_VERSION,
 			localEnvironment: FAKE_ENVIRONMENT,
 		});
 	}
@@ -1962,6 +2081,7 @@ describe("the sessions in flight through one master", () => {
 		await writeFile(
 			join(bin, name),
 			`#!/bin/sh
+${FAKE_SSH_VERSION_LINE}
 while [ $# -gt 0 ]; do case "$1" in --) shift; break;; *) shift;; esac; done
 printf 'start\\n' >> ${JSON.stringify(log)}
 /bin/sh -c "$1"; status=$?
@@ -1975,6 +2095,7 @@ exit $status
 			host: "build-box.example.com",
 			controlDirectory: control,
 			sshPath: join(bin, name),
+			sshVersion: FAKE_SSH_VERSION,
 			localEnvironment: FAKE_ENVIRONMENT,
 			tmux: FAKE_TMUX,
 		});
@@ -2004,6 +2125,7 @@ describe("a master that refuses a session", () => {
 		await writeFile(
 			join(bin, name),
 			`#!/bin/sh
+${FAKE_SSH_VERSION_LINE}
 direct=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -2025,6 +2147,7 @@ exec /bin/sh -c "$1"
 			host: "build-box.example.com",
 			controlDirectory: control,
 			sshPath: join(bin, name),
+			sshVersion: FAKE_SSH_VERSION,
 			localEnvironment: FAKE_ENVIRONMENT,
 			tmux: FAKE_TMUX,
 		});
@@ -2077,6 +2200,7 @@ describe("waking up", () => {
 			host: "build-box.example.com",
 			controlDirectory: control,
 			sshPath: join(bin, "ssh"),
+			sshVersion: FAKE_SSH_VERSION,
 			localEnvironment: {
 				...FAKE_ENVIRONMENT,
 				HOME: remoteHome,
@@ -2144,6 +2268,7 @@ describe("a sign-in's callback port, forwarded to the host", () => {
 			host: "build-box.example.com",
 			controlDirectory: control,
 			sshPath: join(bin, "ssh"),
+			sshVersion: FAKE_SSH_VERSION,
 			localEnvironment: {
 				...FAKE_ENVIRONMENT,
 				DEVHUB_FAKE_SSH_LOG: log,
@@ -2231,6 +2356,7 @@ describe("the scratch directory on a host", () => {
 			host: "build-box.example.com",
 			controlDirectory: control,
 			sshPath: join(bin, "ssh"),
+			sshVersion: FAKE_SSH_VERSION,
 			localEnvironment: {
 				...FAKE_ENVIRONMENT,
 				HOME: remoteHome,

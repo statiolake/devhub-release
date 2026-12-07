@@ -36,6 +36,18 @@ describe("a new profile's first settings", () => {
 		).toBe('[runtimes]\nshell = "/bin/zsh"\n');
 	});
 
+	it("seeds a profile that has only a settings file at a retired name, and says that one is not read", () => {
+		writeProduction('[runtimes]\nshell = "/bin/zsh"\n');
+		mkdirSync(dev().configDirectory, { recursive: true });
+		const old = join(dev().configDirectory, "config.toml");
+		writeFileSync(old, '[runtimes]\nshell = "/bin/bash"\n');
+		const outcome = seedProfileSettings(dev(), production());
+		expect(outcome).toMatchObject({ kind: "copied", notRead: [old] });
+		expect(
+			readFileSync(join(dev().configDirectory, "settings.toml"), "utf8"),
+		).toBe('[runtimes]\nshell = "/bin/zsh"\n');
+	});
+
 	it("copies editor-settings.toml with them when there is one", () => {
 		writeProduction("[editor]\n");
 		writeFileSync(

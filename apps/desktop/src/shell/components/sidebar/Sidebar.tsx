@@ -462,7 +462,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
               type="button"
               aria-label={issueLabel(issue)}
               onClick={() => {
-                openLink(issue.url);
+                openLink(issue.url, workspace.id);
               }}
             >
               <Glyph
@@ -848,7 +848,11 @@ const AgentRowItem = memo(function AgentRowItem({
                 {agent.billing === "api" ? (
                   <span
                     className="row-model billing-tag"
-                    title="On API billing: Claude's subscription is at its usage limit"
+                    title={
+                      agent.billingVia === "profile"
+                        ? "On API billing: its profile hands the CLI an API key"
+                        : "On API billing: Claude's subscription is at its usage limit"
+                    }
                   >
                     API
                   </span>
@@ -1081,13 +1085,13 @@ function WorkspaceMarks({
       ) : null}
       {/* Last, so the pull request is always the group's last mark and so in
           one column down the Sidebar whatever else a row has to show. */}
-      {pullRequest ? (
+      {pullRequest && repository ? (
         <button
           className={`row-link-button is-pr-${pullRequest.state}`}
           type="button"
           aria-label={describe(pullRequestFacts(pullRequest))}
           onClick={() => {
-            openLink(pullRequest.url);
+            openLink(pullRequest.url, repository.workspaceId);
           }}
         >
           <Glyph name={pullRequestGlyphName(pullRequest.state)} />
@@ -1260,14 +1264,12 @@ function OrchestratorRow({
   const agent = snapshot.workspaces
     .flatMap((workspace) => workspace.agents)
     .find((one) => one.id === snapshot.orchestratorAgentId);
-  // The escalations waiting for the person's answer, on every task and
-  // about none (`board.untasked`).
-  const waiting =
-    board.answer.reduce(
-      (sum, task) =>
-        sum + task.escalations.filter((one) => one.state === "open").length,
-      0,
-    ) + (board.untasked ?? []).filter((one) => one.state === "open").length;
+  // The escalations waiting for the person's answer, each on its task.
+  const waiting = board.answer.reduce(
+    (sum, task) =>
+      sum + task.escalations.filter((one) => one.state === "open").length,
+    0,
+  );
   const total = groups.reduce((sum, group) => sum + group.items.length, 0);
   // The rail draws the group as well, row for row: the same lanes, folded
   // the same way, each heading a quiet mark and each item its mark, so that
@@ -1282,7 +1284,9 @@ function OrchestratorRow({
       : `${agent.displayName}, ${agent.status}`,
     `${String(waiting)} waiting for your answer`,
     ...(board.inProgress.length > 0
-      ? [`${String(board.inProgress.length)} in progress`]
+      ? [
+          `${String(board.inProgress.length)} in progress${queuedWords(board.inProgress)}`,
+        ]
       : []),
     // The mode, always: off at every launch, so its absence would hide it.
     `mode: ${board.mode ?? "off"}${board.autoSaving === undefined ? "" : " (by itself: usage over the saving threshold)"}`,
@@ -2420,6 +2424,15 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
       <RowTooltip generation={overlay.generation} />
     </aside>
   );
+}
+
+/**
+ * Of the tasks in progress, those held for a run slot (`TaskWire.queued`),
+ * as the Orchestrator row's tooltip says them: ` (1 queued)`; none: nothing.
+ */
+function queuedWords(tasks: readonly { readonly queued?: true }[]): string {
+  const queued = tasks.filter((one) => one.queued === true).length;
+  return queued === 0 ? "" : ` (${String(queued)} queued)`;
 }
 
 /**

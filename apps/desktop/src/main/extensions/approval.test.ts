@@ -6,11 +6,7 @@ import {
 	parseManifest,
 	type ExtensionManifest,
 } from "../../ipc/extensionManifest.js";
-import {
-	approvalQuestion,
-	approvedFor,
-	ExtensionApproval,
-} from "./approval.js";
+import { approvedFor, asked, asks } from "./approval.js";
 import { ExtensionLock } from "./lock.js";
 
 function manifest(uiCapabilities: readonly string[]): ExtensionManifest {
@@ -47,20 +43,23 @@ afterEach(() => rmSync(scratch, { recursive: true, force: true }));
 
 describe("the approval", () => {
 	it("lists each part's role, flags and capabilities, remote host-sensitive ones marked", () => {
-		const question = approvalQuestion("me/s", "v1", manifest(["ui.read"]));
-		expect(question.question).toContain(
-			"ui: ui.read; host.exec; starts the server srv",
-		);
-		expect(question.question).toContain(
-			"machine: clipboard.read (not on remote hosts unless granted); reads ${root}; runs git",
-		);
-		expect(question.rows.map((row) => row.label)).toEqual([
-			"Allow",
-			"Don't allow",
+		expect(asks(manifest(["ui.read"]))).toEqual([
+			{
+				role: "ui",
+				items: ["ui.read", "host.exec", "starts the server srv"],
+			},
+			{
+				role: "machine",
+				items: [
+					"clipboard.read (not on remote hosts unless granted)",
+					"reads ${root}",
+					"runs git",
+				],
+			},
 		]);
 	});
 
-	it("asks once per version, records the effective capabilities, and asks again for more", async () => {
+	it("covers a version once recorded, and not one that asks for more", () => {
 		const lock = new ExtensionLock(join(scratch, "lock.json"));
 		lock.record({
 			repository: "me/s",
@@ -68,58 +67,19 @@ describe("the approval", () => {
 			sha256: "a".repeat(64),
 			installedAt: "now",
 		});
-		let asked = 0;
-		const approval = new ExtensionApproval({
-			lock: () => lock,
-			ask: async () => {
-				asked += 1;
-				await new Promise((resolve) => setTimeout(resolve, 5));
-				return 0;
-			},
-		});
 		const first = manifest(["ui.read"]);
-		const [a, b] = await Promise.all([
-			approval.approve("me/s", "v1", first),
-			approval.approve("me/s", "v1", first),
-		]);
-		expect(asked).toBe(1);
-		expect(a).toEqual({
+		expect(approvedFor(lock.get("me/s"), first)).toBeNull();
+		lock.recordApproval("me/s", asked(first));
+		expect(approvedFor(lock.get("me/s"), first)).toEqual({
 			ui: ["ui.read", "host.exec"],
 			machine: ["clipboard.read"],
 		});
-		expect(b).toBe(a);
 		expect(
 			new ExtensionLock(join(scratch, "lock.json")).get("me/s")?.approved,
-		).toEqual(a);
-		await approval.approve("me/s", "v1", first);
-		expect(asked).toBe(1);
-		// The same version asking for more is asked again.
+		).toEqual(asked(first));
+		// The same version asking for more is not covered.
 		expect(
 			approvedFor(lock.get("me/s"), manifest(["ui.read", "clipboard.write"])),
 		).toBeNull();
-		await approval.approve(
-			"me/s",
-			"v1",
-			manifest(["ui.read", "clipboard.write"]),
-		);
-		expect(asked).toBe(2);
-	});
-
-	it("refuses when the person does not allow it, and records nothing", async () => {
-		const lock = new ExtensionLock(join(scratch, "lock.json"));
-		lock.record({
-			repository: "me/s",
-			tag: "v1",
-			sha256: "a".repeat(64),
-			installedAt: "now",
-		});
-		const approval = new ExtensionApproval({
-			lock: () => lock,
-			ask: () => Promise.resolve(-1),
-		});
-		await expect(approval.approve("me/s", "v1", manifest([]))).rejects.toThrow(
-			/was not allowed to run/u,
-		);
-		expect(lock.get("me/s")?.approved).toBeUndefined();
 	});
 });

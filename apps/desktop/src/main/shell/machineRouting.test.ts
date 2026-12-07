@@ -641,6 +641,8 @@ describe("a reconcile round is about one machine's Agents", () => {
 			profileTag: "0123456789ab",
 			settings: AGENTS_OFF,
 			limitResumes: memoryRecords(),
+			heldMessages: memoryRecords(),
+			injections: memoryRecords(),
 			folderTrust: {
 				check: () =>
 					Promise.resolve({ servers: [], leftOut: [], projectRoot: "/" }),
@@ -692,6 +694,8 @@ describe("a launch the Agent port refuses", () => {
 			profileTag: "0123456789ab",
 			settings: AGENTS_OFF,
 			limitResumes: memoryRecords(),
+			heldMessages: memoryRecords(),
+			injections: memoryRecords(),
 			folderTrust: {
 				check: () =>
 					Promise.resolve({ servers: [], leftOut: [], projectRoot: "/" }),

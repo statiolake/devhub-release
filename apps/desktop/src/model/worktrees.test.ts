@@ -7,7 +7,7 @@ import {
   worktreeNameProblem,
   worktreeSiblingPrefix,
   worktreeDirectory,
-  worktreeNumber,
+  worktreeLabel,
 } from "./worktrees.js";
 
 const ISSUE_128 = { kind: "issue", number: 128 } as const;
@@ -38,7 +38,7 @@ describe("a worktree's directory", () => {
     // Pull request #130 is the work on Issue #128: reviewing it goes back to
     // the folder the Issue was worked in.
     const pull = { kind: "pull", number: 130 } as const;
-    expect(worktreeNumber(pull, "feature/128-short-name")).toBe(128);
+    expect(worktreeLabel(pull, "feature/128-short-name")).toBe("128");
     expect(
       worktreeDirectory("/projects/widget", pull, "feature/128-short-name"),
     ).toBe("/projects/widget_128");
@@ -46,7 +46,7 @@ describe("a worktree's directory", () => {
 
   it("is the pull request's own for a branch that names no Issue", () => {
     const pull = { kind: "pull", number: 130 } as const;
-    expect(worktreeNumber(pull, "alice/fix-the-crash")).toBe(130);
+    expect(worktreeLabel(pull, "alice/fix-the-crash")).toBe("130");
     expect(
       worktreeDirectory("/projects/widget", pull, "alice/fix-the-crash"),
     ).toBe("/projects/widget_130");
@@ -55,7 +55,25 @@ describe("a worktree's directory", () => {
   it("does not read an Issue's number from its branch", () => {
     // An Issue is its own number; a linked branch GitHub made for it may
     // carry another, or none.
-    expect(worktreeNumber(ISSUE_128, "feature/9-crash")).toBe(128);
+    expect(worktreeLabel(ISSUE_128, "feature/9-crash")).toBe("128");
+  });
+
+  it("names a tracker's Issue with its repository, apart from the checkout's own number", () => {
+    // statiolake/project-items#111 worked on in a clone of widget: `widget_111`
+    // is the folder of widget's own #111.
+    const tracker = { kind: "issue", number: 111 } as const;
+    const branch = "feature/statiolake/project-items#111-naming";
+    expect(worktreeLabel(tracker, branch)).toBe("statiolake-project-items-111");
+    expect(worktreeDirectory("/projects/widget", tracker, branch)).toBe(
+      "/projects/widget_statiolake-project-items-111",
+    );
+    expect(branchWorktreeDirectory("/projects/widget", branch)).toBe(
+      "/projects/widget_statiolake-project-items-111",
+    );
+    // Its pull request in the code repository is reviewed in the same folder.
+    expect(worktreeLabel({ kind: "pull", number: 130 }, branch)).toBe(
+      "statiolake-project-items-111",
+    );
   });
 
   it("ignores a trailing separator on the repository", () => {

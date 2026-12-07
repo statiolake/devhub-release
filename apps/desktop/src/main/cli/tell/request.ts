@@ -168,8 +168,14 @@ function expandTellPaths(
 	home: string,
 ): TellCommand {
 	switch (command.verb) {
-		case "workspace-open":
-			return { ...command, path: expandPath(command.path, cwd, home) };
+		case "workspace-open": {
+			// A bare word may be an open Workspace's id, which the app (not
+			// this cwd) resolves; one spelled as a path is only a path.
+			const path = expandPath(command.path, cwd, home);
+			return /^[~./]/u.test(command.path)
+				? { ...command, path }
+				: { ...command, path, typed: command.path };
+		}
 		case "settings-check":
 			return command.file === undefined
 				? command

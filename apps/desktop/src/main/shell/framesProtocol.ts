@@ -2,8 +2,9 @@
  * An extension page's web frames (`docs/editor-extensions.md`, "Web
  * frames"): `devhub-frame://<token>/<path>`.
  *
- * A `frame` node is a sandboxed iframe (`sandbox="allow-scripts"`, so an
- * opaque origin) on the Editor page or a right area. Its page makes a random
+ * A `frame` node is a sandboxed iframe (`sandbox="allow-scripts
+ * allow-same-origin"`: its origin is its own token's, `devhub-frame://<token>`,
+ * never its page's) on the Editor page or a right area. Its page makes a random
  * token, registers it here (`WebFramesBridge.register`) and only then loads
  * the iframe. Each file the frame loads comes to this handler, which asks
  * the page that registered the token (`frameRead`); the page asks the UI
@@ -14,8 +15,12 @@
  * nothing but its own token's files, no network, no nested frame, worker,
  * form or plugin. An HTML file gets DevHub's frame script first (after its
  * doctype, so the document keeps its mode): the theme's colours as CSS
- * variables, `devhub.post`/`devhub.onMessage`, and `<C-w>` and `<Esc><Esc>`
- * handed back to the page. A navigation of the frame elsewhere is refused by
+ * variables, `devhub.post`/`devhub.onMessage`, `<C-w>` and `<Esc><Esc>`
+ * handed back to the page, and every error the frame's scripts leave
+ * unhandled said to the page with its stack. The frame's scripts are of its
+ * own origin, so that error is the script's own: in an opaque origin every
+ * file the frame loads is another origin's, and the browser hides what such a
+ * script throws behind "Script error." (and drops its rejections). A navigation of the frame elsewhere is refused by
  * `sendLinksToTheBrowser` (`staysInItsFrame`, `isFrameOf`).
  */
 
@@ -109,7 +114,10 @@ export function frameCsp(token: string): string {
  * `window` in the capture phase, before any of the frame's own: `<C-w>`
  * and a second `<Esc>` straight after a first (no other key between) go
  * back to the page; the first `<Esc>` is the frame's. WebRTC is taken away:
- * its traffic is outside the policy.
+ * its traffic is outside the policy. An uncaught error or an unhandled
+ * rejection is said to the page (`error`, its stack) once every listener has
+ * had it, unless the frame's own listener handled it (`preventDefault`, the
+ * web's way to say an error is dealt with).
  */
 export const FRAME_SCRIPT = `(() => {
   const parentWindow = window.parent;
@@ -152,6 +160,25 @@ export const FRAME_SCRIPT = `(() => {
     }
     if (!["Shift", "Control", "Alt", "Meta"].includes(event.key)) escaped = false;
   }, true);
+  const described = (value) =>
+    value instanceof Error
+      ? (typeof value.stack === "string" && value.stack !== "" ? value.stack : value.name + ": " + value.message)
+      : String(value);
+  const unhandled = (event, text) =>
+    setTimeout(() => {
+      if (!event.defaultPrevented) send({ kind: "error", text });
+    }, 0);
+  window.addEventListener("error", (event) =>
+    unhandled(
+      event,
+      event.error === undefined || event.error === null
+        ? event.message + " (" + event.filename + ":" + event.lineno + ":" + event.colno + ")"
+        : described(event.error),
+    ),
+  );
+  window.addEventListener("unhandledrejection", (event) =>
+    unhandled(event, "a promise was rejected and not handled: " + described(event.reason)),
+  );
   window.addEventListener("focus", () => send({ kind: "entered" }));
   for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "RTCRtpSender", "RTCRtpReceiver"]) {
     delete window[name];
@@ -216,8 +243,6 @@ function frameHeaders(token: string, type: string): Record<string, string> {
 		"Content-Type": type,
 		"Content-Security-Policy": frameCsp(token),
 		"X-Content-Type-Options": "nosniff",
-		// A fetch from the frame's opaque origin is cross-origin.
-		"Access-Control-Allow-Origin": "*",
 		"Cache-Control": "no-store",
 	};
 }
@@ -248,6 +273,21 @@ function ask(
 }
 
 /**
+ * A frame gone: its token serves no more, and what its origin stored (its
+ * origin is its token's alone, so nothing will read it again) is cleared.
+ */
+function forget(token: string, session: Electron.Session): void {
+	registered.delete(token);
+	session
+		.clearStorageData({ origin: `${FRAME_SCHEME}://${token}` })
+		.catch((error: unknown) => {
+			console.error(
+				`the storage of frame ${token} could not be cleared: ${error instanceof Error ? error.message : String(error)}`,
+			);
+		});
+}
+
+/**
  * The scheme's handler and the pages' channels. `palette` is the theme the
  * frame script gives.
  */
@@ -266,14 +306,15 @@ export function installWebFrames(
 		if (registered.has(token))
 			throw new Error(`frame ${token} is registered already`);
 		const contents = event.sender;
+		const { session } = contents;
 		registered.set(token, contents);
 		contents.once("destroyed", () => {
-			if (registered.get(token) === contents) registered.delete(token);
+			if (registered.get(token) === contents) forget(token, session);
 		});
 	});
 	ipc.on(CHANNELS.frameUnregister, (event, token: unknown) => {
 		if (typeof token === "string" && registered.get(token) === event.sender) {
-			registered.delete(token);
+			forget(token, event.sender.session);
 		}
 	});
 	ipc.on(CHANNELS.frameAnswer, (event, answer: WebFrameAnswerWire) => {

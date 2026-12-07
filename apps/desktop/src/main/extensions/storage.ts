@@ -38,6 +38,26 @@ export function workspaceKey(
 	return `${machine.kind === "local" ? "local" : `ssh:${machine.host}`}\u0000${folder}`;
 }
 
+/** `workspaceKey`'s machine and folder again. */
+export function parseWorkspaceKey(key: string): {
+	readonly machine:
+		| { readonly kind: "local" }
+		| { readonly kind: "ssh"; readonly host: string };
+	readonly folder: string;
+} {
+	const cut = key.indexOf("\u0000");
+	const machine = cut < 0 ? "" : key.slice(0, cut);
+	const folder = key.slice(cut + 1);
+	if (cut < 0 || folder === "") {
+		throw new Error(`${JSON.stringify(key)} is not a Workspace's storage key`);
+	}
+	if (machine === "local") return { machine: { kind: "local" }, folder };
+	if (machine.startsWith("ssh:") && machine.length > 4) {
+		return { machine: { kind: "ssh", host: machine.slice(4) }, folder };
+	}
+	throw new Error(`${JSON.stringify(key)} is not a Workspace's storage key`);
+}
+
 function checkKey(key: unknown): asserts key is string {
 	if (typeof key !== "string" || key === "" || key.length > MAX_KEY_LENGTH) {
 		throw new Error(
@@ -46,13 +66,23 @@ function checkKey(key: unknown): asserts key is string {
 	}
 }
 
+/** A key written (`undefined` `workspace`: the extension's own). */
+export type StorageSetListener = (
+	repository: string,
+	workspace: string | undefined,
+	key: string,
+) => void;
+
 export class ExtensionStorage {
 	readonly #root: string;
 	readonly #cache = new Map<string, Promise<Stored>>();
 	readonly #writing = new Map<string, Promise<void>>();
+	readonly #didSet: StorageSetListener | undefined;
 
-	constructor(root: string) {
+	/** `didSet` hears each key written, once it is on disk. */
+	constructor(root: string, didSet?: StorageSetListener) {
 		this.#root = root;
+		this.#didSet = didSet;
 	}
 
 	#path(repository: string): string {
@@ -135,6 +165,19 @@ export class ExtensionStorage {
 			.then(() => this.#write(repository, stored));
 		this.#writing.set(repository, next);
 		await next;
+		this.#didSet?.(repository, workspace, key);
+	}
+
+	/** Each Workspace (its `workspaceKey`) that keeps `key`, and its value. */
+	async entries(
+		repository: string,
+		key: unknown,
+	): Promise<readonly (readonly [string, JsonValue])[]> {
+		checkKey(key);
+		const stored = await this.#load(repository);
+		return Object.entries(stored.workspaces).flatMap(([workspace, scope]) =>
+			Object.hasOwn(scope, key) ? [[workspace, scope[key]!] as const] : [],
+		);
 	}
 
 	async #write(repository: string, stored: Stored): Promise<void> {
