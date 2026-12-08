@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 
 /**
- * The notification history as the person meets it: newest first as main
- * sent the rows, the unseen ones marked New, a row whose target is gone
- * saying so plainly — and every row, gone or not, answering when chosen.
+ * The notification history as the person meets it: the toasts this run,
+ * newest first as main sent the rows — what each said, when, and what
+ * choosing it does — with no sentence above them, and every row answering
+ * when chosen.
  */
 
 import { readFileSync } from "node:fs";
@@ -28,15 +29,13 @@ afterEach(cleanup);
 
 const ROWS: readonly NotificationHistoryRowWire[] = [
   {
-    title: "!7 Which branch?",
-    detail: "Escalation · just now · Release: which branch?",
-    unread: true,
+    message: "DevHub could not save.",
+    detail: "たった今 · disk full",
+    target: "再試行",
   },
   {
-    title: "Reviewer — app",
-    detail: "Finished · 5 min ago · Finished: tests pass",
-    unread: false,
-    gone: "このエージェントは開いていません。",
+    message: "`gh` is not on the PATH.",
+    detail: "5 分前",
   },
 ];
 
@@ -45,32 +44,37 @@ function rows(): HTMLElement[] {
 }
 
 describe("the notification history", () => {
-  it("lists the notifications newest first, the unseen marked New", () => {
+  it("lists the toasts newest first: the message, when, and what choosing it does", () => {
     render(<NotificationHistorySheet rows={ROWS} onDismiss={() => {}} />);
-    expect(screen.getByRole("dialog")).toHaveAccessibleName(
-      /Notification History/,
-    );
+    expect(screen.getByRole("dialog")).toHaveAccessibleName(/通知履歴/);
     expect(rows()).toHaveLength(2);
-    expect(rows()[0]).toHaveTextContent("!7 Which branch?");
-    expect(rows()[0]).toHaveTextContent("New");
-    expect(rows()[1]).toHaveTextContent("Reviewer — app");
-    expect(rows()[1]).not.toHaveTextContent("New");
+    expect(rows()[0]).toHaveTextContent("DevHub could not save.");
+    expect(rows()[0]).toHaveTextContent("たった今 · disk full");
+    expect(rows()[0]).toHaveTextContent("再試行");
+    expect(rows()[1]).toHaveTextContent("`gh` is not on the PATH.");
+    expect(rows()[1]).toHaveTextContent("5 分前");
+    expect(rows()[1]).not.toHaveTextContent("再試行");
   });
 
-  it("goes to what the chosen one was about, by its index", () => {
+  it("has no sentence above the rows, and no New marks", () => {
+    render(<NotificationHistorySheet rows={ROWS} onDismiss={() => {}} />);
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).not.toHaveTextContent("DevHub が送った通知");
+    expect(dialog).not.toHaveTextContent("選ぶとその対象に移動します");
+    expect(dialog).not.toHaveTextContent("新着");
+    expect(dialog).not.toHaveAttribute("aria-describedby");
+  });
+
+  it("answers with the chosen row's index, whether it offers an action or not", () => {
     const onDismiss = vi.fn();
     render(<NotificationHistorySheet rows={ROWS} onDismiss={onDismiss} />);
-    fireEvent.click(within(rows()[0]!).getByText("!7 Which branch?"));
+    fireEvent.click(within(rows()[0]!).getByText("DevHub could not save."));
     expect(onDismiss).toHaveBeenCalledWith(0);
-  });
-
-  it("says plainly that a target is gone, and still answers when it is chosen", () => {
-    const onDismiss = vi.fn();
-    render(<NotificationHistorySheet rows={ROWS} onDismiss={onDismiss} />);
-    expect(rows()[1]).toHaveTextContent("このエージェントは開いていません。");
-    expect(rows()[1]).not.toHaveAttribute("aria-disabled", "true");
-    fireEvent.click(within(rows()[1]!).getByText("Reviewer — app"));
-    expect(onDismiss).toHaveBeenCalledWith(1);
+    cleanup();
+    const second = vi.fn();
+    render(<NotificationHistorySheet rows={ROWS} onDismiss={second} />);
+    fireEvent.click(within(rows()[1]!).getByText("`gh` is not on the PATH."));
+    expect(second).toHaveBeenCalledWith(1);
   });
 
   it("drops from the bell as a popover pointing at it, and closes on a click outside or Escape", () => {
@@ -84,7 +88,7 @@ describe("the notification history", () => {
       />,
     );
     const popover = screen.getByRole("dialog");
-    expect(popover).toHaveAccessibleName(/Notification History/);
+    expect(popover).toHaveAccessibleName(/通知履歴/);
     expect(popover).toHaveClass("is-popover");
     const scrim = popover.parentElement!;
     expect(scrim).toHaveClass("is-popover");
@@ -138,10 +142,8 @@ describe("the notification history", () => {
     ).toBeNull();
   });
 
-  it("says so when nothing has been sent", () => {
+  it("says so when nothing has been shown", () => {
     render(<NotificationHistorySheet rows={[]} onDismiss={() => {}} />);
-    expect(
-      screen.getByText("DevHub has not sent any notification yet."),
-    ).toBeInTheDocument();
+    expect(screen.getByText("通知はありません。")).toBeInTheDocument();
   });
 });

@@ -341,7 +341,7 @@ function Attachments({
     <div
       className="conversation-images orchestrator-attachments"
       role="group"
-      aria-label="Attachments"
+      aria-label="添付"
     >
       {attachments.map((one) => {
         const image = read.get(one.path);
@@ -361,7 +361,7 @@ function Attachments({
               className="conversation-image-missing"
               title={one.path}
             >
-              Image not shown here: {one.name}
+              ここには表示しない画像: {one.name}
             </div>
           );
         return (

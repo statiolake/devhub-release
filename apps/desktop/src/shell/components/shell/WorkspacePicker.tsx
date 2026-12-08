@@ -88,8 +88,8 @@ export function typedPathItem(
   if (known(path)) return undefined;
   return {
     id: `${TYPED_PATH_ROW}${path}`,
-    label: `Open ${path}`,
-    detail: "Open this folder as a workspace",
+    label: `${path} を開く`,
+    detail: "このフォルダをワークスペースとして開く",
     searchText: typed,
     glyph: <FolderGlyph />,
   };
@@ -128,17 +128,17 @@ export function branchItems(
           {list.repository} · {when} · <PathLabel path={branch.worktree} />
         </>
       ) : branch.remote !== undefined ? (
-        `${list.repository} · ${when} · on ${branch.remote} only — a worktree tracking it is made`
+        `${list.repository} · ${when} · ${branch.remote} にのみ存在 — 追跡するワークツリーを作成`
       ) : (
-        `${list.repository} · ${when} · a worktree is made for it`
+        `${list.repository} · ${when} · ワークツリーを作成`
       );
     const state = branch.open
-      ? "Open"
+      ? "開いている"
       : branch.worktree !== undefined
-        ? "Worktree"
+        ? "ワークツリー"
         : branch.remote !== undefined
           ? branch.remote
-          : "Branch";
+          : "ブランチ";
     return {
       id: `${BRANCH_ROW}${branch.name}`,
       label: branch.name,
@@ -183,10 +183,10 @@ export function newBranchItem(
   return {
     id: `${NEW_BRANCH_ROW}${name}`,
     label: name,
-    detail: `${list.repository} · new, from the default branch, in a worktree of its own`,
+    detail: `${list.repository} · 新規、デフォルトブランチから専用のワークツリーに作成`,
     searchText: name,
     glyph: <BranchGlyph />,
-    accessory: () => "New Branch",
+    accessory: () => "新規ブランチ",
     worktree: true,
     creates: true,
   };
@@ -222,20 +222,20 @@ function HostGlyph() {
 const ACTIONS: readonly PickerItem[] = [
   {
     id: NEW_PROJECT,
-    label: "New Project…",
-    detail: "Create a folder and open it",
+    label: "新規プロジェクト…",
+    detail: "フォルダを作成して開く",
     glyph: <PlusGlyph />,
   },
   {
     id: CLONE_PROJECT,
-    label: "Clone Project…",
-    detail: "Clone a Git repository and open it",
+    label: "プロジェクトをクローン…",
+    detail: "Git リポジトリをクローンして開く",
     glyph: <CloneGlyph />,
   },
   {
     id: SSH_CONNECT,
-    label: "SSH: Connect…",
-    detail: "Open a folder on another machine",
+    label: "SSH: 接続…",
+    detail: "別のマシンのフォルダを開く",
     glyph: <HostGlyph />,
   },
   /**
@@ -252,8 +252,8 @@ const ACTIONS: readonly PickerItem[] = [
    */
   {
     id: OTHER_FOLDER,
-    label: "Other…",
-    detail: "Choose a folder DevHub does not know about",
+    label: "その他…",
+    detail: "DevHub が把握していないフォルダを選択",
     glyph: <EllipsisGlyph />,
   },
 ];
@@ -410,7 +410,7 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
               // other row says where it is. A path that is not there yet,
               // shown as though it were, is a row that fails when chosen.
               <>
-                <PathLabel path={candidate.path} /> — not created yet
+                <PathLabel path={candidate.path} /> — 未作成
               </>
             ) : (
               <PathLabel path={candidate.path} />
@@ -583,10 +583,10 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
   if (asking === "agent")
     return (
       <AgentProfilePicker
-        title="New Agent"
-        question="Which agent profile should start in the workspace being opened?"
+        title="新規エージェント"
+        question={undefined}
         step={2}
-        hint={`The agent starts at the workspace root, once it is open. ${displayKeys("⌘↩")} opens it as the other of TUI and GUI.`}
+        hint={`エージェントはワークスペースを開いた後、そのルートで起動します。${displayKeys("⌘↩")} で TUI と GUI のもう一方で開きます。`}
         // The Agent starts with the Workspace this opens, and that opening
         // starts one afresh: only the New rows.
         sessionsIn={undefined}
@@ -616,8 +616,8 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
 
   return (
     <Picker
-      title="Open Workspace"
-      question="Which workspace should this window open? Type to search the folders your sources cover, and the branches of the repository you are in."
+      title="ワークスペースを開く"
+      question={undefined}
       items={[
         ...(typedPath === undefined ? [] : [typedPath]),
         ...pool,
@@ -627,19 +627,19 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
       ]}
       pinned={ACTIONS}
       busy={pickerBusy}
-      emptyNoMatch="No workspaces match."
+      emptyNoMatch="一致するワークスペースはありません。"
       // Two different things to say, and an empty list cannot tell them apart.
       // Somebody with no sources has not searched an empty machine — they have
       // not said where to look, which is the one thing DevHub cannot work out
       // for them, and the default configuration deliberately does not guess.
       emptyNoItems={
         pickerSourceCount === 0
-          ? "No workspace sources yet. Add one in Settings to search your folders — or make a project with the rows below."
-          : "No workspaces found in the configured sources."
+          ? "ワークスペースのソースがありません。設定で追加できます。"
+          : "設定したソースにワークスペースが見つかりません。"
       }
       onQueryChange={search}
       step={1}
-      note={`${displayKeys("⌘↩")} Open with an agent`}
+      note={`${displayKeys("⌘↩")} エージェント付きで開く`}
       onChoose={(choice) => {
         // What the row means, in the same terms whichever row it was — so the
         // modifier is read once, here, rather than by each of the three things

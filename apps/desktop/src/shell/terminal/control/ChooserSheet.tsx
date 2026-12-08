@@ -69,15 +69,15 @@ export function ChooserSheet({
       >
         <PickerHeader
           row={cell.height}
-          title="Choose a session, window or pane"
-          question="↩ switches to it · → opens · ← closes · ⌃X kills · ⎋ cancels"
+          title="セッション、ウインドウ、ペインを選択"
+          question="↩ 切り替え · → 展開 · ← 折りたたみ · ⌃X 終了 · ⎋ キャンセル"
         />
         <div className="picker-search">
           <PickerSearchGlyph />
           <span className="picker-input control-chooser-filter">
             {filter === "" ? (
               <span className="control-chooser-placeholder">
-                Type to filter
+                入力して絞り込み
               </span>
             ) : (
               filter
@@ -118,9 +118,7 @@ export function ChooserSheet({
                     label={row.text}
                   />
                   {row.current ? (
-                    <span className="picker-accessory mac-caption">
-                      current
-                    </span>
+                    <span className="picker-accessory mac-caption">現在</span>
                   ) : null}
                 </button>
               </li>

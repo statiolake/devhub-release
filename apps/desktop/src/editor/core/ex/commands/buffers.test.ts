@@ -52,7 +52,7 @@ describe(":b", () => {
     const { s, v } = three();
     v.keys(":b 9<CR>");
     expect(v.engine.message).toEqual({
-      text: "E86: Buffer 9 does not exist",
+      text: "E86: バッファ 9 はありません",
       error: true,
     });
     v.keys(":b zzz<CR>");
@@ -128,9 +128,9 @@ describe(":ls", () => {
     const table = v.engine.message?.table;
     expect(table?.columns.map((c) => c.label)).toEqual([
       "No.",
-      "Name",
-      "State",
-      "Line",
+      "名前",
+      "状態",
+      "行",
     ]);
     expect(table?.rows[0]).toEqual({
       cells: ["1", "a", { text: "current, shown", dim: true }, "1"],
@@ -231,7 +231,7 @@ describe("a number before the name", () => {
     expect(here(s)).toBe(3);
     v.keys(":9b<CR>");
     expect(v.engine.message).toEqual({
-      text: "E86: Buffer 9 does not exist",
+      text: "E86: バッファ 9 はありません",
       error: true,
     });
     v.keys(":2b c<CR>");
@@ -247,7 +247,7 @@ describe("a number before the name", () => {
     expect(s.state.buffers.get(1)?.listed).toBe(true);
     v.keys(":5,9bd<CR>");
     expect(v.engine.message).toEqual({
-      text: "E516: No buffers were deleted",
+      text: "E516: 削除されたバッファはありません",
       error: true,
     });
     v.keys(":%bw<CR>");

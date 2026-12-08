@@ -614,7 +614,7 @@ export function parseUpOutcome(
 					? description
 					: typeof message === "string" && message.length > 0
 						? message
-						: "the devcontainer CLI gave no reason.",
+						: "devcontainer CLI は理由を示しませんでした。",
 		};
 	}
 	if (outcome !== "success") return undefined;

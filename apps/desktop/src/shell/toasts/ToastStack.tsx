@@ -153,19 +153,19 @@ function Toast({
           <button
             type="button"
             className="toast-action"
-            aria-label="Copy error message"
+            aria-label="エラーメッセージをコピー"
             onClick={() => {
               void onCopy(noticeText(notice)).then(() => {
                 setCopied(true);
               });
             }}
           >
-            {copied ? "Copied" : "Copy"}
+            {copied ? "コピーしました" : "コピー"}
           </button>
         ) : null}
         {notice.actions.includes("retry") ? (
           <button type="button" className="toast-action" onClick={onRetry}>
-            Try Again
+            再試行
           </button>
         ) : null}
         {notice.actions.includes("open_settings") ? (
@@ -174,7 +174,7 @@ function Toast({
             className="toast-action"
             onClick={onOpenSettings}
           >
-            Open Settings
+            設定を開く
           </button>
         ) : null}
         {notice.actions.includes("open_microphone_settings") &&
@@ -184,7 +184,7 @@ function Toast({
             className="toast-action"
             onClick={onOpenMicrophoneSettings}
           >
-            Open Microphone Settings
+            マイクの設定を開く
           </button>
         ) : null}
       </div>
@@ -195,7 +195,7 @@ function Toast({
       <button
         type="button"
         className="toast-close"
-        aria-label="Dismiss"
+        aria-label="閉じる"
         onClick={onDismiss}
       >
         <svg viewBox="0 0 12 12" aria-hidden="true" focusable="false">
@@ -211,7 +211,7 @@ export interface ToastStackProps {
   /** `general.notice_seconds`: how long a toast stays up; `0` for ever. */
   readonly hideAfterSeconds: number;
   readonly onDismiss: (identity: string) => void;
-  /** Its time ran out: it goes to the notice center. */
+  /** Its time ran out: it goes to the notification history. */
   readonly onHide: (identity: string) => void;
   /** The pointer or the keyboard reached it. */
   readonly onSeen: (identity: string) => void;

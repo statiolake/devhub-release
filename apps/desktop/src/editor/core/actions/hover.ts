@@ -24,7 +24,7 @@ export const hover = defineAction({
       ctx.features.request("hover", { pos: at }),
       (after, answer) => {
         if (answer === null || answer.markdown.trim() === "") {
-          after.message("No information available");
+          after.message("情報はありません");
           return;
         }
         after.floats.open({ at, markdown: answer.markdown });

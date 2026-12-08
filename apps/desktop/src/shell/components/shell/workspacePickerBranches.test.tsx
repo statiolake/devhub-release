@@ -82,9 +82,9 @@ describe("the workspace picker's branches", () => {
   it("are rows of their own, newest commit first, each saying what choosing it does", () => {
     const items = branchItems(LIST, NOW);
     expect(items.map((item) => [item.label, item.accessory?.(false)])).toEqual([
-      ["feature/128-login", "Open"],
-      ["main", "Worktree"],
-      ["release/2.0", "Branch"],
+      ["feature/128-login", "開いている"],
+      ["main", "ワークツリー"],
+      ["release/2.0", "ブランチ"],
       ["alice/review", "origin"],
     ]);
     expect(items.every((item) => item.id.startsWith("devhub:branch:"))).toBe(
@@ -104,7 +104,7 @@ describe("the workspace picker's branches", () => {
     });
     const review = screen.getAllByRole("option")[0]!;
     expect(review).toHaveTextContent("alice/review");
-    expect(review).toHaveTextContent(/on origin only/u);
+    expect(review).toHaveTextContent(/origin にのみ存在/u);
   });
 
   it("opens the branch's worktree — or has it made — when one is chosen", async () => {
@@ -129,7 +129,7 @@ describe("the workspace picker's branches", () => {
     const row = newBranchItem(LIST, "  investigate-api-500s ");
     expect(row?.id).toBe("devhub:new-branch:investigate-api-500s");
     expect(row?.label).toBe("investigate-api-500s");
-    expect(row?.accessory?.(false)).toBe("New Branch");
+    expect(row?.accessory?.(false)).toBe("新規ブランチ");
     expect(row?.creates).toBe(true);
     // A branch that is there is its own row; a name with a space is none.
     expect(newBranchItem(LIST, "release/2.0")).toBeUndefined();
@@ -144,7 +144,9 @@ describe("the workspace picker's branches", () => {
     fireEvent.change(screen.getByRole("textbox"), {
       target: { value: "investigate-api-500s" },
     });
-    fireEvent.click(await screen.findByRole("option", { name: /New Branch/u }));
+    fireEvent.click(
+      await screen.findByRole("option", { name: /新規ブランチ/u }),
+    );
     await waitFor(() => {
       expect(openBranchWorkspace).toHaveBeenCalledWith(
         PLACE,
@@ -174,11 +176,11 @@ describe("the workspace picker's branches", () => {
       target: { value: "release" },
     });
     // The New Branch row follows the sheet's search, a beat after the key.
-    await screen.findByRole("option", { name: /New Branch/u });
+    await screen.findByRole("option", { name: /新規ブランチ/u });
     expect(titles()[0]).toBe("release/2.0");
     expect(titles().at(-1)).toBe("release");
     expect(screen.getAllByRole("option").at(-1)).toHaveTextContent(
-      "New Branch",
+      "新規ブランチ",
     );
     expect(selected()).toBe("release/2.0");
 
@@ -188,13 +190,13 @@ describe("the workspace picker's branches", () => {
     });
     await screen.findByRole("option", { name: /investigate-api-500s/u });
     expect(titles()).toEqual([
-      "New Project…",
-      "Clone Project…",
-      "SSH: Connect…",
-      "Other…",
+      "新規プロジェクト…",
+      "プロジェクトをクローン…",
+      "SSH: 接続…",
+      "その他…",
       "investigate-api-500s",
     ]);
-    expect(selected()).toBe("New Project…");
+    expect(selected()).toBe("新規プロジェクト…");
 
     // Up from the top is New Branch, and Return there makes it.
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "ArrowUp" });
@@ -218,7 +220,7 @@ describe("the workspace picker's branches", () => {
       ).not.toBeInTheDocument();
     });
     expect(
-      screen.getByRole("option", { name: /New Project/u }),
+      screen.getByRole("option", { name: /新規プロジェクト/u }),
     ).toBeInTheDocument();
   });
 });

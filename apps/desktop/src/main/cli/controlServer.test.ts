@@ -725,7 +725,7 @@ describe("a refusal the devhub command prints", () => {
 					),
 				),
 			),
-		).toBe("The workspace is unavailable. /srv/api is not there any more.");
+		).toBe("ワークスペースを使用できません。/srv/api is not there any more.");
 	});
 
 	it("prints a domain's kind under the title its code gives it", async () => {
@@ -733,7 +733,7 @@ describe("a refusal the devhub command prints", () => {
 			await printed(
 				portFailure("unavailable", { detail: "build-box did not answer." }),
 			),
-		).toBe("The machine is unavailable. build-box did not answer.");
+		).toBe("マシンを使用できません。build-box did not answer.");
 	});
 
 	it("prints a failure with a title of its own as that title", async () => {

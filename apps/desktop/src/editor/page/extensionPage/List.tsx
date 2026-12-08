@@ -73,8 +73,8 @@ export function ListRegion({
           <input
             ref={filterRef}
             className={PAGE_INPUT}
-            aria-label={`Filter ${label}`}
-            placeholder="Filter"
+            aria-label={`${label} を絞り込み`}
+            placeholder="絞り込み"
             value={filter}
             readOnly={!filtering}
             tabIndex={filtering ? 0 : -1}

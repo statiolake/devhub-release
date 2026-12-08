@@ -225,7 +225,7 @@
   white-space: nowrap;
   /* One width for both wordings, centred: toggling must not move the bar. */
   display: inline-block;
-  width: 9ch;
+  width: 16ch;
   text-align: center;
 }
 
@@ -2551,28 +2551,20 @@ body.is-resizing-rows {
 }
 
 /* An Agent the orchestrator manages (`DirectModeBanner`): a band at the
-   top of its conversation, the direct-mode switch at its end. Always one
-   line: the band never grows in the pane's column, and in a narrow pane its
-   note is cut with an ellipsis — left to shrink as it likes, the note went
-   down to one CJK glyph wide and stood half the pane tall. */
+   top of its conversation, the direct-mode switch alone at its end (no
+   note: the switch already says it). Always one line: the band never grows
+   in the pane's column. */
 .conversation-direct {
   display: flex;
   flex: none;
   white-space: nowrap;
   gap: 8px;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   padding: 4px 12px;
   color: var(--secondary);
   font-size: 11px;
   border-bottom: 1px solid var(--wash);
-}
-
-.direct-note {
-  overflow: hidden;
-  flex: 1 1 0;
-  min-width: 0;
-  text-overflow: ellipsis;
 }
 
 .conversation-direct[data-direct="true"] {

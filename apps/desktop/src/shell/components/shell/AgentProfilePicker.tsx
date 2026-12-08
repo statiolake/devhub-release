@@ -81,7 +81,7 @@ export interface AgentProfilePickerProps {
   /** What is being chosen: "New Agent", or the Agent for an Issue. */
   readonly title: string;
   /** What this list is for, and why it is being asked now. */
-  readonly question: string;
+  readonly question: string | undefined;
   /** Which question this is, for a flow that asks more than one. */
   readonly step?: number;
   /**
@@ -164,7 +164,7 @@ export function AgentProfilePicker({
       const kind = kindLabel(profile.kind);
       return {
         id,
-        label: `New ${profile.displayName} Session`,
+        label: `新規 ${profile.displayName} セッション`,
         // A profile usually *is* its kind, and "Codex" under "New Codex
         // Session" says nothing twice. The line is for the profiles that
         // differ — a second Claude with its own arguments, or a custom one
@@ -177,8 +177,8 @@ export function AgentProfilePicker({
     if (onOpenEditor !== undefined) {
       items.push({
         id: OPEN_EDITOR_ROW,
-        label: "Just open the editor",
-        detail: "No agent is started",
+        label: "エディタだけを開く",
+        detail: "エージェントは起動しない",
         searchText: "editor open no agent without just",
       });
     }
@@ -202,7 +202,7 @@ export function AgentProfilePicker({
           at: session.updatedAt ?? Number.NEGATIVE_INFINITY,
           item: {
             id,
-            label: `${profile.displayName} Session: ${sessionTitle(session)}`,
+            label: `${profile.displayName} セッション: ${sessionTitle(session)}`,
             ...(detail === undefined ? {} : { detail }),
             searchText: `${profile.displayName} ${session.worktree?.branch ?? session.branch ?? ""} ${session.agentName ?? ""} ${session.title}`,
             accessory: presentationAccessory(profile),
@@ -217,10 +217,10 @@ export function AgentProfilePicker({
     if (reading) {
       items.push({
         id: READING_ROW,
-        label: "Earlier sessions",
+        label: "以前のセッション",
         // Matched by nothing typed: it is not an answer to any search.
         searchText: "",
-        unavailable: "Reading…",
+        unavailable: "読み込み中…",
       });
     }
     return { items, targets, sessionCount: past.length };
@@ -268,17 +268,17 @@ export function AgentProfilePicker({
       question={question}
       step={step}
       items={items}
-      emptyNoMatch="No agent profile or earlier session matches."
+      emptyNoMatch="一致するエージェントプロファイルや以前のセッションはありません。"
       emptyNoItems={
         agentProfiles.availability === "unavailable"
-          ? "Agent profiles are unavailable until the configuration is readable again."
-          : "No agent profiles are enabled."
+          ? "設定を再び読み込めるようになるまで、エージェントプロファイルは使用できません。"
+          : "有効なエージェントプロファイルがありません。"
       }
       note={
         <>
           {refusals}
           {agentProfiles.availability === "degraded"
-            ? "The configuration needs attention; these are the last profiles DevHub could confirm."
+            ? "設定に要対応の問題があります。以下は DevHub が最後に確認できたプロファイルです。"
             : hint}
         </>
       }
@@ -459,10 +459,10 @@ function kindLabel(kind: AgentProfileKindWire): string {
     // this profile should know the row will not go quiet-and-ready the way the
     // other two do — it goes to `?` instead.
     case "cursor":
-      return "Cursor — busy and waiting only";
+      return "Cursor — 処理中と応答待ちのみ";
     case "opencode":
       return "OpenCode";
     case "custom":
-      return "Other — no status detection";
+      return "その他 — 状態検出なし";
   }
 }

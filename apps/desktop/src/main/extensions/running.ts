@@ -81,7 +81,7 @@ export class RunningExtensions {
 			if (!existsSync(directory)) {
 				notRunning.set(
 					repository,
-					`${repository} ${entry.tag} does not run: ${directory} is gone; install ${entry.tag} again`,
+					`${repository} ${entry.tag} は実行されません: ${directory} がありません。${entry.tag} をインストールし直してください`,
 				);
 				continue;
 			}
@@ -89,7 +89,7 @@ export class RunningExtensions {
 			if (!read.ok) {
 				notRunning.set(
 					repository,
-					`${repository} ${entry.tag} does not run: ${manifestRefusal(read.problems)}`,
+					`${repository} ${entry.tag} は実行されません: ${manifestRefusal(read.problems)}`,
 				);
 				continue;
 			}
@@ -103,7 +103,7 @@ export class RunningExtensions {
 			if (keyConflict !== undefined) {
 				notRunning.set(
 					repository,
-					`${repository} ${entry.tag} does not run: ${keyConflict.message}`,
+					`${repository} ${entry.tag} は実行されません: ${keyConflict.message}`,
 				);
 				continue;
 			}

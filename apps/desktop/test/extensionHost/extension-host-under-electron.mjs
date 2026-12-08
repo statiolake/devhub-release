@@ -94,8 +94,7 @@ const {
   electronUiHost,
   hostProgramOn,
   HOST_DIRECTORY,
-} =
-  await import(new URL("main/extensionHosts/electron.js", OUT).href);
+} = await import(new URL("main/extensionHosts/electron.js", OUT).href);
 const { LocalRuntime } = await import(
   new URL("main/runtime/local.js", OUT).href
 );
@@ -283,8 +282,8 @@ export function deactivate() { saved.log.info("deactivated"); }
       name: "ui",
       title: "UI",
       version: "1.0.0",
-      apiVersion: 2,
-      activation: ["command"],
+      apiVersion: 3,
+      activation: [],
       command: { ex: "Ui", part: "ui", palette: [] },
       parts: { ui: { main: "dist/ui.js", capabilities: [], servers: [] } },
       secrets: [],
@@ -349,7 +348,7 @@ export function deactivate() { saved.log.info("deactivated"); }
     const part = await startPart();
     assert.equal(await part.call("add", 2, 3), 5);
     await until("its log", () =>
-      part.seen.some((line) => line.includes("ui part up, api 2, function")),
+      part.seen.some((line) => line.includes("ui part up, api 3, function")),
     ).catch((failure) => {
       throw new Error(`${failure.message}: ${JSON.stringify(part.seen)}`);
     });
@@ -523,7 +522,7 @@ export function deactivate() { saved.log.info("deactivated"); }
     ]);
     await until("the ui part's log line", async () => {
       const { lines } = await ui.request("ext/log", { name: "ui" });
-      return lines.some((line) => line.includes("ui part up, api 2"));
+      return lines.some((line) => line.includes("ui part up, api 3"));
     });
   }
 
@@ -554,7 +553,7 @@ exports.activate = (ctx) => ctx.log.info(
                 name: "sample",
                 title: "Sample",
                 version: "1.0.0",
-                apiVersion: 2,
+                apiVersion: 3,
                 activation: ["startup"],
                 parts: {
                   machine: {
@@ -638,7 +637,7 @@ exports.activate = (ctx) => ctx.log.info(
           .catch(() => ({ lines: [] }));
         return lines.some((line) =>
           line.includes(
-            `activated on Electron ${process.versions.electron}, ELECTRON_RUN_AS_NODE unset, permission true, api 2`,
+            `activated on Electron ${process.versions.electron}, ELECTRON_RUN_AS_NODE unset, permission true, api 3`,
           ),
         );
       });
@@ -703,8 +702,8 @@ exports.activate = (ctx) => ctx.log.info(
                 name: "ghost",
                 title: "Ghost",
                 version: "1.0.0",
-                apiVersion: 2,
-                activation: ["command"],
+                apiVersion: 3,
+                activation: [],
                 parts: {
                   ui: {
                     main: "dist/ui.js",
@@ -916,8 +915,8 @@ exports.activate = (ctx) => ctx.log.info(
         name: "review",
         title: "Review",
         version: "1.0.0",
-        apiVersion: 2,
-        activation: ["page"],
+        apiVersion: 3,
+        activation: [],
         page: { title: "Review", placement: "side", chord: "Cmd+y" },
         parts: {
           ui: { main: "dist/ui.js", capabilities: ["page"], servers: [] },
@@ -1257,8 +1256,8 @@ window.addEventListener("load", async () => {
         name: "vis",
         title: "Visualizer",
         version: "1.0.0",
-        apiVersion: 2,
-        activation: ["page"],
+        apiVersion: 3,
+        activation: [],
         page: { title: "Visualizer", placement: "side" },
         parts: {
           ui: { main: "dist/ui.js", capabilities: ["page"], servers: [] },
@@ -1478,11 +1477,11 @@ window.addEventListener("load", async () => {
       assert.equal(shown.length, 2, JSON.stringify(shown));
       assert.match(
         shown[0],
-        /^This frame's script failed and did not handle it: Error: drawn wrong by the frame\n\s+at .*devhub-frame:\/\/[0-9a-f-]+\/app\.js:\d+:\d+/u,
+        /^このフレームのスクリプトが失敗し、処理されませんでした: Error: drawn wrong by the frame\n\s+at .*devhub-frame:\/\/[0-9a-f-]+\/app\.js:\d+:\d+/u,
       );
       assert.match(
         shown[1],
-        /^This frame's script failed and did not handle it: a promise was rejected and not handled: Error: rejected by the frame\n\s+at .*app\.js:\d+:\d+/u,
+        /^このフレームのスクリプトが失敗し、処理されませんでした: 処理されない Promise の拒否: Error: rejected by the frame\n\s+at .*app\.js:\d+:\d+/u,
       );
       await new Promise((resolve) => setTimeout(resolve, 300));
       assert.equal((await thrown()).length, 2);

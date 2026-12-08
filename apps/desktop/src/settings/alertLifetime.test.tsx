@@ -91,7 +91,7 @@ function harness({ refuse = false }: { refuse?: boolean } = {}) {
       expectAlert = true,
     }: { expectAlert?: boolean } = {}) => {
       const toggle = await screen.findByRole("checkbox", {
-        name: /login shell/iu,
+        name: /ログインシェル/u,
       });
       const before = base.saves.length;
       fireEvent.click(toggle);
@@ -125,20 +125,20 @@ function harness({ refuse = false }: { refuse?: boolean } = {}) {
 
 /** The socket field on the Terminal screen — a plain value, typed in place. */
 async function socketField(): Promise<HTMLElement> {
-  fireEvent.click(await screen.findByRole("tab", { name: "Terminal" }));
-  return screen.findByRole("textbox", { name: /socket/iu });
+  fireEvent.click(await screen.findByRole("tab", { name: "ターミナル" }));
+  return screen.findByRole("textbox", { name: /ソケット/u });
 }
 
 describe("what an arriving snapshot may do to the Settings window", () => {
   it("does not erase the refusal the person is reading", async () => {
     const { push, refuseASave } = harness({ refuse: true });
     await refuseASave();
-    expect(screen.getByRole("alert")).toHaveTextContent(/socket/iu);
+    expect(screen.getByRole("alert")).toHaveTextContent(/ソケット/u);
 
     // Something else changed the file. The refusal is still the answer to what
     // this person did, and it stays.
     await push(9);
-    expect(screen.getByRole("alert")).toHaveTextContent(/socket/iu);
+    expect(screen.getByRole("alert")).toHaveTextContent(/ソケット/u);
   });
 
   it("does not overwrite a field that is being edited", async () => {
@@ -182,7 +182,7 @@ describe("how long a refusal stays on the Settings window", () => {
     const { refuseASave } = harness({ refuse: true });
     await refuseASave();
 
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    fireEvent.click(screen.getByRole("button", { name: "閉じる" }));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
@@ -194,17 +194,17 @@ describe("how long a refusal stays on the Settings window", () => {
     // gestures, and it is why a refusal never outlives the thing it was about.
     // This one is still true, so it is raised again by its own save.
     await refuseASave();
-    expect(screen.getByRole("alert")).toHaveTextContent(/socket/iu);
+    expect(screen.getByRole("alert")).toHaveTextContent(/ソケット/u);
   });
 
   it("is replaced by a different refusal", async () => {
     const { refuseASave, refuseWith } = harness({ refuse: true });
     await refuseASave();
-    expect(screen.getByRole("alert")).toHaveTextContent(/socket/iu);
+    expect(screen.getByRole("alert")).toHaveTextContent(/ソケット/u);
 
     refuseWith({ code: "external_edit_conflict" });
     await refuseASave();
-    expect(screen.getByRole("alert")).not.toHaveTextContent(/socket/iu);
+    expect(screen.getByRole("alert")).not.toHaveTextContent(/ソケット/u);
   });
 });
 
@@ -223,12 +223,12 @@ describe("a failure that began in the Settings window", () => {
     const bridge = stubShellBridge();
     const { client } = testClient(testConfig());
     render(<SettingsApp client={client} saveDelayMs={TEST_SAVE_DELAY_MS} />);
-    await screen.findByRole("tab", { name: "Terminal" });
+    await screen.findByRole("tab", { name: "ターミナル" });
 
     act(() => {
       bridge.raise({
         code: "unexpected_failure",
-        summary: "DevHub could not finish what it was doing.",
+        summary: "DevHub は処理を完了できませんでした。",
         module: "settings",
         timestampMs: 1,
         runtimeVersion: "test",
@@ -246,12 +246,12 @@ describe("a failure that began in the Settings window", () => {
     const bridge = stubShellBridge();
     const { client } = testClient(testConfig());
     render(<SettingsApp client={client} saveDelayMs={TEST_SAVE_DELAY_MS} />);
-    await screen.findByRole("tab", { name: "Terminal" });
+    await screen.findByRole("tab", { name: "ターミナル" });
 
     act(() => {
       bridge.raise({
         code: "unexpected_failure",
-        summary: "DevHub could not finish what it was doing.",
+        summary: "DevHub は処理を完了できませんでした。",
         module: "settings",
         timestampMs: 1,
         runtimeVersion: "test",
@@ -260,7 +260,7 @@ describe("a failure that began in the Settings window", () => {
       });
     });
     await act(async () => {
-      screen.getByRole("button", { name: "Dismiss" }).click();
+      screen.getByRole("button", { name: "閉じる" }).click();
     });
 
     expect(

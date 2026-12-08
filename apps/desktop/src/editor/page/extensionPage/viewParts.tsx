@@ -59,7 +59,7 @@ export function sourceText(
 ): { readonly text: string } | { readonly problem: string } {
   if ("text" in source) return { text: source.text };
   return {
-    problem: `${source.file}: a view of a file the part names is not read yet; the part gives its text`,
+    problem: `${source.file}: パートが指定したファイルのビューはまだ読み込まれていません。パートがテキストを渡します`,
   };
 }
 
@@ -630,7 +630,7 @@ export function ViewLine({ keys }: { readonly keys: ViewKeys | undefined }) {
       <input
         ref={input}
         className={PAGE_INPUT}
-        aria-label={kind === "/" ? "Search forward" : "Search backward"}
+        aria-label={kind === "/" ? "前方検索" : "後方検索"}
         placeholder={kind}
         spellCheck={false}
         onKeyDown={(event) => {
@@ -659,7 +659,7 @@ export function ViewRefused({ keys }: { readonly keys: ViewKeys | undefined }) {
       data-kind="failed"
       role="alert"
     >
-      This view's keys that are not bound: {refused.join("; ")}
+      このビューの割り当てられていないキー: {refused.join("; ")}
     </div>
   );
 }

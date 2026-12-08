@@ -71,7 +71,7 @@ export interface PreviewSource {
 }
 
 export const NOT_MARKDOWN =
-  "E: Not a Markdown buffer: the preview draws a Markdown file";
+  "E: Markdown バッファではありません: プレビューは Markdown ファイルを描画します";
 
 export class MarkdownPreview {
   private following:

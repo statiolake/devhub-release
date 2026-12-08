@@ -1,7 +1,7 @@
 /**
- * The notification history — every OS notification DevHub sent, newest
- * first: `Notification History…` in the command palette and `Cmd+Q Shift+B`,
- * and the title bar's bell.
+ * The notification history — the toasts DevHub put up this run, newest
+ * first: `通知履歴…` in the command palette, `Cmd+Q M`, and the title bar's
+ * bell (`model/notificationHistory.ts`).
  *
  * A popover dropped from the bell, its arrow pointing at it, however it was
  * opened: main hands over where the bell is (`anchor`). It is the picker
@@ -9,12 +9,12 @@
  * outside closing it. With no bell (a window made without the title bar)
  * there is nothing to point at, and it is a sheet like every other list.
  *
- * The rows arrive from main, built from the history it keeps
- * (`model/notificationHistory.ts`); the sheet only draws them — a "New" on
- * each the person had not seen, and plainly why what one was about cannot be
- * shown now — and says which was chosen, by its index. Main then goes where
- * the notification's click went, through its `devhub:` link; a row whose
- * target is gone is still chosen, and main says why it cannot go there.
+ * Each row is what the person needs to find a toast they missed and nothing
+ * else: what it said (the row's name), when and its second line (under it),
+ * and, at its right end, what choosing it does while it still can — the
+ * toast's own button ("再試行", "設定を開く"). No heading sentence: the title
+ * and the rows say what the list is. The sheet says which was chosen, by its
+ * index; main hands that to the page that drew the toast.
  */
 
 import { useMemo } from "react";
@@ -41,14 +41,13 @@ export function NotificationHistorySheet({
   const items = useMemo(
     (): readonly PickerItem[] =>
       rows.map((row, index) => {
-        const detail =
-          row.gone === undefined ? row.detail : `${row.detail} — ${row.gone}`;
+        const target = row.target;
         return {
           id: String(index),
-          label: row.title,
-          detail,
-          searchText: `${row.title} ${row.detail}`,
-          ...(row.unread ? { accessory: () => "New" } : {}),
+          label: row.message,
+          detail: row.detail,
+          searchText: `${row.message} ${row.detail}`,
+          ...(target === undefined ? {} : { accessory: () => target }),
         };
       }),
     [rows],
@@ -57,11 +56,11 @@ export function NotificationHistorySheet({
   return (
     <Picker
       title={NOTIFICATION_HISTORY}
-      question="What DevHub notified you of, newest first. Choose one to go to what it was about."
+      question={undefined}
       {...(anchor === undefined ? {} : { anchor })}
       items={items}
-      emptyNoMatch="No notification matches that."
-      emptyNoItems="DevHub has not sent any notification yet."
+      emptyNoMatch="一致する通知はありません。"
+      emptyNoItems="通知はありません。"
       onChoose={({ id }) => {
         onDismiss(Number(id));
       }}

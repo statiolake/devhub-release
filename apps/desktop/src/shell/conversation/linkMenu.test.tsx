@@ -91,25 +91,25 @@ describe("a link's menu", () => {
       expect(links.copyLink).toHaveBeenCalledWith("devhub:task/3", true);
     });
     expect(labels(links.showContextMenu)).toEqual([
-      "Open",
-      "Copy Link",
-      "Copy Markdown Link",
+      "開く",
+      "リンクをコピー",
+      "Markdown リンクをコピー",
     ]);
   });
 
   it("on a file path: Open, Copy Path, Copy Link", async () => {
     const { actions } = drawn("see `src/a.ts:12`", "copy-path");
     const link = await screen.findByTitle(
-      "Open /w/app/src/a.ts:12 in the editor",
+      "/w/app/src/a.ts:12 をエディタで開く",
     );
     fireEvent.contextMenu(link, { clientX: 1, clientY: 1 });
     await waitFor(() => {
       expect(actions.copyText).toHaveBeenCalledWith("/w/app/src/a.ts");
     });
     expect(labels(actions.showContextMenu)).toEqual([
-      "Open",
-      "Copy Path",
-      "Copy Link",
+      "開く",
+      "パスをコピー",
+      "リンクをコピー",
     ]);
   });
 
@@ -138,8 +138,8 @@ describe("a link's menu", () => {
       );
     });
     expect(labels(actions.showContextMenu)).toEqual([
-      "Open in Browser",
-      "Copy Link",
+      "ブラウザで開く",
+      "リンクをコピー",
     ]);
   });
 
@@ -198,15 +198,15 @@ describe("a picture's menu", () => {
     const thumbnail = document.querySelector<HTMLElement>(
       ".conversation-image-open",
     )!;
-    expect(thumbnail).toHaveAccessibleName("Open staging");
+    expect(thumbnail).toHaveAccessibleName("staging を開く");
     fireEvent.contextMenu(thumbnail, { clientX: 2, clientY: 3 });
     expect(
       await screen.findByRole("dialog", { name: "staging" }),
     ).toBeVisible();
     expect(labels(actions.showContextMenu)).toEqual([
-      "Open",
-      "Copy Image",
-      "Save Image…",
+      "開く",
+      "画像をコピー",
+      "画像を保存…",
     ]);
   });
 });

@@ -85,8 +85,8 @@ export function InjectionReviewSheet({
     agents !== undefined &&
     (agent === undefined || agent.controlState.kind !== "running")
       ? agent === undefined
-        ? "That agent has ended, so this message cannot be sent."
-        : "That agent is no longer running, so this message cannot be sent."
+        ? "そのエージェントは終了したため、このメッセージは送信できません。"
+        : "そのエージェントはもう実行されていないため、このメッセージは送信できません。"
       : undefined;
 
   const send = useCallback(async () => {
@@ -163,7 +163,7 @@ export function InjectionReviewSheet({
             ) : null}
           </div>
           <p className="picker-question mac-caption" id={questionId}>
-            Review the prompt before it is sent
+            送信前にプロンプトを確認
           </p>
         </header>
 
@@ -171,7 +171,7 @@ export function InjectionReviewSheet({
           <textarea
             ref={field}
             className="injection-review-field"
-            aria-label="Message to send"
+            aria-label="送信するメッセージ"
             spellCheck={false}
             value={value}
             disabled={busy || gone !== undefined}
@@ -198,8 +198,8 @@ export function InjectionReviewSheet({
           {gone === undefined && failure === undefined ? (
             <p className="picker-note mac-caption" role="status">
               {agent !== undefined && agentAtPrompt(agent.status)
-                ? "The agent is ready. It will be sent as soon as you confirm."
-                : "It is sent once you confirm and the agent's prompt is free."}
+                ? "エージェントは準備完了です。確認するとすぐに送信します。"
+                : "確認後、エージェントのプロンプトが空いたら送信します。"}
             </p>
           ) : (
             <p className="picker-note picker-note-failure" role="alert">
@@ -215,7 +215,7 @@ export function InjectionReviewSheet({
                 disabled={busy}
                 onClick={cancel}
               >
-                {gone === undefined ? "Cancel" : "Close"}
+                {gone === undefined ? "キャンセル" : "閉じる"}
               </button>
               <button
                 type="button"
@@ -227,7 +227,7 @@ export function InjectionReviewSheet({
                   void send();
                 }}
               >
-                {busy ? "Sending…" : "Send"}
+                {busy ? "送信中…" : "送信"}
               </button>
             </div>
           </div>

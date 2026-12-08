@@ -177,7 +177,7 @@ export const FRAME_SCRIPT = `(() => {
     ),
   );
   window.addEventListener("unhandledrejection", (event) =>
-    unhandled(event, "a promise was rejected and not handled: " + described(event.reason)),
+    unhandled(event, "処理されない Promise の拒否: " + described(event.reason)),
   );
   window.addEventListener("focus", () => send({ kind: "entered" }));
   for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "RTCRtpSender", "RTCRtpReceiver"]) {

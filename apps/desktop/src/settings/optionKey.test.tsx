@@ -23,9 +23,9 @@ async function open(macOptionIsMeta: boolean | "left") {
     terminal: { ...config.terminal, macOptionIsMeta },
   });
   render(<SettingsApp client={client} saveDelayMs={TEST_SAVE_DELAY_MS} />);
-  fireEvent.click(await screen.findByRole("tab", { name: "Terminal" }));
+  fireEvent.click(await screen.findByRole("tab", { name: "ターミナル" }));
   return {
-    popup: screen.getByLabelText("Option key"),
+    popup: screen.getByLabelText("Option キー"),
     saved: () => saves.map((save) => save.terminal.macOptionIsMeta),
   };
 }

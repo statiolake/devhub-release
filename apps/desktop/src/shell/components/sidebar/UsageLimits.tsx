@@ -51,18 +51,18 @@ import { useEffect, useState, type CSSProperties } from "react";
 import type { TooltipLineWire, UsageLimitsWire } from "../../../ipc/contract";
 import { clockTime, resetTime } from "../../resetTime";
 import { apiMeter } from "./apiUsage";
-import { usageRow, type UsageRow } from "./usageRow";
+import { usageRow, usageWindowWords, type UsageRow } from "./usageRow";
 
 const CLI_NAMES = { claude: "Claude", codex: "Codex" } as const;
 
-const NO_PLAN_LIMITS = "No plan limits";
+const NO_PLAN_LIMITS = "プランの上限なし";
 
 /** What the tooltip says of a CLI besides its windows. */
 const NOTES = {
   no_plan_limits: (cli: string) =>
-    `No plan limits for this ${cli} sign-in: an API key or a cloud provider`,
+    `この ${cli} のサインインにはプランの上限なし: API キーまたはクラウドプロバイダー`,
   cli_not_found: (cli: string) =>
-    `Not read: the first ${cli} profile's command is not on this Mac`,
+    `未取得: 最初の ${cli} プロファイルのコマンドがこの Mac にない`,
 } as const;
 
 /**
@@ -86,13 +86,13 @@ function outdated(one: CliLimits, now: number): boolean {
 /** How long ago, in the largest two units: `3 min ago`, `2 h 5 min ago`. */
 function ago(epochMs: number, now: number): string {
   const minutes = Math.floor((now - epochMs) / 60_000);
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${String(minutes)} min ago`;
+  if (minutes < 1) return "たった今";
+  if (minutes < 60) return `${String(minutes)} 分前`;
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
   return rest === 0
-    ? `${String(hours)} h ago`
-    : `${String(hours)} h ${String(rest)} min ago`;
+    ? `${String(hours)} 時間前`
+    : `${String(hours)} 時間 ${String(rest)} 分前`;
 }
 
 /** The clock, a minute at a time: a reading turns into history on its own. */
@@ -140,21 +140,21 @@ export function UsageLimits({
       (row) =>
         `${CLI_NAMES[row.cli]} ${percent(row.usedPercent)}${
           row.until === undefined ? "" : ` ${row.until}`
-        }${row.caption === undefined ? "" : `, ${row.caption.toLowerCase()}`}${
+        }${row.caption === undefined ? "" : `、${row.caption}`}${
           row.outdated
             ? row.readAt === undefined
-              ? ", not refreshed"
-              : `, not refreshed since ${clockTime(row.readAt, at)}`
+              ? "、未更新"
+              : `、${clockTime(row.readAt, at)} 以降未更新`
             : ""
         }`,
     ),
     ...planless.map((one) => `${CLI_NAMES[one.cli]} ${NO_PLAN_LIMITS}`),
-  ].join(", ");
+  ].join("、");
   return (
     <div
       className="sidebar-usage"
       role="status"
-      aria-label={`Usage limits: ${spoken}`}
+      aria-label={`使用量の上限: ${spoken}`}
       data-tooltip-lines={JSON.stringify(tooltipLines(limits, at))}
     >
       {rows.map((row) => (
@@ -196,10 +196,10 @@ export function UsageLimits({
 
 /** When the shown window resets, or that it has; nothing when that is unknown. */
 function until(shown: UsageRow, now: number): string | undefined {
-  if (shown.stale) return "reset";
+  if (shown.stale) return "リセット済み";
   return shown.resetsAt === undefined
     ? undefined
-    : `until ${resetTime(shown.resetsAt, now)}`;
+    : `${resetTime(shown.resetsAt, now)} まで`;
 }
 
 function percent(used: number | undefined): string {
@@ -221,7 +221,7 @@ function tooltipLines(
       one.note !== undefined
         ? [{ text: NOTES[one.note](CLI_NAMES[one.cli]), style: "note" }]
         : windows.length === 0
-          ? [{ text: "Not read yet", style: "note" }]
+          ? [{ text: "未取得", style: "note" }]
           : [];
     return [
       name,
@@ -230,7 +230,7 @@ function tooltipLines(
       ...windows.map(
         (window): TooltipLineWire => ({
           kind: "meter",
-          label: window.window,
+          label: usageWindowWords(window.window),
           ...(window.usedPercent === undefined
             ? {}
             : { usedPercent: window.usedPercent }),
@@ -254,9 +254,7 @@ function readerLines(one: CliLimits, now: number): TooltipLineWire[] {
   const lines: TooltipLineWire[] = [];
   if (read !== undefined) {
     lines.push({
-      text: `Updated ${clockTime(read.at, now)}${
-        read.by === "agent" ? " by an Agent" : ""
-      } · ${ago(read.at, now)}`,
+      text: `${clockTime(read.at, now)} に${read.by === "agent" ? "エージェントが" : ""}更新 · ${ago(read.at, now)}`,
       style: "muted",
     });
   }
@@ -267,12 +265,12 @@ function readerLines(one: CliLimits, now: number): TooltipLineWire[] {
         : problem.text;
     const lead =
       read === undefined
-        ? "Could not read"
+        ? "取得できませんでした"
         : read.at > problem.at
-          ? "DevHub's reader could not read"
-          : "Not refreshed since";
+          ? "DevHub の読み取りに失敗"
+          : "この時刻以降未更新";
     lines.push({
-      text: `${lead} (tried ${clockTime(problem.at, now)}): ${text}`,
+      text: `${lead}（${clockTime(problem.at, now)} に試行）: ${text}`,
       style: "note",
     });
   }

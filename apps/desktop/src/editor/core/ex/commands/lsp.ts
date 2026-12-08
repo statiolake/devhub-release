@@ -41,7 +41,7 @@ const SUBCOMMANDS = ["info", "restart", "stop", "log", "format"] as const;
 
 function showInfo(ctx: ExContext, rows: readonly LspServerRow[]): void {
   if (rows.length === 0) {
-    ctx.message("No language server is configured for this Workspace");
+    ctx.message("このワークスペースには言語サーバーが設定されていません");
     return;
   }
   const line = (row: LspServerRow): string =>
@@ -57,16 +57,16 @@ function showInfo(ctx: ExContext, rows: readonly LspServerRow[]): void {
     ].join("  ");
   ctx.table(
     {
-      title: "Language Servers",
+      title: "言語サーバー",
       columns: [
-        { label: "Name" },
-        { label: "Host" },
-        { label: "State" },
-        { label: "Root" },
-        { label: "Pid", align: "end" },
-        { label: "Documents", align: "end" },
-        { label: "Restarts", align: "end" },
-        { label: "Message" },
+        { label: "名前" },
+        { label: "ホスト" },
+        { label: "状態" },
+        { label: "ルート" },
+        { label: "PID", align: "end" },
+        { label: "ドキュメント", align: "end" },
+        { label: "再起動", align: "end" },
+        { label: "メッセージ" },
       ],
       rows: rows.map((row) => ({
         cells: [
@@ -90,8 +90,8 @@ function showInfo(ctx: ExContext, rows: readonly LspServerRow[]): void {
 
 function acted(verb: string, names: readonly string[]): string {
   return names.length === 0
-    ? `No language server is running to ${verb}`
-    : `${verb === "restart" ? "Restarted" : "Stopped"} ${names.join(", ")}`;
+    ? `${verb} する言語サーバーが動いていません`
+    : `${names.join(", ")} を${verb === "restart" ? "再起動しました" : "停止しました"}`;
 }
 
 export const lsp = defineEx({
@@ -105,14 +105,16 @@ export const lsp = defineEx({
       .filter((w) => w !== "");
     const [sub = "info", name, ...rest] = words;
     if (!(SUBCOMMANDS as readonly string[]).includes(sub)) {
-      ctx.error(`E: :lsp ${sub}: not info, restart, stop, log or format`);
+      ctx.error(
+        `E: :lsp ${sub}: info、restart、stop、log、format のいずれでもありません`,
+      );
       return;
     }
     if (
       rest.length > 0 ||
       ((sub === "info" || sub === "format") && name !== undefined)
     ) {
-      ctx.error("E488: Trailing characters");
+      ctx.error("E488: 余分な文字が後ろにあります");
       return;
     }
     if (sub === "format") {
@@ -152,7 +154,7 @@ export const lsp = defineEx({
         return;
       case "log":
         if (name === undefined) {
-          ctx.error("E471: Argument required");
+          ctx.error("E471: 引数が必要です");
           return;
         }
         ctx.awaitResult(

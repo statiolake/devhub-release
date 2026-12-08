@@ -63,7 +63,7 @@ describe("a workflow's card", () => {
     render(<WorkflowCard run={RUN} />);
     expect(screen.getByText("review")).toBeInTheDocument();
     expect(screen.getByText("Review every package")).toBeInTheDocument();
-    expect(screen.getByText(/2\/4 agents/)).toBeInTheDocument();
+    expect(screen.getByText(/エージェント 2\/4/)).toBeInTheDocument();
     expect(screen.getByRole("progressbar")).toHaveAttribute(
       "aria-valuenow",
       "2",
@@ -76,12 +76,12 @@ describe("a workflow's card", () => {
       ".conversation-workflow-phase",
     );
     expect(
-      within(draft as HTMLElement).getByText("1 running · 1 done · 1 failed"),
+      within(draft as HTMLElement).getByText("実行中 1 · 完了 1 · 失敗 1"),
     ).toBeInTheDocument();
     expect(draft).toHaveAttribute("open");
     expect(pick).not.toHaveAttribute("open");
     expect(
-      within(pick as HTMLElement).getByText("1 queued"),
+      within(pick as HTMLElement).getByText("待機中 1"),
     ).toBeInTheDocument();
   });
 
@@ -89,7 +89,7 @@ describe("a workflow's card", () => {
     render(<WorkflowCard run={RUN} />);
     expect(screen.getByText("Grep: TODO")).toBeInTheDocument();
     expect(screen.getByText("stalled")).toBeInTheDocument();
-    expect(screen.getByText("Queued")).toBeInTheDocument();
+    expect(screen.getByText("待機中")).toBeInTheDocument();
   });
 
   it("ends with the CLI's summary once the run has ended", () => {
@@ -99,7 +99,7 @@ describe("a workflow's card", () => {
       />,
     );
     expect(screen.getByText("Workflow completed")).toBeInTheDocument();
-    expect(screen.getByText(/^Completed/)).toBeInTheDocument();
+    expect(screen.getByText(/^完了/)).toBeInTheDocument();
   });
 
   it("writes durations short", () => {

@@ -85,7 +85,7 @@ export const PREVIEW_KINDS: readonly PreviewKind[] = [
     languages: [],
     extensions: [".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif"],
     accepts: () => true,
-    showLabel: "Show image",
+    showLabel: "画像を表示",
     defaultView: "preview",
     binary: true,
   },
@@ -94,7 +94,7 @@ export const PREVIEW_KINDS: readonly PreviewKind[] = [
     languages: ["svg", "xml"],
     extensions: [".svg"],
     accepts: (code) => diagramKindOf("svg", code) === "svg",
-    showLabel: "Show image",
+    showLabel: "画像を表示",
     defaultView: "preview",
   },
   {
@@ -102,7 +102,7 @@ export const PREVIEW_KINDS: readonly PreviewKind[] = [
     languages: ["mermaid"],
     extensions: [".mmd", ".mermaid"],
     accepts: hasText,
-    showLabel: "Show diagram",
+    showLabel: "図を表示",
     defaultView: "preview",
   },
   {
@@ -110,7 +110,7 @@ export const PREVIEW_KINDS: readonly PreviewKind[] = [
     languages: ["diff", "patch"],
     extensions: [".diff", ".patch"],
     accepts: isPatch,
-    showLabel: "Show changes",
+    showLabel: "変更を表示",
     defaultView: "preview",
   },
   {
@@ -118,7 +118,7 @@ export const PREVIEW_KINDS: readonly PreviewKind[] = [
     languages: ["vega-lite", "vegalite", "vl"],
     extensions: [".vl.json", ".vega-lite.json"],
     accepts: hasText,
-    showLabel: "Show chart",
+    showLabel: "グラフを表示",
     defaultView: "preview",
   },
   {
@@ -126,7 +126,7 @@ export const PREVIEW_KINDS: readonly PreviewKind[] = [
     languages: ["html", "htm"],
     extensions: [".html", ".htm"],
     accepts: hasText,
-    showLabel: "Show page",
+    showLabel: "ページを表示",
     defaultView: "preview",
   },
   {
@@ -137,7 +137,7 @@ export const PREVIEW_KINDS: readonly PreviewKind[] = [
     // ```markdown, or as a file, only when it says so itself.
     accepts: (code, word) =>
       word === "marp" ? hasText(code) : isMarpDeck(code),
-    showLabel: "Show slides",
+    showLabel: "スライドを表示",
     defaultView: "preview",
   },
   {
@@ -145,7 +145,7 @@ export const PREVIEW_KINDS: readonly PreviewKind[] = [
     languages: ["markdown", "md"],
     extensions: [".md", ".markdown"],
     accepts: hasText,
-    showLabel: "Show preview",
+    showLabel: "プレビューを表示",
     defaultView: "preview",
     nests: true,
   },

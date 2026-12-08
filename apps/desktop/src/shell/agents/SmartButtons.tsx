@@ -217,10 +217,10 @@ function usePresence(lines: readonly SmartButtonLine[]): readonly Presence[] {
 
 /** When an automatic action fires, in a line, by its trigger. */
 const FIRES_WHEN: Partial<Record<AgentActionTriggerWire, string>> = {
-  commit: "After a turn that leaves uncommitted changes",
-  push: "When there are commits the branch has not pushed",
-  unresolved_review_comments: "When new review comments arrive",
-  ci_failing: "When CI starts failing",
+  commit: "未コミットの変更が残ったターンの後",
+  push: "ブランチに未プッシュのコミットがあるとき",
+  unresolved_review_comments: "新しいレビューコメントが届いたとき",
+  ci_failing: "CI が失敗し始めたとき",
 };
 
 /**
@@ -418,7 +418,7 @@ export function SmartButtons({
         : {})}
       {...(waiting ? { "data-waiting": "", "aria-hidden": true } : {})}
       aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight Alt+Home"
-      title="Drag to move; near the input box it snaps to it and stays there. Double-click between the buttons to put it back."
+      title="ドラッグで移動。入力欄の近くでは吸着してそこに留まる。ボタンの間をダブルクリックすると元に戻る。"
       style={{
         right: `${String(drawn.right)}px`,
         bottom: `${String(drawn.bottom)}px`,
@@ -558,9 +558,7 @@ export function SmartButtons({
               className="smart-button"
               {...(active
                 ? {
-                    title: `${action.displayName} — sent to ${agent.displayName}${
-                      on ? " (automatic: also sent on its own)" : ""
-                    }`,
+                    title: `${action.displayName} — ${agent.displayName} に送信${on ? "（自動: 自動でも送信）" : ""}`,
                     onClick: () => {
                       void runAgentAction(agent.id, action.id);
                     },
@@ -568,9 +566,7 @@ export function SmartButtons({
                 : {
                     "aria-disabled": true,
                     "data-waiting": "",
-                    title: `${action.displayName} — sent to ${agent.displayName} automatically when its condition arises${
-                      when === undefined ? "" : ` (${when.toLowerCase()})`
-                    }`,
+                    title: `${action.displayName} — 条件が成り立つと ${agent.displayName} に自動で送信${when === undefined ? "" : ` (${when.toLowerCase()})`}`,
                   })}
             >
               {action.displayName}
@@ -638,13 +634,13 @@ function AutomaticMenu({
       <button
         type="button"
         className="smart-buttons-auto"
-        aria-label="Automatic actions"
+        aria-label="自動アクション"
         aria-haspopup="menu"
         aria-expanded={open}
         title={
           count > 0
-            ? `${String(count)} sent to ${agent.displayName} on its own — choose which`
-            : `Choose actions to send to ${agent.displayName} on their own`
+            ? `${String(count)} を ${agent.displayName} に自動で送信 — 選択する`
+            : `${agent.displayName} に自動で送るアクションを選択`
         }
         {...(count > 0 ? { "data-armed": "" } : {})}
         onClick={() => setOpen(!open)}
@@ -658,7 +654,7 @@ function AutomaticMenu({
         <div
           className="smart-buttons-menu"
           role="menu"
-          aria-label={`Automatic actions for ${agent.displayName}`}
+          aria-label={`${agent.displayName} の自動アクション`}
           ref={menu}
           {...(frozen === undefined ? {} : { "data-frozen": "" })}
           style={
@@ -675,8 +671,7 @@ function AutomaticMenu({
         >
           <PopupOpen />
           <div className="smart-buttons-menu-intro" role="none">
-            Sent to {agent.displayName} on its own, the moment its button would
-            appear
+            ボタンが出るのと同時に {agent.displayName} に自動で送信
           </div>
           {choices.map((choice) => {
             const on = ticked.includes(choice.id);

@@ -104,7 +104,7 @@ export function CompletionMenu({
       id={COMPLETION_LIST_ID}
       className="devhub-editor-suggest"
       role="listbox"
-      aria-label="Completions"
+      aria-label="補完候補"
       style={{ left, top }}
       // a press must not take the focus from the line
       onMouseDown={(event) => {

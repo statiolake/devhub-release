@@ -177,6 +177,14 @@ function prLines(): { icon?: string; text: string }[] {
   );
 }
 
+/** The state words a reader hears, as the row says them. */
+const STATE: Readonly<Record<string, string>> = {
+  open: "オープン",
+  closed: "クローズ",
+  merged: "マージ済み",
+  draft: "ドラフト",
+};
+
 describe("a workspace row's terminals", () => {
   const row = () =>
     document.querySelector(".workspace-row:not(.is-scratch)") as HTMLElement;
@@ -191,13 +199,13 @@ describe("a workspace row's terminals", () => {
     mount(WORKING_ON, { kind: "idle" }, { status: "working" });
     const mark = row().querySelector(".row-terminal-activity .status-mark");
     expect(mark).toHaveAttribute("data-status", "working");
-    expect(mark).toHaveAttribute("aria-label", "Terminal: Working");
+    expect(mark).toHaveAttribute("aria-label", "ターミナル: 処理中");
     expect(row()).not.toHaveClass("is-unread");
     expect(
       row()
         .querySelector(".sidebar-context-button")
         ?.getAttribute("aria-label"),
-    ).toContain("terminal working");
+    ).toContain("ターミナル処理中");
   });
 
   it("draws the Agents' unread mark when a command finished unseen", () => {
@@ -207,7 +215,7 @@ describe("a workspace row's terminals", () => {
     expect(mark?.querySelector("svg")?.getAttribute("data-glyph")).toBe(
       "statusUnread",
     );
-    expect(mark).toHaveAttribute("aria-label", "Terminal: Idle, unread");
+    expect(mark).toHaveAttribute("aria-label", "ターミナル: 待機、未読");
     expect(row()).toHaveClass("is-unread");
   });
 });
@@ -252,7 +260,7 @@ describe("a workspace row", () => {
     // And in its accessible name, for whoever cannot hover.
     expect(mark).toHaveAttribute(
       "aria-label",
-      "Issue #128, open: Tidy the picker",
+      "Issue #128、オープン: Tidy the picker",
     );
   });
 
@@ -278,7 +286,7 @@ describe("a workspace row", () => {
     });
     expect(tipFacts()).toContainEqual({
       icon: "repository",
-      text: "Issue in acme/tracker",
+      text: "acme/tracker の Issue",
     });
   });
 
@@ -308,7 +316,7 @@ describe("a workspace row", () => {
         icon: "issueOpen",
         text: "#128 A title long enough that it would never have fitted on the row at all",
       },
-      { icon: "repository", text: "Issue in upstream-org/widget" },
+      { icon: "repository", text: "upstream-org/widget の Issue" },
     ]);
     // An address that is not a GitHub page is not drawn as a link.
     expect(rowTip()[at]?.href).toBeUndefined();
@@ -447,7 +455,7 @@ describe("a workspace row", () => {
     const mark = document.querySelector(`.row-link-button.is-pr-${state}`);
     expect(mark).toHaveAttribute(
       "aria-label",
-      expect.stringContaining(`Pull request #9, ${state}`),
+      expect.stringContaining(`プルリクエスト #9、${STATE[state]}`),
     );
     expect(mark?.querySelector("svg")?.getAttribute("data-glyph")).toBe(glyph);
   });
@@ -469,7 +477,7 @@ describe("a workspace row", () => {
     const mark = document.querySelector(`.row-issue-title.is-issue-${state}`);
     expect(mark).toHaveAttribute(
       "aria-label",
-      expect.stringContaining(`Issue #128, ${state}`),
+      expect.stringContaining(`Issue #128、${STATE[state]}`),
     );
     expect(mark?.querySelector("svg")?.getAttribute("data-glyph")).toBe(glyph);
   });
@@ -549,17 +557,17 @@ describe("a pull request's unresolved conversations", () => {
     expect(mark).not.toHaveAttribute("data-tooltip-lines");
     expect(prLines()).toEqual([
       { icon: "pullRequest", text: "#7 Rework the picker" },
-      { icon: "conversation", text: "3 unresolved conversations" },
+      { icon: "conversation", text: "未解決の会話 3 件" },
     ]);
     expect(mark).toHaveAttribute(
       "aria-label",
-      "Pull request #7, open: Rework the picker\n3 unresolved conversations",
+      "プルリクエスト #7、オープン: Rework the picker\n未解決の会話 3 件",
     );
   });
 
   it("says one conversation in the singular", () => {
     withConversations(1);
-    expect(JSON.stringify(prLines())).toContain('"1 unresolved conversation"');
+    expect(JSON.stringify(prLines())).toContain('"未解決の会話 1 件"');
   });
 
   it("says it in the row's own tooltip too", () => {
@@ -569,7 +577,7 @@ describe("a pull request's unresolved conversations", () => {
       JSON.parse(row?.getAttribute("data-tooltip-lines") ?? "[]"),
     ).toContainEqual({
       icon: "conversation",
-      text: "2 unresolved conversations",
+      text: "未解決の会話 2 件",
       style: "muted",
     });
   });
@@ -599,7 +607,7 @@ describe("a pull request's unresolved conversations", () => {
     const mark = withConversations(4, 150);
     expect(mark?.querySelector(".row-mark-badge")).not.toBeNull();
     expect(JSON.stringify(prLines())).toContain(
-      '"4 unresolved conversations, 150 more not counted"',
+      '"未解決の会話 4 件、ほか未集計 150 件"',
     );
   });
 
@@ -607,7 +615,7 @@ describe("a pull request's unresolved conversations", () => {
     const mark = withConversations(0, 150);
     expect(mark?.querySelector(".row-mark-badge")).toBeNull();
     expect(JSON.stringify(prLines())).toContain(
-      '"0 unresolved conversations, 150 more not counted"',
+      '"未解決の会話 0 件、ほか未集計 150 件"',
     );
   });
 });
@@ -675,11 +683,11 @@ describe("a pull request's CI", () => {
     expect(badges(mark)).toEqual(["checksFailing"]);
     expect(hover(mark)).toEqual([
       { icon: "pullRequest", text: "#7 Rework the picker" },
-      { icon: "checksFailing", text: "CI: failing (3 of 12 checks)" },
+      { icon: "checksFailing", text: "CI: 失敗（12 件のチェック中 3 件）" },
     ]);
     expect(mark).toHaveAttribute(
       "aria-label",
-      "Pull request #7, open: Rework the picker\nCI: failing (3 of 12 checks)",
+      "プルリクエスト #7、オープン: Rework the picker\nCI: 失敗（12 件のチェック中 3 件）",
     );
   });
 
@@ -693,7 +701,7 @@ describe("a pull request's CI", () => {
     expect(badges(mark)).toEqual(["checksPending"]);
     expect(hover(mark)).toContainEqual({
       icon: "checksPending",
-      text: "CI: pending (4 of 12 checks)",
+      text: "CI: 実行中（12 件のチェック中 4 件）",
     });
   });
 
@@ -707,7 +715,7 @@ describe("a pull request's CI", () => {
     expect(badges(mark)).toEqual([]);
     expect(hover(mark)).toContainEqual({
       icon: "checksPassing",
-      text: "CI: passing (1 check)",
+      text: "CI: 成功（1 件のチェック）",
     });
   });
 
@@ -721,7 +729,7 @@ describe("a pull request's CI", () => {
     expect(badges(mark)).toEqual(["checksFailing"]);
     expect(hover(mark)).toContainEqual({
       icon: "checksFailing",
-      text: "CI: failing",
+      text: "CI: 失敗",
     });
   });
 
@@ -739,8 +747,8 @@ describe("a pull request's CI", () => {
     expect(badges(mark)).toEqual(["conversation", "checksFailing"]);
     expect(hover(mark)).toEqual([
       { icon: "pullRequest", text: "#7 Rework the picker" },
-      { icon: "conversation", text: "2 unresolved conversations" },
-      { icon: "checksFailing", text: "CI: failing (3 of 12 checks)" },
+      { icon: "conversation", text: "未解決の会話 2 件" },
+      { icon: "checksFailing", text: "CI: 失敗（12 件のチェック中 3 件）" },
     ]);
   });
 
@@ -751,7 +759,7 @@ describe("a pull request's CI", () => {
       JSON.parse(row?.getAttribute("data-tooltip-lines") ?? "[]"),
     ).toContainEqual({
       icon: "checksPending",
-      text: "CI: pending (1 of 3 checks)",
+      text: "CI: 実行中（3 件のチェック中 1 件）",
       style: "muted",
     });
   });
@@ -824,13 +832,13 @@ describe("the mark a workspace row starts with", () => {
       text: "/projects/widget",
       style: "muted",
       copy: "/projects/widget",
-      qualifier: "(worktree of /projects/other)",
+      qualifier: "（ワークツリー元: /projects/other）",
       qualifierCopy: "/projects/other",
       qualifierCopyAfter: "/projects/other",
     });
     expect(rowTip().filter((line) => line.icon === "worktree")).toEqual([]);
     expect(button?.getAttribute("aria-label")).toContain(
-      "worktree of /projects/other",
+      "/projects/other のワークツリー",
     );
   });
 
@@ -956,7 +964,9 @@ describe("a workspace row, continued", () => {
       ],
     });
     const close = () =>
-      screen.queryByRole("button", { name: /^Close (the worktree )?widget/u });
+      screen.queryByRole("button", {
+        name: /^(ワークツリー )?widget を閉じる/u,
+      });
 
     it("offers one close, and no second control that means the same thing", () => {
       // The row used to have a close *and* a trash, so whether a worktree
@@ -987,19 +997,19 @@ describe("a workspace row, continued", () => {
 
     /**
      * The button says which of the two closes it is. Closing a worktree
-     * deletes the folder, and a control that says "Close workspace" while
+     * deletes the folder, and a control that says "workspace を閉じる" while
      * deleting a directory is a control that lies once and is never trusted
      * again. The ellipsis is the rest of the promise: a question may follow.
      */
     it("says it is a worktree it is about to close", () => {
       mount(worktree(true));
       const button = screen.getByRole("button", {
-        name: "Close the worktree widget",
+        name: "ワークツリー widget を閉じる",
       });
       // No hover of its own, and the row's tooltip does not describe what
       // the × would do: the button's name says it.
       expect(button).not.toHaveAttribute("data-tooltip");
-      expect(JSON.stringify(rowTip())).not.toContain("Close worktree");
+      expect(JSON.stringify(rowTip())).not.toContain("worktree を閉じる");
     });
 
     it("says only 'close' where nothing is going to be deleted", () => {
@@ -1017,10 +1027,10 @@ describe("a workspace row, continued", () => {
         ],
       ]) {
         mount({ sequence: 1, workspaces });
-        const button = screen.getByRole("button", { name: "Close widget" });
+        const button = screen.getByRole("button", { name: "widget を閉じる" });
         // The × alone says "close", and the row's tooltip adds nothing.
         expect(button).not.toHaveAttribute("data-tooltip");
-        expect(JSON.stringify(rowTip())).not.toContain("Close worktree");
+        expect(JSON.stringify(rowTip())).not.toContain("worktree を閉じる");
         cleanup();
       }
     });
@@ -1052,7 +1062,7 @@ describe("a workspace row, continued", () => {
       });
       expect(close()).not.toHaveAttribute("data-tooltip");
       const lines = rowTip().filter((line) =>
-        line.text.startsWith("Retry close: "),
+        line.text.startsWith("閉じる処理を再試行: "),
       );
       expect(lines).toHaveLength(1);
       expect(lines[0]).toMatchObject({ icon: "statusError", style: "danger" });
@@ -1118,7 +1128,7 @@ describe("a workspace row, continued", () => {
     expect(mark).not.toHaveAttribute("data-tooltip");
     expect(tipFacts()).toContainEqual({
       icon: "statusError",
-      text: "Unavailable: #128 · GitHub has no issue example/widget#128.",
+      text: "使用不可: #128 · GitHub has no issue example/widget#128.",
     });
     // The branch is still said; it is the fact this row is named by.
     expect(screen.getByText("feature/128-tidy")).toBeInTheDocument();
@@ -1478,7 +1488,7 @@ describe("a row's leading columns: the rail's, and the tree grown out of it", ()
 describe("the hovers the Sidebar does not raise", () => {
   it("reads no section action and no status mark back", () => {
     mount(WORKING_ON, { kind: "idle" }, { status: "idle", unread: "idle" });
-    for (const name of ["Assign issue", "Open workspace picker"]) {
+    for (const name of ["Issue をアサイン", "ワークスペースピッカーを開く"]) {
       expect(screen.getByRole("button", { name })).not.toHaveAttribute(
         "data-tooltip",
       );
@@ -1516,7 +1526,7 @@ describe("the hovers the Sidebar does not raise", () => {
       text: "#210 Tidy the picker, at last",
     });
     expect(rowTip()[0]).toEqual({ text: "widget", style: "name" });
-    expect(JSON.stringify(facts)).not.toContain("Close worktree");
+    expect(JSON.stringify(facts)).not.toContain("worktree を閉じる");
     // The repository, then the one path line: the folder written with `~`,
     // and the checkout it is a worktree of on the same line, with `~` too.
     // Each carries its absolute path for the copy button beside it.
@@ -1525,7 +1535,7 @@ describe("the hovers the Sidebar does not raise", () => {
       text: "~/src/widget-tooltips",
       style: "muted",
       copy: "/Users/me/src/widget-tooltips",
-      qualifier: "(worktree of ~/src/widget)",
+      qualifier: "（ワークツリー元: ~/src/widget）",
       qualifierCopy: "/Users/me/src/widget",
       qualifierCopyAfter: "~/src/widget",
     });
@@ -1547,7 +1557,7 @@ describe("the hovers the Sidebar does not raise", () => {
     const spinner = document.querySelector(".row-issue-spinner");
     expect(spinner).not.toBeNull();
     expect(spinner).not.toHaveAttribute("data-tooltip");
-    expect(tipFacts()).toContainEqual({ text: "Reading #7" });
+    expect(tipFacts()).toContainEqual({ text: "#7 を読み込み中" });
   });
 });
 

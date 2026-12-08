@@ -635,7 +635,7 @@ describe("a named failure", () => {
     expect(errorWire(new NamedFailure(wire))).toEqual(wire);
     expect(errorWire(new NamedFailure(wire))).toMatchObject({
       code: "workspace_unavailable",
-      summary: "The workspace is unavailable.",
+      summary: "ワークスペースを使用できません。",
       detail: "the folder is gone",
     });
   });
@@ -659,7 +659,7 @@ describe("a named failure", () => {
 
   it("reads as its title and its detail where it is text", () => {
     expect(failureText(new NamedFailure(wire))).toBe(
-      "The workspace is unavailable. the folder is gone",
+      "ワークスペースを使用できません。the folder is gone",
     );
     expect(
       failureText(
@@ -700,7 +700,7 @@ describe("a refusal the model raises", () => {
       domainRefusal(DomainErrorCode.InvalidProfile, "only as a terminal").wire,
     ).toMatchObject({
       code: "agent_profile_unavailable",
-      summary: "The agent could not start from this profile.",
+      summary: "このプロファイルからエージェントを起動できませんでした。",
       detail: "only as a terminal",
     });
     expect(namedFailureAt("operation_pending").wire).not.toHaveProperty(
@@ -712,7 +712,7 @@ describe("a refusal the model raises", () => {
     const refusal = domainRefusal(DomainErrorCode.TerminalAgentUnmanageable);
     expect(refusal.wire.code).toBe("invalid_intent");
     expect(refusal.wire.detail).toMatch(
-      /^Putting a terminal agent under the orchestrator's management: a terminal \(TUI\) agent is never the orchestrator's — DevHub cannot read what its turns did/u,
+      /^ターミナルのエージェントを Orchestrator の管理下に置くことはできません: ターミナル \(TUI\) のエージェントは Orchestrator の管理下に置けません — DevHub はそのターンの内容を読めない/u,
     );
   });
 
@@ -750,7 +750,7 @@ describe("a failure DevHub did not expect", () => {
   it("is drawn as the app shell's catch-all with its message as the detail", () => {
     expect(errorWire(new Error("boom"))).toMatchObject({
       code: "unexpected_failure",
-      summary: "DevHub could not finish what it was doing.",
+      summary: "DevHub は処理を完了できませんでした。",
       detail: "boom",
     });
   });
@@ -774,7 +774,7 @@ describe("a file that is not there to open", () => {
     const failure = fileNotFound("/work/gone.ts", "It is no longer there.");
     expect(failure.wire).toMatchObject({
       code: "file_not_found",
-      summary: "File not found: /work/gone.ts",
+      summary: "ファイルが見つかりません: /work/gone.ts",
       detail: "It is no longer there.",
       actions: [],
     });
@@ -787,7 +787,7 @@ describe("an Agent's terminal, across the wire", () => {
   const WS = workspaceId("22222222-2222-4222-8222-222222222222");
   const AG = agentId("33333333-3333-4333-8333-333333333333");
 
-  async function withAgent() {
+  async function withAgent(presentation: "tui" | "gui" = "tui") {
     const { scratchModel } = await import("./testWorkspaces.js");
     const model = scratchModel();
     model.addWorkspace(
@@ -801,11 +801,33 @@ describe("an Agent's terminal, across the wire", () => {
       WS,
       AG,
       AgentProfile.create(agentProfileId("codex"), "Codex", "codex", "codex"),
-      "tui",
+      presentation,
     );
     model.selectContext({ kind: "agent", agentId: AG });
     return model;
   }
+
+  it("marks no managed Agent unread unless the person talks with it", async () => {
+    const model = await withAgent("gui");
+    model.selectContext({
+      kind: "workspace",
+      workspaceId: model.snapshot().scratchWorkspaceId,
+    });
+    model.setAgentStatus(AG, "working");
+    model.setAgentStatus(AG, "idle");
+    const unread = (direct: boolean) =>
+      snapshotWire(
+        model.snapshot(),
+        "ready",
+        () => undefined,
+        () => undefined,
+        () => direct,
+      ).workspaces.flatMap((one) => one.agents ?? [])[0]?.unread;
+    expect(unread(false)).toBeDefined();
+    model.setAgentManaged(AG, true);
+    expect(unread(false)).toBeUndefined();
+    expect(unread(true)).toBeDefined();
+  });
 
   it("projects the right area: shown, its share, its Workspace's tab, and what is on screen", async () => {
     const model = await withAgent();

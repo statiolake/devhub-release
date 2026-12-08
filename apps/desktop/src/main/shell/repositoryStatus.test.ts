@@ -225,7 +225,7 @@ describe("what a workspace is about", () => {
 		expect(row?.unavailable).toEqual({
 			number: 128,
 			reason:
-				"DevHub could not get this from GitHub. GitHub has no issue example/widget#128.",
+				"GitHub から取得できませんでした。GitHub has no issue example/widget#128.",
 		});
 		// And the Sidebar's note does *not* repeat it. It used to, so the ordinary
 		// failure was written twice — in red on the row it belongs to, and again
@@ -308,7 +308,7 @@ describe("what a workspace is about", () => {
 		expect(after?.issue?.number).toBe(128);
 		expect(after?.unavailable).toBeUndefined();
 		expect(published.at(-1)?.diagnostic).toBe(
-			"DevHub could not get this from GitHub. GitHub answered 502.",
+			"GitHub から取得できませんでした。GitHub answered 502.",
 		);
 	});
 
@@ -577,7 +577,7 @@ describe("the pull request out from a branch", () => {
 		// Not swallowed: it is at the foot of the Sidebar, where one network
 		// failure is said once.
 		expect(status.diagnostic).toBe(
-			"DevHub could not get this from GitHub. GitHub answered 502.",
+			"GitHub から取得できませんでした。GitHub answered 502.",
 		);
 	});
 

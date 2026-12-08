@@ -102,7 +102,7 @@ function run(
 ): void {
   const running = ctx.get(marked) !== undefined;
   if (running && hasRange) {
-    ctx.error("E147: Cannot do :global recursive with a range");
+    ctx.error("E147: 範囲付きの :global は再帰的には使えません");
     return;
   }
   const last = ctx.get(lastSearch);
@@ -110,7 +110,7 @@ function run(
   let command: string;
   if (args.trim() === "") {
     if (last === undefined) {
-      ctx.error("E35: No previous regular expression");
+      ctx.error("E35: 以前に正規表現がありません");
       return;
     }
     pattern = last.pattern;
@@ -118,13 +118,13 @@ function run(
   } else {
     const parsed = parseGlobal(args);
     if (parsed === undefined) {
-      ctx.error("E146: Regular expressions can't be delimited by letters");
+      ctx.error("E146: 正規表現は文字で区切ることができません");
       return;
     }
     command = parsed.command;
     if (parsed.pattern === "") {
       if (last === undefined) {
-        ctx.error("E35: No previous regular expression");
+        ctx.error("E35: 以前に正規表現がありません");
         return;
       }
       pattern = last.pattern;
@@ -133,7 +133,7 @@ function run(
   const usesLast = last !== undefined && pattern === last.pattern;
   const invalid = regexError(pattern);
   if (invalid !== undefined) {
-    ctx.error(`E383: Invalid search string: ${pattern} (${invalid})`);
+    ctx.error(`E383: 無効な検索文字列です: ${pattern} (${invalid})`);
     return;
   }
   const matchCase =
@@ -215,8 +215,8 @@ function run(
   if (lines.length === 0) {
     ctx.message(
       invert
-        ? `Pattern found in every line: ${pattern}`
-        : `Pattern not found: ${pattern}`,
+        ? `パターンが全ての行で見つかりました: ${pattern}`
+        : `パターンは見つかりませんでした: ${pattern}`,
     );
     return;
   }

@@ -180,7 +180,7 @@ describe("AppController and Claude accounts", () => {
 			machine: "local",
 			profile: "claude",
 		};
-		expect(agent.name).toBe("A new Agent");
+		expect(agent.name).toBe("新しいエージェント");
 
 		accounts.launchEnv(agent, undefined);
 		finish();

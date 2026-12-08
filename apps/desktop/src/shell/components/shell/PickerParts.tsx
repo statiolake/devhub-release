@@ -45,8 +45,10 @@ export function PickerHeader({
         <h2 className="picker-title" id={headingId}>
           {title}
         </h2>
-        {step === undefined ? null : (
-          <span className="picker-step mac-caption">Step {String(step)}</span>
+        {step === undefined || step < 2 ? null : (
+          <span className="picker-step mac-caption">
+            ステップ {String(step)}
+          </span>
         )}
       </div>
       {question === undefined ? null : (

@@ -36,7 +36,7 @@ export function ContextUsage({ usage }: { readonly usage: Usage | undefined }) {
   const percent = contextPercent(usage);
   const words =
     percent !== undefined
-      ? `Context ${percent}% · ${tokens(usage.contextTokens)} of ${tokens(usage.contextWindow!)}`
+      ? `Context ${percent}% · ${tokens(usage.contextTokens)} / ${tokens(usage.contextWindow!)}`
       : `Context ${tokens(usage.contextTokens)}`;
   return (
     <div

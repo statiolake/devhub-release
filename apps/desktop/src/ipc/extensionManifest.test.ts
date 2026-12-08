@@ -30,8 +30,8 @@ function docker(): Record<string, unknown> {
 		name: "docker",
 		title: "Docker",
 		version: "1.2.0",
-		apiVersion: 2,
-		activation: ["page", "command", "startup", "language:rust"],
+		apiVersion: 3,
+		activation: ["startup", "language:rust"],
 		command: {
 			palette: [{ id: "open", title: "Docker: Show Containers" }],
 		},
@@ -169,8 +169,8 @@ describe("validateManifest", () => {
 	});
 
 	it("refuses another API version with the design's sentence", () => {
-		expect(refusals((m) => (m.apiVersion = 1))).toEqual([
-			`apiVersion: "docker" is written for DevHub's extension API 1, and this DevHub has API 2: it needs a release written for API 2`,
+		expect(refusals((m) => (m.apiVersion = 2))).toEqual([
+			`apiVersion: "docker" is written for DevHub's extension API 2, and this DevHub has API 3: it needs a release written for API 3`,
 		]);
 	});
 
@@ -302,22 +302,19 @@ describe("validateManifest", () => {
 			`parts.ui.capabilities: "page" is declared, and the manifest has no page`,
 		],
 		[
-			"a page event with no page",
-			(m) => {
-				delete m.page;
-				m.parts.ui.capabilities.shift();
-			},
-			"activation[0]: the manifest has no page",
+			"a page event, which is implied",
+			(m) => m.activation.unshift("page"),
+			`activation[0]: "page" is implied: every extension starts when its page is opened or one of its commands runs; remove it (activation lists only what starts it earlier: startup, language:<id>)`,
 		],
 		[
-			"a command event with no command",
-			(m) => delete m.command,
-			"activation[1]: the manifest has no command",
+			"a command event, which is implied",
+			(m) => m.activation.push("command"),
+			`activation[2]: "command" is implied: every extension starts when its page is opened or one of its commands runs; remove it`,
 		],
 		[
 			"an unknown event",
 			(m) => m.activation.push("onStartupFinished"),
-			`activation[4]: "onStartupFinished" is not an activation event`,
+			`activation[2]: "onStartupFinished" is not an activation event (startup, language:<id>)`,
 		],
 		[
 			"a lower-case ex command",
@@ -573,6 +570,8 @@ describe("what a manifest means", () => {
 	it("activates the part that handles each event", () => {
 		const sample = parseManifest(readFileSync(SAMPLE, "utf8"));
 		if (!sample.ok) throw new Error("sample");
+		// Implied: the sample lists neither.
+		expect(sample.manifest.activation).not.toContain("page");
 		expect(partsForEvent(sample.manifest, "page")).toEqual(["ui"]);
 		expect(partsForEvent(sample.manifest, "command")).toEqual(["ui"]);
 		expect(partsForEvent(sample.manifest, "language:rust")).toEqual([
@@ -584,6 +583,29 @@ describe("what a manifest means", () => {
 		expect(partsForEvent(manifest, "startup")).toEqual(["ui", "machine"]);
 		// No server takes rust: every part.
 		expect(partsForEvent(manifest, "language:rust")).toEqual(["ui", "machine"]);
+	});
+
+	it("takes a manifest with no activation: it starts when it is used, and not before", () => {
+		const draft = docker();
+		delete draft.activation;
+		const manifest = valid(draft);
+		expect(manifest.activation).toEqual([]);
+		expect(partsForEvent(manifest, "page")).toEqual(["ui"]);
+		expect(partsForEvent(manifest, "command")).toEqual(["ui"]);
+		expect(partsForEvent(manifest, "startup")).toEqual([]);
+		expect(partsForEvent(manifest, "language:rust")).toEqual([]);
+		// No page, no command: neither event starts anything.
+		const bare = valid({
+			...draft,
+			page: undefined,
+			command: undefined,
+			parts: {
+				machine: { main: "dist/machine.js", capabilities: [] },
+			},
+			secrets: [],
+		});
+		expect(partsForEvent(bare, "page")).toEqual([]);
+		expect(partsForEvent(bare, "command")).toEqual([]);
 	});
 });
 
@@ -722,45 +744,34 @@ describe("the API as messages", () => {
 	});
 });
 
-describe("file kinds and when", () => {
-	const kinds = {
-		openapi: {
-			glob: ["**/*.yaml", "**/*.json"],
-			keys: ["openapi", "swagger"],
-		},
-		dockerfile: { glob: ["**/Dockerfile"] },
-	};
+describe("no when on the extension side", () => {
+	const NO_WHEN =
+		'is not a manifest\'s any more: whether a page is shown is the person\'s setting ([extensions."owner/repo"] page = "always" | "on_demand"), and a palette entry is listed wherever the extension runs; remove it';
 
-	it("takes files, and a when on the page and on a palette entry", () => {
-		const manifest = valid({
-			...docker(),
-			files: kinds,
-			page: {
-				title: "Docker",
-				icon: "container",
-				when: { workspaceHas: "dockerfile" },
-			},
-			command: {
-				palette: [
-					{
-						id: "open",
-						title: "Docker: Show Containers",
-						when: { workspaceHas: "openapi" },
-					},
-				],
-			},
-		});
-		expect(manifest.files).toEqual(kinds);
-		expect(manifest.page?.when).toEqual({ workspaceHas: "dockerfile" });
-		expect(manifest.command?.palette[0]?.when).toEqual({
-			workspaceHas: "openapi",
-		});
+	it("refuses files, a page's when and a palette entry's when, naming the fix", () => {
+		expect(
+			refusals((m) => {
+				m.files = { dockerfile: { glob: ["**/Dockerfile"] } };
+				m.page.when = { workspaceHas: "dockerfile" };
+				m.command.palette[0].when = { workspaceHas: "dockerfile" };
+			}),
+		).toEqual([
+			`files: ${NO_WHEN}`,
+			`page.when: ${NO_WHEN}`,
+			`command.palette[0].when: ${NO_WHEN}`,
+		]);
 	});
 
-	it("has no kinds and no when when the manifest names none", () => {
+	it("shows a page and lists a palette entry with no condition", () => {
 		const manifest = valid(docker());
-		expect(manifest.files).toEqual({});
-		expect(manifest.page?.when).toBeUndefined();
+		expect(manifest.page).toEqual({
+			title: "Docker",
+			icon: "container",
+			placement: "side",
+		});
+		expect(manifest.command?.palette).toEqual([
+			{ id: "open", title: "Docker: Show Containers" },
+		]);
 	});
 
 	it("takes command.task entries beside the palette's, in their order", () => {
@@ -814,49 +825,5 @@ describe("file kinds and when", () => {
 				m.command.task = { id: "a" };
 			}),
 		).toEqual(["command.task: must be a list of { id, title, key?, when? }"]);
-	});
-
-	it("refuses a when naming a kind not declared, or another predicate", () => {
-		expect(
-			refusals((m) => {
-				m.page.when = { workspaceHas: "openapi" };
-			}),
-		).toEqual([
-			'page.when.workspaceHas: names the file kind "openapi", and files declares no such kind',
-		]);
-		expect(
-			refusals((m) => {
-				m.files = kinds;
-				m.command.palette[0].when = { activeFile: "openapi" };
-			}),
-		).toEqual([
-			"command.palette[0].when.activeFile: is not a key here (workspaceHas)",
-			"command.palette[0].when.workspaceHas: must be a non-empty string",
-		]);
-	});
-
-	it("refuses a kind's bad globs and keys, and says them once", () => {
-		expect(
-			refusals((m) => {
-				m.files = {
-					"1bad": { glob: ["*.x"] },
-					abs: { glob: ["/etc/*.yaml", "../x/*.json"] },
-					none: { glob: [] },
-					keyed: { glob: ["*.yaml"], keys: ["open api", "a:b"] },
-					stray: { glob: ["*.yaml"], regex: "^openapi" },
-				};
-				m.page.when = { workspaceHas: "none" };
-			}),
-		).toEqual([
-			"files.1bad: must be named by an id",
-			"files.abs.glob[0]: must be relative to the Workspace's folder, without `..`",
-			"files.abs.glob[1]: must be relative to the Workspace's folder, without `..`",
-			"files.abs.glob: must name at least one glob",
-			"files.none.glob: must name at least one glob",
-			"files.keyed.keys[0]: must be a plain key: no spaces, quotes, `:` or brackets",
-			"files.keyed.keys[1]: must be a plain key: no spaces, quotes, `:` or brackets",
-			"files.keyed.keys: must name at least one key, or be left out",
-			"files.stray.regex: is not a key here (glob, keys)",
-		]);
 	});
 });

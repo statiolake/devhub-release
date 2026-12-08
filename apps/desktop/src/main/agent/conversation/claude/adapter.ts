@@ -33,14 +33,16 @@
  * and it enters the transcript when the CLI echoes it back
  * (`--replay-user-messages`): that is when the CLI took it, which puts it in
  * its true place among the CLI's own lines, and it is when the turn starts.
- * An echo is matched to the first message DevHub sent with the same text;
- * the words written before it that the CLI has not taken are passed over
+ * An echo carries the UUID DevHub supplied on its input line. For older
+ * journals without input UUIDs, a replay takes the first waiting prompt.
+ * The words written before it that the CLI has not taken are passed over
  * (`passOver`). A turn's end answers what it took in (`answer`). A
  * user message DevHub did not send (`[Request interrupted by user]`, the text
  * of a command's output) is shown as a notice — it is the CLI speaking, not
  * the person.
  */
 
+import { randomUUID } from "node:crypto";
 import { foldWorkflow, isWorkflowEvent } from "./workflow.js";
 import {
 	answerTo,
@@ -73,7 +75,6 @@ import {
 	type SendingMessage,
 	type ForegroundTask,
 	type RunningTask,
-	type UserOrigin,
 	type SentOrigin,
 	type SubagentInfo,
 	type ToolEntry,
@@ -311,12 +312,12 @@ const TUI_ONLY = new Set(["login", "logout"]);
 
 /** The values `--permission-mode` takes, and the one the CLI reports when none was given. */
 const MODES: Setting["choices"] = [
-	{ id: "default", label: "Default" },
-	{ id: "acceptEdits", label: "Accept edits" },
-	{ id: "plan", label: "Plan" },
-	{ id: "auto", label: "Auto" },
-	{ id: "dontAsk", label: "Don't ask" },
-	{ id: "bypassPermissions", label: "Bypass permissions" },
+	{ id: "default", label: "既定" },
+	{ id: "acceptEdits", label: "編集を承認" },
+	{ id: "plan", label: "プラン" },
+	{ id: "auto", label: "自動" },
+	{ id: "dontAsk", label: "確認しない" },
+	{ id: "bypassPermissions", label: "権限確認を省略" },
 ];
 
 const EFFORT_COMMAND = /^\/effort\s+(\S+)\s*$/u;
@@ -391,19 +392,19 @@ const NO_USAGE: Usage = {
 
 const ALLOW_ONCE: RequestChoice = {
 	id: "allow",
-	label: "Allow once",
+	label: "今回だけ許可",
 	tone: "allow",
 	takesText: false,
 };
 const DENY: RequestChoice = {
 	id: "deny",
-	label: "Deny",
+	label: "拒否",
 	tone: "deny",
 	takesText: true,
 };
 const DECLINE: RequestChoice = {
 	id: "deny",
-	label: "Decline",
+	label: "拒否",
 	tone: "deny",
 	takesText: true,
 };
@@ -470,6 +471,7 @@ interface Permission {
 
 /** A user message DevHub wrote, waiting for the end of the turn that answers it. */
 interface Unanswered {
+	readonly uuid: string | undefined;
 	readonly message: SendingMessage;
 	/** The CLI echoed it into the conversation: drawn as an entry, no longer sending. */
 	taken: boolean;
@@ -880,6 +882,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 					)
 						this.cli.nextUp = id;
 					this.cli.unanswered.push({
+						uuid: sent.uuid,
 						message: {
 							id,
 							text: sent.text,
@@ -1026,7 +1029,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		console.warn(`[devhub] ${cli}: ${what}`);
 		this.notice(
 			"error",
-			`DevHub's account of the messages it wrote to ${cli} broke: ${what}`,
+			`${cli} に書き込んだメッセージの DevHub 側の記録が壊れました: ${what}`,
 			undefined,
 		);
 	}
@@ -2062,7 +2065,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				if (line.compactFailure !== undefined) {
 					this.notice(
 						"error",
-						`Compacting the conversation failed: ${line.compactFailure}`,
+						`会話の Compact に失敗しました: ${line.compactFailure}`,
 						undefined,
 					);
 				}
@@ -2077,6 +2080,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 						type: "user",
 						parent: null,
 						uuid: undefined,
+						replay: false,
 						content: line.blocks,
 						toolResult: NO_TOOL_RESULT,
 					},
@@ -2138,7 +2142,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			}
 			return this.notice(
 				"error",
-				`${subtype} was refused: ${line.outcome.error}`,
+				`${subtype} は拒否されました: ${line.outcome.error}`,
 				undefined,
 			);
 		}
@@ -2195,7 +2199,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				) {
 					return this.notice(
 						"info",
-						"Nothing was moved to the background: the call had already returned.",
+						"バックグラウンドに移したものはありません: 呼び出しはすでに戻っていました。",
 						undefined,
 					);
 				}
@@ -2511,7 +2515,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				"error",
 				creditRefusal(line.error, said)
 					? CREDIT_EXHAUSTED_NOTICE
-					: `The API refused the request: ${line.error}`,
+					: `API がリクエストを拒否しました: ${line.error}`,
 				undefined,
 			);
 		}
@@ -2734,13 +2738,28 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			throw new TranscriptInvariantError(
 				`message user:${line.uuid} was printed again, live: it is in the conversation already`,
 			);
+		const texts: string[] = [];
+		const images: ImageRef[] = [];
+		let taken: Unanswered | undefined;
+		if (when === "live" && parent === null) {
+			taken = this.matchUser(line);
+			if (line.replay && taken === undefined) {
+				this.notice(
+					"warning",
+					"DevHub could not match a Claude user-message echo to a sent message.",
+					line.uuid === undefined ? undefined : { uuid: line.uuid },
+				);
+				return;
+			}
+		}
 		const before = this.lastUuid;
 		// A message that only tells of tasks ending is the CLI's, not a
 		// message of the conversation's own: no place for a resume to cut.
-		if (line.content.some((block) => block.kind !== "task_notification"))
+		if (
+			taken !== undefined ||
+			line.content.some((block) => block.kind !== "task_notification")
+		)
 			this.placed(line.uuid, parent);
-		const texts: string[] = [];
-		const images: ImageRef[] = [];
 		line.content.forEach((block, position) => {
 			switch (block.kind) {
 				case "text":
@@ -2756,6 +2775,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 						when,
 						parent,
 						block.ran === true,
+						taken,
 					);
 				case "command_output":
 					return this.takeCommandOutput(line.uuid, block, parent);
@@ -2786,21 +2806,20 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		});
 		// A subagent's first user message is the prompt it was given, which the
 		// Task call that started it already carries (`spawns.prompt`).
-		if ((texts.length === 0 && images.length === 0) || parent !== null) return;
-		const text = texts.join("\n");
+		if (
+			parent !== null ||
+			taken?.taken ||
+			(texts.length === 0 && images.length === 0 && taken === undefined)
+		)
+			return;
 		// Live, a message is whoever DevHub wrote it for, and one DevHub did not
 		// write is not from the person: only DevHub writes to the CLI. A message
-		// of the past is the person's: nothing DevHub wrote this time is waiting
-		// to be matched with it, and the session file does not say who.
-		let origin: UserOrigin = "person";
-		let taken: Unanswered | undefined;
-		if (when === "live") {
-			taken = this.cli.unanswered.find(
-				(each) => !each.taken && each.message.text === text,
-			);
-			// Marked taken only once its entry is in the transcript (below).
-			origin = taken === undefined ? "other" : taken.message.origin;
-		}
+		// of the past is whom DevHub wrote it for, by the uuid it gave it
+		// (`originUuid`), which the session file keeps; else the person's:
+		// nothing DevHub wrote this time is waiting to be matched with it.
+		const origin =
+			taken?.message.origin ??
+			(when === "live" ? "other" : (uuidOrigin(line.uuid) ?? "person"));
 		const send = taken?.message.id;
 		this.users += 1;
 		const id = entryId(`user:${line.uuid ?? `#${this.users}`}`);
@@ -2811,8 +2830,9 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				kind: "user",
 				id,
 				parent: null,
-				text,
-				images,
+				text: taken?.message.text ?? texts.join("\n"),
+				images:
+					images.length === 0 ? (taken?.message.images ?? images) : images,
 				origin,
 				rewindable: line.uuid !== undefined,
 				...(send === undefined ? {} : { send }),
@@ -2828,6 +2848,37 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			this.emitSending();
 			this.liveTurn();
 		}
+	}
+
+	private matchUser(
+		line: Extract<ClaudeLine, { type: "user" }>,
+	): Unanswered | undefined {
+		const waiting = this.cli.unanswered.filter((each) => !each.taken);
+		const identified =
+			line.uuid === undefined
+				? undefined
+				: waiting.find((each) => each.uuid === line.uuid);
+		if (identified !== undefined) return identified;
+		const texts = line.content.flatMap((block) =>
+			block.kind === "text" ? [block.text] : [],
+		);
+		// Older streams also printed unmarked user messages. Their text is
+		// the only way to distinguish a sent prompt from a CLI-generated one.
+		if (!line.replay) {
+			if (
+				texts.length === 0 &&
+				!line.content.some((block) => block.kind === "image")
+			)
+				return undefined;
+			const text = texts.join("\n");
+			return waiting.find((each) => each.message.text === text);
+		}
+		// Only old input logs lack UUIDs. A slash command may run separately
+		// without an echo, so it must not take the place of a queued prompt.
+		const command = line.content.find((block) => block.kind === "command");
+		const name = invocation(command?.line ?? texts.join("\n"));
+		const next = waiting.find((each) => invocation(each.message.text) === name);
+		return next?.uuid === undefined ? next : undefined;
 	}
 
 	/**
@@ -2880,6 +2931,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		when: "live" | "history",
 		parent: EntryId | null,
 		ran: boolean,
+		identified: Unanswered | undefined,
 	): void {
 		if (parent !== null) return;
 		let automatic = false;
@@ -2895,9 +2947,9 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			const waiting = this.cli.unanswered.filter(
 				(each) => !each.taken && invocation(each.message.text) !== undefined,
 			);
-			const taken = waiting.find(
-				(each) => invocation(each.message.text) === name,
-			);
+			const taken =
+				identified ??
+				waiting.find((each) => invocation(each.message.text) === name);
 			if (taken !== undefined) {
 				send = taken.message.id;
 				automatic = taken.message.origin === "auto-compact";
@@ -2973,7 +3025,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		if (block.signal === undefined) {
 			return this.notice(
 				"info",
-				`From ${block.from}: ${block.text}`,
+				`${block.from} から: ${block.text}`,
 				undefined,
 			);
 		}
@@ -3371,7 +3423,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			if (line.subtype !== "task_notification") return;
 			return this.notice(
 				"info",
-				`Background task ${line.status ?? "ended"}: ${line.text ?? ""}`,
+				`バックグラウンドタスク ${line.status ?? "ended"}: ${line.text ?? ""}`,
 				line.raw,
 			);
 		}
@@ -3476,6 +3528,45 @@ function invocation(text: string): string | undefined {
 }
 
 /**
+ * The first group of the uuid DevHub gives a user message it writes: this
+ * tag, then the code of whom it wrote it for (`ORIGIN_CODES`); the rest is
+ * random. The CLI keeps a message's uuid in its session file but not
+ * `ORIGIN_KEY`, so a resumed session's past says by it who each message of
+ * DevHub's was for — as Codex's `devhub-<origin>-N` ids do — and the main
+ * leader's pane hides the reports there too (statiolake/project-items#169).
+ */
+const ORIGIN_UUID_TAG = "d5b0e7";
+
+/** Each origin's code in `ORIGIN_UUID_TAG`'s group: fixed, whatever the order of `SENT_ORIGINS`. */
+const ORIGIN_CODES: Readonly<Record<SentOrigin, string>> = {
+	person: "01",
+	injection: "02",
+	command: "03",
+	review: "04",
+	extension: "05",
+	orchestrator: "06",
+	event: "07",
+	"fork-summary": "08",
+	"browser-comments": "09",
+	"after-limit": "0a",
+	"auto-compact": "0b",
+};
+
+/** A uuid for a user message DevHub writes for `origin` (`ORIGIN_UUID_TAG`). */
+export function originUuid(origin: SentOrigin): string {
+	return `${ORIGIN_UUID_TAG}${ORIGIN_CODES[origin]}${randomUUID().slice(8)}`;
+}
+
+/** Whom DevHub wrote the message with `uuid` for, when DevHub gave it (`originUuid`). */
+export function uuidOrigin(uuid: string | undefined): SentOrigin | undefined {
+	if (uuid === undefined || !uuid.startsWith(ORIGIN_UUID_TAG)) return undefined;
+	const code = uuid.slice(ORIGIN_UUID_TAG.length, ORIGIN_UUID_TAG.length + 2);
+	return (Object.keys(ORIGIN_CODES) as SentOrigin[]).find(
+		(origin) => ORIGIN_CODES[origin] === code,
+	);
+}
+
+/**
  * A user message for stdin. One written while a turn runs is queued for that
  * turn's next step (`priority: "next"`, which the CLI also assumes when none
  * is given): the running turn takes it in between tool calls instead of it
@@ -3489,6 +3580,7 @@ function userLine(
 ): string {
 	return JSON.stringify({
 		type: "user",
+		uuid: originUuid(origin),
 		message: {
 			role: "user",
 			// Plain words stay a string, as the CLI's own messages are; with

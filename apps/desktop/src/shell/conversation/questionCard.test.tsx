@@ -67,7 +67,7 @@ function asked(questions: readonly Question[]) {
 }
 
 function preview(): HTMLElement {
-  return screen.getByRole("region", { name: /^Preview: / });
+  return screen.getByRole("region", { name: /^プレビュー: / });
 }
 
 describe("a question whose options carry previews", () => {
@@ -78,7 +78,7 @@ describe("a question whose options carry previews", () => {
     const [options, box] = [...body.children];
     expect(options).toHaveClass("conversation-question-options");
     expect(box).toBe(preview());
-    expect(preview()).toHaveAccessibleName("Preview: Sidebar");
+    expect(preview()).toHaveAccessibleName("プレビュー: Sidebar");
     expect(preview()).toHaveClass("conversation-question-preview");
     // Every line is there with its spaces, the indented one included.
     const text = preview().textContent!.replaceAll(" ", " ");
@@ -89,15 +89,15 @@ describe("a question whose options carry previews", () => {
     draw(asked([LAYOUT]));
     const tabs = screen.getByRole("radio", { name: /Tabs/ });
     fireEvent.mouseEnter(tabs.closest("label")!);
-    expect(preview()).toHaveAccessibleName("Preview: Tabs");
+    expect(preview()).toHaveAccessibleName("プレビュー: Tabs");
     expect(preview().querySelector("code")).toHaveTextContent(
       'const tabs = ["a", "b"];',
     );
     fireEvent.mouseLeave(tabs.closest("label")!);
-    expect(preview()).toHaveAccessibleName("Preview: Sidebar");
+    expect(preview()).toHaveAccessibleName("プレビュー: Sidebar");
     fireEvent.focus(screen.getByRole("radio", { name: /Neither/ }));
-    expect(preview()).toHaveAccessibleName("Preview: Neither");
-    expect(preview()).toHaveTextContent("No preview");
+    expect(preview()).toHaveAccessibleName("プレビュー: Neither");
+    expect(preview()).toHaveTextContent("プレビューなし");
   });
 
   it("stays on the option picked once the pointer and the keyboard have left", () => {
@@ -105,7 +105,7 @@ describe("a question whose options carry previews", () => {
     const tabs = screen.getByRole("radio", { name: /Tabs/ });
     fireEvent.click(tabs);
     fireEvent.blur(tabs);
-    expect(preview()).toHaveAccessibleName("Preview: Tabs");
+    expect(preview()).toHaveAccessibleName("プレビュー: Tabs");
   });
 
   it("draws no preview for a multi-select question, as the CLI does not", () => {
@@ -113,7 +113,7 @@ describe("a question whose options carry previews", () => {
     expect(
       document.querySelector(".conversation-question-body"),
     ).not.toHaveAttribute("data-previewed");
-    expect(screen.queryByRole("region", { name: /^Preview: / })).toBeNull();
+    expect(screen.queryByRole("region", { name: /^プレビュー: / })).toBeNull();
   });
 
   it("draws no preview box for a question none of whose options has one", () => {
@@ -128,7 +128,7 @@ describe("a question whose options carry previews", () => {
         },
       ]),
     );
-    expect(screen.queryByRole("region", { name: /^Preview: / })).toBeNull();
+    expect(screen.queryByRole("region", { name: /^プレビュー: / })).toBeNull();
   });
 
   it("draws its options as list rows, the picked ones checked, as a picker's selection", () => {
@@ -169,8 +169,8 @@ describe("a question whose options carry previews", () => {
 
   it("numbers questions when there are several, and not when there is one", () => {
     draw(asked([LAYOUT, { ...LAYOUT, id: "Again?" }]));
-    expect(screen.getByText("1 of 2")).toBeInTheDocument();
-    expect(screen.getByText("2 of 2")).toBeInTheDocument();
+    expect(screen.getByText("1 / 2")).toBeInTheDocument();
+    expect(screen.getByText("2 / 2")).toBeInTheDocument();
     cleanup();
     draw(asked([LAYOUT]));
     expect(screen.queryByText(/of 1$/)).toBeNull();
@@ -178,7 +178,7 @@ describe("a question whose options carry previews", () => {
 
   it("draws Other as a row of its own, checked once something is written", () => {
     draw(asked([LAYOUT]));
-    const field = screen.getByRole("textbox", { name: "Layout: other" });
+    const field = screen.getByRole("textbox", { name: "Layout: その他" });
     const row = field.closest(".conversation-question-other-row")!;
     expect(row).not.toHaveAttribute("data-filled");
     fireEvent.change(field, { target: { value: "Grid" } });
@@ -190,10 +190,10 @@ describe("a question whose options carry previews", () => {
 
   it("answers with what was written in Other", async () => {
     const { actions } = draw(asked([LAYOUT]));
-    fireEvent.change(screen.getByRole("textbox", { name: "Layout: other" }), {
+    fireEvent.change(screen.getByRole("textbox", { name: "Layout: その他" }), {
       target: { value: "Grid" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+    fireEvent.click(screen.getByRole("button", { name: "回答を送信" }));
     await waitFor(() =>
       expect(actions.answer).toHaveBeenCalledWith("q1", {
         kind: "answers",
@@ -205,7 +205,7 @@ describe("a question whose options carry previews", () => {
   it("makes Other and the options one choice when only one answer is taken", async () => {
     const { actions } = draw(asked([LAYOUT]));
     const tabs = screen.getByRole("radio", { name: /Tabs/ });
-    const field = screen.getByRole("textbox", { name: "Layout: other" });
+    const field = screen.getByRole("textbox", { name: "Layout: その他" });
     const row = field.closest(".conversation-question-other-row")!;
     fireEvent.click(tabs);
     fireEvent.change(field, { target: { value: "Grid" } });
@@ -217,7 +217,7 @@ describe("a question whose options carry previews", () => {
     expect(tabs).toBeChecked();
     expect(row).not.toHaveAttribute("data-filled");
     expect(field).toHaveValue("Grid");
-    fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+    fireEvent.click(screen.getByRole("button", { name: "回答を送信" }));
     await waitFor(() =>
       expect(actions.answer).toHaveBeenCalledWith("q1", {
         kind: "answers",
@@ -233,7 +233,7 @@ describe("a question whose options carry previews", () => {
   it("still answers with the option picked", async () => {
     const { actions } = draw(asked([LAYOUT]));
     fireEvent.click(screen.getByRole("radio", { name: /Tabs/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+    fireEvent.click(screen.getByRole("button", { name: "回答を送信" }));
     await waitFor(() =>
       expect(actions.answer).toHaveBeenCalledWith("q1", {
         kind: "answers",
@@ -296,22 +296,22 @@ describe("the person's answer", () => {
     expect(within(database!).getByRole("listitem")).toHaveTextContent(
       "Postgres",
     );
-    expect(database).toHaveTextContent("Note: the one we run already");
+    expect(database).toHaveTextContent("メモ: the one we run already");
     expect(
       within(features!)
         .getAllByRole("listitem")
         .map((item) => item.textContent),
     ).toEqual(["Auth", "Search", "and CSV export"]);
-    expect(token).toHaveTextContent("Hidden");
+    expect(token).toHaveTextContent("非表示");
   });
 
   it("copies as each question and its answer", async () => {
     const { actions } = draw(transcriptOf([put(ANSWER)]));
-    fireEvent.click(screen.getByRole("button", { name: "Copy reply" }));
+    fireEvent.click(screen.getByRole("button", { name: "返信をコピー" }));
     await waitFor(() =>
       expect(actions.writeClipboard).toHaveBeenCalledWith(
         [
-          "Database: Which database?\nPostgres\nNote: the one we run already",
+          "Database: Which database?\nPostgres\nメモ: the one we run already",
           "Features: Which features?\nAuth\nSearch\nand CSV export",
           "Token: Your token?\n(hidden)",
         ].join("\n\n"),
@@ -365,7 +365,7 @@ describe("a claude -p question with multi-line box-drawing previews, from asked 
     fireEvent.mouseEnter(
       within(layout!).getByRole("radio", { name: /タブ/ }).closest("label")!,
     );
-    expect(preview()).toHaveAccessibleName("Preview: タブ");
+    expect(preview()).toHaveAccessibleName("プレビュー: タブ");
     expect(linesOf(preview())).toBe(LAYOUT_ASKED!.options[1]!.preview);
   });
 
@@ -411,14 +411,14 @@ describe("a claude -p question with multi-line box-drawing previews, from asked 
     );
     expect(labels(layout!, "[data-picked]")).toEqual(["タブ"]);
     const shown = within(layout!).getByRole("region");
-    expect(shown).toHaveAccessibleName("Preview: タブ");
+    expect(shown).toHaveAccessibleName("プレビュー: タブ");
     expect(linesOf(shown)).toBe(LAYOUT_ASKED!.options[1]!.preview);
     // Pointing at another option shows its preview, as on the card.
     fireEvent.mouseEnter(
       [...layout!.querySelectorAll(".conversation-question-option")][0]!,
     );
     expect(within(layout!).getByRole("region")).toHaveAccessibleName(
-      `Preview: ${LAYOUT_ASKED!.options[0]!.label}`,
+      `プレビュー: ${LAYOUT_ASKED!.options[0]!.label}`,
     );
     expect(saving).toHaveTextContent(SAVING_ASKED!.question);
     expect(labels(saving!, "[data-picked]")).toEqual(["自動"]);

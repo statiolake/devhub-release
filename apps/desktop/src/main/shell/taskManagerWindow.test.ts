@@ -244,7 +244,7 @@ describe("what a row can do", () => {
 		await expect(call(TASK_MANAGER_CHANNELS.kill, 122)).resolves.toBe(true);
 		expect(showMessageBox).toHaveBeenCalledTimes(1);
 		expect(showMessageBox.mock.calls[0]![1].message).toBe(
-			"End “rust-analyzer”?",
+			"「rust-analyzer」を終了しますか？",
 		);
 		expect(host.signal).toHaveBeenCalledWith(122);
 	});

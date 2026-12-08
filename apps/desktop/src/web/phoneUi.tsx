@@ -203,7 +203,7 @@ function MenuSheet({
           className="web-menu-cancel"
           onClick={() => choose(undefined)}
         >
-          Cancel
+          キャンセル
         </button>
       </div>
     </div>
@@ -277,7 +277,7 @@ function ConfirmSheet({
         <h2>{title}</h2>
         <p className="web-confirm-detail">{detail}</p>
         <p className="web-confirm-note">
-          Files are opened in DevHub's Editor, which is on the desktop.
+          ファイルはデスクトップにある DevHub のエディタで開きます。
         </p>
         <div className="web-confirm-actions">
           <button
@@ -285,7 +285,7 @@ function ConfirmSheet({
             className="web-button"
             onClick={() => answer(false)}
           >
-            Cancel
+            キャンセル
           </button>
           <button
             type="button"
@@ -293,7 +293,7 @@ function ConfirmSheet({
             data-tone="accent"
             onClick={() => answer(true)}
           >
-            Open on the desktop
+            デスクトップで開く
           </button>
         </div>
       </div>

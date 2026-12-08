@@ -821,14 +821,7 @@ export class AgentConversation {
 				this.#restored() &&
 				this.#transcript.pending.length === 0
 			) {
-				await this.#write(
-					this.#adapter.encode({
-						kind: "send",
-						text,
-						images,
-						origin: "person",
-					}),
-				);
+				await this.#writePersonMessage(text, images);
 				return;
 			}
 			await this.#hold([
@@ -1278,14 +1271,7 @@ export class AgentConversation {
 		this.#writingHeld = id;
 		try {
 			await this.#keepHeld(this.#transcript.pending);
-			await this.#write(
-				this.#adapter.encode({
-					kind: "send",
-					text,
-					images,
-					origin: "person",
-				}),
-			);
+			await this.#writePersonMessage(text, images);
 		} catch (error: unknown) {
 			this.#writingHeld = undefined;
 			if (!(error instanceof HostLinkFailure)) throw error;
@@ -1298,6 +1284,15 @@ export class AgentConversation {
 		}
 		this.#writingHeld = undefined;
 		await this.#hold(this.#transcript.pending.filter((each) => each.id !== id));
+	}
+
+	#writePersonMessage(
+		text: string,
+		images: readonly ImageRef[],
+	): Promise<void> {
+		return this.#write(
+			this.#adapter.encode({ kind: "send", text, images, origin: "person" }),
+		);
 	}
 
 	/**

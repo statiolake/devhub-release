@@ -3,7 +3,8 @@
 # needs WebContentsViews, their debugger and a display): the attacks on
 # DevHub's own UI refused through both roads, a hidden tab driven, the
 # on/off switch, take-over, incognito, and Playwright over the CDP endpoint.
-# Under xvfb-run on Linux when there is no display.
+# On an Xvfb display of its own on Linux when there is none
+# (scripts/with-xvfb.sh).
 set -euo pipefail
 
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -30,6 +31,6 @@ args=()
 [ "$(id -u)" = 0 ] && args+=(--no-sandbox)
 run=("$ELECTRON" ${args[@]+"${args[@]}"} "$TEST_DIR/browser-under-electron.mjs")
 if [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ]; then
-	run=(xvfb-run -a -s "-screen 0 1280x1024x24" "${run[@]}")
+	run=("$APP_DIR/../../scripts/with-xvfb.sh" "${run[@]}")
 fi
 "${run[@]}"

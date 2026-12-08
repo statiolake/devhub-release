@@ -126,7 +126,7 @@ describe("a path in the Agent's prose", () => {
           }),
         ),
     );
-    const gone = new Error("File not found: /work/app/src/a.ts");
+    const gone = new Error("ファイルが見つかりません: /work/app/src/a.ts");
     const openFile = vi
       .fn()
       .mockRejectedValueOnce(gone)
@@ -180,7 +180,7 @@ describe("a path in the Agent's prose", () => {
     expect(gone).toHaveClass("conversation-path-missing");
     expect(gone).toHaveAttribute(
       "title",
-      `No such file: notes/gone.md (looked for under ${CWD})`,
+      `ファイルがない: notes/gone.md（${CWD} 以下を検索）`,
     );
     fireEvent.click(gone);
     await answered();
@@ -357,6 +357,8 @@ describe("a path in a tool call", () => {
       line: 7,
       column: 1,
     });
-    expect(screen.getAllByTitle(/in the editor$/u).length).toBeGreaterThan(0);
+    expect(screen.getAllByTitle(/をエディタで開く$/u).length).toBeGreaterThan(
+      0,
+    );
   });
 });

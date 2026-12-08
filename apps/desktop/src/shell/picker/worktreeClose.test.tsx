@@ -69,9 +69,9 @@ describe("closing a worktree with something in it to lose", () => {
   it("offers three answers, with the safe one first", () => {
     mount(true);
     expect(rows()).toEqual([
-      "Cancel",
-      "Just close the workspace",
-      "Delete the worktree",
+      "キャンセル",
+      "ワークスペースを閉じるだけ",
+      "ワークツリーを削除",
     ]);
     // First is what the picker starts on, and therefore what Return takes.
     expect(screen.getAllByRole("option")[0]).toHaveAttribute(
@@ -104,7 +104,7 @@ describe("closing a worktree with something in it to lose", () => {
    */
   it("reports the second answer, and never dispatches a close itself", () => {
     const { dispatch, answerWorktreeClose, onDismiss } = mount(true);
-    fireEvent.click(screen.getByText("Just close the workspace"));
+    fireEvent.click(screen.getByText("ワークスペースを閉じるだけ"));
     expect(answerWorktreeClose).toHaveBeenCalledWith(WORKSPACE_ID, "close");
     expect(dispatch).not.toHaveBeenCalled();
     expect(onDismiss).toHaveBeenCalled();
@@ -112,7 +112,7 @@ describe("closing a worktree with something in it to lose", () => {
 
   it("reports the third answer, and never decides --force itself", () => {
     const { dispatch, answerWorktreeClose, onDismiss } = mount(true);
-    fireEvent.click(screen.getByText("Delete the worktree"));
+    fireEvent.click(screen.getByText("ワークツリーを削除"));
     expect(answerWorktreeClose).toHaveBeenCalledWith(WORKSPACE_ID, "delete");
     expect(dispatch).not.toHaveBeenCalled();
     expect(onDismiss).toHaveBeenCalled();
@@ -125,12 +125,12 @@ describe("closing a worktree with something in it to lose", () => {
   it("says which of the two it is when it could not read the tree", () => {
     mount(undefined);
     expect(
-      screen.getByText(/could not tell whether there is anything uncommitted/u),
+      screen.getByText(/未コミットの変更があるかどうか確認できませんでした/u),
     ).toBeInTheDocument();
     cleanup();
     mount(true);
     expect(
-      screen.getByText(/is a worktree with uncommitted changes in it/u),
+      screen.getByText(/は未コミットの変更があるワークツリーです/u),
     ).toBeInTheDocument();
   });
 
@@ -139,11 +139,11 @@ describe("closing a worktree with something in it to lose", () => {
     // Two worktrees of one repository differ by one word in a sidebar and by
     // their whole path on disk, and the path is what can actually be checked.
     expect(
-      screen.getByText("Keep /projects/widget_fix on disk."),
+      screen.getByText("/projects/widget_fix をディスクに残す。"),
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Remove /projects/widget_fix and everything uncommitted on feature/128-tidy.",
+        "/projects/widget_fix と feature/128-tidy の未コミットの変更をすべて削除。",
       ),
     ).toBeInTheDocument();
   });

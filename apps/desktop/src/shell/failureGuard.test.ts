@@ -56,6 +56,6 @@ describe("the page's catch-alls say what happened", () => {
           "Error invoking remote method 'devhub:dispatch': Error: nope",
         ),
       ).detail,
-    ).toBe("nope (request: devhub:dispatch)");
+    ).toBe("nope（リクエスト: devhub:dispatch）");
   });
 });

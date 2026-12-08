@@ -35,11 +35,11 @@ export function RecentlyClosedSheet({
 
   return (
     <Picker
-      title="Recently Closed"
-      question="Which closed Agent or Workspace do you want back?"
+      title="最近閉じた項目"
+      question={undefined}
       items={items}
-      emptyNoMatch="Nothing closed matches that."
-      emptyNoItems="Nothing has been closed."
+      emptyNoMatch="一致する閉じた項目はありません。"
+      emptyNoItems="閉じた項目はありません。"
       onChoose={({ id }) => {
         onDismiss(Number(id));
       }}

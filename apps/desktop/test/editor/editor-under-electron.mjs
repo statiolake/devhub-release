@@ -324,10 +324,17 @@ function startFakeHost(contents) {
 }
 /**
  * The UI host's broker for the extension pages, faked: `ext/info`
- * names one extension, `pager`, whose page is an Editor page; `page/open`
- * and `page/event` are kept as the page sent them.
+ * names one extension, `pager`, whose page is an Editor page; `page/open`,
+ * `page/event` and `ext/activate` (an activation event, `language:<id>`)
+ * are kept as the page sent them.
  */
-const fakeUi = { generation: 0, rpc: undefined, opened: [], events: [] };
+const fakeUi = {
+  generation: 0,
+  rpc: undefined,
+  opened: [],
+  events: [],
+  activated: [],
+};
 function startFakeUi(contents) {
   fakeUi.generation += 1;
   fakeUi.rpc?.close();
@@ -357,6 +364,11 @@ function startFakeUi(contents) {
     return null;
   });
   rpc.on("page/event", (params) => fakeUi.events.push(params));
+  const generation = fakeUi.generation;
+  rpc.handle("ext/activate", ({ event }) => {
+    fakeUi.activated.push({ generation, event });
+    return { activated: [] };
+  });
   rpc.on("ui/active", () => undefined);
   // The broker hears every change the hosts are sent (`editor.onDidChange`).
   rpc.on("editor/changed", () => undefined);
@@ -1374,7 +1386,7 @@ async function main() {
     // an alias is its language; an unknown name is refused, nothing changed
     assert.equal((await facts("sh")).id, "shell");
     await probe(`ex("set ft=nosuchlanguage")`);
-    assert.match(await probe("message()"), /^E474: .*no such language/u);
+    assert.match(await probe("message()"), /^E474: .*その言語はありません/u);
     assert.equal((await probe("language()")).id, "shell");
     // gq takes the language's line comment: `//` is text in shell
     await probe(`ex("set tw=7")`);
@@ -1452,8 +1464,8 @@ async function main() {
         tab.current,
       ]),
       [
-        ["[No Name]", 2, false],
-        ["[No Name]", 1, true],
+        ["[無名]", 2, false],
+        ["[無名]", 1, true],
       ],
     );
     assert.equal(
@@ -1547,7 +1559,7 @@ async function main() {
     await probe(`ex("w")`);
     await until("the write", () => readFileSync(path, "utf8") === "ne\ntwo\n");
     await until("the written message", async () =>
-      /^"[^"]*notes\.txt" 2L, 7B written$/u.test((await message()) ?? ""),
+      /^"[^"]*notes\.txt" 2L, 7B 書込み$/u.test((await message()) ?? ""),
     );
     assert.equal((await probe("buffer()")).modified, false);
     assert.equal(
@@ -1558,7 +1570,7 @@ async function main() {
     // Unmodified: reloaded at once, one undo step.
     writeFileSync(path, "ne\nTWO\nthree\n");
     await until("the reload", async () => (await value()) === "ne\nTWO\nthree");
-    assert.match(await message(), /^"[^"]*notes\.txt" reloaded$/u);
+    assert.match(await message(), /^"[^"]*notes\.txt" を再読込しました$/u);
     assert.equal((await probe("buffer()")).modified, false);
     await probe(`key("u")`);
     assert.equal(await value(), "ne\ntwo");
@@ -1569,13 +1581,14 @@ async function main() {
     await until("the conflict", async () => (await probe("buffer()")).conflict);
     assert.match(
       await message(),
-      /^W12: Warning: File "[^"]*notes\.txt" has changed/u,
+      /^W12: 警告: ファイル "[^"]*notes\.txt" が変更され/u,
     );
     assert.equal(await value(), "ne\ntwo");
     await probe(`ex("w")`);
     await until(
       "E949",
-      async () => (await message()) === "E949: File changed while writing",
+      async () =>
+        (await message()) === "E949: 書込み中にファイルが変更されました",
     );
     assert.equal(readFileSync(path, "utf8"), "an Agent's\n");
     // :e! (E3's, as its step): the disk's text, the buffer's one u away.
@@ -1605,7 +1618,7 @@ async function main() {
     // Deleted: kept, modified; :w writes it back.
     unlinkSync(path);
     await until("E211", async () =>
-      /^E211: File "[^"]*notes\.txt" no longer available$/u.test(
+      /^E211: ファイル "[^"]*notes\.txt" は既に存在しません$/u.test(
         (await message()) ?? "",
       ),
     );
@@ -1642,7 +1655,7 @@ async function main() {
       () => readFileSync(path, "utf8") === `${ten}eleven\n`,
     );
     await until("the written message", async () =>
-      /ten\.txt" 11L, \d+B written$/u.test((await message()) ?? ""),
+      /ten\.txt" 11L, \d+B 書込み$/u.test((await message()) ?? ""),
     );
 
     // A file read without one is written with one ('fixeol'), and kept
@@ -1658,7 +1671,7 @@ async function main() {
     await probe(`ex("set nofixeol")`);
     await probe(`ex("w")`);
     await until("[noeol]", async () =>
-      /bare\.txt" \[noeol\] 2L, 3B written$/u.test((await message()) ?? ""),
+      /bare\.txt" \[noeol\] 2L, 3B 書込み$/u.test((await message()) ?? ""),
     );
     assert.equal(readFileSync(bare, "utf8"), "a\nb");
     await probe(`ex("set fixeol")`);
@@ -1692,12 +1705,12 @@ async function main() {
     const tab = await page(
       `[...document.querySelectorAll(".devhub-editor-tab")].find((t) => t.getAttribute("aria-selected") === "true").textContent`,
     );
-    assert.match(tab, /hosts\[container\]/u);
+    assert.match(tab, /hosts\[コンテナ\]/u);
     assert.match(
       await page(
         `document.querySelector(".devhub-editor-statusbar-name").textContent`,
       ),
-      /Container/u,
+      /コンテナ/u,
     );
     // Changed in the container: reloaded, as a machine file is.
     writeFileSync(inside, "127.0.0.1 localhost api\n");
@@ -1714,12 +1727,9 @@ async function main() {
     // The file is written before the page hears that it was: until then
     // its message is still the reload's.
     await until("the write said", async () =>
-      (await message()).endsWith(" written"),
+      (await message()).endsWith(" 書込み"),
     );
-    assert.match(
-      await message(),
-      /^"container:\/etc\/hosts" 1L, 23B written$/u,
-    );
+    assert.match(await message(), /^"container:\/etc\/hosts" 1L, 23B 書込み$/u);
     await probe(`ex("tabclose")`);
     assert.deepEqual(await probe("errors()"), []);
   });
@@ -1739,14 +1749,15 @@ async function main() {
       "the copy",
       () => existsSync(other) && readFileSync(other, "utf8") === "ne\ntwo\n",
     );
-    assert.match(await message(), /files-b\.txt" \[New\] 2L, 7B written$/u);
+    assert.match(await message(), /files-b\.txt" \[New\] 2L, 7B 書込み$/u);
     assert.equal((await probe("buffer()")).modified, true);
     assert.equal(readFileSync(path, "utf8"), "one\ntwo\n");
     // The file is there: E13, and :w! overwrites.
     await probe(`ex("w ${other}")`);
     await until(
       "E13",
-      async () => (await message()) === "E13: File exists (add ! to override)",
+      async () =>
+        (await message()) === "E13: ファイルが存在します (! を追加で上書)",
     );
     // A part of the buffer, appended.
     await probe(`ex("2w >> ${other}")`);
@@ -1845,7 +1856,7 @@ async function main() {
     await type(":frob");
     await key("Enter");
     line = await probe("cmdline()");
-    assert.equal(line.row, "E492: Not an editor command: frob");
+    assert.equal(line.row, "E492: エディタのコマンドではありません: frob");
     assert.equal(line.error, true);
     assert.equal(await probe("outsideChanges()"), 0);
     assert.deepEqual(await probe("errors()"), []);
@@ -1901,7 +1912,7 @@ async function main() {
       })()`);
     const asked = await question();
     assert.ok(asked, "the question is shown");
-    assert.match(asked.text, /Replace with/u);
+    assert.match(asked.text, /置換後/u);
     assert.match(asked.text, /Ctrl\+E/u);
     assert.doesNotMatch(asked.font, /monospace/u);
     assert.match(asked.quoted, /monospace/u);
@@ -1933,18 +1944,23 @@ async function main() {
     assert.ok(pager);
     assert.equal(pager.focused, true);
     // a listing is a table
-    assert.equal(pager.title, "Jumps");
-    assert.deepEqual(pager.columns, ["Jump", "Line", "Col", "File / Text"]);
+    assert.equal(pager.title, "ジャンプ");
+    assert.deepEqual(pager.columns, [
+      "ジャンプ",
+      "行",
+      "列",
+      "ファイル / テキスト",
+    ]);
     // Opens and `:e`, `:b` of the tests before are jumps too (the list is
     // the editor's): the forty are the newest.
-    const total = Number(/^1–\d+ of (\d+)$/u.exec(pager.prompt)?.[1]);
+    const total = Number(/^1–\d+ \/ (\d+)$/u.exec(pager.prompt)?.[1]);
     assert.ok(total >= 40, pager.prompt);
     assert.match(pager.lines[0], /^\d+\t\d+\t0\t/u);
     await key("G", ["shift"]);
     pager = await probe("pager()");
     assert.match(
       pager.prompt,
-      new RegExp(`–${String(total)} of ${String(total)}$`, "u"),
+      new RegExp(`–${String(total)} / ${String(total)}$`, "u"),
     );
     // the editor hears nothing meanwhile
     const before = await probe("cursors()");
@@ -2051,7 +2067,7 @@ async function main() {
     assert.equal(await value(), "hello");
     assert.equal((await probe("buffer()")).modified, true);
     await until("W12 for agent.txt", async () =>
-      /^W12: Warning: File "[^"]*agent\.txt" has changed/u.test(
+      /^W12: 警告: ファイル "[^"]*agent\.txt" が変更され/u.test(
         (await probe("message()")) ?? "",
       ),
     );
@@ -2452,7 +2468,7 @@ async function main() {
     await until("b.ts made", async () =>
       (await tree()).rows.includes("    b.ts"),
     );
-    assert.equal(treeAsked.at(-1).title, "New file or folder in src/");
+    assert.equal(treeAsked.at(-1).title, "src/ に新しいファイルまたはフォルダ");
     assert.equal(existsSync(join(root, "src", "lib", "b.ts")), true);
     assert.equal((await tree()).cursor, join(root, "src", "lib", "b.ts"));
     assert.equal((await tree()).focused, true);
@@ -2478,7 +2494,7 @@ async function main() {
     treeAnswers.push(0);
     await key("d");
     await sleep(200);
-    assert.equal(treeAsked.at(-1).rows[0].label, "Cancel");
+    assert.equal(treeAsked.at(-1).rows[0].label, "キャンセル");
     assert.equal(existsSync(join(root, "README.md")), true);
     treeAnswers.push(1);
     await key("d");
@@ -2646,7 +2662,7 @@ async function main() {
     await probe(`ex("set ff=dos")`);
     assert.match(
       await probe("message()"),
-      /^E: 'fileformat' is shown here, not set/u,
+      /^E: 'fileformat' はここでは表示だけで、設定はしません/u,
     );
     while ((await probe("session()")).tabs > before.tabs)
       await probe(`ex("q!")`);
@@ -3140,7 +3156,8 @@ async function main() {
       }
       await until(
         `${keys}: E949`,
-        async () => (await message()) === "E949: File changed while writing",
+        async () =>
+          (await message()) === "E949: 書込み中にファイルが変更されました",
       );
       await sleep(150);
       assert.equal(readA(), "an Agent's\n");
@@ -3183,7 +3200,7 @@ async function main() {
     await probe(`key("K")`);
     assert.equal(
       await probe("message()"),
-      "E: no language server for rust provides hover",
+      "E: rust の言語サーバーはどれもホバーを提供していません",
     );
     // The host now runs a server for Rust: it is given the buffer.
     fakeHost.servers = [
@@ -3265,7 +3282,7 @@ async function main() {
       message: "the link dropped",
     });
     await until("the disconnected host in the status bar", async () =>
-      /disconnected/u.test(
+      /切断/u.test(
         (await page(
           `document.querySelector(".devhub-editor-statusbar-hosts")?.textContent`,
         )) ?? "",
@@ -3274,7 +3291,7 @@ async function main() {
     await probe(`key("K")`);
     assert.equal(
       await probe("message()"),
-      "E: no language server for rust provides hover",
+      "E: rust の言語サーバーはどれもホバーを提供していません",
     );
     // `K` provides nothing now, so it asked nothing; an open asks.
     await probe(`ex("e! ${file}")`);
@@ -3317,7 +3334,7 @@ async function main() {
     await until("big.ts", async () => (await probe("size()")).lines === lines);
     assert.equal((await probe("size()")).tooLargeForTokenization, true);
     await until("the status bar's note", async () =>
-      /Large File/u.test(
+      /大きなファイル/u.test(
         (await page(
           `document.querySelector(".devhub-editor-statusbar-large")?.textContent`,
         )) ?? "",
@@ -3326,7 +3343,7 @@ async function main() {
     // Monaco has no folding for it: no folds, as Vim says.
     await probe(`key("z")`);
     await probe(`key("c")`);
-    assert.equal(await probe("message()"), "E490: No fold found");
+    assert.equal(await probe("message()"), "E490: 折畳みがありません");
     assert.deepEqual(await probe("errors()"), []);
 
     // Past the confirmation limit: asked, and opened on "Open Anyway".
@@ -3342,18 +3359,18 @@ async function main() {
     assert.equal((await probe("size()")).tooLargeForTokenization, true);
     assert.deepEqual(
       treeAsked.at(-1).rows.map((row) => row.label),
-      ["Open Anyway", "Don't Open"],
+      ["それでも開く", "開かない"],
     );
     assert.match(
       treeAsked.at(-1).title,
-      /remote\.asked is very large \(12\.0 MB\)/u,
+      /remote\.asked はとても大きなファイルです \(12\.0 MB\)/u,
     );
     // "Don't Open": refused, read-only, said.
     await probe(`ex("bwipe!")`);
     treeAnswers.push(1);
     await probe(`open(${JSON.stringify(asked)})`);
     await until("the refusal", async () =>
-      /very large \(12\.0 MB\), not opened/u.test(
+      /大きすぎるため \(12\.0 MB\) 開いていません/u.test(
         (await probe("message()")) ?? "",
       ),
     );
@@ -3414,7 +3431,10 @@ async function main() {
     await until("the :r", async () => (await probe("size()")).lines > 300_000);
     assert.equal((await probe("size()")).tooLargeForTokenization, true);
     assert.equal((await probe("buffer()")).modified, true);
-    assert.match((await probe("message()")) ?? "", /undo starts here/u);
+    assert.match(
+      (await probe("message()")) ?? "",
+      /アンドゥはここから始まります/u,
+    );
     assert.deepEqual(await probe("errors()"), []);
     await probe(`ex("qa!")`);
   });
@@ -4635,7 +4655,7 @@ async function main() {
     }
   });
 
-  await test("XT6: an extension's page in a split at the left, its keys, CTRL-W out and back", async () => {
+  await test("XT6: an extension's page beside the buffer, which keeps the keys; its keys, CTRL-W in, out and back", async () => {
     // Only what this case causes: the cases before it are not its.
     const failedBefore = failures.length;
     console.log(`# failures before the XT6 case: ${String(failedBefore)}`);
@@ -4656,7 +4676,7 @@ async function main() {
       await page(
         `document.querySelector(".devhub-extension-page-status")?.textContent ?? ""`,
       ),
-      /Starting Pager/u,
+      /Pager を起動中/u,
     );
     await until("opened", async () => fakeUi.opened.length > 0);
     const { pageId } = fakeUi.opened.at(-1);
@@ -4665,10 +4685,16 @@ async function main() {
       pageId,
       placement: "editor",
     });
-    // The page window is the left one and the current one.
+    // The page window is right of the file's, which keeps the keys.
     const windows = await probe("windows()");
-    const left = windows.reduce((a, b) => (b.editor.x < a.editor.x ? b : a));
-    assert.equal(left.current, true);
+    const right = windows.reduce((a, b) => (b.editor.x > a.editor.x ? b : a));
+    assert.equal(right.current, false);
+    assert.equal(
+      await page(
+        `!!document.querySelector(".devhub-extension-page[data-keys]")`,
+      ),
+      false,
+    );
     await until("shown", async () =>
       fakeUi.events.some((e) => e.pageId === pageId && e.event === "show"),
     );
@@ -4690,6 +4716,12 @@ async function main() {
         `[...document.querySelectorAll(".devhub-extension-page-row")].findIndex((r) => r.getAttribute("aria-selected") === "true")`,
       );
     await until("the rows", async () => (await selected()) === 0);
+    // CTRL-W l: the Editor's, into the page.
+    await key("w", ["control"]);
+    await key("l");
+    await until("in the page", async () =>
+      page(`!!document.querySelector(".devhub-extension-page[data-keys]")`),
+    );
     await key("j");
     await until("j", async () => (await selected()) === 1);
     await key("Enter");
@@ -4699,18 +4731,30 @@ async function main() {
           e.event === "action" && e.name === "activate" && e.item.row === "b",
       ),
     );
-    // CTRL-W l: the Editor's, into the file's window; CTRL-W h: back.
+    // CTRL-W h: the Editor's, into the file's window; CTRL-W l: back.
     await key("w", ["control"]);
-    await key("l");
+    await key("h");
     await until("out of the page", async () =>
       page(`!document.querySelector(".devhub-extension-page[data-keys]")`),
     );
     assert.equal(
-      (await probe("windows()")).find((w) => w.window === left.window).current,
+      (await probe("windows()")).find((w) => w.window === right.window).current,
+      false,
+    );
+    // Shown again while its window is there: that window, nothing moves.
+    const shownBefore = await probe("session()");
+    win.webContents.send(CHANNELS.editorShowPage, {
+      extension: "me/pager",
+      title: "Pager",
+    });
+    await probe("session()");
+    assert.equal((await probe("session()")).windows, shownBefore.windows);
+    assert.equal(
+      (await probe("windows()")).find((w) => w.window === right.window).current,
       false,
     );
     await key("w", ["control"]);
-    await key("h");
+    await key("l");
     await until("back in the page", async () =>
       page(`!!document.querySelector(".devhub-extension-page[data-keys]")`),
     );
@@ -4773,13 +4817,23 @@ async function main() {
     const before = (await probe("session()")).windows;
     win.webContents.send(CHANNELS.editorToggleMarkdownPreview);
     await until("the refusal", async () =>
-      /Not a Markdown buffer/u.test(
+      /Markdown バッファではありません/u.test(
         await page(`document.body.textContent ?? ""`),
       ),
     );
     assert.equal((await probe("session()")).windows, before);
     await type(":e notes/doc.md");
     await key("Enter");
+    // Its language told to the broker (an extension's `language:<id>`),
+    // each language once on a port.
+    const told = () =>
+      fakeUi.activated
+        .filter((one) => one.generation === fakeUi.generation)
+        .map((one) => one.event);
+    await until("language:markdown", async () =>
+      told().includes("language:markdown"),
+    );
+    assert.deepEqual(told(), [...new Set(told())]);
     const source = (await probe("windows()")).find((w) => w.current);
     win.webContents.send(CHANNELS.editorToggleMarkdownPreview);
     await until("the preview", async () =>
@@ -4884,6 +4938,12 @@ async function main() {
       title: "Pager",
     });
     await until("the page's window again", async () =>
+      page(`!!document.querySelector(".devhub-extension-page")`),
+    );
+    // Beside the file's window, which kept the keys: CTRL-W l into it.
+    await key("w", ["control"]);
+    await key("l");
+    await until("in the page", async () =>
       page(`!!document.querySelector(".devhub-extension-page[data-keys]")`),
     );
     const { pageId } = fakeUi.opened.at(-1);

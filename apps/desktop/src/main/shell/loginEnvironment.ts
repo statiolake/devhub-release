@@ -234,6 +234,23 @@ export function loginEnvironmentSummary(login: LoginEnvironment): string {
 }
 
 /**
+ * `loginEnvironmentSummary` as the Settings window says it, in Japanese. The
+ * English one is what a runtime lookup's failure carries (and `devhub` prints).
+ */
+export function loginEnvironmentStatus(login: LoginEnvironment): string {
+	switch (login.kind) {
+		case "imported":
+			return `${login.shell} から取り込み済み。`;
+		case "disabled":
+			return "取り込んでいない。DevHub が実行するもの（エディタと拡張機能を含む）は、DevHub を起動したときの環境を使う。";
+		case "unsupported":
+			return "取り込んでいない: このプラットフォームには読み取るログインシェルがない。";
+		case "failed":
+			return `${login.shell} から環境を読み取れなかった: ${login.reason} DevHub が実行するもの（エディタと拡張機能を含む）は、DevHub を起動したときの環境を使うため、PATH にツールがないことがある。`;
+	}
+}
+
+/**
  * The login shell to ask. `SHELL` is what the user's account is configured
  * with; there is no second guess, because a wrong guess would import somebody
  * else's environment and be worse than importing none.

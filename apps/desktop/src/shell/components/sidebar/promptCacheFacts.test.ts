@@ -20,7 +20,7 @@ describe("promptCacheFacts", () => {
   it("counts a warm cache down against its TTL", () => {
     const [fact] = promptCacheFacts(cache, 10_000_000 - 38 * 60_000);
     expect(fact?.text).toBe(
-      "Cache: warm · 38m left (1h TTL) · hit 91% · misses 0",
+      "キャッシュ: 有効 · 残り 38m（TTL 1h） · ヒット 91% · ミス 0",
     );
     expect(fact?.tone).toBe("unknown");
   });
@@ -32,7 +32,7 @@ describe("promptCacheFacts", () => {
       now,
     );
     expect(armed?.text).toBe(
-      "Cache: warm · 38m left (1h TTL) · auto-compact in 37m · hit 91% · misses 0",
+      "キャッシュ: 有効 · 残り 38m（TTL 1h） · 37m 後に Auto-compact · ヒット 91% · ミス 0",
     );
     const [off] = promptCacheFacts(cache, now);
     expect(off?.text).not.toContain("auto-compact");
@@ -48,17 +48,19 @@ describe("promptCacheFacts", () => {
       { ...cache, ttlSeconds: 300, ttlKnown: false },
       10_000_000 - 45_000,
     );
-    expect(fact?.text).toContain("45s left (5m TTL, assumed)");
+    expect(fact?.text).toContain(
+      "キャッシュ: 有効 · 残り 45s（TTL 5m（推定）） · ヒット 91% · ミス 0",
+    );
   });
 
   it("says what a cold cache costs the next message", () => {
     const [fact] = promptCacheFacts({ ...cache, misses: 2 }, 10_000_001);
     expect(fact?.text).toBe(
-      "Cache: cold · next message re-caches 82k tokens · hit 91% · misses 2",
+      "キャッシュ: 失効 · 次のメッセージで 82k トークンを再キャッシュ · ヒット 91% · ミス 2",
     );
     expect(
       promptCacheFacts({ ...cache, expiresAt: undefined }, 0)[0]?.text,
-    ).toMatch(/^Cache: cold/);
+    ).toMatch(/^キャッシュ: 失効/);
   });
 });
 

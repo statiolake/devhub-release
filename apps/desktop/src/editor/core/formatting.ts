@@ -109,7 +109,7 @@ export function applyFormatting(
     );
   for (let i = 1; i < sorted.length; i++) {
     if (!before(sorted[i - 1].range, sorted[i].range)) {
-      ctx.error("E: the formatter's edits overlap");
+      ctx.error("E: フォーマッタの編集が重なっています");
       return false;
     }
   }

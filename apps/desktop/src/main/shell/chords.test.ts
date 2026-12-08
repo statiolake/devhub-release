@@ -1038,10 +1038,10 @@ describe("the commands that need nothing at all", () => {
 		});
 	});
 
-	it("asks for the notice center whether or not anything was said", () => {
-		// The page decides open or close; an empty center is still a center.
-		expect(run("show_notifications", snapshotOf())).toEqual({
-			kind: "show-notifications",
+	it("opens the notification history whether or not anything was said", () => {
+		// An empty history is still the history: it says so.
+		expect(run("open_notification_history", snapshotOf())).toEqual({
+			kind: "open-notification-history",
 		});
 	});
 
@@ -1089,7 +1089,9 @@ describe("the default table", () => {
 		expect(press("b", "KeyB")).toBe("toggle_sidebar");
 		expect(press("u", "KeyU")).toBe("mark_agent_unread");
 		expect(press("d", "KeyD")).toBe("dismiss_alert");
-		expect(press("m", "KeyM")).toBe("show_notifications");
+		expect(press("m", "KeyM")).toBe("open_notification_history");
+		// One command, one key: the old second one is not bound.
+		expect(press("B", "KeyB", { shift: true })).toBeUndefined();
 		expect(press("M", "KeyM", { shift: true })).toBe(
 			"toggle_workspace_managed",
 		);

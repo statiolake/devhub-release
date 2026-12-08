@@ -49,7 +49,7 @@ function machineOf(grant: TrustGrantWire): string {
 }
 
 function kindOf(grant: TrustGrantWire): string {
-  if (grant.kind === "mcp-server") return "MCP server";
+  if (grant.kind === "mcp-server") return "MCP サーバー";
   return unitKind(grant.unit);
 }
 
@@ -65,7 +65,7 @@ function serverNote(grant: TrustGrantWire & { kind: "mcp-server" }): string {
   if (pkg !== undefined)
     return pkg.resolved.kind === "resolved"
       ? `${pkg.name} ${pkg.resolved.version}`
-      : `${pkg.spec}, unresolved`;
+      : `${pkg.spec}（未解決）`;
   if (identity.binary?.kind === "hashed")
     return `${identity.binary.path} · ${shortHash(identity.binary.sha256)}`;
   return identityTarget(identity);
@@ -92,7 +92,7 @@ function searchable(grant: TrustGrantWire): string {
 /** When, in the window's locale; a decision from before times were kept says so. */
 export function grantedAtLabel(grantedAt: string | null): string {
   return grantedAt === null
-    ? "Before DevHub recorded when"
+    ? "DevHub が日時を記録する前"
     : new Date(grantedAt).toLocaleString();
 }
 
@@ -136,7 +136,7 @@ function treeOf(
             ? serverNote(grant)
             : grant.kind === "unit"
               ? kindOf(grant)
-              : "Approved before servers were trusted one by one",
+              : "サーバーを個別に信頼する方式になる前に承認",
         glyph: <Glyph grant={grant} />,
         group,
         depth,
@@ -174,7 +174,7 @@ function treeOf(
     for (const server of here
       .filter((grant) => grant.kind === "mcp-server")
       .sort(byPath))
-      add(server, `MCP servers · ${group}`, 0);
+      add(server, `MCP サーバー · ${group}`, 0);
   }
   return out;
 }
@@ -270,15 +270,15 @@ function AddParent({
   return (
     <>
       <Group
-        heading="Trust everything under a folder"
-        note="Every repository and folder whose real path (symlinks resolved) is this folder or beneath it, on this machine only. MCP servers are still asked about one by one."
+        heading="フォルダ以下をすべて信頼"
+        note="MCP サーバーは引き続き個別に確認する。"
       >
-        <Row label="Machine">
+        <Row label="マシン">
           <Popup
-            label="Machine"
+            label="マシン"
             value={machine}
             options={(
-              machines ?? [{ id: "local", label: "This computer" }]
+              machines ?? [{ id: "local", label: "このコンピューター" }]
             ).map((each) => [each.id, each.label] as const)}
             onChange={(next) => {
               setMachine(next);
@@ -286,7 +286,7 @@ function AddParent({
             }}
           />
         </Row>
-        <Row label="Folder">
+        <Row label="フォルダ">
           <form
             className="sf-trust-goto"
             onSubmit={(event) => {
@@ -297,7 +297,7 @@ function AddParent({
             <input
               type="text"
               className="mac-field"
-              aria-label="Folder path"
+              aria-label="フォルダのパス"
               spellCheck={false}
               value={typed}
               onChange={(event) => {
@@ -305,15 +305,15 @@ function AddParent({
               }}
             />
             <button type="submit" className="mac-button">
-              Go
+              移動
             </button>
           </form>
         </Row>
-        <Row label="Inside">
+        <Row label="中身">
           <div
             className="sf-trust-folders"
             role="group"
-            aria-label="Folders inside"
+            aria-label="中のフォルダ"
           >
             {listing?.parent != null ? (
               <button
@@ -342,7 +342,7 @@ function AddParent({
               </button>
             ))}
             {listing !== undefined && listing.folders.length === 0 ? (
-              <span className="mac-caption">No folders inside.</span>
+              <span className="mac-caption">中にフォルダはありません。</span>
             ) : null}
           </div>
         </Row>
@@ -355,7 +355,7 @@ function AddParent({
             onDone();
           }}
         >
-          Cancel
+          キャンセル
         </button>
         <button
           type="button"
@@ -364,8 +364,8 @@ function AddParent({
           onClick={add}
         >
           {listing === undefined
-            ? "Trust everything under it"
-            : `Trust everything under ${listing.path}`}
+            ? "その下をすべて信頼"
+            : `${listing.path} 以下をすべて信頼`}
         </button>
       </div>
       {failure === undefined ? null : (
@@ -421,19 +421,19 @@ export function TrustSection({ trust }: { readonly trust: TrustSettingsApi }) {
 
   return (
     <Collection
-      label="Trusted folders, repositories and MCP servers"
+      label="信頼したフォルダ、リポジトリ、MCP サーバー"
       entries={shown.map((each) => each.entry)}
       selected={adding ? undefined : selected}
       onSelect={(index) => {
         setAdding(false);
         setWanted(index);
       }}
-      addLabel="Trust everything under a folder…"
+      addLabel="フォルダ以下をすべて信頼…"
       onAdd={() => {
         setFailure(undefined);
         setAdding(true);
       }}
-      removeLabel="Revoke the selected decision"
+      removeLabel="選択した決定を取り消す"
       onRemove={() => {
         if (grant !== undefined) revoke(grant.id);
       }}
@@ -441,8 +441,8 @@ export function TrustSection({ trust }: { readonly trust: TrustSettingsApi }) {
         <input
           type="search"
           className="mac-field"
-          aria-label="Filter trust decisions"
-          placeholder="Filter"
+          aria-label="信頼の決定を絞り込む"
+          placeholder="絞り込み"
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
@@ -454,16 +454,15 @@ export function TrustSection({ trust }: { readonly trust: TrustSettingsApi }) {
         adding
           ? { title: "", message: "" }
           : grants === undefined
-            ? { title: "Reading…", message: "" }
+            ? { title: "読み込み中…", message: "" }
             : needle !== ""
               ? {
-                  title: "Nothing matches",
-                  message: `No trust decision mentions “${query.trim()}”.`,
+                  title: "一致するものはありません",
+                  message: `「${query.trim()}」を含む信頼の決定はありません。`,
                 }
               : {
-                  title: "Nothing is trusted yet",
-                  message:
-                    "DevHub asks before a GUI Agent starts in a repository or folder it has not been told to trust, or on an MCP server it has not trusted. What you trust is listed here.",
+                  title: "まだ何も信頼していません",
+                  message: "",
                 }
       }
       emptyBody={
@@ -482,41 +481,41 @@ export function TrustSection({ trust }: { readonly trust: TrustSettingsApi }) {
         <>
           <Group
             heading={kindOf(grant)}
-            note="Revoking applies at once. Agents already running keep running; the next time an Agent starts here, DevHub asks again."
+            note="取り消しても、実行中のエージェントは止まらない。"
           >
-            <Row label="Machine">
+            <Row label="マシン">
               <span className="sf-trust-path">
                 {machineLabel(machineOf(grant))} ({machineOf(grant)})
               </span>
             </Row>
             {grant.kind === "unit" ? (
               <>
-                <Row label={grant.unit.kind === "parent" ? "Folder" : "Path"}>
+                <Row label={grant.unit.kind === "parent" ? "フォルダ" : "パス"}>
                   <span className="sf-trust-path">{unitPath(grant.unit)}</span>
                 </Row>
                 {grant.unit.kind === "repository" ? (
                   <Row
-                    label="Git directory"
-                    help="Every worktree of this repository shares it, so they share this trust."
+                    label="Git ディレクトリ"
+                    help="すべてのワークツリーがこの信頼を共有する。"
                   >
                     <span className="sf-trust-path">
                       {grant.unit.commonDir}
                     </span>
                   </Row>
                 ) : null}
-                <Row label="Covers">
+                <Row label="対象">
                   <span>
                     {grant.unit.kind === "folder"
                       ? FOLDER_REASON[grant.unit.reason]
                       : grant.unit.kind === "parent"
-                        ? "Every repository and folder whose real path is this folder or beneath it, on this machine only, and their hooks. Not their MCP servers."
-                        : "Every worktree of it and every committed folder in it, and its hooks."}
+                        ? "この下のすべてのリポジトリとフォルダ（MCP サーバーを除く）"
+                        : "すべてのワークツリーとフォルダ"}
                   </span>
                 </Row>
                 {cover === undefined ? null : (
-                  <Row label="Also covered by">
+                  <Row label="ほかに含まれる信頼">
                     <span className="sf-trust-path">
-                      Everything under {unitPath(cover.unit)}
+                      {unitPath(cover.unit)} 以下をすべて
                     </span>
                   </Row>
                 )}
@@ -524,10 +523,10 @@ export function TrustSection({ trust }: { readonly trust: TrustSettingsApi }) {
             ) : null}
             {grant.kind === "mcp-server" ? (
               <>
-                <Row label="Name">
+                <Row label="名前">
                   <span className="sf-trust-path">{grant.server.name}</span>
                 </Row>
-                <Row label="Found in">
+                <Row label="検出場所">
                   <span className="sf-trust-path">{grant.server.file}</span>
                 </Row>
                 {identityFacts(grant.server.identity).map(([label, value]) => (
@@ -537,7 +536,7 @@ export function TrustSection({ trust }: { readonly trust: TrustSettingsApi }) {
                 ))}
               </>
             ) : null}
-            <Row label="Granted">
+            <Row label="承認日時">
               <span>{grantedAtLabel(grant.grantedAt)}</span>
             </Row>
           </Group>
@@ -549,7 +548,7 @@ export function TrustSection({ trust }: { readonly trust: TrustSettingsApi }) {
                 revoke(grant.id);
               }}
             >
-              Revoke
+              取り消す
             </button>
           </div>
           {failure === undefined ? null : (

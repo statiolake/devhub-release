@@ -19,8 +19,8 @@ beforeAll(installResizeObserver);
 afterEach(cleanup);
 
 const CHOICES: readonly RequestChoice[] = [
-  { id: "decline", label: "Decline", tone: "deny", takesText: false },
-  { id: "cancel", label: "Cancel", tone: "neutral", takesText: false },
+  { id: "decline", label: "拒否", tone: "deny", takesText: false },
+  { id: "cancel", label: "キャンセル", tone: "neutral", takesText: false },
 ];
 
 function elicitation(
@@ -46,7 +46,7 @@ function elicitation(
 
 function card(): HTMLElement {
   return screen.getByRole("group", {
-    name: "The Agent is waiting for an answer",
+    name: "エージェントが回答を待っている",
   });
 }
 
@@ -83,9 +83,9 @@ describe("an elicitation with no fields", () => {
     draw(elicitation([]));
     const buttons = [...card().querySelectorAll("button")];
     expect(buttons.map((button) => button.textContent)).toEqual([
-      "1Accept",
-      "2Decline",
-      "3Cancel",
+      "1承認",
+      "2拒否",
+      "3キャンセル",
     ]);
     expect(card()).toHaveTextContent('Allow Computer Use to use "Notes"?');
     expect(card().querySelector(".conversation-json")).toBeNull();
@@ -93,7 +93,7 @@ describe("an elicitation with no fields", () => {
 
   it("accepts with nothing filled in", async () => {
     const { actions } = draw(elicitation([]));
-    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+    fireEvent.click(screen.getByRole("button", { name: "承認" }));
     await waitFor(() =>
       expect(actions.answer).toHaveBeenCalledWith("e1", {
         kind: "answers",
@@ -113,33 +113,33 @@ describe("an elicitation with no fields", () => {
     );
   });
 
-  it.each(["Decline", "Cancel"])(
-    "answers %s with that choice",
-    async (label) => {
-      const { actions } = draw(elicitation([]));
-      fireEvent.click(screen.getByRole("button", { name: label }));
-      await waitFor(() =>
-        expect(actions.answer).toHaveBeenCalledWith("e1", {
-          kind: "choice",
-          choiceId: label.toLowerCase(),
-          text: undefined,
-        }),
-      );
-    },
-  );
+  it.each([
+    ["拒否", "decline"],
+    ["キャンセル", "cancel"],
+  ])("answers %s with that choice", async (label, choiceId) => {
+    const { actions } = draw(elicitation([]));
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    await waitFor(() =>
+      expect(actions.answer).toHaveBeenCalledWith("e1", {
+        kind: "choice",
+        choiceId,
+        text: undefined,
+      }),
+    );
+  });
 });
 
 describe("a confirmation that offers to remember its acceptance", () => {
   const REMEMBERING: readonly RequestChoice[] = [
     {
       id: "remember:session",
-      label: "Accept for this session",
+      label: "このセッションで承認",
       tone: "allow",
       takesText: false,
     },
     {
       id: "remember:always",
-      label: "Always accept",
+      label: "常に承認",
       tone: "allow",
       takesText: false,
     },
@@ -153,11 +153,11 @@ describe("a confirmation that offers to remember its acceptance", () => {
         (button) => button.textContent,
       ),
     ).toEqual([
-      "1Accept",
-      "2Accept for this session",
-      "3Always accept",
-      "4Decline",
-      "5Cancel",
+      "1承認",
+      "2このセッションで承認",
+      "3常に承認",
+      "4拒否",
+      "5キャンセル",
     ]);
   });
 
@@ -179,8 +179,8 @@ describe("an elicitation with fields", () => {
     const { actions } = draw(elicitation([TITLE, COUNT]));
     const title = screen.getByRole("textbox", { name: "Title *" });
     expect(title).toHaveAccessibleDescription("A line for the list");
-    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
-    expect(await screen.findByText("Required")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "承認" }));
+    expect(await screen.findByText("必須")).toBeInTheDocument();
     expect(title).toHaveAttribute("aria-invalid", "true");
     expect(actions.answer).not.toHaveBeenCalled();
 
@@ -188,14 +188,14 @@ describe("an elicitation with fields", () => {
     fireEvent.change(screen.getByRole("spinbutton", { name: "Count" }), {
       target: { value: "0" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
-    expect(await screen.findByText("At least 1")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "承認" }));
+    expect(await screen.findByText("1 以上")).toBeInTheDocument();
     expect(actions.answer).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByRole("spinbutton", { name: "Count" }), {
       target: { value: "3" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+    fireEvent.click(screen.getByRole("button", { name: "承認" }));
     await waitFor(() =>
       expect(actions.answer).toHaveBeenCalledWith("e1", {
         kind: "answers",
@@ -235,7 +235,7 @@ describe("an elicitation with fields", () => {
     );
     fireEvent.click(screen.getByRole("checkbox", { name: "Notify" }));
     fireEvent.click(screen.getByRole("radio", { name: "Work" }));
-    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+    fireEvent.click(screen.getByRole("button", { name: "承認" }));
     await waitFor(() =>
       expect(actions.answer).toHaveBeenCalledWith("e1", {
         kind: "answers",
@@ -256,6 +256,6 @@ describe("a URL elicitation", () => {
     expect(actions.openLink).toHaveBeenCalledWith(
       "https://tracker.example.com/auth",
     );
-    expect(screen.getByRole("button", { name: "Accept" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "承認" })).toBeEnabled();
   });
 });

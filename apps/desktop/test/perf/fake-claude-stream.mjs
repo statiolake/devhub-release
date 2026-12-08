@@ -155,7 +155,6 @@ async function stream() {
         message: { role: "user", content: "go on" },
         ...base,
         uuid: uuid(),
-        isReplay: true,
       });
     }
   }
@@ -207,7 +206,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       type: "user",
       message: { role: "user", content: text },
       ...base,
-      uuid: uuid(),
+      uuid: value.uuid ?? uuid(),
       isReplay: true,
     });
     if (!streaming) {

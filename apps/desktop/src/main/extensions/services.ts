@@ -78,8 +78,7 @@ export interface ExtensionServicesPorts {
 	/**
 	 * The extension's page shown in the Workspace, where its every page is
 	 * shown (beside its Agent, or in its own view), opened if need be
-	 * (`show_page:<owner/repo>`'s path); refuses an extension with no page,
-	 * or one whose `when` does not hold there.
+	 * (`show_page:<owner/repo>`'s path); refuses an extension with no page.
 	 */
 	showPage(workspace: string, repository: string): Promise<void>;
 	/** The Workspace's container attachment (`attachContainer`); refuses what it cannot find or what mounts nothing of the folder. */

@@ -63,16 +63,16 @@ export function AgentActionsSheet({
 
   return (
     <Picker
-      title="Send to agent"
+      title="エージェントに送る"
       question={
         agent
-          ? `Which action should ${agent.displayName} be sent?`
-          : "Which action should this agent be sent?"
+          ? `${agent.displayName} にどのアクションを送りますか？`
+          : "このエージェントにどのアクションを送りますか？"
       }
       items={items}
       busy={!loaded}
-      emptyNoMatch="No configured action matches that."
-      emptyNoItems="There are no agent actions configured. Settings ▸ Actions is where they are written."
+      emptyNoMatch="一致する設定済みアクションはありません。"
+      emptyNoItems="Agent Action が設定されていません。設定 ▸ アクションで記述できます。"
       onChoose={({ id }) => {
         void runAgentAction(agentId, id);
         onDismiss();

@@ -168,7 +168,7 @@ function mount(
       <InjectionReviewSheet
         agentId={AGENT_ID}
         injectionId={INJECTION_ID}
-        actionName="Work on the Issue"
+        actionName="Issue に取り組む"
         text={TEMPLATE}
         onDismiss={onDismiss}
       />
@@ -182,12 +182,10 @@ afterEach(cleanup);
 describe("reviewing what DevHub is about to say", () => {
   it("shows the rendered template, with its line breaks, ready to edit", () => {
     mount(snapshotWith("running"));
-    const field = screen.getByLabelText("Message to send");
+    const field = screen.getByLabelText("送信するメッセージ");
     expect(field).toHaveValue(TEMPLATE);
     expect(field.tagName).toBe("TEXTAREA");
-    expect(
-      screen.getByText("Review the prompt before it is sent"),
-    ).toBeVisible();
+    expect(screen.getByText("送信前にプロンプトを確認")).toBeVisible();
   });
 
   /**
@@ -203,7 +201,7 @@ describe("reviewing what DevHub is about to say", () => {
   it("puts the caret in the message, at the end of the template", () => {
     mount(snapshotWith("running"));
     const field = screen.getByLabelText(
-      "Message to send",
+      "送信するメッセージ",
     ) as HTMLTextAreaElement;
     expect(document.activeElement).toBe(field);
     expect(field.selectionStart).toBe(TEMPLATE.length);
@@ -212,7 +210,7 @@ describe("reviewing what DevHub is about to say", () => {
 
   it("takes the field back when the page is given the keyboard with nothing in it", () => {
     mount(snapshotWith("running"));
-    const field = screen.getByLabelText("Message to send");
+    const field = screen.getByLabelText("送信するメッセージ");
 
     // What switching away from DevHub and back leaves behind: the page has the
     // keyboard again and nothing inside it is focused.
@@ -229,10 +227,10 @@ describe("reviewing what DevHub is about to say", () => {
       async () => ({ kind: "applied", snapshot: applied }) as never,
     );
     const { onDismiss } = mount(applied, { confirmInjection });
-    fireEvent.change(screen.getByLabelText("Message to send"), {
+    fireEvent.change(screen.getByLabelText("送信するメッセージ"), {
       target: { value: "do it my way instead" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    fireEvent.click(screen.getByRole("button", { name: "送信" }));
     await waitFor(() => {
       expect(confirmInjection).toHaveBeenCalledWith(
         AGENT_ID,
@@ -251,7 +249,7 @@ describe("reviewing what DevHub is about to say", () => {
       async () => ({ kind: "applied", snapshot: applied }) as never,
     );
     mount(applied, { confirmInjection });
-    const field = screen.getByLabelText("Message to send");
+    const field = screen.getByLabelText("送信するメッセージ");
     fireEvent.keyDown(field, { key: "Enter" });
     expect(confirmInjection).not.toHaveBeenCalled();
     fireEvent.keyDown(field, { key: "Enter", metaKey: true });
@@ -271,7 +269,7 @@ describe("reviewing what DevHub is about to say", () => {
     );
     const confirmInjection = vi.fn();
     const { onDismiss } = mount(applied, { cancelInjection, confirmInjection });
-    fireEvent.keyDown(screen.getByLabelText("Message to send"), {
+    fireEvent.keyDown(screen.getByLabelText("送信するメッセージ"), {
       key: "Escape",
     });
     await waitFor(() => {
@@ -290,17 +288,17 @@ describe("reviewing what DevHub is about to say", () => {
   it("says so, and refuses to send, when the agent has ended", async () => {
     const { onDismiss } = mount(snapshotWith("gone"));
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      /agent has ended/u,
+      /エージェントは終了した/u,
     );
-    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Close" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "送信" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "閉じる" })).toBeVisible();
     expect(onDismiss).not.toHaveBeenCalled();
   });
 
   it("says it once: the alert takes the waiting line's place", async () => {
     mount(snapshotWith("gone"));
     await screen.findByRole("alert");
-    expect(screen.getAllByText(/agent has ended/u)).toHaveLength(1);
+    expect(screen.getAllByText(/エージェントは終了した/u)).toHaveLength(1);
     expect(screen.queryByRole("status")).toBeNull();
   });
 
@@ -322,9 +320,9 @@ describe("reviewing what DevHub is about to say", () => {
     });
     const { onDismiss } = mount(running, { confirmInjection });
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "送信" })).toBeEnabled();
     });
-    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    fireEvent.click(screen.getByRole("button", { name: "送信" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "The agent is not connected. its prompt never came back",
     );
@@ -335,7 +333,7 @@ describe("reviewing what DevHub is about to say", () => {
   it("says so when the agent stopped while the sheet stood", async () => {
     mount(snapshotWith("stopped"));
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      /no longer running/u,
+      /もう実行されていない/u,
     );
   });
 
@@ -347,6 +345,6 @@ describe("reviewing what DevHub is about to say", () => {
   it("does not call an agent missing before the projection has arrived", () => {
     mount(snapshotWith("running"));
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "送信" })).toBeEnabled();
   });
 });

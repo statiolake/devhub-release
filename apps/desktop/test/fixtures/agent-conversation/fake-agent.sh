@@ -18,8 +18,10 @@
 # that line — anything else is said on stderr and exits 3; at a ">* " line it
 # waits for any one line (for a protocol whose lines DevHub numbers or words
 # itself, where the fixture pins the answers rather than the asks). A request_id is
-# the one thing DevHub chooses (it names DevHub's boot), so the one DevHub
-# wrote stands in for the fixture's from then on, in both directions. When
+# DevHub's choice (it names DevHub's boot), so the one DevHub
+# wrote stands in for the fixture's from then on, in both directions. A user
+# message's uuid is DevHub's choice too, a fresh one per line: a fixture writes
+# it "uuid":"*", and DevHub's line must carry one in that place. When
 # the fixture runs out it keeps reading, as a CLI waiting for its next turn
 # does.
 #
@@ -75,6 +77,7 @@ if [ -n "$script" ]; then
           ids="$ids;s/\"request_id\":\"$want\"/\"request_id\":\"$have\"/g"
           step=$(printf '%s' "$step" | sed "s/\"request_id\":\"$want\"/\"request_id\":\"$have\"/g")
         fi
+        got=$(printf '%s' "$got" | sed 's/^{"type":"user","uuid":"[^"]*"/{"type":"user","uuid":"*"/')
         if [ "$got" != "${step#> }" ]; then
           printf 'fake-agent: expected %s\nfake-agent: got      %s\n' "${step#> }" "$got" >&2
           exit 3

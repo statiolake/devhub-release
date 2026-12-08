@@ -30,14 +30,14 @@ export function SubagentMessage({ entry }: { readonly entry: ToolEntry }) {
   };
   const keys = useMessageKeys(submit);
   if (entry.spawns?.takesMessages !== true) return null;
-  const label = `Message to ${entry.spawns.label}`;
+  const label = `${entry.spawns.label} へのメッセージ`;
 
   return (
     <div className="conversation-subagent-message">
       <textarea
         className="conversation-subagent-message-input"
         aria-label={label}
-        placeholder={`Message ${entry.spawns.label} directly`}
+        placeholder={`${entry.spawns.label} に直接メッセージ`}
         rows={1}
         value={text}
         onChange={(event) => setText(event.target.value)}
@@ -46,8 +46,8 @@ export function SubagentMessage({ entry }: { readonly entry: ToolEntry }) {
       <button
         type="button"
         className="conversation-subagent-message-send"
-        aria-label={`Send to ${entry.spawns.label}`}
-        title={`Send to this subagent (${SEND_KEY})`}
+        aria-label={`${entry.spawns.label} に送信`}
+        title={`このサブエージェントに送信（${SEND_KEY}）`}
         disabled={text.trim() === ""}
         onClick={submit}
       >

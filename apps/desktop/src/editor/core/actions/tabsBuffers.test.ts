@@ -121,7 +121,7 @@ describe("CTRL-^", () => {
     const v = vim("a‖bc", { session: s });
     v.keys("<C-^>");
     expect(v.engine.message).toEqual({
-      text: "E23: No alternate file",
+      text: "E23: 副ファイルはありません",
       error: true,
     });
     expect(shown(s)).toBe(1);
@@ -134,7 +134,7 @@ describe("CTRL-^", () => {
     expect(shown(s)).toBe(3);
     v.keys("9<C-^>");
     expect(v.engine.message).toEqual({
-      text: "E86: Buffer 9 does not exist",
+      text: "E86: バッファ 9 はありません",
       error: true,
     });
     expect(shown(s)).toBe(3);

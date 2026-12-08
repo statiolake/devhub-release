@@ -158,25 +158,25 @@ export function writtenMessage(
     ...(written.created ? ["[New]"] : []),
     ...(text !== "" && !text.endsWith("\n") ? ["[noeol]"] : []),
   ];
-  return `"${name}" ${flags.map((f) => `${f} `).join("")}${String(lineCount(text))}L, ${String(written.bytes)}B written`;
+  return `"${name}" ${flags.map((f) => `${f} `).join("")}${String(lineCount(text))}L, ${String(written.bytes)}B 書込み`;
 }
 
-export const E949 = "E949: File changed while writing";
+export const E949 = "E949: 書込み中にファイルが変更されました";
 
 export function writeFailedMessage(reason: string): string {
-  return `E212: Can't open file for writing: ${reason}`;
+  return `E212: 書込み用にファイルを開けません: ${reason}`;
 }
 
 export function reloadedMessage(name: string): string {
-  return `"${name}" reloaded`;
+  return `"${name}" を再読込しました`;
 }
 
 export function conflictMessage(name: string): string {
-  return `W12: Warning: File "${name}" has changed and the buffer was changed in DevHub as well`;
+  return `W12: 警告: ファイル "${name}" が変更され DevHub のバッファも変更されました`;
 }
 
 export function goneMessage(name: string): string {
-  return `E211: File "${name}" no longer available`;
+  return `E211: ファイル "${name}" は既に存在しません`;
 }
 
 export function refusedMessage(name: string, reason: string): string {
@@ -186,9 +186,9 @@ export function refusedMessage(name: string, reason: string): string {
 /** Why a buffer cannot be written now, or `undefined` when it can. */
 export function unwritable(file: FileState): string | undefined {
   if (file.status === "loading")
-    return "E212: Can't open file for writing: it is still being read";
+    return "E212: 書込み用にファイルを開けません: まだ読み込み中です";
   if (file.status === "refused")
-    return `E212: Can't open file for writing: it was not opened (${file.reason ?? "refused"})`;
+    return `E212: 書込み用にファイルを開けません: 開かれていません (${file.reason ?? "refused"})`;
   return undefined;
 }
 

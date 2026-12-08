@@ -67,12 +67,12 @@ export class PageBoundary extends Component<
     return (
       <section
         className="surface"
-        aria-label="Error surface"
+        aria-label="エラー表示"
         aria-live="assertive"
       >
         <Failure
           summary={error.summary}
-          actions={[{ label: "Reload", primary: true, run: reloadPage }]}
+          actions={[{ label: "再読み込み", primary: true, run: reloadPage }]}
           technical={[
             `${error.module} · ${error.code} · ${error.runtimeVersion}`,
             error.detail,

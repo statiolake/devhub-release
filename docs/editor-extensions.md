@@ -72,7 +72,7 @@ The rules of DevHub hold throughout:
 | WASM                                  | Not the extension runtime now. The API stays capability-based and message-passing only, so a WASM part kind can be added later without an API change. WASM modules inside a part, for pure computation, are allowed now ([WASM](#wasm-not-now-but-not-precluded))                                                                                                                                                                                                                                                                    |
 | Its page                              | Data, not HTML: a tree of DevHub components that DevHub draws and keys, in a `page` buffer of the Editor. Third-party web content is a sandboxed **web frame** inside the page ([The page](#the-page))                                                                                                                                                                                                                                                                                                                               |
 | What DevHub provides                  | Only contribution points that must blend into the UI DevHub manages: a sidebar view, context menus, calls into DevHub's functions, the Editor's component embedded whole. What an extension draws in its own area (a chart) it draws in its own frame with its own library; DevHub ships no component for it ([The API](#the-api))                                                                                                                                                                                                   |
-| When its UI is shown                  | Where the Workspace warrants it: the manifest names **file kinds** (`files`: globs, and optionally top-level YAML/JSON keys) and a page or palette entry says `when: { workspaceHas: <kind> }`. DevHub's machine host keeps the matching files, level-triggered on the shared root watcher, and main shows the tab or row only while a file of that kind is there ([File kinds and `when`](#file-kinds-and-when))                                                                                                                    |
+| When its UI is shown                  | When the person says: a page's tab is always in the right area, or only once opened by its command, per extension in `settings.toml` (`page = "always" \| "on_demand"`); a palette entry wherever the extension runs. A manifest says no `when` and names no file kinds ([What is shown is the person's](#what-is-shown-is-the-persons))                                                                                                                                                                                             |
 | Secrets                               | Named in settings, held by `SecretStore` (the `[claude] api_key_secret` pattern), and given to the part that asks over private channels. Never to a page, an argv or a log. Never to a remote part without a per-host grant. The one exception: a third-party server that writes its own credential file (Copilot's) keeps it ([Third-party credentials](#third-party-credentials))                                                                                                                                                  |
 | Copilot                               | A `ui` extension: its server runs on this Mac, fed document text over the RPC, so the sign-in exists only on the Mac and no token goes to a remote machine ([Copilot](#copilot))                                                                                                                                                                                                                                                                                                                                                     |
 
@@ -2126,8 +2126,8 @@ library](#the-standard-library)). The manifest:
   "name": "docker",
   "title": "Docker",
   "version": "1.2.0",
-  "apiVersion": 2,
-  "activation": ["page", "command", "startup", "language:rust"],
+  "apiVersion": 3,
+  "activation": ["startup", "language:rust"],
   "command": {
     "palette": [{ "id": "open", "title": "Docker: Show Containers" }]
   },
@@ -2229,13 +2229,17 @@ person|workspace, default, description }`, `scope` required with no
     default: `person` is set only in the person's file (or a trusted
     folder's), `workspace` in a Workspace's own files too
     ([Settings](#settings));
-  - activation: `page` starts the `ui` part, `command` the command's part,
-    `language:<id>` the parts whose servers take it (else every part),
-    `startup` every part (`partsForEvent`); `page` and `command` need
-    their manifest entries.
-- **`files` and `when`**: file kinds, and when a page or a palette entry
-  is shown. Every page and entry without `when` is shown everywhere, as
-  before ([File kinds and `when`](#file-kinds-and-when)).
+  - `activation` lists only what starts the extension before it is used:
+    `startup` (every part) and `language:<id>` (the parts whose servers
+    take it, else every part) (`partsForEvent`). It may be left out: an
+    extension then starts when its page is opened or one of its commands
+    runs, and not before. Those two are every extension's and are not
+    listed: `page` or `command` in `activation` is refused, saying to
+    remove it.
+- **No `when`**: a page and a palette entry carry no condition, and
+  there are no file kinds; `files`, `page.when` and a palette entry's
+  `when` are refused, saying to remove them ([What is shown is the
+  person's](#what-is-shown-is-the-persons)).
 - **One API version.** DevHub supports exactly one `apiVersion`, and
   another is refused at install: `"<name>" is written for DevHub's
 extension API N, and this DevHub has API M: it needs a release written
@@ -2255,6 +2259,7 @@ for API M`. One installed before is not run, and that is said (in the
 version = "v1.2.0"                        # a release tag; required: there is no "latest"
 enabled = true
 secrets = { token = "docker-hub-token" }  # slot → a name in DevHub's secret store
+page = "on_demand"                        # its right-area tab: "always" (absent) or "on_demand"
 
 [extensions."statiolake/docker.devhub".hosts]   # per-host grants for remote parts (Capabilities)
 "build-box" = ["clipboard.read"]                # the machine part on the SSH host build-box
@@ -2723,6 +2728,24 @@ verify-asset <tag> <file> -R <repo> --format json` checks the asset
   the declared tag and allowed, and nothing else. A declared extension not
   installed or not allowed is a state in Settings ▸ Extensions, not a
   download, a question or an error at launch.
+- **The start compares, as lazy.nvim does.** DevHub's start reads each
+  declared, enabled extension against what is installed
+  (`ExtensionService.mismatched`, `extensionMismatch`): not installed, the
+  settings naming another tag than the one installed, damaged, or installed
+  and not allowed. If any differ, it opens Settings ▸ Extensions
+  (`checkExtensionsAtStart`), where they are listed first, each with why
+  ("not installed", "v0.7.0 → v0.9.0", "not allowed"; the UI's language),
+  under one **Install / update all**. That press installs and allows each
+  in turn (Install, as below, then Allow; one installed at its tag is
+  allowed alone), its progress in place ("Installing v0.9.0…") and then its
+  result: "installed and allowed" with what it was allowed, or the
+  refusal's own sentence; one failing does not stop the next. Nothing is
+  installed or allowed without that press, and each row's own Install and
+  Allow stay. An installed extension the settings do not name is listed
+  last as "not in settings" and does not run; it does not open the window
+  by itself. A lock that cannot be read opens the window, which says it.
+  The check is level: closed with differences left, the window opens again
+  at the next start.
 - **Updates.** Main lists each repository's
   releases (`gh api`) daily and when the settings window opens, and shows
   "v1.3.0 available" there. Updating is the window's Update (install,
@@ -2802,7 +2825,9 @@ forget <repo>`); `forget` lets go. `approved` (capabilities
 - **Settings ▸ Extensions** (its own screen of the settings window,
   `src/settings/ExtensionsGroup.tsx`, `ipc/extensions.ts`,
   `main/extensions/service.ts`): every extension `settings.toml` declares,
-  with its switch (`enabled`) and its state, one fact read in one place
+  those that do not match it first (above), with its switch (`enabled`),
+  its page's presence (`page`, for one with a right-area page) and its
+  state, one fact read in one place
   (`ExtensionService`: the lock, the unpacked directory, the manifest, the
   approval, and the broker's instances through `ext/info`):
   - **not installed**, or "v0.6.0 is installed; the settings name v0.7.0"
@@ -2835,9 +2860,10 @@ forget <repo>`); `forget` lets go. `approved` (capabilities
   version, a second `links` holder) beside the row with **Retry**. The
   service reads its lock lazily, so a broken one is said in the window, not
   at startup.
-- **The one hint.** While an enabled extension waits on Install or Allow,
-  the menu's Settings… says "Settings… (1 extension to install)" and opens
-  the window at Extensions; nothing else announces it. `show_page:<owner/repo>`
+- **The hints.** Beside the window opened at start, while an enabled
+  extension waits on Install or Allow, the menu's Settings… says
+  "Settings… (1 extension to install)" and opens the window at Extensions.
+  `show_page:<owner/repo>`
   of such an extension says why it has no page ("Review v0.7.0 is installed
   and not allowed yet. Its page opens once it is installed and allowed in
   Settings ▸ Extensions.") with an **Open Extensions** button, which opens
@@ -2846,12 +2872,26 @@ forget <repo>`); `forget` lets go. `approved` (capabilities
 
 ### Activation and processes
 
-- **Activation is lazy**, by the manifest's events:
-  - `page`: its page is opened;
-  - `command`: its ex command or a palette entry is run;
-  - `language:<id>`: a buffer of that language;
-  - `startup`: the Workspace's hosts start.
+- **Activation is lazy.** Every extension starts when it is first used,
+  and the manifest lists nothing for that:
+  - its page is opened: its right-area tab clicked or shown for the
+    first time, `show_page:<owner/repo>`, an Editor page opened (the `ui`
+    part);
+  - one of its commands runs: a palette entry, an Editor extension's ex
+    command, a `command.task` entry (the command's part).
 
+  What must start it earlier is the manifest's `activation`:
+  - `language:<id>`: a file buffer of that language in a Workspace's
+    Editor (the page tells the broker each language it has a buffer of,
+    `ext/activate`, `page/languageActivation.ts`): the `ui` part at once,
+    a `machine` or `toolchain` part in that Workspace's host, now or when
+    the host connects;
+  - `startup`: DevHub starts (the `ui` part, which is DevHub's and waits
+    for no Workspace) and each Workspace's hosts start (its `machine` and
+    `toolchain` parts).
+
+  A right-area tab that is drawn and has not been in front has not
+  opened its page: its badge is there once the page has been opened.
   An event activates the part that handles it. A part another part calls
   is activated by that call. `activate(ctx)` runs once per instance, and
   `deactivate()` when its host stops or the extension is disabled. The
@@ -2934,85 +2974,28 @@ port)`: `uiPartStart` reads the manifest's `ui.main` inside the
   own `dist/*.wasm`, and no API member reads a part's file. A part that
   needs a separate `.wasm` file needs a member for it (not added).
 
-#### File kinds and `when`
+#### What is shown is the person's
 
-An extension's page and palette entries are shown only in a Workspace that
-warrants them: a Swagger viewer's tab only where there is an OpenAPI file.
-What is shown is a function of the files now, recomputed as they change, not
-a check at start.
+An extension says what it contributes; it does not say when. Its page and
+its palette entries carry no condition: a manifest with `files` (file
+kinds), `page.when` or a palette entry's `when` is refused at install,
+saying to remove it.
 
-- **Prior art.** VS Code's `workspaceContains:` decides by a glob without
-  running the extension (taken), but once, at start, and is never undone
-  (not taken: a file deleted later leaves the view). Its `when` clauses name
-  a contribution's condition (taken, as `when`), but as a string expression
-  over context keys that extensions set (`setContext`): a second grammar,
-  and state with no owner (not taken). A predicate the extension computes
-  would start a part (~49 MB) in every Workspace to decide it is not needed,
-  each walking and watching the tree itself, and a crash would hide its page.
-- **The manifest** (`ipc/extensionManifest.ts`). `files` names file kinds:
-  `"openapi": { "glob": ["**/*.yaml", "**/*.json"], "keys": ["openapi",
-"swagger"] }`. The globs use the LSP grammar (`globRegex`), relative to
-  the Workspace's folder. `keys` is optional: one of them must be a
-  top-level key of the file. `page.when` and `command.palette[].when` are
-  `{ "workspaceHas": "<kind>" }`, which holds while the Workspace has a file
-  of that kind. A kind not declared is refused at install. `when` is an
-  object so that more predicates can be added as keys. `apiVersion` stays 1;
-  a DevHub without this refuses `files` as an unknown key.
-- **The key test** (`extensionHost/files/keys.ts`). It takes no regular
-  expression from a manifest, because it runs in DevHub's host on every
-  machine. A file is tested only when a glob matches it, only when it is at
-  most 4 MiB, and only in its first 8 KiB. JSON (a head starting with `{`):
-  the keys at depth 1, by a small tokenizer; a key past the head is not
-  seen. YAML: a line starting at column 0 with the key, bare or quoted, and
-  `:`.
-- **The tracker** (`extensionHost/files/tracker.ts`, `FileKindTracker`), in
-  the machine host (where the files are; up while the Workspace is
-  open). It runs no extension code. It subscribes to `watchRoot` for the
-  Workspace's folder: the root watcher LSP servers share in that process. It
-  shares one only with a server rooted at the folder itself (a server's root
-  is where its `root_markers` are, and a toolchain host in a container is
-  another process). Otherwise it is a watcher of its own, which on Linux is one
-  inotify watch per directory not left out. That is made only while an
-  enabled extension declares a kind. It then walks the folder once, asynchronously, pruning
-  `EXCLUDED`, so a file under `dist`, `build`, `node_modules` and the like is
-  not seen. Changes seen during a walk are applied after it. A change is
-  `stat`ed: a file is tested again; a path gone drops every path under it; a
-  created directory is walked here, in both watcher modes (macOS's native
-  watch says a directory moved in as one event). `RootSubscriber` gained
-  `overflowed()`: a batch that dropped changes past `MAX_PENDING` makes the
-  tracker walk again. A walk past 200 000 entries, a directory that cannot be
-  read, and a file that cannot be tested are said in the host's log.
-- **The wire** (`ipc/extensionFiles.ts`; `EXTENSION_HOST_PROTOCOL` 5).
-  `HostConfiguration.files` gives a machine host the enabled extensions'
-  kinds (`fileKindsWire`). `host/files/configure` gives them again when
-  the extensions change (`ExtensionHosts.reconfigure`). `host/files`, from
-  the host to main, is the whole state after the first walk and after each
-  batch that moved it: per kind, the count and up to 1 000 paths. It is level,
-  not deltas, so one late message is made good by the next.
-- **Main** (`ExtensionHostsPorts.files`, `AppController.workspaceFiles`). It
-  keeps each Workspace's last report (`factsOf`), dropped when the Workspace
-  closes. A host that disconnects keeps its last report, so a dropped SSH link
-  does not hide the page being read. `whenHolds` decides:
-  - The right area's tabs are per Workspace (`BrowserHostPorts.sidePages(workspaceId)`),
-    published again when its facts move. The area opens only the pages it
-    shows, so a hidden page does not activate its `ui` part from there. A
-    stored `side_tab` naming a hidden page draws ターミナル and is kept, so
-    the page is in front again when it comes back. A hidden page is not "a
-    tab whose extension is gone".
-  - The palette's `Page:` rows and an extension's entries are listed only
-    where their `when` holds for the Workspace in view.
-  - `show_page:<repo>` on a hidden page says why, as an error.
-  - The stored tab is mapped in the right area's wire only
-    (`BrowserHostPorts.sideTab`). The model still holds `page:X`, so the
-    ターミナル chord's toggle and the terminal's "open" fact
-    (`model.sideTab(…) === "terminal"`) read the stored tab while ターミナル
-    is drawn in its place (Left).
-  - **Unknown is hidden.** Before a Workspace's first report, its `when`s do
-    not hold, so the person sees nothing rather than a tab that comes and
-    goes.
-- **Per file.** Whether an action applies to the active file is the part's
-  decision (`ui.active`, `ui.onDidChangeActive`): main, which builds the
-  palette, does not know the Editor's active file.
+- **Why.** Whether a tab is in the right area is the person's choice,
+  made once per extension in `settings.toml` (`page`, [Settings](#settings);
+  [Placements](#placements-the-right-area-and-the-editor)). Activation is a
+  tool for the cost of starting a part, not for what is shown: a page that
+  is never opened starts nothing. Deciding by the Workspace's files would
+  mean walking and watching every Workspace's tree for every extension's
+  globs and keys, a cost paid for a tab; and "the current file", the other
+  condition one would want, is not one thing in DevHub (the Editor's
+  buffer, the browser's page, an Agent's diff).
+- **Per file.** Whether an action applies to what the person is looking at
+  is the part's decision when it runs (`ui.active`,
+  `ui.onDidChangeActive`), said as its own message when it does not.
+- **Per task.** A `command.task` entry's `when: { taskHas }` stays: it says
+  which task an action applies to, as a context menu's entry is offered on
+  what it was opened on, and reads no file ([Task entries](#task-entries-commandtask)).
 
 ### The API
 
@@ -3459,8 +3442,8 @@ id, context }` → the broker's `runCommand`, which refuses a context for
 - **`pages.show(workspace)`** (`page`; another Workspace than a part's own
   needs `workspaces`): the extension's page shown in that Workspace where
   its pages are shown, opened if it was not — the path of the person's
-  `show_page:<owner/repo>` (`AppController.pageShown`, which refuses a page
-  whose `when` does not hold there, the refusal reaching the part). It is
+  `show_page:<owner/repo>` (`AppController.pageShown`; an extension with
+  no page is refused, the refusal reaching the part). It is
   what a task entry needs to bring a page that was never opened on
   screen: `page.reveal` needs a page the part was already given.
 
@@ -3903,9 +3886,12 @@ them, and never installs one.
 Either way the page is the command `show_page:<owner/repo>`: it shows
 the page, or switches to it, and never hides it: hiding is the right
 area's toggle (`toggle_side_area`), as for every tab (`show_terminal`,
-`show_browser`, `show_editor`). Hidden is not closed. There is
-no close command, no default key and no manifest chord: the person binds
-the command in `[keybindings.chords]`.
+`show_browser`, `show_editor`). Hidden is not closed. An `always` page (the default)
+has no close; an `on_demand` one (`[extensions."owner/repo"] page`) has
+no tab until the command opens it, then a close and the command
+`close_page:<owner/repo>` ([Pages as an activity bar](#pages-as-an-activity-bar)).
+There is no default key and no manifest chord: the person binds the
+commands in `[keybindings.chords]`.
 
 In both, the page is drawn by the same renderer and key model, and
 `onDidShow`/`onDidHide` tell the part when it is on screen (to follow or
@@ -3915,8 +3901,10 @@ An `editor` page is a buffer of kind `page`
 (`BufferEntry.page: { extension }`, a kind `BufferEntry.kind` reserved) in
 a Workspace's Editor. The `ui` part draws it for that Workspace
 (`pages.onOpen(page, workspace)`). The command `show_page:<owner/repo>` (or an Editor
-extension's `:{Ex}` with no arguments) opens it in a vertical split at the left, like
-FT1's tree. It can also be `:tabnew`'d, `:b`'d or `CTRL-W`'d like any
+extension's `:{Ex}` with no arguments) opens it beside the current
+window, in a vertical split right of it, as the Markdown preview opens,
+and the current window keeps the keys; a window of the tab page already
+showing it is used, and nothing moves. It can also be `:tabnew`'d, `:b`'d or `CTRL-W`'d like any
 buffer. The session keeps it, and after a restart it is drawn again
 ("Starting…" until the part answers). A page about DevHub as a whole is
 still shown in some Editor, a `page` buffer in whichever Editor opens it.
@@ -4027,8 +4015,9 @@ DevHub prepends a frame script to each HTML file. It:
 - **`editor` placement.** `BufferEntry.page: { extension, title }`
   (`PageContent`), read-only, kept by `persist.ts` (a stored page buffer
   without it is dropped); one page buffer per extension (`addPage`).
-  `openPage` puts it in a vertical split at the far left, or goes to the
-  window showing it. An Editor extension's `:Name` alone (`showPage`,
+  `openPage` puts it in a vertical split right of the current window,
+  which keeps the keys, or leaves it in the window of the tab page
+  showing it. An Editor extension's `:Name` alone (`showPage`,
   `editorPages.ts`), or its `show_page:<owner/repo>`, asks the broker
   for the extension. The window keeps its Monaco and engine (so every window and
   buffer command works on it); the page is drawn over it, in the window's
@@ -4212,11 +4201,34 @@ DevHub prepends a frame script to each HTML file. It:
 
 #### Pages as an activity bar
 
-Pages as an activity bar, with no close and no default keys.
+Pages as an activity bar, with no default keys. Whether a page's tab is
+there is the person's, per extension: `[extensions."owner/repo"] page`.
 
-- **The command.** `show_page:<owner/repo>` (`model/commands.ts`:
-  `PageCommandId`, `isPageCommandId`, `pageCommandId`,
-  `pageCommandRepository`; `BoundCommandId` = `CommandId | PageCommandId`,
+- **Presence** (`model/config.ts`: `PagePresence`, `pagePresence`;
+  `AppController.sidePages`). `always` (absent: `always`, so no tab
+  vanishes): the tab is in every Workspace's right area and has no close;
+  the extension still starts only when the tab is first in front (the area
+  opens a page then, `useSidePages`). `on_demand`: no tab until
+  `show_page:<owner/repo>` (or the part's `pages.show`) opens it in that
+  Workspace; then its tab has a close (`SidePageWire.closable`, the tab's
+  ✕ and a middle click: the area's `close-page` action) and the command
+  `close_page:<owner/repo>` closes it, bindable and in the palette (`Page:
+  Close <title>`) while it is open in the Workspace in view
+  (`AppController.closePage`). Closing it while it is in front shows
+  ターミナル; the page's part runs on under the usual lifecycle. Which
+  `on_demand` pages are open is kept per Workspace in memory
+  (`openedPages`): after a restart such a page has no tab until it is
+  opened again, and a stored `side_tab` naming it draws ターミナル (the
+  stored tab is kept, `BrowserHostPorts.sideTab`). `close_page` of an
+  `always` page, or of one not open, is refused saying why. An Editor
+  page is a buffer, shown by its command and closed as a window (`:q`),
+  so `page` on an extension whose page is placed in the Editor, or that
+  has none, is a settings diagnostic (`checkPagePresence`). Settings ▸
+  Extensions shows and sets it for each installed extension with a right-area
+  page.
+- **The command.** `show_page:<owner/repo>` and `close_page:<owner/repo>`
+  (`model/commands.ts`: `PageCommandId`, `isPageCommandId`,
+  `pageCommandId`, `pageCommand`; `BoundCommandId` = `CommandId | PageCommandId`,
   what `KeyBinding`, the router's `run` and `runCommand` carry). It is not
   in `COMMANDS` (installs make them): the person binds it in
   `[keybindings.chords]` by text, and `checkKeybindings`/`resolveBindings`
@@ -4751,8 +4763,10 @@ hostsLine? }`), rebuilt as `PermissionError` in the part;
 - **The broker** (`src/extensionHost/broker/broker.ts`, `callLog.ts`).
   Activation runs only what main configured, which is what the person
   allowed, and asks nothing; it delivers
-  (`ext/deliver`), starts; `startup` runs when a host connects, after main's
-  configuration has arrived. A `ui` part's `part(role)` reaches the
+  (`ext/deliver`), starts; `startup` runs for the `ui` parts when main's
+  configuration arrives (DevHub's start), and for a Workspace's parts when
+  a host connects, after main's configuration has arrived, with each
+  `language:<id>` its Editor page said before that host was up. A `ui` part's `part(role)` reaches the
   Workspace whose page last activated it, or the one it names
   (`part(role, { workspace })`, RV2: a Workspace with one of the
   extension's pages open, else refused; a `machine` or `toolchain` part

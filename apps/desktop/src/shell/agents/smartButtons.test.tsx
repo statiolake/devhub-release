@@ -47,13 +47,13 @@ vi.mock("../terminal/TerminalSurface", () => ({
 const ACTIONS: readonly AgentActionWire[] = [
   {
     id: "issue_assignment",
-    displayName: "Work on the Issue",
+    displayName: "Issue に取り組む",
     trigger: "issue",
     button: false,
   },
   {
     id: "commit_changes",
-    displayName: "Commit the changes",
+    displayName: "変更をコミット",
     trigger: "commit",
     button: true,
   },
@@ -65,7 +65,7 @@ const ACTIONS: readonly AgentActionWire[] = [
   },
   {
     id: "push_commits",
-    displayName: "Push the commits",
+    displayName: "コミットをプッシュ",
     trigger: "push",
     button: true,
   },
@@ -227,7 +227,7 @@ function labels(): string[] {
 describe("which Smart Buttons are drawn", () => {
   it("draws the configured wording for every condition that holds", () => {
     mount();
-    expect(labels()).toEqual(["Commit the changes"]);
+    expect(labels()).toEqual(["変更をコミット"]);
   });
 
   it("leaves out an action whose button is off, and the Issue flow's", () => {
@@ -245,8 +245,8 @@ describe("which Smart Buttons are drawn", () => {
       },
     });
     expect(labels()).toEqual([
-      "Commit the changes",
-      "Push the commits",
+      "変更をコミット",
+      "コミットをプッシュ",
       "Fix CI",
     ]);
   });
@@ -272,7 +272,7 @@ describe("which Smart Buttons are drawn", () => {
     expect(labels()).toEqual(["OK"]);
     cleanup();
     mount({ actions, repository: DIRTY });
-    expect(labels()).toEqual(["Commit the changes", "OK"]);
+    expect(labels()).toEqual(["変更をコミット", "OK"]);
     cleanup();
     mount({ actions, over: { status: "working" } as Partial<AgentWire> });
     expect(labels()).toEqual([]);
@@ -310,7 +310,7 @@ describe("which Smart Buttons are drawn", () => {
 
   it("queues the action rather than running anything", () => {
     const { runAgentAction } = mount();
-    fireEvent.click(screen.getByRole("button", { name: "Commit the changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "変更をコミット" }));
     expect(runAgentAction).toHaveBeenCalledWith("a-1", "commit_changes");
   });
 });
@@ -466,7 +466,7 @@ describe("dragging the box", () => {
 
   it("is a click of the button under it when the press does not move past the threshold", () => {
     const { dispatch, runAgentAction } = mount();
-    const button = screen.getByRole("button", { name: "Commit the changes" });
+    const button = screen.getByRole("button", { name: "変更をコミット" });
     fireEvent.pointerDown(button, {
       button: 0,
       clientX: 900,
@@ -491,7 +491,7 @@ describe("dragging the box", () => {
   it("presses from the keyboard as ever", () => {
     const { runAgentAction } = mount();
     // Enter and Space on a button are its click.
-    fireEvent.click(screen.getByRole("button", { name: "Commit the changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "変更をコミット" }));
     expect(runAgentAction).toHaveBeenCalledTimes(1);
   });
 
@@ -896,7 +896,7 @@ describe("dragging the box", () => {
 
   it("moves with ⌥ and the arrow keys from anything in it, and ⌥Home puts it back", () => {
     const { dispatch } = mount({ stored: { right: 300, bottom: 200 } });
-    const grip = screen.getByRole("button", { name: "Commit the changes" });
+    const grip = screen.getByRole("button", { name: "変更をコミット" });
     // A plain arrow is the toolbar's, not a move.
     fireEvent.keyDown(grip, { key: "ArrowUp" });
     expect(dispatch).not.toHaveBeenCalled();
@@ -999,7 +999,7 @@ describe("the box in an Agent's pane", () => {
       [...container.querySelectorAll(".smart-button")].map(
         (button) => button.textContent,
       );
-    expect(drawn()).toEqual(["Commit the changes"]);
+    expect(drawn()).toEqual(["変更をコミット"]);
 
     for (const step of [1, 2, 3]) {
       const handle = box().querySelector(".smart-button") as HTMLElement;
@@ -1024,7 +1024,7 @@ describe("the box in an Agent's pane", () => {
       expect(
         screen.getAllByRole("toolbar", { name: "Smart Buttons" }),
       ).toHaveLength(1);
-      expect(drawn()).toEqual(["Commit the changes"]);
+      expect(drawn()).toEqual(["変更をコミット"]);
     }
   });
 });
@@ -1034,7 +1034,7 @@ describe("automatic actions", () => {
     const { runAgentAction } = mount({
       over: { automaticActions: ["commit_changes"] } as Partial<AgentWire>,
     });
-    const button = screen.getByRole("button", { name: "Commit the changes" });
+    const button = screen.getByRole("button", { name: "変更をコミット" });
     expect(button.closest(".smart-button-line")).toHaveAttribute(
       "data-automatic",
     );
@@ -1052,7 +1052,7 @@ describe("automatic actions", () => {
     mount();
     expect(
       screen
-        .getByRole("button", { name: "Commit the changes" })
+        .getByRole("button", { name: "変更をコミット" })
         .closest(".smart-button-line"),
     ).not.toHaveAttribute("data-automatic");
   });
@@ -1064,41 +1064,41 @@ describe("automatic actions", () => {
       } as Partial<AgentWire>,
     });
     expect(labels()).toEqual([
-      "Commit the changes",
-      "Push the commits",
+      "変更をコミット",
+      "コミットをプッシュ",
       "Fix CI",
     ]);
     const waiting = screen.getByRole("button", { name: "Fix CI" });
     expect(waiting).toHaveAttribute("aria-disabled", "true");
     expect(waiting).toHaveAttribute(
       "title",
-      expect.stringContaining("automatically when its condition arises"),
+      expect.stringContaining("条件が成り立つと"),
     );
     expect(waiting.closest(".smart-button-line")).toHaveAttribute(
       "data-automatic",
     );
     fireEvent.click(waiting);
     expect(runAgentAction).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Commit the changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "変更をコミット" }));
     expect(runAgentAction).toHaveBeenCalledWith("a-1", "commit_changes");
   });
 
   it("does not draw an action that is not automatic when its condition does not hold", () => {
     mount();
-    expect(labels()).toEqual(["Commit the changes"]);
+    expect(labels()).toEqual(["変更をコミット"]);
   });
 
   it("lists every action that may be automatic in the header, with when it fires", () => {
     const { dispatch } = mount();
-    fireEvent.click(screen.getByRole("button", { name: "Automatic actions" }));
+    fireEvent.click(screen.getByRole("button", { name: "自動アクション" }));
     const menu = screen.getByRole("menu");
     const items = [...menu.querySelectorAll('[role="menuitemcheckbox"]')];
     // The Issue flow's is not one of them; commit, push and CI are — CI's
     // although its button is not on screen.
     expect(items.map((item) => item.getAttribute("aria-label"))).toEqual([
-      "Commit the changes",
+      "変更をコミット",
       "Commit in pieces",
-      "Push the commits",
+      "コミットをプッシュ",
       "Fix CI",
     ]);
     expect(
@@ -1106,7 +1106,7 @@ describe("automatic actions", () => {
     ).toBe(true);
     expect(
       screen.getByRole("menuitemcheckbox", { name: "Fix CI" }),
-    ).toHaveTextContent("When CI starts failing");
+    ).toHaveTextContent("CI が失敗し始めたとき");
     fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Fix CI" }));
     expect(dispatch).toHaveBeenCalledWith({
       type: "set_automatic_action",
@@ -1124,7 +1124,7 @@ describe("automatic actions", () => {
         automaticActions: ["commit_changes", "fix_ci"],
       } as Partial<AgentWire>,
     });
-    const auto = screen.getByRole("button", { name: "Automatic actions" });
+    const auto = screen.getByRole("button", { name: "自動アクション" });
     expect(auto).toHaveAttribute("data-armed");
     expect(auto).toHaveTextContent("2");
     fireEvent.click(auto);
@@ -1171,10 +1171,10 @@ describe("motion", () => {
     vi.useFakeTimers();
     stubMotion(false);
     const { rerender } = render(tree({}));
-    expect(labels()).toContain("Commit the changes");
+    expect(labels()).toContain("変更をコミット");
     rerender(tree({ status: "working" } as Partial<AgentWire>));
     const line = screen
-      .getByText("Commit the changes")
+      .getByText("変更をコミット")
       .closest(".smart-button-line");
     expect(line).toHaveAttribute("data-exiting");
     act(() => {
@@ -1187,7 +1187,7 @@ describe("motion", () => {
     stubMotion(false);
     const { rerender } = render(tree({}));
     const line = () =>
-      screen.getByText("Commit the changes").closest(".smart-button-line");
+      screen.getByText("変更をコミット").closest(".smart-button-line");
     expect(line()).not.toHaveAttribute("data-entering");
     rerender(tree({ status: "working" } as Partial<AgentWire>));
     rerender(tree({}));
@@ -1200,7 +1200,7 @@ describe("motion", () => {
     render(tree({}));
     const box = screen.getByRole("toolbar", { name: "Smart Buttons" });
     expect(box).not.toHaveAttribute("data-settling");
-    fireEvent.keyDown(screen.getByTitle(/Drag to move/), {
+    fireEvent.keyDown(screen.getByTitle(/ドラッグで移動/), {
       key: "Home",
       altKey: true,
     });
@@ -1221,7 +1221,7 @@ describe("motion", () => {
   it("freezes the Auto panel where it opened, however the box moves", () => {
     stubMotion(false);
     const { rerender } = render(tree({}, 100));
-    fireEvent.click(screen.getByRole("button", { name: "Automatic actions" }));
+    fireEvent.click(screen.getByRole("button", { name: "自動アクション" }));
     expect(screen.getByRole("menu")).toHaveStyle({
       position: "fixed",
       left: "10px",

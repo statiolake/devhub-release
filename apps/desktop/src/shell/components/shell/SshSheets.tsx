@@ -175,8 +175,9 @@ export function SshDestinationSheet({
   const { hosts, read, refusal } = useSshHosts();
   return (
     <Picker
-      title="Connect over SSH"
-      question="Which machine? Type user@host, or pick one your SSH config already names."
+      title="SSH で接続"
+      question={undefined}
+      placeholder="user@host"
       step={step}
       items={sshHostItems(hosts)}
       // Until the config has been read there is nothing true to say about what
@@ -191,13 +192,13 @@ export function SshDestinationSheet({
       pinned={[
         {
           id: CONNECT_TYPED,
-          label: "Connect to this destination",
-          detail: "user@host, or user@host:/path/to/folder",
+          label: "この接続先に接続",
+          detail: "user@host または user@host:/path/to/folder",
           needsQuery: true,
         },
       ]}
-      emptyNoItems="Your SSH config names no machines. Type user@host above."
-      emptyNoMatch="No machine in your SSH config matches."
+      emptyNoItems="SSH 設定にマシンがありません。上に user@host を入力してください。"
+      emptyNoMatch="SSH 設定に一致するマシンはありません。"
       onChoose={(choice) => {
         const alias = aliasFromRowId(choice.id);
         if (alias !== undefined) {
@@ -239,15 +240,15 @@ export function SshFolderSheet({
 }: SshFolderSheetProps) {
   return (
     <Picker
-      title={`Open on ${host}`}
-      question={`Which folder on ${host}? Type its absolute path — it is read on ${host}, not here.`}
+      title={`${host} で開く`}
+      question={`絶対パス（${host} 上のパス）`}
       step={step}
       initialQuery={defaultRemoteFolder(configured)}
       items={[]}
       pinned={[
         {
           id: OPEN_TYPED,
-          label: "Open this folder as a workspace",
+          label: "このフォルダをワークスペースとして開く",
           needsQuery: true,
         },
       ]}

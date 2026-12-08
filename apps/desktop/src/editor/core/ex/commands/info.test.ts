@@ -23,8 +23,8 @@ describe(":reg and :di", () => {
   it("is a table: the name and the contents monospace, the type in words", () => {
     const v = vim("|a b\nc").keys('"ayw:reg a<CR>');
     expect(v.engine.message?.table).toEqual({
-      title: "Registers",
-      columns: [{ label: "Name" }, { label: "Type" }, { label: "Content" }],
+      title: "レジスタ",
+      columns: [{ label: "名前" }, { label: "種類" }, { label: "内容" }],
       rows: [
         {
           cells: [
@@ -66,7 +66,7 @@ describe(":marks", () => {
 
   it("filters, and says when none match", () => {
     const v = vim("|a").keys("ma:marks b<CR>");
-    expect(text(v)).toBe('E283: No marks matching "b"');
+    expect(text(v)).toBe('E283: "b" に対応するマークがありません');
     expect(v.engine.lastFailed).toBe(true);
   });
 });
@@ -105,7 +105,7 @@ describe(":undo and :redo", () => {
   it("fail with nothing to undo", () => {
     const v = vim("|a").keys(":undo<CR>");
     expect(v.engine.lastFailed).toBe(true);
-    expect(text(v)).toBe("Already at oldest change");
+    expect(text(v)).toBe("最古の変更です");
   });
 });
 

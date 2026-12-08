@@ -100,7 +100,7 @@ export function unreadShows(
 export function StatusMark({ status, unread, subject }: StatusMarkProps) {
   const showsUnread = unreadShows(status, unread);
   const said = showsUnread
-    ? `${statusLabel(status)}, unread`
+    ? `${statusLabel(status)}、未読`
     : statusLabel(status);
   const label = subject === undefined ? said : `${subject}: ${said}`;
   return (

@@ -91,11 +91,11 @@ describe("the header's +", () => {
   it("opens a composer that sends with ⌘Return, and gives the keyboard back to + on Esc", async () => {
     mount({});
     const plus = screen.getByRole("button", {
-      name: "New request to the orchestrator",
+      name: "Orchestrator への新規リクエスト",
     });
     expect(popupOpen()).toBe(false);
     fireEvent.click(plus);
-    const field = screen.getByRole("textbox", { name: "Request" });
+    const field = screen.getByRole("textbox", { name: "リクエスト" });
     expect(field).toHaveFocus();
     // A popup over the board's body: the board's view goes over the
     // Terminal tab's terminal while it is open (`popups.ts`).
@@ -106,12 +106,12 @@ describe("the header's +", () => {
       await Promise.resolve();
     });
     expect(sendOrchestratorRequest).toHaveBeenCalledWith("CSV を直して");
-    expect(screen.queryByRole("dialog", { name: "New request" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "新規リクエスト" })).toBeNull();
     fireEvent.click(plus);
-    fireEvent.keyDown(screen.getByRole("textbox", { name: "Request" }), {
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "リクエスト" }), {
       key: "Escape",
     });
-    expect(screen.queryByRole("dialog", { name: "New request" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "新規リクエスト" })).toBeNull();
     expect(plus).toHaveFocus();
     expect(popupOpen()).toBe(false);
   });
@@ -144,11 +144,11 @@ describe("a request on the board", () => {
         }),
       ],
     });
-    fireEvent.click(screen.getByRole("tab", { name: "Graph" }));
+    fireEvent.click(screen.getByRole("tab", { name: "グラフ" }));
     expect(screen.getByRole("button", { name: /ログを調べる/u })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: /ログを調べる/u }));
-    expect(screen.getByRole("dialog")).toHaveTextContent("waiting to send");
+    expect(screen.getByRole("dialog")).toHaveTextContent("送信待ち");
     // There is no lane of requests apart from the tasks.
-    expect(screen.queryByRole("region", { name: "Requests" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "リクエスト" })).toBeNull();
   });
 });

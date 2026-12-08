@@ -367,8 +367,10 @@ export type LoopField =
 	| "nag"
 	| "startFailure"
 	| "usageWait"
+	| "cleanupHold"
 	| "waitVerdict"
 	| "approvals"
+	| "placed"
 	| "suppressed";
 
 export class TaskStore {
@@ -1169,7 +1171,12 @@ export class TaskStore {
 	 * row of the ledger, until it is said.
 	 */
 	addOneOff(
-		kind: "gate_removed" | "links_changed" | "workflow_reset" | "emitted",
+		kind:
+			| "gate_removed"
+			| "links_changed"
+			| "workflow_reset"
+			| "workflow_guard"
+			| "emitted",
 		words: readonly string[],
 		now: number,
 	): void {

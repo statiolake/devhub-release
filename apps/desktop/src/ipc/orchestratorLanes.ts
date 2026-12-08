@@ -56,18 +56,18 @@ export interface LaneSpec {
 export const LANES: readonly LaneSpec[] = [
 	{
 		id: "ask",
-		title: "Needs answer",
-		hint: "Its task has a question waiting for your answer.",
+		title: "回答待ち",
+		hint: "タスクにあなたの回答を待つ質問がある。",
 	},
 	{
 		id: "progress",
-		title: "In progress",
-		hint: "Its task is in progress, or an agent is at work.",
+		title: "進行中",
+		hint: "タスクが進行中、またはエージェントが作業中。",
 	},
 	{
 		id: "waiting",
-		title: "Waiting",
-		hint: "Its task is parked by the orchestrator, or it has no task yet.",
+		title: "待機",
+		hint: "Orchestrator がタスクを保留中、またはまだタスクがない。",
 	},
 ];
 

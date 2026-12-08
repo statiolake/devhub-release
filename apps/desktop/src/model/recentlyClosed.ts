@@ -243,13 +243,13 @@ export function resumableSession(
   if (!isFollowedKind(agent.profile_kind)) {
     return {
       kind: "none",
-      why: `“${agent.display_name}” ran a ${agent.profile_kind} CLI, which keeps no session DevHub can resume.`,
+      why: `「${agent.display_name}」は ${agent.profile_kind} の CLI で動いており、再開できるセッションが残りません。`,
     };
   }
   if (agent.session === undefined) {
     return {
       kind: "none",
-      why: `“${agent.display_name}” had not started a session when it was closed, so there is none to resume.`,
+      why: `「${agent.display_name}」は閉じた時点でセッションを始めていなかったため、再開できるセッションがありません。`,
     };
   }
   return { kind: "session", session: agent.session };
@@ -259,9 +259,9 @@ export function resumableSession(
 export function closedEntryLabel(entry: ClosedEntryRecord): string {
   switch (entry.kind) {
     case "workspace":
-      return `Workspace ${placeLabel(entry.place)}`;
+      return `ワークスペース ${placeLabel(entry.place)}`;
     case "agent":
-      return `Agent “${entry.agent.display_name}” in ${placeLabel(entry.place)}`;
+      return `${entry.agent.display_name} のエージェント「${placeLabel(entry.place)}」`;
   }
 }
 
@@ -273,27 +273,31 @@ export function closedEntryDetail(
   const ago = closedAgo(now - entry.closed_at);
   if (entry.kind === "agent") {
     const shown = entry.agent.presentation === "gui" ? "GUI" : "terminal";
-    return `${shown} · closed ${ago}`;
+    return `${shown} · ${closedWhen(ago)}`;
   }
   const count = entry.agents.length;
   const agents =
-    count === 0 ? "no Agents" : count === 1 ? "1 Agent" : `${count} Agents`;
+    count === 0
+      ? "エージェントなし"
+      : count === 1
+        ? "エージェント 1 件"
+        : `エージェント ${count} 件`;
   const branch =
     entry.worktree === undefined
       ? ""
-      : ` · worktree of ${entry.worktree.branch}`;
-  return `${agents}${branch} · closed ${ago}`;
+      : ` · ${entry.worktree.branch} のワークツリー`;
+  return `${agents}${branch} · ${closedWhen(ago)}`;
 }
 
 /** How long ago, in words: "just now", "5 min ago", "yesterday". */
 export function closedAgo(ms: number): string {
   const minutes = Math.floor(Math.max(0, ms) / 60_000);
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 1) return "たった今";
+  if (minutes < 60) return `${minutes} 分前`;
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return hours === 1 ? "1 hour ago" : `${hours} hours ago`;
+  if (hours < 24) return hours === 1 ? "1 時間前" : `${hours} 時間前`;
   const days = Math.floor(hours / 24);
-  return days === 1 ? "yesterday" : `${days} days ago`;
+  return days === 1 ? "yesterday" : `${days} 日前`;
 }
 
 // ------------------------------------------------------------------ decoding
@@ -587,4 +591,9 @@ export function closedAgentLink(
     agent: closed.agent,
     session: resumable.session,
   };
+}
+
+/** `5 分前に閉じた`, and `たった今閉じた` without the particle. */
+function closedWhen(ago: string): string {
+  return ago === "たった今" ? "たった今閉じた" : `${ago}に閉じた`;
 }

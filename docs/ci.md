@@ -35,8 +35,9 @@ the tests that start it.
 
 `scripts/test-local.sh` (`pnpm test:local`) runs all of it on one machine,
 Linux included, stage by stage — `Test: app` as a smoke test of the packaged
-layout (`package-nightly.py --layout-only`) under `xvfb-run`, since the bundle
-is macOS-only — so CI is the final check rather than the place a change is
+layout (`package-nightly.py --layout-only`) on an Xvfb display of its own
+(`scripts/with-xvfb.sh`, which takes the display down however the run ends
+and passes on none of the caller's descriptors), since the bundle is macOS-only — so CI is the final check rather than the place a change is
 iterated on. The script's header lists the stages and the job each stands for.
 It runs the same checks as CI, but not in CI's shape: vitest in several
 processes, each running a share of the files (`DEVHUB_VITEST_SHARD`,

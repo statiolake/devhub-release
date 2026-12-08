@@ -103,16 +103,29 @@ function editSubmenu(): Electron.MenuItemConstructorOptions[] {
 		...group.map(
 			(command): Electron.MenuItemConstructorOptions => ({
 				role: command.role,
+				label: EDITING_LABELS[command.role],
 				registerAccelerator: false,
 			}),
 		),
 	]);
 }
 
+/** The Edit menu's items in DevHub's language (the roles' own are English). */
+const EDITING_LABELS: Readonly<Record<string, string>> = {
+	undo: "取り消す",
+	redo: "やり直す",
+	cut: "カット",
+	copy: "コピー",
+	paste: "ペースト",
+	pasteAndMatchStyle: "ペーストしてスタイルを合わせる",
+	delete: "削除",
+	selectAll: "すべてを選択",
+};
+
 /** Settings…, saying so when an extension waits on Install or Allow. */
 export function settingsLabel(awaiting: number): string {
-	if (awaiting === 0) return "Settings…";
-	return `Settings… (${String(awaiting)} extension${awaiting === 1 ? "" : "s"} to install)`;
+	if (awaiting === 0) return "設定…";
+	return `設定…（インストール待ちの拡張機能 ${String(awaiting)} 件）`;
 }
 
 function template(menuHost: MenuHost): Electron.MenuItemConstructorOptions[] {
@@ -124,7 +137,7 @@ function template(menuHost: MenuHost): Electron.MenuItemConstructorOptions[] {
 		{
 			label: "DevHub",
 			submenu: [
-				{ role: "about", label: "About DevHub", registerAccelerator: false },
+				{ role: "about", label: "DevHub について", registerAccelerator: false },
 				{ type: "separator" },
 				{
 					label: settingsLabel(awaiting),
@@ -137,20 +150,20 @@ function template(menuHost: MenuHost): Electron.MenuItemConstructorOptions[] {
 					// keyboard is in — see `openDeveloperTools`. A DevHub window is
 					// several web contents stacked over one rectangle, so "the page"
 					// is not a thing this item could mean on its own.
-					label: "Developer Tools",
+					label: "開発者ツール",
 					click: () => {
 						menuHost.openDeveloperTools();
 					},
 				},
 				{ type: "separator" },
-				{ role: "services", registerAccelerator: false },
+				{ role: "services", label: "サービス", registerAccelerator: false },
 				{ type: "separator" },
-				{ role: "hide", label: "Hide DevHub", registerAccelerator: false },
-				{ role: "hideOthers", registerAccelerator: false },
-				{ role: "unhide", registerAccelerator: false },
+				{ role: "hide", label: "DevHub を隠す", registerAccelerator: false },
+				{ role: "hideOthers", label: "ほかを隠す", registerAccelerator: false },
+				{ role: "unhide", label: "すべてを表示", registerAccelerator: false },
 				{ type: "separator" },
 				{
-					label: "Quit DevHub",
+					label: "DevHub を終了",
 					click: () => {
 						electron.app.quit();
 					},
@@ -158,12 +171,12 @@ function template(menuHost: MenuHost): Electron.MenuItemConstructorOptions[] {
 			],
 		},
 		{
-			label: "File",
+			label: "ファイル",
 			submenu:
 				menuHost.focusedWindow() === "settings"
 					? [
 							{
-								label: "Close Settings",
+								label: "設定を閉じる",
 								click: () => {
 									electron.BrowserWindow.getFocusedWindow()?.close();
 								},
@@ -171,7 +184,7 @@ function template(menuHost: MenuHost): Electron.MenuItemConstructorOptions[] {
 						]
 					: [
 							{
-								label: "Add Workspace…",
+								label: "ワークスペースを追加…",
 								click: () => {
 									menuHost.openWorkspacePicker();
 								},
@@ -182,15 +195,15 @@ function template(menuHost: MenuHost): Electron.MenuItemConstructorOptions[] {
 								// nothing selected to close, rather than closing
 								// something else.
 								label: workspace
-									? `Close “${workspace.label}”`
-									: "Close Workspace",
+									? `「${workspace.label}」を閉じる`
+									: "ワークスペースを閉じる",
 								enabled: workspace !== undefined,
 								click: () => {
 									if (workspace) menuHost.closeWorkspace(workspace.id);
 								},
 							},
 							{
-								label: "Close Window",
+								label: "ウインドウを閉じる",
 								click: () => {
 									electron.BrowserWindow.getFocusedWindow()?.close();
 								},
@@ -198,31 +211,38 @@ function template(menuHost: MenuHost): Electron.MenuItemConstructorOptions[] {
 						],
 		},
 		{
-			label: "Edit",
+			label: "編集",
 			submenu: editSubmenu(),
 		},
 		{
-			label: "View",
-			submenu: [{ role: "togglefullscreen", registerAccelerator: false }],
+			label: "表示",
+			submenu: [
+				{
+					role: "togglefullscreen",
+					label: "フルスクリーン表示を切り替える",
+					registerAccelerator: false,
+				},
+			],
 		},
 		{
-			label: "Window",
+			label: "ウインドウ",
 			submenu: [
-				{ role: "minimize", registerAccelerator: false },
-				{ role: "zoom", registerAccelerator: false },
+				{ role: "minimize", label: "しまう", registerAccelerator: false },
+				{ role: "zoom", label: "拡大/縮小", registerAccelerator: false },
 				{ type: "separator" },
 				{
 					role: "front",
-					label: "Bring All to Front",
+					label: "すべてを手前に移動",
 					registerAccelerator: false,
 				},
 			],
 		},
 		{
 			role: "help",
+			label: "ヘルプ",
 			submenu: [
 				{
-					label: "DevHub Help",
+					label: "DevHub ヘルプ",
 					click: () => {
 						void electron.shell.openExternal(
 							"https://github.com/statiolake/devhub#readme",

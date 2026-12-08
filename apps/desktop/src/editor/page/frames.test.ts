@@ -105,7 +105,7 @@ describe("the tab strip", () => {
     expect(tabLineItems(start())).toEqual([
       {
         index: 0,
-        label: "[No Name]",
+        label: "[無名]",
         windows: 1,
         modified: false,
         current: true,
@@ -130,7 +130,7 @@ describe("the tab strip", () => {
       },
       {
         index: 1,
-        label: "[No Name]",
+        label: "[無名]",
         windows: 1,
         modified: false,
         current: true,
@@ -159,7 +159,7 @@ describe("a container file's marks (CW6)", () => {
     const state = { mode: "normal", cursors: 1, line: 1, column: 1 } as const;
     expect(statusLine(s, 1, state, "api")).toMatchObject({
       name: "api:/usr/lib/rustlib/src/lib.rs",
-      flags: ["Container"],
+      flags: ["コンテナ"],
     });
     // Before main has said the container's name.
     expect(statusLine(s, 1, state).name).toBe(
@@ -174,12 +174,12 @@ describe("a window's status", () => {
     expect(
       statusLine(s, 1, { mode: "insert", cursors: 3, line: 4, column: 2 }),
     ).toEqual({
-      name: "[No Name]",
+      name: "[無名]",
       modified: true,
       flags: [],
-      mode: "Insert",
-      cursors: "3 cursors",
-      position: "Ln 4, Col 2",
+      mode: "挿入",
+      cursors: "カーソル 3 個",
+      position: "4 行、2 列",
     });
     expect(
       statusLine(start(), 1, {
@@ -189,11 +189,11 @@ describe("a window's status", () => {
         column: 1,
       }),
     ).toEqual({
-      name: "[No Name]",
+      name: "[無名]",
       modified: false,
       flags: [],
-      mode: "Visual Line",
-      position: "Ln 1, Col 1",
+      mode: "ビジュアル 行",
+      position: "1 行、1 列",
     });
   });
 });

@@ -1,8 +1,8 @@
 /*
  * The direct-mode band over a managed Agent's conversation
- * (`DirectTalkBanner`) is one line: it never grows in the pane's column, and
- * a narrow pane cuts its note rather than stacking the glyphs half the pane
- * tall.
+ * (`DirectTalkBanner`) is one line: it never grows in the pane's column. It
+ * holds the switch alone, at its end (statiolake/project-items#164: a note
+ * beside it only said again what the switch shows).
  */
 
 import { readFileSync } from "node:fs";
@@ -29,10 +29,8 @@ describe("Direct-mode band layout", () => {
     expect(band).not.toMatch(/flex-grow|grid-row/);
   });
 
-  it("cuts the note with an ellipsis instead of stacking its glyphs", () => {
-    const note = rule(".direct-note");
-    expect(note).toMatch(/min-width:\s*0/);
-    expect(note).toMatch(/overflow:\s*hidden/);
-    expect(note).toMatch(/text-overflow:\s*ellipsis/);
+  it("puts the switch at its end, with no note beside it", () => {
+    expect(rule(".conversation-direct")).toMatch(/justify-content:\s*flex-end/);
+    expect(rule(".direct-note")).toBe("");
   });
 });

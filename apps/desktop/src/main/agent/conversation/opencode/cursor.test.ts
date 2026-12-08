@@ -99,7 +99,7 @@ describe("Cursor over ACP", () => {
 					},
 					options: [
 						{ optionId: "allow-once", name: "Allow once", kind: "allow_once" },
-						{ optionId: "reject-once", name: "Reject", kind: "reject_once" },
+						{ optionId: "reject-once", name: "却下", kind: "reject_once" },
 					],
 				},
 			}),

@@ -48,10 +48,8 @@
  * `SAVING_MAX_RUNNING`). `off` is the pause below.
  *
  * **Paused** (`off`) sends nothing but what the person did (above: as
- * in full) and a pinned task's lines, and the sources
- * that cost something (GitHub) are suspended (`paused`) but for a read of
- * the items the open tasks link now and then (`OFF_LINKED_INTERVAL_MS`).
- * What comes while off is dropped (`dropped`, reason `off`), never sent
+ * in full) and a pinned task's lines. What DevHub reads (GitHub) is read as
+ * in full: off pauses the telling, not the reading. What comes while off is dropped (`dropped`, reason `off`), never sent
  * later: a row of the ledger stays due and is said by the first pass once
  * the mode turns on.
  *
@@ -182,12 +180,17 @@ export interface EventTask {
 	readonly title?: string;
 }
 
+/** The current DevHub version differs from the previous record, if any. */
+export interface DevHubVersionChange {
+	readonly from?: string;
+	readonly to: string;
+}
+
 export type OrchestratorEvent =
 	/** The orchestrator has just been started (or restarted). */
 	| {
 			readonly type: "devhub.init";
-			/** DevHub was upgraded since the leader last started: from, to. */
-			readonly upgraded?: { readonly from: string; readonly to: string };
+			readonly upgraded?: DevHubVersionChange;
 			/**
 			 * The start's own first message (`orchestrator start --prompt`),
 			 * said in place of the init template (`eventsMessage`).
@@ -231,6 +234,12 @@ export type OrchestratorEvent =
 			 */
 			readonly othersFollow?: true;
 	  }
+	/**
+	 * The person reordered tasks in the graph (dragged a node, or
+	 * Alt+Up/Down): the net pairs that changed order, debounced
+	 * (`OrchestratorService.moveTaskFromGraph`). At once.
+	 */
+	| PriorityChange
 	/**
 	 * The person handed an agent over to the orchestrator from DevHub's
 	 * window (the row menu's Manage with Orchestrator, `Cmd+Q Shift+M`):
@@ -349,6 +358,7 @@ export const DEVHUB_LINE_TYPES = [
 	"devhub.dependency_sync",
 	"devhub.gate_removed",
 	"devhub.workflow_reset",
+	"devhub.workflow_guard",
 	"devhub.links_changed",
 ] as const;
 
@@ -419,6 +429,19 @@ export interface AgentHandover {
 	readonly task?: EventTask;
 	/** The person's last message to it (`excerpt`), when it has one. */
 	readonly request?: string;
+}
+
+/** Each pair changed order in the graph, with the higher priority first. */
+type PriorityChange = {
+	readonly type: "person.changed_priority";
+	readonly pairs: readonly (readonly [higher: number, lower: number])[];
+};
+
+function priorityChangeWords(event: PriorityChange): string {
+	const changes = event.pairs
+		.map(([higher, lower]) => `%${String(higher)} > %${String(lower)}`)
+		.join("、");
+	return `マスターがグラフでタスクの優先度を変更しました。変更後の前後関係: ${changes}（左が優先）。現在の全体順は devhub --tell task plan で確認できます。`;
 }
 
 /** The person handed an agent over. */
@@ -557,6 +580,7 @@ export const EVENT_TYPES = [
 	"devhub.init",
 	"person.answered",
 	"person.new_request",
+	"person.changed_priority",
 	"person.manage_agent",
 	"timer.elapsed",
 	"custom.*",
@@ -582,6 +606,7 @@ export type PersonInputEvent =
 				type: "person.answered" | "person.new_request";
 			}
 	  >
+	| PriorityChange
 	| AgentHandover;
 
 /**
@@ -594,6 +619,7 @@ export function isPersonInput(
 	return (
 		event.type === "person.answered" ||
 		event.type === "person.new_request" ||
+		event.type === "person.changed_priority" ||
 		isHandover(event)
 	);
 }
@@ -726,12 +752,13 @@ interface LineParts {
  * are never put back by DevHub. Empty when it took none.
  */
 /** A gate's targets' URLs, after its words: ` https://…`. */
-/** To the main leader: DevHub was upgraded, and what that asks of it. */
-export function upgradedWords(upgraded: {
-	readonly from: string;
-	readonly to: string;
-}): string {
-	return injected("upgraded", { FROM: upgraded.from, TO: upgraded.to });
+/** To the main leader: why it needs to review its DevHub setup. */
+function upgradedWords({ from, to }: DevHubVersionChange): string {
+	const version =
+		from === undefined
+			? injected("version_unrecorded", { TO: to })
+			: injected("upgraded", { FROM: from, TO: to });
+	return `${version} ${injected("version_review")}`;
 }
 
 function linePartsOf(event: OrchestratorEvent, _now: number): LineParts {
@@ -772,6 +799,8 @@ function linePartsOf(event: OrchestratorEvent, _now: number): LineParts {
 			return { head: [taskToken(event.task)], summary: event.text };
 		case "devhub.gate_overdue":
 			return { head: [`gate=${String(event.gate)}`], summary: event.text };
+		case "person.changed_priority":
+			return { head: [], summary: priorityChangeWords(event) };
 		case "person.manage_agent":
 			return {
 				head: [
@@ -943,6 +972,8 @@ export interface WordsMessage {
 
 /** `personMessages`, each with the pictures the person gave with it. */
 export function personDeliveries(event: PersonInputEvent): WordsMessage[] {
+	if (event.type === "person.changed_priority")
+		return [{ text: priorityChangeWords(event), pictures: [] }];
 	if (isHandover(event))
 		return [{ text: handoverMessage(event), pictures: [] }];
 	if (event.type === "person.new_request")
@@ -998,6 +1029,8 @@ export function subjectOf(event: OrchestratorEvent): string {
 			return taskSubject(event.task.id);
 		case "person.manage_agent":
 			return subjectKey({ kind: "agent", id: event.agent.id });
+		case "person.changed_priority":
+			return event.type;
 		case "timer.review_plan":
 			return "plan review";
 		case "gate.check":
@@ -1091,11 +1124,6 @@ export interface EventDelivery {
 	 * full whatever the mode (`modeOf`). Absent: none is.
 	 */
 	readonly pinned?: (event: OrchestratorEvent) => boolean;
-	/**
-	 * The pause moved: the sources that cost something follow it. A resume
-	 * does not wait for them.
-	 */
-	readonly paused?: (paused: boolean) => void;
 	/**
 	 * The mode, read where it is kept (`OrchestratorModeControl`): the
 	 * dispatcher keeps no copy. Absent: full (tests).
@@ -1236,15 +1264,11 @@ export class EventDispatcher {
 	}
 
 	/**
-	 * The mode moved (`OrchestratorModeControl`): the sources that cost
-	 * something follow the pause. Nothing was held, so nothing is released:
-	 * the pass the change runs says what is due.
+	 * The mode moved (`OrchestratorModeControl`). Nothing was held, so
+	 * nothing is released: the pass the change runs says what is due.
 	 */
 	modeChanged(from: OrchestratorMode): void {
-		const mode = this.#mode;
-		if (from === mode) return;
-		if (mode === "off") this.delivery.paused?.(true);
-		else if (from === "off") this.delivery.paused?.(false);
+		if (from === this.#mode) return;
 		this.delivery.changed?.();
 	}
 
@@ -1332,20 +1356,23 @@ export function eventsMessage(
 	now: number,
 ): string {
 	const init = events.find((event) => event.type === "devhub.init");
-	if (init?.type === "devhub.init" && init.prompt !== undefined)
+	const upgrade = init?.upgraded;
+	if (init?.prompt !== undefined)
 		return withGrant(
-			init.upgraded === undefined
+			upgrade === undefined
 				? init.prompt
-				: `${init.prompt}\n\n${upgradedWords(init.upgraded)}`,
+				: `${init.prompt}\n\n${upgradedWords(upgrade)}`,
 			prompts.permissions ?? [],
 		);
 	const template = templateFor(events, prompts);
 	const text = events.map((event) => eventLine(event, now)).join("\n");
-	const json = template.includes(EVENT_JSON_PLACEHOLDER)
-		? JSON.stringify(events.map(eventJson))
-		: undefined;
-	const message = renderEventPrompt(template, text, json);
-	return events.some((event) => event.type === "devhub.init")
+	const hasJson = template.includes(EVENT_JSON_PLACEHOLDER);
+	const json = hasJson ? JSON.stringify(events.map(eventJson)) : undefined;
+	let message = renderEventPrompt(template, text, json);
+	// A JSON-only template omits the event line's instructions.
+	if (upgrade !== undefined && hasJson && !template.includes(EVENT_PLACEHOLDER))
+		message += `\n\n${upgradedWords(upgrade)}`;
+	return init !== undefined
 		? withGrant(message, prompts.permissions ?? [])
 		: message;
 }

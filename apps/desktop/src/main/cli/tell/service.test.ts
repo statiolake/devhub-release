@@ -38,6 +38,7 @@ import type {
 import {
 	answeredBy,
 	callerKey,
+	escalationRequest,
 	paneWhere,
 	callerFromOrigin,
 	tellCaller,
@@ -47,6 +48,7 @@ import {
 	TellService,
 	type TellCloseAnswers,
 	type TellClosed,
+	type TellNewEscalation,
 	type IssueAssignRequest,
 	type TellCaller,
 	type TellAgent,
@@ -437,6 +439,7 @@ class FakePorts implements TellPorts {
 				: { escalation: escalationWire(done.escalation) };
 		},
 		dropTask: (id, mainLeader) => this.service.dropTask(id, mainLeader),
+		cleanupTask: (id, discard) => this.service.cleanupTask(id, discard),
 		pickAgent: (taskId, liveOnly) => this.service.pickAgent(taskId, liveOnly),
 		resumeTarget: (text) => {
 			const found = this.service.resumeTarget(text);
@@ -445,9 +448,12 @@ class FakePorts implements TellPorts {
 				: { ...found, task: this.service.taskWire(found.task) };
 		},
 		escalations: () => this.service.escalations().map(escalationWire),
+		// The app's own mapping (`escalationRequest`), as `appController` raises.
 		raise: (request) => {
 			this.attached.push(request.attachments ?? []);
-			return escalationWire(this.service.raise(request));
+			return escalationWire(
+				this.service.raise(escalationRequest(request, request.markdown)),
+			);
 		},
 		editEscalation: (id, change) =>
 			escalationWire(this.service.editEscalation(id, change)),
@@ -5896,6 +5902,73 @@ describe("the Orchestrator row from the command line", () => {
 		await viaSocket(service, ["agent", "send", "aaaa", "続けて"], coordinator);
 	});
 
+	// statiolake/project-items#168: the command line's --event and --pr
+	// reach the orchestrator, through the mapping the app raises with.
+	it("raises a member's suppress_event with its --event and --pr, as the app maps it", async () => {
+		const { service, ports } = orchestrated();
+		const PR = "https://github.com/acme/app/pull/42";
+		const fresh = ports.service.newTask({
+			title: "移行",
+			issue: "https://github.com/acme/app/issues/1",
+		});
+		const task = ports.store.syncPulls(fresh.id, [PR], fresh.updatedAt);
+		ports.service.bindTask(task.id, ["aaaa1111-0000"]);
+		const worker = callerFromOrigin("local\tscratch\taaaa1111-0000");
+		const made = await viaSocket(
+			service,
+			[
+				"escalation",
+				"new",
+				"--kind",
+				"suppress_event",
+				"--event",
+				"ci_failing",
+				"--pr",
+				PR,
+				"--task",
+				String(task.id),
+				"--title",
+				"外部要因の CI 失敗の通知を止めたい",
+				"--body",
+				BRIEF,
+			],
+			worker,
+		);
+		expect(made.data).toMatchObject({
+			kind: "suppress_event",
+			suppress: { event: "ci_failing", subject: PR },
+		});
+	});
+
+	it("maps escalation new's request to the orchestrator's whole: every field but the attachments, drawn into the body", () => {
+		const request = {
+			taskId: 3,
+			raisedBy: "aaaa1111-0000",
+			title: "t",
+			markdown: "words",
+			kind: "suppress_event",
+			step: "s",
+			suppress: {
+				event: "ci_failing",
+				subject: "https://github.com/acme/app/pull/42",
+			},
+			options: ["a"],
+			screeningBy: "aaaa1111-0000",
+			origin: "member",
+			links: ["https://example.com"],
+			linkLabels: { "https://example.com": "l" },
+			attachments: [{ name: "a.png", bytes: new Uint8Array() }],
+			recommendation: { text: "r", reversible: true },
+			agentId: "aaaa1111-0000",
+		} as const satisfies Required<TellNewEscalation>;
+		const { attachments: _attachments, ...rest } = request;
+		void _attachments;
+		expect(escalationRequest(request, "words + files")).toEqual({
+			...rest,
+			markdown: "words + files",
+		});
+	});
+
 	it("makes, edits, parks behind a gate, links, binds and completes a task, and lists it", async () => {
 		const { service, ports } = orchestrated();
 		const made = await viaSocket(
@@ -6292,6 +6365,7 @@ describe("the Orchestrator row from the command line", () => {
 				"board",
 				"finishTask",
 				"dropTask",
+				"cleanupTask",
 				"decisions",
 				"configuredRoot",
 				"editTask",

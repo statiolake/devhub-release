@@ -248,7 +248,7 @@ export class RuntimeFileError extends NamedFailure {
 		super(
 			withDetail(
 				errorWireAt("file_unreadable"),
-				`${path} could not be read (${code ?? "unknown"})`,
+				`${path} を読み取れませんでした（${code ?? "unknown"}）`,
 			),
 			options,
 		);

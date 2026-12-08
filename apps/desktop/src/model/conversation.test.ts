@@ -159,7 +159,7 @@ function permission(id: string, about: string | undefined): PendingRequest {
       reason: undefined,
     },
     choices: [
-      { id: "allow", label: "Allow once", tone: "allow", takesText: false },
+      { id: "allow", label: "今回だけ許可", tone: "allow", takesText: false },
       { id: "deny", label: "Deny", tone: "deny", takesText: true },
     ],
   };
@@ -1178,7 +1178,7 @@ describe("an Agent whose turn is over with tasks working in the background", () 
       one,
       running(shell("b1", "t1"), shell("b2", undefined)),
     );
-    expect(conversationActivity(two)).toBe("2 background tasks");
+    expect(conversationActivity(two)).toBe("バックグラウンドタスク 2 件");
     // Mid-turn the activity is the turn's own.
     expect(
       conversationActivity(
@@ -1549,7 +1549,7 @@ describe("a request refused for want of API credit", () => {
           READY,
           user("u1", "go"),
           RUNNING,
-          notice("n1", "The API refused the request: rate_limit"),
+          notice("n1", "API がリクエストを拒否しました: rate_limit"),
           turnEnd("t1", "failed"),
           READY,
         ),

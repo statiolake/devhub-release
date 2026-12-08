@@ -33,11 +33,13 @@ describe("the API month", () => {
         })}
       />,
     );
-    expect(screen.getByText("API this month (DevHub)")).toBeInTheDocument();
+    expect(screen.getByText("今月の API（DevHub）")).toBeInTheDocument();
     expect(screen.getByText("~$12.50")).toBeInTheDocument();
-    expect(screen.getByText("Remaining of limit")).toBeInTheDocument();
+    expect(screen.getByText("上限までの残り")).toBeInTheDocument();
     expect(screen.getByText("$37.50")).toBeInTheDocument();
-    expect(screen.getByText(/not counted; not a balance/u)).toBeInTheDocument();
+    expect(
+      screen.getByText(/ほかでのキーの使用は含まない。残高ではない/u),
+    ).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/Admin|Console API/u);
   });
 
@@ -58,8 +60,10 @@ describe("the API month", () => {
         })}
       />,
     );
-    expect(screen.getByText(/credit balance is too low/u)).toBeInTheDocument();
-    expect(screen.queryByText("Remaining of limit")).toBeNull();
+    expect(
+      screen.getByText(/クレジット残高が不足している/u),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("上限までの残り")).toBeNull();
   });
 });
 
@@ -81,14 +85,16 @@ describe("the extra usage month", () => {
         }}
       />,
     );
-    expect(screen.getByText("Extra usage this month")).toBeInTheDocument();
+    expect(screen.getByText("今月の Extra usage")).toBeInTheDocument();
     expect(screen.getByText("$27.14")).toBeInTheDocument();
     expect(screen.getByText("$100.00")).toBeInTheDocument();
     expect(screen.getByText("$72.86")).toBeInTheDocument();
     expect(
-      screen.getByText(/from Anthropic's usage endpoint/u),
+      screen.getByText(/Anthropic\s*の使用量エンドポイントから取得/u),
     ).toBeInTheDocument();
-    expect(screen.getByText(/not the Console's API/u)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Console の API クレジットではない/u),
+    ).toBeInTheDocument();
   });
 
   it("says when no limit is set, and when it is off", () => {
@@ -101,7 +107,7 @@ describe("the extra usage month", () => {
         }}
       />,
     );
-    expect(screen.getByText("none set")).toBeInTheDocument();
-    expect(screen.getByText(/off or used up/u)).toBeInTheDocument();
+    expect(screen.getByText("未設定")).toBeInTheDocument();
+    expect(screen.getByText(/オフまたは使い切り/u)).toBeInTheDocument();
   });
 });

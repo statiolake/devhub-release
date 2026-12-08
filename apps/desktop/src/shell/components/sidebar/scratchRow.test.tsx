@@ -116,7 +116,7 @@ function tooltipOf(button: HTMLElement): string[] {
 
 const treeItems = () =>
   screen
-    .getByRole("tree", { name: "Open workspaces" })
+    .getByRole("tree", { name: "開いているワークスペース" })
     .querySelectorAll<HTMLElement>(
       "[role=treeitem][aria-level='1']:not([data-orchestrator])",
     );
@@ -131,20 +131,22 @@ describe("the Scratch row", () => {
       "terminal",
     );
     expect(
-      within(first).getByRole("button", { name: /^Scratch workspace/ }),
+      within(first).getByRole("button", { name: /^Scratch ワークスペース/ }),
     ).toHaveAttribute("aria-current", "page");
   });
 
   it("says in its tooltip which folder Scratch is today", () => {
     mount(snapshot());
     expect(
-      tooltipOf(screen.getByRole("button", { name: /^Scratch workspace/ })),
+      tooltipOf(
+        screen.getByRole("button", { name: /^Scratch ワークスペース/ }),
+      ),
     ).toEqual(["Scratch", "~/junk/20260923"]);
   });
 
   it("keeps its Agents under it, like any Workspace", () => {
     mount(snapshot());
-    const group = screen.getByRole("group", { name: "Scratch agents" });
+    const group = screen.getByRole("group", { name: "Scratch のエージェント" });
     expect(
       within(group).getByRole("button", { name: /^a-today/ }),
     ).toBeVisible();
@@ -155,7 +157,7 @@ describe("the Scratch row", () => {
     const first = treeItems()[0];
     expect(first).toHaveAttribute("draggable", "false");
     expect(
-      within(first).queryByRole("button", { name: /^Close/ }),
+      within(first).queryByRole("button", { name: / を閉じる$/ }),
     ).not.toBeInTheDocument();
   });
 
@@ -182,11 +184,13 @@ describe("yesterday's folder", () => {
     );
     expect(yesterday).toHaveAttribute("draggable", "true");
     expect(
-      within(yesterday).getByRole("button", { name: "Close 20260922" }),
+      within(yesterday).getByRole("button", { name: "20260922 を閉じる" }),
     ).toBeInTheDocument();
     expect(
       tooltipOf(
-        within(yesterday).getByRole("button", { name: /^20260922 workspace/ }),
+        within(yesterday).getByRole("button", {
+          name: /^20260922 ワークスペース/,
+        }),
       ),
     ).toEqual(["20260922", "~/junk/20260922"]);
     expect(
@@ -204,7 +208,7 @@ describe("yesterday's folder", () => {
       "terminal",
     );
     expect(
-      within(rows[0]).queryByRole("button", { name: /^Close/ }),
+      within(rows[0]).queryByRole("button", { name: / を閉じる$/ }),
     ).not.toBeInTheDocument();
     expect(rows[1].querySelector(".row-head .row-glyph svg")).toHaveAttribute(
       "data-glyph",

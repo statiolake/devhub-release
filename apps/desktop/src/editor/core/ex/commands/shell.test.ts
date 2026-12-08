@@ -97,7 +97,7 @@ describe("expansion", () => {
       cmd: "echo ! \\%",
     });
     expect(expandShellBang("!", undefined)).toEqual({
-      error: "E34: No previous command",
+      error: "E34: 以前にコマンドがありません",
     });
   });
 
@@ -153,9 +153,9 @@ describe(":machine", () => {
     expect(sh.started[0].requests).toEqual([{ command: "ls" }]);
     sh.answer("");
     v.keys(":machine d<CR>");
-    expect(said(v)).toBe("E: :machine takes only a shell command");
+    expect(said(v)).toBe("E: :machine はシェルコマンドだけを受け付けます");
     v.keys(":machine<CR>");
-    expect(said(v)).toBe("E471: Argument required");
+    expect(said(v)).toBe("E471: 引数が必要です");
     expect(sh.started).toHaveLength(1);
   });
 
@@ -194,7 +194,7 @@ describe(":!cmd", () => {
     const { v, sh } = shellVim("|a");
     v.keys(":!false<CR>");
     sh.answer({ output: "", code: 1 });
-    expect(said(v)).toBe(":!false\nshell returned 1");
+    expect(said(v)).toBe(":!false\nシェルが 1 を返しました");
   });
 
   it(":!! runs the previous command, % is the file, | is part of it", () => {
@@ -209,9 +209,9 @@ describe(":!cmd", () => {
   it("E34 without a previous command, E471 without one", () => {
     const { v, sh } = shellVim("|a");
     v.keys(":!!<CR>");
-    expect(said(v)).toBe("E34: No previous command");
+    expect(said(v)).toBe("E34: 以前にコマンドがありません");
     v.keys(":!<CR>");
-    expect(said(v)).toBe("E471: Argument required");
+    expect(said(v)).toBe("E471: 引数が必要です");
     expect(sh.started).toHaveLength(0);
   });
 
@@ -222,7 +222,7 @@ describe(":!cmd", () => {
     v.keys("<C-c>");
     expect(sh.cancelled).toBe(1);
     expect(v.engine.waiting).toBe(false);
-    expect(said(v)).toBe("Interrupted");
+    expect(said(v)).toBe("割込まれました");
     // the stopped command answers late: ignored
     sh.answer("b\na\n");
     v.is("|a\nb");
@@ -262,7 +262,7 @@ describe("filter", () => {
     v.keys(":%!nope<CR>");
     sh.answer({ output: "nope: not found\n", code: 127 });
     v.is("|b\na");
-    expect(said(v)).toBe(":!nope\nnope: not found\nshell returned 127");
+    expect(said(v)).toBe(":!nope\nnope: not found\nシェルが 127 を返しました");
     expect(v.engine.lastFailed).toBe(true);
   });
 

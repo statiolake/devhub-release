@@ -2370,7 +2370,7 @@ export function limitResetAt(
  * organization has no credit left (`creditRefusal`): what `creditStop` reads.
  */
 export const CREDIT_EXHAUSTED_NOTICE =
-  "The API refused the request: credit balance too low";
+  "API がリクエストを拒否しました: クレジット残高不足";
 
 /**
  * Whether an API error is Anthropic's "no credit left": a 400
@@ -2645,7 +2645,7 @@ export function conversationActivity(
     if (state.turn !== "none" || backgroundTasks.length === 0) return undefined;
     return backgroundTasks.length === 1
       ? backgroundTasks[0]!.title
-      : `${String(backgroundTasks.length)} background tasks`;
+      : `バックグラウンドタスク ${String(backgroundTasks.length)} 件`;
   }
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index]!;

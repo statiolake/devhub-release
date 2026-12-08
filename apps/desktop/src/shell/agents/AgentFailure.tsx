@@ -64,7 +64,7 @@ import { devhub } from "./client";
  * while the Agent is on the API key (`docs/claude-billing.md`).
  */
 export const ON_SDK_TERMINAL =
-  "Not while this Agent runs on the API key: Claude Code's terminal runs on the subscription, which is out until it resets.";
+  "このエージェントが API キーで動いている間はできません: Claude Code のターミナルはサブスクリプションで動き、それはリセットまで上限に達しています。";
 
 export function AgentFailure({
   agent,
@@ -167,7 +167,7 @@ export function AgentFailure({
       ))}
       {openSignIn === undefined ? null : (
         <button type="button" className="mac-button" onClick={openSignIn}>
-          Open Sign-In Page
+          サインインページを開く
         </button>
       )}
       {dismissed ? null : (
@@ -176,7 +176,7 @@ export function AgentFailure({
           className="mac-button"
           onClick={() => setDismissed(true)}
         >
-          Dismiss
+          閉じる
         </button>
       )}
       {startAgain === undefined ? null : (
@@ -186,7 +186,7 @@ export function AgentFailure({
           disabled={retrying}
           onClick={startAgain}
         >
-          {retrying ? "Retrying…" : "Retry"}
+          {retrying ? "再試行中…" : "再試行"}
         </button>
       )}
       {retry === undefined ? null : (
@@ -196,7 +196,7 @@ export function AgentFailure({
           disabled={retrying}
           onClick={retry}
         >
-          {retrying ? "Retrying…" : "Retry"}
+          {retrying ? "再試行中…" : "再試行"}
         </button>
       )}
       {tryAgain === undefined ? null : (
@@ -206,7 +206,7 @@ export function AgentFailure({
           disabled={trying}
           onClick={tryAgain}
         >
-          Try again
+          再試行
         </button>
       )}
     </>
@@ -325,12 +325,14 @@ function wayOut(
 ): readonly WayOut[] {
   switch (failure.code) {
     case "conversation_not_signed_in":
-      return [{ label: "Open a terminal to sign in", run: ways.openTerminal }];
+      return [
+        { label: "ターミナルを開いてサインイン", run: ways.openTerminal },
+      ];
     case "conversation_host_lost":
     case "conversation_protocol_mismatch":
     case "conversation_refused":
     case "conversation_failed":
-      return [{ label: "Continue in terminal", run: ways.continueInTerminal }];
+      return [{ label: "ターミナルで続ける", run: ways.continueInTerminal }];
     default:
       return [];
   }

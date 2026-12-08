@@ -321,7 +321,7 @@ async function route(
 		if (signedIn === undefined) {
 			throw new HttpError(
 				401,
-				"This QR code has expired or was already used. Show a new one in DevHub.",
+				"この QR コードは期限切れか、すでに使われています。DevHub で新しいものを表示してください。",
 			);
 		}
 		const previous = cookieOf(request);
@@ -348,8 +348,8 @@ async function route(
 		throw new HttpError(
 			401,
 			secret === undefined
-				? "Sign in by scanning the QR code in DevHub."
-				: "Your sign-in has ended. Scan a new QR code in DevHub.",
+				? "DevHub の QR コードを読み取ってサインインしてください。"
+				: "サインインの期限が切れました。DevHub で新しい QR コードを読み取ってください。",
 		);
 	}
 
@@ -427,7 +427,7 @@ async function conversationCall(
 		throw new HttpError(400, "A conversation request names an Agent.");
 	const conversations = context.conversations;
 	if (conversations === undefined)
-		throw new HttpError(503, "DevHub has not finished starting.");
+		throw new HttpError(503, "DevHub はまだ起動中です。");
 	if (call === "conversation.detach") {
 		conversations.detach(stream, agentId as AgentId);
 		return { ok: true };

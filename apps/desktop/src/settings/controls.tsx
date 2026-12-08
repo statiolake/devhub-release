@@ -276,7 +276,7 @@ export function TextField({
         </p>
       ) : uncommitted ? (
         <p className="sf-note mac-caption" role="status">
-          Not applied yet — press Return.
+          未反映 — Return を押してください。
         </p>
       ) : null}
     </div>
@@ -363,7 +363,7 @@ export function NumberField({
   readonly disabled?: boolean;
   readonly onCommit: (next: number) => void;
 }) {
-  const range = `${label} is a number between ${String(min)} and ${String(max)}.`;
+  const range = `${label} は ${String(min)} から ${String(max)} までの数です。`;
   return (
     <TextField
       label={label}
@@ -433,7 +433,7 @@ export function TokenList({
           <button
             type="button"
             className="mac-icon-button"
-            aria-label={`Move ${label} ${String(index + 1)} up`}
+            aria-label={`${label} ${String(index + 1)} を上に移動`}
             disabled={index === 0}
             onClick={() => {
               const next = [...values];
@@ -446,7 +446,7 @@ export function TokenList({
           <button
             type="button"
             className="mac-icon-button"
-            aria-label={`Remove ${label} ${String(index + 1)}`}
+            aria-label={`${label} ${String(index + 1)} を削除`}
             onClick={() => {
               onChange(values.filter((_, position) => position !== index));
             }}
@@ -456,12 +456,12 @@ export function TokenList({
         </div>
       ))}
       {values.length === 0 && !adding ? (
-        <p className="sf-note mac-caption">None.</p>
+        <p className="sf-note mac-caption">なし。</p>
       ) : null}
       {adding ? (
         <div className="sf-token">
           <TextField
-            label={`New ${label.toLowerCase()}`}
+            label={`${label}（新規）`}
             value=""
             autoFocus
             placeholder={placeholder}
@@ -577,26 +577,26 @@ export function ResetLink({
       <button
         type="button"
         className="sf-reset-link"
-        aria-label={`Reset ${what} to defaults`}
+        aria-label={`${what} をデフォルトに戻す`}
         onClick={() => {
           setAsking(true);
         }}
       >
-        Reset to defaults
+        デフォルトに戻す
       </button>
       {asking ? (
         <Picker
-          title={`Reset ${what} to defaults?`}
-          question={`This writes DevHub's default ${what} into settings.toml. The rest of the file is left as it is.`}
+          title={`${what} をデフォルトに戻しますか？`}
+          question={undefined}
           cancelRow={{
-            label: "Keep these settings",
-            detail: "Nothing is written. The file is left exactly as it is.",
+            label: "この設定のままにする",
+            detail: undefined,
           }}
           items={[
             {
               id: RESET_SETTINGS,
-              label: `Reset ${what}`,
-              detail: `Whatever ${what} you have set is replaced by DevHub's, and putting it back means typing it again.`,
+              label: `${what} をリセット`,
+              detail: `設定した${what}は元に戻せません。`,
             },
           ]}
           onChoose={() => {

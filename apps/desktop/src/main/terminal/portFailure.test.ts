@@ -34,9 +34,9 @@ describe("a machine's failure, drawn", () => {
 	it("reads as its title and its sentence where it is text", () => {
 		expect(
 			failureText(portFailure("unavailable", { detail: "It said so." })),
-		).toBe("The machine is unavailable. It said so.");
+		).toBe("マシンを使用できません。It said so.");
 		expect(failureText(portFailure("timed_out"))).toBe(
-			"The machine did not answer in time. terminal runtime timed out",
+			"マシンが時間内に応答しませんでした。terminal runtime timed out",
 		);
 	});
 });
@@ -52,7 +52,7 @@ describe("a file or folder the machine could not read, drawn", () => {
 			);
 			expect(errorWire(thrown)).toMatchObject({
 				code: "file_unreadable",
-				detail: `${missing} could not be read (ENOENT)`,
+				detail: `${missing} を読み取れませんでした（ENOENT）`,
 			});
 		} finally {
 			await rm(dir, { recursive: true, force: true });

@@ -191,7 +191,7 @@ export function DictationTentative({
     <div
       className="conversation-dictation-tentative"
       aria-live="polite"
-      title="Still being recognised — goes in when you pause"
+      title="認識中 — 話すのを止めると入力される"
     >
       {dictation.tentative}
     </div>
@@ -203,14 +203,14 @@ function setupLine(dictation: Dictation): string {
   const step = dictation.step;
   if (step?.kind === "downloading") {
     const percent = downloadPercent(step.received, step.total);
-    return `Downloading the speech recognition model…${
+    return `音声認識モデルをダウンロード中…${
       percent === undefined
         ? ""
         : ` ${String(percent)}%（${megabytes(step.received)} / ${megabytes(step.total!)}）`
     }`;
   }
   if (step?.kind === "verifying")
-    return "Verifying the downloaded speech recognition model…";
+    return "ダウンロードした音声認識モデルを検証中…";
   return dictation.reason ?? "";
 }
 
@@ -225,16 +225,15 @@ function storage(): Storage | undefined {
 
 /** What a press still waits on, as its tooltip says it; a press gives up (or stops). */
 const WAITING_TITLES = {
-  microphone: "Starting the microphone… — press again to give up",
-  recogniser:
-    "Starting speech recognition… — what you say is kept meanwhile; press to stop",
+  microphone: "マイクを起動中… — もう一度押すと中止",
+  recogniser: "音声認識を起動中… — その間に話した内容も保持。押すと停止",
 } as const;
 
 const DICTATION_TITLES = {
-  idle: `Dictate (${DICTATION_KEY})`,
-  starting: "Opening the microphone… — press again to give up",
-  recording: `Stop dictating (${DICTATION_KEY}) — Esc discards what is not in yet`,
-  transcribing: "Finishing the last words on this Mac…",
+  idle: `音声入力 (${DICTATION_KEY})`,
+  starting: "マイクを開いています… — もう一度押すと中止",
+  recording: `音声入力を停止 (${DICTATION_KEY}) — Esc でまだ入力されていない分を破棄`,
+  transcribing: "この Mac で最後の言葉を処理中…",
 } as const;
 
 /**
@@ -269,8 +268,8 @@ export function DictationControls({
         <button
           type="button"
           className="conversation-dictation-language"
-          aria-label={`Dictation language: ${LANGUAGE_LABELS[language]}`}
-          title="The language dictation listens for — click to change"
+          aria-label={`音声入力の言語: ${LANGUAGE_LABELS[language]}`}
+          title="音声入力が聞き取る言語 — クリックで変更"
           disabled={phase !== "idle"}
           onClick={cycleLanguage}
         >
@@ -283,10 +282,10 @@ export function DictationControls({
         data-phase={phase}
         aria-label={
           recording
-            ? "Stop dictating"
+            ? "音声入力を停止"
             : phase === "starting"
-              ? "Cancel dictation"
-              : "Dictate"
+              ? "音声入力をキャンセル"
+              : "音声入力"
         }
         aria-pressed={recording || phase === "starting"}
         // Unavailable is drawn so, and still pressed: the press says why.

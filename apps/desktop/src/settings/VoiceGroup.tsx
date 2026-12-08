@@ -34,7 +34,6 @@ import {
   VoiceDisablePicker,
 } from "../shell/voice/VoiceConsent";
 import { Group, Popup, Row } from "./controls";
-import { displayKeys } from "../model/keyNotation";
 
 type Sheet =
   | {
@@ -113,25 +112,18 @@ export function VoiceGroup({
 
   return (
     <Group
-      heading="Voice input"
+      heading="音声入力"
       note={
         setup.recogniser
-          ? `Turns what you say into text with the composer's microphone (${displayKeys("⌘⇧M")}). Recognition runs only on this computer; no audio is sent anywhere. The model isn't bundled with DevHub, so it is downloaded once when you turn this on (after you confirm).`
-          : "Voice input isn't available: this DevHub doesn't include the speech recognition program."
+          ? "認識はこのコンピューター上だけで行い、音声はどこにも送らない。"
+          : "音声入力は使えません: この DevHub には音声認識プログラムが含まれていません。"
       }
     >
-      <Row
-        label="Voice input"
-        help={
-          setup.enabled
-            ? undefined
-            : "Off. Turning it on asks to download the model if it isn't there yet."
-        }
-      >
+      <Row label="音声入力">
         <input
           type="checkbox"
           className="mac-switch"
-          aria-label="Voice input"
+          aria-label="音声入力"
           checked={setup.enabled}
           disabled={!setup.recogniser}
           onChange={(event) => {
@@ -140,12 +132,9 @@ export function VoiceGroup({
           }}
         />
       </Row>
-      <Row
-        label="Model"
-        help="small is light and enough for dictation (default). large-v3-turbo is more accurate but heavier and uses more GPU."
-      >
+      <Row label="モデル" help="large-v3-turbo はより正確だが重い。">
         <Popup
-          label="Speech recognition model"
+          label="音声認識モデル"
           value={setup.model}
           options={setup.models.map(
             (each) => [each.id, `${each.label}（${each.size}）`] as const,
@@ -158,7 +147,7 @@ export function VoiceGroup({
         />
       </Row>
       {model !== undefined ? (
-        <Row label="Status" help={error}>
+        <Row label="状態" help={error}>
           <ModelStatus
             setup={setup}
             model={model}
@@ -175,7 +164,7 @@ export function VoiceGroup({
         </Row>
       ) : null}
       {downloaded.length > 0 ? (
-        <Row label="Saved" help={`Saved in: ${setup.directory}`}>
+        <Row label="保存先" help={`保存先: ${setup.directory}`}>
           <ul className="sf-voice-models">
             {downloaded.map((each) => (
               <li key={each.id}>
@@ -187,7 +176,7 @@ export function VoiceGroup({
                     setSheet({ kind: "delete", model: each.id });
                   }}
                 >
-                  Delete…
+                  削除…
                 </button>
               </li>
             ))}
@@ -261,7 +250,9 @@ function ModelStatus({
   switch (state.kind) {
     case "ready":
       return (
-        <span className="sf-voice-status">downloaded（{model.size}）</span>
+        <span className="sf-voice-status">
+          ダウンロード済み（{model.size}）
+        </span>
       );
     case "absent":
       return (
@@ -279,27 +270,27 @@ function ModelStatus({
       return (
         <span className="sf-voice-status">
           <progress
-            aria-label="Download progress"
+            aria-label="ダウンロードの進行状況"
             max={100}
             {...(percent === undefined ? {} : { value: percent })}
           />
           {percent === undefined
-            ? `${megabytes(state.received)} downloaded`
+            ? `${megabytes(state.received)} ダウンロード済み`
             : `${String(percent)}%（${megabytes(state.received)} / ${megabytes(state.total!)}）`}
           <button type="button" className="mac-button" onClick={onCancel}>
-            Cancel
+            キャンセル
           </button>
         </span>
       );
     }
     case "verifying":
-      return <span className="sf-voice-status">Verifying…</span>;
+      return <span className="sf-voice-status">検証中…</span>;
     case "failed":
       return (
         <span className="sf-voice-status" data-failed="">
           ダウンロードに失敗しました: {state.reason}
           <button type="button" className="mac-button" onClick={onRetry}>
-            Retry
+            再試行
           </button>
         </span>
       );

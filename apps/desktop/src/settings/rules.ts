@@ -23,34 +23,34 @@ import {
 } from "../model/dateTemplate";
 
 export const ID_RULE =
-  "An identifier starts with a lowercase letter, then uses lowercase letters, digits, dashes and underscores — at most 64 characters.";
+  "識別子は小文字で始め、小文字、数字、ダッシュ、アンダースコアを使う — 64 文字以内。";
 
 export const DUPLICATE_RULE =
-  "Two entries have the same identifier. Each one has to be unique.";
+  "2 つの項目が同じ識別子です。識別子はそれぞれ一意にしてください。";
 
 export const RUNTIME_RULE =
-  "A runtime is either a bare command name looked up on your PATH, or an absolute path (or one starting with ~/). It cannot be empty.";
+  "ランタイムは PATH から探すコマンド名か、絶対パス（または ~/ で始まるパス）です。空にはできません。";
 
 export const SOCKET_RULE =
-  "A tmux socket name uses letters, digits, dots, dashes and underscores, is at most 64 characters, and cannot be empty.";
+  "tmux のソケット名には英字、数字、ドット、ダッシュ、アンダースコアを使い、64 文字以内で、空にはできません。";
 
 export const TMUX_ARGUMENT_RULE =
-  "Only the tmux options -u and -2 are allowed; the rest could point DevHub at another server.";
+  "使える tmux のオプションは -u と -2 だけ。ほかのオプションでは DevHub が別のサーバーを向く可能性がある。";
 
 export const WORKSPACE_PATH_RULE =
-  "A folder is an absolute path, or one starting with ~/ (or ~ on its own).";
+  "フォルダは絶対パス、または ~/ で始まるパス（または ~ だけ）。";
 
 export const SCRATCH_DAILY_RULE =
-  "scratch.daily is an absolute or ~/ path naming one folder per day with the date tokens (YYYY, MM, DD, …; [text] for literal text), e.g. ~/junk/YYYYMMDD.";
+  "scratch.daily は日付トークン（YYYY、MM、DD、…。[text] はそのままの文字列）で 1 日 1 フォルダを指す絶対パスか ~/ のパス（例: ~/junk/YYYYMMDD）。";
 
 export const RESUME_MESSAGE_RULE =
-  "The message sent after a usage limit resets has some text in it, and no null character.";
+  "使用量の上限リセット後に送るメッセージは空にできず、ヌル文字も使えません。";
 
 export const PROJECT_DIRECTORY_RULE =
-  "projects.directory is an absolute path, or one starting with ~/ (or ~ on its own), used as written.";
+  "projects.directory は絶対パス、または ~/ で始まるパス（または ~ だけ）で、書いたとおりに使う。";
 
 export const DATE_TEMPLATE_RULE =
-  "A date path has a closing bracket for every opening one; text inside brackets is used as written.";
+  "日付のパスの角括弧は開きと閉じが対になっていること。括弧内の文字列はそのまま使う。";
 
 /**
  * The rule for a word with a token in it.
@@ -60,17 +60,17 @@ export const DATE_TEMPLATE_RULE =
  * unbalanced, they are missing.
  */
 export const DATE_TOKEN_RULE =
-  "A folder name that is not a date goes in brackets: `summaries` has `mm` in it and would expand, `[summaries]` is used as written.";
+  "日付でないフォルダ名は角括弧で囲む: `summaries` は `mm` を含むので展開されてしまうが、`[summaries]` ならそのまま使う。";
 
 export const EXCLUDE_NAME_RULE =
-  "A name to skip is a plain folder name: no slashes and no wildcards.";
+  "除外する名前は単なるフォルダ名: スラッシュやワイルドカードは使えません。";
 
-export const DISPLAY_NAME_RULE = "A name cannot be empty.";
+export const DISPLAY_NAME_RULE = "名前は空にできません。";
 
 export const ENVIRONMENT_NAME_RULE =
-  "A variable name starts with a letter or underscore, then uses letters, digits and underscores.";
+  "変数名は英字かアンダースコアで始め、英字、数字、アンダースコアを使う。";
 
-export const TEXT_RULE = "That value cannot contain a null character.";
+export const TEXT_RULE = "その値にヌル文字は使えません。";
 
 const hasNull = (value: string): boolean => value.includes("\0");
 
@@ -177,10 +177,10 @@ export type MatchChoice =
   | "git_both";
 
 export const MATCH_CHOICES: readonly (readonly [MatchChoice, string])[] = [
-  ["directory", "Any folder"],
-  ["git_repository", "Git repositories"],
-  ["git_worktree", "Git worktrees"],
-  ["git_both", "Git repositories and worktrees"],
+  ["directory", "すべてのフォルダ"],
+  ["git_repository", "Git リポジトリ"],
+  ["git_worktree", "Git ワークツリー"],
+  ["git_both", "Git リポジトリとワークツリー"],
 ];
 
 export type WorkspaceKind = "directory" | "git_repository" | "git_worktree";

@@ -41,7 +41,7 @@ function asking(tool: string, input: JsonValue, title = `${tool}: x`) {
 
 function card(): HTMLElement {
   return screen.getByRole("group", {
-    name: "The Agent is waiting for an answer",
+    name: "エージェントが回答を待っている",
   });
 }
 
@@ -65,29 +65,29 @@ describe("a known tool's request", () => {
   });
 
   it.each([
-    ["Bash", { command: "ls" }, "Run a command", "ls"],
-    ["Read", { file_path: "/w/a.ts" }, "Read a file", "/w/a.ts"],
+    ["Bash", { command: "ls" }, "コマンドを実行", "ls"],
+    ["Read", { file_path: "/w/a.ts" }, "ファイルを読む", "/w/a.ts"],
     [
       "Edit",
       { file_path: "/w/a.ts", old_string: "a", new_string: "b" },
-      "Edit a file",
+      "ファイルを編集",
       "/w/a.ts",
     ],
     [
       "Write",
       { file_path: "/w/b.ts", content: "x" },
-      "Write a file",
+      "ファイルを書き込む",
       "/w/b.ts",
     ],
     [
       "WebFetch",
       { url: "https://example.com", prompt: "the title" },
-      "Fetch a web page",
+      "Web ページを取得",
       "https://example.com",
     ],
-    ["WebSearch", { query: "devhub" }, "Search the web", "devhub"],
-    ["Glob", { pattern: "**/*.ts" }, "Find files", "**/*.ts"],
-    ["Grep", { pattern: "TODO", path: "src" }, "Search file contents", "TODO"],
+    ["WebSearch", { query: "devhub" }, "Web を検索", "devhub"],
+    ["Glob", { pattern: "**/*.ts" }, "ファイルを探す", "**/*.ts"],
+    ["Grep", { pattern: "TODO", path: "src" }, "ファイルの内容を検索", "TODO"],
   ] as const)(
     "reads %s as what it does and its target",
     (tool, input, heading, target) => {
@@ -99,16 +99,16 @@ describe("a known tool's request", () => {
     expect(
       knownToolRequest("Read", { file_path: "/a", offset: 10, limit: 5 })
         ?.notes,
-    ).toEqual([{ text: "Lines 10–14" }]);
+    ).toEqual([{ text: "10–14 行目" }]);
     expect(
       knownToolRequest("Bash", {
         command: "make",
         dangerouslyDisableSandbox: true,
       })?.notes,
-    ).toEqual([{ text: "Outside the sandbox", warning: true }]);
+    ).toEqual([{ text: "サンドボックスの外", warning: true }]);
     expect(
       knownToolRequest("Grep", { pattern: "x", path: "src" })?.notes,
-    ).toEqual([{ text: "In src" }]);
+    ).toEqual([{ text: "場所: src" }]);
   });
 
   it("is drawn as its input when the shape is not the known one", () => {
@@ -262,7 +262,7 @@ describe("the keyboard after an answer", () => {
 
     cardOf("p2")?.focus();
     redraw(transcriptOf([one, closed("p1"), two, closed("p2")]));
-    screen.getByRole("textbox", { name: /message/iu }).focus();
+    screen.getByRole("textbox", { name: /メッセージ/u }).focus();
     const three = opened(toolRequest("p3", undefined));
     redraw(transcriptOf([one, closed("p1"), two, closed("p2"), three]));
     expect(document.activeElement).not.toBe(cardOf("p3"));

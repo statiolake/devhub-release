@@ -562,7 +562,9 @@ declare it done where the workflow allows it (a state with \`done\`,
 \`task done 12 --body -\` with a report like an escalation's — what was
 done, its evidence, that nothing is left. It is your draft until your turn
 ends, then goes to the master's board as is; their 「完了」 closes the task at once, stopping its agents and
-removing its worktrees (leave nothing uncommitted or unpushed). Where the
+removing its worktrees (leave nothing uncommitted or unpushed: work left
+in a worktree stops the cleanup, and the leader then decides whether it
+is kept or discarded, asking you to commit what is kept). Where the
 state has \`done = "self"\` (\`task show\` says), nothing goes to
 the master: \`task done\` closes the task then and there, your turn with it
 — commit and push first. Done means

@@ -41,8 +41,8 @@
  * been settled, and it arrives here as an unhandled rejection. One per
  * resolved request, at the moment each workbench asks for its terminal's
  * variables — so the burst is exactly as long as the number of workbenches
- * starting, and every one of it says "the native app shell is unavailable"
- * about nothing at all.
+ * starting, and every one of it is an unexpected failure about nothing at
+ * all.
  *
  * Reporting those is worse than not reporting them: a notice that appears at
  * every launch and means nothing is a notice nobody reads, and the flicker

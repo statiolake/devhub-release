@@ -65,10 +65,12 @@ export interface BrowserHostPorts {
 	shell(): BrowserHostShell | undefined;
 	/** Which tab a Workspace's right area is on (the model's). */
 	sideTab(workspaceId: string): SideTab;
-	/** A Workspace's right area's extension tabs: those whose `when` holds there. */
+	/** A Workspace's right area's extension tabs. */
 	sidePages(workspaceId: string): readonly SidePageWire[];
 	/** Show a Workspace's right area on a tab, the keys in it on `focus`. */
 	showSide(workspaceId: string, tab: SideTab, focus: boolean): void;
+	/** An `on_demand` page's tab closed; throws, saying why, when it cannot be. */
+	closePage(workspaceId: string, repository: string): void;
 	/** The keys into the browser's page (`chrome` false) or its toolbar. */
 	keysTo(workspaceId: string, part: "page" | "chrome"): void;
 	/** The right area's chrome measured: lay the page under it. */
@@ -776,6 +778,10 @@ export class BrowserHost {
 		}
 		if (action.kind === "start-terminal") {
 			this.ports.showSide(workspaceId, "terminal", true);
+			return;
+		}
+		if (action.kind === "close-page") {
+			this.ports.closePage(workspaceId, action.repository);
 			return;
 		}
 		if (action.kind === "browser-mode") {

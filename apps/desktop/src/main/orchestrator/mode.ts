@@ -29,8 +29,10 @@
  *   comes due while off is dropped, and its next firing is on its
  *   schedule. A time gate is the plan's, not a timer: it is met when its
  *   time comes in every mode, and what it frees is a state like any other.
- *   GitHub is not polled but for the items the open tasks link, every
- *   `OFF_LINKED_INTERVAL` (`githubItems.ts`).
+ *   Off pauses what DevHub does, never what it reads: GitHub is read as in
+ *   full (`githubItems.ts`), so the board stays current and the turn-on
+ *   acts on fresh facts; what a reading would do (a guarded move said,
+ *   say) waits for the turn-on, as the condition it is.
  *
  * **A pinned task** (`Task.pinned`) goes as in full whatever the mode:
  * through off and past every cap, counted toward the
@@ -75,15 +77,6 @@ export function isOrchestratorMode(value: unknown): value is OrchestratorMode {
 
 /** The mode every launch starts in: nothing of it is persisted. */
 export const LAUNCH_MODE: OrchestratorMode = "off";
-
-/**
- * While off, how often the items the open tasks link are read (and nothing
- * else of GitHub): often enough that a closed Issue or a merged pull request
- * is seen (the completion evaluator closes its task) within the half hour, rarely
- * enough to cost nothing — one request (`MAX_LINKED_ITEMS` a request) every
- * 20 minutes, about a hundredth of what full polls.
- */
-export const OFF_LINKED_INTERVAL_MS = 20 * 60_000;
 
 /**
  * Saving is full with lower concurrency: **at most `SAVING_FORK_CAP`

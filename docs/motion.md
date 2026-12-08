@@ -65,6 +65,7 @@ durations and curves:
 | panes as their layout changes (`docs/pane-motion.md`)                    | 167 ms (zoom 250, a key's step 83, a drag 0; a window switch WinUI's slide, 300 ms)        | WinUI's point to point `(0.55, 0.55, 0, 1)` (`paneMotion.ts`) | `translate()` of nested clips and content, `opacity`                  |
 | the グラフ diagram gliding to a node a count or a mark goes to (`revealNode.ts`) | 240–480 ms by distance (`revealMs`)                                                         | `--ease-standard`                                             | the scroll box's real scroll, landing exactly                         |
 | that node's one beat on arrival                                          | 640 ms swell, 1.2 s light                                                                  | `--ease-enter` up, `--ease-standard` back                     | `scale(1.12)` and back; under Reduce Motion the edge and glow alone   |
+| the browser Agent's cursor going to where it acts (`docs/browser.md`, "Seeing the Agent") | 120–300 ms by distance (`glideMs`); the act waits for its arrival                            | `--ease-standard`                                             | the cursor's `translate()` only; under Reduce Motion a jump, and the act at once |
 
 Repeating motion (the activity dots, a spinner, the ripple of a グラフ node
 awaiting the person's answer) is what something is doing now; it is the
@@ -233,6 +234,15 @@ frame by frame instead: holding a view back at every step would blank it the
 whole way, and a view that fills the content area keeps its origin through a
 window resize, so only a split's Agent half moves there, by its share of
 each step.
+
+A view coming on screen at a size it has never been laid out at waits the
+same way, in any pass: a Workspace's or Scratch's terminal is made the moment
+it is first shown, with the empty rectangle a new view starts with, and placed
+at once its page was laid out from that rectangle to its place in the frames
+after — on the Mac, the content growing out of the window's top-left corner
+(the person: 「スクラッチとかを最初に開いた時、左上一点から右下に伸びるような
+アニメーションになるが、このアニメーションはなくしたい」). Staged, it appears at
+its bounds in one move. A view sized while it was hidden is shown at once.
 
 Measured on Xvfb at deviceScaleFactor 2, 60 fps screen captures: the
 Sidebar toggled over a conversation drew it 104–209px off for 1–3 frames

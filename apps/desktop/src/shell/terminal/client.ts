@@ -123,5 +123,5 @@ export const STALE_RETRIES = 3;
  */
 export function terminalErrorSummary(error: unknown): string {
   if (error instanceof TerminalFailure) return error.summary;
-  return "The terminal connection is unavailable.";
+  return "ターミナルに接続できません。";
 }

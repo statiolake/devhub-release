@@ -31,11 +31,11 @@ export function ThemePreviewRow({ client }: { readonly client: ThemesClient }) {
 
   return (
     <Row
-      label="Preview"
+      label="プレビュー"
       help={
         themes?.temporary
-          ? `Worn for this session: ${themes.temporary}. The setting above comes back when the settings are next applied.`
-          : `${String(themes?.available.length ?? 0)} themes can be named. Preview wears one for this session only, while the cursor is on it, and changes no setting.`
+          ? `このセッションで適用中: ${themes.temporary}。次に設定を適用すると上の設定に戻る。`
+          : `${String(themes?.available.length ?? 0)} 個のテーマを指定できる。プレビューではカーソルを合わせている間だけこのセッションに適用し、設定は変更しない。`
       }
     >
       <button
@@ -45,7 +45,7 @@ export function ThemePreviewRow({ client }: { readonly client: ThemesClient }) {
           void client.preview();
         }}
       >
-        Preview Themes…
+        テーマをプレビュー…
       </button>
     </Row>
   );

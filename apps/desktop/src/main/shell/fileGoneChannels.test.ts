@@ -39,7 +39,7 @@ describe("a linked file's check, over a channel that went stale", () => {
 			wire: {
 				code: "workspace_unavailable",
 				summary:
-					"Could not check /work/app/src/a.ts: the connection to build-box did not answer",
+					"/work/app/src/a.ts を確認できませんでした: the connection to build-box が応答しませんでした",
 			},
 		});
 		// Even its errno-like words (an ssh socket's "No such file") are not the file's.

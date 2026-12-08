@@ -184,7 +184,7 @@ export async function saveSlidesPdf(
 ): Promise<string | undefined> {
 	const request = slidesPdfRequest(value);
 	const chosen = await host.showSaveDialog({
-		title: "Save Slides as PDF",
+		title: "スライドを PDF として保存",
 		defaultPath: `${request.name}.pdf`,
 		filters: [{ name: "PDF", extensions: ["pdf"] }],
 		properties: ["createDirectory", "showOverwriteConfirmation"],
@@ -243,12 +243,12 @@ export async function saveSlideImages(
 	const request = slideImagesRequest(value);
 	const several = request.images.length > 1;
 	const chosen = await host.showSaveDialog({
-		title: several ? "Save Slides as Images" : "Save Slide as Image",
+		title: several ? "スライドを画像として保存" : "スライドを画像として保存",
 		defaultPath: `${request.name}.png`,
 		message: several
-			? `The ${request.images.length} slides are saved as name-01.png, name-02.png… beside the name you choose.`
+			? `${request.images.length} 枚のスライドを、選んだ名前の横に name-01.png、name-02.png… として保存します。`
 			: undefined,
-		filters: [{ name: "PNG Image", extensions: ["png"] }],
+		filters: [{ name: "PNG 画像", extensions: ["png"] }],
 		properties: ["createDirectory", "showOverwriteConfirmation"],
 	});
 	if (

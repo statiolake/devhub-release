@@ -161,7 +161,7 @@ function replaceTarget(
   count: number,
 ): void {
   if (target.type === "block") {
-    ctx.error("E353: a block selection is replaced by visual block mode");
+    ctx.error("E353: 矩形選択の置き換えは矩形ビジュアルモードで行います");
     return;
   }
   if (target.type === "line") {
@@ -227,15 +227,17 @@ function visualPut(id: string, key: string, keepRegister: boolean) {
     run(ctx, targets) {
       const value = ctx.registers.get(ctx.register);
       if (!value) {
-        ctx.error(`E353: Nothing in register ${ctx.register ?? '"'}`);
+        ctx.error(`E353: レジスタ ${ctx.register ?? '"'} には何もありません`);
         return;
       }
       if (value.type === "block") {
-        ctx.error("E353: a block register is put by visual block mode");
+        ctx.error(
+          "E353: 矩形レジスタの貼り付けは矩形ビジュアルモードで行います",
+        );
         return;
       }
       if (targets.some((t) => t.type === "block")) {
-        ctx.error("E353: a block selection is replaced by visual block mode");
+        ctx.error("E353: 矩形選択の置き換えは矩形ビジュアルモードで行います");
         return;
       }
       const each = ctx.registers.forPut(value, targets.length);
@@ -269,7 +271,7 @@ function visualSearch(id: string, key: string, backwards: boolean) {
         targets.find((t) => t.cursor === ctx.cursors.primary) ?? targets[0];
       const pattern = escapeRegExp(targetText(ctx.buffer, primary).join("\n"));
       if (pattern === "") {
-        ctx.error("E348: No string under cursor");
+        ctx.error("E348: カーソルの位置に文字列がありません");
         return;
       }
       ctx.set(searchHistory, pushHistory(ctx.get(searchHistory), pattern));

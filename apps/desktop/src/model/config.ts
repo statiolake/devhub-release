@@ -466,7 +466,7 @@ export interface GeneralConfig {
   readonly notify_sound: boolean;
   /**
    * How long one of DevHub's own notices stays on screen before it hides
-   * itself into the notice center, in seconds. `0` never hides one. See
+   * itself into the notification history, in seconds. `0` never hides one. See
    * `shell/toasts/autoHide.ts`.
    */
   readonly notice_seconds: number;
@@ -872,6 +872,25 @@ export interface ExtensionConfig {
   readonly secrets: Readonly<Record<string, string>>;
   /** `[extensions."o/r".hosts]`: host → the host-sensitive capabilities granted a remote part there. */
   readonly hosts: Readonly<Record<string, readonly string[]>>;
+  /**
+   * Whether its right-area page's tab is always there or only once its
+   * command opens it (`pagePresence`). Absent: `always`. Checked against
+   * the manifest by main: an extension whose page is in the Editor, or
+   * that has none, has no tab to say this of.
+   */
+  readonly page?: PagePresence;
+}
+
+/** A right-area page's tab: always there, or only once opened (`show_page:`), then closable. */
+export type PagePresence = "always" | "on_demand";
+
+export const PAGE_PRESENCES: readonly PagePresence[] = ["always", "on_demand"];
+
+/** What `[extensions."o/r"] page` means: absent is `always`, so no tab vanishes. */
+export function pagePresence(
+  config: Pick<ExtensionConfig, "page">,
+): PagePresence {
+  return config.page ?? "always";
 }
 
 /** A language server's name: what `:lsp info <name>` is typed with. */
@@ -1785,7 +1804,13 @@ function languageServersFromValue(
   return servers;
 }
 
-const EXTENSION_KEYS = ["version", "enabled", "secrets", "hosts"] as const;
+const EXTENSION_KEYS = [
+  "version",
+  "enabled",
+  "secrets",
+  "hosts",
+  "page",
+] as const;
 
 function extensionsFromValue(value: unknown): Record<string, ExtensionConfig> {
   const extensions: Record<string, ExtensionConfig> = {};
@@ -1807,11 +1832,15 @@ function extensionsFromValue(value: unknown): Record<string, ExtensionConfig> {
     const hostsTable = requireTable(table["hosts"] ?? {}, `${path}.hosts`);
     for (const host of Object.keys(hostsTable))
       hosts[host] = optionalStringArray(hostsTable, host, `${path}.hosts`, []);
+    const page = table["page"];
+    if (page !== undefined && typeof page !== "string")
+      fail("invalid_type", `${path}.page`);
     extensions[name] = {
       version: requiredString(table, "version", path),
       enabled: optionalBoolean(table, "enabled", path, true),
       secrets,
       hosts,
+      ...(page === undefined ? {} : { page: page as PagePresence }),
     };
   }
   return extensions;
@@ -1867,6 +1896,11 @@ function validateExtensions(
     if (!EXTENSION_NAME.test(name)) fail("invalid_extension", path);
     if (extension.version === "" || /\s/u.test(extension.version))
       fail("invalid_extension", `${path}.version`);
+    if (
+      extension.page !== undefined &&
+      !PAGE_PRESENCES.includes(extension.page)
+    )
+      fail("invalid_extension", `${path}.page`);
     for (const [slot, secret] of Object.entries(extension.secrets))
       if (slot === "" || !isSecretName(secret))
         fail("invalid_extension", `${path}.secrets.${slot}`);
@@ -3559,6 +3593,12 @@ export function interpretConfig(document: unknown): Config {
                       path: at,
                       hint: 'approval = "<step>" names the step the person lets the task proceed to (a proceed escalation) before it may enter this state: a non-empty string, never on the primary_entry_point or a drop state',
                     });
+                  if (path.endsWith(".exit_approval"))
+                    throw new ConfigError({
+                      code: "invalid_type",
+                      path: at,
+                      hint: 'exit_approval = "<step>" names the step the person lets the task proceed to (a proceed escalation) before it may leave this state; a move out without it is told to the member and the leader, never written back: a non-empty string, never on a done = "auto" or a drop state',
+                    });
                   return fail("invalid_type", at);
                 },
               ),
@@ -3808,6 +3848,9 @@ export function configDocument(config: Config): Record<string, TomlValue> {
                     [...grants],
                   ]),
                 ),
+                ...(extension.page === undefined
+                  ? {}
+                  : { page: extension.page }),
               },
             ]),
           ),

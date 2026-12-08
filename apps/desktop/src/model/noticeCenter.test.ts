@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   NOTICE_CENTER_LIMIT,
-  noticeRemoved,
   noticesEnded,
   noticeShown,
   noticesRead,
@@ -67,11 +66,5 @@ describe("the notice center", () => {
     expect(unreadCount(center)).toBe(0);
     // Nothing to change is the same list, so a render does not loop on it.
     expect(noticesRead(center)).toBe(center);
-  });
-
-  it("removes one entry by its key", () => {
-    let center = noticeShown([], said("a"), 1, 0);
-    center = noticeShown(center, said("b"), 2, 1);
-    expect(noticeRemoved(center, 0).map((entry) => entry.key)).toEqual([1]);
   });
 });

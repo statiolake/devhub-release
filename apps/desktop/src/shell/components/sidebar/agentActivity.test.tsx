@@ -382,7 +382,7 @@ describe("what an Agent's tooltip says", () => {
         .querySelector(".agent-row .sidebar-context-button")
         ?.getAttribute("aria-label") ?? "";
     expect(name).toContain("Claude 1");
-    expect(name).toContain("Waiting agent");
+    expect(name).toContain("応答待ち エージェント");
     expect(name).toContain("Reading the reconciler");
   });
 });
@@ -454,7 +454,7 @@ describe("how an Agent says it has not been read", () => {
     expect(statusGlyph()).toBe("statusBackground");
     expect(document.querySelector(".agent-row .status-mark")).toHaveAttribute(
       "aria-label",
-      "Background",
+      "バックグラウンド",
     );
   });
 
@@ -468,13 +468,13 @@ describe("how an Agent says it has not been read", () => {
     mountIdle("waiting");
     expect(document.querySelector(".agent-row .status-mark")).toHaveAttribute(
       "aria-label",
-      "Idle, unread",
+      "待機、未読",
     );
     cleanup();
     mount("Reading the reconciler", "waiting");
     expect(document.querySelector(".agent-row .status-mark")).toHaveAttribute(
       "aria-label",
-      "Working",
+      "処理中",
     );
   });
 });
@@ -511,20 +511,20 @@ describe("an Agent that would not stop", () => {
       diagnostic: "close_agents_unknown",
     });
     // The stop button has no hover of its own; the row's tooltip says it.
-    expect(screen.getByRole("button", { name: /^Stop / })).not.toHaveAttribute(
-      "data-tooltip",
-    );
+    expect(
+      screen.getByRole("button", { name: /^「.*」を停止$/ }),
+    ).not.toHaveAttribute("data-tooltip");
     expect(tip()).toContainEqual({
       icon: "statusError",
-      text: `Retry stop: ${closeDiagnosticLabel("close_agents_unknown")}`,
+      text: `停止を再試行: ${closeDiagnosticLabel("close_agents_unknown")}`,
       style: "danger",
     });
     cleanup();
     mount(undefined);
-    expect(screen.getByRole("button", { name: /^Stop / })).not.toHaveAttribute(
-      "data-tooltip",
-    );
-    expect(JSON.stringify(tip())).not.toContain("Retry stop");
+    expect(
+      screen.getByRole("button", { name: /^「.*」を停止$/ }),
+    ).not.toHaveAttribute("data-tooltip");
+    expect(JSON.stringify(tip())).not.toContain("停止を再試行");
   });
 
   it("says it in the row's accessible name too", () => {
@@ -582,7 +582,7 @@ describe("an Agent the orchestrator manages", () => {
     expect(row).toHaveClass("is-managed");
     expect(row?.querySelector(".row-agent-marks")).toBeNull();
     expect(row?.getAttribute("data-tooltip-lines")).toContain(
-      "Managed by the orchestrator",
+      "Orchestrator が管理",
     );
   });
 
@@ -591,7 +591,7 @@ describe("an Agent the orchestrator manages", () => {
     const row = document.querySelector(".agent-row");
     expect(row).not.toHaveClass("is-managed");
     expect(row?.getAttribute("data-tooltip-lines")).not.toContain(
-      "Managed by the orchestrator",
+      "Orchestrator が管理",
     );
   });
 });
@@ -639,7 +639,7 @@ describe("an Agent that is asleep", () => {
       after: "Claude 1",
     });
     const badge = document.querySelector(".agent-row .asleep-tag");
-    expect(badge?.textContent).toBe("Asleep");
+    expect(badge?.textContent).toBe("スリープ中");
     expect(badge).toHaveClass("row-model");
   });
 
@@ -647,7 +647,7 @@ describe("an Agent that is asleep", () => {
     mountAsleep(true);
     expect(
       screen.getByRole("button", {
-        name: /Reading the reconciler[\s\S]*Asleep/u,
+        name: /Reading the reconciler[\s\S]*スリープ中/u,
       }),
     ).toBeInTheDocument();
   });

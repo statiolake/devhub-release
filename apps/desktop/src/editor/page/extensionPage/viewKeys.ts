@@ -290,7 +290,7 @@ export class ViewKeys implements PageView {
     const check = checkViewActions(builtinRegistry(), this.#actions);
     const label = (name: string) =>
       name === COMPOSE
-        ? "Write the comment"
+        ? "コメントを書く"
         : ((node.actions ?? []).find((a) => a.name === name)?.label ?? name);
     const shown = (key: string) => (key === " " ? "<Space>" : key);
     const out: Choice[] = [];
@@ -304,7 +304,7 @@ export class ViewKeys implements PageView {
         label: label(action.name),
         detail:
           overrides.length > 0
-            ? `${shown(action.key)} (overrides Vim's ${overrides.join(" ")})`
+            ? `${shown(action.key)} (Vim の ${overrides.join(" ")} を上書き)`
             : shown(action.key),
         effect: {
           type: "action",
@@ -325,16 +325,16 @@ export class ViewKeys implements PageView {
       });
     }
     out.push(
-      { label: "Move", detail: "h j k l w b e gg G {n}G % <C-d> <C-u>" },
-      { label: "Search", detail: "/ ? n N * #" },
-      { label: "Select and yank", detail: "v V <C-v> y" },
-      { label: "Marks and jumps", detail: "m ' ` <C-o> <C-i>" },
+      { label: "移動", detail: "h j k l w b e gg G {n}G % <C-d> <C-u>" },
+      { label: "検索", detail: "/ ? n N * #" },
+      { label: "選択とヤンク", detail: "v V <C-v> y" },
+      { label: "マークとジャンプ", detail: "m ' ` <C-o> <C-i>" },
     );
     if (
       this.#engines.length === 2 &&
       this.options.page.state.placement !== "editor"
     ) {
-      out.push({ label: "The other side", detail: "<C-w>h <C-w>l" });
+      out.push({ label: "反対側", detail: "<C-w>h <C-w>l" });
     }
     return out;
   }

@@ -53,7 +53,7 @@ const count = (value: JsonValue | undefined): number | undefined =>
 
 const within = (input: JsonObject): ToolRequestNote | false => {
   const path = text(input.path);
-  return path === undefined ? false : { text: `In ${path}` };
+  return path === undefined ? false : { text: `場所: ${path}` };
 };
 
 /** Which lines of a file a Read takes, when not the whole of it. */
@@ -62,8 +62,8 @@ function lines(input: JsonObject): ToolRequestNote | false {
   const limit = count(input.limit);
   if (offset === undefined && limit === undefined) return false;
   const from = offset ?? 1;
-  if (limit === undefined) return { text: `From line ${String(from)}` };
-  return { text: `Lines ${String(from)}–${String(from + limit - 1)}` };
+  if (limit === undefined) return { text: `${String(from)} 行目から` };
+  return { text: `${String(from)}–${String(from + limit - 1)} 行目` };
 }
 
 const SHAPES: Readonly<Record<string, Shape>> = {
@@ -75,11 +75,11 @@ const SHAPES: Readonly<Record<string, Shape>> = {
       "run_in_background",
       "dangerouslyDisableSandbox",
     ],
-    heading: (input) => text(input.description) ?? "Run a command",
+    heading: (input) => text(input.description) ?? "コマンドを実行",
     notes: (input) => [
-      input.run_in_background === true && { text: "Runs in the background" },
+      input.run_in_background === true && { text: "バックグラウンドで実行" },
       input.dangerouslyDisableSandbox === true && {
-        text: "Outside the sandbox",
+        text: "サンドボックスの外",
         warning: true,
       },
     ],
@@ -87,52 +87,52 @@ const SHAPES: Readonly<Record<string, Shape>> = {
   Read: {
     target: "file_path",
     keys: ["offset", "limit", "pages"],
-    heading: () => "Read a file",
+    heading: () => "ファイルを読む",
     notes: (input) => [
       lines(input),
       text(input.pages) !== undefined && {
-        text: `Pages ${text(input.pages) ?? ""}`,
+        text: `ページ ${text(input.pages) ?? ""}`,
       },
     ],
   },
   Edit: {
     target: "file_path",
     keys: ["old_string", "new_string", "replace_all"],
-    heading: () => "Edit a file",
+    heading: () => "ファイルを編集",
     notes: (input) => [
-      input.replace_all === true && { text: "Every occurrence" },
+      input.replace_all === true && { text: "すべての出現箇所" },
     ],
   },
   MultiEdit: {
     target: "file_path",
     keys: ["edits"],
-    heading: () => "Edit a file",
+    heading: () => "ファイルを編集",
     notes: (input) => [
       Array.isArray(input.edits) &&
         input.edits.length > 1 && {
-          text: `${String(input.edits.length)} changes`,
+          text: `変更 ${String(input.edits.length)} 件`,
         },
     ],
   },
   Write: {
     target: "file_path",
     keys: ["content"],
-    heading: () => "Write a file",
+    heading: () => "ファイルを書き込む",
   },
   NotebookEdit: {
     target: "notebook_path",
     keys: ["cell_id", "new_source", "cell_type", "edit_mode"],
     heading: (input) =>
       input.edit_mode === "insert"
-        ? "Add a notebook cell"
+        ? "ノートブックのセルを追加"
         : input.edit_mode === "delete"
-          ? "Delete a notebook cell"
-          : "Edit a notebook cell",
+          ? "ノートブックのセルを削除"
+          : "ノートブックのセルを編集",
   },
   WebFetch: {
     target: "url",
     keys: ["prompt"],
-    heading: () => "Fetch a web page",
+    heading: () => "Web ページを取得",
     notes: (input) => {
       const prompt = text(input.prompt);
       return [prompt !== undefined && { text: prompt }];
@@ -141,22 +141,22 @@ const SHAPES: Readonly<Record<string, Shape>> = {
   WebSearch: {
     target: "query",
     keys: ["allowed_domains", "blocked_domains"],
-    heading: () => "Search the web",
+    heading: () => "Web を検索",
     notes: (input) => [
       Array.isArray(input.allowed_domains) &&
         input.allowed_domains.length > 0 && {
-          text: `Only ${input.allowed_domains.join(", ")}`,
+          text: `${input.allowed_domains.join(", ")} のみ`,
         },
       Array.isArray(input.blocked_domains) &&
         input.blocked_domains.length > 0 && {
-          text: `Not ${input.blocked_domains.join(", ")}`,
+          text: `${input.blocked_domains.join(", ")} を除く`,
         },
     ],
   },
   Glob: {
     target: "pattern",
     keys: ["path"],
-    heading: () => "Find files",
+    heading: () => "ファイルを探す",
     notes: (input) => [within(input)],
   },
   Grep: {
@@ -176,13 +176,13 @@ const SHAPES: Readonly<Record<string, Shape>> = {
       "head_limit",
       "offset",
     ],
-    heading: () => "Search file contents",
+    heading: () => "ファイルの内容を検索",
     notes: (input) => [within(input)],
   },
   Skill: {
     target: "skill",
     keys: ["args"],
-    heading: () => "Use a skill",
+    heading: () => "スキルを使う",
     notes: (input) => {
       const args = text(input.args);
       return [args !== undefined && { text: args }];

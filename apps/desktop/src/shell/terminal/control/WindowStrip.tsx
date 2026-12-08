@@ -282,7 +282,7 @@ export function WindowStrip({
         <nav
           ref={listRef}
           className="control-tabs-list"
-          aria-label="tmux windows"
+          aria-label="tmux のウインドウ"
           data-overflow={fits ? undefined : "true"}
         >
           {windows.map((w) => (

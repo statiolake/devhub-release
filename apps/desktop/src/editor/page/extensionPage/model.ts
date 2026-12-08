@@ -785,16 +785,16 @@ export function helpQuestion(
 ): Question {
   if (view !== undefined) {
     const around: Choice[] = [
-      { label: "Copy the selection", detail: "<D-c>" },
-      { label: "Next region", detail: "<Tab> <S-Tab>" },
+      { label: "選択範囲をコピー", detail: "<D-c>" },
+      { label: "次の領域", detail: "<Tab> <S-Tab>" },
     ];
     if (state.placement === "editor") {
       around.push({
-        label: "The Editor's keys",
+        label: "エディタのキー",
         detail: [...ENGINE_KEYS].join(" "),
       });
     }
-    return { question: "Keys", choices: [...view, ...around] };
+    return { question: "キー", choices: [...view, ...around] };
   }
   const own: Choice[] = bindings(state).map((one) => ({
     label: one.label,
@@ -806,32 +806,32 @@ export function helpQuestion(
   const builtin: Choice[] = [];
   if (kind === "list") {
     builtin.push(
-      known("Move", "j k gg G <C-d> <C-u>"),
-      known("Open or close a row", "<CR> o za l h"),
-      known("Filter", "/"),
-      known("Row menu", "m <S-F10>"),
+      known("移動", "j k gg G <C-d> <C-u>"),
+      known("行を開閉", "<CR> o za l h"),
+      known("絞り込み", "/"),
+      known("行のメニュー", "m <S-F10>"),
     );
   } else if (kind === "table") {
     builtin.push(
-      known("Move", "j k gg G <C-d> <C-u>"),
-      known("Column", "h l"),
-      known("Sort by the column", "s"),
-      known("Activate the row", "<CR> o"),
+      known("移動", "j k gg G <C-d> <C-u>"),
+      known("列", "h l"),
+      known("列で並べ替え", "s"),
+      known("行を実行", "<CR> o"),
     );
   } else if (kind === "form") {
     builtin.push(
-      known("Move between fields", "j k gg G"),
-      known("Enter or press a field", "i a <CR>"),
-      known("Leave a field", "<Esc>"),
+      known("フィールド間を移動", "j k gg G"),
+      known("フィールドに入る・押す", "i a <CR>"),
+      known("フィールドを離れる", "<Esc>"),
     );
   } else if (kind === "toolbar" || kind === "empty") {
-    builtin.push(known("Move between buttons", "h l"), known("Press", "<CR>"));
+    builtin.push(known("ボタン間を移動", "h l"), known("押す", "<CR>"));
   }
-  builtin.push(known("Next region", "<Tab> <S-Tab>"));
+  builtin.push(known("次の領域", "<Tab> <S-Tab>"));
   if (state.placement === "editor") {
-    builtin.push(known("The Editor's keys", "<C-w> :"));
+    builtin.push(known("エディタのキー", "<C-w> :"));
   }
-  return { question: "Keys", choices: [...own, ...builtin] };
+  return { question: "キー", choices: [...own, ...builtin] };
 }
 
 function stripKey(

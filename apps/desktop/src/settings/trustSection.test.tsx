@@ -123,7 +123,7 @@ function fakeTrust(initial: readonly TrustGrantWire[]) {
     },
     machines: () =>
       Promise.resolve([
-        { id: "local", label: "This computer" },
+        { id: "local", label: "このコンピューター" },
         { id: "ssh:box", label: "box (SSH)" },
       ]),
     browse: vi.fn((machine: string, path?: string) =>
@@ -168,34 +168,36 @@ describe("Settings ▸ Trust", () => {
       expect(options()).toHaveLength(5);
     });
     expect(options().map((option) => option.textContent)).toEqual([
-      "/Users/me/srcEverything under",
-      "/Users/me/src/appRepository",
+      "/Users/me/srcフォルダ以下すべて",
+      "/Users/me/src/appリポジトリ",
       "docs@acme/docs 1.2.0",
       "tool/Users/me/src/app/bin/tool · sha256:0123456789ab…",
-      "/srv/scratchFolder",
+      "/srv/scratchフォルダ",
     ]);
     expect(options()[1]).toHaveClass("is-depth-1");
     expect(options()[0]).not.toHaveClass("is-depth-1");
     expect(
       screen.getAllByRole("presentation").map((heading) => heading.textContent),
-    ).toEqual(["This computer", "MCP servers · This computer", "box (SSH)"]);
-    expect(screen.getByText("This computer (local)")).toBeInTheDocument();
+    ).toEqual([
+      "このコンピューター",
+      "MCP サーバー · このコンピューター",
+      "box (SSH)",
+    ]);
+    expect(screen.getByText("このコンピューター (local)")).toBeInTheDocument();
     // The arrows move the selection; the inspector follows.
     fireEvent.keyDown(screen.getByRole("listbox"), { key: "ArrowDown" });
     expect(screen.getByText("/Users/me/src/app/.git")).toBeInTheDocument();
-    expect(
-      screen.getByText("Everything under /Users/me/src"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("/Users/me/src 以下をすべて")).toBeInTheDocument();
     fireEvent.keyDown(screen.getByRole("listbox"), { key: "ArrowDown" });
     expect(
-      screen.getByText("@acme/docs@1.2.0 (npm, pinned)"),
+      screen.getByText("@acme/docs@1.2.0 (npm, 固定)"),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("1.2.0 · sha512:AbCdEfGhIjKl… · from npm view"),
+      screen.getByText("1.2.0 · sha512:AbCdEfGhIjKl… · npm view から"),
     ).toBeInTheDocument();
     fireEvent.keyDown(screen.getByRole("listbox"), { key: "End" });
     expect(screen.getByText("box (SSH) (ssh:box)")).toBeInTheDocument();
-    expect(screen.getByText("Before DevHub recorded when")).toBeInTheDocument();
+    expect(screen.getByText("DevHub が日時を記録する前")).toBeInTheDocument();
   });
 
   it("filters by anything shown: a server's package, the machine, the git directory", async () => {
@@ -204,7 +206,7 @@ describe("Settings ▸ Trust", () => {
       expect(options()).toHaveLength(5);
     });
     const filter = screen.getByRole("searchbox", {
-      name: "Filter trust decisions",
+      name: "信頼の決定を絞り込む",
     });
     fireEvent.change(filter, { target: { value: "@acme" } });
     expect(options()).toHaveLength(1);
@@ -214,7 +216,7 @@ describe("Settings ▸ Trust", () => {
     expect(options()).toHaveLength(1);
     fireEvent.change(filter, { target: { value: "nowhere" } });
     expect(screen.queryAllByRole("option")).toHaveLength(0);
-    expect(screen.getByText("Nothing matches")).toBeInTheDocument();
+    expect(screen.getByText("一致するものはありません")).toBeInTheDocument();
   });
 
   it("adds a parent grant from a folder chosen on a machine", async () => {
@@ -224,9 +226,9 @@ describe("Settings ▸ Trust", () => {
       expect(options()).toHaveLength(5);
     });
     fireEvent.click(
-      screen.getByRole("button", { name: "Trust everything under a folder…" }),
+      screen.getByRole("button", { name: "フォルダ以下をすべて信頼…" }),
     );
-    fireEvent.change(await screen.findByRole("combobox", { name: "Machine" }), {
+    fireEvent.change(await screen.findByRole("combobox", { name: "マシン" }), {
       target: { value: "ssh:box" },
     });
     await waitFor(() => {
@@ -241,7 +243,7 @@ describe("Settings ▸ Trust", () => {
     });
     fireEvent.click(
       await screen.findByRole("button", {
-        name: "Trust everything under /home/me/work",
+        name: "/home/me/work 以下をすべて信頼",
       }),
     );
     await waitFor(() => {
@@ -259,7 +261,7 @@ describe("Settings ▸ Trust", () => {
     await waitFor(() => {
       expect(options()).toHaveLength(5);
     });
-    const revoke = screen.getByRole("button", { name: "Revoke" });
+    const revoke = screen.getByRole("button", { name: "取り消す" });
     revoke.focus();
     expect(revoke).toHaveFocus();
     fireEvent.click(revoke);
@@ -271,7 +273,7 @@ describe("Settings ▸ Trust", () => {
     act(() => {
       trust.push([]);
     });
-    expect(screen.getByText("Nothing is trusted yet")).toBeInTheDocument();
+    expect(screen.getByText("まだ何も信頼していません")).toBeInTheDocument();
   });
 
   it("says so when a revoke did not happen", async () => {
@@ -281,7 +283,7 @@ describe("Settings ▸ Trust", () => {
     await waitFor(() => {
       expect(options()).toHaveLength(5);
     });
-    fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
+    fireEvent.click(screen.getByRole("button", { name: "取り消す" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "the file is read-only",
     );
@@ -297,10 +299,10 @@ describe("Settings ▸ Trust", () => {
       />,
     );
     const tabs = await screen.findAllByRole("tab");
-    expect(tabs.map((tab) => tab.textContent)).toContain("Trust");
-    fireEvent.click(screen.getByRole("tab", { name: "Trust" }));
+    expect(tabs.map((tab) => tab.textContent)).toContain("信頼");
+    fireEvent.click(screen.getByRole("tab", { name: "信頼" }));
     expect(
-      await screen.findByRole("searchbox", { name: "Filter trust decisions" }),
+      await screen.findByRole("searchbox", { name: "信頼の決定を絞り込む" }),
     ).toBeInTheDocument();
     await waitFor(() => {
       expect(options()).toHaveLength(5);

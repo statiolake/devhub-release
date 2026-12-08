@@ -54,13 +54,13 @@ describe("Settings → Phone", () => {
     const api = client();
     render(<PhoneGroup client={api} />);
     expect(await screen.findByText("https://box.tail.ts.net")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Show QR code" }));
+    fireEvent.click(screen.getByRole("button", { name: "QR コードを表示" }));
     expect(
       await screen.findByRole("img", {
-        name: "QR code for signing in on a phone",
+        name: "スマートフォンでサインインするための QR コード",
       }),
     ).toBeVisible();
-    expect(screen.getByText(/Good for 4:5\d|Good for 5:00/)).toBeVisible();
+    expect(screen.getByText(/残り 4:5\d|残り 5:00/)).toBeVisible();
     expect(api.showCode).toHaveBeenCalledTimes(1);
   });
 
@@ -77,7 +77,7 @@ describe("Settings → Phone", () => {
       />,
     );
     fireEvent.click(
-      await screen.findByRole("button", { name: "Show QR code" }),
+      await screen.findByRole("button", { name: "QR コードを表示" }),
     );
     expect(
       await screen.findByText("The page for a phone is not running."),
@@ -94,7 +94,7 @@ describe("Settings → Phone", () => {
       />,
     );
     fireEvent.click(
-      await screen.findByRole("button", { name: "Show QR code" }),
+      await screen.findByRole("button", { name: "QR コードを表示" }),
     );
     expect(await screen.findByText("IPC went away")).toBeVisible();
   });
@@ -108,9 +108,13 @@ describe("Settings → Phone", () => {
       />,
     );
     expect(
-      await screen.findByText(/Off — set \[web\] enabled = true/),
+      await screen.findByText(
+        /オフ — settings.toml で \[web\] enabled = true を設定/,
+      ),
     ).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Show QR code" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "QR コードを表示" }),
+    ).toBeNull();
   });
 
   it("says why the status could not be read", async () => {
@@ -130,9 +134,11 @@ describe("Settings → Phone", () => {
     const api = client({ status: () => Promise.resolve(signedIn) });
     render(<PhoneGroup client={api} />);
     fireEvent.click(
-      await screen.findByRole("button", { name: "Sign out every phone" }),
+      await screen.findByRole("button", {
+        name: "すべてのスマートフォンをサインアウト",
+      }),
     );
-    expect(await screen.findByText("No phone")).toBeVisible();
+    expect(await screen.findByText("スマートフォンなし")).toBeVisible();
     expect(api.signOutAll).toHaveBeenCalledTimes(1);
   });
 
@@ -151,7 +157,9 @@ describe("Settings → Phone", () => {
       />,
     );
     fireEvent.click(
-      await screen.findByRole("button", { name: "Sign out every phone" }),
+      await screen.findByRole("button", {
+        name: "すべてのスマートフォンをサインアウト",
+      }),
     );
     expect(await screen.findByText("disk full")).toBeVisible();
   });
@@ -168,7 +176,7 @@ describe("Settings → Phone", () => {
     });
     render(<PhoneGroup client={api} />);
     fireEvent.click(
-      await screen.findByRole("button", { name: "Show QR code" }),
+      await screen.findByRole("button", { name: "QR コードを表示" }),
     );
     await screen.findByRole("img");
     await act(async () => {

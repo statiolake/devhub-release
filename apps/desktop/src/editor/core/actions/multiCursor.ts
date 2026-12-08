@@ -159,7 +159,7 @@ function holds(ctx: ChangeContext, target: Target, at: Pos): boolean {
 function addMatch(ctx: ChangeContext, count: number, all: boolean): void {
   const target = targetOf(ctx);
   if (target === undefined) {
-    ctx.error("E348: No string under cursor");
+    ctx.error("E348: カーソルの位置に文字列がありません");
     return;
   }
   const primary = ctx.cursors.cursors[ctx.cursors.primary];

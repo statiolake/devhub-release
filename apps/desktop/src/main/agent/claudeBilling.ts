@@ -602,7 +602,7 @@ export class ClaudeBilling {
 			`[claude-billing] the API backend is not used: ${allowance.blocked}`,
 		);
 		this.#options.notice(
-			`Claude Agents do not use the API key: ${allowance.blocked}. They stay on, or go back to, the subscription.`,
+			`Claude エージェントは API キーを使いません: ${allowance.blocked}。サブスクリプションのまま、またはサブスクリプションに戻ります。`,
 		);
 	}
 
@@ -648,7 +648,7 @@ export class ClaudeBilling {
 			`[claude-billing] a switch to the API backend was wanted, but no API key can be read from ${source === undefined ? "anywhere" : describeSource(source)}: Claude Agents stay on the subscription`,
 		);
 		this.#options.notice(
-			`No Claude API key is registered${source === undefined ? "" : ` (${describeSource(source)})`}, so Claude Agents stay on the subscription: they wait for the reset, or go on on extra usage if it is on.${keyHint === undefined ? "" : ` To add one: ${keyHint}`}`,
+			`Claude の API キーが登録されていない${source === undefined ? "" : `（${describeSource(source)}）`}ため、Claude エージェントはサブスクリプションのままです: リセットを待つか、Extra usage がオンならそれで続行します。${keyHint === undefined ? "" : ` 追加するには: ${keyHint}`}`,
 		);
 	}
 
@@ -760,7 +760,7 @@ export class ClaudeBilling {
 			this.#asks.delete(resetsAt);
 			this.#answered.add(resetsAt);
 			this.#options.log(
-				`[claude-billing] the 5-hour limit${resetsAt === UNKNOWN_RESET ? "" : ` until ${new Date(resetsAt).toISOString()}`}: ${choice === "api" ? "continue on the API key" : "wait for the reset"}, for ${String(agents.size)} Agent(s)`,
+				`[claude-billing] the 5-hour limit${resetsAt === UNKNOWN_RESET ? "" : ` （${new Date(resetsAt).toISOString()} まで）`}: ${choice === "api" ? "continue on the API key" : "wait for the reset"}, for ${String(agents.size)} Agent(s)`,
 			);
 			if (choice === "api")
 				for (const agent of agents.values())
@@ -814,7 +814,7 @@ export class ClaudeBilling {
 		if (first && this.#keyMissing()) this.#noteNoKey(true);
 		else if (first)
 			this.#options.notice(
-				`Claude's 5-hour limit stopped ${agent.name}${resetsAt === undefined ? "" : ` until ${new Date(resetsAt).toLocaleTimeString()}`}. Continue on the API key (API で続ける), or wait for the reset (待つ): the choice is on the Agent, and covers every Agent stopped at this limit.`,
+				`Claude の 5 時間枠の上限で ${agent.name} が停止しました${resetsAt === undefined ? "" : `（${new Date(resetsAt).toLocaleTimeString()} まで）`}。API キーで続ける（API で続ける）か、リセットを待つ（待つ）かを選んでください: 選択肢はエージェントに表示され、この上限で停止したすべてのエージェントに適用されます。`,
 			);
 	}
 
@@ -958,12 +958,14 @@ export class ClaudeBilling {
 				options.changed();
 				await options.restart(agent.agentId);
 				const reset =
-					until === undefined ? "" : ` until ${new Date(until).toISOString()}`;
+					until === undefined
+						? ""
+						: ` （${new Date(until).toISOString()} まで）`;
 				options.log(
 					`[claude-billing] ${agent.agentId} (${agent.name}) switched to the API backend: ${why === "limit" ? "stopped at Claude's usage limit" : "Claude's subscription window is full"}${reset}`,
 				);
 				options.notice(
-					`${agent.name} goes on with the API key (Agent SDK) until Claude's subscription resets.`,
+					`${agent.name} は Claude のサブスクリプションがリセットされるまで API キー（Agent SDK）で続行します。`,
 				);
 				if (why === "limit") await options.goOn(agent.agentId);
 			} catch (error: unknown) {
@@ -993,7 +995,7 @@ export class ClaudeBilling {
 				);
 				if (notice)
 					options.notice(
-						`${agent.name} is back on Claude's subscription: ${why}.`,
+						`${agent.name} は Claude のサブスクリプションに戻りました: ${why}。`,
 					);
 			} catch (error: unknown) {
 				options.log(

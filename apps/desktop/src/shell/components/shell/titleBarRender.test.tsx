@@ -105,10 +105,11 @@ function mount(
   };
 }
 
-const button = () => screen.getByRole("button", { name: "Toggle Sidebar" });
-const back = () => screen.getByRole("button", { name: "Back" });
-const forward = () => screen.getByRole("button", { name: "Forward" });
-const keepAwake = () => screen.getByRole("button", { name: "Keep Awake" });
+const button = () =>
+  screen.getByRole("button", { name: "サイドバーの表示切替" });
+const back = () => screen.getByRole("button", { name: "戻る" });
+const forward = () => screen.getByRole("button", { name: "進む" });
+const keepAwake = () => screen.getByRole("button", { name: "Awake" });
 const name = () => document.querySelector(".title-bar-name");
 
 describe("the title bar DevHub draws", () => {
@@ -160,7 +161,7 @@ describe("the title bar DevHub draws", () => {
     expect(button()).toHaveAttribute("aria-pressed", "true");
     expect(button()).toHaveAttribute(
       "title",
-      displayKeys("Toggle Sidebar (Cmd+Q B)"),
+      displayKeys("サイドバーの表示切替 (Cmd+Q B)"),
     );
     expanded.rename("x");
     cleanup();
@@ -176,8 +177,8 @@ describe("the title bar DevHub draws", () => {
     await act(async () => undefined);
     expect(back()).toBeDisabled();
     expect(forward()).toBeDisabled();
-    expect(back()).toHaveAttribute("title", displayKeys("Back (Cmd+[)"));
-    expect(forward()).toHaveAttribute("title", displayKeys("Forward (Cmd+])"));
+    expect(back()).toHaveAttribute("title", displayKeys("戻る (Cmd+[)"));
+    expect(forward()).toHaveAttribute("title", displayKeys("進む (Cmd+])"));
   });
 
   it("enables each arrow by the model's own answer, separately", async () => {
@@ -235,8 +236,7 @@ describe("the title bar DevHub draws", () => {
   it("shows the unseen notifications on the bell, and opens the history", async () => {
     const quiet = mount(false);
     await act(async () => undefined);
-    const bell = () =>
-      screen.getByRole("button", { name: /^Notification History/ });
+    const bell = () => screen.getByRole("button", { name: /^通知履歴/ });
     expect(bell()).not.toHaveAttribute("data-unread");
     expect(bell()).toHaveAccessibleName(notificationsTitle(0));
     act(() => {
@@ -251,7 +251,7 @@ describe("the title bar DevHub draws", () => {
     await act(async () => undefined);
     expect(bell()).toHaveAttribute("data-unread");
     expect(bell()).toHaveTextContent("3");
-    expect(bell()).toHaveAccessibleName(`${notificationsTitle(0)}: 3 unread`);
+    expect(bell()).toHaveAccessibleName(`${notificationsTitle(0)}: 未読 3 件`);
   });
 
   it("says where the bell is, for the history's popover to point at", async () => {

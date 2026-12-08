@@ -63,14 +63,14 @@ describe("deriveActivity", () => {
       RUNNING,
       put(tool("t", "Bash: ls", { status: "running" })),
     ]);
-    expect(activityLabel(deriveActivity(t)!)).toBe("Running Bash…");
+    expect(activityLabel(deriveActivity(t)!)).toBe("Bash を実行中…");
   });
 });
 
 describe("formatting and tokens", () => {
   it("formats", () => {
-    expect(formatElapsed(12_900)).toBe("12s");
-    expect(formatElapsed(125_000)).toBe("2m 05s");
+    expect(formatElapsed(12_900)).toBe("12 秒");
+    expect(formatElapsed(125_000)).toBe("2 分 05 秒");
     expect(formatTokens(850)).toBe("850");
     expect(formatTokens(1200)).toBe("1.2k");
   });
@@ -104,6 +104,6 @@ describe("ActivityLine", () => {
         transcript={transcriptOf([put(user("u", "hi")), RUNNING])}
       />,
     );
-    expect(screen.getByRole("status")).toHaveTextContent("Thinking…0s");
+    expect(screen.getByRole("status")).toHaveTextContent("思考中…0 秒");
   });
 });

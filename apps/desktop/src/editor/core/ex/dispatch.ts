@@ -63,7 +63,7 @@ function patternLine(
   if (substitute) {
     // `\&`: the last substitute pattern
     if (ctx.get(lastSubstitute) === undefined) {
-      return { error: "E33: No previous substitute regular expression" };
+      return { error: "E33: 以前に置換正規表現がありません" };
     }
   }
   const pattern = substitute
@@ -72,11 +72,11 @@ function patternLine(
       ? previous?.pattern
       : typed;
   if (pattern === undefined) {
-    return { error: "E35: No previous regular expression" };
+    return { error: "E35: 以前に正規表現がありません" };
   }
   const invalid = regexError(pattern);
   if (invalid !== undefined) {
-    return { error: `E383: Invalid search string: ${pattern} (${invalid})` };
+    return { error: `E383: 無効な検索文字列です: ${pattern} (${invalid})` };
   }
   if (typed !== undefined && typed !== "") {
     ctx.set(lastSearch, { pattern, backwards, offset: undefined });
@@ -94,11 +94,12 @@ function patternLine(
     wrap,
   );
   if (found === undefined) {
-    if (wrap) return { error: `E486: Pattern not found: ${pattern}` };
+    if (wrap)
+      return { error: `E486: パターンは見つかりませんでした: ${pattern}` };
     return {
       error: backwards
-        ? `E384: Search hit TOP without match for: ${pattern}`
-        : `E385: Search hit BOTTOM without match for: ${pattern}`,
+        ? `E384: 上まで検索しましたが該当箇所はありません: ${pattern}`
+        : `E385: 下まで検索しましたが該当箇所はありません: ${pattern}`,
     };
   }
   return { line: found.match.start.lineNumber };
@@ -109,17 +110,17 @@ function markLine(ctx: CommandContext, char: string, slot: Slot): Resolved {
     return { line: char === "<" ? slot.visual.start : slot.visual.end };
   }
   const name = markName(char);
-  if (name === undefined) return { error: "E78: Unknown mark" };
+  if (name === undefined) return { error: "E78: 未知のマーク" };
   if (isFileMark(name)) {
     const mark = ctx.get(fileMarks).get(name);
     if (!mark || mark.buffer !== ctx.buffer.id)
-      return { error: "E20: Mark not set" };
+      return { error: "E20: マークは設定されていません" };
     return { line: mark.pos.lineNumber };
   }
   const pos = ctx.get(marks).get(name);
   if (pos === undefined) {
     if (name === "'") return { line: 1 };
-    return { error: "E20: Mark not set" };
+    return { error: "E20: マークは設定されていません" };
   }
   return { line: Math.min(pos.lineNumber, ctx.buffer.getLineCount()) };
 }
@@ -241,7 +242,7 @@ function numberRange(range: ParsedRange): Span | { readonly error: string } {
   for (const address of range.addresses) {
     const base = address.base;
     if (base.kind !== "line" && base.kind !== "last") {
-      return { error: "E14: Invalid address" };
+      return { error: "E14: 無効なアドレスです" };
     }
     const at = base.kind === "line" ? base.line : Infinity;
     got.push(at + address.offsets.reduce((a, b) => a + b, 0));
@@ -279,7 +280,7 @@ export function resolveCommand(
         end = Math.min(end, last);
       }
       if (Math.min(start, end) < 0 || Math.max(start, end) > last) {
-        return { error: "E16: Invalid range" };
+        return { error: "E16: 無効な範囲です" };
       }
       if (start > end) [start, end] = [end, start];
       if (entry.zero !== true) {
@@ -302,7 +303,7 @@ export function resolveCommand(
     });
   }
   if (parsed.machine && entry.machine !== true) {
-    return { error: "E: :machine takes only a shell command" };
+    return { error: "E: :machine はシェルコマンドだけを受け付けます" };
   }
   return {
     name: entry.name,

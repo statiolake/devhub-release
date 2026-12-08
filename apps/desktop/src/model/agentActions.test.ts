@@ -400,7 +400,7 @@ describe("what is actually sent", () => {
     }
     expect(errorWire(thrown)).toMatchObject({
       code: "agent_action_empty",
-      detail: expect.stringContaining("“Nudge” (nudge)") as string,
+      detail: expect.stringContaining("「Nudge」（nudge）") as string,
     });
   });
 

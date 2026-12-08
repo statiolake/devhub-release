@@ -69,9 +69,9 @@ export class ExtensionLock {
 			kind: "moved",
 			entry,
 			message:
-				`${repository} ${tag} was locked at sha256 ${entry.sha256} and its asset now hashes to ${sha256}: ` +
-				"the tag was moved. If you trust the new bytes, run " +
-				`\`devhub --tell extensions forget ${repository}\` and install again`,
+				`${repository} ${tag} は sha256 ${entry.sha256} でロックされていますが、アセットのハッシュが ${sha256} になっています: ` +
+				"タグが移動されました。新しい内容を信頼するなら、" +
+				`\`devhub --tell extensions forget ${repository}\` を実行してからインストールし直してください`,
 		};
 	}
 

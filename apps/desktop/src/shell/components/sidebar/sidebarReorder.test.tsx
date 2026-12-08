@@ -160,11 +160,11 @@ function row(name: RegExp): HTMLElement {
   return item;
 }
 
-const WIDGET = /widget workspace/;
-const WT_A = /widget_a workspace/;
-const WT_B = /widget_b workspace/;
-const ALPHA = /alpha workspace/;
-const ZEBRA = /zebra workspace/;
+const WIDGET = /widget ワークスペース/;
+const WT_A = /widget_a ワークスペース/;
+const WT_B = /widget_b ワークスペース/;
+const ALPHA = /alpha ワークスペース/;
+const ZEBRA = /zebra ワークスペース/;
 
 /** `dataTransfer` as jsdom does not supply it; the payload is never read. */
 const transfer = () => ({
@@ -212,7 +212,9 @@ describe("picking a row up", () => {
     expect(row(ZEBRA)).toHaveAttribute("data-dragging", "true");
     expect(row(ALPHA)).not.toHaveAttribute("data-dragging");
     expect(
-      screen.getByRole("complementary", { name: "Workspace navigation" }),
+      screen.getByRole("complementary", {
+        name: "ワークスペースのナビゲーション",
+      }),
     ).toHaveAttribute("data-reordering", "true");
   });
 
@@ -230,7 +232,9 @@ describe("picking a row up", () => {
     mount(vi.fn());
     expect(row(ALPHA)).not.toHaveAttribute("data-reorder-target");
     expect(
-      screen.getByRole("complementary", { name: "Workspace navigation" }),
+      screen.getByRole("complementary", {
+        name: "ワークスペースのナビゲーション",
+      }),
     ).not.toHaveAttribute("data-reordering");
   });
 });
@@ -275,7 +279,9 @@ describe("the line that says where it will land", () => {
     fireEvent.dragEnd(row(ZEBRA));
     expect(row(ALPHA)).not.toHaveAttribute("data-drop-before");
     expect(
-      screen.getByRole("complementary", { name: "Workspace navigation" }),
+      screen.getByRole("complementary", {
+        name: "ワークスペースのナビゲーション",
+      }),
     ).not.toHaveAttribute("data-reordering");
   });
 });
@@ -355,7 +361,9 @@ describe("letting go", () => {
 describe("what does not move", () => {
   it("leaves Scratch out of it: it is the first row by definition", () => {
     mount(vi.fn());
-    const scratch = screen.getByRole("button", { name: /^Scratch workspace/ });
+    const scratch = screen.getByRole("button", {
+      name: /^Scratch ワークスペース/,
+    });
     expect(scratch.closest("[role=treeitem]")).toHaveAttribute(
       "draggable",
       "false",
@@ -510,7 +518,7 @@ describe("dropping at the ends of the list", () => {
   it("takes the start from Scratch, the row above every other", () => {
     mount(vi.fn());
     fireEvent.dragStart(row(ZEBRA), { dataTransfer: transfer() });
-    dragOver(row(/^Scratch workspace/), "bottom");
+    dragOver(row(/^Scratch ワークスペース/), "bottom");
     expect(row(ALPHA)).toHaveAttribute("data-drop-before", "true");
   });
 

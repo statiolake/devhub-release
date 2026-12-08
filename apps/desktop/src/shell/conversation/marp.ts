@@ -127,7 +127,7 @@ export function deckOf(html: string, rawCss: string): MarpResult {
     ...parsed.querySelectorAll("div.marpit > svg[data-marpit-svg]"),
   ];
   if (slides.length === 0) {
-    return { ok: false, error: "The deck has no slides." };
+    return { ok: false, error: "スライドがありません。" };
   }
   const size = sizeOf(slides[0]!);
   return {
@@ -147,7 +147,7 @@ async function draw(source: string): Promise<MarpResult> {
   if (source.length > MAX_MARP_SOURCE) {
     return {
       ok: false,
-      error: `The deck is too large to draw (${source.length} characters).`,
+      error: `スライドが大きすぎて描画できません（${source.length} 文字）。`,
     };
   }
   const { Marp } = await loadMarp();

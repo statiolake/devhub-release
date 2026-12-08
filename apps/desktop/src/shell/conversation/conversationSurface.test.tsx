@@ -82,8 +82,8 @@ describe("every entry kind", () => {
       ]),
     );
     expect(entry("u1")).toHaveTextContent("fix the build");
-    expect(entry("u1")).not.toHaveTextContent("Sent by a template");
-    expect(entry("u2")).toHaveTextContent("Sent by a template");
+    expect(entry("u1")).not.toHaveTextContent("テンプレートから送信");
+    expect(entry("u2")).toHaveTextContent("テンプレートから送信");
   });
 
   it("labels a message by who had it sent, a devhub command's not as a template's", () => {
@@ -93,9 +93,9 @@ describe("every entry kind", () => {
         put(user("r1", "fix these comments", "review")),
       ]),
     );
-    expect(entry("c1")).toHaveTextContent("Sent with the devhub command");
-    expect(entry("c1")).not.toHaveTextContent("Sent by a template");
-    expect(entry("r1")).toHaveTextContent("Sent from the Review tab");
+    expect(entry("c1")).toHaveTextContent("devhub コマンドで送信");
+    expect(entry("c1")).not.toHaveTextContent("テンプレートから送信");
+    expect(entry("r1")).toHaveTextContent("レビュータブから送信");
   });
 
   it("draws the message DevHub sent after a usage limit as the person's, saying so", () => {
@@ -106,7 +106,7 @@ describe("every entry kind", () => {
       ]),
     );
     expect(entry("u2").querySelector(".conversation-user")).toHaveTextContent(
-      "Sent automatically after the limit reset続けて",
+      "上限のリセット後に自動送信続けて",
     );
     expect(entry("u1")).not.toHaveTextContent("Sent automatically");
   });
@@ -126,12 +126,12 @@ describe("every entry kind", () => {
     for (const id of ["o1", "o2"]) {
       expect(entry(id).querySelector(".conversation-user")).toBeNull();
       expect(entry(id).querySelector(".conversation-other")).toHaveTextContent(
-        "Message to the Agent (not from you)",
+        "エージェントへのメッセージ（あなたからではない）",
       );
     }
     expect(entry("o1")).toHaveTextContent("A note from another session.");
     expect(
-      within(entry("o1")).queryByRole("button", { name: "Show all" }),
+      within(entry("o1")).queryByRole("button", { name: "すべて表示" }),
     ).toBeNull();
     const text = () =>
       entry("o2").querySelector(".conversation-other-text")!.textContent;
@@ -141,12 +141,12 @@ describe("every entry kind", () => {
     expect(rest()).toHaveTextContent("line 9");
     expect(rest()).not.toBeVisible();
     fireEvent.click(
-      within(entry("o2")).getByRole("button", { name: "Show all" }),
+      within(entry("o2")).getByRole("button", { name: "すべて表示" }),
     );
     expect(rest()).toBeVisible();
     expect(text()).toContain("line 12");
     expect(
-      within(entry("o2")).getByRole("button", { name: "Show less" }),
+      within(entry("o2")).getByRole("button", { name: "折りたたむ" }),
     ).toHaveAttribute("aria-expanded", "true");
   });
 
@@ -283,16 +283,18 @@ describe("every entry kind", () => {
     const { redraw } = draw(thinking(true));
     const summary = () =>
       entry("a1").querySelector(".conversation-thinking > summary");
-    expect(summary()).toHaveTextContent("Thinking…");
+    expect(summary()).toHaveTextContent("思考中…");
     redraw(thinking(false));
-    expect(summary()).toHaveTextContent("Thought");
+    expect(summary()).toHaveTextContent("思考");
   });
 
   it("says what the pane is for until the first entry, and nothing of it after", () => {
     const { redraw } = draw(transcriptOf([]));
-    expect(screen.getByText("What should the Agent do?")).toBeInTheDocument();
+    expect(
+      screen.getByText("エージェントに何をさせますか？"),
+    ).toBeInTheDocument();
     redraw(transcriptOf([put(user("u1", "fix the build"))]));
-    expect(screen.queryByText("What should the Agent do?")).toBeNull();
+    expect(screen.queryByText("エージェントに何をさせますか？")).toBeNull();
   });
 
   it("draws a tool call folded, with its input and each kind of output inside", () => {
@@ -335,18 +337,18 @@ describe("every entry kind", () => {
     expect(bash).not.toHaveAttribute("open");
     expect(bash.querySelector("summary")).toHaveTextContent("Bash: npm test");
     // The glyph says Failed; the words at the right only what it cannot.
-    expect(mark("t1")).toHaveAccessibleName("Failed");
-    expect(status("t1")).toHaveTextContent("Exit code 1");
-    expect(bash.querySelector("summary")).not.toHaveTextContent("Failed");
+    expect(mark("t1")).toHaveAccessibleName("失敗");
+    expect(status("t1")).toHaveTextContent("終了コード 1");
+    expect(bash.querySelector("summary")).not.toHaveTextContent("失敗");
     expect(bash).toHaveTextContent('"command": "npm test"');
     expect(bash).toHaveTextContent("1 failed");
-    expect(bash).toHaveTextContent("Exit code 1");
+    expect(bash).toHaveTextContent("終了コード 1");
     expect(entry("t2")).toHaveTextContent("# Title");
     // A plain Done or Running is the glyph alone, named for who cannot see it.
-    expect(mark("t2")).toHaveAccessibleName("Done");
-    expect(mark("t2")).toHaveAttribute("title", "Done");
+    expect(mark("t2")).toHaveAccessibleName("完了");
+    expect(mark("t2")).toHaveAttribute("title", "完了");
     expect(status("t2")).toBeNull();
-    expect(mark("t4")).toHaveAccessibleName("Running");
+    expect(mark("t4")).toHaveAccessibleName("実行中");
     expect(status("t4")).toBeNull();
     const lines = entry("t3").querySelectorAll(".conversation-diff-line");
     expect([...lines].map((line) => line.getAttribute("data-line"))).toEqual([
@@ -356,7 +358,7 @@ describe("every entry kind", () => {
     ]);
     expect(entry("t3")).toHaveTextContent("src/x.ts");
     expect(entry("t4").querySelector("summary")).not.toHaveTextContent(
-      "Running",
+      "実行中",
     );
   });
 
@@ -397,15 +399,15 @@ describe("every entry kind", () => {
     );
     const stderr = entry("t1").querySelector('[data-stream="stderr"]');
     expect(stderr).toHaveTextContent("warning: old");
-    expect(entry("t1")).toHaveTextContent("Stderr");
-    expect(entry("t1")).toHaveTextContent("Interrupted");
-    expect(entry("t1")).not.toHaveTextContent("Exit code");
+    expect(entry("t1")).toHaveTextContent("標準エラー出力");
+    expect(entry("t1")).toHaveTextContent("中断");
+    expect(entry("t1")).not.toHaveTextContent("終了コード");
     expect(entry("t2").querySelector("[data-persisted]")).toHaveTextContent(
       "Full output saved to: /tmp/x.txt",
     );
     expect(entry("t2")).toHaveTextContent("line 1");
     expect(entry("t3")).toHaveTextContent(
-      "Loaded the tool mcp__browser__click",
+      "ツール mcp__browser__click を読み込み",
     );
   });
 
@@ -446,7 +448,7 @@ describe("every entry kind", () => {
       "src",
       "data:image/png;base64,AAAA",
     );
-    expect(strip).toHaveTextContent("Image not shown here: /work/shot.png");
+    expect(strip).toHaveTextContent("ここには表示しない画像: /work/shot.png");
     // Drawn once: not again inside the folded output.
     expect(
       entry("t1").querySelectorAll("details.conversation-tool img"),
@@ -471,7 +473,7 @@ describe("every entry kind", () => {
     const off = entry("t1").querySelector(".conversation-tool-entry")!;
     expect(off).toHaveAttribute("data-sandbox", "off");
     expect(
-      off.querySelector('[title="Ran outside the sandbox"]'),
+      off.querySelector('[title="サンドボックス外で実行"]'),
     ).not.toBeNull();
     expect(
       entry("t2").querySelector(".conversation-tool-entry"),
@@ -566,7 +568,7 @@ describe("every entry kind", () => {
     const divider = entry("c1").querySelector(".conversation-compaction");
     expect(divider).toHaveAttribute("role", "separator");
     expect(divider).toHaveTextContent(
-      "Conversation compacted · auto · from 150,000 tokens",
+      "会話を Compact しました · auto · 150,000 トークンから",
     );
   });
 
@@ -582,7 +584,7 @@ describe("every entry kind", () => {
     const { redraw } = draw(compacting);
     const line = entry("compacting").querySelector(".conversation-compaction");
     expect(line).toHaveAttribute("role", "status");
-    expect(line).toHaveTextContent("Compacting the conversation…");
+    expect(line).toHaveTextContent("会話を Compact 中…");
     redraw(
       transcriptOf([
         running,
@@ -600,7 +602,7 @@ describe("every entry kind", () => {
     );
     expect(document.querySelector('[data-entry-id="compacting"]')).toBeNull();
     expect(entry("c1")).toHaveTextContent(
-      "Conversation compacted · manual · from 90,000 to 12,000 tokens",
+      "会話を Compact しました · manual · 90,000 トークンから 12,000 トークンへ",
     );
   });
 
@@ -620,8 +622,8 @@ describe("every entry kind", () => {
         ),
       ]),
     );
-    expect(mark("t1")).toHaveAccessibleName("Idle");
-    expect(status("t1")).toHaveTextContent("Idle");
+    expect(mark("t1")).toHaveAccessibleName("待機");
+    expect(status("t1")).toHaveTextContent("待機");
   });
 
   it("draws the images a person's message carried under its words", () => {
@@ -683,7 +685,7 @@ describe("every entry kind", () => {
     expect(line).toHaveAttribute("data-state", "completed");
     expect(line).toHaveTextContent(/^npm test finished$/);
     // How it ended is the call's own glyph: the call stands for its task.
-    expect(mark("t1")).toHaveAccessibleName("Done");
+    expect(mark("t1")).toHaveAccessibleName("完了");
     expect(status("t1")).toBeNull();
     // Outside the call's fold, so it shows without opening the call.
     expect(line.closest("details")).toBeNull();
@@ -718,7 +720,7 @@ describe("every entry kind", () => {
     expect(line).toHaveTextContent("changes a shared resource");
     // On the call, outside its fold.
     expect(line.closest("details.conversation-tool")).toBeNull();
-    expect(mark("t1")).toHaveAccessibleName("Denied");
+    expect(mark("t1")).toHaveAccessibleName("拒否");
     expect(entry("t2").querySelector(".conversation-tool-denial")).toBeNull();
   });
 
@@ -744,8 +746,8 @@ describe("every entry kind", () => {
       ]),
     );
     for (const id of ["t1", "t2"]) {
-      expect(mark(id)).toHaveAccessibleName("Running");
-      expect(status(id)).toHaveTextContent("In the background");
+      expect(mark(id)).toHaveAccessibleName("実行中");
+      expect(status(id)).toHaveTextContent("バックグラウンド");
     }
     expect(
       entry("t1").querySelector(".conversation-tool-background"),
@@ -756,7 +758,7 @@ describe("every entry kind", () => {
     const running = transcriptOf([
       put(
         tool("task", "Task: explore", {
-          name: "Task",
+          name: "タスク",
           status: "running",
           spawns: {
             label: "Explore",
@@ -803,7 +805,7 @@ describe("every entry kind", () => {
       transcriptOf([
         put(
           tool("task", "Task: explore", {
-            name: "Task",
+            name: "タスク",
             spawns: {
               label: "Explore",
               prompt: "list src/",
@@ -832,7 +834,9 @@ describe("every entry kind", () => {
       takesMessages: false,
     };
     const { redraw } = draw(
-      transcriptOf([put(tool("task", "Task", { status: "running", spawns }))]),
+      transcriptOf([
+        put(tool("task", "タスク", { status: "running", spawns })),
+      ]),
     );
     const subagent = () =>
       entry("task").querySelector<HTMLDetailsElement>(
@@ -844,7 +848,7 @@ describe("every entry kind", () => {
     redraw(
       transcriptOf([
         put(
-          tool("task", "Task", { spawns: { ...spawns, state: "completed" } }),
+          tool("task", "タスク", { spawns: { ...spawns, state: "completed" } }),
         ),
       ]),
     );
@@ -854,7 +858,7 @@ describe("every entry kind", () => {
     redraw(
       transcriptOf([
         put(
-          tool("task", "Task", { spawns: { ...spawns, state: "completed" } }),
+          tool("task", "タスク", { spawns: { ...spawns, state: "completed" } }),
         ),
         put(assistant("late", "more", { parent: "task" })),
       ]),
@@ -901,7 +905,7 @@ describe("every entry kind", () => {
       "failed",
     );
     expect(entry("e2")).toHaveTextContent(
-      /^Turn failedThe API refused the request\.$/u,
+      /^ターンが失敗The API refused the request\.$/u,
     );
   });
 });
@@ -916,7 +920,7 @@ describe("pending requests", () => {
       ]),
     );
     const card = within(entry("t1")).getByRole("group", {
-      name: "The Agent is waiting for an answer",
+      name: "エージェントが回答を待っている",
     });
     expect(entry("t2").querySelector(".conversation-request")).toBeNull();
     expect(
@@ -1007,10 +1011,10 @@ describe("pending requests", () => {
     fireEvent.click(screen.getByRole("radio", { name: /Rust/ }));
     fireEvent.click(screen.getByRole("checkbox", { name: "macOS" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Linux" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Targets: other" }), {
+    fireEvent.change(screen.getByRole("textbox", { name: "Targets: その他" }), {
       target: { value: "FreeBSD" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+    fireEvent.click(screen.getByRole("button", { name: "回答を送信" }));
     await waitFor(() =>
       expect(actions.answer).toHaveBeenCalledWith("q1", {
         kind: "answers",
@@ -1049,7 +1053,7 @@ describe("copy", () => {
     // the clock moves — whatever the scheduler of a busy machine does.
     vi.useFakeTimers();
     const { actions } = draw(transcriptOf([put(assistant("a1", ANSWER))]));
-    const button = screen.getByRole("button", { name: "Copy answer" });
+    const button = screen.getByRole("button", { name: "回答をコピー" });
     await act(async () => {
       fireEvent.click(button);
       await Promise.resolve();
@@ -1057,20 +1061,20 @@ describe("copy", () => {
     expect(actions.writeClipboard).toHaveBeenCalledWith(ANSWER);
     // "Copied" is said to assistive technology and in the tooltip; on screen
     // the icon is a check.
-    expect(button).toHaveTextContent("Copied");
-    expect(button).toHaveAttribute("title", "Copied");
+    expect(button).toHaveTextContent("コピーしました");
+    expect(button).toHaveAttribute("title", "コピーしました");
     expect(button).toHaveAttribute("data-copied");
     act(() => {
       vi.advanceTimersByTime(COPIED_MS - 1);
     });
-    expect(button).toHaveTextContent("Copied");
+    expect(button).toHaveTextContent("コピーしました");
     act(() => {
       vi.advanceTimersByTime(1);
     });
     expect(button).toHaveTextContent("");
     expect(button).not.toHaveAttribute("data-copied");
-    expect(button).toHaveAttribute("title", "Copy answer");
-    expect(button).toHaveAccessibleName("Copy answer");
+    expect(button).toHaveAttribute("title", "回答をコピー");
+    expect(button).toHaveAccessibleName("回答をコピー");
   });
 
   it("copies an answer of several text blocks as one document", () => {
@@ -1085,13 +1089,13 @@ describe("copy", () => {
         ),
       ]),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Copy answer" }));
+    fireEvent.click(screen.getByRole("button", { name: "回答をコピー" }));
     expect(actions.writeClipboard).toHaveBeenCalledWith("first\n\nsecond");
   });
 
   it("copies a code block's contents and nothing else", () => {
     const { actions } = draw(transcriptOf([put(assistant("a1", ANSWER))]));
-    fireEvent.click(screen.getByRole("button", { name: "Copy code" }));
+    fireEvent.click(screen.getByRole("button", { name: "コードをコピー" }));
     expect(actions.writeClipboard).toHaveBeenCalledWith("const answer = 42;");
   });
 
@@ -1101,12 +1105,12 @@ describe("copy", () => {
       writeClipboard: vi.fn(() => Promise.reject(denied)),
     });
     draw(transcriptOf([put(assistant("a1", ANSWER))]), actions);
-    const button = screen.getByRole("button", { name: "Copy code" });
+    const button = screen.getByRole("button", { name: "コードをコピー" });
     fireEvent.click(button);
     await waitFor(() =>
       expect(actions.reportFailure).toHaveBeenCalledWith(denied),
     );
-    expect(button).not.toHaveTextContent("Copied");
+    expect(button).not.toHaveTextContent("コピーしました");
     expect(button).not.toHaveAttribute("data-copied");
   });
 });
@@ -1221,9 +1225,9 @@ describe("what DevHub will do about a usage limit", () => {
       "data-level",
       "info",
     );
-    expect(line).toHaveTextContent("Rate limited — resuming at 16:50");
+    expect(line).toHaveTextContent("レート制限中 — 16:50 に再開");
     expect(topLevel().at(-1)).toBe(line);
-    fireEvent.click(within(line).getByRole("button", { name: "Cancel" }));
+    fireEvent.click(within(line).getByRole("button", { name: "キャンセル" }));
     await waitFor(() => {
       expect(actions.cancelLimitResume).toHaveBeenCalledTimes(1);
     });
@@ -1236,7 +1240,7 @@ describe("what DevHub will do about a usage limit", () => {
         { kind: "scheduled", at: new Date(2026, 9, 3, 16, 50).getTime() },
         now,
       )[0],
-    ).toMatch(/^Rate limited — resuming at \S+ 16:50$/);
+    ).toMatch(/^レート制限中 — \S+ 16:50 に再開$/);
   });
 
   it("says why nothing will be written, and a failure with a warning's weight, each dismissed", async () => {
@@ -1249,19 +1253,19 @@ describe("what DevHub will do about a usage limit", () => {
       actions,
     );
     expect(entry("limit-resume")).toHaveTextContent(
-      "Rate limited — not resuming by itself: the CLI did not say when the limit resets",
+      "レート制限中 — 自動では再開しない: the CLI did not say when the limit resets",
     );
     cleanup();
     draw(stopped({ kind: "failed", failure: "the host has ended" }), actions);
     const line = entry("limit-resume");
     expect(line).toHaveTextContent(
-      "Rate limited — could not resume: the host has ended",
+      "レート制限中 — 再開できませんでした: the host has ended",
     );
     expect(line.querySelector(".conversation-notice")).toHaveAttribute(
       "data-level",
       "warning",
     );
-    fireEvent.click(within(line).getByRole("button", { name: "Dismiss" }));
+    fireEvent.click(within(line).getByRole("button", { name: "閉じる" }));
     await waitFor(() => {
       expect(actions.cancelLimitResume).toHaveBeenCalledTimes(1);
     });
@@ -1274,7 +1278,7 @@ describe("what DevHub will do about a usage limit", () => {
     });
     draw(stopped({ kind: "scheduled", at: Date.now() + 60_000 }), actions);
     fireEvent.click(
-      within(entry("limit-resume")).getByRole("button", { name: "Cancel" }),
+      within(entry("limit-resume")).getByRole("button", { name: "キャンセル" }),
     );
     await waitFor(() => {
       expect(actions.reportFailure).toHaveBeenCalledWith(failure);

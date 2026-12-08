@@ -24,7 +24,7 @@ export function parseThemeSelection(
   text: string,
 ): ThemeSelection | { readonly problem: string } {
   const value = text.trim();
-  if (value === "") return { problem: "it names no theme" };
+  if (value === "") return { problem: "テーマが指定されていません" };
   const pair = /^(light|dark)\s*:/iu.test(value);
   if (!pair) return { light: value, dark: value };
   const halves: Partial<Record<"light" | "dark", string>> = {};
@@ -32,19 +32,19 @@ export function parseThemeSelection(
     const match = /^\s*(light|dark)\s*:\s*(.*?)\s*$/iu.exec(part);
     if (!match?.[1]) {
       return {
-        problem: `'${part.trim()}' is not light:<name> or dark:<name>`,
+        problem: `'${part.trim()}' は light:<name> でも dark:<name> でもありません`,
       };
     }
     const half = match[1].toLowerCase() as "light" | "dark";
     if (halves[half] !== undefined) {
-      return { problem: `it names the ${half} theme twice` };
+      return { problem: `${half} のテーマが 2 回指定されています` };
     }
-    if (!match[2]) return { problem: `the ${half} theme has no name` };
+    if (!match[2]) return { problem: `${half} のテーマに名前がありません` };
     halves[half] = match[2];
   }
   if (halves.light === undefined || halves.dark === undefined) {
     return {
-      problem: "light:<name>,dark:<name> needs both halves",
+      problem: "light:<name>,dark:<name> には両方が必要です",
     };
   }
   return { light: halves.light, dark: halves.dark };

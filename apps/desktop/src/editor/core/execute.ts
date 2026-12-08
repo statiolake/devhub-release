@@ -460,7 +460,9 @@ class Run
           },
         );
         if (!waits) {
-          this.error("E: a shell command cannot run from fed keys or `.`");
+          this.error(
+            "E: シェルコマンドは送り込まれたキーや `.` からは実行できません",
+          );
         }
       },
     };
@@ -632,7 +634,7 @@ class Run
         if (core.question !== undefined && (more || depth > 1)) {
           core.withdrawQuestion();
           this.error(
-            "E: a command that asks (:s///c) must end its command line, run by none",
+            "E: 確認するコマンド (:s///c) はコマンド行の最後に置き、ほかから実行することはできません",
           );
           return false;
         }

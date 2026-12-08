@@ -66,7 +66,7 @@ describe("the SSH rows in the workspace picker", () => {
     mount();
     expect(await screen.findByText("SSH: build")).toBeInTheDocument();
     expect(screen.getByText("SSH: staging")).toBeInTheDocument();
-    expect(screen.getByText("SSH: Connect…")).toBeInTheDocument();
+    expect(screen.getByText("SSH: 接続…")).toBeInTheDocument();
   });
 
   it("shows what is behind an alias, which is why an alias is readable at all", async () => {
@@ -83,23 +83,23 @@ describe("the SSH rows in the workspace picker", () => {
     mount();
     fireEvent.click(await screen.findByText("SSH: build"));
     expect(
-      await screen.findByText(/Which folder on build\?/u),
+      await screen.findByText("絶対パス（build 上のパス）"),
     ).toBeInTheDocument();
     // Typed rather than browsed: listing the machine's directories needs the
     // connection this is on the way to making.
     expect(
-      screen.getByText("Open this folder as a workspace"),
+      screen.getByText("このフォルダをワークスペースとして開く"),
     ).toBeInTheDocument();
   });
 
   it("opens the folder on that machine, by the alias and not the hostname", async () => {
     const { openSshWorkspace } = mount();
     fireEvent.click(await screen.findByText("SSH: build"));
-    const field = (await screen.findByText("Open on build"))
+    const field = (await screen.findByText("build で開く"))
       .closest("[role=dialog]")!
       .querySelector("input")!;
     fireEvent.change(field, { target: { value: "/srv/api" } });
-    fireEvent.click(screen.getByText("Open this folder as a workspace"));
+    fireEvent.click(screen.getByText("このフォルダをワークスペースとして開く"));
     await waitFor(() => {
       expect(openSshWorkspace).toHaveBeenCalledWith(
         "build",
@@ -122,11 +122,13 @@ describe("the SSH rows in the workspace picker", () => {
         vi.fn().mockRejectedValue(refusal),
       );
       fireEvent.click(await screen.findByText("SSH: build"));
-      const field = (await screen.findByText("Open on build"))
+      const field = (await screen.findByText("build で開く"))
         .closest("[role=dialog]")!
         .querySelector("input")!;
       fireEvent.change(field, { target: { value: "/srv/api" } });
-      fireEvent.click(screen.getByText("Open this folder as a workspace"));
+      fireEvent.click(
+        screen.getByText("このフォルダをワークスペースとして開く"),
+      );
       await waitFor(() => {
         expect(reportFailure).toHaveBeenCalledWith(refusal);
       });
@@ -151,7 +153,7 @@ describe("the SSH rows in the workspace picker", () => {
     // A machine with no SSH config still gets `SSH: Connect…`: not having
     // written a config down is not the same as not having a machine.
     mount([]);
-    expect(await screen.findByText("SSH: Connect…")).toBeInTheDocument();
+    expect(await screen.findByText("SSH: 接続…")).toBeInTheDocument();
     expect(screen.queryByText("SSH: build")).not.toBeInTheDocument();
   });
 });

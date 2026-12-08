@@ -6,7 +6,8 @@
 # with a real UI host, its death and its restart; and the UI part runner
 # (XT4), a sandboxed renderer whose Workers run `ui` parts; and a right area's
 # page (`side.html`, built here) drawing a `ui` part's side tab (XT9).
-# Under xvfb-run on Linux when there is no display.
+# On an Xvfb display of its own on Linux when there is none
+# (scripts/with-xvfb.sh).
 set -euo pipefail
 
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -26,6 +27,6 @@ args=()
 [ "$(id -u)" = 0 ] && args+=(--no-sandbox)
 run=("$ELECTRON" ${args[@]+"${args[@]}"} "$TEST_DIR/extension-host-under-electron.mjs")
 if [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ]; then
-	run=(xvfb-run -a -s "-screen 0 1280x1024x24" "${run[@]}")
+	run=("$APP_DIR/../../scripts/with-xvfb.sh" "${run[@]}")
 fi
 "${run[@]}"

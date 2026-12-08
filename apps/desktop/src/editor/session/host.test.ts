@@ -64,7 +64,7 @@ describe("session port", () => {
     const v = vim("a|b‖c", { entries, session: store });
     v.keys("<C-w>q");
     expect(v.engine.message).toEqual({
-      text: "E444: Cannot close last window",
+      text: "E444: 最後のウィンドウを閉じることはできません",
       error: true,
     });
     expect(store.state.windows.size).toBe(1);

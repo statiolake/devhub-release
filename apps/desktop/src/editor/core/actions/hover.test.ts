@@ -53,7 +53,7 @@ describe("K", () => {
     v.keys("K");
     features.requests[0].resolve(null);
     await flush();
-    expect(v.engine.message?.text).toBe("No information available");
+    expect(v.engine.message?.text).toBe("情報はありません");
     expect(floats.opened).toEqual([]);
   });
 
@@ -69,7 +69,7 @@ describe("K", () => {
     const { v, features, floats } = setup("fo|o", []);
     v.keys("K");
     expect(v.engine.message?.text).toBe(
-      "E: no language server for rust provides hover",
+      "E: rust の言語サーバーはどれもホバーを提供していません",
     );
     expect(features.requests).toHaveLength(0);
     expect(floats.opened).toEqual([]);

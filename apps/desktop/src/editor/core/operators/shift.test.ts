@@ -68,7 +68,7 @@ describe("> and <", () => {
 
   it("reports over two lines", () => {
     const v = vim("|a\nb\nc").keys("3>>");
-    expect(v.engine.message?.text).toBe("3 lines >ed 1 time");
+    expect(v.engine.message?.text).toBe("3 行を > で 1 回処理しました");
   });
 
   it("works at every cursor, a shared line once", () => {

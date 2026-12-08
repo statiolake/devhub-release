@@ -208,7 +208,7 @@ describe("the edit applier", () => {
         },
       ]),
     ).toBe(
-      "E: /w/b.ts changed since the edit was made (version 4, now 5): nothing was changed",
+      "E: 編集の作成後に /w/b.ts が変更されました (バージョン 4、現在 5): 何も変更していません",
     );
     expect(p.textOf("/w/a.ts")).toBe("a");
     expect(p.textOf("/w/b.ts")).toBe("b");
@@ -223,23 +223,23 @@ describe("the edit applier", () => {
       await p.applier.apply(
         on([edit(at(1, 1, 3), "x"), edit(at(1, 2, 4), "y")]),
       ),
-    ).toBe("E: the edit to /w/a.ts has overlapping changes");
+    ).toBe("E: /w/a.ts への編集に重なる変更があります");
     expect(await p.applier.apply(on([edit(at(3, 1), "x")]))).toMatch(
-      /^E: the edit to \/w\/a\.ts is not in its text: /u,
+      /^E: \/w\/a\.ts への編集がテキストの範囲外です: /u,
     );
     expect(
       await p.applier.apply([
         { file: { on: "toolchain", path: "/usr/lib/x.ts" }, edits: [] },
       ]),
     ).toBe(
-      "E: the edit changes /usr/lib/x.ts in the container, which the Editor cannot edit yet",
+      "E: 編集はコンテナ内の /usr/lib/x.ts を変更しますが、エディタはまだそれを編集できません",
     );
     expect(
       await p.applier.apply([
         ...on([edit(at(1, 1, 2), "z")]),
         { file: machine("/w/x.bin"), edits: [] },
       ]),
-    ).toBe("E: cannot open /w/x.bin to edit it: not UTF-8");
+    ).toBe("E: 編集のために /w/x.bin を開けません: not UTF-8");
     expect(p.textOf("/w/a.ts")).toBe("abc");
     // Two inserts at one place keep their order.
     expect(
@@ -282,13 +282,13 @@ describe("the edit applier", () => {
         { kind: "create", file: machine("/w/e.ts") },
       ]),
     ).toBe(
-      "E: cannot delete /w/d: the folder is not empty and the edit does not delete what is in it (the edit stopped there: 1 of its 3 steps were carried out)",
+      "E: /w/d を削除できません: フォルダが空ではなく、編集は中身を削除しません (編集はそこで停止: 1/3 ステップを実行済み)",
     );
     expect(p.files.has("/w/c.ts")).toBe(true);
     expect(p.files.has("/w/e.ts")).toBe(false);
     expect(
       await p.applier.apply([{ kind: "create", file: machine("/w/c.ts") }]),
-    ).toBe("E: cannot create /w/c.ts: it exists");
+    ).toBe("E: /w/c.ts を作成できません: 既に存在します");
   });
 
   it("makes a command's own buffer's edits through its context, the others' on the page's path", async () => {
@@ -335,7 +335,7 @@ describe("the edit applier", () => {
     made.length = 0;
     expect(
       p.applier.applyHere([rename("/w/a.ts"), rename("/w/b.ts", 1)], ctx, rest),
-    ).toMatch(/^E: \/w\/b\.ts changed since the edit was made/u);
+    ).toMatch(/^E: 編集の作成後に \/w\/b\.ts が変更されました/u);
     expect(made).toEqual([]);
     // A file not loaded: here's now, the rest after.
     expect(

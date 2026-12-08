@@ -71,12 +71,14 @@ describe("the API band", () => {
     render(<ApiBillingBand via="api_switch" />);
     expect(screen.getByText("API")).toBeInTheDocument();
     expect(
-      screen.getByText("On the API key until Claude's subscription resets"),
+      screen.getByText(
+        "Claude のサブスクリプションがリセットされるまで API キーで実行中",
+      ),
     ).toBeInTheDocument();
     cleanup();
     render(<ApiBillingBand via="profile" />);
     expect(
-      screen.getByText("On the API key its profile gives it"),
+      screen.getByText("プロファイルが渡す API キーで実行中"),
     ).toBeInTheDocument();
   });
 

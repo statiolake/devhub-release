@@ -111,15 +111,19 @@ describe("ex names", () => {
       "tabnext",
       undefined,
     ]);
-    expect(one("frob x").error).toBe("E492: Not an editor command: frob x");
-    expect(one("  :frob").error).toBe("E492: Not an editor command: frob");
-    expect(one("no").error).toBe("E492: Not an editor command: no");
+    expect(one("frob x").error).toBe(
+      "E492: エディタのコマンドではありません: frob x",
+    );
+    expect(one("  :frob").error).toBe(
+      "E492: エディタのコマンドではありません: frob",
+    );
+    expect(one("no").error).toBe("E492: エディタのコマンドではありません: no");
   });
 
   it("an ambiguous abbreviation is E464", () => {
     const r = new Registry([ex("foo", "f"), ex("far", "f")]);
     expect(parseExLine("f", r)[0].error).toBe(
-      "E464: Ambiguous use of user-defined command: f",
+      "E464: ユーザー定義コマンドのあいまいな使用です: f",
     );
     expect(parseExLine("fo", r)[0].entry?.name).toBe("foo");
   });
@@ -148,7 +152,7 @@ describe("the :machine modifier", () => {
   });
 
   it("alone is E471, and a longer name is a name", () => {
-    expect(one("machine").error).toBe("E471: Argument required");
+    expect(one("machine").error).toBe("E471: 引数が必要です");
     expect(one("machinery").error).toMatch(/^E492/u);
     expect(one("machinery").machine).toBe(false);
   });
@@ -251,18 +255,20 @@ describe("ex arguments, |, ! and errors", () => {
     expect(brief(one("d3"))).toMatchObject({ count: 3 });
     expect(brief(one("y a"))).toMatchObject({ register: "a" });
     expect(brief(one("y+"))).toMatchObject({ register: "+" });
-    expect(one("d 0").error).toBe("E939: Positive count required");
-    expect(one("d x y").error).toBe("E488: Trailing characters: y");
+    expect(one("d 0").error).toBe("E939: 正のカウントが必要です");
+    expect(one("d x y").error).toBe("E488: 余分な文字が後ろにあります: y");
   });
 
   it("Vim's errors: E477 E481 E488 E471 E14", () => {
-    expect(one("noh!").error).toBe("E477: No ! allowed");
-    expect(one("3noh").error).toBe("E481: No range allowed");
-    expect(one("noh x").error).toBe("E488: Trailing characters: x");
-    expect(one("norm").error).toBe("E471: Argument required");
-    expect(one("norm  ").error).toBe("E471: Argument required");
-    expect(one("'").error).toBe("E14: Invalid address");
-    expect(one("3 x").error).toBe("E492: Not an editor command: 3 x");
+    expect(one("noh!").error).toBe("E477: ! は許可されていません");
+    expect(one("3noh").error).toBe("E481: 範囲指定は許可されていません");
+    expect(one("noh x").error).toBe("E488: 余分な文字が後ろにあります: x");
+    expect(one("norm").error).toBe("E471: 引数が必要です");
+    expect(one("norm  ").error).toBe("E471: 引数が必要です");
+    expect(one("'").error).toBe("E14: 無効なアドレスです");
+    expect(one("3 x").error).toBe(
+      "E492: エディタのコマンドではありません: 3 x",
+    );
     // an error ends the line: what follows is not read
     expect(parseExLine("noh x|noh", registry)).toHaveLength(1);
   });

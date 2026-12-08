@@ -61,8 +61,8 @@ async function ask(
     return {
       kind: "unreachable",
       message: timedOut
-        ? `DevHub did not answer within ${String(timeoutMs / 1000)} s.`
-        : `DevHub cannot be reached (${describeFailure(error)}).`,
+        ? `DevHub が ${String(timeoutMs / 1000)} 秒以内に応答しませんでした。`
+        : `DevHub に接続できません（${describeFailure(error)}）。`,
     };
   } finally {
     clearTimeout(timer);
@@ -78,7 +78,7 @@ function unreachable(
     kind: "unreachable",
     message:
       message ??
-      `DevHub did not answer (HTTP ${String(response.status)}). It may be restarting.`,
+      `DevHub が応答しませんでした（HTTP ${String(response.status)}）。再起動中かもしれません。`,
   };
 }
 
@@ -103,7 +103,7 @@ export async function redeemSignInCode(
   if (response.status === 400 || response.status === 401)
     return {
       kind: "signed-out",
-      message: message ?? "This QR code did not sign in.",
+      message: message ?? "この QR コードではサインインできませんでした。",
     };
   return unreachable(response, message);
 }
@@ -119,7 +119,8 @@ export async function checkSession(
   if (response.status === 401)
     return {
       kind: "signed-out",
-      message: message ?? "Sign in by scanning the QR code in DevHub.",
+      message:
+        message ?? "DevHub の QR コードを読み取ってサインインしてください。",
     };
   return unreachable(response, message);
 }

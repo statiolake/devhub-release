@@ -61,15 +61,13 @@ function itemLines(item: TrustItemWire): {
     const unit = item.unit;
     if (unit.kind === "repository") {
       return {
-        kind: "Repository",
+        kind: "リポジトリ",
         path: unit.worktree,
         machine: unit.machine,
         facts: [
-          "Covers every worktree of it and every committed folder in it, and its hooks.",
-          `Git directory: ${unit.commonDir}`,
-          ...(item.folder === unit.worktree
-            ? []
-            : [`Starting in ${item.folder}`]),
+          "そのすべてのワークツリーとコミット済みのフォルダ、およびそのフックを含む。",
+          `Git ディレクトリ: ${unit.commonDir}`,
+          ...(item.folder === unit.worktree ? [] : [`${item.folder} で起動`]),
         ],
       };
     }
@@ -81,26 +79,28 @@ function itemLines(item: TrustItemWire): {
         unit.kind === "folder" ? FOLDER_REASON[unit.reason] : "",
         ...(item.realFolder === item.folder
           ? []
-          : [`Really ${item.realFolder} (a link)`]),
+          : [`実体は ${item.realFolder}（リンク）`]),
       ].filter((fact) => fact !== ""),
     };
   }
   const { server } = item;
   return {
-    kind: "MCP server",
+    kind: "MCP サーバー",
     path: server.name,
     machine: item.machine,
     facts: [
       ...identityFacts(server.identity).map(
         ([label, value]) => `${label}: ${value}`,
       ),
-      `In ${server.file}`,
+      `${server.file} 内`,
       ...(item.changed
-        ? ["Changed: a server of this name here was trusted as something else."]
+        ? [
+            "変更あり: ここにあるこの名前のサーバーは、別の内容で信頼されていた。",
+          ]
         : []),
       item.required
-        ? "Required: a waiting Agent does not start without it."
-        : "Left unchecked, the Agent starts without it.",
+        ? "必須: 待機中のエージェントはこれなしでは起動しない。"
+        : "チェックしなければ、エージェントはこれなしで起動する。",
     ],
   };
 }
@@ -231,18 +231,15 @@ export function TrustReviewSheet({
         <header className="picker-header">
           <div className="picker-heading">
             <h2 className="picker-title" id={headingId}>
-              Trust before starting
+              起動前に信頼を確認
             </h2>
             <span className="picker-step mac-caption">
               {requesters.join(", ")}
             </span>
           </div>
           <p className="picker-question mac-caption" id={questionId}>
-            {requesters.length === 1 ? "An Agent is" : "Agents are"} waiting to
-            start. An Agent can read and change the files, run the project's
-            hooks and run commands, and each MCP server runs with your account's
-            access. Check only what you trust; nothing is trusted unless
-            checked.
+            信頼したものの中で、エージェントはファイルを読み書きしてフックやコマンドを実行し、MCP
+            サーバーはあなたの権限で動きます。
           </p>
         </header>
 
@@ -250,7 +247,7 @@ export function TrustReviewSheet({
           <div
             className="trust-review-list"
             role="group"
-            aria-label="What to trust"
+            aria-label="信頼するもの"
           >
             {entries.map((entry, index) => {
               const item = entry.item;
@@ -273,7 +270,7 @@ export function TrustReviewSheet({
                   role="checkbox"
                   aria-checked={on}
                   aria-disabled={cover === undefined ? undefined : true}
-                  aria-label={`${lines.kind} ${lines.path} on ${machineLabel(lines.machine, review.hostname)}`}
+                  aria-label={`${machineLabel(lines.machine, review.hostname)} の ${lines.kind} ${lines.path}`}
                   tabIndex={index === current ? 0 : -1}
                   className={`trust-review-row${cover === undefined ? "" : " is-covered"}`}
                   onFocus={(event) => {
@@ -317,7 +314,7 @@ export function TrustReviewSheet({
                       <span className="trust-review-path">{lines.path}</span>
                     </span>
                     <span className="trust-review-fact mac-caption">
-                      {machineLabel(lines.machine, review.hostname)} · for{" "}
+                      {machineLabel(lines.machine, review.hostname)} · 依頼元:{" "}
                       {entry.requesters.join(", ")}
                     </span>
                     {lines.facts.map((fact, position) => (
@@ -331,8 +328,11 @@ export function TrustReviewSheet({
                     ))}
                     {cover !== undefined ? (
                       <span className="trust-review-cover mac-caption">
-                        Covered by “Everything under {cover.parent}”, chosen for{" "}
-                        {coverPath?.kind === "unit" ? coverPath.folder : ""}.
+                        「{cover.parent} 以下をすべて」に含まれる（
+                        {coverPath?.kind === "unit"
+                          ? coverPath.folder
+                          : ""}{" "}
+                        で選択）。
                       </span>
                     ) : item.kind === "unit" && item.ancestors.length > 0 ? (
                       <label
@@ -341,11 +341,11 @@ export function TrustReviewSheet({
                           event.stopPropagation();
                         }}
                       >
-                        <span>Trust</span>
+                        <span>信頼</span>
                         <select
                           className="mac-popup"
                           tabIndex={index === current ? 0 : -1}
-                          aria-label={`What to trust for ${lines.path}`}
+                          aria-label={`${lines.path} で信頼する範囲`}
                           value={scope ?? ""}
                           onChange={(event) => {
                             const value = event.target.value;
@@ -359,12 +359,12 @@ export function TrustReviewSheet({
                         >
                           <option value="">
                             {item.unit.kind === "repository"
-                              ? "This repository"
-                              : "This folder"}
+                              ? "このリポジトリ"
+                              : "このフォルダ"}
                           </option>
                           {item.ancestors.map((ancestor) => (
                             <option key={ancestor} value={ancestor}>
-                              Everything under {ancestor}
+                              {ancestor} 以下をすべて
                             </option>
                           ))}
                         </select>
@@ -382,18 +382,16 @@ export function TrustReviewSheet({
               note is as tall as its tallest at any width, so checking a box
               never moves the buttons under the pointer. */}
           <p className="picker-note mac-caption trust-review-note">
-            <span role="status">
-              {trustNote(chosen.length, entries.length)}
-            </span>
+            <span role="status">{trustNote(chosen.length)}</span>
             {[0, entries.length].map((count) => (
               <span key={count} className="trust-review-note-room" aria-hidden>
-                {trustNote(count, entries.length)}
+                {trustNote(count)}
               </span>
             ))}
           </p>
           <div className="picker-actions">
             <button type="button" className="mac-button" onClick={onCancel}>
-              Cancel
+              キャンセル
             </button>
             <button
               type="button"
@@ -401,7 +399,7 @@ export function TrustReviewSheet({
               disabled={chosen.length === 0}
               onClick={trust}
             >
-              Trust selected
+              選択したものを信頼
             </button>
           </div>
         </footer>
@@ -412,8 +410,8 @@ export function TrustReviewSheet({
 }
 
 /** What the footer says of the boxes checked. */
-function trustNote(checked: number, of: number): string {
+function trustNote(checked: number): string {
   return checked === 0
-    ? "Nothing is checked. An Agent starts only once its repository or folder is trusted."
-    : `${String(checked)} of ${String(of)} checked. An Agent whose repository or folder is not checked does not start; an unchecked server is left out where its CLI allows.`;
+    ? "エージェントはリポジトリかフォルダを信頼すると起動します。"
+    : "チェックしていないサーバーは、CLI が許す範囲で除外します。";
 }

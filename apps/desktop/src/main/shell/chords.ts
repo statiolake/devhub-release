@@ -211,9 +211,7 @@ export type ChordEffect =
 	| { readonly kind: "mark-agent-unread"; readonly agentId: string }
 	/** Whichever failure is on screen in whichever window is in front. */
 	| { readonly kind: "dismiss-alert" }
-	/** The notice center, opened or closed by the page that draws it. */
-	| { readonly kind: "show-notifications" }
-	/** The notification history, as a list to go from (`notificationHistory.ts`). */
+	/** The notification history: the toasts this run (`notificationHistory.ts`). */
 	| { readonly kind: "open-notification-history" }
 	| { readonly kind: "close-agent"; readonly agentId: string }
 	| { readonly kind: "restart-agent"; readonly agentId: string }
@@ -644,9 +642,6 @@ export function resolveChord(
 			// model, so it is not decidable here. The page answers with nothing
 			// when it has nothing to put away.
 			return { kind: "dismiss-alert" };
-
-		case "show_notifications":
-			return { kind: "show-notifications" };
 
 		case "open_notification_history":
 			return { kind: "open-notification-history" };

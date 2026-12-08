@@ -6,6 +6,7 @@
  */
 
 import type { Table, TableRow } from "../core/table";
+import { vcolOf } from "../core/text";
 import type { CursorPlaces, Pos } from "../core/types";
 import {
   addEntry,
@@ -228,7 +229,7 @@ export function editAlternate(
   const window = args.window ?? currentWindowId(session);
   const alternate = windowOf(session, window).alternate;
   if (alternate === undefined || !session.buffers.has(alternate)) {
-    return failed(session, "E23: No alternate file");
+    return failed(session, "E23: 副ファイルはありません");
   }
   return editBuffer(session, { window, buffer: alternate });
 }
@@ -257,15 +258,16 @@ export function bufferFlags(session: Session, entry: BufferEntry): string {
 
 /**
  * One `:ls` line as Vim prints it (buflist_list): `%3d%c%c%c%c%c "%s"`,
- * padded to column 40, then `line N` (0 when never known, at least 1 for a
+ * padded to column 40, then `行 N` (0 when never known, at least 1 for a
  * loaded or current buffer).
  */
 export function formatBufferLine(session: Session, entry: BufferEntry): string {
   const head = `${String(entry.number).padStart(3)}${bufferFlags(session, entry)} "${bufferName(session, entry)}"`;
-  const pad = Math.max(1, 40 - head.length);
+  // Column 40 on screen: a wide character (a Japanese name) takes two.
+  const pad = Math.max(1, 40 - vcolOf(head, head.length, 8));
   const line = entry.lastCursor?.lineNumber ?? 0;
   const current = entry.number === currentWindow(session).buffer;
-  return `${head}${" ".repeat(pad)}line ${String(current || entry.loaded ? Math.max(line, 1) : line)}`;
+  return `${head}${" ".repeat(pad)}行 ${String(current || entry.loaded ? Math.max(line, 1) : line)}`;
 }
 
 /** What a buffer's flags say, in words (`:ls`'s table). */
@@ -311,12 +313,12 @@ export function bufferTable(
     };
   });
   return {
-    title: "Buffers",
+    title: "バッファ",
     columns: [
       { label: "No.", align: "end" },
-      { label: "Name" },
-      { label: "State" },
-      { label: "Line", align: "end" },
+      { label: "名前" },
+      { label: "状態" },
+      { label: "行", align: "end" },
     ],
     rows,
   };
@@ -404,13 +406,13 @@ export function findBuffer(
     const n = Number(a);
     return session.buffers.has(n)
       ? { buffer: n }
-      : { error: `E86: Buffer ${String(n)} does not exist` };
+      : { error: `E86: バッファ ${String(n)} はありません` };
   }
   if (a === "%") return { buffer: win.buffer };
   if (a === "#") {
     return win.alternate !== undefined && session.buffers.has(win.alternate)
       ? { buffer: win.alternate }
-      : { error: "E23: No alternate file" };
+      : { error: "E23: 副ファイルはありません" };
   }
   const explicitStart = a.startsWith("^");
   const explicitEnd = a.endsWith("$") && !a.endsWith("\\$");
@@ -432,7 +434,7 @@ export function findBuffer(
           options.ignoreCase === true ? "iu" : "u",
         );
       } catch {
-        return { error: `E94: No matching buffer for ${a}` };
+        return { error: `E94: ${a} に該当するバッファはありません` };
       }
       const matches = entries.filter(
         (b) =>
@@ -447,8 +449,8 @@ export function findBuffer(
   }
   return {
     error: ambiguous
-      ? `E93: More than one match for ${a}`
-      : `E94: No matching buffer for ${a}`,
+      ? `E93: ${a} に複数の該当がありました`
+      : `E94: ${a} に該当するバッファはありません`,
   };
 }
 
@@ -465,7 +467,8 @@ function listedInOrder(session: Session): BufferEntry[] {
  */
 export function stepBuffer(session: Session, by: number): Found {
   const listed = listedInOrder(session);
-  if (listed.length === 0) return { error: "E85: There is no listed buffer" };
+  if (listed.length === 0)
+    return { error: "E85: リスト表示されるバッファがありません" };
   const current = currentWindow(session).buffer;
   let i = listed.findIndex((b) => b.number === current);
   if (i < 0) {
@@ -480,7 +483,8 @@ export function stepBuffer(session: Session, by: number): Found {
 /** `:bf` / `:bl` (`[B` `]B`): the first / last listed buffer (E85 with none). */
 export function edgeBuffer(session: Session, last: boolean): Found {
   const listed = listedInOrder(session);
-  if (listed.length === 0) return { error: "E85: There is no listed buffer" };
+  if (listed.length === 0)
+    return { error: "E85: リスト表示されるバッファがありません" };
   return { buffer: (last ? listed[listed.length - 1] : listed[0]).number };
 }
 
@@ -524,13 +528,13 @@ function deleteOne(
   if (!entry || (!wipe && !entry.listed && !entry.loaded)) {
     return failed(
       session,
-      `E516: No buffers were ${wipe ? "wiped out" : "deleted"}`,
+      `E516: ${wipe ? "破棄された" : "削除された"}バッファはありません`,
     );
   }
   if (entry.modified && !force) {
     return failed(
       session,
-      `E89: No write since last change for buffer ${String(buffer)} (add ! to override)`,
+      `E89: バッファ ${String(buffer)} の変更は保存されていません (! で変更を破棄)`,
     );
   }
   const current = currentWindowId(session);

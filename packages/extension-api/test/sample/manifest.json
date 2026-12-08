@@ -2,8 +2,8 @@
   "name": "sample",
   "title": "Sample",
   "version": "1.0.0",
-  "apiVersion": 2,
-  "activation": ["page", "command", "language:rust"],
+  "apiVersion": 3,
+  "activation": ["language:rust"],
   "command": {
     "part": "ui",
     "palette": [{ "id": "open", "title": "Sample: Show" }]

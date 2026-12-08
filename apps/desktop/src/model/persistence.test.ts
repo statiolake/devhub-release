@@ -2794,6 +2794,23 @@ describe("a pinned Workspace across a restart", () => {
         .workspaces.map((workspace) => workspace.pinned),
     ).toEqual([false, true]);
   });
+
+  it("gives a managed worktree of an older file the orchestrator's reference only", () => {
+    // Written before `managed` and `pinned` were kept on a Workspace: the
+    // only trace of the orchestrator is its managed Agent.
+    const model = populatedModel();
+    model.addAgent(WS_B, AG_B, codex, "tui");
+    const state = stateFromSnapshot(model.snapshot());
+    const record = state.workspaces[1] as unknown as Record<string, unknown>;
+    delete record["managed"];
+    delete record["pinned"];
+    for (const agent of state.workspaces[1]?.agents ?? [])
+      (agent as unknown as Record<string, unknown>)["managed"] = true;
+    const [, restored] = hydrateModel(state, [codex], today()).snapshot()
+      .workspaces;
+    expect(restored?.managed).toBe(true);
+    expect(restored?.pinned).toBe(false);
+  });
 });
 
 describe("the Review tab, the Review extension's side page now (RV4)", () => {

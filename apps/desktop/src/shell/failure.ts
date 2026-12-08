@@ -34,7 +34,7 @@ export class UserFacingFailure extends Error {
 
 export const FALLBACK_ERROR: AppError = {
   code: "unexpected_failure",
-  summary: "DevHub could not finish what it was doing.",
+  summary: "DevHub は処理を完了できませんでした。",
   module: "app",
   timestampMs: 0,
   runtimeVersion: "unknown",
@@ -51,7 +51,7 @@ export function fileNotFoundError(path: string, detail?: string): AppError {
     ...FALLBACK_ERROR,
     code: "file_not_found",
     module: "editor",
-    summary: `File not found: ${path}`,
+    summary: `ファイルが見つかりません: ${path}`,
     ...(detail === undefined ? {} : { detail }),
     timestampMs: Date.now(),
     actions: [],
@@ -84,12 +84,11 @@ export function toAppError(error: unknown): AppError {
  * A page that stopped because one of its own components threw.
  *
  * Not `toAppError`'s fallback: that one answers a request to main that went
- * unanswered, where "the native app shell is unavailable" is the truth. A
- * component that threw is a bug in this page, and saying the native shell is
- * gone sends the reader after the wrong thing. A failure that carries its own
- * words (an `AppError`, a `UserFacingFailure`) still says them.
+ * unanswered. A component that threw is a bug in this page, and its title says
+ * so. A failure that carries its own words (an `AppError`, a
+ * `UserFacingFailure`) still says them.
  */
-export const PAGE_CRASH_SUMMARY = "This page hit an error.";
+export const PAGE_CRASH_SUMMARY = "このページでエラーが発生しました。";
 
 export function toPageCrashError(error: unknown): AppError {
   const spoken = spokenFailure(error);
@@ -111,7 +110,7 @@ function unspokenFailure(error: unknown): AppError {
   const detail =
     remote === null
       ? said
-      : `${said.slice(remote[0].length) || "no reason was given"} (request: ${remote[1] ?? "unknown"})`;
+      : `${said.slice(remote[0].length) || "理由は示されていません"}（リクエスト: ${remote[1] ?? "unknown"}）`;
   return { ...FALLBACK_ERROR, detail };
 }
 

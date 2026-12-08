@@ -28,11 +28,6 @@ import type {
 	BrokerNotifications,
 	HostPlaceWire,
 } from "./extensionBroker.js";
-import type {
-	FileKindWire,
-	HostFilesConfigureWire,
-	HostFilesWire,
-} from "./extensionFiles.js";
 
 /** Where a host runs, by role (`docs/editor-extensions.md`, "Roles"). */
 export type HostRole = "ui" | "machine" | "toolchain";
@@ -248,10 +243,6 @@ export interface RpcMethods extends BrokerMethods {
 
 /** The notifications, by method: their `params`. */
 export interface RpcNotifications extends BrokerNotifications {
-	/** A machine host to main: every file kind's state (`ipc/extensionFiles.ts`). */
-	"host/files": HostFilesWire;
-	/** Main to a machine host: the file kinds to keep from now on. */
-	"host/files/configure": HostFilesConfigureWire;
 	/** A host to main, first, on its control port. */
 	"host/hello": HostIdentity;
 	/** A host to main: a line of its log. */
@@ -1106,12 +1097,6 @@ export interface HostConfiguration {
 	 * it changes.
 	 */
 	readonly workspaceSettings: { readonly [key: string]: JsonValue };
-	/**
-	 * The file kinds a machine host keeps (`ipc/extensionFiles.ts`), sent
-	 * again as `host/files/configure` when they change; absent or empty for
-	 * any other host.
-	 */
-	readonly files?: readonly FileKindWire[];
 }
 
 /** One running (or failed) server: one per (name, root). */

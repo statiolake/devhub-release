@@ -203,9 +203,9 @@ describe("a long readable view", () => {
     const clip = readable("t1")!.querySelector(".conversation-clip")!;
     expect(clip).toHaveAttribute("data-long");
     expect(clip).not.toHaveAttribute("data-open");
-    fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+    fireEvent.click(screen.getByRole("button", { name: "すべて表示" }));
     expect(clip).toHaveAttribute("data-open");
-    fireEvent.click(screen.getByRole("button", { name: "Show less" }));
+    fireEvent.click(screen.getByRole("button", { name: "折りたたむ" }));
     expect(clip).not.toHaveAttribute("data-open");
   });
 
@@ -215,14 +215,14 @@ describe("a long readable view", () => {
     expect(
       readable("t1")!.querySelector(".conversation-clip"),
     ).not.toHaveAttribute("data-long");
-    expect(screen.queryByRole("button", { name: "Show all" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "すべて表示" })).toBeNull();
   });
 
   it("keeps the button that closed it where it was on screen", () => {
     expect(anchoredScrollTop(5000, 600, -2400)).toBe(2000);
     laidOut(400);
     draw(transcriptOf([IN_CWD, edit("succeeded")]));
-    fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+    fireEvent.click(screen.getByRole("button", { name: "すべて表示" }));
     const scroller = document.querySelector<HTMLElement>(
       ".conversation-body .conversation-scroll",
     )!;
@@ -234,7 +234,7 @@ describe("a long readable view", () => {
       () => ({ top }) as DOMRect,
     );
     act(() => {
-      screen.getByRole("button", { name: "Show less" }).click();
+      screen.getByRole("button", { name: "折りたたむ" }).click();
       top = -2400;
     });
     expect(scroller.scrollTop).toBe(2000);

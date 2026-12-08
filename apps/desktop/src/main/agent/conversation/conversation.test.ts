@@ -292,9 +292,14 @@ class FakeHost implements ConversationHost {
 /** Prints the fixture's CLI lines up to the next line DevHub is to write, and checks that line when it comes. */
 function scriptedCli(host: FakeHost): { readonly remaining: () => number } {
 	let next = 0;
+	let uuid: string | undefined;
 	const printUntilDevHub = () => {
 		while (next < FIXTURE.length && FIXTURE[next]!.side === "received") {
-			host.print(FIXTURE[next]!.line);
+			const line = FIXTURE[next]!.line;
+			const message = JSON.parse(line);
+			host.print(
+				message.isReplay === true ? JSON.stringify({ ...message, uuid }) : line,
+			);
 			next += 1;
 		}
 	};
@@ -302,7 +307,14 @@ function scriptedCli(host: FakeHost): { readonly remaining: () => number } {
 		const expected = FIXTURE[next];
 		if (expected?.side !== "sent")
 			throw new Error(`the CLI did not expect a line, got ${line}`);
-		expect(JSON.parse(line)).toEqual(JSON.parse(expected.line));
+		const message = JSON.parse(line);
+		const recorded = JSON.parse(expected.line);
+		if (message.type === "user") {
+			expect(message.uuid).toEqual(expect.any(String));
+			uuid = message.uuid;
+			recorded.uuid = uuid;
+		}
+		expect(message).toEqual(recorded);
 		next += 1;
 		printUntilDevHub();
 	};
@@ -369,8 +381,11 @@ describe("a conversation followed live", () => {
 		expect(lost).toBeUndefined();
 		expect(transcript.state).toEqual({ phase: "ready", turn: "none" });
 		expect(transcript.requests).toEqual([]);
+		const sent = host.inLog
+			.map(({ line }) => JSON.parse(line))
+			.find((message) => message.type === "user");
 		expect(transcript.entries.map((each) => each.id)).toEqual([
-			"user:00000000-0000-4000-8000-0000000000a1",
+			`user:${sent.uuid}`,
 			"assistant:msg_01:0",
 			"tool:toolu_01",
 			"assistant:msg_02:0",
@@ -653,7 +668,9 @@ describe("the account of what DevHub wrote, broken", () => {
 		const { entries } = conversation.reading().transcript;
 		const said = entries.flatMap((entry) =>
 			entry.kind === "notice" &&
-			entry.text.startsWith("DevHub's account of the messages it wrote")
+			entry.text.includes(
+				"に書き込んだメッセージの DevHub 側の記録が壊れました",
+			)
 				? [entry.text]
 				: [],
 		);
@@ -661,7 +678,7 @@ describe("the account of what DevHub wrote, broken", () => {
 			logged.map((line) =>
 				line.replace(
 					/^\[devhub\] (claude [^:]*): /u,
-					"DevHub's account of the messages it wrote to $1 broke: ",
+					"$1 に書き込んだメッセージの DevHub 側の記録が壊れました: ",
 				),
 			),
 		);
@@ -871,7 +888,7 @@ describe("a host that could not be opened", () => {
 		expect(conversation.reading().crashed).toBeUndefined();
 		expect(conversation.facts().observation.failure).toEqual({
 			code: "conversation_host_lost",
-			detail: `DevHub could not open this Agent's host: The machine did not answer in time. terminal runtime timed out${TRIES_AGAIN}`,
+			detail: `DevHub could not open this Agent's host: マシンが時間内に応答しませんでした。terminal runtime timed out${TRIES_AGAIN}`,
 		});
 		conversation.reattach();
 		host.print(JSON.stringify({ type: "hologram" }));
@@ -940,7 +957,7 @@ describe("a failure that is neither the host's nor the protocol's", () => {
  */
 describe("following again after the machine failed it", () => {
 	const TIMED_OUT =
-		"The machine did not answer in time. terminal runtime timed out";
+		"マシンが時間内に応答しませんでした。terminal runtime timed out";
 
 	/** A host whose input log cannot be read the first `times` it is asked. */
 	function timingOut(times: number, failure = () => portFailure("timed_out")) {
@@ -1015,7 +1032,7 @@ describe("following again after the machine failed it", () => {
 		await settle();
 		expect(conversation.facts().observation.failure).toEqual({
 			code: "conversation_failed",
-			detail: "The machine is unavailable. ssh: connection refused",
+			detail: "マシンを使用できません。ssh: connection refused",
 			retryable: true,
 		});
 		// And it can be asked again.
@@ -1336,7 +1353,7 @@ class FakeMachine implements HostRuntime {
  */
 describe("a command the machine did not answer", () => {
 	const TIMED_OUT =
-		"The machine did not answer in time. terminal runtime timed out";
+		"マシンが時間内に応答しませんでした。terminal runtime timed out";
 	const STATE = "/state/a";
 	const SENT_LOG_LOST = `DevHub could not read the input log of the Agent host in ${STATE} on the fake: ${TIMED_OUT}`;
 
@@ -1743,7 +1760,7 @@ describe("a command the machine did not answer", () => {
 			const failure = conversation.facts().observation.failure;
 			expect(failure?.code).toBe("conversation_host_lost");
 			expect(failure?.detail).toContain(
-				"its Tailscale sign-in did not finish (tailscale: failed to fetch next SSH action)",
+				"DevHub could not read the end of the journal of the Agent host in /state/a on the fake: tailnet-box への接続を中止しました: Tailscale のサインインが完了しませんでした（tailscale: failed to fetch next SSH action）。お知らせから再サインインしてください。 DevHub goes on from where it stopped once the machine is signed in again.",
 			);
 			expect(failure?.detail).toContain("once the machine is signed in again");
 			clock.advance(20_000);
@@ -1789,7 +1806,7 @@ describe("a command the machine did not answer", () => {
 			retryable: true,
 		});
 		expect(conversation.facts().observation.failure?.detail).toContain(
-			"cannot reach build-box",
+			"DevHub stopped following this conversation again after 60 attempts in 0 seconds failed the same way: DevHub could not read the end of the journal of the Agent host in /state/a on the fake: build-box に到達できません: ssh: connect to host build-box port 22: Connection refused。",
 		);
 		await conversation.stop();
 	});
@@ -1948,14 +1965,17 @@ describe("a reply the protocol demands", () => {
 function answeringCli(
 	host: FakeHost,
 	version = "2.1.282",
-): { hold: boolean; usage?: unknown } {
-	const cli: { hold: boolean; usage?: unknown } = { hold: false };
+): { hold: boolean; usage?: unknown; replay?: boolean } {
+	const cli: { hold: boolean; usage?: unknown; replay?: boolean } = {
+		hold: false,
+	};
 	let said = 0;
 	let started = false;
 	const print = (value: unknown) => host.print(JSON.stringify(value));
 	host.onWrite = (line) => {
 		const message = JSON.parse(line) as {
 			type: string;
+			uuid?: string;
 			request_id?: string;
 			request?: { subtype: string };
 			message?: { content: string };
@@ -1976,7 +1996,7 @@ function answeringCli(
 		}
 		if (message.type !== "user") return;
 		said += 1;
-		if (!started) {
+		if (!started || cli.replay) {
 			started = true;
 			print({
 				type: "system",
@@ -1991,10 +2011,16 @@ function answeringCli(
 		}
 		print({
 			type: "user",
-			message: { role: "user", content: message.message!.content },
+			message: {
+				role: "user",
+				content: cli.replay
+					? message.message!.content.trim()
+					: message.message!.content,
+			},
 			parent_tool_use_id: null,
 			session_id: "s-1",
-			uuid: `u${said}`,
+			uuid: cli.replay ? message.uuid : `u${said}`,
+			...(cli.replay ? { isReplay: true } : {}),
 		});
 		print({
 			type: "assistant",
@@ -2053,7 +2079,7 @@ async function turns(
 ): Promise<{
 	host: FakeHost;
 	conversation: AgentConversation;
-	cli: { hold: boolean };
+	cli: ReturnType<typeof answeringCli>;
 }> {
 	const host = new FakeHost();
 	const cli = answeringCli(host, version);
@@ -2559,6 +2585,62 @@ describe("the person's messages, held", () => {
 			.transcript.entries.flatMap((each) =>
 				each.kind === "user" ? [each.text] : [],
 			);
+
+	it.each(["idle", "busy"] as const)(
+		"matches a UUID echo for a message submitted while %s",
+		async (state) => {
+			const { host, conversation, cli } = await turns(["first"]);
+			cli.replay = true;
+			if (state === "busy") {
+				cli.hold = true;
+				await conversation.submit("start a turn", []);
+				await settle();
+			}
+			const writes = host.inLog.length;
+			const text = "  keep these spaces  ";
+			await conversation.submit(text, []);
+			if (state === "busy") {
+				expect(host.inLog).toHaveLength(writes);
+				expect(pending(conversation)).toEqual([text]);
+				cli.hold = false;
+				endTurn(host);
+			}
+			await settle();
+			const sent = host.inLog
+				.slice(writes)
+				.map(({ line }) => JSON.parse(line))
+				.filter((message) => message.type === "user");
+			expect(sent).toEqual([
+				expect.objectContaining({
+					uuid: expect.any(String),
+					message: { role: "user", content: text },
+				}),
+			]);
+			const transcript = conversation.reading().transcript;
+			expect(
+				transcript.entries.filter((entry) => entry.kind === "user"),
+			).toEqual([
+				expect.objectContaining({ origin: "person", text: "first" }),
+				...(state === "busy"
+					? [
+							expect.objectContaining({
+								origin: "person",
+								text: "start a turn",
+							}),
+						]
+					: []),
+				expect.objectContaining({
+					id: `user:${sent[0].uuid}`,
+					origin: "person",
+					text,
+					send: expect.any(String),
+				}),
+			]);
+			expect(transcript.pending).toEqual([]);
+			expect(transcript.sending).toEqual([]);
+			await conversation.stop();
+		},
+	);
 
 	it("are written one per turn as each turn ends, as the person left them", async () => {
 		const { host, conversation, cli } = await turns(["first"]);

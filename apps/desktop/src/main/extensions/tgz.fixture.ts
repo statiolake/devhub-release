@@ -52,7 +52,7 @@ export function extensionAsset(
 		name: "sample",
 		title: "Sample",
 		version: "1.0.0",
-		apiVersion: 2,
+		apiVersion: 3,
 		activation: ["startup"],
 		parts: {
 			machine: { main: "dist/machine.js", capabilities: ["ui.read"] },

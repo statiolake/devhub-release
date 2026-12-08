@@ -82,12 +82,12 @@ function asking<T>(what: string, ask: () => Promise<T>): Pending<T> {
 /** An Editor extension's page, in the Editor (its `:Name` alone). */
 function showPage(after: ExContext, info: ExtensionInfoWire): void {
   if (info.page === null) {
-    after.error(`${info.name} has no page`);
+    after.error(`${info.name} にはページがありません`);
     return;
   }
   if (info.page.placement !== "editor") {
     after.error(
-      `${info.name}'s page is a tab of the right area (Cmd+Q and its chord), not an Editor page`,
+      `${info.name} のページは右エリアのタブです（Cmd+Q とそのコード）。エディタのページではありません`,
     );
     return;
   }
@@ -107,7 +107,7 @@ export function extensionInfoMessage(info: ExtensionInfoWire): {
   const rows = info.parts.flatMap((part) => {
     const approved =
       part.approved === null
-        ? "not asked yet"
+        ? "未確認"
         : part.approved.length === 0
           ? "nothing"
           : part.approved.join(" ");
@@ -120,7 +120,7 @@ export function extensionInfoMessage(info: ExtensionInfoWire): {
       message: string,
     ) => [part.role, place, state, workspace, wants, approved, message];
     return part.instances.length === 0
-      ? [cells("-", "not started", "-", "")]
+      ? [cells("-", "未起動", "-", "")]
       : part.instances.map((one) =>
           cells(one.place, one.state, one.workspace ?? "-", one.message ?? ""),
         );
@@ -130,13 +130,13 @@ export function extensionInfoMessage(info: ExtensionInfoWire): {
   );
   const title = `${info.title} ${info.version} (${info.name}, ${info.repository} ${info.tag})`;
   const header = [
-    "Part",
-    "Place",
-    "State",
-    "Workspace",
-    "Wants",
-    "Approved",
-    "Message",
+    "パート",
+    "場所",
+    "状態",
+    "ワークスペース",
+    "要求",
+    "許可済み",
+    "メッセージ",
   ];
   return {
     table: {
@@ -165,9 +165,9 @@ export function extensionLogStep(
 ) {
   const from = currentWindowId(session);
   const added = addList(session, {
-    title: `Extension log: ${name}`,
+    title: `拡張機能のログ: ${name}`,
     text:
-      lines.length === 0 ? `(${name} has logged nothing)` : lines.join("\n"),
+      lines.length === 0 ? `(${name} のログはありません)` : lines.join("\n"),
     from,
   });
   return splitWindow(added.session, {

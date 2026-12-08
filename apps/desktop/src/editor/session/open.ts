@@ -26,12 +26,7 @@ import {
   type WindowId,
 } from "./model";
 import { tabNew } from "./tabs";
-import {
-  goToWindow,
-  moveWindowToEdge,
-  splitWindow,
-  type Side,
-} from "./windows";
+import { goToWindow, splitWindow, type Side } from "./windows";
 
 /**
  * Open the file `path` (Wave P's pickers, `:e`, `:sp {file}`, `:tabe
@@ -122,18 +117,20 @@ export function openPath(
 
 /**
  * Open an extension's page (`show_page`, an Editor extension's `:{Ex}`;
- * the page renderer): its buffer (one per extension) in a vertical split at the far left,
- * as FT1's tree is placed; a window of this tab page already showing it is
- * gone to instead.
+ * the page renderer): its buffer (one per extension) beside the current
+ * window, in a vertical split right of it, as the Markdown preview opens
+ * (`togglePreview`); the current window keeps the keys. A window of this
+ * tab page already showing it is used: nothing opens or moves.
  */
 export function openPage(session: Session, page: PageContent): Step {
   const added = addPage(session, page);
   const s = added.session;
-  const shown = tabWindows(currentTabPage(s)).find(
+  const shown = tabWindows(currentTabPage(s)).some(
     (window) => windowOf(s, window).buffer === added.buffer,
   );
-  if (shown !== undefined) return goToWindow(s, shown);
-  return andThen(splitWindow(s, { side: "left", buffer: added.buffer }), (t) =>
-    moveWindowToEdge(t, "left"),
+  if (shown) return ok(s);
+  const from = currentWindowId(s);
+  return andThen(splitWindow(s, { side: "right", buffer: added.buffer }), (t) =>
+    goToWindow(t, from),
   );
 }

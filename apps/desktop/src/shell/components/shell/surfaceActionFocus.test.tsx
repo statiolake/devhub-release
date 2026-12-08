@@ -22,9 +22,9 @@ import { Unavailable } from "./SurfaceViewport";
 afterEach(cleanup);
 
 const RETRY_AND_MORE = [
-  { label: "Retry", primary: true, run: vi.fn() },
+  { label: "再試行", primary: true, run: vi.fn() },
   { label: "Locate…", run: vi.fn() },
-  { label: "Close", run: vi.fn() },
+  { label: "閉じる", run: vi.fn() },
 ] as const;
 
 function unavailable(): WorkspaceSnapshot {
@@ -49,7 +49,7 @@ describe("a Surface with something to answer", () => {
       />,
     );
     expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: "Retry" }),
+      screen.getByRole("button", { name: "再試行" }),
     );
   });
 
@@ -72,7 +72,7 @@ describe("a Surface with something to answer", () => {
       />,
     );
     expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: "Close Workspace" }),
+      screen.getByRole("button", { name: "ワークスペースを閉じる" }),
     );
   });
 

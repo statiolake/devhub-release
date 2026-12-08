@@ -33,10 +33,10 @@ const RUN_MARK: Readonly<Record<WorkflowRun["state"], WorkState>> = {
 };
 
 const RUN_WORD: Readonly<Record<WorkflowRun["state"], string>> = {
-  running: "Running",
-  completed: "Completed",
-  failed: "Failed",
-  stopped: "Stopped",
+  running: "実行中",
+  completed: "完了",
+  failed: "失敗",
+  stopped: "停止",
 };
 
 export function WorkflowCard({ run }: { readonly run: WorkflowRun }) {
@@ -49,17 +49,17 @@ export function WorkflowCard({ run }: { readonly run: WorkflowRun }) {
     <section
       className="conversation-workflow"
       data-state={run.state}
-      aria-label={`Workflow ${run.name ?? ""}`.trim()}
+      aria-label={`ワークフロー ${run.name ?? ""}`.trim()}
     >
       <header className="conversation-workflow-head">
         <StatusMark state={RUN_MARK[run.state]} />
         <span className="conversation-workflow-name">
-          {run.name ?? "Workflow"}
+          {run.name ?? "ワークフロー"}
         </span>
         <span className="conversation-workflow-facts">
           {[
             run.state === "running" ? undefined : RUN_WORD[run.state],
-            total === 0 ? undefined : `${finished}/${total} agents`,
+            total === 0 ? undefined : `エージェント ${finished}/${total}`,
             elapsed(run.durationMs, run.startedAt, run.state, now),
             run.tokens === undefined ? undefined : tokens(run.tokens),
           ]
@@ -77,7 +77,7 @@ export function WorkflowCard({ run }: { readonly run: WorkflowRun }) {
           aria-valuemin={0}
           aria-valuemax={total}
           aria-valuenow={finished}
-          aria-label="Agents finished"
+          aria-label="完了したエージェント"
         >
           <span
             className="conversation-workflow-meter-done"
@@ -172,11 +172,11 @@ function AgentRow({
         <span className="conversation-workflow-agent-label">{agent.label}</span>
         <span className="conversation-workflow-agent-activity">
           {agent.state === "queued"
-            ? "Queued"
+            ? "待機中"
             : agent.state === "skipped"
-              ? "Skipped"
+              ? "スキップ"
               : agent.state === "failed"
-                ? (agent.error?.split("\n")[0] ?? "Failed")
+                ? (agent.error?.split("\n")[0] ?? "失敗")
                 : agent.state === "running"
                   ? agent.activity
                   : undefined}
@@ -203,7 +203,7 @@ function AgentRow({
             agent.tokens === undefined ? undefined : tokens(agent.tokens),
             agent.toolCalls === undefined || agent.toolCalls === 0
               ? undefined
-              : `${agent.toolCalls} tool ${agent.toolCalls === 1 ? "call" : "calls"}`,
+              : `${agent.toolCalls} ツール ${agent.toolCalls === 1 ? "call" : "calls"}`,
           ]
             .filter((each) => each !== undefined)
             .join(" · ")}
@@ -225,7 +225,7 @@ function phaseGroups(run: WorkflowRun): readonly PhaseGroup[] {
     (agent) => agent.phase === undefined || !known.has(agent.phase),
   );
   if (loose.length > 0)
-    groups.push({ key: "loose", title: "Agents", agents: loose });
+    groups.push({ key: "loose", title: "エージェント", agents: loose });
   return groups;
 }
 
@@ -245,13 +245,13 @@ function tally(agents: readonly WorkflowAgent[]): Counts {
 
 function countWords(counts: Counts): string {
   const words = [
-    counts.running > 0 ? `${counts.running} running` : undefined,
-    counts.queued > 0 ? `${counts.queued} queued` : undefined,
-    counts.done > 0 ? `${counts.done} done` : undefined,
-    counts.failed > 0 ? `${counts.failed} failed` : undefined,
-    counts.skipped > 0 ? `${counts.skipped} skipped` : undefined,
+    counts.running > 0 ? `実行中 ${counts.running}` : undefined,
+    counts.queued > 0 ? `待機中 ${counts.queued}` : undefined,
+    counts.done > 0 ? `完了 ${counts.done}` : undefined,
+    counts.failed > 0 ? `失敗 ${counts.failed}` : undefined,
+    counts.skipped > 0 ? `スキップ ${counts.skipped}` : undefined,
   ].filter((each) => each !== undefined);
-  return words.length === 0 ? "Not started" : words.join(" · ");
+  return words.length === 0 ? "未開始" : words.join(" · ");
 }
 
 function elapsed(
@@ -275,8 +275,8 @@ export function duration(ms: number): string {
 
 function tokens(count: number): string {
   return count < 1000
-    ? `${count} tokens`
-    : `${(count / 1000).toFixed(count < 10_000 ? 1 : 0)}k tokens`;
+    ? `${count} トークン`
+    : `${(count / 1000).toFixed(count < 10_000 ? 1 : 0)}k トークン`;
 }
 
 /** The time, ticking each second while `live`. */

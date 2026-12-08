@@ -43,14 +43,14 @@ export function pendingStatus(
   total: number,
   editing: boolean,
 ): string {
-  if (message.failure !== undefined) return `Not sent: ${message.failure}`;
-  if (editing || message.editing) return "Editing · not sent until saved";
-  return total > 1 ? `Queued · ${position} of ${total}` : "Queued";
+  if (message.failure !== undefined) return `未送信: ${message.failure}`;
+  if (editing || message.editing) return "編集中 · 保存するまで送信しない";
+  return total > 1 ? `待機中 · ${position}/${total}` : "待機中";
 }
 
 /** What "queued" means, said once, under the pointer. */
 export const PENDING_TOOLTIP =
-  "Sent when the Agent is ready for it, after the turn that is running";
+  "実行中のターンの後、エージェントが受け取れるようになったら送信";
 
 /** Whether a held message can go now: the CLI is up and takes one (a running turn takes it in). */
 export function canSendNow(state: ConversationState): boolean {
@@ -106,7 +106,7 @@ export function QueuedMessages({
   return (
     <ol
       className="conversation-pending"
-      aria-label="Waiting to be sent"
+      aria-label="送信待ち"
       onBlur={flushDraft}
     >
       {pending.map((message, index) => (
@@ -223,8 +223,8 @@ function PendingItem({
             <button
               type="button"
               className="conversation-pending-now"
-              aria-label="Send now"
-              title="Send now — a running turn takes it in as it goes"
+              aria-label="今すぐ送信"
+              title="今すぐ送信 — 実行中のターンが途中で受け取る"
               disabled={!canSendNow}
               onClick={() => {
                 void sendPendingNow(message.id).catch(reportFailure);
@@ -235,8 +235,8 @@ function PendingItem({
             <button
               type="button"
               className="conversation-pending-edit"
-              aria-label="Edit"
-              title="Edit"
+              aria-label="編集"
+              title="編集"
               onClick={open}
             >
               <EditIcon />
@@ -244,8 +244,8 @@ function PendingItem({
             <button
               type="button"
               className="conversation-pending-remove"
-              aria-label="Remove"
-              title="Remove"
+              aria-label="削除"
+              title="削除"
               onClick={() => {
                 void removePending(message.id).catch(reportFailure);
               }}
@@ -273,7 +273,7 @@ function PendingItem({
           ) : (
             <textarea
               className="conversation-pending-input"
-              aria-label="Waiting message"
+              aria-label="送信待ちのメッセージ"
               rows={3}
               value={draft}
               autoFocus
@@ -294,15 +294,15 @@ function PendingItem({
             className="conversation-pending-cancel"
             onClick={cancel}
           >
-            Cancel
+            キャンセル
           </button>
           <button
             type="button"
             className="conversation-pending-save"
-            title={`Save (${SEND_KEY})`}
+            title={`保存 (${SEND_KEY})`}
             onClick={save}
           >
-            Save
+            保存
           </button>
         </div>
       )}

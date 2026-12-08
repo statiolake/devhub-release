@@ -20,6 +20,7 @@ import {
 	EXTENSION_API_VERSION,
 	parseManifest,
 } from "../../ipc/extensionManifest.js";
+import { extensionMismatch } from "../../ipc/extensions.js";
 import type { ExecRequest, ExecResult } from "../runtime/runtime.js";
 import {
 	checkExtensionConfig,
@@ -212,7 +213,7 @@ describe("install", () => {
 		);
 		const refused = installExtension(env, "me/sample.devhub", "v1.0.0");
 		await expect(refused).rejects.toThrow(
-			/me\/sample\.devhub v1\.0\.0 is not an immutable release/u,
+			/me\/sample\.devhub v1\.0\.0 はイミュータブルリリースではない/u,
 		);
 		await expect(refused).rejects.toMatchObject({ kind: "mutable" });
 		expect(calls.map((call) => call[1])).toEqual([
@@ -250,7 +251,7 @@ describe("install", () => {
 					"attestation for v1.0.0 does not contain subject sha256:0123",
 			}),
 		).rejects.toThrow(
-			/me\/sample\.devhub v1\.0\.0: devhub-extension\.tgz is not verified by the release's attestation: `gh release verify-asset` failed: attestation for v1\.0\.0 does not contain subject/u,
+			/me\/sample\.devhub v1\.0\.0: devhub-extension\.tgz はリリースのアテステーションで検証できません: `gh release verify-asset` が失敗しました: attestation for v1\.0\.0 does not contain subject/u,
 		);
 		await expect(
 			run({ verifyFails: "no attestations found for tag v1.0.0" }),
@@ -259,23 +260,27 @@ describe("install", () => {
 		await expect(
 			run({ attested: { sha256: "ab".repeat(32) } }),
 		).rejects.toThrow(
-			/attestation's devhub-extension\.tgz is sha256:abab.*the downloaded one sha256:/u,
+			/アテステーションの devhub-extension\.tgz は sha256:abab.*ダウンロードしたものは sha256:/u,
 		);
 		await expect(run({ attested: { name: "other.tgz" } })).rejects.toThrow(
-			/names no devhub-extension\.tgz/u,
+			/アテステーションに devhub-extension\.tgz の記載がありません/u,
 		);
 		await expect(run({ attested: { tag: "v0.9.0" } })).rejects.toThrow(
-			/for the tag v0\.9\.0, not v1\.0\.0/u,
+			/タグ v0\.9\.0 向けで、v1\.0\.0 向けではありません/u,
 		);
 		await expect(
 			run({ attested: { repository: "else/where" } }),
-		).rejects.toThrow(/for else\/where, not me\/sample\.devhub/u);
+		).rejects.toThrow(
+			/else\/where 向けで、me\/sample\.devhub 向けではありません/u,
+		);
 		await expect(
 			run({
 				verifyFails:
 					'unknown command "verify-asset" for "gh release"\n\nUsage:  gh release <command> [flags]',
 			}),
-		).rejects.toThrow(/has no `release verify-asset`.*update the GitHub CLI/u);
+		).rejects.toThrow(
+			/`release verify-asset` がありません。GitHub CLI を更新してください/u,
+		);
 	});
 
 	it("refuses a tag whose bytes moved, until forgotten", async () => {
@@ -285,7 +290,7 @@ describe("install", () => {
 		const again = { ...env, gh: fakeGh({ "v1.0.0": moved }) };
 		await expect(
 			installExtension(again, "me/sample.devhub", "v1.0.0"),
-		).rejects.toThrow(/tag was moved.*forget me\/sample\.devhub/su);
+		).rejects.toThrow(/タグが移動されました.*forget me\/sample\.devhub/su);
 		env.lock.forget("me/sample.devhub");
 		await expect(
 			installExtension(again, "me/sample.devhub", "v1.0.0"),
@@ -299,8 +304,8 @@ describe("install", () => {
 				"me/sample.devhub",
 				tag,
 			);
-		await expect(run(extensionAsset({ apiVersion: 1 }))).rejects.toThrow(
-			/extension API 1, and this DevHub has API 2: it needs a release written for API 2/u,
+		await expect(run(extensionAsset({ apiVersion: 2 }))).rejects.toThrow(
+			/extension API 2, and this DevHub has API 3: it needs a release written for API 3/u,
 		);
 		await expect(
 			run(
@@ -308,9 +313,9 @@ describe("install", () => {
 					parts: { machine: { main: "dist/gone.js", capabilities: [] } },
 				}),
 			),
-		).rejects.toThrow(/"dist\/gone.js" is not in the asset/u);
+		).rejects.toThrow(/"dist\/gone.js" がアセットにありません/u);
 		await expect(run(extensionAsset(), "v2.0.0")).rejects.toThrow(
-			/manifest says version 1\.0\.0/u,
+			/マニフェストのバージョンは 1\.0\.0/u,
 		);
 	});
 
@@ -331,14 +336,14 @@ describe("install", () => {
 			/link/u,
 		);
 		await expect(run(makeTgz([{ name: "a.txt", body: "x" }]))).rejects.toThrow(
-			/no manifest\.json/u,
+			/manifest\.json がありません/u,
 		);
 	});
 
 	it("says what gh said when it fails, and never takes a flag for a tag", async () => {
 		const env = environment(fakeGh({}));
 		await expect(installExtension(env, "me/x", "v9")).rejects.toThrow(
-			/me\/x v9: `gh api repos\/me\/x\/releases\/tags\/v9` failed: gh: Not Found \(HTTP 404\)/u,
+			/me\/x v9: `gh api repos\/me\/x\/releases\/tags\/v9` が失敗しました: gh: Not Found \(HTTP 404\)/u,
 		);
 		const noAsset: RunGh = (args) =>
 			args[0] === "api"
@@ -347,7 +352,7 @@ describe("install", () => {
 		await expect(
 			installExtension(environment(noAsset), "me/x", "v9"),
 		).rejects.toThrow(
-			/`gh release download v9 -R me\/x` failed: release not found/u,
+			/`gh release download v9 -R me\/x` が失敗しました: release not found/u,
 		);
 		await expect(
 			installExtension(env, "me/x", "--help"),
@@ -364,7 +369,7 @@ describe("install", () => {
 				name: "review",
 				title: "R",
 				version: "1.0.0",
-				apiVersion: 2,
+				apiVersion: 3,
 				activation: ["startup"],
 				parts: { ui: { main: "dist/ui.js", capabilities: ["links"] } },
 			}),
@@ -378,7 +383,7 @@ describe("install", () => {
 		]);
 		await expect(
 			installExtension(env, "me/sample.devhub", "v1.0.0"),
-		).rejects.toThrow(/installed "review".*already holds it/u);
+		).rejects.toThrow(/インストール済みの "review".*がすでに持っています/u);
 	});
 });
 
@@ -422,6 +427,37 @@ describe("checks against the manifest", () => {
 		]);
 	});
 
+	it("takes page for a right-area page only, refusing it where there is no tab", () => {
+		const ui = { main: "u.js", capabilities: ["page"] as const, servers: [] };
+		const side = {
+			...manifest,
+			page: { title: "S", placement: "side" as const },
+			parts: { ui },
+		};
+		const editor = {
+			...manifest,
+			editor: true as const,
+			page: { title: "E", placement: "editor" as const },
+			parts: { ui },
+		};
+		expect(checkExtensionConfig(side, config({ page: "on_demand" }))).toEqual(
+			[],
+		);
+		expect(checkExtensionConfig(editor, config())).toEqual([]);
+		expect(
+			checkExtensionConfig(editor, config({ page: "on_demand" })).map(
+				(p) => `${p.path}: ${p.message}`,
+			),
+		).toEqual([
+			`page: "m" はページをエディタに置きます（コマンドで表示し、ウインドウを閉じると消えるバッファです）。page は右エリアのタブを常に置くかどうかの指定なので、削除してください`,
+		]);
+		expect(
+			checkExtensionConfig(manifest, config({ page: "always" })).map(
+				(p) => `${p.path}: ${p.message}`,
+			),
+		).toEqual([`page: "m" にはページがありません。page を削除してください`]);
+	});
+
 	it("links: the same repository is not its own conflict", () => {
 		const candidate = { repository: "a/b", manifest };
 		expect(linksConflict(candidate, [candidate])).toBeUndefined();
@@ -443,7 +479,7 @@ describe("checks against the manifest", () => {
 			taskKeyConflict(review, [{ repository: "o/x", manifest: withTask("e") }]),
 		).toBeUndefined();
 		expect(taskKeyConflict(other, [review])?.message).toBe(
-			`"${manifest.name}"'s task entry open takes the key d, which the installed "${manifest.name}" (o/review) already takes for open; one key runs one task entry`,
+			`"${manifest.name}" のタスク項目 open はキー d を使いますが、インストール済みの "${manifest.name}"（o/review）がすでに open に使っています。1 つのキーで実行できるタスク項目は 1 つだけです`,
 		);
 	});
 });
@@ -659,7 +695,17 @@ describe("the service the settings window asks", () => {
 			repository: "me/sample.devhub",
 			tag: "v1.0.0",
 			title: "Sample",
-			asks: [{ role: "machine", items: ["ui.read"] }],
+			asks: [
+				{
+					role: "machine",
+					items: [
+						{
+							text: "アクティブなエディタとワークスペースの情報を読む",
+							capability: "ui.read",
+						},
+					],
+				},
+			],
 		});
 		expect(calls.some((args) => args.includes("verify-asset"))).toBe(true);
 		const [waiting] = await service.status(false);
@@ -677,8 +723,64 @@ describe("the service the settings window asks", () => {
 		expect(service.awaiting()).toBe(0);
 		expect(changed).toBe(2);
 		expect(row?.problems[0]).toMatch(
-			/secrets\.nope: .*declares no secret slot "nope"/u,
+			/secrets\.nope: .*はシークレットのスロット "nope" を宣言していません/u,
 		);
+	});
+
+	it("names what the start opens the window for: not installed, another tag, not allowed; not one the settings do not name", async () => {
+		const { ExtensionService } = await import("./service.js");
+		const root = join(scratch, "extensions");
+		const lock = new ExtensionLock(join(root, "lock.json"));
+		let config: Record<
+			string,
+			ReturnType<typeof declared>["me/sample.devhub"]
+		> = {
+			...declared(),
+			"me/other.devhub": {
+				...declared()["me/sample.devhub"],
+				version: "v2.0.0",
+			},
+			"me/off.devhub": { ...declared()["me/sample.devhub"], enabled: false },
+		};
+		const service = new ExtensionService({
+			root,
+			lock: () => lock,
+			gh: fakeGh({ "v1.0.0": extensionAsset({}) }),
+			config: () => config,
+		});
+		expect(service.mismatched()).toEqual([
+			"me/sample.devhub",
+			"me/other.devhub",
+		]);
+		await service.install("me/sample.devhub", "v1.0.0");
+		expect(service.mismatched()).toEqual([
+			"me/sample.devhub",
+			"me/other.devhub",
+		]);
+		expect(extensionMismatch(service.local("me/sample.devhub")!)).toBe(
+			"未許可",
+		);
+		await service.allow("me/sample.devhub", "v1.0.0");
+		expect(service.mismatched()).toEqual(["me/other.devhub"]);
+		// The settings name another tag than the one installed.
+		config = {
+			...config,
+			"me/sample.devhub": declared("v1.1.0")["me/sample.devhub"],
+		};
+		expect(extensionMismatch(service.local("me/sample.devhub")!)).toBe(
+			"v1.0.0 → v1.1.0",
+		);
+		// Taken out of the settings: listed as such, and no reason to open.
+		const { "me/sample.devhub": _gone, ...rest } = config;
+		config = rest;
+		expect(service.mismatched()).toEqual(["me/other.devhub"]);
+		const rows = await service.status(false);
+		expect(rows.map((row) => [row.repository, row.state])).toEqual([
+			["me/other.devhub", "not-installed"],
+			["me/off.devhub", "not-installed"],
+			["me/sample.devhub", "not-in-settings"],
+		]);
+		expect(rows.at(-1)?.version).toBe("v1.0.0");
 	});
 
 	it("refuses to allow a tag that is not the one installed", async () => {
@@ -789,11 +891,9 @@ describe("an installed extension that does not run", () => {
 			path,
 			JSON.stringify({
 				...JSON.parse(written),
-				apiVersion: 1,
-				// API 1 had no `scope`: said only as the API it is written for.
-				settings: {
-					interval: { type: "integer", default: 5, description: "d" },
-				},
+				apiVersion: 2,
+				// API 2 listed the implied events: said only as the API it is written for.
+				activation: ["page", "command"],
 			}),
 		);
 		const logged: string[] = [];
@@ -809,17 +909,48 @@ describe("an installed extension that does not run", () => {
 		expect(running.config().extensions).toEqual([]);
 		expect(running.config().extensions).toEqual([]);
 		const why =
-			'me/sample.devhub v1.0.0 does not run: apiVersion: "sample" is written for DevHub\'s extension API 1, and this DevHub has API 2: it needs a release written for API 2';
+			'me/sample.devhub v1.0.0 は実行されません: apiVersion: "sample" is written for DevHub\'s extension API 2, and this DevHub has API 3: it needs a release written for API 3';
 		expect(said).toEqual([["me/sample.devhub", why]]);
 		expect(logged).toEqual([why]);
 		// Installing it again would not help: the row offers no Install.
 		const [row] = await service.status(false);
 		expect(row?.state).toBe("other-api");
-		expect(row?.problems).toEqual([why.replace(/^.* does not run: /u, "")]);
+		expect(row?.problems).toEqual([why.replace(/^.* は実行されません: /u, "")]);
 		// Mended and allowed: the notice goes.
 		writeFileSync(path, written);
 		await service.allow("me/sample.devhub", "v1.0.0");
 		expect(running.config().extensions).toHaveLength(1);
 		expect(said.at(-1)).toEqual(["me/sample.devhub", undefined]);
+	});
+});
+
+describe("DevHub's start", () => {
+	it("opens Settings ▸ Extensions while the declared extensions differ from what is installed, and only then", async () => {
+		const { checkExtensionsAtStart } = await import("./service.js");
+		const run = (mismatched: () => readonly string[]) => {
+			let opened = 0;
+			const log: string[] = [];
+			checkExtensionsAtStart(
+				{ mismatched },
+				() => {
+					opened += 1;
+				},
+				(line) => log.push(line),
+			);
+			return { opened, log };
+		};
+		expect(run(() => [])).toEqual({ opened: 0, log: [] });
+		expect(run(() => ["o/a", "o/b"])).toEqual({
+			opened: 1,
+			log: [
+				"not as the settings declare: o/a, o/b; Settings ▸ Extensions is opened",
+			],
+		});
+		// A lock that cannot be read: opened, where it is said, and logged.
+		const broken = run(() => {
+			throw new Error("lock.json is not JSON");
+		});
+		expect(broken.opened).toBe(1);
+		expect(broken.log[0]).toMatch(/cannot be read.*lock\.json is not JSON/u);
 	});
 });

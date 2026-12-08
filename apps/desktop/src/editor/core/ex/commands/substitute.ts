@@ -440,10 +440,6 @@ interface Wanted {
   readonly count: number | undefined;
 }
 
-function plural(n: number, one: string, many: string): string {
-  return `${String(n)} ${n === 1 ? one : many}`;
-}
-
 /** A line as `:l` shows it: control characters as `^X`, `$` at the end. */
 function listed(text: string): string {
   let out = "";
@@ -515,7 +511,7 @@ function run(ctx: ExContext, command: ExCommand, wanted: Wanted): void {
   const { pattern, replacement, flags } = wanted;
   const invalid = regexError(pattern);
   if (invalid !== undefined) {
-    ctx.error(`E383: Invalid search string: ${pattern} (${invalid})`);
+    ctx.error(`E383: 無効な検索文字列です: ${pattern} (${invalid})`);
     return;
   }
   const matchCase =
@@ -543,12 +539,13 @@ function run(ctx: ExContext, command: ExCommand, wanted: Wanted): void {
   );
   const lineCount = new Set(matches.map((m) => m.range.startLineNumber)).size;
   if (matches.length === 0) {
-    if (flags.error) ctx.error(`E486: Pattern not found: ${pattern}`);
+    if (flags.error)
+      ctx.error(`E486: パターンは見つかりませんでした: ${pattern}`);
     return;
   }
   if (flags.count) {
     ctx.message(
-      `${plural(matches.length, "match", "matches")} on ${plural(lineCount, "line", "lines")}`,
+      `${String(matches.length)} 箇所該当しました (計 ${String(lineCount)} 行内)`,
     );
     return;
   }
@@ -586,7 +583,7 @@ function run(ctx: ExContext, command: ExCommand, wanted: Wanted): void {
   });
   if (matches.length > 2) {
     ctx.message(
-      `${plural(matches.length, "substitution", "substitutions")} on ${plural(lineCount, "line", "lines")}`,
+      `${String(matches.length)} 箇所置換しました (計 ${String(lineCount)} 行内)`,
     );
   }
   if (flags.print) {
@@ -620,14 +617,14 @@ interface Answered {
 }
 
 const ANSWERS = [
-  { key: "y", label: "Replace" },
-  { key: "n", label: "Skip" },
-  { key: "a", label: "Replace all" },
-  { key: "l", label: "Replace and stop" },
-  { key: "q", label: "Stop" },
-  { key: "<C-e>", label: "Scroll down" },
-  { key: "<C-y>", label: "Scroll up" },
-  { key: "<Esc>", label: "Stop", hidden: true },
+  { key: "y", label: "置換" },
+  { key: "n", label: "スキップ" },
+  { key: "a", label: "すべて置換" },
+  { key: "l", label: "置換して終了" },
+  { key: "q", label: "終了" },
+  { key: "<C-e>", label: "下にスクロール" },
+  { key: "<C-y>", label: "上にスクロール" },
+  { key: "<Esc>", label: "終了", hidden: true },
 ] as const;
 
 /**
@@ -673,7 +670,7 @@ function askAbout(
   ctx.placeCursors([() => at], 0);
   const asked = ctx.ask(
     {
-      text: "Replace with",
+      text: "置換後",
       quoted: expandReplacement(parts, here.groups),
       range: here.range,
       answers: ANSWERS,
@@ -684,7 +681,7 @@ function askAbout(
   );
   if (!asked) {
     ctx.error(
-      "E: the c flag asks for typed answers: not from fed keys, `.`, or while another question waits",
+      "E: c フラグは入力による回答を求めます: 送り込まれたキーや `.`、別の質問の待機中には使えません",
     );
   }
 }
@@ -795,7 +792,7 @@ function done(ctx: ExContext, answered: Answered): void {
   );
   if (answered.replaced > 2) {
     ctx.message(
-      `${plural(answered.replaced, "substitution", "substitutions")} on ${plural(answered.lines.size, "line", "lines")}`,
+      `${String(answered.replaced)} 箇所置換しました (計 ${String(answered.lines.size)} 行内)`,
     );
   }
 }
@@ -808,11 +805,11 @@ function substitute(
 ): void {
   const parsed = parseSubstitute(command.args);
   if (parsed.trailing !== undefined) {
-    ctx.error(`E488: Trailing characters: ${parsed.trailing}`);
+    ctx.error(`E488: 余分な文字が後ろにあります: ${parsed.trailing}`);
     return;
   }
   if (parsed.count === 0) {
-    ctx.error("E939: Positive count required");
+    ctx.error("E939: 正のカウントが必要です");
     return;
   }
   const previous = ctx.get(lastSubstitute);
@@ -828,7 +825,7 @@ function substitute(
     replacement = parsed.replacement ?? "";
     if (parsed.pattern === "") {
       if (search === undefined) {
-        ctx.error("E35: No previous regular expression");
+        ctx.error("E35: 以前に正規表現がありません");
         return;
       }
       pattern = search.pattern;
@@ -836,13 +833,13 @@ function substitute(
     } else pattern = parsed.pattern;
   } else {
     if (previous === undefined) {
-      ctx.error("E35: No previous regular expression");
+      ctx.error("E35: 以前に正規表現がありません");
       return;
     }
     replacement = previous.replacement;
     if (typed.searchPattern || how.forceSearch) {
       if (search === undefined) {
-        ctx.error("E35: No previous regular expression");
+        ctx.error("E35: 以前に正規表現がありません");
         return;
       }
       pattern = search.pattern;

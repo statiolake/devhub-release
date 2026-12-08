@@ -216,7 +216,7 @@ export function ImageView({
   if (url === undefined) {
     return (
       <div className="conversation-image-missing" title={image.label}>
-        Image not shown here: {image.label}
+        ここには表示しない画像: {image.label}
       </div>
     );
   }
@@ -242,7 +242,7 @@ export function ImageView({
         type="button"
         className="conversation-image-open"
         title={alt}
-        aria-label={`Open ${alt}`}
+        aria-label={`${alt} を開く`}
         onClick={show}
         onContextMenu={menu.onContextMenu}
         onKeyDown={menu.onKeyDown}
@@ -374,7 +374,7 @@ function PartView({ part }: { readonly part: ToolOutputPart }) {
     case "reference":
       return (
         <div className="conversation-output-reference">
-          Loaded the tool <code>{part.name}</code>
+          ツール <code>{part.name}</code> を読み込み
         </div>
       );
     case "command":
@@ -389,7 +389,7 @@ function PartView({ part }: { readonly part: ToolOutputPart }) {
           ) : null}
           {part.stderr !== undefined ? (
             <>
-              <div className="conversation-tool-section">Stderr</div>
+              <div className="conversation-tool-section">標準エラー出力</div>
               <pre className="conversation-output" data-stream="stderr">
                 <code>
                   <LinkedText text={part.stderr} />
@@ -399,7 +399,7 @@ function PartView({ part }: { readonly part: ToolOutputPart }) {
           ) : null}
           {part.interrupted ? (
             <div className="conversation-output-note" data-failed="">
-              Interrupted
+              中断
             </div>
           ) : null}
           {part.exitCode !== undefined ? (
@@ -407,7 +407,7 @@ function PartView({ part }: { readonly part: ToolOutputPart }) {
               className="conversation-output-note"
               data-failed={part.exitCode !== 0 || undefined}
             >
-              Exit code {part.exitCode}
+              終了コード {part.exitCode}
             </div>
           ) : null}
         </>

@@ -31,8 +31,8 @@ export const CLONE_INTO_TYPED = "devhub:clone-into-typed";
 /** Where a clone of `name` would land under `parent`, as a row's second line. */
 function landing(parent: string, name: string | undefined): string {
   return name === undefined
-    ? "Clone into this folder"
-    : `Lands as ${joinPath(parent, name)}`;
+    ? "このフォルダにクローン"
+    : `${joinPath(parent, name)} として配置`;
 }
 
 /**
@@ -63,10 +63,10 @@ export function cloneTypedItem(repositoryName: string | undefined): PickerItem {
     // Not offered until the field has something in it: with an empty field
     // this row can only fail, and a pinned row leads the list.
     needsQuery: true,
-    label: "Clone into the folder typed above",
+    label: "上に入力したフォルダにクローン",
     detail:
       repositoryName === undefined
-        ? "Uses exactly what is in the field"
-        : `The clone lands in it as ${repositoryName}`,
+        ? "入力欄の内容をそのまま使用"
+        : `クローンはその中に ${repositoryName} として配置`,
   };
 }

@@ -81,7 +81,7 @@ export function BrowserControl({
         data-using={using ? "" : undefined}
         onClick={() => setOpen((now) => !now)}
       >
-        Browser
+        ブラウザ
         {browser === undefined ? null : (
           <span className="web-browser-mode-tag">{SHORT[browser.mode]}</span>
         )}
@@ -91,7 +91,7 @@ export function BrowserControl({
           id={panel}
           className="web-browser-panel"
           role="region"
-          aria-label="Browser"
+          aria-label="ブラウザ"
           onKeyDown={(event) => {
             if (event.key === "Escape") setOpen(false);
           }}
@@ -103,7 +103,7 @@ export function BrowserControl({
           )}
           {browser === undefined ? (
             problem === undefined ? (
-              <p className="web-browser-note">Reading the browser…</p>
+              <p className="web-browser-note">ブラウザを読み込み中…</p>
             ) : null
           ) : (
             <BrowserPanel
@@ -135,7 +135,7 @@ function BrowserPanel({
   return (
     <>
       <fieldset className="web-modes">
-        <legend>What Agents may do with this Workspace's browser</legend>
+        <legend>このワークスペースのブラウザでエージェントができること</legend>
         {BROWSER_MODES.map((one) => (
           <label key={one.mode} className="web-mode">
             <input
@@ -154,10 +154,10 @@ function BrowserPanel({
       </fieldset>
       <p className="web-browser-note">
         {browser.holder === "person"
-          ? "You have the browser on the desktop."
+          ? "デスクトップであなたがブラウザを操作中です。"
           : using
-            ? `${browser.actor ?? "An Agent"} is using it${browser.lastAction === undefined ? "" : `: ${browser.lastAction}`}.`
-            : "No Agent is using it now."}
+            ? `${browser.actor ?? "エージェント"} が使用中です${browser.lastAction === undefined ? "" : `: ${browser.lastAction}`}。`
+            : "現在使用中のエージェントはいません。"}
       </p>
       <button
         type="button"
@@ -169,12 +169,12 @@ function BrowserPanel({
           web().stopBrowser(workspaceId).catch(fail);
         }}
       >
-        Stop browser use now
+        ブラウザの使用を今すぐ停止
       </button>
       <p className="web-browser-note">
         {browser.mode === "off"
-          ? "Agents cannot use this browser: it is OFF."
-          : "Stops what this Workspace's Agents are doing with the browser at once and switches it OFF. Its tabs stay as they are."}
+          ? "エージェントはこのブラウザを使えません: オフです。"
+          : "このワークスペースのエージェントによるブラウザ操作をすぐに止め、オフにします。タブはそのまま残ります。"}
       </p>
     </>
   );

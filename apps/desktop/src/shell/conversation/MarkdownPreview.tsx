@@ -17,7 +17,7 @@ import type { PreviewProps } from "./Preview";
 import { headerLanguage, PreviewFigure } from "./PreviewFigure";
 
 export const MARKDOWN_MENU = [
-  { id: "copy-source", label: "Copy Source" },
+  { id: "copy-source", label: "ソースをコピー" },
 ] as const;
 
 /**
@@ -53,7 +53,7 @@ export const MarkdownPreview = memo(function MarkdownPreview({
       kind="markdown"
       language={headerLanguage(info, "markdown")}
       actions={toggle}
-      copy={<CopyButton copy={copy} label="Copy Markdown" />}
+      copy={<CopyButton copy={copy} label="Markdown をコピー" />}
       menu={[
         {
           ...MARKDOWN_MENU[0],

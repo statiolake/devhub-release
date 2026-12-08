@@ -270,7 +270,7 @@ export function PathLink({
       // where this file opens.
       href="#"
       className="conversation-path-link"
-      title={`Open ${file}${rangeSuffix(candidate.range)} in the editor`}
+      title={`${file}${rangeSuffix(candidate.range)} をエディタで開く`}
       onClick={(event) => {
         // In a tool call's row too: the link is followed, the row stays as
         // it was.
@@ -322,7 +322,7 @@ function GatedFileLink({
     return (
       <span
         className="conversation-path-missing"
-        title={`No such file: ${candidate.path}${candidate.path.startsWith("/") || cwd === undefined ? "" : ` (looked for under ${cwd})`}`}
+        title={`ファイルがない: ${candidate.path}${candidate.path.startsWith("/") || cwd === undefined ? "" : `（${cwd} 以下を検索）`}`}
       >
         {children}
       </span>
@@ -357,8 +357,8 @@ function UngatedFileLink({
       fileNotFoundError(
         candidate.path,
         candidate.path.startsWith("/") || cwd === undefined
-          ? "There is no such file on the Agent's machine."
-          : `There is no such file on the Agent's machine: looked for under ${cwd}.`,
+          ? "エージェントのマシンにそのファイルはありません。"
+          : `エージェントのマシンにそのファイルはありません: ${cwd} 以下を検索。`,
       ),
     );
     return undefined;
@@ -376,7 +376,7 @@ function UngatedFileLink({
     <a
       href="#"
       className="conversation-path-link"
-      title={`Open ${candidate.path}${rangeSuffix(candidate.range)} in the editor`}
+      title={`${candidate.path}${rangeSuffix(candidate.range)} をエディタで開く`}
       onClick={(event) => {
         event.preventDefault();
         event.stopPropagation();

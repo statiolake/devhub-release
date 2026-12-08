@@ -549,6 +549,27 @@ describe("the message", () => {
 			),
 		).toMatch(/^i \[devhub\.init\]/u);
 	});
+
+	it("includes the version review with a JSON-only or explicit startup prompt", () => {
+		const init = { type: "devhub.init", upgraded: { to: "1.1" } } as const;
+		const prompts = {
+			event_prompt: "{EVENT}",
+			init_prompt: "i {EVENT_JSON}",
+		};
+		const json = eventsMessage([init], prompts, 0);
+		expect(json).toContain(
+			'i [{"type":"devhub.init","upgraded":{"to":"1.1"}}]\n\n',
+		);
+		expect(json).toContain("スキル・起動プロンプト・関連設定を見直して");
+
+		const explicit = eventsMessage(
+			[{ ...init, prompt: "start here" }],
+			prompts,
+			0,
+		);
+		expect(explicit).toMatch(/^start here\n\n/u);
+		expect(explicit).toContain("スキル・起動プロンプト・関連設定を見直して");
+	});
 });
 
 describe("nothing waits", () => {

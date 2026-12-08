@@ -186,14 +186,12 @@ describe("a file a link opens, from the phone", () => {
     let answer: Promise<boolean> | undefined;
     act(() => {
       answer = store.confirmOnDesktop({
-        title: "Open in the Editor on the desktop",
+        title: "デスクトップのエディタで開く",
         detail: "/w/a.ts:3-9",
       });
     });
     expect(screen.getByRole("dialog").textContent).toContain("/w/a.ts:3-9");
-    fireEvent.click(
-      screen.getByRole("button", { name: "Open on the desktop" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "デスクトップで開く" }));
     await expect(answer).resolves.toBe(true);
     act(() =>
       store.onDesktop("/w/a.ts:3-9 is open in the Editor on the desktop."),

@@ -113,7 +113,7 @@ describe("a view's keys", () => {
       end: { line: 3, column: 1, new: 2 },
     });
     expect(keys.refused()).toEqual([
-      "taken (w): w is the view's w; name it in overrides to take it",
+      "taken (w): w はビューの w です。使うには overrides に指定してください",
     ]);
     keys.dispose();
   });

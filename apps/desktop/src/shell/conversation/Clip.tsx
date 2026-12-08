@@ -111,7 +111,7 @@ export function Clip({ children }: { readonly children: ReactNode }) {
             setOpen(!open);
           }}
         >
-          {open ? "Show less" : "Show all"}
+          {open ? "折りたたむ" : "すべて表示"}
         </button>
       ) : null}
     </div>

@@ -139,14 +139,14 @@ describe("what can come back", () => {
 describe("how an entry is said", () => {
   it("names what it was and where", () => {
     expect(closedEntryLabel(agentEntry("/src/app"))).toBe(
-      "Agent “Reviewer” in /src/app",
+      "Reviewer のエージェント「/src/app」",
     );
     expect(
       closedEntryLabel({
         ...workspaceEntry("/srv/api"),
         place: { kind: "ssh", host: "build", path: "/srv/api" },
       }),
-    ).toBe("Workspace build:/srv/api");
+    ).toBe("ワークスペース build:/srv/api");
   });
 
   it("says what came with it and when", () => {
@@ -155,9 +155,9 @@ describe("how an entry is said", () => {
         workspaceEntry("/a", 0, [reviewer, reviewer]),
         5 * 60_000,
       ),
-    ).toBe("2 Agents · closed 5 min ago");
+    ).toBe("エージェント 2 件 · 5 分前に閉じた");
     expect(closedEntryDetail(agentEntry("/a", 0), 10_000)).toBe(
-      "GUI · closed just now",
+      "GUI · たった今閉じた",
     );
   });
 });
@@ -228,7 +228,7 @@ describe("which closes are remembered", () => {
         },
         0,
       ),
-    ).toBe("no Agents · worktree of feat · closed just now");
+    ).toBe("エージェントなし · feat のワークツリー · たった今閉じた");
   });
 });
 

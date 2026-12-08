@@ -108,7 +108,7 @@ function Layout({
   const wide = useWide();
   const { state } = useAgents();
   if (state.status === "loading")
-    return <p className="web-empty">Connecting to DevHub…</p>;
+    return <p className="web-empty">DevHub に接続中…</p>;
   if (state.status === "error")
     return (
       <p className="web-empty" role="alert">
@@ -124,27 +124,27 @@ function Layout({
       data-pane={sidebarRoute ? "sidebar" : route.kind}
     >
       {wide || sidebarRoute ? (
-        <section className="web-pane web-sidebar" aria-label="Agents">
+        <section className="web-pane web-sidebar" aria-label="エージェント">
           <Bar
             router={router}
             route={{ kind: "agents" }}
             title="DevHub"
             trailing={
               <button type="button" className="web-button" onClick={signOut}>
-                Sign out
+                サインアウト
               </button>
             }
           />
           {route.kind === "unknown" ? (
             <p className="web-notice" role="status">
-              {route.path} names nothing in DevHub.
+              {route.path} は DevHub の何も指していません。
             </p>
           ) : null}
           <SidebarColumn />
         </section>
       ) : null}
       {sidebarRoute ? null : (
-        <section className="web-pane web-main" aria-label="Pane">
+        <section className="web-pane web-main" aria-label="ペイン">
           <Pane router={router} route={route} snapshot={snapshot} />
         </section>
       )}
@@ -189,7 +189,7 @@ function Bar({
         <button
           type="button"
           className="web-icon"
-          aria-label="Back"
+          aria-label="戻る"
           onClick={() => router.up()}
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -224,7 +224,7 @@ function Pane({
       return (
         <>
           <Bar router={router} route={route} title="Orchestrator" />
-          <p className="web-empty">Reading the Orchestrator's board…</p>
+          <p className="web-empty">Orchestrator のボードを読み込み中…</p>
         </>
       );
     return (
@@ -245,7 +245,7 @@ function Pane({
                   })
                 }
               >
-                Conversation
+                会話
               </button>
             )
           }
@@ -264,9 +264,9 @@ function Pane({
   if (found === undefined)
     return (
       <>
-        <Bar router={router} route={route} title="Agent" />
+        <Bar router={router} route={route} title="エージェント" />
         <p className="web-empty" role="status">
-          There is no Agent {route.agentId} in DevHub now.
+          DevHub には現在エージェント {route.agentId} がいません。
         </p>
       </>
     );
@@ -293,9 +293,9 @@ function Pane({
           </div>
         ) : (
           <p className="web-empty" role="status">
-            {agent.displayName} runs in a terminal. Its terminal is not on the
-            phone yet; open it in DevHub on the desktop, or carry it on in the
-            GUI there.
+            {agent.displayName}{" "}
+            はターミナルで動いています。そのターミナルはまだスマートフォンでは表示できません。デスクトップの
+            DevHub で開くか、そこで GUI として続けてください。
           </p>
         )}
       </div>
@@ -318,7 +318,7 @@ function Failures({ store }: { readonly store: FailureStore }) {
             className="web-button"
             onClick={() => dismiss(failure.id)}
           >
-            Dismiss
+            閉じる
           </button>
         </div>
       ))}

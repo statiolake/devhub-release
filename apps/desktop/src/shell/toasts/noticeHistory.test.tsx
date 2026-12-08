@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 
 /**
- * A toast hides itself, and what it said is kept in the notice center.
+ * A toast hides itself, and what it said is kept in the notification history.
  *
  * The clock: `general.notice_seconds` (8 by default, `0` never), stopped while
  * the pointer is on the toast, the keyboard is in it, or its words are
- * selected. The center: every notice that reached the screen, newest first,
- * unread until seen, actions while still in force, opened and closed by
- * `show_notifications` (`Cmd+Q M`), Escape handing the keyboard back.
+ * selected. The history: every notice that reached the screen, newest first,
+ * unread until seen, its action while still in force — reported to main,
+ * which draws it from the title bar's bell (`model/notificationHistory.ts`).
  */
 
 import "@testing-library/jest-dom/vitest";
@@ -20,7 +20,12 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppError, NoticeRetiredWire } from "../../ipc/appShell";
-import type { AppConditionWire, NoticeSettingsWire } from "../../ipc/contract";
+import type {
+  AppConditionWire,
+  NoticeHistoryCommandWire,
+  NoticeHistoryEntryWire,
+  NoticeSettingsWire,
+} from "../../ipc/contract";
 import { ToastsApp } from "./ToastsApp";
 
 class NoLayout {
@@ -49,8 +54,13 @@ function mount() {
   let menuCommand: (command: string) => void = () => undefined;
   let actionStarted: () => void = () => undefined;
   let settings: (settings: NoticeSettingsWire) => void = () => undefined;
+  let historyCommand: (command: NoticeHistoryCommandWire) => void = () =>
+    undefined;
   const retired: NoticeRetiredWire[] = [];
-  const focusSurface = vi.fn(() => Promise.resolve());
+  const reports: NoticeHistoryEntryWire[][] = [];
+  const retryApp = vi.fn();
+  const conditionAction = vi.fn();
+  const openSettings = vi.fn(() => Promise.resolve());
 
   window.devhub = {
     onNativeError: (listener: (error: AppError) => void) => {
@@ -73,16 +83,24 @@ function mount() {
       settings = listener;
       return () => undefined;
     },
-    focusSurface,
+    onNoticeHistory: (
+      listener: (command: NoticeHistoryCommandWire) => void,
+    ) => {
+      historyCommand = listener;
+      return () => undefined;
+    },
+    reportNoticeHistory: (entries: NoticeHistoryEntryWire[]) => {
+      reports.push(entries);
+    },
     reportListening: () => undefined,
     reportNoticeRetired: (wire: NoticeRetiredWire) => {
       retired.push(wire);
       return Promise.resolve();
     },
     reportToastsSize: () => undefined,
-    retryApp: () => undefined,
-    conditionAction: () => undefined,
-    openSettings: () => Promise.resolve(),
+    retryApp,
+    conditionAction,
+    openSettings,
     writeClipboard: () => Promise.resolve(),
   } as unknown as typeof window.devhub;
 
@@ -90,7 +108,21 @@ function mount() {
 
   return {
     retired,
-    focusSurface,
+    retryApp,
+    conditionAction,
+    openSettings,
+    /** What main was last told the history is. */
+    history: () => reports.at(-1) ?? [],
+    reports,
+    /** The bell opened it: everything in it seen. */
+    open: () =>
+      act(() => {
+        historyCommand({ kind: "read" });
+      }),
+    choose: (key: number) =>
+      act(() => {
+        historyCommand({ kind: "choose", key });
+      }),
     fail: (error: AppError) =>
       act(() => {
         publishError(error);
@@ -114,8 +146,6 @@ function mount() {
 }
 
 const toasts = () => Array.from(document.querySelectorAll(".toast"));
-const entries = () =>
-  Array.from(document.querySelectorAll<HTMLElement>(".notice-entry"));
 const wait = (ms: number) =>
   act(() => {
     vi.advanceTimersByTime(ms);
@@ -130,7 +160,7 @@ afterEach(() => {
 });
 
 describe("a toast's time on screen", () => {
-  it("hides itself after eight seconds, into the center, unread", () => {
+  it("hides itself after eight seconds, into the history, unread", () => {
     const page = mount();
     page.fail(SAVE);
     wait(7_900);
@@ -141,10 +171,14 @@ describe("a toast's time on screen", () => {
     expect(page.retired).toEqual([
       { identity: "app\u0000persistence_degraded", reason: "timeout" },
     ]);
-    page.chord("show_notifications");
-    expect(entries()).toHaveLength(1);
-    expect(entries()[0]).toHaveAttribute("data-unread", "true");
-    expect(entries()[0]).toHaveTextContent("DevHub could not save.");
+    expect(page.history()).toEqual([
+      expect.objectContaining({
+        summary: "DevHub could not save.",
+        live: "alert",
+        target: "再試行",
+        unread: true,
+      }),
+    ]);
   });
 
   it("waits while the pointer is on it, and runs on when it leaves", () => {
@@ -235,22 +269,25 @@ describe("a toast's time on screen", () => {
     expect(toasts()).toHaveLength(0);
   });
 
-  it("hides a standing condition too; the center says it is ongoing", () => {
+  it("hides a standing condition too, into the history", () => {
     const page = mount();
     page.observe("repository_status", "`gh` is not on the PATH.");
     wait(8_100);
     expect(toasts()).toHaveLength(0);
-    page.chord("show_notifications");
-    expect(entries()[0]).toHaveTextContent("Ongoing");
-    page.observe("repository_status");
-    expect(entries()[0]).toHaveTextContent("Resolved");
+    expect(page.history()).toEqual([
+      expect.objectContaining({
+        summary: "`gh` is not on the PATH.",
+        live: "status",
+        unread: true,
+      }),
+    ]);
   });
 });
 
 describe("conditions from two sources", () => {
   const MACHINE = "machine:ssh:build-box";
 
-  it("hide on their own clocks, each into the center", () => {
+  it("hide on their own clocks, each into the history", () => {
     const page = mount();
     page.observe("repository_status", "`gh` is not on the PATH.");
     wait(4_000);
@@ -266,25 +303,7 @@ describe("conditions from two sources", () => {
     ]);
   });
 
-  it("are Ongoing and Resolved each by its own source", () => {
-    const page = mount();
-    page.observe("repository_status", "`gh` is not on the PATH.");
-    page.observe(MACHINE, "DevHub is not getting an answer.");
-    page.chord("show_notifications");
-    const states = () =>
-      entries().map((entry) =>
-        entry.textContent?.includes("Ongoing") ? "Ongoing" : "Resolved",
-      );
-    expect(states()).toEqual(["Ongoing", "Ongoing"]);
-
-    // Newest first: the machine, then the repository.
-    page.observe("repository_status");
-    expect(states()).toEqual(["Ongoing", "Resolved"]);
-    page.observe(MACHINE);
-    expect(states()).toEqual(["Resolved", "Resolved"]);
-  });
-
-  it("put away, still move in the center when their words do", () => {
+  it("put away, still move in the history when their words do", () => {
     const page = mount();
     const signIn = (link: string) =>
       page.condition({
@@ -292,7 +311,7 @@ describe("conditions from two sources", () => {
         summary:
           "Waiting for Tailscale sign-in: devbox asks you to sign in again.",
         detail: `# To authenticate, visit: https://login.tailscale.com/a/${link}`,
-        actions: [{ action: "open", label: "Open Sign-In Page" }],
+        actions: [{ action: "open", label: "サインインページを開く" }],
         stays: true,
       });
     signIn("old");
@@ -301,10 +320,9 @@ describe("conditions from two sources", () => {
     signIn("new");
     // Not back on screen: it was put away.
     expect(toasts()).toHaveLength(0);
-    page.chord("show_notifications");
-    expect(entries()).toHaveLength(1);
-    expect(entries()[0]).toHaveTextContent("login.tailscale.com/a/new");
-    expect(entries()[0]).not.toHaveTextContent("login.tailscale.com/a/old");
+    expect(page.history()).toHaveLength(1);
+    expect(page.history()[0]?.detail).toContain("login.tailscale.com/a/new");
+    expect(page.history()[0]?.target).toBe("サインインページを開く");
   });
 
   it("report a source retracting its own on-screen condition under its key", () => {
@@ -319,89 +337,75 @@ describe("conditions from two sources", () => {
   });
 });
 
-describe("the notice center", () => {
+describe("the notification history", () => {
   it("lists what was said newest first, and keeps one put away as read", () => {
     const page = mount();
     page.fail(SAVE);
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    fireEvent.click(screen.getByRole("button", { name: "閉じる" }));
     page.observe("repository_status", "`gh` is not on the PATH.");
-    page.chord("show_notifications");
-    const [newest, older] = entries();
-    expect(newest).toHaveTextContent("`gh` is not on the PATH.");
-    expect(newest).toHaveAttribute("data-unread", "true");
-    expect(older).toHaveTextContent("DevHub could not save.");
-    expect(older).not.toHaveAttribute("data-unread");
-    expect(screen.getByText("1 new")).toBeInTheDocument();
-    expect(newest?.querySelector("time")).not.toBeNull();
+    expect(
+      page.history().map((entry) => [entry.summary, entry.unread]),
+    ).toEqual([
+      ["`gh` is not on the PATH.", true],
+      ["DevHub could not save.", false],
+    ]);
+    const [newest, older] = page.history();
+    expect(newest!.at).toBeGreaterThanOrEqual(older!.at);
   });
 
   it("is read once it has been opened", () => {
     const page = mount();
     page.fail(SAVE);
-    page.chord("show_notifications");
-    page.chord("show_notifications");
-    page.chord("show_notifications");
-    expect(entries()[0]).not.toHaveAttribute("data-unread");
+    wait(8_100);
+    expect(page.history()[0]?.unread).toBe(true);
+    page.open();
+    expect(page.history()[0]?.unread).toBe(false);
   });
 
-  it("offers an entry's actions only while it is still in force", () => {
+  it("offers an entry's action only while it is still in force", () => {
     const page = mount();
     page.fail(SAVE);
-    page.chord("show_notifications");
-    expect(screen.getByRole("button", { name: "Try Again" })).toBeVisible();
+    expect(page.history()[0]?.target).toBe("再試行");
     page.act();
-    expect(screen.queryByRole("button", { name: "Try Again" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Copy" })).toBeVisible();
+    expect(page.history()[0]?.target).toBeUndefined();
   });
 
-  it("takes the keyboard to the newest entry, and the arrows between them", () => {
+  it("does what the toast offered when an entry is chosen, if it still holds", () => {
     const page = mount();
     page.fail(SAVE);
-    page.fail(failure("unexpected_failure", "Something else."));
-    page.chord("show_notifications");
-    const [first, second] = entries();
-    expect(first).toHaveFocus();
-    fireEvent.keyDown(first as HTMLElement, { key: "ArrowDown" });
-    expect(second).toHaveFocus();
-    fireEvent.keyDown(second as HTMLElement, { key: "ArrowUp" });
-    expect(first).toHaveFocus();
+    wait(8_100);
+    const key = page.history()[0]!.key;
+    page.choose(key);
+    expect(page.retryApp).toHaveBeenCalledTimes(1);
+    expect(page.retryApp).toHaveBeenCalledWith(
+      "app\u0000persistence_degraded",
+      undefined,
+    );
+    page.act();
+    page.choose(key);
+    expect(page.retryApp).toHaveBeenCalledTimes(1);
   });
 
-  it("removes one entry, or all of them", () => {
+  it("runs a condition's own action when it is chosen", () => {
     const page = mount();
-    page.fail(SAVE);
-    page.fail(failure("unexpected_failure", "Something else."));
-    page.chord("show_notifications");
-    expect(entries()).toHaveLength(2);
-    fireEvent.click(screen.getAllByRole("button", { name: "Remove" })[0]!);
-    expect(entries()).toHaveLength(1);
-    fireEvent.click(screen.getByRole("button", { name: "Clear All" }));
-    expect(entries()).toHaveLength(0);
-    expect(screen.getByText("No notices")).toBeInTheDocument();
-    // What was on screen went with it.
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
-    expect(toasts()).toHaveLength(0);
+    page.condition({
+      source: "tailscale-sign-in-waiting:ssh:devbox",
+      summary: "Waiting for Tailscale sign-in.",
+      actions: [{ action: "open", label: "サインインページを開く" }],
+      stays: true,
+    });
+    page.choose(page.history()[0]!.key);
+    expect(page.conditionAction).toHaveBeenCalledWith(
+      "tailscale-sign-in-waiting:ssh:devbox",
+      "open",
+    );
   });
 
-  it("closes on Escape and hands the keyboard back", () => {
+  it("no longer draws a list of its own at the corner", () => {
     const page = mount();
     page.fail(SAVE);
-    page.chord("show_notifications");
-    expect(screen.getByRole("dialog", { name: "Notices" })).toBeVisible();
-    expect(toasts()).toHaveLength(0);
-    fireEvent.keyDown(entries()[0] as HTMLElement, { key: "Escape" });
+    page.open();
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(page.focusSurface).toHaveBeenCalledTimes(1);
-    // The toast is back, its clock started over.
-    expect(toasts()).toHaveLength(1);
-  });
-
-  it("closes when the same chord comes again", () => {
-    const page = mount();
-    page.chord("show_notifications");
-    expect(screen.getByText("No notices")).toBeInTheDocument();
-    page.chord("show_notifications");
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(page.focusSurface).toHaveBeenCalledTimes(1);
+    expect(document.querySelector(".notice-center")).toBeNull();
   });
 });

@@ -138,7 +138,7 @@ export interface WorkspaceEdits {
 
 /** No applier (a test without a page): an edit is refused. */
 export const noWorkspaceEdits: WorkspaceEdits = {
-  apply: () => "E: no edit applier here to apply a language server's edit",
+  apply: () => "E: ここには言語サーバーの編集を適用する仕組みがありません",
 };
 
 // ---- answers -------------------------------------------------------------------------
@@ -387,30 +387,30 @@ export const noLanguageFeatures: LanguageFeatures = {
 
 /** Each feature in words, for the messages. */
 const FEATURE_WORDS: Readonly<Record<Feature, string>> = {
-  definition: "definitions",
-  declaration: "declarations",
-  typeDefinition: "type definitions",
-  implementation: "implementations",
-  references: "references",
-  hover: "hover",
-  signatureHelp: "signature help",
-  rename: "rename",
-  prepareRename: "rename",
-  codeAction: "code actions",
-  executeCommand: "commands",
-  rangeFormatting: "range formatting",
-  formatting: "formatting",
-  documentSymbol: "document symbols",
-  completion: "completion",
-  diagnostics: "diagnostics",
-  inlineCompletion: "inline completion",
-  semanticTokens: "semantic tokens",
-  semanticTokensRange: "semantic tokens",
+  definition: "定義",
+  declaration: "宣言",
+  typeDefinition: "型定義",
+  implementation: "実装",
+  references: "参照",
+  hover: "ホバー",
+  signatureHelp: "シグネチャヘルプ",
+  rename: "名前の変更",
+  prepareRename: "名前の変更",
+  codeAction: "コードアクション",
+  executeCommand: "コマンド",
+  rangeFormatting: "範囲の整形",
+  formatting: "整形",
+  documentSymbol: "ドキュメントのシンボル",
+  completion: "補完",
+  diagnostics: "診断",
+  inlineCompletion: "インライン補完",
+  semanticTokens: "セマンティックトークン",
+  semanticTokensRange: "セマンティックトークン",
 };
 
-/** `E: no language server for rust provides hover`. */
+/** `E: rust の言語サーバーはどれもホバーを提供していません`. */
 export function noLanguageServer(language: string, feature: Feature): string {
-  return `E: no language server for ${language} provides ${FEATURE_WORDS[feature]}`;
+  return `E: ${language} の言語サーバーはどれも${FEATURE_WORDS[feature]}を提供していません`;
 }
 
 /**
@@ -421,7 +421,7 @@ export function noLanguageServer(language: string, feature: Feature): string {
 export function notYet(ctx: CommandContext, feature: Feature): void {
   ctx.error(
     ctx.features.provides(feature)
-      ? `E: ${FEATURE_WORDS[feature]} from a language server is not in the Editor yet`
+      ? `E: 言語サーバーからの${FEATURE_WORDS[feature]}はまだエディタにありません`
       : noLanguageServer(ctx.language.id, feature),
   );
 }

@@ -61,18 +61,18 @@ function rows(): string[] {
 describe('the picker\'s "Other…"', () => {
   it("is a row, and the last of the ones that do something", async () => {
     mount();
-    await screen.findByText("Other…");
+    await screen.findByText("その他…");
     expect(rows()).toEqual([
-      "New Project…",
-      "Clone Project…",
-      "SSH: Connect…",
-      "Other…",
+      "新規プロジェクト…",
+      "プロジェクトをクローン…",
+      "SSH: 接続…",
+      "その他…",
     ]);
   });
 
   it("is reachable and takeable with the keyboard alone", async () => {
     const { chooseWorkspaceFolder, selectWorkspacePicker } = mount();
-    await screen.findByText("Other…");
+    await screen.findByText("その他…");
     const field = screen.getByRole("textbox");
     // Three presses from the first row to the last, then Return — no pointer.
     fireEvent.keyDown(field, { key: "ArrowDown" });
@@ -92,8 +92,8 @@ describe('the picker\'s "Other…"', () => {
 
   it("opens nothing when the native chooser was cancelled", async () => {
     const { chooseWorkspaceFolder, selectWorkspacePicker } = mount(null);
-    await screen.findByText("Other…");
-    fireEvent.click(screen.getByText("Other…"));
+    await screen.findByText("その他…");
+    fireEvent.click(screen.getByText("その他…"));
     await waitFor(() => {
       expect(chooseWorkspaceFolder).toHaveBeenCalledTimes(1);
     });
@@ -102,7 +102,7 @@ describe('the picker\'s "Other…"', () => {
 
   it("leaves no button under the list for it", async () => {
     mount();
-    await screen.findByText("Other…");
+    await screen.findByText("その他…");
     expect(document.querySelector(".picker-actions")).toBeNull();
     expect(document.querySelectorAll(".picker-footer button")).toHaveLength(0);
   });

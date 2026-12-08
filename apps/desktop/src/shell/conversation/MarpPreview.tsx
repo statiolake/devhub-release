@@ -46,15 +46,15 @@ import { Lightbox, opensLightbox } from "./Lightbox";
 
 /** The items of the deck's save button, in order. */
 export const SAVE_MENU = [
-  { id: "save-pdf", label: "Save as PDF…" },
-  { id: "save-images", label: "Save Slides as Images…" },
-  { id: "save-slide", label: "Save This Slide as Image…" },
+  { id: "save-pdf", label: "PDF として保存…" },
+  { id: "save-images", label: "スライドを画像として保存…" },
+  { id: "save-slide", label: "このスライドを画像として保存…" },
 ] as const;
 
 /** The items a right-click on a slide offers, in order. */
 export const SLIDE_MENU = [
-  { id: "copy-slide", label: "Copy Slide Image" },
-  { id: "copy-source", label: "Copy Source" },
+  { id: "copy-slide", label: "スライドの画像をコピー" },
+  { id: "copy-source", label: "ソースをコピー" },
   ...SAVE_MENU,
 ] as const;
 
@@ -105,7 +105,7 @@ export const MarpPreview = memo(function MarpPreview({
       <div className="conversation-diagram-failed">
         <CodeBlock code={code} info={info} settled />
         <p className="conversation-diagram-error" role="note">
-          Slides not drawn: {drawing.error}
+          スライドを描画できません: {drawing.error}
         </p>
       </div>
     );
@@ -187,8 +187,8 @@ function SlideViewer({
     <button
       type="button"
       className="conversation-copy"
-      aria-label="Save slides"
-      title="Save slides"
+      aria-label="スライドを保存"
+      title="スライドを保存"
       aria-haspopup="menu"
       onClick={(event) => {
         const box = event.currentTarget.getBoundingClientRect();
@@ -218,9 +218,11 @@ function SlideViewer({
           {save}
         </>
       }
-      copy={<CopyButton copy={run["copy-slide"]} label="Copy slide image" />}
+      copy={
+        <CopyButton copy={run["copy-slide"]} label="スライドの画像をコピー" />
+      }
       menu={menu}
-      label="Slides"
+      label="スライド"
       className="conversation-slides"
       enlarge={() => setEnlarged(true)}
     >
@@ -228,8 +230,8 @@ function SlideViewer({
         className="conversation-slides-stage"
         tabIndex={0}
         role="group"
-        aria-roledescription="slide"
-        aria-label={`Slide ${at + 1} of ${count}`}
+        aria-roledescription="スライド"
+        aria-label={`スライド ${at + 1} / ${count}`}
         onKeyDown={onKeyDown}
         onClick={(event) => {
           if (opensLightbox(event)) setEnlarged(true);
@@ -240,14 +242,14 @@ function SlideViewer({
           src={url}
           width={deck.size.width}
           height={deck.size.height}
-          alt={`Slide ${at + 1} of ${count}`}
+          alt={`スライド ${at + 1} / ${count}`}
           draggable={false}
         />
       </div>
       <SlideBar at={at} count={count} go={go} />
       {enlarged ? (
         <Lightbox
-          label={`Slides, ${at + 1} of ${count}`}
+          label={`スライド、${at + 1} / ${count}`}
           onClose={() => setEnlarged(false)}
           onKeyDown={onKeyDown}
         >
@@ -257,7 +259,7 @@ function SlideViewer({
               src={url}
               width={deck.size.width}
               height={deck.size.height}
-              alt={`Slide ${at + 1} of ${count}`}
+              alt={`スライド ${at + 1} / ${count}`}
               draggable={false}
             />
             <SlideBar at={at} count={count} go={go} />
@@ -283,8 +285,8 @@ function SlideBar({
       <button
         type="button"
         className="conversation-copy"
-        aria-label="Previous slide"
-        title="Previous slide"
+        aria-label="前のスライド"
+        title="前のスライド"
         disabled={at === 0}
         onClick={() => go(-1)}
       >
@@ -296,8 +298,8 @@ function SlideBar({
       <button
         type="button"
         className="conversation-copy"
-        aria-label="Next slide"
-        title="Next slide"
+        aria-label="次のスライド"
+        title="次のスライド"
         disabled={at === count - 1}
         onClick={() => go(1)}
       >

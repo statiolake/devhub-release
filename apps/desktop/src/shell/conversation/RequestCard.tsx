@@ -149,7 +149,7 @@ function Subject({ request }: { readonly request: PendingRequest }) {
           {known === undefined ? (
             <>
               <div className="conversation-request-title">{subject.title}</div>
-              <RequestScroll label="Input">
+              <RequestScroll label="入力">
                 <JsonView value={subject.input} />
               </RequestScroll>
             </>
@@ -187,12 +187,12 @@ function Subject({ request }: { readonly request: PendingRequest }) {
     case "command":
       return (
         <>
-          <RequestScroll label="Command">
+          <RequestScroll label="コマンド">
             <pre className="conversation-request-command">
               <code>{subject.command}</code>
             </pre>
           </RequestScroll>
-          <div className="conversation-request-cwd">in {subject.cwd}</div>
+          <div className="conversation-request-cwd">場所: {subject.cwd}</div>
           {subject.reason ? (
             <p className="conversation-request-reason">{subject.reason}</p>
           ) : null}
@@ -200,7 +200,7 @@ function Subject({ request }: { readonly request: PendingRequest }) {
       );
     case "file-change":
       return (
-        <RequestScroll label="Changes">
+        <RequestScroll label="変更">
           <DiffView files={subject.files} />
         </RequestScroll>
       );
@@ -271,7 +271,7 @@ function Choices({
             disabled={busy}
             onClick={() => setWriting(undefined)}
           >
-            Back
+            戻る
           </button>
           <button
             type="submit"
@@ -389,10 +389,10 @@ function OptionPreview({ option }: { readonly option: QuestionOption }) {
     <div
       className="conversation-question-preview"
       role="region"
-      aria-label={`Preview: ${option.label}`}
+      aria-label={`プレビュー: ${option.label}`}
     >
       {option.preview === undefined ? (
-        <p className="conversation-question-no-preview">No preview</p>
+        <p className="conversation-question-no-preview">プレビューなし</p>
       ) : (
         <Markdown source={keepIndentation(option.preview)} streaming={false} />
       )}
@@ -499,7 +499,7 @@ function QuestionLayout({
           )}
           {position === undefined || position.count < 2 ? null : (
             <span className="conversation-question-step">
-              {position.index + 1} of {position.count}
+              {position.index + 1} / {position.count}
             </span>
           )}
         </div>
@@ -595,8 +595,8 @@ function QuestionFields({
             </span>
             <textarea
               className="conversation-question-other"
-              aria-label={`${question.header}: other`}
-              placeholder="Other — type your own answer"
+              aria-label={`${question.header}: その他`}
+              placeholder="その他 — 回答を入力"
               rows={1}
               value={other}
               onChange={(event) => setOther(event.target.value)}
@@ -650,7 +650,7 @@ export function QuestionRecord({
                   key="written"
                   multiple={question.multiSelect}
                   label={answer.written}
-                  description="Written instead"
+                  description="代わりに入力"
                   picked
                   shown={false}
                   point={() => {}}
@@ -659,10 +659,10 @@ export function QuestionRecord({
             ]}
             after={
               answer.secret ? (
-                <p className="conversation-question-note">Answer hidden</p>
+                <p className="conversation-question-note">回答は非表示</p>
               ) : answer.notes === undefined ? null : (
                 <p className="conversation-question-note">
-                  Note: {answer.notes}
+                  メモ: {answer.notes}
                 </p>
               )
             }
@@ -951,7 +951,7 @@ function formOf(
             send={send}
           />
         ),
-        submit: "Submit",
+        submit: "回答を送信",
       };
     case "elicitation":
       return {
@@ -963,7 +963,7 @@ function formOf(
             send={send}
           />
         ),
-        submit: "Accept",
+        submit: "承認",
       };
     case "tool":
     case "command":
@@ -1019,7 +1019,7 @@ export function RequestCard({ request }: { readonly request: PendingRequest }) {
       ref={ref}
       className="conversation-request"
       role="group"
-      aria-label="The Agent is waiting for an answer"
+      aria-label="エージェントが回答を待っている"
       data-request-id={request.id}
       tabIndex={-1}
       onKeyDown={(event) => {
@@ -1064,7 +1064,7 @@ export function RequestCard({ request }: { readonly request: PendingRequest }) {
       }}
     >
       <div className="conversation-request-eyebrow" aria-hidden="true">
-        Needs your answer
+        回答が必要
       </div>
       <Subject request={request} />
       {form?.element}

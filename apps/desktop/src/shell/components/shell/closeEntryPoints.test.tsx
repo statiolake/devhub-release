@@ -147,7 +147,7 @@ function mount(where: "sidebar" | "surface", row: Row) {
               row.state.kind === "unavailable"
                 ? [
                     {
-                      label: "Close",
+                      label: "閉じる",
                       run: () => {
                         closeWorkspace(WORKSPACE_ID);
                       },
@@ -181,28 +181,30 @@ afterEach(cleanup);
 describe("closing a Workspace, from wherever it is asked for", () => {
   it("asks main's one close from the Sidebar's button", () => {
     const mounted = mount("sidebar", OPEN);
-    fireEvent.click(screen.getByRole("button", { name: /^Close widget$/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^widget を閉じる$/ }));
     expect(mounted.closeWorkspace).toHaveBeenCalledWith(WORKSPACE_ID);
     expect(closesAsked(mounted)).toHaveLength(1);
   });
 
   it("asks the same close from the Sidebar when the last one failed", () => {
     const mounted = mount("sidebar", CLOSE_FAILED);
-    fireEvent.click(screen.getByRole("button", { name: /^Close widget$/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^widget を閉じる$/ }));
     expect(mounted.closeWorkspace).toHaveBeenCalledWith(WORKSPACE_ID);
     expect(closesAsked(mounted)).toHaveLength(1);
   });
 
   it("asks the same close from the Unavailable pane", () => {
     const mounted = mount("surface", UNAVAILABLE);
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(screen.getByRole("button", { name: "閉じる" }));
     expect(mounted.closeWorkspace).toHaveBeenCalledWith(WORKSPACE_ID);
     expect(closesAsked(mounted)).toHaveLength(1);
   });
 
   it("asks the same close from the pane of a close that failed", () => {
     const mounted = mount("surface", CLOSE_FAILED);
-    fireEvent.click(screen.getByRole("button", { name: "Close Workspace" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "ワークスペースを閉じる" }),
+    );
     expect(mounted.closeWorkspace).toHaveBeenCalledWith(WORKSPACE_ID);
     expect(closesAsked(mounted)).toHaveLength(1);
   });

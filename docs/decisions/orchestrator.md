@@ -437,3 +437,74 @@ write.
 | --- | --- | --- |
 | `work = "complete"`, and the evaluator's built-in "every card closed" | change | `done = "auto"` on a state; when is its `when`, with the fact `cards.all_closed` |
 | `done_allowed = true`, `done_confirm = false` | merge | `done = "confirm"`, `done = "self"` |
+
+## Guarded moves are put back whenever they are seen
+
+The owner believed a move into a state that needs approval was undone.
+What existed was narrower: such a state did not match without its
+`proceed`, and only a member's turn end (the turn-end check) put the card
+back — to where the turn began. A move outside a member's turn (a fork, the
+leader, a script's `gh`, the person in GitHub's UI) gave the leader
+`workflow_unmatched` and nothing was written; a leave was never guarded at
+all ("the gate is on entering, never on leaving"). Now every reading of
+GitHub judges the task against the state it was last read in legitimately
+(`Task.placed`, kept across a restart), a state can guard its leaving with
+`exit_approval`, and a breach is put back once per move, said to the
+member, the leader and the person. The person's own move is no approval:
+DevHub cannot tell it from an agent's `gh` on the same token, so the safe
+reading puts both back and the person approves in DevHub.
+
+| Mechanism (where) | Fate | In this spec |
+| --- | --- | --- |
+| the turn-end check putting an unmatched card back | keep | "Reading and entering"; a guard's put-back runs at every reading besides |
+| `workflow_unmatched` for a move into a gated state outside a turn | change | "Guarded moves": put back, the leader told by `devhub.workflow_guard` |
+| "the gate is on entering, never on leaving" | change | `exit_approval = "<step>"` |
+
+## Off pauses acting, never reading
+
+Off used to suspend GitHub: no search, only the open tasks' linked items
+every 20 minutes (`OFF_LINKED_INTERVAL_MS`), and the full reading back only
+while a task was pinned (`githubPaused`). So while off the board, the
+tasks' states and their workflow steps went stale, and the turn-on acted on
+old facts until the first pass came in. The owner asked that off keep
+fetching (statiolake/project-items#176): off is about what DevHub does,
+not what it knows. Now GitHub is read on its cadence while an orchestrator
+runs, whatever the mode, and the mode is one gate on acting
+(`#modeHolds`, read by `is_waiting()`): what a reading would have DevHub do
+while off — a notice, news, an escalation, a member started or nudged, a
+write to GitHub — is held as the condition it is, level, for the turn-on.
+A guarded move put back is a write, so it waits too; so do the blocked-by
+sync's writes. A pinned task goes as in full, writes included.
+
+| Mechanism (where) | Fate | In this spec |
+| --- | --- | --- |
+| `suspended` GitHub polling, `tickOff`, `OFF_LINKED_INTERVAL_MS` | drop | "Modes": GitHub read as in full |
+| `githubPaused`, the `paused` port | drop | "Pinned tasks": cards current in every mode |
+| a guard's put-back while off | change | "Guarded moves": not while off, acted on at the turn-on |
+| the blocked-by sync's writes while off | change | "Dependencies and GitHub's blocked-by": held but a pinned task's |
+
+## Guarded moves are said, never put back
+
+DevHub wrote GitHub back in two places: the turn-end check put an
+unmatched card back to the lane and assignees of the turn's start, and a
+guarded move was put back to the state last read legitimately
+(`Task.placed`), once per move. The owner judged forcing the card back
+too much (statiolake/project-items#177): DevHub should only press whoever
+must fix it. Now neither writes. Detection stays, and so does what an
+unapproved move means — it is not in the step: no proceed consumed, not
+entered, not closed by `done = "auto"`, not dropped. The member is told
+(`workflow_check`: move it back to the recorded state, or ask with
+`proceed`), the main leader (`devhub.workflow_guard`, and
+`workflow_unmatched` with its retry and `devhub_bug` where the reading is
+no state) and the person (the `workflow_guarded` error notice, once per
+move). An open escalation of the task still keeps the member untold
+(#175); it is told once none is open, if the move still stands. A move
+standing when 「すすめてよい」 is given is let through then.
+
+| Mechanism (where) | Fate | In this spec |
+| --- | --- | --- |
+| the turn-end check putting an unmatched card back (`restore`) | drop | "Reading and entering": the member told, nothing written |
+| a guard's put-back (`#putBack`, its "never fought" bookkeeping) | drop | "Guarded moves": said once per move |
+| `WorkflowPlacementChange`'s `restore`, the unassigning in `changeWorkflowPlacement` | drop | `entry` is DevHub's only placement write |
+| `Task.placed` | keep | "Guarded moves": what a move is judged against, and where the member is told to move it back to |
+| the `workflow_guarded` notice's "not put back" summaries | drop | one summary: an unapproved move was seen |

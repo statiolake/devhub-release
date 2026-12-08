@@ -266,7 +266,9 @@ export function rotate(
   if (!found) return node;
   const { parent } = found;
   if (parent.children.some((c) => c.node.kind !== "window")) {
-    return { error: "E443: Cannot rotate when another window is split" };
+    return {
+      error: "E443: 他のウィンドウが分割されているときには順回できません",
+    };
   }
   const n = parent.children.length;
   const by = (((downwards ? count : -count) % n) + n) % n;

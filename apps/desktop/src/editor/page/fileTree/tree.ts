@@ -428,7 +428,9 @@ export class FileTree {
       directory === this.state.root ? "" : `${this.shown(directory)}/`;
     const answer = await this.ask({
       title:
-        where === "" ? "New file or folder" : `New file or folder in ${where}`,
+        where === ""
+          ? "新しいファイルまたはフォルダ"
+          : `${where} に新しいファイルまたはフォルダ`,
       question: "",
       rows: [],
       input: { default: "" },
@@ -438,13 +440,13 @@ export class FileTree {
     const path = normalisePath(directory, answer);
     if (!isWithin(path, directory) || path === directory) {
       this.editor.say(
-        `Not made: ${answer} is not in ${baseName(directory)}`,
+        `作成しませんでした: ${answer} は ${baseName(directory)} の中にありません`,
         true,
       );
       return;
     }
     const done = await this.ports.create(path, folder);
-    if (this.failed(`Not made`, done)) return;
+    if (this.failed(`作成できませんでした`, done)) return;
     this.relistUpTo(directory, path);
     const shown = reveal(this.state, path);
     this.state = shown.state;
@@ -455,7 +457,7 @@ export class FileTree {
   private async rename(path: string): Promise<void> {
     const parent = parentOf(path);
     const answer = await this.ask({
-      title: `Rename ${this.shown(path)}`,
+      title: `${this.shown(path)} の名前を変更`,
       question: "",
       rows: [],
       input: { default: baseName(path) },
@@ -465,13 +467,13 @@ export class FileTree {
     if (to === path) return;
     if (isWithin(to, path)) {
       this.editor.say(
-        `Not renamed: ${answer} is inside ${baseName(path)}`,
+        `名前を変更しませんでした: ${answer} は ${baseName(path)} の中にあります`,
         true,
       );
       return;
     }
     const done = await this.ports.rename(path, to);
-    if (this.failed("Not renamed", done)) return;
+    if (this.failed("名前を変更できませんでした", done)) return;
     this.moveBuffers(path, to);
     this.state = renamed(this.state, path, to);
     this.list(parent);
@@ -487,22 +489,22 @@ export class FileTree {
       (row) => row.path === path,
     )?.directory;
     const answer = await this.ask({
-      title: `Delete ${this.shown(path)}?`,
+      title: `${this.shown(path)} を削除しますか？`,
       question: "",
       rows: [
-        { label: "Cancel", detail: "Keep it." },
+        { label: "キャンセル", detail: "削除しません。" },
         {
-          label: "Delete",
+          label: "削除",
           detail:
             directory === true
-              ? "The folder and everything in it are deleted from the disk. This cannot be undone."
-              : "The file is deleted from the disk. This cannot be undone.",
+              ? "フォルダとその中身をすべてディスクから削除します。元に戻せません。"
+              : "ファイルをディスクから削除します。元に戻せません。",
         },
       ],
     });
     if (answer !== 1) return;
     const done = await this.ports.remove(path);
-    if (this.failed("Not deleted", done)) return;
+    if (this.failed("削除できませんでした", done)) return;
     this.list(parentOf(path));
   }
 

@@ -145,7 +145,7 @@ describe("CTRL-W c q o =", () => {
     expect(windowsOf(currentTabPage(s.state).layout)).toHaveLength(1);
     expect(v.engine.lastFailed).toBe(true);
     expect(v.engine.message).toEqual({
-      text: "E444: Cannot close last window",
+      text: "E444: 最後のウィンドウを閉じることはできません",
       error: true,
     });
   });
@@ -157,7 +157,7 @@ describe("CTRL-W c q o =", () => {
     expect(layout(s)).toBe(String(here(s)));
     v.keys("<C-w>o");
     expect(JSON.stringify(v.engine.message)).toContain(
-      "Already only one window",
+      "既にウィンドウは 1 つしかありません",
     );
   });
 
@@ -250,7 +250,7 @@ describe("CTRL-W x r R H J K L T", () => {
     v.keys("<C-w>T");
     expect(s.state.tabPages).toHaveLength(2);
     expect(JSON.stringify(v.engine.message)).toContain(
-      "Already only one window",
+      "既にウィンドウは 1 つしかありません",
     );
   });
 

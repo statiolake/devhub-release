@@ -186,7 +186,7 @@ describe("the registry itself", () => {
     // `Cmd+Q T` toggled the workbench's terminal once; it stays unbound.
     expect(commandFor(bindings, "t")).toBeUndefined();
     expect(commandById("reopen_closed")?.label).toBe(
-      "Reopen Closed Agent or Workspace",
+      "閉じたエージェントまたはワークスペースを開き直す",
     );
     expect(keysForCommand(bindings, "open_recently_closed")).toEqual([]);
   });

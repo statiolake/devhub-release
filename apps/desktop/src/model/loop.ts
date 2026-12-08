@@ -14,7 +14,7 @@
  *     if its member's question is due, no leader turn and not off: ask(task)   # its own leader turn; one retry, then the board
  *     if task.notices and no leader turn and not off: notify(task)   # a leader turn
  *     if task.is_working() or off: continue
- *     if task.events and a member: deliver(task)   # gated or not; escalation or not
+ *     if task.events and a member and its cleanup holds nothing: deliver(task)   # gated or not; escalation or not
  *     elif its screening notice is due: screen it   # a leader turn; once, one retry
  *     elif gated, or an escalation is pending: nothing more   # a gate only stops the nagging
  *     elif its member is not observed yet: nothing here   # no start_member: as while restored
@@ -198,7 +198,14 @@ export function loopStep(task: LoopTask): readonly LoopAction[] {
   }
   if (member || leader || off) return actions;
   const via: MemberVia = task.member === "live" ? "send" : "resume";
-  if (task.events && (task.member === "live" || task.member === "resumable"))
+  // A task whose close waits on its cleanup (`cleanup`) is over: news of
+  // its cards is no work for its member any more. The leader's words still
+  // go (above): committing what must be kept is the leader's to ask.
+  if (
+    task.events &&
+    task.waitReason?.kind !== "cleanup" &&
+    (task.member === "live" || task.member === "resumable")
+  )
     actions.push({ kind: "deliver", task: id, via, gated });
   else if (task.screening) actions.push({ kind: "screen", task: id });
   else if (

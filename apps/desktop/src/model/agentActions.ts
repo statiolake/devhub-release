@@ -81,14 +81,14 @@ export function isSmartButtonTrigger(trigger: AgentActionTrigger): boolean {
  * What each trigger is, in one line, for the group headings in Settings.
  */
 export const TRIGGER_NAMES: Readonly<Record<AgentActionTrigger, string>> = {
-  issue: "Assigning an Issue",
-  commit: "Uncommitted changes",
-  push: "Commits to push",
-  pull_request: "A branch with no pull request",
-  draft_pull_request: "A draft pull request",
-  unresolved_review_comments: "Unresolved review comments",
-  ci_failing: "Failing CI",
-  always: "Always",
+  issue: "Issue をアサインしたとき",
+  commit: "未コミットの変更",
+  push: "プッシュするコミット",
+  pull_request: "プルリクエストのないブランチ",
+  draft_pull_request: "ドラフトのプルリクエスト",
+  unresolved_review_comments: "未解決のレビューコメント",
+  ci_failing: "失敗している CI",
+  always: "常に",
 };
 
 /**
@@ -223,7 +223,7 @@ const ISSUE_ASSIGNMENT_TEMPLATE = `このIssueを読み、実装をしてくだ�
 feature/{{ISSUE_NO}}-wip となっている場合は、適切な名前に変えてください。
 `;
 
-export const DEFAULT_ACTION_NAME = "Work on the Issue";
+export const DEFAULT_ACTION_NAME = "Issue に取り組む";
 
 export const DEFAULT_ACTION_TEMPLATE = ISSUE_ASSIGNMENT_TEMPLATE;
 
@@ -323,49 +323,49 @@ export const BUILT_IN_ACTIONS: readonly {
 }[] = [
   {
     id: DEFAULT_ACTION_ID,
-    displayName: "Work on the Issue",
+    displayName: "Issue に取り組む",
     template: ISSUE_ASSIGNMENT_TEMPLATE,
     trigger: "issue",
     confirmBeforeSend: true,
   },
   {
     id: "commit_changes",
-    displayName: "Commit the changes",
+    displayName: "変更をコミット",
     template: COMMIT_TEMPLATE,
     trigger: "commit",
     confirmBeforeSend: false,
   },
   {
     id: "push_commits",
-    displayName: "Push the commits",
+    displayName: "コミットをプッシュ",
     template: PUSH_TEMPLATE,
     trigger: "push",
     confirmBeforeSend: false,
   },
   {
     id: "open_pull_request",
-    displayName: "Open a pull request",
+    displayName: "プルリクエストを作成",
     template: PULL_REQUEST_TEMPLATE,
     trigger: "pull_request",
     confirmBeforeSend: false,
   },
   {
     id: "ready_draft_pull_request",
-    displayName: "Get the draft PR ready",
+    displayName: "ドラフト PR をレビュー可能にする",
     template: DRAFT_PULL_REQUEST_TEMPLATE,
     trigger: "draft_pull_request",
     confirmBeforeSend: false,
   },
   {
     id: "address_review_comments",
-    displayName: "Address review comments",
+    displayName: "レビューコメントに対応",
     template: UNRESOLVED_REVIEW_COMMENTS_TEMPLATE,
     trigger: "unresolved_review_comments",
     confirmBeforeSend: false,
   },
   {
     id: "fix_ci",
-    displayName: "Fix CI",
+    displayName: "CI を直す",
     template: CI_FAILING_TEMPLATE,
     trigger: "ci_failing",
     confirmBeforeSend: false,
@@ -441,7 +441,7 @@ export function renderAgentAction(
   const text = applySkillNotation(fillVariables(action.template, values), kind);
   if (text.trim().length === 0) {
     throw new AgentActionEmpty(
-      `The agent action “${action.display_name}” (${action.id}) has no wording: its template in settings.toml comes to nothing, so there is nothing to send.`,
+      `Agent Action「${action.display_name}」（${action.id}）には文面がありません: settings.toml のテンプレートが空になるため、送る内容がありません。`,
     );
   }
   return text;

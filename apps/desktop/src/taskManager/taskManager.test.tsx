@@ -82,7 +82,7 @@ const SNAPSHOT: TaskSnapshotWire = {
       workspaceId: "w1",
       actions: ["reveal"],
       children: [
-        row("terminal:w1", "Terminal", 2000, 50, {
+        row("terminal:w1", "ターミナル", 2000, 50, {
           kind: "group",
           children: [ANALYZER, row("pid:120", "zsh", 200, 2)],
         }),
@@ -130,19 +130,19 @@ async function shown(api: TaskManagerApi) {
 describe("the header", () => {
   it("states the machine's memory, its pressure, swap and DevHub's total", async () => {
     await shown(client());
-    const header = screen.getByRole("region", { name: "System memory" });
-    expect(header).toHaveTextContent("14.0 GB used of 16.0 GB");
-    expect(header).toHaveTextContent("Warning");
-    expect(header).toHaveTextContent("Swap3.00 GB of 4.00 GB");
-    expect(header).toHaveTextContent("DevHub2.93 GB· 1.17 GB in RAM");
+    const header = screen.getByRole("region", { name: "システムメモリ" });
+    expect(header).toHaveTextContent("14.0 GB / 16.0 GB 使用");
+    expect(header).toHaveTextContent("警告");
+    expect(header).toHaveTextContent("スワップ3.00 GB / 4.00 GB");
+    expect(header).toHaveTextContent("DevHub2.93 GB· RAM 上 1.17 GB");
     const legend = within(header).getByRole("list", {
-      name: "Where memory is",
+      name: "メモリの内訳",
     });
-    expect(legend).toHaveTextContent("App9.00 GB");
-    expect(legend).toHaveTextContent("Wired3.00 GB");
-    expect(legend).toHaveTextContent("Compressed2.00 GBholds 6.00 GB");
-    expect(legend).toHaveTextContent("Cached files1.00 GB");
-    expect(legend).toHaveTextContent("Free1.00 GB");
+    expect(legend).toHaveTextContent("アプリ9.00 GB");
+    expect(legend).toHaveTextContent("固定3.00 GB");
+    expect(legend).toHaveTextContent("圧縮2.00 GB（6.00 GB を格納）");
+    expect(legend).toHaveTextContent("キャッシュされたファイル1.00 GB");
+    expect(legend).toHaveTextContent("空き1.00 GB");
   });
 });
 
@@ -155,7 +155,7 @@ describe("the table", () => {
       .map((one) => one.querySelector(".tm-label")?.textContent);
     expect(names).toEqual([
       "widget",
-      "Terminal",
+      "ターミナル",
       "rust-analyzer",
       "zsh",
       "Fix the build",
@@ -170,9 +170,9 @@ describe("the table", () => {
       .find((one) => one.textContent?.includes("rust-analyzer"))!;
     expect(analyzer).toHaveTextContent("1.76 GB");
     expect(analyzer).toHaveTextContent("900 MB");
-    fireEvent.click(within(grid).getByRole("columnheader", { name: "In RAM" }));
+    fireEvent.click(within(grid).getByRole("columnheader", { name: "RAM 上" }));
     expect(
-      within(grid).getByRole("columnheader", { name: "In RAM" }),
+      within(grid).getByRole("columnheader", { name: "RAM 上" }),
     ).toHaveAttribute("aria-sort", "descending");
     const toggled = new Set<string>();
     const resident = visibleRows(
@@ -193,7 +193,7 @@ describe("the table", () => {
     const toggled = new Set(["terminal:w1"]);
     expect(
       visibleRows(SNAPSHOT.rows, "cpu", toggled).map((one) => one.row.label),
-    ).toEqual(["widget", "Terminal", "Fix the build", "DevHub"]);
+    ).toEqual(["widget", "ターミナル", "Fix the build", "DevHub"]);
   });
 
   it("asks again while visible, one request at a time", async () => {
@@ -229,9 +229,9 @@ describe("what a row does", () => {
   it("hands each action to main", async () => {
     const api = client();
     const grid = await shown(api);
-    fireEvent.click(within(grid).getByRole("button", { name: "Stop" }));
+    fireEvent.click(within(grid).getByRole("button", { name: "停止" }));
     expect(api.stopAgent).toHaveBeenCalledWith("a1");
-    fireEvent.click(within(grid).getAllByRole("button", { name: "Show" })[0]!);
+    fireEvent.click(within(grid).getAllByRole("button", { name: "表示" })[0]!);
     expect(api.reveal).toHaveBeenCalledWith({
       kind: "workspace",
       workspaceId: "w1",
@@ -241,7 +241,9 @@ describe("what a row does", () => {
   it("copies the snapshot, and Escape closes the window", async () => {
     const api = client();
     const grid = await shown(api);
-    fireEvent.click(screen.getByRole("button", { name: "Copy Snapshot" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "スナップショットをコピー" }),
+    );
     expect(api.copy).toHaveBeenCalled();
     fireEvent.keyDown(grid, { key: "Escape" });
     expect(api.close).toHaveBeenCalled();
@@ -251,7 +253,7 @@ describe("what a row does", () => {
     const api = client();
     api.stopAgent.mockRejectedValueOnce(new Error("it is on screen"));
     const grid = await shown(api);
-    fireEvent.click(within(grid).getByRole("button", { name: "Stop" }));
+    fireEvent.click(within(grid).getByRole("button", { name: "停止" }));
     expect(await screen.findByRole("status")).toHaveTextContent(
       "it is on screen",
     );

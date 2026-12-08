@@ -31,7 +31,7 @@ function renderPicker() {
       title="Go to"
       question="Which one?"
       items={ITEMS}
-      emptyNoMatch="Nothing matches."
+      emptyNoMatch="一致するものはありません。"
       emptyNoItems="Nothing here."
       onChoose={onChoose}
       onCancel={vi.fn()}

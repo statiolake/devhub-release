@@ -209,7 +209,7 @@ function TabStrip({
     <div
       className="devhub-editor-tabs"
       role="tablist"
-      aria-label="Tab pages"
+      aria-label="タブページ"
       style={box(rect)}
       onMouseDown={keepFocus}
     >
@@ -222,7 +222,7 @@ function TabStrip({
             className="devhub-editor-tab"
             role="tab"
             aria-selected={tab.current}
-            title={`${tab.container ? "[container] " : ""}${tab.label}${tab.windows > 1 ? ` (${String(tab.windows)} windows)` : ""}  ·  ${number}gt`}
+            title={`${tab.container ? "[コンテナ] " : ""}${tab.label}${tab.windows > 1 ? ` (ウインドウ ${String(tab.windows)} 個)` : ""}  ·  ${number}gt`}
             data-modified={tab.modified ? "" : undefined}
             onClick={() => {
               controller.goToTabPage(tab.index);
@@ -236,12 +236,12 @@ function TabStrip({
               <span className="devhub-editor-tab-detail">{folder}</span>
             ) : null}
             {tab.container ? (
-              <span className="devhub-editor-tab-detail">[container]</span>
+              <span className="devhub-editor-tab-detail">[コンテナ]</span>
             ) : null}
             {tab.windows > 1 ? (
               <span
                 className="devhub-editor-tab-detail"
-                aria-label={`${String(tab.windows)} windows`}
+                aria-label={`ウインドウ ${String(tab.windows)} 個`}
               >
                 {tab.windows}
               </span>
@@ -250,8 +250,8 @@ function TabStrip({
               type="button"
               tabIndex={-1}
               className="devhub-editor-tab-close"
-              aria-label={`Close tab page ${number} (:tabclose ${number})`}
-              title={`Close (:tabclose ${number})`}
+              aria-label={`タブページ ${number} を閉じる (:tabclose ${number})`}
+              title={`閉じる (:tabclose ${number})`}
               onClick={(event) => {
                 event.stopPropagation();
                 controller.closeTabPage(tab.index);
@@ -304,7 +304,7 @@ function WindowTitle({
         </span>
       ))}
       {status.modified ? (
-        <span className="devhub-editor-title-dot" aria-label="modified" />
+        <span className="devhub-editor-title-dot" aria-label="変更あり" />
       ) : null}
       {status.flags.map((flag) => (
         <span key={flag} className="devhub-editor-title-flag">
@@ -345,7 +345,7 @@ function StatusBar({
           {status.waiting === undefined ? null : (
             <span
               className="devhub-editor-statusbar-item devhub-editor-statusbar-waiting"
-              title={`Waiting for ${status.waiting}. Ctrl+C cancels; keys typed meanwhile run after the answer.`}
+              title={`${status.waiting} を待機中。Ctrl+C でキャンセル。待機中に入力したキーは応答の後に実行します。`}
             >
               {status.waiting}
             </span>
@@ -355,7 +355,7 @@ function StatusBar({
               {status.name}
             </span>
             {status.modified ? (
-              <span className="devhub-editor-statusbar-flag">Modified</span>
+              <span className="devhub-editor-statusbar-flag">変更あり</span>
             ) : null}
             {status.flags.map((flag) => (
               <span

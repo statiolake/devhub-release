@@ -309,12 +309,8 @@ export function SubagentCardActions({
     <div className="conversation-subagent-actions">
       {wide && !SUBAGENT_ENDED[entry.spawns.state] ? (
         <IconAction
-          label={`Show ${label} beside the conversation`}
-          tip={
-            beside
-              ? "Beside the conversation: press to put it back here"
-              : "Show beside the conversation"
-          }
+          label={`${label} を会話の横に表示`}
+          tip={beside ? "会話の横に表示中: 押すとここに戻す" : "会話の横に表示"}
           pressed={beside}
           onPress={() => store.get().setBeside(entry.id, !beside)}
         >
@@ -323,8 +319,8 @@ export function SubagentCardActions({
       ) : null}
       {beside ? null : (
         <IconAction
-          label={`Maximize ${label}`}
-          tip="Fill the pane with this subagent"
+          label={`${label} を最大化`}
+          tip="このサブエージェントをペイン全体に表示"
           onPress={() => store.get().maximize(entry.id)}
         >
           <MaximizeIcon />
@@ -376,9 +372,7 @@ export function SubagentElsewhere({
 }) {
   return (
     <div className="conversation-subagent-elsewhere">
-      {place === "beside"
-        ? "Shown in the column beside the conversation."
-        : "Shown filling the pane."}
+      {place === "beside" ? "会話の横の列に表示中。" : "ペイン全体に表示中。"}
     </div>
   );
 }
@@ -421,7 +415,7 @@ export function SubagentPane({
       data-state={spawns.state}
       data-folded={folded || undefined}
       data-view={entry.id}
-      aria-label={`Subagent: ${spawns.label}`}
+      aria-label={`サブエージェント: ${spawns.label}`}
       style={style}
     >
       <header
@@ -430,16 +424,16 @@ export function SubagentPane({
       >
         {place === "maximized" ? (
           <IconAction
-            label="Back to the conversation"
-            tip="Back to the conversation"
+            label="会話に戻る"
+            tip="会話に戻る"
             onPress={() => layout.maximize(undefined)}
           >
             <ArrowLeftIcon />
           </IconAction>
         ) : (
           <IconAction
-            label={`${folded ? "Unfold" : "Fold"} ${spawns.label}`}
-            tip={folded ? "Unfold" : "Fold"}
+            label={`${spawns.label} を${folded ? "展開" : "折りたたむ"}`}
+            tip={folded ? "展開" : "折りたたむ"}
             expanded={!folded}
             onPress={() => fold(!folded)}
           >
@@ -457,8 +451,8 @@ export function SubagentPane({
         {place === "beside" ? (
           <div className="conversation-subagent-actions">
             <IconAction
-              label={`Maximize ${spawns.label}`}
-              tip="Fill the pane with this subagent"
+              label={`${spawns.label} を最大化`}
+              tip="このサブエージェントをペイン全体に表示"
               onPress={() => layout.maximize(entry.id)}
             >
               <MaximizeIcon />
@@ -587,7 +581,7 @@ export function SubagentColumn({ tree }: { readonly tree: EntryTree }) {
     <aside
       ref={aside}
       className="conversation-subagent-column"
-      aria-label="Subagents"
+      aria-label="サブエージェント"
       style={
         column.width === undefined
           ? undefined
@@ -597,7 +591,7 @@ export function SubagentColumn({ tree }: { readonly tree: EntryTree }) {
       }
     >
       <Sash
-        label="Resize the subagent column"
+        label="サブエージェント列の幅を変更"
         orientation="vertical"
         onBegin={holdWidth}
         onMove={(delta) => {
@@ -616,7 +610,7 @@ export function SubagentColumn({ tree }: { readonly tree: EntryTree }) {
           <Fragment key={entry.id}>
             {sash ? (
               <Sash
-                label={`Resize ${paneLabel(openPanes, sash.above)} and ${paneLabel(openPanes, sash.below)}`}
+                label={`${paneLabel(openPanes, sash.above)} と ${paneLabel(openPanes, sash.below)} の大きさを変更`}
                 orientation="horizontal"
                 onBegin={holdHeights}
                 onMove={(delta) =>

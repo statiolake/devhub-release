@@ -250,8 +250,8 @@ function ComposerBox({
           <button
             type="button"
             className="conversation-attach-picture"
-            aria-label="Attach pictures"
-            title="Attach pictures"
+            aria-label="画像を添付"
+            title="画像を添付"
             onClick={() => picker.current?.click()}
           >
             <PictureIcon />
@@ -407,7 +407,7 @@ export function AnswerComposer({
       {/* The quick replies: the escalation's own, so none means no row. */}
       <div
         className="orchestrator-options"
-        aria-label={options.length > 0 ? "Quick replies" : undefined}
+        aria-label={options.length > 0 ? "クイック返信" : undefined}
         data-empty={options.length === 0 || undefined}
       >
         {options.map((option) => {
@@ -459,21 +459,19 @@ export function AnswerComposer({
       </div>
       {failed === undefined ? null : (
         <p className="orchestrator-composer-error" role="alert">
-          The answer did not go out: {failed}
+          回答を送信できませんでした: {failed}
         </p>
       )}
       <ComposerBox
         field={input}
         text={text}
         setText={setText}
-        label={`Your answer to !${String(escalation.id)}`}
+        label={`!${String(escalation.id)} への回答`}
         placeholder={
-          options.length > 0
-            ? "Choose above, or write your answer…"
-            : "Write your answer…"
+          options.length > 0 ? "上から選ぶか、回答を入力…" : "回答を入力…"
         }
         pictures={pictures}
-        sendLabel={`Send answer to !${String(escalation.id)}`}
+        sendLabel={`!${String(escalation.id)} に回答を送信`}
         canSend={text.trim() !== "" && !sending}
         onSend={() => {
           send(text);
@@ -558,12 +556,12 @@ export function InstructComposer({ task }: { readonly task: TaskWire }) {
     >
       {failed === undefined ? null : (
         <p className="orchestrator-composer-error" role="alert">
-          The instruction did not go out: {failed}
+          指示を送信できませんでした: {failed}
         </p>
       )}
       {sent ? (
         <p className="orchestrator-instruction-sent" role="status">
-          Sent
+          送信しました
         </p>
       ) : null}
       <ComposerBox
@@ -573,10 +571,10 @@ export function InstructComposer({ task }: { readonly task: TaskWire }) {
           setSent(false);
           setText(value);
         }}
-        label={`Instruction about ${id}`}
-        placeholder={`Instruct ${id}'s member`}
+        label={`${id} についての指示`}
+        placeholder={`${id} のメンバーに指示`}
         pictures={pictures}
-        sendLabel={`Send instruction about ${id}`}
+        sendLabel={`${id} についての指示を送信`}
         canSend={canSend}
         onSend={send}
       />

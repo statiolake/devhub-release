@@ -134,7 +134,7 @@ describe("opening an item", () => {
       modified: false,
     };
     expect(openItem(s, gone, "window").error).toBe(
-      "E86: Buffer 99 does not exist",
+      "E86: バッファ 99 はありません",
     );
   });
 });

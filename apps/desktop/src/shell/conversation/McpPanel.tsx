@@ -60,19 +60,19 @@ export interface McpPanelProps {
 }
 
 const STATUS_WORDS: Readonly<Record<McpServer["status"], string>> = {
-  connected: "Connected",
-  "needs-sign-in": "Needs sign-in",
-  failed: "Failed",
-  connecting: "Connecting…",
-  disabled: "Disabled",
-  unknown: "Unknown",
+  connected: "接続済み",
+  "needs-sign-in": "サインインが必要",
+  failed: "失敗",
+  connecting: "接続中…",
+  disabled: "無効",
+  unknown: "不明",
 };
 
 const ACTION_WORDS: Readonly<Record<McpAction, string>> = {
-  "sign-in": "Sign In…",
-  reconnect: "Reconnect",
-  enable: "Enable",
-  disable: "Disable",
+  "sign-in": "サインイン…",
+  reconnect: "再接続",
+  enable: "有効にする",
+  disable: "無効にする",
 };
 
 /** How a server's status reads: DevHub's word, and the CLI's when DevHub has none. */
@@ -145,28 +145,28 @@ export function McpPanel({
         <header className="picker-header">
           <div className="picker-heading">
             <h2 className="picker-title" id={headingId}>
-              MCP Servers
+              MCP サーバー
             </h2>
           </div>
           <p className="picker-question mac-caption" id={questionId}>
-            {`${label}'s MCP servers, as its CLI reports them.`}
+            {`${label} の MCP サーバー（CLI の報告による）。`}
           </p>
         </header>
         <div className="picker-body has-aside">
           <div className="picker-list">
             {servers === undefined ? (
               <p className="picker-empty mac-caption" role="status">
-                Asking the CLI…
+                CLI に問い合わせ中…
               </p>
             ) : servers.length === 0 ? (
               <p className="picker-empty mac-caption" role="status">
-                No MCP servers are configured for this Agent.
+                このエージェントには MCP サーバーが設定されていません。
               </p>
             ) : null}
             <ul
               className="mac-list picker-results"
               role="listbox"
-              aria-label="MCP servers"
+              aria-label="MCP サーバー"
               hidden={servers === undefined || servers.length === 0}
             >
               {(servers ?? []).map((server) => (
@@ -223,14 +223,14 @@ export function McpPanel({
               )}
               {mcp.pluginErrors.map((error) => (
                 <span key={error.plugin} className="picker-note-failure">
-                  {`Plugin ${error.plugin} did not load: ${error.message}`}
+                  {`プラグイン ${error.plugin} を読み込めませんでした: ${error.message}`}
                 </span>
               ))}
             </div>
           )}
           <div className="picker-actions">
             <button type="button" className="mac-button" onClick={onClose}>
-              Close
+              閉じる
             </button>
           </div>
         </footer>
@@ -259,16 +259,16 @@ function ServerDetail({
     <div className="mcp-detail">
       <h3 className="mcp-detail-name">{server.name}</h3>
       <dl className="mcp-detail-facts">
-        <dt>Status</dt>
+        <dt>状態</dt>
         <dd>
           {statusText(server)}
-          {working ? " — working…" : ""}
+          {working ? " — 処理中…" : ""}
         </dd>
-        <dt>Source</dt>
-        <dd>{server.source ?? "Not reported"}</dd>
+        <dt>提供元</dt>
+        <dd>{server.source ?? "報告なし"}</dd>
         {server.error === undefined ? null : (
           <>
-            <dt>Reason</dt>
+            <dt>理由</dt>
             <dd className="mcp-detail-error">{server.error}</dd>
           </>
         )}
@@ -298,7 +298,7 @@ function ServerDetail({
       </div>
       {signingInElsewhere === undefined ? null : (
         <p className="mac-caption">
-          {`Signing in to ${signingInElsewhere}: one sign-in runs at a time.`}
+          {`${signingInElsewhere} にサインイン中: サインインは一度に一つだけ。`}
         </p>
       )}
       {signIn === undefined ? null : (
@@ -371,13 +371,16 @@ function SignInView({
   const running = signIn.phase === "running";
   const { callback } = signIn;
   return (
-    <section className="mcp-sign-in" aria-label={`Sign-in to ${signIn.server}`}>
+    <section
+      className="mcp-sign-in"
+      aria-label={`${signIn.server} へのサインイン`}
+    >
       <h4 className="mcp-sign-in-title">
         {running
-          ? `Signing in to ${signIn.server}…`
+          ? `${signIn.server} にサインイン中…`
           : signIn.phase === "succeeded"
-            ? `Signed in to ${signIn.server}`
-            : `The sign-in to ${signIn.server} failed`}
+            ? `${signIn.server} にサインイン済み`
+            : `${signIn.server} へのサインインに失敗`}
       </h4>
       <pre ref={output} className="mcp-sign-in-output">
         <Linked
@@ -389,11 +392,11 @@ function SignInView({
       </pre>
       {callback === undefined ? null : callback.kind === "forwarded" ? (
         <p className="mac-caption">
-          {`localhost:${String(callback.port)} on this Mac is forwarded to ${callback.to} while the sign-in runs, so the browser's redirect reaches it.`}
+          {`サインイン中はこの Mac の localhost:${String(callback.port)} を ${callback.to} に転送し、ブラウザのリダイレクトが届くようにする。`}
         </p>
       ) : (
         <p className="mac-caption picker-note-failure">
-          {`localhost:${String(callback.port)} could not be forwarded: ${callback.why} Paste the address the browser ends on below instead.`}
+          {`localhost:${String(callback.port)} を転送できませんでした: ${callback.why} 代わりに、ブラウザが最後に開いたアドレスを下に貼り付けてください。`}
         </p>
       )}
       {signIn.failure === undefined ? null : (
@@ -415,20 +418,20 @@ function SignInView({
           <input
             type="text"
             className="mac-field"
-            aria-label="Type at the sign-in's prompt"
-            placeholder="Paste the redirect URL here if the command asks for it"
+            aria-label="サインインのプロンプトに入力"
+            placeholder="コマンドに求められたら、ここにリダイレクト URL を貼り付け"
             value={line}
             onChange={(event) => setLine(event.target.value)}
           />
           <button type="submit" className="mac-button">
-            Send
+            送信
           </button>
           <button
             type="button"
             className="mac-button"
             onClick={() => void actions.cancelSignIn().catch(reportFailure)}
           >
-            Cancel Sign-In
+            サインインをキャンセル
           </button>
         </form>
       ) : (
@@ -438,7 +441,7 @@ function SignInView({
             className="mac-button"
             onClick={() => void actions.dismissSignIn().catch(reportFailure)}
           >
-            Dismiss
+            了解
           </button>
         </div>
       )}

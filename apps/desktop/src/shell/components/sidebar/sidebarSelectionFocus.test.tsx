@@ -157,7 +157,7 @@ describe("a pointer selection hands the keyboard to what was selected", () => {
   it("does so from Scratch", async () => {
     mount();
     clickWithPointer(
-      screen.getByRole("button", { name: /^Scratch workspace/ }),
+      screen.getByRole("button", { name: /^Scratch ワークスペース/ }),
     );
     await vi.waitFor(() => {
       expect(focusSurface).toHaveBeenCalledTimes(1);
@@ -299,7 +299,7 @@ describe("a pointer selection is a place for Back and Forward", () => {
     expect(
       (
         await dispatched(
-          () => screen.getByRole("button", { name: /^Scratch workspace/ }),
+          () => screen.getByRole("button", { name: /^Scratch ワークスペース/ }),
           1,
         )
       ).reason,

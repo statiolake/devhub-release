@@ -10,7 +10,7 @@ import {
 import { initialGridState } from "./state";
 
 /** A 2D context that keeps what was drawn, with the state at each call. */
-function recordingCanvas() {
+function recordingCanvas(advances: Readonly<Record<string, number>> = {}) {
   const calls: {
     op: string;
     args: unknown[];
@@ -37,7 +37,13 @@ function recordingCanvas() {
           fillStyle: target["fillStyle"],
           lineJoin: target["lineJoin"] as string,
         });
-        if (key === "measureText") return { width: 0 };
+        if (key === "measureText") {
+          return {
+            width: advances[String(args[0])] ?? 0,
+            actualBoundingBoxLeft: 0,
+            actualBoundingBoxRight: 2,
+          };
+        }
         return undefined;
       };
     },
@@ -55,7 +61,12 @@ function recordingCanvas() {
   return { canvas, calls, state };
 }
 
-function paint(font: FontSpec, dpr: number) {
+function paint(
+  font: FontSpec,
+  dpr: number,
+  chars = ["a", "b", "─", "c"],
+  advances?: Readonly<Record<string, number>>,
+) {
   window.devicePixelRatio = dpr;
   const painter = new GridPainter(document.createElement("div"), font);
   const state = initialGridState({
@@ -65,18 +76,18 @@ function paint(font: FontSpec, dpr: number) {
   });
   state.grids.set(1, {
     id: 1,
-    width: 4,
+    width: chars.length,
     height: 1,
-    chars: ["a", "b", "─", "c"],
-    hls: new Int32Array(4),
+    chars,
+    hls: new Int32Array(chars.length),
     dirty: new Set(),
   });
-  const { canvas, calls, state: after } = recordingCanvas();
+  const { canvas, calls, state: after } = recordingCanvas(advances);
   painter.paintCursorInk(
     canvas,
     state,
     1,
-    { row0: 0, row1: 1, col0: 0, col1: 4 },
+    { row0: 0, row1: 1, col0: 0, col1: chars.length },
     0xffffff,
     0,
   );
@@ -87,6 +98,48 @@ function paint(font: FontSpec, dpr: number) {
 HTMLCanvasElement.prototype.getContext = (() => null) as never;
 
 const FONT: FontSpec = { family: "monospace", size: 13, lineHeight: 1 };
+
+it("places narrow two-cell advances consistently in cursor ink and preedit", () => {
+  const advances = { "。": 12, 漢: 18, ｶ: 6 };
+  const { painter, calls } = paint(
+    FONT,
+    1,
+    ["A", "。", "", "漢", "", "ｶ"],
+    advances,
+  );
+  const { width } = painter.cell();
+  const origins = (recorded: typeof calls) =>
+    recorded
+      .filter((call) => call.op === "fillText")
+      .map((call) => call.args.slice(0, 2));
+
+  // The punctuation's ink is only 2 px wide. Its origin moves by half the
+  // spare advance, retaining its position inside the glyph.
+  const expected = [
+    ["A", 0],
+    ["。", width + (width * 2 - advances["。"]) / 2],
+    ["漢", 3 * width],
+    ["ｶ", 5 * width],
+  ];
+  expect(origins(calls)).toEqual(expected);
+
+  const preedit = recordingCanvas(advances);
+  painter.paintPreedit(
+    preedit.canvas,
+    {
+      chars: [
+        { ch: "A", col: 0, cells: 1 },
+        { ch: "。", col: 1, cells: 2 },
+        { ch: "漢", col: 3, cells: 2 },
+        { ch: "ｶ", col: 5, cells: 1 },
+      ],
+      cells: 6,
+    },
+    0xffffff,
+    0,
+  );
+  expect(origins(preedit.calls)).toEqual(expected);
+});
 
 describe("font thicken", () => {
   it("is a stroke of THICKEN_DEVICE_PX device pixels, 0 when off", () => {

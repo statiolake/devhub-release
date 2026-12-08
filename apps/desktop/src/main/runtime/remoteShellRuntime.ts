@@ -369,8 +369,8 @@ export function unsupportedPlatformFailure(
 	return new NamedFailure(
 		withSummary(
 			errorWireAt("workspace_unavailable"),
-			`DevHub supports Linux and macOS hosts, and ${machine} reports ` +
-				`${uname.length === 0 ? "nothing" : uname}.`,
+			`DevHub が対応しているのは Linux と macOS のホストですが、${machine} の報告は ` +
+				`${uname.length === 0 ? "空" : uname} でした。`,
 		),
 	);
 }

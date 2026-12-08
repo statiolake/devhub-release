@@ -693,9 +693,6 @@ describe("GitHub polling's health", () => {
       },
     });
     expect(githubHealth({ state: "idle" })).toEqual({ health: "idle" });
-    expect(githubHealth({ state: "suspended", problem: "x" })).toEqual({
-      health: "suspended",
-    });
     expect(githubHealth({ state: "active", apis: apis(4000) }, now)).toEqual({
       health: "active",
     });

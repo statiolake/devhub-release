@@ -228,7 +228,7 @@ export class PtyHostClient implements HostedPtys {
 				);
 				pending?.reject(
 					new TerminalFailure("pty_unavailable", {
-						summary: `The terminal client could not be attached: ${message.message}`,
+						summary: `ターミナルのクライアントを接続できませんでした: ${message.message}`,
 						cause: new Error(message.message),
 					}),
 				);

@@ -87,8 +87,8 @@ function Wrong({ what }: { readonly what: string }) {
 
 /** What every prompt in this flow has in common. */
 const SHEET: Pick<WizardPrompt, "emptyNoMatch" | "emptyNoItems"> = {
-  emptyNoMatch: "Nothing matches.",
-  emptyNoItems: "Nothing to choose from.",
+  emptyNoMatch: "一致するものはありません。",
+  emptyNoItems: "選択できるものはありません。",
 };
 
 /**
@@ -189,17 +189,17 @@ function issueUrlStep(services: FlowServices): WizardStep {
     // the changes" as a way to start an agent on an Issue was a row that could
     // only produce a message about a working tree nobody has touched yet.
     const actions = (
-      await input.working("Reading settings…", () => services.agentActions())
+      await input.working("設定を読み込み中…", () => services.agentActions())
     ).filter((action) => action.trigger === "issue");
     const answer = await input.ask({
-      title: "Assign Issue",
+      title: "Issue をアサイン",
       question:
-        "Paste the GitHub Issue or pull request to work on, then choose what the agent should do with it.",
+        "取り組む GitHub の Issue またはプルリクエストを貼り付け、エージェントに何をさせるかを選んでください。",
       // The one field here worth an example: it shows where the number goes,
       // which the heading cannot. There are deliberately no empty-list
       // messages — the Issue is typed rather than chosen, so the list is empty
       // every time and a caption about it would only repeat the heading.
-      placeholder: "https://github.com/owner/repo/issues/128 or /pull/128",
+      placeholder: "https://github.com/owner/repo/issues/128 または /pull/128",
       initialQuery: typed,
       items: [],
       pinned:
@@ -215,13 +215,13 @@ function issueUrlStep(services: FlowServices): WizardStep {
           : [
               {
                 id: ACCEPT_TYPED,
-                label: "Use this URL",
+                label: "この URL を使う",
                 detail:
-                  "No actions are configured, so the agent starts and is told nothing",
+                  "アクションが設定されていないため、エージェントは何も伝えられずに起動する",
               },
             ],
       note: wrong ? (
-        <Wrong what="That is not a GitHub Issue or pull request URL." />
+        <Wrong what="GitHub の Issue またはプルリクエストの URL ではありません。" />
       ) : undefined,
     });
     const item = parseGitHubItemUrl(answer.query);
@@ -264,7 +264,7 @@ function repositoryStep(services: FlowServices, work: Work): WizardStep {
     let repositories: readonly IssueRepository[];
     try {
       repositories = await input.working(
-        `Looking for ${item.owner}/${item.repository}…`,
+        `${item.owner}/${item.repository} を探しています…`,
         // The signal is the wizard's: it fires when the person stops waiting,
         // and carrying it into the call is what makes Escape reach the `gh` or
         // `git` that is running rather than only the spinner drawn over it.
@@ -286,19 +286,19 @@ function repositoryStep(services: FlowServices, work: Work): WizardStep {
       if (!spoken) throw error;
       const answer = await input.ask({
         ...SHEET,
-        title: `Looking for ${item.owner}/${item.repository}`,
+        title: `${item.owner}/${item.repository} を探しています`,
         question: spoken.summary,
         items: [],
         pinned: [
           {
             id: LOOK_AGAIN,
-            label: "Look again",
-            detail: `Search this machine for ${item.owner}/${item.repository} once more`,
+            label: "もう一度探す",
+            detail: `このマシンで ${item.owner}/${item.repository} をもう一度探す`,
           },
           {
             id: CLONE_ELSEWHERE,
-            label: "Clone…",
-            detail: `Clone ${item.owner}/${item.repository} instead of looking for it`,
+            label: "クローン…",
+            detail: `探す代わりに ${item.owner}/${item.repository} をクローン`,
           },
         ],
       });
@@ -307,7 +307,7 @@ function repositoryStep(services: FlowServices, work: Work): WizardStep {
         : cloneDestinationStep(
             services,
             work,
-            `${item.owner}/${item.repository} is being cloned because the search for it did not finish.`,
+            `探索が終わらなかったため、${item.owner}/${item.repository} をクローンします。`,
           );
     }
     if (repositories.length === 0) {
@@ -317,8 +317,8 @@ function repositoryStep(services: FlowServices, work: Work): WizardStep {
     if (only) return originStep(services, work, only.place);
     const answer = await input.ask({
       ...SHEET,
-      title: `Which ${item.owner}/${item.repository}`,
-      question: `This machine has more than one clone of ${item.owner}/${item.repository}. Choose the one to work in, or clone it again somewhere else.`,
+      title: `どの ${item.owner}/${item.repository}`,
+      question: `このマシンには ${item.owner}/${item.repository} のクローンが複数あります。作業するものを選ぶか、別の場所にもう一度クローンしてください。`,
       items: repositories.map((repository) => ({
         id: placeLabel(repository.place),
         label: placeLabel(repository.place),
@@ -328,18 +328,18 @@ function repositoryStep(services: FlowServices, work: Work): WizardStep {
       pinned: [
         {
           id: CLONE_ELSEWHERE,
-          label: "Clone…",
-          detail: `Clone ${item.owner}/${item.repository} again, somewhere else`,
+          label: "クローン…",
+          detail: `${item.owner}/${item.repository} を別の場所にもう一度クローン`,
         },
       ],
-      emptyNoItems: `No clone of ${item.owner}/${item.repository} was found.`,
-      emptyNoMatch: "No repository matches.",
+      emptyNoItems: `${item.owner}/${item.repository} のクローンが見つかりませんでした。`,
+      emptyNoMatch: "一致するリポジトリはありません。",
     });
     if (answer.id === CLONE_ELSEWHERE) {
       return cloneDestinationStep(
         services,
         work,
-        `${item.owner}/${item.repository} is being cloned again rather than worked on where it already is.`,
+        `既存の場所で作業せず、${item.owner}/${item.repository} をもう一度クローンします。`,
       );
     }
     const chosen = repositories.find(
@@ -353,14 +353,16 @@ function repositoryStep(services: FlowServices, work: Work): WizardStep {
 
 /** Why a clone is being asked about when nobody asked for one. */
 function nothingCloned(item: GitHubItem): string {
-  return `No clone of ${item.owner}/${item.repository} was found on this machine, so it has to be cloned before the agent can start.`;
+  return `このマシンに ${item.owner}/${item.repository} のクローンが見つからないため、エージェントを始める前にクローンが必要です。`;
 }
 
 /** "No worktrees", "2 worktrees" — what a repository row says about itself. */
 function worktreeCount(places: number): string {
   const others = places - 1;
-  if (others <= 0) return "No worktrees";
-  return others === 1 ? "1 worktree" : `${String(others)} worktrees`;
+  if (others <= 0) return "ワークツリーなし";
+  return others === 1
+    ? "ワークツリー 1 件"
+    : `ワークツリー ${String(others)} 件`;
 }
 
 /**
@@ -386,7 +388,7 @@ function originStep(
     let origin: OriginFetchWire;
     try {
       origin = await input.working(
-        `Fetching ${folderName(place.path)}…`,
+        `${folderName(place.path)} を取得中…`,
         (signal) => services.fetchForAssignment(place, signal),
       );
     } catch (error: unknown) {
@@ -462,7 +464,7 @@ function branchStep(
     let plan: AssignmentBranchWire = { reachable: false };
     let refusal: string | undefined;
     try {
-      plan = await input.working(`Reading ${itemLabel(item)}…`, (signal) =>
+      plan = await input.working(`${itemLabel(item)} を読み込み中…`, (signal) =>
         services.assignmentBranch(gitHubItemUrl(item), place, signal),
       );
     } catch (error: unknown) {
@@ -490,8 +492,8 @@ function branchStep(
       // Every answer is a pinned row, so "Nothing to choose from." would sit
       // above a list that has rows in it. Only the no-match text applies.
       emptyNoMatch: SHEET.emptyNoMatch,
-      title: `Where to work on ${itemLabel(item)}`,
-      question: `Choose where in ${folderName(root)} the agent works. The agent is chosen next.`,
+      title: `${itemLabel(item)} の作業場所`,
+      question: `${folderName(root)} のどこでエージェントが作業するかを選んでください。エージェントは次に選びます。`,
       // Every row is an answer to the question rather than a name to search
       // among, so they are all pinned and the field filters nothing: there is
       // no list here that typing could narrow.
@@ -559,14 +561,14 @@ function folderRows(
       checkedOutAt !== undefined
         ? {
             id: OPEN_CHECKOUT,
-            label: `Open ${existing} in its worktree`,
-            detail: `Already checked out in ${besideRoot(root, checkedOutAt)}`,
+            label: `${existing} をそのワークツリーで開く`,
+            detail: `${besideRoot(root, checkedOutAt)} にチェックアウト済み`,
             searchText: `existing branch worktree ${existing} ${checkedOutAt}`,
           }
         : {
             id: EXISTING_BRANCH,
-            label: `Open ${existing} in a new worktree`,
-            detail: `Checks out the existing branch in ${besideRoot(root, worktreeDirectory(root, work, existing))}`,
+            label: `${existing} を新しいワークツリーで開く`,
+            detail: `既存のブランチを ${besideRoot(root, worktreeDirectory(root, work, existing))} にチェックアウト`,
             searchText: `existing branch worktree ${existing}`,
           },
     );
@@ -574,8 +576,8 @@ function folderRows(
   if (offerNew) {
     rows.push({
       id: NEW_WORKTREE,
-      label: `Create ${wip} in a new worktree`,
-      detail: `New branch from the default branch, in ${besideRoot(root, worktreeDirectory(root, work, wip))}`,
+      label: `${wip} を新しいワークツリーに作成`,
+      detail: `デフォルトブランチからの新規ブランチ、${besideRoot(root, worktreeDirectory(root, work, wip))} に作成`,
       searchText: `new branch worktree ${wip}`,
       creates: true,
     });
@@ -583,23 +585,23 @@ function folderRows(
   if (existing !== undefined && checkedOutAt === root) {
     rows.push({
       id: OPEN_CHECKOUT,
-      label: `Open ${existing} in the root checkout`,
-      detail: `Already checked out in ${root}`,
+      label: `${existing} をルートのチェックアウトで開く`,
+      detail: `${root} にチェックアウト済み`,
       searchText: `existing branch root ${existing} ${root}`,
     });
   } else if (existing !== undefined && checkedOutAt === undefined) {
     rows.push({
       id: ROOT_EXISTING_BRANCH,
-      label: `Open ${existing} in the root checkout`,
-      detail: `Switches ${root} to the existing branch`,
+      label: `${existing} をルートのチェックアウトで開く`,
+      detail: `${root} を既存のブランチに切り替える`,
       searchText: `existing branch root switch ${existing} ${root}`,
     });
   }
   if (offerNew) {
     rows.push({
       id: ROOT_NEW_BRANCH,
-      label: `Create ${wip} in the root checkout`,
-      detail: `New branch from the default branch, switched to in ${root}`,
+      label: `${wip} をルートのチェックアウトに作成`,
+      detail: `デフォルトブランチからの新規ブランチ、${root} で切り替え`,
       searchText: `new branch root switch ${wip} ${root}`,
       creates: true,
     });
@@ -607,8 +609,8 @@ function folderRows(
   if (!(existing !== undefined && checkedOutAt === root)) {
     rows.push({
       id: ROOT_CHECKOUT,
-      label: "Open the root checkout as it is",
-      detail: `No branch change in ${root}`,
+      label: "ルートのチェックアウトをそのまま開く",
+      detail: `${root} のブランチは変更しない`,
       searchText: `repository root as is ${root}`,
     });
   }
@@ -635,15 +637,15 @@ function unreachableHead(item: GitHubItem, plan: AssignmentBranchWire): string {
   const label = itemLabel(item);
   const branch = plan.branch ?? "";
   if (plan.fork !== undefined) {
-    return `${branch} is in ${plan.fork}, which this clone has no remote for, so ${label} cannot be checked out here.`;
+    return `${branch} は ${plan.fork} にあり、このクローンにはそのリモートがないため、${label} をここにチェックアウトできません。`;
   }
   if (plan.pullRequestState === "merged") {
-    return `${label} is a merged pull request, and its branch ${branch} no longer exists.`;
+    return `${label} はマージ済みのプルリクエストで、そのブランチ ${branch} はもう存在しません。`;
   }
   if (plan.pullRequestState === "closed") {
-    return `${label} is a closed pull request, and its branch ${branch} no longer exists.`;
+    return `${label} はクローズしたプルリクエストで、そのブランチ ${branch} はもう存在しません。`;
   }
-  return `${branch}, the branch of ${label}, is on neither this machine nor any remote this clone has.`;
+  return `${label} のブランチ ${branch} は、このマシンにもこのクローンのどのリモートにもありません。`;
 }
 
 /**
@@ -677,7 +679,7 @@ function cloneDestinationStep(
     let parents: readonly string[] = [];
     let refusal: string | undefined;
     try {
-      parents = await input.working("Reading folders…", (signal) =>
+      parents = await input.working("フォルダを読み込み中…", (signal) =>
         services.cloneParentDirectories(signal),
       );
     } catch (error: unknown) {
@@ -687,19 +689,19 @@ function cloneDestinationStep(
     }
     const answer = await input.ask({
       ...SHEET,
-      title: `Clone ${item.owner}/${item.repository}`,
+      title: `${item.owner}/${item.repository} をクローン`,
       question:
         refusal === undefined
-          ? `${reason} Choose the folder to clone it into.`
-          : `${refusal} Type the folder to clone it into.`,
+          ? `${reason}クローン先のフォルダを選んでください。`
+          : `${refusal} クローン先のフォルダを入力してください。`,
       // No starting value: the field is a filter over the rows now, and a path
       // typed into it before anything is chosen would hide the list it is
       // meant to search. Where projects go is a *row* — main puts it there when
       // the sources imply no folders of their own.
       items: cloneParentItems(parents, item.repository),
       pinned: [cloneTypedItem(item.repository)],
-      emptyNoItems: "Type the folder the clone should go into.",
-      emptyNoMatch: "No folder matches. Type one instead.",
+      emptyNoItems: "クローン先のフォルダを入力してください。",
+      emptyNoMatch: "一致するフォルダはありません。直接入力してください。",
     });
     // A row names its own folder; the typed row means the field. One or the
     // other, decided here, so `cloneRepository` is only ever handed a path.
@@ -719,7 +721,7 @@ function cloneDestinationStep(
       );
     }
     const directory = await input.working(
-      `Cloning ${item.owner}/${item.repository}…`,
+      `${item.owner}/${item.repository} をクローン中…`,
       () => services.cloneRepository(target.url, destination),
     );
     // A repository that has just been cloned is checked out in exactly one
@@ -759,10 +761,10 @@ async function prepareFolder(
 ): Promise<WizardStep> {
   const folder = await input.working(
     choice.branch === undefined
-      ? `Reading ${baseName(choice.place.path)}…`
+      ? `${baseName(choice.place.path)} を読み込み中…`
       : choice.inRoot
-        ? `Switching ${baseName(choice.place.path)} to ${choice.branch}…`
-        : `Setting up the worktree for ${choice.branch}…`,
+        ? `${baseName(choice.place.path)} を ${choice.branch} に切り替え中…`
+        : `${choice.branch} のワークツリーを準備中…`,
     () =>
       services.prepareIssueFolder({
         issueUrl: gitHubItemUrl(work.item),
@@ -807,7 +809,7 @@ function agentStep(
     const agent = await input.sheet<AgentChoice | typeof EDITOR_ONLY>(
       (controls) => (
         <FolderAgentPicker
-          title={`Agent for ${itemLabel(item)}`}
+          title={`${itemLabel(item)} のエージェント`}
           place={folder}
           step={controls.step}
           failure={controls.failure}
@@ -818,7 +820,7 @@ function agentStep(
       ),
     );
     if (agent === EDITOR_ONLY) {
-      await input.working(`Opening ${itemLabel(item)}…`, () =>
+      await input.working(`${itemLabel(item)} を開いています…`, () =>
         services.assignIssue({
           issueUrl: gitHubItemUrl(item),
           place: folder,
@@ -827,7 +829,7 @@ function agentStep(
       );
       return undefined;
     }
-    await input.working(`Starting the agent for ${itemLabel(item)}…`, () =>
+    await input.working(`${itemLabel(item)} のエージェントを起動中…`, () =>
       services.assignIssue({
         issueUrl: gitHubItemUrl(item),
         place: folder,
@@ -852,14 +854,14 @@ function staleOriginStep(
   return async (input) => {
     const answer = await input.ask({
       ...SHEET,
-      title: "The remote could not be reached",
-      question: `origin could not be fetched, so what ${folderName(place.path)} knows about its branches may be out of date. Go on with the copy on this machine, or press ⎋ to go back.`,
+      title: "リモートに接続できませんでした",
+      question: `origin を取得できなかったため、${folderName(place.path)} のブランチの情報が古い可能性があります。このマシンのコピーで続けるか、⎋ で戻ってください。`,
       items: [
         {
           id: USE_STALE_BASE,
-          label: "Start from the copy on this machine",
+          label: "このマシンのコピーから始める",
           detail:
-            "Branches are found, and new ones started, from origin as of the last successful fetch",
+            "最後に取得に成功した時点の origin からブランチを探し、新しいブランチを始める",
           searchText: "yes anyway offline stale local",
         },
       ],

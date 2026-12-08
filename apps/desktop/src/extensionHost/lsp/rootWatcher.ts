@@ -92,12 +92,6 @@ export interface RootSubscriber {
   /** The batch's changes it matched; never empty. */
   changed(changes: readonly WatchedChange[]): void;
   log(line: string): void;
-  /**
-   * Changes past `MAX_PENDING` were dropped from a batch: what it holds may
-   * be stale, and a subscriber that keeps a state of the tree (the file-kind
-   * tracker) reads it again. Called after that batch's `changed`.
-   */
-  overflowed?(): void;
 }
 
 /** What the watcher calls on the file system; the real one by default. */
@@ -341,7 +335,6 @@ export class RootWatcher {
     this.#timer = undefined;
     const batch = this.#pending;
     this.#pending = new Map();
-    const overflowed = this.#dropped > 0;
     if (this.#dropped > 0) {
       this.#say(
         `[watch] ${this.root}: ${String(this.#dropped)} changes past ${String(MAX_PENDING)} in one batch were not sent`,
@@ -397,7 +390,6 @@ export class RootWatcher {
         ),
       );
       if (mine.length > 0) subscriber.changed(mine);
-      if (overflowed) subscriber.overflowed?.();
     }
     await Promise.all(walks);
   }

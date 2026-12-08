@@ -49,7 +49,7 @@ describe("the registry of previewable kinds", () => {
     const ids = PREVIEW_KINDS.map((kind) => kind.id);
     expect(new Set(ids).size).toBe(ids.length);
     for (const kind of PREVIEW_KINDS) {
-      expect(kind.showLabel).toMatch(/^Show /u);
+      expect(kind.showLabel).toMatch(/を表示$/u);
       expect(kind.defaultView).toBe("preview");
     }
   });
@@ -156,26 +156,24 @@ describe("a Marp deck", () => {
   it("says why when there are no slides", () => {
     expect(deckOf("<p>nothing</p>", "")).toEqual({
       ok: false,
-      error: "The deck has no slides.",
+      error: "スライドがありません。",
     });
   });
 
   it("is drawn one slide at a time, flipped by button and arrow key", async () => {
     draw(`\`\`\`marp\n${DECK}\`\`\`\n`);
-    const first = await screen.findByRole("img", { name: "Slide 1 of 2" });
+    const first = await screen.findByRole("img", { name: "スライド 1 / 2" });
     expect(first.getAttribute("src")).toMatch(/^data:image\/svg\+xml/u);
     expect(screen.getByText("1 / 2")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "前のスライド" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "次のスライド" }));
     expect(
-      screen.getByRole("button", { name: "Previous slide" }),
-    ).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "Next slide" }));
-    expect(
-      screen.getByRole("img", { name: "Slide 2 of 2" }),
+      screen.getByRole("img", { name: "スライド 2 / 2" }),
     ).toBeInTheDocument();
-    const stage = screen.getByRole("group", { name: "Slide 2 of 2" });
+    const stage = screen.getByRole("group", { name: "スライド 2 / 2" });
     fireEvent.keyDown(stage, { key: "ArrowLeft" });
     expect(
-      screen.getByRole("img", { name: "Slide 1 of 2" }),
+      screen.getByRole("img", { name: "スライド 1 / 2" }),
     ).toBeInTheDocument();
     // Nothing of the deck is markup in the page.
     expect(document.querySelector("section, foreignObject")).toBeNull();
@@ -190,8 +188,8 @@ describe("a Marp deck", () => {
         .mockResolvedValueOnce("save-images"),
     });
     draw(`\`\`\`markdown\n${DECK}\`\`\`\n`, actions);
-    await screen.findByRole("img", { name: "Slide 1 of 2" });
-    fireEvent.click(screen.getByRole("button", { name: "Save slides" }));
+    await screen.findByRole("img", { name: "スライド 1 / 2" });
+    fireEvent.click(screen.getByRole("button", { name: "スライドを保存" }));
     await waitFor(() => expect(actions.saveSlidesPdf).toHaveBeenCalled());
     expect(actions.saveSlidesPdf).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -200,7 +198,7 @@ describe("a Marp deck", () => {
         name: "Atlas pitch",
       }),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Save slides" }));
+    fireEvent.click(screen.getByRole("button", { name: "スライドを保存" }));
     await waitFor(() => expect(actions.saveSlideImages).toHaveBeenCalled());
     expect(actions.saveSlideImages).toHaveBeenCalledWith({
       images: [expect.any(Uint8Array), expect.any(Uint8Array)],
@@ -208,7 +206,9 @@ describe("a Marp deck", () => {
     });
     // A slide is its own page: no margin around it.
     expect(png.svgToPng.mock.calls[0]?.[4]).toBe(0);
-    fireEvent.click(screen.getByRole("button", { name: "Copy slide image" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "スライドの画像をコピー" }),
+    );
     await waitFor(() => expect(actions.writeClipboardImage).toHaveBeenCalled());
   });
 
@@ -217,7 +217,7 @@ describe("a Marp deck", () => {
       showContextMenu: vi.fn().mockResolvedValue("copy-source"),
     });
     draw(`\`\`\`marp\n${DECK}\`\`\`\n`, actions);
-    const slide = await screen.findByRole("img", { name: "Slide 1 of 2" });
+    const slide = await screen.findByRole("img", { name: "スライド 1 / 2" });
     fireEvent.contextMenu(slide, { clientX: 5, clientY: 6 });
     await waitFor(() =>
       expect(actions.writeClipboard).toHaveBeenCalledWith(DECK.trimEnd()),
@@ -255,16 +255,16 @@ describe("a Markdown block", () => {
 
   it("toggles to its source and back", () => {
     draw(README);
-    fireEvent.click(screen.getByRole("button", { name: "Show source" }));
+    fireEvent.click(screen.getByRole("button", { name: "ソースを表示" }));
     expect(screen.getByText(/# Atlas/u)).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Atlas" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Show preview" }));
+    fireEvent.click(screen.getByRole("button", { name: "プレビューを表示" }));
     expect(screen.getByRole("heading", { name: "Atlas" })).toBeInTheDocument();
   });
 
   it("copies its source, with the drawn document as HTML beside it", async () => {
     const { actions } = draw(README);
-    fireEvent.click(screen.getByRole("button", { name: "Copy Markdown" }));
+    fireEvent.click(screen.getByRole("button", { name: "Markdown をコピー" }));
     await waitFor(() => expect(actions.writeClipboardRich).toHaveBeenCalled());
     const [content] = vi.mocked(actions.writeClipboardRich).mock.calls[0]!;
     expect(content.text).toBe(
@@ -285,7 +285,7 @@ describe("a Markdown block", () => {
     await waitFor(() => expect(actions.writeClipboard).toHaveBeenCalled());
     expect(actions.showContextMenu).toHaveBeenCalledWith(
       expect.objectContaining({
-        items: [{ id: "copy-source", label: "Copy Source" }],
+        items: [{ id: "copy-source", label: "ソースをコピー" }],
       }),
     );
   });

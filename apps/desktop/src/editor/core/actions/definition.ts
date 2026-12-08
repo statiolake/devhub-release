@@ -33,7 +33,7 @@ type Jumping = Extract<
 
 const WORDS: Readonly<Record<Jumping, string>> = {
   definition: "definition",
-  typeDefinition: "type definition",
+  typeDefinition: "型定義",
   implementation: "implementation",
 };
 
@@ -56,13 +56,13 @@ function go(ctx: ChangeContext, feature: Jumping, options: Options): void {
     pending,
     (after, locations) => {
       if (locations.length === 0) {
-        after.error(`E: ${pending.server}: no ${WORDS[feature]} found`);
+        after.error(`E: ${pending.server}: ${WORDS[feature]}が見つかりません`);
         return;
       }
       if (locations.length > 1 && options.list === true) {
         showLocationList(
           after,
-          `${WORDS[feature]}: ${String(locations.length)} locations`,
+          `${WORDS[feature]}: ${String(locations.length)} 箇所`,
           locations,
         );
         return;

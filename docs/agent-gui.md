@@ -1233,17 +1233,20 @@ every other — and on the left three pages, as tabs (`docs/orchestrator.md`,
    says it again; a task has one controlling Issue, and any other the data
    has is said once, as an anomaly. There is no button for the full view:
    the popover says all the page does, and a pane too small for it fills
-   with it. **Popovers are places in Back and
-   Forward**: Back closes one, or returns to the one it was reached from;
-   Forward opens it again; Escape, a click outside or the node again
-   close it as Back does (a popover reached from elsewhere is written
-   over with the bare diagram instead); its scroll comes back with the
-   entry. Everything in a popover wraps and scrolls, never cut. Done work
+   with it. **A popover is not a place in Back and
+   Forward** (statiolake/project-items#166): it is the pane's own, as a
+   lightbox is. Back with one open closes it and moves nothing else;
+   Back and Forward never open one — coming back to the Orchestrator
+   shows the diagram bare; and opening, moving or closing one (Escape, a
+   click outside, the node again, an answer sent) changes nothing in the
+   history, so one opened after Back cuts nothing off. The mouse's side
+   buttons are Back and Forward there too, not a click outside. Everything in a popover wraps and scrolls, never cut. Done work
    is not drawn. Its chips work
    as everywhere — the contact agent's pill, link chips (Issue, PR,
    `devhub:`), the Issue rows and the pull request rows, the links in the body; click or
-   Enter, and the right-click menu. Jumping to an agent leaves the
-   popover as its entry's (Back from the agent comes back to it).
+   Enter, and the right-click menu. Jumping to an agent is a
+   navigation of its own; Back from the agent comes back to the diagram,
+   without the popover.
 
    **A task's agent pill**, in a task's view and in the popover, is the
    way to it: open, a click (or Enter) jumps to it; stopped with a

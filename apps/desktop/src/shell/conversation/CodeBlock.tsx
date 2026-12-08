@@ -62,7 +62,7 @@ export const CodeBlock = memo(function CodeBlock({
         <HeaderName language={language} />
         <span className="conversation-code-actions">
           {actions}
-          <CopyButton text={code} label="Copy code" />
+          <CopyButton text={code} label="コードをコピー" />
         </span>
       </div>
       <pre data-highlighted={lines !== undefined || undefined}>

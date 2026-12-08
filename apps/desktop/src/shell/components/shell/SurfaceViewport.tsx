@@ -108,7 +108,7 @@ function TerminalSeam({
       <div
         className={`split-divider${dragging ? " is-dragging" : ""}`}
         role="separator"
-        aria-label="Resize the terminal"
+        aria-label="ターミナルのサイズを変更"
         aria-orientation={stacked ? "horizontal" : "vertical"}
         aria-valuemin={TERMINAL_MIN_SHARE * 100}
         aria-valuemax={TERMINAL_MAX_SHARE * 100}
@@ -220,7 +220,7 @@ function SplitDivider({
     <div
       className={`split-divider${dragging ? " is-dragging" : ""}`}
       role="separator"
-      aria-label="Resize the agent pane"
+      aria-label="エージェントペインのサイズを変更"
       aria-orientation="vertical"
       aria-valuemin={25}
       aria-valuemax={85}
@@ -265,12 +265,12 @@ export function Unavailable({
   readonly onClose: () => void;
 }) {
   if (!workspace) {
-    return <Failure summary="The selected context is no longer available." />;
+    return <Failure summary="選択していた項目はもう使えません。" />;
   }
   const state = workspace.state;
   const close = workspace.close;
   if (close.kind === "running") {
-    return <Waiting label="Closing the workspace…" />;
+    return <Waiting label="ワークスペースを閉じています…" />;
   }
   // Two facts, not one: a folder that has gone missing and a close that
   // stopped are independent, and either used to overwrite the other. The
@@ -286,8 +286,8 @@ export function Unavailable({
     <Failure
       summary={
         closeFailed
-          ? "This Workspace could not be closed."
-          : "This workspace is unavailable."
+          ? "このワークスペースを閉じられませんでした。"
+          : "このワークスペースは使用できません。"
       }
       detail={detail}
       /**
@@ -299,7 +299,7 @@ export function Unavailable({
        */
       actions={
         closeFailed
-          ? [{ label: "Close Workspace", primary: true, run: onClose }]
+          ? [{ label: "ワークスペースを閉じる", primary: true, run: onClose }]
           : state.kind === "unavailable"
             ? actions
             : undefined
@@ -376,7 +376,7 @@ export function SurfaceViewport({ snapshot }: SurfaceViewportProps) {
     workspace?.state.kind === "unavailable"
       ? ([
           {
-            label: "Retry",
+            label: "再試行",
             primary: true,
             run: () =>
               void dispatch({
@@ -385,7 +385,7 @@ export function SurfaceViewport({ snapshot }: SurfaceViewportProps) {
               }),
           },
           {
-            label: "Locate…",
+            label: "場所を探す…",
             run: () =>
               void chooseWorkspaceFolder().then((path) => {
                 if (path)
@@ -402,7 +402,7 @@ export function SurfaceViewport({ snapshot }: SurfaceViewportProps) {
             // the worktree rule entirely — so closing an unavailable worktree
             // from the Sidebar deleted the folder and closing the same
             // workspace from this pane did not.
-            label: "Close",
+            label: "閉じる",
             run: () => {
               closeWorkspace(workspace.id);
             },
@@ -419,7 +419,7 @@ export function SurfaceViewport({ snapshot }: SurfaceViewportProps) {
 
   if (snapshot.readiness !== "ready") {
     surfaceState = "loading";
-    body = <Waiting label="Connecting…" />;
+    body = <Waiting label="接続中…" />;
   } else if (layout.kind === "unavailable") {
     surfaceState = workspace?.state.kind ?? "unavailable";
     body = (
@@ -458,7 +458,7 @@ export function SurfaceViewport({ snapshot }: SurfaceViewportProps) {
     <>
       <section
         className="surface"
-        aria-label="Surface"
+        aria-label="表示領域"
         aria-busy={snapshot.readiness !== "ready" ? "true" : undefined}
         aria-live={announce ? "polite" : undefined}
         data-surface-key={editorKey}

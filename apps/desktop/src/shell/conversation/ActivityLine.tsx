@@ -79,7 +79,7 @@ export function ActivityLine({
       </span>
       <span className="conversation-activity-meta">
         {elapsed}
-        {tokens > 0 ? ` · ↓ ~${formatTokens(tokens)} tokens` : ""}
+        {tokens > 0 ? ` · ↓ ~${formatTokens(tokens)} トークン` : ""}
       </span>
     </div>
   );

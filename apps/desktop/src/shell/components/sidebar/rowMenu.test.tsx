@@ -157,12 +157,12 @@ describe("what a right-click on an Agent offers", () => {
 
   it("offers Rename, Mark as Unread, Restart, Continue in Terminal, Manage with Orchestrator and Stop on a running GUI Agent", () => {
     expect(labels(agentMenuItems(agent(), none, none, none))).toEqual([
-      "Rename…",
-      "Mark as Unread",
-      "Restart Session",
-      "Continue in Terminal",
-      "Manage with Orchestrator",
-      "Stop Agent",
+      "名前を変更…",
+      "未読にする",
+      "セッションを再起動",
+      "ターミナルで続ける",
+      "Orchestrator で管理",
+      "エージェントを停止",
     ]);
   });
 
@@ -218,8 +218,8 @@ describe("what a right-click on an Agent offers", () => {
       none,
       (each) => continued.push(each.id),
     );
-    expect(labels(items)).toContain("Continue in GUI");
-    expect(labels(items)).not.toContain("Continue in Terminal");
+    expect(labels(items)).toContain("GUI で続ける");
+    expect(labels(items)).not.toContain("ターミナルで続ける");
     items.find((item) => item.id === "continue")?.run();
     expect(continued).toEqual(["a-1"]);
   });
@@ -233,7 +233,7 @@ describe("what a right-click on an Agent offers", () => {
     ]) {
       expect(
         labels(agentMenuItems(agent(overrides as never), none, none, none)),
-      ).not.toContain("Continue in Terminal");
+      ).not.toContain("ターミナルで続ける");
     }
   });
 
@@ -248,7 +248,7 @@ describe("what a right-click on an Agent offers", () => {
       labels(
         agentMenuItems(agent({ unread: "idle" } as never), none, none, none),
       ),
-    ).not.toContain("Mark as Unread");
+    ).not.toContain("未読にする");
   });
 
   it("offers Restart Session on a terminal Claude or Codex Agent too", () => {
@@ -262,7 +262,7 @@ describe("what a right-click on an Agent offers", () => {
             none,
           ),
         ),
-      ).toContain("Restart Session");
+      ).toContain("セッションを再起動");
     }
   });
 
@@ -276,7 +276,7 @@ describe("what a right-click on an Agent offers", () => {
           none,
         ),
       ),
-    ).not.toContain("Restart Session");
+    ).not.toContain("セッションを再起動");
   });
 
   it("says Retry Stop after a stop failed, and nothing while stopping", () => {
@@ -288,7 +288,7 @@ describe("what a right-click on an Agent offers", () => {
       none,
       none,
     );
-    expect(labels(items)).toContain("Retry Stop");
+    expect(labels(items)).toContain("停止を再試行");
     items.find((item) => item.id === "stop")?.run();
     expect(dispatched).toEqual([{ type: "retry_stop_agent", agentId: "a-1" }]);
     expect(
@@ -300,7 +300,7 @@ describe("what a right-click on an Agent offers", () => {
           none,
         ),
       ),
-    ).not.toContain("Stop Agent");
+    ).not.toContain("エージェントを停止");
   });
 });
 
@@ -312,9 +312,9 @@ describe("Copy Link", () => {
       copied.push([link, markdown]),
     );
     expect(labels(items).slice(-3)).toEqual([
-      "Copy Link",
-      "Copy Markdown Link",
-      "Stop Agent",
+      "リンクをコピー",
+      "Markdown リンクをコピー",
+      "エージェントを停止",
     ]);
     items.find((item) => item.id === "copy-link")?.run();
     items.find((item) => item.id === "copy-markdown-link")?.run();
@@ -339,11 +339,11 @@ describe("Copy Link", () => {
       attachContainer: vi.fn(),
     });
     expect(labels(items)).toEqual([
-      "Manage with Orchestrator",
-      "Attach Container…",
-      "Copy Link",
-      "Copy Markdown Link",
-      "Close Workspace…",
+      "Orchestrator で管理",
+      "コンテナをアタッチ…",
+      "リンクをコピー",
+      "Markdown リンクをコピー",
+      "ワークスペースを閉じる…",
     ]);
     items.find((item) => item.id === "copy-markdown-link")?.run();
     expect(copied).toEqual([[`devhub:workspace/${local.id}`, true]]);
@@ -373,16 +373,16 @@ describe("what a right-click on a Workspace offers", () => {
   it("offers Manage with Orchestrator and the close on an ordinary Workspace, and says Worktree where closing deletes the folder", () => {
     const local = workspace();
     expect(labels(workspaceMenuItems(local, actions()))).toEqual([
-      "Manage with Orchestrator",
-      "Attach Container…",
-      "Close Workspace…",
+      "Orchestrator で管理",
+      "コンテナをアタッチ…",
+      "ワークスペースを閉じる…",
     ]);
     expect(
       labels(workspaceMenuItems(local, actions({ deletesWorktree: true }))),
     ).toEqual([
-      "Manage with Orchestrator",
-      "Attach Container…",
-      "Close Worktree…",
+      "Orchestrator で管理",
+      "コンテナをアタッチ…",
+      "ワークツリーを閉じる…",
     ]);
   });
 
@@ -452,14 +452,14 @@ describe("the menu is main's to draw", () => {
       });
       expect(showContextMenu).toHaveBeenCalledWith({
         items: [
-          { id: "rename", label: "Rename…" },
-          { id: "unread", label: "Mark as Unread" },
-          { id: "restart", label: "Restart Session" },
-          { id: "continue", label: "Continue in Terminal" },
-          { id: "manage", label: "Manage with Orchestrator" },
-          { id: "copy-link", label: "Copy Link" },
-          { id: "copy-markdown-link", label: "Copy Markdown Link" },
-          { id: "stop", label: "Stop Agent", separatorBefore: true },
+          { id: "rename", label: "名前を変更…" },
+          { id: "unread", label: "未読にする" },
+          { id: "restart", label: "セッションを再起動" },
+          { id: "continue", label: "ターミナルで続ける" },
+          { id: "manage", label: "Orchestrator で管理" },
+          { id: "copy-link", label: "リンクをコピー" },
+          { id: "copy-markdown-link", label: "Markdown リンクをコピー" },
+          { id: "stop", label: "エージェントを停止", separatorBefore: true },
         ],
         at: { x: 12, y: 34 },
       });
@@ -549,9 +549,9 @@ describe("the Orchestrator row's menu", () => {
       restart: (clean) => restarts.push(clean),
     });
     expect(items.map((item) => item.label)).toEqual([
-      "Show Editor",
-      "Restart the orchestrator",
-      "Clean-restart the orchestrator…",
+      "エディタを表示",
+      "Orchestrator を再起動",
+      "Orchestrator をクリーン再起動…",
     ]);
     expect(items[2]?.separated).toBe(true);
     items.find((item) => item.id === "restart-orchestrator")?.run();

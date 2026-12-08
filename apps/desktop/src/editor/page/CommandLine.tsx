@@ -264,11 +264,7 @@ export function CommandLine({
             spellCheck={false}
             autoComplete="off"
             aria-label={
-              kind === ":"
-                ? "Command"
-                : kind === "/"
-                  ? "Search forward"
-                  : "Search backward"
+              kind === ":" ? "コマンド" : kind === "/" ? "前方検索" : "後方検索"
             }
             onKeyDown={onKeyDown}
             onChange={onChange}
@@ -290,7 +286,7 @@ export function CommandLine({
           {state.current.awaitingRegister ? (
             <span
               className="devhub-editor-cmdline-register"
-              title="CTRL-R: a register's name"
+              title="CTRL-R: レジスタ名"
             >
               &quot;
             </span>

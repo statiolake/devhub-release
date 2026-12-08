@@ -237,14 +237,14 @@ interface Mode {
 const MODES: readonly Mode[] = [
 	{
 		id: "read-only",
-		label: "Read only",
+		label: "読み取り専用",
 		approvalPolicy: "on-request",
 		approvalsReviewer: "user",
 		sandboxPolicy: { type: "readOnly", networkAccess: false },
 	},
 	{
 		id: "auto",
-		label: "Auto",
+		label: "自動",
 		approvalPolicy: "on-request",
 		approvalsReviewer: "auto_review",
 		sandboxPolicy: {
@@ -257,7 +257,7 @@ const MODES: readonly Mode[] = [
 	},
 	{
 		id: "full-access",
-		label: "Full access",
+		label: "Full Access",
 		approvalPolicy: "never",
 		approvalsReviewer: "user",
 		sandboxPolicy: { type: "dangerFullAccess" },
@@ -502,7 +502,7 @@ export function resumeMark(thread: string): string {
  */
 export function openElsewhere(message: string): string {
 	return message.includes("already has an active writer")
-		? ". Another Codex process has this thread open: another Agent, `codex` in a terminal, or the Codex app. Close it there, then try again. (`codex resume` of a thread open elsewhere only shows it, read-only, and does not free it.)"
+		? "。別の Codex プロセスがこのスレッドを開いています（別のエージェント、ターミナルの `codex`、または Codex アプリ）。そちらで閉じてから再試行してください（他で開いているスレッドを `codex resume` しても読み取り専用で表示されるだけで、解放されません）。"
 		: "";
 }
 
@@ -1029,7 +1029,7 @@ export class CodexAdapter implements ProtocolAdapter {
 			console.warn(`[devhub] ${this.codexName}: ${broke}`);
 			this.notice(
 				"error",
-				`DevHub's account of the messages it wrote to ${this.codexName} broke: ${broke}`,
+				`${this.codexName} に書き込んだメッセージの DevHub 側の記録が壊れました: ${broke}`,
 				undefined,
 			);
 		}
@@ -1586,7 +1586,7 @@ export class CodexAdapter implements ProtocolAdapter {
 		) {
 			this.notice(
 				"error",
-				`${this.codexName} did not go on with that thread: ${message}${openElsewhere(message)}`,
+				`${this.codexName} はそのスレッドを続行しませんでした: ${message}${openElsewhere(message)}`,
 				raw,
 			);
 			return this.setState({ phase: "ready", turn: this.turnState() });
@@ -1598,7 +1598,7 @@ export class CodexAdapter implements ProtocolAdapter {
 			this.resuming = undefined;
 			this.notice(
 				"error",
-				`${this.codexName} did not go on with that thread: ${message}${openElsewhere(message)}`,
+				`${this.codexName} はそのスレッドを続行しませんでした: ${message}${openElsewhere(message)}`,
 				raw,
 			);
 			if (from !== undefined) {
@@ -1627,7 +1627,7 @@ export class CodexAdapter implements ProtocolAdapter {
 				// The account is read only to say "sign in" early; the thread will say it too.
 				this.notice(
 					"warning",
-					`${this.codexName} could not read its account: ${message}`,
+					`${this.codexName} はアカウントを読み取れませんでした: ${message}`,
 					raw,
 				);
 				return this.openThread();
@@ -1636,13 +1636,13 @@ export class CodexAdapter implements ProtocolAdapter {
 				this.publishSession();
 				return this.notice(
 					"warning",
-					`${this.codexName} could not list its models: ${message}. The model can't be changed here.`,
+					`${this.codexName} はモデルを一覧できませんでした: ${message}。ここではモデルを変更できません。`,
 					raw,
 				);
 			case "skills/list":
 				return this.notice(
 					"warning",
-					`${this.codexName} could not list its skills: ${message}. None are offered after $.`,
+					`${this.codexName} はスキルを一覧できませんでした: ${message}。$ の後に候補は出ません。`,
 					raw,
 				);
 			// Said in the MCP panel, where the request was made.
@@ -1658,7 +1658,7 @@ export class CodexAdapter implements ProtocolAdapter {
 				this.server.reverts.delete(rpcKey(id!));
 				this.notice(
 					"error",
-					`${this.codexName} did not take back the last turn: ${message}`,
+					`${this.codexName} は最後のターンを取り消しませんでした: ${message}`,
 					raw,
 				);
 				return this.setState({ phase: "ready", turn: this.turnState() });
@@ -1669,7 +1669,7 @@ export class CodexAdapter implements ProtocolAdapter {
 				this.publishTurn();
 				return this.notice(
 					"error",
-					`${this.codexName} did not start the turn: ${message}`,
+					`${this.codexName} はターンを開始しませんでした: ${message}`,
 					raw,
 				);
 			case "turn/steer":
@@ -1679,7 +1679,7 @@ export class CodexAdapter implements ProtocolAdapter {
 				this.publishTurn();
 				return this.notice(
 					"error",
-					`${this.codexName} did not take the message: ${message}`,
+					`${this.codexName} はメッセージを受け取りませんでした: ${message}`,
 					raw,
 				);
 			case "turn/interrupt": {
@@ -1688,8 +1688,8 @@ export class CodexAdapter implements ProtocolAdapter {
 				return this.notice(
 					"error",
 					thread === this.mainThread
-						? `${this.codexName} did not interrupt the turn: ${message}`
-						: `${this.codexName} did not stop the subagent: ${message}`,
+						? `${this.codexName} はターンを中断しませんでした: ${message}`
+						: `${this.codexName} はサブエージェントを停止しませんでした: ${message}`,
 					raw,
 				);
 			}
@@ -2596,7 +2596,7 @@ export class CodexAdapter implements ProtocolAdapter {
 			case "enteredReviewMode":
 				return this.notice(
 					"info",
-					`Review started: ${item.review}`,
+					`レビュー開始: ${item.review}`,
 					undefined,
 					parent,
 					id,
@@ -2604,7 +2604,7 @@ export class CodexAdapter implements ProtocolAdapter {
 			case "exitedReviewMode":
 				return this.notice(
 					"info",
-					`Review finished: ${item.review}`,
+					`レビュー完了: ${item.review}`,
 					undefined,
 					parent,
 					id,
@@ -3135,14 +3135,14 @@ export class CodexAdapter implements ProtocolAdapter {
 		const choices: (RequestChoice & { result: JsonValue })[] = [
 			{
 				id: "accept",
-				label: "Allow once",
+				label: "今回だけ許可",
 				tone: "allow",
 				takesText: false,
 				result: decide("accept"),
 			},
 			{
 				id: "acceptForSession",
-				label: "Allow for this session",
+				label: "このセッションで許可",
 				tone: "allow",
 				takesText: false,
 				result: decide("acceptForSession"),
@@ -3151,7 +3151,7 @@ export class CodexAdapter implements ProtocolAdapter {
 		if (request.execpolicyAmendment !== null) {
 			choices.push({
 				id: "execpolicy",
-				label: `Always allow \`${request.execpolicyAmendment.join(" ")}\``,
+				label: `\`${request.execpolicyAmendment.join(" ")}\` を常に許可`,
 				tone: "allow",
 				takesText: false,
 				result: decide({
@@ -3177,14 +3177,14 @@ export class CodexAdapter implements ProtocolAdapter {
 		choices.push(
 			{
 				id: "decline",
-				label: "Decline",
+				label: "拒否",
 				tone: "deny",
 				takesText: false,
 				result: decide("decline"),
 			},
 			{
 				id: "cancel",
-				label: "Decline and stop the turn",
+				label: "拒否してターンを停止",
 				tone: "deny",
 				takesText: false,
 				result: decide("cancel"),
@@ -3203,10 +3203,10 @@ export class CodexAdapter implements ProtocolAdapter {
 						tool: request.networkHost !== null ? "network" : request.kind,
 						title:
 							request.networkHost !== null
-								? `Network access to ${request.networkHost}`
+								? `${request.networkHost} へのネットワークアクセス`
 								: request.kind === "writeStdin"
-									? "Write to a running command"
-									: "Run a command",
+									? "実行中のコマンドに書き込む"
+									: "コマンドを実行",
 						input: params as JsonValue,
 						reason: request.reason ?? undefined,
 					};
@@ -3242,28 +3242,28 @@ export class CodexAdapter implements ProtocolAdapter {
 			[
 				{
 					id: "accept",
-					label: "Allow once",
+					label: "今回だけ許可",
 					tone: "allow",
 					takesText: false,
 					result: decide("accept"),
 				},
 				{
 					id: "acceptForSession",
-					label: "Allow for this session",
+					label: "このセッションで許可",
 					tone: "allow",
 					takesText: false,
 					result: decide("acceptForSession"),
 				},
 				{
 					id: "decline",
-					label: "Decline",
+					label: "拒否",
 					tone: "deny",
 					takesText: false,
 					result: decide("decline"),
 				},
 				{
 					id: "cancel",
-					label: "Decline and stop the turn",
+					label: "拒否してターンを停止",
 					tone: "deny",
 					takesText: false,
 					result: decide("cancel"),
@@ -3293,21 +3293,21 @@ export class CodexAdapter implements ProtocolAdapter {
 			{
 				kind: "tool",
 				tool: "permissions",
-				title: "Grant more permissions",
+				title: "追加の権限を許可",
 				input: { cwd: request.cwd, ...granted },
 				reason: request.reason ?? undefined,
 			},
 			[
 				{
 					id: "turn",
-					label: "Allow for this turn",
+					label: "このターンで許可",
 					tone: "allow",
 					takesText: false,
 					result: grant("turn", granted),
 				},
 				{
 					id: "session",
-					label: "Allow for this session",
+					label: "このセッションで許可",
 					tone: "allow",
 					takesText: false,
 					result: grant("session", granted),
@@ -3315,7 +3315,7 @@ export class CodexAdapter implements ProtocolAdapter {
 				// Granting nothing is how a permission request is declined.
 				{
 					id: "decline",
-					label: "Decline",
+					label: "拒否",
 					tone: "deny",
 					takesText: false,
 					result: grant("turn", {}),
@@ -3635,7 +3635,7 @@ export class CodexAdapter implements ProtocolAdapter {
 			const error = errorNotification(this.reader, params);
 			this.notice(
 				error.willRetry ? "warning" : "error",
-				error.willRetry ? `${error.message} (retrying)` : error.message,
+				error.willRetry ? `${error.message}（再試行中）` : error.message,
 				params as JsonValue,
 				this.parentOf(error.threadId) ?? null,
 			);
@@ -3662,7 +3662,7 @@ export class CodexAdapter implements ProtocolAdapter {
 			if (threadId === this.mainThread) {
 				this.notice(
 					"warning",
-					`${this.codexName} closed this conversation's thread.`,
+					`${this.codexName} がこの会話のスレッドを閉じました。`,
 					params as JsonValue,
 				);
 			}
@@ -3788,7 +3788,7 @@ export class CodexAdapter implements ProtocolAdapter {
 			}
 			this.notice(
 				"info",
-				`${reroute.fromModel} was rerouted to ${reroute.toModel} (${reroute.reason})`,
+				`${reroute.fromModel} は ${reroute.toModel} に切り替わりました（${reroute.reason}）`,
 				params as JsonValue,
 				this.parentOf(reroute.threadId) ?? null,
 			);

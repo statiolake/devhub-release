@@ -36,7 +36,7 @@ export function ChordHelpSheet({ rows, onDismiss }: ChordHelpSheetProps) {
         className="mac-sheet chord-help"
         role="dialog"
         aria-modal="true"
-        aria-label="Keyboard shortcuts"
+        aria-label="キーボードショートカット"
         tabIndex={-1}
         onKeyDown={(event) => {
           if (event.key === "Escape" || event.key === "Enter") {
@@ -45,10 +45,10 @@ export function ChordHelpSheet({ rows, onDismiss }: ChordHelpSheetProps) {
           }
         }}
       >
-        <h1 className="chord-help-title">Keyboard shortcuts</h1>
+        <h1 className="chord-help-title">キーボードショートカット</h1>
         <p className="chord-help-note">
-          Every DevHub command is two strokes: the prefix, then one key. A key
-          that completes nothing cancels the chord and reaches nothing.
+          DevHub のコマンドはすべて 2 打鍵: プレフィックスの後に 1
+          キー。何にも対応しないキーはコードをキャンセルし、どこにも届きません。
         </p>
         <ul className="chord-help-rows">
           {rows.map((row) => (
@@ -69,7 +69,7 @@ export function ChordHelpSheet({ rows, onDismiss }: ChordHelpSheetProps) {
         </ul>
         <div className="picker-footer chord-help-footer">
           <button type="button" className="mac-button" onClick={onDismiss}>
-            Done
+            完了
           </button>
         </div>
       </div>

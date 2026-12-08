@@ -223,17 +223,17 @@ describe("the shutdown's plan", () => {
 	it("stops the work, writes the state after the effects, then lets go of the runtimes", () => {
 		const plan = controller({}).shutdownPlan();
 		expect(plan.stopping.map((step: { name: string }) => step.name)).toEqual([
-			"stop the work",
-			"write the clean-quit flag",
-			"write the Editor pages' changes",
-			"write the token usage",
-			"let the effects under way end",
-			"write the state",
+			"作業の停止",
+			"正常終了フラグの書き込み",
+			"エディタのページの変更の書き込み",
+			"トークン使用量の書き込み",
+			"実行中の処理の完了待ち",
+			"状態の書き込み",
 		]);
 		expect(plan.stopped.map((step: { name: string }) => step.name)).toEqual([
-			"detach the terminals",
-			"stop following the conversations",
-			"end the extension hosts",
+			"ターミナルの切り離し",
+			"会話の追跡の停止",
+			"拡張機能ホストの終了",
 		]);
 	});
 
@@ -241,7 +241,7 @@ describe("the shutdown's plan", () => {
 		const request = vi.fn(async () => undefined);
 		const plan = controller({ persistSaves: { request } }).shutdownPlan();
 		const write = plan.stopping.find(
-			(step: { name: string }) => step.name === "write the state",
+			(step: { name: string }) => step.name === "状態の書き込み",
 		);
 		await write.run();
 		expect(request).toHaveBeenCalledTimes(1);

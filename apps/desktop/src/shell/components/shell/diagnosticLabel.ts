@@ -14,29 +14,29 @@ import type {
 export function closeDiagnosticLabel(diagnostic: CloseDiagnosticWire): string {
   switch (diagnostic) {
     case "root_missing":
-      return "The workspace folder is missing.";
+      return "ワークスペースのフォルダが見つかりません。";
     case "root_inaccessible":
-      return "The workspace folder cannot be read.";
+      return "ワークスペースのフォルダを読み取れません。";
     case "close_agents_unknown":
-      return "DevHub could not confirm the agents had stopped.";
+      return "エージェントの停止を確認できませんでした。";
     case "close_terminal_unknown":
-      return "DevHub could not confirm the terminal had closed.";
+      return "ターミナルが閉じたことを確認できませんでした。";
     case "close_editor_unknown":
-      return "DevHub could not check the editor for unsaved changes.";
+      return "エディタの未保存の変更を確認できませんでした。";
     case "close_editor_starting":
-      return "The editor had not finished starting, so DevHub could not check it for unsaved changes.";
+      return "エディタの起動が終わっていないため、未保存の変更を確認できませんでした。";
     case "close_editor_unresponsive":
-      return "The editor did not answer the request to close.";
+      return "エディタが終了要求に応答しませんでした。";
     case "close_editor_vetoed":
-      return "The editor has unsaved changes. Save or discard them, then close the workspace again.";
+      return "エディタに未保存の変更があります。保存または破棄してから、もう一度ワークスペースを閉じてください。";
     case "cleanup_failed":
-      return "A cleanup step did not finish.";
+      return "後片付けの処理が完了しませんでした。";
     case "runtime_unavailable":
-      return "A runtime DevHub needs is unavailable.";
+      return "DevHub に必要なランタイムが使用できません。";
     case "editor_restart_exhausted":
-      return "The editor for this workspace kept stopping, so DevHub stopped restarting it.";
+      return "このワークスペースのエディタが停止を繰り返したため、再起動を中止しました。";
     case "editor_unavailable":
-      return "The editor for this workspace could not be started.";
+      return "このワークスペースのエディタを起動できませんでした。";
   }
 }
 
@@ -44,17 +44,17 @@ export function closeDiagnosticLabel(diagnostic: CloseDiagnosticWire): string {
 function closeStepLabel(step: CloseStepWire): string {
   switch (step) {
     case "editor":
-      return "asking the editor to close";
+      return "エディタに終了を依頼する途中";
     case "agents":
-      return "stopping the agents";
+      return "エージェントを停止する途中";
     case "terminal":
-      return "closing the terminal";
+      return "ターミナルを閉じる途中";
     case "view":
-      return "closing the editor window";
+      return "エディタのウィンドウを閉じる途中";
     case "worktree":
-      return "removing the worktree folder";
+      return "ワークツリーのフォルダを削除する途中";
     case "state":
-      return "saving DevHub's state";
+      return "DevHub の状態を保存する途中";
   }
 }
 
@@ -79,9 +79,7 @@ export function closeFailureLabel(
   detail?: string,
 ): string {
   const said = detail?.trim();
-  return `Closing stopped while ${closeStepLabel(step)}. ${closeDiagnosticLabel(diagnostic)}${
-    said === undefined || said.length === 0 ? "" : ` ${said}`
-  }`;
+  return `${closeStepLabel(step)}で閉じる処理が止まりました。${closeDiagnosticLabel(diagnostic)}${said === undefined || said.length === 0 ? "" : ` ${said}`}`;
 }
 
 /**
@@ -92,31 +90,31 @@ export function closeFailureLabel(
 export function agentFailureTitle(code: AgentFailureWire): string {
   switch (code) {
     case "agent_runtime_unavailable":
-      return "Agent runtime unreachable";
+      return "エージェントのランタイムに接続できない";
     case "tmux_command_failed":
-      return "Agent runtime refused";
+      return "エージェントのランタイムが拒否";
     case "tmux_command_timed_out":
-      return "Agent runtime not answering";
+      return "エージェントのランタイムが応答しない";
     case "tmux_session_conflict":
-      return "Session conflict";
+      return "セッションの競合";
     case "agent_profile_unavailable":
-      return "Profile unavailable";
+      return "プロファイルを使用できない";
     case "workspace_unavailable":
-      return "Workspace unavailable";
+      return "ワークスペースを使用できない";
     case "conversation_host_lost":
-      return "Conversation unreachable";
+      return "会話に接続できない";
     case "conversation_protocol_mismatch":
-      return "Protocol mismatch";
+      return "プロトコルの不一致";
     case "conversation_not_signed_in":
-      return "Authentication failed";
+      return "認証に失敗";
     case "conversation_refused":
-      return "CLI refused to start";
+      return "CLI が起動を拒否";
     case "conversation_failed":
-      return "Conversation stopped";
+      return "会話が停止";
     case "conversation_release_failed":
-      return "Idle CLI still running";
+      return "待機中の CLI が動作中";
     case "machine_sign_in":
-      return "Sign-in required";
+      return "サインインが必要";
   }
 }
 
@@ -124,31 +122,31 @@ export function agentFailureTitle(code: AgentFailureWire): string {
 export function agentFailureSummary(code: AgentFailureWire): string {
   switch (code) {
     case "agent_runtime_unavailable":
-      return "The Agent runtime could not be reached.";
+      return "エージェントのランタイムに接続できませんでした。";
     case "tmux_command_failed":
-      return "The Agent runtime refused the request.";
+      return "エージェントのランタイムが要求を拒否しました。";
     case "tmux_command_timed_out":
-      return "The Agent runtime did not answer in time.";
+      return "エージェントのランタイムが時間内に応答しませんでした。";
     case "tmux_session_conflict":
-      return "The session this Agent needs is not the one that is there.";
+      return "このエージェントが必要とするセッションと、実際にあるセッションが一致しません。";
     case "agent_profile_unavailable":
-      return "This Agent's profile cannot be used.";
+      return "このエージェントのプロファイルは使用できません。";
     case "workspace_unavailable":
-      return "The workspace this Agent belongs to is unavailable.";
+      return "このエージェントが属するワークスペースは使用できません。";
     case "conversation_host_lost":
-      return "DevHub cannot read this Agent's conversation right now.";
+      return "いまはこのエージェントの会話を読み取れません。";
     case "conversation_protocol_mismatch":
-      return "This Agent said something DevHub cannot read, so the conversation has stopped taking input.";
+      return "このエージェントの出力を DevHub が読み取れなかったため、会話は入力を受け付けなくなりました。";
     case "conversation_not_signed_in":
-      return "This Agent's CLI is signed out, or its sign-in was refused.";
+      return "このエージェントの CLI はサインアウトしているか、サインインが拒否されました。";
     case "conversation_refused":
-      return "This Agent's CLI refused to start.";
+      return "このエージェントの CLI が起動を拒否しました。";
     case "conversation_failed":
-      return "DevHub stopped following this Agent's conversation.";
+      return "このエージェントの会話の追跡を停止しました。";
     case "conversation_release_failed":
-      return "DevHub could not stop this Agent's idle CLI, or something it started, to free their memory.";
+      return "メモリを解放するために、このエージェントの待機中の CLI（またはそれが起動したもの）を停止しようとしましたが、できませんでした。";
     case "machine_sign_in":
-      return "This Agent's machine is reached through Tailscale SSH, which asks you to sign in before DevHub can connect.";
+      return "このエージェントのマシンには Tailscale SSH 経由で接続するため、接続前にサインインが必要です。";
   }
 }
 

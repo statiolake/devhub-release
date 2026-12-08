@@ -1805,8 +1805,14 @@ export function hydrateModel(
     );
     workspace.setManaged(record.managed === true);
     // A record from before the fact was kept for every Workspace has none:
-    // what was not managed was the person's.
-    workspace.setPinned(record.pinned ?? record.managed !== true);
+    // what was not managed was the person's. A managed Agent in it is the
+    // orchestrator's trace too (`managed` is inferred from it below), so
+    // such a Workspace holds the orchestrator's reference only.
+    workspace.setPinned(
+      record.pinned ??
+        (record.managed !== true &&
+          !record.agents.some((agent) => agent.managed === true)),
+    );
     if (record.container !== undefined) {
       const container = record.container;
       workspace.setContainer(

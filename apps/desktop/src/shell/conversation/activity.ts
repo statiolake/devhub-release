@@ -58,24 +58,24 @@ export function estimateTokens(transcript: Transcript): number {
 export function activityLabel(activity: Activity): string {
   switch (activity.phase) {
     case "thinking":
-      return "Thinking…";
+      return "思考中…";
     case "responding":
-      return "Responding…";
+      return "応答中…";
     case "tool":
-      return `Running ${activity.tool}…`;
+      return `${activity.tool} を実行中…`;
     case "permission":
-      return "Waiting for permission";
+      return "許可待ち";
     case "compacting":
-      return "Compacting…";
+      return "Compact 中…";
   }
 }
 
-/** `45s`, `2m 05s`. */
+/** `45 秒`, `2 分 05 秒`. */
 export function formatElapsed(ms: number): string {
   const seconds = Math.max(0, Math.floor(ms / 1000));
-  if (seconds < 60) return `${seconds}s`;
+  if (seconds < 60) return `${seconds} 秒`;
   const minutes = Math.floor(seconds / 60);
-  return `${minutes}m ${String(seconds % 60).padStart(2, "0")}s`;
+  return `${minutes} 分 ${String(seconds % 60).padStart(2, "0")} 秒`;
 }
 
 /** `850`, `1.2k`. */

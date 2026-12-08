@@ -16,7 +16,5 @@ export const whichwrap = defineOption<string>({
   default: "b,s",
   scope: "global",
   validate: (value) =>
-    FLAGS.test(value)
-      ? undefined
-      : `E474: Invalid argument: whichwrap=${value}`,
+    FLAGS.test(value) ? undefined : `E474: 無効な引数です: whichwrap=${value}`,
 });

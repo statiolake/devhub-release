@@ -44,8 +44,8 @@ import { needsSpace } from "../../model/spokenText";
 import { failureWords, UserFacingFailure } from "../failure";
 import { displayKeys } from "../../model/keyNotation";
 
-export const MICROPHONE_DENIED_TITLE = "Microphone access is denied.";
-export const VOICE_FAILED_TITLE = "Voice input failed.";
+export const MICROPHONE_DENIED_TITLE = "マイクへのアクセスが拒否されています。";
+export const VOICE_FAILED_TITLE = "音声入力に失敗しました。";
 
 /**
  * A dictation failure as the person should read it.
@@ -71,15 +71,13 @@ export function dictationFailure(
       MICROPHONE_DENIED_TITLE,
       stage === "permission"
         ? message
-        : `The microphone could not be opened: ${message}. Allow DevHub in System Settings → Privacy & Security → Microphone, then try again.`,
+        : `マイクを開けませんでした: ${message}。システム設定 → プライバシーとセキュリティ → マイク で DevHub を許可してから再試行してください。`,
       ["open_microphone_settings"],
     );
   }
   return new UserFacingFailure(
     VOICE_FAILED_TITLE,
-    stage === "open"
-      ? `The microphone could not be opened: ${message}`
-      : message,
+    stage === "open" ? `マイクを開けませんでした: ${message}` : message,
     [],
   );
 }
@@ -299,9 +297,9 @@ export function nextLanguage(language: VoiceLanguage): VoiceLanguage {
 }
 
 export const LANGUAGE_LABELS: Readonly<Record<VoiceLanguage, string>> = {
-  auto: "Auto",
+  auto: "自動",
   ja: "日本語",
-  en: "English",
+  en: "英語",
 };
 
 const LANGUAGE_KEY = "devhub.dictation.language";
@@ -331,7 +329,7 @@ export function saveLanguage(
   }
 }
 
-export const DICTATION_UNAVAILABLE_TITLE = "Dictation is not available.";
+export const DICTATION_UNAVAILABLE_TITLE = "音声入力は使えません。";
 
 /** Pressing the microphone where there is no recogniser: why, said aloud. */
 export function dictationUnavailable(reason: string): UserFacingFailure {

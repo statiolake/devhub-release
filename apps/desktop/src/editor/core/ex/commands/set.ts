@@ -104,7 +104,7 @@ function combine(
 
 function number(text: string, arg: string): number {
   if (!/^[+-]?\d+$/u.test(text))
-    throw new Failure(`E521: Number required after =: ${arg}`);
+    throw new Failure(`E521: = の後には数字が必要です: ${arg}`);
   return Number(text);
 }
 
@@ -116,7 +116,7 @@ function one(
   listed: TableRow[],
 ): boolean {
   const parsed = SYNTAX.exec(arg)?.groups;
-  if (!parsed) throw new Failure(`E518: Unknown option: ${arg}`);
+  if (!parsed) throw new Failure(`E518: 未知のオプションです: ${arg}`);
   const { name, op = "", value: text } = parsed;
   if (name === "all" && (op === "" || op.startsWith("&")) && text === "") {
     if (op === "") {
@@ -135,8 +135,8 @@ function one(
     info = ctx.options.find(name.slice(3));
     prefix = "inv";
   }
-  if (!info) throw new Failure(`E518: Unknown option: ${name}`);
-  const invalid = new Failure(`E474: Invalid argument: ${arg}`);
+  if (!info) throw new Failure(`E518: 未知のオプションです: ${name}`);
+  const invalid = new Failure(`E474: 無効な引数です: ${arg}`);
   const now = ctx.options.get(info.name);
   if (prefix !== "") {
     if (info.type !== "boolean" || op !== "" || text !== "") throw invalid;
@@ -182,7 +182,7 @@ function lines(
   const rows = sorted.map(
     (info) => `  ${show(info, ctx.options.get(info.name))}`,
   );
-  shown.push(["--- Options ---", ...rows].join("\n"));
+  shown.push(["--- オプション ---", ...rows].join("\n"));
   for (const info of sorted) {
     const value = ctx.options.get(info.name);
     listed.push({
@@ -238,8 +238,8 @@ export const set = defineEx({
     if (listing) {
       ctx.table(
         {
-          title: "Options",
-          columns: [{ label: "Option" }, { label: "Value" }, { label: "" }],
+          title: "オプション",
+          columns: [{ label: "オプション" }, { label: "値" }, { label: "" }],
           rows: listed,
         },
         shown.join("  "),

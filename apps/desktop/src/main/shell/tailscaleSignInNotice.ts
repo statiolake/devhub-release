@@ -67,29 +67,29 @@ export function tailscaleSignInCondition(
 			const elsewhere =
 				signIn.url === undefined || isTailscaleHost(signIn.url)
 					? ""
-					: ` The sign-in page is on ${host ?? ""}, which is not ` +
-						`tailscale.com: open it only if that is your own control server.`;
+					: `サインインページは tailscale.com ではなく ${host ?? ""} にあります: ` +
+						`自分のコントロールサーバーである場合だけ開いてください。`;
 			return {
 				source,
 				summary:
 					(signIn.withinSeconds === undefined
-						? `Waiting for Tailscale sign-in: ${signIn.host} asks you to sign ` +
-							`in again before DevHub can connect.`
-						: `Waiting for Tailscale sign-in: ${signIn.host} checks DevHub's ` +
-							`connection a second time. Approve within ` +
-							`${String(signIn.withinSeconds)} seconds: ssh waits no longer.`) +
+						? `Tailscale のサインイン待ち: DevHub が接続する前に、${signIn.host} が` +
+							`再サインインを求めています。`
+						: `Tailscale のサインイン待ち: ${signIn.host} が DevHub の接続を` +
+							`もう一度確認しています。${String(signIn.withinSeconds)} 秒以内に` +
+							`承認してください: それを過ぎると ssh は待ちません。`) +
 					elsewhere,
 				// Tailscale's own words, URL and all — and when no URL could be
 				// read from them, the words are all there is to go on.
 				detail:
 					signIn.url === undefined
-						? `DevHub could not find a sign-in link in what Tailscale said:\n${withoutLinks(signIn.said, { bare: false })}`
+						? `Tailscale の出力にサインインのリンクが見つかりませんでした:\n${withoutLinks(signIn.said, { bare: false })}`
 						: signIn.said,
 				actions: [
 					...(signIn.url === undefined
 						? []
-						: [{ action: "open", label: `Open ${to ?? ""}` }]),
-					{ action: "cancel", label: "Cancel" },
+						: [{ action: "open", label: `${to ?? ""} を開く` }]),
+					{ action: "cancel", label: "キャンセル" },
 				],
 				stays: true,
 			};
@@ -98,10 +98,10 @@ export function tailscaleSignInCondition(
 			return {
 				source,
 				summary:
-					`DevHub stopped connecting to ${signIn.host}: the Tailscale ` +
-					`sign-in did not finish.`,
+					`${signIn.host} への接続を中止しました: Tailscale の ` +
+					`サインインが完了しませんでした。`,
 				detail: signIn.reason,
-				actions: [{ action: "retry", label: "Sign In Again" }],
+				actions: [{ action: "retry", label: "再サインイン" }],
 				stays: true,
 			};
 	}

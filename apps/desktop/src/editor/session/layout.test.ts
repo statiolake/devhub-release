@@ -176,7 +176,7 @@ describe("session layout: exchange, rotate, move, resize", () => {
     expect(shape(rotate(three, 1, false, 1) as LayoutNode)).toBe("col(2 3 1)");
     expect(shape(rotate(three, 1, true, 4) as LayoutNode)).toBe("col(3 1 2)");
     expect(rotate(splitWindow(three, 2, 4, "right"), 1, true, 1)).toEqual({
-      error: "E443: Cannot rotate when another window is split",
+      error: "E443: 他のウィンドウが分割されているときには順回できません",
     });
   });
 

@@ -432,12 +432,12 @@ describe("the samples", () => {
     const far = vim("|a\nb").keys(":-5<CR>");
     far.is("|a\nb");
     expect(far.engine.message).toEqual({
-      text: "E16: Invalid range",
+      text: "E16: 無効な範囲です",
       error: true,
     });
     const unknown = vim("|a").keys(":frob<CR>");
     expect(unknown.engine.message).toEqual({
-      text: "E492: Not an editor command: frob",
+      text: "E492: エディタのコマンドではありません: frob",
       error: true,
     });
     expect(unknown.engine.lastFailed).toBe(true);

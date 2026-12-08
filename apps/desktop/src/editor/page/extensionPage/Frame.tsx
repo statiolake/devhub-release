@@ -152,7 +152,7 @@ export function FrameView({
           data-kind="failed"
           role="alert"
         >
-          A file of this frame could not be read: {said}
+          このフレームのファイルを読み取れませんでした: {said}
         </div>
       )}
       {thrown.length === 0 ? null : (
@@ -164,14 +164,14 @@ export function FrameView({
           <ol>
             {thrown.map((one) => (
               <li key={one.text}>
-                This frame's script failed and did not handle it
-                {one.times === 1 ? "" : ` (${String(one.times)} times)`}:{" "}
+                このフレームのスクリプトが失敗し、処理されませんでした
+                {one.times === 1 ? "" : ` (${String(one.times)} 回)`}:{" "}
                 {one.text}
               </li>
             ))}
           </ol>
           <button type="button" onClick={() => setThrown([])}>
-            Dismiss
+            閉じる
           </button>
         </div>
       )}

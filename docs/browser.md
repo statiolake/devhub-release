@@ -659,15 +659,39 @@ CDP client that turns no emulation on of its own.
 While an Agent drives the tab in front, **a cursor of its own** shows where
 it looks and acts (`main/browser/agentCursor.ts`):
 
-- it glides to each target — a press, a field it types into, a hover, a
-  select, a scroll, the element of a ref it names — over 240 ms
-  (`--ease-standard`, a change of place in `docs/motion.md`);
+- it glides from where it was to each target — a press, a field it types
+  into, a hover, a select, a scroll, the element of a ref it names — over
+  120 ms plus a quarter of a millisecond per pixel, at most 300 ms
+  (`glideMs`; `--ease-standard`, a change of place in `docs/motion.md`);
+  a move of under 8 px, and its first appearance, are at once;
 - a press is a ripple; typing is a small "typing" caret on the cursor;
 - the element pressed or typed into gets a soft outline (a ring, no side
   bar) with its role and name as a small label, for a second;
 - a read — a snapshot, a screenshot — is a brief frame round the page.
 
-With reduced motion the glide is a jump and the ripple and frame are still.
+**The cursor gets there first, then the act.** Each input of an Agent's —
+a mouse move, press, release or wheel (`Input.dispatchMouseEvent`), a key
+or typed text — is held at the tab's one attachment (`DebuggerMux`) until
+the cursor has arrived where it acts: the person sees it go to the button,
+then the press land there with its ripple, not a press and a cursor
+catching up. One mechanism for every road (a CLI verb, a script, a CDP
+client) and every pointer act (`click`, `hover`, `drag` — each end of it —,
+a wheel, a checkbox of `fill-form`); a key or typed text waits for the
+cursor to reach the field it types into, on its way since the field was
+focused. The verb still answers once its act
+is done, so a click across the page takes up to 300 ms longer, and a click
+where the cursor already is no longer at all. It waits only while the
+cursor is on the person's screen: a tab not in front, a browser not shown,
+the cursor's window not yet put up (DevHub in the background, **Never in
+the person's way**) wait for nothing. Switched off while the cursor glides,
+the act is refused at once and never reaches the page; the person taking
+over or moving over the page hides the cursor, which ends the wait there,
+and what follows is as for any take-over (the CLI's verb in flight runs
+on; the CDP road holds its next command).
+
+With reduced motion the glide is a jump — the act waits for nothing — and
+the ripple and frame are still. Which it is, is the overlay's own
+`prefers-reduced-motion`, read at each move.
 
 **Drawn by DevHub, never in the page, never in the way.** The cursor is a
 transparent window of DevHub's own over the tab, which ignores the mouse

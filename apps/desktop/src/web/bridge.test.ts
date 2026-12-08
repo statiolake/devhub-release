@@ -152,11 +152,11 @@ describe("the phone's bridge", () => {
       ["dispatch", { type: "open_workspace_picker" }],
     ]);
     expect(desktop).toEqual([
-      "That is open in DevHub on the desktop.",
-      "Closing the Workspace in DevHub on the desktop: if it has work to lose, DevHub asks there.",
-      "The Agent goes on in a terminal in DevHub on the desktop.",
-      "The container is chosen in DevHub on the desktop.",
-      "The Workspace picker is open in DevHub on the desktop.",
+      "デスクトップの DevHub で開きました。",
+      "デスクトップの DevHub でワークスペースを閉じます: 失われる作業があれば、そちらで確認します。",
+      "エージェントはデスクトップの DevHub のターミナルで続行します。",
+      "コンテナはデスクトップの DevHub で選びます。",
+      "デスクトップの DevHub でワークスペースピッカーを開きました。",
     ]);
   });
 
@@ -177,8 +177,8 @@ describe("the phone's bridge", () => {
       "openLinkedFile",
     ]);
     expect(yes.desktop).toEqual([
-      "/w/a.ts:3-9 is open in the Editor on the desktop.",
-      "/w/b.ts is open in the Editor on the desktop.",
+      "/w/a.ts:3-9 をデスクトップのエディタで開きました。",
+      "/w/b.ts をデスクトップのエディタで開きました。",
     ]);
     const no = fixture({ openOnDesktop: false });
     await no.bridge.openOrchestratorFile("/w/c.ts");
@@ -240,9 +240,9 @@ describe("the phone's bridge", () => {
     const { bridge } = fixture();
     await expect(
       bridge.terminal.attach("A1", {} as never, () => undefined),
-    ).rejects.toThrow(/not available on the phone/);
+    ).rejects.toThrow(/スマートフォンでは使えません/);
     await expect(bridge.voice.begin({} as never)).rejects.toThrow(
-      /not available on the phone/,
+      /スマートフォンでは使えません/,
     );
   });
 

@@ -365,7 +365,7 @@ describe("an Agent whose machine does not answer as it ends", () => {
 
 		vanish();
 		await expect(adapter.reconcile("local")).rejects.toThrow(
-			/did not answer in time/,
+			/時間内に応答しませんでした/,
 		);
 		expect(removals).toEqual([]);
 		expect(reports).toEqual([]);
@@ -387,7 +387,7 @@ describe("an Agent whose machine does not answer as it ends", () => {
 		vanish();
 		for (let round = 0; round < 3; round += 1) {
 			await expect(adapter.reconcile("local")).rejects.toThrow(
-				/did not answer in time/,
+				/時間内に応答しませんでした/,
 			);
 			expect(removals).toEqual([]);
 			expect(reports).toEqual([]);
@@ -413,7 +413,7 @@ describe("an Agent whose machine waits on its sign-in as it ends", () => {
 		vanish();
 		for (let round = 0; round < 2; round += 1) {
 			await expect(adapter.reconcile("local")).rejects.toThrow(
-				/Tailscale sign-in did not finish/,
+				/Tailscale のサインインが完了しませんでした/,
 			);
 			expect(removals).toEqual([]);
 			expect(reports).toEqual([]);
@@ -558,14 +558,14 @@ describe("a GUI Agent whose machine the round cannot list", () => {
 		await settle();
 		for (let round = 0; round < 2; round += 1) {
 			await expect(adapter.reconcile("local")).rejects.toThrow(
-				/Tailscale sign-in did not finish/u,
+				/Tailscale のサインインが完了しませんでした/u,
 			);
 			await settle();
 		}
 		const failure = conversation?.facts().observation.failure;
 		expect(failure?.code).toBe("conversation_host_lost");
 		expect(failure?.detail).toContain(
-			"its Tailscale sign-in did not finish (the person cancelled it)",
+			"Tailscale のサインインが完了しませんでした（the person cancelled it）",
 		);
 	});
 });

@@ -128,7 +128,7 @@ async function draw(source: string, theme: DiagramTheme): Promise<SvgResult> {
   if (source.length > MAX_MERMAID_SOURCE) {
     return {
       ok: false,
-      error: `The diagram is too large to draw (${source.length} characters).`,
+      error: `図が大きすぎて描画できません（${source.length} 文字）。`,
     };
   }
   const mermaid = await loadMermaid();

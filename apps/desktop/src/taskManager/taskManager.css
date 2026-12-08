@@ -45,7 +45,7 @@ select {
 .tm-window {
   --tm-row: 24px;
   --tm-indent: 16px;
-  --tm-columns: minmax(0, 1fr) 128px 68px 56px 44px;
+  --tm-columns: minmax(0, 1fr) 128px 68px 56px 64px;
   display: flex;
   flex-direction: column;
   height: 100%;

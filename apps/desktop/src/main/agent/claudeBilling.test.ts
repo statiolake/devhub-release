@@ -704,7 +704,9 @@ describe("no API key registered: the SDK backend is never chosen", () => {
 		expect(h.billing.choice()).toBe("subscription");
 		expect(h.billing.exhausted()).toBe(false);
 		expect(h.notices).toHaveLength(1);
-		expect(h.notices[0]).toContain("No Claude API key is registered");
+		expect(h.notices[0]).toContain(
+			"Claude の API キーが登録されていない（$DEVHUB_TEST_API_KEY）ため、Claude エージェントはサブスクリプションのままです: リセットを待つか、Extra usage がオンならそれで続行します。 追加するには: pbpaste | devhub --tell secrets set anthropic-api-key",
+		);
 		expect(h.notices[0]).toContain(
 			"pbpaste | devhub --tell secrets set anthropic-api-key",
 		);
@@ -738,7 +740,9 @@ describe("no API key registered: the SDK backend is never chosen", () => {
 		expect(() => h.billing.answer("a1", "api")).toThrow(/no Claude API key/);
 		expect(h.events).toEqual([]);
 		expect(h.notices).toHaveLength(1);
-		expect(h.notices[0]).toContain("No Claude API key is registered");
+		expect(h.notices[0]).toContain(
+			"Claude の API キーが登録されていない（$DEVHUB_TEST_API_KEY）ため、Claude エージェントはサブスクリプションのままです: リセットを待つか、Extra usage がオンならそれで続行します。 追加するには: pbpaste | devhub --tell secrets set anthropic-api-key",
+		);
 	});
 	it("offers 「API で続ける」 again once a key is registered", () => {
 		const h = harness({ key: false, fiveHour: "ask" });

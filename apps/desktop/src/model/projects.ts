@@ -119,7 +119,7 @@ export function githubCloneTarget(
     return {
       kind: "unreadable",
       reason:
-        "A GitHub owner and repository may only use letters, digits, dots, dashes and underscores.",
+        "GitHub のオーナーとリポジトリに使えるのは英字、数字、ドット、ダッシュ、アンダースコアだけです。",
     };
   }
   return {
@@ -148,14 +148,18 @@ export function cloneTarget(typed: string, login: GitHubLogin): CloneTarget {
   if (trimmed.length === 0) {
     return {
       kind: "unreadable",
-      reason: "Enter a repository: a name, owner/name, or a clone URL.",
+      reason:
+        "リポジトリを入力してください: 名前、owner/name、またはクローン URL。",
     };
   }
 
   if (HAS_SCHEME.test(trimmed) || SCP_REMOTE.test(trimmed)) {
     const name = cloneDirectoryName(trimmed);
     return name === undefined
-      ? { kind: "unreadable", reason: "That URL names no repository." }
+      ? {
+          kind: "unreadable",
+          reason: "その URL はリポジトリを指していません。",
+        }
       : { kind: "clone", url: trimmed, name };
   }
 
@@ -167,7 +171,7 @@ export function cloneTarget(typed: string, login: GitHubLogin): CloneTarget {
     return {
       kind: "unreadable",
       reason:
-        "That is neither a repository name nor a URL. Try owner/name, or paste the whole clone URL.",
+        "リポジトリ名でも URL でもありません。owner/name を試すか、クローン URL 全体を貼り付けてください。",
     };
   }
 
@@ -178,12 +182,12 @@ export function cloneTarget(typed: string, login: GitHubLogin): CloneTarget {
     case "pending":
       return {
         kind: "unreadable",
-        reason: `Finding out which GitHub account you are signed in as, to clone your ${withoutGitSuffix(repository)}…`,
+        reason: `あなたの ${withoutGitSuffix(repository)} をクローンするため、サインイン中の GitHub アカウントを確認中…`,
       };
     case "unknown":
       return {
         kind: "unreadable",
-        reason: `A name on its own means your own repository, and DevHub does not know which GitHub account you are signed in as: ${login.reason}. Type owner/${withoutGitSuffix(repository)} instead.`,
+        reason: `名前だけの場合は自分のリポジトリを指しますが、サインイン中の GitHub アカウントがわかりません: ${login.reason}。代わりに owner/${withoutGitSuffix(repository)} と入力してください。`,
       };
     case "known":
       return githubCloneTarget(login.login, repository);

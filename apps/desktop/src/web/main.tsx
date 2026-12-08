@@ -100,14 +100,16 @@ async function start(): Promise<void> {
       else
         failures.raise(
           answer.kind === "unreachable"
-            ? `${answer.message} Reload the page once it can be reached.`
-            : "The page stopped receiving updates from DevHub. Reload it to see the latest.",
+            ? `${answer.message} 接続できるようになったらページを再読み込みしてください。`
+            : "ページが DevHub から更新を受け取らなくなりました。最新の状態を見るには再読み込みしてください。",
         );
     });
   });
   const stream = eventStream(source);
   stream.on("signed-out", () =>
-    signedOut("This phone was signed out. Scan a new QR code in DevHub."),
+    signedOut(
+      "このスマートフォンはサインアウトされました。DevHub で新しい QR コードを読み取ってください。",
+    ),
   );
   window.devhub = createWebBridge({
     transport: httpTransport(signedOut),
@@ -125,7 +127,7 @@ async function start(): Promise<void> {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: "{}",
-    }).then(() => signedOut("Signed out."));
+    }).then(() => signedOut("サインアウトしました。"));
   };
   root.render(
     <StrictMode>

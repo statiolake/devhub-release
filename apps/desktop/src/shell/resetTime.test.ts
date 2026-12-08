@@ -53,9 +53,9 @@ describe("resetTime", () => {
 describe("resetsIn", () => {
   const now = tokyo(9, 27, 14, 0);
   it("says how long in the largest two units", () => {
-    expect(resetsIn(now + 30_000, now)).toBe("in under a minute");
-    expect(resetsIn(tokyo(9, 27, 14, 12), now)).toBe("in 12m");
-    expect(resetsIn(tokyo(9, 27, 16, 10), now)).toBe("in 2h 10m");
-    expect(resetsIn(tokyo(9, 30, 18, 0), now)).toBe("in 3d 4h");
+    expect(resetsIn(now + 30_000, now)).toBe("あと 1 分未満");
+    expect(resetsIn(tokyo(9, 27, 14, 12), now)).toBe("あと 12 分");
+    expect(resetsIn(tokyo(9, 27, 16, 10), now)).toBe("あと 2 時間 10 分");
+    expect(resetsIn(tokyo(9, 30, 18, 0), now)).toBe("あと 3 日 4 時間");
   });
 });

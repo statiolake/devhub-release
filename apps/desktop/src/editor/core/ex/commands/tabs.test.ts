@@ -113,7 +113,7 @@ describe(":tabc :tabo :tabm :tabs", () => {
     const v = vim("a‖bc", s);
     v.keys(":tabc<CR>");
     expect(v.engine.message).toEqual({
-      text: "E784: Cannot close last tab page",
+      text: "E784: 最後のタブページを閉じることはできません",
       error: true,
     });
   });
@@ -124,7 +124,7 @@ describe(":tabc :tabo :tabm :tabs", () => {
     expect(s.state.tabPages).toHaveLength(1);
     v.keys(":tabonly<CR>");
     expect(JSON.stringify(v.engine.message)).toContain(
-      "Already only one tab page",
+      "既にタブページは 1 つしかありません",
     );
   });
 
@@ -145,8 +145,8 @@ describe(":tabc :tabo :tabm :tabs", () => {
     v.keys(":tabs<CR>");
     const message = v.engine.message;
     const text = typeof message === "object" ? JSON.stringify(message) : "";
-    expect(text).toContain("Tab page 1");
-    expect(text).toContain("Tab page 4");
+    expect(text).toContain("タブページ 1");
+    expect(text).toContain("タブページ 4");
     expect(text).toContain(">   c");
   });
 

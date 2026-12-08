@@ -62,6 +62,26 @@ import {
 	workspaceTerminalPageId,
 } from "../../ipc/terminal.js";
 
+/**
+ * A view about to be shown at a size it does not have: made a moment ago
+ * (its bounds are the empty rectangle a new view starts with) and never sized
+ * while hidden. Shown as it is, it would be laid out from that rectangle to
+ * its place in the frames that follow, which on the Mac reads as the page
+ * growing out of the top-left corner (#161).
+ */
+function firstShownAt(
+	view: ChromeView,
+	target: { readonly width: number; readonly height: number },
+): boolean {
+	if (view.isVisible()) return false;
+	const now = view.bounds() as Electron.Rectangle | undefined;
+	return (
+		now === undefined ||
+		now.width !== target.width ||
+		now.height !== target.height
+	);
+}
+
 /** How long a staged view waits for its page (`LAYOUT_SETTLE_TIMEOUT_MS`). */
 const SETTLE_TIMEOUT_MS = LAYOUT_SETTLE_TIMEOUT_MS;
 
@@ -441,6 +461,15 @@ export class ShellWindow {
 		] as const) {
 			supervisePage(contents, name, isQuitting);
 		}
+		for (const contents of [
+			this.window.webContents,
+			this.sidebar.contents(),
+			this.agents.contents(),
+			this.conversations.contents(),
+		]) {
+			this.keyboardFollowsLoad(contents);
+		}
+		this.keyboardLeavesSidebarAfterPointer(this.sidebar.contents());
 
 		this.pageUrl = pageUrl;
 		this.window.once("ready-to-show", () => this.window.show());
@@ -619,6 +648,7 @@ export class ShellWindow {
 		view.adopt(this.window);
 		const contents = view.contents();
 		supervisePage(contents, `terminal:${id}`, isQuitting);
+		this.keyboardFollowsLoad(contents);
 		contents?.on("focus", () => {
 			this.picker.reclaimFrom(contents);
 			this.contentFocused(focus);
@@ -651,6 +681,7 @@ export class ShellWindow {
 			view.adopt(this.window);
 			const contents = view.contents();
 			supervisePage(contents, `side:${id}`, isQuitting);
+			this.keyboardFollowsLoad(contents);
 			contents?.on("focus", () => {
 				this.picker.reclaimFrom(contents);
 				this.contentFocused({ kind: "side", workspaceId: id, part: "chrome" });
@@ -685,6 +716,7 @@ export class ShellWindow {
 			view.adopt(this.window);
 			const contents = view.contents();
 			supervisePage(contents, `editor:${id}`, isQuitting);
+			this.keyboardFollowsLoad(contents);
 			contents?.on("focus", () => {
 				this.picker.reclaimFrom(contents);
 				this.contentFocused({ kind: "side", workspaceId: id, part: "page" });
@@ -977,6 +1009,65 @@ export class ShellWindow {
 		if (armed || !this.keyboardWaitsForChord) return;
 		this.keyboardWaitsForChord = false;
 		this.focusSurface();
+	}
+
+	/**
+	 * Place the keyboard again when `contents` has loaded its page, if that
+	 * page is where the keys belong.
+	 *
+	 * A page made on demand — a Workspace's Editor the first time its tab is
+	 * shown, and again after its renderer was discarded (`editorPages.ts`),
+	 * a right area's page, a terminal — is chosen as the keyboard's place
+	 * before it has a document: the view arriving changes `keyboardChild`'s
+	 * answer, and `layout` puts the keys there at once, while the page has
+	 * only started loading. On macOS that focus does not survive the page's
+	 * first commit (the view is made with `focusOnNavigation: false`, and
+	 * there is no rendered view yet to make first responder), so the keys
+	 * went nowhere and `Cmd+Q Cmd+E` had to be pressed a second time, once
+	 * the page was there to take them. So the keyboard follows the page's
+	 * load too: when it has loaded, and it is still the answer, it is asked
+	 * again — the same answer, at the moment the page can hold it.
+	 */
+	private keyboardFollowsLoad(
+		contents: Electron.WebContents | undefined,
+	): void {
+		contents?.on("did-finish-load", () => {
+			if (this.window.isDestroyed() || contents.isDestroyed()) return;
+			if (this.focusTarget() !== contents) return;
+			this.focusSurface();
+		});
+	}
+
+	/**
+	 * A pointer released in the Sidebar puts the keyboard where the
+	 * arrangement says: the Sidebar only when it was asked for
+	 * (`focus_sidebar`), otherwise the surface.
+	 *
+	 * A press on a `WebContentsView` gives that view the keys before its page
+	 * has seen the press, so every click in the Sidebar — on a row, beside
+	 * one, on a heading, a disclosure, the empty column — moved the keyboard
+	 * into a column nobody was walking. Only a row's own click asked for it
+	 * back (`useSelectRow`, after its selection had been applied), so a click
+	 * anywhere else, or one whose selection did not resolve, left the keys
+	 * there, and what was typed next went nowhere (statiolake/project-items#160).
+	 * The Sidebar holds no text field and nothing a person types into; the
+	 * keyboard is in it only to walk the rows, and that is a request of its
+	 * own. So this is level, not edge: whatever the press landed on, once it
+	 * is released the keys are where `keyboardChild` answers. A row's click
+	 * still asks again once its selection is applied, and lands on the new
+	 * place; a press while the Sidebar was asked for keeps the keys there, so
+	 * the arrows still walk it.
+	 */
+	private keyboardLeavesSidebarAfterPointer(
+		contents: Electron.WebContents | undefined,
+	): void {
+		contents?.on("input-event", (_event, input) => {
+			if (input.type !== "mouseUp") return;
+			if (this.window.isDestroyed() || contents.isDestroyed()) return;
+			if (!contents.isFocused()) return;
+			if (this.focusTarget() === contents) return;
+			this.focusSurface();
+		});
 	}
 
 	/** Whether moving the keyboard would be moving it, rather than raising. */
@@ -1340,9 +1431,14 @@ export class ShellWindow {
 	 * The layout, with every content view that would show a stale picture
 	 * held at its staging place instead (`staged`).
 	 *
-	 * Only in a `settle` pass does a view start waiting, and only one that is
-	 * on screen now and stays on screen: one being shown was sized while it
-	 * was hidden. A view already waiting goes on waiting through any pass —
+	 * In a `settle` pass a view on screen that moves and resizes starts
+	 * waiting. In any pass, so does a view coming on screen at a size it has
+	 * never been laid out at — a Workspace's or Scratch's terminal made the
+	 * moment it is first shown (`firstShownAt`): it is sized off the window
+	 * and moved into place once drawn, so it appears at its bounds in one
+	 * move instead of growing out of the window's top-left corner from the
+	 * empty rectangle it was made with (#161). A view being shown that was
+	 * sized while it was hidden does not wait. A view already waiting goes on waiting through any pass —
 	 * a notice resizing, the window resizing — while the size it waits at is
 	 * still the one it is going to have, and starts again at the new size
 	 * when that has changed.
@@ -1371,6 +1467,7 @@ export class ShellWindow {
 			}
 			if (
 				waiting === undefined &&
+				!firstShownAt(view, target) &&
 				!(
 					mode === "settle" &&
 					view.isVisible() &&

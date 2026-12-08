@@ -46,7 +46,7 @@ describe(":w", () => {
     const s = store(false);
     const v = vim("a|bc", { session: s }).keys(":w<CR>");
     expect(v.engine.message).toEqual({
-      text: "E32: No file name",
+      text: "E32: ファイル名がありません",
       error: true,
     });
     expect(writes(s)).toEqual([]);
@@ -343,7 +343,7 @@ describe("container files (CW6)", () => {
     const s = inContainer();
     const v = vim("a|bc", { session: s }).keys(":e container:etc/hosts<CR>");
     expect(v.engine.message?.text).toBe(
-      "E: a container file is named by its absolute path: container:etc/hosts",
+      "E: コンテナ内のファイルは絶対パスで指定します: container:etc/hosts",
     );
     v.keys(":w<CR>:w %<CR>:e! %<CR>");
     expect(effects(s)).toEqual([
@@ -368,23 +368,23 @@ describe("container files (CW6)", () => {
     ]);
     v.keys(":1w! %<CR>");
     expect(v.engine.message?.text).toBe(
-      "E: a container file is written whole, by :w",
+      "E: コンテナ内のファイルは :w で全体を書き込みます",
     );
     v.keys(":r<CR>");
     expect(v.engine.message?.text).toBe(
-      "E: :r takes a file on the machine, not container:/etc/hosts",
+      "E: :r はマシン上のファイルを受け付けます。container:/etc/hosts ではありません",
     );
     v.keys(":r container:/etc/passwd<CR>");
     expect(v.engine.message?.text).toBe(
-      "E: :r takes a file on the machine, not container:/etc/passwd",
+      "E: :r はマシン上のファイルを受け付けます。container:/etc/passwd ではありません",
     );
     v.keys(":sav container:/tmp/x<CR>");
     expect(v.engine.message?.text).toBe(
-      "E: :sav takes a file on the machine, not container:/tmp/x",
+      "E: :sav はマシン上のファイルを受け付けます。container:/tmp/x ではありません",
     );
     const u = vim("a|bc", { session: store() }).keys(":w container:/x<CR>");
     expect(u.engine.message?.text).toBe(
-      "E: :w takes a file on the machine, not container:/x",
+      "E: :w はマシン上のファイルを受け付けます。container:/x ではありません",
     );
     expect(effects(s)).toHaveLength(1);
   });

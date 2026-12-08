@@ -55,9 +55,9 @@ export function tabPageIndex(
   } else if (/^\d+$/u.test(a)) {
     n = Math.max(1, Number(a)) - 1;
   } else {
-    return { error: "E474: Invalid argument" };
+    return { error: "E474: 無効な引数です" };
   }
-  if (n < 0 || n >= length) return { error: "E474: Invalid argument" };
+  if (n < 0 || n >= length) return { error: "E474: 無効な引数です" };
   return n;
 }
 
@@ -108,10 +108,10 @@ export function tabMoveTarget(
   if (m) {
     const by = m[2] ? Number(m[2]) : 1;
     const to = m[1] === "+" ? current + by : current - by;
-    if (to < 0 || to >= length) return { error: "E474: Invalid argument" };
+    if (to < 0 || to >= length) return { error: "E474: 無効な引数です" };
     return to;
   }
-  if (!/^\d+$/u.test(a)) return { error: "E474: Invalid argument" };
+  if (!/^\d+$/u.test(a)) return { error: "E474: 無効な引数です" };
   const n = Number(a);
   return Math.max(0, Math.min(length - 1, n <= current ? n : n - 1));
 }
@@ -236,7 +236,7 @@ export function tabClose(
   args: { readonly index?: number } = {},
 ): Step {
   if (session.tabPages.length === 1) {
-    return failed(session, "E784: Cannot close last tab page");
+    return failed(session, "E784: 最後のタブページを閉じることはできません");
   }
   const effects: Effect[] = [];
   const s = removeTab(session, args.index ?? session.currentTab, effects);
@@ -255,7 +255,7 @@ export function tabOnly(
     if (s.tabPages[i] !== keep) s = removeTab(s, i, effects);
   }
   if (effects.length === 0) {
-    return { ...ok(s), message: "Already only one tab page" };
+    return { ...ok(s), message: "既にタブページは 1 つしかありません" };
   }
   return ok({ ...s, currentTab: 0 }, effects);
 }
@@ -275,7 +275,7 @@ export function tabMove(session: Session, to: number): Step {
 export function tabLabel(session: Session, tab: TabPage): string {
   const win = session.windows.get(tab.current);
   const entry = win && session.buffers.get(win.buffer);
-  if (!entry) return "[No Name]";
+  if (!entry) return "[無名]";
   return bufferName(session, entry);
 }
 
@@ -289,7 +289,7 @@ export function tabsTable(session: Session): Table {
       return {
         cells: [
           j === 0 ? String(i + 1) : "",
-          entry ? bufferName(session, entry) : "[No Name]",
+          entry ? bufferName(session, entry) : "[無名]",
           { text: entry?.modified === true ? "modified" : "", dim: true },
         ],
         ...(w === here ? { current: true } : {}),
@@ -297,11 +297,11 @@ export function tabsTable(session: Session): Table {
     }),
   );
   return {
-    title: "Tab Pages",
+    title: "タブページ",
     columns: [
-      { label: "Tab", align: "end" },
-      { label: "Window" },
-      { label: "State" },
+      { label: "タブ", align: "end" },
+      { label: "ウインドウ" },
+      { label: "状態" },
     ],
     rows,
   };
@@ -314,11 +314,11 @@ export function tabsTable(session: Session): Table {
 export function listTabs(session: Session): string[] {
   const here = currentWindow(session).id;
   return session.tabPages.flatMap((tab, i) => [
-    `Tab page ${String(i + 1)}`,
+    `タブページ ${String(i + 1)}`,
     ...windowsOf(tab.layout).map((w) => {
       const win = session.windows.get(w);
       const entry = win && session.buffers.get(win.buffer);
-      const name = entry ? bufferName(session, entry) : "[No Name]";
+      const name = entry ? bufferName(session, entry) : "[無名]";
       return `${w === here ? ">" : " "}${entry?.modified === true ? "+" : " "}  ${name}`;
     }),
   ]);

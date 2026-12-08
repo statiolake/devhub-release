@@ -176,7 +176,7 @@ function mount(
 /** The picker's one field, once the projection has put the sheet on screen. */
 async function field(): Promise<HTMLElement> {
   return await waitFor(() =>
-    screen.getByRole("textbox", { name: "Rename Agent" }),
+    screen.getByRole("textbox", { name: "エージェント名を変更" }),
   );
 }
 
@@ -249,7 +249,9 @@ describe("renaming an Agent", () => {
 
     await waitFor(() => {
       expect(
-        screen.getByText("The agent could not be renamed. Try again."),
+        screen.getByText(
+          "エージェント名を変更できませんでした。もう一度お試しください。",
+        ),
       ).toBeInTheDocument();
     });
     expect(onDismiss).not.toHaveBeenCalled();

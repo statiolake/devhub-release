@@ -200,7 +200,7 @@ function open(voice: VoiceApi | undefined): HTMLTextAreaElement {
 }
 
 function answer(): HTMLTextAreaElement {
-  return screen.getByRole("textbox", { name: "Your answer to !1" });
+  return screen.getByRole("textbox", { name: "!1 への回答" });
 }
 
 describe("dictating an answer to an escalation", () => {
@@ -217,16 +217,16 @@ describe("dictating an answer to an escalation", () => {
   it("draws the conversation's microphone beside Send, and none where the page cannot dictate", () => {
     open(fakeVoice());
     const box = answer().closest(".conversation-composer-box")!;
-    const mic = screen.getByRole("button", { name: "Dictate" });
+    const mic = screen.getByRole("button", { name: "音声入力" });
     expect(box).toContainElement(mic);
     expect(mic).toHaveClass("conversation-dictation");
     expect(
-      screen.getByRole("button", { name: "Dictation language: 日本語" }),
+      screen.getByRole("button", { name: "音声入力の言語: 日本語" }),
     ).toBeInTheDocument();
     cleanup();
     forgetOrchestratorMemory();
     open(undefined);
-    expect(screen.queryByRole("button", { name: "Dictate" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "音声入力" })).toBeNull();
   });
 
   it("puts the words in at the caret, unsent, and keeps them in the draft", async () => {
@@ -234,8 +234,8 @@ describe("dictating an answer to an escalation", () => {
     open(voice);
     fireEvent.change(answer(), { target: { value: "これを今" } });
     answer().setSelectionRange(3, 3);
-    fireEvent.click(screen.getByRole("button", { name: "Dictate" }));
-    await screen.findByRole("button", { name: "Stop dictating" });
+    fireEvent.click(screen.getByRole("button", { name: "音声入力" }));
+    await screen.findByRole("button", { name: "音声入力を停止" });
     expect(voice.begin).toHaveBeenCalledWith("ja");
     expect(document.querySelector(".conversation-dictation-wave")).not.toBe(
       null,
@@ -243,7 +243,7 @@ describe("dictating an answer to an escalation", () => {
     update("", "直");
     expect(screen.getByText("直")).toBeInTheDocument();
     hear(4800);
-    fireEvent.click(screen.getByRole("button", { name: "Stop dictating" }));
+    fireEvent.click(screen.getByRole("button", { name: "音声入力を停止" }));
     await waitFor(() => expect(answer().value).toBe("これを直して今"));
     expect(memory.drafts.get(1)).toBe("これを直して今");
     expect(answerEscalation).not.toHaveBeenCalled();
@@ -269,25 +269,25 @@ describe("dictating an answer to an escalation", () => {
     answer().focus();
     answer().setSelectionRange(3, 3);
     expect(
-      fireEvent.mouseDown(screen.getByRole("button", { name: "Dictate" })),
+      fireEvent.mouseDown(screen.getByRole("button", { name: "音声入力" })),
     ).toBe(true);
     expect(answer().selectionStart).toBe(3);
-    fireEvent.click(screen.getByRole("button", { name: "Dictate" }));
-    await screen.findByRole("button", { name: "Stop dictating" });
+    fireEvent.click(screen.getByRole("button", { name: "音声入力" }));
+    await screen.findByRole("button", { name: "音声入力を停止" });
     expect(
       fireEvent.mouseDown(
-        screen.getByRole("button", { name: "Stop dictating" }),
+        screen.getByRole("button", { name: "音声入力を停止" }),
       ),
     ).toBe(true);
     const wave = document.querySelector(".conversation-dictation-wave")!;
     fireEvent.mouseDown(wave.parentElement!);
     expect(document.activeElement).toBe(answer());
     expect(
-      screen.getByRole("button", { name: "Stop dictating" }),
+      screen.getByRole("button", { name: "音声入力を停止" }),
     ).toHaveAttribute("data-phase", "recording");
     expect(voice.cancel).not.toHaveBeenCalled();
     hear(4800);
-    fireEvent.click(screen.getByRole("button", { name: "Stop dictating" }));
+    fireEvent.click(screen.getByRole("button", { name: "音声入力を停止" }));
     await waitFor(() => expect(answer().value).toBe("これを直して今"));
   });
 
@@ -295,7 +295,7 @@ describe("dictating an answer to an escalation", () => {
     open(fakeVoice());
     const shortcut = { code: "KeyM", key: "M", metaKey: true, shiftKey: true };
     fireEvent.keyDown(answer(), shortcut);
-    await screen.findByRole("button", { name: "Stop dictating" });
+    await screen.findByRole("button", { name: "音声入力を停止" });
     hear(4800);
     fireEvent.keyDown(answer(), shortcut);
     await waitFor(() => expect(answer().value).toBe("直して"));
@@ -304,8 +304,8 @@ describe("dictating an answer to an escalation", () => {
   it("throws a recording away on Esc and stays in the escalation; Esc again goes back", async () => {
     const voice = fakeVoice();
     open(voice);
-    fireEvent.click(screen.getByRole("button", { name: "Dictate" }));
-    await screen.findByRole("button", { name: "Stop dictating" });
+    fireEvent.click(screen.getByRole("button", { name: "音声入力" }));
+    await screen.findByRole("button", { name: "音声入力を停止" });
     hear(4800);
     fireEvent.keyDown(answer(), { key: "Escape" });
     expect(voice.cancel).toHaveBeenCalledWith(7);

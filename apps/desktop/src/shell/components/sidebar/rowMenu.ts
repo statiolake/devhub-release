@@ -39,14 +39,14 @@ export function copyLinkItems(
   return [
     {
       id: "copy-link",
-      label: "Copy Link",
+      label: "リンクをコピー",
       run: () => {
         copyLink(text, false);
       },
     },
     {
       id: "copy-markdown-link",
-      label: "Copy Markdown Link",
+      label: "Markdown リンクをコピー",
       run: () => {
         copyLink(text, true);
       },
@@ -112,7 +112,7 @@ export function workspaceMenuItems(
     if (workspace.managed !== true)
       items.push({
         id: "manage",
-        label: "Manage with Orchestrator",
+        label: "Orchestrator で管理",
         run: () => {
           actions.dispatch({
             type: "set_workspace_managed",
@@ -124,7 +124,7 @@ export function workspaceMenuItems(
     items.push({
       // The ellipsis is the row button's promise: a question follows.
       id: "attach-container",
-      label: "Attach Container…",
+      label: "コンテナをアタッチ…",
       run: () => {
         actions.attachContainer(workspace);
       },
@@ -132,7 +132,7 @@ export function workspaceMenuItems(
     if (workspace.container !== undefined) {
       items.push({
         id: "detach-container",
-        label: "Detach Container",
+        label: "コンテナをデタッチ",
         run: () => {
           actions.dispatch({
             type: "set_workspace_container",
@@ -152,7 +152,9 @@ export function workspaceMenuItems(
       // The ellipsis is the row button's promise: a question may follow.
       id: "close-workspace",
       separated: true,
-      label: actions.deletesWorktree ? "Close Worktree…" : "Close Workspace…",
+      label: actions.deletesWorktree
+        ? "ワークツリーを閉じる…"
+        : "ワークスペースを閉じる…",
       run: () => {
         actions.close(workspace);
       },
@@ -189,7 +191,7 @@ export function agentMenuItems(
   const items: RowMenuItem[] = [
     {
       id: "rename",
-      label: "Rename…",
+      label: "名前を変更…",
       run: () => {
         onRename(agent);
       },
@@ -198,7 +200,7 @@ export function agentMenuItems(
   if (!agent.unread) {
     items.push({
       id: "unread",
-      label: "Mark as Unread",
+      label: "未読にする",
       run: () => {
         dispatch({ type: "mark_agent_unread", agentId: agent.id });
       },
@@ -215,7 +217,7 @@ export function agentMenuItems(
   ) {
     items.push({
       id: "restart",
-      label: "Restart Session",
+      label: "セッションを再起動",
       run: () => {
         dispatch({ type: "restart_agent", agentId: agent.id });
       },
@@ -226,9 +228,7 @@ export function agentMenuItems(
     items.push({
       id: "continue",
       label:
-        continuation === "terminal"
-          ? "Continue in Terminal"
-          : "Continue in GUI",
+        continuation === "terminal" ? "ターミナルで続ける" : "GUI で続ける",
       run: () => {
         onContinue(agent);
       },
@@ -242,7 +242,7 @@ export function agentMenuItems(
   )
     items.push({
       id: "manage",
-      label: "Manage with Orchestrator",
+      label: "Orchestrator で管理",
       run: () => {
         dispatch({
           type: "set_agent_managed",
@@ -258,7 +258,9 @@ export function agentMenuItems(
       id: "stop",
       separated: true,
       label:
-        agent.controlState.kind === "stop-failed" ? "Retry Stop" : "Stop Agent",
+        agent.controlState.kind === "stop-failed"
+          ? "停止を再試行"
+          : "エージェントを停止",
       run: () => {
         dispatch(
           agent.controlState.kind === "stop-failed"
@@ -285,20 +287,20 @@ export function orchestratorMenuItems(actions: {
   readonly restart: (clean: boolean) => void;
 }): RowMenuItem[] {
   const items: RowMenuItem[] = [
-    { id: "show-editor", label: "Show Editor", run: actions.showEditor },
+    { id: "show-editor", label: "エディタを表示", run: actions.showEditor },
   ];
   if (actions.orchestratorAgentId !== undefined) {
     items.push(
       {
         id: "restart-orchestrator",
-        label: "Restart the orchestrator",
+        label: "Orchestrator を再起動",
         run: () => {
           actions.restart(false);
         },
       },
       {
         id: "clean-restart-orchestrator",
-        label: "Clean-restart the orchestrator…",
+        label: "Orchestrator をクリーン再起動…",
         separated: true,
         run: () => {
           actions.restart(true);

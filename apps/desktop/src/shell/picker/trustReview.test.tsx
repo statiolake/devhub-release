@@ -97,33 +97,33 @@ describe("the trust question", () => {
       <TrustReviewSheet review={review} onTrust={vi.fn()} onCancel={vi.fn()} />,
     );
     expect(screen.getByRole("dialog")).toHaveAccessibleName(
-      "Trust before starting",
+      "起動前に信頼を確認",
     );
     expect(rows()).toHaveLength(2);
     for (const row of rows()) expect(row).not.toBeChecked();
     const [repo, mcp] = rows();
     expect(repo).toHaveAccessibleName(
-      "Repository /Users/me/work/app on This computer",
+      "このコンピューター の リポジトリ /Users/me/work/app",
     );
-    expect(repo).toHaveTextContent("Git directory: /Users/me/work/app/.git");
-    expect(repo).toHaveTextContent("Starting in /Users/me/work/app-review");
-    expect(repo).toHaveTextContent("for Reviewer, Writer");
-    expect(mcp).toHaveAccessibleName("MCP server docs on box (SSH)");
-    expect(mcp).toHaveTextContent("Runs: npx -y @acme/docs ‹hidden›");
+    expect(repo).toHaveTextContent("Git ディレクトリ: /Users/me/work/app/.git");
+    expect(repo).toHaveTextContent("/Users/me/work/app-review で起動");
+    expect(repo).toHaveTextContent("依頼元: Reviewer, Writer");
+    expect(mcp).toHaveAccessibleName("box (SSH) の MCP サーバー docs");
+    expect(mcp).toHaveTextContent("実行: npx -y @acme/docs ‹hidden›");
     expect(mcp).toHaveTextContent(
-      "Package: @acme/docs (npm, unpinned: trusted as what it is now",
+      "パッケージ: @acme/docs (npm, 固定なし: 現在の内容を信頼し",
     );
     expect(mcp).toHaveTextContent(
-      "Resolves to: 1.2.0 · sha512:AbCdEfGhIjKl… · from npm view",
+      "解決先: 1.2.0 · sha512:AbCdEfGhIjKl… · npm view から",
     );
-    expect(mcp).toHaveTextContent("Environment: API_KEY=‹hidden›");
-    expect(mcp).toHaveTextContent("In /srv/tool/.mcp.json");
-    expect(mcp).toHaveTextContent("Changed:");
+    expect(mcp).toHaveTextContent("環境: API_KEY=‹hidden›");
+    expect(mcp).toHaveTextContent("/srv/tool/.mcp.json 内");
+    expect(mcp).toHaveTextContent("変更あり:");
     expect(mcp).toHaveTextContent(
-      "Left unchecked, the Agent starts without it.",
+      "チェックしなければ、エージェントはこれなしで起動する。",
     );
     expect(
-      screen.getByRole("button", { name: "Trust selected" }),
+      screen.getByRole("button", { name: "選択したものを信頼" }),
     ).toBeDisabled();
     // The first row has the keyboard; the list is one tab stop.
     expect(repo).toHaveFocus();
@@ -162,10 +162,12 @@ describe("the trust question", () => {
       [...note.querySelectorAll("[aria-hidden]")].map((one) => one.textContent);
     const before = room();
     expect(before).toHaveLength(2);
-    expect(status).toHaveTextContent(/^Nothing is checked/u);
+    expect(status).toHaveTextContent(
+      /^エージェントはリポジトリかフォルダを信頼すると起動します/u,
+    );
     expect(before).toContain(status.textContent);
     fireEvent.keyDown(rows()[0]!, { key: " " });
-    expect(status).toHaveTextContent(/^1 of 2 checked/u);
+    expect(status).toHaveTextContent(/^チェックしていないサーバーは/u);
     expect(room()).toEqual(before);
     expect(note).toHaveClass("trust-review-note");
   });
@@ -186,15 +188,15 @@ describe("the trust question", () => {
       />,
     );
     const scope = screen.getByRole("combobox", {
-      name: "What to trust for /Users/me/work/app",
+      name: "/Users/me/work/app で信頼する範囲",
     });
     expect(
       [...(scope as HTMLSelectElement).options].map((option) => option.text),
     ).toEqual([
-      "This repository",
-      "Everything under /Users/me/work",
-      "Everything under /Users/me",
-      "Everything under /Users",
+      "このリポジトリ",
+      "/Users/me/work 以下をすべて",
+      "/Users/me 以下をすべて",
+      "/Users 以下をすべて",
     ]);
     // Keys on the popup are the popup's: Space does not toggle the row.
     fireEvent.keyDown(scope, { key: " " });
@@ -206,9 +208,9 @@ describe("the trust question", () => {
     expect(rows()[1]).toBeChecked();
     expect(rows()[1]).toHaveAttribute("aria-disabled", "true");
     expect(rows()[1]).toHaveTextContent(
-      "Covered by “Everything under /Users/me/work”, chosen for /Users/me/work/app-review.",
+      "「/Users/me/work 以下をすべて」に含まれる（/Users/me/work/app-review で選択）。",
     );
-    fireEvent.click(screen.getByRole("button", { name: "Trust selected" }));
+    fireEvent.click(screen.getByRole("button", { name: "選択したものを信頼" }));
     expect(onTrust).toHaveBeenCalledWith([
       { key: REPOSITORY, parent: "/Users/me/work" },
       { key: FOLDER, parent: "/Users/me/work" },
@@ -225,7 +227,7 @@ describe("the trust question", () => {
       />,
     );
     fireEvent.keyDown(rows()[0]!, { key: "Escape" });
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "キャンセル" }));
     expect(onCancel).toHaveBeenCalledTimes(2);
   });
 
@@ -241,7 +243,7 @@ describe("the trust question", () => {
     );
     expect(rows()[0]).toBeChecked();
     expect(rows()[1]).not.toBeChecked();
-    fireEvent.click(screen.getByRole("button", { name: "Trust selected" }));
+    fireEvent.click(screen.getByRole("button", { name: "選択したものを信頼" }));
     expect(onTrust).toHaveBeenCalledWith([{ key: REPOSITORY }]);
   });
 });

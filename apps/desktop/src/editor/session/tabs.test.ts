@@ -71,7 +71,7 @@ describe("session tab pages: numbers", () => {
     expect(tabPageIndex("+2", 0, 3)).toBe(2);
     expect(tabPageIndex("-1", 2, 3)).toBe(1);
     expect(tabPageIndex("-", 2, 3)).toBe(1);
-    const e474 = { error: "E474: Invalid argument" };
+    const e474 = { error: "E474: 無効な引数です" };
     expect(tabPageIndex("4", 0, 3)).toEqual(e474);
     expect(tabPageIndex("+3", 0, 3)).toEqual(e474);
     expect(tabPageIndex("x", 0, 3)).toEqual(e474);
@@ -88,7 +88,7 @@ describe("session tab pages: numbers", () => {
     expect(tabMoveTarget("+1", 1, 4)).toBe(2);
     expect(tabMoveTarget("-", 1, 4)).toBe(0);
     expect(tabMoveTarget("+3", 1, 4)).toEqual({
-      error: "E474: Invalid argument",
+      error: "E474: 無効な引数です",
     });
     const moved = must(tabMove(abc(), 2));
     expect(labels(moved)).toEqual(["b", "c", "a"]);
@@ -111,7 +111,7 @@ describe("session tab pages: operations", () => {
       { type: "openWindow", window: 4, from: 1 },
     ]);
     s = must(step);
-    expect(labels(s)).toEqual(["a", "[No Name]", "b", "c"]);
+    expect(labels(s)).toEqual(["a", "[無名]", "b", "c"]);
     expect(s.currentTab).toBe(1);
     expect(currentWindow(s)).toMatchObject({ buffer: 4, alternate: 1 });
     s = must(tabNew(s, { at: 0 }));
@@ -141,14 +141,16 @@ describe("session tab pages: operations", () => {
     expect(s.currentTab).toBe(0);
     expect(s.buffers.get(1)).toMatchObject({ modified: true, loaded: true });
     s = must(tabClose(s, { index: 1 }));
-    expect(tabClose(s).error).toBe("E784: Cannot close last tab page");
+    expect(tabClose(s).error).toBe(
+      "E784: 最後のタブページを閉じることはできません",
+    );
   });
 
   it(":tabo keeps one page", () => {
     const s = must(tabOnly({ ...abc(), currentTab: 1 }));
     expect(labels(s)).toEqual(["b"]);
     expect(currentWindowId(s)).toBe(2);
-    expect(tabOnly(s).message).toBe("Already only one tab page");
+    expect(tabOnly(s).message).toBe("既にタブページは 1 つしかありません");
   });
 
   it(":tabs lists the pages and their windows: > the current window, + a modified buffer", () => {
@@ -156,12 +158,12 @@ describe("session tab pages: operations", () => {
     s = must(splitWindow(s, { side: "below", buffer: 3 }));
     s = setModified(s, 2, true);
     expect(listTabs(s)).toEqual([
-      "Tab page 1",
+      "タブページ 1",
       "    a",
       ">   c",
-      "Tab page 2",
+      "タブページ 2",
       " +  b",
-      "Tab page 3",
+      "タブページ 3",
       "    c",
     ]);
     expect(windowsOf(s.tabPages[0].layout)).toEqual([1, 4]);

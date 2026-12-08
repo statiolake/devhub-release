@@ -47,7 +47,7 @@ export function quitBlocker(session: Session): BufferEntry | undefined {
 
 /** Neovim's message for a quit a modified buffer stops: E37, then E162 naming it. */
 export function quitRefusal(name: string): string {
-  return `E37: No write since last change  E162: No write since last change for buffer "${name}"`;
+  return `E37: 最後の変更が保存されていません  E162: バッファ "${name}" の変更は保存されていません`;
 }
 
 /**

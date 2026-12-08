@@ -11,7 +11,7 @@ import {
 import { exec } from "@devhub/api/std/exec";
 import { logger } from "@devhub/api/std/log";
 
-const version: 2 = apiVersion;
+const version: 3 = apiVersion;
 
 function tree(files: readonly string[], interval: number): PageNode[] {
   return [

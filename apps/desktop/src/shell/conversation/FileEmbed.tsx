@@ -252,8 +252,9 @@ export const FileEmbed = memo(function FileEmbed({
   if (!embeddable) {
     body = (
       <Note>
-        Not embedded: <code>{path}</code> is not a kind of file DevHub draws
-        {extensionOf(path) === "" ? "" : ` (${extensionOf(path)})`}.
+        埋め込みなし: <code>{path}</code> は DevHub
+        が描画できる種類のファイルではありません
+        {extensionOf(path) === "" ? "" : `（${extensionOf(path)}）`}。
       </Note>
     );
   } else if (state.kind === "reading") {
@@ -279,19 +280,19 @@ export const FileEmbed = memo(function FileEmbed({
   } else if (state.kind === "missing") {
     body = (
       <Note>
-        Not embedded: there is no file <code>{path}</code>.
+        埋め込みなし: ファイル <code>{path}</code> がありません。
       </Note>
     );
   } else if (state.kind === "failed") {
     body = (
       <Note>
-        Not embedded: <code>{path}</code> — {state.error}
+        埋め込みなし: <code>{path}</code> — {state.error}
       </Note>
     );
   } else if (drawn === undefined) {
     body = (
       <Note>
-        Not embedded: <code>{path}</code> is not one DevHub can draw.
+        埋め込みなし: <code>{path}</code> は DevHub が描画できません。
       </Note>
     );
   } else {

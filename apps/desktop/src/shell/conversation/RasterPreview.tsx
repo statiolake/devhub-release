@@ -15,7 +15,9 @@ import type { PreviewProps } from "./Preview";
 import { headerLanguage, PreviewFigure } from "./PreviewFigure";
 import { Picture } from "./Picture";
 
-export const IMAGE_MENU = [{ id: "copy-image", label: "Copy Image" }] as const;
+export const IMAGE_MENU = [
+  { id: "copy-image", label: "画像をコピー" },
+] as const;
 
 /** The image at `url` as PNG bytes: its own, when it is a PNG already. */
 export async function pngOf(url: string): Promise<Uint8Array> {
@@ -30,12 +32,12 @@ export async function pngOf(url: string): Promise<Uint8Array> {
   canvas.width = image.naturalWidth;
   canvas.height = image.naturalHeight;
   const context = canvas.getContext("2d");
-  if (context === null) throw new Error("There is no canvas to draw on.");
+  if (context === null) throw new Error("描画先のキャンバスがありません。");
   context.drawImage(image, 0, 0);
   const blob = await new Promise<Blob | null>((resolve) =>
     canvas.toBlob(resolve, "image/png"),
   );
-  if (blob === null) throw new Error("The image could not be made a PNG.");
+  if (blob === null) throw new Error("画像を PNG にできませんでした。");
   return new Uint8Array(await blob.arrayBuffer());
 }
 
@@ -49,13 +51,13 @@ export const RasterPreview = memo(function RasterPreview({
     if (!reading) await writeClipboardImage(await pngOf(url));
   };
   const [enlarged, setEnlarged] = useState(false);
-  const alt = info ?? "Image";
+  const alt = info ?? "画像";
   return (
     <PreviewFigure
       kind="image"
       language={headerLanguage(info, "image")}
       actions={null}
-      copy={<CopyButton copy={copy} label="Copy image" />}
+      copy={<CopyButton copy={copy} label="画像をコピー" />}
       menu={[{ ...IMAGE_MENU[0], run: copy }]}
       enlarge={() => {
         if (!reading) setEnlarged(true);

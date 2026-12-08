@@ -171,7 +171,7 @@ describe("gra", () => {
     b.v.keys("gra");
     b.features.requests[0].resolve([]);
     await flush();
-    expect(b.v.engine.message?.text).toBe("No code actions available");
+    expect(b.v.engine.message?.text).toBe("コードアクションはありません");
     expect(b.prompts.asked).toHaveLength(0);
   });
 
@@ -195,7 +195,7 @@ describe("gra", () => {
     const { v } = setup("fo|o", []);
     v.keys("gra");
     expect(v.engine.message?.text).toBe(
-      "E: no language server for rust provides code actions",
+      "E: rust の言語サーバーはどれもコードアクションを提供していません",
     );
   });
 });

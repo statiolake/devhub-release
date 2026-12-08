@@ -379,7 +379,7 @@ export function Picker({
         : [
             {
               id: CANCEL_ROW,
-              label: cancelRow.label ?? "Cancel",
+              label: cancelRow.label ?? "キャンセル",
               detail: cancelRow.detail,
             },
             ...items,
@@ -662,7 +662,7 @@ export function Picker({
 
   const emptyMessage =
     answers.length === 0 && busy
-      ? "Searching…"
+      ? "検索中…"
       : query.length > 0
         ? emptyNoMatch
         : emptyNoItems;
@@ -751,11 +751,7 @@ export function Picker({
             }}
           />
           {busy ? (
-            <span
-              className="mac-spinner"
-              aria-label="Searching"
-              role="status"
-            />
+            <span className="mac-spinner" aria-label="検索中" role="status" />
           ) : null}
         </div>
 
@@ -833,7 +829,7 @@ export function Picker({
                         <span
                           className="mac-spinner"
                           role="status"
-                          aria-label="Working"
+                          aria-label="処理中"
                         />
                       ) : null}
                     </button>

@@ -69,12 +69,12 @@ function ErrorSurface({
 }) {
   const actions = [
     ...(error.actions.includes("retry")
-      ? [{ label: "Try Again", primary: true, run: retry }]
+      ? [{ label: "再試行", primary: true, run: retry }]
       : []),
     ...(error.actions.includes("open_settings")
       ? [
           {
-            label: "Open Settings",
+            label: "設定を開く",
             run: () => {
               void openSettings();
             },
@@ -84,7 +84,7 @@ function ErrorSurface({
   ];
 
   return (
-    <section className="surface" aria-label="Error surface" aria-live="polite">
+    <section className="surface" aria-label="エラー表示" aria-live="polite">
       <Failure
         summary={error.summary}
         detail={error.detail ?? undefined}
@@ -114,11 +114,11 @@ function Workbench() {
       <main className="app-shell app-shell-state">
         <section
           className="surface"
-          aria-label="Surface"
+          aria-label="表示領域"
           aria-busy="true"
           aria-live="polite"
         >
-          <Waiting label="Starting DevHub…" />
+          <Waiting label="DevHub を起動中…" />
         </section>
       </main>
     );

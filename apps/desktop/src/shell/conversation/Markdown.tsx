@@ -264,7 +264,7 @@ function RemotePicture({
   if (allowed) return <Picture src={src} alt={alt} boxed />;
   return (
     <span className="conversation-remote-image" title={src}>
-      {alt || "Image"} (not loaded: {new URL(src, "https://x").host || src})
+      {alt || "画像"}（未読み込み: {new URL(src, "https://x").host || src}）
     </span>
   );
 }

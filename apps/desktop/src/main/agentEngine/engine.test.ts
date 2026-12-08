@@ -83,6 +83,8 @@ class ScriptedHost implements ConversationHost {
 	#bytes = Buffer.alloc(0);
 	#next = 0;
 	#size = 0;
+	/** The uuid DevHub gave the user message it wrote last: the CLI echoes it. */
+	#uuid: string | undefined;
 
 	readonly runtime: HostRuntime = {
 		where: " on the fake",
@@ -135,7 +137,12 @@ class ScriptedHost implements ConversationHost {
 			this.#next < FIXTURE.length &&
 			FIXTURE[this.#next]!.side === "received"
 		) {
-			const { line } = FIXTURE[this.#next]!;
+			const recorded = FIXTURE[this.#next]!.line;
+			const message = JSON.parse(recorded);
+			const line =
+				message.isReplay === true
+					? JSON.stringify({ ...message, uuid: this.#uuid })
+					: recorded;
 			const bytes = Buffer.from(`${line}\n`);
 			this.#bytes = Buffer.concat([this.#bytes, bytes]);
 			this.#size += bytes.byteLength;
@@ -171,7 +178,14 @@ class ScriptedHost implements ConversationHost {
 		const expected = FIXTURE[this.#next];
 		if (expected?.side !== "sent")
 			throw new Error(`the CLI did not expect a line, got ${line}`);
-		expect(JSON.parse(line)).toEqual(JSON.parse(expected.line));
+		const message = JSON.parse(line);
+		const recorded = JSON.parse(expected.line);
+		if (message.type === "user") {
+			expect(message.uuid).toEqual(expect.any(String));
+			this.#uuid = message.uuid;
+			recorded.uuid = message.uuid;
+		}
+		expect(message).toEqual(recorded);
 		this.written.push({ afterOffset, line });
 		this.#next += 1;
 		this.#printUntilDevHub();
@@ -464,7 +478,7 @@ describe("a conversation in the engine", () => {
 		await settle();
 		expect(conversation.facts().observation.failure).toEqual({
 			code: "conversation_failed",
-			detail: "The machine did not answer in time. terminal runtime timed out",
+			detail: "マシンが時間内に応答しませんでした。terminal runtime timed out",
 			retryable: true,
 		});
 		await conversation.followAgain();

@@ -41,25 +41,25 @@ export function promptCacheFacts(
   const stats = [
     cache.hitRatio === undefined
       ? undefined
-      : `hit ${Math.round(cache.hitRatio * 100)}%`,
-    `misses ${cache.misses}`,
+      : `ヒット ${Math.round(cache.hitRatio * 100)}%`,
+    `ミス ${cache.misses}`,
   ].filter((part): part is string => part !== undefined);
   const left = cache.expiresAt === undefined ? 0 : cache.expiresAt - now;
   if (left > 0) {
     const low = left < cache.ttlSeconds * 1000 * LOW_FRACTION;
-    const lifetime = `${ttl(cache.ttlSeconds)} TTL${cache.ttlKnown ? "" : ", assumed"}`;
+    const lifetime = `TTL ${ttl(cache.ttlSeconds)}${cache.ttlKnown ? "" : "（推定）"}`;
     return [
       {
         icon: "checksPending",
         text: [
-          `Cache: warm`,
-          `${timeLeft(left)} left (${lifetime})`,
+          `キャッシュ: 有効`,
+          `残り ${timeLeft(left)}（${lifetime}）`,
           ...(cache.autoCompactAt === undefined
             ? []
-            : [`auto-compact in ${timeLeft(cache.autoCompactAt - now)}`]),
+            : [`${timeLeft(cache.autoCompactAt - now)} 後に Auto-compact`]),
           ...stats,
         ].join(" · "),
-        spoken: `Prompt cache warm, ${timeLeft(left)} left`,
+        spoken: `Prompt cache 有効、残り ${timeLeft(left)}`,
         style: "muted",
         tone: low ? "waiting" : "unknown",
       },
@@ -69,15 +69,15 @@ export function promptCacheFacts(
     {
       icon: "checksPending",
       text: [
-        "Cache: cold",
+        "キャッシュ: 失効",
         cache.recacheTokens === undefined
           ? undefined
-          : `next message re-caches ${tokenCount(cache.recacheTokens)} tokens`,
+          : `次のメッセージで ${tokenCount(cache.recacheTokens)} トークンを再キャッシュ`,
         ...stats,
       ]
         .filter((part): part is string => part !== undefined)
         .join(" · "),
-      spoken: "Prompt cache cold",
+      spoken: "Prompt cache 失効",
       style: "muted",
       tone: "unknown",
     },

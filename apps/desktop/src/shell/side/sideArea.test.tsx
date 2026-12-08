@@ -96,7 +96,7 @@ describe("what Agents may do: the mode dropdown", () => {
     draw(wire("secret"));
     expect(screen.queryByRole("switch")).toBeNull();
     const row = document.querySelector(".side-strip");
-    const select = screen.getByLabelText("Agents' access to the browser");
+    const select = screen.getByLabelText("エージェントのブラウザへのアクセス");
     expect(row).toContainElement(select);
     expect(row?.lastElementChild).toContainElement(select);
     expect(select).toHaveValue("secret");
@@ -108,29 +108,34 @@ describe("what Agents may do: the mode dropdown", () => {
   it("asks main for the mode that is chosen, and for nothing else", () => {
     const acts: SideAction[] = [];
     draw(wire("off"), acts);
-    fireEvent.change(screen.getByLabelText("Agents' access to the browser"), {
-      target: { value: "full" },
-    });
+    fireEvent.change(
+      screen.getByLabelText("エージェントのブラウザへのアクセス"),
+      {
+        target: { value: "full" },
+      },
+    );
     expect(acts).toEqual([{ kind: "browser-mode", mode: "full" }]);
   });
 
   it("is on the browser tab only", () => {
     draw(side("terminal", { ...browser(1), mode: "secret" }));
-    expect(screen.queryByLabelText("Agents' access to the browser")).toBeNull();
+    expect(
+      screen.queryByLabelText("エージェントのブラウザへのアクセス"),
+    ).toBeNull();
   });
 
   for (const mode of ["full", "secret", "off"] as const) {
     it(`leaves the person every container in ${mode}`, async () => {
       const acts: SideAction[] = [];
       draw(wire(mode), acts);
-      const more = screen.getByLabelText("More new tab options");
+      const more = screen.getByLabelText("ほかの新しいタブ");
       choose = "full-session";
       fireEvent.click(more);
       await waitFor(() => expect(acts).toHaveLength(1));
       choose = "incognito";
       fireEvent.click(more);
       await waitFor(() => expect(acts).toHaveLength(2));
-      fireEvent.click(screen.getByLabelText("New tab"));
+      fireEvent.click(screen.getByLabelText("新しいタブ"));
       expect(acts).toEqual([
         { kind: "new-tab", incognito: false, container: 0 },
         { kind: "new-tab", incognito: true },
@@ -156,15 +161,15 @@ describe("the new-tab split button", () => {
     const acts: SideAction[] = [];
     draw(acts);
     expect(screen.queryByText("+ Full")).toBeNull();
-    const more = screen.getByLabelText("More new tab options");
+    const more = screen.getByLabelText("ほかの新しいタブ");
     expect(more).toHaveAttribute("aria-haspopup", "menu");
     fireEvent.click(more);
     await waitFor(() => expect(menus).toHaveLength(1));
     expect(menus[0]!.items).toEqual([
-      { id: "full-session", label: "New Full Session Tab" },
+      { id: "full-session", label: "新しい Full Session タブ" },
       {
         id: "incognito",
-        label: "New Incognito Tab",
+        label: "新しいシークレットタブ",
         accelerator: "CommandOrControl+Shift+N",
       },
     ]);
@@ -178,7 +183,7 @@ describe("the new-tab split button", () => {
     choose = "incognito";
     const acts: SideAction[] = [];
     draw(acts);
-    const more = screen.getByLabelText("More new tab options");
+    const more = screen.getByLabelText("ほかの新しいタブ");
     more.focus();
     fireEvent.keyDown(more, { key: "ArrowDown" });
     await waitFor(() =>
@@ -333,10 +338,10 @@ describe("a page that shows nothing", () => {
       acts,
     );
     const alert = screen.getByRole("alert");
-    expect(alert).toHaveTextContent("This page could not be opened");
+    expect(alert).toHaveTextContent("このページを開けませんでした");
     expect(alert).toHaveTextContent("http://no-such-host.invalid/");
     expect(alert).toHaveTextContent("ERR_NAME_NOT_RESOLVED (-105)");
-    const reload = screen.getByRole("button", { name: "Reload" });
+    const reload = screen.getByRole("button", { name: "再読み込み" });
     expect(document.activeElement).toBe(reload);
     fireEvent.click(reload);
     expect(acts).toEqual([{ kind: "reload" }]);
@@ -348,8 +353,10 @@ describe("a page that shows nothing", () => {
 
   it("says a crashed page, with Reload", () => {
     draw(failing({ kind: "crashed", reason: "oom" }), []);
-    expect(screen.getByRole("alert")).toHaveTextContent("This page crashed");
-    expect(screen.getByRole("alert")).toHaveTextContent("(oom)");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "このページはクラッシュしました",
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("（oom）");
   });
 
   it("says nothing for a tab with a problem that is not in front", () => {
@@ -387,8 +394,8 @@ describe("comments on the page", () => {
   it("the toolbar's pick button starts and stops picking, and Cmd+Shift+C does the same", () => {
     const acts: SideAction[] = [];
     const { rerender } = draw(browser(1), acts);
-    fireEvent.click(screen.getByLabelText(/Comment on an element/u));
-    fireEvent.keyDown(screen.getByLabelText(/Address/u), {
+    fireEvent.click(screen.getByLabelText(/要素にコメント/u));
+    fireEvent.keyDown(screen.getByLabelText(/アドレス/u), {
       key: "C",
       shiftKey: true,
       ctrlKey: true,
@@ -408,10 +415,10 @@ describe("comments on the page", () => {
         onChromeHeight={() => undefined}
       />,
     );
-    const button = screen.getByLabelText(/Stop picking/u);
+    const button = screen.getByLabelText(/選択をやめる/u);
     expect(button).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("status")).toHaveTextContent(
-      "Click an element on the page",
+      "ページの要素をクリックしてコメント",
     );
     fireEvent.keyDown(screen.getByRole("status"), { key: "Escape" });
     expect(acts.at(-1)).toEqual({ kind: "comment-pick", on: false });
@@ -432,15 +439,15 @@ describe("comments on the page", () => {
       acts,
     );
     expect(screen.getByRole("status")).toHaveTextContent(
-      "Click an element on the page for Review Relay",
+      "Review Relay に渡す要素をページでクリック",
     );
-    fireEvent.click(screen.getByRole("button", { name: /Cancel/u }));
+    fireEvent.click(screen.getByRole("button", { name: /キャンセル/u }));
     expect(acts).toEqual([{ kind: "comment-pick", on: false }]);
   });
 
   it("is not offered on a page that is not the web", () => {
     draw({ ...browser(1), url: "about:blank" }, []);
-    expect(screen.getByLabelText(/Comment on an element/u)).toBeDisabled();
+    expect(screen.getByLabelText(/要素にコメント/u)).toBeDisabled();
   });
 
   it("lists each comment numbered as its pin, says a detached one, and sends the words as written", () => {
@@ -466,12 +473,12 @@ describe("comments on the page", () => {
       "detached",
       "elsewhere",
     ]);
-    expect(rows[1]).toHaveTextContent("Not on the page now");
-    expect(rows[2]).toHaveTextContent("On Example");
-    fireEvent.change(screen.getByLabelText("Comment 1"), {
+    expect(rows[1]).toHaveTextContent("現在はページ上にない");
+    expect(rows[2]).toHaveTextContent("場所: Example");
+    fireEvent.change(screen.getByLabelText("コメント 1"), {
       target: { value: "このボタンの余白を詰めて" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /Send to claude 1/u }));
+    fireEvent.click(screen.getByRole("button", { name: /claude 1 に送信/u }));
     expect(acts).toEqual([
       {
         kind: "comment-send",
@@ -482,7 +489,7 @@ describe("comments on the page", () => {
         ],
       },
     ]);
-    fireEvent.click(screen.getByLabelText("Remove comment 2"));
+    fireEvent.click(screen.getByLabelText("コメント 2 を削除"));
     expect(acts.at(-1)).toEqual({ kind: "comment-remove", id: "b" });
   });
 
@@ -499,9 +506,11 @@ describe("comments on the page", () => {
       [],
     );
     expect(
-      screen.getByRole("button", { name: /Send to Agent/u }),
+      screen.getByRole("button", { name: /エージェント に送信|に送信/u }),
     ).toBeDisabled();
-    expect(screen.getByText(/No Agent in this workspace/u)).toBeInTheDocument();
+    expect(
+      screen.getByText(/このワークスペースには送信先のエージェントがいません/u),
+    ).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent(
       "could not be delivered",
     );

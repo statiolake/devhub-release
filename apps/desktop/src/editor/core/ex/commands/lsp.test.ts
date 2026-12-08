@@ -59,7 +59,7 @@ describe(":lsp", () => {
     expect(v.engine.waiting).toBe(true);
     await flush();
     expect(host.asked).toEqual(["info"]);
-    expect(v.engine.message?.table?.title).toBe("Language Servers");
+    expect(v.engine.message?.table?.title).toBe("言語サーバー");
     expect(v.engine.message?.text).toContain(
       "rust-analyzer  machine+toolchain  running  /w  42  2  0",
     );
@@ -67,7 +67,7 @@ describe(":lsp", () => {
     v.keys(":lsp info<CR>");
     await flush();
     expect(v.engine.message?.text).toBe(
-      "No language server is configured for this Workspace",
+      "このワークスペースには言語サーバーが設定されていません",
     );
   });
 
@@ -75,14 +75,14 @@ describe(":lsp", () => {
     const { v, host } = lspVim();
     v.keys(":lsp restart rust-analyzer<CR>");
     await flush();
-    expect(v.engine.message?.text).toBe("Restarted rust-analyzer");
+    expect(v.engine.message?.text).toBe("rust-analyzer を再起動しました");
     v.keys(":lsp stop<CR>");
     await flush();
-    expect(v.engine.message?.text).toBe("Stopped rust-analyzer");
+    expect(v.engine.message?.text).toBe("rust-analyzer を停止しました");
     v.keys(":lsp stop none<CR>");
     await flush();
     expect(v.engine.message?.text).toBe(
-      "No language server is running to stop",
+      "stop する言語サーバーが動いていません",
     );
     expect(host.asked).toEqual([
       "restart rust-analyzer",
@@ -94,7 +94,7 @@ describe(":lsp", () => {
   it("shows a log by name, and needs the name", async () => {
     const { v, host } = lspVim();
     v.keys(":lsp log<CR>");
-    expect(v.engine.message?.text).toBe("E471: Argument required");
+    expect(v.engine.message?.text).toBe("E471: 引数が必要です");
     v.keys(":lsp log pyright<CR>");
     await flush();
     expect(host.asked).toEqual(["log pyright"]);
@@ -111,9 +111,9 @@ describe(":lsp", () => {
     });
     v.keys(":lsp enable<CR>");
     expect(v.engine.message?.text).toBe(
-      "E: :lsp enable: not info, restart, stop, log or format",
+      "E: :lsp enable: info、restart、stop、log、format のいずれでもありません",
     );
     v.keys(":lsp info x<CR>");
-    expect(v.engine.message?.text).toBe("E488: Trailing characters");
+    expect(v.engine.message?.text).toBe("E488: 余分な文字が後ろにあります");
   });
 });

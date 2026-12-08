@@ -78,7 +78,7 @@ function shiftLines(
   }
   if (lines.length > 2) {
     ctx.message(
-      `${lines.length} lines ${sign > 0 ? ">" : "<"}ed ${amount} time${amount === 1 ? "" : "s"}`,
+      `${lines.length} 行を ${sign > 0 ? ">" : "<"} で ${amount} 回処理しました`,
     );
   }
 }

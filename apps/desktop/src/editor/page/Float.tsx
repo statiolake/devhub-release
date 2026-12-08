@@ -70,13 +70,13 @@ function floatActions(ports: FloatPorts): ConversationActions {
   return {
     writeClipboard: ports.writeClipboard,
     copyText: ports.writeClipboard,
-    writeClipboardImage: refuse("Copying an image"),
-    writeClipboardRich: refuse("Copying rich text"),
-    saveSlidesPdf: refuse("Saving slides"),
-    saveSlideImages: refuse("Saving slides"),
+    writeClipboardImage: refuse("画像のコピー"),
+    writeClipboardRich: refuse("リッチテキストのコピー"),
+    saveSlidesPdf: refuse("スライドの保存"),
+    saveSlideImages: refuse("スライドの保存"),
     // A menu nobody chose from: dismissed.
     showContextMenu: () => Promise.resolve(undefined),
-    openLink: refuse("Opening a link"),
+    openLink: refuse("リンクを開く操作"),
     send: none,
     startEditingPending: none,
     editPending: none,
@@ -101,7 +101,7 @@ function floatActions(ports: FloatPorts): ConversationActions {
     resolvePaths: (_cwd, paths) => Promise.resolve(paths.map(() => null)),
     readEmbedFile: () => Promise.resolve(null),
     embedSignature: () => Promise.resolve(null),
-    openFile: refuse("Opening a file"),
+    openFile: refuse("ファイルを開く操作"),
     reportFailure: ports.reportFailure,
   } satisfies ConversationActions;
 }
@@ -255,7 +255,7 @@ export function Float({
       ref={el}
       className={`devhub-editor-float ${FLOAT_INPUT}`}
       role="tooltip"
-      aria-label="Hover"
+      aria-label="ホバー"
       tabIndex={-1}
       data-focused={focused ? "" : undefined}
       data-side={placed?.side}

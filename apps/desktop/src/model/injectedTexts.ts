@@ -171,9 +171,15 @@ export const INJECTED_TEXTS = {
   },
   workflow_correction: {
     about:
-      "to a member: check and correct the task's Project workflow after a turn",
+      "to a member: after a turn, the task's Issue matches no state of its Project workflow; DevHub writes nothing back, the member corrects it ({OUTCOME}: where it is)",
     placeholders: ["TASK", "OUTCOME"],
     text: `%{TASK} のターン終了時にワークフローを確認しました。{OUTCOME}\ntask show {TASK} と GitHub の状態を読み、条件を満たす工程になるよう更新してください。\n${taskHandlingBugReport}`,
+  },
+  workflow_guard: {
+    about:
+      "to a member: a move of the task's Issue on GitHub that a guard of its workflow forbids (into a state with approval, or out of one with exit_approval, the step not proceeded); DevHub writes nothing back, the member moves it back or has the step approved ({WHAT}: the move; {OUTCOME}: where to move it back to; {STEP}: the step)",
+    placeholders: ["TASK", "WHAT", "OUTCOME", "STEP"],
+    text: `%{TASK}: {WHAT}{OUTCOME}\nこの移動にはマスターの承認が要ります。承認が要らない移動なら、GitHub で元の工程に戻してください。進める必要があるなら devhub --tell escalation new --kind proceed --step {STEP} で証拠を添えて聞いてください (「すすめてよい」が出れば、移した工程はそのまま通ります)。GitHub 上で誰が動かしても承認にはなりません。\n${taskHandlingBugReport}`,
   },
   stalled: {
     about:
@@ -181,9 +187,15 @@ export const INJECTED_TEXTS = {
     placeholders: ["TASK"],
     text: "%{TASK} の担当に一度促したが、そのあとのターンでも何も変わらず、エスカレーションも出ていない。誰も動かしていない。",
   },
+  cleanup_leftovers: {
+    about:
+      "the problem line of `cleanup_leftovers`, the notice DevHub gives the leader when a close's or a drop's cleanup stopped at work left in the task's worktrees ({TASK}; {WHAT}: 完了 or 外す; {WHY}: why it was decided; {LEFTOVERS}: what is left, a line each — what --discard would discard)",
+    placeholders: ["TASK", "WHAT", "WHY", "LEFTOVERS"],
+    text: "%{TASK} は{WHAT}に決まった ({WHY}) が、後片付け (エージェントを止め worktree を消す) が worktree に残っている作業で止まった。DevHub は何も捨てていない。タスクは待機 (後片付け待ち) で、閉じていない。残っているもの (--discard で捨てるもの):\n{LEFTOVERS}\nworktree を見て (git status / git diff / git log)、決める: 調査用のメモや一時ファイルなど要らないものなら task cleanup {TASK} --discard (捨てて{WHAT}にする。コミットはブランチに残る)。要るものなら担当にコミットして push させ (agent send)、終わったら task cleanup {TASK}。捨ててよいか自分で判断できない (まだ push していない本物の作業に見える) ときだけ、escalation new --kind proceed --task {TASK} で何が失われるかを書いてマスターに聞く。",
+  },
   leader_notice: {
     about:
-      "to the leader: DevHub's notice about a task ({KIND}: `start_member`, `stalled`, `start_failed`, `wait_unrecorded`, `workflow_unmatched`, `deadline_passed`, `direct_talk`, `report_withdrawn`; {WHAT}: the condition and its evidence; {AGAIN}: the retry's note, or empty)",
+      "to the leader: DevHub's notice about a task ({KIND}: `start_member`, `stalled`, `start_failed`, `wait_unrecorded`, `workflow_unmatched`, `cleanup_leftovers`, `deadline_passed`, `direct_talk`, `report_withdrawn`; {WHAT}: the condition and its evidence; {AGAIN}: the retry's note, or empty)",
     placeholders: ["TASK", "TITLE", "KIND", "WHAT", "AGAIN"],
     text: "[通知] %{TASK}「{TITLE}」: {KIND}。{WHAT}\n{AGAIN}task show {TASK} で読み、対処する: 担当に伝える (agent send)、メンバーを付ける・替える、計画やゲートを直す、task done / task drop。条件がなくなれば DevHub が通知を閉じる。",
   },
@@ -278,6 +290,18 @@ export const INJECTED_TEXTS = {
       "to the main leader at its start, when DevHub's version changed since its last ({FROM}, {TO})",
     placeholders: ["FROM", "TO"],
     text: 'DevHub が {FROM} から {TO} に更新された。開いている DevHub の不具合 (escalation list --kind devhub_bug) を読み、この版で解決したものは escalation withdraw N --note "{TO} で解決" で閉じる。',
+  },
+  version_unrecorded: {
+    about:
+      "to the main leader at its start, when no previous DevHub version was recorded ({TO}: the current version)",
+    placeholders: ["TO"],
+    text: "前回起動時の DevHub のバージョンが記録されていない。現在は {TO}。",
+  },
+  version_review: {
+    about:
+      "to the main leader at its start, when DevHub's previous version differs or was not recorded",
+    placeholders: [],
+    text: "DevHub の仕組みが変わっている可能性があるため、現在の DevHub の仕様を確認し、使っているスキル・起動プロンプト・関連設定を見直して、必要に応じて更新する。",
   },
   links_migrated: {
     about:

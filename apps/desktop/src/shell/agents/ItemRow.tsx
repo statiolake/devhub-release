@@ -29,28 +29,28 @@ export const PULL_STATE_WORDS: Record<
   NonNullable<TaskPullWire["state"]>,
   string
 > = {
-  open: "Open",
-  draft: "Draft",
-  merged: "Merged",
-  closed: "Closed",
+  open: "オープン",
+  draft: "ドラフト",
+  merged: "マージ済み",
+  closed: "クローズ",
 };
 
 export const CHECK_WORDS: Record<
   NonNullable<TaskPullWire["checks"]>,
   string
 > = {
-  passing: "CI passing",
-  failing: "CI failing",
-  pending: "CI running",
+  passing: "CI 成功",
+  failing: "CI 失敗",
+  pending: "CI 実行中",
 };
 
 export const ISSUE_REASON_WORDS: Record<
   NonNullable<TaskIssueWire["reason"]>,
   string
 > = {
-  completed: "Completed",
-  not_planned: "Not planned",
-  duplicate: "Duplicate",
+  completed: "完了",
+  not_planned: "対応しない",
+  duplicate: "重複",
 };
 
 /** GitHub's mark for an Issue in its state: closed unfinished is skipped. */
@@ -154,8 +154,8 @@ export function IssueRowView({
             data-reason={issue.reason}
           >
             {issue.state === "open"
-              ? "Open"
-              : `Closed${issue.reason === undefined ? "" : ` · ${ISSUE_REASON_WORDS[issue.reason]}`}`}
+              ? "オープン"
+              : `クローズ${issue.reason === undefined ? "" : ` · ${ISSUE_REASON_WORDS[issue.reason]}`}`}
           </span>
         ),
         ...(issue.lanes ?? []).map((lane) => (
@@ -171,7 +171,7 @@ export function IssueRowView({
           <span
             key="assignees"
             className="orchestrator-pull-size"
-            title="Assignees"
+            title="担当者"
           >
             {issue.assignees.map((one) => `@${one}`).join(" ")}
           </span>
@@ -268,7 +268,7 @@ export function ItemRowsView({
   return (
     <>
       {issues.length === 0 ? null : (
-        <ul className="orchestrator-pulls" aria-label="Issues">
+        <ul className="orchestrator-pulls" aria-label="Issue">
           {issues.map((issue) => (
             <IssueRowView
               key={issue.url}
@@ -280,7 +280,7 @@ export function ItemRowsView({
             <li className="orchestrator-card-children">
               <ul
                 className="orchestrator-pulls orchestrator-pulls-nested"
-                aria-label={`Pull requests of ${only.url}`}
+                aria-label={`${only.url} のプルリクエスト`}
               >
                 {pulls.map((pull) => (
                   <PullRowView
@@ -295,7 +295,7 @@ export function ItemRowsView({
         </ul>
       )}
       {only !== undefined || pulls.length === 0 ? null : (
-        <ul className="orchestrator-pulls" aria-label="Pull requests">
+        <ul className="orchestrator-pulls" aria-label="プルリクエスト">
           {pulls.map((pull) => (
             <PullRowView key={pull.url} pull={pull} menu={menuFor(pull.url)} />
           ))}

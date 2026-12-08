@@ -97,9 +97,9 @@ export function filetypeBinding(
     set: (buffer, value: OptionValue) => {
       const id = resolveLanguage(String(value));
       if (id === undefined)
-        return `E474: Invalid argument: filetype=${String(value)} (no such language)`;
+        return `E474: 無効な引数です: filetype=${String(value)} (その言語はありません)`;
       const m = model(buffer);
-      if (!m) return "E: this buffer has no text yet";
+      if (!m) return "E: このバッファにはまだテキストがありません";
       monaco.editor.setModelLanguage(m, id);
       return undefined;
     },

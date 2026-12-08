@@ -57,10 +57,10 @@ const OVERSCAN = 8;
 const PREVIEW_MIN_WIDTH = 720;
 
 const PLACEHOLDER: Record<PickerState["source"], string> = {
-  files: "Search files by name",
-  buffers: "Search open buffers",
-  grep: "Search text in files (pattern -- -g glob)",
-  symbols: "Go to symbol in file",
+  files: "ファイル名で検索",
+  buffers: "開いているバッファを検索",
+  grep: "ファイル内のテキストを検索 (パターン -- -g glob)",
+  symbols: "ファイル内のシンボルへ移動",
 };
 
 /** Keys that are the command line's (history, completion) and nothing in a picker. */
@@ -383,13 +383,15 @@ function emptyText(state: PickerState): string | undefined {
   if (state.source === "grep" && state.query.trim() === "") return undefined;
   switch (state.source) {
     case "files":
-      return state.items.length === 0 ? "No files" : "No matching files";
+      return state.items.length === 0
+        ? "ファイルがありません"
+        : "一致するファイルがありません";
     case "buffers":
-      return "No matching buffers";
+      return "一致するバッファがありません";
     case "grep":
-      return "No results";
+      return "結果なし";
     case "symbols":
-      return "No matching symbols";
+      return "一致するシンボルがありません";
   }
 }
 
@@ -403,7 +405,7 @@ function Row({ ranked }: { readonly ranked: Ranked<PickerItem> }) {
         <>
           <PathLabel path={item.name} positions={positions} />
           {item.modified ? (
-            <span className="devhub-picker-dirty" aria-label="modified">
+            <span className="devhub-picker-dirty" aria-label="変更あり">
               ●
             </span>
           ) : null}

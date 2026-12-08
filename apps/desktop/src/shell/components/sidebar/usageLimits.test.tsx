@@ -71,12 +71,12 @@ describe("the usage-limits readout", () => {
     );
     const readout = screen.getByRole("status");
     expect(readout).toHaveAccessibleName(
-      "Usage limits: Claude 12% until 20:00, 7-day limit nearly reached",
+      "使用量の上限: Claude 12% 20:00 まで、7 日枠の上限にほぼ到達",
     );
     expect(readout).not.toHaveTextContent("Codex");
     const claude = readout.querySelector(".sidebar-usage-cli")!;
     // The five-hour window is the shorter: its number, its reset.
-    expect(claude).toHaveTextContent("Claude12%7-day limit nearly reached");
+    expect(claude).toHaveTextContent("Claude12%7 日枠の上限にほぼ到達");
     expect(
       (
         claude.querySelector(".sidebar-usage-fill") as HTMLElement
@@ -86,25 +86,25 @@ describe("the usage-limits readout", () => {
     // caption under the bar says which window that is.
     expect(claude).toHaveAttribute("data-level", "at");
     expect(claude.querySelector(".sidebar-usage-caption")).toHaveTextContent(
-      "7-day limit nearly reached",
+      "7 日枠の上限にほぼ到達",
     );
     expect(tooltipOf(readout)).toEqual([
       { text: "Claude", style: "name" },
       {
         kind: "meter",
-        label: "5-hour",
+        label: "5 時間枠",
         usedPercent: 12,
         resetsAt: NOW + 2 * HOUR,
       },
       {
         kind: "meter",
-        label: "7-day",
+        label: "7 日枠",
         usedPercent: 97.6,
         resetsAt: NOW + 50 * HOUR,
       },
       { text: "Codex", style: "name" },
       {
-        text: "Not read yet",
+        text: "未取得",
         style: "note",
       },
     ]);
@@ -141,19 +141,19 @@ describe("the usage-limits readout", () => {
     // The account's week, the first of the equally long, is the row's number;
     // the per-model one nearer its limit colours it and names itself.
     expect(readout).toHaveAccessibleName(
-      "Usage limits: Claude 30% until 9/27, approaching 7-day opus limit",
+      "使用量の上限: Claude 30% 9/27 まで、7 日枠（Opus）の上限に接近",
     );
     expect(tooltipOf(readout)).toEqual([
       { text: "Claude", style: "name" },
       {
         kind: "meter",
-        label: "7-day",
+        label: "7 日枠",
         usedPercent: 30,
         resetsAt: NOW + 50 * HOUR,
       },
       {
         kind: "meter",
-        label: "7-day Opus",
+        label: "7 日枠（Opus）",
         usedPercent: 80,
         resetsAt: NOW + 60 * HOUR,
       },
@@ -200,23 +200,33 @@ describe("the usage-limits readout", () => {
     expect(claude).toHaveAttribute("data-outdated", "true");
     expect(codex).not.toHaveAttribute("data-outdated");
     expect(readout).toHaveAccessibleName(
-      "Usage limits: Claude 40% until 19:00, not refreshed since 17:35, Codex 40% until 19:00",
+      "使用量の上限: Claude 40% 19:00 まで、17:35 以降未更新、Codex 40% 19:00 まで",
     );
     expect(tooltipOf(readout)).toEqual([
       { text: "Claude", style: "name" },
-      { text: "Updated 17:35 · 25 min ago", style: "muted" },
+      { text: "17:35 に更新 · 25 分前", style: "muted" },
       {
-        text: "Not refreshed since (tried 17:58): no reading: Claude could not fetch its limits just now (its usage endpoint rate-limited it or could not be reached)",
+        text: "この時刻以降未更新（17:58 に試行）: no reading: Claude could not fetch its limits just now (its usage endpoint rate-limited it or could not be reached)",
         style: "note",
       },
-      { kind: "meter", label: "5-hour", usedPercent: 40, resetsAt: NOW + HOUR },
+      {
+        kind: "meter",
+        label: "5 時間枠",
+        usedPercent: 40,
+        resetsAt: NOW + HOUR,
+      },
       { text: "Codex", style: "name" },
-      { text: "Updated 17:57 · 3 min ago", style: "muted" },
+      { text: "17:57 に更新 · 3 分前", style: "muted" },
       {
-        text: "Not refreshed since (tried 17:59): codex stopped (exit code 1)",
+        text: "この時刻以降未更新（17:59 に試行）: codex stopped (exit code 1)",
         style: "note",
       },
-      { kind: "meter", label: "5-hour", usedPercent: 40, resetsAt: NOW + HOUR },
+      {
+        kind: "meter",
+        label: "5 時間枠",
+        usedPercent: 40,
+        resetsAt: NOW + HOUR,
+      },
     ]);
   });
 
@@ -240,7 +250,7 @@ describe("the usage-limits readout", () => {
       "data-outdated",
     );
     expect(tooltipOf(readout)).toContainEqual({
-      text: "Updated 17:59 · just now",
+      text: "17:59 に更新 · たった今",
       style: "muted",
     });
   });
@@ -267,9 +277,9 @@ describe("the usage-limits readout", () => {
     );
     expect(tooltipOf(readout)).toEqual(
       expect.arrayContaining([
-        { text: "Updated 17:58 by an Agent · 2 min ago", style: "muted" },
+        { text: "17:58 にエージェントが更新 · 2 分前", style: "muted" },
         {
-          text: "DevHub's reader could not read (tried 17:30): claude stopped",
+          text: "DevHub の読み取りに失敗（17:30 に試行）: claude stopped",
           style: "note",
         },
       ]),
@@ -289,10 +299,12 @@ describe("the usage-limits readout", () => {
       />,
     );
     const readout = screen.getByRole("status");
-    expect(readout).toHaveAccessibleName("Usage limits: Claude No plan limits");
+    expect(readout).toHaveAccessibleName(
+      "使用量の上限: Claude プランの上限なし",
+    );
     const rows = readout.querySelectorAll(".sidebar-usage-cli");
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toHaveTextContent("ClaudeNo plan limits");
+    expect(rows[0]).toHaveTextContent("Claudeプランの上限なし");
     expect(rows[0]).toHaveAttribute("data-planless", "true");
     // No bar, and no colour: there is no limit to approach.
     expect(rows[0]!.querySelector(".sidebar-usage-track")).toBeNull();
@@ -300,12 +312,12 @@ describe("the usage-limits readout", () => {
     expect(tooltipOf(readout)).toEqual([
       { text: "Claude", style: "name" },
       {
-        text: "No plan limits for this Claude sign-in: an API key or a cloud provider",
+        text: "この Claude のサインインにはプランの上限なし: API キーまたはクラウドプロバイダー",
         style: "note",
       },
       { text: "Codex", style: "name" },
       {
-        text: "Not read: the first Codex profile's command is not on this Mac",
+        text: "未取得: 最初の Codex プロファイルのコマンドがこの Mac にない",
         style: "note",
       },
     ]);
@@ -383,7 +395,7 @@ describe("the usage-limits readout", () => {
       ...screen.getByRole("status").querySelectorAll(".sidebar-usage-cli"),
     ];
     // The five-hour window has started again: empty, and faded.
-    expect(claude).toHaveTextContent("Claude0%Approaching 7-day limit");
+    expect(claude).toHaveTextContent("Claude0%7 日枠の上限に接近");
     expect(claude).toHaveAttribute("data-stale", "true");
     expect(
       (
@@ -396,7 +408,7 @@ describe("the usage-limits readout", () => {
     // A reset window is not a warning.
     expect(codex).toHaveAttribute("data-level", "calm");
     expect(screen.getByRole("status")).toHaveAccessibleName(
-      "Usage limits: Claude 0% reset, approaching 7-day limit, Codex 0% reset",
+      "使用量の上限: Claude 0% リセット済み、7 日枠の上限に接近、Codex 0% リセット済み",
     );
   });
 

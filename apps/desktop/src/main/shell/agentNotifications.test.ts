@@ -83,6 +83,18 @@ function go(n: AgentNotifier, next: string, ms = DEBOUNCE_MS + 1): void {
 }
 
 describe("agent notifications", () => {
+	it("says nothing of a managed agent finishing unless the person talks with it", () => {
+		managed = true;
+		const n = make();
+		go(n, "working");
+		go(n, "idle");
+		expect(sent).toHaveLength(0);
+		direct = true;
+		go(n, "working");
+		go(n, "idle");
+		expect(sent.map((one) => one.kind)).toEqual(["finished"]);
+	});
+
 	it("does not say finished after a compaction or keep-warm /compact turn", () => {
 		const n = make();
 		go(n, "idle");
@@ -113,7 +125,7 @@ describe("agent notifications", () => {
 		expect(sent[0]).toMatchObject({
 			kind: "finished",
 			title: "Claude — repo",
-			body: "Finished: did it",
+			body: "完了: did it",
 		});
 	});
 
@@ -150,7 +162,7 @@ describe("agent notifications", () => {
 		const n = make();
 		go(n, "working");
 		go(n, "waiting");
-		expect(sent[0]?.body.startsWith("Waiting for permission")).toBe(true);
+		expect(sent[0]?.body.startsWith("許可待ち")).toBe(true);
 	});
 
 	it("debounces a flap back to working", () => {

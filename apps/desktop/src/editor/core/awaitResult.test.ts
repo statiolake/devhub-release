@@ -204,7 +204,9 @@ describe("a waiting command", () => {
     expect(p.cancelled).toBe(1);
     expect(v.engine.waiting).toBe(false);
     expect(v.engine.lastFailed).toBe(true);
-    expect(said(v)).toBe("Interrupted (2 keys typed meanwhile dropped)");
+    expect(said(v)).toBe(
+      "割込まれました (待機中に入力した 2 keys を破棄しました)",
+    );
     // the edit made before it waited stays, as one undo step
     v.is("|a!\nb");
     await p.answer("> ");
@@ -221,7 +223,7 @@ describe("a waiting command", () => {
     expect(server.last().cancelled).toBe(1);
     expect(v.engine.waiting).toBe(false);
     expect(said(v)).toBe(
-      "E: fake-ls did not answer textDocument/formatting in 30 s (1 key typed meanwhile dropped)",
+      "E: fake-ls が textDocument/formatting に 30 秒以内に応答しませんでした (待機中に入力した 1 key を破棄しました)",
     );
     expect(v.clock.pending).toBe(0);
   });
@@ -246,7 +248,7 @@ describe("a waiting command", () => {
       () => v.cursors,
     );
     await server.last<string>().answer("> ");
-    expect(said(v)).toBe("E: buffer changed while waiting for fake-ls");
+    expect(said(v)).toBe("E: fake-ls を待つ間にバッファが変更されました");
     v.is("|a!\nB");
   });
 
@@ -407,7 +409,9 @@ describe("repeating and replaying", () => {
     v.keys("@ax");
     await server.last<string>().fail("down");
     expect(server.requests).toHaveLength(2);
-    expect(said(v)).toBe("E: fake-ls: down (1 key typed meanwhile dropped)");
+    expect(said(v)).toBe(
+      "E: fake-ls: down (待機中に入力した 1 key を破棄しました)",
+    );
     // the macro's `j` did not run
     expect(v.cursors.cursors[0].head.lineNumber).toBe(1);
   });

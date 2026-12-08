@@ -20,9 +20,24 @@
  * (「了解。!12 は …」, a call, a question) shows the reply whole.
  *
  * A turn's end is left out with them when everything in its turn was.
+ *
+ * **Wherever the pane draws one** (statiolake/project-items#169), by the
+ * same origin: a report written while the leader's turn runs is drawn as
+ * sending (`Transcript.sending`) until the CLI takes it, and hidden there
+ * too; a resumed session's past says it by the uuid DevHub gave the message
+ * (`originUuid` in the Claude adapter, Codex's `devhub-<origin>-N`); and
+ * every message DevHub writes to the main leader in the reports' shape is
+ * written with it (`routerSummaryMessage` makes the words and the origin
+ * together).
  */
 
-import type { EntryId, Transcript, TranscriptEntry } from "./conversation.js";
+import type {
+  EntryId,
+  SendingMessage,
+  Transcript,
+  TranscriptEntry,
+  UserOrigin,
+} from "./conversation.js";
 
 /**
  * The whole replies that are a bare acknowledgement: the one place this set
@@ -51,19 +66,26 @@ export function isBareAck(text: string): boolean {
   return BARE_ACKS.includes(bareAckWords(text));
 }
 
+/** Whether a message written with `origin` is a report: the one fact the pane hides by. */
+export function isReportOrigin(origin: UserOrigin): boolean {
+  return origin === "fork-summary";
+}
+
 /** Whether `entry` is a report: the delivery leaders' summaries, by origin. */
 export function isForkReport(entry: TranscriptEntry): boolean {
   return (
     entry.kind === "user" &&
     entry.parent === null &&
-    entry.origin === "fork-summary"
+    isReportOrigin(entry.origin)
   );
 }
 
 export interface ForkReportFolding {
   /** Every entry left out: reports, acknowledgements, turn ends of nothing else. */
   readonly hidden: ReadonlySet<EntryId>;
-  /** How many reports are among them. */
+  /** The messages sending that are left out: reports the CLI has not taken yet. */
+  readonly hiddenSends: ReadonlySet<string>;
+  /** How many reports are among them, entries and sending alike. */
   readonly reports: number;
   /** How many acknowledgements (a reply each). */
   readonly acks: number;
@@ -82,12 +104,16 @@ function replyText(entry: TranscriptEntry): string | undefined {
   return text;
 }
 
-/** What the pane leaves out of `entries` while reports are hidden. */
+/** What the pane leaves out of `entries` and `sending` while reports are hidden. */
 export function foldForkReports(
   entries: readonly TranscriptEntry[],
+  sending: readonly SendingMessage[] = [],
 ): ForkReportFolding {
   const hidden = new Set<EntryId>();
-  let reports = 0;
+  const hiddenSends = new Set(
+    sending.filter((one) => isReportOrigin(one.origin)).map((one) => one.id),
+  );
+  let reports = hiddenSends.size;
   let acks = 0;
   /** The turn so far (since the last turn's end): whether all of it is hidden. */
   let turnSeen = false;
@@ -133,7 +159,7 @@ export function foldForkReports(
       index = next - 1;
     }
   }
-  return { hidden, reports, acks };
+  return { hidden, hiddenSends, reports, acks };
 }
 
 /** `transcript` without what `folding` leaves out; itself when that is nothing. */
@@ -141,11 +167,15 @@ export function withoutForkReports(
   transcript: Transcript,
   folding: ForkReportFolding,
 ): Transcript {
-  if (folding.hidden.size === 0) return transcript;
+  if (folding.hidden.size === 0 && folding.hiddenSends.size === 0)
+    return transcript;
   return {
     ...transcript,
     entries: transcript.entries.filter(
       (entry) => !folding.hidden.has(entry.id),
+    ),
+    sending: transcript.sending.filter(
+      (message) => !folding.hiddenSends.has(message.id),
     ),
   };
 }

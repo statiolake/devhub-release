@@ -90,7 +90,7 @@ describe("the ghost text's keys", () => {
     const none = setup("|", []);
     none.v.keys("i<M-]>");
     expect(none.v.engine.message?.text).toBe(
-      "E: no language server for rust provides inline completion",
+      "E: rust の言語サーバーはどれもインライン補完を提供していません",
     );
   });
 

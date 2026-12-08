@@ -160,7 +160,7 @@ export class AgentNotifier {
 		for (const workspace of snapshot.workspaces) {
 			const agent = workspace.agents.find((candidate) => candidate.id === id);
 			if (!agent) continue;
-			const what = kind === "finished" ? "Finished" : "Waiting for permission";
+			const what = kind === "finished" ? "完了" : "許可待ち";
 			const extra = snippet(agent.activity);
 			this.host.notify({
 				agentId: id,

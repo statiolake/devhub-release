@@ -27,7 +27,10 @@ class FakeView {
 	destroyed = false;
 	/** What main told this view's page, in order. */
 	readonly sent: [string, unknown][] = [];
-	private readonly listeners = new Map<string, (() => void)[]>();
+	private readonly listeners = new Map<
+		string,
+		((...args: unknown[]) => void)[]
+	>();
 	readonly webContents = {
 		id: nextId(),
 		isDestroyed: () => this.destroyed,
@@ -36,19 +39,19 @@ class FakeView {
 			this.destroyed = true;
 			for (const listener of this.listeners.get("destroyed") ?? []) listener();
 		},
-		on: (event: string, listener: () => void) => {
+		on: (event: string, listener: (...args: unknown[]) => void) => {
 			this.listeners.set(event, [
 				...(this.listeners.get(event) ?? []),
 				listener,
 			]);
 		},
-		once: (event: string, listener: () => void) => {
+		once: (event: string, listener: (...args: unknown[]) => void) => {
 			this.webContents.on(event, listener);
 		},
 		removeListener: () => undefined,
 		/** Fire what Electron fires — the contents taking or losing DOM focus. */
-		emit: (event: string) => {
-			for (const listener of this.listeners.get(event) ?? []) listener();
+		emit: (event: string, ...args: unknown[]) => {
+			for (const listener of this.listeners.get(event) ?? []) listener(...args);
 		},
 		setWindowOpenHandler: () => undefined,
 		send: (channel: string, payload: unknown) => {
@@ -333,6 +336,93 @@ describe("the shell window's children", () => {
 		expect(focused).toBe(idOf(shell.sidebar.contents()));
 	});
 
+	/**
+	 * A press in the Sidebar gives its view the keyboard — that is what a
+	 * click on a WebContentsView does, before the page has seen the click —
+	 * and nothing took it back unless the press landed on a row and the row
+	 * asked (`useSelectRow`): a click beside a row, on a heading or the empty
+	 * column, or one whose selection failed, left the keys in a column nobody
+	 * was walking. The Sidebar holds the keys only when it was asked for
+	 * (`focus_sidebar`), so a pointer released there puts them back where the
+	 * arrangement says, whatever it landed on.
+	 */
+	describe("a press in the Sidebar", () => {
+		const sidebar = () =>
+			shell.sidebar.contents() as unknown as FakeView["webContents"];
+		const release = { type: "mouseUp", button: "left" };
+
+		it("hands the keyboard back to the surface when it is released", () => {
+			showAgent(shell);
+			// The click focused the Sidebar's view.
+			sidebar().focus();
+			sidebar().emit("input-event", {}, release);
+			expect(focused).toBe(idOf(shell.agents.contents()));
+		});
+
+		it("leaves it in the Sidebar while the Sidebar was asked for", () => {
+			showSidebar(shell);
+			expect(focused).toBe(idOf(shell.sidebar.contents()));
+			sidebar().emit("input-event", {}, release);
+			expect(focused).toBe(idOf(shell.sidebar.contents()));
+		});
+
+		it("moves nothing for a press, a hover or the side buttons", () => {
+			showAgent(shell);
+			sidebar().focus();
+			sidebar().emit("input-event", {}, { type: "mouseDown", button: "left" });
+			sidebar().emit("input-event", {}, { type: "mouseMove" });
+			expect(focused).toBe(idOf(shell.sidebar.contents()));
+		});
+
+		it("does not take the keys from where they already are", () => {
+			showAgent(shell);
+			expect(focused).toBe(idOf(shell.agents.contents()));
+			// Released over the Sidebar after a drag that began elsewhere.
+			sidebar().emit("input-event", {}, release);
+			expect(focused).toBe(idOf(shell.agents.contents()));
+		});
+	});
+
+	/**
+	 * `Cmd+Q Cmd+E` to a Workspace whose Editor page does not exist yet (its
+	 * tab never shown, or its renderer discarded): the page is made, and the
+	 * keys are put in it while it is still loading. On macOS that focus is
+	 * gone once the page commits, and the chord had to be pressed again. The
+	 * page having loaded is when the keys can go in, so they go in then.
+	 */
+	describe("a page made on demand that the keyboard was given before it loaded", () => {
+		const W = "w-1";
+		const onEditor = {
+			...BASE,
+			surface: { kind: "agent" },
+			side: { workspaceId: W, share: 0.4, tab: "editor", chromeHeight: 30 },
+			keyboard: { side: W, part: "page" },
+		} as const;
+		const editorPage = () =>
+			shell.editorPageContents()[0] as unknown as FakeView["webContents"];
+
+		it("takes the keyboard once it has loaded", () => {
+			shell.syncSideViews([W]);
+			shell.setLayoutState(onEditor);
+			shell.syncEditorViews([W]);
+			expect(focused).toBe(idOf(editorPage()));
+			// What macOS does to a focus given before the page's first commit:
+			// the keys are nowhere.
+			focused = undefined;
+			editorPage().emit("did-finish-load");
+			expect(focused).toBe(idOf(editorPage()));
+		});
+
+		it("leaves the keyboard where it is when the page is not its place", () => {
+			shell.syncSideViews([W]);
+			shell.syncEditorViews([W]);
+			showAgent(shell);
+			expect(focused).toBe(idOf(shell.agents.contents()));
+			editorPage().emit("did-finish-load");
+			expect(focused).toBe(idOf(shell.agents.contents()));
+		});
+	});
+
 	it("lets the window go without throwing", () => {
 		(shell.window as unknown as FakeWindow).destroyed = true;
 		expect(() => {
@@ -363,6 +453,11 @@ describe("the shell window's content views, moved by a change of arrangement", (
 	beforeEach(() => {
 		shell = newShell();
 		showAgent(shell);
+		// Its first show waits for its page too (below): answered, so each
+		// test starts from the view in its place.
+		for (const [, ask] of settleAsked())
+			shell.layoutSettled((ask as { token: number }).token);
+		agentsView().sent.length = 0;
 	});
 
 	it("resizes the view off the window first, and asks its page to say when it has drawn", () => {
@@ -411,7 +506,7 @@ describe("the shell window's content views, moved by a change of arrangement", (
 		expect(agentsView().bounds).toEqual(agentsRect(size, dragged));
 	});
 
-	it("does not hold back a view that is coming on screen", () => {
+	it("does not hold back a view coming on screen at the size it was given while hidden", () => {
 		const fresh = newShell();
 		fresh.setLayoutState({
 			...BASE,
@@ -421,10 +516,38 @@ describe("the shell window's content views, moved by a change of arrangement", (
 		});
 		fresh.setLayoutState({
 			...BASE,
+			sidebar: { width: 248, collapsed: true },
 			surface: { kind: "agent" },
 			keyboard: "agents",
 		});
 		expect(fresh.isStaged({ kind: "agents" })).toBe(false);
+	});
+
+	it("holds a view coming on screen at a size it never had off the window until drawn, then puts it in place in one move (#161)", () => {
+		// A Workspace's or Scratch's terminal is made the moment it is first
+		// shown, with the empty rectangle a new view has. Placed at once, it
+		// was laid out from that rectangle to its place in the frames after,
+		// read on the Mac as growing out of the top-left corner.
+		const fresh = newShell();
+		const view = (fresh.agents as unknown as { view: FakeView }).view;
+		fresh.setLayoutState({
+			...BASE,
+			surface: { kind: "agent" },
+			keyboard: "agents",
+		});
+		const target = agentsRect(size, fresh.layoutState());
+		expect(fresh.isStaged({ kind: "agents" })).toBe(true);
+		expect(view.bounds).toEqual(stagingRect(size, target));
+		const asked = view.sent.filter(
+			([channel]) => channel === CHANNELS.settleLayout,
+		);
+		expect(asked).toHaveLength(1);
+		const [[, ask]] = asked as [[string, { token: number }]];
+		expect(ask).toMatchObject({ width: target.width, height: target.height });
+		// Every bounds it is given on the window from now on are its own.
+		fresh.layoutSettled(ask.token);
+		expect(fresh.isStaged({ kind: "agents" })).toBe(false);
+		expect(view.bounds).toEqual(target);
 	});
 });
 

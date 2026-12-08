@@ -313,7 +313,7 @@ describe("the words", () => {
 		);
 		expect(summaryLine("!12", undefined)).toBe("[リーダー] !12: (要約なし)");
 		expect(summaryLine("k", "x".repeat(2000)).length).toBeLessThan(620);
-		expect(routerSummaryMessage(["[リーダー] a: b"])).toMatch(/処理済み/u);
+		expect(routerSummaryMessage(["[リーダー] a: b"]).text).toMatch(/処理済み/u);
 	});
 });
 
@@ -2094,7 +2094,7 @@ describe("what the person and the leaders read names roles (project-items#28)", 
 	it("calls no one by the delivery mechanism or an old name", () => {
 		const texts = [
 			summaryLine("!12", "担当に渡した"),
-			routerSummaryMessage([summaryLine("!12", undefined)]),
+			routerSummaryMessage([summaryLine("!12", undefined)]).text,
 		];
 		for (const text of texts) {
 			expect(text).not.toMatch(/fork|ルーター|処理役|オーケストレーター/u);

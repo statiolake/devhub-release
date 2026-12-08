@@ -40,7 +40,7 @@ export function AgentPickerSheet({
 
   return (
     <FolderAgentPicker
-      title="New Agent"
+      title="新規エージェント"
       // Until the projection has arrived there is no folder to read, and the
       // New rows are the whole of the answer.
       place={workspace === undefined ? undefined : placeOf(workspace)}
@@ -100,14 +100,14 @@ export function FolderAgentPicker({
 }: FolderAgentPickerProps) {
   const hint: ReactNode =
     failure === undefined ? (
-      `The agent starts in this folder. ${displayKeys("⌥↩")} opens it beside the editor; ${displayKeys("⌘↩")} opens it as the other of TUI and GUI.`
+      `エージェントはこのフォルダで起動します。${displayKeys("⌥↩")} でエディタの横に開き、${displayKeys("⌘↩")} で TUI と GUI のもう一方で開きます。`
     ) : (
       <span className="picker-note-failure">{failure}</span>
     );
   return (
     <AgentProfilePicker
       title={title}
-      question="Start a new session, or go on with one of this folder's earlier ones."
+      question={undefined}
       step={step}
       hint={hint}
       sessionsIn={place}

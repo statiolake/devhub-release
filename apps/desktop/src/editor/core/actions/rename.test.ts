@@ -87,7 +87,9 @@ describe("grn", () => {
     v.keys("grn");
     features.requests[0].resolve(null);
     await flush();
-    expect(v.engine.message?.text).toBe("E: fake-ls: cannot rename here");
+    expect(v.engine.message?.text).toBe(
+      "E: fake-ls: ここでは名前を変更できません",
+    );
     expect(prompts.asked).toHaveLength(0);
   });
 
@@ -128,12 +130,12 @@ describe("grn", () => {
     const none = setup("fo|o", []);
     none.v.keys("grn");
     expect(none.v.engine.message?.text).toBe(
-      "E: no language server for rust provides rename",
+      "E: rust の言語サーバーはどれも名前の変更を提供していません",
     );
     const blank = setup("|  x", ["rename"]);
     blank.v.keys("grn");
     expect(blank.v.engine.message?.text).toBe(
-      "E: no word under the cursor to rename",
+      "E: カーソル位置に名前を変更する単語がありません",
     );
   });
 });

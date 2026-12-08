@@ -51,7 +51,7 @@ import {
 } from "../../model/config.js";
 import { resolveRuntimes, runtimeHealth } from "./runtimes.js";
 import {
-	loginEnvironmentSummary,
+	loginEnvironmentStatus,
 	type LoginEnvironment,
 } from "./loginEnvironment.js";
 import { SHELL_ORIGIN } from "./shellPageProtocol.js";
@@ -614,7 +614,7 @@ async function buildSnapshot(): Promise<SettingsSnapshotWire> {
 			effective: toWireConfig(loaded.config).runtimes,
 			health: runtimeHealth(resolved),
 			restartRequired: false,
-			loginEnvironment: loginEnvironmentSummary(settings.loginEnvironment()),
+			loginEnvironment: loginEnvironmentStatus(settings.loginEnvironment()),
 			...(() => {
 				const registered = settings.claudeApiKeyRegistered?.();
 				return registered === undefined

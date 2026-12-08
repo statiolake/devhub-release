@@ -139,7 +139,7 @@ describe("focus_sidebar", () => {
     mount(snapshotOn({ kind: "workspace", workspaceId: "w-1" }));
     send("focus_sidebar");
     expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: /widget workspace/ }),
+      screen.getByRole("button", { name: /widget ワークスペース/ }),
     );
   });
 
@@ -155,7 +155,7 @@ describe("focus_sidebar", () => {
     mount(snapshotOn(ON_SCRATCH));
     send("focus_sidebar");
     expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: /^Scratch workspace/ }),
+      screen.getByRole("button", { name: /^Scratch ワークスペース/ }),
     );
   });
 
@@ -182,7 +182,7 @@ describe("Escape in the Sidebar", () => {
   it("does it from anywhere in the pane, the resize handle included", () => {
     mount(snapshotOn(ON_SCRATCH));
     fireEvent.keyDown(
-      screen.getByRole("separator", { name: "Resize sidebar" }),
+      screen.getByRole("separator", { name: "サイドバーのサイズを変更" }),
       {
         key: "Escape",
       },
@@ -193,7 +193,7 @@ describe("Escape in the Sidebar", () => {
   it("does not do it while a composition is being cancelled", () => {
     mount(snapshotOn(ON_SCRATCH));
     fireEvent.keyDown(
-      screen.getByRole("button", { name: /^Scratch workspace/ }),
+      screen.getByRole("button", { name: /^Scratch ワークスペース/ }),
       {
         key: "Escape",
         isComposing: true,

@@ -14,13 +14,12 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppSnapshot } from "../../../ipc/appShell";
 import { EMPTY_BOARD } from "../../../ipc/contract";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
 import { SidebarContext } from "../../sidebar/SidebarContext";
 import { Sidebar } from "./Sidebar";
-import { forgetOrchestratorFolds } from "./orchestratorGroup";
 import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratchFixture";
 
 const showContextMenu = vi.fn(() => Promise.resolve("show-editor"));
@@ -40,19 +39,6 @@ window.devhub = {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
-  forgetOrchestratorFolds();
-});
-
-/**
- * The group and its lanes start folded; these tests were written about the
- * group and 処理中 open, as the person has them once they open them
- * (remembered for the session).
- */
-beforeEach(() => {
-  window.sessionStorage.setItem(
-    "devhub.sidebar.orchestratorFolds",
-    JSON.stringify({ group: false, lanes: { progress: false } }),
-  );
 });
 
 const ROOT_ID = "orchestrator-ws";
@@ -149,7 +135,7 @@ function mount(value: AppSnapshot) {
 const topRows = () =>
   [
     ...screen
-      .getByRole("tree", { name: "Open workspaces" })
+      .getByRole("tree", { name: "開いているワークスペース" })
       .querySelectorAll<HTMLElement>("[role=treeitem][aria-level='1']"),
   ].filter((row) => !row.classList.contains("is-exiting"));
 
@@ -165,28 +151,19 @@ describe("the Orchestrator row's Workspace", () => {
     ).toBeNull();
   });
 
-  it("lists its agents under the Orchestrator row by lane, the orchestrator itself being the row", () => {
+  it("lists its agents under the Orchestrator row in one column, the orchestrator itself being the row", () => {
     mount(snapshot());
     const row = topRows()[0]!;
     expect(row).toHaveAttribute("aria-expanded", "true");
     const group = within(row).getByRole("group", {
-      name: "The orchestrator's work",
+      name: "Orchestrator の作業",
     });
-    // The working helper is 対応中 (opened here); the idle one, with nothing
-    // open on it, is done — drawn in 待機, there being no 完了 lane —
-    // folded as every lane starts: its heading and count, not its row.
-    const headings = [
+    // Both helpers stand in one column, with no headings by status.
+    expect(group.querySelector("[data-lane]")).toBeNull();
+    const children = [
       ...group.querySelectorAll<HTMLElement>("[role=treeitem][aria-level='2']"),
     ];
-    expect(headings.map((one) => one.dataset["lane"])).toEqual([
-      "progress",
-      // Done is drawn in 待機: there is no 完了 lane.
-      "waiting",
-    ]);
-    const children = [
-      ...group.querySelectorAll<HTMLElement>("[role=treeitem][aria-level='3']"),
-    ];
-    expect(children).toHaveLength(1);
+    expect(children).toHaveLength(2);
     expect(children[0]!.querySelector(".row-glyph")).not.toBeNull();
     expect(
       within(group).queryByRole("button", { name: /^orch\b/u }),
@@ -194,23 +171,21 @@ describe("the Orchestrator row's Workspace", () => {
     expect(
       within(group).getByRole("button", { name: /^researcher/u }),
     ).toBeVisible();
-    fireEvent.click(within(group).getByRole("button", { name: "Waiting, 1" }));
     expect(
       within(group).getByRole("button", { name: /^reviewer/u }),
     ).toBeVisible();
     // Scratch still lists its own.
     expect(
-      within(screen.getByRole("group", { name: "Scratch agents" })).getByRole(
-        "button",
-        { name: /^scratch-helper/u },
-      ),
+      within(
+        screen.getByRole("group", { name: "Scratch のエージェント" }),
+      ).getByRole("button", { name: /^scratch-helper/u }),
     ).toBeVisible();
   });
 
   it("selects a child agent's pane", () => {
     const dispatch = mount(snapshot());
     const group = screen.getByRole("group", {
-      name: "The orchestrator's work",
+      name: "Orchestrator の作業",
     });
     fireEvent.click(
       within(group).getByRole("button", { name: /^researcher/u }),
@@ -225,7 +200,7 @@ describe("the Orchestrator row's Workspace", () => {
   it("highlights the Orchestrator row while its child is selected, on the child", () => {
     mount(snapshot({ kind: "agent", agentId: "researcher" }));
     const group = screen.getByRole("group", {
-      name: "The orchestrator's work",
+      name: "Orchestrator の作業",
     });
     expect(
       within(group).getByRole("button", { name: /^researcher/u }),
@@ -238,11 +213,11 @@ describe("the Orchestrator row's Workspace", () => {
     expect(showContextMenu).toHaveBeenCalledWith(
       expect.objectContaining({
         items: [
-          { id: "show-editor", label: "Show Editor" },
-          { id: "restart-orchestrator", label: "Restart the orchestrator" },
+          { id: "show-editor", label: "エディタを表示" },
+          { id: "restart-orchestrator", label: "Orchestrator を再起動" },
           {
             id: "clean-restart-orchestrator",
-            label: "Clean-restart the orchestrator…",
+            label: "Orchestrator をクリーン再起動…",
             separatorBefore: true,
           },
         ],
@@ -267,7 +242,7 @@ describe("the Orchestrator row's Workspace", () => {
     mount(snapshot());
     expect(
       within(topRows()[0]!).getByRole("button", {
-        name: /^Create agent in Orchestrator/u,
+        name: /^Orchestrator にエージェントを作成/u,
       }),
     ).toBeInTheDocument();
   });

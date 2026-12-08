@@ -26,7 +26,7 @@ import { ToastsApp } from "./ToastsApp";
 function failure(detail: string): AppError {
   return {
     code: "persistence_degraded",
-    summary: "DevHub could not save its state file.",
+    summary: "DevHub の状態ファイルを保存できませんでした。",
     module: "state",
     timestampMs: 1,
     runtimeVersion: "test",
@@ -66,7 +66,8 @@ function mount() {
     },
     onMenuCommand: () => () => undefined,
     onNoticeSettings: () => () => undefined,
-    focusSurface: () => Promise.resolve(),
+    onNoticeHistory: () => () => undefined,
+    reportNoticeHistory: () => undefined,
     reportNoticeRetired: () => Promise.resolve(),
     reportToastsSize: () => undefined,
     retryApp: () => undefined,
@@ -102,7 +103,7 @@ describe("the failure on screen", () => {
     const { raise } = mount();
     raise(failure("/tmp/state.json: permission was denied (EACCES)"));
     await act(async () => {
-      screen.getByRole("button", { name: "Dismiss" }).click();
+      screen.getByRole("button", { name: "閉じる" }).click();
     });
     expect(alert()).toBe("");
 
@@ -114,18 +115,18 @@ describe("the failure on screen", () => {
     const { raise } = mount();
     raise(failure("/tmp/state.json: permission was denied (EACCES)"));
     await act(async () => {
-      screen.getByRole("button", { name: "Dismiss" }).click();
+      screen.getByRole("button", { name: "閉じる" }).click();
     });
 
     raise({
       code: "unexpected_failure",
-      summary: "DevHub could not finish what it was doing.",
+      summary: "DevHub は処理を完了できませんでした。",
       module: "app",
       timestampMs: 1,
       runtimeVersion: "test",
       actions: ["retry"],
     });
-    expect(alert()).toContain("DevHub could not finish what it was doing.");
+    expect(alert()).toContain("DevHub は処理を完了できませんでした。");
   });
 
   it("keeps a dismissed failure away when it comes back in other words", async () => {
@@ -137,7 +138,7 @@ describe("the failure on screen", () => {
     const { raise } = mount();
     raise(failure("/tmp/state.json: permission was denied (EACCES)"));
     await act(async () => {
-      screen.getByRole("button", { name: "Dismiss" }).click();
+      screen.getByRole("button", { name: "閉じる" }).click();
     });
 
     raise(failure("/tmp/state.json: the file could not be written (ENOSPC)"));
@@ -151,7 +152,7 @@ describe("the failure on screen", () => {
     // away, and only the person's next action brings it back.
     const closeFailed: AppError = {
       code: "workspace_close_failed",
-      summary: "The workspace could not be closed cleanly.",
+      summary: "ワークスペースを正常に閉じられませんでした。",
       module: "app",
       timestampMs: 1,
       runtimeVersion: "test",
@@ -159,10 +160,12 @@ describe("the failure on screen", () => {
     };
     const { raise, start } = mount();
     raise(closeFailed);
-    expect(alert()).toContain("could not be closed");
+    expect(alert()).toContain(
+      "!ワークスペースを正常に閉じられませんでした。コピー再試行",
+    );
 
     await act(async () => {
-      screen.getByRole("button", { name: "Dismiss" }).click();
+      screen.getByRole("button", { name: "閉じる" }).click();
     });
     expect(alert()).toBe("");
 
@@ -173,14 +176,16 @@ describe("the failure on screen", () => {
 
     start();
     raise(closeFailed);
-    expect(alert()).toContain("could not be closed");
+    expect(alert()).toContain(
+      "!ワークスペースを正常に閉じられませんでした。コピー再試行",
+    );
   });
 
   it("shows it again once the user has started another action", async () => {
     const { raise, start } = mount();
     raise(failure("/tmp/state.json: permission was denied (EACCES)"));
     await act(async () => {
-      screen.getByRole("button", { name: "Dismiss" }).click();
+      screen.getByRole("button", { name: "閉じる" }).click();
     });
 
     start();

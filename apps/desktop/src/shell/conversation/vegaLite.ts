@@ -60,7 +60,7 @@ function loadVega(): Promise<VegaLibraries> {
 }
 
 export const NO_LOADING =
-  "DevHub draws a chart from the data in its spec and loads nothing: put the data in `values`.";
+  "DevHub は spec 内のデータからグラフを描き、外部からは何も読み込まない: データは `values` に入れる。";
 
 /** A loader that loads nothing: no data, no image, no file. */
 export const refusingLoader = {
@@ -123,11 +123,11 @@ export function parseSpec(
   } catch (error) {
     return {
       ok: false,
-      error: `The spec is not JSON: ${errorLine(error)}`,
+      error: `spec が JSON ではありません: ${errorLine(error)}`,
     };
   }
   if (spec === null || typeof spec !== "object" || Array.isArray(spec)) {
-    return { ok: false, error: "The spec is not a JSON object." };
+    return { ok: false, error: "spec が JSON オブジェクトではありません。" };
   }
   return { ok: true, spec };
 }
@@ -136,7 +136,7 @@ async function draw(source: string, theme: DiagramTheme): Promise<SvgResult> {
   if (source.length > MAX_VEGA_SOURCE) {
     return {
       ok: false,
-      error: `The chart is too large to draw (${Math.round(source.length / 1024)} KB).`,
+      error: `グラフが大きすぎて描画できません（${Math.round(source.length / 1024)} KB）。`,
     };
   }
   const parsed = parseSpec(source);

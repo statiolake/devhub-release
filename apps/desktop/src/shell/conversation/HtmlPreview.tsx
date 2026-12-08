@@ -60,7 +60,9 @@ export function htmlDocument(html: string): string {
   return `<!doctype html>${head}<style>:root{color-scheme:light;font-family:system-ui,sans-serif}</style>${html}`;
 }
 
-export const HTML_MENU = [{ id: "copy-source", label: "Copy Source" }] as const;
+export const HTML_MENU = [
+  { id: "copy-source", label: "ソースをコピー" },
+] as const;
 
 /** The frame itself, at whatever size its box gives it. */
 export function HtmlFrame({
@@ -101,25 +103,26 @@ export const HtmlPreview = memo(function HtmlPreview({
       kind="html"
       language={headerLanguage(info, "html")}
       actions={toggle}
-      copy={<CopyButton text={code} label="Copy HTML" />}
+      copy={<CopyButton text={code} label="HTML をコピー" />}
       menu={[{ ...HTML_MENU[0], run: () => writeClipboard(code) }]}
       className="conversation-html-preview"
       enlarge={tooLarge ? undefined : () => setEnlarged(true)}
     >
       {tooLarge ? (
         <p className="conversation-diagram-error" role="note">
-          Page not shown: it is too large ({Math.round(code.length / 1024)} KB).
+          ページを表示しません: 大きすぎます（{Math.round(code.length / 1024)}{" "}
+          KB）。
         </p>
       ) : (
         <div className="conversation-html-stage">
-          <HtmlFrame code={code} title="HTML preview" />
+          <HtmlFrame code={code} title="HTML プレビュー" />
         </div>
       )}
       {enlarged ? (
-        <Lightbox label="HTML preview" onClose={() => setEnlarged(false)}>
+        <Lightbox label="HTML プレビュー" onClose={() => setEnlarged(false)}>
           <HtmlFrame
             code={code}
-            title="HTML preview, enlarged"
+            title="HTML プレビュー（拡大）"
             className="conversation-html-frame conversation-lightbox-page"
           />
         </Lightbox>

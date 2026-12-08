@@ -55,7 +55,7 @@ const MANIFEST = {
 	name: "sample",
 	title: "Sample",
 	version: "1.0.0",
-	apiVersion: 2,
+	apiVersion: 3,
 	activation: ["startup"],
 	parts: {
 		ui: { main: "dist/ui.js", capabilities: ["ui.read"] },

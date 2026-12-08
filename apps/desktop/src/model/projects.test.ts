@@ -110,11 +110,11 @@ describe("what a typed repository means", () => {
   it("says who it would have to be, rather than cloning nobody's repository", () => {
     const target = cloneTarget("devhub", {
       kind: "unknown",
-      reason: "there is no `gh` on DevHub's PATH",
+      reason: "DevHub の PATH に `gh` がありません",
     });
     expect(target.kind).toBe("unreadable");
     expect(target.kind === "unreadable" && target.reason).toContain(
-      "there is no `gh` on DevHub's PATH",
+      "DevHub の PATH に `gh` がありません",
     );
     // And it says what to type instead, which works with no `gh` at all.
     expect(target.kind === "unreadable" && target.reason).toContain(

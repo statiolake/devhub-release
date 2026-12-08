@@ -578,7 +578,7 @@ describe("the account of what DevHub wrote, broken in the fold", () => {
 			);
 		expect(notices()).toEqual([
 			expect.stringMatching(
-				/^DevHub's account of the messages it wrote to claude .* broke: the send ledger broke: it refused \(message sent:1 left sending/u,
+				/^claude .* に書き込んだメッセージの DevHub 側の記録が壊れました: the send ledger broke: it refused \(message sent:1 left sending/u,
 			),
 		]);
 		// The line went through: the message is an entry, and its turn answers it.

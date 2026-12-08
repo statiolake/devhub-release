@@ -91,7 +91,7 @@ describe("a file an answer embeds", () => {
     expect(image.getAttribute("src")).toBe("data:image/png;base64,iVBORw==");
     expect(actions.readEmbedFile).toHaveBeenCalledWith("/w/out/plot.png");
     // A picture has no source to toggle to.
-    expect(screen.queryByRole("button", { name: "Show source" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "ソースを表示" })).toBeNull();
   });
 
   it("draws a text file as its kind, the path in the header opening it", async () => {
@@ -102,10 +102,10 @@ describe("a file an answer embeds", () => {
     });
     draw("![](deck.md)\n\n![](arch.svg)\n\n![](notes.md)\n", actions);
     expect(
-      await screen.findByRole("img", { name: "Slide 1 of 1" }),
+      await screen.findByRole("img", { name: "スライド 1 / 1" }),
     ).toBeInTheDocument();
     expect(
-      await screen.findByRole("img", { name: "SVG image" }),
+      await screen.findByRole("img", { name: "SVG 画像" }),
     ).toBeInTheDocument();
     expect(
       await screen.findByRole("heading", { name: "Notes" }),
@@ -113,7 +113,7 @@ describe("a file an answer embeds", () => {
     fireEvent.click(screen.getByRole("button", { name: "arch.svg" }));
     expect(actions.openFile).toHaveBeenCalledWith("/w/arch.svg", undefined);
     // The source of an embedded file is a toggle away, as a fence's is.
-    expect(screen.getAllByRole("button", { name: "Show source" }).length).toBe(
+    expect(screen.getAllByRole("button", { name: "ソースを表示" }).length).toBe(
       3,
     );
   });
@@ -121,11 +121,11 @@ describe("a file an answer embeds", () => {
   it("says, quietly, when it is not there or not a kind DevHub draws", async () => {
     const actions = filesAt({});
     draw("![](out/gone.png)\n\n![](data.csv)\n", actions);
-    expect(await screen.findByText(/there is no file/)).toHaveTextContent(
-      "Not embedded: there is no file out/gone.png.",
+    expect(await screen.findByText(/がありません/)).toHaveTextContent(
+      "埋め込みなし: ファイル out/gone.png がありません。",
     );
     expect(
-      screen.getByText(/is not a kind of file DevHub draws/),
+      screen.getByText(/描画できる種類のファイルではありません/),
     ).toHaveTextContent("data.csv");
     // A kind it does not draw is not even asked for.
     expect(actions.readEmbedFile).not.toHaveBeenCalledWith(
@@ -138,7 +138,7 @@ describe("a file an answer embeds", () => {
     const files = { "/w/arch.svg": file(SVG("before"), "1") };
     const actions = filesAt(files);
     draw("![](arch.svg)\n", actions);
-    const first = await screen.findByRole("img", { name: "SVG image" });
+    const first = await screen.findByRole("img", { name: "SVG 画像" });
     expect(decodeURIComponent(first.getAttribute("src")!)).toContain("before");
     files["/w/arch.svg"] = file(SVG("after"), "2");
     await act(async () => {
@@ -147,7 +147,7 @@ describe("a file an answer embeds", () => {
     await waitFor(() =>
       expect(
         decodeURIComponent(
-          screen.getByRole("img", { name: "SVG image" }).getAttribute("src")!,
+          screen.getByRole("img", { name: "SVG 画像" }).getAttribute("src")!,
         ),
       ).toContain("after"),
     );

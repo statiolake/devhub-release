@@ -115,10 +115,10 @@ describe("New Agent's earlier sessions", () => {
     mountNewAgent();
     await screen.findByRole("option", { name: /Refactor the parser/u });
     expect(optionNames()).toEqual([
-      "New Claude Session",
-      "Claude Session: Docs | Write the README · main",
-      "Claude Session: Refactor the parser | topic (worktree widget_topic)",
-      "Claude Session: Old experiment | old (worktree widget_gone, removed — made again)",
+      "新規 Claude セッション",
+      "Claude セッション: Docs | Write the README · main",
+      "Claude セッション: Refactor the parser | topic（ワークツリー widget_topic）",
+      "Claude セッション: Old experiment | old（ワークツリー widget_gone、削除済み — 再作成）",
     ]);
   });
 
@@ -129,7 +129,7 @@ describe("New Agent's earlier sessions", () => {
       target: { value: "docs" },
     });
     expect(optionNames()[0]).toBe(
-      "Claude Session: Docs | Write the README · main",
+      "Claude セッション: Docs | Write the README · main",
     );
     fireEvent.change(screen.getByRole("textbox"), {
       target: { value: "topic" },
@@ -178,7 +178,7 @@ describe("/resume", () => {
     const onChooseElsewhere = vi.fn();
     render(
       <SessionPicker
-        title="Resume a Session"
+        title="セッションを再開"
         question="Which?"
         cli="Claude"
         source={{
@@ -198,7 +198,7 @@ describe("/resume", () => {
     const topic = await screen.findByRole("option", {
       name: /Refactor the parser/u,
     });
-    expect(topic).toHaveTextContent("topic (worktree widget_topic)");
+    expect(topic).toHaveTextContent("topic（ワークツリー widget_topic）");
     fireEvent.click(topic);
     expect(onChooseElsewhere).toHaveBeenCalledWith(SESSIONS[1]);
     expect(onChoose).not.toHaveBeenCalled();

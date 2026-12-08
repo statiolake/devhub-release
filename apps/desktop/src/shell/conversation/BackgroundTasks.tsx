@@ -73,7 +73,9 @@ export function useTickingNow(ticking: boolean): number {
 }
 
 export function backgroundSentence(count: number): string {
-  return count === 1 ? "1 background task" : `${count} background tasks`;
+  return count === 1
+    ? "バックグラウンドタスク 1 件"
+    : `バックグラウンドタスク ${count} 件`;
 }
 
 export function ComposerFooter({
@@ -127,7 +129,7 @@ export function ComposerFooter({
         <ul
           id={list}
           className="conversation-background-list"
-          aria-label="Background tasks"
+          aria-label="バックグラウンドタスク"
         >
           {tasks.map((task) => (
             <li key={task.id} className="conversation-background-task">
@@ -147,11 +149,11 @@ export function ComposerFooter({
 export function stopQuestion(kind: string): string {
   switch (kind) {
     case "shell":
-      return "Stop this background shell? The command it's running will be terminated.";
+      return "このバックグラウンドシェルを停止しますか？ 実行中のコマンドは終了します。";
     case "subagent":
-      return "Stop this subagent? Its work so far stays, and it won't resume on its own.";
+      return "このサブエージェントを停止しますか？ ここまでの作業は残り、自動では再開しません。";
     default:
-      return "Stop this background task?";
+      return "このバックグラウンドタスクを停止しますか？";
   }
 }
 
@@ -174,8 +176,8 @@ function TaskLine({
         <button
           type="button"
           className="conversation-background-stop"
-          aria-label="Stop"
-          title={stoppable === true ? "Stop this task" : stoppable.reason}
+          aria-label="停止"
+          title={stoppable === true ? "このタスクを停止" : stoppable.reason}
           disabled={stoppable !== true}
           aria-expanded={confirming}
           onClick={() => setConfirming(true)}
@@ -186,7 +188,7 @@ function TaskLine({
       {/* The task leaves the list only when the CLI says it ended: Stop
           asks, and the row stays until then. */}
       {confirming && stoppable === true ? (
-        <div className="conversation-confirm" role="group" aria-label="Stop">
+        <div className="conversation-confirm" role="group" aria-label="停止">
           <span className="conversation-confirm-note">
             {stopQuestion(task.kind)}
           </span>
@@ -198,14 +200,14 @@ function TaskLine({
               void stopTask(task.id).catch(reportFailure);
             }}
           >
-            Stop
+            停止
           </button>
           <button
             type="button"
             className="conversation-confirm-cancel"
             onClick={() => setConfirming(false)}
           >
-            Cancel
+            キャンセル
           </button>
         </div>
       ) : null}
@@ -229,10 +231,7 @@ function TaskWords({
       <span className="conversation-background-title">{task.title}</span>
       <span className="conversation-background-kind">{task.kind}</span>
       {task.startedAt === undefined ? null : (
-        <span
-          className="conversation-background-elapsed"
-          title="How long it has run"
-        >
+        <span className="conversation-background-elapsed" title="実行時間">
           {elapsedText(now - task.startedAt)}
         </span>
       )}
@@ -246,7 +245,7 @@ function TaskWords({
     <button
       type="button"
       className="conversation-background-line"
-      title="Open what started it"
+      title="起動元を開く"
       onClick={() => openTask(call)}
     >
       {words}

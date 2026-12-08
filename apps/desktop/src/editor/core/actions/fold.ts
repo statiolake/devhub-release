@@ -84,7 +84,7 @@ function setFolds(ctx: ChangeContext, collapsed: boolean, pick: Pick): void {
     for (const r of pick(chain, regions)) starts.add(r.startLine);
   }
   if (!found) {
-    ctx.error("E490: No fold found");
+    ctx.error("E490: 折畳みがありません");
     return;
   }
   if (starts.size > 0) {

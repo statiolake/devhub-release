@@ -140,7 +140,7 @@ export const commentOperator = defineOperator({
   run(ctx, targets) {
     const parts = partsOf(ctx.language);
     if (!parts) {
-      ctx.error(`E: no comment string for '${ctx.language.id}'`);
+      ctx.error(`E: '${ctx.language.id}' のコメント文字列がありません`);
       return;
     }
     const done = new Set<number>();

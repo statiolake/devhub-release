@@ -83,6 +83,14 @@ export interface WorkflowState {
    */
   readonly approval?: string;
   /**
+   * The step the person must let the task proceed to before it leaves this
+   * state (docs/orchestrator.md, "Workflows"): read in the state, the task
+   * may be read in another only while the step is proceeded; a move out
+   * without it is said, never written back (`workflowBreach`). The proceed is in
+   * use while the task is in the state, and consumed when it leaves.
+   */
+  readonly exit_approval?: string;
+  /**
    * How the task is done here (`DoneMode`; docs/orchestrator.md,
    * "Completion"). Absent: `task done` is refused in this state.
    */
@@ -130,18 +138,12 @@ export interface WorkflowPlacement {
   readonly assignees: readonly string[];
 }
 
-export type WorkflowPlacementChange =
-  | {
-      readonly kind: "entry";
-      readonly entry: WorkflowEntry;
-      readonly expected: WorkflowPlacement;
-      readonly onProject: boolean;
-    }
-  | {
-      readonly kind: "restore";
-      readonly expected: WorkflowPlacement;
-      readonly start: WorkflowPlacement;
-    };
+/** DevHub's one write of a workflow placement: a state's `entry`. */
+export interface WorkflowPlacementChange {
+  readonly entry: WorkflowEntry;
+  readonly expected: WorkflowPlacement;
+  readonly onProject: boolean;
+}
 
 export type ProjectWorkflows = Readonly<
   Record<string, readonly WorkflowState[]>
@@ -161,6 +163,82 @@ export type WorkflowReading =
 
 /** Whether a step is approved now; undefined: not known yet. */
 export type Approved = (step: string) => boolean | undefined;
+
+/** The steps a state names: its `approval` and its `exit_approval`. */
+export function stateSteps(state: WorkflowState): readonly string[] {
+  return [state.approval, state.exit_approval].filter(
+    (one): one is string => one !== undefined,
+  );
+}
+
+/** Every step a workflow names (`stateSteps` of each state), once each. */
+export function workflowSteps(
+  states: readonly WorkflowState[],
+): readonly string[] {
+  return [...new Set(states.flatMap(stateSteps))];
+}
+
+/**
+ * A move on GitHub that a guard of the workflow forbids
+ * (docs/orchestrator.md, "Guarded moves"): into a state with an
+ * `approval` whose step is not proceeded (`enter`), or out of the state
+ * the task was last read in, whose `exit_approval` is not proceeded
+ * (`leave`).
+ */
+export type WorkflowBreach =
+  | {
+      readonly kind: "enter";
+      /** The gated state the facts match but for its approval. */
+      readonly state: WorkflowState;
+      readonly step: string;
+    }
+  | {
+      readonly kind: "leave";
+      /** The state left. */
+      readonly state: WorkflowState;
+      readonly step: string;
+    };
+
+/**
+ * Whether the facts read now breach a guard of the workflow, against
+ * `from` — the state the task was last read in without a breach (its
+ * name; undefined: none recorded). Undecided readings (facts not read, an
+ * approval not known) breach nothing. A move into a gated state is one
+ * only while no other state matches (two states in one lane, before and
+ * after a step, are a choice of the approval, never a breach).
+ */
+export function workflowBreach(
+  states: readonly WorkflowState[],
+  facts: WorkflowFacts,
+  approved: Approved,
+  from: string | undefined,
+  reading: WorkflowReading = readWorkflow(states, facts, approved),
+): WorkflowBreach | undefined {
+  if (reading.kind === "notRead") return undefined;
+  const left =
+    from === undefined ? undefined : states.find((one) => one.name === from);
+  if (left?.exit_approval !== undefined) {
+    const stays =
+      reading.kind === "matched"
+        ? reading.state.name === left.name
+        : reading.kind === "ambiguous" &&
+          reading.candidates.some((one) => one.name === left.name);
+    if (!stays && approved(left.exit_approval) === false)
+      return { kind: "leave", state: left, step: left.exit_approval };
+  }
+  if (reading.kind !== "unmatched") return undefined;
+  for (const state of states) {
+    if (state.approval === undefined || approved(state.approval) !== false)
+      continue;
+    if (
+      state.when.every(
+        (condition) => matches(condition, facts, approved) === true,
+      )
+    )
+      return { kind: "enter", state, step: state.approval };
+  }
+  return undefined;
+}
 
 /** Read the current state, leaving choices and incomplete readings explicit. */
 export function readWorkflow(
@@ -282,6 +360,7 @@ export function parseProjectWorkflows(
               "primary_entry_point",
               "drop",
               "approval",
+              "exit_approval",
               "done",
             ].includes(key)
           )
@@ -375,6 +454,17 @@ export function parseProjectWorkflows(
             drop !== undefined)
         )
           return fail(`${path}.approval`);
+        const exitApproval = entry["exit_approval"];
+        // Never on a state the task does not stay in: DevHub closes it
+        // there (done = "auto") or drops it (drop).
+        if (
+          exitApproval !== undefined &&
+          (typeof exitApproval !== "string" ||
+            exitApproval.trim() === "" ||
+            auto ||
+            drop !== undefined)
+        )
+          return fail(`${path}.exit_approval`);
         return {
           name,
           ...(workState === undefined ? {} : { work: workState }),
@@ -386,11 +476,15 @@ export function parseProjectWorkflows(
           ...(primary === true ? { primary_entry_point: true as const } : {}),
           ...(drop === true ? { drop: true as const } : {}),
           ...(approval === undefined ? {} : { approval }),
+          ...(exitApproval === undefined
+            ? {}
+            : { exit_approval: exitApproval }),
           ...(doneMode === undefined ? {} : { done: doneMode }),
         };
       });
-      // `approved` names a step of this workflow: some state's approval.
-      const steps = new Set(states.map((state) => state.approval));
+      // `approved` names a step of this workflow: some state's approval
+      // or exit_approval.
+      const steps = new Set(workflowSteps(states));
       states.forEach((state, index) =>
         state.when.forEach((condition, ordinal) => {
           if (
@@ -399,7 +493,7 @@ export function parseProjectWorkflows(
           )
             fail(
               `${project}[${String(index)}].when[${String(ordinal)}].contains`,
-              `"${condition.contains ?? ""}" is not a step of this workflow: approved names the approval = "<step>" of one of its states`,
+              `"${condition.contains ?? ""}" is not a step of this workflow: approved names the approval = "<step>" or exit_approval = "<step>" of one of its states`,
             );
         }),
       );

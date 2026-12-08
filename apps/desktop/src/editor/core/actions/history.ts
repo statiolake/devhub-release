@@ -19,7 +19,7 @@ function undo(ctx: ChangeContext | InsertContext, count: number): void {
     return;
   }
   if (ctx.undo(count) === 0) {
-    ctx.message("Already at oldest change");
+    ctx.message("最古の変更です");
     ctx.fail();
   }
 }
@@ -30,7 +30,7 @@ function redo(ctx: ChangeContext | InsertContext, count: number): void {
     return;
   }
   if (ctx.redo(count) === 0) {
-    ctx.message("Already at newest change");
+    ctx.message("最新の変更です");
     ctx.fail();
   }
 }

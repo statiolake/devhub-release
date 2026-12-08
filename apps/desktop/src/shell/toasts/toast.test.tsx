@@ -87,7 +87,8 @@ function mount() {
       return () => undefined;
     },
     onNoticeSettings: () => () => undefined,
-    focusSurface: () => Promise.resolve(),
+    onNoticeHistory: () => () => undefined,
+    reportNoticeHistory: () => undefined,
     reportNoticeRetired: () => Promise.resolve(),
     reportToastsSize: (size: { width: number; height: number }) => {
       sizes.push(`${String(size.width)}x${String(size.height)}`);
@@ -235,7 +236,7 @@ describe("a condition about the whole application", () => {
     const { look } = mount();
     look(1, GH_MISSING);
     await act(async () => {
-      screen.getByRole("button", { name: "Dismiss" }).click();
+      screen.getByRole("button", { name: "閉じる" }).click();
     });
     expect(toasts()).toHaveLength(0);
 
@@ -247,7 +248,7 @@ describe("a condition about the whole application", () => {
     const { look } = mount();
     look(1, GH_MISSING);
     await act(async () => {
-      screen.getByRole("button", { name: "Dismiss" }).click();
+      screen.getByRole("button", { name: "閉じる" }).click();
     });
 
     look(2);
@@ -273,7 +274,7 @@ describe("two conditions from two sources", () => {
   afterEach(cleanup);
 
   const MACHINE = "machine:ssh:build-box";
-  const NOT_ANSWERING = "DevHub is not getting an answer from build-box.";
+  const NOT_ANSWERING = "build-box から応答がありません。";
 
   it("are two toasts, and one source clearing its own leaves the other", () => {
     const { look, observe } = mount();
@@ -299,7 +300,7 @@ describe("two conditions from two sources", () => {
     look(1, GH_MISSING);
     observe(MACHINE, NOT_ANSWERING);
     await act(async () => {
-      screen.getAllByRole("button", { name: "Dismiss" })[0]?.click();
+      screen.getAllByRole("button", { name: "閉じる" })[0]?.click();
     });
     expect(said()).toEqual([expect.stringContaining(NOT_ANSWERING)]);
     // The one put away stays away; the other is untouched by it.
@@ -313,7 +314,7 @@ describe("a failure and a condition at once", () => {
 
   const failure: AppError = {
     code: "persistence_degraded",
-    summary: "DevHub could not save its state file.",
+    summary: "DevHub の状態ファイルを保存できませんでした。",
     module: "state",
     timestampMs: 1,
     runtimeVersion: "test",
@@ -324,7 +325,7 @@ describe("a failure and a condition at once", () => {
   it("say which notice Try Again was pressed on, so main can ask its request again", () => {
     const { fail, retryApp } = mount();
     fail({ ...failure, retryToken: "7" });
-    fireEvent.click(screen.getByRole("button", { name: "Try Again" }));
+    fireEvent.click(screen.getByRole("button", { name: "再試行" }));
     expect(retryApp).toHaveBeenCalledWith("app\u0000persistence_degraded", "7");
   });
 
@@ -334,10 +335,8 @@ describe("a failure and a condition at once", () => {
     // The same failure again, inside its episode: not drawn again, but
     // main's Try Again now belongs to this publication.
     fail({ ...failure, retryToken: "2" });
-    expect(screen.getAllByRole("button", { name: "Try Again" })).toHaveLength(
-      1,
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Try Again" }));
+    expect(screen.getAllByRole("button", { name: "再試行" })).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "再試行" }));
     expect(retryApp).toHaveBeenCalledWith("app\u0000persistence_degraded", "2");
   });
 
@@ -347,7 +346,7 @@ describe("a failure and a condition at once", () => {
     fail(failure);
     expect(said()).toEqual([
       expect.stringContaining(GH_MISSING),
-      expect.stringContaining("could not save its state file"),
+      expect.stringContaining("状態ファイルを保存できませんでした"),
     ]);
   });
 
@@ -408,7 +407,7 @@ describe("a condition that holds while its words move", () => {
     const { fail } = mount();
     const raise = (detail: string): AppError => ({
       code: "unexpected_failure",
-      summary: "DevHub could not finish what it was doing.",
+      summary: "DevHub は処理を完了できませんでした。",
       module: "terminal",
       timestampMs: 1,
       runtimeVersion: "test",
@@ -488,7 +487,7 @@ describe("a publisher hammering the seam", () => {
     const { fail } = mount();
     const raise = (detail: string): AppError => ({
       code: "unexpected_failure",
-      summary: "DevHub could not finish what it was doing.",
+      summary: "DevHub は処理を完了できませんでした。",
       module: "editor",
       timestampMs: 1,
       runtimeVersion: "test",
@@ -558,7 +557,7 @@ describe("a publisher hammering the seam", () => {
     const { fail } = mount();
     const error: AppError = {
       code: "unexpected_failure",
-      summary: "DevHub could not finish what it was doing.",
+      summary: "DevHub は処理を完了できませんでした。",
       module: "editor",
       timestampMs: 1,
       runtimeVersion: "test",
@@ -568,7 +567,7 @@ describe("a publisher hammering the seam", () => {
     expect(toasts()).toHaveLength(1);
 
     await act(async () => {
-      screen.getByRole("button", { name: "Dismiss" }).click();
+      screen.getByRole("button", { name: "閉じる" }).click();
     });
     vi.setSystemTime(PERIOD_MS);
     fail(error);
@@ -628,18 +627,20 @@ describe("copying a notice", () => {
     const page = mount();
     page.fail({
       code: "persistence_degraded",
-      summary: "DevHub could not save its state file.",
+      summary: "DevHub の状態ファイルを保存できませんでした。",
       module: "state",
       timestampMs: 1,
       runtimeVersion: "test",
       actions: [],
       detail: "EACCES: permission denied",
     });
-    fireEvent.click(screen.getByRole("button", { name: "Copy error message" }));
-    expect(page.writeClipboard).toHaveBeenCalledWith(
-      "DevHub could not save its state file.\nEACCES: permission denied",
+    fireEvent.click(
+      screen.getByRole("button", { name: "エラーメッセージをコピー" }),
     );
-    expect(await screen.findByText("Copied")).toBeInTheDocument();
+    expect(page.writeClipboard).toHaveBeenCalledWith(
+      "DevHub の状態ファイルを保存できませんでした。\nEACCES: permission denied",
+    );
+    expect(await screen.findByText("コピーしました")).toBeInTheDocument();
   });
 
   it("Cmd+C with words selected copies the selection", () => {
@@ -695,7 +696,7 @@ describe("a condition waiting on the person", () => {
     detail:
       "# Tailscale SSH requires an additional check.\n# To authenticate, visit: https://login.tailscale.com/a/1a2b3c",
     actions: [
-      { action: "open", label: "Open Sign-In Page" },
+      { action: "open", label: "サインインページを開く" },
       { action: "cancel", label: "Cancel" },
     ],
     stays: true,
@@ -705,7 +706,9 @@ describe("a condition waiting on the person", () => {
     const page = mount();
     page.condition(SIGN_IN);
     expect(said().join("")).toContain("https://login.tailscale.com/a/1a2b3c");
-    fireEvent.click(screen.getByRole("button", { name: "Open Sign-In Page" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "サインインページを開く" }),
+    );
     expect(page.conditionAction).toHaveBeenLastCalledWith(
       "tailscale-sign-in-waiting:ssh:devbox",
       "open",
@@ -736,9 +739,11 @@ describe("a condition waiting on the person", () => {
     page.condition(SIGN_IN);
     // Opening the page is not putting the notice away: the person still
     // has to come back and see it go.
-    fireEvent.click(screen.getByRole("button", { name: "Open Sign-In Page" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "サインインページを開く" }),
+    );
     expect(toasts()).toHaveLength(1);
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    fireEvent.click(screen.getByRole("button", { name: "閉じる" }));
     expect(toasts()).toHaveLength(0);
     // Said again, it is a repeat and stays away.
     page.condition(SIGN_IN);
@@ -754,7 +759,7 @@ describe("a condition waiting on the person", () => {
   it("put away while waiting, still says the sign-in failed, and offers it again", () => {
     const page = mount();
     page.condition(SIGN_IN);
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    fireEvent.click(screen.getByRole("button", { name: "閉じる" }));
     expect(toasts()).toHaveLength(0);
     // Main reconciles: the waiting slot retracted, the failure's slot raised.
     page.condition({ source: SIGN_IN.source });
@@ -763,11 +768,11 @@ describe("a condition waiting on the person", () => {
       summary:
         "DevHub stopped connecting to devbox: the Tailscale sign-in did not finish.",
       detail: "tailscale: failed to fetch next SSH action",
-      actions: [{ action: "retry", label: "Sign In Again" }],
+      actions: [{ action: "retry", label: "再サインイン" }],
       stays: true,
     });
     expect(said().join("")).toContain("failed to fetch next SSH action");
-    fireEvent.click(screen.getByRole("button", { name: "Sign In Again" }));
+    fireEvent.click(screen.getByRole("button", { name: "再サインイン" }));
     expect(page.conditionAction).toHaveBeenLastCalledWith(
       "tailscale-sign-in-failed:ssh:devbox",
       "retry",

@@ -26,7 +26,7 @@ describe("file names", () => {
     expect(path("./src/../b.ts")).toEqual({ text: "/ws/b.ts" });
     expect(path("../other/c.ts")).toEqual({ text: "/other/c.ts" });
     expect(path("  src/a.ts ")).toEqual({ text: "/ws/src/a.ts" });
-    expect(path("")).toEqual({ error: "E32: No file name" });
+    expect(path("")).toEqual({ error: "E32: ファイル名がありません" });
   });
 
   it("/ is absolute and ~ the machine's home", () => {

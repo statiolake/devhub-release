@@ -89,7 +89,7 @@ function TechnicalDetails({ text }: { readonly text: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <details className="mac-empty-technical">
-      <summary>Technical details</summary>
+      <summary>技術的な詳細</summary>
       <pre className="mac-empty-technical-text">{text}</pre>
       <button
         type="button"
@@ -101,7 +101,7 @@ function TechnicalDetails({ text }: { readonly text: string }) {
           );
         }}
       >
-        {copied ? "Copied" : "Copy"}
+        {copied ? "コピーしました" : "コピー"}
       </button>
     </details>
   );

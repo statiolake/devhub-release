@@ -14,6 +14,7 @@ import {
   defaultConfig,
   isSafeTmuxArgument,
   isValidSocketName,
+  pagePresence,
   parseConfig,
   withoutReservedProfile,
   customThemesOf,
@@ -347,15 +348,15 @@ kind = "codex"
     expect(
       parseConfig(source).agentActions.map((action) => action.display_name),
     ).toEqual([
-      "Work on the Issue",
+      "Issue に取り組む",
       "Work on it",
       "Review it",
-      "Commit the changes",
-      "Push the commits",
-      "Open a pull request",
-      "Get the draft PR ready",
-      "Address review comments",
-      "Fix CI",
+      "変更をコミット",
+      "コミットをプッシュ",
+      "プルリクエストを作成",
+      "ドラフト PR をレビュー可能にする",
+      "レビューコメントに対応",
+      "CI を直す",
       "OK",
     ]);
     expect(parseConfig(configToToml(parseConfig(source)))).toEqual(
@@ -520,7 +521,7 @@ kind = "codex"
     expect(action?.confirm_before_send).toBe(false);
     // The name it did not restate is still the one DevHub ships, rather than
     // an empty string that would validate as a nameless action.
-    expect(action?.display_name).toBe("Commit the changes");
+    expect(action?.display_name).toBe("変更をコミット");
   });
 
   it("takes an action away only when the file says so", () => {
@@ -707,7 +708,7 @@ kind = "codex"
         account: running.setAside!.account,
       }),
     ).toContain(
-      "DevHub also takes it out of [orchestrator.purposes] (chore, solver) and [claude] accounts.",
+      "プロファイル Mine は使われていません: 「devhub-orchestrator」は DevHub が Orchestrator 自身のセッションに付ける ID なので、エージェントプロファイルには使えません。 [orchestrator.purposes] (chore, solver) and [claude] accounts からも除外します。 settings.toml で別の ID を付けてください。ほかの設定は有効です。",
     );
     expect(
       reservedProfileProblem({
@@ -1238,6 +1239,25 @@ kind = "codex"
         parseConfig('version = 1\n[extensions."o/r"]\nversion = "v1"\n')
           .extensions["o/r"]?.enabled,
       ).toBe(true);
+    });
+
+    it("reads page, always unless it says on_demand, and writes it back", () => {
+      const absent = parseConfig(
+        'version = 1\n[extensions."o/r"]\nversion = "v1"\n',
+      ).extensions["o/r"]!;
+      expect(absent.page).toBeUndefined();
+      expect(pagePresence(absent)).toBe("always");
+      const config = parseConfig(
+        'version = 1\n[extensions."o/r"]\nversion = "v1"\npage = "on_demand"\n',
+      );
+      expect(config.extensions["o/r"]?.page).toBe("on_demand");
+      expect(pagePresence(config.extensions["o/r"]!)).toBe("on_demand");
+      expect(configToToml(config)).toContain('page = "on_demand"');
+      expect(parseConfig(configToToml(config))).toEqual(config);
+      expect(code('version = "v1"\npage = "sometimes"')).toBe(
+        "invalid_extension",
+      );
+      expect(code('version = "v1"\npage = true')).toBe("invalid_type");
     });
 
     it("says each error", () => {

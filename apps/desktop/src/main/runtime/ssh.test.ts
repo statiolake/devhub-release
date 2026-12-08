@@ -559,7 +559,9 @@ exit 255
 		const reading = runtime.reading();
 		expect(reading.id).toBe("ssh:build-box.example.com");
 		expect(reading.connected).toBe(false);
-		expect(reading.lastFailure).toContain("without a password");
+		expect(reading.lastFailure).toContain(
+			"パスワードなしでは build-box.example.com でコマンドを実行できません。Set up build-box.example.com 用の鍵を登録し（ssh-copy-id build-box.example.com）、ワークスペースを開き直してください。",
+		);
 	});
 });
 

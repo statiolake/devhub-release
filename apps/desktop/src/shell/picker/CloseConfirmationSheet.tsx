@@ -48,9 +48,9 @@ export type CloseConfirmationRequest = Extract<
 function closeResourceStatus(resource: CloseResourceWire): string {
   switch (resource.kind) {
     case "clean":
-      return "Ready";
+      return "準備完了";
     case "busy":
-      return `${String(resource.count)} busy`;
+      return `${String(resource.count)} 件処理中`;
     case "unknown":
       return diagnosticStatus(resource.diagnostic);
   }
@@ -59,29 +59,29 @@ function closeResourceStatus(resource: CloseResourceWire): string {
 function diagnosticStatus(diagnostic: CloseDiagnosticWire): string {
   switch (diagnostic) {
     case "root_missing":
-      return "Could not verify: workspace root is missing";
+      return "確認できない: ワークスペースのルートが見つからない";
     case "root_inaccessible":
-      return "Could not verify: workspace root is inaccessible";
+      return "確認できない: ワークスペースのルートにアクセスできない";
     case "close_agents_unknown":
-      return "Could not verify agents";
+      return "エージェントを確認できない";
     case "close_terminal_unknown":
-      return "Could not verify terminal state";
+      return "ターミナルの状態を確認できない";
     case "close_editor_unknown":
-      return "Could not verify editor state";
+      return "エディタの状態を確認できない";
     case "close_editor_starting":
-      return "Could not verify: the editor is still starting";
+      return "確認できない: エディタが起動中";
     case "close_editor_unresponsive":
-      return "Could not verify: the editor is not answering";
+      return "確認できない: エディタが応答しない";
     case "close_editor_vetoed":
-      return "The editor has unsaved changes";
+      return "エディタに未保存の変更あり";
     case "cleanup_failed":
-      return "Could not verify cleanup state";
+      return "後片付けの状態を確認できない";
     case "runtime_unavailable":
-      return "Could not verify: runtime unavailable";
+      return "確認できない: ランタイムを使用不可";
     case "editor_restart_exhausted":
-      return "Could not verify: the editor kept stopping";
+      return "確認できない: エディタが停止を繰り返した";
     case "editor_unavailable":
-      return "Could not verify: the editor could not be started";
+      return "確認できない: エディタを起動できなかった";
   }
 }
 
@@ -118,10 +118,10 @@ function unsavedEditorsText(unsaved: UnsavedEditorsWire): string | undefined {
     case "unsaved": {
       const shown = unsaved.tabs.slice(0, UNSAVED_TABS_SHOWN).join(", ");
       const more = unsaved.tabs.length - UNSAVED_TABS_SHOWN;
-      return more > 0 ? `${shown}, and ${String(more)} more` : shown;
+      return more > 0 ? `${shown}、ほか ${String(more)} 件` : shown;
     }
     case "unknown": {
-      const status = `Could not read whether there are unsaved files: ${diagnosticStatus(unsaved.diagnostic)}`;
+      const status = `未保存のファイルの有無を読み取れない: ${diagnosticStatus(unsaved.diagnostic)}`;
       return unsaved.reason === undefined
         ? status
         : `${status} — ${unsaved.reason}`;
@@ -146,7 +146,7 @@ function worktreeText(
       return undefined;
     case "remove":
     case "remove-anyway":
-      return "The folder is removed from disk";
+      return "フォルダはディスクから削除される";
   }
 }
 
@@ -156,9 +156,9 @@ function worktreeText(
  * one fact covers all three (`collapsed`).
  */
 const TERMINAL_ROWS = [
-  "Programs running in terminals",
-  "Split terminal panes",
-  "Extra terminal windows",
+  "ターミナルで実行中のプログラム",
+  "分割したターミナルペイン",
+  "追加のターミナルウィンドウ",
 ] as const;
 
 /**
@@ -184,7 +184,7 @@ function collapsed(
     joined.push([label, text]);
   }
   return joined.map(([label, text]) =>
-    label === TERMINAL_ROWS.join(", ") ? ["Terminals", text] : [label, text],
+    label === TERMINAL_ROWS.join(", ") ? ["ターミナル", text] : [label, text],
   );
 }
 
@@ -268,7 +268,7 @@ export function CloseConfirmationSheet({
   const resources: readonly (readonly [string, CloseResourceWire])[] =
     inspection
       ? [
-          ["Agents", inspection.agents],
+          ["エージェント", inspection.agents],
           [TERMINAL_ROWS[0], inspection.terminalProcesses],
           [TERMINAL_ROWS[1], inspection.terminalPanes],
           [TERMINAL_ROWS[2], inspection.terminalWindows],
@@ -287,10 +287,10 @@ export function CloseConfirmationSheet({
       .map(
         ([label, resource]) => [label, closeResourceText(resource)] as const,
       ),
-    ...(unsaved === undefined ? [] : [["Unsaved files", unsaved] as const]),
+    ...(unsaved === undefined ? [] : [["未保存のファイル", unsaved] as const]),
     ...(removedFolder === undefined
       ? []
-      : [["Worktree", removedFolder] as const]),
+      : [["ワークツリー", removedFolder] as const]),
   ];
 
   const words = questionWords(purpose, agent?.displayName, unsaved);
@@ -348,56 +348,58 @@ function questionWords(
   switch (purpose.kind) {
     case "workspace_close":
       return {
-        title: `Close “${purpose.inspection.workspaceLabel}”?`,
+        title: `「${purpose.inspection.workspaceLabel}」を閉じますか？`,
         question:
-          "The workspace has resources open. Closing it will close them.",
-        cancel: "Leave the workspace open.",
-        confirm: "Close the workspace",
+          "このワークスペースには開いているリソースがあります。閉じるとそれらも閉じます。",
+        cancel: "ワークスペースを開いたままにする。",
+        confirm: "ワークスペースを閉じる",
         confirmDetail:
           unsaved === undefined
-            ? "Everything listed below is closed with it."
-            : "Everything listed below is closed with it. Unsaved changes are discarded.",
+            ? "以下のものもすべて閉じます。"
+            : "以下のものもすべて閉じます。未保存の変更は破棄されます。",
       };
     case "agent_stop":
       return {
         title:
-          agentName === undefined ? "Stop this Agent?" : `Stop “${agentName}”?`,
+          agentName === undefined
+            ? "このエージェントを停止しますか？"
+            : `「${agentName}」を停止しますか？`,
         question:
-          "This stops the Agent runtime. You can retry if cleanup fails.",
-        cancel: "Leave the Agent running.",
-        confirm: "Stop the Agent",
-        confirmDetail: "The runtime stops. You can retry if cleanup fails.",
+          "エージェントのランタイムを停止します。後片付けに失敗した場合は再試行できます。",
+        cancel: "エージェントを実行したままにする。",
+        confirm: "エージェントを停止",
+        confirmDetail:
+          "ランタイムが停止します。後片付けに失敗した場合は再試行できます。",
       };
     case "agent_continue": {
-      const where =
-        purpose.presentation === "tui" ? "in a terminal" : "in the GUI";
+      const where = purpose.presentation === "tui" ? "ターミナル" : "GUI";
       return {
         title:
           agentName === undefined
-            ? `Continue this Agent ${where}?`
-            : `Continue “${agentName}” ${where}?`,
+            ? `このエージェントを${where}で続けますか？`
+            : `「${agentName}」を${where}で続けますか？`,
         question:
-          "It is not idle. Its CLI is stopped and the session resumed in a new Agent: the turn it is in, a question it is waiting on, and any subagents or background tasks it started stop with it.",
-        cancel: "Leave the Agent running.",
+          "待機中ではありません。CLI を停止し、新しいエージェントでセッションを再開します: 実行中のターン、回答待ちの質問、起動したサブエージェントやバックグラウンドタスクも一緒に停止します。",
+        cancel: "エージェントを実行したままにする。",
         confirm:
           purpose.presentation === "tui"
-            ? "Continue in terminal"
-            : "Continue in GUI",
-        confirmDetail: `A new Agent resumes the session ${where}, and this one is stopped once it runs.`,
+            ? "ターミナルで続ける"
+            : "GUI で続ける",
+        confirmDetail: `新しいエージェントが${where}でセッションを再開し、それが動き出した時点でこのエージェントは停止します。`,
       };
     }
     case "agent_restart":
       return {
         title:
           agentName === undefined
-            ? "Restart this Agent's session?"
-            : `Restart the session of “${agentName}”?`,
+            ? "このエージェントのセッションを再起動しますか？"
+            : `「${agentName}」のセッションを再起動しますか？`,
         question:
-          "It is not idle. Its CLI is stopped and started again on the same session: the turn it is in, a question it is waiting on, and any subagents or background tasks it started stop with it.",
-        cancel: "Leave the Agent running.",
-        confirm: "Restart Session",
+          "待機中ではありません。CLI を停止し、同じセッションで再起動します: 実行中のターン、回答待ちの質問、起動したサブエージェントやバックグラウンドタスクも一緒に停止します。",
+        cancel: "エージェントを実行したままにする。",
+        confirm: "セッションを再起動",
         confirmDetail:
-          "The conversation stays, and the CLI connects again to its MCP servers and reads its configuration afresh.",
+          "会話はそのまま残り、CLI は MCP サーバーに再接続して設定を読み直します。",
       };
   }
 }

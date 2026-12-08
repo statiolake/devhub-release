@@ -281,7 +281,7 @@ describe("the OpenCode adapter, against captures of opencode acp 1.19.6", () => 
 		expect(entries.at(-1)).toMatchObject({
 			kind: "notice",
 			level: "warning",
-			text: "OpenCode could not be rewound: OpenCode did not say which message of the session the reply answered. Nothing was taken back.",
+			text: "OpenCode を巻き戻せませんでした: OpenCode did not say which message of the session the reply answered。何も取り消していません。",
 		});
 	});
 

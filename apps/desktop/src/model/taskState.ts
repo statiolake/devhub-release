@@ -58,9 +58,10 @@ export function cardsHold(cards: CardsState | undefined): cards is CardsHold {
  * work again as a GUI agent (`unreadable`, pinned or not); its member is an
  * open agent DevHub does not follow (`unfollowed`: not managed, or of a
  * kind not followed — nothing is sent to it, so it stands still and says
- * so); the mode is off and it is not pinned; a predecessor before it in
- * the plan is not satisfied (a task not done, a gate not met); or its
- * cards hold it.
+ * so); the mode is off and it is not pinned; its close or drop was decided
+ * and its cleanup stopped at work left in a worktree (`cleanup`); a
+ * predecessor before it in the plan is not satisfied (a task not done, a
+ * gate not met); or its cards hold it.
  */
 export type WaitReason =
   | { readonly kind: "unreadable"; readonly agent: string }
@@ -73,7 +74,13 @@ export type WaitReason =
       readonly cli: string;
       readonly resetsAt?: number;
     }
-  | { readonly kind: "cards"; readonly cards: CardsHold };
+  | { readonly kind: "cards"; readonly cards: CardsHold }
+  /**
+   * Its close or drop was decided and its cleanup stopped at work left in
+   * a worktree (`Task.cleanupHold`): it waits for the leader to settle it
+   * (`task cleanup`), its member sent no news and never nagged.
+   */
+  | { readonly kind: "cleanup"; readonly what: "完了" | "外す" };
 
 export type TaskState =
   | { readonly kind: "processing" }
@@ -158,7 +165,7 @@ export function leftAlone(why: WaitReason | undefined): boolean {
   return why?.kind === "off" || why?.kind === "unreadable";
 }
 
-/** Why a task is waiting, in words: `端末エージェント`, `追跡外のエージェント`, `オフ`, `前が未了`, `寝かせ中`. */
+/** Why a task is waiting, in words: `端末エージェント`, `追跡外のエージェント`, `オフ`, `後片付け待ち: …`, `前が未了`, `寝かせ中`. */
 export function waitReasonWords(why: WaitReason): string {
   switch (why.kind) {
     case "unreadable":
@@ -171,6 +178,8 @@ export function waitReasonWords(why: WaitReason): string {
       return "前が未了";
     case "cards":
       return cardsHoldWords(why.cards);
+    case "cleanup":
+      return `後片付け待ち: ${why.what === "完了" ? "完了した" : "外した"}が worktree に作業が残っている`;
     case "usage":
       return why.resetsAt === undefined
         ? `${why.cli} の使用上限`
@@ -201,14 +210,14 @@ export function taskStateWords(state: TaskState | undefined): string {
  */
 export const TASK_STATE_DISPLAY_WORDS: Readonly<Record<TaskStateKind, string>> =
   {
-    processing: "In progress",
-    direct: "Talking directly",
-    checking: "Checking",
-    answer: "Needs answer",
-    unread: "Not read",
-    waiting: "Waiting",
-    done: "Done",
-    neglected: "Neglected",
+    processing: "進行中",
+    direct: "直接対話中",
+    checking: "確認中",
+    answer: "回答待ち",
+    unread: "未読込",
+    waiting: "待機",
+    done: "完了",
+    neglected: "放置",
   };
 
 /**
@@ -218,10 +227,20 @@ export const TASK_STATE_DISPLAY_WORDS: Readonly<Record<TaskStateKind, string>> =
  * `QUEUED_TEXT_WORDS` the Japanese a line of text says it in (beside
  * `TASK_STATE_WORDS`), `QUEUED_TITLE` its tooltip.
  */
-export const QUEUED_WORDS = "Queued";
+export const QUEUED_WORDS = "キュー待ち";
+
+/**
+ * A task whose close or drop is held at work left in its worktrees
+ * (`TaskWire.cleanupHold`), marked beside its state whatever it is (the
+ * leader's turn on it is 確認中, its question to the person 回答待ち):
+ * `CLEANUP_HELD_WORDS` on the screen, `CLEANUP_HELD_TITLE` its tooltip.
+ */
+export const CLEANUP_HELD_WORDS = "後片付け保留";
+export const CLEANUP_HELD_TITLE =
+  "後片付け保留: クローズ（または破棄）は決まったが、ワークツリーに残った作業のため後片付けを止めた。何も捨てていない。リーダーが処理する（task cleanup）。";
 export const QUEUED_TEXT_WORDS = "キュー待ち";
 export const QUEUED_TITLE =
-  "Queued: in progress, its member's run waiting for a run slot (max_running) — not running yet";
+  "キュー待ち: 進行中だが、メンバーの実行は実行枠（max_running）の空き待ち — まだ実行していない";
 
 /**
  * A state in words for the screen: `In progress`, `Waiting`; none: nothing.
@@ -265,7 +284,7 @@ export function workflowStepWords(workflow: WorkflowStepFacts | undefined):
     // 「ステップ未確定」, each with why (docs/orchestrator.md, "Reading and
     // entering"): never a hold of another kind.
     case "unmatched":
-      return { step: "ステップ未確定 (in no step)", project, anomaly: true };
+      return { step: "ステップ未確定", project, anomaly: true };
     case "ambiguous":
       return {
         step: `ステップ未確定 (${(workflow.candidates ?? []).join(" / ")})`,

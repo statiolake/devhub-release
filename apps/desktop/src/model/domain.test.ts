@@ -562,9 +562,9 @@ describe("what Restart Session is for an Agent", () => {
 
   it("is refused, saying why, where DevHub could not follow a CLI started again", () => {
     for (const [code, why] of [
-      ["conversation_host_lost", /cannot reach the host/],
-      ["conversation_protocol_mismatch", /would stop there again/],
-      ["conversation_failed", /Retry following it/],
+      ["conversation_host_lost", /のホストに接続できず/],
+      ["conversation_protocol_mismatch", /再起動しても同じところで止まります/],
+      ["conversation_failed", /表示される場所で追跡を再試行する/],
     ] as const) {
       const restart = agentRestart(gui(code));
       expect(restart.kind).toBe("refused");
@@ -593,7 +593,7 @@ describe("what Restart Session is for an Agent", () => {
       });
       expect(restart).toMatchObject({ kind: "refused" });
       if (restart.kind === "refused")
-        expect(restart.why).toMatch(/no session DevHub can resume/);
+        expect(restart.why).toMatch(/再開できるセッションがない/);
     }
   });
 });

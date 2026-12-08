@@ -866,7 +866,12 @@ export class AppCoordinator {
       case "reconcile_agents":
         return this.requestAgentsReconcile(id, intent.machine);
       case "request_close_workspace":
-        return this.closeWorkspace(intent.workspaceId, intent.worktree, id);
+        return this.closeWorkspace(
+          intent.workspaceId,
+          intent.worktree,
+          intent.byPerson === true,
+          id,
+        );
       case "confirm_close_workspace":
         return this.confirmWorkspaceClose(intent.confirmationId, id);
       case "window_focus_changed":
@@ -1443,6 +1448,7 @@ export class AppCoordinator {
   private closeWorkspace(
     workspaceId: WorkspaceId,
     worktree: WorktreeDisposition,
+    byPerson: boolean,
     id: OperationId,
   ): IntentOutcome {
     const workspace = this.model.workspace(workspaceId);
@@ -1457,6 +1463,15 @@ export class AppCoordinator {
     }
     if (workspace.close.kind === "running") {
       throw domainRefusal(DomainErrorCode.WorkspaceClosing);
+    }
+    // Two references hold a Workspace open: the person's (`pinned`) and the
+    // orchestrator's (`managed`). The person closing it in the window lets
+    // go of theirs; it is closed for real only when nothing else holds it,
+    // and until then it stays under the Orchestrator row.
+    if (byPerson && workspace.pinned && workspace.managed) {
+      const beforeRevision = this.model.snapshot().revision;
+      this.model.unpinWorkspace(workspaceId);
+      return this.transitionOutcome(beforeRevision, id);
     }
     return this.beginWorkspaceInspection({ workspaceId, worktree }, id);
   }

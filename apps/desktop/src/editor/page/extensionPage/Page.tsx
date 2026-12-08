@@ -67,7 +67,7 @@ export function ExtensionPageView({
     >
       {status.kind === "starting" ? (
         <div className="devhub-extension-page-status" role="status">
-          Starting {title}…
+          {title} を起動中…
         </div>
       ) : null}
       {status.kind === "failed" ? (
@@ -76,7 +76,7 @@ export function ExtensionPageView({
           data-kind="failed"
           role="alert"
         >
-          {title} could not be opened: {status.message}
+          {title} を開けませんでした: {status.message}
         </div>
       ) : null}
       {status.kind === "ready" && refused.length > 0 ? (
@@ -85,7 +85,8 @@ export function ExtensionPageView({
           data-kind="failed"
           role="alert"
         >
-          {title} binds keys a page may not take, so they do nothing here:{" "}
+          {title}{" "}
+          はページが使えないキーを割り当てているため、ここでは何もしません:{" "}
           {refused.join(", ")}
         </div>
       ) : null}
@@ -213,8 +214,8 @@ function NodeView({
       ) : (
         // A node no component is (the part's tree is not checked).
         <div className="devhub-extension-page-later">
-          A {String((node as { type?: unknown }).type)} is not a component
-          DevHub draws.
+          A {String((node as { type?: unknown }).type)} は DevHub
+          が描画するコンポーネントではありません。
         </div>
       )}
     </div>

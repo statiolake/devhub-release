@@ -106,7 +106,7 @@ function countArg(ctx: ExContext, arg: string): number | undefined | false {
   const a = arg.trim();
   if (a === "") return undefined;
   if (!/^\d+$/u.test(a)) {
-    ctx.error(`E488: Trailing characters: ${a}`);
+    ctx.error(`E488: 余分な文字が後ろにあります: ${a}`);
     return false;
   }
   return Number(a);

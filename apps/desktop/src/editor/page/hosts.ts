@@ -247,7 +247,7 @@ export interface ServerStatus {
   readonly progress?: string;
   /** What its part says of it (`languages.setStatus`): `Not signed in`. */
   readonly status?: LspServerInfo["status"];
-  /** `the UI host`, `the machine+toolchain host`. */
+  /** `UI ホスト`, `このワークスペースの machine+toolchain ホスト`. */
   readonly host: string;
 }
 
@@ -298,7 +298,11 @@ export class PageHosts {
     const name = describePeer(
       end.peer.kind === "ui"
         ? { kind: "ui" }
-        : { kind: "host", workspace: "this Workspace", roles: end.peer.roles },
+        : {
+            kind: "host",
+            workspace: "このワークスペース",
+            roles: end.peer.roles,
+          },
     );
     const rpc = new RpcPeer(channel, {
       name,
@@ -647,15 +651,9 @@ export class PageHosts {
           ...(server.message === undefined ? {} : { message: server.message }),
           ...(work === undefined ? {} : { progress: progressText(work) }),
           ...(server.status === undefined ? {} : { status: server.status }),
-          host: describePeer(
-            connection.ui
-              ? { kind: "ui" }
-              : {
-                  kind: "host",
-                  workspace: "this Workspace",
-                  roles: connection.key.split("+") as never,
-                },
-          ),
+          host: connection.ui
+            ? "UI ホスト"
+            : `このワークスペースの ${connection.key} ホスト`,
         });
       }
     }
@@ -677,7 +675,7 @@ export class PageHosts {
               detail: servers
                 .map(
                   (one) =>
-                    `${one.name} (${one.state}, in ${one.host})${one.message === undefined ? "" : `: ${one.message}`}${one.status === undefined ? "" : `\n  ${one.status.text}${one.status.detail === undefined ? "" : `: ${one.status.detail}`}`}`,
+                    `${one.name}（${SERVER_STATE_WORDS[one.state]}、${one.host}）${one.message === undefined ? "" : `: ${one.message}`}${one.status === undefined ? "" : `\n  ${one.status.text}${one.status.detail === undefined ? "" : `: ${one.status.detail}`}`}`,
                 )
                 .join("\n"),
               ...serversTone(servers),
@@ -688,12 +686,12 @@ export class PageHosts {
         : {
             hosts: {
               label: lost.some((one) => one.state === "down")
-                ? "Extension host down"
-                : "Extension host disconnected",
+                ? "拡張機能ホストが停止"
+                : "拡張機能ホストが切断",
               detail: lost
                 .map(
                   (one) =>
-                    `The ${keyOf(one.roles)} host is ${one.state}${one.message === undefined ? "" : `: ${one.message}`}.${one.state === "disconnected" ? " It starts again at the next request." : ""}`,
+                    `${keyOf(one.roles)} ホストが${one.state === "down" ? "停止" : "切断"}${one.message === undefined ? "" : `: ${one.message}`}。${one.state === "disconnected" ? "次のリクエストで再び起動します。" : ""}`,
                 )
                 .join("\n"),
             },
@@ -939,8 +937,18 @@ function merge(
  * One server in the language item: its state when it is not running, else
  * its work in progress, else its part's word on it, else its name alone.
  */
+/** A language server's state in a person's words. */
+const SERVER_STATE_WORDS: Readonly<Record<ServerStatus["state"], string>> = {
+  idle: "待機中",
+  starting: "起動中",
+  running: "実行中",
+  failed: "失敗",
+};
+
 function serverLabel(one: ServerStatus): string {
-  if (one.state !== "running") return `${one.name}: ${one.state}`;
+  if (one.state !== "running") {
+    return `${one.name}: ${SERVER_STATE_WORDS[one.state]}`;
+  }
   if (one.progress !== undefined) return `${one.name}: ${one.progress}`;
   if (one.status !== undefined) return `${one.name}: ${one.status.text}`;
   return one.name;

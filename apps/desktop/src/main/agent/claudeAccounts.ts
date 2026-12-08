@@ -152,9 +152,9 @@ export class ClaudeAccounts {
 		if (full.length > 0) {
 			const until = Math.max(...full.map((one) => one.resetsAt));
 			const which = full.some((one) => one.which === "weekly")
-				? "weekly"
-				: "5-hour";
-			this.#markOut(account, until, `its ${which} limit is reached`);
+				? "週間枠"
+				: "5 時間枠";
+			this.#markOut(account, until, `${which}の上限に達しました`);
 			return;
 		}
 		const out = this.#out.get(account);
@@ -162,7 +162,7 @@ export class ClaudeAccounts {
 			out !== undefined &&
 			windowsBelowSwitch(seen, this.#options.weeklyPercent(), out.since)
 		)
-			this.#back(account, "its usage reads below the limit again");
+			this.#back(account, "使用量が再び上限を下回りました");
 	}
 
 	#markOut(account: string, until: number | undefined, why: string): void {
@@ -191,7 +191,7 @@ export class ClaudeAccounts {
 			out.until !== undefined &&
 			this.#options.now() >= out.until + RECOVERY_MARGIN_MS
 		) {
-			this.#back(account, "its reset has passed");
+			this.#back(account, "リセット時刻を過ぎました");
 			return false;
 		}
 		return true;
@@ -283,12 +283,12 @@ export class ClaudeAccounts {
 				const reset =
 					until === undefined
 						? ""
-						: ` (resets ${new Date(until).toLocaleTimeString()})`;
+						: `（${new Date(until).toLocaleTimeString()} にリセット）`;
 				options.log(
 					`[accounts] ${agent.agentId} (${agent.name}) moved from ${current} to ${target.id}${why === undefined ? "" : `: ${current} ${why}`}`,
 				);
 				options.notice(
-					`${agent.name} goes on with the Claude account “${target.name}”: “${from?.name ?? current}” ${why ?? "is out"}${reset}.`,
+					`${agent.name} は Claude アカウント「${target.name}」で続行します: 「${from?.name ?? current}」は${why ?? "上限に達しました"}${reset}。`,
 				);
 				options.changed();
 			}
@@ -343,7 +343,7 @@ export class ClaudeAccounts {
 			stop !== undefined &&
 			(stop.resetsAt === undefined || now < stop.resetsAt + RECOVERY_MARGIN_MS);
 		if (standing)
-			this.#markOut(account, stop.resetsAt, "stopped at its usage limit");
+			this.#markOut(account, stop.resetsAt, "使用量の上限で停止しました");
 		if (this.#switching.has(agent.agentId)) return false;
 		if (!this.isOut(account)) return false;
 		if (this.#pick(account) === undefined) return true;

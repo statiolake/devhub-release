@@ -660,8 +660,16 @@ describe("tokens", () => {
 });
 
 /** The close request every test sends; a plain Workspace keeps its folder. */
-function closeIntent(worktree: WorktreeDisposition = "keep"): UserIntent {
-  return { type: "request_close_workspace", workspaceId: WS_A, worktree };
+function closeIntent(
+  worktree: WorktreeDisposition = "keep",
+  byPerson?: true,
+): UserIntent {
+  return {
+    type: "request_close_workspace",
+    workspaceId: WS_A,
+    worktree,
+    ...(byPerson === undefined ? {} : { byPerson }),
+  };
 }
 
 /**
@@ -685,6 +693,39 @@ function atTheFirstStep(): {
 }
 
 describe("closing a workspace", () => {
+  it("only lets go of the person's reference while the orchestrator holds it too", () => {
+    const driver = new Driver();
+    driver.openFolder("/dev/project");
+    const model = driver.coordinator.model;
+    const held = model.workspace(WS_A)!;
+    held.setManaged(true);
+    held.setPinned(true);
+    driver.dispatch(closeIntent("keep", true));
+    expect(driver.drainEffects().map((effect) => effect.kind)).not.toContain(
+      "inspect_workspace",
+    );
+    expect(driver.coordinator.snapshot().workspaces).toHaveLength(2);
+    expect(held.pinned).toBe(false);
+    expect(held.managed).toBe(true);
+    // Nobody holds it now: a second close closes it.
+    held.setManaged(false);
+    driver.dispatch(closeIntent("keep", true));
+    expect(driver.drainEffects()[0]?.kind).toBe("inspect_workspace");
+  });
+
+  it("closes a Workspace both hold when the close is not the person's in the window", () => {
+    // `devhub --tell workspace close` and the orchestrator's auto-close
+    // close it, as they always have: they are not the person letting go.
+    const driver = new Driver();
+    driver.openFolder("/dev/project");
+    const held = driver.coordinator.model.workspace(WS_A)!;
+    held.setManaged(true);
+    held.setPinned(true);
+    driver.dispatch(closeIntent());
+    expect(driver.drainEffects()[0]?.kind).toBe("inspect_workspace");
+    expect(held.pinned).toBe(true);
+  });
+
   it("closes without a confirmation when nothing is busy", () => {
     const driver = new Driver();
     driver.openFolder("/dev/project");
@@ -1146,7 +1187,7 @@ describe("launching an agent", () => {
 
 const REPORTED = withDetail(
   errorWireAt("workspace_unavailable"),
-  "/src/api could not be opened as a workspace: not a directory",
+  "/src/api をワークスペースとして開けませんでした: not a directory",
 );
 
 describe("an operation a port could not carry out", () => {
@@ -1241,7 +1282,7 @@ describe("a profile that could not be resolved", () => {
     }
     expect(errorWire(refusal)).toMatchObject({
       code: "agent_profile_unavailable",
-      summary: "The agent could not start from this profile.",
+      summary: "このプロファイルからエージェントを起動できませんでした。",
       detail: "codex was not found in /usr/bin:/bin.",
     });
     expect(driver.coordinator.model.workspace(WS_A)?.canCreateAgent).toBe(true);
@@ -1851,7 +1892,7 @@ describe("restarting an Agent's session", () => {
     }
     expect(refusal).toBeInstanceOf(NamedFailure);
     expect((refusal as NamedFailure).wire.detail).toMatch(
-      /would stop there again after a restart/,
+      /再起動しても同じところで止まります/,
     );
     expect(driver.drainEffects()).toEqual([]);
   });
@@ -1932,7 +1973,9 @@ describe("how a launched agent is shown", () => {
     expect(next).toEqual([]);
     const wire = errorWire(refusal);
     expect(wire.code).toBe("agent_profile_unavailable");
-    expect(wire.summary).toBe("The agent could not start from this profile.");
+    expect(wire.summary).toBe(
+      "このプロファイルからエージェントを起動できませんでした。",
+    );
     expect(wire.detail).toBe(
       "“Cursor” cannot open as GUI: only Claude and Codex profiles can. It can open as a terminal.",
     );

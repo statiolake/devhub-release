@@ -34,7 +34,7 @@
 // ---- the module a part exports ---------------------------------------------------------
 
 /** The extension API version this file describes: a manifest's `apiVersion`. */
-export declare const apiVersion: 2;
+export declare const apiVersion: 3;
 
 /** What a part's bundled file exports. */
 export interface PartModule {
@@ -358,9 +358,9 @@ export interface Pages {
   /**
    * Shows the extension's page in `workspace` where its pages are shown
    * (beside its Agent, or in its own view), opening it if it was not
-   * (`onOpen` is told then); as the person's `show_page:<owner/repo>`.
-   * Rejects for a page whose `when` does not hold there. `page`; a
-   * Workspace other than a part's own also needs `workspaces`.
+   * (`onOpen` is told then); as the person's `show_page:<owner/repo>`,
+   * which gives a page the person set `on_demand` its tab there.
+   * `page`; a Workspace other than a part's own also needs `workspaces`.
    */
   show(workspace: string): Promise<void>;
 }

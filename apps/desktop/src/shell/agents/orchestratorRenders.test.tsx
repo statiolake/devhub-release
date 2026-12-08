@@ -152,7 +152,7 @@ describe("what typing an answer draws again", () => {
   it("in a node's popover over the diagram: neither the layout nor the Markdown", () => {
     render(page(base, snapshot()));
     fireEvent.click(screen.getByRole("button", { name: /task 1\b/u }));
-    const field = screen.getByRole("textbox", { name: "Your answer to !1" });
+    const field = screen.getByRole("textbox", { name: "!1 への回答" });
     reset();
     type(field, 30);
     expect(field).toHaveValue("あ".repeat(30));
@@ -171,7 +171,7 @@ describe("what typing an answer draws again", () => {
         },
       }),
     );
-    const field = screen.getByRole("textbox", { name: "Your answer to !2" });
+    const field = screen.getByRole("textbox", { name: "!2 への回答" });
     reset();
     type(field, 30);
     expect(drawn).toEqual({ markdown: 0, layout: 0 });

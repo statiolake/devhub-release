@@ -17,7 +17,7 @@ import type { ExtensionCommandWire } from "./extensionBroker.js";
 // ---- versions, roles, capabilities ----------------------------------------------------
 
 /** The one extension API this DevHub has (`@devhub/api`'s `apiVersion`). No shims. */
-export const EXTENSION_API_VERSION = 2;
+export const EXTENSION_API_VERSION = 3;
 
 export const PART_ROLES = ["ui", "machine", "toolchain"] as const;
 
@@ -253,12 +253,20 @@ export const BROKER_MESSAGES = {
 
 // ---- the manifest ----------------------------------------------------------------------
 
-/** What starts a part (`docs/editor-extensions.md`, "Activation and processes"). */
-export type ActivationEvent =
-	| "page"
-	| "command"
-	| "startup"
-	| `language:${string}`;
+/**
+ * What starts a part (`docs/editor-extensions.md`, "Activation and
+ * processes"). `page` (its page opened) and `command` (one of its commands
+ * run) are every extension's, implied; a manifest lists only what must
+ * start it before it is used (`DeclaredActivationEvent`).
+ */
+export type ActivationEvent = "page" | "command" | DeclaredActivationEvent;
+
+/**
+ * What a manifest's `activation` lists: what starts an extension earlier
+ * than its first use. None: it starts when its page is opened or one of
+ * its commands runs, and not before.
+ */
+export type DeclaredActivationEvent = "startup" | `language:${string}`;
 
 /**
  * The seat belt of a `machine` or `toolchain` part's Node process. Paths
@@ -365,8 +373,6 @@ export interface PartManifest {
 export interface PageManifest {
 	readonly title: string;
 	readonly icon?: string;
-	/** Shown only in a Workspace where this holds (`FileKindManifest`); always when absent. */
-	readonly when?: WhenManifest;
 	/**
 	 * `side`: a view of the right area's activity bar. `editor`: a split of
 	 * the Editor, only for an Editor extension (`ExtensionManifest.editor`).
@@ -446,36 +452,10 @@ export interface TaskCommandContextWire {
 	};
 }
 
-/** A `command.palette` entry: listed only where its `when` holds. */
+/** A `command.palette` entry: listed wherever the extension runs. */
 export interface PaletteEntryManifest {
 	readonly id: string;
 	readonly title: string;
-	readonly when?: WhenManifest;
-}
-
-/**
- * A file kind (`files.<kind>`): the files of a Workspace that make an
- * extension's page and commands worth showing there. DevHub's machine host
- * keeps the set of matching files, level-triggered: a file created or
- * deleted moves it (`extensionHost/files/tracker.ts`).
- */
-export interface FileKindManifest {
-	/** LSP globs (`**`, `*`, `?`, `{a,b}`, `[…]`), relative to the Workspace's folder. */
-	readonly glob: readonly string[];
-	/**
-	 * Top-level keys, one of which the file must have (YAML or JSON, in its
-	 * first `KEY_TEST_HEAD_BYTES`; `files/keys.ts`). Absent: the glob alone.
-	 */
-	readonly keys?: readonly string[];
-}
-
-/**
- * When a page or a palette entry is shown. One predicate today, an object
- * so that more can be added as keys: `workspaceHas` holds while the
- * Workspace has at least one file of that kind.
- */
-export interface WhenManifest {
-	readonly workspaceHas: string;
 }
 
 export interface SecretManifest {
@@ -516,7 +496,8 @@ export interface ExtensionManifest {
 	readonly title: string;
 	readonly version: string;
 	readonly apiVersion: typeof EXTENSION_API_VERSION;
-	readonly activation: readonly ActivationEvent[];
+	/** What starts it before its first use; absent in the manifest: none. */
+	readonly activation: readonly DeclaredActivationEvent[];
 	/**
 	 * An Editor extension: its page works on the Editor's own buffers and
 	 * windows. Only such an extension's page may be placed in the Editor.
@@ -527,8 +508,6 @@ export interface ExtensionManifest {
 	readonly parts: Readonly<Partial<Record<PartRole, PartManifest>>>;
 	readonly secrets: readonly SecretManifest[];
 	readonly settings: Readonly<Record<string, SettingManifest>>;
-	/** The file kinds its `when`s name, by kind name. */
-	readonly files: Readonly<Record<string, FileKindManifest>>;
 }
 
 /**
@@ -1118,101 +1097,36 @@ function part(
 	};
 }
 
-/** A key `keys` may name: a YAML or JSON key without quotes, colons or line breaks. */
-const KEY = /^[^\s:"'#{}[\],]+$/u;
-
-function fileKinds(
-	checker: Checker,
-	value: Json,
-	path: string,
-): Record<string, FileKindManifest> {
-	const out: Record<string, FileKindManifest> = {};
-	if (value === undefined) return out;
-	const record = checker.object(
-		value,
-		path,
-		typeof value === "object" && value !== null ? Object.keys(value) : [],
-	);
-	for (const [kind, entry] of Object.entries(record ?? {})) {
-		const at = join(path, kind);
-		if (!ID.test(kind)) {
-			checker.refuse(at, "must be named by an id");
-			continue;
-		}
-		const fields = checker.object(entry, at, ["glob", "keys"]);
-		if (!fields) continue;
-		const glob = checker.strings(fields.glob, join(at, "glob"), (text, g) => {
-			if (text.startsWith("/") || text.split("/").includes("..")) {
-				checker.refuse(
-					g,
-					"must be relative to the Workspace's folder, without `..`",
-				);
-				return false;
-			}
-			return true;
-		});
-		if (glob.length === 0 && Array.isArray(fields.glob))
-			checker.refuse(join(at, "glob"), "must name at least one glob");
-		let keys: string[] | undefined;
-		if (fields.keys !== undefined) {
-			keys = checker.strings(fields.keys, join(at, "keys"), (text, k) => {
-				if (KEY.test(text)) return true;
-				checker.refuse(
-					k,
-					"must be a plain key: no spaces, quotes, `:` or brackets",
-				);
-				return false;
-			});
-			if (keys.length === 0 && Array.isArray(fields.keys))
-				checker.refuse(
-					join(at, "keys"),
-					"must name at least one key, or be left out",
-				);
-		}
-		if (glob.length > 0)
-			out[kind] = { glob, ...(keys === undefined ? {} : { keys }) };
-	}
-	return out;
-}
-
-function when(
-	checker: Checker,
-	value: Json,
-	path: string,
-	kinds: Readonly<Record<string, FileKindManifest>>,
-	declared: readonly string[],
-): WhenManifest | undefined {
-	const record = checker.object(value, path, ["workspaceHas"]);
-	if (!record) return undefined;
-	const kind = checker.string(record.workspaceHas, join(path, "workspaceHas"));
-	if (kind === undefined) return undefined;
-	if (kinds[kind] === undefined) {
-		// A kind refused for its own problems is said there, not twice.
-		if (!declared.includes(kind))
-			checker.refuse(
-				join(path, "workspaceHas"),
-				`names the file kind "${kind}", and files declares no such kind`,
-			);
-		return undefined;
-	}
-	return { workspaceHas: kind };
-}
+/**
+ * What the person decides now, a manifest no longer: whether a page or a
+ * palette entry is shown (`when`, and the file kinds it named). Refused,
+ * naming the fix.
+ */
+const NO_WHEN =
+	'is not a manifest\'s any more: whether a page is shown is the person\'s setting ([extensions."owner/repo"] page = "always" | "on_demand"), and a palette entry is listed wherever the extension runs; remove it';
 
 function activation(
 	checker: Checker,
 	value: Json,
 	path: string,
-): ActivationEvent[] {
+): DeclaredActivationEvent[] {
+	if (value === undefined) return [];
 	return checker.strings(value, path, (text, at) => {
-		if (text === "page" || text === "command" || text === "startup")
-			return true;
+		if (text === "startup") return true;
 		if (/^language:[A-Za-z0-9._+-]+$/u.test(text)) return true;
+		if (text === "page" || text === "command") {
+			checker.refuse(
+				at,
+				`"${text}" is implied: every extension starts when its page is opened or one of its commands runs; remove it (activation lists only what starts it earlier: startup, language:<id>)`,
+			);
+			return false;
+		}
 		checker.refuse(
 			at,
-			`"${text}" is not an activation event (page, command, startup, language:<id>)`,
+			`"${text}" is not an activation event (startup, language:<id>)`,
 		);
 		return false;
-	}) as ActivationEvent[];
+	}) as DeclaredActivationEvent[];
 }
 
 function setting(
@@ -1288,11 +1202,7 @@ export function validateManifest(value: unknown): ManifestResult {
 		"files",
 	]);
 	if (!record) return { ok: false, problems: checker.problems };
-	const files = fileKinds(checker, record.files, "files");
-	const declaredKinds =
-		typeof record.files === "object" && record.files !== null
-			? Object.keys(record.files)
-			: [];
+	if (record.files !== undefined) checker.refuse("files", NO_WHEN);
 	const name = checker.string(
 		record.name,
 		"name",
@@ -1363,10 +1273,7 @@ export function validateManifest(value: unknown): ManifestResult {
 				pageRecord.icon === undefined
 					? undefined
 					: checker.string(pageRecord.icon, "page.icon");
-			const pageWhen =
-				pageRecord.when === undefined
-					? undefined
-					: when(checker, pageRecord.when, "page.when", files, declaredKinds);
+			if (pageRecord.when !== undefined) checker.refuse("page.when", NO_WHEN);
 			const placement = pageRecord.placement ?? (editor ? "editor" : "side");
 			if (placement !== "editor" && placement !== "side") {
 				checker.refuse("page.placement", "must be editor or side");
@@ -1394,7 +1301,6 @@ export function validateManifest(value: unknown): ManifestResult {
 				page = {
 					title: pageTitle,
 					...(icon !== undefined ? { icon } : {}),
-					...(pageWhen !== undefined ? { when: pageWhen } : {}),
 					placement,
 				};
 			}
@@ -1453,16 +1359,8 @@ export function validateManifest(value: unknown): ManifestResult {
 						const at = `command.palette[${index}]`;
 						const entry = checker.object(item, at, ["id", "title", "when"]);
 						if (!entry) return;
-						const entryWhen =
-							entry.when === undefined
-								? undefined
-								: when(
-										checker,
-										entry.when,
-										join(at, "when"),
-										files,
-										declaredKinds,
-									);
+						if (entry.when !== undefined)
+							checker.refuse(join(at, "when"), NO_WHEN);
 						const id = checker.string(
 							entry.id,
 							join(at, "id"),
@@ -1471,11 +1369,7 @@ export function validateManifest(value: unknown): ManifestResult {
 						);
 						const entryTitle = checker.string(entry.title, join(at, "title"));
 						if (id !== undefined && entryTitle !== undefined)
-							palette.push({
-								id,
-								title: entryTitle,
-								...(entryWhen !== undefined ? { when: entryWhen } : {}),
-							});
+							palette.push({ id, title: entryTitle });
 					});
 				}
 			}
@@ -1587,13 +1481,6 @@ export function validateManifest(value: unknown): ManifestResult {
 	}
 
 	const events = activation(checker, record.activation, "activation");
-	events.forEach((event, index) => {
-		const at = `activation[${index}]`;
-		if (event === "page" && record.page === undefined)
-			checker.refuse(at, "the manifest has no page");
-		if (event === "command" && record.command === undefined)
-			checker.refuse(at, "the manifest has no command");
-	});
 
 	const secrets: SecretManifest[] = [];
 	const slots = new Set<string>();
@@ -1697,7 +1584,6 @@ export function validateManifest(value: unknown): ManifestResult {
 			parts,
 			secrets,
 			settings,
-			files,
 		},
 	};
 }
@@ -1750,9 +1636,11 @@ export function effectiveCapabilities(
 }
 
 /**
- * The parts an activation event starts: `page` the ui part; `command` the
- * command's part; `language:<id>` the parts whose servers take that
- * language, else every part; `startup` every part.
+ * The parts an activation event starts: `page` the ui part, of every
+ * extension with a page; `command` the command's part, of every extension
+ * with a command; `language:<id>` the parts whose servers take that
+ * language, else every part, and `startup` every part, of an extension
+ * whose manifest lists that event.
  */
 export function partsForEvent(
 	manifest: ExtensionManifest,
@@ -1761,10 +1649,10 @@ export function partsForEvent(
 	const present = PART_ROLES.filter(
 		(role) => manifest.parts[role] !== undefined,
 	);
-	if (!manifest.activation.includes(event)) return [];
 	if (event === "page") return manifest.page && manifest.parts.ui ? ["ui"] : [];
 	if (event === "command")
 		return manifest.command ? [manifest.command.part] : [];
+	if (!manifest.activation.includes(event)) return [];
 	if (event === "startup") return present;
 	const language = event.slice("language:".length);
 	const serving = present.filter((role) =>

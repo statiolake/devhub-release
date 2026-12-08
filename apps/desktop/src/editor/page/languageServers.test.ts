@@ -101,7 +101,7 @@ describe("the page's side of the LSP client", () => {
     ).toBeNull();
     expect(said).toEqual([
       "ra (Fix): E: moved",
-      "copilot asked to open https://y: no Workspace to show it in",
+      "copilot が https://y を開くよう求めました: no Workspace to show it in",
     ]);
   });
 });

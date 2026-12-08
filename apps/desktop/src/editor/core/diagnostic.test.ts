@@ -95,12 +95,12 @@ describe("]d [d ]D [D", () => {
     const none = setup(text, undefined);
     none.v.keys("]d");
     expect(none.v.engine.message?.text).toBe(
-      "E: no language server for rust provides diagnostics",
+      "E: rust の言語サーバーはどれも診断を提供していません",
     );
     const empty = setup(text, []);
     empty.v.keys("]d");
     expect(empty.v.engine.message?.text).toBe(
-      "No more valid diagnostics to move to",
+      "移動できる診断はこれ以上ありません",
     );
   });
 });
@@ -117,7 +117,7 @@ describe("CTRL-W d", () => {
       {
         at: { lineNumber: 2, column: 2 },
         markdown:
-          "**Error** · rustc(E0308)\n\nfirst\n\n---\n\n**Warning**\n\nsecond",
+          "**エラー** · rustc(E0308)\n\nfirst\n\n---\n\n**警告**\n\nsecond",
         prefer: "below",
       },
     ]);
@@ -133,12 +133,12 @@ describe("CTRL-W d", () => {
   it("a line without one says so; without a server, that", () => {
     const { v, floats } = setup("a|b\ncd", [diag(2, 1)]);
     v.keys("<C-w>d");
-    expect(v.engine.message?.text).toBe("No diagnostics at the cursor");
+    expect(v.engine.message?.text).toBe("カーソル位置に診断はありません");
     expect(floats.opened).toEqual([]);
     const none = setup("a|b", undefined);
     none.v.keys("<C-w>d");
     expect(none.v.engine.message?.text).toBe(
-      "E: no language server for rust provides diagnostics",
+      "E: rust の言語サーバーはどれも診断を提供していません",
     );
   });
 });

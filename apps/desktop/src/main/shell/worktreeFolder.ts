@@ -52,9 +52,13 @@ const WORKTREES_SEGMENT = "/.git/worktrees/";
  */
 function unreadable(path: string, error: unknown): Error {
 	if (error instanceof RuntimeFileError) {
-		return workspaceFailure(`${path} could not be read (${error.code}).`);
+		return workspaceFailure(
+			`${path} を読み取れませんでした（${error.code}）。`,
+		);
 	}
-	return workspaceFailure(`${path} could not be read (${failureText(error)}).`);
+	return workspaceFailure(
+		`${path} を読み取れませんでした（${failureText(error)}）。`,
+	);
 }
 
 /**

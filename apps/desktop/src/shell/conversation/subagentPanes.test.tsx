@@ -45,7 +45,7 @@ function subagent(
 ) {
   return put(
     tool(id, `Task: ${label}`, {
-      name: "Task",
+      name: "タスク",
       status: state === "running" ? "running" : "succeeded",
       spawns: {
         label,
@@ -116,7 +116,7 @@ describe("a narrow pane", () => {
     draw(TWO);
     expect(entry("a")).toContainElement(entry("a-answer"));
     expect(
-      screen.queryByRole("complementary", { name: "Subagents" }),
+      screen.queryByRole("complementary", { name: "サブエージェント" }),
     ).toBeNull();
     expect(screen.queryByRole("tablist")).toBeNull();
     expect(screen.queryByRole("tab")).toBeNull();
@@ -124,21 +124,21 @@ describe("a narrow pane", () => {
 
   it("fills the pane with a subagent from its card, draws its work only there, and goes back", () => {
     draw(TWO);
-    fireEvent.click(screen.getByRole("button", { name: "Maximize Alpha" }));
-    const pane = screen.getByRole("region", { name: "Subagent: Alpha" });
+    fireEvent.click(screen.getByRole("button", { name: "Alpha を最大化" }));
+    const pane = screen.getByRole("region", {
+      name: "サブエージェント: Alpha",
+    });
     expect(pane).toContainElement(entry("a-answer"));
     expect(drawn("a-answer")).toBe(1);
-    expect(entry("a")).toHaveTextContent("Shown filling the pane.");
+    expect(entry("a")).toHaveTextContent("ペイン全体に表示中。");
     expect(
       document.querySelector('[data-view="conversation"]'),
     ).not.toBeVisible();
     expect(screen.queryByRole("tablist")).toBeNull();
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Back to the conversation" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "会話に戻る" }));
     expect(
-      screen.queryByRole("region", { name: "Subagent: Alpha" }),
+      screen.queryByRole("region", { name: "サブエージェント: Alpha" }),
     ).toBeNull();
     expect(entry("a")).toContainElement(entry("a-answer"));
     expect(document.querySelector('[data-view="conversation"]')).toBeVisible();
@@ -146,9 +146,9 @@ describe("a narrow pane", () => {
 
   it("maximizes one that has ended from its card too", () => {
     draw(TWO);
-    fireEvent.click(screen.getByRole("button", { name: "Maximize Beta" }));
+    fireEvent.click(screen.getByRole("button", { name: "Beta を最大化" }));
     expect(
-      screen.getByRole("region", { name: "Subagent: Beta" }),
+      screen.getByRole("region", { name: "サブエージェント: Beta" }),
     ).toContainElement(entry("b-answer"));
   });
 
@@ -160,13 +160,13 @@ describe("a narrow pane", () => {
         opened(toolRequest("r1", "bash")),
       ]),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Maximize Alpha" }));
+    fireEvent.click(screen.getByRole("button", { name: "Alpha を最大化" }));
     fireEvent.click(
-      screen.getByRole("button", { name: /1 request is waiting/ }),
+      screen.getByRole("button", { name: /回答待ちのリクエスト 1 件/ }),
     );
     expect(document.querySelector('[data-view="conversation"]')).toBeVisible();
     expect(
-      screen.getByRole("group", { name: "The Agent is waiting for an answer" }),
+      screen.getByRole("group", { name: "エージェントが回答を待っている" }),
     ).toHaveFocus();
   });
 });
@@ -176,31 +176,31 @@ describe("a wide pane", () => {
 
   it("draws a running subagent in the column beside, and a finished one inline", () => {
     draw(TWO);
-    const column = screen.getByRole("complementary", { name: "Subagents" });
+    const column = screen.getByRole("complementary", {
+      name: "サブエージェント",
+    });
     expect(column).toContainElement(entry("a-answer"));
     expect(drawn("a-answer")).toBe(1);
-    expect(entry("a")).toHaveTextContent(
-      "Shown in the column beside the conversation.",
-    );
+    expect(entry("a")).toHaveTextContent("会話の横の列に表示中。");
     expect(entry("b")).toContainElement(entry("b-answer"));
   });
 
   it("takes a subagent out of the column and puts it back, as the person chooses", () => {
     draw(TWO);
     const alphaBeside = screen.getByRole("button", {
-      name: "Show Alpha beside the conversation",
+      name: "Alpha を会話の横に表示",
     });
     expect(alphaBeside).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(alphaBeside);
     expect(alphaBeside).toHaveAttribute("aria-pressed", "false");
     expect(entry("a")).toContainElement(entry("a-answer"));
     expect(
-      screen.queryByRole("complementary", { name: "Subagents" }),
+      screen.queryByRole("complementary", { name: "サブエージェント" }),
     ).toBeNull();
 
     fireEvent.click(alphaBeside);
     expect(
-      screen.getByRole("complementary", { name: "Subagents" }),
+      screen.getByRole("complementary", { name: "サブエージェント" }),
     ).toContainElement(entry("a-answer"));
   });
 
@@ -208,26 +208,24 @@ describe("a wide pane", () => {
     draw(TWO);
     expect(
       screen.queryByRole("button", {
-        name: "Show Beta beside the conversation",
+        name: "Beta を会話の横に表示",
       }),
     ).toBeNull();
-    expect(screen.getByRole("button", { name: "Maximize Beta" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Beta を最大化" })).toBeTruthy();
   });
 
   it("fills the pane with one subagent, setting the column aside, and switches back", () => {
     draw(TWO);
-    fireEvent.click(screen.getByRole("button", { name: "Maximize Alpha" }));
+    fireEvent.click(screen.getByRole("button", { name: "Alpha を最大化" }));
     expect(
-      screen.queryByRole("complementary", { name: "Subagents" }),
+      screen.queryByRole("complementary", { name: "サブエージェント" }),
     ).toBeNull();
     expect(
-      screen.getByRole("region", { name: "Subagent: Alpha" }),
+      screen.getByRole("region", { name: "サブエージェント: Alpha" }),
     ).toContainElement(entry("a-answer"));
-    fireEvent.click(
-      screen.getByRole("button", { name: "Back to the conversation" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "会話に戻る" }));
     expect(
-      screen.getByRole("complementary", { name: "Subagents" }),
+      screen.getByRole("complementary", { name: "サブエージェント" }),
     ).toContainElement(entry("a-answer"));
   });
 
@@ -244,14 +242,16 @@ describe("a wide pane", () => {
         opened(toolRequest("r1", "inner")),
       ]),
     );
-    const column = screen.getByRole("complementary", { name: "Subagents" });
+    const column = screen.getByRole("complementary", {
+      name: "サブエージェント",
+    });
     const card = screen.getByRole("group", {
-      name: "The Agent is waiting for an answer",
+      name: "エージェントが回答を待っている",
     });
     expect(column).toContainElement(card);
     act(() => {
       fireEvent.click(
-        screen.getByRole("button", { name: /1 request is waiting/ }),
+        screen.getByRole("button", { name: /回答待ちのリクエスト 1 件/ }),
       );
     });
     expect(card).toHaveFocus();
@@ -269,7 +269,7 @@ describe("the column, laid out as VS Code lays out its views", () => {
   beforeEach(() => paneWidth(WIDE_PANE_PX + 200));
 
   function pane(label: string): HTMLElement {
-    return screen.getByRole("region", { name: `Subagent: ${label}` });
+    return screen.getByRole("region", { name: `サブエージェント: ${label}` });
   }
 
   /** Every element's box, as the browser would lay it out, by selector. */
@@ -296,7 +296,7 @@ describe("the column, laid out as VS Code lays out its views", () => {
 
   it("folds a pane to its header in its place, and unfolds it from the header", () => {
     draw(THREE);
-    fireEvent.click(screen.getByRole("button", { name: "Fold Alpha" }));
+    fireEvent.click(screen.getByRole("button", { name: "Alpha を折りたたむ" }));
     expect(pane("Alpha")).toHaveAttribute("data-folded", "true");
     // Still in the column, in its place; its work and message box are not.
     expect(
@@ -307,18 +307,15 @@ describe("the column, laid out as VS Code lays out its views", () => {
       ].map((each) => each.getAttribute("data-view")),
     ).toEqual(["a", "b", "c"]);
     expect(entry("a-answer")).not.toBeVisible();
-    expect(screen.queryByLabelText("Message to Alpha")).toBeNull();
-    expect(entry("a")).toHaveTextContent(
-      "Shown in the column beside the conversation.",
-    );
+    expect(screen.queryByLabelText("Alpha へのメッセージ")).toBeNull();
+    expect(entry("a")).toHaveTextContent("会話の横の列に表示中。");
     // The header itself unfolds it.
     fireEvent.click(pane("Alpha").querySelector("header")!);
     expect(pane("Alpha")).not.toHaveAttribute("data-folded");
     expect(entry("a-answer")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Fold Alpha" })).toHaveAttribute(
-      "aria-expanded",
-      "true",
-    );
+    expect(
+      screen.getByRole("button", { name: "Alpha を折りたたむ" }),
+    ).toHaveAttribute("aria-expanded", "true");
   });
 
   it("draws the fold on the header's left and Maximize on its right, as icons with names", () => {
@@ -326,8 +323,8 @@ describe("the column, laid out as VS Code lays out its views", () => {
     const header = pane("Beta").querySelector("header")!;
     const buttons = [...header.querySelectorAll("button")];
     expect(buttons.map((each) => each.getAttribute("aria-label"))).toEqual([
-      "Fold Beta",
-      "Maximize Beta",
+      "Beta を折りたたむ",
+      "Beta を最大化",
     ]);
     expect(header.firstElementChild).toBe(buttons[0]);
     for (const button of buttons) {
@@ -366,7 +363,7 @@ describe("the column, laid out as VS Code lays out its views", () => {
     }
 
     draw(THREE);
-    fireEvent.click(screen.getByRole("button", { name: "Fold Beta" }));
+    fireEvent.click(screen.getByRole("button", { name: "Beta を折りたたむ" }));
     expect(
       ["Alpha", "Beta", "Gamma"].map((label) =>
         lines(pane(label).querySelector("header")!),
@@ -379,10 +376,10 @@ describe("the column, laid out as VS Code lays out its views", () => {
 
   it("puts ← back to the conversation on the left of the pane it fills", () => {
     draw(THREE);
-    fireEvent.click(screen.getByRole("button", { name: "Maximize Beta" }));
+    fireEvent.click(screen.getByRole("button", { name: "Beta を最大化" }));
     const header = pane("Beta").querySelector("header")!;
     const back = screen.getByRole("button", {
-      name: "Back to the conversation",
+      name: "会話に戻る",
     });
     expect(header.firstElementChild).toBe(back);
     expect(back.textContent).toBe("");
@@ -396,9 +393,11 @@ describe("the column, laid out as VS Code lays out its views", () => {
       ".conversation-subagent-column": { width: 400, height: 800 },
     });
     draw(THREE);
-    const column = screen.getByRole("complementary", { name: "Subagents" });
+    const column = screen.getByRole("complementary", {
+      name: "サブエージェント",
+    });
     const edge = screen.getByRole("separator", {
-      name: "Resize the subagent column",
+      name: "サブエージェント列の幅を変更",
     });
     fireEvent.pointerDown(edge, { clientX: 800, pointerId: 1 });
     fireEvent.pointerMove(edge, { clientX: 700, pointerId: 1 });
@@ -426,13 +425,13 @@ describe("the column, laid out as VS Code lays out its views", () => {
       '[data-view="c"]': { width: 400, height: 300 },
     });
     draw(THREE);
-    fireEvent.click(screen.getByRole("button", { name: "Fold Beta" }));
+    fireEvent.click(screen.getByRole("button", { name: "Beta を折りたたむ" }));
     // Alpha and Gamma are next to each other now: one sash, and none by Beta.
     const sashes = screen.getAllByRole("separator", {
-      name: /^Resize .* and /,
+      name: /^.* と .* の大きさを変更$/,
     });
     expect(sashes.map((each) => each.getAttribute("aria-label"))).toEqual([
-      "Resize Alpha and Gamma",
+      "Alpha と Gamma の大きさを変更",
     ]);
     const sash = sashes[0]!;
     fireEvent.pointerDown(sash, { clientY: 300, pointerId: 1 });
@@ -457,23 +456,25 @@ describe("the column, laid out as VS Code lays out its views", () => {
     });
     const view = draw(THREE);
     const sash = screen.getByRole("separator", {
-      name: "Resize Alpha and Beta",
+      name: "Alpha と Beta の大きさを変更",
     });
     fireEvent.pointerDown(sash, { clientY: 300, pointerId: 1 });
     fireEvent.pointerMove(sash, { clientY: 250, pointerId: 1 });
     fireEvent.pointerUp(sash, { pointerId: 1 });
-    fireEvent.click(screen.getByRole("button", { name: "Fold Gamma" }));
+    fireEvent.click(screen.getByRole("button", { name: "Gamma を折りたたむ" }));
     expect(pane("Beta").style.flexGrow).toBe("350");
 
     // Beta ends: it leaves, and Alpha and Gamma keep what they had.
     view.redraw(applyEvents(THREE, [subagent("b", "Beta", "completed")]));
-    expect(screen.queryByRole("region", { name: "Subagent: Beta" })).toBeNull();
+    expect(
+      screen.queryByRole("region", { name: "サブエージェント: Beta" }),
+    ).toBeNull();
     expect(pane("Alpha").style.flexGrow).toBe("250");
     expect(pane("Gamma")).toHaveAttribute("data-folded", "true");
 
     // Gamma taken out and put back comes back open, at an ordinary size.
     const gammaBeside = screen.getByRole("button", {
-      name: "Show Gamma beside the conversation",
+      name: "Gamma を会話の横に表示",
     });
     fireEvent.click(gammaBeside);
     fireEvent.click(gammaBeside);
@@ -501,7 +502,9 @@ describe("the subagents the column lists", () => {
 
   /** The subagents the column lists: its panes, in order. */
   function inColumn(): readonly string[] {
-    const column = screen.queryByRole("complementary", { name: "Subagents" });
+    const column = screen.queryByRole("complementary", {
+      name: "サブエージェント",
+    });
     return column
       ? [...column.querySelectorAll("[data-view]")].map(
           (pane) => pane.getAttribute("data-view") ?? "",
@@ -510,9 +513,7 @@ describe("the subagents the column lists", () => {
   }
 
   function back() {
-    fireEvent.click(
-      screen.getByRole("button", { name: "Back to the conversation" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "会話に戻る" }));
   }
 
   it("are the ones that have not ended", () => {
@@ -523,7 +524,7 @@ describe("the subagents the column lists", () => {
   it("let one go when it ends, even one the person put back beside", () => {
     const view = draw(MANY);
     const beside = screen.getByRole("button", {
-      name: "Show Run1 beside the conversation",
+      name: "Run1 を会話の横に表示",
     });
     fireEvent.click(beside);
     fireEvent.click(beside);
@@ -535,28 +536,30 @@ describe("the subagents the column lists", () => {
     );
     expect(inColumn()).toEqual(["i1", "r2"]);
     // Still reachable from its call in the transcript.
-    expect(screen.getByRole("button", { name: "Maximize Run1" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Run1 を最大化" })).toBeTruthy();
   });
 
   it("keep one that ends while it fills the pane there until the person leaves it", () => {
     const view = draw(MANY);
-    fireEvent.click(screen.getByRole("button", { name: "Maximize Run1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Run1 を最大化" }));
     view.redraw(applyEvents(MANY, [subagent("r1", "Run1", "completed")]));
-    expect(screen.getByRole("region", { name: "Subagent: Run1" })).toBeTruthy();
+    expect(
+      screen.getByRole("region", { name: "サブエージェント: Run1" }),
+    ).toBeTruthy();
     back();
     expect(inColumn()).toEqual(["i1", "r2"]);
   });
 
   it("do not gain an ended one the person opened", () => {
     draw(MANY);
-    fireEvent.click(screen.getByRole("button", { name: "Maximize Done2" }));
+    fireEvent.click(screen.getByRole("button", { name: "Done2 を最大化" }));
     expect(
-      screen.getByRole("region", { name: "Subagent: Done2" }),
+      screen.getByRole("region", { name: "サブエージェント: Done2" }),
     ).toBeTruthy();
     back();
     expect(inColumn()).toEqual(["r1", "i1", "r2"]);
     // Still reachable from its call in the transcript.
-    expect(screen.getByRole("button", { name: "Maximize Done2" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Done2 を最大化" })).toBeTruthy();
   });
 
   it("gain one the session launches after the pane was drawn", () => {
@@ -574,7 +577,7 @@ describe("a message to a subagent that takes the person's messages", () => {
 
   /** Sends through the one message box drawn, which must be in `where`. */
   function sendFrom(where: HTMLElement) {
-    const fields = screen.getAllByLabelText("Message to Alpha");
+    const fields = screen.getAllByLabelText("Alpha へのメッセージ");
     expect(fields).toHaveLength(1);
     expect(where).toContainElement(fields[0]!);
     fireEvent.change(fields[0]!, { target: { value: "look in lib/ too" } });
@@ -585,7 +588,7 @@ describe("a message to a subagent that takes the person's messages", () => {
     paneWidth(WIDE_PANE_PX + 200);
     const actions = fakeActions();
     draw(TALKING, actions);
-    sendFrom(screen.getByRole("region", { name: "Subagent: Alpha" }));
+    sendFrom(screen.getByRole("region", { name: "サブエージェント: Alpha" }));
     expect(actions.instruct).toHaveBeenCalledWith(
       entryId("a"),
       "look in lib/ too",
@@ -597,8 +600,8 @@ describe("a message to a subagent that takes the person's messages", () => {
     installResizeObserver();
     const actions = fakeActions();
     draw(TALKING, actions);
-    fireEvent.click(screen.getByRole("button", { name: "Maximize Alpha" }));
-    sendFrom(screen.getByRole("region", { name: "Subagent: Alpha" }));
+    fireEvent.click(screen.getByRole("button", { name: "Alpha を最大化" }));
+    sendFrom(screen.getByRole("region", { name: "サブエージェント: Alpha" }));
     expect(actions.instruct).toHaveBeenCalledWith(
       entryId("a"),
       "look in lib/ too",

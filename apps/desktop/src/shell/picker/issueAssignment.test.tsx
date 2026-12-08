@@ -239,13 +239,13 @@ describe("assigning an Issue", () => {
     // own: DevHub offers `feature/128-wip` and the agent is told to rename it.
     const { prepareIssueFolder, assignIssue, dispatch } = mount();
 
-    await answer("Assign Issue", ISSUE);
+    await answer("Issue をアサイン", ISSUE);
     await choose(
-      /Where to work on example\/widget#128/u,
-      /Create feature\/128-wip in a new worktree/u,
+      /example\/widget#128 の作業場所/u,
+      /feature\/128-wip を新しいワークツリーに作成/u,
     );
     await screen.findByRole("dialog", {
-      name: /Agent for example\/widget#128/u,
+      name: /example\/widget#128 のエージェント/u,
     });
 
     // The folder is made before the agent is asked about — and only made:
@@ -260,7 +260,7 @@ describe("assigning an Issue", () => {
     expect(assignIssue).not.toHaveBeenCalled();
     expect(dispatch).not.toHaveBeenCalled();
 
-    await answer(/Agent for example\/widget#128/u);
+    await answer(/example\/widget#128 のエージェント/u);
 
     // Choosing the agent is what opens the folder: the worktree, by its path
     // on its machine, with the agent and the Issue's action to queue for it.
@@ -281,21 +281,21 @@ describe("assigning an Issue", () => {
   it("offers Just open the editor after the New rows, and opens the folder with no agent", async () => {
     const { assignIssue, prepareIssueFolder, dispatch } = mount();
 
-    await answer("Assign Issue", ISSUE);
+    await answer("Issue をアサイン", ISSUE);
     await choose(
-      /Where to work on example\/widget#128/u,
-      /Create feature\/128-wip in a new worktree/u,
+      /example\/widget#128 の作業場所/u,
+      /feature\/128-wip を新しいワークツリーに作成/u,
     );
     await screen.findByRole("dialog", {
-      name: /Agent for example\/widget#128/u,
+      name: /example\/widget#128 のエージェント/u,
     });
     // After the New rows, so the first row, and Return, are unchanged.
     const rows = await screen.findAllByRole("option");
     expect(rows[0]).toHaveTextContent(/Claude/u);
-    expect(rows[2]).toHaveTextContent(/Just open the editor/u);
+    expect(rows[2]).toHaveTextContent(/エディタだけを開く/u);
 
     fireEvent.click(
-      screen.getByRole("option", { name: /Just open the editor/u }),
+      screen.getByRole("option", { name: /エディタだけを開く/u }),
     );
 
     await vi.waitFor(() => {
@@ -313,30 +313,28 @@ describe("assigning an Issue", () => {
   it("asks the agent question in New Agent's words, with the Issue in the title", async () => {
     mount();
 
-    await answer("Assign Issue", ISSUE);
-    await choose(/Where to work on/u, /Open the root checkout as it is/u);
+    await answer("Issue をアサイン", ISSUE);
+    await choose(/の作業場所/u, /ルートのチェックアウトをそのまま開く/u);
 
     const dialog = await screen.findByRole("dialog", {
-      name: /Agent for example\/widget#128/u,
+      name: /example\/widget#128 のエージェント/u,
     });
+    expect(dialog).not.toHaveTextContent(/以前のセッションを続けて/u);
     expect(dialog).toHaveTextContent(
-      "Start a new session, or go on with one of this folder's earlier ones.",
-    );
-    expect(dialog).toHaveTextContent(
-      `The agent starts in this folder. ${displayKeys("⌥↩")} opens it beside the editor; ${displayKeys("⌘↩")} opens it as the other of TUI and GUI.`,
+      `エージェントはこのフォルダで起動します。${displayKeys("⌥↩")} でエディタの横に開き、${displayKeys("⌘↩")} で TUI と GUI のもう一方で開きます。`,
     );
   });
 
   it("offers TUI and GUI the way New Agent does, and carries the choice to the launch", async () => {
     const { assignIssue } = mount();
 
-    await answer("Assign Issue", ISSUE);
+    await answer("Issue をアサイン", ISSUE);
     await choose(
-      /Where to work on example\/widget#128/u,
-      /Create feature\/128-wip in a new worktree/u,
+      /example\/widget#128 の作業場所/u,
+      /feature\/128-wip を新しいワークツリーに作成/u,
     );
     const dialog = await screen.findByRole("dialog", {
-      name: /Agent for example\/widget#128/u,
+      name: /example\/widget#128 のエージェント/u,
     });
     // Each row says what Return launches, and the other while ⌘ is held.
     expect(screen.getByRole("option", { name: /Claude/u })).toHaveTextContent(
@@ -351,7 +349,7 @@ describe("assigning an Issue", () => {
       "TUI",
     );
     fireEvent.keyUp(dialog, { key: "Meta", metaKey: false });
-    await answer(/Agent for example\/widget#128/u, undefined, {
+    await answer(/example\/widget#128 のエージェント/u, undefined, {
       metaKey: true,
     });
 
@@ -380,9 +378,9 @@ describe("assigning an Issue", () => {
       ]),
     } as unknown as Partial<PickerValue>);
 
-    await answer("Assign Issue", ISSUE);
-    await choose(/Which example\/widget/u, /\/other\/widget/u);
-    await choose(/Where to work on/u, /Open the root checkout as it is/u);
+    await answer("Issue をアサイン", ISSUE);
+    await choose(/どの example\/widget/u, /\/other\/widget/u);
+    await choose(/の作業場所/u, /ルートのチェックアウトをそのまま開く/u);
 
     await vi.waitFor(() => {
       expect(prepareIssueFolder).toHaveBeenCalledWith({
@@ -405,10 +403,10 @@ describe("assigning an Issue", () => {
       }),
     } as unknown as Partial<PickerValue>);
 
-    await answer("Assign Issue", PULL_REQUEST);
+    await answer("Issue をアサイン", PULL_REQUEST);
     await choose(
-      /Where to work on/u,
-      /Open alice\/fix-the-crash in its worktree/u,
+      /の作業場所/u,
+      /alice\/fix-the-crash をそのワークツリーで開く/u,
     );
 
     await vi.waitFor(() => {
@@ -444,12 +442,9 @@ describe("assigning an Issue", () => {
       assignmentBranch,
       listAgentSessions,
     } as unknown as Partial<PickerValue>);
-    await answer("Assign Issue", ISSUE);
-    await choose(
-      /Where to work on/u,
-      /Create feature\/128-wip in a new worktree/u,
-    );
-    await screen.findByRole("dialog", { name: /Agent for/u });
+    await answer("Issue をアサイン", ISSUE);
+    await choose(/の作業場所/u, /feature\/128-wip を新しいワークツリーに作成/u);
+    await screen.findByRole("dialog", { name: /のエージェント/u });
 
     expect(prepareIssueFolder).toHaveBeenCalledWith(
       expect.objectContaining({ place, branch: "feature/128-wip" }),
@@ -481,16 +476,14 @@ describe("assigning an Issue", () => {
       }),
     } as unknown as Partial<PickerValue>);
 
-    await answer("Assign Issue", PULL_REQUEST);
+    await answer("Issue をアサイン", PULL_REQUEST);
 
     expect(
       await screen.findByText(
-        "patch-1 is in alice/widget, which this clone has no remote for, so example/widget#128 cannot be checked out here.",
+        "patch-1 は alice/widget にあり、このクローンにはそのリモートがないため、example/widget#128 をここにチェックアウトできません。",
       ),
     ).toBeVisible();
-    expect(
-      screen.queryByRole("dialog", { name: /Where to work on/u }),
-    ).toBeNull();
+    expect(screen.queryByRole("dialog", { name: /の作業場所/u })).toBeNull();
   });
 
   it("stops before the branch question for a merged pull request whose branch was deleted", async () => {
@@ -503,16 +496,17 @@ describe("assigning an Issue", () => {
       }),
     } as unknown as Partial<PickerValue>);
 
-    await answer("Assign Issue", "https://github.com/example/widget/pull/3");
+    await answer(
+      "Issue をアサイン",
+      "https://github.com/example/widget/pull/3",
+    );
 
     expect(
       await screen.findByText(
-        "example/widget#3 is a merged pull request, and its branch claude/auto-detect-container-ports no longer exists.",
+        "example/widget#3 はマージ済みのプルリクエストで、そのブランチ claude/auto-detect-container-ports はもう存在しません。",
       ),
     ).toBeVisible();
-    expect(
-      screen.queryByRole("dialog", { name: /Where to work on/u }),
-    ).toBeNull();
+    expect(screen.queryByRole("dialog", { name: /の作業場所/u })).toBeNull();
     expect(screen.queryByText(/feature\/3-wip/u)).toBeNull();
     expect(prepareIssueFolder).not.toHaveBeenCalled();
   });
@@ -526,15 +520,15 @@ describe("assigning an Issue", () => {
       }),
     } as unknown as Partial<PickerValue>);
 
-    await answer("Assign Issue", PULL_REQUEST);
-    await screen.findByRole("dialog", { name: /Where to work on/u });
+    await answer("Issue をアサイン", PULL_REQUEST);
+    await screen.findByRole("dialog", { name: /の作業場所/u });
 
     expect(rowTitles()).toEqual([
-      "Open patch-1 in a new worktree",
-      "Open patch-1 in the root checkout",
-      "Open the root checkout as it is",
+      "patch-1 を新しいワークツリーで開く",
+      "patch-1 をルートのチェックアウトで開く",
+      "ルートのチェックアウトをそのまま開く",
     ]);
-    expect(screen.queryByText("Nothing to choose from.")).toBeNull();
+    expect(screen.queryByText("選択できるものはありません。")).toBeNull();
   });
 
   it("offers a new branch, and says nothing is missing, for an Issue with no branch anywhere", async () => {
@@ -547,17 +541,20 @@ describe("assigning an Issue", () => {
       }),
     } as unknown as Partial<PickerValue>);
 
-    await answer("Assign Issue", "https://github.com/example/widget/issues/3");
-    await screen.findByRole("dialog", { name: /Where to work on/u });
+    await answer(
+      "Issue をアサイン",
+      "https://github.com/example/widget/issues/3",
+    );
+    await screen.findByRole("dialog", { name: /の作業場所/u });
 
     expect(screen.queryByText(/no longer exists|on neither/u)).toBeNull();
-    expect(screen.queryByText("Nothing to choose from.")).toBeNull();
+    expect(screen.queryByText("選択できるものはありません。")).toBeNull();
     // The rows that cut a branch come last, so Return on the sheet as it
     // opens takes the one that does not.
     expect(rowTitles()).toEqual([
-      "Open the root checkout as it is",
-      "Create feature/3-wip in a new worktree",
-      "Create feature/3-wip in the root checkout",
+      "ルートのチェックアウトをそのまま開く",
+      "feature/3-wip を新しいワークツリーに作成",
+      "feature/3-wip をルートのチェックアウトに作成",
     ]);
     expect(screen.getAllByRole("option")[0]).toHaveAttribute(
       "aria-selected",
@@ -573,21 +570,24 @@ describe("assigning an Issue", () => {
       }),
     } as unknown as Partial<PickerValue>);
 
-    await answer("Assign Issue", "https://github.com/example/widget/issues/3");
+    await answer(
+      "Issue をアサイン",
+      "https://github.com/example/widget/issues/3",
+    );
     const sheet = await screen.findByRole("dialog", {
-      name: /Where to work on/u,
+      name: /の作業場所/u,
     });
     const selected = () =>
       screen
         .getAllByRole("option")
         .find((row) => row.getAttribute("aria-selected") === "true")
         ?.querySelector(".mac-list-title")?.textContent;
-    expect(selected()).toBe("Open the root checkout as it is");
+    expect(selected()).toBe("ルートのチェックアウトをそのまま開く");
     // Up from the top wraps to the last row; Down from there to the first.
     fireEvent.keyDown(sheet, { key: "ArrowUp" });
-    expect(selected()).toBe("Create feature/3-wip in the root checkout");
+    expect(selected()).toBe("feature/3-wip をルートのチェックアウトに作成");
     fireEvent.keyDown(sheet, { key: "ArrowUp" });
-    expect(selected()).toBe("Create feature/3-wip in a new worktree");
+    expect(selected()).toBe("feature/3-wip を新しいワークツリーに作成");
     fireEvent.keyDown(sheet, { key: "Enter" });
     await vi.waitFor(() => {
       expect(prepareIssueFolder).toHaveBeenCalledWith(
@@ -601,9 +601,9 @@ describe("assigning an Issue", () => {
     // happens to name one — see the branch-only linking rule.
     const { prepareIssueFolder, assignIssue } = mount();
 
-    await answer("Assign Issue", ISSUE);
-    await choose(/Where to work on/u, /Open the root checkout as it is/u);
-    await answer(/Agent for/u);
+    await answer("Issue をアサイン", ISSUE);
+    await choose(/の作業場所/u, /ルートのチェックアウトをそのまま開く/u);
+    await answer(/のエージェント/u);
 
     expect(prepareIssueFolder).toHaveBeenCalledWith({
       issueUrl: ISSUE,
@@ -640,22 +640,22 @@ describe("assigning an Issue", () => {
         profiles: [{ id: "claude", displayName: "Claude", kind: "claude" }],
       } as unknown as PickerValue["agentProfiles"],
     });
-    await answer("Assign Issue", ISSUE);
-    await choose(/Where to work on/u, /Open the root checkout as it is/u);
+    await answer("Issue をアサイン", ISSUE);
+    await choose(/の作業場所/u, /ルートのチェックアウトをそのまま開く/u);
 
     expect(
-      await screen.findByRole("option", { name: /New Claude Session/u }),
+      await screen.findByRole("option", { name: /新規 Claude セッション/u }),
     ).toBeInTheDocument();
   });
 
   it("asks again, keeping what was typed, when the URL is not an Issue", async () => {
     mount();
 
-    await answer("Assign Issue", "https://example.com/nope");
+    await answer("Issue をアサイン", "https://example.com/nope");
 
     expect(
       await screen.findByText(
-        "That is not a GitHub Issue or pull request URL.",
+        "GitHub の Issue またはプルリクエストの URL ではありません。",
       ),
     ).toBeInTheDocument();
     // The typing survives, because retyping a URL is the one thing a person
@@ -673,7 +673,7 @@ describe("assigning an Issue", () => {
     const field = await screen.findByRole("textbox");
     expect(field).toHaveAttribute(
       "placeholder",
-      "https://github.com/owner/repo/issues/128 or /pull/128",
+      "https://github.com/owner/repo/issues/128 または /pull/128",
     );
     expect(screen.queryByText(/Paste an Issue URL/u)).toBeNull();
     expect(document.querySelector(".picker-empty")).toBeNull();
@@ -690,10 +690,10 @@ describe("assigning an Issue", () => {
       assignmentBranch,
     } as unknown as Partial<PickerValue>);
 
-    await answer("Assign Issue", PULL_REQUEST);
+    await answer("Issue をアサイン", PULL_REQUEST);
     await choose(
-      /Where to work on example\/widget#128/u,
-      /Open alice\/fix-the-crash in a new worktree/u,
+      /example\/widget#128 の作業場所/u,
+      /alice\/fix-the-crash を新しいワークツリーで開く/u,
     );
 
     await vi.waitFor(() => {
@@ -721,43 +721,47 @@ describe("assigning an Issue", () => {
         .mockResolvedValue({ branch: "alice/fix-the-crash", reachable: true }),
     } as unknown as Partial<PickerValue>);
 
-    await answer("Assign Issue", ISSUE);
-    await screen.findByRole("dialog", { name: /Where to work on/u });
+    await answer("Issue をアサイン", ISSUE);
+    await screen.findByRole("dialog", { name: /の作業場所/u });
 
     expect(
       screen.getByRole("option", {
-        name: /Open alice\/fix-the-crash in a new worktree/u,
+        name: /alice\/fix-the-crash を新しいワークツリーで開く/u,
       }),
-    ).toHaveTextContent("Checks out the existing branch in ../widget_128");
+    ).toHaveTextContent("既存のブランチを ../widget_128 にチェックアウト");
     expect(
       screen.getByRole("option", {
-        name: /Create feature\/128-wip in a new worktree/u,
-      }),
-    ).toHaveTextContent("New branch from the default branch, in ../widget_128");
-    expect(
-      screen.getByRole("option", {
-        name: /Open alice\/fix-the-crash in the root checkout/u,
-      }),
-    ).toHaveTextContent("Switches /projects/widget to the existing branch");
-    expect(
-      screen.getByRole("option", {
-        name: /Create feature\/128-wip in the root checkout/u,
+        name: /feature\/128-wip を新しいワークツリーに作成/u,
       }),
     ).toHaveTextContent(
-      "New branch from the default branch, switched to in /projects/widget",
+      "デフォルトブランチからの新規ブランチ、../widget_128 に作成",
     );
     expect(
-      screen.getByRole("option", { name: /^Open the root checkout as it is/u }),
-    ).toHaveTextContent("No branch change in /projects/widget");
+      screen.getByRole("option", {
+        name: /alice\/fix-the-crash をルートのチェックアウトで開く/u,
+      }),
+    ).toHaveTextContent("/projects/widget を既存のブランチに切り替える");
+    expect(
+      screen.getByRole("option", {
+        name: /feature\/128-wip をルートのチェックアウトに作成/u,
+      }),
+    ).toHaveTextContent(
+      "デフォルトブランチからの新規ブランチ、/projects/widget で切り替え",
+    );
+    expect(
+      screen.getByRole("option", {
+        name: /^ルートのチェックアウトをそのまま開く/u,
+      }),
+    ).toHaveTextContent("/projects/widget のブランチは変更しない");
   });
 
   it("switches the root checkout to a new branch when asked to", async () => {
     const { prepareIssueFolder } = mount();
 
-    await answer("Assign Issue", ISSUE);
+    await answer("Issue をアサイン", ISSUE);
     await choose(
-      /Where to work on/u,
-      /Create feature\/128-wip in the root checkout/u,
+      /の作業場所/u,
+      /feature\/128-wip をルートのチェックアウトに作成/u,
     );
 
     await vi.waitFor(() => {
@@ -778,10 +782,10 @@ describe("assigning an Issue", () => {
         .mockResolvedValue({ branch: "alice/fix-the-crash", reachable: true }),
     } as unknown as Partial<PickerValue>);
 
-    await answer("Assign Issue", PULL_REQUEST);
+    await answer("Issue をアサイン", PULL_REQUEST);
     await choose(
-      /Where to work on/u,
-      /Open alice\/fix-the-crash in the root checkout/u,
+      /の作業場所/u,
+      /alice\/fix-the-crash をルートのチェックアウトで開く/u,
     );
 
     await vi.waitFor(() => {
@@ -807,14 +811,17 @@ describe("assigning an Issue", () => {
       }),
     } as unknown as Partial<PickerValue>);
 
-    await answer("Assign Issue", "https://github.com/example/widget/pull/130");
-    await screen.findByRole("dialog", { name: /Where to work on/u });
+    await answer(
+      "Issue をアサイン",
+      "https://github.com/example/widget/pull/130",
+    );
+    await screen.findByRole("dialog", { name: /の作業場所/u });
 
     expect(
       screen.getByRole("option", {
-        name: /Open feature\/128-short-name in a new worktree/u,
+        name: /feature\/128-short-name を新しいワークツリーで開く/u,
       }),
-    ).toHaveTextContent("Checks out the existing branch in ../widget_128");
+    ).toHaveTextContent("既存のブランチを ../widget_128 にチェックアウト");
   });
 
   it("names an existing worktree by its folder, and offers no second row for the same branch", async () => {
@@ -831,16 +838,16 @@ describe("assigning an Issue", () => {
       }),
     } as unknown as Partial<PickerValue>);
 
-    await answer("Assign Issue", ISSUE);
-    await screen.findByRole("dialog", { name: /Where to work on/u });
+    await answer("Issue をアサイン", ISSUE);
+    await screen.findByRole("dialog", { name: /の作業場所/u });
 
     expect(rowTitles()).toEqual([
-      "Open feature/128-wip in its worktree",
-      "Open the root checkout as it is",
+      "feature/128-wip をそのワークツリーで開く",
+      "ルートのチェックアウトをそのまま開く",
     ]);
     expect(
-      screen.getByRole("option", { name: /in its worktree/u }),
-    ).toHaveTextContent("Already checked out in ../widget_feature_128-wip");
+      screen.getByRole("option", { name: /をそのワークツリーで開く/u }),
+    ).toHaveTextContent("../widget_feature_128-wip にチェックアウト済み");
   });
 
   it("offers the root checkout once when the work's branch is checked out there", async () => {
@@ -852,13 +859,13 @@ describe("assigning an Issue", () => {
       }),
     } as unknown as Partial<PickerValue>);
 
-    await answer("Assign Issue", ISSUE);
-    await screen.findByRole("dialog", { name: /Where to work on/u });
+    await answer("Issue をアサイン", ISSUE);
+    await screen.findByRole("dialog", { name: /の作業場所/u });
 
     expect(rowTitles()).toEqual([
-      "Open feature/128-tidy in the root checkout",
-      "Create feature/128-wip in a new worktree",
-      "Create feature/128-wip in the root checkout",
+      "feature/128-tidy をルートのチェックアウトで開く",
+      "feature/128-wip を新しいワークツリーに作成",
+      "feature/128-wip をルートのチェックアウトに作成",
     ]);
   });
 
@@ -874,15 +881,15 @@ describe("assigning an Issue", () => {
         .mockResolvedValue({ branch: "alice/fix-the-crash", reachable: true }),
     } as unknown as Partial<PickerValue>);
 
-    await answer("Assign Issue", ISSUE);
-    await screen.findByRole("dialog", { name: /Where to work on/u });
+    await answer("Issue をアサイン", ISSUE);
+    await screen.findByRole("dialog", { name: /の作業場所/u });
 
     expect(rowTitles()).toEqual([
-      "Open alice/fix-the-crash in a new worktree",
-      "Open alice/fix-the-crash in the root checkout",
-      "Open the root checkout as it is",
-      "Create feature/128-wip in a new worktree",
-      "Create feature/128-wip in the root checkout",
+      "alice/fix-the-crash を新しいワークツリーで開く",
+      "alice/fix-the-crash をルートのチェックアウトで開く",
+      "ルートのチェックアウトをそのまま開く",
+      "feature/128-wip を新しいワークツリーに作成",
+      "feature/128-wip をルートのチェックアウトに作成",
     ]);
     // Every row is an answer rather than a name to search among, so they are
     // all pinned and typing narrows nothing away: there is no list here that a
@@ -902,18 +909,18 @@ describe("assigning an Issue", () => {
       findIssueRepositories: vi.fn().mockResolvedValue([]),
     } as unknown as Partial<PickerValue>);
 
-    await answer("Assign Issue", ISSUE);
+    await answer("Issue をアサイン", ISSUE);
 
     expect(
-      await screen.findByRole("dialog", { name: "Clone example/widget" }),
+      await screen.findByRole("dialog", { name: "example/widget をクローン" }),
     ).toBeVisible();
     expect(
       screen.getByText(
-        /No clone of example\/widget was found on this machine, so it has to be cloned before the agent can start\. Choose the folder to clone it into\./u,
+        /このマシンに example\/widget のクローンが見つからないため、エージェントを始める前にクローンが必要です。クローン先のフォルダを選んでください。/u,
       ),
     ).toBeVisible();
     // And it is the second question, not the first: Escape has somewhere to go.
-    expect(screen.getByText("Step 2")).toBeVisible();
+    expect(screen.getByText("ステップ 2")).toBeVisible();
   });
 
   it("takes Escape back to the question before, opening no Workspace", async () => {
@@ -922,28 +929,25 @@ describe("assigning an Issue", () => {
     // nothing asks main to take it back — and nothing is started or selected.
     const { prepareIssueFolder, assignIssue, dispatch } = mount();
 
-    await answer("Assign Issue", ISSUE);
-    await choose(
-      /Where to work on/u,
-      /Create feature\/128-wip in a new worktree/u,
-    );
+    await answer("Issue をアサイン", ISSUE);
+    await choose(/の作業場所/u, /feature\/128-wip を新しいワークツリーに作成/u);
     // Escape from the agent question goes back to where to work.
     fireEvent.keyDown(
-      await screen.findByRole("dialog", { name: /Agent for/u }),
+      await screen.findByRole("dialog", { name: /のエージェント/u }),
       { key: "Escape" },
     );
     // Escape from the question *after* the repository step, which decided for
     // itself and asked nothing. It must reach the Issue question rather than
     // the step that would only decide the same way again.
     fireEvent.keyDown(
-      await screen.findByRole("dialog", { name: /Where to work on/u }),
+      await screen.findByRole("dialog", { name: /の作業場所/u }),
       {
         key: "Escape",
       },
     );
 
     expect(
-      await screen.findByRole("dialog", { name: "Assign Issue" }),
+      await screen.findByRole("dialog", { name: "Issue をアサイン" }),
     ).toBeVisible();
     expect(prepareIssueFolder).toHaveBeenCalledTimes(1);
     expect(assignIssue).not.toHaveBeenCalled();
@@ -955,29 +959,26 @@ describe("assigning an Issue", () => {
       .fn()
       .mockRejectedValueOnce(
         refusal(
-          "/projects/widget_128 already exists and is not a worktree for feature/128-wip.",
+          "/projects/widget_128 はすでに存在し、feature/128-wip のワークツリーではありません。",
         ),
       );
     const { assignIssue } = mount({
       prepareIssueFolder,
     } as unknown as Partial<PickerValue>);
 
-    await answer("Assign Issue", ISSUE);
-    await choose(
-      /Where to work on/u,
-      /Create feature\/128-wip in a new worktree/u,
-    );
+    await answer("Issue をアサイン", ISSUE);
+    await choose(/の作業場所/u, /feature\/128-wip を新しいワークツリーに作成/u);
 
     // The branch question again, redrawn with the reason under it.
     expect(
       await screen.findByText(
-        "/projects/widget_128 already exists and is not a worktree for feature/128-wip.",
+        "/projects/widget_128 はすでに存在し、feature/128-wip のワークツリーではありません。",
       ),
     ).toBeVisible();
+    expect(screen.getByRole("dialog", { name: /の作業場所/u })).toBeVisible();
     expect(
-      screen.getByRole("dialog", { name: /Where to work on/u }),
-    ).toBeVisible();
-    expect(screen.queryByRole("dialog", { name: /Agent for/u })).toBeNull();
+      screen.queryByRole("dialog", { name: /のエージェント/u }),
+    ).toBeNull();
     expect(prepareIssueFolder).toHaveBeenCalledTimes(1);
     expect(assignIssue).not.toHaveBeenCalled();
   });
@@ -988,15 +989,17 @@ describe("assigning an Issue", () => {
       .mockRejectedValueOnce(refusal("Claude is not on this machine's PATH."));
     mount({ assignIssue } as unknown as Partial<PickerValue>);
 
-    await answer("Assign Issue", ISSUE);
-    await choose(/Where to work on/u, /Open the root checkout as it is/u);
-    await answer(/Agent for/u);
+    await answer("Issue をアサイン", ISSUE);
+    await choose(/の作業場所/u, /ルートのチェックアウトをそのまま開く/u);
+    await answer(/のエージェント/u);
 
     // The agent question again, redrawn with the reason under it.
     expect(
       await screen.findByText("Claude is not on this machine's PATH."),
     ).toBeVisible();
-    expect(screen.getByRole("dialog", { name: /Agent for/u })).toBeVisible();
+    expect(
+      screen.getByRole("dialog", { name: /のエージェント/u }),
+    ).toBeVisible();
   });
 
   it("fetches origin once, before the branch is read, and hands the result on", async () => {
@@ -1017,12 +1020,12 @@ describe("assigning an Issue", () => {
       assignmentBranch,
     } as unknown as Partial<PickerValue>);
 
-    await answer("Assign Issue", ISSUE);
+    await answer("Issue をアサイン", ISSUE);
     await choose(
-      /Where to work on example\/widget#128/u,
-      /Create feature\/128-wip in a new worktree/u,
+      /example\/widget#128 の作業場所/u,
+      /feature\/128-wip を新しいワークツリーに作成/u,
     );
-    await screen.findByRole("dialog", { name: /Agent for/u });
+    await screen.findByRole("dialog", { name: /のエージェント/u });
 
     expect(order).toEqual(["fetch", "branch"]);
     expect(fetchForAssignment).toHaveBeenCalledTimes(1);
@@ -1048,17 +1051,17 @@ describe("assigning an Issue", () => {
       prepareIssueFolder,
     } as unknown as Partial<PickerValue>);
 
-    await answer("Assign Issue", ISSUE);
+    await answer("Issue をアサイン", ISSUE);
     await choose(
-      /Where to work on example\/widget#128/u,
-      /Create feature\/128-wip in a new worktree/u,
+      /example\/widget#128 の作業場所/u,
+      /feature\/128-wip を新しいワークツリーに作成/u,
     );
     await screen.findByText("/projects/widget_128 already exists.");
     await choose(
-      /Where to work on example\/widget#128/u,
-      /Create feature\/128-wip in a new worktree/u,
+      /example\/widget#128 の作業場所/u,
+      /feature\/128-wip を新しいワークツリーに作成/u,
     );
-    await screen.findByRole("dialog", { name: /Agent for/u });
+    await screen.findByRole("dialog", { name: /のエージェント/u });
     expect(fetchForAssignment).toHaveBeenCalledTimes(1);
   });
 
@@ -1068,8 +1071,7 @@ describe("assigning an Issue", () => {
     // is on disk is a decision the person makes once, in words.
     const failure = Object.assign(new Error("fetch"), {
       code: "git_fetch_failed",
-      summary:
-        "The latest changes could not be fetched: Could not read origin.",
+      summary: "最新の変更を取得できませんでした: Could not read origin.",
       module: "app",
       actions: [],
     });
@@ -1078,23 +1080,26 @@ describe("assigning an Issue", () => {
       fetchForAssignment,
     } as unknown as Partial<PickerValue>);
 
-    await answer("Assign Issue", ISSUE);
+    await answer("Issue をアサイン", ISSUE);
 
     expect(
       await screen.findByText(
-        "The latest changes could not be fetched: Could not read origin.",
+        "最新の変更を取得できませんでした: Could not read origin.",
       ),
     ).toBeInTheDocument();
     expect(assignmentBranch).not.toHaveBeenCalled();
     expect(prepareIssueFolder).not.toHaveBeenCalled();
 
-    await choose(/remote could not be reached/u, /Start from the copy/u);
     await choose(
-      /Where to work on example\/widget#128/u,
-      /Create feature\/128-wip in a new worktree/u,
+      /リモートに接続できませんでした/u,
+      /このマシンのコピーから始める/u,
+    );
+    await choose(
+      /example\/widget#128 の作業場所/u,
+      /feature\/128-wip を新しいワークツリーに作成/u,
     );
 
-    await screen.findByRole("dialog", { name: /Agent for/u });
+    await screen.findByRole("dialog", { name: /のエージェント/u });
     // Once: going on from the copy on disk is not a second attempt.
     expect(fetchForAssignment).toHaveBeenCalledTimes(1);
     expect(prepareIssueFolder).toHaveBeenLastCalledWith(
@@ -1110,14 +1115,14 @@ describe("assigning an Issue", () => {
   it("asks no name for the agent, which keeps DevHub's own label", async () => {
     const { assignIssue } = mount();
 
-    await answer("Assign Issue", ISSUE);
+    await answer("Issue をアサイン", ISSUE);
     await choose(
-      /Where to work on example\/widget#128/u,
-      /Create feature\/128-wip in a new worktree/u,
+      /example\/widget#128 の作業場所/u,
+      /feature\/128-wip を新しいワークツリーに作成/u,
     );
-    await screen.findByRole("dialog", { name: /Agent for/u });
+    await screen.findByRole("dialog", { name: /のエージェント/u });
     expect(screen.queryByRole("textbox", { name: "名前" })).toBeNull();
-    await answer(/Agent for example\/widget#128/u);
+    await answer(/example\/widget#128 のエージェント/u);
 
     await vi.waitFor(() => {
       expect(assignIssue).toHaveBeenCalled();
@@ -1130,14 +1135,14 @@ describe("assigning an Issue", () => {
       findIssueRepositories: vi.fn().mockResolvedValue([]),
     } as unknown as Partial<PickerValue>);
 
-    await answer("Assign Issue", ISSUE);
+    await answer("Issue をアサイン", ISSUE);
     // Nothing was found, so the repository question has no answers to put and
     // is skipped: cloning is where the flow goes. The folders offered are the
     // parents of everything the workspace sources find.
-    await choose(/Clone example\/widget/u, /\/code\/github/u);
+    await choose(/example\/widget をクローン/u, /\/code\/github/u);
     // A fresh clone is checked out in one place, and that place plus a new
     // worktree is the same location question everybody else gets.
-    await choose(/Where to work on/u, /Open the root checkout as it is/u);
+    await choose(/の作業場所/u, /ルートのチェックアウトをそのまま開く/u);
 
     await vi.waitFor(() => {
       expect(cloneRepository).toHaveBeenCalledWith(
@@ -1157,13 +1162,15 @@ describe("assigning an Issue", () => {
       findIssueRepositories: vi.fn().mockResolvedValue([]),
     } as unknown as Partial<PickerValue>);
 
-    await answer("Assign Issue", ISSUE);
-    await screen.findByRole("dialog", { name: /Clone example\/widget/u });
+    await answer("Issue をアサイン", ISSUE);
+    await screen.findByRole("dialog", { name: /example\/widget をクローン/u });
     fireEvent.change(screen.getByRole("textbox"), {
       target: { value: "/elsewhere/scratch" },
     });
-    fireEvent.click(screen.getByRole("option", { name: /typed above/u }));
-    await choose(/Where to work on/u, /Open the root checkout as it is/u);
+    fireEvent.click(
+      screen.getByRole("option", { name: /上に入力したフォルダにクローン/u }),
+    );
+    await choose(/の作業場所/u, /ルートのチェックアウトをそのまま開く/u);
 
     await vi.waitFor(() => {
       expect(cloneRepository).toHaveBeenCalledWith(
@@ -1186,16 +1193,16 @@ describe("assigning an Issue", () => {
       );
     mount({ findIssueRepositories } as unknown as Partial<PickerValue>);
 
-    await answer("Assign Issue", ISSUE);
+    await answer("Issue をアサイン", ISSUE);
 
     const sheet = await screen.findByRole("dialog", {
-      name: /Looking for example\/widget/u,
+      name: /example\/widget を探しています/u,
     });
     // The words main refused with, drawn where the person is looking.
     expect(sheet).toHaveTextContent(/could not be found within 20s/u);
     // And rows to act on, rather than a spinner that keeps its own counsel.
-    expect(screen.getByRole("option", { name: /Look again/u })).toBeVisible();
-    expect(screen.getByRole("option", { name: /Clone/u })).toBeVisible();
+    expect(screen.getByRole("option", { name: /もう一度探す/u })).toBeVisible();
+    expect(screen.getByRole("option", { name: /クローン/u })).toBeVisible();
 
     // One lookup, not a stream of them.
     expect(findIssueRepositories).toHaveBeenCalledTimes(1);
@@ -1209,19 +1216,17 @@ describe("assigning an Issue", () => {
     const cloneParentDirectories = vi
       .fn()
       .mockRejectedValue(
-        refusal(
-          "the folders a clone could go into could not be found within 20s.",
-        ),
+        refusal("クローン先の候補フォルダ could not be found within 20s."),
       );
     const { cloneRepository } = mount({
       findIssueRepositories: vi.fn().mockResolvedValue([]),
       cloneParentDirectories,
     } as unknown as Partial<PickerValue>);
 
-    await answer("Assign Issue", ISSUE);
+    await answer("Issue をアサイン", ISSUE);
 
     const sheet = await screen.findByRole("dialog", {
-      name: /Clone example\/widget/u,
+      name: /example\/widget をクローン/u,
     });
     expect(sheet).toHaveTextContent(/could not be found within 20s/u);
     // One walk, not a stream of them.
@@ -1231,8 +1236,10 @@ describe("assigning an Issue", () => {
     fireEvent.change(screen.getByRole("textbox"), {
       target: { value: "/elsewhere/scratch" },
     });
-    fireEvent.click(screen.getByRole("option", { name: /typed above/u }));
-    await choose(/Where to work on/u, /Open the root checkout as it is/u);
+    fireEvent.click(
+      screen.getByRole("option", { name: /上に入力したフォルダにクローン/u }),
+    );
+    await choose(/の作業場所/u, /ルートのチェックアウトをそのまま開く/u);
     await vi.waitFor(() => {
       expect(cloneRepository).toHaveBeenCalledWith(
         "https://github.com/example/widget.git",
@@ -1255,10 +1262,10 @@ describe("assigning an Issue", () => {
     });
     mount({ findIssueRepositories } as unknown as Partial<PickerValue>);
 
-    await answer("Assign Issue", ISSUE);
+    await answer("Issue をアサイン", ISSUE);
 
     const working = await screen.findByRole("dialog", {
-      name: /Looking for example\/widget/u,
+      name: /example\/widget を探しています/u,
     });
     expect(signal?.aborted).toBe(false);
 
@@ -1273,7 +1280,7 @@ describe("assigning an Issue", () => {
     // And it goes back to the question before it rather than re-running the
     // step, which would start the very lookup the person just escaped.
     expect(
-      await screen.findByRole("dialog", { name: "Assign Issue" }),
+      await screen.findByRole("dialog", { name: "Issue をアサイン" }),
     ).toBeVisible();
     expect(findIssueRepositories).toHaveBeenCalledTimes(1);
   });
@@ -1311,9 +1318,9 @@ describe("going on with an earlier session", () => {
       listAgentSessions,
     } as unknown as Partial<PickerValue>);
 
-    await answer("Assign Issue", PULL_REQUEST);
-    await choose(/Where to work on/u, /in its worktree/u);
-    await choose(/Agent for/u, /^Claude Session: Fix the crash/u);
+    await answer("Issue をアサイン", PULL_REQUEST);
+    await choose(/の作業場所/u, /をそのワークツリーで開く/u);
+    await choose(/のエージェント/u, /^Claude セッション: Fix the crash/u);
 
     // Listed where the Agent will run — the folder, by its path, before it is
     // opened as anything — not the repository's root.
@@ -1349,12 +1356,12 @@ describe("going on with an earlier session", () => {
     );
     mount({ listAgentSessions } as unknown as Partial<PickerValue>);
 
-    await answer("Assign Issue", ISSUE);
-    await choose(/Where to work on/u, /Open the root checkout as it is/u);
+    await answer("Issue をアサイン", ISSUE);
+    await choose(/の作業場所/u, /ルートのチェックアウトをそのまま開く/u);
 
     expect(
       await screen.findByRole("option", {
-        name: /Claude Session: Tidy the parser/u,
+        name: /Claude セッション: Tidy the parser/u,
       }),
     ).toBeInTheDocument();
     expect(listAgentSessions).toHaveBeenCalledWith(
@@ -1369,12 +1376,9 @@ describe("going on with an earlier session", () => {
     const listAgentSessions = vi.fn().mockResolvedValue([]);
     mount({ listAgentSessions } as unknown as Partial<PickerValue>);
 
-    await answer("Assign Issue", ISSUE);
-    await choose(
-      /Where to work on/u,
-      /Create feature\/128-wip in a new worktree/u,
-    );
-    await screen.findByRole("dialog", { name: /Agent for/u });
+    await answer("Issue をアサイン", ISSUE);
+    await choose(/の作業場所/u, /feature\/128-wip を新しいワークツリーに作成/u);
+    await screen.findByRole("dialog", { name: /のエージェント/u });
 
     await vi.waitFor(() => {
       expect(listAgentSessions).toHaveBeenCalledWith(
@@ -1384,9 +1388,9 @@ describe("going on with an earlier session", () => {
     });
     await vi.waitFor(() => {
       expect(rowTitles()).toEqual([
-        "New Claude Session",
-        "New Cursor Session",
-        "Just open the editor",
+        "新規 Claude セッション",
+        "新規 Cursor セッション",
+        "エディタだけを開く",
       ]);
     });
   });

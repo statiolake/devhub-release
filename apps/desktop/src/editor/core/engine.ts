@@ -278,7 +278,7 @@ export interface WaitingFor {
 }
 
 /** Why a command cannot wait where it is (an ex line's middle, `:g`, `:normal`, a second wait). */
-export const CANNOT_WAIT = "E: cannot wait for a language server here";
+export const CANNOT_WAIT = "E: ここでは言語サーバーを待てません";
 
 export interface EngineOptions {
   readonly buffer: TextBuffer;
@@ -510,7 +510,7 @@ export class Engine implements EngineCore {
     if (!wait) throw new Error("engine: interrupt with no command waiting");
     wait.cancel();
     wait.engine.answerWait(wait, () => {
-      wait.engine.messageNow = { text: "Interrupted", error: true };
+      wait.engine.messageNow = { text: "割込まれました", error: true };
       return false;
     });
   }
@@ -535,7 +535,7 @@ export class Engine implements EngineCore {
       cancel: () => {
         job.cancel();
       },
-      stale: "E: the text changed while the shell command ran",
+      stale: "E: シェルコマンドの実行中にテキストが変更されました",
       ignoreChanges: false,
       version: undefined,
       busy: false,
@@ -571,7 +571,7 @@ export class Engine implements EngineCore {
       cancel: () => {
         pending.cancel();
       },
-      stale: `E: buffer changed while waiting for ${pending.server}`,
+      stale: `E: ${pending.server} を待つ間にバッファが変更されました`,
       ignoreChanges,
       version: undefined,
       busy: false,
@@ -614,7 +614,7 @@ export class Engine implements EngineCore {
           this.answerWait(
             wait,
             failing(
-              `E: ${pending.server} did not answer ${pending.what} in ${String(seconds)} s`,
+              `E: ${pending.server} が ${pending.what} に ${String(seconds)} 秒以内に応答しませんでした`,
             ),
           );
         });
@@ -720,7 +720,7 @@ export class Engine implements EngineCore {
     const n = this.shared.held.length;
     this.shared.held = [];
     if (n === 0) return;
-    const said = `${String(n)} ${n === 1 ? "key" : "keys"} typed meanwhile dropped`;
+    const said = `待機中に入力した ${String(n)} ${n === 1 ? "key" : "keys"} を破棄しました`;
     const m = this.messageNow;
     this.messageNow =
       m === undefined
@@ -808,7 +808,7 @@ export class Engine implements EngineCore {
         // The text changed meanwhile (a reload): what it asks about moved.
         this.releaseHold();
         this.messageNow = {
-          text: "E: the text changed while the question waited",
+          text: "E: 質問の待機中にテキストが変更されました",
           error: true,
         };
         this.failedNow = true;
@@ -1340,7 +1340,7 @@ export class Engine implements EngineCore {
       return { failed: false };
     }
     if (this.feeding >= MAX_FEED_DEPTH) {
-      this.messageNow = { text: "E223: recursive mapping", error: true };
+      this.messageNow = { text: "E223: 再帰的マッピング", error: true };
       return { failed: true };
     }
     this.feeding++;

@@ -143,9 +143,9 @@ async function main() {
       assert.ok(m.dataCut, `${width}px: a cut name does not take the pointer`);
       // Back and Forward are the buttons the name once ran under.
       assert.deepEqual(m.buttons.map((b) => b.label).slice(0, 3), [
-        "Toggle Sidebar",
-        "Back",
-        "Forward",
+        "サイドバーの表示切替",
+        "戻る",
+        "進む",
       ]);
     }
     assert.deepEqual(problems, [], "the title reaches a control");

@@ -172,15 +172,15 @@ describe("a long transcript, drawn in chunks", () => {
 
   it("finds words in every chunk", async () => {
     draw(transcriptOf(turns(60)));
-    const composer = screen.getByRole("textbox", { name: /message/i });
+    const composer = screen.getByRole("textbox", { name: /メッセージ/ });
     fireEvent.keyDown(composer, { key: "f", metaKey: true });
-    fireEvent.change(screen.getByRole("textbox", { name: "Find" }), {
+    fireEvent.change(screen.getByRole("textbox", { name: "検索" }), {
       target: { value: "needle" },
     });
     await waitFor(() =>
       expect(
         document.querySelector(".conversation-find-count")!.textContent,
-      ).toBe("60 of 60"),
+      ).toBe("60 / 60"),
     );
   });
 });

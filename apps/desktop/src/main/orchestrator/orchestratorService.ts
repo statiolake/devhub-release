@@ -54,6 +54,7 @@ import {
 	MASTER,
 	SYSTEM_NOTICE,
 	workflowCorrectionMessage,
+	workflowGuardMessage,
 	decidedWords,
 	returnedWords,
 	limitResumeMessage,
@@ -83,8 +84,12 @@ import {
 import {
 	primaryEntryPoint,
 	readWorkflow,
+	stateSteps,
+	workflowBreach,
 	workflowEntries,
+	workflowSteps,
 	type Approved,
+	type WorkflowBreach,
 	type DoneMode,
 	type ProjectWorkflows,
 	type WorkflowFacts,
@@ -164,6 +169,7 @@ import {
 	type TaskAgentPick,
 	type TaskEdit,
 	type EscalationAnswer,
+	type CleanupWhat,
 } from "../../model/tasks.js";
 import { isFollowedKind } from "../../model/sessionNames.js";
 import {
@@ -284,6 +290,7 @@ import {
 	breachWords,
 	shortId,
 	eventJson,
+	type DevHubVersionChange,
 	type EventLogEntry,
 	type OrchestratorEvent,
 	type RouterSend,
@@ -363,7 +370,7 @@ import {
 	subjectTasks,
 	summaryLine,
 	routerSummaryMessage,
-	SUMMARY_ORIGIN,
+	type RouterMessage,
 	type ForkPorts,
 	type RouterOrigin,
 	type ForkView,
@@ -470,6 +477,13 @@ export interface OrchestratorServicePorts {
 		project: string,
 		change: WorkflowPlacementChange,
 	) => Promise<void>;
+	/**
+	 * Say to the person, as the window's error notice (kept in its
+	 * notification history; `task`: the task it is about), a move on
+	 * GitHub a guard of a workflow forbids, once per move; DevHub does not
+	 * write it back (docs/orchestrator.md, "Guarded moves").
+	 */
+	readonly guardNotice?: (task: number, detail: string) => void;
 	readonly agents: () => readonly LiveAgent[];
 	/**
 	 * Whether the open agents' sessions (`LiveAgent.session`) are read:
@@ -544,12 +558,6 @@ export interface OrchestratorServicePorts {
 	) => void;
 	/** The board moved: push it. */
 	readonly publish: (board: OrchestratorBoardWire) => void;
-	/**
-	 * `githubPaused` moved (the mode, or whether a task is pinned): the
-	 * sources that cost something follow it. A resume delivers at once; what
-	 * their catch-up finds goes with the next delivery.
-	 */
-	readonly paused?: (paused: boolean) => void;
 	/** How GitHub polling stands, for the board's header. */
 	readonly github?: () => OrchestratorBoardWire["github"];
 	/**
@@ -702,16 +710,19 @@ export interface OrchestratorServicePorts {
 	/** How many files escalation `id`'s folder holds (`--attach`): evidence too. */
 	readonly attachmentCount?: (id: number) => number;
 	/**
-	 * 完了 accepted on the board (`#finishByRule`): the task's work put
-	 * away by rule — refused, before anything is stopped, while one of its
-	 * worktrees holds uncommitted or unpushed work (saying which and what);
-	 * else its agents stopped and its worktrees removed. Settles with the
+	 * A close or a drop's cleanup (`#cleanup`): the task's work put away —
+	 * refused, before anything is stopped, while one of its worktrees holds
+	 * uncommitted or untracked files or commits not pushed, by throwing
+	 * `LeftoverWork` with what is left; with `discard`, what is left is
+	 * discarded (said in the steps; the branches and their commits stay).
+	 * Then its agents stopped and its worktrees removed. Settles with the
 	 * steps done, in words; throws the step that failed. Absent: nothing is
 	 * put away (tests), the task closed as before.
 	 */
 	readonly finishTaskWork?: (task: {
 		readonly id: number;
 		readonly agentIds: readonly string[];
+		readonly discard?: true;
 	}) => Promise<readonly string[]>;
 	/**
 	 * A member stopped at a usage limit is the orchestrator's to resume
@@ -774,8 +785,17 @@ const READ_NOTICES: readonly LeaderReason[] = [
 /** The marks of the `dependency_sync` row of GitHub refusing the blockers' field. */
 const BLOCKED_BY_REFUSED = "blockedBy refused";
 
-/** What a cleanup ends in (`#cleanup`): the task closed, or dropped. */
-type CleanupWhat = "完了" | "外す";
+/**
+ * A cleanup refused at work left in the task's worktrees
+ * (`finishTaskWork`): nothing was stopped or removed. `leftovers`: what is
+ * left, a line per thing (`git status` lines, commits not pushed), as
+ * `task cleanup --discard` would discard it.
+ */
+export class LeftoverWork extends Error {
+	constructor(readonly leftovers: readonly string[]) {
+		super(`タスクの worktree に残っている作業がある: ${leftovers.join("; ")}`);
+	}
+}
 
 /**
  * The kind of the 「DevHub の不具合:」 a failed cleanup raises on its task,
@@ -1244,7 +1264,11 @@ export class OrchestratorService {
 				this.events.dropped(events, "released");
 			},
 			deliver: (agentId, text, pictures, origin) =>
-				this.#deliver(agentId, text, pictures, origin),
+				this.#deliver(
+					agentId,
+					origin === undefined ? text : { text, origin },
+					pictures,
+				),
 			router: () => this.#store().orchestratorAgentId,
 			over: (events, how) => {
 				this.#turnOver(events, how);
@@ -1283,9 +1307,6 @@ export class OrchestratorService {
 				}
 			},
 			pinned: (event) => this.#pinnedEvents([event]),
-			paused: () => {
-				this.#followGitHub();
-			},
 			changed: () => {
 				this.publish();
 			},
@@ -1395,9 +1416,6 @@ export class OrchestratorService {
 		// the pass's end) or the sweep. No reading runs inside a pass's own
 		// writes.
 		ports.store.onChange(() => {
-			// A pin put on or taken off, a pinned task done: GitHub is read
-			// or not with it (`githubPaused`).
-			this.#followGitHub();
 			if (!this.#observing) this.#watchInvariant();
 			// The graph moved: the plan's next moment is armed again.
 			this.#schedule(this.#now());
@@ -1673,6 +1691,34 @@ export class OrchestratorService {
 					marks: `!${String(one.id)}`,
 					text: `!${String(one.id)}「${one.title}」(${one.kind}) をメンバー (${one.screening?.by ?? "member"}) が上げ、リーダーの審査 (escalation screen ${String(one.id)} …) を待っている`,
 				});
+		// Its close or drop held at its worktrees' leftovers: the leader
+		// settles it (`task cleanup`). Not while its member works (the
+		// commit and push the leader asked for) nor while an escalation of
+		// it stands (the leader asked the person): nothing for the leader to
+		// do then.
+		const hold = task.cleanupHold;
+		if (
+			hold !== undefined &&
+			!facts.memberWorking &&
+			!this.#store()
+				.escalationsOf(task.id)
+				.some(
+					(one) =>
+						(isPending(one) || isDraft(one)) &&
+						one.condition?.kind !== "cleanup_leftovers",
+				)
+		)
+			out.push({
+				subject,
+				kind: "cleanup_leftovers",
+				marks: digestOf(`${hold.what}\n${hold.leftovers.join("\n")}`),
+				text: injected("cleanup_leftovers", {
+					TASK: String(task.id),
+					WHAT: hold.what,
+					WHY: hold.why,
+					LEFTOVERS: hold.leftovers.map((one) => `- ${one}`).join("\n"),
+				}),
+			});
 		const loop = loopNotice(facts);
 		if (loop === "start_member")
 			out.push({
@@ -1768,9 +1814,43 @@ export class OrchestratorService {
 	 * over; then they are, as they are then.
 	 */
 	#underway(task: number): ReadonlySet<StandingKind> {
-		return this.startRefusal(task) === undefined
-			? new Set()
-			: new Set<StandingKind>(["start_member", "start_failed"]);
+		const out = new Set<StandingKind>();
+		if (this.startRefusal(task) !== undefined) {
+			out.add("start_member");
+			out.add("start_failed");
+		}
+		if (this.#workflowInHand(task)) out.add("workflow_unmatched");
+		return out;
+	}
+
+	/**
+	 * Whether task `id`'s workflow state is in someone's hands now, so
+	 * `workflow_unmatched` (and the turn-end check's correction to its
+	 * member) would only cut across it (#175): its member is at work (行動中),
+	 * or an escalation of it is open — shown, in screening or a draft —
+	 * other than DevHub's own on that very notice. A proceed for a step whose
+	 * approval keeps the Issue out of it is exactly such an escalation: the
+	 * state it is about is the reason it exists, never a reason to withdraw
+	 * it. The notice stands meanwhile, its turns kept, and is given (once,
+	 * then its one retry) only when neither holds and the state still does.
+	 */
+	#workflowInHand(id: number): boolean {
+		return (
+			this.#busyTasks().has(id) ||
+			this.#memberRuns.working(id) ||
+			this.#escalationOpenOn(id)
+		);
+	}
+
+	/** An escalation of task `id` open — shown, in screening or a draft — but DevHub's own on `workflow_unmatched`. */
+	#escalationOpenOn(id: number): boolean {
+		return this.#store()
+			.escalationsOf(id)
+			.some(
+				(one) =>
+					(isPending(one) || isDraft(one)) &&
+					one.condition?.kind !== "workflow_unmatched",
+			);
 	}
 
 	/**
@@ -2367,16 +2447,15 @@ export class OrchestratorService {
 	}
 
 	/**
-	 * DevHub's version against the one the leader last started on: changed,
-	 * the leader is told (from, to) and closes the 「DevHub への要望:」 the
-	 * new version settled. The first start on record tells nothing.
+	 * DevHub's version against the one the leader last started on. Init
+	 * asks for a review if that record is missing or the version changed.
 	 */
-	#upgraded(): { readonly from: string; readonly to: string } | undefined {
+	#upgraded(): DevHubVersionChange | undefined {
 		const to = this.ports.devhubVersion?.();
-		if (to === undefined) return undefined;
 		const from = this.#store().devhubVersion;
+		if (to === undefined || from === to) return undefined;
 		this.#store().setDevhubVersion(to);
-		return from === undefined || from === to ? undefined : { from, to };
+		return from === undefined ? { to } : { from, to };
 	}
 
 	get orchestratorAgentId(): string | undefined {
@@ -2814,6 +2893,18 @@ export class OrchestratorService {
 				throw new PlanError(
 					`%${String(id)} cannot enter "${gated.name}" yet: it needs the person's proceed to the step "${gated.approval!}" (approval = "${gated.approval!}"). Have the member ask for it (escalation new --kind proceed --step ${gated.approval!}, with its evidence); the person's 「${PROCEED_YES}」 lets the task enter it.`,
 				);
+			// A state with an `exit_approval` is left only once it holds.
+			const held = reading.kind === "matched" ? reading.state : undefined;
+			if (
+				name !== undefined &&
+				held !== undefined &&
+				held.name !== name &&
+				held.exit_approval !== undefined &&
+				workflow.approved(held.exit_approval) !== true
+			)
+				throw new PlanError(
+					`%${String(id)} cannot leave "${held.name}" yet: it needs the person's proceed to the step "${held.exit_approval}" (exit_approval = "${held.exit_approval}"). Have the member ask for it (escalation new --kind proceed --step ${held.exit_approval}, with its evidence); the person's 「${PROCEED_YES}」 lets the task leave it.`,
+				);
 			if (
 				workflow.onProject &&
 				reading.kind === "matched" &&
@@ -2871,7 +2962,6 @@ export class OrchestratorService {
 			if (enter === undefined)
 				throw new Error("GitHub Project entry is unavailable.");
 			await enter(workflow.url, workflow.project, {
-				kind: "entry",
 				entry: planned.entry,
 				expected: workflow.placement,
 				onProject: workflow.onProject,
@@ -2951,28 +3041,6 @@ export class OrchestratorService {
 		this.observe();
 	}
 
-	/**
-	 * Whether the sources that cost something (GitHub) pause: off, with no
-	 * open task pinned. A pinned task runs as in full while off, and what
-	 * holds it is read off its cards: with them not read it would wait,
-	 * unknown, for as long as the mode is off. Level: read off the mode and
-	 * the pins as they are, wherever either moves.
-	 */
-	get githubPaused(): boolean {
-		return this.events.paused && !this.#anyPinned();
-	}
-
-	/** What `ports.paused` was last told; undefined before the first. */
-	#githubPausedSaid: boolean | undefined;
-
-	/** Tell `ports.paused` when `githubPaused` moved. */
-	#followGitHub(): void {
-		const paused = this.githubPaused;
-		if (paused === this.#githubPausedSaid) return;
-		this.#githubPausedSaid = paused;
-		this.ports.paused?.(paused);
-	}
-
 	/** Whether any open task is pinned. */
 	#anyPinned(): boolean {
 		return this.#store()
@@ -3016,6 +3084,52 @@ export class OrchestratorService {
 		)
 			return true;
 		return eventTasks(events).some((id) => this.#pinned(id));
+	}
+
+	/** The net pairs crossed by the person's recent graph moves. */
+	readonly #priorityChanges = new Map<string, readonly [number, number]>();
+	#priorityChangeTimer: { cancel(): void } | undefined;
+
+	moveTaskFromGraph(task: number, anchor: number, before: boolean): void {
+		const order = [...this.#store().planOrder];
+		const from = order.indexOf(task);
+		const to = order.indexOf(anchor);
+		if (from < 0 || to < 0)
+			throw new PlanError("The task or its drop target is no longer open.");
+		if (from === to || before === from < to) return;
+		const crossed = before
+			? order.slice(to, from)
+			: order.slice(from + 1, to + 1);
+		order.splice(from, 1);
+		order.splice(to, 0, task);
+		this.setPriorityOrder(order);
+		this.#personActs += 1;
+
+		for (const other of crossed) {
+			const pair: readonly [number, number] = before
+				? [task, other]
+				: [other, task];
+			const key = `${String(Math.min(task, other))}:${String(Math.max(task, other))}`;
+			const previous = this.#priorityChanges.get(key);
+			if (previous !== undefined && previous[0] !== pair[0])
+				this.#priorityChanges.delete(key);
+			else this.#priorityChanges.set(key, pair);
+		}
+		this.#priorityChangeTimer?.cancel();
+		const setTimer = this.ports.setTimer;
+		if (setTimer === undefined) this.#tellPriorityChanges();
+		else
+			this.#priorityChangeTimer = setTimer(600, () =>
+				this.#tellPriorityChanges(),
+			);
+	}
+
+	#tellPriorityChanges(): void {
+		this.#priorityChangeTimer = undefined;
+		if (this.#priorityChanges.size === 0) return;
+		const pairs = [...this.#priorityChanges.values()];
+		this.#priorityChanges.clear();
+		this.events.dispatch({ type: "person.changed_priority", pairs });
 	}
 
 	setPriorityOrder(order: readonly number[]): void {
@@ -3661,24 +3775,44 @@ export class OrchestratorService {
 	/**
 	 * The cleanup that always follows completion and a drop
 	 * (docs/orchestrator.md, "Completion"): the task's agents stopped and
-	 * its worktrees removed (`finishTaskWork`) — refused, before anything is
-	 * stopped, while a worktree holds uncommitted or unpushed work, saying
-	 * which and what. Each step logged. A step that fails raises
-	 * 「DevHub の不具合:」 on the task (`#anomaly`) and throws; the task stays
-	 * open.
+	 * its worktrees removed (`finishTaskWork`). Each step logged.
+	 *
+	 * - Refused, before anything is stopped, while a worktree holds work
+	 *   (`LeftoverWork`): DevHub discards nothing by itself. The close or
+	 *   drop is held on the task (`Task.cleanupHold`: 待機, 後片付け待ち),
+	 *   the leader is given `cleanup_leftovers` and settles it (`task
+	 *   cleanup`, `cleanupTask`); throws `CleanupHeld`.
+	 * - `discard` (the leader's `task cleanup --discard`): what is left is
+	 *   discarded with the worktrees.
+	 * - A step that fails raises 「DevHub の不具合:」 on the task
+	 *   (`#anomaly`) and throws `CleanupFailed`; the task stays open.
 	 */
-	async #cleanup(task: Task, what: CleanupWhat): Promise<void> {
+	async #cleanup(
+		task: Task,
+		what: CleanupWhat,
+		decided: { readonly why: string; readonly note?: string | undefined },
+		discard: boolean,
+	): Promise<void> {
 		const tag = `%${String(task.id)}「${task.title}」`;
 		const work = this.ports.finishTaskWork;
 		if (work === undefined) return;
-		this.ports.log?.(`[task.cleanup] ${tag}: ${what}の後片付けを始める`);
+		this.ports.log?.(
+			`[task.cleanup] ${tag}: ${what}の後片付けを始める${discard ? " (残っている作業は捨てる)" : ""}`,
+		);
 		let steps: readonly string[];
 		try {
 			steps = await work({
 				id: task.id,
 				agentIds: task.agents.map((one) => one.agentId),
+				...(discard ? { discard: true as const } : {}),
 			});
 		} catch (error: unknown) {
+			if (error instanceof LeftoverWork) {
+				this.#holdCleanup(task, what, decided, error.leftovers);
+				throw new CleanupHeld(
+					`${tag} は${what}に決まったが、worktree に作業が残っているので後片付けを止めた (何も捨てていない。タスクは後片付け待ち): ${error.leftovers.join("; ")}`,
+				);
+			}
 			const why = describeFailure(error);
 			this.ports.log?.(`[task.cleanup] ${tag}: 止まった: ${why}`);
 			this.#note({
@@ -3699,6 +3833,79 @@ export class OrchestratorService {
 		}
 		for (const step of steps)
 			this.ports.log?.(`[task.cleanup] ${tag}: ${step}`);
+	}
+
+	/**
+	 * Task `task`'s close or drop held at the leftovers of its worktrees
+	 * (`Task.cleanupHold`), logged and noted: the task waits (後片付け待ち)
+	 * and the pass gives the leader `cleanup_leftovers`. Nothing is
+	 * discarded and nothing raised to the person.
+	 */
+	#holdCleanup(
+		task: Task,
+		what: CleanupWhat,
+		decided: { readonly why: string; readonly note?: string | undefined },
+		leftovers: readonly string[],
+	): void {
+		const tag = `%${String(task.id)}「${task.title}」`;
+		const why = `worktree に残っている作業: ${leftovers.join("; ")}`;
+		this.ports.log?.(
+			`[task.cleanup] ${tag}: ${what}の後片付けを止めた (後片付け待ち、リーダーに通知): ${why}`,
+		);
+		this.#note({
+			type: "task.finish_failed",
+			line: `[task.finish_failed] ${tag}: ${what}にできなかった (後片付け待ち): ${why}`,
+			event: { type: "task.finish_failed", task: task.id, why },
+		});
+		const at = this.#now();
+		this.#store().setLoopFields(task.id, () => ({
+			cleanupHold: {
+				what,
+				why: decided.why,
+				...(decided.note === undefined ? {} : { note: decided.note }),
+				leftovers,
+				at,
+			},
+		}));
+	}
+
+	/**
+	 * `task cleanup T [--discard]` (docs/orchestrator.md, "Completion"): the
+	 * leader settles a cleanup held at its worktrees' leftovers
+	 * (`Task.cleanupHold`) — the close or drop decided is run again, with
+	 * what is left discarded when `discard`. Refused on a task whose
+	 * cleanup holds nothing, and while anything runs for it (its member
+	 * committing what is kept: wait for it). Without `discard`, leftovers
+	 * still there hold it again, saying what (`CleanupHeld`).
+	 */
+	async cleanupTask(id: number, discard: boolean): Promise<CleanupWhat> {
+		const task = this.#store().requireTask(id);
+		const name = `%${String(id)}`;
+		const hold = task.cleanupHold;
+		if (hold === undefined)
+			throw new PlanError(
+				`${name} の後片付けは止まっていない: task cleanup は、完了か外すと決まったのに worktree に残った作業で後片付けが止まったタスク (待機: 後片付け待ち、通知 cleanup_leftovers) のもの`,
+			);
+		if (this.#cleaning.has(id))
+			throw new PlanError(`${name} は後片付けの途中: 終わるのを待つ`);
+		if (
+			this.#busyTasks().has(id) ||
+			this.#memberRuns.working(id) ||
+			[...this.#starts].some((one) => one.task === id)
+		)
+			throw new PlanError(
+				`${name} はまだ片付けられない: 動いているものがある (メンバーの作業か起動)。コミットや push を頼んだなら、それが終わってから task cleanup ${String(id)}`,
+			);
+		const by = `リーダーの task cleanup${discard ? " --discard" : ""}`;
+		this.ports.log?.(
+			`[task.cleanup] ${name}「${task.title}」: ${by} (${hold.what}: ${hold.why})`,
+		);
+		// The decision's own words stay the hold's: held again, it says
+		// what was decided, not how often it was tried.
+		if (hold.what === "完了")
+			await this.#closeNow(task, hold.why, hold.note, discard);
+		else await this.#drop(task, hold.why, true, discard);
+		return hold.what;
 	}
 
 	/**
@@ -3742,13 +3949,19 @@ export class OrchestratorService {
 		task: Task,
 		why: string,
 		note: string | undefined,
+		discard = false,
 	): Promise<Task | undefined> {
 		const id = task.id;
 		const tag = `%${String(id)}「${task.title}」`;
 		this.ports.log?.(`[task.done] ${tag}: 閉じる (${why})`);
 		this.#cleaning.add(id);
 		try {
-			await this.#cleanup(task, "完了");
+			await this.#cleanup(task, "完了", { why, note }, discard);
+		} catch (error: unknown) {
+			this.#cleaning.delete(id);
+			// Held: the leader's notice and the board's 後片付け待ち read now.
+			if (error instanceof CleanupHeld) this.observe();
+			throw error;
 		} finally {
 			this.#cleaning.delete(id);
 		}
@@ -3763,13 +3976,15 @@ export class OrchestratorService {
 
 	/**
 	 * Work DevHub started by itself on task `taskId` (an evaluation, a drop
-	 * by rule), not awaited: a failed cleanup is raised on the task already
+	 * by rule), not awaited: a failed cleanup is raised on the task already,
+	 * and one held at a worktree's leftovers is the leader's notice
 	 * (`#cleanup`); anything else is logged and raised as
 	 * 「DevHub の不具合:」 — never dropped.
 	 */
 	#unattended(taskId: number, what: string, work: Promise<unknown>): void {
 		void work.catch((error: unknown) => {
-			if (error instanceof CleanupFailed) return;
+			if (error instanceof CleanupFailed || error instanceof CleanupHeld)
+				return;
 			this.#anomaly({
 				kind: "task-completion",
 				subject: `%${String(taskId)}`,
@@ -3785,14 +4000,19 @@ export class OrchestratorService {
 	/**
 	 * The pass's evaluation (`evaluateCompletion`): every open task whose
 	 * workflow reads a `done = "auto"` state is closed, its cleanup run. A task whose last cleanup failed waits for its
-	 * 「DevHub の不具合:」 to be answered (リトライ) or withdrawn — never
-	 * retried on every pass.
+	 * 「DevHub の不具合:」 to be answered (リトライ) or withdrawn, and one
+	 * whose cleanup is held at its worktrees' leftovers for the leader's
+	 * `task cleanup` — never retried on every pass.
 	 */
 	#completeDue(): void {
 		const store = this.#store();
 		for (const task of store.tasks()) {
 			if (task.done !== undefined || this.#cleaning.has(task.id)) continue;
+			// Closed already, its cleanup held: the leader's (`task cleanup`).
+			if (task.cleanupHold !== undefined) continue;
 			if (this.#cleanupFailed(task.id)) continue;
+			// Out of a state it may not leave yet: not closed by the reading.
+			if (this.#breachOf(task) !== undefined) continue;
 			if (this.#completionMissing(task).length > 0) continue;
 			this.#unattended(
 				task.id,
@@ -3814,6 +4034,7 @@ export class OrchestratorService {
 		for (const task of store.tasks()) {
 			if (task.tracking !== true || task.done !== undefined) continue;
 			if (this.#cleaning.has(task.id) || this.#cleanupFailed(task.id)) continue;
+			if (task.cleanupHold !== undefined) continue;
 			if (
 				store
 					.escalationsOf(task.id)
@@ -5003,17 +5224,11 @@ export class OrchestratorService {
 		if (task === undefined) return step;
 		const name = `%${String(taskId)}`;
 		const states = this.#taskWorkflow(task)?.states ?? [];
-		const steps = [
-			...new Set(
-				states.flatMap((one) =>
-					one.approval === undefined ? [] : [one.approval],
-				),
-			),
-		];
+		const steps = workflowSteps(states);
 		if (steps.length === 0) {
 			if (step === undefined) return undefined;
 			throw new EscalationError(
-				`--step ${JSON.stringify(step)}: ${name}'s workflow has no gated state (no approval = "<step>"); leave --step out.`,
+				`--step ${JSON.stringify(step)}: ${name}'s workflow has no gated state (no approval = "<step>" or exit_approval = "<step>"); leave --step out.`,
 			);
 		}
 		const chosen = step ?? (steps.length === 1 ? steps[0] : undefined);
@@ -5023,7 +5238,7 @@ export class OrchestratorService {
 			);
 		if (!steps.includes(chosen))
 			throw new EscalationError(
-				`--step ${JSON.stringify(chosen)} is not a step of ${name}'s workflow (${steps.join(", ")}): a step is a state's approval = "<step>".`,
+				`--step ${JSON.stringify(chosen)} is not a step of ${name}'s workflow (${steps.join(", ")}): a step is a state's approval = "<step>" or exit_approval = "<step>".`,
 			);
 		return chosen;
 	}
@@ -5850,8 +6065,6 @@ export class OrchestratorService {
 					`マスターが「${answered.title}」${about === "" ? "" : ` (${about})`} に答えた: 「${words}」。あなたが動く (escalation show ${String(answered.id)} で中身を読む。CLI の確認や質問なら agent answer で答える)`,
 				),
 			]),
-			[],
-			SUMMARY_ORIGIN,
 		);
 		this.ports.log?.(
 			`[devhub] !${String(answered.id)} answered by the person: for the main leader`,
@@ -5934,12 +6147,7 @@ export class OrchestratorService {
 	#tellRouter(subject: string, text: string, except: string | undefined): void {
 		const router = this.orchestratorAgentId;
 		if (router === undefined || except === router) return;
-		this.#deliver(
-			router,
-			routerSummaryMessage([summaryLine(subject, text)]),
-			[],
-			SUMMARY_ORIGIN,
-		);
+		this.#deliver(router, routerSummaryMessage([summaryLine(subject, text)]));
 	}
 
 	/**
@@ -6268,10 +6476,15 @@ export class OrchestratorService {
 	 */
 	#deliver(
 		agentId: string,
-		text: string,
+		message: string | RouterMessage,
 		pictures: readonly string[] = [],
-		origin?: RouterOrigin,
 	): RouterSend {
+		// Words alone are DevHub's events; the summaries come with their
+		// origin (`routerSummaryMessage`).
+		const { text, origin } =
+			typeof message === "string"
+				? { text: message, origin: undefined }
+				: message;
 		if (
 			this.isDirectTalk(agentId) &&
 			!text.startsWith(directEnterMessage()) &&
@@ -6477,11 +6690,7 @@ export class OrchestratorService {
 
 	readonly #workflowTurns = new Map<
 		string,
-		{
-			readonly task: number;
-			readonly issue: string;
-			readonly workflow: TaskWorkflow | undefined;
-		}
+		{ readonly task: number; readonly issue: string }
 	>();
 	readonly #workflowRepairs = new Set<number>();
 
@@ -6495,8 +6704,7 @@ export class OrchestratorService {
 			if (task === undefined) return;
 			const issue = controllingIssue(task);
 			if (issue === undefined) return;
-			const workflow = this.#cardsOf(task).workflow;
-			this.#workflowTurns.set(agent.id, { task: task.id, issue, workflow });
+			this.#workflowTurns.set(agent.id, { task: task.id, issue });
 			return;
 		}
 		if (agent.status !== "idle") return;
@@ -6509,28 +6717,30 @@ export class OrchestratorService {
 			const task = this.#taskOf(agent.id);
 			const issue = task === undefined ? undefined : controllingIssue(task);
 			if (task !== undefined && issue !== undefined)
-				start = { task: task.id, issue, workflow: undefined };
+				start = { task: task.id, issue };
 		}
 		if (start === undefined) return;
 		this.#workflowTurns.delete(agent.id);
-		const { task, issue, workflow } = start;
+		const { task, issue } = start;
 		if (this.#workflowRepairs.has(task)) return;
 		this.#workflowRepairs.add(task);
-		void this.#checkWorkflowTurn(agent.id, task, issue, workflow).finally(
-			() => {
-				this.#workflowRepairs.delete(task);
-				this.observe();
-			},
-		);
+		void this.#checkWorkflowTurn(agent.id, task, issue).finally(() => {
+			this.#workflowRepairs.delete(task);
+			this.observe();
+		});
 	}
 
+	/**
+	 * The turn-end check (docs/orchestrator.md, "Reading and entering"):
+	 * the Issue read again when member `agent`'s turn ends; in no state, its
+	 * member is told to correct it. DevHub writes nothing: the card stays
+	 * where it is until someone moves it.
+	 */
 	async #checkWorkflowTurn(
 		agent: string,
 		id: number,
 		issue: string,
-		start: TaskWorkflow | undefined,
 	): Promise<void> {
-		const operation = "workflow turn check";
 		const current = () => {
 			const task = this.#store().task(id);
 			if (
@@ -6546,61 +6756,42 @@ export class OrchestratorService {
 				this.#agents().some((one) => bound.has(one.id) && one.status !== "idle")
 			)
 				return undefined;
+			// A move a guard forbids: the guard says it, in its own words.
+			if (this.#breachOf(task) !== undefined) return undefined;
 			return this.#cardsOf(task).workflow;
 		};
-		let outcome: string | undefined;
-		let unmatched = false;
+		let outcome: string;
 		try {
 			await this.readCards({
-				operation,
+				operation: "workflow turn check",
 				tasks: [id],
 				fresh: true,
 			});
 			this.#takeCards();
 			const end = current();
 			if (end?.reading.kind !== "unmatched") return;
-			unmatched = true;
-			if (start === undefined || !sameProject(end.project, start.project)) {
-				outcome =
-					"現在の状態はどの工程にも当てはまりません。切り戻しに使える開始時の配置がありません。";
-			} else if (sameWorkflowPlacement(end.placement, start.placement)) {
-				outcome = "レーンとアサインはターン開始時のままです。";
-			} else {
-				const write = this.ports.changeWorkflowPlacement;
-				if (write === undefined)
-					throw new Error("GitHubへの書き込みを利用できません");
-				await write(end.url, end.project, {
-					kind: "restore",
-					expected: end.placement,
-					start: start.placement,
-				});
-				await this.readCards({
-					operation,
-					tasks: [id],
-					links: [issue],
-					fresh: true,
-					linksOnly: true,
-				});
-				this.#takeCards();
-				const after = current();
-				outcome =
-					after !== undefined &&
-					sameWorkflowPlacement(after.placement, start.placement)
-						? "レーンとアサインをターン開始時の状態に戻しました。"
-						: "切り戻し後のレーンとアサインを確認できていません。";
-			}
-		} catch (error) {
-			if (!unmatched) return;
-			outcome = `GitHubで状態の確認または切り戻しができませんでした (${describeFailure(error)})。`;
+			outcome = `現在の状態 (レーン ${end.placement.lane ?? "なし"}、アサイン ${end.placement.assignees.join(", ") || "なし"}) はどの工程にも当てはまりません。DevHub は GitHub を書き換えません。`;
+		} catch {
+			return;
+		}
+		// An escalation of the task is open (a proceed for the step its
+		// approval keeps the Issue out of, say): the state is what it is
+		// about. Telling the member would set it running and withdraw the
+		// escalation, which it would raise again — a loop (#175). The leader's
+		// `workflow_unmatched` stands for the state once the escalation closes.
+		if (this.#escalationOpenOn(id)) {
+			this.ports.log?.(
+				`[devhub] orchestrator: %${String(id)}'s turn-end workflow check found no state (${outcome}); not told to its member while an escalation of the task is open`,
+			);
+			return;
 		}
 		// An event of the task's: the loop delivers it to its member.
-		if (outcome !== undefined)
-			this.#tellMemberOnce(
-				id,
-				"workflow_check",
-				issue,
-				workflowCorrectionMessage(id, outcome),
-			);
+		this.#tellMemberOnce(
+			id,
+			"workflow_check",
+			issue,
+			workflowCorrectionMessage(id, outcome),
+		);
 	}
 
 	#startedWorking(agent: LiveAgent, byPerson: boolean, now: number): void {
@@ -6766,10 +6957,6 @@ export class OrchestratorService {
 	#observing = false;
 
 	#observe(): void {
-		// Level: what GitHub follows is told on every pass too, not only when
-		// the mode or a pin moves — a launch with a task pinned in the tasks
-		// file moves neither.
-		this.#followGitHub();
 		const now = this.#now();
 		const agents = this.#agents();
 		// A run handed over whose words the agent's facts read back is over:
@@ -7067,9 +7254,9 @@ export class OrchestratorService {
 
 	/**
 	 * `is_waiting()`: why the loop leaves task `task` alone — a terminal
-	 * holding it, the mode off and it not pinned, a predecessor before it not satisfied, its
-	 * cards holding it — or undefined. The one place the mode is read for
-	 * a task.
+	 * holding it, the mode off and it not pinned (`#modeHolds`), a
+	 * predecessor before it not satisfied, its cards holding it — or
+	 * undefined.
 	 */
 	#waitReason(
 		task: Task,
@@ -7078,9 +7265,19 @@ export class OrchestratorService {
 	): WaitReason | undefined {
 		const held = this.#held(task, plan, agents);
 		if (held?.kind === "unreadable") return held;
-		if (this.#mode.mode === "off" && task.pinned !== true)
-			return { kind: "off" };
+		if (this.#modeHolds(task)) return { kind: "off" };
 		return held;
+	}
+
+	/**
+	 * Whether the mode holds what DevHub does for task `task`: off, and it
+	 * not pinned. The one gate on acting: off pauses what DevHub does for a
+	 * task, never what it reads of it (GitHub is read in every mode), so
+	 * what a reading would have it do stands as a condition, done on the
+	 * turn-on.
+	 */
+	#modeHolds(task: Task): boolean {
+		return this.#mode.mode === "off" && task.pinned !== true;
 	}
 
 	/**
@@ -7097,6 +7294,8 @@ export class OrchestratorService {
 		const terminal = this.#terminalOf(task, roster);
 		if (terminal !== undefined)
 			return { kind: "unreadable", agent: terminal.id };
+		if (task.cleanupHold !== undefined)
+			return { kind: "cleanup", what: task.cleanupHold.what };
 		if (this.#waitsOnReset(task.id) && task.usageWait !== undefined)
 			return {
 				kind: "usage",
@@ -7976,6 +8175,8 @@ export class OrchestratorService {
 		for (const id of store.planOrder) {
 			const task = store.task(id);
 			if (task === undefined || task.done !== undefined) continue;
+			// A move a guard forbids is no reading to apply: it is said.
+			if (this.#guardWorkflow(task)) continue;
 			this.#applyReading(task);
 		}
 		const moment = this.#loopMoment(agents);
@@ -8150,6 +8351,165 @@ export class OrchestratorService {
 	#foldersHeld: string | undefined;
 
 	/**
+	 * Each task's last guarded move said (`#guardWorkflow`): its signature
+	 * (where it was, where it went) and whether its member has been told
+	 * (`member`: not while an escalation of the task is open, then once it
+	 * is not). Dropped once the task is read in a state legitimately. In
+	 * memory: a restart says once more a move still standing.
+	 */
+	readonly #guards = new Map<
+		number,
+		{ readonly signature: string; readonly tell: () => void; member: boolean }
+	>();
+
+	/**
+	 * The move task `task`'s workflow reads now that a guard forbids
+	 * (`workflowBreach`), against the state it was last read in
+	 * legitimately (`Task.placed`); undefined: none, or nothing to judge it
+	 * by (GitHub not read in full yet, no workflow, no state recorded).
+	 */
+	#breachOf(task: Task):
+		| {
+				readonly breach: WorkflowBreach;
+				readonly workflow: TaskWorkflow;
+				readonly placed: NonNullable<Task["placed"]>;
+		  }
+		| undefined {
+		if (!this.#ready() || task.tracking === true) return undefined;
+		const workflow = this.#cardsOf(task).workflow;
+		const placed = task.placed;
+		if (
+			workflow === undefined ||
+			placed === undefined ||
+			!sameProject(placed.project, workflow.project)
+		)
+			return undefined;
+		const breach = workflowBreach(
+			workflow.states,
+			workflow.facts,
+			workflow.approved,
+			placed.state,
+			workflow.reading,
+		);
+		return breach === undefined ? undefined : { breach, workflow, placed };
+	}
+
+	/**
+	 * Guarded moves (docs/orchestrator.md, "Guarded moves"), level: on every
+	 * pass, task `task`'s workflow as GitHub was last read is judged against
+	 * the state it was last read in legitimately (`Task.placed`). A move a
+	 * guard forbids — into a state with `approval`, or out of one with
+	 * `exit_approval`, its step not proceeded — is never written back:
+	 * DevHub says it, once per move observed, to the member, the main
+	 * leader and the person, and the one who moved it moves it back or has
+	 * the step approved. While the mode holds the task (`#modeHolds`: off)
+	 * the breach stands, unsaid and unrecorded, for the turn-on. A
+	 * legitimate reading is recorded as the new `placed`. Whether a breach
+	 * stands.
+	 */
+	#guardWorkflow(task: Task): boolean {
+		const found = this.#breachOf(task);
+		if (found === undefined) {
+			if (!this.#ready()) return false;
+			const workflow = this.#cardsOf(task).workflow;
+			const reading = workflow?.reading;
+			if (workflow === undefined || reading?.kind !== "matched") return false;
+			// Read in a state legitimately: what was said is over.
+			this.#guards.delete(task.id);
+			const placed = task.placed;
+			if (
+				placed !== undefined &&
+				sameProject(placed.project, workflow.project) &&
+				placed.state === reading.state.name &&
+				sameWorkflowPlacement(placed, workflow.placement)
+			)
+				return false;
+			this.#store().setLoopFields(task.id, () => ({
+				placed: {
+					project: workflow.project,
+					state: reading.state.name,
+					lane: workflow.placement.lane,
+					assignees: workflow.placement.assignees,
+					at: this.#now(),
+				},
+			}));
+			return false;
+		}
+		const { breach, workflow, placed } = found;
+		const id = task.id;
+		// Off: saying it is something DevHub does, so the move is not said
+		// while off. The breach stands, nothing of it recorded: the first
+		// pass after the turn-on says it, if it still stands then.
+		if (
+			this.#modeHolds(task) ||
+			this.#workflowEntering.has(id) ||
+			this.#cleaning.has(id)
+		)
+			return true;
+		const signature = JSON.stringify([
+			placed.state,
+			breach.kind,
+			breach.state.name,
+			workflow.placement,
+			workflow.facts["issue.state"] ?? null,
+		]);
+		const said = this.#guards.get(id);
+		// This move was said already, and stands: once per move; its member
+		// is told once no escalation of the task holds it (#175).
+		if (said?.signature === signature) {
+			if (!said.member) said.member = this.#tellGuard(id, said.tell);
+			return true;
+		}
+		const where = (lane: string | null, assignees: readonly string[]) =>
+			`レーン ${lane ?? "なし"}、アサイン ${assignees.join(", ") || "なし"}`;
+		const now = where(workflow.placement.lane, workflow.placement.assignees);
+		const reading = workflow.reading;
+		const what =
+			breach.kind === "enter"
+				? `承認なしで工程「${breach.state.name}」(approval = "${breach.step}") に移されました (${now})。`
+				: `承認なしで工程「${breach.state.name}」(exit_approval = "${breach.step}") から${
+						reading.kind === "matched"
+							? `工程「${reading.state.name}」に`
+							: "どの工程でもない状態に"
+					}移されました (${now})。`;
+		const back = `工程「${placed.state}」(${where(placed.lane, placed.assignees)})`;
+		const outcome =
+			workflow.facts["issue.state"] !== "open"
+				? `DevHub は GitHub を書き換えません。Issue が閉じています: 開き直して ${back} に戻すか、承認を得てください。`
+				: `DevHub は GitHub を書き換えません: ${back} に戻すか、承認を得てください。`;
+		const line = `%${String(id)}「${task.title}」: ${what}${outcome}`;
+		this.ports.log?.(`[workflow guard] ${line}`);
+		const tell = () => {
+			this.#tellMemberOnce(
+				id,
+				"workflow_check",
+				`guard ${what}`,
+				workflowGuardMessage(id, what, outcome, breach.step),
+			);
+		};
+		this.#guards.set(id, {
+			signature,
+			tell,
+			member: this.#tellGuard(id, tell),
+		});
+		this.#store().addOneOff("workflow_guard", [line], this.#now());
+		this.ports.guardNotice?.(id, line);
+		return true;
+	}
+
+	/**
+	 * A guarded move told to task `id`'s member (`workflow_check`), unless
+	 * an escalation of the task is open (its proceed for this very step,
+	 * say): telling would set the member running and withdraw it, which it
+	 * would raise again (#175). Whether it was told.
+	 */
+	#tellGuard(id: number, tell: () => void): boolean {
+		if (this.#escalationOpenOn(id)) return false;
+		tell();
+		return true;
+	}
+
+	/**
 	 * Task `task`'s workflow reading applied (docs/orchestrator.md,
 	 * "Workflows", "One escalation per task"): a proceeded step whose state
 	 * it is in is in use, one whose states it left is consumed
@@ -8160,11 +8520,7 @@ export class OrchestratorService {
 		const reading = this.#taskWorkflow(task)?.reading;
 		if (reading === undefined) return;
 		const steps =
-			reading.kind !== "matched"
-				? undefined
-				: reading.state.approval === undefined
-					? []
-					: [reading.state.approval];
+			reading.kind !== "matched" ? undefined : stateSteps(reading.state);
 		const approvals = approvalsAfterReading(task.approvals, steps);
 		if (
 			JSON.stringify(approvals ?? {}) !== JSON.stringify(task.approvals ?? {})
@@ -9155,9 +9511,10 @@ export class OrchestratorService {
 											instruction: state.state.instruction,
 										},
 									}),
+							// While its member runs it still holds: the row stands,
+							// not given (`#underway`), so a run does not start it afresh.
 							...(state?.kind === "unmatched" &&
 							workflow?.facts["issue.assigned_to_me"] === true &&
-							!running(one.id) &&
 							!this.#workflowRepairs.has(one.id) &&
 							!this.#workflowEntering.has(one.id)
 								? { workflowUnmatched: true as const }
@@ -9564,9 +9921,12 @@ export class OrchestratorService {
 		const store = this.#store();
 		for (const task of store.tasks()) {
 			if (task.done !== undefined || this.#cleaning.has(task.id)) continue;
-			if (this.#cleanupFailed(task.id)) continue;
+			if (this.#cleanupFailed(task.id) || task.cleanupHold !== undefined)
+				continue;
 			const reading = this.#cardsOf(task).workflow?.reading;
 			if (reading?.kind !== "matched" || reading.state.drop !== true) continue;
+			// Out of a state it may not leave yet: not dropped by the reading.
+			if (this.#breachOf(task) !== undefined) continue;
 			const why = `工程「${reading.state.name}」は drop: DevHub が外した (GitHub はそのまま)`;
 			this.#unattended(task.id, "工程の drop", this.#drop(task, why, true));
 		}
@@ -9578,11 +9938,21 @@ export class OrchestratorService {
 	 * escalations withdrawn — not done, nothing said to the person. Logged;
 	 * `tell` also tells the main leader (a summary line).
 	 */
-	async #drop(task: Task, why: string, tell: boolean): Promise<void> {
+	async #drop(
+		task: Task,
+		why: string,
+		tell: boolean,
+		discard = false,
+	): Promise<void> {
 		const tag = `%${String(task.id)}「${task.title}」`;
 		this.#cleaning.add(task.id);
 		try {
-			await this.#cleanup(task, "外す");
+			await this.#cleanup(task, "外す", { why }, discard);
+		} catch (error: unknown) {
+			this.#cleaning.delete(task.id);
+			// Held: the leader's notice and the board's 後片付け待ち read now.
+			if (error instanceof CleanupHeld) this.observe();
+			throw error;
 		} finally {
 			this.#cleaning.delete(task.id);
 		}
@@ -9707,10 +10077,23 @@ export class OrchestratorService {
 			settling,
 		});
 		const now = this.#now();
+		// Off: a write to GitHub is something DevHub does, held but for a
+		// pinned task's pairs (it goes as in full). The pair stays to write,
+		// level: the first sync after the turn-on writes it.
+		const acting = (pair: IssuePair) =>
+			this.#mode.mode !== "off" ||
+			open.some(
+				(one) =>
+					(issueOf(one) === pair.blocked || issueOf(one) === pair.blocker) &&
+					!this.#modeHolds(one),
+			);
 		const writes = [
 			...plan.writeAdd.map((pair) => ({ kind: "add" as const, pair })),
 			...plan.writeRemove.map((pair) => ({ kind: "remove" as const, pair })),
-		].filter(({ pair }) => (this.#syncRefused.get(pairKey(pair)) ?? 0) <= now);
+		].filter(
+			({ pair }) =>
+				acting(pair) && (this.#syncRefused.get(pairKey(pair)) ?? 0) <= now,
+		);
 		const sendable = this.#syncWriting
 			? []
 			: writes
@@ -10371,6 +10754,12 @@ export class OrchestratorService {
 					LIST: links.map((one) => one.text).join("\n"),
 				}),
 				conditions: links.map(conditionOf),
+			});
+		for (const row of this.#reconcile("workflow_guard", [], READ_IN_FULL))
+			this.#say([row], {
+				type: "devhub.workflow_guard",
+				text: `承認のない工程の移動を DevHub が見つけた: ${row.text}\nDevHub は GitHub を書き換えない。担当のメンバーがいればメンバーにも伝えてある。元の工程に戻させるか、承認が要るなら proceed で聞かせる (マスターの「すすめてよい」で、その工程はそのまま通る)。GitHub 上の移動は誰のものでも承認にはならない`,
+				conditions: [conditionOf(row)],
 			});
 		const resets = this.#reconcile("workflow_reset", [], READ_IN_FULL);
 		if (resets.length > 0)
@@ -11121,6 +11510,16 @@ export class OrchestratorService {
 			...(task.nag === undefined
 				? {}
 				: { nag: { count: task.nag.count, at: task.nag.at } }),
+			...(task.cleanupHold === undefined
+				? {}
+				: {
+						cleanupHold: {
+							what: task.cleanupHold.what,
+							why: task.cleanupHold.why,
+							leftovers: task.cleanupHold.leftovers,
+							at: task.cleanupHold.at,
+						},
+					}),
 			...(task.waitVerdict === undefined
 				? {}
 				: { waitVerdict: task.waitVerdict }),
@@ -11688,6 +12087,8 @@ export class OrchestratorService {
 		this.#timer?.cancel();
 		this.#resetTimer?.cancel();
 		this.#autoOffTimer?.cancel();
+		this.#priorityChangeTimer?.cancel();
+		this.#priorityChanges.clear();
 		this.#forks.dispose();
 		this.timers.stop();
 	}
@@ -11979,6 +12380,13 @@ interface Unconfirmed {
 
 /** A task's cleanup failed (`#cleanup`): raised on the task already. */
 class CleanupFailed extends EscalationError {}
+
+/**
+ * A task's cleanup held at its worktrees' leftovers (`#cleanup`,
+ * `Task.cleanupHold`): the leader's to settle, given as a notice; the
+ * caller is told what is left.
+ */
+class CleanupHeld extends PlanError {}
 
 /**
  * The fact `cards.all_closed` (docs/orchestrator.md, "Workflows"): every

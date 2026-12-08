@@ -41,36 +41,36 @@ export const TOKEN_COLUMNS: Readonly<
   raw: [
     {
       key: "input",
-      label: "Input",
-      title: "Input neither read from the cache nor written to it",
+      label: "入力",
+      title: "キャッシュから読み取りも書き込みもしなかった入力",
       value: (t) => t.input,
       text: (t) => formatTokens(t.input),
     },
     {
       key: "cacheRead",
-      label: "Cache read",
-      title: "Input read from the prompt cache",
+      label: "キャッシュ読み取り",
+      title: "Prompt cache から読み取った入力",
       value: (t) => t.cacheRead,
       text: (t) => formatTokens(t.cacheRead),
     },
     {
       key: "cacheWrite",
-      label: "Cache write",
-      title: "Input written to the prompt cache (5-minute and 1-hour)",
+      label: "キャッシュ書き込み",
+      title: "Prompt cache に書き込んだ入力（5 分と 1 時間）",
       value: cacheWrite,
       text: (t) => formatTokens(cacheWrite(t)),
     },
     {
       key: "output",
-      label: "Output",
-      title: "Tokens generated",
+      label: "出力",
+      title: "生成したトークン",
       value: (t) => t.output,
       text: (t) => formatTokens(t.output),
     },
     {
       key: "total",
-      label: "Total",
-      title: "All input processed, cache included, and output",
+      label: "合計",
+      title: "キャッシュを含む処理済みのすべての入力と出力",
       value: (t) => t.total,
       text: (t) => formatTokens(t.total),
     },
@@ -78,9 +78,9 @@ export const TOKEN_COLUMNS: Readonly<
   weighted: [
     {
       key: "weightedInput",
-      label: "Weighted in",
+      label: "重み付き入力",
       title:
-        "Input as tokens at base input price: cache reads at the model's read price, writes at 1.25× (5 min) and 2× (1 h)",
+        "基本入力価格に換算した入力トークン: キャッシュ読み取りはモデルの読み取り価格、書き込みは 1.25 倍（5 分）と 2 倍（1 時間）",
       value: (t) => t.weightedInput,
       text: (t) =>
         t.weightedInput === 0 && t.unpricedTokens > 0
@@ -89,23 +89,23 @@ export const TOKEN_COLUMNS: Readonly<
     },
     {
       key: "output",
-      label: "Output",
-      title: "Tokens generated",
+      label: "出力",
+      title: "生成したトークン",
       value: (t) => t.output,
       text: (t) => formatTokens(t.output),
     },
     {
       key: "hitRate",
-      label: "Hit rate",
-      title: "Cache reads of all input",
+      label: "ヒット率",
+      title: "全入力のうちキャッシュ読み取りの割合",
       value: (t) => t.hitRate ?? -1,
       text: (t) => formatRate(t.hitRate),
     },
     {
       key: "cost",
-      label: "Est. cost",
+      label: "見積もり費用",
       title:
-        "Estimated at Anthropic's API list price. A Claude plan is not billed this.",
+        "Anthropic の API 定価での見積もり。Claude プランではこの額は請求されない。",
       value: (t) => t.cost,
       text: (t) =>
         t.cost === 0 && t.unpricedTokens > 0 ? "—" : formatCost(t.cost),
@@ -172,10 +172,10 @@ export function visibleTokenRows(
 
 /** The parts of the input, in the order the summary's bar lays them. */
 export const INPUT_PARTS = [
-  { key: "input", label: "Uncached" },
-  { key: "cacheRead", label: "Cache read" },
-  { key: "cacheWrite5m", label: "Cache write 5m" },
-  { key: "cacheWrite1h", label: "Cache write 1h" },
+  { key: "input", label: "キャッシュなし" },
+  { key: "cacheRead", label: "キャッシュ読み取り" },
+  { key: "cacheWrite5m", label: "キャッシュ書き込み 5 分" },
+  { key: "cacheWrite1h", label: "キャッシュ書き込み 1 時間" },
 ] as const;
 
 export type InputPartKey = (typeof INPUT_PARTS)[number]["key"];

@@ -1,122 +1,15 @@
 /**
- * The state of the Orchestrator row's group that is the Sidebar's own: what
- * is folded, and when a lane change may move a row.
+ * The state of the Orchestrator row's group that is the Sidebar's own: when
+ * a lane change may move a row. The group itself is always shown: it does
+ * not fold (the person: 「トグル式…を廃止して常時表示にしたい」).
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
-  LANES,
   heldArrangement,
   sameArrangement,
   type Arrangement,
-  type LaneId,
 } from "./orchestratorLanes";
-
-/**
- * What is folded: the Orchestrator row's whole group, and each lane. Both
- * start folded; what the person opened or folded is kept. A Workspace in a
- * lane does not fold (the person: 「オーケストレーターの下、ワークスペース
- * まで畳まれるとは思わなんだ…そこはたためない仕様でよいよ」).
- */
-export interface OrchestratorFolds {
-  readonly group: boolean;
-  readonly lanes: Readonly<Record<LaneId, boolean>>;
-}
-
-const FOLDS_KEY = "devhub.sidebar.orchestratorFolds";
-
-function freshFolds(): OrchestratorFolds {
-  return {
-    // Folded until the person opens it (the person: 「デフォルトで閉じた状態」).
-    group: true,
-    // Every lane too, not only 完了: recursively folded (the person:
-    // 「既定で閉じて（トップだけでなく recursive に）」).
-    lanes: Object.fromEntries(LANES.map((lane) => [lane.id, true])) as Record<
-      LaneId,
-      boolean
-    >,
-  };
-}
-
-function readFolds(): OrchestratorFolds {
-  const fresh = freshFolds();
-  try {
-    const text = window.sessionStorage.getItem(FOLDS_KEY);
-    if (text === null) return fresh;
-    const value = JSON.parse(text) as Partial<OrchestratorFolds>;
-    return {
-      group: typeof value.group === "boolean" ? value.group : fresh.group,
-      lanes: Object.fromEntries(
-        LANES.map((lane) => [
-          lane.id,
-          typeof value.lanes?.[lane.id] === "boolean"
-            ? value.lanes[lane.id]
-            : fresh.lanes[lane.id],
-        ]),
-      ) as Record<LaneId, boolean>,
-    };
-  } catch {
-    return fresh;
-  }
-}
-
-/** For tests: as a fresh session has it. */
-export function forgetOrchestratorFolds(): void {
-  try {
-    window.sessionStorage.removeItem(FOLDS_KEY);
-  } catch {
-    // Nothing kept, nothing to forget.
-  }
-}
-
-/**
- * What is folded, kept for the session (as the board keeps its own): the
- * group and every lane in it start folded.
- * `sessionStorage`, so a reload of the page keeps it and a restart starts
- * afresh.
- */
-export function useOrchestratorFolds(): {
-  readonly folds: OrchestratorFolds;
-  readonly setGroupFolded: (folded: boolean) => void;
-  readonly setLaneFolded: (lane: LaneId, folded: boolean) => void;
-} {
-  const [folds, setFolds] = useState(readFolds);
-  const keep = useCallback(
-    (next: (value: OrchestratorFolds) => OrchestratorFolds) => {
-      setFolds((value) => {
-        const updated = next(value);
-        try {
-          window.sessionStorage.setItem(FOLDS_KEY, JSON.stringify(updated));
-        } catch {
-          // Kept for this page's life only.
-        }
-        return updated;
-      });
-    },
-    [],
-  );
-  return {
-    folds,
-    setGroupFolded: useCallback(
-      (folded: boolean) => {
-        keep((value) =>
-          value.group === folded ? value : { ...value, group: folded },
-        );
-      },
-      [keep],
-    ),
-    setLaneFolded: useCallback(
-      (lane: LaneId, folded: boolean) => {
-        keep((value) =>
-          value.lanes[lane] === folded
-            ? value
-            : { ...value, lanes: { ...value.lanes, [lane]: folded } },
-        );
-      },
-      [keep],
-    ),
-  };
-}
 
 /**
  * How long a change has to stand before a row moves for it. An agent that

@@ -70,10 +70,10 @@ describe("show_page of a declared extension that is not installed", () => {
 		expect(errors).toEqual([]);
 		const said = conditions.at(-1);
 		expect(said?.summary).toBe(
-			"statiolake/review-relay is not installed. Its page opens once it is installed and allowed in Settings ▸ Extensions.",
+			"statiolake/review-relay はインストールされていません。設定 ▸ 拡張機能 でインストールして許可すると、ページが開きます。",
 		);
 		expect(said?.actions).toEqual([
-			{ action: "open-extension-settings", label: "Open Extensions" },
+			{ action: "open-extension-settings", label: "拡張機能を開く" },
 		]);
 		app.conditionPressed(said!.source, "open-extension-settings");
 		expect(opened).toEqual(["Extensions"]);
@@ -94,7 +94,7 @@ describe("show_page of a declared extension that is not installed", () => {
 		const said = conditions.filter((one) => one.summary !== undefined);
 		expect(said).toHaveLength(2);
 		expect(said[0]?.summary).toMatch(
-			/^Review v0\.7\.0 is installed and not allowed yet\./u,
+			/^Review v0\.7\.0 はインストール済みですが、まだ許可されていません。/u,
 		);
 	});
 

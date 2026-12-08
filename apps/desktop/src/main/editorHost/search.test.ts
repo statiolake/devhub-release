@@ -269,7 +269,7 @@ for (const [name, make] of runtimes) {
 					expect(empty).toEqual({
 						id: 3,
 						kind: "error",
-						message: "the pattern is empty",
+						message: "パターンが空です",
 					});
 				} finally {
 					await stop();

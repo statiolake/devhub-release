@@ -51,8 +51,8 @@ export function QuickPickSheet({ request, onDismiss }: QuickPickSheetProps) {
       items={items}
       {...(input === undefined
         ? {
-            emptyNoMatch: "Nothing matches that.",
-            emptyNoItems: "There is nothing to choose.",
+            emptyNoMatch: "一致するものはありません。",
+            emptyNoItems: "選択できるものはありません。",
           }
         : {
             initialQuery: input.default,

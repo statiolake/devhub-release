@@ -64,10 +64,10 @@ export function sessionTitle(session: PastSessionWire): string {
  */
 export function worktreeLabel(worktree: SessionWorktreeWire): string {
   const folder = worktree.root.slice(worktree.root.lastIndexOf("/") + 1);
-  const branch = worktree.branch ?? "another branch";
+  const branch = worktree.branch ?? "別のブランチ";
   return worktree.present
-    ? `${branch} (worktree ${folder})`
-    : `${branch} (worktree ${folder}, removed — made again)`;
+    ? `${branch}（ワークツリー ${folder}）`
+    : `${branch}（ワークツリー ${folder}、削除済み — 再作成）`;
 }
 
 const RELATIVE = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
@@ -88,7 +88,7 @@ export function relativeTime(at: number, now: number): string {
       return RELATIVE.format(-Math.round(elapsed / length), unit);
     }
   }
-  return "just now";
+  return "たった今";
 }
 
 export type Preview =
@@ -139,7 +139,7 @@ export function useSessionPreview(
     if (cwd === undefined) {
       const failed: Preview = {
         kind: "failed",
-        reason: `${session.cli} does not say where this session ran, so it cannot be previewed.`,
+        reason: `${session.cli} がこのセッションの実行場所を示していないため、プレビューできません。`,
       };
       previews.current.set(session.key, failed);
       setShown({ key: session.key, preview: failed });
@@ -182,14 +182,14 @@ export function SessionPreview({
   if (preview === undefined) {
     return empty ? null : (
       <p className="session-preview-empty mac-caption">
-        Point at a session to see how it ended.
+        セッションにポインタを合わせると、終わり方を表示します。
       </p>
     );
   }
   switch (preview.kind) {
     case "reading":
       return (
-        <span className="mac-spinner" role="status" aria-label="Reading" />
+        <span className="mac-spinner" role="status" aria-label="読み込み中" />
       );
     case "failed":
       return (
@@ -200,14 +200,14 @@ export function SessionPreview({
     case "read":
       return preview.lines.length === 0 ? (
         <p className="session-preview-empty mac-caption">
-          Nothing was said in this session&apos;s last part.
+          このセッションの最後の部分には発言がありません。
         </p>
       ) : (
-        <ol className="session-preview" aria-label="How the session ended">
+        <ol className="session-preview" aria-label="セッションの終わり方">
           {preview.lines.map((line, index) => (
             <li key={index} className={`session-preview-${line.role}`}>
               <span className="session-preview-who mac-caption">
-                {line.role === "person" ? "You" : "Agent"}
+                {line.role === "person" ? "あなた" : "エージェント"}
               </span>
               <span className="session-preview-text">{line.text}</span>
             </li>

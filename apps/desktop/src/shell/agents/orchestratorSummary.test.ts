@@ -17,11 +17,11 @@ describe("the summary's counts", () => {
       OrchestratorBoardWire,
       "answer" | "inProgress" | "waiting" | "plan"
     >;
-    const waiting = summaryGroups(board).find((one) => one.name === "Waiting")!;
+    const waiting = summaryGroups(board).find((one) => one.name === "待機")!;
     const counts = Object.fromEntries(
       waiting.counts.map((one) => [one.label, one.count]),
     );
-    expect(counts).toMatchObject({ Waiting: 1, "Not read": 1 });
+    expect(counts).toMatchObject({ 待機: 1, 未読込: 1 });
   });
 
   it("says no Not read count while every task's cards are read", () => {
@@ -34,7 +34,7 @@ describe("the summary's counts", () => {
       OrchestratorBoardWire,
       "answer" | "inProgress" | "waiting" | "plan"
     >;
-    const waiting = summaryGroups(board).find((one) => one.name === "Waiting")!;
-    expect(waiting.counts.map((one) => one.label)).not.toContain("Not read");
+    const waiting = summaryGroups(board).find((one) => one.name === "待機")!;
+    expect(waiting.counts.map((one) => one.label)).not.toContain("未読込");
   });
 });

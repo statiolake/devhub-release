@@ -15,7 +15,7 @@ function manifest(uiCapabilities: readonly string[]): ExtensionManifest {
 			name: "sample",
 			title: "Sample",
 			version: "1.0.0",
-			apiVersion: 2,
+			apiVersion: 3,
 			activation: ["startup"],
 			parts: {
 				ui: {
@@ -46,16 +46,82 @@ describe("the approval", () => {
 		expect(asks(manifest(["ui.read"]))).toEqual([
 			{
 				role: "ui",
-				items: ["ui.read", "host.exec", "starts the server srv"],
+				items: [
+					{
+						text: "アクティブなエディタとワークスペースの情報を読む",
+						capability: "ui.read",
+					},
+					{
+						text: "この Mac で宣言したプログラムを実行",
+						capability: "host.exec",
+					},
+					{ text: "サーバー s を起動（srv）" },
+				],
 			},
 			{
 				role: "machine",
 				items: [
-					"clipboard.read (not on remote hosts unless granted)",
-					"reads ${root}",
-					"runs git",
+					{
+						text: "この Mac のクリップボードを読む（リモートホストでは個別の許可が必要）",
+						capability: "clipboard.read",
+					},
+					{ text: "ワークスペースのフォルダーを読む" },
+					{ text: "git を実行" },
 				],
 			},
+		]);
+	});
+
+	it("folds a binary shipped per platform into one line, and names bundled files", () => {
+		const parsed = parseManifest(
+			JSON.stringify({
+				name: "relay",
+				title: "Relay",
+				version: "1.0.0",
+				apiVersion: 3,
+				parts: {
+					ui: {
+						main: "dist/ui.js",
+						capabilities: ["ui.notify"],
+						servers: [
+							{
+								id: "ls",
+								command: ["${node}", "${extension}/server/main.js", "--stdio"],
+								languages: ["*"],
+							},
+						],
+					},
+					machine: {
+						main: "dist/machine.js",
+						node: {
+							exec: [
+								"${extension}/bin/darwin-arm64/relay",
+								"${extension}/bin/linux-amd64/relay",
+								"${extension}/bin/linux-arm64/relay",
+								"/bin/sh",
+							],
+							fs: { read: ["${git}"], write: ["${root}/.cache"] },
+						},
+						capabilities: [],
+					},
+				},
+			}),
+		);
+		if (!parsed.ok) throw new Error(JSON.stringify(parsed.problems));
+		expect(
+			asks(parsed.manifest).map((ask) => ask.items.map((item) => item.text)),
+		).toEqual([
+			[
+				"通知を表示",
+				"この Mac で宣言したプログラムを実行",
+				"サーバー ls を起動（同梱の server/main.js）",
+			],
+			[
+				"ワークスペースの Git ディレクトリを読む",
+				"ワークスペースの .cache に書き込む",
+				"同梱バイナリ relay を実行（3 プラットフォーム）",
+				"/bin/sh を実行",
+			],
 		]);
 	});
 

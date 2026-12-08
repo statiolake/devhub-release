@@ -265,7 +265,7 @@ function rangeEnd(r: Range): Pos {
 function put(ctx: ChangeContext, count: number, kind: PutKind): void {
   const value: RegisterValue | undefined = ctx.registers.get(ctx.register);
   if (!value) {
-    ctx.error(`E353: Nothing in register ${ctx.register ?? '"'}`);
+    ctx.error(`E353: レジスタ ${ctx.register ?? '"'} には何もありません`);
     return;
   }
   const each = ctx.registers.forPut(value, ctx.cursors.cursors.length);

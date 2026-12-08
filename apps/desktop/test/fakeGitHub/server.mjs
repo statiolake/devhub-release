@@ -217,7 +217,7 @@ union ProjectV2FieldConfiguration = ProjectV2SingleSelectField
 type ProjectV2 { id: ID! number: Int title: String owner: RepositoryOwner field(name: String!): ProjectV2FieldConfiguration }
 type ProjectV2ItemFieldSingleSelectValue { name: String optionId: String }
 union ProjectV2ItemFieldValue = ProjectV2ItemFieldSingleSelectValue
-type ProjectV2Item { id: ID! project: ProjectV2 fieldValueByName(name: String!): ProjectV2ItemFieldValue }
+type ProjectV2Item { id: ID! fullDatabaseId: String project: ProjectV2 fieldValueByName(name: String!): ProjectV2ItemFieldValue }
 type ProjectV2ItemConn { pageInfo: PageInfo nodes: [ProjectV2Item] }
 type Issue implements Node & UniformResourceLocatable {
   id: ID! number: Int title: String url: URI! state: String stateReason: String updatedAt: DateTime repository: Repository
@@ -285,6 +285,8 @@ function itemG(it) {
   const opt = S.project.field.options.find((o) => o.name === it.lane);
   return {
     id: it.id,
+    // REST's number for the item (`PVTI_<n>`), as DevHub's lane write reads it.
+    fullDatabaseId: it.id.replace(/^PVTI_/, ""),
     project: projectG(),
     fieldValueByName: () =>
       it.lane === null

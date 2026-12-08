@@ -391,7 +391,7 @@ function MeterLine({
             ? "…"
             : used === undefined
               ? line.note === undefined
-                ? "not reported"
+                ? "報告なし"
                 : "—"
               : `${line.estimate === true ? "~" : ""}${Math.round(used)}%`}
         </span>
@@ -418,7 +418,7 @@ function MeterLine({
               aria-expanded={how}
               onClick={() => setHow((was) => !was)}
             >
-              (how…)
+              （登録方法…）
             </button>
           </>
         )}
@@ -462,7 +462,7 @@ function RegisterHow({
     const timer = window.setTimeout(() => setCopied(false), COPIED_MS);
     return () => window.clearTimeout(timer);
   }, [copied]);
-  const name = "API key";
+  const name = "API キー";
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === "Escape") {
       event.stopPropagation();
@@ -473,11 +473,11 @@ function RegisterHow({
     <div
       className="tooltip-how"
       role="dialog"
-      aria-label={`Register the ${name}`}
+      aria-label={`${name}を登録`}
       onKeyDown={onKeyDown}
     >
       <div className="tooltip-how-step">
-        1. Create an {name} in the{" "}
+        1.{" "}
         <a
           ref={first}
           className="tooltip-line-link"
@@ -493,10 +493,11 @@ function RegisterHow({
           }}
         >
           Console
-        </a>
+        </a>{" "}
+        で {name} を作成
       </div>
       <div className="tooltip-how-step">
-        2. Copy it, then run{register.stdin === true ? " and paste it" : ""}:
+        2. コピーして次を実行{register.stdin === true ? "し、貼り付け" : ""}:
       </div>
       <div className="tooltip-how-command">
         <code>{register.command}</code>
@@ -512,20 +513,20 @@ function RegisterHow({
               );
           }}
         >
-          {copied ? "Copied" : "Copy"}
+          {copied ? "コピーしました" : "コピー"}
         </button>
       </div>
       {register.stdin === true ? (
-        <div className="tooltip-how-step">Then Enter and Ctrl-D.</div>
+        <div className="tooltip-how-step">続けて Enter と Ctrl-D。</div>
       ) : null}
     </div>
   );
 }
 
 function resetWords(resetsAt: number | undefined, now: number): string {
-  if (resetsAt === undefined) return "Reset time not reported";
+  if (resetsAt === undefined) return "リセット時刻の報告なし";
   const at = resetTime(resetsAt, now);
   return resetsAt <= now
-    ? `Reset ${at} · nothing reported since`
-    : `Resets ${resetsIn(resetsAt, now)} · ${at}`;
+    ? `${at} にリセット · 以降の報告なし`
+    : `リセットまで${resetsIn(resetsAt, now)} · ${at}`;
 }

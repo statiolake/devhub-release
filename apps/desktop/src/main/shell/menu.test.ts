@@ -118,13 +118,13 @@ beforeEach(() => {
 
 describe("the application menu's Settings and Developer Tools", () => {
 	it("are on the bar DevHub builds itself", () => {
-		expect(appMenuLabels(applied)).toContain("Settings…");
-		expect(appMenuLabels(applied)).toContain("Developer Tools");
+		expect(appMenuLabels(applied)).toContain("設定…");
+		expect(appMenuLabels(applied)).toContain("開発者ツール");
 	});
 
 	it("reach the commands they name", () => {
-		itemLabelled(applied, "Settings…")?.click?.();
-		itemLabelled(applied, "Developer Tools")?.click?.();
+		itemLabelled(applied, "設定…")?.click?.();
+		itemLabelled(applied, "開発者ツール")?.click?.();
 		expect(settingsOpened).toBe(1);
 		expect(devToolsOpened).toBe(1);
 	});
@@ -135,14 +135,17 @@ describe("Settings… while an extension waits on Install or Allow", () => {
 		awaiting = 1;
 		refreshMenu();
 		expect(appMenuLabels(applied)).toContain(
-			"Settings… (1 extension to install)",
+			"設定…（インストール待ちの拡張機能 1 件）",
 		);
-		itemLabelled(applied, "Settings… (1 extension to install)")?.click?.();
+		itemLabelled(
+			applied,
+			"設定…（インストール待ちの拡張機能 1 件）",
+		)?.click?.();
 		expect(settingsSections).toEqual(["Extensions"]);
 		awaiting = 0;
 		refreshMenu();
-		expect(appMenuLabels(applied)).toContain("Settings…");
-		itemLabelled(applied, "Settings…")?.click?.();
+		expect(appMenuLabels(applied)).toContain("設定…");
+		itemLabelled(applied, "設定…")?.click?.();
 		expect(settingsSections).toEqual(["Extensions", undefined]);
 	});
 });
@@ -151,7 +154,7 @@ describe("the Edit menu", () => {
 	/** The Edit menu of the bar DevHub built itself. */
 	function editItems() {
 		return (
-			applied?.items.find((item) => item.label === "Edit")?.submenu?.items ?? []
+			applied?.items.find((item) => item.label === "編集")?.submenu?.items ?? []
 		);
 	}
 

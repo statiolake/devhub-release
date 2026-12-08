@@ -5,6 +5,13 @@
  * role and name; and a brief frame round the page when it reads it (a
  * snapshot, a screenshot). `docs/browser.md`, "Seeing the Agent".
  *
+ * **The cursor gets there first.** An Agent's input — a move, a press, a
+ * wheel, a key — waits for the cursor to arrive where it acts before it is
+ * sent (`glideMs`, by distance, at most 300 ms; at once under Reduce Motion),
+ * so the person sees the cursor go to the button and then the press land
+ * there, not a press and then a cursor catching up. Only while the cursor
+ * is on screen: a tab not in front, a hidden overlay, waits for nothing.
+ *
  * **Never in the page, never in the way.** It is drawn in a transparent
  * window of DevHub's own over the tab that ignores the mouse, so a page can
  * neither see nor break it and the person's moves and presses reach the page. What it shows comes
@@ -116,6 +123,44 @@ export interface CursorState {
 	readonly looks: number;
 }
 
+/** The shortest glide (`--motion-fast`) and the longest. */
+export const GLIDE_MIN_MS = 120;
+export const GLIDE_MAX_MS = 300;
+/** Closer than this is a nudge: drawn at once, nothing to watch. */
+const NUDGE_PX = 8;
+
+/**
+ * How long the cursor takes from where it was drawn to `to`: a hop is
+ * quick, across the page a little longer, never long enough to wait on.
+ * Nothing drawn before (its first appearance) or a nudge is at once.
+ */
+export function glideMs(
+	from: { readonly x: number; readonly y: number } | undefined,
+	to: { readonly x: number; readonly y: number } | undefined,
+): number {
+	if (from === undefined || to === undefined) return 0;
+	const distance = Math.hypot(to.x - from.x, to.y - from.y);
+	if (distance < NUDGE_PX) return 0;
+	return Math.min(GLIDE_MAX_MS, GLIDE_MIN_MS + distance / 4);
+}
+
+/** The gestures an Agent's command waits on: its input, where the cursor acts. */
+function waitsForCursor(gesture: Gesture): boolean {
+	return (
+		gesture.kind === "point" ||
+		gesture.kind === "press" ||
+		gesture.kind === "scroll" ||
+		gesture.kind === "type"
+	);
+}
+
+function far(
+	a: { readonly x: number; readonly y: number } | undefined,
+	b: { readonly x: number; readonly y: number },
+): boolean {
+	return a === undefined || Math.hypot(a.x - b.x, a.y - b.y) >= NUDGE_PX;
+}
+
 /** How long the box, the caret and a press's emphasis stay. */
 const BOX_MS = 1_200;
 const TYPING_MS = 700;
@@ -154,6 +199,8 @@ export class AgentCursor {
 	 * person watches from another app.
 	 */
 	private view: Electron.BrowserWindow | undefined;
+	/** The overlay's page has loaded (or gone): what it draws can be seen. */
+	private viewReady: Promise<void> = Promise.resolve();
 	private parentMoved: (() => void) | undefined;
 	private tab: CursorTab | undefined;
 	private state: CursorState = {
@@ -199,13 +246,18 @@ export class AgentCursor {
 				// A frame's own session is not the page's coordinates.
 				if (sessionId !== undefined) return;
 				const gesture = gestureOf(method, params);
-				if (gesture === undefined) return;
+				if (gesture === undefined) return undefined;
 				// One after another, in the order they were sent: each may ask
 				// the page about an element first, and a press drawn before
 				// the element it presses (its box, its label) would miss it.
-				this.gestures = this.gestures
+				const drawn = this.gestures
 					.then(() => this.gesture(tab, gesture))
-					.catch(() => undefined);
+					.catch((error: unknown) => {
+						console.warn("[devhub] browser: the Agent's cursor:", error);
+					});
+				this.gestures = drawn;
+				// An input goes once the cursor is where it acts.
+				return waitsForCursor(gesture) ? drawn : undefined;
 			}),
 		);
 	}
@@ -240,14 +292,14 @@ export class AgentCursor {
 		if (!shown) {
 			// The window stays (`view`): only what it draws goes.
 			this.stopFollowing();
-			if (this.state.shown) this.render({ ...this.state, shown: false });
+			if (this.state.shown) void this.render({ ...this.state, shown: false });
 			return;
 		}
 		const { window } = this.placed!;
 		const view = this.ensureView(window);
 		this.position();
 		this.reveal(view, window);
-		if (!this.state.shown) this.render({ ...this.state, shown: true });
+		if (!this.state.shown) void this.render({ ...this.state, shown: true });
 	}
 
 	/**
@@ -289,17 +341,23 @@ export class AgentCursor {
 	private async gesture(tab: CursorTab, gesture: Gesture): Promise<void> {
 		if (tab !== this.tab) return;
 		this.personHere = false;
+		// Back on screen where it was last, if it went (the Agent paused, the
+		// person moved over the page): from there it glides to what is next.
+		this.sync();
 		const zoom = tab.zoom ?? 1;
 		switch (gesture.kind) {
 			case "point":
-			case "scroll":
-				this.render({
-					...this.state,
-					cursor: { x: gesture.x * zoom, y: gesture.y * zoom },
-				});
+			case "scroll": {
+				const point = { x: gesture.x * zoom, y: gesture.y * zoom };
+				// Off the element it was on: no longer followed there.
+				if (far(this.state.cursor, point)) this.anchor = undefined;
+				await this.moveTo(point);
 				break;
+			}
 			case "press": {
 				const point = { x: gesture.x * zoom, y: gesture.y * zoom };
+				if (far(this.state.cursor, point)) this.anchor = undefined;
+				await this.moveTo(point);
 				const anchor = this.anchor;
 				const box =
 					anchor === undefined ? undefined : await this.box(tab, anchor.node);
@@ -314,7 +372,8 @@ export class AgentCursor {
 					anchor.boxUntil = Date.now() + BOX_MS;
 					this.anchor = anchor;
 				} else this.anchor = undefined;
-				this.render({
+				// The ripple, as the press goes.
+				void this.render({
 					...this.state,
 					cursor: point,
 					presses: this.state.presses + 1,
@@ -329,7 +388,7 @@ export class AgentCursor {
 				const anchor = this.anchor;
 				const box =
 					anchor === undefined ? undefined : await this.box(tab, anchor.node);
-				this.render({
+				const arrival = this.render({
 					...this.state,
 					typing: true,
 					...(box === undefined || anchor === undefined
@@ -339,7 +398,11 @@ export class AgentCursor {
 								cursor: centre(box),
 							}),
 				});
-				break;
+				this.sync();
+				this.startFollowing();
+				// The keys go once the cursor is on the field.
+				await arrival;
+				return;
 			}
 			case "target": {
 				const box = await this.box(tab, gesture.node);
@@ -349,11 +412,11 @@ export class AgentCursor {
 					label: await this.label(tab, gesture.node),
 					boxUntil: 0,
 				};
-				this.render({ ...this.state, cursor: centre(box) });
+				void this.render({ ...this.state, cursor: centre(box) });
 				break;
 			}
 			case "look":
-				this.render({
+				void this.render({
 					...this.state,
 					looks: this.state.looks + 1,
 					cursor: this.state.cursor ?? { x: 24, y: 24 },
@@ -362,6 +425,29 @@ export class AgentCursor {
 		}
 		this.sync();
 		this.startFollowing();
+	}
+
+	/**
+	 * Glide to `point` and answer when the cursor is drawn there — at once
+	 * when nobody can see it glide (not shown, its window not on screen).
+	 */
+	private async moveTo(point: { x: number; y: number }): Promise<void> {
+		const arrival = this.render({ ...this.state, cursor: point });
+		// Its first appearance is where it first acts.
+		this.sync();
+		this.startFollowing();
+		await arrival;
+		// The overlay's window is made at the first act and its page is still
+		// loading: that act goes once the cursor is drawn, as every later one.
+		const view = this.view;
+		if (
+			this.state.shown &&
+			view !== undefined &&
+			!view.isDestroyed() &&
+			view.isVisible() &&
+			view.webContents.isLoading()
+		)
+			await this.viewReady;
 	}
 
 	/** Measure the element followed again: the page may have scrolled under it. */
@@ -401,7 +487,8 @@ export class AgentCursor {
 				};
 			}
 		} else if (next.box !== undefined) next = { ...next, box: undefined };
-		if (JSON.stringify(next) !== JSON.stringify(this.state)) this.render(next);
+		if (JSON.stringify(next) !== JSON.stringify(this.state))
+			void this.render(next);
 		if (this.anchor === undefined && !typing && next.box === undefined)
 			this.stopFollowing();
 	}
@@ -492,7 +579,17 @@ export class AgentCursor {
 		void view.webContents.loadURL(
 			`data:text/html;charset=utf-8,${encodeURIComponent(OVERLAY_HTML)}`,
 		);
-		view.webContents.on("did-finish-load", () => this.render(this.state));
+		this.viewReady = new Promise<void>((ready) => {
+			view.webContents.once("did-finish-load", () => ready());
+			view.webContents.once("did-fail-load", (_event, code, description) => {
+				console.warn(
+					`[devhub] browser: the Agent's cursor's page did not load: ${description} (${String(code)})`,
+				);
+				ready();
+			});
+			view.once("closed", () => ready());
+		});
+		view.webContents.on("did-finish-load", () => void this.render(this.state));
 		const follow = () => this.position();
 		// The person came to DevHub: the overlay may be shown now without
 		// raising anything (`view`), if there is something to draw.
@@ -511,18 +608,39 @@ export class AgentCursor {
 		return view;
 	}
 
-	private render(state: CursorState): void {
+	/**
+	 * Draw `state`, the cursor gliding from where it was drawn; answers when
+	 * it has arrived — at once when nobody can see it go (not shown, or its
+	 * window not on screen: `reveal`).
+	 */
+	private render(state: CursorState): Promise<void> {
+		const before = this.state;
 		this.state = state;
-		const contents = this.view?.webContents;
+		const view = this.view;
+		const contents = view?.webContents;
 		if (
+			view === undefined ||
+			view.isDestroyed() ||
 			contents === undefined ||
 			contents.isDestroyed() ||
 			contents.isLoading()
 		)
-			return;
-		void contents
-			.executeJavaScript(`window.draw && window.draw(${JSON.stringify(state)})`)
-			.catch(() => undefined);
+			return Promise.resolve();
+		const glide =
+			before.shown && state.shown ? glideMs(before.cursor, state.cursor) : 0;
+		const drawn = contents
+			.executeJavaScript(
+				`window.draw && window.draw(${JSON.stringify(state)}, ${String(glide)})`,
+			)
+			.then(
+				() => undefined,
+				(error: unknown) => {
+					// The overlay's page went (the window closing with DevHub's).
+					if (!contents.isDestroyed())
+						console.warn("[devhub] browser: the Agent's cursor:", error);
+				},
+			);
+		return state.shown && view.isVisible() ? drawn : Promise.resolve();
 	}
 }
 
@@ -534,13 +652,20 @@ function centre(box: PaneRect): { x: number; y: number } {
  * The overlay's page: nothing of a site's, nothing it can reach. Its colours
  * hold on a light page and a dark one alike — a dark arrow ringed in white,
  * the box in the accent's blue — so it does not follow DevHub's theme.
- * The glide is a change of place (240 ms, `--ease-standard`), the ripple
- * and the frame arrive and go (docs/motion.md); with reduced motion each
- * is a jump, and the ripple a still ring that goes.
+ * The glide is a change of place (`glideMs`, the duration `draw` is
+ * given, on `--ease-standard`), the ripple and the frame arrive and go
+ * (docs/motion.md); with reduced motion each is a jump, and the ripple a
+ * still ring that goes.
+ *
+ * `draw(state, glide)` answers when the cursor is drawn where `state` puts
+ * it: when its glide ends, at once for a jump, or when it is hidden. A move
+ * while it glides takes it on from where it is, over what is left of the
+ * glide at least. Bounded by the glide itself, so a frame Chromium never
+ * draws (a window it does not paint) holds no command.
  */
 const OVERLAY_HTML = `<!doctype html><meta charset=utf-8><style>
 html,body{margin:0;height:100%;overflow:hidden;background:transparent;font:600 11px/1.3 system-ui,-apple-system,sans-serif}
-#c{position:fixed;left:0;top:0;width:22px;height:22px;transform:translate(-100px,-100px);transition:transform 240ms cubic-bezier(0.2,0,0,1);will-change:transform;pointer-events:none}
+#c{position:fixed;left:0;top:0;width:22px;height:22px;transform:translate(-100px,-100px);will-change:transform;pointer-events:none}
 #c svg{filter:drop-shadow(0 1px 2px rgb(0 0 0/35%))}
 #t{position:absolute;left:16px;top:16px;display:none;padding:1px 5px;border-radius:6px;background:#1f6feb;color:#fff;font-size:10px}
 #t.on{display:block;animation:blink 700ms steps(2) infinite}
@@ -553,17 +678,25 @@ html,body{margin:0;height:100%;overflow:hidden;background:transparent;font:600 1
 #l{position:fixed;inset:0;box-shadow:inset 0 0 0 2px rgb(31 111 235/55%);opacity:0;pointer-events:none}
 #l.on{animation:look 700ms cubic-bezier(0.16,1,0.3,1)}
 @keyframes look{0%{opacity:0}25%{opacity:1}100%{opacity:0}}
-@media (prefers-reduced-motion:reduce){#c{transition:none}.r{animation:none;opacity:.6}#t.on{animation:none}#l.on{animation:none;opacity:.7}}
+@media (prefers-reduced-motion:reduce){.r{animation:none;opacity:.6}#t.on{animation:none}#l.on{animation:none;opacity:.7}}
 </style><div id=l></div><div id=b><span></span></div><div id=c><svg width=22 height=22 viewBox="0 0 22 22"><path d="M3 2l14 8.2-6.3 1.4L7.4 18z" fill="#1d4ed8" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg><div id=t>typing</div></div>
 <script>
-let presses=0,looks=0;const reduce=matchMedia("(prefers-reduced-motion: reduce)").matches;
-window.draw=(s)=>{const c=document.getElementById("c"),b=document.getElementById("b"),t=document.getElementById("t"),l=document.getElementById("l");
+let presses=-1,looks=-1,until=0,bound=0,waiting=[];const motion=matchMedia("(prefers-reduced-motion: reduce)");
+const arrived=()=>{clearTimeout(bound);until=0;const w=waiting;waiting=[];for(const r of w)r();};
+document.getElementById("c").addEventListener("transitionend",(e)=>{if(e.propertyName==="transform"&&performance.now()>=until-20)arrived();});
+window.draw=(s,glide)=>{const c=document.getElementById("c"),b=document.getElementById("b"),t=document.getElementById("t"),l=document.getElementById("l");
+const reduce=motion.matches;
 document.body.style.visibility=s.shown?"visible":"hidden";
-if(s.cursor)c.style.transform="translate("+(s.cursor.x-3)+"px,"+(s.cursor.y-2)+"px)";
+if(s.cursor){const to="translate("+(s.cursor.x-3)+"px,"+(s.cursor.y-2)+"px)";
+if(to!==c.style.transform){const left=Math.max(0,until-performance.now());const ms=!s.shown||reduce?0:Math.max(glide,left);
+c.style.transition=ms>0?"transform "+ms+"ms cubic-bezier(0.2,0,0,1)":"none";c.style.transform=to;
+if(ms>0){until=performance.now()+ms;clearTimeout(bound);bound=setTimeout(arrived,ms+50);}else arrived();}}
+if(!s.shown)arrived();
 t.className=s.typing?"on":"";
 if(s.box){b.style.display="block";b.style.left=(s.box.x-3)+"px";b.style.top=(s.box.y-3)+"px";b.style.width=(s.box.width+6)+"px";b.style.height=(s.box.height+6)+"px";b.className=s.box.y<28?"below":"";b.firstChild.textContent=s.box.label;b.firstChild.style.display=s.box.label?"block":"none";}else b.style.display="none";
-if(s.presses>presses&&s.cursor){const r=document.createElement("div");r.className="r";r.style.left=s.cursor.x+"px";r.style.top=s.cursor.y+"px";document.body.appendChild(r);setTimeout(()=>r.remove(),reduce?300:450);}
+if(presses>=0&&s.presses>presses&&s.cursor){const r=document.createElement("div");r.className="r";r.style.left=s.cursor.x+"px";r.style.top=s.cursor.y+"px";document.body.appendChild(r);setTimeout(()=>r.remove(),reduce?300:450);}
 presses=s.presses;
-if(s.looks>looks){l.className="";void l.offsetWidth;l.className="on";if(reduce)setTimeout(()=>l.className="",500);}
-looks=s.looks;};
+if(looks>=0&&s.looks>looks){l.className="";void l.offsetWidth;l.className="on";if(reduce)setTimeout(()=>l.className="",500);}
+looks=s.looks;
+return until===0?undefined:new Promise((r)=>waiting.push(r));};
 </script>`;

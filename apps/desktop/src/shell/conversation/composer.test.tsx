@@ -129,7 +129,7 @@ function withSession(
 
 /** The composer, found whether or not its pane is shown. */
 function composer(): HTMLTextAreaElement {
-  return screen.getByLabelText("Message to the Agent");
+  return screen.getByLabelText("エージェントへのメッセージ");
 }
 
 function type(text: string) {
@@ -223,15 +223,15 @@ describe("sending", () => {
 
   it("says the send key where it says what the keys do, and not in the empty field", () => {
     draw(withSession());
-    expect(COMPOSER_PLACEHOLDER).toBe("Message the Agent…");
+    expect(COMPOSER_PLACEHOLDER).toBe("エージェントにメッセージ…");
     expect(
       document.querySelector(".conversation-empty-hint"),
     ).toHaveTextContent(
-      `${displayKeys("⌘↩")} sends, ${displayKeys("↩")} starts a new line`,
+      `${displayKeys("⌘↩")} で送信、${displayKeys("↩")} で改行`,
     );
-    expect(screen.getByRole("button", { name: "Send" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "送信" })).toHaveAttribute(
       "title",
-      `Send (${displayKeys("⌘↩")})`,
+      `送信 (${displayKeys("⌘↩")})`,
     );
   });
 
@@ -240,7 +240,7 @@ describe("sending", () => {
     type("   \n ");
     press("Enter", SEND);
     expect(actions.send).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "送信" })).toBeDisabled();
   });
 
   it("keeps the text and reports the failure when the send does not reach the Agent", async () => {
@@ -292,14 +292,14 @@ describe("when the conversation takes no input", () => {
         phase: "broken",
         failure: { code: "not_signed_in", detail: "" },
       },
-      "This conversation takes no more input until the Agent's CLI is signed in again and restarted.",
+      "エージェントの CLI に再サインインして再起動するまで、この会話は入力を受け付けません。",
     ],
     [
       {
         phase: "broken",
         failure: { code: "protocol_mismatch", detail: "assistant.content" },
       },
-      "This conversation takes no more input: DevHub could not read what the Agent said.",
+      "この会話はこれ以上入力を受け付けません: エージェントの出力を読み取れませんでした。",
     ],
   ];
   for (const [state, reason] of cases) {
@@ -307,7 +307,7 @@ describe("when the conversation takes no input", () => {
       draw(withSession([{ type: "state", state }]));
       expect(composer()).toBeDisabled();
       expect(composer()).toHaveAttribute("placeholder", reason);
-      expect(screen.getByRole("combobox", { name: "Model" })).toBeDisabled();
+      expect(screen.getByRole("combobox", { name: "モデル" })).toBeDisabled();
     });
   }
 
@@ -329,9 +329,9 @@ describe("when the conversation takes no input", () => {
         "placeholder",
         composerPlaceholder(state),
       );
-      expect(composerPlaceholder(state)).toMatch(/… sent once/);
+      expect(composerPlaceholder(state)).toMatch(/… .*たら送信$/);
       // The settings are the CLI's: they wait for it.
-      expect(screen.getByRole("combobox", { name: "Model" })).toBeDisabled();
+      expect(screen.getByRole("combobox", { name: "モデル" })).toBeDisabled();
       type("later");
       press("Enter", SEND);
       expect(actions.send).toHaveBeenCalledWith("later", []);
@@ -343,7 +343,7 @@ describe("slash commands", () => {
   it("offers the Agent's own commands after a /, with what each does", () => {
     draw(withSession());
     type("/");
-    const list = screen.getByRole("listbox", { name: "Commands" });
+    const list = screen.getByRole("listbox", { name: "コマンド" });
     const options = within(list).getAllByRole("option");
     expect(options.map((option) => option.textContent)).toEqual([
       "/review[path]Review the current diff",
@@ -360,7 +360,7 @@ describe("slash commands", () => {
     scrolled.mockClear();
     press("ArrowDown");
     const options = within(
-      screen.getByRole("listbox", { name: "Commands" }),
+      screen.getByRole("listbox", { name: "コマンド" }),
     ).getAllByRole("option");
     expect(options[1]).toHaveAttribute("aria-selected", "true");
     expect(options[1]).toHaveAccessibleDescription(
@@ -436,10 +436,10 @@ describe("slash commands", () => {
     const { actions } = draw(withSession());
     type("/mod");
     press("Enter");
-    const picker = settingPicker("Model");
+    const picker = settingPicker("モデル");
     expect(picker).toHaveFocus();
     expect(picker).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByRole("listbox", { name: "Model" })).toBeVisible();
+    expect(screen.getByRole("listbox", { name: "モデル" })).toBeVisible();
     expect(composer()).toHaveValue("");
     expect(actions.send).not.toHaveBeenCalled();
   });
@@ -488,7 +488,7 @@ describe("skills", () => {
     draw(withSkills());
     type("$");
     expect(
-      within(screen.getByRole("listbox", { name: "Skills" }))
+      within(screen.getByRole("listbox", { name: "スキル" }))
         .getAllByRole("option")
         .map((option) => option.textContent),
     ).toEqual([
@@ -497,13 +497,13 @@ describe("skills", () => {
     ]);
     type("please use $sk");
     expect(
-      within(screen.getByRole("listbox", { name: "Skills" }))
+      within(screen.getByRole("listbox", { name: "スキル" }))
         .getAllByRole("option")
         .map((option) => option.textContent),
     ).toEqual(["$skill-creatorCreate a skill"]);
     type("/");
     expect(
-      within(screen.getByRole("listbox", { name: "Commands" }))
+      within(screen.getByRole("listbox", { name: "コマンド" }))
         .getAllByRole("option")
         .map((option) => option.textContent?.slice(0, 1)),
     ).toEqual(["/", "/", "/"]);
@@ -530,7 +530,7 @@ describe("history", () => {
     put(user("u3", "second thing")),
     put(user("u4", "second thing")),
     put(
-      tool("task", "Task", {
+      tool("task", "タスク", {
         spawns: {
           label: "Explore",
           prompt: "",
@@ -611,9 +611,9 @@ describe("stopping a turn", () => {
       interrupt: vi.fn(() => Promise.reject(refused)),
     });
     const { redraw } = draw(withSession(), actions);
-    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "停止" })).toBeNull();
     redraw(withSession([RUNNING]));
-    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    fireEvent.click(screen.getByRole("button", { name: "停止" }));
     await waitFor(() =>
       expect(actions.reportFailure).toHaveBeenCalledWith(refused),
     );
@@ -631,7 +631,7 @@ describe("focus", () => {
     expect(composer()).not.toHaveFocus();
     redraw(withSession(), false);
     expect(composer()).toHaveFocus();
-    screen.getByRole("combobox", { name: "Model" }).focus();
+    screen.getByRole("combobox", { name: "モデル" }).focus();
     redraw(withSession(), true);
     redraw(withSession(), false);
     expect(composer()).toHaveFocus();
@@ -640,7 +640,7 @@ describe("focus", () => {
   it("a press on the toolbar's empty stretch lands in the field, at the end; one on a picker does not", () => {
     draw(withSession());
     fireEvent.change(composer(), { target: { value: "hello" } });
-    const model = screen.getByRole("combobox", { name: "Model" });
+    const model = screen.getByRole("combobox", { name: "モデル" });
     model.focus();
     const toolbar = document.querySelector<HTMLElement>(
       ".conversation-composer-toolbar",
@@ -657,16 +657,14 @@ describe("focus", () => {
 describe("the header", () => {
   it("offers the session's own choices and shows the current one", () => {
     draw(withSession());
-    expect(settingValue("Model")).toBe("Large");
-    expect(openSetting("Model").map((row) => row.textContent)).toEqual([
+    expect(settingValue("モデル")).toBe("Large");
+    expect(openSetting("モデル").map((row) => row.textContent)).toEqual([
       "Large",
       "Small",
     ]);
     // No choices: a fact to read, not a picker.
-    expect(screen.queryByRole("combobox", { name: "Permissions" })).toBeNull();
-    expect(screen.getByText("Permissions").parentElement).toHaveTextContent(
-      "Permissionsask",
-    );
+    expect(screen.queryByRole("combobox", { name: "権限" })).toBeNull();
+    expect(screen.getByText("権限").parentElement).toHaveTextContent("権限ask");
     // Nothing current and nothing to choose: not drawn at all.
     expect(screen.queryByText("Effort")).toBeNull();
   });
@@ -674,18 +672,18 @@ describe("the header", () => {
   it("asks for a change and moves only when the session says it has", async () => {
     const actions = fakeActions();
     const { redraw } = draw(withSession(), actions);
-    fireEvent.click(openSetting("Model")[1]!);
+    fireEvent.click(openSetting("モデル")[1]!);
     expect(actions.setSetting).toHaveBeenCalledWith("model", "small");
     expect(screen.queryByRole("listbox")).toBeNull();
     // Until the session reports the change, the picker says what is true.
-    expect(settingValue("Model")).toBe("Large");
+    expect(settingValue("モデル")).toBe("Large");
     redraw(
       withSession([], {
         ...SESSION,
         model: { ...SESSION.model, current: "small" },
       }),
     );
-    expect(settingValue("Model")).toBe("Small");
+    expect(settingValue("モデル")).toBe("Small");
   });
 
   it("reports a change that failed and stays on the current value", async () => {
@@ -694,11 +692,11 @@ describe("the header", () => {
       setSetting: vi.fn(() => Promise.reject(refused)),
     });
     draw(withSession(), actions);
-    fireEvent.click(openSetting("Model")[1]!);
+    fireEvent.click(openSetting("モデル")[1]!);
     await waitFor(() =>
       expect(actions.reportFailure).toHaveBeenCalledWith(refused),
     );
-    expect(settingValue("Model")).toBe("Large");
+    expect(settingValue("モデル")).toBe("Large");
   });
 
   it("keeps a current value the choices do not list as a row, checked", () => {
@@ -708,9 +706,9 @@ describe("the header", () => {
         model: { ...SESSION.model, current: "experimental" },
       }),
     );
-    expect(settingValue("Model")).toBe("experimental");
+    expect(settingValue("モデル")).toBe("experimental");
     expect(
-      openSetting("Model").map((row) => [
+      openSetting("モデル").map((row) => [
         row.textContent,
         row.getAttribute("aria-checked"),
       ]),
@@ -746,9 +744,9 @@ describe("the header", () => {
       ]),
     );
     const context = screen.getByRole("status", {
-      name: "Context 85% · 170k of 200k",
+      name: "Context 85% · 170k / 200k",
     });
-    expect(context).toHaveTextContent("Context 85% · 170k of 200k");
+    expect(context).toHaveTextContent("Context 85% · 170k / 200k");
     // Near the end of the window: coloured, by the rule every meter uses.
     expect(context).toHaveAttribute("data-level", "near");
     expect(context.closest(".conversation-composer")?.contains(context)).toBe(
@@ -768,7 +766,7 @@ describe("the header", () => {
   it("has no Continue in terminal of its own: that is the pane's floating button", () => {
     draw(withSession());
     expect(
-      screen.queryByRole("button", { name: "Continue in terminal" }),
+      screen.queryByRole("button", { name: "ターミナルで続ける" }),
     ).toBeNull();
   });
 });
@@ -820,7 +818,7 @@ describe("/mcp", () => {
           {
             trigger: "/",
             name: "mcp",
-            description: "MCP servers",
+            description: "MCP サーバー",
             argumentHint: undefined,
             route: "mcp",
           },
@@ -887,18 +885,18 @@ describe("requests from the keyboard", () => {
   it("names the waiting requests over the composer, and goes to the first one", () => {
     draw(waiting);
     const line = screen.getByRole("button", {
-      name: /1 request is waiting for an answer/,
+      name: /回答待ちのリクエスト 1 件/,
     });
     fireEvent.click(line);
     expect(
-      screen.getByRole("group", { name: "The Agent is waiting for an answer" }),
+      screen.getByRole("group", { name: "エージェントが回答を待っている" }),
     ).toHaveFocus();
   });
 
   it("presses a choice with its number", async () => {
     const { actions } = draw(waiting);
     const card = screen.getByRole("group", {
-      name: "The Agent is waiting for an answer",
+      name: "エージェントが回答を待っている",
     });
     fireEvent.keyDown(card, { key: "2" });
     await waitFor(() =>
@@ -913,7 +911,7 @@ describe("requests from the keyboard", () => {
   it("opens the text field for a numbered choice that takes text, and types digits there", () => {
     const { actions } = draw(waiting);
     const card = screen.getByRole("group", {
-      name: "The Agent is waiting for an answer",
+      name: "エージェントが回答を待っている",
     });
     fireEvent.keyDown(card, { key: "3" });
     const field = screen.getByRole("textbox", { name: "Deny" });
@@ -930,7 +928,7 @@ describe("requests from the keyboard", () => {
       ]),
     );
     const card = screen.getByRole("group", {
-      name: "The Agent is waiting for an answer",
+      name: "エージェントが回答を待っている",
     });
     card.focus();
     fireEvent.keyDown(card, { key: "Escape" });
@@ -948,7 +946,7 @@ describe("requests from the keyboard", () => {
     );
     expect(
       screen.getByRole("button", {
-        name: /2 requests are waiting for an answer/,
+        name: /回答待ちのリクエスト 2 件/,
       }),
     ).toBeInTheDocument();
   });
@@ -959,7 +957,9 @@ describe("rewinding", () => {
   const TWO = [put(user("u1", "first")), put(user("u2", "second"))];
 
   function rewindButton(id: string) {
-    return within(entry(id)).queryByRole("button", { name: "Rewind to here" });
+    return within(entry(id)).queryByRole("button", {
+      name: "ここまで巻き戻す",
+    });
   }
 
   it("is offered on each of the person's messages, while the session can take turns back and nothing runs", () => {
@@ -978,15 +978,15 @@ describe("rewinding", () => {
     const { actions } = draw(withSession(TWO, REWINDS));
     fireEvent.click(rewindButton("u1")!);
     const ask = within(entry("u1")).getByRole("group", {
-      name: "Rewind to here",
+      name: "ここまで巻き戻す",
     });
     expect(ask).toHaveTextContent(REWIND_NOTE);
     expect(REWIND_NOTE).toContain(
-      "Files the Agent changed are not changed back",
+      "このメッセージの前まで巻き戻しますか？ このメッセージ以降は会話から消え、その文面は入力欄に戻ります。エージェントが変更したファイルは元に戻りません。",
     );
-    fireEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
+    fireEvent.click(within(ask).getByRole("button", { name: "キャンセル" }));
     expect(
-      within(entry("u1")).queryByRole("group", { name: "Rewind to here" }),
+      within(entry("u1")).queryByRole("group", { name: "ここまで巻き戻す" }),
     ).toBeNull();
     expect(actions.rewind).not.toHaveBeenCalled();
   });
@@ -996,7 +996,7 @@ describe("rewinding", () => {
     type("a draft");
     fireEvent.click(rewindButton("u1")!);
     fireEvent.click(
-      within(entry("u1")).getByRole("button", { name: "Rewind" }),
+      within(entry("u1")).getByRole("button", { name: "巻き戻す" }),
     );
     expect(actions.rewind).toHaveBeenCalledWith(entryId("u1"));
     await waitFor(() => expect(composer()).toHaveValue("first\n\na draft"));
@@ -1010,7 +1010,7 @@ describe("rewinding", () => {
     draw(withSession(TWO, REWINDS), actions);
     fireEvent.click(rewindButton("u2")!);
     fireEvent.click(
-      within(entry("u2")).getByRole("button", { name: "Rewind" }),
+      within(entry("u2")).getByRole("button", { name: "巻き戻す" }),
     );
     await waitFor(() => expect(actions.rewind).toHaveBeenCalled());
     await Promise.resolve();
@@ -1028,7 +1028,7 @@ describe("rewinding", () => {
     draw(withSession(TWO, REWINDS), actions);
     fireEvent.click(rewindButton("u2")!);
     fireEvent.click(
-      within(entry("u2")).getByRole("button", { name: "Rewind" }),
+      within(entry("u2")).getByRole("button", { name: "巻き戻す" }),
     );
     await waitFor(() =>
       expect(actions.reportFailure).toHaveBeenCalledWith(refused),
@@ -1057,7 +1057,7 @@ describe("messages waiting to be sent", () => {
     ],
   };
   function waiting() {
-    return screen.getByRole("list", { name: "Waiting to be sent" });
+    return screen.getByRole("list", { name: "送信待ち" });
   }
   function item(text: string) {
     return within(waiting())
@@ -1071,9 +1071,7 @@ describe("messages waiting to be sent", () => {
     expect(
       item("look at the tests").querySelector(".conversation-pending-label"),
     ).toHaveAttribute("title", PENDING_TOOLTIP);
-    expect(item("and the docs")).toHaveTextContent(
-      "Not sent: the host is gone",
-    );
+    expect(item("and the docs")).toHaveTextContent("未送信: the host is gone");
   });
 
   it("sends the oldest now on ⌘Return in an empty composer, and leaves a typed message to be queued", () => {
@@ -1134,8 +1132,8 @@ describe("messages waiting to be sent", () => {
     const text = new SectionText(waiting());
     text.readOn(() => true);
     expect(text.text).toContain("look at the tests");
-    expect(text.text).not.toContain("Queued");
-    expect(text.text).not.toContain("Not sent");
+    expect(text.text).not.toContain("待機中");
+    expect(text.text).not.toContain("未送信");
   });
 
   it("does nothing on ⌘Return in an empty composer with nothing waiting", () => {
@@ -1150,12 +1148,12 @@ describe("messages waiting to be sent", () => {
     const first = item("look at the tests");
     expect(
       first.querySelector(".conversation-pending-label"),
-    ).toHaveTextContent(/^Queued · 1 of 2$/);
+    ).toHaveTextContent(/^待機中 · 1\/2$/);
     expect(first.querySelector(".conversation-user")).not.toBeNull();
     expect(first.querySelector(".conversation-user-text")).toHaveTextContent(
       "look at the tests",
     );
-    expect(item("and the docs")).toHaveTextContent("Not sent");
+    expect(item("and the docs")).toHaveTextContent("未送信");
     expect(item("and the docs")).toHaveAttribute("data-failed");
   });
 
@@ -1163,12 +1161,12 @@ describe("messages waiting to be sent", () => {
     const { actions } = draw(withSession([RUNNING, HELD]));
     fireEvent.click(
       within(item("look at the tests")).getByRole("button", {
-        name: "Send now",
+        name: "今すぐ送信",
       }),
     );
     expect(actions.sendPendingNow).toHaveBeenCalledWith(pendingId("held:1"));
     fireEvent.click(
-      within(item("and the docs")).getByRole("button", { name: "Remove" }),
+      within(item("and the docs")).getByRole("button", { name: "削除" }),
     );
     expect(actions.removePending).toHaveBeenCalledWith(pendingId("held:2"));
   });
@@ -1178,31 +1176,31 @@ describe("messages waiting to be sent", () => {
     const edit = () =>
       fireEvent.click(
         within(item("look at the tests")).getByRole("button", {
-          name: "Edit",
+          name: "編集",
         }),
       );
     edit();
     expect(actions.startEditingPending).toHaveBeenCalledWith(
       pendingId("held:1"),
     );
-    const field = await screen.findByLabelText("Waiting message");
+    const field = await screen.findByLabelText("送信待ちのメッセージ");
     expect(field).toHaveValue("look at the tests");
     expect(field).toHaveFocus();
     const end = "look at the tests".length;
     expect((field as HTMLTextAreaElement).selectionStart).toBe(end);
     expect((field as HTMLTextAreaElement).selectionEnd).toBe(end);
     fireEvent.keyDown(field, { key: "Escape" });
-    expect(screen.queryByLabelText("Waiting message")).toBeNull();
+    expect(screen.queryByLabelText("送信待ちのメッセージ")).toBeNull();
     expect(actions.stopEditingPending).toHaveBeenCalledWith(
       pendingId("held:1"),
     );
     expect(actions.interrupt).not.toHaveBeenCalled();
 
     edit();
-    fireEvent.change(await screen.findByLabelText("Waiting message"), {
+    fireEvent.change(await screen.findByLabelText("送信待ちのメッセージ"), {
       target: { value: "look at the unit tests" },
     });
-    fireEvent.keyDown(screen.getByLabelText("Waiting message"), {
+    fireEvent.keyDown(screen.getByLabelText("送信待ちのメッセージ"), {
       key: "Enter",
       ...SEND,
     });
@@ -1211,7 +1209,7 @@ describe("messages waiting to be sent", () => {
       "look at the unit tests",
     );
     await waitFor(() =>
-      expect(screen.queryByLabelText("Waiting message")).toBeNull(),
+      expect(screen.queryByLabelText("送信待ちのメッセージ")).toBeNull(),
     );
     expect(actions.stopEditingPending).toHaveBeenCalledTimes(1);
   });
@@ -1219,9 +1217,9 @@ describe("messages waiting to be sent", () => {
   it("is changed under the composer's keys: Return is a new line, and nothing is saved while an input method is composing", async () => {
     const { actions } = draw(withSession([RUNNING, HELD]));
     fireEvent.click(
-      within(item("look at the tests")).getByRole("button", { name: "Edit" }),
+      within(item("look at the tests")).getByRole("button", { name: "編集" }),
     );
-    const field = await screen.findByLabelText("Waiting message");
+    const field = await screen.findByLabelText("送信待ちのメッセージ");
     for (const init of [{}, { shiftKey: true }]) {
       expect(fireEvent.keyDown(field, { key: "Enter", ...init })).toBe(true);
     }
@@ -1232,18 +1230,18 @@ describe("messages waiting to be sent", () => {
     fireEvent.compositionEnd(field);
     fireEvent.keyDown(field, { key: "Enter", ...SEND });
     expect(actions.editPending).toHaveBeenCalledOnce();
-    expect(screen.getByRole("button", { name: "Save" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "保存" })).toHaveAttribute(
       "title",
-      `Save (${displayKeys("⌘↩")})`,
+      `保存 (${displayKeys("⌘↩")})`,
     );
   });
 
   it("is changed in a field that grows with its text from three lines, as the composer's does", async () => {
     draw(withSession([RUNNING, HELD]));
     fireEvent.click(
-      within(item("look at the tests")).getByRole("button", { name: "Edit" }),
+      within(item("look at the tests")).getByRole("button", { name: "編集" }),
     );
-    const field = await screen.findByLabelText("Waiting message");
+    const field = await screen.findByLabelText("送信待ちのメッセージ");
     expect(field).toHaveAttribute("rows", "3");
     // jsdom applies no stylesheet, so the rule is read where it is written.
     const css = readFileSync("src/shell/conversation/conversation.css", "utf8");
@@ -1264,9 +1262,9 @@ describe("messages waiting to be sent", () => {
   it("lets main go of an edit left open when the composer goes away", async () => {
     const { actions, unmount } = draw(withSession([RUNNING, HELD]));
     fireEvent.click(
-      within(item("look at the tests")).getByRole("button", { name: "Edit" }),
+      within(item("look at the tests")).getByRole("button", { name: "編集" }),
     );
-    await screen.findByLabelText("Waiting message");
+    await screen.findByLabelText("送信待ちのメッセージ");
     unmount();
     expect(actions.stopEditingPending).toHaveBeenCalledWith(
       pendingId("held:1"),
@@ -1280,12 +1278,12 @@ describe("messages waiting to be sent", () => {
     });
     draw(withSession([RUNNING, HELD]), actions);
     fireEvent.click(
-      within(item("look at the tests")).getByRole("button", { name: "Edit" }),
+      within(item("look at the tests")).getByRole("button", { name: "編集" }),
     );
     await waitFor(() =>
       expect(actions.reportFailure).toHaveBeenCalledWith(gone),
     );
-    expect(screen.queryByLabelText("Waiting message")).toBeNull();
+    expect(screen.queryByLabelText("送信待ちのメッセージ")).toBeNull();
   });
 
   it("cannot be sent now while the Agent cannot take a message", () => {
@@ -1294,7 +1292,7 @@ describe("messages waiting to be sent", () => {
     );
     expect(
       within(item("look at the tests")).getByRole("button", {
-        name: "Send now",
+        name: "今すぐ送信",
       }),
     ).toBeDisabled();
   });
@@ -1306,7 +1304,7 @@ describe("messages waiting to be sent", () => {
     });
     draw(withSession([RUNNING, HELD]), actions);
     fireEvent.click(
-      within(item("and the docs")).getByRole("button", { name: "Remove" }),
+      within(item("and the docs")).getByRole("button", { name: "削除" }),
     );
     await waitFor(() =>
       expect(actions.reportFailure).toHaveBeenCalledWith(failure),
@@ -1334,7 +1332,7 @@ describe("a message to a subagent", () => {
 
   it("is offered in the card of a subagent that takes the person's messages, and goes to it", async () => {
     const { actions } = draw(spawned(true));
-    const field = screen.getByLabelText("Message to Explorer");
+    const field = screen.getByLabelText("Explorer へのメッセージ");
     fireEvent.change(field, { target: { value: "look in lib/ too" } });
     fireEvent.keyDown(field, { key: "Enter", ...SEND });
     expect(actions.instruct).toHaveBeenCalledWith(
@@ -1347,7 +1345,7 @@ describe("a message to a subagent", () => {
 
   it("is written under the composer's keys: Return is a new line, ⌘Return sends", () => {
     const { actions } = draw(spawned(true));
-    const field = screen.getByLabelText("Message to Explorer");
+    const field = screen.getByLabelText("Explorer へのメッセージ");
     fireEvent.change(field, { target: { value: "look in lib/ too" } });
     expect(fireEvent.keyDown(field, { key: "Enter" })).toBe(true);
     fireEvent.compositionStart(field);
@@ -1357,13 +1355,16 @@ describe("a message to a subagent", () => {
     fireEvent.keyDown(field, { key: "Enter", ...SEND });
     expect(actions.instruct).toHaveBeenCalledOnce();
     expect(
-      screen.getByRole("button", { name: "Send to Explorer" }),
-    ).toHaveAttribute("title", `Send to this subagent (${displayKeys("⌘↩")})`);
+      screen.getByRole("button", { name: "Explorer に送信" }),
+    ).toHaveAttribute(
+      "title",
+      `このサブエージェントに送信（${displayKeys("⌘↩")}）`,
+    );
   });
 
   it("is not offered on one that does not", () => {
     draw(spawned(false));
-    expect(screen.queryByLabelText("Message to Explorer")).toBeNull();
+    expect(screen.queryByLabelText("Explorer へのメッセージ")).toBeNull();
   });
 
   it("hands a failed send to the page's root and keeps the words", async () => {
@@ -1372,9 +1373,9 @@ describe("a message to a subagent", () => {
       instruct: vi.fn(() => Promise.reject(failure)),
     });
     draw(spawned(true), actions);
-    const field = screen.getByLabelText("Message to Explorer");
+    const field = screen.getByLabelText("Explorer へのメッセージ");
     fireEvent.change(field, { target: { value: "hello" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send to Explorer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Explorer に送信" }));
     await waitFor(() =>
       expect(actions.reportFailure).toHaveBeenCalledWith(failure),
     );
@@ -1430,7 +1431,7 @@ describe("an answer typed into a request", () => {
 
   it("is written under the composer's keys in a question's Other: Return is a new line, ⌘Return answers", async () => {
     const { actions } = draw(ASKING);
-    const field = screen.getByRole("textbox", { name: "Targets: other" });
+    const field = screen.getByRole("textbox", { name: "Targets: その他" });
     expect(field.tagName).toBe("TEXTAREA");
     fireEvent.change(field, { target: { value: "FreeBSD" } });
     expect(fireEvent.keyDown(field, { key: "Enter" })).toBe(true);
@@ -1460,12 +1461,12 @@ describe("images", () => {
     await waitFor(() =>
       expect(
         screen
-          .getByRole("list", { name: "Attached images" })
+          .getByRole("list", { name: "添付した画像" })
           .querySelectorAll("img").length,
       ).toBeGreaterThan(0),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Remove one.png" }));
-    expect(screen.queryByRole("button", { name: "Remove one.png" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "one.png を削除" }));
+    expect(screen.queryByRole("button", { name: "one.png を削除" })).toBeNull();
     type("what is this?");
     press("Enter", SEND);
     expect(actions.send).toHaveBeenCalledWith("what is this?", [
@@ -1476,9 +1477,7 @@ describe("images", () => {
       },
     ]);
     await waitFor(() =>
-      expect(
-        screen.queryByRole("list", { name: "Attached images" }),
-      ).toBeNull(),
+      expect(screen.queryByRole("list", { name: "添付した画像" })).toBeNull(),
     );
   });
 
@@ -1489,10 +1488,10 @@ describe("images", () => {
     });
     await waitFor(() =>
       expect(
-        screen.getByRole("button", { name: "Remove drop.png" }),
+        screen.getByRole("button", { name: "drop.png を削除" }),
       ).toBeInTheDocument(),
     );
-    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "送信" })).toBeEnabled();
     press("Enter", SEND);
     expect(actions.send).toHaveBeenCalledWith("", [
       expect.objectContaining({ label: "drop.png" }),
@@ -1506,12 +1505,12 @@ describe("images", () => {
     )!;
     expect(input.accept).toBe("image/png,image/jpeg,image/gif,image/webp");
     const click = vi.spyOn(input, "click");
-    fireEvent.click(screen.getByRole("button", { name: "Attach pictures" }));
+    fireEvent.click(screen.getByRole("button", { name: "画像を添付" }));
     expect(click).toHaveBeenCalledOnce();
     fireEvent.change(input, { target: { files: [png("IMG_0001.png")] } });
     await waitFor(() =>
       expect(
-        screen.getByRole("button", { name: "Remove IMG_0001.png" }),
+        screen.getByRole("button", { name: "IMG_0001.png を削除" }),
       ).toBeInTheDocument(),
     );
     press("Enter", SEND);
@@ -1535,9 +1534,9 @@ describe("images", () => {
     expect(
       (vi.mocked(actions.reportFailure).mock.calls[0]![0] as Error).message,
     ).toBe(
-      "notes.pdf cannot be attached: the Agent takes PNG, JPEG, GIF or WebP images.",
+      "notes.pdf は添付できません: エージェントが受け付ける画像は PNG、JPEG、GIF、WebP です。",
     );
-    expect(screen.queryByRole("list", { name: "Attached images" })).toBeNull();
+    expect(screen.queryByRole("list", { name: "添付した画像" })).toBeNull();
   });
 
   it("leaves text pasted as text", () => {
@@ -1650,9 +1649,9 @@ describe("the unsent draft", () => {
     };
     const { actions } = draw(withSession([RUNNING, HELD]));
     type("and the docs");
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("button", { name: "編集" }));
     await settle();
-    fireEvent.change(screen.getByLabelText("Waiting message"), {
+    fireEvent.change(screen.getByLabelText("送信待ちのメッセージ"), {
       target: { value: "look at the unit tests" },
     });
     act(() => vi.advanceTimersByTime(DRAFT_PAUSE_MS));
@@ -1660,7 +1659,7 @@ describe("the unsent draft", () => {
       "look at the unit tests\n\nand the docs",
     );
     // Given up, the change is no longer part of it.
-    fireEvent.keyDown(screen.getByLabelText("Waiting message"), {
+    fireEvent.keyDown(screen.getByLabelText("送信待ちのメッセージ"), {
       key: "Escape",
     });
     act(() => vi.advanceTimersByTime(DRAFT_PAUSE_MS));
@@ -1681,9 +1680,9 @@ describe("the unsent draft", () => {
       ],
     };
     const { actions } = draw(withSession([RUNNING, HELD]));
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("button", { name: "編集" }));
     await settle();
-    const field = screen.getByLabelText("Waiting message");
+    const field = screen.getByLabelText("送信待ちのメッセージ");
     fireEvent.change(field, { target: { value: "look at the unit tests" } });
     expect(actions.saveDraft).not.toHaveBeenCalled();
     fireEvent.blur(field);

@@ -82,7 +82,7 @@ describe("'filetype' bound to the page (OptionStore.bind)", () => {
     options.bind("filetype", {
       get: () => language,
       set: (_, value) => {
-        if (value === "nope") return "E474: Invalid argument: filetype=nope";
+        if (value === "nope") return "E474: 無効な引数です: filetype=nope";
         language = String(value);
         return undefined;
       },
@@ -99,7 +99,7 @@ describe("'filetype' bound to the page (OptionStore.bind)", () => {
     const options = new OptionStore(builtinRegistry());
     options.bind("filetype", { get: () => "x", set: () => undefined });
     expect(options.startup({ filetype: "rust" })).toEqual([
-      "E: 'filetype' is each file's own: set it with :set",
+      "E: 'filetype' はファイルごとのオプションです: :set で設定してください",
     ]);
   });
 
@@ -223,43 +223,47 @@ describe("the LSP keys until their tasks land", () => {
   };
 
   it("say there is no language server for the feature", () => {
-    expect(said("K")).toBe("E: no language server for rust provides hover");
+    expect(said("K")).toBe(
+      "E: rust の言語サーバーはどれもホバーを提供していません",
+    );
     expect(said("<C-]>")).toBe(
-      "E: no language server for rust provides definitions",
+      "E: rust の言語サーバーはどれも定義を提供していません",
     );
     expect(said("<C-w>]")).toBe(
-      "E: no language server for rust provides definitions",
+      "E: rust の言語サーバーはどれも定義を提供していません",
     );
     expect(said("grt")).toBe(
-      "E: no language server for rust provides type definitions",
+      "E: rust の言語サーバーはどれも型定義を提供していません",
     );
     expect(said("gri")).toBe(
-      "E: no language server for rust provides implementations",
+      "E: rust の言語サーバーはどれも実装を提供していません",
     );
     expect(said("grr")).toBe(
-      "E: no language server for rust provides references",
+      "E: rust の言語サーバーはどれも参照を提供していません",
     );
-    expect(said("grn")).toBe("E: no language server for rust provides rename");
+    expect(said("grn")).toBe(
+      "E: rust の言語サーバーはどれも名前の変更を提供していません",
+    );
     expect(said("gra")).toBe(
-      "E: no language server for rust provides code actions",
+      "E: rust の言語サーバーはどれもコードアクションを提供していません",
     );
     expect(said("vgra")).toBe(
-      "E: no language server for rust provides code actions",
+      "E: rust の言語サーバーはどれもコードアクションを提供していません",
     );
     expect(said("gO")).toBe(
-      "E: no language server for rust provides document symbols",
+      "E: rust の言語サーバーはどれもドキュメントのシンボルを提供していません",
     );
     expect(said("]d")).toBe(
-      "E: no language server for rust provides diagnostics",
+      "E: rust の言語サーバーはどれも診断を提供していません",
     );
     expect(said("<C-w>d")).toBe(
-      "E: no language server for rust provides diagnostics",
+      "E: rust の言語サーバーはどれも診断を提供していません",
     );
     expect(said("a<C-x><C-o>")).toBe(
-      "E: no language server for rust provides completion",
+      "E: rust の言語サーバーはどれも補完を提供していません",
     );
     expect(said("a<C-n>")).toBe(
-      "E: no language server for rust provides completion",
+      "E: rust の言語サーバーはどれも補完を提供していません",
     );
   });
 
@@ -359,7 +363,7 @@ describe("ctx.edits (LS6's seam)", () => {
     v.keys("<F2>");
     await pending.answer(step("/w/a.rs"));
     expect(v.engine.message?.text).toBe(
-      "E: no edit applier here to apply a language server's edit",
+      "E: ここには言語サーバーの編集を適用する仕組みがありません",
     );
     v.is("fo|o");
   });

@@ -49,7 +49,7 @@ describe("a workspace whose close failed", () => {
         onClose={close}
       />,
     );
-    screen.getByRole("button", { name: "Close Workspace" }).click();
+    screen.getByRole("button", { name: "ワークスペースを閉じる" }).click();
     expect(close).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(/from the Sidebar/)).toBeNull();
   });
@@ -64,7 +64,7 @@ describe("a workspace whose close failed", () => {
     );
     expect(screen.queryByText(/is not running/)).toBeNull();
     expect(
-      screen.getByText(/did not answer the request to close/),
+      screen.getByText(/終了要求に応答しませんでした/),
     ).toBeInTheDocument();
   });
 
@@ -76,7 +76,7 @@ describe("a workspace whose close failed", () => {
         onClose={() => undefined}
       />,
     );
-    expect(screen.getByText(/had not finished starting/)).toBeInTheDocument();
+    expect(screen.getByText(/起動が終わっていない/)).toBeInTheDocument();
   });
 
   it("names the step that stopped, not only the reason", () => {
@@ -91,7 +91,7 @@ describe("a workspace whose close failed", () => {
       />,
     );
     expect(
-      screen.getByText(/removing the worktree folder/),
+      screen.getByText(/ワークツリーのフォルダを削除する途中/),
     ).toBeInTheDocument();
   });
 });

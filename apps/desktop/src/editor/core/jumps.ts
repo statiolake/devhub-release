@@ -150,13 +150,13 @@ export type ChangeMove =
 /** `g;` (`count` < 0) and `g,` (`count` > 0), as `nv_pcmark` clamps them. */
 export function moveChange(list: ChangeList, count: number): ChangeMove {
   const len = list.entries.length;
-  if (len === 0) return { error: "E664: Changelist is empty" };
+  if (len === 0) return { error: "E664: 変更リストが空です" };
   let n = list.idx;
   if (n + count < 0) {
-    if (n === 0) return { error: "E662: At start of changelist" };
+    if (n === 0) return { error: "E662: 変更リストの先頭" };
     n = 0;
   } else if (n + count >= len) {
-    if (n === len - 1) return { error: "E663: At end of changelist" };
+    if (n === len - 1) return { error: "E663: 変更リストの末尾" };
     n = len - 1;
   } else {
     n += count;
@@ -206,12 +206,12 @@ export function jumpsTable(
   describe: (entry: JumpEntry) => TableCell,
 ): Table {
   return {
-    title: "Jumps",
+    title: "ジャンプ",
     columns: [
-      { label: "Jump", align: "end" },
-      { label: "Line", align: "end" },
-      { label: "Col", align: "end" },
-      { label: "File / Text" },
+      { label: "ジャンプ", align: "end" },
+      { label: "行", align: "end" },
+      { label: "列", align: "end" },
+      { label: "ファイル / テキスト" },
     ],
     rows: list.entries.map((entry, i) => ({
       cells: [
@@ -231,12 +231,12 @@ export function changesTable(
   describe: (pos: Pos) => string,
 ): Table {
   return {
-    title: "Changes",
+    title: "変更",
     columns: [
-      { label: "Change", align: "end" },
-      { label: "Line", align: "end" },
-      { label: "Col", align: "end" },
-      { label: "Text" },
+      { label: "変更", align: "end" },
+      { label: "行", align: "end" },
+      { label: "列", align: "end" },
+      { label: "テキスト" },
     ],
     rows: list.entries.map((pos, i) => ({
       cells: [

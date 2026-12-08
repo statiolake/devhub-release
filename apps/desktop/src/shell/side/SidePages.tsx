@@ -4,9 +4,9 @@
  * DevHub's, with its title, its badge (`page.setBadge`) and its `Cmd+Q`
  * chord (main binds it, `main/shell/chords.ts`). The pages are drawn here,
  * by the Editor's renderer (`editor/page/extensionPage`), on this area's own
- * port to the UI host's broker (`startSidePages`): every side page is open
- * while the area is (its badge is seen on the strip), shown while its tab is
- * in front.
+ * port to the UI host's broker (`startSidePages`): a side page is opened
+ * the first time its tab is in front, and stays open (its badge on the
+ * strip) while it is configured; shown while its tab is in front.
  *
  * Keys: the page's, all of them but `Cmd+Q` chords (main's) — there is no
  * Editor around it, so `CTRL-W`, `:` and `q` are free for its actions.
@@ -69,7 +69,7 @@ export function sideSurface(): PageSurface {
     newest = data.end.generation;
     made.connect(
       new RpcPeer(channelOfMessagePort(port), {
-        name: "the UI host",
+        name: "UI ホスト",
         anomaly: (text) => {
           console.error(`[devhub] the right area's pages: ${text}`);
         },
@@ -80,16 +80,38 @@ export function sideSurface(): PageSurface {
   return made;
 }
 
-/** Every side page open, as the area's configuration says; drawn again once they are. */
-export function useSidePages(pages: readonly SidePageWire[]): void {
-  const wanted = pages.map((one) => one.repository).join("\n");
+/**
+ * The side pages that have been in front since they were configured: each
+ * is open (its `ui` part started) from then on, so a tab that has never
+ * been clicked has started nothing (the extension starts at its first use).
+ */
+const shownOnce = new Set<string>();
+
+/**
+ * The side pages open: each one whose tab has been in front, opened when
+ * it first is and kept open while it is configured; drawn again once they
+ * are.
+ */
+export function useSidePages(
+  pages: readonly SidePageWire[],
+  front: string | undefined,
+): void {
+  const configured = pages.map((one) => one.repository);
+  const inFront = pages.find((one) => one.tab === front)?.repository;
+  if (inFront !== undefined) shownOnce.add(inFront);
+  for (const repository of [...shownOnce]) {
+    if (!configured.includes(repository)) shownOnce.delete(repository);
+  }
+  const wanted = [...shownOnce].sort().join("\n");
   const [, opened] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
-    // No side page, no port: the UI host is not started for an area alone.
+    // No side page open, no port: the UI host is not started for an area alone.
     if (wanted === "" && surface === undefined) return;
     const s = sideSurface();
     const keep = new Set(wanted === "" ? [] : wanted.split("\n"));
-    for (const repository of keep) s.open(repository, repository);
+    for (const repository of keep) {
+      if (!s.pages.has(repository)) s.open(repository, repository);
+    }
     for (const id of [...s.pages.keys()]) {
       if (!keep.has(id)) s.close(id);
     }

@@ -121,7 +121,7 @@ describe(":s", () => {
     const v = vim("|a");
     v.keys(":s/x/y/<CR>");
     expect(v.engine.message).toEqual({
-      text: "E486: Pattern not found: x",
+      text: "E486: パターンは見つかりませんでした: x",
       error: true,
     });
     v.keys(":s/x/y/e<CR>");
@@ -129,17 +129,17 @@ describe(":s", () => {
     v.keys(":s/(/y/<CR>");
     expect(v.engine.message?.text).toMatch(/^E383/u);
     v.keys(":s/a/b/ x<CR>");
-    expect(v.engine.message?.text).toBe("E488: Trailing characters: x");
+    expect(v.engine.message?.text).toBe("E488: 余分な文字が後ろにあります: x");
     v.is("|a");
     const w = vim("|a");
     w.keys(":s<CR>");
-    expect(w.engine.message?.text).toBe("E35: No previous regular expression");
+    expect(w.engine.message?.text).toBe("E35: 以前に正規表現がありません");
   });
 
   it("n counts, p # l print, the report", () => {
     const v = vim("|a a\na");
     v.keys(":%s/a//gn<CR>");
-    expect(v.engine.message?.text).toBe("3 matches on 2 lines");
+    expect(v.engine.message?.text).toBe("3 箇所該当しました (計 2 行内)");
     v.is("|a a\na");
     v.keys(":s/a/b/p<CR>");
     expect(v.engine.message?.text).toBe("b a");
@@ -149,7 +149,7 @@ describe(":s", () => {
     expect(v.engine.message?.text).toBe("^I ^I$");
     const w = vim("|a\na\na");
     w.keys(":%s/a/b/<CR>");
-    expect(w.engine.message?.text).toBe("3 substitutions on 3 lines");
+    expect(w.engine.message?.text).toBe("3 箇所置換しました (計 3 行内)");
   });
 
   it("one undo step; the cursor goes to the last substituted line", () => {
@@ -267,9 +267,7 @@ describe("'inccommand' preview", () => {
   it("\\& before any :s is E33", () => {
     const v = vim("|a");
     v.keys(":\\&s/a/b/<CR>");
-    expect(v.engine.message?.text).toBe(
-      "E33: No previous substitute regular expression",
-    );
+    expect(v.engine.message?.text).toBe("E33: 以前に置換正規表現がありません");
   });
 });
 
@@ -287,7 +285,7 @@ describe(":s///c asks for each match", () => {
     const v = vim("|aaa");
     v.keys(":s/a/b$&/gc<CR>y");
     const q = v.engine.question;
-    expect(q?.text).toBe("Replace with");
+    expect(q?.text).toBe("置換後");
     expect(q?.quoted).toBe("ba");
     // the second match, after the first replacement
     expect(q?.range).toEqual({
@@ -318,11 +316,11 @@ describe(":s///c asks for each match", () => {
     const v = vim("|a a a a");
     v.keys(":s/a/b/gc<CR>a");
     v.is("|b b b b");
-    expect(v.engine.message?.text).toBe("4 substitutions on 1 line");
+    expect(v.engine.message?.text).toBe("4 箇所置換しました (計 1 行内)");
     const w = vim("|a a");
     w.keys(":s/a/b/gcn<CR>");
     expect(w.engine.question).toBeUndefined();
-    expect(w.engine.message?.text).toBe("2 matches on 1 line");
+    expect(w.engine.message?.text).toBe("2 箇所該当しました (計 1 行内)");
   });
 
   it("<C-e> and <C-y> scroll, and ask again", () => {
@@ -340,7 +338,7 @@ describe(":s///c asks for each match", () => {
     const v = vim("|ab\nab");
     v.keys(":s/a/x/c | s/b/y/<CR>");
     expect(v.engine.question).toBeUndefined();
-    expect(v.engine.message?.text).toMatch(/must end its command line/u);
+    expect(v.engine.message?.text).toMatch(/コマンド行の最後に置き/u);
     v.is("|ab\nab");
     v.keys(":g/a/s//x/c<CR>");
     expect(v.engine.question).toBeUndefined();
@@ -396,7 +394,7 @@ describe(":s///c and the text changing meanwhile", () => {
     v.keys("y");
     expect(v.engine.question).toBeUndefined();
     expect(v.engine.message?.text).toBe(
-      "E: the text changed while the question waited",
+      "E: 質問の待機中にテキストが変更されました",
     );
     expect(v.buffer.getValue()).toBe("xaaa");
     v.keys("y");

@@ -38,14 +38,14 @@ describe("the injection status in an Agent's pane", () => {
   it("says a message is waiting, and for what, rather than that it was sent", () => {
     mount({ queued: 1, waitingFor: "agent_busy", lastResult: undefined });
     expect(screen.getByRole("status")).toHaveTextContent(
-      "Waiting for the agent to finish its turn",
+      "エージェントのターン終了待ち",
     );
   });
 
   it("distinguishes waiting for the person from waiting for the agent", () => {
     mount({ queued: 2, waitingFor: "awaiting_review", lastResult: undefined });
     expect(screen.getByRole("status")).toHaveTextContent(
-      "Waiting for you to confirm the wording (2 waiting)",
+      "文面の確認待ち（2 件待機中）",
     );
   });
 
@@ -55,14 +55,16 @@ describe("the injection status in an Agent's pane", () => {
       waitingFor: "nothing_queued",
       lastResult: { kind: "sent" },
     });
-    expect(screen.getByRole("status")).toHaveTextContent("Sent to the agent.");
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "エージェントに送信しました。",
+    );
     cleanup();
     mount({
       queued: 0,
       waitingFor: "nothing_queued",
       lastResult: { kind: "cancelled" },
     });
-    expect(screen.getByRole("status")).toHaveTextContent(/Cancelled/u);
+    expect(screen.getByRole("status")).toHaveTextContent(/キャンセルしました/u);
   });
 
   it("does not say a message went in a GUI Agent's pane, whose transcript already shows it where it went", () => {
@@ -83,7 +85,7 @@ describe("the injection status in an Agent's pane", () => {
       "gui",
     );
     expect(screen.getByRole("status")).toHaveTextContent(
-      "Waiting for the agent to finish its turn",
+      "エージェントのターン終了待ち",
     );
     expect(screen.getByRole("alert")).toHaveTextContent(
       "The Agent ended first.",
@@ -97,7 +99,7 @@ describe("the injection status in an Agent's pane", () => {
       },
       "gui",
     );
-    expect(screen.getByRole("status")).toHaveTextContent(/Cancelled/u);
+    expect(screen.getByRole("status")).toHaveTextContent(/キャンセルしました/u);
   });
 
   it("keeps a failed send on screen as an alert", () => {

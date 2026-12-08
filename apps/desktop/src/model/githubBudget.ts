@@ -133,3 +133,39 @@ export function limitedWords(
     .filter((one) => one !== undefined)
     .join(": ");
 }
+
+/**
+ * `rateWords` as the orchestrator screen says it, in Japanese. The words above
+ * are `devhub --tell`'s, which stays English.
+ */
+export function rateScreenWords(
+  rate: GitHubRate,
+  verdict: RateVerdict,
+  time: (at: number) => string,
+): string {
+  const reading = `残り ${rate.remaining.toLocaleString()} / ${rate.limit.toLocaleString()}、使用 ${rate.used.toLocaleString()}、${time(rate.resetAt)} にリセット`;
+  switch (verdict.kind) {
+    case "live":
+      return reading;
+    case "stale":
+      return verdict.why === "reset"
+        ? `古い値: ${time(verdict.at)} のリセットを過ぎ、以降未取得（以前は ${reading}）`
+        : `古い値: 取得後の ${time(verdict.at)} にリクエストが失敗（以前は ${reading}）`;
+    case "refused":
+      return `要求できる枠なし: ${limitedScreenWords(verdict.limited, time)}（ヘッダーでは ${reading}）`;
+  }
+}
+
+/** `limitedWords` as the orchestrator screen says it, in Japanese. */
+export function limitedScreenWords(
+  limited: GitHubLimited,
+  time: (at: number) => string,
+): string {
+  return [
+    limited.at === undefined ? undefined : `${time(limited.at)} に拒否`,
+    limited.reason,
+    limited.until === undefined ? undefined : `${time(limited.until)} まで待機`,
+  ]
+    .filter((one) => one !== undefined)
+    .join(": ");
+}

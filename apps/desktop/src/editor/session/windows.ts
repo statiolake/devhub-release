@@ -168,7 +168,7 @@ export function closeWindow(
   const tab = session.tabPages[index];
   const alone = windowsOf(tab.layout).length === 1;
   if (alone && session.tabPages.length === 1) {
-    return failed(session, "E444: Cannot close last window");
+    return failed(session, "E444: 最後のウィンドウを閉じることはできません");
   }
   // A write of the buffer is on its way (`:wq`): close once it has landed,
   // and not if it failed.
@@ -216,7 +216,7 @@ export function onlyWindow(
   const tab = session.tabPages[index];
   const others = windowsOf(tab.layout).filter((w) => w !== window);
   if (others.length === 0) {
-    return { ...ok(session), message: "Already only one window" };
+    return { ...ok(session), message: "既にウィンドウは 1 つしかありません" };
   }
   const windows = new Map(session.windows);
   const effects: Effect[] = [];
@@ -369,7 +369,7 @@ export function moveWindowToNewTab(session: Session): Step {
   const tab = currentTabPage(session);
   const window = tab.current;
   if (windowsOf(tab.layout).length === 1) {
-    return { ...ok(session), message: "Already only one window" };
+    return { ...ok(session), message: "既にウィンドウは 1 つしかありません" };
   }
   const s = withTab(session, session.currentTab, without(tab, window));
   const at = s.currentTab + 1;

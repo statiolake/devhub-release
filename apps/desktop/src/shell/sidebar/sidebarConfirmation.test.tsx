@@ -170,7 +170,7 @@ describe("a row's Stop button, on an Agent that is doing something", () => {
   it("asks the question main answered it with", async () => {
     const { dispatch, openModal } = mount();
 
-    const stop = await screen.findByLabelText("Stop claude 1");
+    const stop = await screen.findByLabelText("「claude 1」を停止");
     fireEvent.click(stop);
 
     await waitFor(() => {

@@ -153,7 +153,7 @@ export async function killFromTaskManager(pid: number): Promise<boolean> {
 	}
 	const question: Electron.MessageBoxOptions = {
 		type: "warning",
-		message: `End “${row.label}”?`,
+		message: `「${row.label}」を終了しますか？`,
 		detail: `Process ${String(pid)}, ${formatBytes(row.memoryBytes)}${row.processCount > 1 ? `, with ${String(row.processCount - 1)} more under it` : ""}. It is sent SIGTERM, and whatever it was doing is lost.\n\n${row.detail ?? ""}`,
 		buttons: ["End Process", "Cancel"],
 		defaultId: 1,

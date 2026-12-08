@@ -24,12 +24,58 @@ export type ExtensionStateWire =
 	 * Installed, and written for another extension API: installing it again
 	 * does not help, a release for this DevHub's API does.
 	 */
-	| "other-api";
+	| "other-api"
+	/**
+	 * Installed (in the lock) and not named in the settings: listed, never
+	 * run, and no reason by itself to open the window at start.
+	 */
+	| "not-in-settings";
+
+/**
+ * Why a declared, enabled extension does not match what is installed, in a
+ * few words (the UI's language), or `undefined` when it matches: not
+ * installed, installed at another tag (`v0.7.0 → v0.9.0`), damaged, or
+ * installed and not allowed. What DevHub's start checks
+ * (`ExtensionService.mismatched`), what Settings ▸ Extensions lists first,
+ * and what its Install / update all mends, one press for them all.
+ */
+export function extensionMismatch(
+	row: Pick<
+		ExtensionStatusWire,
+		"state" | "enabled" | "version" | "installedTag"
+	>,
+): string | undefined {
+	if (!row.enabled) return undefined;
+	switch (row.state) {
+		case "not-installed":
+			return row.installedTag === undefined
+				? "未インストール"
+				: `${row.installedTag} → ${row.version}`;
+		case "damaged":
+			return "破損: 再インストールが必要";
+		case "not-allowed":
+			return "未許可";
+		case "installed":
+		case "other-api":
+		case "not-in-settings":
+			return undefined;
+	}
+}
+
+/**
+ * One thing a part asks for, in words a person reads: a capability's
+ * (`capability` its id, which a per-host grant names), a `node` flag or a
+ * server it starts.
+ */
+export interface ExtensionAskItemWire {
+	readonly text: string;
+	readonly capability?: string;
+}
 
 /** One part's line of what a version asks for: its role and each thing it asks. */
 export interface ExtensionAskWire {
 	readonly role: string;
-	readonly items: readonly string[];
+	readonly items: readonly ExtensionAskItemWire[];
 }
 
 /**
@@ -55,6 +101,16 @@ export interface ExtensionStatusWire {
 	readonly enabled: boolean;
 	/** What the installed version asks for: shown before Allow. */
 	readonly asks?: readonly ExtensionAskWire[];
+	/**
+	 * What starts the installed version earlier than its first use (the
+	 * manifest's `activation`: `startup`, `language:<id>`).
+	 */
+	readonly activation?: readonly string[];
+	/**
+	 * Where the installed version places its page, when it has one: a `side`
+	 * page's presence (`[extensions."o/r"] page`) is the person's to set.
+	 */
+	readonly pagePlacement?: "side" | "editor";
 	/** `installed` and enabled: what its parts are doing. */
 	readonly runtime?: ExtensionRuntimeWire;
 	/** Each a sentence: the manifest against the person's settings, a refusal. */

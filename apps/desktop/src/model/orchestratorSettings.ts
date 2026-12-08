@@ -844,7 +844,7 @@ export function projectUrl(ref: string): string | undefined {
 }
 
 /** How GitHub polling stands, as the board and `orchestrator status` say it. */
-export type GitHubHealth = "active" | "suspended" | "idle" | "backing_off";
+export type GitHubHealth = "active" | "idle" | "backing_off";
 
 /**
  * The polling's health: its mode, except that an active one which last
@@ -855,7 +855,7 @@ export type GitHubHealth = "active" | "suspended" | "idle" | "backing_off";
  */
 export function githubHealth(
   github: {
-    readonly state: "active" | "suspended" | "idle";
+    readonly state: "active" | "idle";
     readonly problem?: string;
     readonly apis?: {
       readonly rest: GitHubApiWire;
@@ -907,7 +907,7 @@ export function githubHealth(
  * or when the next follows it at once, "right after this one".
  */
 export function pollTimes(github: {
-  readonly state: "active" | "suspended" | "idle";
+  readonly state: "active" | "idle";
   readonly lastAt?: number;
   readonly lastOutcome?: "ok" | "failed" | "in_flight";
   readonly nextAt?: number;

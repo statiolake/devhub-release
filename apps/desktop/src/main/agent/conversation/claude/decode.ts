@@ -128,6 +128,7 @@ export type ClaudeLine =
 			readonly type: "user";
 			readonly parent: string | null;
 			readonly uuid: string | undefined;
+			readonly replay: boolean;
 			readonly content: readonly UserBlock[];
 			/** The tool's own account of the result a tool_result block carries. */
 			readonly toolResult: ToolUseResult;
@@ -512,6 +513,7 @@ export type SentAnswer = "allow" | "deny" | "accept" | "decline" | "cancel";
 export type SentLine =
 	| {
 			readonly type: "user";
+			readonly uuid: string | undefined;
 			readonly text: string;
 			readonly images: readonly ImageRef[];
 			readonly origin: SentOrigin;
@@ -1703,6 +1705,7 @@ function decodeRanCommand(
 		type: "user",
 		parent: f.parent(raw, "assistant"),
 		uuid: f.optionalString(raw.uuid, `${at}.uuid`),
+		replay: false,
 		content: [
 			{
 				kind: "command",
@@ -1834,6 +1837,7 @@ function decodeUser(
 		type: "user",
 		parent: f.parent(raw, "user"),
 		uuid: f.optionalString(raw.uuid, "user.uuid"),
+		replay: raw.isReplay === true,
 		content: (typeof content === "string"
 			? [textBlock(content)]
 			: f
@@ -2487,6 +2491,7 @@ export function decodeSent(line: string): SentLine {
 	switch (type) {
 		case "user": {
 			const message = f.object(raw.message, "sent user.message");
+			const uuid = f.optionalString(raw.uuid, "sent user.uuid");
 			const origin = f.string(raw[ORIGIN_KEY], `sent user.${ORIGIN_KEY}`);
 			if (!isSentOrigin(origin)) {
 				return f.fail(
@@ -2496,7 +2501,7 @@ export function decodeSent(line: string): SentLine {
 			}
 			const content = message.content;
 			if (typeof content === "string")
-				return { type: "user", text: content, images: [], origin };
+				return { type: "user", uuid, text: content, images: [], origin };
 			const blocks = f
 				.array(content, "sent user.message.content")
 				.map((each, index): { text: string } | { image: ImageRef } => {
@@ -2513,6 +2518,7 @@ export function decodeSent(line: string): SentLine {
 				});
 			return {
 				type: "user",
+				uuid,
 				text: blocks
 					.flatMap((each) => ("text" in each ? [each.text] : []))
 					.join("\n"),

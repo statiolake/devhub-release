@@ -253,11 +253,6 @@
   background: var(--status-idle);
 }
 
-[data-health="suspended"] > .orchestrator-github-dot,
-.orchestrator-github-dot[data-health="suspended"] {
-  background: var(--tertiary);
-}
-
 [data-health="idle"] > .orchestrator-github-dot,
 .orchestrator-github-dot[data-health="idle"] {
   border: 1px solid var(--tertiary);
@@ -1453,6 +1448,51 @@
   font: inherit;
   text-align: left;
   transition: box-shadow var(--motion-fast) var(--ease-standard);
+}
+
+.orchestrator-node[data-priority-drag] {
+  cursor: grab;
+}
+
+.orchestrator-priority-grip {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .orchestrator-node[data-priority-drag] .orchestrator-node-meta {
+    padding-inline-end: 22px;
+  }
+
+  .orchestrator-priority-grip {
+    position: absolute;
+    inset-inline-end: 2px;
+    bottom: 2px;
+    display: grid;
+    width: 28px;
+    height: 28px;
+    place-items: center;
+    touch-action: none;
+  }
+
+  .orchestrator-priority-grip > span {
+    width: 12px;
+    height: 6px;
+    border-block: 1px solid var(--secondary);
+  }
+}
+
+.orchestrator-node[data-priority-drag="active"] {
+  cursor: grabbing;
+  opacity: 0.55;
+}
+
+.orchestrator-priority-drop {
+  position: absolute;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+  transform: translateY(-50%);
 }
 
 .orchestrator-node[data-state="answer"] {

@@ -103,8 +103,8 @@ export function FileTreePane({ tree }: { readonly tree: Tree }) {
           <input
             ref={filterRef}
             className={TREE_FILTER_INPUT}
-            aria-label="Filter files by name"
-            placeholder="Filter"
+            aria-label="ファイル名で絞り込み"
+            placeholder="絞り込み"
             value={view.filter}
             readOnly={!view.filtering}
             tabIndex={view.filtering ? 0 : -1}
@@ -126,7 +126,7 @@ export function FileTreePane({ tree }: { readonly tree: Tree }) {
         ref={rowsRef}
         className="devhub-editor-tree-rows"
         role="tree"
-        aria-label="Files"
+        aria-label="ファイル"
         tabIndex={0}
         aria-activedescendant={
           selected === undefined
@@ -178,7 +178,7 @@ export function FileTreePane({ tree }: { readonly tree: Tree }) {
             </span>
             <span className="devhub-editor-tree-label">{row.name}</span>
             {row.status === "failed" ? (
-              <span className="devhub-editor-tree-status">not readable</span>
+              <span className="devhub-editor-tree-status">読み取り不可</span>
             ) : null}
           </div>
         ))}

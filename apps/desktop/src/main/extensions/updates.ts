@@ -43,7 +43,7 @@ export async function checkUpdate(
 	if (result.code !== 0) {
 		return {
 			kind: "unknown",
-			reason: result.stderr.trim().split("\n").pop() ?? "gh api failed",
+			reason: result.stderr.trim().split("\n").pop() ?? "gh api が失敗しました",
 		};
 	}
 	let tag: string | undefined;

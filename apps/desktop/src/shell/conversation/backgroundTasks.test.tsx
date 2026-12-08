@@ -77,7 +77,9 @@ function withTasks(...tasks: RunningTask[]) {
 }
 
 function toggle(): HTMLElement {
-  return screen.getByRole("button", { name: /background tasks?$/ });
+  return screen.getByRole("button", {
+    name: /^バックグラウンドタスク \d+ 件$/,
+  });
 }
 
 describe("the background tasks line", () => {
@@ -92,12 +94,14 @@ describe("the background tasks line", () => {
 
   it("says how many and what they are, folded, beside the context readout", () => {
     draw(withTasks(SERVER, RESEARCH));
-    expect(toggle()).toHaveAccessibleName("2 background tasks");
+    expect(toggle()).toHaveAccessibleName("バックグラウンドタスク 2 件");
     expect(toggle()).toHaveAttribute("aria-expanded", "false");
     expect(toggle()).toHaveTextContent(
       "Start the dev server, Research the parser",
     );
-    expect(screen.queryByRole("list", { name: "Background tasks" })).toBeNull();
+    expect(
+      screen.queryByRole("list", { name: "バックグラウンドタスク" }),
+    ).toBeNull();
     expect(toggle().parentElement).toHaveClass("conversation-footer-row");
     expect(toggle().closest(".conversation-footer")?.parentElement).toHaveClass(
       "conversation-composer",
@@ -108,7 +112,7 @@ describe("the background tasks line", () => {
     draw(withTasks(SERVER, RESEARCH));
     fireEvent.click(toggle());
     expect(toggle()).toHaveAttribute("aria-expanded", "true");
-    const list = screen.getByRole("list", { name: "Background tasks" });
+    const list = screen.getByRole("list", { name: "バックグラウンドタスク" });
     const items = within(list).getAllByRole("listitem");
     expect(items.map((item) => item.textContent)).toEqual([
       "Start the dev servershell",
@@ -117,7 +121,7 @@ describe("the background tasks line", () => {
     for (const item of items) {
       const mark = within(item).getByRole("img");
       expect(mark).toHaveClass("conversation-tool-mark");
-      expect(mark).toHaveAccessibleName("Running");
+      expect(mark).toHaveAccessibleName("実行中");
       // The glyph leads the line.
       expect(mark.parentElement!.firstElementChild).toBe(mark);
     }
@@ -131,7 +135,7 @@ describe("the background tasks line", () => {
       }),
     );
     fireEvent.click(toggle());
-    const list = screen.getByRole("list", { name: "Background tasks" });
+    const list = screen.getByRole("list", { name: "バックグラウンドタスク" });
     const footer = list.parentElement!;
     expect(footer).toHaveClass("conversation-footer");
     const row = footer.querySelector(":scope > .conversation-footer-row")!;
@@ -147,14 +151,16 @@ describe("the background tasks line", () => {
     fireEvent.click(toggle());
     const one = applyEvent(both, running(RESEARCH));
     view.redraw(one);
-    expect(toggle()).toHaveAccessibleName("1 background task");
-    const list = screen.getByRole("list", { name: "Background tasks" });
+    expect(toggle()).toHaveAccessibleName("バックグラウンドタスク 1 件");
+    const list = screen.getByRole("list", { name: "バックグラウンドタスク" });
     expect(list).not.toHaveTextContent("Start the dev server");
     view.redraw(applyEvent(one, running()));
     expect(
       document.querySelector(".conversation-background-toggle"),
     ).toBeNull();
-    expect(screen.queryByRole("list", { name: "Background tasks" })).toBeNull();
+    expect(
+      screen.queryByRole("list", { name: "バックグラウンドタスク" }),
+    ).toBeNull();
   });
 
   it("goes to the call that started a task, opened, and has nowhere to go before the CLI names it", () => {
@@ -174,7 +180,7 @@ describe("the background tasks line", () => {
       screen.queryByRole("button", { name: /Research the parser/ }),
     ).toBeNull();
     expect(
-      screen.getByRole("list", { name: "Background tasks" }),
+      screen.getByRole("list", { name: "バックグラウンドタスク" }),
     ).toHaveTextContent("Research the parser");
   });
 });
@@ -191,7 +197,7 @@ describe("a subagent among the background tasks", () => {
   const WORKING = transcriptOf([
     put(
       tool("tool:survey", "Agent: Survey the parsers", {
-        name: "Agent",
+        name: "エージェント",
         status: "succeeded",
         spawns: {
           label: "survey",
@@ -240,15 +246,15 @@ describe("a subagent among the background tasks", () => {
       fireEvent.click(
         screen.getByRole("button", { name: /Survey the parsers/ }),
       );
-      const pane = screen.getByRole("region", { name: "Subagent: survey" });
+      const pane = screen.getByRole("region", {
+        name: "サブエージェント: survey",
+      });
       expect(pane).toHaveAttribute("data-place", "maximized");
       expect(pane).toContainElement(entry("survey-says"));
       expect(
         document.querySelector('[data-view="conversation"]'),
       ).not.toBeVisible();
-      fireEvent.click(
-        screen.getByRole("button", { name: "Back to the conversation" }),
-      );
+      fireEvent.click(screen.getByRole("button", { name: "会話に戻る" }));
       expect(
         document.querySelector('[data-view="conversation"]'),
       ).toBeVisible();
@@ -273,7 +279,7 @@ describe("how long a background task has run", () => {
       draw(withTasks({ ...SERVER, startedAt: started }, RESEARCH));
       fireEvent.click(toggle());
       const items = within(
-        screen.getByRole("list", { name: "Background tasks" }),
+        screen.getByRole("list", { name: "バックグラウンドタスク" }),
       ).getAllByRole("listitem");
       const elapsed = (item: HTMLElement) =>
         item.querySelector(".conversation-background-elapsed");
@@ -300,7 +306,7 @@ describe("stopping a background task", () => {
   };
 
   function item(title: string): HTMLElement {
-    const list = screen.getByRole("list", { name: "Background tasks" });
+    const list = screen.getByRole("list", { name: "バックグラウンドタスク" });
     return within(list)
       .getAllByRole("listitem")
       .find((each) => each.textContent?.includes(title))!;
@@ -311,7 +317,7 @@ describe("stopping a background task", () => {
     fireEvent.click(toggle());
     for (const title of ["Start the dev server", "Research the parser"]) {
       const row = item(title).querySelector(".conversation-background-row")!;
-      const stop = within(item(title)).getByRole("button", { name: "Stop" });
+      const stop = within(item(title)).getByRole("button", { name: "停止" });
       expect(stop).toBeEnabled();
       expect(row.lastElementChild).toBe(stop);
     }
@@ -321,7 +327,7 @@ describe("stopping a background task", () => {
     const { actions } = draw(withTasks(SERVER, TEAMMATE));
     fireEvent.click(toggle());
     const stop = within(item("reviewer")).getByRole("button", {
-      name: "Stop",
+      name: "停止",
     });
     expect(stop).toBeDisabled();
     expect(stop).toHaveAttribute(
@@ -338,32 +344,32 @@ describe("stopping a background task", () => {
     fireEvent.click(toggle());
     fireEvent.click(
       within(item("Start the dev server")).getByRole("button", {
-        name: "Stop",
+        name: "停止",
       }),
     );
     const asking = within(item("Start the dev server")).getByRole("group", {
-      name: "Stop",
+      name: "停止",
     });
     expect(asking).toHaveTextContent(
-      "Stop this background shell? The command it's running will be terminated.",
+      "このバックグラウンドシェルを停止しますか？ 実行中のコマンドは終了します。",
     );
     expect(asking).toHaveClass("conversation-confirm");
     expect(actions.stopTask).not.toHaveBeenCalled();
-    fireEvent.click(within(asking).getByRole("button", { name: "Cancel" }));
+    fireEvent.click(within(asking).getByRole("button", { name: "キャンセル" }));
     expect(
       within(item("Start the dev server")).queryByRole("group"),
     ).toBeNull();
 
     fireEvent.click(
-      within(item("Research the parser")).getByRole("button", { name: "Stop" }),
+      within(item("Research the parser")).getByRole("button", { name: "停止" }),
     );
     const again = within(item("Research the parser")).getByRole("group", {
-      name: "Stop",
+      name: "停止",
     });
     expect(again).toHaveTextContent(
-      "Stop this subagent? Its work so far stays, and it won't resume on its own.",
+      "このサブエージェントを停止しますか？ ここまでの作業は残り、自動では再開しません。",
     );
-    fireEvent.click(within(again).getByRole("button", { name: "Stop" }));
+    fireEvent.click(within(again).getByRole("button", { name: "停止" }));
     expect(actions.stopTask).toHaveBeenCalledWith("a1");
     // The task stays listed until the CLI says it ended.
     expect(item("Research the parser")).toBeDefined();
@@ -374,15 +380,15 @@ describe("stopping a background task", () => {
     const view = draw(withTasks(SERVER, RESEARCH));
     fireEvent.click(toggle());
     fireEvent.click(
-      within(item("Research the parser")).getByRole("button", { name: "Stop" }),
+      within(item("Research the parser")).getByRole("button", { name: "停止" }),
     );
     fireEvent.click(
       within(item("Research the parser"))
-        .getAllByRole("button", { name: "Stop" })
+        .getAllByRole("button", { name: "停止" })
         .at(-1)!,
     );
     view.redraw(applyEvent(withTasks(SERVER, RESEARCH), running(SERVER)));
-    const list = screen.getByRole("list", { name: "Background tasks" });
+    const list = screen.getByRole("list", { name: "バックグラウンドタスク" });
     expect(list).not.toHaveTextContent("Research the parser");
     expect(list).toHaveTextContent("Start the dev server");
   });
@@ -396,13 +402,13 @@ describe("stopping a background task", () => {
     fireEvent.click(toggle());
     fireEvent.click(
       within(item("Start the dev server")).getByRole("button", {
-        name: "Stop",
+        name: "停止",
       }),
     );
     await act(async () => {
       fireEvent.click(
         within(item("Start the dev server"))
-          .getAllByRole("button", { name: "Stop" })
+          .getAllByRole("button", { name: "停止" })
           .at(-1)!,
       );
     });

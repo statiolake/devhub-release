@@ -11,6 +11,7 @@ import {
   type Step,
 } from "./model";
 import { openPage, openPath } from "./open";
+import { windowsOf } from "./layout";
 import { parseSession, serializeSession } from "./persist";
 import { goToWindow, splitWindow } from "./windows";
 
@@ -206,27 +207,37 @@ describe("a list buffer (P2's result list)", () => {
 });
 
 describe("an extension's page buffer (XT6)", () => {
-  it("is opened at the far left once, and kept across a restart with its extension and title", () => {
+  it("is opened right of the current window once, the keys staying there, and kept across a restart with its extension and title", () => {
     let s = must(openPath(emptySession("/work").session, { path: "a" }));
-    s = must(openPage(s, { extension: "me/pager", title: "Pager" }));
-    const page = bufferOf(s, currentWindow(s).buffer);
+    s = must(splitWindow(s, { side: "right" }));
+    // From the left window of two: beside it, between the two.
+    s = must(goToWindow(s, 1));
+    const from = currentWindow(s).id;
+    const step = openPage(s, { extension: "me/pager", title: "Pager" });
+    s = must(step);
+    expect(currentWindow(s).id).toBe(from);
+    const tab = s.tabPages[s.currentTab]!;
+    const windows = windowsOf(tab.layout);
+    expect(windows).toHaveLength(3);
+    expect(windows[0]).toBe(from);
+    const shownIn = windows[1]!;
+    const page = bufferOf(s, s.windows.get(shownIn)!.buffer);
     expect(page.kind).toBe("page");
     expect(page.readOnly).toBe(true);
     expect(bufferName(s, page)).toBe("Pager");
-    const layout = s.tabPages[s.currentTab]!.layout;
-    expect(layout.kind === "row" && layout.children[0]!.node).toEqual({
-      kind: "window",
-      window: currentWindow(s).id,
+    expect(step.effects).toContainEqual({
+      type: "loadBuffer",
+      buffer: page.number,
     });
-    // Again: the same buffer, its window gone to, no other split.
+    // Again, from any window: the window showing it is used, no other
+    // split, the keys where they were.
+    const elsewhere = must(goToWindow(s, windows[2]!));
     const again = must(
-      openPage(must(goToWindow(s, 1)), {
-        extension: "me/pager",
-        title: "Pager",
-      }),
+      openPage(elsewhere, { extension: "me/pager", title: "Pager" }),
     );
     expect(again.windows.size).toBe(s.windows.size);
-    expect(currentWindow(again).buffer).toBe(page.number);
+    expect(currentWindow(again).id).toBe(windows[2]);
+    expect(again.windows.get(shownIn)!.buffer).toBe(page.number);
 
     const r = parseSession(serializeSession(s), "/work").session;
     expect(bufferOf(r, page.number)).toMatchObject({

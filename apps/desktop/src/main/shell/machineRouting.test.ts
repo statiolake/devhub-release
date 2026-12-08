@@ -725,7 +725,7 @@ describe("a launch the Agent port refuses", () => {
 			kind: "failed",
 			code: "tmux_session_conflict",
 			detail:
-				"The machine could not do what DevHub asked. terminal runtime conflict",
+				"マシンが DevHub の要求を実行できませんでした。terminal runtime conflict",
 		});
 	});
 });

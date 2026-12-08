@@ -58,13 +58,13 @@ export const DevhubLinksProvider = Links.Provider;
 export const useDevhubLinks: () => DevhubLinks | undefined = Links.useValue;
 
 const KIND_LABEL: Record<ResolvedLink["kind"], string> = {
-  agent: "Agent",
-  workspace: "Workspace",
-  file: "File",
-  task: "Task",
-  escalation: "Escalation",
+  agent: "エージェント",
+  workspace: "ワークスペース",
+  file: "ファイル",
+  task: "タスク",
+  escalation: "エスカレーション",
   orchestrator: "Orchestrator",
-  session: "Session",
+  session: "セッション",
 };
 
 function Glyph({ kind }: { readonly kind: ResolvedLink["kind"] }) {
@@ -148,7 +148,7 @@ function Missing({
   return (
     <span className="devhub-link is-missing" data-href={href}>
       <span className="devhub-link-text">{children ?? href}</span>
-      <span className="devhub-link-missing">Not found</span>
+      <span className="devhub-link-missing">見つかりません</span>
     </span>
   );
 }

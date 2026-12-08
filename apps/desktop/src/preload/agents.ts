@@ -79,6 +79,13 @@ const api: AgentsBridge = {
 		ipcRenderer.invoke(CHANNELS.routeOrchestratorFork, key) as Promise<void>,
 	dropOrchestratorFork: (key: string) =>
 		ipcRenderer.invoke(CHANNELS.dropOrchestratorFork, key) as Promise<void>,
+	moveOrchestratorTask: (task: number, anchor: number, before: boolean) =>
+		ipcRenderer.invoke(
+			CHANNELS.moveOrchestratorTask,
+			task,
+			anchor,
+			before,
+		) as Promise<void>,
 	setOrchestratorTaskPinned: (task: number, pinned: boolean) =>
 		ipcRenderer.invoke(
 			CHANNELS.setOrchestratorTaskPinned,

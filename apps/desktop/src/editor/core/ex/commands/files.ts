@@ -86,14 +86,14 @@ function fileFor(ctx: ExContext, arg: string): NamedFile | undefined {
   }
   const text = expanded.text;
   if (text === "") {
-    ctx.error("E32: No file name");
+    ctx.error("E32: ファイル名がありません");
     return undefined;
   }
   if (!text.startsWith(CONTAINER_PREFIX))
     return { path: normalisePath(env.root, text) };
   const inside = text.slice(CONTAINER_PREFIX.length);
   if (!inside.startsWith("/")) {
-    ctx.error(`E: a container file is named by its absolute path: ${text}`);
+    ctx.error(`E: コンテナ内のファイルは絶対パスで指定します: ${text}`);
     return undefined;
   }
   return { path: normalisePath("/", inside), on: "toolchain" };
@@ -107,7 +107,9 @@ function pathFor(
 ): string | undefined {
   const file = fileFor(ctx, arg);
   if (file?.on === "toolchain") {
-    ctx.error(`E: ${command} takes a file on the machine, not ${arg.trim()}`);
+    ctx.error(
+      `E: ${command} はマシン上のファイルを受け付けます。${arg.trim()} ではありません`,
+    );
     return undefined;
   }
   return file?.path;
@@ -123,7 +125,7 @@ function isFileOf(entry: BufferEntry, file: NamedFile): boolean {
 /** A `++opt` word a file argument may not start with here. */
 function badArgument(ctx: ExContext, arg: string): boolean {
   if (arg.startsWith("++")) {
-    ctx.error(`E474: Invalid argument: ${arg.split(/\s/u)[0]} (UTF-8 only)`);
+    ctx.error(`E474: 無効な引数です: ${arg.split(/\s/u)[0]} (UTF-8 のみ)`);
     return true;
   }
   return false;
@@ -162,7 +164,7 @@ function write(ctx: ExContext, command: ExCommand): void {
   let toOwn: boolean;
   if (typed === "") {
     if (own === undefined) {
-      ctx.error("E32: No file name");
+      ctx.error("E32: ファイル名がありません");
       return;
     }
     path = own;
@@ -172,7 +174,9 @@ function write(ctx: ExContext, command: ExCommand): void {
     if (file === undefined) return;
     toOwn = isFileOf(entry, file);
     if (file.on === "toolchain" && !toOwn) {
-      ctx.error(`E: :w takes a file on the machine, not ${typed}`);
+      ctx.error(
+        `E: :w はマシン上のファイルを受け付けます。${typed} ではありません`,
+      );
       return;
     }
     path = file.path;
@@ -183,15 +187,17 @@ function write(ctx: ExContext, command: ExCommand): void {
     spans !== undefined &&
     !(spans.length === 1 && spans[0].start <= 1 && spans[0].end >= last);
   if (toOwn && container && (partial || append)) {
-    ctx.error("E: a container file is written whole, by :w");
+    ctx.error("E: コンテナ内のファイルは :w で全体を書き込みます");
     return;
   }
   if (toOwn && partial && !append && !command.bang) {
-    ctx.error("E140: Use ! to write partial buffer");
+    ctx.error("E140: バッファの一部を書込むには ! を使用してください");
     return;
   }
   if (toOwn && entry.readOnly === true && !command.bang) {
-    ctx.error("E45: 'readonly' option is set (add ! to override)");
+    ctx.error(
+      "E45: 'readonly' オプションが設定されています (! を追加で上書き)",
+    );
     return;
   }
   if (toOwn && !append && !partial) {
@@ -263,9 +269,10 @@ export const writeAll = defineEx({
     for (const entry of state.buffers.values()) {
       if (!entry.modified) continue;
       if (entry.kind !== "file" || entry.path === undefined) {
-        error ??= `E141: No file name for buffer ${String(entry.number)}`;
+        error ??= `E141: バッファ ${String(entry.number)} には名前がありません`;
       } else if (entry.readOnly === true && !command.bang) {
-        error ??= "E45: 'readonly' option is set (add ! to override)";
+        error ??=
+          "E45: 'readonly' オプションが設定されています (! を追加で上書き)";
       } else {
         effects.push({
           type: "writeBuffer",
@@ -295,7 +302,7 @@ export const saveAs = defineEx({
     if (path === undefined) return;
     const other = bufferForPath(state, path);
     if (other !== undefined && other !== ctx.buffer.id) {
-      ctx.error("E139: File is loaded in another buffer");
+      ctx.error("E139: 同じ名前のファイルが他のバッファで読込まれています");
       return;
     }
     ctx.session.apply(
@@ -343,12 +350,12 @@ export const read = defineEx({
       const here = bufferOf(state, ctx.buffer.id);
       path = here.path;
       if (path === undefined) {
-        ctx.error("E32: No file name");
+        ctx.error("E32: ファイル名がありません");
         return;
       }
       if (here.on === "toolchain") {
         ctx.error(
-          `E: :r takes a file on the machine, not ${bufferName(state, here)}`,
+          `E: :r はマシン上のファイルを受け付けます。${bufferName(state, here)} ではありません`,
         );
         return;
       }
@@ -367,11 +374,11 @@ export const read = defineEx({
 function reedit(ctx: ExContext, command: ExCommand, state: Session): void {
   const entry = bufferOf(state, ctx.buffer.id);
   if (entry.kind !== "file" || entry.path === undefined) {
-    ctx.error("E32: No file name");
+    ctx.error("E32: ファイル名がありません");
     return;
   }
   if (entry.modified && !command.bang) {
-    ctx.error("E37: No write since last change (add ! to override)");
+    ctx.error("E37: 最後の変更が保存されていません (! を追加で変更を破棄)");
     return;
   }
   ctx.session.apply(

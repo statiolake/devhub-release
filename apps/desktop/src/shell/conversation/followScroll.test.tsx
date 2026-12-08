@@ -137,7 +137,7 @@ const third = [...second, put(assistant("a2", "reply again"))];
 
 /** The way back down, whichever label it has; null when it is not offered. */
 function wayDown(): HTMLElement | null {
-  return screen.queryByRole("button", { name: /^(New output|Latest)$/ });
+  return screen.queryByRole("button", { name: /^(新しい出力|最新)$/ });
 }
 
 describe("following the end", () => {
@@ -209,14 +209,14 @@ describe("following the end", () => {
     const { redraw } = draw(transcriptOf(first));
     const box = geometry(scroller());
     box.wheelTo(box.top - 40);
-    expect(wayDown()).toHaveAccessibleName("Latest");
+    expect(wayDown()).toHaveAccessibleName("最新");
     expect(scroller()).not.toHaveAttribute("data-following");
     later();
     // Away from the end, nothing moves it: not output, not a shrink.
     box.grow(300);
     redraw(transcriptOf(second));
     expect(box.top).toBe(box.bottom() - 340);
-    expect(wayDown()).toHaveAccessibleName("New output");
+    expect(wayDown()).toHaveAccessibleName("新しい出力");
     // A scroll down that is theirs is held where they put it.
     box.wheelTo(box.top + 10);
     expect(box.top).toBe(box.bottom() - 330);
@@ -235,14 +235,16 @@ describe("following the end", () => {
   it("leaves the end for a key that scrolls, but not for one typed in a field", () => {
     draw(transcriptOf(first));
     const box = geometry(scroller());
-    const field = screen.getByRole("textbox", { name: "Message to the Agent" });
+    const field = screen.getByRole("textbox", {
+      name: "エージェントへのメッセージ",
+    });
     fireEvent.keyDown(field, { key: "ArrowUp" });
     box.moved(box.top - 100);
     expect(wayDown()).toBeNull();
     later();
     fireEvent.keyDown(document.body, { key: "PageUp" });
     box.moved(box.top - 100);
-    expect(wayDown()).toHaveAccessibleName("Latest");
+    expect(wayDown()).toHaveAccessibleName("最新");
   });
 
   it("leaves the end for a drag of the scrollbar, not for a press on the words", () => {
@@ -259,7 +261,7 @@ describe("following the end", () => {
     // The scrollbar is the scroller's own box.
     fireEvent.pointerDown(scroller());
     box.moved(box.top - 200);
-    expect(wayDown()).toHaveAccessibleName("Latest");
+    expect(wayDown()).toHaveAccessibleName("最新");
     fireEvent.pointerUp(window);
   });
 
@@ -268,16 +270,18 @@ describe("following the end", () => {
     const box = geometry(scroller());
     markScrollIntent(scroller());
     box.moved(300);
-    expect(wayDown()).toHaveAccessibleName("Latest");
+    expect(wayDown()).toHaveAccessibleName("最新");
   });
 
   it("goes back to the end and follows when the person sends a message", () => {
     const { redraw, actions } = draw(transcriptOf(first));
     const box = geometry(scroller());
     box.wheelTo(120);
-    expect(wayDown()).toHaveAccessibleName("Latest");
+    expect(wayDown()).toHaveAccessibleName("最新");
     later();
-    const field = screen.getByRole("textbox", { name: "Message to the Agent" });
+    const field = screen.getByRole("textbox", {
+      name: "エージェントへのメッセージ",
+    });
     fireEvent.change(field, { target: { value: "and now?" } });
     fireEvent.keyDown(field, { key: "Enter", metaKey: true });
     expect(actions.send).toHaveBeenCalled();
@@ -295,7 +299,7 @@ describe("following the end", () => {
     later();
     box.grow(300);
     redraw(transcriptOf(second));
-    expect(wayDown()).toHaveAccessibleName("New output");
+    expect(wayDown()).toHaveAccessibleName("新しい出力");
     fireEvent.click(wayDown()!);
     expect(box.top).toBe(box.bottom());
     expect(wayDown()).toBeNull();
@@ -311,7 +315,7 @@ describe("following the end", () => {
     later();
     box.grow(300);
     redraw(transcriptOf(second));
-    expect(wayDown()).toHaveAccessibleName("New output");
+    expect(wayDown()).toHaveAccessibleName("新しい出力");
     box.wheelTo(box.bottom());
     expect(wayDown()).toBeNull();
     later();
@@ -320,7 +324,7 @@ describe("following the end", () => {
     expect(box.top).toBe(box.bottom());
     // Scrolled away again with nothing new since: the plain label.
     box.wheelTo(0);
-    expect(wayDown()).toHaveAccessibleName("Latest");
+    expect(wayDown()).toHaveAccessibleName("最新");
   });
 
   it("ignores a parked surface's scrolls, and does not follow while parked", () => {
@@ -334,6 +338,6 @@ describe("following the end", () => {
     expect(box.top).toBe(120);
     redraw(transcriptOf(second), false);
     expect(box.top).toBe(120);
-    expect(wayDown()).toHaveAccessibleName("New output");
+    expect(wayDown()).toHaveAccessibleName("新しい出力");
   });
 });

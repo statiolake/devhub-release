@@ -1010,7 +1010,9 @@ export class GridPainter {
     ctx.font = fontOf(this.font);
     ctx.textBaseline = "alphabetic";
     ctx.letterSpacing = "0px";
-    for (const c of layout.chars) this.ink(ctx, c.ch, c.col * cw, baseline);
+    for (const c of layout.chars) {
+      this.paintCellText(ctx, c.ch, c.col * cw, baseline, c.cells);
+    }
     ctx.strokeStyle = cssColor(fg);
     ctx.lineWidth = 1;
     const uy = baseline + 2.5;
@@ -1237,6 +1239,21 @@ export class GridPainter {
     ctx.lineCap = "butt";
   }
 
+  /** Place wide text by its advance, preserving the font's side bearings. */
+  private paintCellText(
+    ctx: CanvasRenderingContext2D,
+    text: string,
+    x: number,
+    baseline: number,
+    cells: number,
+  ): void {
+    if (cells === 2) {
+      const spare = cells * this.metrics.width - ctx.measureText(text).width;
+      x += Math.max(0, spare / 2);
+    }
+    this.ink(ctx, text, x, baseline);
+  }
+
   /** A run's text, glyphs and lines, over the grounds. */
   private paintRun(
     ctx: CanvasRenderingContext2D,
@@ -1277,7 +1294,7 @@ export class GridPainter {
     for (let col = start; col < end; col += 1) {
       const c = chars[base + col] ?? " ";
       if (c === "") continue;
-      const wide = chars[base + col + 1] === "";
+      const wide = col + 1 < rowWidth && chars[base + col + 1] === "";
       const kind = glyphKind(c);
       const simple =
         kind === undefined &&
@@ -1322,7 +1339,7 @@ export class GridPainter {
           });
         } else if (c.trim().length > 0) {
           ctx.letterSpacing = "0px";
-          this.ink(ctx, c, col * cw, y + baseline);
+          this.paintCellText(ctx, c, col * cw, y + baseline, cells);
           ctx.letterSpacing = `${String(cw - this.metrics.advance)}px`;
         }
         textStart = col + 1;

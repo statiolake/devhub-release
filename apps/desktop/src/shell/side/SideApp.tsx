@@ -63,9 +63,9 @@ import { SidePage, useBadge, useSidePages } from "./SidePages";
 import { displayKeys } from "../../model/keyNotation";
 
 const TABS = [
-  { tab: "terminal", label: "Terminal" },
-  { tab: "browser", label: "Browser" },
-  { tab: "editor", label: "Editor" },
+  { tab: "terminal", label: "ターミナル" },
+  { tab: "browser", label: "ブラウザ" },
+  { tab: "editor", label: "エディタ" },
 ] as const;
 
 export function SideApp() {
@@ -86,7 +86,7 @@ export function SideApp() {
       off();
     };
   }, []);
-  useSidePages(side?.pages ?? []);
+  useSidePages(side?.pages ?? [], side?.tab);
   if (side === undefined) return null;
   return <SideArea side={side} act={act} />;
 }
@@ -155,14 +155,14 @@ export function SideArea({
       !side.pages.some((page) => page.tab === side.tab) ? (
         <div className="side-empty">
           <p>
-            {side.tab.slice("page:".length)} is not installed and enabled any
-            more, so its page cannot be shown.
+            {side.tab.slice("page:".length)}
+            はインストールされていないか無効になったため、ページを表示できません。
           </p>
         </div>
       ) : null}
       {side.tab === "terminal" && !side.terminal ? (
         <div className="side-empty">
-          <p>The workspace&apos;s terminal is starting…</p>
+          <p>ワークスペースのターミナルを起動中…</p>
         </div>
       ) : null}
     </div>
@@ -227,7 +227,7 @@ function Strip({
       <div
         className="side-tabs"
         role="tablist"
-        aria-label="Right area"
+        aria-label="右エリア"
         onKeyDown={onKey}
       >
         {TABS.map((one, index) => (
@@ -243,8 +243,8 @@ function Strip({
             tabIndex={side.tab === one.tab ? 0 : -1}
             title={
               one.tab === "browser"
-                ? displayKeys("Browser (Cmd+Q Cmd+V)")
-                : displayKeys("Terminal (Cmd+Q Cmd+J)")
+                ? displayKeys("ブラウザ (Cmd+Q Cmd+V)")
+                : displayKeys("ターミナル (Cmd+Q Cmd+J)")
             }
             onClick={() => act({ kind: "show-tab", tab: one.tab })}
           >
@@ -256,8 +256,8 @@ function Strip({
                 data-state={state}
                 aria-label={
                   state === "asked"
-                    ? "an agent is waiting for you"
-                    : "an agent is driving"
+                    ? "エージェントがあなたを待っている"
+                    : "エージェントが操作中"
                 }
               />
             ) : null}
@@ -276,9 +276,27 @@ function Strip({
             tabIndex={side.tab === page.tab ? 0 : -1}
             title={page.title}
             onClick={() => act({ kind: "show-tab", tab: page.tab })}
+            onAuxClick={(event) => {
+              if (page.closable && event.button === 1)
+                act({ kind: "close-page", repository: page.repository });
+            }}
           >
             {page.title}
             <PageTabBadge page={page} />
+            {page.closable ? (
+              <span
+                className="side-tab-close"
+                role="button"
+                aria-label={`${page.title} を閉じる`}
+                title={`${page.title} を閉じる (close_page:${page.repository})`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  act({ kind: "close-page", repository: page.repository });
+                }}
+              >
+                <Cross />
+              </span>
+            ) : null}
           </button>
         ))}
       </div>
@@ -365,7 +383,7 @@ function BrowserTabs({
       ref={row}
       className="browser-tabs"
       role="tablist"
-      aria-label="Browser tabs"
+      aria-label="ブラウザのタブ"
       data-reordering={drag === undefined ? undefined : ""}
       onKeyDown={onKey}
       onDragOver={(event) => {
@@ -427,12 +445,12 @@ function BrowserTabs({
 export const NEW_TAB_MENU = [
   {
     id: "full-session",
-    label: "New Full Session Tab",
+    label: "新しい Full Session タブ",
     action: { kind: "new-tab", incognito: false, container: 0 },
   },
   {
     id: "incognito",
-    label: "New Incognito Tab",
+    label: "新しいシークレットタブ",
     accelerator: "CommandOrControl+Shift+N",
     action: { kind: "new-tab", incognito: true },
   },
@@ -475,8 +493,8 @@ function NewTabSplit({ act }: { readonly act: (action: SideAction) => void }) {
       <button
         type="button"
         className="browser-new"
-        aria-label="New tab"
-        title={displayKeys("New tab (Cmd+T)")}
+        aria-label="新しいタブ"
+        title={displayKeys("新しいタブ (Cmd+T)")}
         onClick={() => act({ kind: "new-tab", incognito: false })}
       >
         <Plus />
@@ -484,9 +502,9 @@ function NewTabSplit({ act }: { readonly act: (action: SideAction) => void }) {
       <button
         type="button"
         className="browser-new browser-new-more"
-        aria-label="More new tab options"
+        aria-label="ほかの新しいタブ"
         title={displayKeys(
-          "New Full Session Tab, New Incognito Tab (Cmd+Shift+N)",
+          "新しい Full Session タブ、新しいシークレットタブ (Cmd+Shift+N)",
         )}
         aria-haspopup="menu"
         onClick={(event) => open(event.currentTarget)}
@@ -505,8 +523,8 @@ function NewTabSplit({ act }: { readonly act: (action: SideAction) => void }) {
 /** What a tab's problem is, in a few words: on its tooltip and over the page's place. */
 function problemWords(problem: BrowserPageProblemWire): string {
   return problem.kind === "crashed"
-    ? `the page crashed (${problem.reason})`
-    : `could not open the page: ${problem.error}`;
+    ? `ページがクラッシュ（${problem.reason}）`
+    : `ページを開けない: ${problem.error}`;
 }
 
 function BrowserTab({
@@ -532,7 +550,7 @@ function BrowserTab({
   readonly onDragOver: (event: React.DragEvent<HTMLDivElement>) => void;
   readonly onDragEnd: () => void;
 }) {
-  const title = tab.title.length > 0 ? tab.title : tab.url || "New tab";
+  const title = tab.title.length > 0 ? tab.title : tab.url || "新しいタブ";
   return (
     <div
       className="browser-tab"
@@ -546,7 +564,7 @@ function BrowserTab({
       data-drop-after={dropAfter ? "" : undefined}
       draggable
       tabIndex={active ? 0 : -1}
-      title={`${String(index)} · ${title}${tab.incognito ? ` (secret container ${String(tab.container)})` : ""}${tab.problem === undefined ? "" : ` — ${problemWords(tab.problem)}`}${tab.actor === undefined ? "" : ` — ${tab.actor} is acting on it`} (Alt+← / Alt+→ moves it)`}
+      title={`${String(index)} · ${title}${tab.incognito ? `（Secret container ${String(tab.container)}）` : ""}${tab.problem === undefined ? "" : ` — ${problemWords(tab.problem)}`}${tab.actor === undefined ? "" : ` — ${tab.actor} が操作中`}（Alt+← / Alt+→ で移動）`}
       onClick={() => act({ kind: "select-tab", id: tab.id })}
       onAuxClick={(event) => {
         if (event.button === 1) act({ kind: "close-tab", id: tab.id });
@@ -577,8 +595,8 @@ function BrowserTab({
       <button
         type="button"
         className="browser-tab-close"
-        aria-label={`Close ${title}`}
-        title={displayKeys("Close tab (Cmd+W)")}
+        aria-label={`${title} を閉じる`}
+        title={displayKeys("タブを閉じる (Cmd+W)")}
         tabIndex={-1}
         onClick={(event) => {
           event.stopPropagation();
@@ -639,26 +657,26 @@ function Toolbar({
       }}
     >
       <IconButton
-        label={displayKeys("Back (Cmd+[)")}
+        label={displayKeys("戻る (Cmd+[)")}
         disabled={!browser.canGoBack}
         onClick={() => act({ kind: "back" })}
       >
         <Chevron back />
       </IconButton>
       <IconButton
-        label={displayKeys("Forward (Cmd+])")}
+        label={displayKeys("進む (Cmd+])")}
         disabled={!browser.canGoForward}
         onClick={() => act({ kind: "forward" })}
       >
         <Chevron />
       </IconButton>
       {browser.loading ? (
-        <IconButton label="Stop (Esc)" onClick={() => act({ kind: "stop" })}>
+        <IconButton label="中止 (Esc)" onClick={() => act({ kind: "stop" })}>
           <Cross />
         </IconButton>
       ) : (
         <IconButton
-          label={displayKeys("Reload (Cmd+R)")}
+          label={displayKeys("再読み込み (Cmd+R)")}
           onClick={() => act({ kind: "reload" })}
         >
           <Reload />
@@ -671,13 +689,13 @@ function Toolbar({
         {active?.incognito ? (
           <span
             className="browser-incognito"
-            title="Secret container: nothing of this tab is kept"
+            title="Secret container: このタブの内容は何も残らない"
           >
             <Mask />
-            Secret {active.container}
+            シークレット {active.container}
           </span>
         ) : null}
-        <span className="visually-hidden">Address (Cmd+L)</span>
+        <span className="visually-hidden">アドレス (Cmd+L)</span>
         <input
           ref={address}
           value={draft ?? browser.url}
@@ -696,8 +714,8 @@ function Toolbar({
       <IconButton
         label={
           browser.comments?.picking === true
-            ? displayKeys("Stop picking (Esc)")
-            : displayKeys("Comment on an element (Cmd+Shift+C)")
+            ? displayKeys("選択をやめる (Esc)")
+            : displayKeys("要素にコメント (Cmd+Shift+C)")
         }
         pressed={browser.comments?.picking === true}
         disabled={!/^https?:\/\//iu.test(browser.url)}
@@ -734,17 +752,17 @@ function Driving({
       <>
         <span className="browser-who" title={browser.lastAction}>
           <span className="browser-who-dot" />
-          {browser.actor ?? "An agent"} is driving
+          {browser.actor ?? "エージェント"} が操作中
         </span>
         <button
           type="button"
           className="browser-action"
           data-tone="accent"
-          title={`${browser.actor ?? "An agent"} is driving${browser.lastAction === undefined ? "" : `: ${browser.lastAction}`}. Take over (Cmd+Q Cmd+T)`}
+          title={`${browser.actor ?? "エージェント"} が操作中${browser.lastAction === undefined ? "" : `: ${browser.lastAction}`}。引き継ぐ (Cmd+Q Cmd+T)`}
           onClick={() => act({ kind: "take-over" })}
         >
           <Hand />
-          Take over <kbd>{displayKeys("⌘Q ⌘T")}</kbd>
+          引き継ぐ <kbd>{displayKeys("⌘Q ⌘T")}</kbd>
         </button>
       </>
     );
@@ -754,17 +772,17 @@ function Driving({
       <>
         <span className="browser-who">
           <span className="browser-who-dot" />
-          {state === "asked" ? "Waiting for you" : "You have it"}
+          {state === "asked" ? "あなたの操作待ち" : "あなたが操作中"}
         </span>
         <button
           type="button"
           className="browser-action"
           data-tone="waiting"
-          title={`${state === "asked" ? "Waiting for you" : "You have it"}. Hand back (${displayKeys("⌘Q ⌘T")})`}
+          title={`${state === "asked" ? "あなたの操作待ち" : "あなたが操作中"}。返す (${displayKeys("⌘Q ⌘T")})`}
           onClick={() => act({ kind: "hand-back" })}
         >
           <Give />
-          Hand back <kbd>{displayKeys("⌘Q ⌘T")}</kbd>
+          返す <kbd>{displayKeys("⌘Q ⌘T")}</kbd>
         </button>
       </>
     );
@@ -787,12 +805,12 @@ function BrowserModeSelect({
   return (
     <label
       className="browser-mode-label"
-      title="What Agents may do with this browser. You can always open any container yourself. Full Access: Agents may use every tab, the full session (your kept sign-ins) too. Secret Containers Only: Agents get secret containers and cannot see or touch the full session. OFF: Agents are stopped at once; every tab stays as it is."
+      title="Full Access: Full Session（保持しているサインイン）を含むすべてのタブを使える。Secret Containers Only: Secret container だけを使える。OFF: エージェントをすぐ止める（タブは残る）。"
     >
-      Agents
+      エージェント
       <select
         className="browser-mode"
-        aria-label="Agents' access to the browser"
+        aria-label="エージェントのブラウザへのアクセス"
         value={browser.mode}
         onChange={(event) => {
           const next = BROWSER_MODES.find(
@@ -827,10 +845,10 @@ function Notes({
       {browser.ask === undefined ? null : (
         <div className="browser-note" data-tone="waiting" role="alert">
           <div className="browser-note-text">
-            <b>{browser.actor ?? "The agent"} asks:</b> {browser.ask}
+            <b>{browser.actor ?? "エージェント"} からの依頼:</b> {browser.ask}
             <small>
-              The page is yours: {browser.actor ?? "the agent"} waits and does
-              nothing in this browser until you hand it back.
+              ページはあなたが操作中: 返すまで {browser.actor ?? "エージェント"}{" "}
+              は待機し、このブラウザでは何もしません。
             </small>
           </div>
           {words === undefined ? (
@@ -839,7 +857,7 @@ function Notes({
               className="browser-action"
               onClick={() => setWords("")}
             >
-              Can&apos;t do it…
+              できない…
             </button>
           ) : (
             <form
@@ -852,12 +870,12 @@ function Notes({
             >
               <input
                 autoFocus
-                placeholder="Why not, for the agent"
+                placeholder="できない理由（エージェントに伝える）"
                 value={words}
                 onChange={(event) => setWords(event.target.value)}
               />
               <button type="submit" className="browser-action">
-                Tell it
+                伝える
               </button>
             </form>
           )}
@@ -868,11 +886,12 @@ function Notes({
           <div className="browser-note-text">
             {prompt.kind === "permission" ? (
               <>
-                <b>{prompt.origin}</b> wants to use your {prompt.permission}.
+                <b>{prompt.origin}</b> が {prompt.permission}{" "}
+                の使用を求めています。
               </>
             ) : (
               <>
-                Open <b>{prompt.url}</b> outside DevHub?
+                <b>{prompt.url}</b> を DevHub の外で開きますか？
               </>
             )}
           </div>
@@ -888,7 +907,7 @@ function Notes({
               })
             }
           >
-            {prompt.kind === "permission" ? "Block" : "Cancel"}
+            {prompt.kind === "permission" ? "ブロック" : "キャンセル"}
           </button>
           {prompt.kind === "permission" ? (
             <button
@@ -903,7 +922,7 @@ function Notes({
                 })
               }
             >
-              Allow on this site
+              このサイトで許可
             </button>
           ) : null}
           <button
@@ -919,7 +938,7 @@ function Notes({
               })
             }
           >
-            {prompt.kind === "permission" ? "Allow once" : "Open"}
+            {prompt.kind === "permission" ? "今回だけ許可" : "開く"}
           </button>
         </div>
       )}
@@ -929,7 +948,7 @@ function Notes({
         .map((one) => (
           <div key={one.id} className="browser-note">
             <div className="browser-note-text">
-              Downloading <b>{one.name}</b>
+              <b>{one.name}</b> をダウンロード中
               {one.total > 0
                 ? ` — ${String(Math.round((one.received / one.total) * 100))}%`
                 : "…"}
@@ -992,7 +1011,7 @@ export function Comments({
   return (
     <section
       className="browser-comments"
-      aria-label="Comments on the page"
+      aria-label="ページへのコメント"
       onKeyDown={(event) => {
         if (event.key === "Escape" && comments.picking) {
           event.preventDefault();
@@ -1008,24 +1027,25 @@ export function Comments({
           <Pick />
           {comments.for === undefined ? (
             <span>
-              Click an element on the page to comment on it, and more to comment
-              on several.
+              ページの要素をクリックしてコメント。続けてクリックすると複数にコメントできます。
             </span>
           ) : (
             <span>
-              Click an element on the page for {comments.for}: it gets that
-              element, to comment on there.
+              {comments.for} に渡す要素をページでクリック:
+              その要素が渡り、そこでコメントします。
             </span>
           )}
           <button
             type="button"
             className="browser-action"
             title={
-              comments.for === undefined ? "Stop picking (Esc)" : "Cancel (Esc)"
+              comments.for === undefined
+                ? "選択をやめる (Esc)"
+                : "キャンセル (Esc)"
             }
             onClick={() => act({ kind: "comment-pick", on: false })}
           >
-            {comments.for === undefined ? "Done" : "Cancel"} <kbd>Esc</kbd>
+            {comments.for === undefined ? "完了" : "キャンセル"} <kbd>Esc</kbd>
           </button>
         </div>
       ) : null}
@@ -1064,18 +1084,18 @@ export function Comments({
                         className="browser-comment-where"
                         data-where="detached"
                       >
-                        Not on the page now
+                        現在はページ上にない
                       </span>
                     ) : item.where === "elsewhere" ? (
                       <span className="browser-comment-where">
-                        On {item.title === "" ? item.url : item.title}
+                        場所: {item.title === "" ? item.url : item.title}
                       </span>
                     ) : null}
                   </div>
                   <textarea
                     rows={2}
-                    aria-label={`Comment ${String(item.n)}`}
-                    placeholder="What should change here?"
+                    aria-label={`コメント ${String(item.n)}`}
+                    placeholder="ここをどう変える？"
                     value={words(item.id, item.comment)}
                     onChange={(event) => {
                       const text = event.target.value;
@@ -1101,8 +1121,8 @@ export function Comments({
                 <button
                   type="button"
                   className="browser-tab-close browser-comment-remove"
-                  aria-label={`Remove comment ${String(item.n)}`}
-                  title="Remove this comment"
+                  aria-label={`コメント ${String(item.n)} を削除`}
+                  title="このコメントを削除"
                   onClick={() => act({ kind: "comment-remove", id: item.id })}
                 >
                   <Cross />
@@ -1113,19 +1133,19 @@ export function Comments({
           <div className="browser-comments-actions">
             <span className="browser-comments-to">
               {comments.to === undefined
-                ? "No Agent in this workspace to send to"
-                : `${String(items.length)} to ${comments.to}`}
+                ? "このワークスペースには送信先のエージェントがいません"
+                : `${String(items.length)} 件を ${comments.to} へ`}
             </span>
             <button
               type="button"
               className="browser-action"
               data-tone="accent"
               disabled={comments.to === undefined}
-              title={displayKeys("Send to the Agent (Cmd+Return)")}
+              title={displayKeys("エージェントに送信 (Cmd+Return)")}
               onClick={send}
             >
               <Give />
-              Send to {comments.to ?? "Agent"}
+              {comments.to ?? "エージェント"} に送信
             </button>
           </div>
         </>
@@ -1138,7 +1158,7 @@ export function Comments({
 function Empty({ act }: { readonly act: (action: SideAction) => void }) {
   return (
     <div className="side-empty">
-      <p>No tabs open in this workspace&apos;s browser.</p>
+      <p>このワークスペースのブラウザに開いているタブはありません。</p>
       <div className="side-empty-actions">
         <button
           type="button"
@@ -1147,7 +1167,7 @@ function Empty({ act }: { readonly act: (action: SideAction) => void }) {
           onClick={() => act({ kind: "new-tab", incognito: false })}
         >
           <Plus />
-          New tab
+          新しいタブ
         </button>
         <button
           type="button"
@@ -1155,7 +1175,7 @@ function Empty({ act }: { readonly act: (action: SideAction) => void }) {
           onClick={() => act({ kind: "new-tab", incognito: true })}
         >
           <Mask />
-          New secret container
+          新しい Secret container
         </button>
       </div>
     </div>
@@ -1179,15 +1199,17 @@ function PageProblem({
     <div className="side-empty browser-problem" role="alert">
       {problem.kind === "crashed" ? (
         <>
-          <p className="browser-problem-title">This page crashed</p>
+          <p className="browser-problem-title">
+            このページはクラッシュしました
+          </p>
           <p>
-            Its renderer went ({problem.reason}), and nothing of the page is
-            left to show. Reloading starts it again.
+            レンダラーが終了し（{problem.reason}
+            ）、表示できるものが残っていません。再読み込みすると再び開始します。
           </p>
         </>
       ) : (
         <>
-          <p className="browser-problem-title">This page could not be opened</p>
+          <p className="browser-problem-title">このページを開けませんでした</p>
           <p className="browser-problem-url">{problem.url}</p>
           <p>
             <code>{problem.error}</code> ({problem.code})
@@ -1205,7 +1227,7 @@ function PageProblem({
           onClick={() => act({ kind: "reload" })}
         >
           <Reload />
-          Reload
+          再読み込み
         </button>
       </div>
     </div>

@@ -65,7 +65,7 @@ export function HeaderName({ language }: { readonly language: ReactNode }) {
     <button
       type="button"
       className="conversation-code-language conversation-embed-name"
-      title={`Open ${embed.shown} in the editor`}
+      title={`${embed.shown} をエディタで開く`}
       onClick={embed.open}
     >
       {embed.shown}
@@ -124,8 +124,8 @@ export function PreviewFigure({
             <button
               type="button"
               className="conversation-copy"
-              aria-label="Enlarge"
-              title="Enlarge"
+              aria-label="拡大"
+              title="拡大"
               onClick={enlarge}
             >
               <MaximizeIcon />

@@ -261,7 +261,7 @@ describe("the folder probes", () => {
 			NamedFailure,
 		);
 		await expect(folderIsDirectory(refusing, "/srv/x")).rejects.toMatchObject({
-			wire: { summary: "/srv/x could not be read (EIO)." },
+			wire: { summary: "/srv/x を読み取れませんでした（EIO）。" },
 		});
 	});
 });

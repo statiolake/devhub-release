@@ -148,12 +148,12 @@ export function urlMenu(
   return [
     {
       id: "open",
-      label: "Open in Browser",
+      label: "ブラウザで開く",
       run: () => ports.openLink(url),
     },
     {
       id: "copy-link",
-      label: "Copy Link",
+      label: "リンクをコピー",
       run: () => ports.copyText(url),
       copyKey: true,
     },
@@ -200,16 +200,16 @@ export function fileMenu(
     if (file !== undefined) await ports.copyText(text(file));
   };
   return [
-    { id: "open", label: "Open", run: ports.open },
+    { id: "open", label: "開く", run: ports.open },
     {
       id: "copy-path",
-      label: "Copy Path",
+      label: "パスをコピー",
       run: () => copy((file) => file),
       copyKey: true,
     },
     {
       id: "copy-link",
-      label: "Copy Link",
+      label: "リンクをコピー",
       run: () => copy((file) => fileDevhubLink(file, range)),
     },
   ];
@@ -224,16 +224,16 @@ export function devhubMenu(
   },
 ): readonly LinkMenuItem[] {
   return [
-    { id: "open", label: "Open", run: ports.open },
+    { id: "open", label: "開く", run: ports.open },
     {
       id: "copy-link",
-      label: "Copy Link",
+      label: "リンクをコピー",
       run: () => ports.copyLink(link, false),
       copyKey: true,
     },
     {
       id: "copy-markdown-link",
-      label: "Copy Markdown Link",
+      label: "Markdown リンクをコピー",
       run: () => ports.copyLink(link, true),
     },
   ];
@@ -246,15 +246,15 @@ export function imageMenu(ports: {
   readonly saveImage?: () => Promise<unknown>;
 }): readonly LinkMenuItem[] {
   return [
-    { id: "open", label: "Open", run: ports.open },
+    { id: "open", label: "開く", run: ports.open },
     {
       id: "copy-image",
-      label: "Copy Image",
+      label: "画像をコピー",
       run: ports.copyImage,
       copyKey: true,
     },
     ...(ports.saveImage === undefined
       ? []
-      : [{ id: "save-image", label: "Save Image…", run: ports.saveImage }]),
+      : [{ id: "save-image", label: "画像を保存…", run: ports.saveImage }]),
   ];
 }

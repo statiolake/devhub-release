@@ -16,13 +16,13 @@ import {
 } from "../../model/conversation";
 
 export const WORK_STATE_LABELS: Readonly<Record<WorkState, string>> = {
-  running: "Running",
-  succeeded: "Done",
-  failed: "Failed",
-  denied: "Denied",
-  interrupted: "Interrupted",
-  idle: "Idle",
-  unknown: "Unknown",
+  running: "実行中",
+  succeeded: "完了",
+  failed: "失敗",
+  denied: "拒否",
+  interrupted: "中断",
+  idle: "待機",
+  unknown: "不明",
 };
 
 export function StatusMark({ state }: { readonly state: WorkState }) {
@@ -55,10 +55,10 @@ export function workNote(entry: ToolEntry): string | undefined {
   const notes: string[] = [];
   if (NAMED_STATES.has(state)) notes.push(WORK_STATE_LABELS[state]);
   if (state === "running" && entry.status === "succeeded")
-    notes.push("In the background");
+    notes.push("バックグラウンド");
   for (const part of entry.output ?? []) {
     if (part.kind === "command" && (part.exitCode ?? 0) !== 0)
-      notes.push(`Exit code ${part.exitCode}`);
+      notes.push(`終了コード ${part.exitCode}`);
   }
   return notes.length === 0 ? undefined : notes.join(" · ");
 }

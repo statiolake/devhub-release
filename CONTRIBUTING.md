@@ -28,8 +28,8 @@ Run focused commands while iterating, e.g. `CI=true pnpm --filter
 
 `pnpm test:local` (`scripts/test-local.sh`) runs everything CI runs, on this
 machine — Linux included: fmt, lint, every typecheck, vitest, `test:pty`
-under DevHub's own Electron, the script tests and the app smoke test (under
-`xvfb-run` on Linux, against the packaged layout `package-nightly.py
+under DevHub's own Electron, the script tests and the app smoke test (on an
+Xvfb display of its own on Linux, `scripts/with-xvfb.sh`, against the packaged layout `package-nightly.py
 --layout-only` writes, since the bundle itself is macOS-only). Its first
 stage installs what the tests need (system packages, the test user, tmux,
 `pnpm install`, npm's Electron, the desktop build) and is quick once done.

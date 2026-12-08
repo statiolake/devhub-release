@@ -172,7 +172,7 @@ export class ExtensionEditor {
     if (buffer === undefined || now === undefined)
       throw new Error(`E: ${path} is not open in the Editor`);
     if (this.target.session.buffers.get(buffer)?.readOnly === true)
-      throw new Error(`E21: Cannot make changes, 'modifiable' is off: ${path}`);
+      throw new Error(`E21: 変更できません、'modifiable' がオフです: ${path}`);
     if (now !== version)
       throw new Error(
         `E: ${path} changed since the edit was made (version ${String(version)}, now ${String(now)}): nothing was changed`,

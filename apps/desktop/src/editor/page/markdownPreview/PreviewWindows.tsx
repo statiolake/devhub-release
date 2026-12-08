@@ -80,10 +80,10 @@ function previewActions(
   return {
     writeClipboard: ports.writeClipboard,
     copyText: ports.writeClipboard,
-    writeClipboardImage: refuse("Copying an image"),
-    writeClipboardRich: refuse("Copying rich text"),
-    saveSlidesPdf: refuse("Saving slides"),
-    saveSlideImages: refuse("Saving slides"),
+    writeClipboardImage: refuse("画像のコピー"),
+    writeClipboardRich: refuse("リッチテキストのコピー"),
+    saveSlidesPdf: refuse("スライドの保存"),
+    saveSlideImages: refuse("スライドの保存"),
     // The Editor page has no native menu: a right-click is dismissed.
     showContextMenu: () => Promise.resolve(undefined),
     openLink: ports.openLink,
@@ -230,8 +230,9 @@ function PreviewView({
     <div className="devhub-editor-preview" ref={scroller}>
       {source === undefined ? (
         <div className="devhub-editor-preview-empty">
-          No Markdown buffer to preview. Open a Markdown file in a window of
-          this tab page.
+          プレビューする Markdown
+          バッファがありません。このタブページのウインドウで Markdown
+          ファイルを開いてください。
         </div>
       ) : (
         <ConversationActionsProvider value={actions}>

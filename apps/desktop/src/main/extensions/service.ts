@@ -11,11 +11,11 @@ import { existsSync } from "node:fs";
 import type { Config } from "../../model/config.js";
 import { manifestRefusal, otherApi } from "../../ipc/extensionManifest.js";
 import type { ExtensionInfoWire } from "../../ipc/extensionBroker.js";
-import type {
-	ExtensionInstalledWire,
-	ExtensionRuntimeWire,
-	ExtensionStateWire,
-	ExtensionStatusWire,
+import {
+	extensionMismatch,
+	type ExtensionInstalledWire,
+	type ExtensionRuntimeWire,
+	type ExtensionStatusWire,
 } from "../../ipc/extensions.js";
 import { approvedFor, asked, asks } from "./approval.js";
 import { checkExtensionConfig, type LinkCandidate } from "./checks.js";
@@ -47,12 +47,6 @@ export interface ExtensionServiceOptions {
 
 /** What is on this Mac for one configured extension: no network asked. */
 type Local = Omit<ExtensionStatusWire, "available" | "updateError" | "runtime">;
-
-/** The states a press in Settings ▸ Extensions answers. */
-const AWAITING: ReadonlySet<ExtensionStateWire> = new Set([
-	"not-installed",
-	"not-allowed",
-]);
 
 export class ExtensionService {
 	readonly #options: ExtensionServiceOptions;
@@ -108,22 +102,52 @@ export class ExtensionService {
 	 */
 	awaiting(): number {
 		try {
-			return Object.entries(this.#options.config()).filter(
-				([repository, config]) =>
-					config.enabled && AWAITING.has(this.#local(repository, config).state),
-			).length;
+			return this.mismatched().length;
 		} catch {
 			return 0;
 		}
 	}
 
+	/**
+	 * The declared, enabled extensions whose installed state does not match
+	 * the settings (`extensionMismatch`), in the settings' order: what
+	 * DevHub's start opens Settings ▸ Extensions for. Throws when the lock
+	 * cannot be read.
+	 */
+	mismatched(): readonly string[] {
+		return Object.entries(this.#options.config()).flatMap(
+			([repository, config]) =>
+				extensionMismatch(this.#local(repository, config)) === undefined
+					? []
+					: [repository],
+		);
+	}
+
+	/**
+	 * Every configured extension, then each installed one the settings do
+	 * not name (`not-in-settings`, at its locked tag).
+	 */
 	async status(refresh: boolean): Promise<readonly ExtensionStatusWire[]> {
-		const configured = Object.entries(this.#options.config());
-		return Promise.all(
-			configured.map(([repository, config]) =>
-				this.#row(repository, config, refresh),
+		const config = this.#options.config();
+		const configured = await Promise.all(
+			Object.entries(config).map(([repository, one]) =>
+				this.#row(repository, one, refresh),
 			),
 		);
+		const unnamed = this.#options
+			.lock()
+			.list()
+			.filter((entry) => config[entry.repository] === undefined)
+			.map(
+				(entry): ExtensionStatusWire => ({
+					repository: entry.repository,
+					state: "not-in-settings",
+					version: entry.tag,
+					enabled: false,
+					problems: [],
+				}),
+			);
+		return [...configured, ...unnamed];
 	}
 
 	#local(repository: string, config: Config["extensions"][string]): Local {
@@ -151,7 +175,9 @@ export class ExtensionService {
 			return {
 				...base,
 				state: "damaged",
-				problems: [`${directory} is gone: install ${config.version} again`],
+				problems: [
+					`${directory} がありません: ${config.version} をインストールし直してください`,
+				],
 			};
 		}
 		const manifest = readInstalledManifest(directory);
@@ -171,6 +197,10 @@ export class ExtensionService {
 				approvedFor(locked, checked) === null ? "not-allowed" : "installed",
 			title: checked.title,
 			asks: asks(checked),
+			activation: checked.activation,
+			...(checked.page === undefined
+				? {}
+				: { pagePlacement: checked.page.placement }),
 			problems: checkExtensionConfig(checked, config).map(
 				(problem) => `${problem.path}: ${problem.message}`,
 			),
@@ -288,4 +318,35 @@ export class ExtensionService {
 		await this.#options.retry?.(repository);
 		return this.status(false);
 	}
+}
+
+/**
+ * DevHub's start, as lazy.nvim's: Settings ▸ Extensions is opened when a
+ * declared, enabled extension does not match what is installed
+ * (`mismatched`), and its rows say why. Nothing is installed or allowed
+ * here: the window's Install / update all is the person's press. A lock
+ * that cannot be read opens it too, where it is said; one installed and
+ * not in the settings does not. Asked at every start, so a window closed
+ * with mismatches left opens again at the next.
+ */
+export function checkExtensionsAtStart(
+	service: Pick<ExtensionService, "mismatched">,
+	open: () => void,
+	log: (line: string) => void,
+): void {
+	let mismatched: readonly string[];
+	try {
+		mismatched = service.mismatched();
+	} catch (failure: unknown) {
+		log(
+			`the extensions' lock cannot be read, so Settings ▸ Extensions is opened to say it: ${failure instanceof Error ? failure.message : String(failure)}`,
+		);
+		open();
+		return;
+	}
+	if (mismatched.length === 0) return;
+	log(
+		`not as the settings declare: ${mismatched.join(", ")}; Settings ▸ Extensions is opened`,
+	);
+	open();
 }

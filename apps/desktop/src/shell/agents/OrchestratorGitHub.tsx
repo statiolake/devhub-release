@@ -1,6 +1,6 @@
 /**
  * The board header's GitHub pill: `GitHub` and a dot for how polling stands
- * — green active, grey suspended by the pause, hollow idle, amber backing
+ * — green active, hollow idle, amber backing
  * off (a failed poll, or a low rate limit) — and, on hover or focus, a small
  * card with what `orchestrator status` says of it: how many open items
  * (Issues, pull requests) of the registered Projects are assigned to me
@@ -30,9 +30,9 @@ import {
 import type { GitHubApiWire, OrchestratorBoardWire } from "../../ipc/contract";
 import {
   apiLimited,
-  limitedWords,
+  limitedScreenWords,
+  rateScreenWords,
   rateVerdict,
-  rateWords,
 } from "../../model/githubBudget";
 import {
   githubHealth,
@@ -57,25 +57,23 @@ export function clockTime(at: number): string {
 
 /**
  * The population's size, or why it is not known: never a bare "not read
- * yet" — paused, not polled, failing (the Last error says what) or still
+ * yet" — not polled, failing (the Last error says what) or still
  * being read (Reading says what).
  */
 export function assignedWords(github: OrchestratorBoardWire["github"]): string {
   if (github.assigned !== undefined)
     return github.boards.length === 0
-      ? "none: no Project registered (the cards the tasks link are read all the same)"
-      : `${String(github.assigned)} open items`;
-  if (github.state === "idle") return "not polled";
-  if (github.state === "suspended") return "not known: events are paused";
-  if (github.problem !== undefined) return "not known: see Last error";
-  return "not known yet: reading";
+      ? "なし: Project が登録されていない（タスクがリンクするカードはそれでも読み込む）"
+      : `オープンな項目 ${String(github.assigned)} 件`;
+  if (github.state === "idle") return "取得しない";
+  if (github.problem !== undefined) return "不明: 「最後のエラー」を参照";
+  return "まだ不明: 読み込み中";
 }
 
 const HEALTH_LABEL = {
-  active: "Active",
-  suspended: "Suspended",
-  idle: "Idle",
-  backing_off: "Backing off",
+  active: "稼働中",
+  idle: "待機",
+  backing_off: "間隔を空けて再試行中",
 } as const;
 
 /** The header card shown now, by its close: one at a time (`useHoverCard`). */
@@ -147,8 +145,8 @@ export function GitHubPill({
   const { health, why } = githubHealth(github);
   const idleWhy =
     orchestratorAgentId === undefined
-      ? "no orchestrator is running"
-      : "GitHub is not followed yet";
+      ? "Orchestrator は停止中"
+      : "GitHub をまだ追跡していない";
   const boards = github.boards;
   const polls = pollTimes(github);
   return (
@@ -169,22 +167,25 @@ export function GitHubPill({
           id="orchestrator-github-card"
           className="orchestrator-github-card"
           role="dialog"
-          aria-label="GitHub polling"
+          aria-label="GitHub の取得"
         >
           <PopupOpen />
           <div className="orchestrator-github-line">
             <span className="orchestrator-github-dot" data-health={health} />
             <strong>{HEALTH_LABEL[health]}</strong>
             {health === "backing_off" && why !== undefined ? (
-              <span>: {why === github.problem ? "see Last error" : why}</span>
-            ) : health === "suspended" ? (
-              <span>: events are paused, GitHub is not asked</span>
+              <span>
+                : {why === github.problem ? "「最後のエラー」を参照" : why}
+              </span>
             ) : health === "idle" ? (
               <span>: {idleWhy}</span>
             ) : null}
           </div>
           {boards.length === 0 ? null : (
-            <ul className="orchestrator-github-boards" aria-label="Projects">
+            <ul
+              className="orchestrator-github-boards"
+              aria-label="プロジェクト"
+            >
               {boards.map((board) => {
                 const url = projectUrl(board.ref);
                 return (
@@ -214,54 +215,54 @@ export function GitHubPill({
             </ul>
           )}
           <dl className="orchestrator-github-facts">
-            <dt>Assigned to me</dt>
+            <dt>自分にアサイン</dt>
             <dd>{assignedWords(github)}</dd>
             {github.reading === undefined ? null : (
               <>
-                <dt>Reading</dt>
+                <dt>読み込み中</dt>
                 <dd>{github.reading}</dd>
               </>
             )}
             {github.problem === undefined ? null : (
               <>
-                <dt>Last error</dt>
+                <dt>最後のエラー</dt>
                 <dd className="orchestrator-github-problem">
                   {github.problemAt === undefined
                     ? null
-                    : `since ${clockTime(github.problemAt)}: `}
+                    : `${clockTime(github.problemAt)} から: `}
                   {github.problem}
                 </dd>
               </>
             )}
             {polls.last === undefined ? null : (
               <>
-                <dt>Last poll (GraphQL)</dt>
+                <dt>最後の取得（GraphQL）</dt>
                 <dd>
                   {clockTime(polls.last.at)}
                   {polls.last.outcome === "failed"
-                    ? ": failed, see Last error"
-                    : `: ${polls.last.outcome}`}
+                    ? ": 失敗、「最後のエラー」を参照"
+                    : `: ${polls.last.outcome === "in flight" ? "実行中" : "ok"}`}
                 </dd>
               </>
             )}
             {github.restPoll === undefined ? null : (
               <>
-                <dt>Last poll (REST)</dt>
+                <dt>最後のポーリング（REST）</dt>
                 <dd>
                   {clockTime(github.restPoll.at)}
                   {github.restPoll.outcome === "failed"
-                    ? `: failed${github.restPoll.problem === undefined ? "" : `: ${github.restPoll.problem}`}`
-                    : `: ${github.restPoll.outcome === "in_flight" ? "in flight" : "ok"}`}
+                    ? `: 失敗${github.restPoll.problem === undefined ? "" : `: ${github.restPoll.problem}`}`
+                    : `: ${github.restPoll.outcome === "in_flight" ? "実行中" : "ok"}`}
                 </dd>
               </>
             )}
             {polls.next === undefined ? null : (
               <>
-                <dt>Next poll</dt>
+                <dt>次回の取得</dt>
                 <dd>
                   {typeof polls.next === "number"
                     ? clockTime(polls.next)
-                    : polls.next}
+                    : "この直後"}
                 </dd>
               </>
             )}
@@ -298,11 +299,11 @@ function ApiFacts({
     <>
       {failure === undefined ? null : (
         <>
-          <dt>Last failure ({name})</dt>
+          <dt>最後の失敗（{name}）</dt>
           <dd className="orchestrator-github-problem">
             {clockTime(failure.at)}: {failure.reason}
             {api.lastOkAt !== undefined && api.lastOkAt > failure.at
-              ? ` (read again since ${clockTime(api.lastOkAt)})`
+              ? `（${clockTime(api.lastOkAt)} 以降は再取得済み）`
               : null}
           </dd>
         </>
@@ -310,15 +311,15 @@ function ApiFacts({
       {api.rates.map((rate) => (
         <Fragment key={rate.resource}>
           <dt>
-            Rate limit ({name} {rate.resource})
+            レート制限（{name} {rate.resource}）
           </dt>
-          <dd>{rateWords(rate, rateVerdict(api, rate, now), time)}</dd>
+          <dd>{rateScreenWords(rate, rateVerdict(api, rate, now), time)}</dd>
         </Fragment>
       ))}
       {api.rates.length > 0 || limited === undefined ? null : (
         <>
-          <dt>Rate limit ({name})</dt>
-          <dd>none to claim: {limitedWords(limited, time)}</dd>
+          <dt>レート制限（{name}）</dt>
+          <dd>要求できる枠なし: {limitedScreenWords(limited, time)}</dd>
         </>
       )}
     </>

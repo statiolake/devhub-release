@@ -139,7 +139,7 @@ describe(":q :q! :clo :on", () => {
     expect(wins(s)).toHaveLength(1);
     expect(v.engine.lastFailed).toBe(true);
     expect(v.engine.message).toEqual({
-      text: "E444: Cannot close last window",
+      text: "E444: 最後のウィンドウを閉じることはできません",
       error: true,
     });
   });
@@ -176,7 +176,7 @@ describe(":q :q! :clo :on", () => {
     expect(wins(s)).toHaveLength(1);
     v.keys(":only<CR>");
     expect(JSON.stringify(v.engine.message)).toContain(
-      "Already only one window",
+      "既にウィンドウは 1 つしかありません",
     );
   });
 
@@ -237,7 +237,7 @@ describe(":wq :x", () => {
     v.keys(":wq<CR>");
     expect(w.calls).toEqual(["write"]);
     expect(v.engine.message).toEqual({
-      text: "E444: Cannot close last window",
+      text: "E444: 最後のウィンドウを閉じることはできません",
       error: true,
     });
   });
@@ -379,7 +379,7 @@ describe("a number before the name, file names", () => {
     const { v } = vim("a‖bc", s);
     v.keys(":.sp<CR>");
     expect(v.engine.message).toEqual({
-      text: "E14: Invalid address",
+      text: "E14: 無効なアドレスです",
       error: true,
     });
     expect(wins(s)).toHaveLength(1);

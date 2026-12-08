@@ -50,7 +50,7 @@ export async function svgToPng(
   canvas.width = Math.max(1, Math.round(size.width * scale + 2 * room));
   canvas.height = Math.max(1, Math.round(size.height * scale + 2 * room));
   const context = canvas.getContext("2d");
-  if (context === null) throw new Error("There is no canvas to draw on.");
+  if (context === null) throw new Error("描画先のキャンバスがありません。");
   if (background !== undefined) {
     context.fillStyle = background;
     context.fillRect(0, 0, canvas.width, canvas.height);
@@ -59,6 +59,6 @@ export async function svgToPng(
   const blob = await new Promise<Blob | null>((resolve) =>
     canvas.toBlob(resolve, "image/png"),
   );
-  if (blob === null) throw new Error("The diagram could not be made a PNG.");
+  if (blob === null) throw new Error("図を PNG にできませんでした。");
   return new Uint8Array(await blob.arrayBuffer());
 }

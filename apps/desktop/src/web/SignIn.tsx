@@ -7,9 +7,10 @@ export function SignIn({ message }: { readonly message: string }) {
       <p role="status">{message}</p>
       <ol>
         <li>
-          In DevHub, open Settings → General → Phone and choose Show QR code.
+          DevHub で 設定 → 一般 → スマートフォン を開き、「QR
+          コードを表示」を選んでください。
         </li>
-        <li>Scan it with this phone's camera and open the link.</li>
+        <li>このスマートフォンのカメラで読み取り、リンクを開いてください。</li>
       </ol>
     </main>
   );
@@ -20,7 +21,7 @@ export function Connecting() {
   return (
     <main className="web-signin">
       <h1>DevHub</h1>
-      <p role="status">Connecting to DevHub…</p>
+      <p role="status">DevHub に接続中…</p>
     </main>
   );
 }
@@ -42,7 +43,7 @@ export function CannotStart({
       <h1>DevHub</h1>
       <p role="alert">{message}</p>
       <button type="button" className="web-button" onClick={retry}>
-        Try again
+        再試行
       </button>
     </main>
   );

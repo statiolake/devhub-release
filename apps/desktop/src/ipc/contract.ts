@@ -1028,6 +1028,16 @@ export interface TaskWire {
 	}[];
 	/** The loop's last nag (`Task.nag`). */
 	readonly nag?: { readonly count: number; readonly at: number };
+	/**
+	 * Its close or drop held at work left in its worktrees
+	 * (`Task.cleanupHold`): what was decided, why, and what is left.
+	 */
+	readonly cleanupHold?: {
+		readonly what: "完了" | "外す";
+		readonly why: string;
+		readonly leftovers: readonly string[];
+		readonly at: number;
+	};
 	/** The illegal-waiting watch's last verdict on its member (`Task.waitVerdict`). */
 	readonly waitVerdict?: {
 		readonly verdict: "background" | "foreground" | "progress" | "unclear";
@@ -1244,13 +1254,12 @@ export interface OrchestratorBoardWire {
 	/** When the last plan review (`timer.review_plan`) went to the orchestrator, and when the next is due. */
 	readonly planReview?: { readonly lastAt?: number; readonly nextAt?: number };
 	/**
-	 * GitHub polling: `active`; `suspended` while events are paused (nothing
-	 * is asked of GitHub, the last reading is kept); `idle` with no
-	 * orchestrator, or no `[orchestrator.github] projects` (the population is
-	 * then empty).
+	 * GitHub polling: `active` while an orchestrator runs, in every mode
+	 * (off pauses what DevHub does, not what it reads); `idle` with no
+	 * orchestrator.
 	 */
 	readonly github: {
-		readonly state: "active" | "suspended" | "idle";
+		readonly state: "active" | "idle";
 		/** When the last request was sent (ms since the epoch). */
 		readonly lastAt?: number;
 		/** How it went: answered, failed (`problem` says why), or still out. */
@@ -1486,6 +1495,12 @@ export interface OrchestratorActionsBridge {
 	 * in a native dialog.
 	 */
 	dropOrchestratorFork(key: string): Promise<void>;
+	/** Move a graph task above or below another open task in the plan order. */
+	moveOrchestratorTask(
+		task: number,
+		anchor: number,
+		before: boolean,
+	): Promise<void>;
 	/**
 	 * A node's pin (`TaskWire.pinned`): its deliveries and its start go as
 	 * in full whatever the mode, past every cap, and count toward them.
@@ -2647,17 +2662,25 @@ export interface ToastsBridge extends PageBridge {
 	onAppCondition(listener: (condition: AppConditionWire) => void): () => void;
 	/** The person started another action; see `actionStarted` in `CHANNELS`. */
 	onActionStarted(listener: () => void): () => void;
-	/**
-	 * `dismiss_alert` and `show_notifications`: the notices are here, so the
-	 * chords are delivered here.
-	 */
+	/** `dismiss_alert`: the notices are here, so the chord is delivered here. */
 	onMenuCommand(listener: (command: MenuCommand) => void): () => void;
 	/** How long a toast stays up; pushed on listening and on every config. */
 	onNoticeSettings(
 		listener: (settings: NoticeSettingsWire) => void,
 	): () => void;
-	/** The notice center closed from the keyboard: keys back to the surface. */
-	focusSurface(): Promise<void>;
+	/**
+	 * The notification history, opened (`read`: every entry seen) or an
+	 * entry chosen in it (`choose`: its action, if it is still in force).
+	 */
+	onNoticeHistory(
+		listener: (command: NoticeHistoryCommandWire) => void,
+	): () => void;
+	/**
+	 * Every notice that reached the screen this run, newest first, whenever
+	 * that changes: the notification history main draws from the bell, and
+	 * the bell's count. One way: a fact the page has.
+	 */
+	reportNoticeHistory(entries: readonly NoticeHistoryEntryWire[]): void;
 	/**
 	 * Tell main a notice has left the screen, and by which rule.
 	 *
@@ -3190,6 +3213,11 @@ export interface SidePageWire {
 	readonly tab: `page:${string}`;
 	readonly repository: string;
 	readonly title: string;
+	/**
+	 * An `on_demand` page (`[extensions."o/r"] page`): opened by its command,
+	 * its tab has a close. An `always` page has none.
+	 */
+	readonly closable: boolean;
 }
 
 /** Something the person did in a right area's page. */
@@ -3199,6 +3227,8 @@ export type SideAction =
 			readonly tab: SideTab;
 	  }
 	| { readonly kind: "start-terminal" }
+	/** An `on_demand` page's tab closed (`close_page:<owner/repo>`). */
+	| { readonly kind: "close-page"; readonly repository: string }
 	| { readonly kind: "navigate"; readonly url: string }
 	| { readonly kind: "back" }
 	| { readonly kind: "forward" }
@@ -3794,6 +3824,7 @@ export const CHANNELS = {
 	setOrchestratorMode: "devhub:set-orchestrator-mode",
 	routeOrchestratorFork: "devhub:route-orchestrator-fork",
 	dropOrchestratorFork: "devhub:drop-orchestrator-fork",
+	moveOrchestratorTask: "devhub:move-orchestrator-task",
 	setOrchestratorTaskPinned: "devhub:set-orchestrator-task-pinned",
 	runTaskCommand: "devhub:run-task-command",
 	sendOrchestratorRequest: "devhub:send-orchestrator-request",
@@ -3979,6 +4010,10 @@ export const CHANNELS = {
 	noticesListening: "devhub:notices-listening",
 	/** `general.notice_seconds`, to the `toasts` page. */
 	noticeSettings: "devhub:notice-settings",
+	/** The `toasts` page's notification history, to main. */
+	reportNoticeHistory: "devhub:report-notice-history",
+	/** Main to the `toasts` page: its history opened, or an entry chosen. */
+	noticeHistory: "devhub:notice-history",
 	workspacePicker: "devhub:workspace-picker",
 	/** A menu command the page has to carry out itself, e.g. open the picker. */
 	menuCommand: "devhub:menu-command",
@@ -4078,25 +4113,46 @@ export interface RecentlyClosedRowWire {
 }
 
 /**
- * One row of the notification history (`model/notificationHistory.ts`): an
- * OS notification DevHub sent, newest first.
+ * One entry of the notification history as the `toasts` page keeps it: a
+ * notice that reached the screen this run (`model/noticeCenter.ts`), newest
+ * first. The page reports the whole list whenever it changes
+ * (`reportNoticeHistory`); main draws it from the bell
+ * (`model/notificationHistory.ts`).
  */
-export interface NotificationHistoryRowWire {
-	/** What the notification said as its title. */
-	readonly title: string;
-	/** Its kind, how long ago, and its body: `Finished · 5 min ago · …`. */
-	readonly detail: string;
-	/** Not seen yet in the history, nor clicked as a notification. */
-	readonly unread: boolean;
+export interface NoticeHistoryEntryWire {
+	/** The entry's key in the page, which choosing it is answered with. */
+	readonly key: number;
+	/** When it reached the screen, in ms since the epoch. */
+	readonly at: number;
+	/** What the toast said, its first line. */
+	readonly summary: string;
+	/** Its second line, when it had one. */
+	readonly detail?: string;
+	/** A failure (`alert`) or a standing condition (`status`). */
+	readonly live: "alert" | "status";
 	/**
-	 * Why what it is about cannot be shown now — the Agent is not open, the
-	 * escalation is no longer on the board. Choosing it still answers: main
-	 * follows its link, which reopens a closed Agent when it can and says why
-	 * when it cannot.
+	 * What choosing it does, as the toast's own button said it ("再試行",
+	 * "設定を開く", a condition's own): only while what it reports is still
+	 * in force. Absent, choosing it only closes the history.
 	 */
-	readonly gone?: string;
-	/** It names nothing to go to (`devhub notify`). */
-	readonly bare?: true;
+	readonly target?: string;
+	/** Hidden by its clock before the person saw it, and not opened since. */
+	readonly unread: boolean;
+}
+
+/** Main to the `toasts` page about its history: seen, or one chosen. */
+export type NoticeHistoryCommandWire =
+	| { readonly kind: "read" }
+	| { readonly kind: "choose"; readonly key: number };
+
+/** One row of the notification history, as the popover draws it. */
+export interface NotificationHistoryRowWire {
+	/** What the toast said. */
+	readonly message: string;
+	/** When, and its second line if it had one: `3 分前 · …`. */
+	readonly detail: string;
+	/** What choosing it does, when it does something. */
+	readonly target?: string;
 }
 
 /**
@@ -4208,8 +4264,9 @@ export type ModalRequest =
 			readonly rows: readonly RecentlyClosedRowWire[];
 	  }
 	/**
-	 * The notification history, newest first. Closes with the chosen row's
-	 * index; main goes to what that notification was about.
+	 * The notification history: the toasts this run, newest first. Closes
+	 * with the chosen row's index; the `toasts` page does what that toast
+	 * offered, if it still can.
 	 *
 	 * `anchor` is the title bar's bell, where the page last said it is
 	 * (`reportBellArea`): the history is then a popover pointing at it,
@@ -4309,13 +4366,6 @@ export type MenuCommand =
 	 * what makes one chord right in every window.
 	 */
 	| "dismiss_alert"
-	/**
-	 * Open the notice center, or close it if it is open — `Cmd+Q M`.
-	 *
-	 * Main has already given this view the keyboard; the page knows whether
-	 * the center is open, so it decides which.
-	 */
-	| "show_notifications"
 	/**
 	 * Start the projection over — "Try Again" on an app-scoped notice.
 	 *

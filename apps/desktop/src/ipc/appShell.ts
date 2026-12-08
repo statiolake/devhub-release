@@ -377,17 +377,16 @@ export type AppErrorCodeWire =
 	 * or said something DevHub refuses.
 	 *
 	 * Its own code because it is the cause of everything that needs settings
-	 * failing after it, and a person told only that "the native app shell is
-	 * unavailable" is told the consequence and not the file, the key or the
-	 * reason. The detail says all three.
+	 * failing after it, and a person told only that something failed is told
+	 * the consequence and not the file, the key or the reason. The detail
+	 * says all three.
 	 */
 	| "settings_refused"
 	/**
 	 * A file DevHub was asked to open is not there (or is a folder): a link
 	 * in a conversation to a file that has gone since it was drawn. Its own
-	 * code so it is said as itself, and not as the catch-all's "the native
-	 * app shell is unavailable", which would latch every other unexplained
-	 * failure behind the same identity.
+	 * code so it is said as itself, and not as the catch-all, which would
+	 * latch every other unexplained failure behind the same identity.
 	 */
 	| "file_not_found"
 	| "editor_unavailable"
@@ -568,7 +567,16 @@ export type AppErrorCodeWire =
 	 * link, or names nothing open, or an Agent that is gone. The detail says
 	 * which, in one sentence.
 	 */
-	| "link_unavailable";
+	| "link_unavailable"
+	/**
+	 * A move on GitHub that a guard of the task's workflow forbids — into a
+	 * state that needs the person's approval, or out of one that needs it to
+	 * be left — was seen, once per move. DevHub does not write it back:
+	 * the member is told to move it back or have the step approved
+	 * (docs/orchestrator.md, "Guarded moves"). The detail names the task,
+	 * the states and the step.
+	 */
+	| "workflow_guarded";
 
 /**
  * The sentence each failure is shown as.
@@ -579,70 +587,73 @@ export type AppErrorCodeWire =
  * its own words is how one condition ends up with two names.
  */
 export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
-	invalid_intent: "The requested action is not available.",
-	unknown_context: "The selected context is no longer available.",
-	workspace_unavailable: "The workspace is unavailable.",
-	workspace_closing: "The workspace is already closing.",
-	workspace_close_failed: "The workspace could not be closed cleanly.",
-	operation_pending: "Another operation is still in progress.",
-	operation_timed_out: "The requested action did not finish.",
+	invalid_intent: "要求された操作は使用できません。",
+	unknown_context: "選択していた項目はもう使えません。",
+	workspace_unavailable: "ワークスペースを使用できません。",
+	workspace_closing: "ワークスペースはすでに閉じる処理中です。",
+	workspace_close_failed: "ワークスペースを正常に閉じられませんでした。",
+	operation_pending: "別の操作がまだ進行中です。",
+	operation_timed_out: "要求された操作が完了しませんでした。",
 	// It names the file it is about, because "changes" named nothing the
 	// reader could go and look at — not which changes, not where they were
 	// going, not what stopped them. The detail carries the path and the
 	// operating system's own words; this says what kind of thing broke.
-	persistence_degraded: "DevHub could not save its state file.",
-	unexpected_failure: "DevHub could not finish what it was doing.",
-	settings_refused: "DevHub could not use its settings file.",
-	file_not_found: "File not found.",
-	editor_unavailable: "The editor could not start.",
+	persistence_degraded: "DevHub の状態ファイルを保存できませんでした。",
+	unexpected_failure: "DevHub は処理を完了できませんでした。",
+	settings_refused: "DevHub の設定ファイルを使用できませんでした。",
+	file_not_found: "ファイルが見つかりません。",
+	editor_unavailable: "エディタを起動できませんでした。",
 	editor_restart_exhausted:
-		"The workbench kept stopping and will not be restarted again.",
+		"ワークベンチが停止を繰り返したため、これ以上再起動しません。",
 	color_theme_unavailable:
-		"The colour theme named in DevHub's settings is not available, so DevHub's own theme is worn instead.",
-	agent_not_connected: "The agent surface is not connected.",
-	agent_exited: "The agent has exited.",
-	agent_runtime_unavailable: "The agent runtime is unavailable.",
-	agent_profile_unavailable: "The agent could not start from this profile.",
-	agent_attach_timed_out: "The agent surface did not connect in time.",
-	conversation_not_resumable: "DevHub cannot go on with this session.",
-	conversation_refused: "The Agent's conversation cannot do that.",
-	conversation_stopped: "The Agent's conversation has stopped.",
-	sessions_unreadable: "DevHub could not read the Agent's sessions.",
-	machine_unavailable: "The machine is unavailable.",
-	machine_timed_out: "The machine did not answer in time.",
-	machine_command_failed: "The machine could not do what DevHub asked.",
-	machine_sign_in_failed:
-		"DevHub is waiting for the machine to be signed in again.",
-	operation_cancelled: "The request was cancelled.",
-	file_unreadable: "DevHub could not read a file or folder it needs.",
-	github_unavailable: "DevHub could not get this from GitHub.",
-	agent_action_empty: "This agent action has nothing to send.",
-	git_fetch_failed: "The latest changes could not be fetched from the remote.",
+		"DevHub の設定で指定したカラーテーマが使用できないため、DevHub 標準のテーマを適用しています。",
+	agent_not_connected: "エージェントの画面が接続されていません。",
+	agent_exited: "エージェントが終了しました。",
+	agent_runtime_unavailable: "エージェントのランタイムを使用できません。",
+	agent_profile_unavailable:
+		"このプロファイルからエージェントを起動できませんでした。",
+	agent_attach_timed_out: "エージェントの画面が時間内に接続されませんでした。",
+	conversation_not_resumable: "このセッションを続けられません。",
+	conversation_refused: "エージェントの会話ではその操作はできません。",
+	conversation_stopped: "エージェントの会話が停止しました。",
+	sessions_unreadable: "エージェントのセッションを読み取れませんでした。",
+	machine_unavailable: "マシンを使用できません。",
+	machine_timed_out: "マシンが時間内に応答しませんでした。",
+	machine_command_failed: "マシンが DevHub の要求を実行できませんでした。",
+	machine_sign_in_failed: "マシンへの再サインインを待っています。",
+	operation_cancelled: "リクエストはキャンセルされました。",
+	file_unreadable: "必要なファイルまたはフォルダを読み取れませんでした。",
+	github_unavailable: "GitHub から取得できませんでした。",
+	agent_action_empty: "この Agent Action には送る内容がありません。",
+	git_fetch_failed: "リモートから最新の変更を取得できませんでした。",
 	// It names no host, because the detail does: one workspace's close can
 	// leave things behind on exactly one machine, and which one is the fact
 	// worth carrying rather than repeating in two places.
 	workspace_sessions_left_running:
-		"The workspace was closed, but its sessions are still running on a machine DevHub could not reach.",
+		"ワークスペースは閉じましたが、接続できなかったマシンでそのセッションがまだ動いています。",
 	// Three sentences rather than one, because they are three different things
 	// to do next. "The agent runtime is unavailable" was said for all of them,
 	// which sent the reader to look at a tmux that was answering perfectly.
-	tmux_command_failed: "The terminal runtime refused the request.",
-	tmux_command_timed_out: "The terminal runtime did not answer in time.",
+	tmux_command_failed: "ターミナルのランタイムがリクエストを拒否しました。",
+	tmux_command_timed_out:
+		"ターミナルのランタイムが時間内に応答しませんでした。",
 	tmux_session_conflict:
-		"The terminal session DevHub needs is not the one that is there.",
-	terminal_socket_path_too_long: "The terminal socket path is too long.",
-	terminal_socket_unusable: "DevHub cannot use the terminal socket.",
+		"必要なターミナルのセッションと、実際にあるセッションが一致しません。",
+	terminal_socket_path_too_long: "ターミナルのソケットのパスが長すぎます。",
+	terminal_socket_unusable: "ターミナルのソケットを使用できません。",
 	terminal_launcher_unavailable:
-		"The devhub command is not available in this machine's terminals.",
-	api_billing_switched: "A Claude Agent's billing changed.",
-	state_migrated: "DevHub updated its saved Workspaces for this version.",
+		"このマシンのターミナルでは devhub コマンドを使用できません。",
+	api_billing_switched: "Claude エージェントの課金方法が変わりました。",
+	state_migrated:
+		"このバージョン向けに保存済みのワークスペースを更新しました。",
 	input_source_unavailable:
-		"Chords cannot switch the keyboard out of an input method: DevHub could not change the input source.",
+		"コードで入力メソッドから切り替えられません: 入力ソースを変更できませんでした。",
 	usage_unreadable:
-		"DevHub could not read a CLI's usage limits. It tries again at the next reading.",
-	closed_not_reopened: "DevHub could not bring back what was closed.",
-	container_unavailable: "DevHub could not use that container.",
-	link_unavailable: "Couldn't open the DevHub link.",
+		"CLI の使用量の上限を読み取れませんでした。次の取得時に再試行します。",
+	closed_not_reopened: "閉じたものを元に戻せませんでした。",
+	container_unavailable: "そのコンテナを使用できませんでした。",
+	link_unavailable: "DevHub リンクを開けませんでした。",
+	workflow_guarded: "承認のない工程の移動が GitHub でありました。",
 };
 export type AppErrorModuleWire =
 	| "app"
@@ -703,7 +714,7 @@ export type NoticeRetirementWire =
 	| "person"
 	| "next_action"
 	| "source"
-	/** Its time on screen ran out; it is kept in the notice center. */
+	/** Its time on screen ran out; it is kept in the notification history. */
 	| "timeout";
 
 export interface NoticeRetiredWire {
@@ -735,11 +746,11 @@ export interface AppErrorWire {
 	readonly retryToken?: string;
 }
 /**
- * What the Orchestrator screen's left pane shows, as a place in Back and
- * Forward: the plan's diagram (`graph`, with a node's popover or none), a
- * task's full page pushed over it (`task`), or the Terminal tab. Part of a
- * history entry whenever the Orchestrator row is selected
- * (`model/orchestratorView.ts`).
+ * What the Orchestrator screen's left pane shows: the plan's diagram
+ * (`graph`, with a node's popover or none), a task's full page pushed over
+ * it (`task`), or the Terminal tab. Part of a history entry whenever the
+ * Orchestrator row is selected — without the popover, which is the pane's
+ * own and not a place (`placeView` in `model/orchestratorView.ts`).
  */
 export type OrchestratorPlaceWire =
 	/**
@@ -1071,8 +1082,8 @@ export interface AppSnapshotWire {
 	/** The Keep awake switch is on: the Mac is kept from idle sleep. */
 	readonly keepAwake?: true;
 	/**
-	 * How many notifications in the notification history the person has not
-	 * seen (`model/notificationHistory.ts`): the title bar's bell. Main's,
+	 * How many toasts in the notification history hid before the person saw
+	 * them (`model/notificationHistory.ts`): the title bar's bell. Main's,
 	 * added to the model's snapshot (`projected`); absent: none.
 	 */
 	readonly unreadNotifications?: number;

@@ -32,6 +32,6 @@ run=(env -u TMUX -u TMUX_PANE -u NVIM HOME="$scratch/home" TMUX_TMPDIR="$scratch
 	BENCH_SCRATCH="$scratch"
 	"$ELECTRON" ${args[@]+"${args[@]}"} "$TEST_DIR/bench-large.mjs")
 if [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ]; then
-	run=(xvfb-run -a -s "-screen 0 1280x1024x24" "${run[@]}")
+	run=("$APP_DIR/../../scripts/with-xvfb.sh" "${run[@]}")
 fi
 "${run[@]}"

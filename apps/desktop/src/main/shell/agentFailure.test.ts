@@ -84,7 +84,7 @@ describe("a session DevHub cannot go on with, on the wire", () => {
 			),
 		);
 		expect(wire.code).toBe("conversation_not_resumable");
-		expect(wire.summary).toBe("DevHub cannot go on with this session.");
+		expect(wire.summary).toBe("このセッションを続けられません。");
 		expect(wire.summary).not.toBe(errorWireAt("unexpected_failure").summary);
 		expect(wire.detail).toBe(
 			"DevHub cannot tell which Claude session this terminal Agent is in",

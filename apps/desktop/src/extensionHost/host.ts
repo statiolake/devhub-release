@@ -18,10 +18,6 @@
  *   `lsp/*`;
  * - `host/suspend` and `host/resume` from main: its servers stop and come
  *   back with its Workspace's activity;
- * - a machine host's file kinds (`files/tracker.ts`): which of its
- *   Workspace's files match each kind the enabled extensions declare,
- *   `host/files` to main, the kinds from `host/configuration` and
- *   `host/files/configure`.
  *
  * The transport is not here: `entry.ts` gives it channels, from the UI
  * host's parent port or from the framed stdin and stdout of a link
@@ -40,7 +36,6 @@ import {
   type RpcChannel,
 } from "../ipc/extensionHost.js";
 import type { HostPlaceWire } from "../ipc/extensionBroker.js";
-import { FileKindTracker } from "./files/tracker.js";
 import { LspClient } from "./lsp/client.js";
 import { NEVER_CONGESTED, type Outbound } from "./lsp/server.js";
 
@@ -97,7 +92,6 @@ export class ExtensionHost {
   #main: RpcPeer | undefined;
   readonly #lsp: LspClient;
   /** A machine host's file kinds, once its folder is known. */
-  #files: FileKindTracker | undefined;
   #configure!: (configuration: Promise<HostConfiguration>) => void;
 
   constructor(options: ExtensionHostOptions) {
@@ -209,27 +203,6 @@ export class ExtensionHost {
       );
       this.#configure(configuration);
       this.#configure = () => undefined;
-      if (this.#options.roles.includes("machine")) {
-        rpc.on("host/files/configure", ({ kinds }) =>
-          this.#files?.configure(kinds),
-        );
-        configuration.then(
-          ({ folder, files }) => {
-            if (folder === null || rpc.closed) return;
-            this.#files?.close();
-            this.#files = new FileKindTracker({
-              root: folder,
-              publish: (state) => {
-                if (!rpc.closed) rpc.notify("host/files", state);
-              },
-              log: (line) => this.log("warn", line),
-            });
-            this.#files.configure(files ?? []);
-          },
-          // The LSP client says a configuration that never came.
-          () => undefined,
-        );
-      }
     }
   }
 
@@ -260,13 +233,11 @@ export class ExtensionHost {
   /** Kill every server now: the process is exiting. */
   endServers(): void {
     this.#lsp.dispose();
-    this.#files?.close();
   }
 
   /** Close every port and kill every server: the host is ending. */
   closeAll(): void {
     this.#lsp.dispose();
-    this.#files?.close();
     for (const connection of [...this.#connections]) connection.rpc.close();
   }
 

@@ -145,7 +145,9 @@ describe("gq with a range formatter", () => {
     v.keys("gqq");
     features.requests[0].resolve([edit(1, 1, 3, "x"), edit(1, 2, 4, "y")]);
     await flush();
-    expect(v.engine.message?.text).toBe("E: the formatter's edits overlap");
+    expect(v.engine.message?.text).toBe(
+      "E: フォーマッタの編集が重なっています",
+    );
     v.is("|abc");
   });
 
@@ -176,9 +178,9 @@ describe(":lsp format", () => {
     const { v } = setup("|a", []);
     v.keys(":lsp format<CR>");
     expect(v.engine.message?.text).toBe(
-      "E: no language server for rust provides formatting",
+      "E: rust の言語サーバーはどれも整形を提供していません",
     );
     v.keys(":lsp format x<CR>");
-    expect(v.engine.message?.text).toBe("E488: Trailing characters");
+    expect(v.engine.message?.text).toBe("E488: 余分な文字が後ろにあります");
   });
 });

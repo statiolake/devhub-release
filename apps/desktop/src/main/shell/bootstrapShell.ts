@@ -38,6 +38,7 @@ import {
 	applySettingsWindowPalette,
 	installSettingsWindow,
 	logDirectoryFor,
+	openSettingsWindow,
 	settingsWindowContents,
 } from "./settingsWindow.js";
 import {
@@ -66,7 +67,10 @@ import { runGhProgram } from "../extensions/install.js";
 import { localRuntime } from "../runtime/registry.js";
 import { RunningExtensions } from "../extensions/running.js";
 import { ExtensionLock } from "../extensions/lock.js";
-import { ExtensionService } from "../extensions/service.js";
+import {
+	checkExtensionsAtStart,
+	ExtensionService,
+} from "../extensions/service.js";
 import { errorWireAt, withDetail } from "../../model/wire.js";
 import { answerFinderOpens, finderOpen } from "./openFromFinder.js";
 
@@ -367,7 +371,8 @@ export async function bootstrapShell(
 		(extensionLock ??= new ExtensionLock(join(extensionsRoot, "lock.json")));
 	// Nothing is installed, updated or asked about at start: Settings ▸
 	// Extensions lists each configured extension with its Install, Allow
-	// and Retry, and a press there is the only way one starts to run.
+	// and Retry (and opens itself when they differ from the settings, below),
+	// and a press there is the only way one starts to run.
 	const extensionService = new ExtensionService({
 		root: extensionsRoot,
 		lock,
@@ -443,6 +448,15 @@ export async function bootstrapShell(
 
 	controller.installChords();
 	controller.installMenuBar();
+	// As lazy.nvim's: the declared extensions against what is installed,
+	// Settings ▸ Extensions opened while they differ. Installs nothing.
+	checkExtensionsAtStart(
+		extensionService,
+		() => {
+			openSettingsWindow("Extensions");
+		},
+		extensionLog,
+	);
 	// After the window is up and the runtimes are started: the readers need
 	// the login environment, and nothing they do is on the way to a window.
 	controller.startUsageReaders();

@@ -794,7 +794,7 @@ describe("naming a runtime failure for the person who reads it", () => {
     });
     expect(tooLong.wire.code).toBe("terminal_socket_path_too_long");
     expect(APP_ERROR_SUMMARY[tooLong.wire.code]).toBe(
-      "The terminal socket path is too long.",
+      "ターミナルのソケットのパスが長すぎます。",
     );
     expect(tooLong.wire.detail).toBe(tooLong.detail);
     expect(portFailure("socket_unusable").wire.code).toBe(

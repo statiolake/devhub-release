@@ -197,6 +197,8 @@ export interface SettingsExtensionWire {
 	readonly enabled: boolean;
 	readonly secrets: Readonly<Record<string, string>>;
 	readonly hosts: Readonly<Record<string, readonly string[]>>;
+	/** `page`: `always` or `on_demand`; absent, `always`. */
+	readonly page?: "always" | "on_demand";
 }
 
 export interface SettingsConfigWire {

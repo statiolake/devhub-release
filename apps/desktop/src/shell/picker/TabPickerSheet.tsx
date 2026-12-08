@@ -71,11 +71,11 @@ export function TabPickerSheet({ onDismiss }: TabPickerSheetProps) {
 
   return (
     <Picker
-      title="Go to"
-      question="Which workspace or agent do you want to look at?"
+      title="移動"
+      question={undefined}
       items={items}
-      emptyNoMatch="Nothing here matches that."
-      note={`${displayKeys("⌥↩")} opens an agent beside its editor.`}
+      emptyNoMatch="一致するものはありません。"
+      note={`${displayKeys("⌥↩")} でエージェントをエディタの横に開きます。`}
       onChoose={({ id, split }) => {
         const [kind, value] = id.split(":");
         if (kind === "agent") {

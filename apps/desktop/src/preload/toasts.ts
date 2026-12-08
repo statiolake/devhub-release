@@ -12,17 +12,12 @@ import {
 	CHANNELS,
 	type AppConditionWire,
 	type MenuCommand,
+	type NoticeHistoryCommandWire,
 	type NoticeSettingsWire,
 	type ToastsBridge,
 } from "../ipc/contract.js";
 import type { AppError, NoticeRetiredWire } from "../ipc/appShell.js";
-import {
-	focusSurface,
-	on,
-	openSettings,
-	pageBridge,
-	writeClipboard,
-} from "./bridge.js";
+import { on, openSettings, pageBridge, writeClipboard } from "./bridge.js";
 
 const api: ToastsBridge = {
 	...pageBridge(),
@@ -34,8 +29,12 @@ const api: ToastsBridge = {
 	onMenuCommand: (listener) => on<MenuCommand>(CHANNELS.menuCommand, listener),
 	onNoticeSettings: (listener) =>
 		on<NoticeSettingsWire>(CHANNELS.noticeSettings, listener),
-	focusSurface,
+	onNoticeHistory: (listener) =>
+		on<NoticeHistoryCommandWire>(CHANNELS.noticeHistory, listener),
 
+	reportNoticeHistory: (entries) => {
+		ipcRenderer.send(CHANNELS.reportNoticeHistory, entries);
+	},
 	reportNoticeRetired: (retired: NoticeRetiredWire) =>
 		ipcRenderer.invoke(CHANNELS.noticeRetired, retired) as Promise<void>,
 	reportToastsSize: (size) => {

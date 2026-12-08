@@ -65,6 +65,12 @@ describe("a task's loop fields", () => {
         },
       ],
       nag: { count: 1, fingerprint: "f", at: 105 },
+      cleanupHold: {
+        what: "完了",
+        why: "マスターの「完了」",
+        leftovers: ["/w/x: ?? notes.md"],
+        at: 106,
+      },
       // Retired: a start held for a slot, and the old reminder's record.
       queuedStart: { at: 1, verb: "agent-new", command: { verb: "agent-new" } },
       lastNeedsHandling: { fingerprint: "x", workedAt: 1 },
@@ -77,12 +83,13 @@ describe("a task's loop fields", () => {
     expect(read).toMatchObject({
       instruction: task.instruction,
       escalationAnswers: task.escalationAnswers,
+      cleanupHold: task.cleanupHold,
     });
     expect(read).not.toHaveProperty("nag");
     expect(read).not.toHaveProperty("queuedStart");
     expect(read).not.toHaveProperty("lastNeedsHandling");
     const done = completeTask(read!, "済み", 130);
-    for (const key of ["instruction", "escalationAnswers"])
+    for (const key of ["instruction", "escalationAnswers", "cleanupHold"])
       expect(done).not.toHaveProperty(key);
   });
 });

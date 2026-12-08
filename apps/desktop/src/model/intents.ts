@@ -598,11 +598,18 @@ export type UserIntent =
    * (`closeWorkspaceOrWorktree`), because every question a close has is
    * resolved before its first destructive step; what arrives here is what the
    * person decided. A workspace that is not a worktree answers `keep`.
+   *
+   * `byPerson`: the person closed it in the window. A Workspace the
+   * orchestrator also holds (`managed`) is then only let go by the person
+   * (`pinned` cleared) and stays open under the Orchestrator row; every other
+   * close (`devhub --tell workspace close`, the orchestrator's auto-close)
+   * closes it.
    */
   | {
       readonly type: "request_close_workspace";
       readonly workspaceId: WorkspaceId;
       readonly worktree: WorktreeDisposition;
+      readonly byPerson?: true;
     }
   | {
       readonly type: "confirm_close_workspace";

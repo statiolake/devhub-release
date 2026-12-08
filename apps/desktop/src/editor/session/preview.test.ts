@@ -43,7 +43,7 @@ describe("the Markdown preview's window", () => {
       loaded: true,
       modified: false,
     });
-    expect(bufferName(t, entry)).toBe("Markdown Preview");
+    expect(bufferName(t, entry)).toBe("Markdown プレビュー");
     // Right of the window it was asked from, the keys still there.
     const window = previewWindow(t)!;
     expect(windowsOf(currentTabPage(t).layout)).toEqual([from, window]);
@@ -88,7 +88,7 @@ describe("the Markdown preview's window", () => {
     });
     expect(previewWindow(r)).toBe(previewWindow(s));
     expect(listBuffers(r).map((entry) => bufferName(r, entry))).toContain(
-      "Markdown Preview",
+      "Markdown プレビュー",
     );
   });
 });

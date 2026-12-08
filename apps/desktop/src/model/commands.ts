@@ -78,8 +78,7 @@
  * | `Cmd+Q R`                   | `refresh_repositories`    |
  * | `Cmd+Q U`                   | `mark_agent_unread`       |
  * | `Cmd+Q D`                   | `dismiss_alert`           |
- * | `Cmd+Q M`                   | `show_notifications`      |
- * | `Cmd+Q Shift+B`             | `open_notification_history` |
+ * | `Cmd+Q M`                   | `open_notification_history` |
  * | `Cmd+Q Shift+,`             | `open_settings`           |
  * | (palette only)              | `open_log`                |
  * | (palette only)              | `preview_color_theme`     |
@@ -304,10 +303,10 @@
  * DevHub window has the keyboard answers it, because "the alert" means the one
  * you are looking at.
  *
- * **`Cmd+Q M` shows the notice center.** A notice hides itself after a while
- * (`general.notice_seconds`) into a list of what DevHub said this run; `M`
- * opens that list and closes it again, the way `Shift+,` toggles Settings. M
- * for messages: the letter was free, and `D` beside it puts one away.
+ * **`Cmd+Q M` opens the notification history.** A notice hides itself after
+ * a while (`general.notice_seconds`) into a list of what DevHub said this
+ * run; `M` drops that list from the title bar's bell, as the bell does. M for
+ * messages: the letter was free, and `D` beside it puts one away.
  *
  * **`Cmd+Q Shift+,` closes Settings when Settings is in front.** One chord, one
  * command: the key that opens the window is the key that puts it away, the way
@@ -466,7 +465,6 @@ export type CommandId =
   | "browser_pick_element"
   | "refresh_repositories"
   | "dismiss_alert"
-  | "show_notifications"
   | "open_notification_history"
   | "open_settings"
   | "open_log"
@@ -500,6 +498,17 @@ export type CommandCategory =
   | "Terminal"
   | "Orchestrator"
   | "DevHub";
+
+/** How a category is named where a person reads it (the palette's titles). */
+export const CATEGORY_LABELS: Readonly<Record<CommandCategory, string>> = {
+  Navigate: "移動",
+  View: "表示",
+  Workspace: "ワークスペース",
+  Agent: "エージェント",
+  Terminal: "ターミナル",
+  Orchestrator: "Orchestrator",
+  DevHub: "DevHub",
+};
 
 /**
  * What has to be selected for a command to have anything to do.
@@ -538,8 +547,8 @@ const SELECT_ENTRY_COMMANDS: readonly CommandDefinition[] = Array.from(
       id: `select_entry_${ordinal}`,
       label:
         ordinal === 0
-          ? "Select Scratch"
-          : `Select workspace ${String(ordinal)}`,
+          ? "Scratch を選択"
+          : `ワークスペース ${String(ordinal)} を選択`,
       needs: "nothing",
       category: "Navigate",
       defaultKeys: [String(ordinal)],
@@ -559,7 +568,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
   {
     // The chord DevHub started with: the second Command-Q is the real one.
     id: "forward_prefix",
-    label: "Send a real Command-Q to the surface",
+    label: "表示中の画面に本来の Command-Q を送る",
     needs: "nothing",
     category: "DevHub",
     defaultKeys: [DEFAULT_CHORD_PREFIX],
@@ -567,28 +576,28 @@ export const COMMANDS: readonly CommandDefinition[] = [
 
   {
     id: "next_workspace",
-    label: "Next workspace",
+    label: "次のワークスペース",
     needs: "nothing",
     category: "Navigate",
     defaultKeys: ["N"],
   },
   {
     id: "previous_workspace",
-    label: "Previous workspace",
+    label: "前のワークスペース",
     needs: "nothing",
     category: "Navigate",
     defaultKeys: ["P"],
   },
   {
     id: "next_agent",
-    label: "Next Agent",
+    label: "次のエージェント",
     needs: "nothing",
     category: "Navigate",
     defaultKeys: ["]", "Cmd+]"],
   },
   {
     id: "previous_agent",
-    label: "Previous Agent",
+    label: "前のエージェント",
     needs: "nothing",
     category: "Navigate",
     defaultKeys: ["[", "Cmd+["],
@@ -597,28 +606,28 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // The same ring as `next_agent`, stopping only where there is something to
     // come back to. Shift narrows; it does not walk a different list.
     id: "next_unread_agent",
-    label: "Next unread Agent",
+    label: "次の未読エージェント",
     needs: "nothing",
     category: "Navigate",
     defaultKeys: ["}"],
   },
   {
     id: "previous_unread_agent",
-    label: "Previous unread Agent",
+    label: "前の未読エージェント",
     needs: "nothing",
     category: "Navigate",
     defaultKeys: ["{"],
   },
   {
     id: "next_tab",
-    label: "Next sidebar row",
+    label: "サイドバーの次の行",
     needs: "nothing",
     category: "Navigate",
     defaultKeys: ["Cmd+n", "n"],
   },
   {
     id: "previous_tab",
-    label: "Previous sidebar row",
+    label: "サイドバーの前の行",
     needs: "nothing",
     category: "Navigate",
     defaultKeys: ["Cmd+p", "p"],
@@ -628,7 +637,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // way of changing where things *are* — and it is here because the row it
     // moves is the row those cycles are standing on.
     id: "move_entry_up",
-    label: "Move this row up",
+    label: "この行を上に移動",
     needs: "nothing",
     category: "View",
     // Lower case because that is the canonical spelling of a *named* key —
@@ -639,14 +648,14 @@ export const COMMANDS: readonly CommandDefinition[] = [
   },
   {
     id: "move_entry_down",
-    label: "Move this row down",
+    label: "この行を下に移動",
     needs: "nothing",
     category: "View",
     defaultKeys: ["Alt+arrowdown"],
   },
   {
     id: "open_tab_picker",
-    label: "Go to workspace or Agent…",
+    label: "ワークスペースまたはエージェントに移動…",
     needs: "nothing",
     category: "Navigate",
     defaultKeys: ["g"],
@@ -655,14 +664,14 @@ export const COMMANDS: readonly CommandDefinition[] = [
 
   {
     id: "toggle_workspace_agent",
-    label: "Switch between the workspace and its Agent",
+    label: "ワークスペースとそのエージェントを切り替える",
     needs: "workspace",
     category: "View",
     defaultKeys: ["Cmd+j"],
   },
   {
     id: "toggle_split",
-    label: "Show the Agent beside the editor, or alone",
+    label: "エージェントをエディタの横に表示、または単独で表示",
     needs: "workspace",
     category: "View",
     defaultKeys: ["z"],
@@ -671,7 +680,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // The jump out and the jump back, under one key. The selection it comes
     // back to is remembered by this command and by nothing else.
     id: "toggle_scratch",
-    label: "Switch between Scratch and where you were",
+    label: "Scratch と直前の場所を切り替える",
     needs: "nothing",
     category: "Navigate",
     defaultKeys: ["J"],
@@ -694,7 +703,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // row, its two halves: the conversation and the board (or the board's
     // Terminal tab while that is shown). tmux's `prefix o`.
     id: "swap_split_focus",
-    label: "Focus the next pane (on the Orchestrator: conversation or board)",
+    label: "次のペインにフォーカス（Orchestrator では会話とボード）",
     needs: "nothing",
     category: "View",
     defaultKeys: ["o"],
@@ -704,7 +713,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // the Agent, its Workspace's terminal and browser. See
     // `model/sideArea.ts`.
     id: "toggle_side_area",
-    label: "Show or hide the right area (terminal and browser)",
+    label: "右エリア（ターミナルとブラウザ）の表示切替",
     needs: "workspace",
     category: "Terminal",
     defaultKeys: ["v"],
@@ -714,7 +723,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // Command, as `Cmd+J` is `J`'s other half. Unshifted `w` stays unbound
     // (a workspace is not closed by missing Shift).
     id: "switch_side_tab",
-    label: "Switch the right area between its browser and its terminal",
+    label: "右エリアのブラウザとターミナルを切り替える",
     needs: "workspace",
     category: "Terminal",
     defaultKeys: ["Cmd+v"],
@@ -724,14 +733,14 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // hidden, never hides it (`toggle_side_area` does). Unbound, the way
     // an extension's `show_page:` is until the person binds it (palette only).
     id: "show_terminal",
-    label: "Show the right area's Terminal tab",
+    label: "右エリアのターミナルタブを表示",
     needs: "workspace",
     category: "Terminal",
     defaultKeys: [],
   },
   {
     id: "show_browser",
-    label: "Show the right area's Browser tab",
+    label: "右エリアのブラウザタブを表示",
     needs: "workspace",
     category: "Terminal",
     defaultKeys: [],
@@ -741,7 +750,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // is hidden; never hides: `E` with Command.
     // `E` (Focus Editor) keeps its own.
     id: "show_editor",
-    label: "Show the right area's Editor tab",
+    label: "右エリアのエディタタブを表示",
     needs: "workspace",
     category: "Terminal",
     defaultKeys: ["Cmd+e"],
@@ -751,7 +760,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // (`docs/editor.md` "Markdown preview"). Palette only: the free
     // letters are kept for DevHub-wide moves; bind one in `[keybindings]`.
     id: "toggle_markdown_preview",
-    label: "Toggle the Editor's Markdown preview",
+    label: "エディタの Markdown プレビューを切り替える",
     needs: "workspace",
     category: "View",
     defaultKeys: [],
@@ -760,7 +769,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // Take the browser from an Agent, or hand it back (docs/browser.md).
     // With Command: `T` (Shift) is Reopen Closed, and `t` stays unbound.
     id: "browser_take_over",
-    label: "Take over the browser from the Agent, or hand it back",
+    label: "ブラウザをエージェントから引き継ぐ、または返す",
     needs: "workspace",
     category: "Terminal",
     defaultKeys: ["Cmd+t"],
@@ -770,7 +779,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // stops them at once and leaves every tab as it is. Palette only, and
     // the switch at the right end of the right area's tab row.
     id: "toggle_browser_agents",
-    label: "Switch Agents' access to the browser on or off",
+    label: "エージェントのブラウザ操作のオン/オフを切り替える",
     needs: "nothing",
     category: "DevHub",
     defaultKeys: [],
@@ -780,14 +789,14 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // in front, or stop. Palette only; over the page and the browser's
     // toolbar it is `Cmd+Shift+C`, as a browser's element picker.
     id: "browser_pick_element",
-    label: "Comment on an element of the browser's page (pick it)",
+    label: "ブラウザのページの要素にコメント（要素を選択）",
     needs: "workspace",
     category: "Terminal",
     defaultKeys: [],
   },
   {
     id: "focus_editor",
-    label: "Show the editor",
+    label: "エディタを表示",
     needs: "nothing",
     category: "View",
     defaultKeys: ["e"],
@@ -798,14 +807,14 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // other chord acts on the model and leaves focus where the surface is.
     // Palette only: see `PALETTE_ONLY_COMMANDS`. `S` is left unbound.
     id: "focus_sidebar",
-    label: "Focus the sidebar",
+    label: "サイドバーにフォーカス",
     needs: "nothing",
     category: "View",
     defaultKeys: [],
   },
   {
     id: "toggle_sidebar",
-    label: "Collapse the sidebar to its rail, or expand it",
+    label: "サイドバーをレールに折りたたむ、または展開する",
     needs: "nothing",
     category: "View",
     defaultKeys: ["b"],
@@ -813,35 +822,35 @@ export const COMMANDS: readonly CommandDefinition[] = [
 
   {
     id: "add_workspace",
-    label: "Add Workspace…",
+    label: "ワークスペースを追加…",
     needs: "nothing",
     category: "Workspace",
     defaultKeys: ["f"],
   },
   {
     id: "add_agent",
-    label: "New Agent in this workspace",
+    label: "このワークスペースに新規エージェント",
     needs: "workspace",
     category: "Agent",
     defaultKeys: ["c"],
   },
   {
     id: "open_issue_picker",
-    label: "Assign an Issue…",
+    label: "Issue をアサイン…",
     needs: "nothing",
     category: "Workspace",
     defaultKeys: ["i"],
   },
   {
     id: "send_agent_action",
-    label: "Send an Agent action…",
+    label: "Agent Action を送る…",
     needs: "agent",
     category: "Agent",
     defaultKeys: ["a"],
   },
   {
     id: "rename_agent",
-    label: "Rename this Agent…",
+    label: "このエージェントの名前を変更…",
     needs: "agent",
     category: "Agent",
     defaultKeys: [","],
@@ -850,14 +859,14 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // The one row-menu item that is not also a control on the row, and so the
     // one act in the Sidebar that had no key at all.
     id: "mark_agent_unread",
-    label: "Mark this Agent as unread",
+    label: "このエージェントを未読にする",
     needs: "agent",
     category: "Agent",
     defaultKeys: ["u"],
   },
   {
     id: "close_selection",
-    label: "Close what is selected",
+    label: "選択中のものを閉じる",
     needs: "nothing",
     category: "Workspace",
     defaultKeys: ["x"],
@@ -866,14 +875,14 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // Beside Stop (`close_selection`): the other act that stops the Agent's
     // CLI where it stands, asked about on the same rule.
     id: "restart_agent",
-    label: "Restart this Agent's session",
+    label: "このエージェントのセッションを再起動",
     needs: "agent",
     category: "Agent",
     defaultKeys: ["R"],
   },
   {
     id: "close_workspace",
-    label: "Close this workspace",
+    label: "このワークスペースを閉じる",
     needs: "workspace",
     category: "Workspace",
     defaultKeys: ["W"],
@@ -887,7 +896,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // Nothing on one managed already: the person never takes one out. The
     // id is the one it always had, so a binding made for it keeps working.
     id: "toggle_workspace_managed",
-    label: "Manage the selected Agent or workspace with the Orchestrator",
+    label: "選択中のエージェントまたはワークスペースを Orchestrator で管理",
     needs: "workspace",
     category: "Workspace",
     defaultKeys: ["M"],
@@ -896,7 +905,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // The browser's Cmd+Shift+T: the newest entry of what was closed, and the
     // one before it on the next press. See `model/recentlyClosed.ts`.
     id: "reopen_closed",
-    label: "Reopen Closed Agent or Workspace",
+    label: "閉じたエージェントまたはワークスペースを開き直す",
     needs: "nothing",
     category: "Workspace",
     defaultKeys: ["T"],
@@ -905,7 +914,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // The same stack as a list to choose from. Palette only: see
     // `PALETTE_ONLY_COMMANDS`.
     id: "open_recently_closed",
-    label: "Recently Closed…",
+    label: "最近閉じた項目…",
     needs: "nothing",
     category: "Workspace",
     defaultKeys: [],
@@ -913,7 +922,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
 
   {
     id: "refresh_repositories",
-    label: "Refresh branch, pull request and Issue information",
+    label: "ブランチ、プルリクエスト、Issue の情報を更新",
     needs: "nothing",
     category: "Workspace",
     defaultKeys: ["r"],
@@ -925,35 +934,25 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // this is a `nothing` command that is a no-op when nothing is showing,
     // like every other chord with nothing to act on.
     id: "dismiss_alert",
-    label: "Dismiss the alert",
+    label: "アラートを閉じる",
     needs: "nothing",
     category: "DevHub",
     defaultKeys: ["d"],
   },
   {
-    // The notice center, drawn by the page that has the notices; a second
-    // press closes it. Notices, not notifications: those are the history's
-    // (`NOTIFICATION_HISTORY`), and the two are told apart by their names.
-    id: "show_notifications",
-    label: "Show Notices",
-    needs: "nothing",
-    category: "DevHub",
-    defaultKeys: ["m"],
-  },
-  {
-    // Every OS notification DevHub sent, newest first, as a list to go to
-    // what one was about (`model/notificationHistory.ts`). Also the title
+    // The toasts this run, newest first, so one that hid before it was read
+    // can be found again (`model/notificationHistory.ts`). Also the title
     // bar's bell, from which it drops as a popover.
     id: "open_notification_history",
     label: `${NOTIFICATION_HISTORY}…`,
     needs: "nothing",
     category: "DevHub",
-    defaultKeys: ["B"],
+    defaultKeys: ["m"],
   },
 
   {
     id: "open_settings",
-    label: "DevHub Settings…",
+    label: "DevHub の設定…",
     needs: "nothing",
     category: "DevHub",
     defaultKeys: ["<"],
@@ -962,7 +961,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // `devhub-main.log`, main's console (`main/diagnostics/mainLog.ts`), in
     // the Mac's own viewer for it. Palette only: see `PALETTE_ONLY_COMMANDS`.
     id: "open_log",
-    label: "Open Log",
+    label: "ログを開く",
     needs: "nothing",
     category: "DevHub",
     defaultKeys: [],
@@ -973,7 +972,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // folder, to choose from. The row menu's Attach Container…. Palette
     // only: see `PALETTE_ONLY_COMMANDS`.
     id: "attach_container",
-    label: "Attach Container…",
+    label: "コンテナをアタッチ…",
     needs: "workspace",
     category: "DevHub",
     defaultKeys: [],
@@ -982,7 +981,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // The row menu's Detach Container: the toolchain is the machine again.
     // Offered only on a Workspace that has one. Palette only.
     id: "detach_container",
-    label: "Detach Container",
+    label: "コンテナをデタッチ",
     needs: "workspace",
     category: "DevHub",
     defaultKeys: [],
@@ -993,7 +992,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // its labels and started, or built after asking. Palette only: the row
     // cannot tell whether the folder has a definition.
     id: "reopen_in_container",
-    label: "Reopen in Container",
+    label: "コンテナで開き直す",
     needs: "workspace",
     category: "DevHub",
     defaultKeys: [],
@@ -1003,7 +1002,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // container's shell (`docs/container-workspaces.md`, "Both shells").
     // Offered only on a Workspace that has a container. Palette only.
     id: "open_container_terminal",
-    label: "Open Container Terminal",
+    label: "コンテナのターミナルを開く",
     needs: "workspace",
     category: "DevHub",
     defaultKeys: [],
@@ -1012,7 +1011,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // Every colour theme, worn while the cursor is on it; the one chosen is
     // kept for the session only. Palette only: see `PALETTE_ONLY_COMMANDS`.
     id: "preview_color_theme",
-    label: "Theme: Preview…",
+    label: "テーマ: プレビュー…",
     needs: "nothing",
     category: "DevHub",
     defaultKeys: [],
@@ -1042,7 +1041,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // DevHub's and not a workbench's, so it is there whichever editor a
     // Workspace has. Palette only: see `PALETTE_ONLY_COMMANDS`.
     id: "install_cli",
-    label: "Install 'devhub' command in PATH",
+    label: "'devhub' コマンドを PATH にインストール",
     needs: "nothing",
     category: "DevHub",
     defaultKeys: [],
@@ -1054,7 +1053,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // where it is also the failure's own action. Palette only: see
     // `PALETTE_ONLY_COMMANDS`.
     id: "restart_terminals",
-    label: "Restart Terminals",
+    label: "ターミナルを再起動",
     needs: "nothing",
     category: "DevHub",
     defaultKeys: [],
@@ -1064,7 +1063,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // the Orchestrator screen (the request is kept on its task until sent). `+`, the
     // button's own mark; it goes to the screen first.
     id: "orchestrator_request",
-    label: "New Request…",
+    label: "新規リクエスト…",
     needs: "nothing",
     category: "Orchestrator",
     defaultKeys: ["+"],
@@ -1081,7 +1080,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
   },
   {
     id: "orchestrator_saving",
-    label: "Saving (fewer at once)",
+    label: "Saving",
     needs: "nothing",
     category: "Orchestrator",
     defaultKeys: [],
@@ -1097,21 +1096,21 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // The Orchestrator row menu's two restarts (`main/orchestrator/restart.ts`).
     // Palette only: see `PALETTE_ONLY_COMMANDS`.
     id: "orchestrator_restart",
-    label: "Restart the orchestrator",
+    label: "Orchestrator を再起動",
     needs: "nothing",
     category: "Orchestrator",
     defaultKeys: [],
   },
   {
     id: "orchestrator_clean_restart",
-    label: "Clean-restart the orchestrator…",
+    label: "Orchestrator をクリーン再起動…",
     needs: "nothing",
     category: "Orchestrator",
     defaultKeys: [],
   },
   {
     id: "show_chord_help",
-    label: "Keyboard shortcuts",
+    label: "キーボードショートカット",
     needs: "nothing",
     category: "DevHub",
     // `?` is Shift and the slash key, which is what the physical name says.
@@ -1121,7 +1120,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // The registry as a list to choose from. Matched as the character `:`,
     // so US (Shift+;) and JIS (the key beside L) both reach it.
     id: "open_command_palette",
-    label: "Show all commands…",
+    label: "すべてのコマンドを表示…",
     needs: "nothing",
     category: "DevHub",
     defaultKeys: [":"],
@@ -1132,14 +1131,14 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // (`main/shell/historyKeys.ts`), but over a workbench the brackets are
     // VS Code's, so the chord is the way to reach it from there.
     id: "navigate_back",
-    label: "Go Back",
+    label: "戻る",
     needs: "nothing",
     category: "Navigate",
     defaultKeys: ["h"],
   },
   {
     id: "navigate_forward",
-    label: "Go Forward",
+    label: "進む",
     needs: "nothing",
     category: "Navigate",
     defaultKeys: ["l"],
@@ -1148,14 +1147,14 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // Vim's yank: the selection's `devhub:` link, on the clipboard. What it
     // names is `chords.ts`'s (`copyLinkOf`); the row menu has the same two.
     id: "copy_link",
-    label: "Copy Link",
+    label: "リンクをコピー",
     needs: "nothing",
     category: "Navigate",
     defaultKeys: ["y"],
   },
   {
     id: "copy_markdown_link",
-    label: "Copy Markdown Link",
+    label: "Markdown リンクをコピー",
     needs: "nothing",
     category: "Navigate",
     defaultKeys: ["Y"],
@@ -1212,29 +1211,39 @@ export function isCommandId(id: string): id is CommandId {
 
 /**
  * An extension's page as a command: `show_page:` and the
- * extension's `owner/repo`. Not in `COMMANDS` (a person's installs make
- * them), so a chord is bound to one in `[keybindings.chords]` by its text:
- * the table can say it before the extension is there, and a chord whose
- * extension has no page does nothing and says so when it is pressed.
+ * extension's `owner/repo`, and for an `on_demand` page `close_page:`. Not
+ * in `COMMANDS` (a person's installs make them), so a chord is bound to one
+ * in `[keybindings.chords]` by its text: the table can say it before the
+ * extension is there, and a chord whose extension has no such page does
+ * nothing and says so when it is pressed.
  */
-export type PageCommandId = `show_page:${string}`;
+export type PageCommandId = `show_page:${string}` | `close_page:${string}`;
 
-const PAGE_COMMAND = /^show_page:([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)$/;
+/** What a page command does to its page. */
+export type PageCommandAction = "show" | "close";
+
+const PAGE_COMMAND = /^(show|close)_page:([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)$/;
 
 export function isPageCommandId(id: string): id is PageCommandId {
   return PAGE_COMMAND.test(id);
 }
 
-/** The command that shows `repository`'s page. */
-export function pageCommandId(repository: string): PageCommandId {
-  return `show_page:${repository}`;
+/** The command that shows (or closes) `repository`'s page. */
+export function pageCommandId(
+  repository: string,
+  action: PageCommandAction = "show",
+): PageCommandId {
+  return `${action}_page:${repository}`;
 }
 
-/** The extension a page command is about. */
-export function pageCommandRepository(id: PageCommandId): string {
+/** The extension a page command is about, and what it does. */
+export function pageCommand(id: PageCommandId): {
+  readonly action: PageCommandAction;
+  readonly repository: string;
+} {
   const match = PAGE_COMMAND.exec(id);
   if (match === null) throw new Error(`${id} is not a page command`);
-  return match[1];
+  return { action: match[1] as PageCommandAction, repository: match[2] };
 }
 
 /**

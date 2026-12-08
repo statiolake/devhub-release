@@ -96,7 +96,7 @@ export const alternateBuffer = defineAction({
     ctx.session.apply(
       state.buffers.has(buffer)
         ? editBuffer(state, { buffer })
-        : failed(state, `E86: Buffer ${String(buffer)} does not exist`),
+        : failed(state, `E86: バッファ ${String(buffer)} はありません`),
     );
   },
 });

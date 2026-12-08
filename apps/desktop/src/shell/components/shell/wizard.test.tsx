@@ -21,7 +21,7 @@ function prompt(title: string, ...labels: string[]) {
     question: `Pick a ${title.toLowerCase()}.`,
     placeholder: title,
     items: labels.map((label) => ({ id: label, label })),
-    emptyNoMatch: "Nothing matches.",
+    emptyNoMatch: "一致するものはありません。",
     emptyNoItems: "Nothing to choose.",
   };
 }
@@ -30,20 +30,24 @@ describe("the wizard on screen", () => {
   it("asks each question in turn and ends when the flow does", async () => {
     const chosen: string[] = [];
     const second: WizardStep = async (input) => {
-      chosen.push((await input.ask(prompt("Branch", "main"))).id);
+      chosen.push((await input.ask(prompt("ブランチ", "main"))).id);
       return undefined;
     };
     const first: WizardStep = async (input) => {
-      chosen.push((await input.ask(prompt("Agent", "Claude"))).id);
+      chosen.push((await input.ask(prompt("エージェント", "Claude"))).id);
       return second;
     };
     const onFinished = vi.fn();
 
     render(<Wizard start={first} onFinished={onFinished} />);
-    expect(await screen.findByRole("dialog", { name: "Agent" })).toBeVisible();
+    expect(
+      await screen.findByRole("dialog", { name: "エージェント" }),
+    ).toBeVisible();
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
 
-    expect(await screen.findByRole("dialog", { name: "Branch" })).toBeVisible();
+    expect(
+      await screen.findByRole("dialog", { name: "ブランチ" }),
+    ).toBeVisible();
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
 
     await vi.waitFor(() => {
@@ -54,28 +58,30 @@ describe("the wizard on screen", () => {
 
   it("takes Escape back one question, not out of the flow", async () => {
     const second: WizardStep = async (input) => {
-      await input.ask(prompt("Branch", "main"));
+      await input.ask(prompt("ブランチ", "main"));
       return undefined;
     };
     const first: WizardStep = async (input) => {
-      await input.ask(prompt("Agent", "Claude"));
+      await input.ask(prompt("エージェント", "Claude"));
       return second;
     };
     const onFinished = vi.fn();
 
     render(<Wizard start={first} onFinished={onFinished} />);
     fireEvent.keyDown(await screen.findByRole("dialog"), { key: "Enter" });
-    fireEvent.keyDown(await screen.findByRole("dialog", { name: "Branch" }), {
+    fireEvent.keyDown(await screen.findByRole("dialog", { name: "ブランチ" }), {
       key: "Escape",
     });
 
-    expect(await screen.findByRole("dialog", { name: "Agent" })).toBeVisible();
+    expect(
+      await screen.findByRole("dialog", { name: "エージェント" }),
+    ).toBeVisible();
     expect(onFinished).not.toHaveBeenCalled();
   });
 
   it("ends when Escape has nowhere left to go", async () => {
     const first: WizardStep = async (input) => {
-      await input.ask(prompt("Agent", "Claude"));
+      await input.ask(prompt("エージェント", "Claude"));
       return undefined;
     };
     const onFinished = vi.fn();
@@ -90,28 +96,36 @@ describe("the wizard on screen", () => {
 
   it("numbers the question by where it is, so Escape counts back down", async () => {
     // Not by how many pickers have been drawn. Going back to the first
-    // question and being told it is "Step 3" describes the drawing rather than
+    // question and being told it is "ステップ 3" describes the drawing rather than
     // the flow, and tells the person there is more behind them than there is.
     const second: WizardStep = async (input) => {
-      await input.ask(prompt("Branch", "main"));
+      await input.ask(prompt("ブランチ", "main"));
       return undefined;
     };
     const first: WizardStep = async (input) => {
-      await input.ask(prompt("Agent", "Claude"));
+      await input.ask(prompt("エージェント", "Claude"));
       return second;
     };
 
     render(<Wizard start={first} onFinished={vi.fn()} />);
-    expect(await screen.findByRole("dialog", { name: "Agent" })).toBeVisible();
-    expect(screen.getByText("Step 1")).toBeVisible();
+    expect(
+      await screen.findByRole("dialog", { name: "エージェント" }),
+    ).toBeVisible();
+    // The first question has no ordinal: only a step behind another says one.
+    expect(screen.queryByText(/^ステップ/u)).toBeNull();
 
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
-    expect(await screen.findByRole("dialog", { name: "Branch" })).toBeVisible();
-    expect(screen.getByText("Step 2")).toBeVisible();
+    expect(
+      await screen.findByRole("dialog", { name: "ブランチ" }),
+    ).toBeVisible();
+    expect(screen.getByText("ステップ 2")).toBeVisible();
 
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
-    expect(await screen.findByRole("dialog", { name: "Agent" })).toBeVisible();
-    expect(screen.getByText("Step 1")).toBeVisible();
+    expect(
+      await screen.findByRole("dialog", { name: "エージェント" }),
+    ).toBeVisible();
+    // The first question has no ordinal: only a step behind another says one.
+    expect(screen.queryByText(/^ステップ/u)).toBeNull();
   });
 
   it("says what it is doing while a slow step runs", async () => {
@@ -120,7 +134,7 @@ describe("the wizard on screen", () => {
       release = resolve;
     });
     const first: WizardStep = async (input) => {
-      await input.ask(prompt("Repository", "devhub"));
+      await input.ask(prompt("リポジトリ", "devhub"));
       await input.working("Cloning devhub…", () => held);
       return undefined;
     };
@@ -143,8 +157,8 @@ describe("the wizard on screen", () => {
       /* never settles, which is the whole point */
     });
     const first: WizardStep = async (input) => {
-      await input.ask(prompt("Repository", "devhub"));
-      await input.working("Looking for owner/devhub…", () => never);
+      await input.ask(prompt("リポジトリ", "devhub"));
+      await input.working("owner/devhub を探しています…", () => never);
       return undefined;
     };
 
@@ -152,14 +166,14 @@ describe("the wizard on screen", () => {
     fireEvent.keyDown(await screen.findByRole("dialog"), { key: "Enter" });
 
     const working = await screen.findByRole("dialog", {
-      name: "Looking for owner/devhub…",
+      name: "owner/devhub を探しています…",
     });
     fireEvent.keyDown(working, { key: "Escape" });
 
     // One step back, to the question that led here — the same thing Escape
     // means on every other screen the wizard draws.
     expect(
-      await screen.findByRole("dialog", { name: "Repository" }),
+      await screen.findByRole("dialog", { name: "リポジトリ" }),
     ).toBeVisible();
   });
 

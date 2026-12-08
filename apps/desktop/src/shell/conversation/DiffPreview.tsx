@@ -41,7 +41,9 @@ import type { PreviewProps } from "./Preview";
 import { headerLanguage, PreviewFigure } from "./PreviewFigure";
 import { ColumnIcon, RowsIcon } from "./icons";
 
-export const DIFF_MENU = [{ id: "copy-source", label: "Copy Patch" }] as const;
+export const DIFF_MENU = [
+  { id: "copy-source", label: "パッチをコピー" },
+] as const;
 
 /** The colouring of `code`, once it has arrived; `undefined` until then. */
 function useColouring(
@@ -143,7 +145,7 @@ function FileChange({
         {file.from === undefined ? null : (
           <span className="conversation-diff-from">{file.from} → </span>
         )}
-        {file.path || "(no file named)"}
+        {file.path || "（ファイル名なし）"}
         {status === undefined ? null : (
           <span className="conversation-diff-status" data-status={file.status}>
             {status}
@@ -152,7 +154,9 @@ function FileChange({
       </div>
       {rows.length === 0 || file.hunks === "" ? (
         file.binary ? (
-          <div className="conversation-diff-binary">Binary file changed.</div>
+          <div className="conversation-diff-binary">
+            バイナリファイルが変更されました。
+          </div>
         ) : null
       ) : split ? (
         <div className="conversation-diff-lines" data-split>
@@ -219,7 +223,7 @@ export const DiffPreview = memo(function DiffPreview({
   const { writeClipboard } = useConversationActions();
   const files = useMemo(() => parsePatch(code), [code]);
   const [split, setSplit] = useState(false);
-  const layout = split ? "Show inline" : "Show side by side";
+  const layout = split ? "インラインで表示" : "左右に並べて表示";
   return (
     <PreviewFigure
       kind="diff"
@@ -239,7 +243,7 @@ export const DiffPreview = memo(function DiffPreview({
           </button>
         </>
       }
-      copy={<CopyButton text={code} label="Copy patch" />}
+      copy={<CopyButton text={code} label="パッチをコピー" />}
       menu={[{ ...DIFF_MENU[0], run: () => writeClipboard(code) }]}
       className="conversation-diff-preview"
     >

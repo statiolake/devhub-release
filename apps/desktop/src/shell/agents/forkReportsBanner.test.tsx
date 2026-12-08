@@ -90,12 +90,12 @@ afterEach(() => {
   delete window.devhub;
 });
 
-async function leaderPane(leader = true) {
+async function leaderPane(leader = true, transcript: Transcript = LEADER) {
   const view = render(
     <ConversationPane
       agentId="leader"
       workspaceId="workspace-1"
-      label="Leader"
+      label="リーダー"
       cli="Claude"
       appearance={undefined}
       hidden={false}
@@ -103,7 +103,7 @@ async function leaderPane(leader = true) {
     />,
   );
   await act(async () => {
-    attach({ transcript: LEADER, revision: 1, draft: "" });
+    attach({ transcript, revision: 1, draft: "" });
   });
   return view;
 }
@@ -128,33 +128,59 @@ const ALL = [
 ];
 
 describe("the leaders' reports band", () => {
-  it("draws everything while off, and says so", async () => {
+  it("draws everything while off, the switch alone saying so", async () => {
     await leaderPane();
     expect(shownIds()).toEqual(ALL);
     const toggle = screen.getByRole("switch", {
-      name: "Hide the leaders’ reports",
+      name: "リーダーの報告を隠す",
     });
     expect(toggle).toHaveAttribute("aria-checked", "false");
-    expect(
-      screen.getByText("The delivery leaders’ reports are shown."),
-    ).toBeInTheDocument();
+    // No note beside the switch (#164): the band is the switch alone.
+    expect(toggle.closest(".conversation-direct")).toHaveTextContent(
+      /^リーダーの報告を隠す$/u,
+    );
   });
 
   it("hides the reports and bare 「了解」 when on, with the count, and gives them back when off", async () => {
     await leaderPane();
     const toggle = screen.getByRole("switch", {
-      name: "Hide the leaders’ reports",
+      name: "リーダーの報告を隠す",
     });
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-checked", "true");
     // The person's words and the reply that says more stay.
     expect(shownIds()).toEqual(["p1", "a1", "t1", "a3", "t3"]);
-    expect(
-      screen.getByText("Hiding 3 leader reports and 2 bare 「了解」 replies."),
-    ).toBeInTheDocument();
+    expect(toggle).toHaveAttribute("title", "報告 3 件と「了解」 2 件を非表示");
+    expect(toggle.closest(".conversation-direct")).toHaveTextContent(
+      /^リーダーの報告を隠す$/u,
+    );
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-checked", "false");
     expect(shownIds()).toEqual(ALL);
+  });
+
+  // A report written while the leader's turn runs is drawn as sending
+  // until the CLI takes it: hidden there too, by its origin
+  // (statiolake/project-items#169). The person's own message waits shown.
+  it("hides a report still sending, by its origin, and counts it", async () => {
+    const working = transcriptOf([
+      put(user("p1", "今日の優先度は？", "person")),
+      {
+        type: "sending",
+        sending: [
+          { id: "s1", text: REPORT, images: [], origin: "fork-summary" },
+          { id: "s2", text: "あとで %3 も見て", images: [], origin: "person" },
+        ],
+      },
+    ]);
+    await leaderPane(true, working);
+    const sending = () => drawn.at(-1)!.sending.map((one) => one.id);
+    expect(sending()).toEqual(["s1", "s2"]);
+    const toggle = screen.getByRole("switch");
+    fireEvent.click(toggle);
+    expect(sending()).toEqual(["s2"]);
+    expect(shownIds()).toEqual(["p1"]);
+    expect(toggle).toHaveAttribute("title", "報告 1 件と「了解」 0 件を非表示");
   });
 
   it("is kept for the profile: a pane drawn again starts as it was left", async () => {
@@ -173,7 +199,7 @@ describe("the leaders' reports band", () => {
       <ConversationPane
         agentId="member"
         workspaceId="workspace-1"
-        label="Member"
+        label="メンバー"
         cli="Claude"
         appearance={undefined}
         hidden={false}
@@ -205,8 +231,9 @@ describe("the leaders' reports band", () => {
 
   it("says one of each in the singular", () => {
     render(<ForkReportsBanner hiding reports={1} acks={1} toggle={() => {}} />);
-    expect(
-      screen.getByText("Hiding 1 leader report and 1 bare 「了解」 reply."),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("switch")).toHaveAttribute(
+      "title",
+      "報告 1 件と「了解」 1 件を非表示",
+    );
   });
 });

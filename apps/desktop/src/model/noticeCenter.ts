@@ -1,9 +1,10 @@
 /**
- * The notice center: what the application said recently, newest first.
+ * What the application said recently, newest first: the notification
+ * history's entries (`model/notificationHistory.ts`).
  *
  * A toast is on screen for a while and then hides itself; hiding is not
- * dismissing, so what it said is kept here, where it can be read again,
- * copied, and — while it is still in force — acted on. Memory only and
+ * dismissing, so what it said is kept here, where it can be read again and —
+ * while it is still in force — acted on. Memory only and
  * bounded: a list of what happened this run, not a log (main's log is that).
  *
  * Pure, so the rules are tested without a page: one entry per notice that
@@ -85,13 +86,6 @@ export function noticesRead<N extends { readonly identity: string }>(
   return center.map((entry) =>
     matches(entry) ? { ...entry, read: true } : entry,
   );
-}
-
-export function noticeRemoved<N extends { readonly identity: string }>(
-  center: NoticeCenter<N>,
-  key: number,
-): NoticeCenter<N> {
-  return center.filter((entry) => entry.key !== key);
 }
 
 export function unreadCount<N extends { readonly identity: string }>(

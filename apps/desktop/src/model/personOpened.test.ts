@@ -55,3 +55,17 @@ describe("the Sidebar lists what the person opened", () => {
     expect(model.snapshot().revision).toBe(revision);
   });
 });
+
+describe("closing is letting go of the person's reference", () => {
+  it("unpins a Workspace the orchestrator also holds, and leaves it open under the Orchestrator row", () => {
+    const model = world();
+    model.pinWorkspace(MANAGED);
+    expect(rowIds(model)).toContain(MANAGED);
+    model.unpinWorkspace(MANAGED);
+    expect(rowIds(model)).not.toContain(MANAGED);
+    expect(model.workspace(MANAGED)?.managed).toBe(true);
+    expect(
+      sidebarWorkspaces(model.snapshot()).managed.map((one) => one.id),
+    ).toEqual([MANAGED]);
+  });
+});

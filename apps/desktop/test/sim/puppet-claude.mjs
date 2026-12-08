@@ -129,8 +129,7 @@ const out = (value) => {
   process.stdout.write(`${line}\n`);
 };
 let lastUuid = null;
-function record(type, message, extra = {}) {
-  const u = uuid();
+function record(type, message, extra = {}, u = uuid()) {
   appendFileSync(
     sessionFile,
     JSON.stringify({
@@ -537,15 +536,16 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         (p) =>
           `[image ${p.source?.media_type ?? "?"} ${String(Math.floor(((p.source?.data ?? "").length * 3) / 4))} bytes]`,
       );
+    const userUuid = value.uuid ?? uuid();
     out({
       type: "user",
       message: { role: "user", content: text },
       parent_tool_use_id: null,
       session_id: SESSION,
-      uuid: uuid(),
+      uuid: userUuid,
       isReplay: true,
     });
-    record("user", { role: "user", content: text });
+    record("user", { role: "user", content: text }, {}, userUuid);
     queue = queue
       .then(() => turn(text, images))
       .catch((e) => plog(`turn error ${e.stack}`));

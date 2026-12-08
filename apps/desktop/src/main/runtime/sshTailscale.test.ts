@@ -375,7 +375,7 @@ describe("a host Tailscale holds for a check", () => {
 			const pressed = await runtime
 				.retryTailscaleSignIn()
 				.catch((error: unknown) => error);
-			expect(failureText(pressed)).toContain("cannot reach");
+			expect(failureText(pressed)).toContain("に到達できません");
 			expect(
 				warned.some((line) => line.includes("Sign In Again could not reach")),
 			).toBe(true);
@@ -388,7 +388,7 @@ describe("a host Tailscale holds for a check", () => {
 		expect(runtime.tailscaleSignIn()).toBeUndefined();
 		expect(runtime.reading().connected).toBe(false);
 		const next = await echo(runtime, "next").catch((error: unknown) => error);
-		expect(failureText(next)).toContain("cannot reach");
+		expect(failureText(next)).toContain("に到達できません");
 		expect(failureText(next)).toContain("Connection refused");
 		expect(runtime.tailscaleSignIn()).toBeUndefined();
 		// Back up, and the next command goes through: nothing was latched.
@@ -459,7 +459,9 @@ describe("a host Tailscale holds for a check", () => {
 		await writeFile(join(tailscale, "approved"), "");
 		const failure = await answer;
 		expect(failureText(failure)).toContain("Connection closed by");
-		expect(failureText(failure)).not.toContain("did not finish");
+		expect(failureText(failure)).not.toContain(
+			"サインインが完了しませんでした",
+		);
 		expect(runtime.tailscaleSignIn()).toBeUndefined();
 	});
 
@@ -560,7 +562,7 @@ describe("a host Tailscale holds for a check", () => {
 			);
 			await writeFile(join(tailscale, file), "");
 			const failure = await answer;
-			expect(failureText(failure)).toContain("did not finish");
+			expect(failureText(failure)).toContain("サインインが完了しませんでした");
 			expect(failureText(failure)).toContain(said);
 			expect(runtime.tailscaleSignIn()?.kind).toBe("failed");
 			const before = await prompts();
@@ -577,7 +579,7 @@ describe("a host Tailscale holds for a check", () => {
 		await until("the hold", async () => (await prompts()).includes("hold"));
 		await writeFile(join(tailscale, "approve"), "");
 		const failure = await answer;
-		expect(failureText(failure)).toContain("did not finish");
+		expect(failureText(failure)).toContain("サインインが完了しませんでした");
 		const latched = runtime.tailscaleSignIn();
 		expect(latched?.kind).toBe("failed");
 		expect(latched?.kind === "failed" ? latched.reason : "").toMatch(
@@ -647,7 +649,7 @@ describe("a host Tailscale holds for a check", () => {
 		const failure = await answer;
 		// The network went: not latched, though "Broken pipe" came after
 		// 20 KiB of chatter.
-		expect(failureText(failure)).toContain(`DevHub cannot reach ${HOST}`);
+		expect(failureText(failure)).toContain(`${HOST} に到達できません`);
 		expect(failureText(failure)).toContain("Broken pipe");
 		expect(runtime.tailscaleSignIn()).toBeUndefined();
 	});
@@ -696,7 +698,7 @@ describe("a host Tailscale holds for a check", () => {
 		await until("the second check", async () => (await prompts()).length === 3);
 		await writeFile(join(tailscale, "drop"), "");
 		const failure = await answer;
-		expect(failureText(failure)).toContain(`DevHub cannot reach ${HOST}`);
+		expect(failureText(failure)).toContain(`${HOST} に到達できません`);
 		expect(runtime.tailscaleSignIn()).toBeUndefined();
 	});
 
@@ -710,7 +712,7 @@ describe("a host Tailscale holds for a check", () => {
 		await writeFile(join(tailscale, "drop"), "");
 		const failure = await answer;
 		// Said as what it is: a host DevHub could not reach.
-		expect(failureText(failure)).toContain(`DevHub cannot reach ${HOST}`);
+		expect(failureText(failure)).toContain(`${HOST} に到達できません`);
 		expect(failureText(failure)).not.toContain("sign-in");
 		expect(runtime.tailscaleSignIn()).toBeUndefined();
 		// And not held against the next command: it opens again, and is asked.
@@ -1120,7 +1122,7 @@ describe("a host Tailscale holds for a check", () => {
 				},
 			})
 			.catch((error: unknown) => error);
-		expect(failureText(crowded)).toContain("had no room for one more command");
+		expect(failureText(crowded)).toContain("もうコマンドを追加する余地がなく");
 		// Let go of at once: no notice for it, and the master still the way in.
 		expect(runtime.tailscaleSignIn()).toBeUndefined();
 		expect(runtime.reading().connected).toBe(true);
@@ -1208,7 +1210,7 @@ describe("an Agent's host link over a Tailscale SSH machine", () => {
 		const read = await failureOf(link.lastActivity());
 		expect(read).toBeInstanceOf(HostLinkFailure);
 		expect((read as HostLinkFailure).code).toBe("read_failed");
-		expect((read as HostLinkFailure).message).toContain("cannot reach");
+		expect((read as HostLinkFailure).message).toContain("に到達できません");
 		const stream = await streamFailureOf(link);
 		expect(stream).toBeInstanceOf(HostLinkFailure);
 		expect((stream as HostLinkFailure).code).toBe("stream_lost");

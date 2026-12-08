@@ -68,8 +68,10 @@ draws again — the conversation 209px off as the Sidebar collapsed.
 (`stagingRect`), and moves it to its place at that size once its page has
 said it drew there (`settleLayout`, answered in every preload by
 `bridge.ts`, or after 200 ms). Which moves those are is
-`movesStalePicture`; a drag and a window resize are followed as they go
-(`setLayoutState`'s `live`). See [`motion.md`](motion.md).
+`movesStalePicture`, and a view coming on screen at a size it was never
+laid out at (a terminal made the moment it is first shown) waits the same
+way, so it does not grow out of the top-left corner; a drag and a window
+resize are followed as they go (`setLayoutState`'s `live`). See [`motion.md`](motion.md).
 
 **A `WebContentsView` inside another `WebContentsView` is not painted.** On
 macOS with this Electron a nested view is not composited at all: its renderer
@@ -110,7 +112,7 @@ role.)
 | the Conversations     | `conversations.html` | every running GUI Agent's conversation, the same way, in the Agents' rectangle (right of the board for a GUI Orchestrator) | as the Agents (the same preload)                                                                                                                                                                                                                                                               |
 | a terminal            | `pane.html`          | a Workspace's terminal, as its editor area or in the right area (beside an Agent, or as the Workspace's view): a terminal surface | the projection, the appearance, the terminal transport, `openLink`, `writeClipboard` |
 | a right area          | `side.html`          | a Workspace's right area: the tab strip (ターミナル, ブラウザ), its browser's tabs and toolbar, what the browser says, the empty states ([browser.md](browser.md)) | what it draws (`getSide`, `onSide`), `act` (every thing the person does in it), `reportChromeHeight`, `onFocusAddress` |
-| the notices           | `toasts.html`        | what the application has to say, over whatever is on screen, and the notice center                                         | `nativeError`, `appCondition`, `actionStarted`, `menuCommand`, `noticeSettings`, `reportListening`, `reportNoticeRetired`, `reportToastsSize`, `retryApp`, `openSettings`, `focusSurface`                                                                                                      |
+| the notices           | `toasts.html`        | what the application has to say, over whatever is on screen                                                                | `nativeError`, `appCondition`, `actionStarted`, `menuCommand`, `noticeSettings`, `noticeHistory`, `reportListening`, `reportNoticeRetired`, `reportNoticeHistory`, `reportToastsSize`, `retryApp`, `openSettings`                                                                              |
 | the tooltip           | `tooltip.html`       | one box with a row's facts in it, over whatever is on screen; its GitHub pages are links                                   | `tooltipText` in; `tooltipSize`, `tooltipPointer`, `openLink` (GitHub pages only) and `writeClipboard` (a row's paths) out. **Nothing else** — in particular not the anchor or the side, which are the owner's.                                                                         |
 | the questions         | `picker.html`        | every sheet DevHub stops on, over every view but the notices                                                               | `modalsChanged` **(only here)**, the projection, the appearance (for the monospace family alone), the agent profiles and actions, a folder's earlier Agent sessions and their previews, every way of opening a Workspace, the two ends of a reviewed message, the worktree close, `closeModal` |
 | Settings              | `settings.html`      | its own window                                                                                                             | `SETTINGS_CHANNELS` in full, plus the failure contract every page has                                                                                                                                                                                                                          |
@@ -363,7 +365,7 @@ than about routing: a failure that began there is drawn there, because a report
 about the window the person is looking at, drawn on a window they are not, is a
 report nobody reads.
 
-## The notices hide themselves into the notice center
+## The notices hide themselves into the notification history
 
 A toast stays up for `general.notice_seconds` (default 8, Settings > General >
 Notifications; `0` never hides one) and then hides itself
@@ -377,88 +379,68 @@ the corner noisy. Hiding is not dismissing, but it is put away the same way:
 the lifetime rule remembers it, so a repeat does not bring it straight back,
 and main's journal hears it left with reason `timeout`.
 
-What reached the screen is kept in the **notice center**
-(`model/noticeCenter.ts`, `shell/toasts/NoticeCenter.tsx`): the last 100, in
-memory, newest first, each with its time, its kind (Error, or a condition that
-is Ongoing or Resolved), its words selectable and copyable, and its actions
-while it is still in force — a failure until the person's next action or a
-newer failure, a condition until its source retracts it. An entry is unread
-until the person has seen it: the pointer or the keyboard on its toast, the
-toast's ×, or opening the center. The toast's × keeps the entry, read; the
-center's own × (or Delete) and Clear All remove entries, and the toast with
-them.
-
-It is drawn by the notices page itself, in place of the stack: that page
-already holds every notice and is already a layer over the whole window, so
-the center is the stack grown into a list, measured and placed by the same
-rule, with no copy of the notices in another page. `Cmd+Q M` (Show
-Notices, also in the palette) sends `show_notifications` to that page
-and gives its view the keyboard — not under a question, which holds the
-keyboard; the page opens the center, or closes it if it is open. Arrows move
-between entries; Escape, the chord again, or a click elsewhere closes it, and
-Escape hands the keyboard back with `focusSurface`. There is no unread count
-outside the center: the Sidebar and the title bar are other pages with no
-notices in them, and a badge there would be a second copy of this state.
-
 ## The notification history
 
-The notices are what the application says on screen; the **notification
-history** (`model/notificationHistory.ts`, `main/shell/notificationLog.ts`)
-is the OS notifications DevHub sends, which are gone from the Mac's corner
-once missed: an Agent of the person's that finished or waits
-(`main/shell/agentNotifications.ts`), an escalation that reached them
-(`main/shell/escalationNotifications.ts`, [orchestrator.md](orchestrator.md)),
-and `devhub notify`. Each is written down in `showNotification`, the one
-place that sends one, as it is sent — so what the notifiers decide not to
-send (notifications off, the person already looking at it) is not in it, and
-nothing else reads the board a second time to make it up. One sent while
-the Mac cannot show notifications is still in it: DevHub decided to say it.
+What reached the screen as a toast is kept in the **notification history**
+(the person: 「通知履歴は macOS に送る完了通知ではなく、右下に出るエラー履歴
+にして」), so one that hid before it was read can be found again. The OS
+notifications DevHub sends (an Agent finished or waits, an escalation,
+`devhub notify`) are not in it: the system keeps those.
 
-Main owns it, and keeps the last 200 in `<userData>/notification-history.json`
-across restarts, newest first, the oldest dropped first; a file that does not
-read is set aside as `.corrupt` and the history starts empty. Each entry has
-its time, kind (Finished, Waiting, Escalation, Message), title and body, what
-it is about as a `devhub:` link (`devhub:agent/<id>`,
-`devhub:escalation/<n>`; none for `devhub notify`), and whether it has been
-seen. It is unseen until the person opens the history (which marks every
-entry seen as it goes up) or clicks that notification.
+**One list, one keeper.** The notices page already holds every notice that
+reached the screen (`model/noticeCenter.ts`, `shell/notices.ts`): the last
+100, in memory for this run, newest first — a notice whose words moved while
+it stood is the same entry. Each is `current` while what it reports is in
+force (a failure until the person's next action or a newer failure, a
+condition until its source retracts it) and unread until the person has seen
+it (the pointer or the keyboard on its toast, the toast's ×, or opening the
+history). The page reports the list to main whenever it changes
+(`reportNoticeHistory`, `NoticeHistoryEntryWire`); main keeps the last copy
+to draw from and counts the unread for the bell. There is no second list:
+the corner's own notice center, which drew the same entries in place of the
+stack, is gone.
+
+**What a row says** (`model/notificationHistory.ts`,
+`shell/picker/NotificationHistorySheet.tsx`): what the toast said (the row's
+name); when, and its second line if it had one (under it); and, at the row's
+right end, what choosing it does while the entry is current — the toast's own
+button: a condition's own action, else 再試行, 設定を開く or マイクの設定を開く.
+Nothing above the rows: the title and the rows say what the list is. An
+empty history says 通知はありません。
+
+**Choosing a row** goes back to the notices page (`noticeHistory`, `choose`),
+which does what the toast offered if the entry is still current
+(`noticeTarget` in `shell/toasts/ToastsApp.tsx`) — Try Again carries the
+publication it was drawn from, as the toast's button does. An entry that has
+ended offers nothing, and choosing it only closes the history.
 
 It drops from the title bar's bell as a popover on the questions page
-(`notification-history`, `shell/picker/NotificationHistorySheet.tsx`), the
-rows built by main: from the bell, and from `Cmd+Q Shift+B`
-(`open_notification_history`, Notification History… in the palette) all the
-same — the popover points at the bell however it was opened. The window's
-own page says where the bell is whenever it moves (`reportBellArea`, a
-rectangle in window coordinates, or `null` while the bar is not drawn), main
-keeps it and hands it over as the request's `anchor` (and moves a standing
-popover with it: opening the history marks it seen, the count beside the
-bell goes, and the bell moves under the arrow), and the picker draws
-itself under it as a bubble: the popover's radius and elevation, its arrow
-on the bell's middle, as wide as fits between the window's leading edge and
-just past the bell. It is the picker control all the same (the field, the
-arrows, Return, Escape), and the layer under it is not dimmed (`isPopover`
-in `ipc/contract.ts`): it covers the window clear, so a click anywhere
-outside the popover — the bell included — closes it. A window made without
-the title bar has no bell, and there the history is a sheet like every
-other list. The phone's page (`docs/web-ui.md`) has no title bar and does
-not list the history. An unseen row says New. Choosing a row
-goes where its link goes, through `openDevhubUrl` — the move a click on a
-`devhub:` link makes, so an escalation opens its task, and an Agent closed
-since is reopened when it can be. A row whose target is not there now says so
-in its own words (the link's "not found" sentence) and is still chosen like
-any other: the link then says why it leads nowhere, as one notice, never a
-click that does nothing.
+(`notification-history`): from the bell, and from `Cmd+Q M`
+(`open_notification_history`, 通知履歴… in the palette) all the same — the
+popover points at the bell however it was opened. Opening it tells the
+notices page every entry is seen (`noticeHistory`, `read`), so the bell's
+count goes. The window's own page says where the bell is whenever it moves
+(`reportBellArea`, a rectangle in window coordinates, or `null` while the bar
+is not drawn), main keeps it and hands it over as the request's `anchor` (and
+moves a standing popover with it: the count beside the bell goes and the bell
+moves under the arrow), and the picker draws itself under it as a bubble: the
+popover's radius and elevation, its arrow on the bell's middle, as wide as
+fits between the window's leading edge and just past the bell. It is the
+picker control all the same (the field, the arrows, Return, Escape), and the
+layer under it is not dimmed (`isPopover` in `ipc/contract.ts`): it covers
+the window clear, so a click anywhere outside the popover — the bell
+included — closes it. A window made without the title bar has no bell, and
+there the history is a sheet like every other list. The phone's page
+(`docs/web-ui.md`) has no title bar and does not list the history.
 
 It is named once (`NOTIFICATION_HISTORY` in `model/notificationHistory.ts`):
 the palette's command, the bell's tooltip and the popover's title all read
-it. The notice center is the notices (Show Notices, its title Notices), so
-"notifications" names the OS's alone and the two are never one word.
+it.
 
-The bell is the one count outside a list: the snapshot carries how many are
-unseen (`unreadNotifications`, added by main in `projected`), and the bell is
-lit as Keep awake is when on, with the number beside it. Unlike the notice
-center's, this state is main's, so a count read from the projection is the
-state itself and not a second copy.
+The bell is the one count outside the list: the snapshot carries how many
+entries hid before they were seen (`unreadNotifications`, added by main in
+`projected` from the page's last report), and the bell is lit as Keep awake
+is when on, with the number beside it.
 
 ## The palette is a third audience
 
@@ -598,6 +580,30 @@ Measured in a split, with the Agent selected and the window key: the editor
 answers `document.hasFocus()` with `false` and the Agents view with `true` —
 exactly one view at a time, in both directions. No view-level blur is needed.
 
+**The Sidebar holds the keys only when it was asked for.** Whether the
+keyboard is in the Sidebar is one fact of the model (`keyboardInSidebar`,
+set by `focus_sidebar` alone and cleared by `focusSurface`), and the window
+keeps the keys where that fact and the selection say — level, not on an
+edge one handler has to remember to send. A pointer cannot put them there: a
+press on a view gives that view the keys before its page has seen the
+press, so every click in the Sidebar used to move the keyboard into it, and
+only a row's own click asked for it back. A click beside a row, on a
+heading, a disclosure or the empty column, or one whose selection did not
+resolve, left the keys in a column nobody was walking, and what was typed
+next went nowhere (statiolake/project-items#160). So once a press in the
+Sidebar is released, main puts the keys back where `keyboardChild` answers
+(`ShellWindow.keyboardLeavesSidebarAfterPointer`): on the surface, or in
+the Sidebar while it was asked for. The Sidebar holds no field to type
+into, so there is nothing a press there could want the keys for. In short:
+
+| In the Sidebar                                     | Where the keys are after it                          |
+| -------------------------------------------------- | ---------------------------------------------------- |
+| a click on a row (expanded or the rail)            | the place it selected: its editor, terminal or Agent |
+| a click anywhere else in it (not asked for)        | the surface on screen, unchanged                     |
+| `focus_sidebar`, then ↑/↓/Home/End, Return on a row | the Sidebar, on the row (the walk goes on)           |
+| a click while it was asked for, not on a row       | the Sidebar                                          |
+| Escape in it                                       | the surface                                          |
+
 Selecting a row in the Sidebar is the one thing that means two different things,
 and which it means is on the event. **A pointer selection hands the keyboard
 over**: somebody clicked a row — expanded or on the rail — and what they want
@@ -642,9 +648,8 @@ somebody in it was the editor reporting its own folder back as a second
 `open_folder`.
 
 Where a DevHub change lost the focus, the change puts it back itself. Notices
-never take the keys (`ToastsView.place`); the notice center does only when
-asked for (Show Notices), and hands them back with `focusSurface` when
-it closes.
+never take the keys (`ToastsView.place`); the notification history is a
+popover on the questions page, which hands them back as every question does.
 
 **`]` and `[` step from the tab you are on.** Every tab stands on its own row
 of the tab order — the list `N`/`P` walk and a Workspace's close lands by,
@@ -707,8 +712,7 @@ chord in one view and completing it in another is one chord, and the split into
 six chrome children cost it nothing. `focus_agent_pane`, `focus_sidebar` and
 `dismiss_alert` used to be routed _to the page_ because what they acted on was
 drawn there; two of them are now plain "focus that view" calls in main, and
-`dismiss_alert` (with `show_notifications`) is delivered to the page that has
-the notices.
+`dismiss_alert` is delivered to the page that has the notices.
 
 ## The right area: the Workspace's pages
 
@@ -962,6 +966,7 @@ there** — not when the selection only passes over it:
 | `Cmd+Q N`/`P` (stepping past places), the Sidebar walked from the keyboard (its Return included), a selection repaired after a close or an exit, a command line that does not take focus, an Agent finishing                                                                                                                                                                                  | no                    |
 | a tab chosen on the Orchestrator pane, an escalation that left the board while it was read                                                                                                                                                                                                                                                                                                        | written over the entry on screen, as `replaceState` does |
 | Back and Forward themselves (the arrows, keys, side buttons, swipes)                                                                                                                                                                                                                                                                                                                              | no                    |
+| a node's popover opened, moved or closed on the diagram — a lightbox's kind of thing, not a place (`placeView`); Back with one open closes it and moves nothing else, and Back and Forward never open one (statiolake/project-items#166) | no |
 
 "In it" means its views: the Agents' page (a GUI conversation, a TUI's
 terminal, the board) and a terminal pane (`pane.html`) — `isDestinationSurface` in `historyKeys.ts`. The Sidebar is choosing

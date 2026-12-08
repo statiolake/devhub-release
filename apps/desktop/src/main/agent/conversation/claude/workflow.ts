@@ -160,7 +160,7 @@ function agentOf(row: JsonObject): WorkflowAgent | undefined {
 						: "running";
 	return {
 		index,
-		label: string(row.label) ?? `Agent ${index}`,
+		label: string(row.label) ?? `エージェント ${index}`,
 		phase: number(row.phaseIndex),
 		state,
 		agentId: string(row.agentId),

@@ -16,8 +16,8 @@ import { usePreviewMenu } from "./PreviewFigure";
 import { tableRows, toCsv, toTsv } from "./tableCopy";
 
 export const TABLE_MENU = [
-  { id: "copy-csv", label: "Copy as CSV" },
-  { id: "copy-tsv", label: "Copy as TSV" },
+  { id: "copy-csv", label: "CSV としてコピー" },
+  { id: "copy-tsv", label: "TSV としてコピー" },
 ] as const;
 
 export function Table({ children }: { readonly children?: ReactNode }) {
@@ -37,7 +37,7 @@ export function Table({ children }: { readonly children?: ReactNode }) {
         <table ref={table}>{children}</table>
       </div>
       <span className="conversation-table-actions">
-        <CopyButton copy={copy(toCsv)} label="Copy as CSV" />
+        <CopyButton copy={copy(toCsv)} label="CSV としてコピー" />
       </span>
     </div>
   );

@@ -326,3 +326,90 @@ Recorded here directly, from 2026-12-06.
     `apiVersion` change: a member and a capability added break no
     extension, and one that declares `browser.pick` is refused by an older
     DevHub at install, as `links.open` was.
+
+31. **An extension starts when it is used; the person decides what is
+    shown; DevHub's start compares the settings with what is installed.**
+    In the master's words (2026-12-07): activation is lazy by default, the
+    extension side has no `when`, a page's visibility is the person's
+    per-extension setting, and the start checks the declared extensions as
+    lazy.nvim does. Four changes, one reason each:
+    - **Lazy by default.** An extension starts the first time its page is
+      opened (its tab clicked, `show_page:<owner/repo>`) or one of its
+      commands runs (a palette entry, an Editor extension's ex command, a
+      `command.task` entry). Those were the manifest's `page` and `command`
+      events, which every extension listed; they are implied now, and
+      listing them is refused at install with a sentence saying to remove
+      them, no shim. `activation` lists only what must start an extension
+      earlier (`startup`, `language:<id>`): activation is a tool for the
+      cost of starting, not for deciding what is shown. A right-area tab
+      that has never been in front no longer starts its `ui` part.
+      `apiVersion` 3: every manifest written for API 2 listed the implied
+      events, so it is refused either way, and "written for API 2" says
+      the fix in one sentence.
+    - **No `when` on the extension side.** `files` (file kinds),
+      `page.when` and a palette entry's `when` are removed with the machine
+      host's file-kind tracker and key scanner, the `host/files` wire and
+      main's facts. Visibility is the person's choice; scanning a
+      Workspace's tree for globs and keys is heavy (a walk and a watch of
+      every directory in every Workspace) for a tab; and "the current
+      file", the other condition one would add, is ambiguous in DevHub (the
+      Editor's buffer, the browser's page, the Agent's diff). A manifest
+      carrying them is refused naming the fix. A `command.task` entry's
+      `when: { taskHas }` stays: it says which task an action applies to,
+      as a context menu's entry does, and reads no file.
+    - **A page's presence is the person's setting**, `[extensions."o/r"]
+      page = "always" | "on_demand"` (absent: `always`, so no tab
+      vanishes). `always`: the tab is always in the right area, the
+      extension still starting at the first open. `on_demand`: no tab
+      until `show_page:<owner/repo>` opens it, then a tab with a close
+      button and the command `close_page:<owner/repo>` (bindable, in the
+      palette). This changes decision 13 for `on_demand` pages only: an
+      `always` page is still an activity-bar view with no close. An Editor
+      page is a buffer already, shown by its command and closed as a
+      window, so `page` on an extension whose page is placed in the Editor
+      (or that has no page) is refused as a settings diagnostic.
+    - **The start checks the settings against what is installed**, as
+      lazy.nvim does: a declared, enabled extension that is not installed,
+      installed at another tag, or installed and not allowed opens
+      Settings ▸ Extensions at DevHub's start, those listed first with why
+      ("not installed", "v0.7.0 → v0.9.0", "not allowed", in the UI's
+      language) and one **Install / update all**, which runs them in order
+      (install, then allow) with each one's progress and result in place.
+      Nothing installs or is allowed without that press; each row's own
+      Install and Allow stay (decision 28's explicit press). Installed
+      extensions the settings do not name are listed as "not in settings"
+      and do not open the window. It is level-triggered: closed with
+      mismatches left, the window opens again at the next start.
+
+32. **`startup` and `language:<id>` start every part they name, and an
+    Editor page opens beside the buffer.** Two corrections of how decision
+    31 was built, found using copilot.devhub and swagger-viewer.devhub
+    (2026-12-07):
+    - **What starts a part earlier starts the `ui` part too.** Decision 31
+      kept `startup` and `language:<id>` for what must start before it is
+      used, and the manifest says `startup` is every part; but the broker
+      ran `startup` only when a Workspace's host connected, which a `ui`
+      part never waits for, and nothing sent `language:<id>`. Copilot's
+      `["startup"]` started nothing until its page was opened or a command
+      ran, so its part missed the server's first status. Now `startup`
+      starts each `ui` part that declares it when main's configuration
+      reaches the broker (DevHub's start; a `ui` part is DevHub's, not a
+      Workspace's) and each `machine` and `toolchain` part when its host
+      connects, as before. `language:<id>` is sent by the Editor page for
+      each language it has a file buffer of, once per port to the UI
+      host: the `ui` part starts at once, and a Workspace's part in its
+      host, now or when the host connects (a page may say a language
+      before its host is up; that is not a failure). The lazy default
+      (first page open, first command) is unchanged, and no manifest
+      changes: no `apiVersion` change.
+    - **An Editor page opens beside the current window**, in a split right
+      of it that the current window keeps the keys beside, as the
+      Markdown preview does, not in a split at the far left that takes
+      the keys. A page in the Editor is mostly about the buffer being
+      edited (Swagger previews it; Copilot's status is the Editor's), so
+      it goes where a preview goes; a window of the tab page already
+      showing it is used, and nothing moves. It is the behaviour of every
+      Editor page (`show_page:<owner/repo>`, an Editor extension's
+      `:{Ex}`), not an API option: one way to open a page is simpler to
+      learn than a choice each extension makes, and an extension that
+      wants the keys in its page has no case yet. No `apiVersion` change.

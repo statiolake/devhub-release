@@ -7,7 +7,7 @@
  * contract has exactly one place to be wrong.
  */
 
-import { terminalRefusal } from "./turns.js";
+import { terminalRefusalInUi } from "./turns.js";
 import { describeFailure, scrubSecrets } from "./describeFailure.js";
 import { metaKeyProblem, metaValueProblem } from "./agentMeta.js";
 import { modelOf } from "./agentModel.js";
@@ -391,7 +391,9 @@ function agentWire(agent: AgentSnapshot, directOf: DirectOf): AgentWire {
     status: agent.status,
     runtimeHealth: agent.runtimeHealth,
     controlState: agentControlStateWire(agent.controlState),
-    unread: agent.unread,
+    // The orchestrator's work is not the person's to read: no unread mark and
+    // no count for a managed Agent they are not talking with themselves.
+    unread: agent.managed && !directOf(agent.id) ? undefined : agent.unread,
     activity: agent.activity,
     ...(agent.promptCache === undefined
       ? {}
@@ -853,6 +855,8 @@ export function errorWireAt(
     code === "api_billing_switched" ||
     code === "input_source_unavailable" ||
     code === "usage_unreadable" ||
+    // Said, not acted on: the next move on GitHub is read anew.
+    code === "workflow_guarded" ||
     // Installed once per machine per run: there is no later attempt for a
     // button to start, and the detail says what to fix.
     code === "terminal_launcher_unavailable" ||
@@ -900,18 +904,19 @@ export function settingsRefused(
   diagnostic: ConfigDiagnostic,
   runningOn: "the defaults" | "the last accepted settings",
 ): AppErrorWire {
-  const key = diagnostic.path === undefined ? "the file" : diagnostic.path;
+  const key =
+    diagnostic.path === undefined ? "ファイルが" : `${diagnostic.path} は`;
   const at =
     diagnostic.location === undefined
       ? ""
-      : ` (line ${String(diagnostic.location.line)}, column ${String(diagnostic.location.column)})`;
+      : `（${String(diagnostic.location.line)} 行目、${String(diagnostic.location.column)} 列目）`;
   const instead =
     runningOn === "the defaults"
-      ? "DevHub is running on its defaults until the file is fixed."
-      : "DevHub is still running on the last settings it accepted.";
+      ? "ファイルが直るまで、DevHub はデフォルトで動作します。"
+      : "DevHub は最後に受け付けた設定で動作し続けています。";
   return withDetail(
     errorWireAt("settings_refused"),
-    `${file}: ${key} was refused${at}: ${diagnostic.code}. ${instead}`,
+    `${file}: ${key}拒否されました${at}: ${diagnostic.code}。${instead}`,
   );
 }
 
@@ -974,7 +979,8 @@ export function failureText(failure: unknown): string {
     const { summary, detail } = failure.wire;
     return detail === undefined || detail === null
       ? summary
-      : `${summary} ${detail}`;
+      : // A Japanese sentence ends in 。 and takes no space after it.
+        `${summary}${summary.endsWith("。") ? "" : " "}${detail}`;
   }
   return describeFailure(failure);
 }
@@ -1005,7 +1011,7 @@ export function errorWire(error: unknown, what?: string): AppErrorWire {
   if (error instanceof NamedFailure) {
     if (what === undefined || error.wire.code !== "unexpected_failure")
       return error.wire;
-    return withSummary(error.wire, `${what} failed.`);
+    return withSummary(error.wire, `${what}に失敗しました。`);
   }
   // The stack is for whoever is reading the log, and only there. On screen
   // it is noise that displaces the sentence a reader could act on.
@@ -1016,7 +1022,9 @@ export function errorWire(error: unknown, what?: string): AppErrorWire {
     errorWireAt("unexpected_failure"),
     describeFailure(error),
   );
-  return what === undefined ? wire : withSummary(wire, `${what} failed.`);
+  return what === undefined
+    ? wire
+    : withSummary(wire, `${what}に失敗しました。`);
 }
 
 /**
@@ -1059,8 +1067,8 @@ export function domainRefusal(
 function domainRefusalWords(code: DomainErrorCode): string | undefined {
   switch (code) {
     case DomainErrorCode.TerminalAgentUnmanageable:
-      return terminalRefusal(
-        "Putting a terminal agent under the orchestrator's management",
+      return terminalRefusalInUi(
+        "ターミナルのエージェントを Orchestrator の管理下に置くこと",
       );
     default:
       return undefined;
@@ -1507,9 +1515,9 @@ export function fileUncheckable(
     withDetail(
       withSummary(
         errorWireAt("workspace_unavailable"),
-        `Could not check ${path}: ${channel} did not answer`,
+        `${path} を確認できませんでした: ${channel} が応答しませんでした`,
       ),
-      `${reason} — the file was not looked at, so it may well be there. Try the link again; if it fails the same way, reconnect ${channel}.`,
+      `${reason} — ファイルは確認していないので、存在する可能性があります。もう一度リンクを試し、同じように失敗する場合は ${channel} に再接続してください。`,
     ),
   );
 }
@@ -1521,7 +1529,10 @@ export function fileUncheckable(
 export function fileNotFound(path: string, detail: string): NamedFailure {
   return new NamedFailure(
     withDetail(
-      withSummary(errorWireAt("file_not_found"), `File not found: ${path}`),
+      withSummary(
+        errorWireAt("file_not_found"),
+        `ファイルが見つかりません: ${path}`,
+      ),
       detail,
     ),
   );

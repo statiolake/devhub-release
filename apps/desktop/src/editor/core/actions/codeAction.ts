@@ -83,7 +83,9 @@ function take(ctx: ExContext, action: CodeAction): void {
   const command = action.command;
   if (command === undefined) return;
   if (action.server === undefined) {
-    ctx.error(`E: the action ${action.title} names no server to run it`);
+    ctx.error(
+      `E: アクション ${action.title} には実行するサーバーの指定がありません`,
+    );
     return;
   }
   ctx.awaitResult(
@@ -112,7 +114,7 @@ export const codeAction = defineAction({
       asking,
       (after, answered) => {
         if (answered.length === 0) {
-          after.message("No code actions available");
+          after.message("コードアクションはありません");
           return;
         }
         // Stable: the preferred ones first.
@@ -121,8 +123,8 @@ export const codeAction = defineAction({
           ...answered.filter((one) => one.preferred !== true),
         ];
         const choosing = after.prompts.choose({
-          title: "Code actions",
-          question: "Code action",
+          title: "コードアクション",
+          question: "コードアクション",
           rows: actions.map(rowOf),
         });
         after.awaitResult(

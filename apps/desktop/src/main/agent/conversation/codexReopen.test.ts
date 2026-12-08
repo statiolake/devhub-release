@@ -174,7 +174,7 @@ describe("a Codex thread closed in one GUI Agent and reopened in another", () =>
 			failure: {
 				code: "refused",
 				detail: expect.stringMatching(
-					/already has an active writer \(-32600\)\. Another Codex process has this thread open/,
+					/already has an active writer \(-32600\)。別の Codex プロセスがこのスレッドを開いています/,
 				) as string,
 			},
 		});

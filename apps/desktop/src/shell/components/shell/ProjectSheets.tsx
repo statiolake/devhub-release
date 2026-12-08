@@ -190,8 +190,8 @@ export function NewProjectSheet({
       // The picker's field is set up once, when it mounts, so re-asking is
       // remounting — which is also how the wizard re-asks a step that failed.
       key={`${start ?? ""}:${String(attempt)}`}
-      title="New Project"
-      question="The folder is created and opened as a workspace."
+      title="新規プロジェクト"
+      question={undefined}
       step={step}
       initialQuery={typed ?? start ?? ""}
       items={[]}
@@ -199,7 +199,7 @@ export function NewProjectSheet({
       pinned={[
         {
           id: CREATE_TYPED,
-          label: "Create and open this folder",
+          label: "このフォルダを作成して開く",
           needsQuery: true,
         },
       ]}
@@ -296,8 +296,8 @@ export function CloneProjectSheet({
     return (
       <Picker
         key={`repository:${String(attempt)}`}
-        title="Clone Project"
-        question="The repository is cloned and then opened as a workspace."
+        title="プロジェクトをクローン"
+        question={undefined}
         step={step}
         // The one thing here worth an example, because it is the form a person
         // is least likely to guess: a name on its own is their own repository.
@@ -313,8 +313,8 @@ export function CloneProjectSheet({
             ? [
                 {
                   id: CLONE_TYPED_SPEC,
-                  label: "Clone it",
-                  detail: `Clones ${previewed.url} as ${previewed.name}`,
+                  label: "クローンする",
+                  detail: `${previewed.url} を ${previewed.name} としてクローン`,
                   needsQuery: true,
                 },
               ]
@@ -342,8 +342,8 @@ export function CloneProjectSheet({
   return (
     <Picker
       key={`where:${String(attempt)}`}
-      title={`Clone ${name ?? "repository"}`}
-      question={`Choose the folder ${name ?? "it"} is cloned into.`}
+      title={`${name ?? "リポジトリ"} をクローン`}
+      question={`${name ?? "it"} のクローン先フォルダを選択してください。`}
       step={step === undefined ? undefined : step + 1}
       // No starting value: the field filters the rows, so a path put there
       // first would hide the list it is meant to search. Where projects go
@@ -352,8 +352,8 @@ export function CloneProjectSheet({
       pinned={[cloneTypedItem(name)]}
       busy={parents === undefined}
       note={failure ? <Refusal what={failure} /> : undefined}
-      emptyNoItems="Type the folder the clone should go into."
-      emptyNoMatch="No folder matches. Type one instead."
+      emptyNoItems="クローン先のフォルダを入力してください。"
+      emptyNoMatch="一致するフォルダはありません。直接入力してください。"
       onChoose={(choice) => {
         if (committed.kind !== "clone") return;
         const parent =

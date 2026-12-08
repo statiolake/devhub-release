@@ -114,7 +114,7 @@ function mount(value: AppSnapshot, board: OrchestratorBoardWire) {
 
 const treeItems = () =>
   screen
-    .getByRole("tree", { name: "Open workspaces" })
+    .getByRole("tree", { name: "開いているワークスペース" })
     .querySelectorAll<HTMLElement>("[role=treeitem][aria-level='1']");
 
 describe("the Orchestrator row", () => {
@@ -141,7 +141,7 @@ describe("the Orchestrator row", () => {
     expect(row.querySelector(".orchestrator-badge")).toHaveTextContent("2");
     expect(row.querySelector(".orchestrator-unaccounted")).toBeNull();
     const button = within(row).getByRole("button", {
-      name: /2 waiting for your answer/u,
+      name: /回答待ち 2 件/u,
     });
     expect(button.getAttribute("aria-label")).not.toMatch(/unaccounted/u);
   });
@@ -157,7 +157,7 @@ describe("the Orchestrator row", () => {
     });
     expect(
       within(treeItems()[0]!).getByRole("button", {
-        name: /2 in progress \(1 queued\)/u,
+        name: /進行中 2 件（1 件キュー待ち）/u,
       }),
     ).toBeVisible();
   });
@@ -190,13 +190,13 @@ describe("the Orchestrator row", () => {
     const row = treeItems()[0]!;
     expect(row.querySelector(".orchestrator-badge")).toHaveTextContent("2");
     expect(
-      within(row).getByRole("button", { name: /2 waiting for your answer/u }),
+      within(row).getByRole("button", { name: /回答待ち 2 件/u }),
     ).toBeVisible();
   });
 
   it("draws the orchestrator agent on its own row, not under its Workspace", () => {
     mount(snapshot(true), EMPTY_BOARD);
-    const group = screen.getByRole("group", { name: "Scratch agents" });
+    const group = screen.getByRole("group", { name: "Scratch のエージェント" });
     expect(within(group).queryByRole("button", { name: /^orch/u })).toBeNull();
     expect(
       within(group).getByRole("button", { name: /^worker/u }),
@@ -206,7 +206,9 @@ describe("the Orchestrator row", () => {
   it("selects the Orchestrator screen", () => {
     const dispatch = mount(snapshot(false), EMPTY_BOARD);
     fireEvent.click(
-      within(treeItems()[0]!).getByRole("button", { name: /^Orchestrator/u }),
+      within(treeItems()[0]!).getByRole("button", {
+        name: /^Orchestrator/u,
+      }),
     );
     expect(dispatch).toHaveBeenCalledWith({
       type: "select_context",
@@ -216,7 +218,9 @@ describe("the Orchestrator row", () => {
   it("selects it as a place for Back and Forward when clicked", () => {
     const dispatch = mount(snapshot(false), EMPTY_BOARD);
     fireEvent.click(
-      within(treeItems()[0]!).getByRole("button", { name: /^Orchestrator/u }),
+      within(treeItems()[0]!).getByRole("button", {
+        name: /^Orchestrator/u,
+      }),
       { detail: 1 },
     );
     expect(dispatch).toHaveBeenCalledWith({

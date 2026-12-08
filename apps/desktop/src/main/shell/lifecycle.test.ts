@@ -56,7 +56,7 @@ describe("DevHub's phases", () => {
 			{
 				stopping: [
 					{
-						name: "write the state",
+						name: "状態の書き込み",
 						run: () => {
 							during["stopping"] = [
 								isQuitting(),
@@ -117,7 +117,7 @@ describe("the shutdown", () => {
 		const plan = {
 			stopping: [
 				{
-					name: "write the state",
+					name: "状態の書き込み",
 					run: () =>
 						new Promise<void>((resolve) => {
 							runs += 1;
@@ -144,16 +144,19 @@ describe("the shutdown", () => {
 			{
 				stopping: [
 					{
-						name: "write the state",
+						name: "状態の書き込み",
 						run: () => {
 							throw failure;
 						},
 					},
-					{ name: "write the token usage", run: () => void ran.push("usage") },
+					{
+						name: "トークン使用量の書き込み",
+						run: () => void ran.push("usage"),
+					},
 				],
 				stopped: [
 					{
-						name: "detach the terminals",
+						name: "ターミナルの切り離し",
 						run: () => Promise.reject(new Error("tmux went")),
 					},
 					{ name: "end the hosts", run: () => void ran.push("hosts") },
@@ -163,8 +166,8 @@ describe("the shutdown", () => {
 		);
 		expect(ran).toEqual(["usage", "hosts"]);
 		expect(options.failed.map(([step]) => step)).toEqual([
-			"write the state",
-			"detach the terminals",
+			"状態の書き込み",
+			"ターミナルの切り離し",
 		]);
 		expect(options.failed[0]?.[1]).toBe(failure);
 	});
@@ -176,7 +179,7 @@ describe("the shutdown", () => {
 			{
 				stopping: [
 					{
-						name: "write the Editor pages' changes",
+						name: "エディタのページの変更の書き込み",
 						run: () => new Promise<void>(() => undefined),
 					},
 				],
@@ -187,7 +190,7 @@ describe("the shutdown", () => {
 		await vi.advanceTimersByTimeAsync(3_000);
 		await done;
 		expect(options.warned).toEqual([
-			`[devhub] quit: the shutdown did not finish within 3000 ms; still running: "write the Editor pages' changes" (DevHub leaves anyway)`,
+			`[devhub] quit: the shutdown did not finish within 3000 ms; still running: "エディタのページの変更の書き込み" (DevHub leaves anyway)`,
 		]);
 		expect(pagesClosed()).toBe(true);
 		// Nothing was let go of: a failure now is not the quit's.

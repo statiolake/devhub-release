@@ -3,11 +3,12 @@
  * and Forward.
  *
  * The Orchestrator row is one selection, but the pane on it is a small stack
- * of its own — the plan's diagram, a node's popover over it, a task's full
- * page pushed over it, or the Terminal tab beside them — and opening one is
- * going somewhere, the way following a link is. So a history entry on the
- * Orchestrator row is the selection *and* this view (`AppModel`), and Back
- * from a task's page is the diagram (and its popover) it was opened from.
+ * of its own — the plan's diagram, a task's full page pushed over it, or
+ * the Terminal tab beside them — and opening one is going somewhere, the
+ * way following a link is. So a history entry on the Orchestrator row is
+ * the selection *and* this view (`AppModel`), and Back from a task's page
+ * is the diagram it was opened from. A node's popover over the diagram is
+ * in the view (the pane draws it) but not in the place (`placeView`).
  *
  * Only identity is here: which task, or the Terminal tab. How the place
  * looked —
@@ -66,6 +67,19 @@ export function samePage(
   return left.kind === "graph"
     ? right.kind === "graph"
     : sameOrchestratorView(left, right);
+}
+
+/**
+ * The view as a place in Back and Forward records it: a popover is not
+ * part of it (statiolake/project-items#166). A popover is the pane's own,
+ * as a lightbox is — opened and closed over the diagram without being
+ * somewhere — so the entry is the diagram under it, Back and Forward never
+ * bring one back, and opening one after Back cuts nothing off.
+ */
+export function placeView(view: OrchestratorView): OrchestratorView {
+  return view.kind === "graph" && view.popover !== undefined
+    ? GRAPH_VIEW
+    : view;
 }
 
 /** A node's popover over the diagram, as a view. */

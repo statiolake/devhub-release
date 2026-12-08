@@ -19,6 +19,9 @@
  *   opener, and the CLI and Playwright share one tab's debugger.
  * - A page's zoom is its Workspace's: A's zoomed site leaves B's at 100 %,
  *   a document starts at it, and a restart keeps it.
+ * - The Agent's cursor gets there first: drawn on the element as the page
+ *   hears the press, after a glide the person can see (none under Reduce
+ *   Motion), and never in the Agent's screenshot.
  * - The person's comments on a page: an element picked with Chromium's own
  *   picker and named in DevHub's isolated world, the page's main world none
  *   the wiser (no global, no node, no click it heard); its pin over the
@@ -40,6 +43,7 @@ const {
   WebContentsView,
   ipcMain,
   session,
+  nativeImage,
 } = require("electron");
 
 const OUT = new URL("../../out/test-browser/main/browser/", import.meta.url);
@@ -124,6 +128,13 @@ async function test(name, run) {
   }
 }
 
+/**
+ * What the test reads as a page hears an Agent's press: the page asks
+ * `/at-press` synchronously from its `mousedown`, so it waits for the answer
+ * and nothing moves meanwhile (`the Agent's cursor gets there first`).
+ */
+let atPress = async () => ({});
+
 /** A made-up site: a sign-in, a 2FA page, a page behind it, a popup that posts to its opener, a frame counter. */
 function site() {
   const server = createServer((req, res) => {
@@ -139,6 +150,13 @@ function site() {
           location: "/app",
         });
         res.end();
+      });
+      return;
+    }
+    if (url.pathname === "/at-press") {
+      void atPress(url.searchParams.get("b")).then((answer) => {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(answer));
       });
       return;
     }
@@ -166,6 +184,8 @@ function site() {
       // mutation of its document, every click it hears.
       "/comments": `<title>Comments</title><body style="margin:0"><button data-testid="save" style="position:absolute;left:100px;top:120px;width:140px;height:40px">Save</button><p id=note style="position:absolute;left:100px;top:260px;margin:0">A note</p><script>window.heard={clicks:0,mutations:0};addEventListener("click",()=>heard.clicks++,true);addEventListener("mousedown",()=>heard.clicks++,true);new MutationObserver((m)=>heard.mutations+=m.length).observe(document,{subtree:true,childList:true,attributes:true,characterData:true});window.globalsAtLoad=0;window.globalsAtLoad=Object.getOwnPropertyNames(window).length</script></body>`,
       "/cursor": `<title>Cursor</title><body style="margin:0;height:3000px"><button onclick="window.pressed=(window.pressed||0)+1" style="position:absolute;left:100px;top:300px;width:120px;height:40px">Go</button><input aria-label="Name" style="position:absolute;left:100px;top:400px;width:200px;height:30px"></body>`,
+      // Two buttons far apart; each press asked about as the page hears it.
+      "/glide": `<title>Glide</title><body style="margin:0;background:#fff"><script>function heard(b){const x=new XMLHttpRequest();x.open("GET","/at-press?b="+b,false);x.send();}</script><button onmousedown="heard('near')" style="position:absolute;left:20px;top:20px;width:100px;height:40px">Near</button><button onmousedown="heard('far')" style="position:absolute;left:620px;top:500px;width:120px;height:40px">Far</button></body>`,
       // A frame on another site (localhost under 127.0.0.1): a sign-in or SSO frame.
       "/embed": `<title>Embed</title><iframe src="http://localhost:${String(req.headers.host).split(":")[1]}/frame" width=400 height=200></iframe>`,
     };
@@ -1484,6 +1504,145 @@ async function main() {
     shown.unplace(ui);
     agent.dispose();
     shown.dispose();
+  });
+
+  await test("the Agent's cursor gets there first: it glides to the element and is drawn on it as the page hears the press; not in the Agent's screenshot; a jump under Reduce Motion", async () => {
+    const shown = workspaceBrowser(audit, ui);
+    const agent = new BrowserDriver(shown, () =>
+      shown.control.isOff() ? OFF_MESSAGE : undefined,
+    );
+    // The cursor's window is put on screen only while DevHub's has the focus.
+    ui.focus();
+    await waitFor("DevHub's window focused", () => ui.isFocused());
+    shown.place(ui, { x: 0, y: 0, width: 800, height: 600 }, true);
+    await run(agent, ["navigate", `${base}/glide`]);
+    const tab = shown.tabs()[0];
+    await waitFor("the page loaded", () =>
+      tab.contents.executeJavaScript(
+        "document.readyState === 'complete' && document.querySelectorAll('button').length === 2",
+      ),
+    );
+    const NEAR = { x: 70, y: 40 };
+    const FAR = { x: 680, y: 520 };
+    const overlay = () => shown.cursor.view.webContents;
+    // Where the overlay draws the cursor's tip now, mid-glide included.
+    const drawn = async () => {
+      const matrix = await overlay().executeJavaScript(
+        "getComputedStyle(document.getElementById('c')).transform",
+      );
+      const values = /matrix\(([^)]*)\)/u
+        .exec(matrix)?.[1]
+        .split(",")
+        .map(Number);
+      assert.ok(values, `the cursor is drawn: ${matrix}`);
+      return { x: values[4] + 3, y: values[5] + 2 };
+    };
+    const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+    const heard = [];
+    atPress = async (which) => {
+      heard.push({ which, drawn: await drawn() });
+      return {};
+    };
+    const click = async (name) => {
+      const snap = (await run(agent, ["snapshot"])).message;
+      const ref = refOf(snap, "button", name);
+      const samples = [];
+      let clicking = true;
+      const sampling = (async () => {
+        while (clicking) {
+          samples.push(await drawn());
+          await sleep(5);
+        }
+      })();
+      const pressed = heard.length;
+      await run(agent, ["click", "--ref", ref]);
+      clicking = false;
+      await sampling;
+      assert.equal(
+        heard.length,
+        pressed + 1,
+        `${name}: the page heard one press`,
+      );
+      return { at: heard.at(-1), samples };
+    };
+    try {
+      // Its first appearance is where it first acts.
+      await click("Near");
+      await waitFor("the cursor's window on screen", () =>
+        shown.cursor.view?.isVisible(),
+      );
+      assert.equal(shown.cursor.current().shown, true);
+      // Across the page: a glide the person can watch, then the press.
+      const across = await click("Far");
+      assert.ok(
+        distance(across.at.drawn, FAR) <= 2,
+        `drawn on Far as the page heard the press: ${JSON.stringify(across.at.drawn)}`,
+      );
+      const between = across.samples.filter(
+        (one) => distance(one, NEAR) > 40 && distance(one, FAR) > 40,
+      );
+      assert.ok(
+        between.length > 0,
+        `seen on its way: ${JSON.stringify(across.samples.slice(0, 40))}`,
+      );
+      // The Agent's own picture of the page has no cursor in it, though the
+      // cursor is over Far: it is DevHub's window, not the page.
+      const file = join(scratch, "glide.png");
+      await run(agent, ["take-screenshot", "--filename", file]);
+      const cursorBlue = (bitmap, width, x, y) => {
+        // BGRA: the arrow's #1d4ed8.
+        const i = (y * width + x) * 4;
+        return (
+          bitmap[i] > 170 &&
+          bitmap[i + 1] < 120 &&
+          bitmap[i + 1] > 40 &&
+          bitmap[i + 2] < 70 &&
+          bitmap[i + 3] > 200
+        );
+      };
+      const blueAt = (image, at) => {
+        const { width } = image.getSize();
+        const bitmap = image.toBitmap();
+        let found = 0;
+        for (let y = at.y + 2; y < at.y + 14; y += 1)
+          for (let x = at.x + 1; x < at.x + 10; x += 1)
+            if (cursorBlue(bitmap, width, x, y)) found += 1;
+        return found;
+      };
+      // The check finds the cursor where it is drawn: in the overlay's own picture.
+      const overlayShot = await overlay().capturePage();
+      assert.ok(
+        blueAt(overlayShot, FAR) > 10,
+        "the overlay's picture has the cursor at Far",
+      );
+      const shot = nativeImage.createFromPath(file);
+      assert.equal(shot.isEmpty(), false);
+      assert.equal(blueAt(shot, FAR), 0, "no cursor in the Agent's screenshot");
+      // Reduce Motion: a jump, and the press as soon as it is there.
+      const media = overlay().debugger;
+      media.attach("1.3");
+      await media.sendCommand("Emulation.setEmulatedMedia", {
+        features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+      });
+      try {
+        const jump = await click("Near");
+        assert.ok(
+          distance(jump.at.drawn, NEAR) <= 2,
+          `drawn on Near as the page heard the press: ${JSON.stringify(jump.at.drawn)}`,
+        );
+        const midway = jump.samples.filter(
+          (one) => distance(one, NEAR) > 40 && distance(one, FAR) > 40,
+        );
+        assert.deepEqual(midway, [], "no glide under Reduce Motion");
+      } finally {
+        media.detach();
+      }
+    } finally {
+      atPress = async () => ({});
+      shown.unplace(ui);
+      agent.dispose();
+      shown.dispose();
+    }
   });
 
   await test("comments on a page: picked with Chromium's picker, named in DevHub's world, unseen by the page; pinned, detached when gone, sent as one message with its picture", async () => {

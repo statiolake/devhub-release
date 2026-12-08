@@ -104,19 +104,19 @@ function workspaceRow() {
 describe("opening a workspace with an agent", () => {
   it("asks which agent, as the next step, on Command-Return", async () => {
     mount();
-    expect(screen.getByText("Step 1")).toBeInTheDocument();
+    expect(screen.queryByText(/^ステップ/u)).toBeNull();
     fireEvent.keyDown(screen.getByRole("dialog"), {
       key: "Enter",
       metaKey: true,
     });
-    expect(await screen.findByText("New Agent")).toBeInTheDocument();
-    expect(screen.getByText("Step 2")).toBeInTheDocument();
+    expect(await screen.findByText("新規エージェント")).toBeInTheDocument();
+    expect(screen.getByText("ステップ 2")).toBeInTheDocument();
   });
 
   it("asks the same question on Command-click", async () => {
     mount();
     fireEvent.click(workspaceRow(), { metaKey: true });
-    expect(await screen.findByText("New Agent")).toBeInTheDocument();
+    expect(await screen.findByText("新規エージェント")).toBeInTheDocument();
   });
 
   it("opens the workspace on a plain choice, with no profile", async () => {
@@ -132,15 +132,15 @@ describe("opening a workspace with an agent", () => {
         undefined,
       );
     });
-    expect(screen.queryByText("New Agent")).not.toBeInTheDocument();
+    expect(screen.queryByText("新規エージェント")).not.toBeInTheDocument();
   });
 
   it("goes back to the list when the agent question is escaped", async () => {
     const { selectWorkspacePicker } = mount();
     fireEvent.click(workspaceRow(), { metaKey: true });
     fireEvent.keyDown(await screen.findByRole("dialog"), { key: "Escape" });
-    expect(await screen.findByText("Open Workspace")).toBeInTheDocument();
-    expect(screen.getByText("Step 1")).toBeInTheDocument();
+    expect(await screen.findByText("ワークスペースを開く")).toBeInTheDocument();
+    expect(screen.queryByText(/^ステップ/u)).toBeNull();
     // Escaping a question answers nothing: the workspace is not opened behind
     // the sheet the person just backed out of.
     expect(selectWorkspacePicker).not.toHaveBeenCalled();
@@ -161,16 +161,16 @@ describe("opening a workspace with an agent", () => {
 
   it("carries it into a project that does not exist yet", async () => {
     const { createProject } = mount();
-    fireEvent.click(screen.getByRole("option", { name: /New Project/u }), {
+    fireEvent.click(screen.getByRole("option", { name: /新規プロジェクト/u }), {
       metaKey: true,
     });
     fireEvent.click(await screen.findByRole("option", { name: /Claude/u }));
     // The folder is asked about *after* the agent, so the sheet that makes it
     // is the third question and knows the profile before it runs.
     const create = await screen.findByRole("option", {
-      name: /Create and open this folder/u,
+      name: /このフォルダを作成して開く/u,
     });
-    expect(screen.getByText("Step 3")).toBeInTheDocument();
+    expect(screen.getByText("ステップ 3")).toBeInTheDocument();
     fireEvent.click(create);
     await waitFor(() => {
       expect(createProject).toHaveBeenCalledWith("/projects/", {

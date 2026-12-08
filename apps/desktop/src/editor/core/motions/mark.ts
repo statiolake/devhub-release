@@ -21,7 +21,7 @@ function markPos(
   const char = ctx.chars[0];
   const name = markName(char);
   if (name === undefined) {
-    ctx.error(`E78: Unknown mark`);
+    ctx.error(`E78: 未知のマーク`);
     return undefined;
   }
   let pos: Pos | undefined;
@@ -30,7 +30,7 @@ function markPos(
     if (mark && mark.buffer !== ctx.buffer.id) {
       // Vim's getmark(changefile): only a plain jump changes the buffer
       if (ctx.operator !== undefined || isVisual(ctx.mode)) {
-        ctx.error("E20: Mark not set");
+        ctx.error("E20: マークは設定されていません");
         return undefined;
       }
       return { pos: mark.pos, buffer: mark.buffer };
@@ -41,7 +41,7 @@ function markPos(
     if (pos === undefined && name === "'") pos = { lineNumber: 1, column: 1 };
   }
   if (pos === undefined) {
-    ctx.error("E20: Mark not set");
+    ctx.error("E20: マークは設定されていません");
     return undefined;
   }
   return clampPos(ctx.buffer, pos, "normal");

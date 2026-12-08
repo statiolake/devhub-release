@@ -33,15 +33,15 @@ const SVG =
 describe("a drawing opened large", () => {
   it("opens on a click on the picture, fitted, and closes on Esc", () => {
     draw(SVG);
-    const enlarge = screen.getByRole("button", { name: "Enlarge" });
+    const enlarge = screen.getByRole("button", { name: "拡大" });
     enlarge.focus();
-    fireEvent.click(screen.getByRole("img", { name: "SVG image" }));
-    const dialog = screen.getByRole("dialog", { name: "SVG image" });
+    fireEvent.click(screen.getByRole("img", { name: "SVG 画像" }));
+    const dialog = screen.getByRole("dialog", { name: "SVG 画像" });
     expect(dialog).toHaveAttribute("aria-modal", "true");
     expect(dialog).toHaveFocus();
     // Outside the transcript, over the page.
     expect(dialog.closest(".conversation-markdown")).toBeNull();
-    const large = within(dialog).getByRole("img", { name: "SVG image" });
+    const large = within(dialog).getByRole("img", { name: "SVG 画像" });
     expect(large.getAttribute("style")).toMatch(/width: min\(/);
     // A click shows it at its own size, and again fits it.
     fireEvent.click(large);
@@ -55,7 +55,7 @@ describe("a drawing opened large", () => {
     const told: boolean[] = [];
     const stop = watchPopups((open) => told.push(open));
     draw(SVG);
-    const enlarge = screen.getByRole("button", { name: "Enlarge" });
+    const enlarge = screen.getByRole("button", { name: "拡大" });
     enlarge.focus();
     fireEvent.click(enlarge);
     expect(told).toEqual([true]);
@@ -70,20 +70,20 @@ describe("a drawing opened large", () => {
 
   it("opens from the header's button, and closes outside or on Close", () => {
     const { container } = draw(SVG);
-    fireEvent.click(screen.getByRole("button", { name: "Enlarge" }));
+    fireEvent.click(screen.getByRole("button", { name: "拡大" }));
     const backdrop = document.querySelector(".conversation-lightbox")!;
     fireEvent.mouseDown(backdrop);
     fireEvent.click(backdrop);
     expect(screen.queryByRole("dialog")).toBeNull();
-    fireEvent.click(within(container).getByRole("button", { name: "Enlarge" }));
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(within(container).getByRole("button", { name: "拡大" }));
+    fireEvent.click(screen.getByRole("button", { name: "閉じる" }));
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("is the same sandboxed frame for a page, large", () => {
     draw("```html\n<h1>Report</h1>\n```\n");
-    fireEvent.click(screen.getByRole("button", { name: "Enlarge" }));
-    const dialog = screen.getByRole("dialog", { name: "HTML preview" });
+    fireEvent.click(screen.getByRole("button", { name: "拡大" }));
+    const dialog = screen.getByRole("dialog", { name: "HTML プレビュー" });
     const frame = dialog.querySelector("iframe")!;
     expect(frame.getAttribute("sandbox")).toBe("");
     expect(frame).toHaveClass("conversation-lightbox-page");
@@ -91,18 +91,18 @@ describe("a drawing opened large", () => {
 
   it("is the slide viewer for a deck, ←/→ still flipping", async () => {
     draw("```marp\n# One\n\n---\n\n# Two\n```\n");
-    fireEvent.click(await screen.findByRole("img", { name: "Slide 1 of 2" }));
-    const dialog = screen.getByRole("dialog", { name: "Slides, 1 of 2" });
+    fireEvent.click(await screen.findByRole("img", { name: "スライド 1 / 2" }));
+    const dialog = screen.getByRole("dialog", { name: "スライド、1 / 2" });
     fireEvent.keyDown(dialog, { key: "ArrowRight" });
     expect(
       within(screen.getByRole("dialog")).getByRole("img", {
-        name: "Slide 2 of 2",
+        name: "スライド 2 / 2",
       }),
     ).toBeInTheDocument();
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     // The deck in the answer is on the slide the viewer was left on.
     expect(
-      screen.getByRole("img", { name: "Slide 2 of 2" }),
+      screen.getByRole("img", { name: "スライド 2 / 2" }),
     ).toBeInTheDocument();
   });
 });
@@ -123,7 +123,7 @@ describe("a picture opened from its thumbnail", () => {
       </ConversationActionsProvider>,
     );
   const thumb = (name: string) =>
-    screen.getByRole("button", { name: `Open ${name}` });
+    screen.getByRole("button", { name: `${name} を開く` });
 
   it("opens in a lightbox, never inline, and closes by Esc, the close button or the backdrop, the focus back on it", () => {
     strip();
@@ -140,7 +140,7 @@ describe("a picture opened from its thumbnail", () => {
       );
       if (close === "escape") fireEvent.keyDown(dialog, { key: "Escape" });
       else if (close === "button")
-        fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+        fireEvent.click(within(dialog).getByRole("button", { name: "閉じる" }));
       else {
         const backdrop = document.querySelector(".conversation-lightbox")!;
         fireEvent.mouseDown(backdrop);
@@ -196,7 +196,7 @@ describe("a picture opened large, and the window's Back", () => {
         <ImageStrip images={[png("small.png")]} />
       </ConversationActionsProvider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Open small.png" }));
+    fireEvent.click(screen.getByRole("button", { name: "small.png を開く" }));
     const large = within(screen.getByRole("dialog")).getByRole("img");
     // A 40×20 picture, as decoded.
     Object.defineProperty(large, "naturalWidth", { value: 40 });
@@ -233,8 +233,8 @@ describe("a picture opened large, and the window's Back", () => {
         </section>
       </ConversationActionsProvider>,
     );
-    screen.getByRole("button", { name: "Open a.png" }).focus();
-    fireEvent.click(screen.getByRole("button", { name: "Open a.png" }));
+    screen.getByRole("button", { name: "a.png を開く" }).focus();
+    fireEvent.click(screen.getByRole("button", { name: "a.png を開く" }));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     expect(told).toEqual([true]);
     // Main sends the close in place of the move.
@@ -243,7 +243,7 @@ describe("a picture opened large, and the window's Back", () => {
     });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("region", { name: "popover" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Open a.png" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "a.png を開く" })).toHaveFocus();
     expect(told).toEqual([true, false]);
     // Nothing open: nothing to close, and the move is the history's.
     expect(closeTopLightbox()).toBe(false);

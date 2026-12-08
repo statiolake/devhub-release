@@ -106,10 +106,10 @@ function useSnapshots(
 }
 
 const PRESSURE_LABEL = {
-  normal: "Normal",
-  warning: "Warning",
-  critical: "Critical",
-  unknown: "Unknown",
+  normal: "正常",
+  warning: "警告",
+  critical: "危険",
+  unknown: "不明",
 } as const;
 
 function percent(value: number): string {
@@ -118,11 +118,11 @@ function percent(value: number): string {
 
 /** The parts of the machine's memory, in the order the meter lays them. */
 const PARTS = [
-  { key: "appBytes", label: "App" },
-  { key: "wiredBytes", label: "Wired" },
-  { key: "compressedBytes", label: "Compressed" },
-  { key: "cachedBytes", label: "Cached files" },
-  { key: "freeBytes", label: "Free" },
+  { key: "appBytes", label: "アプリ" },
+  { key: "wiredBytes", label: "固定" },
+  { key: "compressedBytes", label: "圧縮" },
+  { key: "cachedBytes", label: "キャッシュされたファイル" },
+  { key: "freeBytes", label: "空き" },
 ] as const;
 
 function Header({ snapshot }: { snapshot: TaskSnapshotWire }) {
@@ -133,37 +133,37 @@ function Header({ snapshot }: { snapshot: TaskSnapshotWire }) {
       ? `${Math.min(100, (bytes / system.totalBytes) * 100).toFixed(2)}%`
       : "0%";
   return (
-    <section className="tm-header" aria-label="System memory">
+    <section className="tm-header" aria-label="システムメモリ">
       <div className="tm-header-top">
         <div className="tm-meter-caption">
-          <span className="tm-key">Memory</span>
+          <span className="tm-key">メモリ</span>
           <span className="tm-figure">
             {formatBytes(system.usedBytes)}
             <span className="tm-of">
               {" "}
-              used of {formatBytes(system.totalBytes)}
+              / {formatBytes(system.totalBytes)} 使用
             </span>
           </span>
         </div>
         <dl className="tm-facts">
           <div title={system.pressureSource}>
-            <dt>Pressure</dt>
+            <dt>メモリプレッシャー</dt>
             <dd className="tm-pressure" data-pressure={system.pressure}>
               <span className="tm-dot" aria-hidden="true" />
               {PRESSURE_LABEL[system.pressure]}
             </dd>
           </div>
           <div>
-            <dt>Swap</dt>
+            <dt>スワップ</dt>
             <dd>
               {system.swapTotalBytes === 0 ? (
-                <span className="tm-of">none</span>
+                <span className="tm-of">なし</span>
               ) : (
                 <>
                   {formatBytes(system.swapUsedBytes)}
                   <span className="tm-of">
                     {" "}
-                    of {formatBytes(system.swapTotalBytes)}
+                    / {formatBytes(system.swapTotalBytes)}
                   </span>
                 </>
               )}
@@ -175,7 +175,7 @@ function Header({ snapshot }: { snapshot: TaskSnapshotWire }) {
         className="tm-meter"
         data-pressure={system.pressure}
         role="meter"
-        aria-label="Memory used"
+        aria-label="使用中のメモリ"
         aria-valuemin={0}
         aria-valuemax={system.totalBytes}
         aria-valuenow={system.usedBytes}
@@ -188,7 +188,7 @@ function Header({ snapshot }: { snapshot: TaskSnapshotWire }) {
           />
         ))}
       </div>
-      <ul className="tm-legend" aria-label="Where memory is">
+      <ul className="tm-legend" aria-label="メモリの内訳">
         {PARTS.map((part) => (
           <li key={part.key}>
             <span
@@ -203,7 +203,7 @@ function Header({ snapshot }: { snapshot: TaskSnapshotWire }) {
             {part.key === "compressedBytes" &&
             breakdown.compressorStoredBytes > 0 ? (
               <span className="tm-of">
-                holds {formatBytes(breakdown.compressorStoredBytes)}
+                （{formatBytes(breakdown.compressorStoredBytes)} を格納）
               </span>
             ) : null}
           </li>
@@ -213,8 +213,8 @@ function Header({ snapshot }: { snapshot: TaskSnapshotWire }) {
         <span className="tm-key">DevHub</span>
         <span className="tm-figure">{formatBytes(total.memoryBytes)}</span>
         <span className="tm-of">
-          · {formatBytes(total.residentBytes)} in RAM ·{" "}
-          {percent(total.cpuPercent)} CPU · {total.processCount} processes
+          · RAM 上 {formatBytes(total.residentBytes)} · CPU{" "}
+          {percent(total.cpuPercent)} · プロセス {total.processCount} 個
         </span>
       </div>
     </section>
@@ -222,21 +222,21 @@ function Header({ snapshot }: { snapshot: TaskSnapshotWire }) {
 }
 
 const SORT_LABEL = {
-  memory: "Footprint",
-  resident: "In RAM",
+  memory: "フットプリント",
+  resident: "RAM 上",
   cpu: "CPU",
 } as const;
 
 const ACTION_LABEL = {
-  stop: "Stop",
-  reveal: "Show",
-  kill: "End…",
+  stop: "停止",
+  reveal: "表示",
+  kill: "終了…",
 } as const;
 
 const ACTION_TITLE = {
-  stop: "Stop this Agent",
-  reveal: "Show it in the DevHub window",
-  kill: "End this process",
+  stop: "このエージェントを停止",
+  reveal: "DevHub のウインドウで表示",
+  kill: "このプロセスを終了",
 } as const;
 
 function Row({
@@ -353,7 +353,7 @@ export function TaskManagerApp({ client }: { client: TaskManagerApi }) {
   const [failure, setFailure] = useState<AppError>();
   useEffect(() => devhub().onNativeError(setFailure), []);
   const onSnapshotError = useCallback((error: unknown) => {
-    setMessage(`Could not read the processes: ${failureWords(error)}`);
+    setMessage(`プロセスを読み取れませんでした: ${failureWords(error)}`);
   }, []);
   const { snapshot, refresh } = useSnapshots(client, onSnapshotError);
   const [sort, setSort] = useState<SortKey>("memory");
@@ -463,7 +463,7 @@ export function TaskManagerApp({ client }: { client: TaskManagerApi }) {
       <header className="tm-toolbar">
         <h1 className="tm-title">Task Manager</h1>
         <div className="tm-tools">
-          <div className="tm-segmented" role="radiogroup" aria-label="Sort by">
+          <div className="tm-segmented" role="radiogroup" aria-label="並べ替え">
             {(["memory", "resident", "cpu"] as const).map((key) => (
               <button
                 key={key}
@@ -484,19 +484,19 @@ export function TaskManagerApp({ client }: { client: TaskManagerApi }) {
             disabled={snapshot === undefined}
             onClick={copy}
           >
-            {copied ? "Copied" : "Copy Snapshot"}
+            {copied ? "コピーしました" : "スナップショットをコピー"}
           </button>
         </div>
       </header>
       {snapshot === undefined ? (
-        <div className="tm-loading mac-caption">Reading processes…</div>
+        <div className="tm-loading mac-caption">プロセスを読み込み中…</div>
       ) : (
         <>
           <Header snapshot={snapshot} />
           <div
             className="tm-table"
             role="treegrid"
-            aria-label="Processes"
+            aria-label="プロセス"
             aria-activedescendant={
               selected === undefined ? undefined : `tm-row-${selected}`
             }
@@ -505,7 +505,7 @@ export function TaskManagerApp({ client }: { client: TaskManagerApi }) {
           >
             <div role="row" className="tm-row tm-columns">
               <div role="columnheader" className="tm-name">
-                Name
+                名前
               </div>
               <div
                 role="columnheader"
@@ -515,7 +515,7 @@ export function TaskManagerApp({ client }: { client: TaskManagerApi }) {
                   setSort("memory");
                 }}
               >
-                Footprint
+                フットプリント
               </div>
               <div
                 role="columnheader"
@@ -525,7 +525,7 @@ export function TaskManagerApp({ client }: { client: TaskManagerApi }) {
                   setSort("resident");
                 }}
               >
-                In RAM
+                RAM 上
               </div>
               <div
                 role="columnheader"
@@ -538,7 +538,7 @@ export function TaskManagerApp({ client }: { client: TaskManagerApi }) {
                 CPU
               </div>
               <div role="columnheader" className="tm-num tm-count">
-                Procs
+                プロセス数
               </div>
             </div>
             {rows.map((visible) => (
@@ -566,7 +566,7 @@ export function TaskManagerApp({ client }: { client: TaskManagerApi }) {
               setFailure(undefined);
             }}
           >
-            Dismiss
+            閉じる
           </button>
         </footer>
       )}

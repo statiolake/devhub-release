@@ -49,7 +49,7 @@
  *
  * A toast hides itself after a while (`hide`, reason `timeout`) the way the
  * person's × would put it away — so a repeat does not bring it straight back —
- * but what it said is kept in the notice center (`model/noticeCenter.ts`),
+ * but what it said is kept in the notification history (`model/noticeCenter.ts`),
  * unread if nobody looked at it. Every notice that reaches the screen is an
  * entry there, whichever way it leaves.
  */
@@ -70,7 +70,6 @@ import {
   type NoticeRetiredWire,
 } from "../ipc/appShell";
 import {
-  noticeRemoved,
   noticesEnded,
   noticeShown,
   noticesRead,
@@ -184,12 +183,8 @@ export interface AppNotices {
   readonly seen: (identity: string) => void;
   /** Everything that reached the screen this run, newest first. */
   readonly center: NoticeCenter<Notice>;
-  /** The center was opened: everything in it has been seen. */
+  /** The notification history was opened: everything in it has been seen. */
   readonly readAll: () => void;
-  /** Take one entry out of the center, and its toast off screen with it. */
-  readonly remove: (key: number) => void;
-  /** Empty the center, and the stack with it. */
-  readonly clearAll: () => void;
   /** The token a current notice's Try Again carries; see `latestRetryTokens`. */
   readonly retryTokenOf: (
     notice: Pick<Notice, "identity" | "retryToken">,
@@ -273,9 +268,9 @@ export function useAppNotices(
    * but it is what main's Try Again now belongs to: the notice on screen
    * stands for it, so its button carries this token and not the one it was
    * first drawn with. Its Try Again is on the toast stack's failure, and in
-   * the Notice Center only on an entry still `current`
-   * (`NoticeCenter.tsx`); an entry that has ended shows none, and its own
-   * token is never sent.
+   * the notification history only on an entry still `current`
+   * (`ToastsApp.tsx`, `noticeTarget`); an entry that has ended offers none,
+   * and its own token is never sent.
    */
   const latestRetryTokens = useRef(new Map<string, string>());
   const retryTokenOf = useCallback(
@@ -464,20 +459,6 @@ export function useAppNotices(
     setCenter((center) => noticesRead(center));
   }, []);
 
-  const remove = useCallback(
-    (key: number) => {
-      const entry = center.find((each) => each.key === key);
-      if (entry?.current) putAway(entry.notice.identity, "person");
-      setCenter((current) => noticeRemoved(current, key));
-    },
-    [center, putAway],
-  );
-
-  const clearAll = useCallback(() => {
-    for (const notice of notices) putAway(notice.identity, "person");
-    setCenter([]);
-  }, [notices, putAway]);
-
   return useMemo(
     () => ({
       notices,
@@ -490,8 +471,6 @@ export function useAppNotices(
       seen,
       center,
       readAll,
-      remove,
-      clearAll,
       retryTokenOf,
     }),
     [
@@ -505,8 +484,6 @@ export function useAppNotices(
       seen,
       center,
       readAll,
-      remove,
-      clearAll,
       retryTokenOf,
     ],
   );

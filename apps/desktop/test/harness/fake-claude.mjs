@@ -182,7 +182,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       message: { role: "user", content: text },
       parent_tool_use_id: null,
       session_id: SESSION,
-      uuid: uuid(),
+      uuid: value.uuid ?? uuid(),
       isReplay: true,
     });
     const answer = answerTo(text);

@@ -185,7 +185,9 @@ describe("a worktree for a branch picked by name", () => {
 	it("is refused for a branch that is nowhere, rather than starting one", async () => {
 		await expect(
 			ensureWorktree(command, repository, BRANCH, "never-was"),
-		).rejects.toThrow(/never-was is on neither this machine nor any remote/u);
+		).rejects.toThrow(
+			/never-was はこのマシンにも、このクローンのどのリモートにももうありません/u,
+		);
 	});
 });
 
@@ -217,7 +219,7 @@ describe("a session of another worktree, gone on with there", () => {
 		await expect(
 			repositoryWorktrees({ ...command, git: refusing }, repository),
 		).rejects.toThrow(
-			/could not read the worktrees of the repository .* is in, so the sessions of its other worktrees cannot be listed: fatal: unable to access '.*\/\.git\/config': Permission denied/u,
+			/.* があるリポジトリのワークツリーを読み取れなかったため、ほかのワークツリーのセッションを一覧できません: fatal: unable to access '.*\/\.git\/config': Permission denied/u,
 		);
 	});
 
@@ -276,6 +278,6 @@ describe("a session of another worktree, gone on with there", () => {
 	it("says so when the folder is gone and the session recorded no branch", async () => {
 		await expect(
 			resumeFolder(command, repository, { root: join(parent, "widget_x") }),
-		).rejects.toThrow(/did not record which branch/u);
+		).rejects.toThrow(/どのブランチにいたかを記録していない/u);
 	});
 });

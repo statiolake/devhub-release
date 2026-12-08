@@ -37,7 +37,7 @@ const TABLE = [
 describe("a table in an answer", () => {
   it("copies as CSV, read off the drawn cells", async () => {
     const actions = draw(TABLE);
-    fireEvent.click(screen.getByRole("button", { name: "Copy as CSV" }));
+    fireEvent.click(screen.getByRole("button", { name: "CSV としてコピー" }));
     await waitFor(() => expect(actions.writeClipboard).toHaveBeenCalled());
     expect(actions.writeClipboard).toHaveBeenCalledWith(
       'Name,Note\r\ncfg,"says ""hi"", twice"\r\nb,plain',

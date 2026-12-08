@@ -47,7 +47,7 @@ export function CopyButton({
       type="button"
       className="conversation-copy"
       aria-label={label}
-      title={copied ? "Copied" : label}
+      title={copied ? "コピーしました" : label}
       data-copied={copied || undefined}
       onClick={() => {
         void (copy ?? (() => writeClipboard(text ?? "")))().then(
@@ -59,7 +59,7 @@ export function CopyButton({
       {/* Keyed, so the check springs in rather than swapping. */}
       {copied ? <CheckIcon key="copied" /> : <CopyIcon key="copy" />}
       <span className="conversation-hidden-text" aria-live="polite">
-        {copied ? "Copied" : ""}
+        {copied ? "コピーしました" : ""}
       </span>
     </button>
   );

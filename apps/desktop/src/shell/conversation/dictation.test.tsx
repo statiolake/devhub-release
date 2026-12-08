@@ -314,7 +314,7 @@ const READY = transcriptOf([
 ]);
 
 function composer(): HTMLTextAreaElement {
-  return screen.getByLabelText("Message to the Agent");
+  return screen.getByLabelText("エージェントへのメッセージ");
 }
 
 describe("dictating in the composer", () => {
@@ -330,7 +330,7 @@ describe("dictating in the composer", () => {
 
   it("draws no microphone where the page cannot dictate", () => {
     draw(READY);
-    expect(screen.queryByRole("button", { name: "Dictate" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "音声入力" })).toBeNull();
   });
 
   it("says why when this build has no recogniser, and again when pressed", async () => {
@@ -343,7 +343,7 @@ describe("dictating in the composer", () => {
     });
     const actions = fakeActions({ voice });
     draw(READY, actions);
-    const button = screen.getByRole("button", { name: "Dictate" });
+    const button = screen.getByRole("button", { name: "音声入力" });
     await waitFor(() =>
       expect(button).toHaveAttribute("aria-disabled", "true"),
     );
@@ -368,7 +368,7 @@ describe("dictating in the composer", () => {
     });
     const actions = fakeActions({ voice });
     draw(READY, actions);
-    const button = screen.getByRole("button", { name: "Dictate" });
+    const button = screen.getByRole("button", { name: "音声入力" });
     await waitFor(() => expect(button).toHaveAttribute("data-phase", "setup"));
     expect(button).not.toHaveAttribute("aria-disabled");
     expect(button).toHaveAttribute("title", "音声入力はオフです。");
@@ -394,7 +394,7 @@ describe("dictating in the composer", () => {
       },
     });
     draw(READY, fakeActions({ voice }));
-    const button = screen.getByRole("button", { name: "Dictate" });
+    const button = screen.getByRole("button", { name: "音声入力" });
     await waitFor(() => expect(button).toHaveAttribute("data-phase", "setup"));
     fireEvent.click(button);
     await waitFor(() => expect(voice.setUp).toHaveBeenCalled());
@@ -410,7 +410,7 @@ describe("dictating in the composer", () => {
       }),
     );
     expect(await screen.findByRole("status")).toHaveTextContent(
-      "Downloading the speech recognition model… 50%（233 MB / 466 MB）",
+      "音声認識モデルをダウンロード中… 50%（233 MB / 466 MB）",
     );
     act(() => push?.({ available: true }));
     await waitFor(() => expect(button).toHaveAttribute("data-phase", "idle"));
@@ -434,7 +434,7 @@ describe("dictating in the composer", () => {
       },
     });
     draw(READY, fakeActions({ voice }));
-    const button = screen.getByRole("button", { name: "Dictate" });
+    const button = screen.getByRole("button", { name: "音声入力" });
     await waitFor(() => expect(button).toHaveAttribute("data-phase", "setup"));
     fireEvent.click(button);
     await waitFor(() => expect(voice.setUp).toHaveBeenCalledTimes(1));
@@ -456,15 +456,17 @@ describe("dictating in the composer", () => {
     const begun = held<{ ok: true; value: number }>();
     const voice = fakeVoice({ begin: vi.fn(() => begun.promise) });
     draw(READY, fakeActions({ voice }));
-    fireEvent.click(screen.getByRole("button", { name: "Dictate" }));
+    fireEvent.click(screen.getByRole("button", { name: "音声入力" }));
     // In the same task as the press: drawn pressed, everything asked for.
-    const pressed = screen.getByRole("button", { name: "Cancel dictation" });
+    const pressed = screen.getByRole("button", {
+      name: "音声入力をキャンセル",
+    });
     expect(pressed).toHaveAttribute("data-phase", "starting");
     expect(pressed).toHaveAttribute("aria-pressed", "true");
     expect(voice.begin).toHaveBeenCalledWith("ja");
     expect(voice.warm).toHaveBeenCalled();
     // The microphone opens before main answers: it records, and keeps it.
-    await screen.findByRole("button", { name: "Stop dictating" });
+    await screen.findByRole("button", { name: "音声入力を停止" });
     expect(document.querySelector(".conversation-dictation-wave")).not.toBe(
       null,
     );
@@ -475,7 +477,7 @@ describe("dictating in the composer", () => {
     expect(voice.audio).toHaveBeenCalledTimes(1);
     expect(vi.mocked(voice.audio).mock.calls[0]![0]).toBe(7);
     expect(vi.mocked(voice.audio).mock.calls[0]![1].byteLength).toBe(12000);
-    fireEvent.click(screen.getByRole("button", { name: "Stop dictating" }));
+    fireEvent.click(screen.getByRole("button", { name: "音声入力を停止" }));
     // Stopped: the waveform and the audio are let go of.
     expect(document.querySelector(".conversation-dictation-wave")).toBe(null);
     await waitFor(() => expect(composer().value).toBe("直して"));
@@ -489,11 +491,13 @@ describe("dictating in the composer", () => {
     const warmed = held<{ ok: true; value: true }>();
     const voice = fakeVoice({ warm: vi.fn(() => warmed.promise) });
     draw(READY, fakeActions({ voice }));
-    fireEvent.click(screen.getByRole("button", { name: "Dictate" }));
-    const opening = screen.getByRole("button", { name: "Cancel dictation" });
+    fireEvent.click(screen.getByRole("button", { name: "音声入力" }));
+    const opening = screen.getByRole("button", {
+      name: "音声入力をキャンセル",
+    });
     expect(opening).toHaveAttribute("aria-busy", "true");
     expect(opening).toHaveAttribute("data-waiting", "microphone");
-    expect(opening.getAttribute("title")).toMatch(/^Starting the microphone…/);
+    expect(opening.getAttribute("title")).toMatch(/^マイクを起動中…/);
     expect(
       opening.querySelector(".conversation-dictation-spinner"),
     ).not.toBeNull();
@@ -501,12 +505,10 @@ describe("dictating in the composer", () => {
     // into the buffer, draws what it hears, and still spins.
     await act(async () => opened.resolve(stream));
     const recording = await screen.findByRole("button", {
-      name: "Stop dictating",
+      name: "音声入力を停止",
     });
     expect(recording).toHaveAttribute("data-waiting", "recogniser");
-    expect(recording.getAttribute("title")).toMatch(
-      /^Starting speech recognition…/,
-    );
+    expect(recording.getAttribute("title")).toMatch(/^音声認識を起動中…/);
     expect(document.querySelector(".conversation-dictation-wave")).not.toBe(
       null,
     );
@@ -518,7 +520,7 @@ describe("dictating in the composer", () => {
     expect(recording.querySelector(".conversation-dictation-spinner")).toBe(
       null,
     );
-    expect(recording.getAttribute("title")).toMatch(/^Stop dictating/);
+    expect(recording.getAttribute("title")).toMatch(/^音声入力を停止/);
   });
 
   it("says so when the recogniser cannot start, and closes the microphone", async () => {
@@ -532,7 +534,7 @@ describe("dictating in the composer", () => {
     });
     const actions = fakeActions({ voice });
     draw(READY, actions);
-    fireEvent.click(screen.getByRole("button", { name: "Dictate" }));
+    fireEvent.click(screen.getByRole("button", { name: "音声入力" }));
     await waitFor(() => expect(actions.reportFailure).toHaveBeenCalled());
     const reported = toAppError(
       vi.mocked(actions.reportFailure).mock.calls[0]![0],
@@ -540,7 +542,7 @@ describe("dictating in the composer", () => {
     expect(reported.summary).toBe(VOICE_FAILED_TITLE);
     expect(reported.detail).toBe("The recogniser stopped (exit code 1).");
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Dictate" })).toHaveAttribute(
+      expect(screen.getByRole("button", { name: "音声入力" })).toHaveAttribute(
         "data-phase",
         "idle",
       ),
@@ -553,10 +555,10 @@ describe("dictating in the composer", () => {
     const begun = held<{ ok: true; value: number }>();
     const voice = fakeVoice({ begin: vi.fn(() => begun.promise) });
     draw(READY, fakeActions({ voice }));
-    fireEvent.click(screen.getByRole("button", { name: "Dictate" }));
-    await screen.findByRole("button", { name: "Stop dictating" });
+    fireEvent.click(screen.getByRole("button", { name: "音声入力" }));
+    await screen.findByRole("button", { name: "音声入力を停止" });
     hear(4800);
-    fireEvent.click(screen.getByRole("button", { name: "Stop dictating" }));
+    fireEvent.click(screen.getByRole("button", { name: "音声入力を停止" }));
     expect(voice.end).not.toHaveBeenCalled();
     await act(async () => begun.resolve({ ok: true, value: 7 }));
     await waitFor(() => expect(composer().value).toBe("直して"));
@@ -569,12 +571,14 @@ describe("dictating in the composer", () => {
     openMicrophone = () => opened.promise;
     const voice = fakeVoice();
     draw(READY, fakeActions({ voice }));
-    fireEvent.click(screen.getByRole("button", { name: "Dictate" }));
+    fireEvent.click(screen.getByRole("button", { name: "音声入力" }));
     await waitFor(() =>
       expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalled(),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Cancel dictation" }));
-    expect(screen.getByRole("button", { name: "Dictate" })).toHaveAttribute(
+    fireEvent.click(
+      screen.getByRole("button", { name: "音声入力をキャンセル" }),
+    );
+    expect(screen.getByRole("button", { name: "音声入力" })).toHaveAttribute(
       "data-phase",
       "idle",
     );
@@ -592,7 +596,7 @@ describe("dictating in the composer", () => {
       const voice = fakeVoice();
       const actions = fakeActions({ voice });
       draw(READY, actions);
-      fireEvent.click(screen.getByRole("button", { name: "Dictate" }));
+      fireEvent.click(screen.getByRole("button", { name: "音声入力" }));
       await act(() => vi.advanceTimersByTimeAsync(MICROPHONE_OPEN_MS + 100));
       const reported = toAppError(
         vi.mocked(actions.reportFailure).mock.calls[0]![0],
@@ -601,7 +605,7 @@ describe("dictating in the composer", () => {
       expect(reported.detail).toMatch(/did not open within 10 seconds/);
       expect(voice.cancel).toHaveBeenCalledWith(7);
       expect(contextsOpen).toBe(0);
-      expect(screen.getByRole("button", { name: "Dictate" })).toHaveAttribute(
+      expect(screen.getByRole("button", { name: "音声入力" })).toHaveAttribute(
         "data-phase",
         "idle",
       );
@@ -631,8 +635,8 @@ describe("dictating in the composer", () => {
     fireEvent.change(composer(), { target: { value: "これを" } });
     composer().setSelectionRange(3, 3);
 
-    fireEvent.click(screen.getByRole("button", { name: "Dictate" }));
-    await screen.findByRole("button", { name: "Stop dictating" });
+    fireEvent.click(screen.getByRole("button", { name: "音声入力" }));
+    await screen.findByRole("button", { name: "音声入力を停止" });
     expect(voice.warm).toHaveBeenCalled();
     expect(voice.begin).toHaveBeenCalledWith("ja");
     // 0.25 s at 16 kHz is sent as soon as it is collected: 12000 at 48 kHz.
@@ -642,7 +646,7 @@ describe("dictating in the composer", () => {
     expect(voice.audio).toHaveBeenCalledTimes(1);
     expect(vi.mocked(voice.audio).mock.calls[0]![1].byteLength).toBe(8000);
     hear(4800);
-    fireEvent.click(screen.getByRole("button", { name: "Stop dictating" }));
+    fireEvent.click(screen.getByRole("button", { name: "音声入力を停止" }));
     // What was left is sent before the end.
     expect(voice.audio).toHaveBeenCalledTimes(2);
     expect(vi.mocked(voice.audio).mock.calls[1]![1].byteLength).toBe(3200);
@@ -665,8 +669,8 @@ describe("dictating in the composer", () => {
     draw(READY, fakeActions({ voice }));
     fireEvent.change(composer(), { target: { value: "Note: " } });
     composer().setSelectionRange(6, 6);
-    fireEvent.click(screen.getByRole("button", { name: "Dictate" }));
-    await screen.findByRole("button", { name: "Stop dictating" });
+    fireEvent.click(screen.getByRole("button", { name: "音声入力" }));
+    await screen.findByRole("button", { name: "音声入力を停止" });
 
     update("", "Fix the");
     expect(screen.getByText("Fix the")).toBeInTheDocument();
@@ -683,7 +687,7 @@ describe("dictating in the composer", () => {
       expect(composer().value).toBe("My note: Fix the bug in the"),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Stop dictating" }));
+    fireEvent.click(screen.getByRole("button", { name: "音声入力を停止" }));
     await waitFor(() =>
       expect(composer().value).toBe("My note: Fix the bug in the parser."),
     );
@@ -697,7 +701,7 @@ describe("dictating in the composer", () => {
     draw(READY, fakeActions({ voice }));
     const shortcut = { code: "KeyM", key: "M", metaKey: true, shiftKey: true };
     fireEvent.keyDown(composer(), shortcut);
-    await screen.findByRole("button", { name: "Stop dictating" });
+    await screen.findByRole("button", { name: "音声入力を停止" });
     hear(4800);
     fireEvent.keyDown(composer(), shortcut);
     await waitFor(() => expect(composer().value).toBe("hello"));
@@ -713,11 +717,11 @@ describe("dictating in the composer", () => {
       ]),
       actions,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Dictate" }));
-    await screen.findByRole("button", { name: "Stop dictating" });
+    fireEvent.click(screen.getByRole("button", { name: "音声入力" }));
+    await screen.findByRole("button", { name: "音声入力を停止" });
     hear(4800);
     fireEvent.keyDown(composer(), { key: "Escape" });
-    expect(screen.getByRole("button", { name: "Dictate" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "音声入力" })).toBeEnabled();
     expect(voice.end).not.toHaveBeenCalled();
     expect(voice.cancel).toHaveBeenCalledWith(7);
     expect(actions.interrupt).not.toHaveBeenCalled();
@@ -731,7 +735,7 @@ describe("dictating in the composer", () => {
     });
     const actions = fakeActions({ voice });
     draw(READY, actions);
-    fireEvent.click(screen.getByRole("button", { name: "Dictate" }));
+    fireEvent.click(screen.getByRole("button", { name: "音声入力" }));
     await waitFor(() => expect(actions.reportFailure).toHaveBeenCalled());
     const reported = toAppError(
       vi.mocked(actions.reportFailure).mock.calls[0]![0],
@@ -739,17 +743,17 @@ describe("dictating in the composer", () => {
     expect(reported.summary).toBe(MICROPHONE_DENIED_TITLE);
     expect(reported.detail).toBe("Not allowed.");
     expect(reported.actions).toEqual(["open_microphone_settings"]);
-    expect(screen.getByRole("button", { name: "Dictate" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "音声入力" })).toBeEnabled();
   });
 
   it("listens for the language chosen beside it", async () => {
     const voice = fakeVoice();
     draw(READY, fakeActions({ voice }));
     fireEvent.click(
-      screen.getByRole("button", { name: "Dictation language: 日本語" }),
+      screen.getByRole("button", { name: "音声入力の言語: 日本語" }),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Dictate" }));
-    await screen.findByRole("button", { name: "Stop dictating" });
+    fireEvent.click(screen.getByRole("button", { name: "音声入力" }));
+    await screen.findByRole("button", { name: "音声入力を停止" });
     expect(voice.begin).toHaveBeenCalledWith("en");
   });
 
@@ -761,22 +765,22 @@ describe("dictating in the composer", () => {
     composer().setSelectionRange(3, 3);
     // The microphone is a control: its press is its own, the caret stays.
     expect(
-      fireEvent.mouseDown(screen.getByRole("button", { name: "Dictate" })),
+      fireEvent.mouseDown(screen.getByRole("button", { name: "音声入力" })),
     ).toBe(true);
     expect(composer().selectionStart).toBe(3);
-    fireEvent.click(screen.getByRole("button", { name: "Dictate" }));
-    await screen.findByRole("button", { name: "Stop dictating" });
+    fireEvent.click(screen.getByRole("button", { name: "音声入力" }));
+    await screen.findByRole("button", { name: "音声入力を停止" });
     // The waveform takes no pointer: a press there is on the box, which
     // gives the field the keyboard and leaves the recording running.
     const wave = document.querySelector(".conversation-dictation-wave")!;
     fireEvent.mouseDown(wave.parentElement!);
     expect(document.activeElement).toBe(composer());
     expect(
-      screen.getByRole("button", { name: "Stop dictating" }),
+      screen.getByRole("button", { name: "音声入力を停止" }),
     ).toHaveAttribute("data-phase", "recording");
     expect(voice.cancel).not.toHaveBeenCalled();
     hear(4800);
-    fireEvent.click(screen.getByRole("button", { name: "Stop dictating" }));
+    fireEvent.click(screen.getByRole("button", { name: "音声入力を停止" }));
     await waitFor(() => expect(composer().value).toBe("これを直して今"));
   });
 });
@@ -837,7 +841,9 @@ describe("how a dictation failure reads", () => {
     expect(error.summary).toBe(MICROPHONE_DENIED_TITLE);
     expect(error.summary).not.toMatch(/native app shell/);
     expect(error.detail).toContain("Permission denied");
-    expect(error.detail).toContain("Privacy & Security → Microphone");
+    expect(error.detail).toContain(
+      "マイクを開けませんでした: Permission denied。システム設定 → プライバシーとセキュリティ → マイク で DevHub を許可してから再試行してください。",
+    );
     expect(error.actions).toEqual(["open_microphone_settings"]);
   });
 
@@ -846,9 +852,7 @@ describe("how a dictation failure reads", () => {
     busy.name = "NotReadableError";
     const open = toAppError(dictationFailure("open", busy));
     expect(open.summary).toBe(VOICE_FAILED_TITLE);
-    expect(open.detail).toBe(
-      "The microphone could not be opened: Device in use",
-    );
+    expect(open.detail).toBe("マイクを開けませんでした: Device in use");
     expect(open.actions).toEqual([]);
     const heard = toAppError(
       dictationFailure("transcribe", new Error("whisper exited 1")),

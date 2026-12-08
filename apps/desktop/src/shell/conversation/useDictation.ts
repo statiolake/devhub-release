@@ -237,7 +237,7 @@ export function useDictation(options: {
     voice === undefined ? "unavailable" : "idle",
   );
   const [reason, setReason] = useState<string | undefined>(
-    voice === undefined ? "Dictation is not available here." : undefined,
+    voice === undefined ? "ここでは音声入力は使えません。" : undefined,
   );
   const [step, setStep] = useState<VoiceSetupStep | undefined>(undefined);
   const [settingUp, setSettingUp] = useState(false);
@@ -573,7 +573,7 @@ export function useDictation(options: {
     if (phase === "setup") setUp();
     else if (phase === "unavailable") {
       latest.current.reportFailure(
-        dictationUnavailable(reason ?? "Dictation is not available here."),
+        dictationUnavailable(reason ?? "ここでは音声入力は使えません。"),
       );
     } else if (phase === "idle") {
       void start().catch((error: unknown) => {

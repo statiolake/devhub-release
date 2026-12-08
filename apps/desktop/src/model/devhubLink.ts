@@ -442,7 +442,7 @@ export function resolveDevhubLink(
       );
       const one = agentByIdOrPrefix(link.agent, all);
       return one === undefined
-        ? { found: false, why: "no such agent is open" }
+        ? { found: false, why: "そのエージェントは開いていません" }
         : {
             found: true,
             target: {
@@ -455,19 +455,22 @@ export function resolveDevhubLink(
     case "workspace": {
       const workspace = workspaceByIdOrName(link.workspace, places.workspaces);
       return workspace === undefined
-        ? { found: false, why: "no such workspace is open" }
+        ? { found: false, why: "そのワークスペースは開いていません" }
         : { found: true, target: { kind: "workspace", workspace } };
     }
     case "file": {
       const workspace = owningWorkspace(link.path, places.workspaces);
       return workspace === undefined
-        ? { found: false, why: "no open workspace holds this file" }
+        ? {
+            found: false,
+            why: "このファイルを含むワークスペースは開いていません",
+          }
         : { found: true, target: { ...link, workspace } };
     }
     case "task": {
       const task = places.tasks.find((one) => one.id === link.id);
       return task === undefined
-        ? { found: false, why: "there is no such task" }
+        ? { found: false, why: "そのタスクはありません" }
         : { found: true, target: { kind: "task", task } };
     }
     case "escalation": {
@@ -477,13 +480,13 @@ export function resolveDevhubLink(
           ? undefined
           : places.tasks.find((one) => one.id === escalation.taskId);
       return escalation === undefined || task === undefined
-        ? { found: false, why: "there is no such escalation" }
+        ? { found: false, why: "そのエスカレーションはありません" }
         : { found: true, target: { kind: "escalation", escalation, task } };
     }
     case "orchestrator":
       return places.orchestrator
         ? { found: true, target: { kind: "orchestrator" } }
-        : { found: false, why: "there is no Orchestrator row" };
+        : { found: false, why: "Orchestrator の行がありません" };
     case "session":
       return { found: true, target: link };
   }

@@ -69,12 +69,12 @@ export class OptionStore {
     for (const [name, value] of Object.entries(values)) {
       const entry = this.registry.option(name);
       if (!entry) {
-        refused.push(`E518: Unknown option: ${name}`);
+        refused.push(`E518: 未知のオプションです: ${name}`);
         continue;
       }
       if (typeof value !== entry.type) {
         refused.push(
-          `E474: Invalid argument: ${name}=${String(value)} (a ${entry.type} option)`,
+          `E474: 無効な引数です: ${name}=${String(value)} (${entry.type} のオプション)`,
         );
         continue;
       }
@@ -194,10 +194,10 @@ export interface OptionBinding {
 
 /** Why a bound option is not a startup value. */
 function boundOption(name: string): string {
-  return `E: '${name}' is each file's own: set it with :set`;
+  return `E: '${name}' はファイルごとのオプションです: :set で設定してください`;
 }
 
 /** Why an information option (`ff`, `bomb`) is not set. */
 function readOnlyOption(name: string): string {
-  return `E: '${name}' is shown here, not set: the file keeps its own`;
+  return `E: '${name}' はここでは表示だけで、設定はしません: ファイルが独自の値を持ちます`;
 }

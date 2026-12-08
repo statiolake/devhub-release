@@ -135,6 +135,7 @@ function host(zoomActs = true) {
 		switchSideTab: record("switchSideTab"),
 		showSideTab: record("showSideTab"),
 		showPage: record("showPage"),
+		closePage: record("closePage"),
 		toggleSideTerminal: record("toggleSideTerminal"),
 		browserTakeOver: record("browserTakeOver"),
 		toggleBrowserAgents: record("toggleBrowserAgents"),
@@ -151,7 +152,6 @@ function host(zoomActs = true) {
 		renameAgent: record("renameAgent"),
 		markAgentUnread: record("markAgentUnread"),
 		dismissAlert: record("dismissAlert"),
-		showNotifications: record("showNotifications"),
 		openNotificationHistory: record("openNotificationHistory"),
 		terminalZoom: (direction) => {
 			calls.push(`terminalZoom ${direction}`);

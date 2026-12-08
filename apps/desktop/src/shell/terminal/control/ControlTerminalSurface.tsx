@@ -1106,24 +1106,24 @@ export function ControlTerminalSurface({
       if (prompt.completion !== undefined) {
         // Tab's menu takes the keys, as tmux's does.
         hint.append(
-          "choose ",
+          "選択 ",
           kbd("⇥"),
           kbd("↑"),
           kbd("↓"),
-          " · put in ",
+          " · 入力 ",
           kbd("↩"),
-          " · close ",
+          " · 閉じる ",
           kbd("⎋"),
         );
       } else if (!prompt.confirm) {
         // What tmux's keys do here, the vi table's in its command mode.
         hint.append(
-          "history ",
+          "履歴 ",
           kbd("↑"),
           kbd("↓"),
-          " · run ",
+          " · 実行 ",
           kbd("↩"),
-          " · cancel ",
+          " · キャンセル ",
           ...(prompt.vi ? [kbd("⎋"), " ", kbd("q")] : [kbd("⎋")]),
         );
       }
@@ -1962,7 +1962,7 @@ export function ControlTerminalSurface({
     const openLink = (uri: string) => {
       if (!openableLink(uri)) {
         say(
-          `DevHub opens http, https, mailto and ftp links from a terminal, not ${uri.split(":")[0] ?? uri}: links.`,
+          `DevHub がターミナルから開くのは http、https、mailto、ftp のリンクだけで、${uri.split(":")[0] ?? uri}: のリンクは開きません。`,
         );
         return;
       }
@@ -2077,7 +2077,7 @@ export function ControlTerminalSurface({
           ? undefined
           : linkAt(pane.pane, cursor, true);
       if (span === undefined) {
-        say("No link at the cursor.");
+        say("カーソル位置にリンクがありません。");
         return;
       }
       openLink(span.uri);
@@ -2090,7 +2090,7 @@ export function ControlTerminalSurface({
       const cursor = view.cursors.get(pane);
       const span =
         cursor === undefined ? undefined : linkAt(pane, cursor, true);
-      if (span === undefined) say("No link at the cursor.");
+      if (span === undefined) say("カーソル位置にリンクがありません。");
       else openLink(span.uri);
     };
     clearSelectionHook = () => {
@@ -2748,7 +2748,7 @@ export function ControlTerminalSurface({
         ref={hostRef}
         className="terminal-surface control-terminal"
         role="application"
-        aria-label={`${surfaceLabel} terminal`}
+        aria-label={`${surfaceLabel} のターミナル`}
       />
       {promptMenu !== undefined && (
         <CompletionMenu
@@ -2796,22 +2796,22 @@ export function ControlTerminalSurface({
           {notice}
         </div>
       )}
-      {connection === "connecting" && <Waiting label="Connecting…" />}
+      {connection === "connecting" && <Waiting label="接続中…" />}
       {connection === "connected" && drawFailure !== undefined && (
         <Failure
-          summary="The terminal cannot draw its picture."
-          detail="Keys still reach the session, but what it shows is not drawn."
+          summary="ターミナルを描画できません。"
+          detail="キー入力はセッションに届きますが、表示内容は描画されません。"
           technical={drawFailure}
         />
       )}
       {connection === "disconnected" && stopped && (
         <Failure
-          summary="DevHub's terminals have stopped."
-          detail="The process that runs them ended several times in a row, so it was not started again. Your sessions are still running in tmux: restarting the terminals connects to them again."
+          summary="DevHub のターミナルが停止しました。"
+          detail="ターミナルを動かすプロセスが続けて何度か終了したため、再起動していません。セッションは tmux で動き続けています: ターミナルを再起動すると再接続します。"
           {...(error === undefined ? {} : { technical: error })}
           actions={[
             {
-              label: "Restart Terminals",
+              label: "ターミナルを再起動",
               primary: true,
               run: () => {
                 void boundClient.restart();
@@ -2823,11 +2823,11 @@ export function ControlTerminalSurface({
       )}
       {connection === "disconnected" && !stopped && (
         <Failure
-          summary="The terminal session is not connected."
+          summary="ターミナルのセッションが接続されていません。"
           {...(error === undefined ? {} : { detail: error })}
           actions={[
             {
-              label: "Retry",
+              label: "再試行",
               primary: true,
               run: () => {
                 controllerRef.current?.retry();

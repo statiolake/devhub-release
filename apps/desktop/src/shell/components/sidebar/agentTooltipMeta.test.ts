@@ -55,7 +55,7 @@ describe("an Agent's metadata in its tooltip", () => {
         fact.icon,
         fact.text,
       ]),
-    ).toContainEqual(["orchestrator", "Managed by the orchestrator"]);
+    ).toContainEqual(["orchestrator", "Orchestrator が管理"]);
   });
 
   it("says what the orchestration says of it: its task, and needs action", () => {
@@ -66,7 +66,7 @@ describe("an Agent's metadata in its tooltip", () => {
     expect(lines).toEqual(
       expect.arrayContaining([
         ["orchestratorWaiting", "%12 (待機): ログイン修正"],
-        ["orchestratorNeedsAction", "Needs action: idle"],
+        ["orchestratorNeedsAction", "要対応: 待機中のまま"],
       ]),
     );
     expect(

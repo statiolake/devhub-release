@@ -30,11 +30,11 @@ function renderPicker(overrides: Partial<React.ComponentProps<typeof Picker>>) {
   const onCancel = vi.fn();
   render(
     <Picker
-      title="New Agent"
+      title="新規エージェント"
       question="Which agent profile should the new agent start from?"
       items={ITEMS}
       emptyNoMatch="No agent profiles match."
-      emptyNoItems="No agent profiles are enabled."
+      emptyNoItems="有効なエージェントプロファイルがありません。"
       onChoose={onChoose}
       onCancel={onCancel}
       {...overrides}
@@ -207,17 +207,17 @@ describe("the picker", () => {
   });
 
   it("puts pinned entries first while nothing is typed", () => {
-    renderPicker({ pinned: [{ id: "new", label: "New Project…" }] });
+    renderPicker({ pinned: [{ id: "new", label: "新規プロジェクト…" }] });
     expect(screen.getAllByRole("option").map((row) => row.textContent)).toEqual(
-      ["New Project…", "Claude", "Codex"],
+      ["新規プロジェクト…", "Claude", "Codex"],
     );
   });
 
   it("puts them last once something is, and keeps them there", () => {
-    renderPicker({ pinned: [{ id: "new", label: "New Project…" }] });
+    renderPicker({ pinned: [{ id: "new", label: "新規プロジェクト…" }] });
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "cod" } });
     expect(screen.getAllByRole("option").map((row) => row.textContent)).toEqual(
-      ["Codex", "New Project…"],
+      ["Codex", "新規プロジェクト…"],
     );
   });
 
@@ -225,17 +225,17 @@ describe("the picker", () => {
     // The person who typed the name of a project that does not exist yet is
     // exactly the person who wants to create it, so this is the state the
     // entry matters most in.
-    renderPicker({ pinned: [{ id: "new", label: "New Project…" }] });
+    renderPicker({ pinned: [{ id: "new", label: "新規プロジェクト…" }] });
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "zzz" } });
     expect(screen.getAllByRole("option").map((row) => row.textContent)).toEqual(
-      ["New Project…"],
+      ["新規プロジェクト…"],
     );
     expect(screen.getByText("No agent profiles match.")).toBeInTheDocument();
   });
 
   it("reports a pinned entry by its own id", () => {
     const { onChoose } = renderPicker({
-      pinned: [{ id: "new", label: "New Project…" }],
+      pinned: [{ id: "new", label: "新規プロジェクト…" }],
     });
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
     expect(onChoose).toHaveBeenCalledWith({
@@ -387,7 +387,7 @@ describe("the picker", () => {
     };
     renderPicker({
       items: [branch, ...ITEMS],
-      pinned: [{ id: "new", label: "New Project…" }],
+      pinned: [{ id: "new", label: "新規プロジェクト…" }],
     });
     const shown = () =>
       screen.getAllByRole("option").map((row) => row.textContent);
@@ -398,22 +398,22 @@ describe("the picker", () => {
         ?.textContent;
 
     // Nothing typed: after the pinned rows and the candidates.
-    expect(shown()).toEqual(["New Project…", "Claude", "Codex", "co"]);
-    expect(selected()).toBe("New Project…");
+    expect(shown()).toEqual(["新規プロジェクト…", "Claude", "Codex", "co"]);
+    expect(selected()).toBe("新規プロジェクト…");
 
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "co" } });
-    expect(shown()).toEqual(["Codex", "New Project…", "co"]);
+    expect(shown()).toEqual(["Codex", "新規プロジェクト…", "co"]);
     expect(selected()).toBe("Codex");
   });
 
   it("does not open on a row that makes a branch while there is any other", () => {
     const { onChoose } = renderPicker({
       items: [{ id: "new-branch", label: "zzz", creates: true }],
-      pinned: [{ id: "new", label: "New Project…" }],
+      pinned: [{ id: "new", label: "新規プロジェクト…" }],
     });
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "zzz" } });
     expect(screen.getAllByRole("option").map((row) => row.textContent)).toEqual(
-      ["New Project…", "zzz"],
+      ["新規プロジェクト…", "zzz"],
     );
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
     expect(onChoose).toHaveBeenCalledWith(
@@ -425,7 +425,7 @@ describe("the picker", () => {
     const first = renderPicker({
       items: [
         ...ITEMS,
-        { id: "new-branch", label: "New Branch", creates: true },
+        { id: "new-branch", label: "新規ブランチ", creates: true },
       ],
     });
     const dialog = screen.getByRole("dialog");
@@ -438,7 +438,7 @@ describe("the picker", () => {
     cleanup();
 
     const only = renderPicker({
-      items: [{ id: "new-branch", label: "New Branch", creates: true }],
+      items: [{ id: "new-branch", label: "新規ブランチ", creates: true }],
     });
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
     expect(only.onChoose).toHaveBeenCalledWith(
@@ -467,7 +467,7 @@ describe("the picker", () => {
     expect(onCancel).not.toHaveBeenCalled();
 
     // And the wait is attached to the row that was taken.
-    expect(screen.getByRole("status", { name: "Working" })).toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "処理中" })).toBeInTheDocument();
     expect(
       screen.getAllByRole("option")[0]?.querySelector(".mac-spinner"),
     ).not.toBeNull();
@@ -537,7 +537,7 @@ describe("the picker", () => {
 
   it("numbers a question that is one of several, and only then", () => {
     renderPicker({ step: 3 });
-    expect(screen.getByText("Step 3")).toBeVisible();
+    expect(screen.getByText("ステップ 3")).toBeVisible();
 
     cleanup();
     renderPicker({});
@@ -557,18 +557,18 @@ describe("a confirmation's Cancel", () => {
     renderPicker({
       title: "Stop “api”?",
       question: "This stops the Agent runtime.",
-      items: [{ id: "stop", label: "Stop the Agent" }],
-      cancelRow: { detail: "Leave the Agent running." },
+      items: [{ id: "stop", label: "エージェントを停止" }],
+      cancelRow: { detail: "エージェントを実行したままにする。" },
       ...overrides,
     });
 
   it("is drawn once, as the first row, with no button beside it", () => {
     confirm();
     const options = screen.getAllByRole("option");
-    expect(options[0]).toHaveTextContent("Cancel");
-    expect(options[0]).toHaveTextContent("Leave the Agent running.");
-    expect(screen.getAllByText("Cancel")).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(options[0]).toHaveTextContent("キャンセル");
+    expect(options[0]).toHaveTextContent("エージェントを実行したままにする。");
+    expect(screen.getAllByText("キャンセル")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "キャンセル" })).toBeNull();
   });
 
   it("is what Return takes, and it cancels rather than choosing", () => {
@@ -580,7 +580,7 @@ describe("a confirmation's Cancel", () => {
 
   it("cancels when clicked, as Escape does", () => {
     const { onChoose, onCancel } = confirm();
-    fireEvent.click(screen.getByRole("option", { name: /Cancel/ }));
+    fireEvent.click(screen.getByRole("option", { name: /キャンセル/ }));
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     expect(onCancel).toHaveBeenCalledTimes(2);
     expect(onChoose).not.toHaveBeenCalled();
@@ -588,7 +588,7 @@ describe("a confirmation's Cancel", () => {
 
   it("leaves the other answer to onChoose", () => {
     const { onChoose, onCancel } = confirm();
-    fireEvent.click(screen.getByRole("option", { name: /Stop the Agent/ }));
+    fireEvent.click(screen.getByRole("option", { name: /エージェントを停止/ }));
     expect(onChoose).toHaveBeenCalledWith(
       expect.objectContaining({ id: "stop" }),
     );
@@ -598,21 +598,21 @@ describe("a confirmation's Cancel", () => {
   it("goes by the question's own name for doing nothing when it has one", () => {
     confirm({
       cancelRow: {
-        label: "Keep these settings",
+        label: "この設定のままにする",
         detail: "Nothing is written.",
       },
     });
     expect(screen.getAllByRole("option")[0]).toHaveTextContent(
-      "Keep these settings",
+      "この設定のままにする",
     );
-    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
-    expect(screen.queryByText("Cancel")).toBeNull();
+    expect(screen.queryByRole("button", { name: "キャンセル" })).toBeNull();
+    expect(screen.queryByText("キャンセル")).toBeNull();
   });
 
   it("is Escape or the scrim in a picker that is a choice among things, never a button", () => {
     const { onCancel } = renderPicker({});
-    expect(screen.queryByRole("option", { name: /Cancel/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(screen.queryByRole("option", { name: /キャンセル/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "キャンセル" })).toBeNull();
     // With nothing to note, there is no footer band at all.
     expect(document.querySelector(".picker-footer")).toBeNull();
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });

@@ -60,9 +60,9 @@
  * the machine, not about any place in the window, so it is always enabled.
  * It starts off at every launch.
  *
- * Left of that is the bell: the notification history, every OS notification
- * DevHub sent (`model/notificationHistory.ts`), put up by main as `Cmd+Q
- * Shift+B` does. While some are unseen it is lit as Keep awake is when on,
+ * Left of that is the bell: the notification history, the toasts this run
+ * (`model/notificationHistory.ts`), put up by main as `Cmd+Q M` does. While
+ * some hid before they were seen it is lit as Keep awake is when on,
  * with how many beside it — the count main keeps, read from the snapshot,
  * so the bell and the list cannot disagree. The history is a popover that
  * points at the bell whichever way it was opened, so the bar says where the
@@ -174,9 +174,9 @@ function BellMark() {
 
 /** What the bell's tooltip and name say, with how many are unseen. */
 export function notificationsTitle(unread: number): string {
-  const head = displayKeys(`${NOTIFICATION_HISTORY} (Cmd+Q Shift+B)`);
+  const head = displayKeys(`${NOTIFICATION_HISTORY} (Cmd+Q M)`);
   if (unread === 0) return head;
-  return `${head}: ${String(unread)} unread`;
+  return `${head}: 未読 ${String(unread)} 件`;
 }
 
 /** Back and Forward: a chevron, on the same grid as the sidebar mark. */
@@ -208,8 +208,8 @@ function ChevronMark({
  * (`main/shell/historyKeys.ts`), answered over DevHub's own pages; over an
  * editor those keys are VS Code's, and so is its Back and Forward.
  */
-export const BACK_TITLE = displayKeys("Back (Cmd+[)");
-export const FORWARD_TITLE = displayKeys("Forward (Cmd+])");
+export const BACK_TITLE = displayKeys("戻る (Cmd+[)");
+export const FORWARD_TITLE = displayKeys("進む (Cmd+])");
 
 /**
  * The window's name, in the room the controls leave. Cut with an ellipsis when
@@ -331,9 +331,9 @@ export function TitleBar({
         <button
           type="button"
           className="title-bar-button"
-          aria-label="Toggle Sidebar"
+          aria-label="サイドバーの表示切替"
           aria-pressed={!sidebarCollapsed}
-          title={displayKeys("Toggle Sidebar (Cmd+Q B)")}
+          title={displayKeys("サイドバーの表示切替 (Cmd+Q B)")}
           onClick={() => {
             onDispatch({ type: "toggle_sidebar" });
           }}
@@ -343,7 +343,7 @@ export function TitleBar({
         <button
           type="button"
           className="title-bar-button"
-          aria-label="Back"
+          aria-label="戻る"
           title={BACK_TITLE}
           disabled={!canGoBack}
           onClick={() => {
@@ -355,7 +355,7 @@ export function TitleBar({
         <button
           type="button"
           className="title-bar-button"
-          aria-label="Forward"
+          aria-label="進む"
           title={FORWARD_TITLE}
           disabled={!canGoForward}
           onClick={() => {
@@ -394,12 +394,12 @@ export function TitleBar({
         <button
           type="button"
           className="title-bar-button title-bar-keep-awake"
-          aria-label="Keep Awake"
+          aria-label="Awake"
           aria-pressed={keepAwake}
           title={
             keepAwake
-              ? "Keep Awake: on — this Mac will not idle into sleep"
-              : "Keep Awake: off — this Mac may sleep when idle"
+              ? "Awake ON: この Mac はアイドル時にスリープしない"
+              : "Awake OFF: この Mac はアイドル時にスリープすることがある"
           }
           onClick={() => {
             onDispatch({ type: "keep_awake", on: !keepAwake });
@@ -413,13 +413,15 @@ export function TitleBar({
         <button
           type="button"
           className="title-bar-button"
-          aria-label="Toggle Right Area"
+          aria-label="右エリアの表示切替"
           aria-pressed={sideAvailable && sideShown}
           disabled={!sideAvailable}
           title={
             sideAvailable
-              ? displayKeys("Toggle Right Area: terminal and browser (Cmd+Q V)")
-              : "The right area is shown or hidden beside an Agent; a Workspace's own view always shows its pages"
+              ? displayKeys(
+                  "右エリアの表示切替: ターミナルとブラウザ (Cmd+Q V)",
+                )
+              : "右エリアはエージェントの横で表示を切り替える。ワークスペース自体のビューでは常にページを表示"
           }
           onClick={() => {
             onDispatch({ type: "side_area_shown", shown: !sideShown });

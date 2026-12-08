@@ -235,7 +235,7 @@ export function cliDefaultsOf(
 
 /** Where a change of a default is saved, as a person reads it. */
 export function savedIn(cli: CliName): string {
-  return `[agents.${cli}] in DevHub's settings.toml`;
+  return `DevHub の settings.toml の [agents.${cli}]`;
 }
 
 /**

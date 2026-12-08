@@ -53,7 +53,7 @@ import { altArrowDirection, historyDirectionFor } from "./historyKeys.js";
 import type { NavigationDirection } from "../../model/navigationHistory.js";
 import {
 	isPageCommandId,
-	pageCommandRepository,
+	pageCommand,
 	type BoundCommandId,
 } from "../../model/commands.js";
 import type { TogglePlace } from "../../model/intents.js";
@@ -128,6 +128,11 @@ export interface ChordHost {
 	 * as one of the Workspace's, where `routePage` says.
 	 */
 	showPage(workspaceId: string, repository: string): void;
+	/**
+	 * `close_page:<owner/repo>`: close that extension's `on_demand` page in
+	 * the Workspace; one that cannot be closed is said.
+	 */
+	closePage(workspaceId: string, repository: string): void;
 	/** A full Agent's Workspace's terminal and back (`Cmd+Q Cmd+J`). */
 	toggleSideTerminal(agentId: string): void;
 	/** Take over a Workspace's browser from its Agent, or hand it back (`Cmd+Q Cmd+T`). */
@@ -177,8 +182,6 @@ export interface ChordHost {
 	manageAgent(agentId: string): void;
 	/** Put away whichever failure the window in front is showing. */
 	dismissAlert(): void;
-	/** Open or close the notice center, with the keyboard in it. */
-	showNotifications(): void;
 	/** Put up the notification history, every one marked seen. */
 	openNotificationHistory(): void;
 	/**
@@ -381,9 +384,6 @@ function perform(
 		case "dismiss-alert":
 			host.dismissAlert();
 			return;
-		case "show-notifications":
-			host.showNotifications();
-			return;
 		case "open-notification-history":
 			host.openNotificationHistory();
 			return;
@@ -506,7 +506,9 @@ export function runCommand(
 		// The Workspace in view's, where the Editor tab's chord would go.
 		const effect = resolveChord("show_editor", snapshot);
 		if (effect?.kind !== "show-side-tab") return false;
-		host.showPage(effect.workspaceId, pageCommandRepository(commandId));
+		const { action, repository } = pageCommand(commandId);
+		if (action === "close") host.closePage(effect.workspaceId, repository);
+		else host.showPage(effect.workspaceId, repository);
 		return true;
 	}
 	const effect = resolveChord(commandId, snapshot);

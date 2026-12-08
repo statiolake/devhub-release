@@ -135,22 +135,20 @@ describe("the API part of the Usage popup", () => {
     const labels = lines.flatMap((line) =>
       line.kind === "meter" ? [line.label] : [],
     );
-    expect(labels).toEqual(["5-hour", "7-day", "API"]);
+    expect(labels).toEqual(["5 時間枠", "7 日枠", "API"]);
   });
 
   it("says each state in a short supplement", () => {
     const say = (more: Partial<ApiLineFacts>) =>
       apiSupplement(apiUsageLine({ ...facts, ...more })!);
-    expect(say({ keyRegistered: undefined })).toBe(
-      "unavailable · requires API key",
-    );
-    expect(say({ limitUsd: 0 })).toBe("limit reached · monthly limit $0");
-    expect(say({})).toBe("~$23.40 / $100 this month (DevHub)");
+    expect(say({ keyRegistered: undefined })).toBe("使用不可 · API キーが必要");
+    expect(say({ limitUsd: 0 })).toBe("上限に到達 · 月間上限 $0");
+    expect(say({})).toBe("今月 ~$23.40 / $100（DevHub）");
     expect(say({ credit: { ...facts.credit, spendUsd: 100 } })).toBe(
-      "~$100.00 / $100 this month (DevHub) · limit reached",
+      "今月 ~$100.00 / $100（DevHub） · 上限に到達",
     );
     expect(say({ credit: { ...facts.credit, exhausted: { at: NOW } } })).toBe(
-      "credit exhausted · API refused",
+      "クレジット切れ · API が拒否",
     );
   });
 
@@ -167,12 +165,12 @@ describe("the API part of the Usage popup", () => {
     const meter = container.querySelector(".tooltip-meter")!;
     expect(meter).toHaveAttribute("data-estimate", "true");
     expect(meter).toHaveTextContent("~23%");
-    expect(meter).toHaveTextContent("~$23.40 / $100 this month (DevHub)");
+    expect(meter).toHaveTextContent("今月 ~$23.40 / $100（DevHub）");
     expect(
       container
         .querySelector(".tooltip-meter-track")!
         .getAttribute("aria-label"),
-    ).toMatch(/only DevHub's use of the key is counted, not use elsewhere/u);
+    ).toMatch(/このキーの DevHub での使用分だけを数え、他での使用は含まない/u);
   });
 
   it("draws no credit left as a solid red full bar, without ~", () => {
@@ -187,7 +185,7 @@ describe("the API part of the Usage popup", () => {
     expect(meter).not.toHaveAttribute("data-estimate");
     expect(meter).toHaveTextContent("100%");
     expect(meter).not.toHaveTextContent("~");
-    expect(meter).toHaveTextContent("credit exhausted · API refused");
+    expect(meter).toHaveTextContent("クレジット切れ · API が拒否");
   });
 
   it("draws a $0 limit as a full bar in the danger ink", () => {
@@ -195,7 +193,7 @@ describe("the API part of the Usage popup", () => {
     const meter = container.querySelector(".tooltip-meter")!;
     expect(meter).toHaveAttribute("data-level", "at");
     expect(meter).toHaveTextContent("100%");
-    expect(meter).toHaveTextContent("limit reached · monthly limit $0");
+    expect(meter).toHaveTextContent("上限に到達 · 月間上限 $0");
     expect(meter).not.toHaveTextContent(/\boff\b/u);
   });
 
@@ -211,10 +209,10 @@ describe("the API part of the Usage popup", () => {
   it("opens how to register a key, with the command and Copy, by keyboard", async () => {
     const register = registerKey("anthropic-api-key", "darwin");
     const { container } = popup([apiMeter({ kind: "no-api-key", register })]);
-    const how = screen.getByRole("button", { name: "(how…)" });
+    const how = screen.getByRole("button", { name: "（登録方法…）" });
     expect(how.tagName).toBe("BUTTON");
     fireEvent.click(how);
-    const dialog = screen.getByRole("dialog", { name: "Register the API key" });
+    const dialog = screen.getByRole("dialog", { name: "API キーを登録" });
     const consoleLink = screen.getByRole("link", { name: "Console" });
     expect(consoleLink).toHaveFocus();
     expect(consoleLink).toHaveAttribute(
@@ -226,10 +224,10 @@ describe("the API part of the Usage popup", () => {
     expect(dialog).toHaveTextContent(
       "pbpaste | devhub --tell secrets set anthropic-api-key",
     );
-    const copy = screen.getByRole("button", { name: "Copy" });
+    const copy = screen.getByRole("button", { name: "コピー" });
     expect(copy.tabIndex).toBe(0);
     fireEvent.click(copy);
-    await vi.waitFor(() => expect(copy).toHaveTextContent("Copied"));
+    await vi.waitFor(() => expect(copy).toHaveTextContent("コピーしました"));
     expect(copied).toEqual([
       "pbpaste | devhub --tell secrets set anthropic-api-key",
     ]);
@@ -247,10 +245,10 @@ describe("the API part of the Usage popup", () => {
       consoleUrl: "https://platform.claude.com/settings/keys",
     });
     popup([apiMeter({ kind: "no-api-key", register })]);
-    fireEvent.click(screen.getByRole("button", { name: "(how…)" }));
+    fireEvent.click(screen.getByRole("button", { name: "（登録方法…）" }));
     expect(
-      screen.getByRole("dialog", { name: "Register the API key" }),
-    ).toHaveTextContent("Then Enter and Ctrl-D.");
+      screen.getByRole("dialog", { name: "API キーを登録" }),
+    ).toHaveTextContent("続けて Enter と Ctrl-D。");
   });
 
   it("never carries a key value, in any state", () => {

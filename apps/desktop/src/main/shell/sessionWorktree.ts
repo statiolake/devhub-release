@@ -55,7 +55,7 @@ export async function repositoryWorktrees(
 	} catch (error: unknown) {
 		if (saysNoRepository(error)) return undefined;
 		throw workspaceFailure(
-			`DevHub could not read the worktrees of the repository ${root} is in, so the sessions of its other worktrees cannot be listed: ${failureText(error)}`,
+			`${root} があるリポジトリのワークツリーを読み取れなかったため、ほかのワークツリーのセッションを一覧できません: ${failureText(error)}`,
 		);
 	}
 	const records = parseWorktrees(output);
@@ -97,7 +97,7 @@ export async function resumeFolder(
 	}
 	if (worktree.branch === undefined) {
 		throw workspaceFailure(
-			`${worktree.root} is gone, and the session did not record which branch it was on, so there is no worktree to make again for it.`,
+			`${worktree.root} はなくなっており、セッションはどのブランチにいたかを記録していないため、作り直すワークツリーがありません。`,
 		);
 	}
 	return ensureWorktree(

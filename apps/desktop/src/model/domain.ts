@@ -853,7 +853,7 @@ export const ORCHESTRATOR_LAUNCH_ID = "devhub-orchestrator";
  * settings reference say it in these words.
  */
 export function reservedProfileIdRule(): string {
-  return `"${ORCHESTRATOR_LAUNCH_ID}" is the id DevHub gives the orchestrator's own sessions, so no agent profile may take it.`;
+  return `「${ORCHESTRATOR_LAUNCH_ID}」は DevHub が Orchestrator 自身のセッションに付ける ID なので、エージェントプロファイルには使えません。`;
 }
 
 /**
@@ -873,10 +873,8 @@ export function reservedProfileProblem(setAside: {
     ...(setAside.account ? ["[claude] accounts"] : []),
   ];
   const also =
-    from.length === 0
-      ? ""
-      : ` DevHub also takes it out of ${inWords(from, "and")}.`;
-  return `The profile ${setAside.displayName} is not used: ${reservedProfileIdRule()}${also} Give it another id in settings.toml; the rest of the settings are in use.`;
+    from.length === 0 ? "" : ` ${inWords(from, "and")} からも除外します。`;
+  return `プロファイル ${setAside.displayName} は使われていません: ${reservedProfileIdRule()}${also} settings.toml で別の ID を付けてください。ほかの設定は有効です。`;
 }
 
 /** `a, b or c`. */
@@ -1394,24 +1392,24 @@ export function agentRestart(agent: {
   if (agent.presentation !== "gui" && !isFollowedKind(agent.profileKind)) {
     return {
       kind: "refused",
-      why: `“${agent.displayName}” runs a ${agent.profileKind} CLI, which has no session DevHub can resume, so there is no session to restart.`,
+      why: `「${agent.displayName}」は ${agent.profileKind} の CLI で動いており、再開できるセッションがないため、再起動するセッションがありません。`,
     };
   }
   switch (agent.failure?.code) {
     case "conversation_host_lost":
       return {
         kind: "refused",
-        why: `DevHub cannot reach the host of “${agent.displayName}” now, and the host is what starts its CLI again. DevHub attaches again every round; restart it once it is back.`,
+        why: `いまは「${agent.displayName}」のホストに接続できず、CLI を再起動するのはそのホストです。DevHub は毎回再接続を試みるので、戻ったら再起動してください。`,
       };
     case "conversation_protocol_mismatch":
       return {
         kind: "refused",
-        why: `DevHub stopped reading the conversation of “${agent.displayName}” at a line it could not read, and would stop there again after a restart. Continue it in a terminal instead.`,
+        why: `「${agent.displayName}」の会話は読み取れない行で読み込みを止めており、再起動しても同じところで止まります。代わりにターミナルで続けてください。`,
       };
     case "conversation_failed":
       return {
         kind: "refused",
-        why: `DevHub stopped following the conversation of “${agent.displayName}”, so it could not follow a CLI started again. Retry following it where it is offered, or continue it in a terminal.`,
+        why: `「${agent.displayName}」の会話の追跡を止めたため、再起動した CLI を追跡できません。表示される場所で追跡を再試行するか、ターミナルで続けてください。`,
       };
     default:
       return { kind: "available" };
@@ -1499,9 +1497,8 @@ export const DIAGNOSTIC_CODES = [
    *
    * A workspace diagnostic and not an app-wide notice, because the workbench
    * that gave up belongs to exactly one workspace: every other row still has
-   * its editor, and saying "the native app shell is unavailable" about one
-   * dead workbench was a false sentence on the one surface errors are read
-   * from. It is terminal — only a person's Retry leaves it.
+   * its editor, and an app-wide failure about one dead workbench would be
+   * false on the one surface errors are read from. It is terminal — only a person's Retry leaves it.
    */
   "editor_restart_exhausted",
   /** The workspace's workbench could not be started at all. */

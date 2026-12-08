@@ -61,17 +61,17 @@ describe("the phone's page as it starts", { timeout: 30_000 }, () => {
   it("says DevHub cannot be reached when the sign-in check fails, with a way to try again", async () => {
     await loadPage(() => Promise.reject(new TypeError("Load failed")));
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("DevHub cannot be reached");
+    expect(alert.textContent).toContain(
+      "DevHub に接続できません（Load failed）。",
+    );
     expect(alert.textContent).toContain("Load failed");
-    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "再試行" })).toBeTruthy();
     expect(document.getElementById("root")?.textContent).not.toBe("");
   });
 
   it("says it is connecting from its first moment, while a check has not answered", async () => {
     await loadPage(hangs);
-    expect(screen.getByRole("status").textContent).toBe(
-      "Connecting to DevHub…",
-    );
+    expect(screen.getByRole("status").textContent).toBe("DevHub に接続中…");
   });
 
   it("does not send the person to a QR code for a 502 from the server in front of DevHub", async () => {
@@ -86,15 +86,17 @@ describe("the phone's page as it starts", { timeout: 30_000 }, () => {
   it("asks for a sign-in only when DevHub says the phone is not signed in", async () => {
     await loadPage(() =>
       Promise.resolve(
-        json(401, { error: "Sign in by scanning the QR code in DevHub." }),
+        json(401, {
+          error: "DevHub の QR コードを読み取ってサインインしてください。",
+        }),
       ),
     );
     await waitFor(() =>
       expect(screen.getByRole("status").textContent).toBe(
-        "Sign in by scanning the QR code in DevHub.",
+        "DevHub の QR コードを読み取ってサインインしてください。",
       ),
     );
-    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "再試行" })).toBeNull();
   });
 });
 
@@ -102,7 +104,7 @@ describe("pageStart", () => {
   it("says a check that hangs has failed once its time is up", async () => {
     expect(await checkSession({ fetch: hangs, timeoutMs: 20 })).toEqual({
       kind: "unreachable",
-      message: "DevHub did not answer within 0.02 s.",
+      message: "DevHub が 0.02 秒以内に応答しませんでした。",
     });
     expect(START_TIMEOUT_MS).toBe(15_000);
   });
@@ -125,7 +127,7 @@ describe("pageStart", () => {
       }),
     ).toEqual({
       kind: "unreachable",
-      message: "DevHub cannot be reached (Failed to fetch).",
+      message: "DevHub に接続できません（Failed to fetch）。",
     });
   });
 });

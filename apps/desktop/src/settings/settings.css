@@ -43,7 +43,8 @@ body {
   color: var(--primary);
   font-family:
     -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue",
-    system-ui, sans-serif;
+    system-ui, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans CJK JP",
+    "Noto Sans JP", sans-serif;
   font-size: 13px;
   /* The UI's line height, as `tokens.css` has it (this window does not load
      it): the same line whatever script is on it. */
@@ -1012,14 +1013,192 @@ body {
   white-space: nowrap;
 }
 
-/* Settings ▸ Extensions: what a version asks for, above its Allow. */
-.sf-extension-allow p {
-  margin: 0 0 var(--space-1);
+/*
+ * Settings ▸ Extensions. Each extension is one card: its name, version and
+ * switch on one line, its state under them, then everything that is its own
+ * (the page's presence, a press, what it asks for). A divider runs between
+ * cards only, never inside one, so nothing reads as the next extension's.
+ * The block of what does not match the settings sits above them, tinted.
+ */
+.sf-extension {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
 }
 
-.sf-extension-asks {
-  margin: 0 0 var(--space-2);
-  padding-left: var(--space-4);
+.sf-extension + .sf-extension,
+.sf-extension-sync + .sf-extension,
+.sf-extension + .sf-row,
+.sf-row + .sf-extension {
+  border-top: 1px solid var(--line-soft);
+}
+
+.sf-extension p {
+  margin: 0;
+}
+
+.sf-extension-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.sf-extension-name {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
+  min-width: 0;
+}
+
+.sf-extension-title {
+  font-weight: 600;
+}
+
+.sf-extension-owner,
+.sf-extension-version {
   color: var(--secondary);
   font-size: 12px;
+}
+
+/* `owner/` and `repo` on one line, whole: it may wrap after the slash, never
+   inside a name, and is never cut at its start. */
+.sf-extension-repository {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+}
+
+.sf-extension-repository .sf-extension-owner {
+  font-size: inherit;
+}
+
+.sf-extension-field {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+}
+
+.sf-extension-field > .mac-popup {
+  justify-self: start;
+}
+
+.sf-extension-field-help {
+  grid-column: 1 / -1;
+  max-width: 60ch;
+}
+
+.sf-extension-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.sf-extension-allow {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: 6px;
+  background: var(--managed-tint);
+}
+
+/* What a version asks for: one disclosure, its parts listed in words. */
+.sf-extension-asks {
+  font-size: 12px;
+  color: var(--secondary);
+}
+
+.sf-extension-asks > summary {
+  width: fit-content;
+  color: var(--accent);
+}
+
+.sf-extension-part {
+  margin: var(--space-1) 0 0 var(--space-4);
+}
+
+.sf-extension-role {
+  margin: 0;
+  font-weight: 600;
+  color: var(--primary);
+}
+
+.sf-extension-part ul {
+  margin: 2px 0 0;
+  padding-left: var(--space-4);
+}
+
+.sf-extension-part li {
+  line-height: 1.6;
+}
+
+.sf-extension-capability {
+  margin-left: var(--space-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  opacity: 0.75;
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+}
+
+.sf-extension-sync {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  background: light-dark(
+    color-mix(in srgb, var(--waiting) 6%, transparent),
+    color-mix(in srgb, var(--waiting) 9%, transparent)
+  );
+}
+
+.sf-extension-sync p {
+  margin: 0;
+}
+
+.sf-extension-sync-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+}
+
+.sf-extension-sync-title {
+  font-weight: 600;
+}
+
+.sf-extension-sync-list {
+  display: flex;
+  flex-direction: column;
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sf-extension-sync-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-2) 0;
+}
+
+.sf-extension-sync-row + .sf-extension-sync-row {
+  border-top: 1px solid var(--line-soft);
+}
+
+.sf-extension-sync-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+}
+
+.sf-extension-done {
+  color: var(--status-idle);
 }

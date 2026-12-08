@@ -49,8 +49,8 @@ async function openFontField(client: SettingsClient) {
   render(<SettingsApp client={client} saveDelayMs={TEST_SAVE_DELAY_MS} />);
   // General, not Terminal: the field styles the Agent pane, which is the one
   // text surface DevHub still draws for itself.
-  fireEvent.click(await screen.findByRole("tab", { name: "General" }));
-  return screen.getByLabelText("Agent pane font family");
+  fireEvent.click(await screen.findByRole("tab", { name: "一般" }));
+  return screen.getByLabelText("エージェントペインのフォントファミリー");
 }
 
 const type = (field: HTMLElement, value: string) => {
@@ -92,7 +92,7 @@ describe("the agent pane font family field", () => {
 
     await new Promise((resolve) => setTimeout(resolve, TEST_SAVE_QUIET_MS));
     expect(families()).toEqual([]);
-    expect(screen.getByText(/Not applied yet/)).toBeInTheDocument();
+    expect(screen.getByText(/未反映/)).toBeInTheDocument();
   });
 
   it("states the rule for an empty family rather than sending it", async () => {
@@ -107,7 +107,9 @@ describe("the agent pane font family field", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(FONT_FAMILY_RULE);
     // The refusal is visible and the typing is kept — nothing is silently
     // reverted behind the person's back.
-    expect(screen.getByLabelText("Agent pane font family")).toHaveValue("");
+    expect(
+      screen.getByLabelText("エージェントペインのフォントファミリー"),
+    ).toHaveValue("");
   });
 
   it("commits on Return without leaving the field", async () => {
@@ -150,8 +152,8 @@ describe("the agent pane font family field", () => {
 
     await new Promise((resolve) => setTimeout(resolve, TEST_SAVE_QUIET_MS));
     expect(families()).toEqual([]);
-    expect(screen.getByLabelText("Agent pane font family")).toHaveValue(
-      "SF Mono",
-    );
+    expect(
+      screen.getByLabelText("エージェントペインのフォントファミリー"),
+    ).toHaveValue("SF Mono");
   });
 });

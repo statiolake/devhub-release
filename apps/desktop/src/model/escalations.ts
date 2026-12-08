@@ -192,6 +192,14 @@ export function suppressRefusal(event: string): string | undefined {
   return `--event ${JSON.stringify(event)} cannot be muted: only ${SUPPRESSIBLE_EVENTS.join(", ")} can (a CI failure whose cause is outside the work, e.g. an external service, that DevHub would otherwise say on every new head). Other news (review comments, comments, conflicts, mentions, a closed pull request) is about the work itself: handle it, or escalate what blocks you with another kind.`;
 }
 
+/** Refused: `--event` or `--pr` on another kind than `suppress_event`. */
+export const SUPPRESS_ONLY =
+  "--event and --pr go with --kind suppress_event only.";
+
+/** Refused: a `suppress_event` without its event and subject — the command line's and the store's one wording. */
+export const SUPPRESS_NEEDS =
+  "--kind suppress_event needs --event ci_failing and --pr <the pull request's URL>: which news to mute, about which of your task's pull requests.";
+
 /**
  * What a `suppress_event` asks to mute (`Escalation.suppress`): an event
  * kind and its subject — for `ci_failing`, a pull request of the task by its
@@ -1005,14 +1013,10 @@ export function checkSuppression(
   suppress: EventSuppression | undefined,
 ): { suppress?: EventSuppression } {
   if (kind !== "suppress_event") {
-    if (suppress !== undefined)
-      refuse("--event and --pr go with --kind suppress_event only.");
+    if (suppress !== undefined) refuse(SUPPRESS_ONLY);
     return {};
   }
-  if (suppress === undefined)
-    refuse(
-      "--kind suppress_event needs --event ci_failing and --pr <the pull request's URL>.",
-    );
+  if (suppress === undefined) refuse(SUPPRESS_NEEDS);
   const why = suppressRefusal(suppress.event);
   if (why !== undefined) refuse(why);
   if (suppress.subject.trim() === "")

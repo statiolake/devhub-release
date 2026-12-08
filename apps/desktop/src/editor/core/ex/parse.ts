@@ -149,7 +149,7 @@ function readAddress(
     base = { kind: "last" };
   } else if (c === "'") {
     const name = r.s[r.i + 1];
-    if (name === undefined) return "E14: Invalid address";
+    if (name === undefined) return "E14: 無効なアドレスです";
     r.i += 2;
     base = { kind: "mark", name };
   } else if (c === "/" || c === "?") {
@@ -158,7 +158,7 @@ function readAddress(
   } else if (c === "\\") {
     const next = r.s[r.i + 1];
     if (next !== "/" && next !== "?" && next !== "&") {
-      return "E10: \\ should be followed by /, ? or &";
+      return "E10: \\ の後は / か ? か & でなければなりません";
     }
     r.i += 2;
     base = {
@@ -320,14 +320,17 @@ export function parseExCommand(
       .trimEnd();
 
   if (name === "" && machine && range === undefined) {
-    return failed("E471: Argument required");
+    return failed("E471: 引数が必要です");
   }
   if (name === "") {
     // A line that is only a range (or empty): `:3`, `:3|…`.
     const rest = readArgs(r, true);
     if (rest.args.trim() !== "") {
       return {
-        ...failed(`E492: Not an editor command: ${typedCommand()}`, rest.end),
+        ...failed(
+          `E492: エディタのコマンドではありません: ${typedCommand()}`,
+          rest.end,
+        ),
         range,
       };
     }
@@ -359,7 +362,7 @@ export function parseExCommand(
   }
   if (matches.length === 0) {
     return {
-      ...failed(`E492: Not an editor command: ${typedCommand()}`),
+      ...failed(`E492: エディタのコマンドではありません: ${typedCommand()}`),
       range,
       nameStart,
       name,
@@ -367,7 +370,7 @@ export function parseExCommand(
   }
   if (matches.length > 1) {
     return {
-      ...failed(`E464: Ambiguous use of user-defined command: ${name}`),
+      ...failed(`E464: ユーザー定義コマンドのあいまいな使用です: ${name}`),
       range,
       nameStart,
       name,
@@ -413,14 +416,14 @@ export function parseExCommand(
   };
   const kind = entry.args ?? "none";
   let error: string | undefined;
-  if (bang && entry.bang !== true) error = "E477: No ! allowed";
+  if (bang && entry.bang !== true) error = "E477: ! は許可されていません";
   else if (range && (entry.range ?? false) === false)
-    error = "E481: No range allowed";
-  else if (count === 0) error = "E939: Positive count required";
+    error = "E481: 範囲指定は許可されていません";
+  else if (count === 0) error = "E939: 正のカウントが必要です";
   else if (kind === "none" && args.trim() !== "")
-    error = `E488: Trailing characters: ${args.trim()}`;
+    error = `E488: 余分な文字が後ろにあります: ${args.trim()}`;
   else if (kind === "required" && args.trim() === "")
-    error = "E471: Argument required";
+    error = "E471: 引数が必要です";
   return error === undefined ? parsed : { ...parsed, error };
 }
 

@@ -81,6 +81,7 @@ import {
 } from "./navigationHistory.js";
 import {
   GRAPH_VIEW,
+  placeView,
   parentView,
   sameOrchestratorView,
   samePage,
@@ -803,7 +804,7 @@ export class AppModel {
     selection: NavigationSelection = this.selectionValue,
   ): NavigationPlace {
     return selection.context.kind === "orchestrator"
-      ? { selection, view: this.orchestratorViewValue }
+      ? { selection, view: placeView(this.orchestratorViewValue) }
       : { selection };
   }
 
@@ -844,19 +845,11 @@ export class AppModel {
     reason?: NavigationReason,
     drawn = false,
   ): void {
-    // A popover over the diagram is one at a time: moving it to another
-    // node (a link inside it, a node clicked) is the same place showing
-    // another, not a place of its own. Written over, so closing it is
-    // one step whatever was shown before — never a rewind through them.
-    if (
-      reason === "explicit" &&
-      this.selectionValue.context.kind === "orchestrator" &&
-      this.orchestratorViewValue.kind === "graph" &&
-      this.orchestratorViewValue.popover !== undefined &&
-      view.kind === "graph" &&
-      view.popover !== undefined
-    )
-      reason = undefined;
+    // A popover is not a place (`placeView`): opening, moving or closing
+    // one on the diagram records the diagram, which is already the entry
+    // on screen, so nothing is cut off. A `devhub:` link to a task's node
+    // from elsewhere still selects the row and records it, with the
+    // popover open over it.
     const moved = !sameOrchestratorView(this.orchestratorViewValue, view);
     this.orchestratorViewValue = view;
     if (moved && !drawn) {
@@ -904,10 +897,15 @@ export class AppModel {
       selection: { context: { kind: "orchestrator" }, presentation: "full" },
       view: parent,
     };
+    // A popover closed (Esc, a click outside, the node again, an answer
+    // sent): the diagram under it, written over. It was never a step of
+    // the history, so closing it is never one either.
+    if (this.orchestratorViewValue.kind === "graph") {
+      this.showOrchestratorView(parent, undefined, drawn);
+      return;
+    }
     const back = this.history.peek("back", this.placeExists, this.place());
-    // The diagram with a popover is the same page: Back to it is up (a
-    // task opened from a popover goes back to the popover; a popover moved
-    // to from another goes back to that one).
+    // A task's page opened from the diagram: up is Back to it.
     if (
       back !== undefined &&
       sameSelection(back.selection, up.selection) &&
@@ -917,17 +915,12 @@ export class AppModel {
       this.navigateHistory("back", drawn);
       return;
     }
-    // A popover closed with nothing to go back to: the entry on screen
-    // becomes the bare diagram, as `replaceState` does.
-    if (this.orchestratorViewValue.kind === "graph") {
-      this.showOrchestratorView(parent, undefined, drawn);
-      return;
-    }
     this.showOrchestratorView(parent, "explicit", drawn);
   }
 
   /** Whether Back (or Forward) would select anything. */
   canNavigate(direction: NavigationDirection): boolean {
+    if (direction === "back" && this.popoverOnScreen()) return true;
     return this.history.can(direction, this.placeExists, this.place());
   }
 
@@ -942,6 +935,18 @@ export class AppModel {
    * that has no other half.
    */
   navigateHistory(direction: NavigationDirection, drawn = false): boolean {
+    // Back with a popover open over the diagram closes it, and nothing else
+    // moves — as a lightbox is closed (`closeLightboxInstead`): it is not a
+    // place, so the cursor stays where it is.
+    if (direction === "back" && this.popoverOnScreen()) {
+      this.orchestratorViewValue = GRAPH_VIEW;
+      if (!drawn) {
+        this.orchestratorViewSeq += 1;
+        this.orchestratorViewArrived = direction;
+      }
+      this.bumpRevision();
+      return true;
+    }
     const found = this.history.go(direction, this.placeExists, this.place());
     if (found === undefined) return false;
     const target = found.selection;
@@ -975,6 +980,15 @@ export class AppModel {
     // The arrows' enabled state moved even when the selection did not.
     this.bumpRevision();
     return true;
+  }
+
+  /** A node's popover is open over the diagram on screen. */
+  private popoverOnScreen(): boolean {
+    return (
+      this.selectionValue.context.kind === "orchestrator" &&
+      this.orchestratorViewValue.kind === "graph" &&
+      this.orchestratorViewValue.popover !== undefined
+    );
   }
 
   /**
@@ -1529,6 +1543,11 @@ export class AppModel {
 
   pinWorkspace(id: WorkspaceId): void {
     if (this.requireWorkspace(id).setPinned(true)) this.bumpRevision();
+  }
+
+  /** The person lets go of it: the orchestrator's reference, if any, stays. */
+  unpinWorkspace(id: WorkspaceId): void {
+    if (this.requireWorkspace(id).setPinned(false)) this.bumpRevision();
   }
 
   /**

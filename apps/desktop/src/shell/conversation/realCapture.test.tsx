@@ -197,7 +197,7 @@ describe("a real claude session, as the page draws it", () => {
     // the same, and the composer stays usable, because no turn is running.
     expect(waiting.state).toEqual({ phase: "ready", turn: "none" });
     expect(document.querySelector(".conversation-waiting")).toHaveTextContent(
-      "1 request is waiting for an answer",
+      "回答待ちのリクエスト 1 件",
     );
     expect(
       document.querySelector("textarea.conversation-composer-input"),

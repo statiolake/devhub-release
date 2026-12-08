@@ -52,14 +52,14 @@ function pair(): [RpcChannel, RpcChannel] {
   return [end(0), end(1)];
 }
 
-function manifest(): ExtensionManifest {
+function manifest(activation: readonly string[] = []): ExtensionManifest {
   const parsed = parseManifest(
     JSON.stringify({
       name: "sample",
       title: "Sample",
       version: "1.0.0",
-      apiVersion: 2,
-      activation: ["command"],
+      apiVersion: 3,
+      activation,
       command: {
         part: "machine",
         palette: [],
@@ -170,6 +170,52 @@ describe("the broker", () => {
     expect(a.activated).toEqual([{ extension: "me/sample", role: "machine" }]);
     expect(b.activated).toEqual(a.activated);
     expect(started).toEqual(["machine"]);
+  });
+
+  it("starts an extension that lists no activation event at its first command, and not before", async () => {
+    const config = extension();
+    expect(config.manifest.activation).toEqual([]);
+    const { host, page, broker } = setup(config);
+    const { started } = host("w1", remote);
+    const editor = page("w1");
+    // Its host is up, and nothing of it runs.
+    await editor.request("ext/info", { name: "me/sample" });
+    expect(started).toEqual([]);
+    expect(
+      broker.info("me/sample").parts.flatMap((part) => part.instances),
+    ).toEqual([]);
+    const { activated } = await editor.request("ext/activate", {
+      event: "command",
+    });
+    expect(activated).toEqual([{ extension: "me/sample", role: "machine" }]);
+    expect(started).toEqual(["machine"]);
+  });
+
+  it("starts a part a language activates once the Editor has a buffer of it, in its host now or when the host connects", async () => {
+    const { host, page } = setup(
+      extension({ manifest: manifest(["language:rust"]) }),
+    );
+    const editor = page("w1");
+    // No host yet: nothing fails, and nothing starts.
+    await expect(
+      editor.request("ext/activate", { event: "language:rust" }),
+    ).resolves.toEqual({ activated: [] });
+    // Its host connects: the part the language activates starts there.
+    const first = host("w1", remote);
+    await expect.poll(() => first.started).toEqual(["machine", "toolchain"]);
+    // Another language starts nothing; on a host already up, the
+    // language starts its parts at once.
+    const { started } = host("w2", remote);
+    const other = page("w2");
+    await expect(
+      other.request("ext/activate", { event: "language:go" }),
+    ).resolves.toEqual({ activated: [] });
+    expect(started).toEqual([]);
+    const { activated } = await other.request("ext/activate", {
+      event: "language:rust",
+    });
+    expect(activated).toHaveLength(2);
+    expect([...started].sort()).toEqual(["machine", "toolchain"]);
   });
 
   it("tells main an extension's parts, and lets a down part start afresh on Retry", async () => {
@@ -555,8 +601,8 @@ describe("pages (XT6)", () => {
         name: "pager",
         title: "Pager",
         version: "1.0.0",
-        apiVersion: 2,
-        activation: ["page"],
+        apiVersion: 3,
+        activation: [],
         ...(placement === "editor" ? { editor: true } : {}),
         page: { title: "Pager", placement },
         parts: { ui: { main: "dist/ui.js", capabilities: ["page"] } },
@@ -771,14 +817,14 @@ describe("pages (XT6)", () => {
 });
 
 describe("a ui part's port (XT4)", () => {
-  function uiExtension(): BrokerExtension {
+  function uiExtension(activation: readonly string[] = []): BrokerExtension {
     const parsed = parseManifest(
       JSON.stringify({
         name: "sample",
         title: "Sample",
         version: "1.0.0",
-        apiVersion: 2,
-        activation: ["command"],
+        apiVersion: 3,
+        activation,
         command: { part: "ui", palette: [] },
         parts: { ui: { main: "dist/ui.js", capabilities: [] } },
       }),
@@ -791,7 +837,7 @@ describe("a ui part's port (XT4)", () => {
   }
 
   /** Main answering `part/runUi` as `hosts.ts` does: a new port, a Worker on it. */
-  function withRunner() {
+  function withRunner(activation: readonly string[] = []) {
     const broker = new Broker({ now: () => 0, log: () => undefined });
     const [mainEnd, brokerMain] = pair();
     const main = new RpcPeer(mainEnd, { name: "broker", anomaly });
@@ -812,7 +858,7 @@ describe("a ui part's port (XT4)", () => {
     });
     main.handle("broker/settingsTree", () => ({}));
     broker.attachMain(new RpcPeer(brokerMain, { name: "main", anomaly }));
-    main.notify("broker/configure", { extensions: [uiExtension()] });
+    main.notify("broker/configure", { extensions: [uiExtension(activation)] });
     const [pageEnd, brokerPage] = pair();
     broker.attachPage(new RpcPeer(brokerPage, { name: "page", anomaly }), "w1");
     const page = new RpcPeer(pageEnd, { name: "broker", anomaly });
@@ -847,6 +893,39 @@ describe("a ui part's port (XT4)", () => {
     }
     throw new Error("the broker never got there");
   };
+
+  it("starts a ui part declared with startup when DevHub starts, before any page or command", async () => {
+    const { workers, state } = withRunner(["startup"]);
+    await until(
+      async () => workers.length === 1 && (await state()) === "running",
+    );
+  });
+
+  it("starts a ui part that lists no activation event only when it is used", async () => {
+    const { page, workers, state } = withRunner();
+    // As long as a start at configure would take.
+    for (let hops = 0; hops < 20; hops += 1) await hop();
+    expect(workers).toHaveLength(0);
+    expect(await state()).toBeUndefined();
+    await page.request("ext/activate", { event: "language:rust" });
+    expect(workers).toHaveLength(0);
+    await page.request("ext/activate", { event: "command" });
+    expect(await state()).toBe("running");
+  });
+
+  it("starts a ui part declared with language:<id> when the Editor has a buffer of that language", async () => {
+    const { page, workers, state } = withRunner(["language:rust"]);
+    await expect(
+      page.request("ext/activate", { event: "language:go" }),
+    ).resolves.toEqual({ activated: [] });
+    expect(workers).toHaveLength(0);
+    await expect(
+      page.request("ext/activate", { event: "language:rust" }),
+    ).resolves.toEqual({
+      activated: [{ extension: "me/sample", role: "ui" }],
+    });
+    expect(await state()).toBe("running");
+  });
 
   it("restarts a Worker the runner ended, is down past the rule, and starts afresh on Retry", async () => {
     const { page, workers, state, broker } = withRunner();
@@ -912,8 +991,8 @@ describe("UI services (XT10)", () => {
         name: "sample",
         title: "Sample",
         version: "1.0.0",
-        apiVersion: 2,
-        activation: ["command"],
+        apiVersion: 3,
+        activation: [],
         command: { part: "machine", palette: [] },
         parts: {
           machine: {
@@ -1021,8 +1100,8 @@ describe("secrets and storage (XT11)", () => {
         name: "sample",
         title: "Sample",
         version: "1.0.0",
-        apiVersion: 2,
-        activation: ["command"],
+        apiVersion: 3,
+        activation: [],
         command: { part: "machine", palette: [] },
         parts: {
           machine: { main: "dist/machine.js", capabilities: ["secrets"] },
@@ -1096,8 +1175,8 @@ describe("agents and links (XT12)", () => {
         name,
         title: name,
         version: "1.0.0",
-        apiVersion: 2,
-        activation: ["command"],
+        apiVersion: 3,
+        activation: [],
         command: { part: "machine", palette: [] },
         parts: {
           machine: {
@@ -1252,8 +1331,8 @@ describe("a ui part reaching a Workspace's part (RV2)", () => {
         name: "pager",
         title: "Pager",
         version: "1.0.0",
-        apiVersion: 2,
-        activation: ["page"],
+        apiVersion: 3,
+        activation: [],
         page: { title: "Pager", placement: "side" },
         parts: {
           ui: { main: "dist/ui.js", capabilities: ["page"] },
@@ -1357,8 +1436,8 @@ describe("a part's own servers (decision 14)", () => {
         name: "sample",
         title: "Sample",
         version: "1.0.0",
-        apiVersion: 2,
-        activation: ["command"],
+        apiVersion: 3,
+        activation: [],
         command: { part: "machine", palette: [] },
         parts: {
           machine: {
@@ -1563,8 +1642,8 @@ describe("a part resolves its server's launch, and reads and writes its Workspac
         name: "python",
         title: "Python",
         version: "1.0.0",
-        apiVersion: 2,
-        activation: ["command"],
+        apiVersion: 3,
+        activation: [],
         command: { part: "toolchain", palette: [] },
         parts: {
           toolchain: {
@@ -1854,8 +1933,8 @@ describe("a ui part's own servers (LS14)", () => {
         name: "ghost",
         title: "Ghost",
         version: "1.0.0",
-        apiVersion: 2,
-        activation: ["command"],
+        apiVersion: 3,
+        activation: [],
         command: { part: "ui", palette: [] },
         parts: {
           ui: {

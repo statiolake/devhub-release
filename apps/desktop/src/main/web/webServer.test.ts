@@ -251,7 +251,7 @@ describe("the web server", () => {
 		});
 		expect(none.status).toBe(401);
 		expect(await none.json()).toEqual({
-			error: "Sign in by scanning the QR code in DevHub.",
+			error: "DevHub の QR コードを読み取ってサインインしてください。",
 		});
 		const wrong = await fetch(`${base}/api/events`, {
 			headers: { cookie: "devhub_web=wrong" },

@@ -334,12 +334,12 @@ export function checkViewActions(
     let modes: ActionMode[] = [];
     const why = ((): string | undefined => {
       if (keys === undefined)
-        return `${action.key} is not a key in the Editor's notation`;
+        return `${action.key} はエディタの記法のキーではありません`;
       if ([VIEW_HELP_KEY, ...PAGE_KEYS].some((k) => clash(parseKeys(k), keys)))
-        return `${action.key} is the page's`;
+        return `${action.key} はページのキーです`;
       modes = ACTION_MODES.filter((m) => !RESERVED[m].includes(keys[0]));
       if (modes.length === 0)
-        return `${keys[0]} is the grammar's own (a register or a count)`;
+        return `${keys[0]} は文法のキーです (レジスタかカウント)`;
       const viewKeys = modes.flatMap((m) => base.keys[m]);
       const overrides: Key[][] = [];
       for (const o of action.overrides ?? []) {
@@ -348,16 +348,16 @@ export function checkViewActions(
           okeys === undefined ||
           !viewKeys.some((k) => keyId(k) === keyId(okeys))
         )
-          return `it overrides ${o}, which is no key of the view`;
+          return `ビューのキーではない ${o} を上書きしています`;
         overrides.push(okeys);
       }
       const view = viewKeys.find(
         (k) => clash(k, keys) && !overrides.some((o) => keyId(o) === keyId(k)),
       );
       if (view !== undefined)
-        return `${action.key} is the view's ${printKeys(view)}; name it in overrides to take it`;
+        return `${action.key} はビューの ${printKeys(view)} です。使うには overrides に指定してください`;
       if (taken.some((k) => clash(k, keys)))
-        return `${action.key} is another action's`;
+        return `${action.key} は別のアクションのキーです`;
       return undefined;
     })();
     if (why !== undefined || keys === undefined) {

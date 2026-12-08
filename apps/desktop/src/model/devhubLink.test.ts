@@ -177,7 +177,7 @@ describe("resolving a link against what is open", () => {
     // Two agents start so, in two workspaces: it names neither.
     expect(resolveDevhubLink(parsed("devhub:agent/3f2a"), PLACES)).toEqual({
       found: false,
-      why: "no such agent is open",
+      why: "そのエージェントは開いていません",
     });
   });
 
@@ -207,7 +207,7 @@ describe("resolving a link against what is open", () => {
     );
     expect(resolveDevhubLink(parsed("devhub:file/etc/hosts"), PLACES)).toEqual({
       found: false,
-      why: "no open workspace holds this file",
+      why: "このファイルを含むワークスペースは開いていません",
     });
   });
 

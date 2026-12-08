@@ -154,7 +154,7 @@ describe("the guard every handler is registered through", () => {
 		expect(failure).toBeInstanceOf(NamedFailure);
 		expect((failure as NamedFailure).wire.code).toBe("unexpected_failure");
 		expect((failure as NamedFailure).wire.summary).toBe(
-			"DevHub's devhub:browser:act request failed.",
+			"DevHub's devhub:browser:act requestに失敗しました。",
 		);
 		expect((failure as NamedFailure).wire.detail).toContain("the disk is full");
 		expect((failure as NamedFailure).cause).toBe(cause);
@@ -204,7 +204,7 @@ describe("the guard every handler is registered through", () => {
 	it("words a failure the same way for a call that reaches the work without IPC", () => {
 		const failure = requestFailure(new Error("gone"), "devhub:conversation:x");
 		expect(failure.wire.summary).toBe(
-			"DevHub's devhub:conversation:x request failed.",
+			"DevHub's devhub:conversation:x requestに失敗しました。",
 		);
 		const worded = namedFailureAt("file_not_found");
 		expect(requestFailure(worded, "devhub:x")).toBe(worded);

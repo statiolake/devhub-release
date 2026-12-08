@@ -26,7 +26,7 @@ async function settings() {
   const close = vi.fn(() => Promise.resolve());
   const client: SettingsClient = { ...harness.client, close };
   render(<SettingsApp client={client} saveDelayMs={TEST_SAVE_DELAY_MS} />);
-  await screen.findByRole("tablist", { name: "Settings sections" });
+  await screen.findByRole("tablist", { name: "設定のセクション" });
   return { close };
 }
 
@@ -43,15 +43,15 @@ describe("Escape in Settings", () => {
 
   it("closes it from a control that is not a field", async () => {
     const { close } = await settings();
-    screen.getByRole("tab", { name: "Terminal" }).focus();
+    screen.getByRole("tab", { name: "ターミナル" }).focus();
     escape();
     expect(close).toHaveBeenCalledTimes(1);
   });
 
   it("leaves the field first, and closes on the second press", async () => {
     const { close } = await settings();
-    fireEvent.click(screen.getByRole("tab", { name: "Terminal" }));
-    const field = await screen.findByRole("textbox", { name: /socket/iu });
+    fireEvent.click(screen.getByRole("tab", { name: "ターミナル" }));
+    const field = await screen.findByRole("textbox", { name: /ソケット/u });
     field.focus();
     expect(document.activeElement).toBe(field);
 
@@ -66,8 +66,8 @@ describe("Escape in Settings", () => {
 
   it("keeps what was typed: leaving a field is not undoing it", async () => {
     const { close } = await settings();
-    fireEvent.click(screen.getByRole("tab", { name: "Terminal" }));
-    const field = await screen.findByRole("textbox", { name: /socket/iu });
+    fireEvent.click(screen.getByRole("tab", { name: "ターミナル" }));
+    const field = await screen.findByRole("textbox", { name: /ソケット/u });
     field.focus();
     fireEvent.change(field, { target: { value: "devhub-other" } });
     escape();
@@ -77,11 +77,11 @@ describe("Escape in Settings", () => {
 
   it("is the sheet's, while a sheet is up", async () => {
     const { close } = await settings();
-    fireEvent.click(screen.getByRole("tab", { name: "Terminal" }));
-    const field = await screen.findByRole("textbox", { name: /socket/iu });
+    fireEvent.click(screen.getByRole("tab", { name: "ターミナル" }));
+    const field = await screen.findByRole("textbox", { name: /ソケット/u });
     fireEvent.change(field, { target: { value: "devhub-other" } });
     fireEvent.blur(field);
-    fireEvent.click(await screen.findByRole("button", { name: "Change…" }));
+    fireEvent.click(await screen.findByRole("button", { name: "変更…" }));
     const sheet = await screen.findByRole("dialog");
 
     fireEvent.keyDown(sheet, { key: "Escape" });

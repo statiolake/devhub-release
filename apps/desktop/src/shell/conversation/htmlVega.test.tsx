@@ -112,7 +112,9 @@ describe("a vega-lite block", () => {
 
   it("is drawn as an image of an SVG, in the theme's colours", async () => {
     draw("```vega-lite\n" + SPEC + "\n```\n");
-    const chart = await screen.findByRole("img", { name: "Vega-Lite chart" });
+    const chart = await screen.findByRole("img", {
+      name: "Vega-Lite のグラフ",
+    });
     expect(chart.getAttribute("src")).toMatch(/^data:image\/svg\+xml/);
     expect(document.querySelector(".marks, canvas")).toBeNull();
   });
@@ -127,7 +129,9 @@ describe("a vega-lite block", () => {
     );
     expect(result).toEqual({
       ok: false,
-      error: expect.stringMatching(/loads nothing: put the data in `values`/),
+      error: expect.stringMatching(
+        /外部からは何も読み込まない: データは `values` に入れる/,
+      ),
     });
   });
 
@@ -135,11 +139,13 @@ describe("a vega-lite block", () => {
     expect(parseSpec("{")).toMatchObject({ ok: false });
     expect(parseSpec("[1]")).toEqual({
       ok: false,
-      error: "The spec is not a JSON object.",
+      error: "spec が JSON オブジェクトではありません。",
     });
     draw("```vega-lite\nnot json\n```\n");
     expect(
-      await screen.findByText(/Chart not drawn: The spec is not JSON/),
+      await screen.findByText(
+        /グラフ を描画できません: spec が JSON ではありません/,
+      ),
     ).toBeInTheDocument();
   });
 

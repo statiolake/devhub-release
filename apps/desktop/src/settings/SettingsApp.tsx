@@ -107,6 +107,20 @@ const SECTIONS = [
 
 type Section = (typeof SECTIONS)[number];
 
+/** Each section's name as its tab says it. */
+const SECTION_LABELS: Readonly<Record<Section, string>> = {
+  General: "一般",
+  Workspaces: "ワークスペース",
+  Agents: "エージェント",
+  Actions: "アクション",
+  Keyboard: "キーボード",
+  Terminal: "ターミナル",
+  Editor: "エディタ",
+  Extensions: "拡張機能",
+  Trust: "信頼",
+  Advanced: "詳細",
+};
+
 /**
  * Which part of the configuration each screen owns, for "reset this screen".
  *
@@ -257,7 +271,7 @@ function Toolbar({
       <div
         className="settings-tabs"
         role="tablist"
-        aria-label="Settings sections"
+        aria-label="設定のセクション"
         ref={strip}
         onKeyDown={onKeyDown}
       >
@@ -276,7 +290,7 @@ function Toolbar({
             }}
           >
             <span className="settings-tab-glyph">{SECTION_GLYPHS[item]}</span>
-            <span>{item}</span>
+            <span>{SECTION_LABELS[item]}</span>
           </button>
         ))}
       </div>
@@ -300,45 +314,45 @@ function socketQuestion(preflight: SettingsSocketPreflightWire): {
 } {
   const name = preflight.requestedSocketName;
   const restarted =
-    "Your current sessions are closed and recreated there, so what is running in them stops.";
+    "現在のセッションは閉じてそこに作り直すので、実行中のものは止まります。";
   switch (preflight.state) {
     case "target_absent":
       return {
-        title: `Move DevHub's terminals to “${name}”?`,
-        message: "No tmux server is running there yet.",
-        confirm: "Move the terminals",
+        title: `DevHub のターミナルを「${name}」に移しますか？`,
+        message: "そこではまだ tmux サーバーが動いていません。",
+        confirm: "ターミナルを移す",
         consequence: restarted,
       };
     case "target_devhub_empty":
       return {
-        title: `Move DevHub's terminals to “${name}”?`,
-        message: "A DevHub tmux server is already there with no sessions.",
-        confirm: "Move the terminals",
+        title: `DevHub のターミナルを「${name}」に移しますか？`,
+        message:
+          "そこにはセッションのない DevHub の tmux サーバーがすでにあります。",
+        confirm: "ターミナルを移す",
         consequence: restarted,
       };
     case "marked_sessions":
       return {
-        title: `Adopt the DevHub sessions on “${name}”?`,
-        message: `That socket already has ${String(preflight.ownedSessionCount)} DevHub ${preflight.ownedSessionCount === 1 ? "session" : "sessions"} from another run.`,
-        confirm: "Adopt them",
+        title: `「${name}」にある DevHub のセッションを引き継ぎますか？`,
+        message: `そのソケットには、別の実行で作られた DevHub のセッションがすでに ${String(preflight.ownedSessionCount)} 個あります。`,
+        confirm: "引き継ぐ",
         consequence:
-          "DevHub takes them over, and the sessions on the current socket are closed.",
+          "DevHub がそれらを引き継ぎ、現在のソケットのセッションは閉じます。",
       };
     case "wrong_marker":
       return {
-        title: `“${name}” belongs to another tmux server.`,
-        message: `There ${preflight.unknownSessionCount === 1 ? "is" : "are"} ${String(preflight.unknownSessionCount)} ${preflight.unknownSessionCount === 1 ? "session" : "sessions"} there that DevHub did not create. Choose a socket name of its own.`,
-        confirm: "Move there anyway",
+        title: `「${name}」は別の tmux サーバーのものです。`,
+        message: `そこには DevHub が作っていないセッションが ${String(preflight.unknownSessionCount)} 個あります。専用のソケット名を選んでください。`,
+        confirm: "それでも移す",
         consequence:
-          "DevHub will not touch the sessions it did not create. Your current sessions are closed and recreated there.",
+          "DevHub が作っていないセッションには触れません。現在のセッションは閉じてそこに作り直します。",
       };
     case "not_checked":
       return {
-        title: `Move DevHub's terminals to “${name}”?`,
-        message: "DevHub could not see what is on that socket.",
-        confirm: "Move the terminals",
-        consequence:
-          "Your current sessions are closed, and DevHub tries to recreate them there.",
+        title: `DevHub のターミナルを「${name}」に移しますか？`,
+        message: "そのソケットの状態を確認できませんでした。",
+        confirm: "ターミナルを移す",
+        consequence: "現在のセッションは閉じ、そこに作り直しを試みます。",
       };
   }
 }
@@ -692,7 +706,7 @@ export function SettingsApp({
         {error ? (
           <p className="mac-message">{errorMessage(error)}</p>
         ) : (
-          <span className="mac-spinner" aria-label="Loading settings" />
+          <span className="mac-spinner" aria-label="設定を読み込み中" />
         )}
       </main>
     );
@@ -718,11 +732,11 @@ export function SettingsApp({
               is read again and not before. */}
           {error ? (
             <button type="button" className="mac-button" onClick={dismissError}>
-              Dismiss
+              閉じる
             </button>
           ) : null}
           <button type="button" className="mac-button" onClick={reload}>
-            Reload
+            再読み込み
           </button>
         </div>
       ) : null}
@@ -741,7 +755,7 @@ export function SettingsApp({
             className="mac-button"
             onClick={dismissAppFailure}
           >
-            Dismiss
+            閉じる
           </button>
         </div>
       ) : null}
@@ -820,7 +834,7 @@ export function SettingsApp({
         {section === "Trust" ? (
           transport.trust === undefined ? (
             <div className="mac-empty">
-              <p className="mac-empty-title">Trust is not available here</p>
+              <p className="mac-empty-title">ここでは信頼の設定を使えません</p>
             </div>
           ) : (
             <TrustSection trust={transport.trust} />
@@ -836,7 +850,7 @@ export function SettingsApp({
             onRecheck={recheck}
             onOpenLogs={() => {
               act();
-              setStatus("Opening…");
+              setStatus("開いています…");
               void latest(transport.openLogFolder()).finally(() => {
                 setStatus(undefined);
               });
@@ -894,8 +908,8 @@ function SocketChangeSheet({
       title={question.title}
       question={question.message}
       cancelRow={{
-        label: "Keep the current socket",
-        detail: "DevHub stays on the socket it is on. Nothing is closed.",
+        label: "現在のソケットのままにする",
+        detail: "DevHub はいまのソケットのまま。何も閉じません。",
       }}
       items={[
         {
@@ -907,11 +921,11 @@ function SocketChangeSheet({
       note={
         <ul className="mac-detail-list">
           <li>
-            <span>DevHub sessions there</span>
+            <span>そこにある DevHub のセッション</span>
             <span>{String(preflight.ownedSessionCount)}</span>
           </li>
           <li>
-            <span>Other sessions there</span>
+            <span>そこにあるほかのセッション</span>
             <span>{String(preflight.unknownSessionCount)}</span>
           </li>
         </ul>

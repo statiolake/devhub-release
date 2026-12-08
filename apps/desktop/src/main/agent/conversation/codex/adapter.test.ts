@@ -339,7 +339,7 @@ describe("the handshake", () => {
 		).toEqual([
 			[
 				"warning",
-				expect.stringContaining("could not list its skills: no skills"),
+				expect.stringContaining("はスキルを一覧できませんでした: no skills"),
 			],
 		]);
 	});
@@ -384,7 +384,7 @@ describe("the handshake", () => {
 
 		expect(harness.lastWrite()).toMatchObject({ method: "thread/start" });
 		expect(outline(harness.transcript)).toEqual([
-			"notice(warning): codex 0.156.1 could not read its account: keyring locked",
+			"notice(warning): codex 0.156.1 はアカウントを読み取れませんでした: keyring locked",
 		]);
 	});
 
@@ -665,11 +665,11 @@ describe("a turn", () => {
 					},
 				} satisfies Partial<PendingRequest>);
 				expect(opened.request.choices.map((choice) => choice.label)).toEqual([
-					"Allow once",
-					"Allow for this session",
-					"Always allow `pwd`",
-					"Decline",
-					"Decline and stop the turn",
+					"今回だけ許可",
+					"このセッションで許可",
+					"`pwd` を常に許可",
+					"拒否",
+					"拒否してターンを停止",
 				]);
 				harness.command({
 					kind: "answer",
@@ -988,7 +988,7 @@ describe("a turn", () => {
 			error: { code: -32600, message: "model not available" },
 		});
 		expect(outline(harness.transcript).at(-1)).toMatch(
-			/did not start the turn: model not available$/,
+			/はターンを開始しませんでした: model not available$/,
 		);
 		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
 	});
@@ -1012,7 +1012,7 @@ describe("a turn", () => {
 			});
 		}
 		expect(outline(harness.transcript)).toEqual([
-			"notice(warning): stream disconnected (retrying)",
+			"notice(warning): stream disconnected（再試行中）",
 			"notice(error): stream disconnected",
 		]);
 	});
@@ -1261,7 +1261,9 @@ describe("subagents", () => {
 			expect(notice).toMatchObject({
 				kind: "notice",
 				level: "error",
-				text: expect.stringMatching(/did not stop the subagent: no such turn$/),
+				text: expect.stringMatching(
+					/はサブエージェントを停止しませんでした: no such turn$/,
+				),
 			});
 			expect(harness.transcript.backgroundTasks.map((task) => task.id)).toEqual(
 				[SPAWN],
@@ -1965,7 +1967,7 @@ describe("requests that are not approvals", () => {
 		expect(request.subject).toEqual({
 			kind: "tool",
 			tool: "permissions",
-			title: "Grant more permissions",
+			title: "追加の権限を許可",
 			input: { cwd: CWD, network: { enabled: true } },
 			reason: "needs the network",
 		});
@@ -2209,18 +2211,23 @@ describe("requests that are not approvals", () => {
 			expect(request.choices).toEqual([
 				{
 					id: "remember:session",
-					label: "Accept for this session",
+					label: "このセッションで承認",
 					tone: "allow",
 					takesText: false,
 				},
 				{
 					id: "remember:always",
-					label: "Always accept",
+					label: "常に承認",
 					tone: "allow",
 					takesText: false,
 				},
-				{ id: "decline", label: "Decline", tone: "deny", takesText: false },
-				{ id: "cancel", label: "Cancel", tone: "neutral", takesText: false },
+				{ id: "decline", label: "拒否", tone: "deny", takesText: false },
+				{
+					id: "cancel",
+					label: "キャンセル",
+					tone: "neutral",
+					takesText: false,
+				},
 			]);
 			harness.command({
 				kind: "answer",
@@ -2677,7 +2684,7 @@ describe("taking back the last turn", () => {
 		expect(harness.transcript.entries.at(-1)).toMatchObject({
 			kind: "notice",
 			level: "error",
-			text: "codex 0.156.1 did not take back the last turn: thread/revert only supports paginated threads",
+			text: "codex 0.156.1 は最後のターンを取り消しませんでした: thread/revert only supports paginated threads",
 		});
 		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
 	});
@@ -3143,7 +3150,7 @@ describe("going on with another thread (/resume)", () => {
 		// What was drawn stays, and is not drawn a second time.
 		expect(outline(harness.transcript)).toEqual([
 			...drawn,
-			"notice(error): codex 0.156.1 did not go on with that thread: no rollout found",
+			"notice(error): codex 0.156.1 はそのスレッドを続行しませんでした: no rollout found",
 		]);
 	});
 
@@ -3158,10 +3165,10 @@ describe("going on with another thread (/resume)", () => {
 			},
 		});
 		expect(outline(harness.transcript).at(-1)).toBe(
-			`notice(error): codex 0.156.1 did not go on with that thread: thread ${OTHER} already has an active writer${openElsewhere("already has an active writer")}`,
+			`notice(error): codex 0.156.1 はそのスレッドを続行しませんでした: thread ${OTHER} already has an active writer${openElsewhere("already has an active writer")}`,
 		);
 		expect(openElsewhere("already has an active writer")).toMatch(
-			/Another Codex process has this thread open/,
+			/別の Codex プロセスがこのスレッドを開いています/,
 		);
 		expect(openElsewhere("no rollout found")).toBe("");
 	});
@@ -4083,7 +4090,7 @@ describe("a turn a usage limit ends (codex 0.165)", () => {
 			turn: "running",
 		});
 		expect(outline(harness.transcript)).toContain(
-			"notice(warning): Reconnecting... 1/5\nRate limit reached for requests (retrying)",
+			"notice(warning): Reconnecting... 1/5\nRate limit reached for requests（再試行中）",
 		);
 		expect(harness.transcript.requests).toHaveLength(1);
 	});
@@ -4119,7 +4126,7 @@ describe("a turn a usage limit ends (codex 0.165)", () => {
 		expect(outline(harness.transcript)).toEqual([
 			"user(person): go",
 			'tool commandExecution "npm test" succeeded -> "running 12 tests\\nok 12/12\\n"',
-			"notice(warning): Reconnecting... 1/5\nRate limit reached for requests (retrying)",
+			"notice(warning): Reconnecting... 1/5\nRate limit reached for requests（再試行中）",
 			'tool commandExecution "git push" interrupted',
 			"notice(error): You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 3:00 PM.",
 			"turn-end failed 9000ms",

@@ -52,7 +52,7 @@ function linesOf(message: Message): readonly string[] {
 /** The panel's title: the table's, `Output` for a command's, else `Messages`. */
 function titleOf(message: Message): string {
   if (message.table) return message.table.title;
-  return message.output === true ? "Output" : "Messages";
+  return message.output === true ? "出力" : "メッセージ";
 }
 
 function TableView({
@@ -155,8 +155,8 @@ export function Panel({
   const last = Math.min(total, view.top + rows);
   const where =
     total <= rows
-      ? `${String(total)} ${total === 1 ? "item" : "items"}`
-      : `${String(first)}–${String(last)} of ${String(total)}`;
+      ? `${String(total)} 件`
+      : `${String(first)}–${String(last)} / ${String(total)}`;
   return (
     <div
       ref={el}
@@ -179,9 +179,9 @@ export function Panel({
         <span className="devhub-editor-panel-keys">
           <kbd>J</kbd>
           <kbd>K</kbd>
-          Scroll
+          スクロール
           <kbd>Q</kbd>
-          Close
+          閉じる
         </span>
       </div>
       <div
@@ -191,7 +191,9 @@ export function Panel({
       >
         {table ? (
           table.rows.length === 0 ? (
-            <div className="devhub-editor-panel-empty">Nothing to list</div>
+            <div className="devhub-editor-panel-empty">
+              一覧するものがありません
+            </div>
           ) : (
             <TableView table={table} top={view.top} rows={rows} />
           )

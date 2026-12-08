@@ -26,7 +26,7 @@ export function checkSecretSlots(
 		.filter((slot) => !declared.has(slot))
 		.map((slot) => ({
 			path: `secrets.${slot}`,
-			message: `"${manifest.name}" declares no secret slot "${slot}"`,
+			message: `"${manifest.name}" はシークレットのスロット "${slot}" を宣言していません`,
 		}));
 }
 
@@ -65,9 +65,9 @@ export function linksConflict(
 	return {
 		path: "parts",
 		message:
-			`"${candidate.manifest.name}" declares the \`links\` capability, and ` +
-			`the installed "${holder.manifest.name}" (${holder.repository}) already holds it; ` +
-			"one extension takes file links",
+			`"${candidate.manifest.name}" は \`links\` 権限を宣言していますが、` +
+			`インストール済みの "${holder.manifest.name}"（${holder.repository}）がすでに持っています。` +
+			"ファイルリンクを扱える拡張機能は 1 つだけです",
 	};
 }
 
@@ -92,9 +92,9 @@ export function taskKeyConflict(
 			return {
 				path: "command.task",
 				message:
-					`"${candidate.manifest.name}"'s task entry ${entry.id} takes the key ${entry.key}, ` +
-					`which the installed "${other.manifest.name}" (${other.repository}) already takes for ${taken.id}; ` +
-					"one key runs one task entry",
+					`"${candidate.manifest.name}" のタスク項目 ${entry.id} はキー ${entry.key} を使いますが、` +
+					`インストール済みの "${other.manifest.name}"（${other.repository}）がすでに ${taken.id} に使っています。` +
+					"1 つのキーで実行できるタスク項目は 1 つだけです",
 			};
 		}
 	}
@@ -112,5 +112,33 @@ export function checkExtensionConfig(
 	return [
 		...checkSecretSlots(manifest, config.secrets),
 		...checkHostGrants(manifest, parseHostGrants(config.hosts).grants),
+		...checkPagePresence(manifest, config),
 	];
+}
+
+/**
+ * `page` says whether a right-area tab is always there: an extension whose
+ * page is placed in the Editor (a buffer, shown by its command and closed
+ * as a window) or that has none has no such tab, so saying it is refused.
+ */
+export function checkPagePresence(
+	manifest: ExtensionManifest,
+	config: Pick<ExtensionConfig, "page">,
+): readonly ManifestProblem[] {
+	if (config.page === undefined) return [];
+	if (manifest.page === undefined)
+		return [
+			{
+				path: "page",
+				message: `"${manifest.name}" にはページがありません。page を削除してください`,
+			},
+		];
+	if (manifest.page.placement === "editor")
+		return [
+			{
+				path: "page",
+				message: `"${manifest.name}" はページをエディタに置きます（コマンドで表示し、ウインドウを閉じると消えるバッファです）。page は右エリアのタブを常に置くかどうかの指定なので、削除してください`,
+			},
+		];
+	return [];
 }

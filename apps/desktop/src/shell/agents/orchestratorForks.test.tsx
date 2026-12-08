@@ -85,21 +85,21 @@ describe("the forks line", () => {
 
   it("says how many work, wait and failed, each apart, and starts open", () => {
     expect(forkSentence([working, queued, done, failed])).toBe(
-      "1 leader working · 1 queued · 1 failed",
+      "リーダー 1 件処理中 · 1 件キュー待ち · 1 件失敗",
     );
     expect(forkSentence([queued, { ...queued, key: "fork-9" }])).toBe(
-      "0 leaders working · 2 queued",
+      "リーダー 0 件処理中 · 2 件キュー待ち",
     );
     expect(forkSentence([{ ...failed, routed: true }])).toBe(
-      "0 leaders working",
+      "リーダー 0 件処理中",
     );
     draw([done, working, queued, failed]);
     const toggle = screen.getByRole("button", {
-      name: /^Leaders: 1 leader working · 1 queued/u,
+      name: /^リーダー: リーダー 1 件処理中 · 1 件キュー待ち/u,
     });
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(
-      screen.getByRole("list", { name: "Leaders handling deliveries" }),
+      screen.getByRole("list", { name: "配信を処理中のリーダー" }),
     ).toBeInTheDocument();
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "false");
@@ -116,9 +116,9 @@ describe("the forks line", () => {
       "data-status",
       "running",
     );
-    expect(screen.getByText("Queued")).toBeInTheDocument();
-    expect(forkWords({ ...working, state: "starting" })).toBe("Starting");
-    expect(forkWords({ ...working, activity: undefined })).toBe("Working");
+    expect(screen.getByText("キュー待ち")).toBeInTheDocument();
+    expect(forkWords({ ...working, state: "starting" })).toBe("開始中");
+    expect(forkWords({ ...working, activity: undefined })).toBe("処理中");
   });
 
   it("opens a working fork's transcript, by click and by keyboard", () => {
@@ -145,7 +145,7 @@ describe("the forks line", () => {
 
   it("shows a failed fork with why, and hands its delivery to the orchestrator on request", () => {
     const { routeFork, openFork } = draw([failed]);
-    expect(screen.getByText("Failed: its agent failed")).toBeInTheDocument();
+    expect(screen.getByText("失敗: its agent failed")).toBeInTheDocument();
     fireEvent.click(
       screen.getByRole("button", { name: "メインリーダーに渡す" }),
     );
@@ -162,7 +162,7 @@ describe("the forks line", () => {
     expect(
       screen.queryByRole("button", { name: "メインリーダーに渡す" }),
     ).toBeNull();
-    expect(screen.getByText(/handed to the main leader/u)).toBeInTheDocument();
+    expect(screen.getByText(/メインリーダーに引き継ぎ/u)).toBeInTheDocument();
   });
 });
 
@@ -171,11 +171,11 @@ describe("a fork's transcript in the pane", () => {
     const back = vi.fn();
     render(<ForkPaneHeader fork={working} back={back} />);
     const button = screen.getByRole("button", {
-      name: "Back to the main leader",
+      name: "メインリーダーに戻る",
     });
     expect(button).toHaveFocus();
     expect(
-      screen.getByRole("group", { name: "Leader handling a delivery" }),
+      screen.getByRole("group", { name: "配信を処理中のリーダー" }),
     ).toHaveTextContent("⑂ esc=12 の対応");
     fireEvent.keyDown(button, { key: "Escape" });
     expect(back).toHaveBeenCalledTimes(1);
@@ -200,10 +200,10 @@ describe("Cancelled", () => {
         dropFork={dropFork}
       />,
     );
-    const buttons = screen.getAllByRole("button", { name: /^Cancelled: /u });
+    const buttons = screen.getAllByRole("button", { name: /^キャンセル: /u });
     expect(buttons.map((one) => one.getAttribute("aria-label"))).toEqual([
-      `Cancelled: ${queued.label}`,
-      `Cancelled: ${failed.label}`,
+      `キャンセル: ${queued.label}`,
+      `キャンセル: ${failed.label}`,
     ]);
     buttons[0]!.focus();
     expect(buttons[0]).toHaveFocus();

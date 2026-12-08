@@ -34,15 +34,13 @@ export function apiUsedPercent(line: ApiUsageLineWire): number | undefined {
 export function apiSupplement(line: ApiUsageLineWire): string {
   switch (line.kind) {
     case "no-api-key":
-      return "unavailable · requires API key";
+      return "使用不可 · API キーが必要";
     case "limit-zero":
-      return "limit reached · monthly limit $0";
+      return "上限に到達 · 月間上限 $0";
     case "credit-exhausted":
-      return "credit exhausted · API refused";
+      return "クレジット切れ · API が拒否";
     case "spend":
-      return `~$${line.spendUsd.toFixed(2)} / ${usd(line.limitUsd)} this month (DevHub)${
-        (apiUsedPercent(line) ?? 0) >= 100 ? " · limit reached" : ""
-      }`;
+      return `今月 ~$${line.spendUsd.toFixed(2)} / ${usd(line.limitUsd)}（DevHub）${(apiUsedPercent(line) ?? 0) >= 100 ? " · 上限に到達" : ""}`;
   }
 }
 
@@ -50,9 +48,9 @@ export function apiSupplement(line: ApiUsageLineWire): string {
 export function apiExplain(line: ApiUsageLineWire): string | undefined {
   switch (line.kind) {
     case "spend":
-      return `DevHub's own tracking of its API use this month, ~$${line.spendUsd.toFixed(2)} of ${usd(line.limitUsd)}: only DevHub's use of the key is counted, not use elsewhere`;
+      return `DevHub 自身が記録した今月の API 使用量 ~$${line.spendUsd.toFixed(2)} / ${usd(line.limitUsd)}: このキーの DevHub での使用分だけを数え、他での使用は含まない`;
     case "credit-exhausted":
-      return "The API refused a request: the organization's credit balance is too low. DevHub tries again after 6 hours, once a request succeeds, or after secrets set";
+      return "API がリクエストを拒否: 組織のクレジット残高不足。6 時間後、リクエストが成功したとき、または secrets set の後に再試行";
     default:
       return undefined;
   }

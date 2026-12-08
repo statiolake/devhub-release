@@ -102,52 +102,52 @@ describe("the MCP panel", () => {
   it("asks the CLI how its servers stand as it opens, and says it is asking until it has said", () => {
     const { calls } = draw(NO_MCP);
     expect(calls.refresh).toHaveBeenCalledOnce();
-    expect(screen.getByRole("status")).toHaveTextContent("Asking the CLI…");
+    expect(screen.getByRole("status")).toHaveTextContent("CLI に問い合わせ中…");
   });
 
   it("says so when there are none", () => {
     draw({ ...NO_MCP, servers: [] });
     expect(screen.getByRole("status")).toHaveTextContent(
-      "No MCP servers are configured for this Agent.",
+      "このエージェントには MCP サーバーが設定されていません。",
     );
   });
 
   it("lists every server with how it stands and where it is configured", () => {
     draw({ ...NO_MCP, servers: SERVERS });
     expect(rows().map((row) => row.textContent)).toEqual([
-      "docsConnected · user",
-      "linearNeeds sign-in · claudeai",
-      "dbFailed · project",
-      "slowConnecting…",
-      "offDisabled",
-      "oddUnknown (sleeping)",
+      "docs接続済み · user",
+      "linearサインインが必要 · claudeai",
+      "db失敗 · project",
+      "slow接続中…",
+      "off無効",
+      "odd不明 (sleeping)",
     ]);
   });
 
   it("offers for the server the person is on exactly the actions the adapter offers, and says why a failed one failed", () => {
     draw({ ...NO_MCP, servers: SERVERS });
-    expect(buttons()).toEqual(["Reconnect", "Disable"]);
+    expect(buttons()).toEqual(["再接続", "無効にする"]);
     fireEvent.click(rows()[1]!);
-    expect(buttons()).toEqual(["Sign In…", "Reconnect", "Disable"]);
+    expect(buttons()).toEqual(["サインイン…", "再接続", "無効にする"]);
     fireEvent.click(rows()[2]!);
     expect(screen.getByText("HTTP 503")).toBeInTheDocument();
     fireEvent.click(rows()[3]!);
-    expect(buttons()).toEqual(["Disable"]);
+    expect(buttons()).toEqual(["無効にする"]);
     fireEvent.click(rows()[4]!);
-    expect(buttons()).toEqual(["Enable"]);
+    expect(buttons()).toEqual(["有効にする"]);
   });
 
   it("makes the request each action is, and signs in through the sign-in", () => {
     const { calls } = draw({ ...NO_MCP, servers: SERVERS });
-    fireEvent.click(screen.getByRole("button", { name: "Reconnect" }));
+    fireEvent.click(screen.getByRole("button", { name: "再接続" }));
     expect(calls.act).toHaveBeenCalledWith("reconnect", "docs");
-    fireEvent.click(screen.getByRole("button", { name: "Disable" }));
+    fireEvent.click(screen.getByRole("button", { name: "無効にする" }));
     expect(calls.act).toHaveBeenCalledWith("disable", "docs");
     fireEvent.click(rows()[4]!);
-    fireEvent.click(screen.getByRole("button", { name: "Enable" }));
+    fireEvent.click(screen.getByRole("button", { name: "有効にする" }));
     expect(calls.act).toHaveBeenCalledWith("enable", "off");
     fireEvent.click(rows()[1]!);
-    fireEvent.click(screen.getByRole("button", { name: "Sign In…" }));
+    fireEvent.click(screen.getByRole("button", { name: "サインイン…" }));
     expect(calls.signIn).toHaveBeenCalledWith("linear");
   });
 
@@ -166,8 +166,8 @@ describe("the MCP panel", () => {
       servers: SERVERS,
       working: [{ server: "docs", action: "reconnect" }],
     });
-    expect(screen.getByText("Connected — working…")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Reconnect" })).toBeDisabled();
+    expect(screen.getByText("接続済み — 処理中…")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "再接続" })).toBeDisabled();
   });
 
   it("says a request the CLI refused, and plugins that did not load, in its footer", () => {
@@ -181,7 +181,7 @@ describe("the MCP panel", () => {
       screen.getByText("Reconnecting db failed: Server not found: db"),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("Plugin broken did not load: needs x@2"),
+      screen.getByText("プラグイン broken を読み込めませんでした: needs x@2"),
     ).toBeInTheDocument();
   });
 
@@ -191,7 +191,7 @@ describe("the MCP panel", () => {
     calls.act.mockImplementation(() => Promise.reject(refused));
     draw({ ...NO_MCP, servers: SERVERS }, calls);
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Reconnect" }));
+      fireEvent.click(screen.getByRole("button", { name: "再接続" }));
     });
     expect(calls.reportFailure).toHaveBeenCalledWith(refused);
   });
@@ -211,35 +211,37 @@ describe("a sign-in in the MCP panel", () => {
   it("opens on the server being signed in to, shows what the command printed with its URL a link to the default browser, and the forward", () => {
     const { calls } = draw({ ...NO_MCP, servers: SERVERS }, actions(), running);
     expect(rows()[1]).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByText("Signing in to linear…")).toBeInTheDocument();
+    expect(screen.getByText("linear にサインイン中…")).toBeInTheDocument();
     const link = screen.getByRole("link", { name: URL });
     fireEvent.click(link);
     expect(calls.openLink).toHaveBeenCalledWith(URL);
     expect(
       screen.getByText(
-        "localhost:43117 on this Mac is forwarded to build-box while the sign-in runs, so the browser's redirect reaches it.",
+        "サインイン中はこの Mac の localhost:43117 を build-box に転送し、ブラウザのリダイレクトが届くようにする。",
       ),
     ).toBeInTheDocument();
     // One sign-in at a time.
-    expect(screen.getByRole("button", { name: "Sign In…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "サインイン…" })).toBeDisabled();
   });
 
   it("sends a line typed under it to the command's prompt, and cancels it", async () => {
     const { calls } = draw({ ...NO_MCP, servers: SERVERS }, actions(), running);
     const field = screen.getByRole("textbox", {
-      name: "Type at the sign-in's prompt",
+      name: "サインインのプロンプトに入力",
     });
     fireEvent.change(field, {
       target: { value: "http://localhost:43117/callback?code=c0de" },
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+      fireEvent.click(screen.getByRole("button", { name: "送信" }));
     });
     expect(calls.signInInput).toHaveBeenCalledWith(
       "http://localhost:43117/callback?code=c0de",
     );
     expect(field).toHaveValue("");
-    fireEvent.click(screen.getByRole("button", { name: "Cancel Sign-In" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "サインインをキャンセル" }),
+    );
     expect(calls.cancelSignIn).toHaveBeenCalledOnce();
   });
 
@@ -254,19 +256,17 @@ describe("a sign-in in the MCP panel", () => {
       },
       failure: "`claude mcp login linear` ended with exit code 1.",
     });
-    expect(
-      screen.getByText("The sign-in to linear failed"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("linear へのサインインに失敗")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent(
       "`claude mcp login linear` ended with exit code 1.",
     );
     expect(
       screen.getByText(
-        /localhost:43117 could not be forwarded: bind: Address already in use/u,
+        /localhost:43117 を転送できませんでした: bind: Address already in use/u,
       ),
     ).toBeInTheDocument();
     expect(screen.queryByRole("textbox")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    fireEvent.click(screen.getByRole("button", { name: "了解" }));
     expect(calls.dismissSignIn).toHaveBeenCalledOnce();
   });
 });

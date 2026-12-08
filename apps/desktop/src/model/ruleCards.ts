@@ -805,6 +805,12 @@ export const VERB_CARDS = {
     for: ["leader", "anyone"],
     class: "upkeep",
   },
+  "task-cleanup": {
+    spelled: "task cleanup",
+    help: "task cleanup",
+    for: ["leader"],
+    class: "upkeep",
+  },
   "task-show": {
     spelled: "task show",
     help: "task show",

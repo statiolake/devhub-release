@@ -57,7 +57,7 @@ describe("a confirmation in a short window", () => {
       <Picker
         title="Delete it?"
         question="It goes."
-        cancelRow={{ detail: "Keep it." }}
+        cancelRow={{ detail: "削除しません。" }}
         items={[{ id: "delete", label: "Delete" }]}
         onChoose={() => undefined}
         onCancel={() => undefined}
@@ -118,8 +118,8 @@ describe("a confirmation in a short window", () => {
     expect(sheet).toHaveClass("is-confirmation");
     const rows = screen.getAllByRole("option");
     expect(rows.map((row) => row.textContent)).toEqual([
-      expect.stringContaining("Cancel"),
-      expect.stringContaining("Download"),
+      expect.stringContaining("キャンセル"),
+      expect.stringContaining("ダウンロード"),
     ]);
     for (const row of rows)
       expect(row.closest(".picker-body")?.parentElement).toBe(sheet);

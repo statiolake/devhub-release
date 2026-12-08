@@ -91,8 +91,10 @@ describe("a refused save", () => {
         path: "workspace_sources[0].command",
       },
     });
-    expect(message).toContain("workspace_sources[0].command was not saved.");
-    expect(message).toContain("needs at least one argument");
+    expect(message).toContain(
+      "workspace_sources[0].command は保存されませんでした。",
+    );
+    expect(message).toContain("少なくとも 1 つの引数");
     expect(message).toContain(
       "(invalid_command, workspace_sources[0].command)",
     );
@@ -103,25 +105,27 @@ describe("a refused save", () => {
       code: "invalid_config",
       diagnostic: { code: "parse", line: 27, column: 2 },
     });
-    expect(message).toContain("not valid TOML");
-    expect(message).toContain("(parse, line 27, column 2)");
+    expect(message).toContain("TOML として正しくありません");
+    expect(message).toContain("(parse, 27 行目、2 列目)");
   });
 
   it("says so, rather than saying nothing, when there is no diagnostic at all", () => {
     // The shape the first regression took. It must never again read as a
     // sentence about the person's value when DevHub did not say which value.
     const message = errorMessage({ code: "invalid_config" });
-    expect(message).toContain("did not say which value");
-    expect(message).toContain("report");
+    expect(message).toContain("どの値が拒否されたかも示されませんでした");
+    expect(message).toContain("報告してください");
   });
 
   it("keeps the sentences that are not about a value in the file", () => {
     expect(errorMessage({ code: "external_edit_conflict" })).toContain(
-      "Reload",
+      "再読み込み",
     );
     expect(
       errorMessage({ code: "unexpected_failure", detail: "EACCES: denied" }),
     ).toContain("EACCES: denied");
-    expect(errorMessage({ code: "unexpected_failure" })).toContain("report");
+    expect(errorMessage({ code: "unexpected_failure" })).toContain(
+      "報告してください",
+    );
   });
 });

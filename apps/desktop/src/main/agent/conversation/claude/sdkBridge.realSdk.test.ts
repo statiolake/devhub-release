@@ -86,7 +86,14 @@ function fakeClaude() {
 				return;
 			}
 			if (message.type === "user") {
-				for (const line of turn.slice(0, permissionAt + 1)) print(line);
+				for (const line of turn.slice(0, permissionAt + 1)) {
+					const echo = JSON.parse(line);
+					print(
+						echo.isReplay === true
+							? JSON.stringify({ ...echo, uuid: message.uuid })
+							: line,
+					);
+				}
 				return;
 			}
 			if (message.type === "control_response") {
@@ -220,6 +227,15 @@ describe("the SDK backend with the real Agent SDK", () => {
 		);
 
 		const transcript = adapter.transcript;
+		const sent = claude.received.find((message) => message.type === "user");
+		expect(sent).toHaveProperty("uuid", expect.any(String));
+		expect(
+			transcript.entries.find((entry) => entry.kind === "user"),
+		).toMatchObject({
+			id: `user:${sent?.uuid}`,
+			origin: "person",
+			send: "sent:1",
+		});
 		expect(transcript.session.sessionId).toBe(
 			"00000000-0000-4000-8000-000000000001",
 		);

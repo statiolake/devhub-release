@@ -421,9 +421,9 @@ describe("sections, menus, toolbars and g?", () => {
       label: "Stage",
       detail: "x",
     });
-    expect(asked.question.choices.map((c) => c.label)).toContain("Filter");
+    expect(asked.question.choices.map((c) => c.label)).toContain("絞り込み");
     expect(asked.question.choices.map((c) => c.label)).toContain(
-      "The Editor's keys",
+      "エディタのキー",
     );
   });
 

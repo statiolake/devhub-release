@@ -29,11 +29,7 @@ import { askingTask, taskWire } from "../../agents/taskFixture";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
 import { SidebarContext } from "../../sidebar/SidebarContext";
 import { Sidebar } from "./Sidebar";
-import {
-  forgetOrchestratorFolds,
-  POINTER_IDLE_MS,
-  SETTLE_MS,
-} from "./orchestratorGroup";
+import { POINTER_IDLE_MS, SETTLE_MS } from "./orchestratorGroup";
 import { laneOf, orchestratorItems } from "./orchestratorLanes";
 import { ON_SCRATCH, SCRATCH_ID, scratchWorkspace } from "./scratchFixture";
 
@@ -57,23 +53,8 @@ window.devhub = {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
-  forgetOrchestratorFolds();
+  window.sessionStorage.clear();
   pushArmed = undefined;
-});
-
-/**
- * The group and everything in it start folded; these tests were written
- * about the group and its lanes open but 完了 (its Workspaces still folded),
- * as the person has it once they open them (remembered for the session).
- */
-beforeEach(() => {
-  window.sessionStorage.setItem(
-    "devhub.sidebar.orchestratorFolds",
-    JSON.stringify({
-      group: false,
-      lanes: { ask: false, progress: false, waiting: false },
-    }),
-  );
 });
 
 const ROOT_ID = "orch-ws";
@@ -263,31 +244,18 @@ function mount(
 const orchestratorItem = () =>
   document.querySelector<HTMLElement>("[data-orchestrator='true']")!;
 
-const lanes = () =>
+/** What is drawn under the Orchestrator row, top to bottom: no headings. */
+const drawnItems = () =>
   [
     ...orchestratorItem().querySelectorAll<HTMLElement>(
-      "[role=treeitem][aria-level='2']",
+      "[role=treeitem][aria-level='2'] > .sidebar-row [data-tree-item-id]",
     ),
-  ].map((heading) => ({
-    lane: heading.dataset["lane"],
-    open: heading.getAttribute("aria-expanded") === "true",
-    count: heading.querySelector(".lane-count")?.textContent,
-    items: [
-      ...heading.querySelectorAll<HTMLElement>(
-        "[role=treeitem][aria-level='3'] [data-tree-item-id]",
-      ),
-    ]
-      .filter(
-        (button) =>
-          button.closest("[role=treeitem]")?.getAttribute("aria-level") === "3",
-      )
-      .map((button) => button.dataset["treeItemId"]),
-  }));
+  ].map((button) => button.dataset["treeItemId"]);
 
 const topLabels = () =>
   [
     ...screen
-      .getByRole("tree", { name: "Open workspaces" })
+      .getByRole("tree", { name: "開いているワークスペース" })
       .querySelectorAll<HTMLElement>(":scope > [role=treeitem]"),
   ].map((row) => row.querySelector(".row-label")?.textContent);
 
@@ -367,23 +335,18 @@ describe("which lane an item is in", () => {
 describe("the Orchestrator row's group", () => {
   it("draws the tasks' statuses in the board's order, with no 完了 lane, the person's Workspaces where they were", () => {
     mount();
-    expect(lanes()).toEqual([
-      { lane: "ask", open: true, count: "1", items: ["workspace:rounding"] },
-      {
-        lane: "progress",
-        open: true,
-        count: "2",
-        items: ["workspace:investigate", "workspace:review"],
-      },
-      // Done is not a lane (the person: 「完了タスクは消して」): DevHub
-      // closes it when safe, and until then it waits in 待機.
-      {
-        lane: "waiting",
-        open: true,
-        count: "3",
-        items: ["agent:research", "workspace:invoice", "workspace:finished"],
-      },
+    // One column, no headings by status: a row's own icon says it. Done is
+    // not a place either (the person: 「完了タスクは消して」): DevHub closes
+    // it when safe, and until then it stays where it is.
+    expect(drawnItems()).toEqual([
+      "workspace:rounding",
+      "workspace:investigate",
+      "workspace:review",
+      "agent:research",
+      "workspace:invoice",
+      "workspace:finished",
     ]);
+    expect(document.querySelector(".lane-row")).toBeNull();
     expect(button("lane:closed")).toBeNull();
     expect(
       screen.queryByRole("button", { name: "完了をすべて閉じる" }),
@@ -422,8 +385,7 @@ describe("the Orchestrator row's group", () => {
           : one,
       ),
     } as unknown as AppSnapshot);
-    const progress = lanes().find((one) => one.lane === "progress")!;
-    expect(progress.items).toContain(`workspace:${SCRATCH_ID}`);
+    expect(drawnItems()).toContain(`workspace:${SCRATCH_ID}`);
     const managedRow = button(`workspace:${SCRATCH_ID}`)!.closest(
       "[role=treeitem]",
     )!;
@@ -436,17 +398,17 @@ describe("the Orchestrator row's group", () => {
 
   it("draws every Workspace as its own row, one Agent in it or none, always open: it does not fold", () => {
     mount();
-    expect(lanes().at(-1)!.items).toContain("workspace:finished");
+    expect(drawnItems()).toContain("workspace:finished");
     // One Agent: still the Workspace's row, so selecting its terminal
     // selects a row the Sidebar shows. Open, with no fold of its own.
     const row = () =>
       button("workspace:investigate")!.closest<HTMLElement>("[role=treeitem]")!;
-    expect(row()).toHaveAttribute("aria-level", "3");
+    expect(row()).toHaveAttribute("aria-level", "2");
     expect(row()).toHaveAttribute("aria-expanded", "true");
     expect(row().querySelector(".sidebar-chevron")).toBeNull();
     expect(button("agent:i1")!.closest("[role=treeitem]")).toHaveAttribute(
       "aria-level",
-      "4",
+      "3",
     );
     // A Workspace with none has nothing under it.
     expect(
@@ -502,14 +464,11 @@ describe("the Orchestrator row's group", () => {
       button("workspace:review")!.closest<HTMLElement>("[role=treeitem]")!;
     const ownRow = () =>
       button("own:review")!.closest<HTMLElement>("[role=treeitem]")!;
-    expect(managedRow()).toHaveAttribute("aria-level", "3");
+    expect(managedRow()).toHaveAttribute("aria-level", "2");
     expect(agentsOf(managedRow())).toEqual(["agent:p1"]);
     expect(ownRow()).toHaveAttribute("aria-level", "1");
     expect(agentsOf(ownRow())).toEqual(["agent:mine"]);
-    expect(lanes().find((one) => one.lane === "progress")!.items).toEqual([
-      "workspace:investigate",
-      "workspace:review",
-    ]);
+    expect(drawnItems()).toContain("workspace:review");
     // One Workspace: either row selects it.
     fireEvent.click(button("own:review")!);
     expect(dispatched).toHaveBeenCalledWith(
@@ -638,75 +597,44 @@ describe("the Orchestrator row's group", () => {
     ]);
   });
 
-  it("starts folded in a session that has remembered nothing, and opens when the person opens it", () => {
-    forgetOrchestratorFolds();
-    mount();
-    expect(orchestratorItem()).toHaveAttribute("aria-expanded", "false");
-    expect(within(orchestratorItem()).queryByRole("group")).toBeNull();
-    fireEvent.click(
-      orchestratorItem().querySelector<HTMLButtonElement>(
-        ".orchestrator-disclosure",
-      )!,
+  it("always shows its items: no disclosure, no fold, nothing remembered", () => {
+    // A fresh session, and one where an older DevHub kept the group folded:
+    // the group is open in both, and nothing on the row folds it.
+    window.sessionStorage.setItem(
+      "devhub.sidebar.orchestratorFolds",
+      JSON.stringify({ group: true }),
     );
+    mount();
     expect(orchestratorItem()).toHaveAttribute("aria-expanded", "true");
-    // Opened one level: every lane in it is still folded, and opening one
-    // shows its Workspaces, open.
-    expect(lanes().map((one) => [one.lane, one.open, one.items])).toEqual([
-      ["ask", false, []],
-      ["progress", false, []],
-      ["waiting", false, []],
-    ]);
-    fireEvent.click(button("lane:progress")!);
-    expect(
-      button("workspace:investigate")!.closest("[role=treeitem]"),
-    ).toHaveAttribute("aria-expanded", "true");
+    expect(drawnItems()).toContain("workspace:investigate");
     expect(button("agent:i1")).not.toBeNull();
-    // Remembered: the next draw has it open.
-    cleanup();
-    mount();
-    expect(orchestratorItem()).toHaveAttribute("aria-expanded", "true");
-  });
-
-  it("folds as a whole, keeping the badge and showing the total, and remembers it for the session", () => {
-    mount();
-    const disclosure = orchestratorItem().querySelector<HTMLButtonElement>(
-      ".orchestrator-disclosure",
-    )!;
-    fireEvent.click(disclosure);
-    expect(orchestratorItem()).toHaveAttribute("aria-expanded", "false");
-    expect(within(orchestratorItem()).queryByRole("group")).toBeNull();
     expect(
-      orchestratorItem().querySelector(".orchestrator-total"),
-    ).toHaveTextContent("6");
+      orchestratorItem().querySelector(".orchestrator-disclosure"),
+    ).toBeNull();
+    expect(orchestratorItem().querySelector(".orchestrator-total")).toBeNull();
+    expect(
+      orchestratorItem().querySelector(
+        ".row-glyph [data-glyph='orchestrator']",
+      ),
+    ).not.toBeNull();
+    // The badge is a request to the person, on the row as before.
     expect(
       orchestratorItem().querySelector(".orchestrator-badge"),
     ).toHaveTextContent("1");
-    cleanup();
-    mount();
-    expect(orchestratorItem()).toHaveAttribute("aria-expanded", "false");
-    fireEvent.click(
-      orchestratorItem().querySelector<HTMLButtonElement>(
-        ".orchestrator-disclosure",
-      )!,
-    );
-    // A lane's fold is kept as well.
-    fireEvent.click(button("lane:ask")!);
-    cleanup();
-    mount();
-    expect(lanes().map((one) => [one.lane, one.open])).toEqual([
-      ["ask", false],
-      ["progress", true],
-      ["waiting", true],
-    ]);
+    // ← on the row folds nothing: it stays open, the keyboard where it was.
+    button("orchestrator")!.focus();
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowLeft" });
+    expect(orchestratorItem()).toHaveAttribute("aria-expanded", "true");
+    expect(focused()).toBe("orchestrator");
   });
 
   it("is drawn on the rail as well, the Orchestrator's mark carrying the badge", () => {
     mount();
-    const expanded = lanes();
+    const expanded = drawnItems();
     cleanup();
     mount(railed(snapshot()));
-    // The same headings, folded the same way, holding the same items.
-    expect(lanes()).toEqual(expanded);
+    // The same items, in the same order.
+    expect(drawnItems()).toEqual(expanded);
     expect(
       orchestratorItem().querySelector(".orchestrator-badge.is-rail"),
     ).toHaveTextContent("1");
@@ -732,38 +660,25 @@ describe("the Orchestrator row's group", () => {
 });
 
 describe("the keyboard in the group", () => {
-  it("walks it as a tree: → opens or enters, ← folds or goes to the parent", () => {
+  it("walks it as a tree: → enters, ← goes to the parent, nothing folds", () => {
     mount(snapshot({ context: { kind: "orchestrator" } }));
     const press = (key: string) => {
       fireEvent.keyDown(document.activeElement!, { key });
     };
     button("orchestrator")!.focus();
     press("ArrowRight");
-    expect(focused()).toBe("lane:ask");
-    press("ArrowRight");
     expect(focused()).toBe("workspace:rounding");
     // A Workspace is always open: → enters it, ← goes back to it, and ← on
-    // it goes to its lane — nothing folds it.
+    // it goes to the Orchestrator row — nothing folds it.
     press("ArrowRight");
     expect(focused()).toBe("agent:r1");
     press("ArrowLeft");
     expect(focused()).toBe("workspace:rounding");
     press("ArrowLeft");
-    expect(focused()).toBe("lane:ask");
-    press("ArrowLeft");
-    expect(button("lane:ask")!.closest("[role=treeitem]")).toHaveAttribute(
-      "aria-expanded",
-      "false",
-    );
-    expect(focused()).toBe("lane:ask");
+    expect(focused()).toBe("orchestrator");
     press("ArrowRight");
-    expect(button("lane:ask")!.closest("[role=treeitem]")).toHaveAttribute(
-      "aria-expanded",
-      "true",
-    );
-    // A folded lane: → opens it, and only then enters it.
-    // Down through the open lanes, their Workspaces and agents, to the last
-    // row: a done Workspace, in 待機 (there is no 完了 lane).
+    // Down through the Workspaces and agents, to the last row: a done
+    // Workspace.
     for (
       let step = 0;
       step < 30 && focused() !== "workspace:finished";
@@ -772,37 +687,26 @@ describe("the keyboard in the group", () => {
       press("ArrowDown");
     expect(focused()).toBe("workspace:finished");
     press("ArrowLeft");
-    expect(focused()).toBe("lane:waiting");
-    // ← from a lane's heading goes to the Orchestrator row, and ← there folds
-    // the whole group (an open lane folds first).
-    press("ArrowLeft");
-    press("ArrowLeft");
     expect(focused()).toBe("orchestrator");
     press("ArrowLeft");
-    expect(orchestratorItem()).toHaveAttribute("aria-expanded", "false");
+    expect(orchestratorItem()).toHaveAttribute("aria-expanded", "true");
     expect(focused()).toBe("orchestrator");
     press("ArrowDown");
-    expect(focused()).toBe(`workspace:${SCRATCH_ID}`);
+    expect(focused()).toBe("workspace:rounding");
   });
 
-  it("keeps the keyboard on a row whose lane changed, and on the heading of a lane folded under it", () => {
+  it("keeps the keyboard on a row whose status changed", () => {
     const view = mount();
     button("workspace:investigate")!.focus();
     expect(focused()).toBe("workspace:investigate");
-    // i1's work now waits for the person: its row moves to 要回答.
+    // i1's work now waits for the person: nothing moves it, it is only drawn
+    // differently.
     view.update(
       snapshot(),
       board({ agentStates: { ...STATES, ...bound(["i1", 5, "answer"]) } }),
     );
-    expect(lanes()[0]!.items).toEqual([
-      "workspace:rounding",
-      "workspace:investigate",
-    ]);
     expect(focused()).toBe("workspace:investigate");
     expect(button("workspace:investigate")).toHaveAttribute("tabindex", "0");
-    // Folding its lane with the mouse hands the keyboard to the heading.
-    fireEvent.click(button("lane:ask")!);
-    expect(focused()).toBe("lane:ask");
   });
 });
 
@@ -816,12 +720,9 @@ describe("a lane change under the pointer", () => {
       board({ agentStates: { ...STATES, ...bound(["p1", 1, "answer"]) } }),
     );
     // p1 is still drawn where it was; its row is live.
-    expect(lanes().find((one) => one.lane === "progress")!.items).toEqual([
-      "workspace:investigate",
-      "workspace:review",
-    ]);
+    expect(drawnItems()).toContain("workspace:review");
     fireEvent.pointerLeave(group);
-    expect(lanes()[0]!.items).toEqual([
+    expect(drawnItems().slice(0, 2)).toEqual([
       "workspace:rounding",
       "workspace:review",
     ]);
@@ -839,16 +740,16 @@ describe("a lane change under the pointer", () => {
     act(() => {
       vi.advanceTimersByTime(POINTER_IDLE_MS * 2);
     });
-    expect(lanes()[0]!.items).toEqual(["workspace:rounding"]);
+    expect(drawnItems()[1]).not.toBe("workspace:review");
     fireEvent.pointerUp(group);
     act(() => {
       vi.advanceTimersByTime(POINTER_IDLE_MS - 1);
     });
-    expect(lanes()[0]!.items).toEqual(["workspace:rounding"]);
+    expect(drawnItems()[1]).not.toBe("workspace:review");
     act(() => {
       vi.advanceTimersByTime(1);
     });
-    expect(lanes()[0]!.items).toEqual([
+    expect(drawnItems().slice(0, 2)).toEqual([
       "workspace:rounding",
       "workspace:review",
     ]);
@@ -887,7 +788,7 @@ describe("a lane change once the board is read", () => {
       board({ revision: 1, ...overrides });
     const view = mount(snapshot(), read());
     const asked = read({
-      agentStates: { ...STATES, ...bound(["i1", 5, "answer"]) },
+      agentStates: { ...STATES, ...bound(["p1", 1, "answer"]) },
     });
     // A flicker: there and back inside the settle time moves nothing.
     view.update(snapshot(), asked);
@@ -898,19 +799,19 @@ describe("a lane change once the board is read", () => {
     act(() => {
       vi.advanceTimersByTime(SETTLE_MS * 2);
     });
-    expect(lanes()[0]!.items).toEqual(["workspace:rounding"]);
+    expect(drawnItems()[1]).not.toBe("workspace:review");
     // A change that stands lands after the settle time, not before.
     view.update(snapshot(), asked);
     act(() => {
       vi.advanceTimersByTime(SETTLE_MS - 1);
     });
-    expect(lanes()[0]!.items).toEqual(["workspace:rounding"]);
+    expect(drawnItems()[1]).not.toBe("workspace:review");
     act(() => {
       vi.advanceTimersByTime(1);
     });
-    expect(lanes()[0]!.items).toEqual([
+    expect(drawnItems().slice(0, 2)).toEqual([
       "workspace:rounding",
-      "workspace:investigate",
+      "workspace:review",
     ]);
   });
 });
@@ -926,8 +827,7 @@ const railed = (value: AppSnapshot): AppSnapshot =>
  * the whole of what sets a row's y:
  *
  * - the rows: the same rows, in the same order, in the same boxes, with the
- *   same classes, for every fold of the group and its lanes and any number
- *   of items — so whatever the stylesheets give a row in one mode they give
+ *   same classes, for any number of items — so whatever the stylesheets give a row in one mode they give
  *   it in the other;
  * - the stylesheets: what they say only of the rail (`data-collapsed`) or
  *   only of the tree growing in or out of it (`data-tree`) sets nothing
@@ -939,14 +839,11 @@ const railed = (value: AppSnapshot): AppSnapshot =>
  * See `docs/orchestrator.md`, "In the rail".
  */
 describe("the rail and the expanded Sidebar", () => {
-  const FOLDS_KEY = "devhub.sidebar.orchestratorFolds";
-  const LANE_IDS = ["ask", "progress", "waiting"] as const;
-
   /** Every row's box, from the tree down: what a row's y is made of. */
   const rowBoxes = () =>
     [
       ...screen
-        .getByRole("tree", { name: "Open workspaces" })
+        .getByRole("tree", { name: "開いているワークスペース" })
         .querySelectorAll<HTMLElement>(
           ".sidebar-row, .sidebar-section-heading, .sidebar-empty",
         ),
@@ -977,23 +874,11 @@ describe("the rail and the expanded Sidebar", () => {
     return { expanded, rail };
   };
 
-  it("draws the same rows in the same boxes, every lane folded or not, the group folded or not", () => {
-    for (let mask = 0; mask < 2 ** LANE_IDS.length; mask++) {
-      for (const group of [false, true]) {
-        const folds = {
-          group,
-          lanes: Object.fromEntries(
-            LANE_IDS.map((lane, index) => [lane, (mask & (1 << index)) !== 0]),
-          ),
-        };
-        window.sessionStorage.setItem(FOLDS_KEY, JSON.stringify(folds));
-        const { expanded, rail } = both(snapshot(), board());
-        expect(rail, JSON.stringify(folds)).toEqual(expanded);
-        // The group is there in both: each open lane's items under it.
-        const lanesDrawn = expanded.filter((row) => row.startsWith("lane:"));
-        expect(lanesDrawn).toHaveLength(group ? 0 : LANE_IDS.length);
-      }
-    }
+  it("draws the same rows in the same boxes", () => {
+    const { expanded, rail } = both(snapshot(), board());
+    expect(rail).toEqual(expanded);
+    // No headings in either: the items alone.
+    expect(expanded.some((row) => row.startsWith("lane:"))).toBe(false);
   });
 
   it("draws the same rows with nothing under the Orchestrator, and with one item", () => {
@@ -1016,9 +901,7 @@ describe("the rail and the expanded Sidebar", () => {
     } as AppSnapshot;
     const single = both(one, board());
     expect(single.rail).toEqual(single.expanded);
-    expect(single.expanded.filter((row) => row.startsWith("lane:"))).toEqual([
-      expect.stringMatching(/^lane:waiting /),
-    ]);
+    expect(single.expanded.some((row) => row.startsWith("lane:"))).toBe(false);
   });
 
   const stylesheet = (path: string) =>
@@ -1059,7 +942,7 @@ describe("the rail and the expanded Sidebar", () => {
     // What a row's y is made of: the tree, its items and groups, the rows
     // and their first line, the section heading.
     const box =
-      /(\.sidebar-row|\.sidebar-tree-item|\.row-head|\.agent-tree|\.orchestrator-lanes|\.orchestrator-lane-items|\.workspace-tree|\.sidebar-section-heading|\.sidebar-scroll-region|\[role=treeitem\]|\.(workspace|agent|lane|orchestrator)-row)(:[a-z-]+)?$/;
+      /(\.sidebar-row|\.sidebar-tree-item|\.row-head|\.agent-tree|\.orchestrator-lanes|\.workspace-tree|\.sidebar-section-heading|\.sidebar-scroll-region|\[role=treeitem\]|\.(workspace|agent|lane|orchestrator)-row)(:[a-z-]+)?$/;
     const vertical =
       /(^|;)\s*(height|min-height|max-height|margin(-top|-bottom|-block)?|padding(-top|-bottom|-block)?|top|bottom|line-height|font(-size)?|display|position|flex-direction|flex-wrap|inset|border(-top|-bottom|-block)?(-width)?|box-sizing|align-self|transform|translate|animation(-name)?)\s*:/g;
     const faults: string[] = [];
@@ -1125,13 +1008,15 @@ describe("closing the orchestrator's Workspaces", () => {
     const finished = button("workspace:finished")!.closest("[role=treeitem]")!;
     fireEvent.click(
       within(finished as HTMLElement).getByRole("button", {
-        name: "Close finished",
+        name: "finished を閉じる",
       }),
     );
     expect(closed).toHaveBeenLastCalledWith("finished");
     const own = button("own:review")!.closest("[role=treeitem]")!;
     fireEvent.click(
-      within(own as HTMLElement).getByRole("button", { name: "Close review" }),
+      within(own as HTMLElement).getByRole("button", {
+        name: "review を閉じる",
+      }),
     );
     expect(closed).toHaveBeenLastCalledWith("review");
     expect(
@@ -1143,9 +1028,9 @@ describe("closing the orchestrator's Workspaces", () => {
     mount(snapshot(), board({ tidy: { finished: "人のエージェントあり" } }));
     const row =
       button("workspace:finished")!.closest<HTMLElement>(".workspace-row")!;
-    expect(row.querySelector(".row-tidy")).toHaveTextContent("Needs tidying");
+    expect(row.querySelector(".row-tidy")).toHaveTextContent("整理が必要");
     expect(row.dataset["tooltipLines"]).toContain(
-      "Needs tidying: 人のエージェントあり",
+      "整理が必要: 人のエージェントあり",
     );
     // Only under the Orchestrator row.
     expect(

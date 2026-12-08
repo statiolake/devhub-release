@@ -11,10 +11,10 @@ import { noLanguageServer } from "../languageFeatures";
 import { defineAction } from "../registry";
 
 const SEVERITY: Readonly<Record<Diagnostic["severity"], string>> = {
-  error: "Error",
-  warning: "Warning",
-  info: "Info",
-  hint: "Hint",
+  error: "エラー",
+  warning: "警告",
+  info: "情報",
+  hint: "ヒント",
 };
 
 /** One diagnostic as Markdown: its severity and who said it, then its message. */
@@ -46,7 +46,7 @@ export const diagnosticFloat = defineAction({
             : d.range.endLineNumber),
     );
     if (here.length === 0) {
-      ctx.message("No diagnostics at the cursor");
+      ctx.message("カーソル位置に診断はありません");
       return;
     }
     ctx.floats.open({

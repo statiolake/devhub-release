@@ -45,3 +45,8 @@ export function turnReadable(agent: {
 export function terminalRefusal(what: string): string {
   return `${what}: a terminal (TUI) agent is never the orchestrator's — DevHub cannot read what its turns did, so it could neither tell when it works nor what became of the words it is given. Start it, or continue its session, as a GUI agent (--gui) instead; a new GUI agent does not carry over the terminal's conversation.`;
 }
+
+/** `terminalRefusal`'s words for DevHub's own UI (in Japanese, as the UI is). */
+export function terminalRefusalInUi(what: string): string {
+  return `${what}はできません: ターミナル (TUI) のエージェントは Orchestrator の管理下に置けません — DevHub はそのターンの内容を読めないため、いつ動いているかも、渡した言葉がどうなったかもわかりません。代わりに GUI エージェント (--gui) として開始するか、セッションを続けてください。新しい GUI エージェントにはターミナルの会話は引き継がれません。`;
+}

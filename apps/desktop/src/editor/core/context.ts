@@ -532,7 +532,7 @@ export interface InsertContext extends CommandContext {
 }
 
 /** Vim's error for a change to a buffer that is not modifiable (`ChangeContext.modifiable`). */
-export const MODIFIABLE_OFF = "E21: Cannot make changes, 'modifiable' is off";
+export const MODIFIABLE_OFF = "E21: 変更できません、'modifiable' がオフです";
 
 /** What a command asks (`ChangeContext.ask`). */
 export interface Question {

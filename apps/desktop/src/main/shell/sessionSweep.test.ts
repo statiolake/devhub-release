@@ -603,7 +603,7 @@ describe("sweeping the GUI Agents' host files", () => {
 		expect(world.postponements).toEqual([]);
 		expect(sweeper.pending).toEqual([]);
 		expect(String(said.mock.calls.at(-1)?.[0])).toContain(
-			"stopped as DevHub goes (it ended on: The request was cancelled.",
+			"stopped as DevHub goes (it ended on: リクエストはキャンセルされました。",
 		);
 		said.mockRestore();
 	});

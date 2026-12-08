@@ -27,7 +27,7 @@ describe("a question the leader's screening passed to the person", () => {
         })}
       />,
     );
-    expect(html).toContain("Passed to you by the leader’s screening");
+    expect(html).toContain("リーダーの審査からあなたに回された");
     expect(html).not.toContain("router");
     expect(html).toContain(">!9<");
     expect(html).not.toContain("%9");

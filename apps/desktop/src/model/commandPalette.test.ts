@@ -8,6 +8,8 @@ import { parseChordKey } from "./chordKeys.js";
 import {
   COMMANDS,
   defaultKeybindings,
+  isBoundCommandId,
+  pageCommand,
   pageCommandId,
   resolveBindings,
   extensionRowId,
@@ -52,12 +54,12 @@ describe("the command palette's rows", () => {
 
   it("titles a row by category and shows its chords", () => {
     const row = rows().find((one) => one.commandId === "add_workspace");
-    expect(row?.title).toBe("Workspace: Add Workspace…");
+    expect(row?.title).toBe("ワークスペース: ワークスペースを追加…");
     expect(row?.chords).toEqual(["⌘Q f"]);
     const back = rows().find((one) => one.commandId === "navigate_back");
     expect(back?.chords).toEqual(["⌘Q h"]);
     const editor = rows().find((one) => one.commandId === "show_editor");
-    expect(editor?.title).toBe("Terminal: Show the right area's Editor tab");
+    expect(editor?.title).toBe("ターミナル: 右エリアのエディタタブを表示");
     expect(editor?.chords).toEqual(["⌘Q ⌘E"]);
   });
 
@@ -90,10 +92,35 @@ describe("the command palette's rows", () => {
     expect(rows).toEqual([
       {
         commandId: page,
-        title: "Page: Pager",
+        title: "ページ: Pager",
         chords: ["⌘Q y"],
         recent: false,
       },
+    ]);
+  });
+
+  it("lists close_page beside show_page for an on_demand page open in view, bindable", () => {
+    const close = pageCommandId("me/pager", "close");
+    expect(close).toBe("close_page:me/pager");
+    expect(isBoundCommandId(close)).toBe(true);
+    expect(pageCommand(close)).toEqual({
+      action: "close",
+      repository: "me/pager",
+    });
+    const rows = commandPaletteRows({
+      prefix,
+      bindings: [{ key: parseChordKey("x"), commandId: close }],
+      recent: [],
+      available: () => false,
+      pages: [
+        { repository: "me/pager", title: "Pager", closable: true },
+        { repository: "me/always", title: "Always", closable: false },
+      ],
+    });
+    expect(rows.map((row) => [row.commandId, row.title, row.chords])).toEqual([
+      ["show_page:me/pager", "ページ: Pager", []],
+      ["close_page:me/pager", "ページ: Pager を閉じる", ["⌘Q x"]],
+      ["show_page:me/always", "ページ: Always", []],
     ]);
   });
 
@@ -113,8 +140,8 @@ describe("the command palette's rows", () => {
     });
     expect(rows.map((row) => [row.commandId, row.title, row.recent])).toEqual([
       ["ext:me/rev:run:file", "Review: Open Current File", true],
-      ["ext:me/rev:info", "Extension: Show Info of Review Relay", false],
-      ["ext:me/rev:log", "Extension: Show Log of Review Relay", false],
+      ["ext:me/rev:info", "拡張機能: Review Relay の情報を表示", false],
+      ["ext:me/rev:log", "拡張機能: Review Relay のログを表示", false],
     ]);
     expect(parseExtensionRowId("ext:me/rev:run:file")).toEqual({
       repository: "me/rev",

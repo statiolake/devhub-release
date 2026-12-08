@@ -68,11 +68,11 @@ function currentEntry(): string | undefined {
 }
 
 function composer(): HTMLElement {
-  return screen.getByRole("textbox", { name: /message/i });
+  return screen.getByRole("textbox", { name: /メッセージ/ });
 }
 
 function field(): HTMLInputElement {
-  return screen.getByRole("textbox", { name: "Find" });
+  return screen.getByRole("textbox", { name: "検索" });
 }
 
 function press(target: Element, key: string, init: KeyboardEventInit = {}) {
@@ -115,12 +115,10 @@ describe("the find bar", () => {
     composer().focus();
     openFind();
     expect(
-      screen.getByRole("search", { name: "Find in the conversation" }),
+      screen.getByRole("search", { name: "会話内を検索" }),
     ).toBeInTheDocument();
     expect(field()).toHaveFocus();
-    expect(screen.getByRole("search")).toHaveTextContent(
-      "Searching the conversation",
-    );
+    expect(screen.getByRole("search")).toHaveTextContent("会話を検索中");
   });
 
   it("opens on Cmd+F with the keyboard nowhere, as a click on the transcript's words leaves it, or on a word of it", async () => {
@@ -137,10 +135,10 @@ describe("the find bar", () => {
     draw(CONVERSATION);
     openFind(document.body);
     search("parser");
-    await counted("4 of 4");
+    await counted("4 / 4");
     document.body.focus();
     press(document.body, "F3", { shiftKey: true });
-    await counted("3 of 4");
+    await counted("3 / 4");
   });
 
   it("leaves Cmd+F alone while the pane is not the one shown, or when typed outside it", () => {
@@ -159,7 +157,7 @@ describe("the find bar", () => {
     draw(CONVERSATION);
     openFind();
     search("parser");
-    await counted("4 of 4");
+    await counted("4 / 4");
     // The question, the answer's word and its file name, and the output.
     await waitFor(() =>
       expect(marked(MATCH_HIGHLIGHT)).toEqual([
@@ -176,32 +174,32 @@ describe("the find bar", () => {
     draw(CONVERSATION);
     openFind();
     search("parser");
-    await counted("4 of 4");
+    await counted("4 / 4");
     press(field(), "Enter");
-    await counted("1 of 4");
+    await counted("1 / 4");
     await waitFor(() => expect(currentEntry()).toBe("u1"));
     press(field(), "Enter", { shiftKey: true });
     press(field(), "Enter", { shiftKey: true });
-    await counted("3 of 4");
+    await counted("3 / 4");
     await waitFor(() => expect(currentEntry()).toBe("a1"));
     press(field(), "Enter");
-    await counted("4 of 4");
+    await counted("4 / 4");
   });
 
   it("steps with F3 and Shift+F3 from anywhere in the conversation while open, and with its buttons", async () => {
     draw(CONVERSATION);
     openFind();
     search("parser");
-    await counted("4 of 4");
+    await counted("4 / 4");
     composer().focus();
     press(composer(), "F3");
-    await counted("1 of 4");
+    await counted("1 / 4");
     press(entry("a2"), "F3", { shiftKey: true });
-    await counted("4 of 4");
-    fireEvent.click(screen.getByRole("button", { name: "Previous match" }));
-    await counted("3 of 4");
-    fireEvent.click(screen.getByRole("button", { name: "Next match" }));
-    await counted("4 of 4");
+    await counted("4 / 4");
+    fireEvent.click(screen.getByRole("button", { name: "前の一致" }));
+    await counted("3 / 4");
+    fireEvent.click(screen.getByRole("button", { name: "次の一致" }));
+    await counted("4 / 4");
   });
 
   it("leaves F3 alone while closed", () => {
@@ -224,7 +222,7 @@ describe("the find bar", () => {
     expect(fold.open).toBe(false);
     openFind();
     search("strict");
-    await counted("1 of 1");
+    await counted("1 / 1");
     expect(fold.open).toBe(true);
   });
 
@@ -233,7 +231,7 @@ describe("the find bar", () => {
       transcriptOf([
         put(
           tool("e1", "Edit: src/app.ts", {
-            name: "Edit",
+            name: "編集",
             change: [
               {
                 path: "src/app.ts",
@@ -249,7 +247,7 @@ describe("the find bar", () => {
     expect(box).not.toHaveAttribute("data-open");
     openFind(document.body.querySelector(".conversation-surface")!);
     search("mode = 2");
-    await counted("1 of 1");
+    await counted("1 / 1");
     expect(box).toHaveAttribute("data-open");
   });
 
@@ -262,7 +260,7 @@ describe("the find bar", () => {
     expect(rest).not.toBeVisible();
     openFind(document.body.querySelector(".conversation-surface")!);
     search("line 11");
-    await counted("1 of 1");
+    await counted("1 / 1");
     expect(rest).toBeVisible();
   });
 
@@ -270,13 +268,14 @@ describe("the find bar", () => {
     draw(CONVERSATION);
     openFind();
     search("Parser");
-    await counted("4 of 4");
-    fireEvent.click(screen.getByRole("button", { name: "Match case" }));
-    expect(screen.getByRole("button", { name: "Match case" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
+    await counted("4 / 4");
+    fireEvent.click(
+      screen.getByRole("button", { name: "大文字と小文字を区別" }),
     );
-    await counted("No results");
+    expect(
+      screen.getByRole("button", { name: "大文字と小文字を区別" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await counted("一致なし");
     await waitFor(() => expect(marked(MATCH_HIGHLIGHT)).toEqual([]));
   });
 
@@ -284,7 +283,7 @@ describe("the find bar", () => {
     const view = draw(CONVERSATION);
     openFind();
     search("parser");
-    await counted("4 of 4");
+    await counted("4 / 4");
     press(field(), "Enter", { shiftKey: true });
     await waitFor(() => expect(currentEntry()).toBe("a1"));
     act(() => {
@@ -292,7 +291,7 @@ describe("the find bar", () => {
         applyEvent(CONVERSATION, put(assistant("a3", "One more parser note."))),
       );
     });
-    await counted("3 of 5");
+    await counted("3 / 5");
     await waitFor(() => expect(currentEntry()).toBe("a1"));
   });
 
@@ -316,11 +315,11 @@ describe("the find bar", () => {
     draw(CONVERSATION);
     openFind();
     search("parser");
-    await counted("4 of 4");
+    await counted("4 / 4");
     press(field(), "Enter");
-    await counted("1 of 4");
+    await counted("1 / 4");
     search("parse");
-    await counted("4 of 4");
+    await counted("4 / 4");
     await waitFor(() => expect(currentEntry()).toBe("t1"));
   });
 
@@ -341,7 +340,7 @@ describe("the find bar", () => {
         put(user("u1", "survey the parser")),
         put(
           tool("s1", "Task: Alpha", {
-            name: "Task",
+            name: "タスク",
             status: "running",
             spawns: {
               label: "Alpha",
@@ -355,13 +354,13 @@ describe("the find bar", () => {
         put(assistant("s1-a", "The parser is in src.", { parent: "s1" })),
       ]),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Maximize Alpha" }));
+    fireEvent.click(screen.getByRole("button", { name: "Alpha を最大化" }));
     openFind(document.body.querySelector(".conversation-surface")!);
     expect(screen.getByRole("search")).toHaveTextContent(
-      "Searching subagent Alpha",
+      "サブエージェント Alpha を検索中",
     );
     search("parser");
-    await counted("1 of 1");
+    await counted("1 / 1");
     await waitFor(() => expect(currentEntry()).toBe("s1-a"));
   });
 });

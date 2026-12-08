@@ -25,12 +25,14 @@ describe("a Tailscale sign-in's notice", () => {
 			said: SAID,
 		});
 		expect(condition.source).toBe("tailscale-sign-in-waiting:ssh:devbox");
-		expect(condition.summary).toContain("Waiting for Tailscale sign-in");
+		expect(condition.summary).toContain(
+			"Tailscale のサインイン待ち: DevHub が接続する前に、devbox が再サインインを求めています。",
+		);
 		expect(condition.summary).toContain("devbox");
 		expect(condition.detail).toBe(SAID);
 		expect(condition.actions).toEqual([
-			{ action: "open", label: "Open login.tailscale.com" },
-			{ action: "cancel", label: "Cancel" },
+			{ action: "open", label: "login.tailscale.com を開く" },
+			{ action: "cancel", label: "キャンセル" },
 		]);
 		expect(condition.summary).not.toContain("not tailscale.com");
 		// It waits on the person, so the clock does not put it away.
@@ -45,7 +47,9 @@ describe("a Tailscale sign-in's notice", () => {
 			said: SAID,
 			withinSeconds: 45,
 		});
-		expect(condition.summary).toContain("Approve within 45 seconds");
+		expect(condition.summary).toContain(
+			"Tailscale のサインイン待ち: devbox が DevHub の接続をもう一度確認しています。45 秒以内に承認してください: それを過ぎると ssh は待ちません。",
+		);
 		expect(condition.summary).toContain("devbox");
 	});
 
@@ -58,10 +62,10 @@ describe("a Tailscale sign-in's notice", () => {
 		});
 		expect(condition.actions?.[0]).toEqual({
 			action: "open",
-			label: "Open headscale.example.org",
+			label: "headscale.example.org を開く",
 		});
 		expect(condition.summary).toContain(
-			"headscale.example.org, which is not tailscale.com",
+			"tailscale.com ではなく headscale.example.org にあります",
 		);
 	});
 
@@ -75,8 +79,10 @@ describe("a Tailscale sign-in's notice", () => {
 		});
 		const label = condition.actions?.[0]?.label ?? "";
 		expect(label).toContain("evil.example");
-		expect(label.length).toBeLessThanOrEqual("Open ".length + 40);
-		expect(condition.summary).toContain(`${host}, which is not tailscale.com`);
+		expect(label.length).toBeLessThanOrEqual(" を開く".length + 40);
+		expect(condition.summary).toContain(
+			`tailscale.com ではなく ${host} にあります`,
+		);
 	});
 
 	it("names a port on the button", () => {
@@ -86,7 +92,7 @@ describe("a Tailscale sign-in's notice", () => {
 			url: "https://hs.example.org:8443/register/1",
 			said: "# Headscale SSH requires an additional check.",
 		});
-		expect(condition.actions?.[0]?.label).toBe("Open hs.example.org:8443");
+		expect(condition.actions?.[0]?.label).toBe("hs.example.org:8443 を開く");
 	});
 
 	it("warns of a host that only calls itself Tailscale's, as the check is read", () => {
@@ -101,7 +107,7 @@ describe("a Tailscale sign-in's notice", () => {
 			...(check?.url === undefined ? {} : { url: check.url }),
 		});
 		expect(condition.summary).toContain(
-			"login.tailscale.com.evil.example, which is not tailscale.com",
+			"Tailscale のサインイン待ち: DevHub が接続する前に、devbox が再サインインを求めています。サインインページは tailscale.com ではなく login.tailscale.com.evil.example にあります: 自分のコントロールサーバーである場合だけ開いてください。",
 		);
 	});
 
@@ -149,7 +155,9 @@ describe("a Tailscale sign-in's notice", () => {
 			said: "Tailscale: check required",
 		});
 		expect(condition.detail).toContain("Tailscale: check required");
-		expect(condition.detail).toContain("could not find a sign-in link");
+		expect(condition.detail).toContain(
+			"サインインのリンクが見つかりませんでした",
+		);
 		expect(condition.actions?.map((each) => each.action)).toEqual(["cancel"]);
 	});
 
@@ -159,7 +167,9 @@ describe("a Tailscale sign-in's notice", () => {
 			host: "devbox",
 			reason: "tailscale: failed to fetch next SSH action",
 		});
-		expect(condition.summary).toContain("did not finish");
+		expect(condition.summary).toContain(
+			"devbox への接続を中止しました: Tailscale の サインインが完了しませんでした。",
+		);
 		expect(condition.detail).toBe("tailscale: failed to fetch next SSH action");
 		expect(condition.actions?.map((each) => each.action)).toEqual(["retry"]);
 		expect(condition.stays).toBe(true);
@@ -266,9 +276,7 @@ describe("the Tailscale sign-in notices, from the machines", () => {
 			reason: "cancelled",
 		};
 		const devbox = holder("ssh:devbox", failed);
-		const refused = new Error(
-			"DevHub cannot reach devbox: Connection refused.",
-		);
+		const refused = new Error("d に到達できませんevbox: Connection refused。");
 		devbox.retryTailscaleSignIn.mockImplementation(() => {
 			devbox.signIn = undefined;
 			return Promise.reject(refused);

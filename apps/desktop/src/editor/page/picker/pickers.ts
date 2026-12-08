@@ -219,7 +219,7 @@ export class Pickers {
     if (here.on === "toolchain") {
       // The picker's rows open machine paths.
       this.controller.say(
-        "E: the symbols of a container file are not listed yet",
+        "E: コンテナ内のファイルのシンボルはまだ一覧できません",
         true,
       );
       return;
@@ -227,7 +227,7 @@ export class Pickers {
     const path = here.path;
     if (path === undefined) {
       this.controller.say(
-        "E: this buffer has no file to list symbols of",
+        "E: このバッファにはシンボルを一覧するファイルがありません",
         true,
       );
       return;
@@ -238,7 +238,7 @@ export class Pickers {
   /** `<C-s>`: the last picker as it was closed. */
   resume(): void {
     if (this.last === undefined) {
-      this.controller.say("No picker to resume", true);
+      this.controller.say("再開するピッカーがありません", true);
       return;
     }
     this.set(this.last);
@@ -439,7 +439,7 @@ export class Pickers {
   private showList(sent: Collecting, capped: boolean): void {
     const { matches, query } = sent;
     if (matches.length === 0) {
-      this.controller.say("No results found", false);
+      this.controller.say("結果が見つかりません", false);
       return;
     }
     const s = this.controller.session;
@@ -461,7 +461,7 @@ export class Pickers {
       return;
     }
     const count = `${String(matches.length)}${capped ? "+" : ""}`;
-    this.controller.say(`rg ${query.pattern}${glob}: ${count} matches`, false);
+    this.controller.say(`rg ${query.pattern}${glob}: ${count} 件一致`, false);
   }
 
   /**
@@ -579,7 +579,7 @@ export function openItem(
       return {
         session,
         effects: [],
-        error: `E86: Buffer ${String(item.number)} does not exist`,
+        error: `E86: バッファ ${String(item.number)} はありません`,
       };
     }
     return split === undefined

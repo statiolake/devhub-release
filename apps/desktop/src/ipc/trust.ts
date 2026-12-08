@@ -203,8 +203,8 @@ export interface TrustReviewWire {
 /** What this computer is called wherever trust names a machine: one spelling. */
 export function localMachineLabel(hostname: string | undefined): string {
 	return hostname === undefined || hostname === ""
-		? "This computer"
-		: `This computer (${hostname})`;
+		? "このコンピューター"
+		: `このコンピューター（${hostname}）`;
 }
 
 /**

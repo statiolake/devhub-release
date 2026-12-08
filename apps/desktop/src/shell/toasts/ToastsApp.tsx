@@ -22,10 +22,11 @@
  *   stopped the echo. See `main/shell/publishAudience.ts`.
  * - `devhub:app-condition` — a standing condition going up, or its own source
  *   taking it down.
- * - `devhub:menu-command` — `dismiss_alert` (`Cmd+Q D`) and
- *   `show_notifications` (`Cmd+Q M`, which opens or closes the notice center;
- *   main has already put the keyboard in this view). Main sends them to the
- *   page that has notices, which is this one.
+ * - `devhub:menu-command` — `dismiss_alert` (`Cmd+Q D`). Main sends it to
+ *   the page that has notices, which is this one.
+ * - `devhub:notice-history` — the notification history was opened (every
+ *   entry seen), or an entry was chosen in it (its toast's action, if it is
+ *   still in force).
  * - `devhub:notice-settings` — how long a toast stays up
  *   (`general.notice_seconds`).
  * - `devhub:action-started` — the person asked DevHub for something. One of
@@ -49,20 +50,98 @@
  * - `devhub:condition-action` — a condition's own button (a Tailscale
  *   sign-in's "Open login.tailscale.com"), named, with the condition's source.
  * - `devhub:open-settings` — "Open Settings".
- * - `devhub:focus-surface` — the notice center closed from the keyboard: the
- *   keys go back to whatever is on screen.
+ * - `devhub:report-notice-history` — every notice that reached the screen
+ *   this run, newest first, whenever that changes: the notification history
+ *   main draws from the title bar's bell, and the bell's count.
  *
  * That is all of it. The snapshot is not in it, the appearance is not in it,
  * the workspaces are not in it: a notice is about DevHub, and nothing about
  * DevHub's model is needed to draw one.
  */
 
-import { useCallback, useEffect, useState } from "react";
-import { DEFAULT_NOTICE_SECONDS } from "../../model/noticeCenter";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { NoticeHistoryEntryWire } from "../../ipc/contract";
+import {
+  DEFAULT_NOTICE_SECONDS,
+  type CenterEntry,
+} from "../../model/noticeCenter";
 import { devhub } from "./client";
-import { useAppNotices } from "../notices";
-import { NoticeCenter } from "./NoticeCenter";
+import { useAppNotices, type Notice } from "../notices";
 import { ToastStack } from "./ToastStack";
+
+/**
+ * What choosing an entry in the notification history does, as its toast's
+ * own button said it: a condition's own action first, then Try Again, then
+ * the settings. Only while what it reports is still in force; an entry that
+ * has ended offers nothing, as its toast would not.
+ */
+export function noticeTarget(
+  entry: CenterEntry<Notice>,
+):
+  | { readonly label: string; readonly run: (actions: TargetActions) => void }
+  | undefined {
+  if (!entry.current) return undefined;
+  const { notice } = entry;
+  const own = notice.condition?.actions[0];
+  if (own !== undefined) {
+    const source = notice.condition?.source ?? "";
+    return {
+      label: own.label,
+      run: (actions) => {
+        actions.conditionAction(source, own.action);
+      },
+    };
+  }
+  if (notice.actions.includes("retry"))
+    return {
+      label: "再試行",
+      run: (actions) => {
+        actions.retry(notice);
+      },
+    };
+  if (notice.actions.includes("open_settings"))
+    return {
+      label: "設定を開く",
+      run: (actions) => {
+        actions.openSettings();
+      },
+    };
+  if (notice.actions.includes("open_microphone_settings"))
+    return {
+      label: "マイクの設定を開く",
+      run: (actions) => {
+        actions.openMicrophoneSettings();
+      },
+    };
+  return undefined;
+}
+
+interface TargetActions {
+  readonly conditionAction: (source: string, action: string) => void;
+  readonly retry: (notice: Notice) => void;
+  readonly openSettings: () => void;
+  readonly openMicrophoneSettings: () => void;
+}
+
+/** The history as main is told it: newest first, what each said and offers. */
+function historyWire(
+  center: readonly CenterEntry<Notice>[],
+): NoticeHistoryEntryWire[] {
+  return center.map((entry) => {
+    const target = noticeTarget(entry);
+    return {
+      key: entry.key,
+      at: entry.at,
+      summary: entry.notice.summary,
+      ...(entry.notice.detail === undefined
+        ? {}
+        : { detail: entry.notice.detail }),
+      live: entry.notice.live,
+      ...(target === undefined ? {} : { target: target.label }),
+      unread: !entry.read,
+    };
+  });
+}
 import { useStackSize } from "./stackSize";
 
 export function ToastsApp() {
@@ -77,8 +156,6 @@ export function ToastsApp() {
     seen,
     center,
     readAll,
-    remove,
-    clearAll,
     retryTokenOf,
   } = useAppNotices(
     useCallback((retired) => {
@@ -117,50 +194,24 @@ export function ToastsApp() {
     [],
   );
 
-  // The notice center, and which of its entries were news when it opened:
-  // opening it is seeing them, so they are read from then on, and marked New
-  // for as long as it stays open.
-  const [open, setOpen] = useState<ReadonlySet<number> | null>(null);
-  const openCenter = useCallback(() => {
-    setOpen(
-      new Set(center.filter((entry) => !entry.read).map((entry) => entry.key)),
-    );
-  }, [center]);
-  // What arrives while it is open is seen as it arrives.
-  useEffect(() => {
-    if (open) readAll();
-  }, [open, center, readAll]);
-  const closeCenter = useCallback(() => {
-    setOpen(null);
-    void devhub().focusSurface();
-  }, []);
-  // Clicking anywhere else in the window puts it away, as a popover does.
-  useEffect(() => {
-    if (!open) return undefined;
-    const away = () => {
-      setOpen(null);
-    };
-    window.addEventListener("blur", away);
-    return () => {
-      window.removeEventListener("blur", away);
-    };
-  }, [open]);
-
-  // `Cmd+Q D` and `Cmd+Q M`. The chord layer is in main and the notice is
-  // here, so the chord arrives as a message; a page with nothing on screen
-  // answers `dismiss_alert` with nothing, which is what makes one chord right
-  // in every window.
+  // `Cmd+Q D`. The chord layer is in main and the notice is here, so the
+  // chord arrives as a message; a page with nothing on screen answers it
+  // with nothing, which is what makes one chord right in every window.
   useEffect(
     () =>
       devhub().onMenuCommand((command) => {
         if (command === "dismiss_alert") dismissNewest();
-        if (command === "show_notifications") {
-          if (open) closeCenter();
-          else openCenter();
-        }
       }),
-    [dismissNewest, open, openCenter, closeCenter],
+    [dismissNewest],
   );
+
+  // The notification history is this page's list, drawn by main from the
+  // bell: told to main whenever it changes.
+  useEffect(() => {
+    devhub().reportNoticeHistory(historyWire(center));
+  }, [center]);
+  const latestCenter = useRef(center);
+  latestCenter.current = center;
 
   // After every listener above: effects run in order, so by now whatever main
   // sends is drawn. What it held back until there was somebody to tell comes
@@ -169,7 +220,7 @@ export function ToastsApp() {
     devhub().reportListening();
   }, []);
 
-  const measure = useStackSize(notices.length, open !== null);
+  const measure = useStackSize(notices.length);
   const actions = {
     onRetry: (identity: string, token: string | undefined) => {
       devhub().retryApp(
@@ -188,22 +239,35 @@ export function ToastsApp() {
     },
     onCopy: (text: string) => devhub().writeClipboard(text),
   };
+  const latestActions = useRef(actions);
+  latestActions.current = actions;
 
-  // Open, the center is drawn in place of the stack: the toasts on screen
-  // are its newest entries, and their clocks start again when it closes.
-  if (open) {
-    return (
-      <NoticeCenter
-        ref={measure}
-        entries={center}
-        unread={open}
-        onClose={closeCenter}
-        onRemove={remove}
-        onClearAll={clearAll}
-        {...actions}
-      />
-    );
-  }
+  // The history opened (everything in it seen), or an entry chosen in it:
+  // what its toast offered, if it still holds.
+  useEffect(
+    () =>
+      devhub().onNoticeHistory((command) => {
+        if (command.kind === "read") {
+          readAll();
+          return;
+        }
+        const entry = latestCenter.current.find(
+          (each) => each.key === command.key,
+        );
+        if (entry === undefined) return;
+        const actions = latestActions.current;
+        noticeTarget(entry)?.run({
+          conditionAction: actions.onConditionAction,
+          retry: (notice) => {
+            actions.onRetry(notice.identity, notice.retryToken);
+          },
+          openSettings: actions.onOpenSettings,
+          openMicrophoneSettings: actions.onOpenMicrophoneSettings,
+        });
+      }),
+    [readAll],
+  );
+
   return (
     <ToastStack
       ref={measure}

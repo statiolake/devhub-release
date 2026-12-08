@@ -91,8 +91,8 @@ export function ConversationPane({
   // what is drawn while the person says so (`model/forkReports.ts`).
   const [hidingReports, setHidingReports] = useHideForkReports();
   const folding = useMemo(
-    () => foldForkReports(transcript.entries),
-    [transcript.entries],
+    () => foldForkReports(transcript.entries, transcript.sending),
+    [transcript.entries, transcript.sending],
   );
   const drawnTranscript = useMemo(
     () =>
@@ -257,8 +257,8 @@ export function ConversationPane({
           Agent then goes on with in place of the one it is in. */}
       {resuming && !hidden ? (
         <SessionPicker
-          title="Resume a Session"
-          question={`Which earlier session should ${label} go on with? The one it is in now is left as it is.`}
+          title="セッションを再開"
+          question={`${label} はどの以前のセッションを続けますか？ 現在のセッションはそのまま残ります。`}
           cli={cli}
           source={sessions}
           onChoose={(session) => {
@@ -299,9 +299,8 @@ export function ConversationPane({
  * flight — the attachment of a conversation that is still starting (a Codex
  * app-server takes a while), the detach, the draft flushed on the way out.
  * main answers those with "there is no Agent …", a failure about a pane that
- * no longer exists, which the page would draw as the app-wide "The native app
- * shell is unavailable." over the Agent the person just closed. A failure
- * that lands after its pane is gone has no one to tell, so it is dropped.
+ * no longer exists, which the page would draw as an app-wide failure over the
+ * Agent the person just closed. A failure that lands after its pane is gone has no one to tell, so it is dropped.
  */
 export function useLiveFailure(
   report: (error: unknown) => void,
@@ -461,12 +460,12 @@ export function ApiBillingBand({
   const [note, title] =
     via === "api_switch"
       ? [
-          "On the API key until Claude's subscription resets",
-          "Claude's subscription window is full: this Agent runs on its Agent SDK backend with the API key until it resets, on the same session.",
+          "Claude のサブスクリプションがリセットされるまで API キーで実行中",
+          "Claude のサブスクリプションの枠が埋まっています: リセットされるまで、このエージェントは同じセッションのまま API キーを使う Agent SDK バックエンドで動きます。",
         ]
       : [
-          "On the API key its profile gives it",
-          "This Agent's profile hands its CLI an API key (ANTHROPIC_API_KEY in the profile's secrets): every turn of this session is billed to that key, not to Claude's subscription.",
+          "プロファイルが渡す API キーで実行中",
+          "このエージェントのプロファイルは CLI に API キーを渡しています（プロファイルの secrets の ANTHROPIC_API_KEY）: このセッションのすべてのターンは Claude のサブスクリプションではなくそのキーに課金されます。",
         ];
   return (
     <div className="conversation-billing" title={title}>
@@ -491,7 +490,7 @@ export function ApiAskBanner({
 }) {
   const until =
     ask.resetsAt === undefined
-      ? "its reset"
+      ? "リセット"
       : new Date(ask.resetsAt).toLocaleTimeString([], {
           hour: "2-digit",
           minute: "2-digit",
@@ -502,31 +501,31 @@ export function ApiAskBanner({
     <div
       className="conversation-billing conversation-api-ask"
       role="group"
-      aria-label="Claude's 5-hour limit"
+      aria-label="Claude の 5 時間の上限"
     >
       <span>
-        Claude&apos;s 5-hour limit until {until}
+        Claude の 5 時間の上限: {until}まで
         {others > 0
-          ? ` — the answer covers ${String(others)} more Agent${others === 1 ? "" : "s"}`
+          ? ` — この回答はほかのエージェント ${String(others)} 件にも適用`
           : ""}
-        .
+        。
       </span>
       {ask.noKey === undefined ? (
         <button
           type="button"
           className="mac-button"
-          title="Switch every Agent stopped at this limit to the API key (Agent SDK) and go on"
+          title="この上限で止まったすべてのエージェントを API キー（Agent SDK）に切り替えて続ける"
           onClick={() => answer("api")}
         >
           API で続ける
         </button>
       ) : (
         <span className="conversation-api-no-key">
-          No API key is registered, so it waits for the reset.
+          API キーが登録されていないため、リセットを待ちます。
           {ask.noKey.hint === undefined ? null : (
             <>
               {" "}
-              To add one: <code>{ask.noKey.hint}</code>
+              追加するには: <code>{ask.noKey.hint}</code>
             </>
           )}
         </span>
@@ -534,7 +533,7 @@ export function ApiAskBanner({
       <button
         type="button"
         className="mac-button"
-        title="Wait for the reset: the subscription's own resume goes on then"
+        title="リセットを待つ: その時点でサブスクリプションの再開が続く"
         onClick={() => answer("wait")}
       >
         待つ
@@ -551,14 +550,12 @@ export function ApiAskBanner({
  */
 function ConversationBand({
   on,
-  note,
   label,
   title,
   toggle,
   kind,
 }: {
   readonly on: boolean;
-  readonly note: string;
   readonly label: string;
   readonly title: string;
   readonly toggle: (on: boolean) => void;
@@ -567,7 +564,6 @@ function ConversationBand({
 }) {
   return (
     <div className="conversation-direct" data-direct={on} data-band={kind}>
-      <span className="direct-note">{note}</span>
       <button
         type="button"
         role="switch"
@@ -603,24 +599,19 @@ export function DirectTalkBanner({
     <ConversationBand
       kind="direct"
       on={direct}
-      note={
-        direct
-          ? "Direct talk: instructions from the orchestrator are held back."
-          : "This agent is managed by the orchestrator."
-      }
-      label="Hold back the orchestrator’s instructions"
+      label="Orchestrator の指示を保留"
       title={
         direct
-          ? "Turning it off ends direct talk: the held instructions go, and the leader catches up on the conversation. End direct talk on the board does the same."
-          : "Turning it on holds the orchestrator's instructions to this agent while you talk with it. Typing to it directly turns it on automatically."
+          ? "オフにすると、保留していた指示を送る。"
+          : "直接入力すると自動でオンになる。"
       }
       toggle={toggle}
     />
   );
 }
 
-function plural(count: number, one: string, many: string): string {
-  return `${String(count)} ${count === 1 ? one : many}`;
+function counted(count: number, what: string): string {
+  return `${what} ${String(count)} 件`;
 }
 
 /**
@@ -645,16 +636,11 @@ export function ForkReportsBanner({
     <ConversationBand
       kind="fork-reports"
       on={hiding}
-      note={
-        hiding
-          ? `Hiding ${plural(reports, "leader report", "leader reports")} and ${plural(acks, "bare 「了解」 reply", "bare 「了解」 replies")}.`
-          : "The delivery leaders’ reports are shown."
-      }
-      label="Hide the leaders’ reports"
+      label="リーダーの報告を隠す"
       title={
         hiding
-          ? "Turning it off shows the delivery leaders' reports and the bare 「了解」 replies again."
-          : "Turning it on hides the delivery leaders' reports and the main leader's bare 「了解」 to each, so your own talk with it is easy to follow. A reply that says more stays. Nothing is removed from the conversation."
+          ? `${counted(reports, "報告")}と${counted(acks, "「了解」")}を非表示`
+          : "配信リーダーの報告と「了解」だけの返事を隠す。"
       }
       toggle={toggle}
     />

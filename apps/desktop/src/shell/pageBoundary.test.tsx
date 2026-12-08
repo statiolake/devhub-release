@@ -47,7 +47,7 @@ describe("a component that threw while rendering", () => {
     );
     quiet.mockRestore();
 
-    expect(screen.getByLabelText("Error surface")).toHaveTextContent(
+    expect(screen.getByLabelText("エラー表示")).toHaveTextContent(
       "the sidebar could not be drawn",
     );
   });
@@ -63,8 +63,8 @@ describe("a component that threw while rendering", () => {
     );
     quiet.mockRestore();
 
-    const surface = screen.getByLabelText("Error surface");
-    expect(surface).toHaveTextContent("This page hit an error.");
+    const surface = screen.getByLabelText("エラー表示");
+    expect(surface).toHaveTextContent("このページでエラーが発生しました。");
     expect(surface).not.toHaveTextContent("native app shell is unavailable");
   });
 
@@ -97,7 +97,7 @@ describe("a component that threw while rendering", () => {
     quiet.mockRestore();
 
     expect(reloadPage).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+    fireEvent.click(screen.getByRole("button", { name: "再読み込み" }));
     expect(reloadPage).toHaveBeenCalledTimes(1);
   });
 });

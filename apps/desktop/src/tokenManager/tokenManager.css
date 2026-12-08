@@ -123,7 +123,7 @@
 }
 
 .tk-table[data-view="raw"] {
-  --tm-columns: minmax(0, 1fr) 72px 64px 76px 80px 64px 64px;
+  --tm-columns: minmax(0, 1fr) 72px 64px 104px 104px 64px 64px;
 }
 
 .tk-table[data-view="weighted"] {

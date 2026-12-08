@@ -118,7 +118,7 @@ export const ASKS_AFTER_MS = 600;
 /** What is not on the phone: said, never answered with a default. */
 export function notOnThePhone(what: string): Error {
   return new Error(
-    `${what} is not available on the phone; use DevHub on the desktop.`,
+    `${what}はスマートフォンでは使えません。デスクトップの DevHub を使ってください。`,
   );
 }
 
@@ -150,7 +150,8 @@ export function httpTransport(
       };
       if (!response.ok) {
         const message =
-          body.error ?? `${name} failed (${String(response.status)}).`;
+          body.error ??
+          `${name} が失敗しました（${String(response.status)}）。`;
         if (response.status === 401) onSignedOut(message);
         throw new WebCallError(response.status, message);
       }
@@ -273,11 +274,11 @@ export function createWebBridge(options: {
   ): Promise<void> => {
     const label = fileLabel(path, range);
     const go = await ui.confirmOnDesktop({
-      title: "Open in the Editor on the desktop",
+      title: "デスクトップのエディタで開く",
       detail: label,
     });
     if (!go) return;
-    await onDesktop(`${label} is open in the Editor on the desktop.`, open());
+    await onDesktop(`${label} をデスクトップのエディタで開きました。`, open());
   };
   const listen =
     <T>(channel: string) =>
@@ -447,7 +448,7 @@ export function createWebBridge(options: {
     // The Agent goes on in a terminal, which is the desktop's.
     continueInTerminal: (agentId) =>
       onDesktop(
-        "The Agent goes on in a terminal in DevHub on the desktop.",
+        "エージェントはデスクトップの DevHub のターミナルで続行します。",
         call("conversation.continueInTerminal", agentId),
       ),
     continueInGui: (agentId) => call("conversation.continueInGui", agentId),
@@ -483,16 +484,16 @@ export function createWebBridge(options: {
     status: () =>
       Promise.resolve({
         available: false,
-        reason: "Dictation is not available on the phone.",
+        reason: "スマートフォンでは音声入力は使えません。",
       }),
     onStatus: () => () => undefined,
-    setUp: () => Promise.reject(notOnThePhone("Dictation")),
-    requestMicrophone: () => Promise.reject(notOnThePhone("Dictation")),
-    warm: () => Promise.reject(notOnThePhone("Dictation")),
-    begin: () => Promise.reject(notOnThePhone("Dictation")),
+    setUp: () => Promise.reject(notOnThePhone("音声入力")),
+    requestMicrophone: () => Promise.reject(notOnThePhone("音声入力")),
+    warm: () => Promise.reject(notOnThePhone("音声入力")),
+    begin: () => Promise.reject(notOnThePhone("音声入力")),
     audio: () => undefined,
-    end: () => Promise.reject(notOnThePhone("Dictation")),
-    cancel: () => Promise.reject(notOnThePhone("Dictation")),
+    end: () => Promise.reject(notOnThePhone("音声入力")),
+    cancel: () => Promise.reject(notOnThePhone("音声入力")),
     onUpdate: () => () => undefined,
   };
 
@@ -536,7 +537,9 @@ export function createWebBridge(options: {
       if (selected !== undefined) return selected;
       const outcome = await call<AppOutcome>("dispatch", intent);
       if (intent.type === "open_workspace_picker")
-        ui.onDesktop("The Workspace picker is open in DevHub on the desktop.");
+        ui.onDesktop(
+          "デスクトップの DevHub でワークスペースピッカーを開きました。",
+        );
       return { ...outcome, snapshot: mine(outcome.snapshot) };
     },
 
@@ -583,10 +586,10 @@ export function createWebBridge(options: {
     web,
     // An Agent's terminal is not drawn on the phone (`docs/web-ui.md`).
     terminal: {
-      attach: () => Promise.reject(notOnThePhone("A terminal")),
-      control: () => Promise.reject(notOnThePhone("A terminal")),
-      detach: () => Promise.reject(notOnThePhone("A terminal")),
-      restart: () => Promise.reject(notOnThePhone("Restarting terminals")),
+      attach: () => Promise.reject(notOnThePhone("ターミナル")),
+      control: () => Promise.reject(notOnThePhone("ターミナル")),
+      detach: () => Promise.reject(notOnThePhone("ターミナル")),
+      restart: () => Promise.reject(notOnThePhone("ターミナルの再起動")),
       onRevived: never,
     },
 
@@ -636,24 +639,24 @@ export function createWebBridge(options: {
     showContextMenu: (request) => ui.menu(request),
     // The floating Sidebar's pointer is the window's; the phone's Sidebar
     // does not float.
-    sidebarPointer: () => Promise.reject(notOnThePhone("The pointer")),
+    sidebarPointer: () => Promise.reject(notOnThePhone("ポインター操作")),
 
     // Sheets and dialogs are the window's: shown on the desktop.
     openModal: (request) =>
       onDesktop(
-        "That is open in DevHub on the desktop.",
+        "デスクトップの DevHub で開きました。",
         call<string>("openModal", request),
       ),
     // A worktree with work in it is asked about on the desktop.
     closeWorkspace: (workspaceId) =>
       onDesktop(
-        "Closing the Workspace in DevHub on the desktop: if it has work to lose, DevHub asks there.",
+        "デスクトップの DevHub でワークスペースを閉じます: 失われる作業があれば、そちらで確認します。",
         call("closeWorkspace", workspaceId),
       ),
     continueAgent: (agentId) => call("continueAgent", agentId),
     attachContainer: (workspaceId) =>
       onDesktop(
-        "The container is chosen in DevHub on the desktop.",
+        "コンテナはデスクトップの DevHub で選びます。",
         call("attachContainer", workspaceId),
       ),
     restartOrchestrator: (clean) => call("restartOrchestrator", clean),
@@ -664,9 +667,11 @@ export function createWebBridge(options: {
     // The person's own words are asked about, in a dialog on the desktop.
     dropOrchestratorFork: (key) =>
       mayAskOnDesktop(
-        "DevHub asks on the desktop before dropping your words.",
+        "入力内容を破棄する前に、デスクトップで確認します。",
         call("dropOrchestratorFork", key),
       ),
+    moveOrchestratorTask: (task, anchor, before) =>
+      call("moveOrchestratorTask", task, anchor, before),
     setOrchestratorTaskPinned: (task, pinned) =>
       call("setOrchestratorTaskPinned", task, pinned),
     runTaskCommand: (task, repository, id) =>
@@ -682,12 +687,12 @@ export function createWebBridge(options: {
     devhubSessionAgent: (session) => call("devhubSessionAgent", session),
     saveSlidesPdf: (request) =>
       onDesktop(
-        "The slides are saved from DevHub on the desktop.",
+        "スライドはデスクトップの DevHub から保存します。",
         call<string | undefined>("saveSlidesPdf", request),
       ),
     saveSlideImages: (request) =>
       onDesktop(
-        "The slides are saved from DevHub on the desktop.",
+        "スライドはデスクトップの DevHub から保存します。",
         call<readonly string[]>("saveSlideImages", request),
       ),
     resolveEscalationPaths: (cwd, paths) =>

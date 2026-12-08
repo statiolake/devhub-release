@@ -161,42 +161,38 @@ type Update = (next: SettingsConfig) => void;
  * rule is never described one way while you type and another way afterwards.
  */
 const CHORD_KEY_RULE =
-  "Modifiers and the character the key produces: `N`, `{`, `Cmd+j`. `Shift+n` is accepted and stored as `N`.";
+  "修飾キーと、そのキーが入力する文字: `N`、`{`、`Cmd+j`。`Shift+n` も受け付け、`N` として保存する。";
 
 /** What each keyboard problem means, for the list that shows them. */
 const KEYBINDING_PROBLEMS: Readonly<Record<string, string>> = {
   invalid_key: CHORD_KEY_RULE,
-  unknown_command: "That is not a command DevHub has.",
-  duplicate_key: "Two spellings of one key. A key can only do one thing.",
+  unknown_command: "DevHub にないコマンドです。",
+  duplicate_key:
+    "同じキーが 2 通りに書かれています。1 つのキーに割り当てられるのは 1 つだけです。",
 };
 
 // ----------------------------------------------------------------- general
 
 const PURPOSE_LABELS: Readonly<Record<Purpose, string>> = {
-  quick_text: "Quick text profiles",
-  gate_checker: "Gate checker profiles",
-  chore: "Chore profiles",
-  research: "Research profiles",
-  solver: "Solver profiles",
-  review_light: "Light review profiles",
-  review_deep: "Deep review profiles",
+  quick_text: "quick_text のプロファイル",
+  gate_checker: "gate_checker のプロファイル",
+  chore: "chore のプロファイル",
+  research: "research のプロファイル",
+  solver: "solver のプロファイル",
+  review_light: "review_light のプロファイル",
+  review_deep: "review_deep のプロファイル",
 };
 
 const PURPOSE_HELP: Readonly<Record<Purpose, string>> = {
-  quick_text:
-    "One-shot text steps with no tools: DevHub picks the open escalations a worded answer touches with it, and summarises your decisions for the decision log; also text-only agents (--purpose quick_text). Empty: the step is skipped; such an agent falls back to chore, then solver.",
+  quick_text: "ツールを使わない短いテキスト処理。空: 省略する。",
   gate_checker:
-    "A lightweight model that only checks whether each gate's condition is met (a delivery of gate.check events): a short fresh session, not a fork, any kind of profile. Whether a gate is still right is the plan review's. Empty: chore, then solver, then the orchestrator's own profile.",
-  chore:
-    "Agents on simple, mechanical chores (--purpose chore). Empty: solver.",
-  research:
-    "Agents that investigate and report without changing code (--purpose research). Empty: solver.",
+    "ゲートの条件の確認だけをする。空: chore → solver → Orchestrator 自身。",
+  chore: "単純で機械的な作業。空: solver。",
+  research: "コードを変えない調査。空: solver。",
   solver:
-    "Agents that implement (--purpose solver), and an agent started without --purpose or --profile. The end of every agent's fallback. Empty: the orchestrator's own model.",
-  review_light:
-    "Agents that review a change for plain mistakes (--purpose review_light). Empty: review_deep, then solver.",
-  review_deep:
-    "Agents that review at the level of analysis and design (--purpose review_deep). Empty: solver.",
+    "実装と、--purpose なしで起動したエージェント。空: Orchestrator 自身のモデル。",
+  review_light: "単純なミスのレビュー。空: review_deep → solver。",
+  review_deep: "分析と設計のレビュー。空: solver。",
 };
 
 export function GeneralSection({
@@ -226,11 +222,11 @@ export function GeneralSection({
   readonly runtime: SettingsRuntimeWire;
 }) {
   return (
-    <Form reset={<ResetLink what="general settings" onReset={onReset} />}>
-      <Group heading="Environment" note={runtime.loginEnvironment}>
+    <Form reset={<ResetLink what="一般設定" onReset={onReset} />}>
+      <Group heading="環境" note={runtime.loginEnvironment}>
         <SwitchRow
-          label="Login shell"
-          help="Use your login shell's environment for everything DevHub runs — terminals and agents. Takes effect the next time DevHub starts."
+          label="ログインシェル"
+          help="ターミナルとエージェントの環境。次回の起動時に反映。"
           checked={config.general.importLoginEnvironment}
           onChange={(importLoginEnvironment) => {
             update({
@@ -241,38 +237,28 @@ export function GeneralSection({
         />
       </Group>
 
-      <Group
-        heading="Notifications"
-        note="When an Agent of yours finishes its turn or is waiting for you, or an escalation reaches you, DevHub notifies you unless you are already looking at it. The orchestrator's own agents are not notified turn by turn: their escalations are. Clicking the notification opens the Agent or the escalation."
-      >
+      <Group heading="通知">
         <SwitchRow
-          label="Agent notifications"
-          help="Show a notification when an Agent of yours goes idle or is waiting for permission or input, and for each escalation."
+          label="エージェントの通知"
           checked={config.general.notifyOnIdle}
           onChange={(notifyOnIdle) => {
             update({ ...config, general: { ...config.general, notifyOnIdle } });
           }}
         />
         <SwitchRow
-          label="Play a sound"
-          help="Play the system notification sound with it."
+          label="サウンドを鳴らす"
           checked={config.general.notifySound}
           onChange={(notifySound) => {
             update({ ...config, general: { ...config.general, notifySound } });
           }}
         />
-        <Row
-          label="Notice timeout"
-          help={displayKeys(
-            "A notice from DevHub itself hides into Notifications (Cmd+Q M) after this long, unless the pointer or keyboard is on it. 0 keeps it until it is dismissed or over. Default 8.",
-          )}
-        >
+        <Row label="お知らせの表示時間" help="0 なら閉じるまで表示する。">
           <NumberField
-            label="Notice timeout"
+            label="お知らせの表示時間"
             value={config.general.noticeSeconds}
             min={0}
             max={3_600}
-            unit="s"
+            unit="秒"
             onCommit={(noticeSeconds) => {
               update({
                 ...config,
@@ -289,20 +275,14 @@ export function GeneralSection({
 
       {web ? <PhoneGroup client={web} /> : null}
 
-      <Group
-        heading="Terminals"
-        note="A Workspace's row shows the working mark while a command in one of its terminals is printing, and the unread mark when it finishes or goes quiet while you are looking elsewhere."
-      >
-        <Row
-          label="Quiet after"
-          help="A command that prints nothing for this long counts as finished. 0 counts a command as working until it exits. Default 5."
-        >
+      <Group heading="ターミナル">
+        <Row label="静止とみなす時間" help="0 なら終了するまで処理中とみなす。">
           <NumberField
-            label="Quiet after"
+            label="静止とみなす時間"
             value={config.general.terminalIdleSeconds}
             min={0}
             max={86_400}
-            unit="s"
+            unit="秒"
             onCommit={(terminalIdleSeconds) => {
               update({
                 ...config,
@@ -313,22 +293,19 @@ export function GeneralSection({
         </Row>
       </Group>
 
-      <Group
-        heading="Appearance"
-        note="DevHub wears the colour theme named here — its window, its terminals and its Editor. Mode decides which half of a light/dark pair applies; Light and Dark tell the system DevHub is in that appearance."
-      >
+      <Group heading="外観">
         <Row
-          label="Theme"
-          help="A built-in theme's name (Preview lists them all), or one of your own as a [themes.<name>] table in settings.toml. light:<name>,dark:<name> wears one for each appearance. A name DevHub cannot find falls back to DevHub's own, and DevHub says so."
+          label="テーマ"
+          help="light:<name>,dark:<name> で外観ごとに指定できる。"
         >
           <TextField
-            label="Colour theme"
+            label="カラーテーマ"
             value={config.appearance.theme}
             placeholder="light:DevHub Light,dark:DevHub Dark"
             validate={(next) => {
               const parsed = parseThemeSelection(next);
               return "problem" in parsed
-                ? `Name a theme, or light:<name>,dark:<name>: ${parsed.problem}.`
+                ? `テーマ名または light:<name>,dark:<name> を指定してください: ${parsed.problem}。`
                 : undefined;
             }}
             onCommit={(theme) => {
@@ -340,14 +317,14 @@ export function GeneralSection({
           />
         </Row>
         {themes ? <ThemePreviewRow client={themes} /> : null}
-        <Row label="Mode" help="Auto follows the system appearance.">
+        <Row label="モード">
           <Popup
-            label="Appearance mode"
+            label="外観モード"
             value={config.appearance.mode}
             options={[
-              ["auto", "Auto"],
-              ["light", "Light"],
-              ["dark", "Dark"],
+              ["auto", "自動"],
+              ["light", "ライト"],
+              ["dark", "ダーク"],
             ]}
             onChange={(mode) => {
               update({
@@ -357,16 +334,13 @@ export function GeneralSection({
             }}
           />
         </Row>
-        <Row
-          label="Title bar"
-          help="Shown gives the window a title bar in the sidebar's own colour, carrying the window's name and the sidebar control, and lets the collapsed sidebar be as narrow as its icons; Hidden has no bar and puts the traffic lights on the sidebar instead. The window is built either way at launch, so this takes effect the next time DevHub starts."
-        >
+        <Row label="タイトルバー" help="次回の起動時に反映。">
           <Popup
-            label="Title bar"
+            label="タイトルバー"
             value={config.appearance.titleBar}
             options={[
-              ["shown", "Shown"],
-              ["hidden", "Hidden"],
+              ["shown", "表示"],
+              ["hidden", "非表示"],
             ]}
             onChange={(titleBar) => {
               update({
@@ -378,15 +352,13 @@ export function GeneralSection({
         </Row>
       </Group>
 
-      <Group heading="Agents">
+      <Group heading="エージェント">
         <Row
-          label="Show agents as"
-          help={displayKeys(
-            "How a new agent is shown when its profile does not say. Only Claude and Codex have a GUI; other agents open in a terminal either way. Command-Return in New Agent opens one the other way.",
-          )}
+          label="エージェントの表示方法"
+          help="GUI は Claude と Codex のみ。"
         >
           <Popup
-            label="Default agent presentation"
+            label="エージェントのデフォルトの表示方法"
             value={config.agents.defaultPresentation}
             options={[
               ["tui", PRESENTATION_NAMES.tui],
@@ -414,8 +386,8 @@ export function GeneralSection({
           />
         ))}
         <SwitchRow
-          label="Resume after a limit"
-          help="When a usage limit stops a GUI agent, send it the message below once the limit resets. The conversation says when, and Cancel there stops it."
+          label="上限後に再開"
+          help="上限がリセットされたら下のメッセージを送る。"
           checked={config.agents.resumeAfterLimit}
           onChange={(resumeAfterLimit) => {
             update({
@@ -426,7 +398,7 @@ export function GeneralSection({
         />
         <SwitchRow
           label="Auto-compact"
-          help="When a GUI Claude agent sits idle and its prompt cache is about to expire, send /compact shortly before, so your next message re-caches a short summary instead of the whole conversation. The compaction itself uses tokens, and conversations under the minimum size below are left alone. On by default."
+          help="待機中の Claude エージェントの Prompt cache が切れる前に /compact を送る。"
           checked={config.agents.autoCompactBeforeCacheExpiry}
           onChange={(autoCompactBeforeCacheExpiry) => {
             update({
@@ -435,16 +407,13 @@ export function GeneralSection({
             });
           }}
         />
-        <Row
-          label="Minimum context"
-          help="Conversations with less context than this are not compacted, since re-caching them is cheap. Default 100,000."
-        >
+        <Row label="最小 Context" help="これ未満の会話には送らない。">
           <NumberField
-            label="Minimum context"
+            label="最小 Context"
             value={config.agents.autoCompactMinTokens}
             min={0}
             max={Number.MAX_SAFE_INTEGER}
-            unit="tokens"
+            unit="トークン"
             disabled={!config.agents.autoCompactBeforeCacheExpiry}
             onCommit={(autoCompactMinTokens) => {
               update({
@@ -454,16 +423,13 @@ export function GeneralSection({
             }}
           />
         </Row>
-        <Row
-          label="Lead time"
-          help="How long before the prompt cache expires the compaction is sent. Must be above zero. Default 60."
-        >
+        <Row label="前倒し時間" help="Prompt cache が切れる何秒前に送るか。">
           <NumberField
-            label="Lead time"
+            label="前倒し時間"
             value={config.agents.autoCompactLeadSeconds}
             min={1}
             max={Number.MAX_SAFE_INTEGER}
-            unit="s"
+            unit="秒"
             disabled={!config.agents.autoCompactBeforeCacheExpiry}
             onCommit={(autoCompactLeadSeconds) => {
               update({
@@ -474,15 +440,15 @@ export function GeneralSection({
           />
         </Row>
         <Row
-          label="Stop idle CLI after"
-          help="When a GUI agent has sat this long with nothing going on, its CLI and everything it started are stopped to free their memory. The conversation stays, and your next message starts the CLI again on the same session. An agent waiting on your answer or running something in the background is left running. 0 never stops it. Default 3,600 (an hour)."
+          label="待機中の CLI を停止するまでの時間"
+          help="会話は残り、次のメッセージで再開する。0 なら停止しない。"
         >
           <NumberField
-            label="Stop idle CLI after"
+            label="待機中の CLI を停止するまでの時間"
             value={config.agents.sleepIdleAfterSeconds}
             min={0}
             max={Number.MAX_SAFE_INTEGER}
-            unit="s"
+            unit="秒"
             onCommit={(sleepIdleAfterSeconds) => {
               update({
                 ...config,
@@ -491,12 +457,9 @@ export function GeneralSection({
             }}
           />
         </Row>
-        <Row
-          label="Resume message"
-          help="What is sent for you, shown in the conversation as your message sent automatically."
-        >
+        <Row label="再開メッセージ">
           <TextField
-            label="Message sent after a usage limit resets"
+            label="使用量の上限リセット後に送るメッセージ"
             value={config.agents.resumeAfterLimitMessage}
             validate={(next) =>
               resumeMessageProblem(next) ? RESUME_MESSAGE_RULE : undefined
@@ -511,17 +474,14 @@ export function GeneralSection({
         </Row>
       </Group>
 
-      <Group
-        heading="Claude billing: subscription, then the API key"
-        note="A Claude Agent runs on your plan's subscription first. When the 5-hour or weekly window is full, DevHub can move it, between turns, onto its Agent SDK backend with a Console API key (billed as Agent SDK usage, which the Max plan's monthly API credits cover), and back onto the subscription, on the same session, once the window resets. The conversation stays the same; the Agent carries an API tag meanwhile. The key is never kept here: put it in DevHub's secret store with devhub --tell secrets set <name> and name it here."
-      >
+      <Group heading="Claude の課金: サブスクリプション、次に API キー">
         <SwitchRow
-          label="Use the API key when the subscription is out"
+          label="サブスクリプションが上限のとき API キーを使う"
           help={
             config.claude.api_key_secret === undefined &&
             config.claude.api_key_env === undefined
-              ? "Name a secret or variable below first: without one, nothing switches."
-              : "Agents on this Mac only: one on an SSH host stays on the subscription."
+              ? "下でキーを指定しないと切り替わらない。"
+              : "SSH ホスト上のエージェントは切り替えない。"
           }
           checked={config.claude.api_switch}
           onChange={(api_switch) => {
@@ -529,16 +489,16 @@ export function GeneralSection({
           }}
         />
         <Row
-          label="At the 5-hour limit"
-          help="Ask: an Agent stopped at the 5-hour limit carries 「API で続ける」 and 「待つ」, one answer for every Agent stopped at it; unanswered, it waits for the reset and resumes on the subscription. Automatically: switch at once. Never: always wait."
+          label="5 時間の上限に達したとき"
+          help="確認する: 止まったエージェントに「API で続ける」と「待つ」を出す。答えなければリセットを待つ。"
         >
           <Popup
-            label="At the 5-hour limit"
+            label="5 時間の上限に達したとき"
             value={config.claude.api_switch_five_hour}
             options={[
-              ["ask", "Ask"],
-              ["auto", "Switch automatically"],
-              ["never", "Never: wait for the reset"],
+              ["ask", "確認する"],
+              ["auto", "自動で切り替える"],
+              ["never", "切り替えない: リセットを待つ"],
             ]}
             onChange={(api_switch_five_hour) => {
               update({
@@ -548,18 +508,15 @@ export function GeneralSection({
             }}
           />
         </Row>
-        <Row
-          label="Weekly switch point"
-          help="The weekly window's percentage at which an Agent moves to the API key, to keep the rest of the week for your own work. The 5-hour window moves it only when exhausted. 100: only when the week is exhausted."
-        >
+        <Row label="週間の切り替え点" help="5 時間枠は使い切ったときだけ移す。">
           <TextField
-            label="Weekly switch point (percent)"
+            label="週間の切り替え点（パーセント）"
             value={String(config.claude.api_switch_weekly_percent)}
             validate={(next) => {
               const value = Number(next);
               return Number.isInteger(value) && value >= 1 && value <= 100
                 ? undefined
-                : "A whole number from 1 to 100.";
+                : "1 から 100 までの整数。";
             }}
             onCommit={(next) => {
               update({
@@ -573,8 +530,8 @@ export function GeneralSection({
           />
         </Row>
         <SwitchRow
-          label="API credits before extra usage"
-          help="While DevHub's tracked API spend is below the monthly limit, use the API key before the plan's extra usage, which costs money. Off: extra usage first, the API key once it is gone."
+          label="Extra usage より先に API クレジットを使う"
+          help="オフ: Extra usage を使い切ってから API キーを使う。"
           checked={config.claude.api_before_extra_usage}
           onChange={(api_before_extra_usage) => {
             update({
@@ -587,14 +544,10 @@ export function GeneralSection({
           [
             [
               "api_key_secret",
-              "API key: secret name",
-              'printf %s "$KEY" | devhub --tell secrets set <name> — the name, not the key.',
+              "API キー: シークレット名",
+              'キーではなく名前: printf %s "$KEY" | devhub --tell secrets set <name>',
             ],
-            [
-              "api_key_env",
-              "API key: variable",
-              "Used when no secret is named. Not ANTHROPIC_API_KEY itself.",
-            ],
+            ["api_key_env", "API キー: 変数", "ANTHROPIC_API_KEY 自体は不可。"],
           ] as const
         ).map(([key, label, help]) => (
           <Row
@@ -619,21 +572,21 @@ export function GeneralSection({
           </Row>
         ))}
         <Row
-          label="Monthly API limit"
+          label="月間の API 上限"
           help={
             config.claude.api_monthly_limit_usd > 0
-              ? "In USD, a hard limit on DevHub's own tracked API spend this month (only DevHub's use of the key; use elsewhere is not counted). The API key is used only while it is below; at the limit Agents go back to the subscription when idle."
-              : "In USD, a hard limit. Off (monthly limit $0): DevHub never runs Claude on the API, even with the API switch on and a key registered."
+              ? "米ドル。DevHub での使用分だけを数える。"
+              : "米ドル。0 なら API で動かさない。"
           }
         >
           <TextField
-            label="Monthly API limit"
+            label="月間の API 上限"
             value={String(config.claude.api_monthly_limit_usd)}
             validate={(next) =>
               next.trim() === "" ||
               (Number.isFinite(Number(next)) && Number(next) >= 0)
                 ? undefined
-                : "A number of 0 or more (0: never use the API)."
+                : "0 以上の数（0: API を使わない）。"
             }
             onCommit={(next) => {
               update({
@@ -648,16 +601,13 @@ export function GeneralSection({
         </Row>
       </Group>
 
-      <Group
-        heading="Scratch"
-        note="Scratch is today's folder: an ordinary workspace, made when it is first needed. At midnight Scratch moves to the new day's folder and yesterday's stays in the sidebar under its own name."
-      >
+      <Group heading="Scratch">
         <Row
-          label="Daily folder"
-          help="A path with the date tokens a dated workspace source takes: YYYY, MM, DD (or MMDD), and [text] for text used as written."
+          label="日ごとのフォルダ"
+          help="YYYY、MM、DD（MMDD）が日付になる。[text] はそのまま。"
         >
           <TextField
-            label="Scratch daily folder"
+            label="Scratch の日ごとのフォルダ"
             value={config.scratch.daily}
             placeholder="~/junk/YYYYMMDD"
             mono
@@ -671,18 +621,12 @@ export function GeneralSection({
         </Row>
       </Group>
 
-      <Group
-        heading="Projects"
-        note="Where New Project starts, and the first folder Clone offers. Left empty, it is the first folder source's path (or ~), and Clone offers the folders your sources' projects are in."
-      >
-        <Row
-          label="Folder"
-          help="An absolute path, or one starting with ~/. Used as written."
-        >
+      <Group heading="プロジェクト">
+        <Row label="フォルダ" help="絶対パス、または ~/ で始まるパス。">
           <TextField
-            label="Projects folder"
+            label="プロジェクトのフォルダ"
             value={config.projects.directory ?? ""}
-            placeholder="From the first folder source"
+            placeholder="最初のフォルダソースから"
             mono
             validate={projectDirectoryProblem}
             onCommit={(next) => {
@@ -695,16 +639,13 @@ export function GeneralSection({
         </Row>
       </Group>
 
-      <Group
-        heading="Orchestrator"
-        note="The Orchestrator row, above Scratch, holds one agent that coordinates the others with devhub --tell and raises escalations for you to answer. DevHub gives it the board and the events; what it does is up to the skills and instructions in its folder."
-      >
+      <Group heading="Orchestrator">
         <Row
-          label="Folder"
-          help="Where the orchestrator agent runs, so the skills and instructions in that folder (.claude/skills, CLAUDE.md, AGENTS.md) are its own. An absolute path, or one starting with ~/. Left empty, it is ~/orchestrator, which Start makes if it is missing."
+          label="フォルダ"
+          help="このフォルダのスキルと指示（CLAUDE.md など）で動く。空: ~/orchestrator。"
         >
           <TextField
-            label="Orchestrator folder"
+            label="Orchestrator のフォルダ"
             value={
               config.orchestrator.root === DEFAULT_ORCHESTRATOR_ROOT
                 ? ""
@@ -728,12 +669,9 @@ export function GeneralSection({
             }}
           />
         </Row>
-        <Row
-          label="Model"
-          help="The model of the orchestrator's own session (the main leader, the reviewer). It always runs Claude Code. Left empty, the Claude model under Agents. Leader turns run on it too when no standard purpose is set. Its environment is [orchestrator.env], edited in the TOML."
-        >
+        <Row label="モデル" help="空: エージェントの Claude のモデル。">
           <TextField
-            label="Orchestrator model"
+            label="Orchestrator のモデル"
             value={config.orchestrator.model ?? ""}
             placeholder={config.agents.claude.model}
             mono
@@ -748,15 +686,12 @@ export function GeneralSection({
             }}
           />
         </Row>
-        <Row
-          label="Effort"
-          help="The --effort of the orchestrator's own session. Left as Agents', the Claude effort under Agents."
-        >
+        <Row label="Effort">
           <Popup
-            label="Orchestrator effort"
+            label="Orchestrator の Effort"
             value={config.orchestrator.effort ?? ""}
             options={[
-              ["", `Agents' (${config.agents.claude.effort})`],
+              ["", `エージェントと同じ（${config.agents.claude.effort}）`],
               ...CLAUDE_EFFORTS.map((one) => [one, one] as const),
             ]}
             onChange={(next) => {
@@ -774,19 +709,19 @@ export function GeneralSection({
           <Row
             key={purpose}
             label={PURPOSE_LABELS[purpose]}
-            help={`${PURPOSE_HELP[purpose]} Profile ids by priority: subscriptions are tried first, then paid routes; the first usable one (not at its usage limit, installed) starts each new session.`}
+            help={PURPOSE_HELP[purpose]}
           >
             <TokenList
-              label={`Orchestrator ${purpose} profile`}
-              addLabel="Add Profile"
+              label={`Orchestrator の ${purpose} プロファイル`}
+              addLabel="プロファイルを追加"
               values={config.orchestrator.purposes[purpose] ?? []}
-              placeholder="profile id"
+              placeholder="プロファイル ID"
               validate={(next) => {
                 const named = config.agentProfiles.find(
                   (one) => one.id === next.trim(),
                 );
                 if (named === undefined)
-                  return `No agent profile called ${next.trim()}.`;
+                  return `${next.trim()} という名前のエージェントプロファイルはありません。`;
                 return undefined;
               }}
               onChange={(next) => {
@@ -805,11 +740,11 @@ export function GeneralSection({
           </Row>
         ))}
         <Row
-          label="Event message"
-          help="Sent to the orchestrator with each batch of events (an item or agent that needs action, a wait that may be ready, …), one line per subject. {EVENT} is replaced by the lines, {EVENT_JSON} by the same as JSON, e.g. /make-progress {EVENT}. The person's answers are not wrapped in it: they go as they were typed."
+          label="イベントメッセージ"
+          help="{EVENT} はイベントの行に、{EVENT_JSON} はその JSON に置き換わる。"
         >
           <TextField
-            label="Orchestrator event message"
+            label="Orchestrator のイベントメッセージ"
             value={config.orchestrator.eventPrompt}
             placeholder={DEFAULT_EVENT_PROMPT}
             validate={(next) =>
@@ -823,13 +758,10 @@ export function GeneralSection({
             }}
           />
         </Row>
-        <Row
-          label="Member guide"
-          help="Your policy, in your own words, for which purpose or profile the leader gives each member (the purposes' profile lists above are the recommended ones per purpose). It goes into the leader's charter. Empty: a short built-in default (pick the purpose that fits the work)."
-        >
+        <Row label="メンバーの指針" help="リーダーの憲章に入る。">
           <WideRow>
             <TextArea
-              label="Orchestrator member guide"
+              label="Orchestrator のメンバーの指針"
               rows={5}
               value={config.orchestrator.workerGuide ?? ""}
               placeholder="実装は通常は Sonnet、重ければ Opus。レビュー系は Codex が得意。調査は…"
@@ -846,13 +778,13 @@ export function GeneralSection({
           </WideRow>
         </Row>
         <Row
-          label="Start message"
-          help="Sent when the orchestrator starts. Left empty, it is the event message with the init event."
+          label="開始メッセージ"
+          help="空: init イベントのイベントメッセージ。"
         >
           <TextField
-            label="Orchestrator start message"
+            label="Orchestrator の開始メッセージ"
             value={config.orchestrator.initPrompt ?? ""}
-            placeholder="The event message, for init"
+            placeholder="init 用のイベントメッセージ"
             validate={(next) =>
               next !== "" && promptProblem(next)
                 ? ORCHESTRATOR_PROMPT_RULE
@@ -869,12 +801,9 @@ export function GeneralSection({
             }}
           />
         </Row>
-        <Row
-          label="Events"
-          help="Which events reach the orchestrator, by type, comma-separated: gate.check, person.*, timer.*, … ; !type takes one back out. Left empty, all of them."
-        >
+        <Row label="イベント" help="カンマ区切り。!type で除外。空: すべて。">
           <TextField
-            label="Orchestrator events"
+            label="Orchestrator のイベント"
             value={
               sameList(config.orchestrator.events, DEFAULT_ORCHESTRATOR_EVENTS)
                 ? ""
@@ -903,11 +832,11 @@ export function GeneralSection({
           />
         </Row>
         <Row
-          label="Permissions"
-          help="The devhub --tell operations the orchestrator may run without asking you each time, comma-separated (agent stop, escalation screen, task, …). DevHub says this permission in your place, first in every orchestrator session it starts (so Claude's auto mode does not refuse the charter's own work). They are not Claude permission rules: auto mode still judges each call. Irreversible ones (delete, force, push, merge, release, deploy, publish) are never granted. Left empty, the defaults."
+          label="許可"
+          help="カンマ区切り。取り返しのつかない操作（push、merge など）は許可しない。"
         >
           <TextField
-            label="Orchestrator permissions"
+            label="Orchestrator の許可"
             value={
               sameList(
                 config.orchestrator.permissions,
@@ -939,11 +868,11 @@ export function GeneralSection({
           />
         </Row>
         <Row
-          label="Saving threshold"
-          help="At or over this percent of a plan window (Claude's 5-hour or weekly), an Orchestrator in full switches to saving by itself. Saving is full with lower concurrency: at most 2 leader turns and 2 running tasks at once, and nothing else differs. It goes back to full when the window resets — unless you chose saving yourself. Off is never left by itself."
+          label="節約のしきい値"
+          help="プランの枠がこれ以上になると Full から Saving に切り替わり、リセットで戻る。"
         >
           <TextField
-            label="Orchestrator saving threshold"
+            label="Orchestrator の節約のしきい値"
             value={
               config.orchestrator.savingThreshold === DEFAULT_SAVING_THRESHOLD
                 ? ""
@@ -971,11 +900,11 @@ export function GeneralSection({
           />
         </Row>
         <Row
-          label="Running tasks"
-          help="The most tasks the orchestrator runs at once in full (a task with an agent on it, at work or stopped). The tasks it can work on now wait in its run queue, in descending task priority (task priority), and the head starts when a slot frees. Saving and off run at most 2. A task waiting for your answer takes no slot. What you start yourself always runs, and counts."
+          label="実行中のタスク"
+          help="Full での上限。Saving と Off では 2。"
         >
           <TextField
-            label="Orchestrator running tasks"
+            label="Orchestrator の実行中のタスク"
             value={
               config.orchestrator.maxRunning === DEFAULT_MAX_RUNNING
                 ? ""
@@ -1003,8 +932,8 @@ export function GeneralSection({
           />
         </Row>
         <SwitchRow
-          label="Nightly auto off"
-          help="At every hour on the hour in the night window (local time), the orchestrator goes off by itself if it is on — the same off as choosing it: deliveries are held and timers dropped. Turned back on, it stays on until the next hour. It never turns anything on: the morning is yours. A guard against leaving it running overnight; on by default, 20:00 to 05:00."
+          label="夜間の自動オフ"
+          help="時間帯の毎正時に Off にする。自動で戻すことはない。"
           checked={config.orchestrator.autoOff.enabled}
           onChange={(enabled) => {
             update({
@@ -1017,14 +946,11 @@ export function GeneralSection({
           }}
         />
         {config.orchestrator.autoOff.enabled ? (
-          <Row
-            label="Night window"
-            help="From and until, like 20:00 and 05:00; the window may wrap midnight, and until is not included (the last switch is 04:00)."
-          >
+          <Row label="夜間の時間帯" help="終了時刻は含まない。">
             {(["from", "until"] as const).map((end) => (
               <TextField
                 key={end}
-                label={`Nightly auto off ${end}`}
+                label={`夜間の自動オフ ${end}`}
                 value={config.orchestrator.autoOff[end]}
                 placeholder={DEFAULT_AUTO_OFF[end]}
                 mono
@@ -1058,8 +984,8 @@ export function GeneralSection({
           </Row>
         ) : null}
         <SwitchRow
-          label="Fork each delivery"
-          help="DevHub forks the orchestrator's conversation for each delivery — an answer, a direct message, a request, an event — and the fork (the leader: the orchestrator's context, charter and kind, on its model) handles it and ends with a short summary, which the orchestrator receives a few at a time. The orchestrator no longer spends a turn on each delivery just to start a fork. Off: every delivery goes to the orchestrator, which forks it itself. Claude orchestrators only; on by default."
+          label="配信ごとにフォーク"
+          help="オフ: すべての配信を Orchestrator 自身に送る。"
           checked={config.orchestrator.forkDeliveries}
           onChange={(forkDeliveries) => {
             update({
@@ -1070,10 +996,10 @@ export function GeneralSection({
         />
         <Row
           label="GitHub Projects"
-          help="The Projects boards whose open Issues and pull requests assigned to you are the orchestrator's population, as OWNER/NUMBER, comma-separated. Optional: with none the population is empty, and the Issues and pull requests the tasks link are read all the same. DevHub only reads them."
+          help="OWNER/NUMBER をカンマ区切り。DevHub は読み込むだけ。"
         >
           <TextField
-            label="Orchestrator GitHub projects"
+            label="Orchestrator の GitHub Projects"
             value={config.orchestrator.githubProjects.join(", ")}
             placeholder="my-org/7"
             mono
@@ -1093,12 +1019,9 @@ export function GeneralSection({
             }}
           />
         </Row>
-        <Row
-          label="GitHub interval"
-          help="How often GitHub is asked for events while an orchestrator runs: one query a round, backing off as the rate limit runs low."
-        >
+        <Row label="GitHub の取得間隔">
           <TextField
-            label="Orchestrator GitHub interval"
+            label="Orchestrator の GitHub の取得間隔"
             value={
               config.orchestrator.githubInterval === DEFAULT_GITHUB_INTERVAL
                 ? ""
@@ -1123,11 +1046,11 @@ export function GeneralSection({
           />
         </Row>
         <Row
-          label="Timers"
-          help="Fixed timers, each sent as timer.elapsed with its name: name=interval, comma-separated (tick=5m, sweep=1h). devhub --tell orchestrator timer changes them for the session."
+          label="タイマー"
+          help="name=interval をカンマ区切り（tick=5m, sweep=1h）。"
         >
           <TextField
-            label="Orchestrator timers"
+            label="Orchestrator のタイマー"
             value={config.orchestrator.timers
               .map((timer) => `${timer.name}=${timer.interval}`)
               .join(", ")}
@@ -1151,14 +1074,14 @@ export function GeneralSection({
         </Row>
       </Group>
 
-      <Group heading="Sidebar">
-        <Row label="Density" help="How much room a workspace row takes.">
+      <Group heading="サイドバー">
+        <Row label="密度">
           <Popup
-            label="Sidebar density"
+            label="サイドバーの密度"
             value={config.appearance.sidebarDensity}
             options={[
-              ["compact", "Compact"],
-              ["comfortable", "Comfortable"],
+              ["compact", "コンパクト"],
+              ["comfortable", "ゆったり"],
             ]}
             onChange={(sidebarDensity) => {
               update({
@@ -1171,12 +1094,12 @@ export function GeneralSection({
       </Group>
 
       <Group
-        heading="Agent panes"
-        note="DevHub's terminals are set in this. The font family is also DevHub's one monospace face: a GUI Agent's code, diffs and command output, and every other fixed-width line in DevHub's own windows, are set in it."
+        heading="エージェントペイン"
+        note="このフォントは DevHub 全体の等幅フォントにもなる。"
       >
-        <Row label="Font">
+        <Row label="フォント">
           <TextField
-            label="Agent pane font family"
+            label="エージェントペインのフォントファミリー"
             value={config.appearance.terminalFontFamily}
             placeholder="ui-monospace"
             mono
@@ -1191,9 +1114,9 @@ export function GeneralSection({
             }}
           />
         </Row>
-        <Row label="Size">
+        <Row label="サイズ">
           <NumberField
-            label="Agent pane font size"
+            label="エージェントペインのフォントサイズ"
             value={config.appearance.terminalFontSize}
             min={9}
             max={24}
@@ -1206,12 +1129,9 @@ export function GeneralSection({
             }}
           />
         </Row>
-        <Row
-          label="Line height"
-          help="Multiplies the row height above the font's own line box, in the panes. The extra space is shared above and below the line."
-        >
+        <Row label="行の高さ" help="フォント本来の行の高さに対する倍率。">
           <NumberField
-            label="Agent pane line height"
+            label="エージェントペインの行の高さ"
             value={config.appearance.terminalLineHeight}
             min={1}
             max={2}
@@ -1225,8 +1145,7 @@ export function GeneralSection({
           />
         </Row>
         <SwitchRow
-          label="Thicken text"
-          help="Draws the panes' text a little bolder, as Ghostty's font-thicken does. The cells stay the same size."
+          label="文字を太くする"
           checked={config.appearance.terminalFontThicken}
           onChange={(terminalFontThicken) => {
             update({
@@ -1235,12 +1154,9 @@ export function GeneralSection({
             });
           }}
         />
-        <Row
-          label="Scroll speed"
-          help="Multiplies wheel and trackpad scrolling in Agent panes, both when the Agent is reading the mouse and in DevHub's own scrollback."
-        >
+        <Row label="スクロール速度">
           <NumberField
-            label="Agent pane scroll speed"
+            label="エージェントペインのスクロール速度"
             value={config.appearance.terminalScrollSensitivity}
             min={0.1}
             max={20}
@@ -1253,9 +1169,9 @@ export function GeneralSection({
             }}
           />
         </Row>
-        <Row label="Inset" help="Space between the text and the pane's edge.">
+        <Row label="余白">
           <NumberField
-            label="Agent pane margin"
+            label="エージェントペインの余白"
             value={config.appearance.terminalMargin}
             min={0}
             max={64}
@@ -1342,7 +1258,7 @@ export function WorkspacesSection({
 
   return (
     <Collection
-      label="Workspace sources"
+      label="ワークスペースのソース"
       entries={sources.map((item) => ({
         key: item.id,
         title: item.id,
@@ -1351,7 +1267,7 @@ export function WorkspacesSection({
       }))}
       selected={selected}
       onSelect={setWanted}
-      addLabel="Add Source"
+      addLabel="ソースを追加"
       onAdd={() => {
         setWanted(sources.length);
         update({
@@ -1368,7 +1284,7 @@ export function WorkspacesSection({
           ],
         });
       }}
-      removeLabel="Remove Source"
+      removeLabel="ソースを削除"
       onRemove={() => {
         update({
           ...config,
@@ -1377,24 +1293,23 @@ export function WorkspacesSection({
           ),
         });
       }}
-      reset={<ResetLink what="workspace sources" onReset={onReset} />}
+      reset={<ResetLink what="ワークスペースのソース" onReset={onReset} />}
       empty={{
-        title: "No workspace sources",
-        message:
-          "A source is where the workspace picker looks. A folder source walks a folder; a command source runs a program that prints one path per line.",
+        title: "ワークスペースのソースがありません",
+        message: "ワークスペースピッカーが探す場所を追加する。",
       }}
     >
       {source ? (
         <>
-          <Group heading="Source">
-            <Row label="Identifier">
+          <Group heading="ソース">
+            <Row label="識別子">
               <TextField
-                label="Workspace source identifier"
+                label="ワークスペースのソースの識別子"
                 value={source.id}
                 mono
                 validate={(next) =>
                   otherIds.includes(next)
-                    ? "Another source already has that identifier."
+                    ? "その識別子はほかのソースで使われています。"
                     : idProblem(next)
                 }
                 onCommit={(id) => {
@@ -1402,14 +1317,14 @@ export function WorkspacesSection({
                 }}
               />
             </Row>
-            <Row label="Kind">
+            <Row label="種類">
               <Popup
-                label="Workspace source kind"
+                label="ワークスペースのソースの種類"
                 value={source.type}
                 options={[
-                  ["filesystem", "Folder"],
-                  ["date", "Date"],
-                  ["command", "Command"],
+                  ["filesystem", "フォルダ"],
+                  ["date", "日付"],
+                  ["command", "コマンド"],
                 ]}
                 onChange={(type) => {
                   replace(emptySourceOfKind(type, source.id));
@@ -1420,10 +1335,10 @@ export function WorkspacesSection({
 
           {source.type === "filesystem" ? (
             <>
-              <Group heading="Where to look">
-                <Row label="Folder">
+              <Group heading="探す場所">
+                <Row label="フォルダ">
                   <TextField
-                    label="Workspace root path"
+                    label="ワークスペースのルートのパス"
                     value={source.path}
                     mono
                     placeholder="~/dev"
@@ -1440,9 +1355,9 @@ export function WorkspacesSection({
                     replace({ ...source, minDepth, maxDepth });
                   }}
                 />
-                <Row label="Match">
+                <Row label="一致条件">
                   <Popup<MatchChoice>
-                    label="What to match"
+                    label="一致させる対象"
                     value={choiceOf(source.kinds)}
                     options={MATCH_CHOICES}
                     onChange={(choice) => {
@@ -1451,8 +1366,7 @@ export function WorkspacesSection({
                   />
                 </Row>
                 <SwitchRow
-                  label="Hidden folders"
-                  help="Also offer folders whose name starts with a dot."
+                  label="隠しフォルダ"
                   checked={source.includeHidden}
                   onChange={(includeHidden) => {
                     replace({ ...source, includeHidden });
@@ -1460,11 +1374,11 @@ export function WorkspacesSection({
                 />
               </Group>
 
-              <Group heading="Ignore">
+              <Group heading="除外">
                 <WideRow>
                   <TokenList
-                    label="Skipped name"
-                    addLabel="Add Name"
+                    label="除外する名前"
+                    addLabel="名前を追加"
                     values={source.excludeNames}
                     placeholder="node_modules"
                     validate={excludeNameProblem}
@@ -1477,12 +1391,12 @@ export function WorkspacesSection({
             </>
           ) : source.type === "date" ? (
             <Group
-              heading="Where to look"
-              note="A path with today's date in it. YYYY, YY, MM, DD and MMDD are the year, the month and the day; HH, mm and ss are the time. Text in [brackets] is used as written, which is how a folder called DDta keeps its name."
+              heading="探す場所"
+              note="YYYY、YY、MM、DD、MMDD、HH、mm、ss が日時になる。[ ] 内はそのまま。"
             >
-              <Row label="Folder">
+              <Row label="フォルダ">
                 <TextField
-                  label="Dated workspace path"
+                  label="日付付きワークスペースのパス"
                   value={source.path}
                   mono
                   placeholder="~/workspace/daily/YYYY/MMDD"
@@ -1493,8 +1407,8 @@ export function WorkspacesSection({
                 />
               </Row>
               <SwitchRow
-                label="Offer it before it exists"
-                help="Today's folder is usually made the moment you first want it. With this on the picker offers it anyway, and choosing it makes the folder."
+                label="存在する前から候補に出す"
+                help="オン: まだないフォルダも候補に出し、選ぶと作る。"
                 checked={source.createIfMissing}
                 onChange={(createIfMissing) => {
                   replace({ ...source, createIfMissing });
@@ -1503,14 +1417,11 @@ export function WorkspacesSection({
             </Group>
           ) : (
             <>
-              <Group
-                heading="Command"
-                note="The program is run with these arguments and nothing else — no shell, so quoting and globs are yours to expand."
-              >
+              <Group heading="コマンド" note="シェルを通さずに実行する。">
                 <WideRow>
                   <TokenList
-                    label="Argument"
-                    addLabel="Add Argument"
+                    label="引数"
+                    addLabel="引数を追加"
                     values={source.command}
                     placeholder="ghq"
                     validate={argumentProblem}
@@ -1520,17 +1431,14 @@ export function WorkspacesSection({
                   />
                 </WideRow>
               </Group>
-              <Group heading="Limits">
-                <Row
-                  label="Timeout"
-                  help="How long DevHub waits for the program to finish."
-                >
+              <Group heading="制限">
+                <Row label="タイムアウト">
                   <NumberField
-                    label="Command timeout"
+                    label="コマンドのタイムアウト"
                     value={source.timeoutMs}
                     min={100}
                     max={30000}
-                    unit="ms"
+                    unit="ミリ秒"
                     onCommit={(timeoutMs) => {
                       replace({ ...source, timeoutMs });
                     }}
@@ -1616,12 +1524,9 @@ function DepthRow({
   readonly onChange: (minDepth: number, maxDepth: number | null) => void;
 }) {
   return (
-    <Row
-      label="Depth"
-      help="How many levels below the folder a workspace may be found."
-    >
+    <Row label="深さ">
       <NumberField
-        label="Minimum depth"
+        label="最小の深さ"
         value={minDepth}
         min={0}
         max={16}
@@ -1632,9 +1537,9 @@ function DepthRow({
           );
         }}
       />
-      <span className="mac-caption">to</span>
+      <span className="mac-caption">〜</span>
       <TextField
-        label="Maximum depth"
+        label="最大の深さ"
         value={maxDepth === null ? "" : String(maxDepth)}
         narrow
         placeholder={String(minDepth)}
@@ -1643,7 +1548,7 @@ function DepthRow({
           const parsed = Number(next.trim());
           return Number.isInteger(parsed) && parsed >= minDepth && parsed <= 16
             ? undefined
-            : `A maximum depth is empty — the same as the minimum — or a whole number between ${String(minDepth)} and 16.`;
+            : `最大の深さは空（最小と同じ）か、${String(minDepth)} から 16 までの整数。`;
         }}
         onCommit={(next) => {
           onChange(
@@ -1689,7 +1594,7 @@ export function AgentsSection({
 
   return (
     <Collection
-      label="Agent profiles"
+      label="エージェントプロファイル"
       entries={profiles.map((item) => ({
         key: item.id,
         title: item.displayName,
@@ -1698,7 +1603,7 @@ export function AgentsSection({
       }))}
       selected={selected}
       onSelect={setWanted}
-      addLabel="Add Profile"
+      addLabel="プロファイルを追加"
       onAdd={() => {
         setWanted(profiles.length);
         update({
@@ -1710,7 +1615,7 @@ export function AgentsSection({
                 "agent",
                 profiles.map((item) => item.id),
               ),
-              displayName: "New Agent",
+              displayName: "新規エージェント",
               kind: "codex",
               command: "codex",
               args: [],
@@ -1724,7 +1629,7 @@ export function AgentsSection({
           ],
         });
       }}
-      removeLabel="Remove Profile"
+      removeLabel="プロファイルを削除"
       onRemove={() => {
         update({
           ...config,
@@ -1733,19 +1638,18 @@ export function AgentsSection({
           ),
         });
       }}
-      reset={<ResetLink what="agent profiles" onReset={onReset} />}
+      reset={<ResetLink what="エージェントプロファイル" onReset={onReset} />}
       empty={{
-        title: "No agent profiles",
-        message:
-          "A profile is an agent you can launch in a workspace: which program it is, and what it is started with.",
+        title: "エージェントプロファイルがありません",
+        message: "起動するプログラムと引数を追加する。",
       }}
     >
       {profile ? (
         <>
-          <Group heading="Profile">
-            <Row label="Name" help="What the sidebar calls it.">
+          <Group heading="プロファイル">
+            <Row label="名前">
               <TextField
-                label="Agent display name"
+                label="エージェントの表示名"
                 value={profile.displayName}
                 validate={displayNameProblem}
                 onCommit={(displayName) => {
@@ -1753,14 +1657,14 @@ export function AgentsSection({
                 }}
               />
             </Row>
-            <Row label="Identifier" help="What config.toml calls it.">
+            <Row label="識別子" help="config.toml での名前。">
               <TextField
-                label="Agent profile identifier"
+                label="エージェントプロファイルの識別子"
                 value={profile.id}
                 mono
                 validate={(next) =>
                   otherIds.includes(next)
-                    ? "Another profile already has that identifier."
+                    ? "その識別子はほかのプロファイルで使われています。"
                     : idProblem(next)
                 }
                 onCommit={(id) => {
@@ -1768,17 +1672,14 @@ export function AgentsSection({
                 }}
               />
             </Row>
-            <Row
-              label="Command"
-              help="The program to run. DevHub finds it on the same PATH your terminals use."
-            >
+            <Row label="コマンド" help="ターミナルと同じ PATH から探す。">
               <TextField
-                label="Agent command"
+                label="エージェントのコマンド"
                 value={profile.command}
                 mono
                 validate={(next) =>
                   next.trim().length === 0
-                    ? "An agent profile needs a command to run."
+                    ? "エージェントプロファイルには実行するコマンドが必要です。"
                     : undefined
                 }
                 onCommit={(command) => {
@@ -1787,18 +1688,18 @@ export function AgentsSection({
               />
             </Row>
             <Row
-              label="Runtime"
-              help="Whose screen this is, so DevHub knows how to read its status."
+              label="ランタイム"
+              help="DevHub が状態を読み取る方法を決める。"
             >
               <Popup
-                label="Agent runtime"
+                label="エージェントのランタイム"
                 value={profile.kind}
                 options={[
                   ["codex", "Codex"],
                   ["claude", "Claude"],
                   ["cursor", "Cursor"],
                   ["opencode", "OpenCode"],
-                  ["custom", "Other (no status)"],
+                  ["custom", "その他（状態なし）"],
                 ]}
                 onChange={(kind) => {
                   // A kind with no GUI takes the profile back to the terminal,
@@ -1816,19 +1717,14 @@ export function AgentsSection({
                 }}
               />
             </Row>
-            <Row
-              label="Show as"
-              help={displayKeys(
-                "How a new agent from this profile is shown. Default follows “Show agents as” in General. Command-Return in New Agent opens one the other way. Only Claude and Codex have a GUI.",
-              )}
-            >
+            <Row label="表示方法" help="GUI は Claude と Codex のみ。">
               <Popup
-                label="Agent presentation"
+                label="エージェントの表示方法"
                 value={profile.presentation}
                 options={[
                   [
                     "default",
-                    `Default (${PRESENTATION_NAMES[defaultPresentationOf(profile.kind, config.agents.defaultPresentation)]})`,
+                    `デフォルト（${PRESENTATION_NAMES[defaultPresentationOf(profile.kind, config.agents.defaultPresentation)]}）`,
                   ] as const,
                   ...presentationsFor(profile.kind).map(
                     (presentation) =>
@@ -1841,23 +1737,20 @@ export function AgentsSection({
               />
             </Row>
             <SwitchRow
-              label="Hidden"
-              help="Keep this profile out of the New Agent pickers and menus. The orchestrator's purposes ([orchestrator.purposes]) and its own starts can still use it."
+              label="非表示"
+              help="Orchestrator の用途では引き続き使える。"
               checked={profile.hidden}
               onChange={(hidden) => {
                 replace({ ...profile, hidden });
               }}
             />
-            <Row
-              label="Description"
-              help="What work it suits, in a short line (e.g. “cheap, for mechanical edits”). Shown to the orchestrator when it picks an agent's purpose."
-            >
+            <Row label="説明" help="Orchestrator が用途を選ぶときに読む。">
               <TextField
-                label="Profile description"
+                label="プロファイルの説明"
                 value={profile.description}
-                placeholder="What work it suits"
+                placeholder="向いている作業"
                 validate={(next) =>
-                  next.length > 300 ? "At most 300 characters." : undefined
+                  next.length > 300 ? "300 文字以内。" : undefined
                 }
                 onCommit={(description) => {
                   replace({ ...profile, description });
@@ -1867,10 +1760,10 @@ export function AgentsSection({
             {profile.kind === "claude" ? (
               <Row
                 label="Advisor"
-                help="The model Claude's advisor tool consults, passed as --advisor (e.g. “opus” for a Sonnet agent). An --advisor in the arguments wins. Empty: no advisor."
+                help="--advisor として渡すモデル。空: なし。"
               >
                 <TextField
-                  label="Profile advisor"
+                  label="プロファイルの Advisor"
                   value={profile.advisor}
                   placeholder="opus"
                   onCommit={(advisor) => {
@@ -1881,11 +1774,11 @@ export function AgentsSection({
             ) : null}
           </Group>
 
-          <Group heading="Arguments">
+          <Group heading="引数">
             <WideRow>
               <TokenList
-                label="Argument"
-                addLabel="Add Argument"
+                label="引数"
+                addLabel="引数を追加"
                 values={profile.args}
                 placeholder="--model"
                 validate={argumentProblem}
@@ -1896,10 +1789,7 @@ export function AgentsSection({
             </WideRow>
           </Group>
 
-          <Group
-            heading="Environment"
-            note="These values stay on this machine: Copy Summary in Advanced never includes them."
-          >
+          <Group heading="環境" note="このマシンにだけ保存する。">
             <WideRow>
               <EnvironmentList
                 env={profile.env}
@@ -1916,7 +1806,7 @@ export function AgentsSection({
 }
 
 const PRESENTATION_NAMES = {
-  tui: "Terminal (TUI)",
+  tui: "ターミナル（TUI）",
   gui: "GUI",
 } as const;
 
@@ -1960,18 +1850,18 @@ function EnvironmentList({
   };
 
   return (
-    <div className="sf-tokens" aria-label="Environment">
+    <div className="sf-tokens" aria-label="環境">
       {entries.map(([key, value], index) => (
         <div className="sf-token sf-token-pair" key={index}>
           <TextField
-            label={`Environment variable ${String(index + 1)} name`}
+            label={`環境変数 ${String(index + 1)} の名前`}
             value={key}
             mono
             validate={(next) =>
               entries.some(
                 ([other], position) => position !== index && other === next,
               )
-                ? "That variable is already set above."
+                ? "その変数はすでに上で設定されています。"
                 : environmentNameProblem(next)
             }
             onCommit={(name) => {
@@ -1983,7 +1873,7 @@ function EnvironmentList({
             }}
           />
           <TextField
-            label={`Value of ${key}`}
+            label={`${key} の値`}
             value={value}
             mono
             validate={argumentProblem}
@@ -1998,7 +1888,7 @@ function EnvironmentList({
           <button
             type="button"
             className="mac-icon-button"
-            aria-label={`Remove ${key}`}
+            aria-label={`${key} を削除`}
             onClick={() => {
               commit(entries.filter((_, position) => position !== index));
             }}
@@ -2010,7 +1900,7 @@ function EnvironmentList({
         </div>
       ))}
       {entries.length === 0 ? (
-        <p className="sf-note mac-caption">None.</p>
+        <p className="sf-note mac-caption">なし。</p>
       ) : null}
       <button
         type="button"
@@ -2019,7 +1909,7 @@ function EnvironmentList({
           commit([...entries, [freeEnvName(Object.keys(env)), ""]]);
         }}
       >
-        Add Variable
+        変数を追加
       </button>
     </div>
   );
@@ -2066,7 +1956,7 @@ export function TerminalSection({
   const moved = asked.length > 0 && asked !== effectiveSocket;
 
   return (
-    <Form reset={<ResetLink what="terminal settings" onReset={onReset} />}>
+    <Form reset={<ResetLink what="ターミナルの設定" onReset={onReset} />}>
       {/*
         The one setting in this window that is a decision rather than a value.
         Everything above applies where it is typed; DevHub's live sessions are
@@ -2076,18 +1966,18 @@ export function TerminalSection({
       */}
       <Group
         heading="tmux"
-        note="DevHub keeps its terminal sessions on a socket of its own, so they survive quitting. Everything else on this screen applies as you change it; the socket asks first, because changing it closes the sessions DevHub has there."
+        note="ソケットを変えると、そこにある DevHub のセッションを閉じる。"
       >
         <Row
-          label="Socket"
+          label="ソケット"
           help={
             moved
-              ? `Not applied — DevHub is still using “${effectiveSocket}”.`
+              ? `未反映 — DevHub はまだ「${effectiveSocket}」を使っています。`
               : undefined
           }
         >
           <TextField
-            label="tmux socket name"
+            label="tmux のソケット名"
             value={socketDraft}
             mono
             validate={socketProblem}
@@ -2099,12 +1989,12 @@ export function TerminalSection({
                 disabled={busy || !moved || socketProblem(asked) !== undefined}
                 onClick={onSocketChange}
               >
-                Change…
+                変更…
               </button>
             }
           />
         </Row>
-        <Row label="Options">
+        <Row label="オプション">
           <div className="sf-checks">
             <label className="sf-check">
               <input
@@ -2115,7 +2005,7 @@ export function TerminalSection({
                 }}
               />
               <span>
-                Force UTF-8 <code className="mac-mono">-u</code>
+                UTF-8 を強制 <code className="mac-mono">-u</code>
               </span>
             </label>
             <label className="sf-check">
@@ -2127,28 +2017,25 @@ export function TerminalSection({
                 }}
               />
               <span>
-                Force 256 colours <code className="mac-mono">-2</code>
+                256 色を強制 <code className="mac-mono">-2</code>
               </span>
             </label>
           </div>
         </Row>
       </Group>
 
-      <Group
-        heading="Keys"
-        note="DevHub's terminals: the Workspace terminal, pane terminals and Agent panes."
-      >
+      <Group heading="キー">
         <Row
-          label="Option key"
-          help="As Meta, Option with a key sends Esc and the key, which is what Alt mappings in Neovim, Emacs, readline and tmux read; it no longer types the characters your keyboard layout puts on Option. Left Option only keeps the right one for those characters — on a Japanese keyboard, use it (or Types characters) to type a backslash with Option+¥. Default Types characters."
+          label="Option キー"
+          help="Meta では Option で入力する文字（Option+¥ の \ など）を打てなくなる。"
         >
           <Popup
-            label="Option key"
+            label="Option キー"
             value={String(config.terminal.macOptionIsMeta) as OptionChoice}
             options={[
-              ["false", "Types characters"],
-              ["left", "Left Option is Meta"],
-              ["true", "Both are Meta"],
+              ["false", "文字を入力"],
+              ["left", "左 Option を Meta に"],
+              ["true", "両方を Meta に"],
             ]}
             onChange={(choice) => {
               update({
@@ -2164,13 +2051,10 @@ export function TerminalSection({
         </Row>
       </Group>
 
-      <Group
-        heading="Clipboard"
-        note="A copy in a pane's pbcopy, xclip or wl-copy, or a program's OSC 52 goes to this Mac's clipboard, on this Mac and on SSH hosts alike."
-      >
+      <Group heading="クリップボード">
         <SwitchRow
-          label="Paste from hosts"
-          help="Let programs on SSH hosts read this Mac's clipboard: pbpaste, xclip -o or devhub clipboard paste there. Any program of your user on that host can then read it. Off, a paste there gets an error, and copies still reach the Mac."
+          label="ホストからのペースト"
+          help="オン: ホスト上のあなたのプログラムがこの Mac のクリップボードを読める。"
           checked={config.terminal.remoteClipboardRead}
           onChange={(remoteClipboardRead) => {
             update({
@@ -2229,16 +2113,13 @@ export function AdvancedSection({
   readonly busy: boolean;
 }) {
   const fields = [
-    ["shell", "Shell"],
+    ["shell", "シェル"],
     ["git", "Git"],
   ] as const;
 
   return (
-    <Form reset={<ResetLink what="advanced settings" onReset={onReset} />}>
-      <Group
-        heading="Programs"
-        note="A bare name is looked up on your PATH; a path is used as given. What DevHub found is shown under each one."
-      >
+    <Form reset={<ResetLink what="詳細設定" onReset={onReset} />}>
+      <Group heading="プログラム" note="名前だけなら PATH から探す。">
         {fields.map(([field, label]) => (
           <Row
             key={field}
@@ -2246,7 +2127,7 @@ export function AdvancedSection({
             help={<ResolvedValue value={runtime.resolved[field]} />}
           >
             <TextField
-              label={`${label} command`}
+              label={`${label} コマンド`}
               value={config.runtimes[field]}
               mono
               validate={runtimeProblem}
@@ -2263,25 +2144,22 @@ export function AdvancedSection({
           Not a setting: DevHub runs its own tmux, inside the app, never one
           from the PATH (the same one an SSH host is given).
         */}
-        <Row
-          label="tmux"
-          help="DevHub's own, inside the app; the tmux on your PATH is not used."
-        >
+        <Row label="tmux" help="PATH 上の tmux は使わない。">
           <ResolvedValue value={runtime.resolved.tmux} />
         </Row>
       </Group>
 
-      <Group heading="Diagnostics">
-        <Row label="This session">
+      <Group heading="診断">
+        <Row label="このセッション">
           <code className="mac-mono">{diagnostics.sessionId}</code>
         </Row>
-        <Row label="Last quit">
+        <Row label="前回の終了">
           <span>
             {diagnostics.previousExit === "clean"
-              ? "Normal"
+              ? "正常"
               : diagnostics.previousExit === "unclean"
-                ? "Unexpected"
-                : "Unknown"}
+                ? "異常"
+                : "不明"}
           </span>
         </Row>
         <Row>
@@ -2292,7 +2170,7 @@ export function AdvancedSection({
               onClick={onRecheck}
               disabled={busy}
             >
-              Check Again
+              再確認
             </button>
             <button
               type="button"
@@ -2300,7 +2178,7 @@ export function AdvancedSection({
               onClick={onOpenLogs}
               disabled={busy}
             >
-              Show Logs in Finder
+              ログを Finder で表示
             </button>
             <button
               type="button"
@@ -2308,7 +2186,7 @@ export function AdvancedSection({
               onClick={onCopyDiagnostics}
               disabled={busy}
             >
-              Copy Summary
+              概要をコピー
             </button>
             {status ? (
               <span className="mac-caption" role="status" aria-live="polite">
@@ -2430,10 +2308,10 @@ export function ActionsSection({
 
   return (
     <Collection
-      label="Agent actions"
+      label="Agent Action"
       entries={actions.map((item) => ({
         key: `${item.trigger}:${item.id}`,
-        title: item.enabled ? item.displayName : `${item.displayName} (off)`,
+        title: item.enabled ? item.displayName : `${item.displayName}（オフ）`,
         // The first line of the wording, which tells two actions apart at a
         // glance far better than their names do.
         note: item.template.split("\n")[0],
@@ -2442,7 +2320,7 @@ export function ActionsSection({
       }))}
       selected={selected}
       onSelect={setWanted}
-      addLabel="Add Action"
+      addLabel="アクションを追加"
       onAdd={() => {
         const id = newActionId();
         // At the end of its own group, which is where a new button appears in
@@ -2454,7 +2332,7 @@ export function ActionsSection({
         next.splice(at, 0, {
           trigger,
           id,
-          displayName: "New action",
+          displayName: "新規アクション",
           template: `{{${ACTION_VARIABLES[trigger][0] ?? "BRANCH"}}}\n`,
           confirmBeforeSend: true,
           button: isSmartButtonTrigger(trigger),
@@ -2463,14 +2341,14 @@ export function ActionsSection({
         setWanted(at);
         update({ ...config, agentActions: next });
       }}
-      removeLabel="Remove Action"
+      removeLabel="アクションを削除"
       onRemove={() => {
         update({
           ...config,
           agentActions: actions.filter((_, position) => position !== selected),
         });
       }}
-      reset={<ResetLink what="agent actions" onReset={onReset} />}
+      reset={<ResetLink what="Agent Action" onReset={onReset} />}
       onMove={(direction) => {
         if (selected === undefined) return;
         const target = selected + direction;
@@ -2485,31 +2363,27 @@ export function ActionsSection({
         update({ ...config, agentActions: next });
       }}
       empty={{
-        title: "No agent actions",
-        message:
-          "An action is what DevHub says to an agent — when it starts one on an Issue, and when you press one of its Smart Buttons.",
+        title: "Agent Action がありません",
+        message: "Issue の着手時や Smart Buttons で送る文面を追加する。",
       }}
     >
       {action ? (
         <>
-          <Group heading="Action">
-            <Row label="Name">
+          <Group heading="アクション">
+            <Row label="名前">
               <TextField
-                label="Agent action name"
+                label="Agent Action の名前"
                 value={action.displayName}
-                placeholder="Work on the Issue"
+                placeholder="Issue に取り組む"
                 validate={displayNameProblem}
                 onCommit={(displayName) => {
                   replace({ ...action, displayName });
                 }}
               />
             </Row>
-            <Row
-              label="Trigger"
-              help="What fires it: the Issue flow, or the Smart Button condition it is offered under."
-            >
+            <Row label="トリガー">
               <Popup
-                label="Agent action trigger"
+                label="Agent Action のトリガー"
                 value={action.trigger}
                 options={ACTION_TRIGGERS.map(
                   (one) => [one, TRIGGER_NAMES[one]] as const,
@@ -2533,8 +2407,7 @@ export function ActionsSection({
                 the agent the moment its prompt settles; on means it is put on
                 screen first and nothing is sent until it is confirmed. */}
             <SwitchRow
-              label="Review before sending"
-              help="Show this message in an editable sheet and send it only once you confirm it."
+              label="送信前に確認"
               checked={action.confirmBeforeSend}
               onChange={(confirmBeforeSend) => {
                 replace({ ...action, confirmBeforeSend });
@@ -2544,8 +2417,8 @@ export function ActionsSection({
                 lists it either way; this is only about the button. */}
             {isSmartButtonTrigger(action.trigger) ? (
               <SwitchRow
-                label="Show as a Smart Button"
-                help="Offer it on an idle Agent's pane while its condition holds. The Agent actions sheet lists it either way."
+                label="Smart Buttons として表示"
+                help="条件を満たす間、待機中のエージェントのペインに出す。"
                 checked={action.button}
                 onChange={(button) => {
                   replace({ ...action, button });
@@ -2557,8 +2430,8 @@ export function ActionsSection({
                 which is what stops a configuration written today from losing an
                 action DevHub adds next month — so "gone" is said out loud. */}
             <SwitchRow
-              label="Offer this action"
-              help="Off hides it without deleting the wording."
+              label="このアクションを提供"
+              help="オフにしても文面は残る。"
               checked={action.enabled}
               onChange={(enabled) => {
                 replace({ ...action, enabled });
@@ -2567,7 +2440,7 @@ export function ActionsSection({
           </Group>
 
           <Group
-            heading="Message"
+            heading="メッセージ"
             // Which names are offered depends on what fires this action, and it
             // has to: an action fired from a workspace row knows the branch it
             // is standing on and has no Issue to name, so advertising
@@ -2576,19 +2449,17 @@ export function ActionsSection({
             // rather than printing an empty sentence.
             note={`${
               ACTION_VARIABLES[action.trigger].length === 0
-                ? "This message takes no variables."
+                ? "このメッセージに変数はない。"
                 : `${listed(
                     ACTION_VARIABLES[action.trigger].map(
                       (name) => `{{${name}}}`,
                     ),
-                  )} ${
-                    ACTION_VARIABLES[action.trigger].length === 1 ? "is" : "are"
-                  } replaced when it is sent.`
-            } A line starting $name runs a skill: Claude Code is sent /name, Codex is sent $name, and an agent DevHub has no manifest for is sent the line as written.`}
+                  )} は送信時に置き換える。`
+            } $name で始まる行はスキルとして送る。`}
           >
             <WideRow>
               <TextArea
-                label="Agent action message"
+                label="Agent Action のメッセージ"
                 value={action.template}
                 // The wording DevHub ships for *this* action, so an emptied
                 // message shows what it would go back to rather than what the
@@ -2613,7 +2484,7 @@ export function ActionsSection({
 function listed(names: readonly string[]): string {
   return names.length <= 1
     ? names.join("")
-    : `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? ""}`;
+    : `${names.slice(0, -1).join("、")}、${names.at(-1) ?? ""}`;
 }
 
 // ---------------------------------------------------------------- keyboard
@@ -2695,9 +2566,9 @@ function resetBinding(
 
 const NEEDS_NOTE: Readonly<Record<CommandNeeds, string>> = {
   nothing: "",
-  workspace: "Needs a workspace selected.",
-  agent: "Needs an agent selected.",
-  split: "Needs the editor and an Agent side by side.",
+  workspace: "ワークスペースの選択が必要。",
+  agent: "エージェントの選択が必要。",
+  split: "エディタとエージェントを並べて表示している必要がある。",
 };
 
 /**
@@ -2736,7 +2607,7 @@ function KeyboardRow({
         <button
           type="button"
           className={`mac-button keyboard-record${recording ? " is-recording" : ""}`}
-          aria-label={`Change the key for ${command.label}`}
+          aria-label={`${command.label} のキーを変更`}
           onClick={() => {
             setConflict(undefined);
             setRecording(true);
@@ -2776,7 +2647,7 @@ function KeyboardRow({
             // control makes easiest.
             setConflict(
               owner && owner.id !== command.id
-                ? `${displayKeys(describeChordKey(key))} currently does “${owner.label}”. It does this instead now.`
+                ? `${displayKeys(describeChordKey(key))} は「${owner.label}」に割り当てられていました。これからはこちらに割り当てます。`
                 : undefined,
             );
             setRecording(false);
@@ -2784,9 +2655,9 @@ function KeyboardRow({
           }}
         >
           {recording
-            ? "Press a key…"
+            ? "キーを押してください…"
             : keys.length === 0
-              ? "Unbound"
+              ? "未割り当て"
               : keys
                   .map((key) => displayKeys(describeChordKey(key)))
                   .join("  ·  ")}
@@ -2797,16 +2668,16 @@ function KeyboardRow({
           disabled={keys.length === 0}
           onClick={onUnbind}
         >
-          Unbind
+          割り当て解除
         </button>
         <button
           type="button"
           className="mac-button"
           disabled={atDefault}
-          title={`Default: ${defaults.map((key) => displayKeys(describeChordKey(key))).join(", ")}`}
+          title={`デフォルト: ${defaults.map((key) => displayKeys(describeChordKey(key))).join(", ")}`}
           onClick={onReset}
         >
-          Reset
+          リセット
         </button>
         <code className="keyboard-id">{command.id}</code>
       </div>
@@ -2852,17 +2723,16 @@ export function KeyboardSection({
   };
 
   return (
-    <Form reset={<ResetLink what="keyboard shortcuts" onReset={onReset} />}>
-      <Group
-        heading="Prefix"
-        note="Every DevHub command is two strokes: this one, then one key. Nothing DevHub does is a single shortcut, because the editor and the terminal inside it want their own keys."
-      >
+    <Form
+      reset={<ResetLink what="キーボードショートカット" onReset={onReset} />}
+    >
+      <Group heading="プレフィックス">
         <Row
-          label="Prefix"
-          help="Modifiers and the character the key produces: `Cmd+q`, `Ctrl+q`."
+          label="プレフィックス"
+          help="修飾キーと、そのキーが入力する文字: `Cmd+q`、`Ctrl+q`。"
         >
           <TextField
-            label="Chord prefix"
+            label="コードのプレフィックス"
             value={keybindings.prefix}
             onCommit={(prefix) => {
               set({ ...keybindings, prefix });
@@ -2880,7 +2750,7 @@ export function KeyboardSection({
       </Group>
 
       {problems.length > 0 ? (
-        <Group heading="Problems">
+        <Group heading="問題">
           <WideRow>
             <ul className="keyboard-problems">
               {problems.map((problem) => (
@@ -2894,8 +2764,8 @@ export function KeyboardSection({
       ) : null}
 
       <Group
-        heading="Commands"
-        note="A chord is written as the character the key produces — `{`, not `Shift+[` — because that is what the keyboard reports whatever layout it has, so one binding means the same thing on a US and a JIS keyboard alike."
+        heading="コマンド"
+        note="キーは入力される文字で書く（`Shift+[` ではなく `{`）。"
       >
         {rows.map(({ command, keys, defaults }) => (
           <KeyboardRow
@@ -2960,8 +2830,8 @@ function apiKeyStatus(
 ): string {
   if (!named || status === undefined) return "";
   return status === "registered"
-    ? " Registered: yes."
-    : " Registered: no — the switch stays on the subscription until a key is added (pbpaste | devhub --tell secrets set <name>).";
+    ? " 登録済み: はい。"
+    : " 登録済み: いいえ — キーを追加する（pbpaste | devhub --tell secrets set <name>）までサブスクリプションのまま。";
 }
 
 /**
@@ -2984,16 +2854,16 @@ function CliStartRows({
       : "-c model= / -c model_reasoning_effort=";
   const problem = (next: CliStart, key: "model" | "effort") =>
     cliStartProblem(cli, next) === key
-      ? `${words} does not take ${JSON.stringify(next[key])} as its ${key}`
+      ? `${words} は ${key} に ${JSON.stringify(next[key])} を受け付けません`
       : undefined;
   return (
     <>
       <Row
-        label={`${words} model`}
-        help={`The model every new ${words} session starts on. A profile whose arguments name one (${flags}) keeps its own. "Make default" in a conversation's model picker changes this.`}
+        label={`${words} のモデル`}
+        help={`プロファイルの引数（${flags}）が優先する。`}
       >
         <TextField
-          label={`${words} model`}
+          label={`${words} のモデル`}
           value={start.model}
           mono
           validate={(next) =>
@@ -3004,13 +2874,10 @@ function CliStartRows({
           }}
         />
       </Row>
-      <Row
-        label={`${words} effort`}
-        help={`The effort every new ${words} session starts on, unless its profile's arguments name one.`}
-      >
+      <Row label={`${words} の Effort`} help="プロファイルの引数が優先する。">
         {cli === "claude" ? (
           <Popup
-            label={`${words} effort`}
+            label={`${words} の Effort`}
             value={start.effort}
             options={CLAUDE_EFFORTS.map((one) => [one, one] as const)}
             onChange={(effort) => {
@@ -3019,7 +2886,7 @@ function CliStartRows({
           />
         ) : (
           <TextField
-            label={`${words} effort`}
+            label={`${words} の Effort`}
             value={start.effort}
             mono
             narrow
@@ -3053,15 +2920,16 @@ export function EditorSection({
 }) {
   const servers = Object.entries(config.editor.languageServers);
   return (
-    <Form reset={<ResetLink what="editor settings" onReset={onReset} />}>
+    <Form reset={<ResetLink what="エディタの設定" onReset={onReset} />}>
       <Group
-        heading="Language servers"
-        note="Programs the Editor starts for a language, as [editor.language_servers.<name>] in settings.toml. What they are told (VS Code's settings) is in editor-settings.toml beside it. A change takes effect at the next host start."
+        heading="言語サーバー"
+        note="settings.toml の [editor.language_servers.<name>] で設定する。次のホスト起動時に反映。"
       >
         {servers.length === 0 ? (
-          <Row label="None">
+          <Row label="なし">
             <span className="mac-caption">
-              No language server is set up. DevHub has none of its own.
+              言語サーバーが設定されていません。DevHub
+              自身は言語サーバーを持っていません。
             </span>
           </Row>
         ) : (
@@ -3069,16 +2937,14 @@ export function EditorSection({
             <Row
               key={name}
               label={name}
-              help={`Languages: ${server.languages.join(", ")}.${
+              help={`言語: ${server.languages.join(", ")}。${
                 server.rootMarkers.length === 0
                   ? ""
-                  : ` Root: nearest ${server.rootMarkers.join(", ")}${
-                      server.rootRequired ? ", required" : ""
-                    }.`
+                  : ` ルート: 最も近い ${server.rootMarkers.join(", ")}${server.rootRequired ? "（必須）" : ""}。`
               }${
                 server.disable.length === 0
                   ? ""
-                  : ` Off: ${server.disable.join(", ")}.`
+                  : ` オフ: ${server.disable.join(", ")}。`
               }`}
             >
               <code className="sf-command">
@@ -3094,9 +2960,7 @@ export function EditorSection({
               {server.package === undefined ? null : (
                 <span className="mac-caption">
                   {server.command.length === 0 ? "" : " "}
-                  {`from mason-registry: ${server.package}${
-                    server.version === undefined ? "" : ` ${server.version}`
-                  }`}
+                  {`mason-registry から: ${server.package}${server.version === undefined ? "" : ` ${server.version}`}`}
                 </span>
               )}
             </Row>
@@ -3126,7 +2990,7 @@ export function ExtensionsSection({
   readonly extensions?: ExtensionsSettingsApi;
 }) {
   return (
-    <Form reset={<ResetLink what="extension settings" onReset={onReset} />}>
+    <Form reset={<ResetLink what="拡張機能の設定" onReset={onReset} />}>
       <ExtensionsGroup
         config={config}
         saved={saved}

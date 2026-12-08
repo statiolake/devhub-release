@@ -165,10 +165,13 @@ describe("a Workspace row whose folder is on another machine", () => {
     expect(screen.queryByText("#128")).toBeNull();
     expect(
       document.querySelector(".row-issue-title.is-issue-open"),
-    ).toHaveAttribute("aria-label", "Issue #128, open: Tidy the widget");
+    ).toHaveAttribute("aria-label", "Issue #128、オープン: Tidy the widget");
     expect(
       document.querySelector(".row-link-button.is-pr-open"),
-    ).toHaveAttribute("aria-label", "Pull request #131, open: Tidy the widget");
+    ).toHaveAttribute(
+      "aria-label",
+      "プルリクエスト #131、オープン: Tidy the widget",
+    );
   });
 
   it("offers New Agent on the row, exactly as a local one does", () => {
@@ -177,7 +180,7 @@ describe("a Workspace row whose folder is on another machine", () => {
     // a sentence a person can act on — unlike a button that was never there.
     mount(REMOTE);
     const button = screen.getByRole("button", {
-      name: /Create agent in api/u,
+      name: /api にエージェントを作成/u,
     });
     expect(button).not.toBeDisabled();
     // Nothing to explain when it works: the + is its own label.
@@ -195,7 +198,7 @@ describe("a Workspace row whose folder is on another machine", () => {
       profiles: [],
     });
     const off = screen.getByRole("button", {
-      name: "Create agent in api, unavailable: no enabled agent profiles",
+      name: "api にエージェントを作成、使用不可: 有効なエージェントプロファイルなし",
     });
     expect(off).toBeDisabled();
     expect(off).not.toHaveAttribute("data-tooltip");
@@ -206,7 +209,7 @@ describe("a Workspace row whose folder is on another machine", () => {
       profiles: [{ id: "codex", displayName: "Codex" }],
     });
     const degraded = screen.getByRole("button", {
-      name: "Create agent in api, agent profiles need attention",
+      name: "api にエージェントを作成、エージェントプロファイルに要対応の問題あり",
     });
     expect(degraded).toBeEnabled();
     expect(degraded).not.toHaveAttribute("data-tooltip");
@@ -237,7 +240,7 @@ describe("a Workspace row whose folder is on another machine", () => {
   it("changes nothing about a row whose folder is on this machine", () => {
     mount(LOCAL);
     expect(
-      screen.getByRole("button", { name: /Create agent in widget/u }),
+      screen.getByRole("button", { name: /widget にエージェントを作成/u }),
     ).toBeEnabled();
   });
 });

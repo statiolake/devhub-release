@@ -32,7 +32,7 @@ function stops(ctx: MotionContext): Pos[] | undefined {
     if (last === undefined || comparePos(last, at) !== 0) out.push(at);
   }
   if (out.length === 0) {
-    ctx.error("No more valid diagnostics to move to");
+    ctx.error("移動できる診断はこれ以上ありません");
     return undefined;
   }
   return out;

@@ -42,19 +42,21 @@ const MARK: Readonly<Record<OrchestratorForkWire["state"], WorkState>> = {
 export function forkWords(fork: OrchestratorForkWire): string {
   switch (fork.state) {
     case "queued":
-      return fork.held === undefined ? "Queued" : `Queued: ${fork.held}`;
+      return fork.held === undefined
+        ? "キュー待ち"
+        : `キュー待ち: ${fork.held}`;
     case "starting":
-      return "Starting";
+      return "開始中";
     case "working":
-      return fork.activity ?? "Working";
+      return fork.activity ?? "処理中";
     case "done":
-      return "Done";
+      return "完了";
     case "failed":
       return fork.dropped === true
-        ? `Cancelled: ${fork.failure ?? ""}`
+        ? `キャンセル: ${fork.failure ?? ""}`
         : fork.routed === true
-          ? `Failed (handed to the main leader): ${fork.failure ?? ""}`
-          : `Failed: ${fork.failure ?? ""}`;
+          ? `失敗（メインリーダーに引き継ぎ）: ${fork.failure ?? ""}`
+          : `失敗: ${fork.failure ?? ""}`;
   }
 }
 
@@ -71,10 +73,12 @@ export function forkSentence(forks: readonly OrchestratorForkWire[]): string {
     (one) => one.state === "failed" && one.routed !== true,
   ).length;
   const parts = [
-    working === 1 ? "1 leader working" : `${String(working)} leaders working`,
+    working === 1
+      ? "リーダー 1 件処理中"
+      : `リーダー ${String(working)} 件処理中`,
   ];
-  if (queued > 0) parts.push(`${String(queued)} queued`);
-  if (failed > 0) parts.push(`${String(failed)} failed`);
+  if (queued > 0) parts.push(`${String(queued)} 件キュー待ち`);
+  if (failed > 0) parts.push(`${String(failed)} 件失敗`);
   return parts.join(" · ");
 }
 
@@ -119,7 +123,7 @@ export function ForkGroup({
           className="conversation-background-toggle"
           aria-expanded={shown}
           aria-controls={list}
-          aria-label={`Leaders: ${sentence}`}
+          aria-label={`リーダー: ${sentence}`}
           onClick={() => setFolded((was) => !was)}
         >
           {shown ? <ChevronDownIcon /> : <ChevronRightIcon />}
@@ -141,7 +145,7 @@ export function ForkGroup({
         <ul
           id={list}
           className="conversation-background-list"
-          aria-label="Leaders handling deliveries"
+          aria-label="配信を処理中のリーダー"
         >
           {forks.map((fork) => (
             <li key={fork.key} className="conversation-background-task">
@@ -191,11 +195,7 @@ function ForkLine({
       </span>
       <span
         className="conversation-background-elapsed"
-        title={
-          fork.startedAt === undefined
-            ? "How long it has waited"
-            : "How long it has run"
-        }
+        title={fork.startedAt === undefined ? "待機時間" : "実行時間"}
       >
         {elapsedOf(fork, now)}
       </span>
@@ -209,7 +209,7 @@ function ForkLine({
         <button
           type="button"
           className="conversation-background-line"
-          title="Open its transcript"
+          title="トランスクリプトを開く"
           onClick={() => openFork(agentId)}
         >
           {words}
@@ -233,7 +233,7 @@ function ForkLine({
             className="conversation-background-line"
             aria-expanded={open}
             aria-controls={detail}
-            title={fork.state === "done" ? "Show its summary" : "Show why"}
+            title={fork.state === "done" ? "要約を表示" : "理由を表示"}
             onClick={() => setOpen((was) => !was)}
           >
             {words}
@@ -275,11 +275,11 @@ function DropButton({
     <button
       type="button"
       className="orchestrator-fork-route"
-      aria-label={`Cancelled: ${fork.label}`}
+      aria-label={`キャンセル: ${fork.label}`}
       title={
         fork.person === true
-          ? "Drop this delivery: your own words, asked before it goes"
-          : "Drop this delivery: it goes nowhere, logged as dropped"
+          ? "この配信を取り下げる: あなたの言葉なので、取り下げる前に確認する"
+          : "この配信を取り下げる: どこにも送らず、取り下げとして記録する"
       }
       onClick={onDrop}
     >
@@ -293,7 +293,7 @@ function RouteButton({ onRoute }: { readonly onRoute: () => void }) {
     <button
       type="button"
       className="orchestrator-fork-route"
-      title="Send what this leader was handling to the main leader, now"
+      title="このリーダーが処理していたものを今すぐメインリーダーに送る"
       onClick={onRoute}
     >
       メインリーダーに渡す
@@ -318,7 +318,7 @@ export function ForkPaneHeader({
     <div
       className="orchestrator-fork-header"
       role="group"
-      aria-label="Leader handling a delivery"
+      aria-label="配信を処理中のリーダー"
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           event.preventDefault();
@@ -329,14 +329,14 @@ export function ForkPaneHeader({
       <button
         type="button"
         className="orchestrator-fork-back"
-        aria-label="Back to the main leader"
-        title="Back to the main leader (Escape)"
+        aria-label="メインリーダーに戻る"
+        title="メインリーダーに戻る (Escape)"
         // The header is where the keys are once a fork is opened.
         autoFocus
         onClick={back}
       >
         <ArrowLeftIcon />
-        <span>Main leader</span>
+        <span>メインリーダー</span>
       </button>
       {fork === undefined ? null : (
         <>

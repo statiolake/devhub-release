@@ -14,6 +14,7 @@
 
 import { describeChordKey, type ChordKey } from "./chordKeys.js";
 import {
+  CATEGORY_LABELS,
   COMMANDS,
   keysForCommand,
   type CommandId,
@@ -81,10 +82,14 @@ export function commandPaletteRows(input: {
   readonly bindings: readonly KeyBinding[];
   readonly recent: readonly PaletteCommandId[];
   readonly available: (commandId: CommandId) => boolean;
-  /** The enabled extensions' pages, each a `show_page` row. */
+  /**
+   * The enabled extensions' pages, each a `show_page` row, and a
+   * `close_page` row for an `on_demand` one open in the Workspace in view.
+   */
   readonly pages?: readonly {
     readonly repository: string;
     readonly title: string;
+    readonly closable?: boolean;
   }[];
   /**
    * The enabled extensions' commands: each `palette` entry of
@@ -117,7 +122,7 @@ export function commandPaletteRows(input: {
   ).map(
     (command): CommandPaletteRow => ({
       commandId: command.id,
-      title: `${command.category}: ${command.label}`,
+      title: `${CATEGORY_LABELS[command.category]}: ${command.label}`,
       chords: keysForCommand(input.bindings, command.id).map(
         (key) => `${armed} ${describeChordKey(key)}`,
       ),
@@ -128,11 +133,21 @@ export function commandPaletteRows(input: {
     const commandId = pageCommandId(page.repository);
     rows.push({
       commandId,
-      title: `Page: ${page.title}`,
+      title: `ページ: ${page.title}`,
       chords: keysForCommand(input.bindings, commandId).map(
         (key) => `${armed} ${describeChordKey(key)}`,
       ),
       recent: input.recent.includes(commandId),
+    });
+    if (page.closable !== true) continue;
+    const closeId = pageCommandId(page.repository, "close");
+    rows.push({
+      commandId: closeId,
+      title: `ページ: ${page.title} を閉じる`,
+      chords: keysForCommand(input.bindings, closeId).map(
+        (key) => `${armed} ${describeChordKey(key)}`,
+      ),
+      recent: input.recent.includes(closeId),
     });
   }
   const plain = (commandId: PaletteCommandId, title: string) =>
@@ -157,11 +172,11 @@ export function commandPaletteRows(input: {
     }
     plain(
       extensionRowId(extension.repository, { kind: "info" }),
-      `Extension: Show Info of ${extension.title}`,
+      `拡張機能: ${extension.title} の情報を表示`,
     );
     plain(
       extensionRowId(extension.repository, { kind: "log" }),
-      `Extension: Show Log of ${extension.title}`,
+      `拡張機能: ${extension.title} のログを表示`,
     );
   }
   const rank = (row: CommandPaletteRow): number => {

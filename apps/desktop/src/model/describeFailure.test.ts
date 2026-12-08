@@ -86,7 +86,7 @@ describe("every catch-all says what happened", () => {
         assertSays(wire.detail ?? undefined);
       }
       expect(errorWire(thrown, "Polling GitHub items").summary).toBe(
-        "Polling GitHub items failed.",
+        "Polling GitHub itemsに失敗しました。",
       );
       assertSays(
         terminalFailureFromPort(thrown).summary.replace(
@@ -133,13 +133,22 @@ describe("the catch-all code is never raised bare", () => {
         : [];
     });
   }
+  // The retired catch-all, "The native app shell is unavailable.": neither its
+  // code nor its words come back, not even in a comment that a later change
+  // could take for current behaviour. Comment stars and line breaks between
+  // the words do not hide it.
+  const RETIRED = /native_unavailable|native[\s*/]+app[\s*/]+shell/iu;
+  it("and the retired one is nowhere in the source", () => {
+    const offenders = files(join(__dirname, "..")).filter((path) =>
+      RETIRED.test(readFileSync(path, "utf8")),
+    );
+    expect(offenders).toEqual([]);
+  });
   it("in main, model, ipc and shell", () => {
     const root = join(__dirname, "..");
     const offenders: string[] = [];
     for (const path of files(root)) {
       const text = readFileSync(path, "utf8");
-      if (text.includes("native_unavailable"))
-        offenders.push(`${path}: native_unavailable`);
       for (const match of text.matchAll(
         /errorWireAt\("unexpected_failure"\)/gu,
       )) {

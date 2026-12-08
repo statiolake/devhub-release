@@ -91,7 +91,7 @@ export function runGhProgram(
 					stdout,
 					stderr:
 						error.code === "ENOENT"
-							? "there is no `gh` on DevHub's PATH"
+							? "DevHub の PATH に `gh` がありません"
 							: error.message,
 				});
 			});
@@ -164,7 +164,7 @@ export function validateAsset(
 	const manifestFile = files.find((file) => file.path === "manifest.json");
 	if (manifestFile === undefined) {
 		throw new InstallRefused(
-			`${repository} ${tag}: ${EXTENSION_ASSET} has no manifest.json at its top`,
+			`${repository} ${tag}: ${EXTENSION_ASSET} の最上位に manifest.json がありません`,
 			"invalid",
 		);
 	}
@@ -180,14 +180,14 @@ export function validateAsset(
 	for (const [role, part] of Object.entries(manifest.parts)) {
 		if (part !== undefined && !paths.has(part.main.replace(/^\.\//u, ""))) {
 			throw new InstallRefused(
-				`${repository} ${tag}: the ${role} part's file "${part.main}" is not in the asset`,
+				`${repository} ${tag}: ${role} パートのファイル "${part.main}" がアセットにありません`,
 				"invalid",
 			);
 		}
 	}
 	if (tag.replace(/^v/u, "") !== manifest.version) {
 		throw new InstallRefused(
-			`${repository}: the release is ${tag}, but its manifest says version ${manifest.version}`,
+			`${repository}: リリースは ${tag} ですが、マニフェストのバージョンは ${manifest.version} です`,
 			"invalid",
 		);
 	}
@@ -200,10 +200,16 @@ export async function installExtension(
 	tag: string,
 ): Promise<InstalledExtension> {
 	if (!EXTENSION_NAME.test(repository)) {
-		throw new InstallRefused(`"${repository}" is not owner/repo`, "invalid");
+		throw new InstallRefused(
+			`"${repository}" は owner/repo の形式ではありません`,
+			"invalid",
+		);
 	}
 	if (!TAG.test(tag)) {
-		throw new InstallRefused(`"${tag}" is not a release tag`, "invalid");
+		throw new InstallRefused(
+			`"${tag}" はリリースタグではありません`,
+			"invalid",
+		);
 	}
 	await requireImmutable(environment.gh, repository, tag);
 	mkdirSync(environment.root, { recursive: true });
@@ -224,7 +230,7 @@ export async function installExtension(
 		if (download.code !== 0 || !existsSync(assetPath)) {
 			const why = lastLine(download.stderr);
 			throw new InstallRefused(
-				`\`gh release download ${tag} -R ${repository}\` failed: ${why || "no asset came"}`,
+				`\`gh release download ${tag} -R ${repository}\` が失敗しました: ${why || "アセットが届きませんでした"}`,
 				"gh",
 			);
 		}
@@ -260,7 +266,7 @@ async function requireImmutable(
 	const result = await gh(["api", path]);
 	if (result.code !== 0) {
 		throw new InstallRefused(
-			`${repository} ${tag}: \`gh api ${path}\` failed: ${lastLine(result.stderr) || "no answer"}`,
+			`${repository} ${tag}: \`gh api ${path}\` が失敗しました: ${lastLine(result.stderr) || "応答なし"}`,
 			"gh",
 		);
 	}
@@ -269,7 +275,7 @@ async function requireImmutable(
 		release = JSON.parse(result.stdout) as unknown;
 	} catch (error) {
 		throw new InstallRefused(
-			`${repository} ${tag}: GitHub's answer for the release is not JSON (${(error as Error).message})`,
+			`${repository} ${tag}: リリースについての GitHub の応答が JSON ではありません（${(error as Error).message}）`,
 			"gh",
 		);
 	}
@@ -279,7 +285,7 @@ async function requireImmutable(
 		(release as { immutable?: unknown }).immutable !== true
 	) {
 		throw new InstallRefused(
-			`${repository} ${tag} is not an immutable release, so its assets could still be replaced: DevHub installs only immutable releases. Its author must turn on release immutability for ${repository} and publish a new release.`,
+			`${repository} ${tag} はイミュータブルリリースではないため、アセットが置き換えられる可能性があります: DevHub がインストールするのはイミュータブルリリースだけです。作者が ${repository} のリリースのイミュータビリティをオンにし、新しいリリースを公開する必要があります。`,
 			"mutable",
 		);
 	}
@@ -322,18 +328,18 @@ async function verifyAttestation(
 	]);
 	const refuse = (why: string): InstallRefused =>
 		new InstallRefused(
-			`${repository} ${tag}: ${EXTENSION_ASSET} is not verified by the release's attestation: ${why}`,
+			`${repository} ${tag}: ${EXTENSION_ASSET} はリリースのアテステーションで検証できません: ${why}`,
 			"unverified",
 		);
 	if (result.code !== 0) {
 		if (/unknown command "verify-asset"/u.test(result.stderr)) {
 			throw new InstallRefused(
-				`${repository} ${tag}: this \`gh\` has no \`release verify-asset\` to check the release's attestation; update the GitHub CLI`,
+				`${repository} ${tag}: この \`gh\` にはリリースのアテステーションを確認する \`release verify-asset\` がありません。GitHub CLI を更新してください`,
 				"gh",
 			);
 		}
 		throw refuse(
-			`\`gh release verify-asset\` failed: ${lastLine(result.stderr) || "it said nothing"}`,
+			`\`gh release verify-asset\` が失敗しました: ${lastLine(result.stderr) || "出力なし"}`,
 		);
 	}
 	let answer: unknown;
@@ -341,21 +347,23 @@ async function verifyAttestation(
 		answer = JSON.parse(result.stdout) as unknown;
 	} catch (error) {
 		throw refuse(
-			`\`gh release verify-asset\` did not answer JSON (${(error as Error).message})`,
+			`\`gh release verify-asset\` の応答が JSON ではありません（${(error as Error).message}）`,
 		);
 	}
 	const statement = (
 		answer as { verificationResult?: { statement?: AttestedStatement } } | null
 	)?.verificationResult?.statement;
 	if (statement === undefined) {
-		throw refuse("`gh release verify-asset` answered no attested statement");
+		throw refuse(
+			"`gh release verify-asset` の応答にアテステーションの記述がありません",
+		);
 	}
 	if (
 		typeof statement.predicateType !== "string" ||
 		!statement.predicateType.startsWith(RELEASE_PREDICATE)
 	) {
 		throw refuse(
-			`the attestation is not a release attestation (${String(statement.predicateType)})`,
+			`アテステーションがリリースのアテステーションではありません（${String(statement.predicateType)}）`,
 		);
 	}
 	const attestedRepository = statement.predicate?.repository;
@@ -364,23 +372,23 @@ async function verifyAttestation(
 		attestedRepository.toLowerCase() !== repository.toLowerCase()
 	) {
 		throw refuse(
-			`the attestation is for ${String(attestedRepository)}, not ${repository}`,
+			`アテステーションは ${String(attestedRepository)} 向けで、${repository} 向けではありません`,
 		);
 	}
 	if (statement.predicate?.tag !== tag) {
 		throw refuse(
-			`the attestation is for the tag ${String(statement.predicate?.tag)}, not ${tag}`,
+			`アテステーションはタグ ${String(statement.predicate?.tag)} 向けで、${tag} 向けではありません`,
 		);
 	}
 	const named = statement.subject?.find(
 		(subject) => subject.name === EXTENSION_ASSET,
 	);
 	if (named === undefined) {
-		throw refuse(`the attestation names no ${EXTENSION_ASSET}`);
+		throw refuse(`アテステーションに ${EXTENSION_ASSET} の記載がありません`);
 	}
 	if (named.digest?.sha256 !== sha256) {
 		throw refuse(
-			`the attestation's ${EXTENSION_ASSET} is sha256:${String(named.digest?.sha256)}, the downloaded one sha256:${sha256}`,
+			`アテステーションの ${EXTENSION_ASSET} は sha256:${String(named.digest?.sha256)} ですが、ダウンロードしたものは sha256:${sha256} です`,
 		);
 	}
 }

@@ -52,28 +52,28 @@ export function WorktreeCloseSheet({
 
   return (
     <Picker
-      title={`Close ${label}`}
+      title={`${label} を閉じる`}
       question={
         dirty === true
-          ? `${label} is a worktree with uncommitted changes in it. What should happen to the folder?`
+          ? `${label} は未コミットの変更があるワークツリーです。フォルダをどうしますか？`
           : // Not knowing is not clean, and saying which of the two it is
             // matters: "there are changes" and "DevHub could not tell" lead to
             // different decisions.
-            `${label} is a worktree, and DevHub could not tell whether there is anything uncommitted in it. What should happen to the folder?`
+            `${label} はワークツリーですが、未コミットの変更があるかどうか確認できませんでした。フォルダをどうしますか？`
       }
-      cancelRow={{ detail: "Leave the workspace open." }}
+      cancelRow={{ detail: "ワークスペースを開いたままにする。" }}
       items={[
         {
           id: "close",
-          label: "Just close the workspace",
-          detail: `Keep ${root} on disk.`,
+          label: "ワークスペースを閉じるだけ",
+          detail: `${root} をディスクに残す。`,
         },
         {
           id: "delete",
-          label: "Delete the worktree",
+          label: "ワークツリーを削除",
           detail: branch
-            ? `Remove ${root} and everything uncommitted on ${branch}.`
-            : `Remove ${root} and everything uncommitted in it.`,
+            ? `${root} と ${branch} の未コミットの変更をすべて削除。`
+            : `${root} とその中の未コミットの変更をすべて削除。`,
         },
       ]}
       onChoose={({ id }) => {

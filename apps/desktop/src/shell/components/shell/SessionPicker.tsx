@@ -111,7 +111,7 @@ export function SessionPicker({
           ...(session.resumableHere || there
             ? {}
             : {
-                unavailable: `${cli} goes on with it only in ${session.cwd ?? "the directory it ran in"}.`,
+                unavailable: `${cli} がこのセッションを続けられるのは ${session.cwd ?? "実行していたディレクトリ"} の中だけです。`,
               }),
         };
       }),
@@ -148,12 +148,12 @@ export function SessionPicker({
         <div
           className="session-picker-scope"
           role="group"
-          aria-label="Sessions of"
+          aria-label="表示するセッション"
         >
           {(
             [
-              ["here", "This project"],
-              ["everywhere", "All projects"],
+              ["here", "このプロジェクト"],
+              ["everywhere", "すべてのプロジェクト"],
             ] as const
           ).map(([value, label]) => (
             <button
@@ -177,12 +177,12 @@ export function SessionPicker({
       }
       emptyNoItems={
         refusal !== undefined
-          ? "The sessions could not be listed."
+          ? "セッションの一覧を取得できませんでした。"
           : scope === "here"
-            ? `This workspace has no earlier ${cli} sessions.`
-            : `There are no earlier ${cli} sessions on this machine.`
+            ? `このワークスペースには以前の ${cli} セッションがありません。`
+            : `このマシンには以前の ${cli} セッションがありません。`
       }
-      emptyNoMatch="No earlier session matches."
+      emptyNoMatch="一致する以前のセッションはありません。"
       onChoose={(choice) => {
         const session = byId.get(choice.id);
         if (

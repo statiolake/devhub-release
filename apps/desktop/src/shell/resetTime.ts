@@ -51,11 +51,13 @@ export function clockTime(epochMs: number, now: number): string {
  */
 export function resetsIn(epochMs: number, now: number): string {
   const minutes = Math.floor((epochMs - now) / 60_000);
-  if (minutes < 1) return "in under a minute";
+  if (minutes < 1) return "あと 1 分未満";
   const days = Math.floor(minutes / (24 * 60));
   const hours = Math.floor((minutes % (24 * 60)) / 60);
   const rest = minutes % 60;
-  if (days > 0) return hours > 0 ? `in ${days}d ${hours}h` : `in ${days}d`;
-  if (hours > 0) return rest > 0 ? `in ${hours}h ${rest}m` : `in ${hours}h`;
-  return `in ${rest}m`;
+  if (days > 0)
+    return hours > 0 ? `あと ${days} 日 ${hours} 時間` : `あと ${days} 日`;
+  if (hours > 0)
+    return rest > 0 ? `あと ${hours} 時間 ${rest} 分` : `あと ${hours} 時間`;
+  return `あと ${rest} 分`;
 }

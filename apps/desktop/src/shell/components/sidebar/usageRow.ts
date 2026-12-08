@@ -104,8 +104,21 @@ function asOf(one: UsageWindow, now: number): Reading {
   };
 }
 
-function caption(label: string, level: UsageLevel): string {
-  return level === "at"
-    ? `${label.charAt(0).toUpperCase()}${label.slice(1)} limit nearly reached`
-    : `Approaching ${label} limit`;
+function caption(window: string, level: UsageLevel): string {
+  const label = usageWindowWords(window);
+  return level === "at" ? `${label}の上限にほぼ到達` : `${label}の上限に接近`;
+}
+
+/**
+ * A window's name as the person reads it: `5-hour` → `5 時間枠`, `7-day Opus`
+ * → `7 日枠（Opus）`. The name itself is the CLI's (and `devhub --tell`'s); a
+ * name of no known shape is shown as it is.
+ */
+export function usageWindowWords(window: string): string {
+  const match = /^(\d+)-(minute|hour|day)(?: (.+))?$/iu.exec(window);
+  if (match === null) return window;
+  const unit = { minute: "分", hour: "時間", day: "日" }[
+    match[2]!.toLowerCase() as "minute" | "hour" | "day"
+  ];
+  return `${match[1]!} ${unit}枠${match[3] === undefined ? "" : `（${match[3]}）`}`;
 }

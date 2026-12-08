@@ -35,7 +35,7 @@ const ISSUES: readonly TaskIssueWire[] = [
     title: "古い設定ファイルの移行",
     state: "closed",
     reason: "not_planned",
-    lanes: ["Done"],
+    lanes: ["完了"],
   },
 ];
 

@@ -148,7 +148,7 @@ describe("reading a conversation", () => {
 		// once showed `{"code":"settings_refused",…}` for one.
 		const wire = withDetail(
 			errorWireAt("settings_refused"),
-			"/Users/someone/.config/devhub/settings.toml: general.default_view was refused: invalid_default_view. DevHub is running on its defaults until the file is fixed.",
+			"/Users/someone/.config/devhub/settings.toml: general.default_view は拒否されました: invalid_default_view. ファイルが直るまで、DevHub はデフォルトで動作します。",
 		);
 		const observed = observeConversation({
 			transcript: EMPTY_TRANSCRIPT,
@@ -157,7 +157,7 @@ describe("reading a conversation", () => {
 		});
 		expect(observed.failure).toEqual({
 			code: "conversation_failed",
-			detail: `DevHub could not use its settings file. ${wire.detail ?? ""}`,
+			detail: `DevHub の設定ファイルを使用できませんでした。${wire.detail ?? ""}`,
 		});
 		expect(observed.failure?.detail).not.toContain("{");
 	});
@@ -183,7 +183,7 @@ describe("following again", () => {
 			}).failure,
 		).toEqual({
 			code: "conversation_failed",
-			detail: "The machine did not answer in time. terminal runtime timed out",
+			detail: "マシンが時間内に応答しませんでした。terminal runtime timed out",
 			retryable: true,
 		});
 	});

@@ -57,7 +57,7 @@ describe("session :qa", () => {
     expect(blocker(1, 2, 5)).toBe(5);
     expect(blocker(2, 1)).toBe(1);
     expect(quitRefusal("src/a.ts")).toBe(
-      'E37: No write since last change  E162: No write since last change for buffer "src/a.ts"',
+      'E37: 最後の変更が保存されていません  E162: バッファ "src/a.ts" の変更は保存されていません',
     );
   });
 

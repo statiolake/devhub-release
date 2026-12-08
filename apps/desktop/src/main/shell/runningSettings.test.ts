@@ -78,10 +78,12 @@ describe("a settings file DevHub cannot use at launch", () => {
 		expect(settings.config).toEqual(defaultConfig());
 		const notice = settings.launchRefusal;
 		expect(notice?.code).toBe("settings_refused");
-		expect(notice?.summary).toBe("DevHub could not use its settings file.");
+		expect(notice?.summary).toBe(
+			"DevHub の設定ファイルを使用できませんでした。",
+		);
 		expect(notice?.detail).toMatch(
 			new RegExp(
-				`^${file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}: appearance was refused: invalid_appearance.*DevHub is running on its defaults until the file is fixed\\.$`,
+				`^${file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}: appearance は拒否されました: invalid_appearance.*ファイルが直るまで、DevHub はデフォルトで動作します。$`,
 			),
 		);
 		expect(notice?.actions).toEqual(["open_settings"]);
@@ -119,7 +121,7 @@ describe("a settings file DevHub cannot use at launch", () => {
 		);
 		expect(settings.config).toEqual(defaultConfig());
 		expect(settings.launchRefusal?.detail).toBe(
-			`${directory}: the file was refused: io. DevHub is running on its defaults until the file is fixed.`,
+			`${directory}: ファイルが拒否されました: io。ファイルが直るまで、DevHub はデフォルトで動作します。`,
 		);
 	});
 });
@@ -137,7 +139,7 @@ describe("a settings file edited into one DevHub cannot use", () => {
 		expect(accepted).toEqual([]);
 		expect(refused).toHaveLength(1);
 		expect(refused[0]?.detail).toMatch(
-			/appearance was refused: invalid_appearance.*DevHub is still running on the last settings it accepted\.$/,
+			/appearance は拒否されました: invalid_appearance.*DevHub は最後に受け付けた設定で動作し続けています。$/,
 		);
 		expect(settings.config.appearance.terminalFontSize).toBe(15);
 
@@ -154,7 +156,7 @@ describe("a settings file edited into one DevHub cannot use", () => {
 		write(BROKEN);
 		const notice = (await opened()).launchRefusal!;
 		expect(failureText(new NamedFailure(notice))).toBe(
-			`DevHub could not use its settings file. ${notice.detail ?? ""}`,
+			`DevHub の設定ファイルを使用できませんでした。${notice.detail ?? ""}`,
 		);
 	});
 });

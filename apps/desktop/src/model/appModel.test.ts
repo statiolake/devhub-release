@@ -1032,7 +1032,7 @@ describe("a failure a reading carries", () => {
   it("carries whether following again can get past it to the pane, which offers Retry by it", () => {
     const stopped: AgentFailure = {
       code: "conversation_failed",
-      detail: "The machine did not answer in time. terminal runtime timed out",
+      detail: "マシンが時間内に応答しませんでした。 terminal runtime timed out",
       retryable: true,
     };
     const shown = model();
@@ -1224,34 +1224,87 @@ describe("Back and Forward over the Orchestrator pane", () => {
     expect(on(model)).toEqual({ context: A, view: undefined });
   });
 
-  it("shows one popover at a time: moving it writes the entry over, and closing is one step", () => {
+  /**
+   * A node's popover is not a place (statiolake/project-items#166). It used
+   * to be: Back to the Orchestrator from elsewhere opened the popover that
+   * was open when the person left, a popover opened after Back was a new
+   * navigation that cut Forward off, and closing one was itself a Back.
+   * Now, as a lightbox is, it is the pane's own: Back and Forward never
+   * bring one, and opening, moving or closing one moves nothing in the
+   * history but the cursor of a Back that closes it.
+   */
+  const pop = (ref: string) => ({ kind: "graph", popover: ref }) as const;
+
+  it("never opens a popover by Back: the diagram comes back bare", () => {
     const model = orchestratorModel();
-    const graph = { kind: "graph" } as const;
-    const pop = (ref: string) => ({ kind: "graph", popover: ref }) as const;
     model.selectContext(ORCH, "full", "explicit");
-    model.showOrchestratorView(graph, undefined, true);
     model.showOrchestratorView(pop("t2"), "explicit", true);
-    // From one popover to another (a link followed, a node clicked): the
-    // same place, written over.
-    model.showOrchestratorView(pop("g1"), "explicit", true);
-    model.showOrchestratorView(pop("t3"), "explicit");
-    expect(on(model)).toEqual({ context: ORCH, view: pop("t3") });
-    // Closed (Esc, a click outside): the diagram at once.
-    model.leaveOrchestratorView();
-    expect(on(model)).toEqual({ context: ORCH, view: graph });
+    model.selectContext(scratchOf(model), "full", "explicit");
+    expect(model.navigateHistory("back")).toBe(true);
+    expect(on(model)).toEqual({ context: ORCH, view: GRAPH });
+    // The pane is told, and draws it.
+    expect(model.snapshot().orchestratorView).toMatchObject({
+      view: GRAPH,
+      arrived: "back",
+    });
     expect(model.snapshot().history.canGoForward).toBe(true);
-    // The popovers are not in the history.
     model.navigateHistory("forward");
-    expect(on(model)).toEqual({ context: ORCH, view: pop("t3") });
+    expect(on(model)).toEqual({ context: scratchOf(model), view: undefined });
+  });
+
+  it("keeps Forward when a popover is opened, moved and closed after Back", () => {
+    const model = orchestratorModel();
+    model.selectContext(ORCH, "full", "explicit");
+    model.selectContext(scratchOf(model), "full", "explicit");
+    model.navigateHistory("back");
+    expect(on(model)).toEqual({ context: ORCH, view: GRAPH });
+    // A node clicked, a link inside the popover followed, a press in it.
+    model.showOrchestratorView(pop("t2"), "explicit", true);
+    model.showOrchestratorView(pop("g1"), "explicit", true);
+    model.noteInteraction();
+    expect(model.snapshot().history.canGoForward).toBe(true);
+    // Closed (Esc, a click outside, the node again): written over, never a
+    // step of the history.
+    model.leaveOrchestratorView(true);
+    expect(on(model)).toEqual({ context: ORCH, view: GRAPH });
+    expect(model.snapshot().history.canGoForward).toBe(true);
+    model.navigateHistory("forward");
+    expect(on(model)).toEqual({ context: scratchOf(model), view: undefined });
     model.navigateHistory("back");
     model.navigateHistory("back");
     expect(on(model)).toEqual({ context: A, view: undefined });
-    // A task opened from a popover goes back up to it.
+  });
+
+  it("closes the popover on screen by Back, and moves nothing else", () => {
+    const model = orchestratorModel();
+    model.selectContext(ORCH, "full", "explicit");
+    model.selectContext(scratchOf(model), "full", "explicit");
+    model.navigateHistory("back");
+    model.showOrchestratorView(pop("t2"), "explicit", true);
+    const seq = model.snapshot().orchestratorView.seq;
+    expect(model.snapshot().history.canGoBack).toBe(true);
+    expect(model.navigateHistory("back")).toBe(true);
+    expect(on(model)).toEqual({ context: ORCH, view: GRAPH });
+    expect(model.snapshot().orchestratorView).toEqual({
+      view: GRAPH,
+      seq: seq + 1,
+      arrived: "back",
+    });
+    // Forward is still the Scratch it was; Back now leaves the Orchestrator.
+    expect(model.snapshot().history.canGoForward).toBe(true);
+    model.navigateHistory("back");
+    expect(on(model)).toEqual({ context: A, view: undefined });
+    model.navigateHistory("forward");
+    expect(on(model)).toEqual({ context: ORCH, view: GRAPH });
+  });
+
+  it("goes up from a task's page to the bare diagram, never to a popover", () => {
+    const model = orchestratorModel();
     model.selectContext(ORCH, "full", "explicit");
     model.showOrchestratorView(pop("t2"), "explicit", true);
     model.showOrchestratorView({ kind: "task", id: 2 }, "explicit", true);
     model.leaveOrchestratorView(true);
-    expect(on(model)).toEqual({ context: ORCH, view: pop("t2") });
+    expect(on(model)).toEqual({ context: ORCH, view: GRAPH });
   });
 
   it("closes a popover it came to from elsewhere by writing the bare diagram over it", () => {

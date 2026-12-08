@@ -40,9 +40,8 @@ import {
  *
  * "That folder already exists", "Repository not found", "fatal: 'x' is already
  * checked out" — the whole value of these failing is that a person can act on
- * each one. Thrown as a plain `Error` they arrive at the page as "the native
- * app shell is unavailable" with the real sentence buried in a detail nothing
- * draws, which is the same as not saying it.
+ * each one. Thrown as a plain `Error` they arrive at the page as the catch-all,
+ * with the real sentence only in its detail.
  */
 export function workspaceFailure(summary: string): NamedFailure {
 	return new NamedFailure(
@@ -62,7 +61,7 @@ export function fetchFailure(reason: string): NamedFailure {
 	return new NamedFailure(
 		withSummary(
 			errorWireAt("git_fetch_failed"),
-			`The latest changes could not be fetched: ${reason}`,
+			`最新の変更を取得できませんでした: ${reason}`,
 		),
 	);
 }
@@ -209,8 +208,8 @@ export async function runGit(
 		(said && said.length > 0
 			? said
 			: answer.signal
-				? `git ${args[0] ?? ""} was stopped (${answer.signal}).`
-				: `git ${args[0] ?? ""} failed (exit ${String(answer.code ?? "unknown")}).`) +
+				? `git ${args[0] ?? ""} が停止されました（${answer.signal}）。`
+				: `git ${args[0] ?? ""} が失敗しました（終了コード ${String(answer.code ?? "unknown")}）。`) +
 			ranAt(command, args, options.cwd),
 	);
 }
@@ -259,7 +258,7 @@ function gitDidNotAnswer(
 	if (failure.code === "cancelled") return failure;
 	if (failure.code === "timed_out") {
 		return workspaceFailure(
-			`git ${args[0] ?? ""} did not answer in ${String(Math.round(timeoutMs / 1000))}s.` +
+			`git ${args[0] ?? ""} が ${String(Math.round(timeoutMs / 1000))} 秒以内に応答しませんでした。` +
 				ranAt(command, args, cwd),
 		);
 	}
@@ -1388,11 +1387,11 @@ export async function ensureWorktree(
 		work.kind === "pull" || (work.kind === "branch" && work.create !== true);
 	const name = branch.trim();
 	if (name.length === 0) {
-		throw workspaceFailure("Enter a branch name.");
+		throw workspaceFailure("ブランチ名を入力してください。");
 	}
 	const repository = await readRepository(command, directory);
 	if (!repository) {
-		throw workspaceFailure(`${directory} is not a Git repository.`);
+		throw workspaceFailure(`${directory} は Git リポジトリではありません。`);
 	}
 	// A worktree is a second checkout of a commit, and this repository has no
 	// commit to check out: `git worktree add` answers "invalid reference" for
@@ -1401,7 +1400,7 @@ export async function ensureWorktree(
 	// the argument DevHub built instead of the thing the person asked for.
 	if (repository.unborn) {
 		throw workspaceFailure(
-			`${repositoryName(repository.mainWorktree)} has no commits yet, so there is nothing for a worktree to check out. Make the first commit and push it, then try again.`,
+			`${repositoryName(repository.mainWorktree)} にはまだコミットがないため、ワークツリーにチェックアウトするものがありません。最初のコミットをプッシュしてから再試行してください。`,
 		);
 	}
 
@@ -1442,12 +1441,12 @@ export async function ensureWorktree(
 	const occupant = worktrees.find((record) => record.path === target);
 	if (occupant) {
 		throw workspaceFailure(
-			`${target} is already the worktree of ${occupant.branch ?? "a detached HEAD"}, not of ${name}. Remove that worktree, or check ${name} out in it yourself, then try again.`,
+			`${target} はすでに ${name} ではなく ${occupant.branch ?? "切り離された HEAD"} のワークツリーです。そのワークツリーを削除するか、自分で ${name} をチェックアウトしてから再試行してください。`,
 		);
 	}
 	if (await exists(command.runtime, target)) {
 		throw workspaceFailure(
-			`${target} already exists and is not a worktree for ${name}.`,
+			`${target} はすでに存在し、${name} のワークツリーではありません。`,
 		);
 	}
 
@@ -1455,8 +1454,8 @@ export async function ensureWorktree(
 	if (branchExistsAlready && !here) {
 		throw workspaceFailure(
 			work.kind === "branch"
-				? `${name} is on neither this machine nor any remote this clone has any more.`
-				: `${name} is on neither this machine nor any remote this clone has. A pull request from a fork has its branch on the fork.`,
+				? `${name} はこのマシンにも、このクローンのどのリモートにももうありません。`
+				: `${name} はこのマシンにも、このクローンのどのリモートにもありません。フォークからのプルリクエストのブランチはフォーク側にあります。`,
 		);
 	}
 	// `--relative-paths` where this git has it: see `worktreeAddArguments`.
@@ -1551,15 +1550,15 @@ export async function switchRootBranch(
 ): Promise<string> {
 	const name = branch.trim();
 	if (name.length === 0) {
-		throw workspaceFailure("Enter a branch name.");
+		throw workspaceFailure("ブランチ名を入力してください。");
 	}
 	const repository = await readRepository(command, directory);
 	if (!repository) {
-		throw workspaceFailure(`${directory} is not a Git repository.`);
+		throw workspaceFailure(`${directory} は Git リポジトリではありません。`);
 	}
 	if (repository.unborn) {
 		throw workspaceFailure(
-			`${repositoryName(repository.mainWorktree)} has no commits yet. Make the first commit and push it, then try again.`,
+			`${repositoryName(repository.mainWorktree)} にはまだコミットがありません。最初のコミットをプッシュしてから再試行してください。`,
 		);
 	}
 	const root = repository.mainWorktree;
@@ -1570,12 +1569,12 @@ export async function switchRootBranch(
 	const holder = await worktreeForBranch(command, root, name);
 	if (holder !== undefined) {
 		throw workspaceFailure(
-			`${name} is already checked out in ${holder}. Open that folder instead.`,
+			`${name} はすでに ${holder} にチェックアウトされています。代わりにそのフォルダを開いてください。`,
 		);
 	}
 	if ((await readDirty(command, root)) !== false) {
 		throw workspaceFailure(
-			`${repositoryName(root)} has uncommitted changes. Commit or stash them, or open the branch as a worktree instead.`,
+			`${repositoryName(root)} にコミットされていない変更があります。コミットかスタッシュをするか、代わりにブランチをワークツリーとして開いてください。`,
 		);
 	}
 	const pull = work.kind === "pull";
@@ -1583,7 +1582,7 @@ export async function switchRootBranch(
 	const here = await findBranch(command, root, name);
 	if (pull && !here) {
 		throw workspaceFailure(
-			`${name} is on neither this machine nor any remote this clone has. A pull request from a fork has its branch on the fork.`,
+			`${name} はこのマシンにも、このクローンのどのリモートにもありません。フォークからのプルリクエストのブランチはフォーク側にあります。`,
 		);
 	}
 	const args = here
@@ -1780,7 +1779,7 @@ async function baseRef(
 	const local = await readRepository(command, directory);
 	if (local?.branch) return local.branch;
 	throw workspaceFailure(
-		"DevHub could not tell which branch a new branch should start from: this repository has no origin and no branch checked out.",
+		"新しいブランチの起点がわかりません: このリポジトリには origin もチェックアウト中のブランチもありません。",
 	);
 }
 

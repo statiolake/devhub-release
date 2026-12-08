@@ -13,7 +13,13 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 vi.mock("../electron.js", () => ({ electron: {} }));
-import { gestureOf, toPane } from "./agentCursor.js";
+import {
+	GLIDE_MAX_MS,
+	GLIDE_MIN_MS,
+	gestureOf,
+	glideMs,
+	toPane,
+} from "./agentCursor.js";
 import { AuditLog, KEEP_DAYS, typedLength } from "./audit.js";
 import {
 	BrowserHost,
@@ -137,6 +143,62 @@ describe("what an Agent may send a page", () => {
 			gated.send("Runtime.evaluate", { expression: "2" }),
 		).rejects.toBeInstanceOf(GateClosed);
 		expect(sent).toEqual(["Runtime.evaluate", "Runtime.evaluate"]);
+	});
+
+	it("holds an Agent's command until the cursor has arrived, and stops it if switched off meanwhile", async () => {
+		const sent: string[] = [];
+		const mux = new DebuggerMux({
+			debugger: {
+				attach: () => undefined,
+				detach: () => undefined,
+				isAttached: () => true,
+				sendCommand: async (method: string) => {
+					sent.push(method);
+					return {};
+				},
+				on: () => undefined,
+			},
+			isDestroyed: () => false,
+		});
+		let arrive: () => void = () => undefined;
+		const heard: string[] = [];
+		mux.onAgentCommand((method) => {
+			heard.push(method);
+			return method === "Input.dispatchMouseEvent"
+				? new Promise<void>((resolve) => (arrive = resolve))
+				: undefined;
+		});
+		let off = false;
+		const client = mux.open(() => undefined, {
+			gate: () => (off ? OFF_MESSAGE : undefined),
+		});
+		const press = client.send("Input.dispatchMouseEvent", {
+			type: "mousePressed",
+			x: 1,
+			y: 2,
+		});
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		expect(heard).toEqual(["Input.dispatchMouseEvent"]);
+		expect(sent).toEqual([]);
+		arrive();
+		await press;
+		expect(sent).toEqual(["Input.dispatchMouseEvent"]);
+		// A read waits for nothing.
+		await client.send("Runtime.evaluate", { expression: "1" });
+		expect(sent.at(-1)).toBe("Runtime.evaluate");
+		// Switched off while the cursor glides: the press never goes.
+		const held = client.send("Input.dispatchMouseEvent", {
+			type: "mousePressed",
+			x: 3,
+			y: 4,
+		});
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		off = true;
+		arrive();
+		await expect(held).rejects.toBeInstanceOf(GateClosed);
+		expect(
+			sent.filter((one) => one === "Input.dispatchMouseEvent"),
+		).toHaveLength(1);
 	});
 
 	it("turns focus emulation on with every attachment, whichever road attached it", async () => {
@@ -818,6 +880,7 @@ function hostFor(
 		sideTab: () => "terminal",
 		sidePages: () => [],
 		showSide: () => undefined,
+		closePage: () => undefined,
 		keysTo: () => undefined,
 		chromeMeasured: () => undefined,
 		workspaceExists: (id) => pages.has(id),
@@ -1028,6 +1091,15 @@ describe("the Agent's cursor", () => {
 		});
 		expect(gestureOf("Page.captureScreenshot", {})).toEqual({ kind: "look" });
 		expect(gestureOf("Runtime.evaluate", { expression: "1" })).toBeUndefined();
+	});
+
+	it("glides by distance, briefly: at once for a first appearance and a nudge, at most 300 ms", () => {
+		expect(glideMs(undefined, { x: 10, y: 10 })).toBe(0);
+		expect(glideMs({ x: 10, y: 10 }, { x: 13, y: 14 })).toBe(0);
+		expect(glideMs({ x: 0, y: 0 }, { x: 40, y: 0 })).toBe(GLIDE_MIN_MS + 10);
+		expect(glideMs({ x: 0, y: 0 }, { x: 0, y: 400 })).toBe(GLIDE_MIN_MS + 100);
+		expect(glideMs({ x: 0, y: 0 }, { x: 3000, y: 2000 })).toBe(GLIDE_MAX_MS);
+		expect(GLIDE_MAX_MS).toBe(300);
 	});
 
 	it("maps a content quad into the view over the page by the page's zoom", () => {

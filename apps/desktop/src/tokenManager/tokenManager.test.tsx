@@ -47,7 +47,7 @@ afterEach(() => {
 
 async function tokens(api = client()) {
   render(<TokenManagerApp client={api} />);
-  const grid = await screen.findByRole("treegrid", { name: "Tokens" });
+  const grid = await screen.findByRole("treegrid", { name: "トークン" });
   return { api, grid };
 }
 
@@ -107,7 +107,7 @@ describe("the Token Manager", () => {
       range: "window5h",
       by: "agent",
     });
-    const totals = screen.getByRole("region", { name: "Token totals" });
+    const totals = screen.getByRole("region", { name: "トークンの合計" });
     expect(within(totals).getByText("39.6K")).toBeInTheDocument();
     const rows = within(grid).getAllByRole("row").slice(1);
     expect(
@@ -119,12 +119,12 @@ describe("the Token Manager", () => {
   it("switches to the cache-aware view without asking again, and says the cost is an estimate", async () => {
     const { api } = await tokens();
     const asked = api.tokens.mock.calls.length;
-    fireEvent.click(screen.getByRole("radio", { name: "Cache-aware" }));
+    fireEvent.click(screen.getByRole("radio", { name: "キャッシュ考慮" }));
     expect(
-      screen.getByRole("columnheader", { name: "Est. cost" }),
+      screen.getByRole("columnheader", { name: "見積もり費用" }),
     ).toHaveAttribute("aria-sort", "descending");
     expect(
-      screen.getByText(/a Claude plan is not billed this/u),
+      screen.getByText(/Claude プランではこの額は請求されず/u),
     ).toBeInTheDocument();
     expect(screen.getAllByText("$0.07").length).toBeGreaterThan(0);
     expect(api.tokens.mock.calls.length).toBe(asked);
@@ -132,7 +132,7 @@ describe("the Token Manager", () => {
 
   it("draws the input bar raw without cache and weighted cache-aware", async () => {
     await tokens();
-    const totals = screen.getByRole("region", { name: "Token totals" });
+    const totals = screen.getByRole("region", { name: "トークンの合計" });
     const widths = () =>
       [...totals.querySelectorAll<HTMLElement>(".tk-input [data-part]")].map(
         (one) => [one.dataset.part, one.style.width],
@@ -143,7 +143,7 @@ describe("the Token Manager", () => {
         .filter((part) => part.amount > 0)
         .map((part) => [part.key, `${(part.share * 100).toFixed(2)}%`]);
     expect(widths()).toEqual(asShown("raw"));
-    fireEvent.click(screen.getByRole("radio", { name: "Cache-aware" }));
+    fireEvent.click(screen.getByRole("radio", { name: "キャッシュ考慮" }));
     expect(widths()).toEqual(asShown("weighted"));
     expect(asShown("weighted")).not.toEqual(asShown("raw"));
   });
@@ -161,9 +161,9 @@ describe("the Token Manager", () => {
 
   it("moves the range and the grouping with the arrow keys", async () => {
     const { api } = await tokens();
-    const range = screen.getByRole("radiogroup", { name: "Range" });
+    const range = screen.getByRole("radiogroup", { name: "期間" });
     fireEvent.keyDown(range, { key: "ArrowRight" });
-    expect(screen.getByRole("radio", { name: "Today" })).toHaveAttribute(
+    expect(screen.getByRole("radio", { name: "今日" })).toHaveAttribute(
       "aria-checked",
       "true",
     );
@@ -174,13 +174,13 @@ describe("the Token Manager", () => {
       range: "today",
       by: "agent",
     });
-    fireEvent.click(screen.getByRole("radio", { name: "Task" }));
+    fireEvent.click(screen.getByRole("radio", { name: "タスク" }));
     expect(api.tokens).toHaveBeenLastCalledWith({ range: "today", by: "task" });
   });
 
   it("sorts by a column heading, again for the other way", async () => {
     const { grid } = await tokens();
-    const output = screen.getByRole("button", { name: "Output" });
+    const output = screen.getByRole("button", { name: "出力" });
     fireEvent.click(output);
     fireEvent.click(output);
     expect(output.parentElement).toHaveAttribute("aria-sort", "ascending");
@@ -208,20 +208,20 @@ describe("the Token Manager", () => {
     api.tokens.mockRejectedValue(new Error("no transcripts"));
     render(<TokenManagerApp client={api} />);
     expect(await screen.findByRole("status")).toHaveTextContent(
-      "Could not read the transcripts: no transcripts",
+      "トランスクリプトを読み取れませんでした: no transcripts",
     );
     await act(async () => {
       await vi.advanceTimersByTimeAsync(TOKENS_REFRESH_MS + 10);
     });
     expect(screen.getByRole("status")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    fireEvent.click(screen.getByRole("button", { name: "閉じる" }));
     expect(screen.queryByRole("status")).toBeNull();
   });
 
   it("copies the table as the CLI prints it, in the view shown", async () => {
     const { api } = await tokens();
-    fireEvent.click(screen.getByRole("radio", { name: "Cache-aware" }));
-    fireEvent.click(screen.getByRole("button", { name: "Copy Table" }));
+    fireEvent.click(screen.getByRole("radio", { name: "キャッシュ考慮" }));
+    fireEvent.click(screen.getByRole("button", { name: "表をコピー" }));
     expect(api.copyTokens).toHaveBeenCalledWith(
       { range: "window5h", by: "agent" },
       "weighted",

@@ -28,18 +28,18 @@ import type { AgentSnapshot } from "../../../ipc/appShell";
 /** Why the message on the front of the queue has not gone yet, in words. */
 function waitingNote(injection: AgentSnapshot["injection"]): string {
   const many =
-    injection.queued === 1 ? "" : ` (${String(injection.queued)} waiting)`;
+    injection.queued === 1 ? "" : `（${String(injection.queued)} 件待機中）`;
   switch (injection.waitingFor) {
     case "awaiting_review":
-      return `Waiting for you to confirm the wording${many}`;
+      return `文面の確認待ち${many}`;
     case "agent_busy":
-      return `Waiting for the agent to finish its turn${many}`;
+      return `エージェントのターン終了待ち${many}`;
     case "agent_asking":
-      return `The agent is asking a question; nothing is typed into that${many}`;
+      return `エージェントが質問中。そこには何も入力しない${many}`;
     case "agent_unreadable":
-      return `DevHub cannot read this agent's screen${many}`;
+      return `DevHub がこのエージェントの画面を読み取れない${many}`;
     default:
-      return `Waiting for a prompt to send it${many}`;
+      return `送信できるプロンプト待ち${many}`;
   }
 }
 
@@ -49,9 +49,9 @@ function resultNote(
 ): string {
   switch (result.kind) {
     case "sent":
-      return "Sent to the agent.";
+      return "エージェントに送信しました。";
     case "cancelled":
-      return "Cancelled — nothing was sent.";
+      return "キャンセルしました — 何も送信していません。";
     default:
       return result.reason;
   }

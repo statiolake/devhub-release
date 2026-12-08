@@ -51,7 +51,7 @@ describe("formContent", () => {
   it("says a required field left empty is required, and leaves an optional one out", () => {
     expect(formContent([NAME, AGE], { name: "", age: "" })).toEqual({
       content: {},
-      problems: { name: "Required" },
+      problems: { name: "必須" },
     });
   });
 
@@ -63,12 +63,12 @@ describe("formContent", () => {
         tags: ["a", "b"],
       }).problems,
     ).toEqual({
-      name: "At least 2 characters",
-      age: "A whole number",
-      tags: "Choose at most 1",
+      name: "2 文字以上",
+      age: "整数を入力",
+      tags: "1 個以下で選択",
     });
     expect(formContent([AGE], { age: "151" }).problems).toEqual({
-      age: "At most 150",
+      age: "150 以下",
     });
   });
 

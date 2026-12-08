@@ -103,7 +103,9 @@ describe("a failure about one Agent", () => {
   it("is drawn in that Agent's own pane", () => {
     renderPane({ code: "tmux_session_conflict" });
     expect(
-      screen.getByText(/session this Agent needs is not the one that is there/),
+      screen.getByText(
+        /必要とするセッションと、実際にあるセッションが一致しません/,
+      ),
     ).toBeInTheDocument();
   });
 
@@ -121,7 +123,7 @@ describe("a failure about one Agent", () => {
     // Every refusal used to read "the agent runtime is unavailable". A command
     // the runtime ran and refused is a different thing to go and look at.
     renderPane({ code: "tmux_command_failed" });
-    expect(screen.getByText(/refused the request/)).toBeInTheDocument();
+    expect(screen.getByText(/要求を拒否しました/)).toBeInTheDocument();
     expect(screen.queryByText(/could not be reached\./)).toBeNull();
   });
 
@@ -162,7 +164,7 @@ describe("a conversation its CLI stopped", () => {
   it("is a sheet over the pane dimmed, with the CLI's reason and how to sign in", () => {
     const { container } = renderPane(SIGNED_OUT, "gui");
     const sheet = screen.getByRole("alertdialog");
-    expect(sheet).toHaveAccessibleName("Authentication failed");
+    expect(sheet).toHaveAccessibleName("認証に失敗");
     // The pane is dimmed, not replaced: the conversation stays mounted under
     // the scrim, which covers this pane and nothing outside it.
     expect(container.querySelector(".agent-failure-scrim")).toContainElement(
@@ -173,28 +175,28 @@ describe("a conversation its CLI stopped", () => {
     expect(screen.getByText("claude auth login").tagName).toBe("CODE");
     expect(
       screen.getAllByRole("button").map((button) => button.textContent),
-    ).toEqual(["Open a terminal to sign in", "Dismiss", "Try again"]);
+    ).toEqual(["ターミナルを開いてサインイン", "閉じる", "再試行"]);
   });
 
   it("tries again with Restart Session, the same intent as the Sidebar's", async () => {
     renderPane(SIGNED_OUT, "gui");
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "再試行" }));
     expect(dispatch).toHaveBeenCalledWith({
       type: "restart_agent",
       agentId: "agent-1",
     });
     await vi.waitFor(() =>
-      expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled(),
+      expect(screen.getByRole("button", { name: "再試行" })).toBeEnabled(),
     );
   });
 
   it("is dismissed to a banner that still offers Try again", () => {
     renderPane(SIGNED_OUT, "gui");
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    fireEvent.click(screen.getByRole("button", { name: "閉じる" }));
     expect(screen.queryByRole("alertdialog")).toBeNull();
     const banner = screen.getByRole("alert");
-    expect(banner).toHaveTextContent("Authentication failed");
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(banner).toHaveTextContent("認証に失敗");
+    fireEvent.click(screen.getByRole("button", { name: "再試行" }));
     expect(dispatch).toHaveBeenCalledWith({
       type: "restart_agent",
       agentId: "agent-1",
@@ -210,7 +212,7 @@ describe("a conversation its CLI stopped", () => {
 
   it("asks again when the failure is a different one", () => {
     const { rerender } = renderPane(SIGNED_OUT, "gui");
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    fireEvent.click(screen.getByRole("button", { name: "閉じる" }));
     rerender(
       <AgentPane
         snapshot={snapshotWith({ code: "conversation_refused", detail: "x" })}
@@ -220,14 +222,14 @@ describe("a conversation its CLI stopped", () => {
       />,
     );
     expect(screen.getByRole("alertdialog")).toHaveAccessibleName(
-      "CLI refused to start",
+      "CLI が起動を拒否",
     );
   });
 
   it("offers a terminal from the same profile to sign in", () => {
     renderPane(SIGNED_OUT, "gui");
     fireEvent.click(
-      screen.getByRole("button", { name: "Open a terminal to sign in" }),
+      screen.getByRole("button", { name: "ターミナルを開いてサインイン" }),
     );
     expect(dispatch).toHaveBeenCalledWith({
       type: "request_create_agent",
@@ -260,10 +262,8 @@ describe("a conversation DevHub cannot follow", () => {
       },
       "gui",
     );
-    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
-    fireEvent.click(
-      screen.getByRole("button", { name: "Continue in terminal" }),
-    );
+    expect(screen.queryByRole("button", { name: "再試行" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "ターミナルで続ける" }));
     expect(continueInTerminal).toHaveBeenCalledWith("agent-1");
   });
 
@@ -276,9 +276,7 @@ describe("a conversation DevHub cannot follow", () => {
       { code: "conversation_host_lost", detail: "the journal stopped" },
       "gui",
     );
-    fireEvent.click(
-      screen.getByRole("button", { name: "Continue in terminal" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "ターミナルで続ける" }));
     await vi.waitFor(() => expect(reportFailure).toHaveBeenCalledWith(refused));
   });
 
@@ -286,7 +284,7 @@ describe("a conversation DevHub cannot follow", () => {
     renderPane({ code: "tmux_session_conflict" });
     expect(
       screen.getAllByRole("button").map((button) => button.textContent),
-    ).toEqual(["Dismiss"]);
+    ).toEqual(["閉じる"]);
   });
 });
 
@@ -300,7 +298,7 @@ describe("a conversation DevHub cannot follow", () => {
 describe("a conversation its machine stopped", () => {
   const TIMED_OUT: AgentFailureStateWire = {
     code: "conversation_failed",
-    detail: "The machine did not answer in time. terminal runtime timed out",
+    detail: "マシンが時間内に応答しませんでした。 terminal runtime timed out",
     retryable: true,
   };
 
@@ -336,12 +334,12 @@ describe("a conversation its machine stopped", () => {
     withConversation(() => Promise.resolve());
     renderPane(TIMED_OUT, "gui");
     const sheet = screen.getByRole("alertdialog");
-    expect(sheet).toHaveAccessibleName("Conversation stopped");
+    expect(sheet).toHaveAccessibleName("会話が停止");
     expect(screen.getByText(/terminal runtime timed out/)).toBeInTheDocument();
     expect(
       screen.getAllByRole("button").map((button) => button.textContent),
-    ).toEqual(["Continue in terminal", "Dismiss", "Retry"]);
-    const retry = screen.getByRole("button", { name: "Retry" });
+    ).toEqual(["ターミナルで続ける", "閉じる", "再試行"]);
+    const retry = screen.getByRole("button", { name: "再試行" });
     expect(retry).toHaveClass("mac-button", "default");
     // A button of its own, reached and pressed from the keyboard.
     expect(retry).toHaveAttribute("type", "button");
@@ -357,21 +355,21 @@ describe("a conversation its machine stopped", () => {
     );
     expect(
       screen.getAllByRole("button").map((button) => button.textContent),
-    ).toEqual(["Continue in terminal", "Dismiss"]);
+    ).toEqual(["ターミナルで続ける", "閉じる"]);
   });
 
   it("asks main to follow again, says it is retrying, and takes no second press", async () => {
     const followAgain = withConversation(() => Promise.resolve());
     renderPane(TIMED_OUT, "gui");
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    fireEvent.click(screen.getByRole("button", { name: "再試行" }));
     expect(followAgain).toHaveBeenCalledWith("agent-1");
-    const retrying = screen.getByRole("button", { name: "Retrying…" });
+    const retrying = screen.getByRole("button", { name: "再試行中…" });
     expect(retrying).toBeDisabled();
     fireEvent.click(retrying);
     // Asked, it stays asked until the round's reading takes the sheet away.
     await vi.waitFor(() => expect(followAgain).toHaveBeenCalledTimes(1));
     await Promise.resolve();
-    expect(screen.getByRole("button", { name: "Retrying…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "再試行中…" })).toBeDisabled();
     expect(reportFailure).not.toHaveBeenCalled();
   });
 
@@ -379,37 +377,35 @@ describe("a conversation its machine stopped", () => {
     const refused = new Error("DevHub no longer follows this conversation.");
     withConversation(() => Promise.reject(refused));
     renderPane(TIMED_OUT, "gui");
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    fireEvent.click(screen.getByRole("button", { name: "再試行" }));
     await vi.waitFor(() => expect(reportFailure).toHaveBeenCalledWith(refused));
-    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "再試行" })).toBeEnabled();
   });
 
   it("comes back as the sheet, with Retry, when following fails again", async () => {
     withConversation(() => Promise.resolve());
     const { rerender } = renderPane(TIMED_OUT, "gui");
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    fireEvent.click(screen.getByRole("button", { name: "閉じる" }));
+    fireEvent.click(screen.getByRole("button", { name: "再試行" }));
     // The round read the Agent with nothing wrong: following again began.
     rerenderWith(rerender, undefined);
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
     // And it failed again, for the same reason.
     rerenderWith(rerender, TIMED_OUT);
-    expect(screen.getByRole("alertdialog")).toHaveAccessibleName(
-      "Conversation stopped",
-    );
-    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+    expect(screen.getByRole("alertdialog")).toHaveAccessibleName("会話が停止");
+    expect(screen.getByRole("button", { name: "再試行" })).toBeEnabled();
   });
 
   it("is still offered on the banner once the sheet is dismissed", () => {
     const followAgain = withConversation(() => Promise.resolve());
     renderPane(TIMED_OUT, "gui");
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
-    expect(screen.getByRole("alert")).toHaveTextContent("Conversation stopped");
+    fireEvent.click(screen.getByRole("button", { name: "閉じる" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("会話が停止");
     expect(
       screen.getAllByRole("button").map((button) => button.textContent),
-    ).toEqual(["Continue in terminal", "Retry"]);
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    ).toEqual(["ターミナルで続ける", "再試行"]);
+    fireEvent.click(screen.getByRole("button", { name: "再試行" }));
     expect(followAgain).toHaveBeenCalledWith("agent-1");
   });
 });
@@ -443,31 +439,33 @@ describe("an Agent whose machine waits for its Tailscale sign-in", () => {
     it(`opens its ${presentation} pane with the sign-in, its link and Retry`, () => {
       renderPane(WAITING, presentation);
       const sheet = screen.getByRole("alertdialog");
-      expect(sheet).toHaveAccessibleName("Sign-in required");
+      expect(sheet).toHaveAccessibleName("サインインが必要");
       expect(
         screen.getByText("https://login.tailscale.com/a/fake1"),
       ).toBeInTheDocument();
       expect(
         screen.getAllByRole("button").map((button) => button.textContent),
-      ).toEqual(["Open Sign-In Page", "Dismiss", "Retry"]);
+      ).toEqual(["サインインページを開く", "閉じる", "再試行"]);
     });
   }
 
   it("asks main to open the link, and to retry the start", async () => {
     renderPane(WAITING, "gui");
-    fireEvent.click(screen.getByRole("button", { name: "Open Sign-In Page" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "サインインページを開く" }),
+    );
     expect(dispatch).toHaveBeenCalledWith({
       type: "open_agent_sign_in",
       agentId: "agent-1",
     });
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    fireEvent.click(screen.getByRole("button", { name: "再試行" }));
     expect(dispatch).toHaveBeenCalledWith({
       type: "retry_agent_start",
       agentId: "agent-1",
     });
     // Still waiting: the same sheet, Retry offered again.
     await vi.waitFor(() =>
-      expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled(),
+      expect(screen.getByRole("button", { name: "再試行" })).toBeEnabled(),
     );
   });
 
@@ -486,6 +484,6 @@ describe("an Agent whose machine waits for its Tailscale sign-in", () => {
     ).toBeInTheDocument();
     expect(
       screen.getAllByRole("button").map((button) => button.textContent),
-    ).toEqual(["Dismiss", "Retry"]);
+    ).toEqual(["閉じる", "再試行"]);
   });
 });

@@ -220,8 +220,8 @@ export function Collection({
                 <button
                   type="button"
                   className="sf-list-action"
-                  aria-label="Move up"
-                  title="Move up"
+                  aria-label="上に移動"
+                  title="上に移動"
                   disabled={selected === undefined}
                   onClick={() => {
                     onMove(-1);
@@ -232,8 +232,8 @@ export function Collection({
                 <button
                   type="button"
                   className="sf-list-action"
-                  aria-label="Move down"
-                  title="Move down"
+                  aria-label="下に移動"
+                  title="下に移動"
                   disabled={selected === undefined}
                   onClick={() => {
                     onMove(1);

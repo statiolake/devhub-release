@@ -115,13 +115,13 @@ describe("a diff block in an answer", () => {
     expect(
       figure.querySelectorAll('.conversation-diff-line[data-line="add"]'),
     ).toHaveLength(3);
-    fireEvent.click(screen.getByRole("button", { name: "Show side by side" }));
+    fireEvent.click(screen.getByRole("button", { name: "左右に並べて表示" }));
     expect(figure.querySelectorAll(".conversation-diff-pair").length).toBe(6);
-    fireEvent.click(screen.getByRole("button", { name: "Show inline" }));
+    fireEvent.click(screen.getByRole("button", { name: "インラインで表示" }));
     expect(figure.querySelector(".conversation-diff-pair")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Show source" }));
+    fireEvent.click(screen.getByRole("button", { name: "ソースを表示" }));
     expect(
-      screen.getByRole("button", { name: "Show changes" }),
+      screen.getByRole("button", { name: "変更を表示" }),
     ).toBeInTheDocument();
   });
 

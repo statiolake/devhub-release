@@ -72,8 +72,8 @@ function listRegisters(ctx: ExContext, command: ExCommand): void {
   }
   ctx.table(
     {
-      title: "Registers",
-      columns: [{ label: "Name" }, { label: "Type" }, { label: "Content" }],
+      title: "レジスタ",
+      columns: [{ label: "名前" }, { label: "種類" }, { label: "内容" }],
       rows: table,
     },
     ["Type Name Content", ...rows].join("\n"),
@@ -162,17 +162,17 @@ export const marksList = defineEx({
       });
     }
     if (wanted.length > 0 && rows.length === 0) {
-      ctx.error(`E283: No marks matching "${command.args.trim()}"`);
+      ctx.error(`E283: "${command.args.trim()}" に対応するマークがありません`);
       return;
     }
     ctx.table(
       {
-        title: "Marks",
+        title: "マーク",
         columns: [
-          { label: "Mark" },
-          { label: "Line", align: "end" },
-          { label: "Col", align: "end" },
-          { label: "File / Text" },
+          { label: "マーク" },
+          { label: "行", align: "end" },
+          { label: "列", align: "end" },
+          { label: "ファイル / テキスト" },
         ],
         rows: table,
       },
@@ -203,7 +203,9 @@ function setMarkAt(ctx: ExContext, command: ExCommand): void {
   const name = command.args.trim();
   const mark = name === "`" ? "'" : name;
   if (!/^(?:[a-zA-Z]|['[\]<>])$/u.test(mark)) {
-    ctx.error("E191: Argument must be a letter or forward/backward quote");
+    ctx.error(
+      "E191: 引数は 1 文字の英字か引用符 (' か `) でなければなりません",
+    );
     return;
   }
   const spans = command.spans;
@@ -247,7 +249,7 @@ export const undo = defineEx({
   args: "none",
   run(ctx) {
     if (ctx.undo(1) === 0) {
-      ctx.message("Already at oldest change");
+      ctx.message("最古の変更です");
       ctx.fail();
     }
   },
@@ -260,7 +262,7 @@ export const redo = defineEx({
   args: "none",
   run(ctx) {
     if (ctx.redo(1) === 0) {
-      ctx.message("Already at newest change");
+      ctx.message("最新の変更です");
       ctx.fail();
     }
   },
@@ -279,21 +281,21 @@ export const execute = defineEx({
     if (name === "@") {
       const last = ctx.get(lastExecuted);
       if (last === undefined) {
-        ctx.error("E748: No previously used register");
+        ctx.error("E748: 以前に使用したレジスタがありません");
         return;
       }
       name = last;
     }
     if (!ctx.registers.isValid(name) || /^[_+*]$/u.test(name)) {
-      ctx.error(`E354: Invalid register name: '${name}'`);
+      ctx.error(`E354: 無効なレジスタ名: '${name}'`);
       return;
     }
     const value = ctx.registers.get(name);
     if (!value) {
       ctx.error(
         name === ":"
-          ? "E30: No previous command line"
-          : `E748: Register ${name} is empty`,
+          ? "E30: 以前にコマンド行がありません"
+          : `E748: レジスタ ${name} は空です`,
       );
       return;
     }

@@ -50,8 +50,8 @@ function rowsFor(chords: Record<string, string>): readonly ChordHelpRowWire[] {
       : {
           needs:
             command.needs === "agent"
-              ? "with an Agent selected"
-              : "with a workspace selected",
+              ? "エージェントを選択しているとき"
+              : "ワークスペースを選択しているとき",
         }),
   })).filter((row) => row.chords.length > 0);
 }
@@ -71,12 +71,12 @@ describe("the chord help", () => {
     expect(screen.getAllByText(displayKeys("⌘Q f"))).toHaveLength(1);
     // The narrowed cycle is a command like any other, so it is a row like any
     // other — the sheet has nothing of its own to keep in step.
-    expect(screen.getByText("Next unread Agent")).toBeInTheDocument();
-    expect(screen.getByText("Previous unread Agent")).toBeInTheDocument();
+    expect(screen.getByText("次の未読エージェント")).toBeInTheDocument();
+    expect(screen.getByText("前の未読エージェント")).toBeInTheDocument();
     expect(screen.getByText(displayKeys("⌘Q }"))).toBeInTheDocument();
     // The two chords that used to share `Shift+J`, now one key each.
     expect(
-      screen.getByText("Switch between Scratch and where you were"),
+      screen.getByText("Scratch と直前の場所を切り替える"),
     ).toBeInTheDocument();
     expect(screen.getByText(displayKeys("⌘Q J"))).toBeInTheDocument();
     expect(screen.getByText("Orchestrator")).toBeInTheDocument();
@@ -100,17 +100,19 @@ describe("the chord help", () => {
       />,
     );
     expect(screen.getByText(displayKeys("⌘Q f"))).toBeInTheDocument();
-    expect(screen.queryByText("Go to workspace or Agent…")).toBeNull();
-    expect(screen.queryByText("Add Workspace…")).toBeNull();
+    expect(
+      screen.queryByText("ワークスペースまたはエージェントに移動…"),
+    ).toBeNull();
+    expect(screen.queryByText("ワークスペースを追加…")).toBeNull();
   });
 
   it("says what a command needs, so a dead key has a reason on the page", () => {
     render(<ChordHelpSheet rows={rowsFor({})} onDismiss={vi.fn()} />);
     expect(
-      screen.getAllByText("with an Agent selected").length,
+      screen.getAllByText("エージェントを選択しているとき").length,
     ).toBeGreaterThan(0);
     expect(
-      screen.getAllByText("with a workspace selected").length,
+      screen.getAllByText("ワークスペースを選択しているとき").length,
     ).toBeGreaterThan(0);
   });
 
@@ -131,7 +133,7 @@ describe("the chord help", () => {
     render(<ChordHelpSheet rows={rowsFor({})} onDismiss={onDismiss} />);
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     expect(onDismiss).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    fireEvent.click(screen.getByRole("button", { name: "完了" }));
     expect(onDismiss).toHaveBeenCalledTimes(2);
   });
 });

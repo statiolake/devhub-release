@@ -13,6 +13,7 @@ import type {
 } from "../../ipc/contract";
 import { clockTime, useHoverCard } from "./OrchestratorGitHub";
 import { PopupOpen } from "../popups";
+import { usageWindowWords } from "../components/sidebar/usageRow";
 
 /** The three modes, in the control's order, with what each one does. */
 export const MODES: readonly {
@@ -23,17 +24,17 @@ export const MODES: readonly {
   {
     mode: "full",
     label: "Full",
-    hint: "Full: each event goes at once, to a leader turn of its own.",
+    hint: "各イベントをすぐ、それぞれ専用のリーダーのターンに送る。",
   },
   {
     mode: "saving",
     label: "Saving",
-    hint: "Saving: full with lower concurrency — at most 2 leader turns and 2 running tasks at once. Everything else is as in full.",
+    hint: "リーダーのターンと実行中のタスクを同時に 2 つまでにした Full。",
   },
   {
     mode: "off",
     label: "Off",
-    hint: "Off: only your words go. Nothing else is sent or kept for later: what still stands is sent when you turn it back on. GitHub is not polled. Every launch starts off.",
+    hint: "あなたの言葉だけを送り、ほかは捨てる。GitHub は取得しない。起動時は常に Off。",
   },
 ];
 
@@ -50,9 +51,9 @@ export function autoSavingWords(
         : auto.cli;
   const resets =
     auto.resetsAt === undefined
-      ? "when the window resets"
-      : `when it resets at ${clockTime(auto.resetsAt)}`;
-  return `Saving by itself: ${cli} ${auto.window} at ${String(Math.round(auto.usedPercent))}% (${String(auto.threshold)}% or more). Back to full ${resets}.`;
+      ? "枠のリセット時"
+      : `${clockTime(auto.resetsAt)} のリセット時`;
+  return `自動で Saving: ${cli} の ${usageWindowWords(auto.window)} が ${String(Math.round(auto.usedPercent))}%（${String(auto.threshold)}% 以上）。${resets}に Full に戻る。`;
 }
 
 /**
@@ -70,7 +71,7 @@ export function autoOffWords(auto: OrchestratorBoardWire["autoOff"]): {
     ...(auto?.nextAt === undefined
       ? {}
       : {
-          next: `Off by itself at ${clockTime(auto.nextAt)} (auto_off), and every hour after it in the night window. Turning it back on lasts until the next hour.`,
+          next: `${clockTime(auto.nextAt)} に自動で Off（auto_off）。以降は夜間の毎正時。`,
         }),
   };
 }
@@ -116,7 +117,7 @@ export function ModeControl({
       <div
         className="orchestrator-mode"
         role="radiogroup"
-        aria-label="Orchestrator mode"
+        aria-label="Orchestrator のモード"
         aria-describedby={auto === undefined ? undefined : "orchestrator-auto"}
         data-mode={current}
         onKeyDown={onKeyDown}
@@ -149,7 +150,7 @@ export function ModeControl({
       </div>
       {auto === undefined ? null : (
         <span id="orchestrator-auto" className="orchestrator-mode-auto">
-          auto
+          自動
         </span>
       )}
       {night.note === undefined ? null : (
@@ -162,7 +163,7 @@ export function ModeControl({
           id="orchestrator-delivery-card"
           className="orchestrator-github-card orchestrator-delivery-card"
           role="dialog"
-          aria-label="Orchestrator mode"
+          aria-label="Orchestrator のモード"
         >
           <PopupOpen />
           {auto === undefined ? null : (

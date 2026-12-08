@@ -37,8 +37,8 @@ function wordAt(line: string, column: number): string | undefined {
 
 function askName(ctx: ChangeContext, pos: Pos, placeholder: string): void {
   const typing = ctx.prompts.input({
-    title: "Rename",
-    question: `New name for ${placeholder}`,
+    title: "名前の変更",
+    question: `${placeholder} の新しい名前`,
     default: placeholder,
   });
   ctx.awaitResult(
@@ -78,7 +78,7 @@ export const rename = defineAction({
         pos.column,
       );
       if (word === undefined) {
-        ctx.error("E: no word under the cursor to rename");
+        ctx.error("E: カーソル位置に名前を変更する単語がありません");
         return;
       }
       askName(ctx, pos, word);
@@ -89,7 +89,7 @@ export const rename = defineAction({
       preparing,
       (after, prepared) => {
         if (prepared === null) {
-          after.error(`E: ${preparing.server}: cannot rename here`);
+          after.error(`E: ${preparing.server}: ここでは名前を変更できません`);
           return;
         }
         askName(after, pos, prepared.placeholder);

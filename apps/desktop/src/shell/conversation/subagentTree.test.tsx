@@ -118,7 +118,7 @@ describe("a Claude subagent (Task)", () => {
     expect(subagent.querySelector("summary")).toHaveTextContent(
       /Explore.*haiku/,
     );
-    expect(markOf(TASK)).toHaveAccessibleName("Done");
+    expect(markOf(TASK)).toHaveAccessibleName("完了");
     expect(subagent).toHaveTextContent("Look for applyEvent");
     expect(entry(TASK).querySelector("summary")).toHaveTextContent(
       "Task: Find the reducer",
@@ -128,7 +128,7 @@ describe("a Claude subagent (Task)", () => {
   it("is open while its task runs, and folds itself when it finishes", () => {
     const { redraw } = draw(claudeTranscript(claudeUntil("task_progress")));
     expect(subagentOf(TASK).open).toBe(true);
-    expect(markOf(TASK)).toHaveAccessibleName("Running");
+    expect(markOf(TASK)).toHaveAccessibleName("実行中");
     redraw(claudeTranscript(CLAUDE));
     expect(subagentOf(TASK).open).toBe(false);
   });
@@ -194,7 +194,7 @@ describe("a Claude subagent (Task)", () => {
     ];
     const { actions } = draw(claudeTranscript(asking));
     const card = within(entry("tool:toolu_grep")).getByRole("group", {
-      name: "The Agent is waiting for an answer",
+      name: "エージェントが回答を待っている",
     });
     expect(subagentOf(TASK)).toContainElement(card);
     expect(subagentOf(TASK).open).toBe(true);
@@ -224,13 +224,13 @@ describe("a Claude subagent (Task)", () => {
     fireEvent(subagentOf(TASK), new Event("toggle"));
     expect(subagentOf(TASK).open).toBe(false);
     fireEvent.click(
-      screen.getByRole("button", { name: /1 request is waiting/ }),
+      screen.getByRole("button", { name: /回答待ちのリクエスト 1 件/ }),
     );
     fireEvent(subagentOf(TASK), new Event("toggle"));
     await waitFor(() => expect(subagentOf(TASK).open).toBe(true));
     expect(
       within(entry("tool:toolu_grep")).getByRole("group", {
-        name: "The Agent is waiting for an answer",
+        name: "エージェントが回答を待っている",
       }),
     ).toHaveFocus();
   });
@@ -250,7 +250,7 @@ describe("a Claude subagent (Task)", () => {
       ]),
     );
     expect(subagentOf(TASK)).toHaveAttribute("data-state", "failed");
-    expect(markOf(TASK)).toHaveAccessibleName("Failed");
+    expect(markOf(TASK)).toHaveAccessibleName("失敗");
   });
 
   it("shows a background task finishing on the call that started it, not as a subagent", () => {
@@ -290,7 +290,7 @@ describe("a Claude subagent (Task)", () => {
     expect(
       entry("tool:toolu_bg").querySelector(".conversation-tool-background"),
     ).toHaveTextContent(/^npm test finished$/);
-    expect(markOf("tool:toolu_bg")).toHaveAccessibleName("Done");
+    expect(markOf("tool:toolu_bg")).toHaveAccessibleName("完了");
     expect(document.querySelector('[data-kind="notice"]')).toBeNull();
   });
 });
@@ -305,7 +305,7 @@ describe("a Codex subagent (spawnAgent)", () => {
     expect(subagent.querySelector("summary")).toHaveTextContent(
       /explorer.*gpt-5\.5-mini/,
     );
-    expect(markOf(SPAWN)).toHaveAccessibleName("Done");
+    expect(markOf(SPAWN)).toHaveAccessibleName("完了");
     expect(subagent).toHaveTextContent("List the files in src/");
     expect(subagent).toContainElement(entry(`${CHILD}/child-say`));
     expect(subagent).toContainElement(entry(`${CHILD}/child-ls`));
@@ -320,7 +320,7 @@ describe("a Codex subagent (spawnAgent)", () => {
     draw(codexTranscript(HANDSHAKE, "delegate", CODEX.slice(0, upToDelta)));
     const subagent = subagentOf(SPAWN);
     expect(subagent.open).toBe(true);
-    expect(markOf(SPAWN)).toHaveAccessibleName("Running");
+    expect(markOf(SPAWN)).toHaveAccessibleName("実行中");
     const answer = entry(`${CHILD}/child-say`).querySelector(
       ".conversation-assistant",
     )!;
@@ -356,12 +356,12 @@ describe("a Codex subagent (spawnAgent)", () => {
     ];
     draw(codexTranscript(HANDSHAKE, "delegate", turn));
     const card = within(entry(`${CHILD}/child-ls`)).getByRole("group", {
-      name: "The Agent is waiting for an answer",
+      name: "エージェントが回答を待っている",
     });
     expect(subagentOf(SPAWN)).toContainElement(card);
     expect(card).toHaveTextContent("Needs to list src/");
     expect(
-      screen.getByRole("button", { name: /1 request is waiting/ }),
+      screen.getByRole("button", { name: /回答待ちのリクエスト 1 件/ }),
     ).toBeInTheDocument();
   });
 });

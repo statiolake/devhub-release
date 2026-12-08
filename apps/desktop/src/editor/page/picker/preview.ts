@@ -160,14 +160,14 @@ export class Preview {
       read = this.ports.readFile(path, MAX_PREVIEW).then(
         (file): Read => {
           if (file.kind === "absent") {
-            return { kind: "note", text: "The file is not there." };
+            return { kind: "note", text: "ファイルがありません。" };
           }
           if (file.kind === "refused")
             return { kind: "note", text: file.reason };
           if (file.kind === "large")
-            return { kind: "note", text: "Too big to preview." };
+            return { kind: "note", text: "プレビューするには大きすぎます。" };
           if (file.text.length > MAX_PREVIEW) {
-            return { kind: "note", text: "Too big to preview." };
+            return { kind: "note", text: "プレビューするには大きすぎます。" };
           }
           return {
             kind: "model",

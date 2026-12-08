@@ -158,7 +158,7 @@ describe("AppController and terminal agents", () => {
 		await expect(
 			call<Promise<unknown>>("handAgentOver", terminal, true),
 		).rejects.toThrow(
-			/Managing .*: a terminal \(TUI\) agent is never the orchestrator's/u,
+			/.* の管理はできません: ターミナル \(TUI\) のエージェントは Orchestrator の管理下に置けません/u,
 		);
 		expect(dispatched).toEqual([]);
 		await call<Promise<unknown>>("handAgentOver", gui, true);

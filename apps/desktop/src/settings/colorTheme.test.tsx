@@ -18,21 +18,21 @@ afterEach(() => {
 async function open() {
   const { saves, client } = testClient(testConfig());
   render(<SettingsApp client={client} saveDelayMs={TEST_SAVE_DELAY_MS} />);
-  fireEvent.click(await screen.findByRole("tab", { name: "General" }));
+  fireEvent.click(await screen.findByRole("tab", { name: "一般" }));
   return { saves };
 }
 
 describe("the colour theme field", () => {
   it("shows the theme the settings name", async () => {
     await open();
-    expect(screen.getByLabelText("Colour theme")).toHaveValue(
+    expect(screen.getByLabelText("カラーテーマ")).toHaveValue(
       "light:DevHub Light,dark:DevHub Dark",
     );
   });
 
   it("saves a theme named in it", async () => {
     const { saves } = await open();
-    const field = screen.getByLabelText("Colour theme");
+    const field = screen.getByLabelText("カラーテーマ");
     fireEvent.change(field, {
       target: { value: "light:Catppuccin Latte,dark:Catppuccin Mocha" },
     });
@@ -46,11 +46,13 @@ describe("the colour theme field", () => {
 
   it("refuses what is neither a name nor a light/dark pair", async () => {
     const { saves } = await open();
-    const field = screen.getByLabelText("Colour theme");
+    const field = screen.getByLabelText("カラーテーマ");
     fireEvent.change(field, { target: { value: "light:Nord" } });
     fireEvent.blur(field);
     expect(
-      await screen.findByText(/Name a theme, or light:<name>,dark:<name>/),
+      await screen.findByText(
+        /テーマ名または light:<name>,dark:<name> を指定してください/,
+      ),
     ).toBeInTheDocument();
     expect(saves).toEqual([]);
   });

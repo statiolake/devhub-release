@@ -44,7 +44,7 @@ function mount(login: GitHubLoginWire = SIGNED_IN, initialQuery?: string) {
 }
 
 function repositoryField() {
-  return screen.getByRole("textbox", { name: "Clone Project" });
+  return screen.getByRole("textbox", { name: "プロジェクトをクローン" });
 }
 
 async function type(what: string) {
@@ -74,7 +74,7 @@ describe("the clone sheet reading what was typed", () => {
     // than guessing an owner in the meantime.
     await type("devhub");
     await takeCloneRow(
-      /Clones https:\/\/github\.com\/octocat\/devhub\.git as devhub/u,
+      /https:\/\/github\.com\/octocat\/devhub\.git を devhub としてクローン/u,
     );
 
     await cloneInto();
@@ -90,7 +90,7 @@ describe("the clone sheet reading what was typed", () => {
     const { cloneProject } = mount();
     await type("example/widget");
     await takeCloneRow(
-      /Clones https:\/\/github\.com\/example\/widget\.git as widget/u,
+      /https:\/\/github\.com\/example\/widget\.git を widget としてクローン/u,
     );
 
     await cloneInto();
@@ -106,7 +106,7 @@ describe("the clone sheet reading what was typed", () => {
     const { cloneProject } = mount();
     await type("git@gitlab.example:group/thing.git");
     await takeCloneRow(
-      /Clones git@gitlab\.example:group\/thing\.git as thing/u,
+      /git@gitlab\.example:group\/thing\.git を thing としてクローン/u,
     );
 
     await cloneInto();
@@ -127,7 +127,7 @@ describe("the clone sheet reading what was typed", () => {
     // `gh` rule is a preview on the row that clones, and it does not reach back
     // into the field and rewrite the person's typing.
     expect(repositoryField()).toHaveValue("devhub");
-    await takeCloneRow(/Clones https:\/\/github\.com\/octocat\/devhub\.git/u);
+    await takeCloneRow(/https:\/\/github\.com\/octocat\/devhub\.git を/u);
     await cloneInto();
     expect(cloneProject).toHaveBeenCalledWith(
       "https://github.com/octocat/devhub.git",
@@ -148,12 +148,12 @@ describe("the clone sheet reading what was typed", () => {
     // Escape is one step back wherever DevHub asks more than one question.
     mount();
     await type("example/widget");
-    await takeCloneRow(/Clones https/u);
+    await takeCloneRow(/https:.* としてクローン/u);
 
     fireEvent.keyDown(await screen.findByRole("dialog"), { key: "Escape" });
 
     expect(
-      await screen.findByRole("textbox", { name: "Clone Project" }),
+      await screen.findByRole("textbox", { name: "プロジェクトをクローン" }),
     ).toHaveValue("example/widget");
   });
 
@@ -161,12 +161,12 @@ describe("the clone sheet reading what was typed", () => {
     // Nobody signed in. The one form that needs an owner DevHub has to go and
     // ask for is the one that can fail here, and it fails in words with
     // something to do about it — not with a row that exists only to refuse.
-    mount({ kind: "unknown", reason: "there is no `gh` on DevHub's PATH" });
+    mount({ kind: "unknown", reason: "DevHub の PATH に `gh` がありません" });
     await type("devhub");
 
     await vi.waitFor(() => {
       expect(
-        screen.getByText(/there is no `gh` on DevHub's PATH/u),
+        screen.getByText(/DevHub の PATH に `gh` がありません/u),
       ).toBeVisible();
     });
     expect(screen.getByText(/owner\/devhub/u)).toBeVisible();

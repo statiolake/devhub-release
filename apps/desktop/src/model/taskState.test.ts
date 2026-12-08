@@ -124,7 +124,7 @@ describe("a task whose cards are not read yet", () => {
     const state = taskStateOf(unread);
     expect(state).toEqual({ kind: "unread" });
     expect(taskStateWords(state)).toBe("未読 (カード未読)");
-    expect(taskStateDisplayWords(state)).toBe("Not read");
+    expect(taskStateDisplayWords(state)).toBe("未読込");
     // Below 回答待ち, above nothing else that waits.
     expect(taskStateOf({ ...unread, answer: true }).kind).toBe("answer");
     expect(taskStateOf({ ...unread, leader: true }).kind).toBe("checking");
@@ -148,10 +148,10 @@ describe("what the screen says of waiting and of the workflow step", () => {
           kind: "waiting",
           why: { kind: "cards", cards },
         }),
-      ).toBe("Waiting");
+      ).toBe("待機");
     expect(
       taskStateDisplayWords({ kind: "waiting", why: { kind: "off" } }),
-    ).toBe("Waiting");
+    ).toBe("待機");
     expect(
       taskStateWords({
         kind: "waiting",
@@ -168,7 +168,7 @@ describe("what the screen says of waiting and of the workflow step", () => {
     expect(taskStateWords({ kind: "waiting", why })).toBe(
       "待機 (端末エージェント)",
     );
-    expect(taskStateDisplayWords({ kind: "waiting", why })).toBe("Waiting");
+    expect(taskStateDisplayWords({ kind: "waiting", why })).toBe("待機");
     expect(leftAlone(why)).toBe(true);
     expect(leftAlone({ kind: "off" })).toBe(true);
     expect(leftAlone({ kind: "gated" })).toBe(false);
@@ -188,7 +188,7 @@ describe("what the screen says of waiting and of the workflow step", () => {
     expect(
       workflowStepWords({ project: "acme/1", status: "unmatched" }),
     ).toEqual({
-      step: "ステップ未確定 (in no step)",
+      step: "ステップ未確定",
       project: "acme/1",
       anomaly: true,
     });

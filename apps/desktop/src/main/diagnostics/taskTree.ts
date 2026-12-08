@@ -139,7 +139,7 @@ function group(
 
 /** Names for the utilities DevHub starts, as a row says them. */
 const UTILITY_LABELS: Readonly<Record<string, string>> = {
-	"pty-host": "Terminal host (pty)",
+	"pty-host": "ターミナルホスト (pty)",
 };
 
 /**
@@ -163,11 +163,11 @@ function electronLabel(
 ): string {
 	switch (process.type) {
 		case "Browser":
-			return "Main";
+			return "メイン";
 		case "GPU":
 			return "GPU";
 		case "Tab":
-			return pages.get(process.pid) ?? "Renderer";
+			return pages.get(process.pid) ?? "レンダラー";
 		default:
 			return process.name === undefined
 				? process.type
@@ -265,7 +265,7 @@ export function buildTaskTree(input: TaskTreeInput): TaskTree {
 	const clientRows = (clients: readonly { pid: number; session: string }[]) =>
 		clients.flatMap((client) =>
 			rowsOf([client.pid], {
-				label: "tmux client",
+				label: "tmux クライアント",
 				detail: `shows ${client.session}`,
 			}),
 		);
@@ -299,7 +299,9 @@ export function buildTaskTree(input: TaskTreeInput): TaskTree {
 					hosts.some((host) => host.includes(`${HOST_NAME} ${dir} `))
 				);
 			})
-			.flatMap((stream) => rowsOf([stream.pid], { label: "Journal stream" }));
+			.flatMap((stream) =>
+				rowsOf([stream.pid], { label: "ジャーナルストリーム" }),
+			);
 	};
 
 	const workspaceRows = input.workspaces.map((workspace) => {
@@ -311,7 +313,7 @@ export function buildTaskTree(input: TaskTreeInput): TaskTree {
 		const terminal = [...paneRows(panePids(ownPanes)), ...clientRows(clients)];
 		if (terminal.length > 0) {
 			children.push(
-				group(`terminal:${workspace.id}`, "group", "Terminal", terminal, {
+				group(`terminal:${workspace.id}`, "group", "ターミナル", terminal, {
 					detail: [...sessions].join(", "),
 				}),
 			);
@@ -352,7 +354,7 @@ export function buildTaskTree(input: TaskTreeInput): TaskTree {
 	const tmuxChildren = [
 		...(tmux.serverPid === undefined
 			? []
-			: rowsOf([tmux.serverPid], { label: "tmux server" })),
+			: rowsOf([tmux.serverPid], { label: "tmux サーバー" })),
 		...paneRows(tmux.panes.filter((pane) => !claimed.has(pane.pid))),
 		...clientRows(tmux.clients.filter((client) => !claimed.has(client.pid))),
 	];
@@ -372,7 +374,7 @@ export function buildTaskTree(input: TaskTreeInput): TaskTree {
 	// or one whose Agent is going. Still DevHub's own work.
 	devhubChildren.push(
 		...streams.flatMap((stream) =>
-			rowsOf([stream.pid], { label: "Agent journal stream" }),
+			rowsOf([stream.pid], { label: "エージェントのジャーナルストリーム" }),
 		),
 	);
 
@@ -397,7 +399,7 @@ export function buildTaskTree(input: TaskTreeInput): TaskTree {
 		...(tmuxChildren.length > 0
 			? [group("tmux", "tmux", "tmux", tmuxChildren)]
 			: []),
-		...(other.length > 0 ? [group("other", "other", "Other", other)] : []),
+		...(other.length > 0 ? [group("other", "other", "その他", other)] : []),
 	];
 	return {
 		takenAt: input.takenAt,

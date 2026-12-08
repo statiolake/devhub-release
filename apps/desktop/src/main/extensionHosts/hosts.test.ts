@@ -211,7 +211,6 @@ function setup(
 		inactiveStopMs?: number;
 		speak?: (main: RpcPeer) => void;
 		extensions?: HostsExtensions;
-		files?: ExtensionHostsPorts["files"];
 		personSettings?: ExtensionHostsPorts["personSettings"];
 		workspaceSettings?: ExtensionHostsPorts["workspaceSettings"];
 		programsCovered?: ExtensionHostsPorts["programsCovered"];
@@ -261,7 +260,6 @@ function setup(
 			failures.push(`${workspace ?? "-"}: ${message}`),
 		settingsUnread: (workspace, message) =>
 			unread.push([workspace ?? "-", message]),
-		...(options.files === undefined ? {} : { files: options.files }),
 		...(options.personSettings === undefined
 			? {}
 			: { personSettings: options.personSettings }),
@@ -466,7 +464,7 @@ describe("the lifecycle", () => {
 			.poll(() => page.last("machine+toolchain")?.state)
 			.toBe("disconnected");
 		expect(page.last("machine+toolchain")?.message).toContain(
-			"on box was disconnected: The machine is unavailable. ssh: connect to host box: Connection refused",
+			"on box was disconnected: マシンを使用できません。ssh: connect to host box: Connection refused",
 		);
 		expect(machine.spawned).toHaveLength(1);
 		hosts.resumed();
@@ -715,7 +713,7 @@ describe("the UI host's servers (LS14)", () => {
 				name: "ghost",
 				title: "Ghost",
 				version: "1.0.0",
-				apiVersion: 2,
+				apiVersion: 3,
 				activation: ["startup"],
 				parts: {
 					ui: {
@@ -1473,7 +1471,7 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 				name: "ghost",
 				title: "Ghost",
 				version: "1.0.0",
-				apiVersion: 2,
+				apiVersion: 3,
 				activation: ["startup"],
 				parts: {
 					ui: {
@@ -1749,97 +1747,6 @@ describe("programs in an untrusted folder (A program in the folder)", () => {
 		expect(servers[0]!.unavailable).toMatch(
 			/could not be told, so it counts as in an untrusted folder: no machine/u,
 		);
-		hosts.dispose();
-	});
-});
-
-describe("file kinds (files, when)", () => {
-	it("tells a machine host the enabled extensions' kinds, again on a change, and hands main what it reports until the Workspace closes", async () => {
-		const machine = new FakePlace("local", "");
-		const manifest = parseManifest(
-			JSON.stringify({
-				name: "swagger",
-				title: "Swagger",
-				version: "1.0.0",
-				apiVersion: 2,
-				activation: ["page"],
-				files: {
-					openapi: { glob: ["**/*.yaml"], keys: ["openapi"] },
-				},
-				page: { title: "Swagger", when: { workspaceHas: "openapi" } },
-				parts: { ui: { main: "dist/ui.js", capabilities: ["page"] } },
-			}),
-		);
-		if (!manifest.ok) throw new Error(JSON.stringify(manifest));
-		let enabled = true;
-		const swagger: BrokerExtension = {
-			repository: "o/swagger",
-			manifest: manifest.manifest,
-			tag: "v1",
-			approved: { ui: ["page"] },
-			grants: [],
-			directory: "/mac/extensions/swagger",
-			secrets: {},
-		};
-		const reported: [string, unknown][] = [];
-		const place = {
-			...machine.runtime,
-			paths: IDENTITY_PATH_MAP,
-		} as unknown as ToolchainRuntime;
-		const { hosts } = setup(
-			() => Promise.resolve({ machine: place, toolchain: place }),
-			{
-				extensions: {
-					...NO_EXTENSIONS,
-					config: () => ({ extensions: enabled ? [swagger] : [] }),
-				},
-				files: (workspace, state) => reported.push([workspace, state]),
-			},
-		);
-		hosts.sync(["w1"], new Set(["w1"]));
-		await expect.poll(() => machine.spawned.length).toBe(1);
-		const port = machine.spawned[0]!.request.link?.get(HOST_LINK_PORTS.main);
-		if (port === undefined) throw new Error("no control port");
-		const rpc = new RpcPeer(channelOfPort(port), {
-			name: "host",
-			anomaly: () => undefined,
-		});
-		const configured: unknown[] = [];
-		rpc.on("host/files/configure", ({ kinds }) => configured.push(kinds));
-		rpc.notify("host/hello", {
-			roles: ["machine", "toolchain"],
-			pid: 1,
-			node: "v24",
-			digest: HOST_DIGEST,
-		});
-		const kinds = [
-			{
-				repository: "o/swagger",
-				kind: "openapi",
-				glob: ["**/*.yaml"],
-				keys: ["openapi"],
-			},
-		];
-		expect((await rpc.request("host/configuration", null)).files).toEqual(
-			kinds,
-		);
-		const state = {
-			kinds: [
-				{
-					repository: "o/swagger",
-					kind: "openapi",
-					count: 1,
-					paths: ["api.yaml"],
-				},
-			],
-		};
-		rpc.notify("host/files", state);
-		await expect.poll(() => reported).toEqual([["w1", state]]);
-		enabled = false;
-		hosts.reconfigure();
-		await expect.poll(() => configured).toEqual([[]]);
-		hosts.sync([], new Set());
-		expect(reported.at(-1)).toEqual(["w1", undefined]);
 		hosts.dispose();
 	});
 });

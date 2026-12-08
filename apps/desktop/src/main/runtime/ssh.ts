@@ -570,8 +570,8 @@ export function unauthenticatedFailure(
 	return new NamedFailure(
 		withSummary(
 			errorWireAt("workspace_unavailable"),
-			`DevHub cannot run commands on ${host} without a password. ${keychain} a ` +
-				`key for ${host} — ssh-copy-id ${host} — and reopen the workspace.`,
+			`パスワードなしでは ${host} でコマンドを実行できません。${keychain} ` +
+				`${host} 用の鍵を登録し（ssh-copy-id ${host}）、ワークスペースを開き直してください。`,
 		),
 	);
 }
@@ -637,8 +637,8 @@ export function hostKeyFailure(host: string): NamedFailure {
 	return new NamedFailure(
 		withSummary(
 			errorWireAt("workspace_unavailable"),
-			`The host key for ${host} is not known to DevHub. Run ssh ${host} ` +
-				`once in a terminal to accept it.`,
+			`${host} のホスト鍵を DevHub は知りません。ターミナルで一度 ssh ${host} ` +
+				`を実行して受け入れてください。`,
 		),
 	);
 }
@@ -651,8 +651,8 @@ export function signInFailure(host: string, reason: string): NamedFailure {
 	return new NamedFailure(
 		withSummary(
 			errorWireAt("machine_sign_in_failed"),
-			`DevHub stopped connecting to ${host}: its Tailscale sign-in did not ` +
-				`finish (${reason}). Sign in again from the notice.`,
+			`${host} への接続を中止しました: Tailscale のサインインが完了しませんでした` +
+				`（${reason}）。お知らせから再サインインしてください。`,
 		),
 	);
 }
@@ -686,7 +686,7 @@ export function unreachableFailure(host: string, stderr: string): NamedFailure {
 	return new UnreachableFailure(
 		withSummary(
 			errorWireAt("machine_unavailable"),
-			`DevHub cannot reach ${host}${said.length === 0 ? "" : `: ${said}`}.`,
+			`${host} に到達できません${said.length === 0 ? "" : `: ${said}`}。`,
 		),
 	);
 }
@@ -1749,9 +1749,9 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 				new NamedFailure(
 					withSummary(
 						errorWireAt("workspace_unavailable"),
-						`DevHub's connection to ${this.#host} had no room for one more ` +
-							`command, and a connection of its own would need another ` +
-							`Tailscale sign-in. It runs on the shared connection next time.`,
+						`${this.#host} への DevHub の接続にはもうコマンドを追加する余地がなく、` +
+							`専用の接続を作るには再度 Tailscale のサインインが必要です。` +
+							`次回は共有の接続で実行します。`,
 					),
 				),
 			);

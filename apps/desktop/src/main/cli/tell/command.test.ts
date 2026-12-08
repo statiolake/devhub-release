@@ -884,6 +884,16 @@ describe("devhub --tell task", () => {
 			verb: "task-drop",
 			id: 3,
 		});
+		expect(told("task", "cleanup", "%3")).toEqual({
+			verb: "task-cleanup",
+			id: 3,
+			discard: false,
+		});
+		expect(told("task", "cleanup", "3", "--discard")).toEqual({
+			verb: "task-cleanup",
+			id: 3,
+			discard: true,
+		});
 		expect(told("task")).toEqual({ verb: "task-list" });
 		expect(refusal("task", "list", "--all")).toMatch(
 			/task list --all is gone/u,

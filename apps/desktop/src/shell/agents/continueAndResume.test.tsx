@@ -112,7 +112,9 @@ describe("/resume inside a GUI Agent", () => {
     ).toBeInTheDocument();
     expect(bridge.listSessions).toHaveBeenLastCalledWith("agent-1", "here");
 
-    fireEvent.click(screen.getByRole("button", { name: "All projects" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "すべてのプロジェクト" }),
+    );
     const other = await screen.findByRole("option", {
       name: /Another project's work/,
     });
@@ -122,7 +124,7 @@ describe("/resume inside a GUI Agent", () => {
     );
     expect(other).toHaveAttribute("aria-disabled", "true");
     expect(other).toHaveTextContent(
-      "Claude goes on with it only in /work/other.",
+      "Claude がこのセッションを続けられるのは /work/other の中だけです。",
     );
     fireEvent.click(other);
     expect(bridge.resumeSession).not.toHaveBeenCalled();
@@ -169,7 +171,7 @@ describe("/resume inside a GUI Agent", () => {
     );
     act(() => surfaceActions!.openResume());
     expect(
-      await screen.findByText("The sessions could not be listed."),
+      await screen.findByText("セッションの一覧を取得できませんでした。"),
     ).toBeInTheDocument();
   });
 });

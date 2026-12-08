@@ -97,10 +97,10 @@ describe("u and CTRL-R, a count repeats them", () => {
   it("u with nothing to undo says so and fails", () => {
     const v = vim("|abc").keys("u");
     v.is("|abc");
-    expect(v.engine.message?.text).toBe("Already at oldest change");
+    expect(v.engine.message?.text).toBe("最古の変更です");
     expect(v.engine.lastFailed).toBe(true);
     expect(vim("|abc").keys("<C-r>").engine.message?.text).toBe(
-      "Already at newest change",
+      "最新の変更です",
     );
   });
 

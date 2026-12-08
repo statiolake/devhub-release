@@ -83,7 +83,7 @@ export function ruleMessage(code: SettingsDiagnosticCodeWire): string {
     case "duplicate_identity":
       return DUPLICATE_RULE;
     case "reserved_profile_id":
-      return `${reservedProfileIdRule()} Give this profile another id.`;
+      return `${reservedProfileIdRule()} このプロファイルに別の ID を付けてください。`;
     case "invalid_workspace_path":
       return WORKSPACE_PATH_RULE;
     case "invalid_date_template":
@@ -95,23 +95,23 @@ export function ruleMessage(code: SettingsDiagnosticCodeWire): string {
     case "invalid_resume_message":
       return RESUME_MESSAGE_RULE;
     case "invalid_orchestrator":
-      return `${ORCHESTRATOR_ROOT_RULE} orchestrator.effort one of low, medium, high, xhigh, max, and each orchestrator.purposes entry (${PURPOSES.join(", ")}) a list of profile ids. ${ORCHESTRATOR_PROMPT_RULE} ${ORCHESTRATOR_EVENTS_RULE} ${ORCHESTRATOR_SAVING_THRESHOLD_RULE} ${ORCHESTRATOR_MAX_RUNNING_RULE} ${ORCHESTRATOR_AUTO_OFF_RULE} ${ORCHESTRATOR_GITHUB_RULE} ${ORCHESTRATOR_TIMER_RULE}`;
+      return `${ORCHESTRATOR_ROOT_RULE} orchestrator.effort は low、medium、high、xhigh、max のいずれか、orchestrator.purposes の各項目（${PURPOSES.join(", ")}）はプロファイル ID のリスト。${ORCHESTRATOR_PROMPT_RULE} ${ORCHESTRATOR_EVENTS_RULE} ${ORCHESTRATOR_SAVING_THRESHOLD_RULE} ${ORCHESTRATOR_MAX_RUNNING_RULE} ${ORCHESTRATOR_AUTO_OFF_RULE} ${ORCHESTRATOR_GITHUB_RULE} ${ORCHESTRATOR_TIMER_RULE}`;
     case "retired_orchestrator_profile":
-      return "orchestrator.profile is gone: the orchestrator always runs Claude Code. Set orchestrator.model and orchestrator.effort for its own session, and orchestrator.env for its environment (orchestrator.purposes names the profiles of the sessions it starts).";
+      return "orchestrator.profile は廃止: Orchestrator は常に Claude Code で動く。自身のセッションには orchestrator.model と orchestrator.effort を、環境には orchestrator.env を設定する（起動するセッションのプロファイルは orchestrator.purposes で指定する）。";
     case "retired_orchestrator_tiers":
-      return `[orchestrator.tiers] and orchestrator.tier_limit_percent are gone: profiles are mapped by purpose instead. Use [orchestrator.purposes] with ${PURPOSES.join(", ")} (each a profile id or an ordered list of them, e.g. solver = ["claude-max", "codex-pro"]), and orchestrator.usage_limit_percent.`;
+      return `[orchestrator.tiers] と orchestrator.tier_limit_percent は廃止: 代わりに用途ごとにプロファイルを対応付ける。[orchestrator.purposes] に ${PURPOSES.join(", ")} を（それぞれプロファイル ID かその順序付きリスト、例: solver = ["claude-max", "codex-pro"]）、それと orchestrator.usage_limit_percent を使う。`;
     case "retired_orchestrator_presentation":
-      return "orchestrator.presentation is gone: the orchestrator always runs as a GUI agent, as everything its side starts does.";
+      return "orchestrator.presentation は廃止: Orchestrator は、それが起動するものすべてと同じく、常に GUI エージェントとして動く。";
     case "retired_orchestrator_delivery":
-      return "orchestrator.delivery is gone: delivery is always a fork of the leader's session now (it shares the leader's context, charter and kind). Delete the key; orchestrator.model and orchestrator.effort are what the forks run on.";
+      return "orchestrator.delivery は廃止: 配信は常にリーダーのセッションのフォークになった（リーダーの Context、憲章、種類を共有する）。このキーを削除する。フォークは orchestrator.model と orchestrator.effort で動く。";
     case "retired_orchestrator_handler":
-      return "orchestrator.purposes.handler and orchestrator.purposes.screener are gone: every leader turn — the screening of a member's escalation included — is a fork of the leader, on orchestrator.model and orchestrator.effort. Delete the key (move its model there if you want it).";
+      return "orchestrator.purposes.handler と orchestrator.purposes.screener は廃止: リーダーのターン（メンバーのエスカレーションの審査を含む）はすべて、orchestrator.model と orchestrator.effort で動くリーダーのフォーク。このキーを削除する（そのモデルを使いたければそちらに移す）。";
     case "retired_orchestrator_review":
-      return "orchestrator.review is gone: every fork returns its summary to the main leader, and nothing reviews it. Delete the key.";
+      return "orchestrator.review は廃止: フォークはすべて要約をメインリーダーに返し、それをレビューするものはありません。このキーを削除してください。";
     case "invalid_orchestrator_purpose":
-      return `orchestrator.purposes takes ${PURPOSES.join(", ")} only, each a profile id or an ordered list of the ids of an agent profile shown as a GUI: the orchestrator's side starts GUI agents only, so it must be a Claude or Codex profile shown as a GUI (its presentation, or [agents] default_presentation).`;
+      return `orchestrator.purposes に指定できるのは ${PURPOSES.join(", ")} だけで、それぞれ GUI で表示するエージェントプロファイルの ID か、その順序付きリスト: Orchestrator 側は GUI エージェントしか起動しないので、GUI で表示する Claude か Codex のプロファイルでなければならない（その presentation、または [agents] default_presentation）。`;
     case "invalid_orchestrator_text":
-      return "orchestrator.texts takes DevHub's injected texts by name, each with only its own placeholders (the /devhub-config skill lists them).";
+      return "orchestrator.texts には DevHub が差し込む文面を名前で指定し、それぞれ自身のプレースホルダーだけを使う（/devhub-config スキルが一覧する）。";
     case "ambiguous_date_token":
       return DATE_TOKEN_RULE;
     case "invalid_exclusion":
@@ -119,77 +119,79 @@ export function ruleMessage(code: SettingsDiagnosticCodeWire): string {
     case "invalid_environment_key":
       return ENVIRONMENT_NAME_RULE;
     case "plaintext_secret":
-      return `A key does not go in settings as plain text, in a profile's env or args or in [orchestrator] env: they are plain text here and on every launch's command line. ${secretRuleSentence()} An empty value, which only takes an inherited key away, is fine. A key the file already gives is kept as written, shown here as "${PLAINTEXT_KEPT}"; it cannot be changed, moved or added here. Put a profile's key in DevHub's secret store (pbpaste | devhub --tell secrets set cursor-api-key) and name it in the profile's secrets, in settings.toml (Settings does not edit secrets): secrets = { CURSOR_API_KEY = "cursor-api-key" }. The orchestrator's Claude Code needs none: it signs in as it does anywhere else.`;
+      return `キーを平文で設定に書くことはできません（プロファイルの env や args、[orchestrator] env も同じ）: ここでも起動時のコマンドラインでも平文になるため。${secretRuleSentence()} 継承したキーを取り除くだけの空の値は問題ない。ファイルにすでにあるキーは書かれたまま保持し、ここでは「${PLAINTEXT_KEPT}」と表示する。ここで変更・移動・追加はできない。プロファイルのキーは DevHub のシークレットストアに入れ（pbpaste | devhub --tell secrets set cursor-api-key）、settings.toml のプロファイルの secrets で名前を指定する（設定画面では secrets を編集しない）: secrets = { CURSOR_API_KEY = "cursor-api-key" }。Orchestrator の Claude Code には不要: ほかの場所と同じようにサインインする。`;
     case "plaintext_mark_in_file":
-      return `settings.toml itself gives "${PLAINTEXT_KEPT}" as a value here: that is the text this window shows in place of a key, so a save cannot tell the file's value from a key it keeps. Change that value in settings.toml, and save again.`;
+      return `settings.toml 自体がここに値として「${PLAINTEXT_KEPT}」を書いています: これはこのウインドウがキーの代わりに表示する文字列なので、保存時にファイルの値と保持しているキーを区別できません。settings.toml でその値を変更し、もう一度保存してください。`;
     case "invalid_profile_secret":
-      return "A profile's secrets map a variable to a name in DevHub's secret store (lower case letters, digits, . _ -; at most 64), as secrets = { CURSOR_API_KEY = \"cursor-api-key\" }, and a variable is in its env or its secrets, not both.";
+      return 'プロファイルの secrets は変数を DevHub のシークレットストアの名前（小文字、数字、. _ -、64 文字以内）に対応付ける（例: secrets = { CURSOR_API_KEY = "cursor-api-key" }）。変数は env か secrets のどちらか一方に置く。';
 
     // Rules no single field owns.
     case "invalid_command":
-      return "A command source needs at least one argument: the program to run.";
+      return "コマンドソースには少なくとも 1 つの引数（実行するプログラム）が必要です。";
     case "invalid_timeout":
-      return "A timeout is between 100 and 30000 milliseconds.";
+      return "タイムアウトは 100 から 30000 ミリ秒の間です。";
     case "invalid_workspace_depth":
-      return "A maximum depth is at least the minimum and at most 16.";
+      return "最大の深さは最小の深さ以上、16 以下にしてください。";
     case "invalid_workspace_kind":
-      return "A source looks for folders or for Git checkouts, not both, and it has to look for something.";
+      return "ソースはフォルダか Git のチェックアウトのどちらか一方を探し、何も探さないことはできません。";
     case "invalid_profile":
-      return "An agent profile needs a name, and its arguments cannot contain a null character.";
+      return "エージェントプロファイルには名前が必要で、引数にヌル文字は使えません。";
     case "unknown_action":
-      return "That is not an action DevHub has. Actions are built in; only their wording is configured.";
+      return "DevHub にないアクションです。アクションは組み込みで、設定できるのは文面だけです。";
     case "invalid_profile_kind":
-      return "An agent profile runs Codex, Claude, Cursor, or something else DevHub reads no status from.";
+      return "エージェントプロファイルが実行するのは Codex、Claude、Cursor、または DevHub が状態を読まないその他のものです。";
     case "invalid_appearance":
-      return "A font size is 9 to 24, a line height 1 to 2, an inset 0 to 64, and a sidebar density Compact or Comfortable.";
+      return "フォントサイズは 9〜24、行の高さは 1〜2、余白は 0〜64、サイドバーの密度はコンパクトかゆったりです。";
     case "invalid_theme":
-      return "`appearance.theme` is a theme's name or light:<name>,dark:<name>. A [themes.<name>] table gives every colour as #rrggbb (or #rgb), and its palette exactly 16 of them; its name cannot contain a comma or start with light: or dark:.";
+      return "`appearance.theme` はテーマ名か light:<name>,dark:<name> です。[themes.<name>] テーブルではすべての色を #rrggbb（または #rgb）で指定し、palette はちょうど 16 色です。名前にカンマは使えず、light: や dark: で始めることもできません。";
     case "invalid_mac_option_is_meta":
-      return 'Option is Meta in DevHub\'s terminals with `true`, the left Option only with `"left"`, or never with `false`.';
+      return 'DevHub のターミナルで Option を Meta にするなら `true`、左 Option だけなら `"left"`、しないなら `false` です。';
     case "invalid_language_server":
-      return "`[editor.language_servers.<name>]`: the name is letters, digits, `.`, `_` and `-`; `command` is the program and its arguments (with `package`, a mason-registry package name, it may be left out, and `version` is the package's version without spaces), `languages` at least one language id, `root_markers` file names or globs of one name (no `/`), `root_required` needs `root_markers`, and `disable` names each LSP feature once (`semanticTokens`, `inlayHint`, `codeLens`, `documentHighlight`, …).";
+      return "`[editor.language_servers.<name>]`: 名前は英字、数字、`.`、`_`、`-`。`command` はプログラムとその引数（mason-registry のパッケージ名 `package` があれば省略でき、`version` は空白を含まないパッケージのバージョン）、`languages` は 1 つ以上の言語 ID、`root_markers` はファイル名か 1 つの名前のグロブ（`/` は不可）、`root_required` には `root_markers` が必要、`disable` は LSP の機能をそれぞれ 1 回ずつ指定する（`semanticTokens`、`inlayHint`、`codeLens`、`documentHighlight`、…）。";
     case "invalid_extension":
-      return '`[extensions."owner/repo"]` is named for its GitHub repository; `version` is a release tag without spaces; each `secrets` entry is a slot and the name of a secret in DevHub\'s store (lower case letters, digits, `.`, `_`, `-`); `hosts` names each host with the capabilities granted there.';
+      return '`[extensions."owner/repo"]` の名前はその GitHub リポジトリ、`version` は空白を含まないリリースタグ、`secrets` の各項目はスロットと DevHub のストアのシークレット名（小文字、数字、`.`、`_`、`-`）、`hosts` は各ホストとそこで許可する機能です。';
     case "invalid_voice_model":
-      return '`voice.model` is `"small"` or `"large-v3-turbo"`.';
+      return '`voice.model` は `"small"` か `"large-v3-turbo"` です。';
     case "invalid_claude":
-      return "`[claude]`: an `_env` key is a variable name other than ANTHROPIC_API_KEY; a `_secret` key is a secret name (lower case letters, digits, `.`, `_`, `-`; at most 64); `api_monthly_budget_usd` is above 0; `api_switch_weekly_percent` is a whole number from 1 to 100.";
+      return "`[claude]`: `_env` のキーは ANTHROPIC_API_KEY 以外の変数名、`_secret` のキーはシークレット名（小文字、数字、`.`、`_`、`-`、64 文字以内）、`api_monthly_budget_usd` は 0 より大きい値、`api_switch_weekly_percent` は 1 から 100 までの整数です。";
     case "invalid_cli_default":
-      return "`[agents.claude]` and `[agents.codex]`: `model` is one model name (an alias such as `opus`, or a full id); Claude's `effort` is low, medium, high, xhigh or max, and Codex's one lower-case word such as `medium`.";
+      return "`[agents.claude]` と `[agents.codex]`: `model` は 1 つのモデル名（`opus` のような別名か完全な ID）、Claude の `effort` は low、medium、high、xhigh、max のいずれか、Codex のものは `medium` のような小文字の 1 語です。";
     case "invalid_string":
-      return "That value cannot contain a null character.";
+      return "その値にヌル文字（NUL）を含めることはできません。";
     case "invalid_keybinding":
-      return "A chord is modifiers and the character the key produces, like `{` or `Cmd+j`. `Shift+[` is accepted and stored as `{`.";
+      return "コードは修飾キーと、そのキーが入力する文字です（例: `{`、`Cmd+j`）。`Shift+[` も受け付け、`{` として保存します。";
     case "unknown_command":
-      return "That is not a command DevHub has. The keyboard section lists every one of them.";
+      return "DevHub にないコマンドです。キーボードのセクションにすべて一覧しています。";
 
     // Things about the file rather than a value in it.
     case "parse":
-      return `${file} is not valid TOML at that point.`;
+      return `${file} のその位置は TOML として正しくありません。`;
     case "invalid_utf8":
-      return `${file} is not valid UTF-8.`;
+      return `${file} は正しい UTF-8 ではありません。`;
     case "unknown_key":
-      return "DevHub does not know that key. Check it for a typo — an unknown key is refused rather than ignored, so a misspelling never silently does nothing.";
+      return "DevHub が知らないキーです。綴りを確認してください — 未知のキーは無視せずに拒否するので、綴り間違いが黙って何もしないことはありません。";
     case "missing_required_field":
-      return "That key has to be there.";
+      return "そのキーは省略できません。必ず書いてください。";
     case "invalid_type":
-      return "That key holds a value of the wrong kind.";
+      return "そのキーには、違う種類の値が書かれています。";
     case "unsupported_version":
-      return `${file} states a schema version this DevHub does not read.`;
+      return `${file} はこの DevHub が読めないスキーマバージョンを指定しています。`;
     case "io":
-      return `${file} could not be read or written.`;
+      return `${file} を読み書きできませんでした。`;
     case "state_unavailable":
-      return "DevHub could not reach the file.";
+      return "DevHub はそのファイルにアクセスできませんでした。";
     case "serialization":
-      return "DevHub could not write the file.";
+      return "DevHub はそのファイルに書き込めませんでした。";
     case "conflict":
-      return `${file} changed after this window read it.`;
+      return `${file} はこのウインドウが読み込んだ後に変更されました。`;
   }
 }
 
 /** ` It moved to …`: what a moved key's refusal adds. */
 function hintOf(diagnostic: SettingsDiagnosticWire): string {
-  return diagnostic.hint === undefined ? "" : ` That key ${diagnostic.hint}.`;
+  return diagnostic.hint === undefined
+    ? ""
+    : ` そのキーは ${diagnostic.hint}。`;
 }
 
 /** `invalid_command (workspace_sources[0].command)`, or with a position. */
@@ -198,8 +200,8 @@ function where(diagnostic: SettingsDiagnosticWire): string {
     diagnostic.line === undefined
       ? undefined
       : diagnostic.column === undefined
-        ? `line ${String(diagnostic.line)}`
-        : `line ${String(diagnostic.line)}, column ${String(diagnostic.column)}`;
+        ? `${String(diagnostic.line)} 行目`
+        : `${String(diagnostic.line)} 行目、${String(diagnostic.column)} 列目`;
   return [diagnostic.code, diagnostic.path, at]
     .filter((part) => part !== undefined)
     .join(", ");
@@ -215,41 +217,41 @@ function where(diagnostic: SettingsDiagnosticWire): string {
 export function fileDiagnosticMessage(
   diagnostic: SettingsDiagnosticWire,
 ): string {
-  return `${SETTINGS_FILE_NAME} has a problem DevHub could not read, so it is running on the last version that parsed. ${ruleMessage(diagnostic.code)}${hintOf(diagnostic)} (${where(diagnostic)})`;
+  return `${SETTINGS_FILE_NAME} に読み取れない問題があるため、最後に解析できた版で動作しています。${ruleMessage(diagnostic.code)}${hintOf(diagnostic)}（${where(diagnostic)}）`;
 }
 
 export function errorMessage(error: SettingsError): string {
   switch (error.code) {
     case "external_edit_conflict":
-      return `${SETTINGS_FILE_NAME} changed outside Settings. Reload to see the new file.`;
+      return `${SETTINGS_FILE_NAME} が設定画面の外で変更されました。再読み込みすると新しいファイルを表示します。`;
     case "invalid_config": {
       // Every refusal names its field and its code, whatever came back. A
       // diagnostic with neither a path nor a position is still a diagnostic
       // with a code, and the code is what makes it reportable.
       const diagnostic = error.diagnostic;
       if (!diagnostic) {
-        return "That change was not saved, and DevHub did not say which value it refused. Please report this.";
+        return "その変更は保存されず、どの値が拒否されたかも示されませんでした。報告してください。";
       }
       const field = diagnostic.path
-        ? `${diagnostic.path} was not saved.`
-        : "That change was not saved.";
+        ? `${diagnostic.path} は保存されませんでした。`
+        : "その変更は保存されませんでした。";
       return `${field} ${ruleMessage(diagnostic.code)}${hintOf(diagnostic)} (${where(diagnostic)})`;
     }
     case "invalid_file":
-      return `${SETTINGS_FILE_NAME} could not be read or written.`;
+      return `${SETTINGS_FILE_NAME} を読み書きできませんでした。`;
     case "runtime_unavailable":
-      return "DevHub could not inspect the runtimes.";
+      return "DevHub はランタイムを調べられませんでした。";
     case "permission_denied":
-      return "DevHub does not have permission to do that.";
+      return "DevHub にはその操作の権限がありません。";
     case "unexpected_failure":
-      return `Settings could not do that: ${
+      return `設定画面でその操作ができませんでした: ${
         error.detail === undefined || error.detail.length === 0
-          ? "DevHub gave no reason. Copy Diagnostics and report this."
+          ? "理由が示されませんでした。診断情報をコピーして報告してください。"
           : error.detail
       }`;
     case "native_busy":
-      return "Another action is still finishing. Try again in a moment.";
+      return "別の操作がまだ終わっていません。少し待ってからもう一度お試しください。";
     case "native_timed_out":
-      return "That action timed out. It may still be finishing.";
+      return "その操作はタイムアウトしました。まだ処理中の可能性があります。";
   }
 }

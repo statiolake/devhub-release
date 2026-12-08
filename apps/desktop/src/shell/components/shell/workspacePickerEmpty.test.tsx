@@ -57,14 +57,14 @@ describe("a workspace picker with nothing to show", () => {
   it("asks for a source when none is configured", () => {
     mount(0);
     expect(
-      emptyMessage(/No workspace sources yet\. Add one in Settings/u),
+      emptyMessage(/ワークスペースのソースがありません。設定で追加/u),
     ).toBeInTheDocument();
   });
 
   it("says the search came back empty when there were sources to search", () => {
     mount(2);
     expect(
-      emptyMessage(/No workspaces found in the configured sources\./u),
+      emptyMessage(/設定したソースにワークスペースが見つかりません。/u),
     ).toBeInTheDocument();
   });
 
@@ -74,10 +74,10 @@ describe("a workspace picker with nothing to show", () => {
     // exactly as they always are.
     mount(0);
     expect(
-      screen.getByRole("option", { name: /New Project/u }),
+      screen.getByRole("option", { name: /新規プロジェクト/u }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("option", { name: /Clone Project/u }),
+      screen.getByRole("option", { name: /プロジェクトをクローン/u }),
     ).toBeInTheDocument();
   });
 });

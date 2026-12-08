@@ -2,7 +2,8 @@
 # The Editor page in DevHub's own Electron (it needs a real page, Monaco's
 # DOM and a display): the bundle, the CSP and the editor worker, and the key
 # path in front of Monaco (`docs/editor.md`, F0 of `docs/editor-tasks.md`).
-# Under xvfb-run on Linux when there is no display.
+# On an Xvfb display of its own on Linux when there is none
+# (scripts/with-xvfb.sh).
 set -euo pipefail
 
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -30,6 +31,6 @@ args=()
 [ "$(id -u)" = 0 ] && args+=(--no-sandbox)
 run=("$ELECTRON" ${args[@]+"${args[@]}"} "$TEST_DIR/editor-under-electron.mjs")
 if [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ]; then
-	run=(xvfb-run -a -s "-screen 0 1280x1024x24" "${run[@]}")
+	run=("$APP_DIR/../../scripts/with-xvfb.sh" "${run[@]}")
 fi
 "${run[@]}"

@@ -50,7 +50,7 @@ export function QrCode({ modules }: { readonly modules: readonly string[] }) {
     <svg
       className="sf-qr"
       role="img"
-      aria-label="QR code for signing in on a phone"
+      aria-label="スマートフォンでサインインするための QR コード"
       viewBox={`0 0 ${String(whole)} ${String(whole)}`}
       width={240}
       height={240}
@@ -120,9 +120,9 @@ export function PhoneGroup({ client }: { readonly client: WebSignInApi }) {
 
   if (status === undefined) {
     return statusError === undefined ? null : (
-      <Group heading="Phone">
-        <Row label="Status" help={statusError}>
-          <span>Couldn’t read the page for a phone.</span>
+      <Group heading="スマートフォン">
+        <Row label="状態" help={statusError}>
+          <span>スマートフォン用ページの状態を読み取れませんでした。</span>
         </Row>
       </Group>
     );
@@ -134,20 +134,20 @@ export function PhoneGroup({ client }: { readonly client: WebSignInApi }) {
 
   return (
     <Group
-      heading="Phone"
-      note="A phone opens DevHub’s page for a phone (its Agents and the Orchestrator) by reading this QR code with its camera. It stays signed in for 7 days, also across restarts; within the last day the page asks for a new code. The code works once, for 5 minutes, and only this window can show one."
+      heading="スマートフォン"
+      note="コードは 1 回だけ 5 分間有効。サインインは 7 日間有効。"
     >
-      <Row label="Page" help={status.problem ?? statusError}>
+      <Row label="ページ" help={status.problem ?? statusError}>
         <span>
           {!status.enabled
-            ? "Off — set [web] enabled = true in settings.toml and restart DevHub."
+            ? "オフ — settings.toml で [web] enabled = true を設定し、DevHub を再起動する。"
             : status.url !== undefined
               ? status.url
-              : "Not running"}
+              : "停止中"}
         </span>
       </Row>
       {status.enabled ? (
-        <Row label="Sign in" help={codeError ?? code?.warning}>
+        <Row label="サインイン" help={codeError ?? code?.warning}>
           {code === undefined ? (
             <button
               type="button"
@@ -155,14 +155,14 @@ export function PhoneGroup({ client }: { readonly client: WebSignInApi }) {
               disabled={status.listening === undefined}
               onClick={show}
             >
-              Show QR code
+              QR コードを表示
             </button>
           ) : (
             <div className="sf-qr-box">
               <QrCode modules={code.modules} />
               <span className="mac-caption">
-                Good for {String(minutes)}:{String(seconds).padStart(2, "0")}
-                {" — "}a new code follows when it runs out.
+                残り {String(minutes)}:{String(seconds).padStart(2, "0")}
+                {" — "}期限が切れると新しいコードに替わる。
               </span>
               <button
                 type="button"
@@ -171,21 +171,21 @@ export function PhoneGroup({ client }: { readonly client: WebSignInApi }) {
                   setCode(undefined);
                 }}
               >
-                Hide
+                隠す
               </button>
             </div>
           )}
         </Row>
       ) : null}
-      <Row label="Signed in" help={signOutError}>
+      <Row label="サインイン中" help={signOutError}>
         <div className="sf-phone-sessions">
           {status.sessions.length === 0 ? (
-            <span>No phone</span>
+            <span>スマートフォンなし</span>
           ) : (
             <ul>
               {status.sessions.map((each) => (
                 <li key={each.createdAt}>
-                  Since {when(each.createdAt)}, until {when(each.expiresAt)}
+                  {when(each.createdAt)} から {when(each.expiresAt)} まで
                 </li>
               ))}
             </ul>
@@ -207,7 +207,7 @@ export function PhoneGroup({ client }: { readonly client: WebSignInApi }) {
                 );
               }}
             >
-              Sign out every phone
+              すべてのスマートフォンをサインアウト
             </button>
           ) : null}
         </div>

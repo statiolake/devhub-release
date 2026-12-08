@@ -206,15 +206,15 @@ describe("the tooltip page", () => {
       (ahead!.querySelector(".tooltip-meter-fill") as HTMLElement).style.width,
     ).toBe("86.4%");
     expect(ahead!.querySelector(".tooltip-meter-reset")).toHaveTextContent(
-      /^Resets in 2h 10m · /u,
+      /^リセットまであと 2 時間 10 分 · /u,
     );
     expect(past).toHaveAttribute("data-stale", "true");
     expect(past).toHaveAttribute("data-level", "calm");
     expect(past!.querySelector(".tooltip-meter-reset")).toHaveTextContent(
-      /nothing reported since$/u,
+      /以降の報告なし$/u,
     );
-    expect(unknown).toHaveTextContent("weeklynot reported");
-    expect(unknown).toHaveTextContent("Reset time not reported");
+    expect(unknown).toHaveTextContent("weekly報告なし");
+    expect(unknown).toHaveTextContent("リセット時刻の報告なし");
     expect(unknown).toHaveAttribute("data-level", "calm");
   });
 
@@ -393,7 +393,7 @@ describe("the tooltip page", () => {
           text: "~/src/widget-tooltips",
           style: "muted",
           copy: "/Users/me/src/widget-tooltips",
-          qualifier: "(worktree of ~/src/widget)",
+          qualifier: "（ワークツリー元: ~/src/widget）",
           qualifierCopy: "/Users/me/src/widget",
         },
       ],
@@ -404,7 +404,7 @@ describe("the tooltip page", () => {
       "· SSH: build.example.com",
     );
     expect(path?.textContent).toBe(
-      "~/src/widget-tooltips (worktree of ~/src/widget)",
+      "~/src/widget-tooltips （ワークツリー元: ~/src/widget）",
     );
     const buttons = path?.querySelectorAll("button.tooltip-copy") ?? [];
     expect(buttons).toHaveLength(2);
@@ -429,7 +429,7 @@ describe("the tooltip page", () => {
           text: "~/src/widget-tooltips",
           style: "muted",
           copy: "/Users/me/src/widget-tooltips",
-          qualifier: "(worktree of ~/src/widget)",
+          qualifier: "（ワークツリー元: ~/src/widget）",
           qualifierCopy: "/Users/me/src/widget",
           qualifierCopyAfter: "~/src/widget",
         },
@@ -453,10 +453,10 @@ describe("the tooltip page", () => {
     const qualifier = line.querySelector(".tooltip-line-qualifier")!;
     expect(qualifier.contains(main!)).toBe(true);
     expect(main!.previousSibling?.textContent).toBe("t");
-    expect(main!.nextSibling?.textContent).toBe(")");
+    expect(main!.nextSibling?.textContent).toBe("）");
     expect(main!.parentElement).toHaveClass("tooltip-copy-join");
     expect(main!.parentElement!.previousSibling?.textContent).toBe(
-      "(worktree of ~/src/widge",
+      "（ワークツリー元: ~/src/widge",
     );
     // One run of words after the mark: no flex column of its own.
     expect(own!.closest(".tooltip-line-body")).toBe(
@@ -471,13 +471,13 @@ describe("the tooltip page", () => {
         {
           text: "~/a",
           copy: "/Users/me/a",
-          qualifier: "(worktree of ~/b)",
+          qualifier: "（ワークツリー元: ~/b）",
           qualifierCopy: "/Users/me/b",
         },
       ],
     });
     const main = document.querySelectorAll("button.tooltip-copy")[1]!;
-    expect(main.previousSibling?.textContent).toBe(")");
+    expect(main.previousSibling?.textContent).toBe("）");
     expect(main.nextSibling).toBeNull();
   });
 
@@ -619,7 +619,7 @@ describe("the tooltip page", () => {
           {
             text: "~/src/widget-tooltips",
             copy: "/Users/me/src/widget-tooltips",
-            qualifier: "(worktree of ~/src/widget)",
+            qualifier: "（ワークツリー元: ~/src/widget）",
             qualifierCopy: "/Users/me/src/widget",
           },
         ],

@@ -403,9 +403,7 @@ describe("documents", () => {
     hosts.state({ roles: ["machine", "toolchain"], state: "disconnected" });
     await settle();
     expect(hosts.provides(1, "hover")).toBe(false);
-    expect(hosts.status("rust").hosts?.label).toBe(
-      "Extension host disconnected",
-    );
+    expect(hosts.status("rust").hosts?.label).toBe("拡張機能ホストが切断");
     edit(model, [[1, 1, 1, 1, "z"]]);
     hosts.documents([one, doc(2, createModel("other"))]);
     hosts.documents([one, doc(2, createModel("other again"))]);
@@ -684,10 +682,10 @@ describe("features", () => {
     );
     await settle();
     const status = hosts.status("rust");
-    expect(status.servers?.label).toBe("rust-analyzer, clippy-ls: failed");
+    expect(status.servers?.label).toBe("rust-analyzer, clippy-ls: 失敗");
     expect(status.servers?.tone).toBe("warning");
     expect(status.servers?.detail).toContain(
-      "clippy-ls (failed, in the machine+toolchain host of this Workspace): not found",
+      "clippy-ls（失敗、このワークスペースの machine+toolchain ホスト）: not found",
     );
     expect(hosts.status("python").servers).toBeUndefined();
   });
@@ -776,7 +774,7 @@ describe("messages that cross a close", () => {
     });
     await settle();
     expect(said).toEqual([
-      "the machine+toolchain host of this Workspace named document 99, which the page never opened there",
+      "the machine+toolchain host of このワークスペース named document 99, which the page never opened there",
     ]);
   });
 });

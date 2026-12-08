@@ -20,6 +20,7 @@
  * Workspace's Agents), ← closes, and every column heading sorts.
  */
 
+import { reportWords } from "./reportWords";
 import {
   useCallback,
   useEffect,
@@ -57,40 +58,41 @@ import {
 export const TOKENS_REFRESH_MS = 5_000;
 
 const RANGES: readonly { key: TokenRangeKind; label: string }[] = [
-  { key: "window5h", label: "5-hour window" },
-  { key: "today", label: "Today" },
-  { key: "week", label: "Weekly window" },
-  { key: "days7", label: "7 days" },
-  { key: "custom", label: "Custom" },
+  { key: "window5h", label: "5 時間枠" },
+  { key: "today", label: "今日" },
+  { key: "week", label: "週間枠" },
+  { key: "days7", label: "7 日間" },
+  { key: "custom", label: "カスタム" },
 ];
 
 const GROUPINGS: readonly { key: TokenGrouping; label: string }[] = [
-  { key: "agent", label: "Agent" },
-  { key: "task", label: "Task" },
-  { key: "workspace", label: "Workspace" },
-  { key: "role", label: "Role" },
-  { key: "model", label: "Model" },
+  { key: "agent", label: "エージェント" },
+  { key: "task", label: "タスク" },
+  { key: "workspace", label: "ワークスペース" },
+  { key: "role", label: "役割" },
+  { key: "model", label: "モデル" },
 ];
 
 const VIEWS: readonly { key: TokenView; label: string; title: string }[] = [
   {
     key: "raw",
-    label: "Without cache",
-    title: "Every token as processed: input, cache read, cache write, output",
+    label: "生の値",
+    title:
+      "処理したすべてのトークン: 入力、キャッシュ読み取り、キャッシュ書き込み、出力",
   },
   {
     key: "weighted",
-    label: "Cache-aware",
+    label: "キャッシュ考慮",
     title:
-      "Weighted by list price: cache reads cheap, cache writes dear; with the hit rate and the estimated cost",
+      "定価で重み付け: キャッシュ読み取りは安く、書き込みは高い。ヒット率と見積もり費用付き",
   },
 ];
 
 const ROLE_LABEL = {
   orchestrator: "Orchestrator",
-  worker: "Managed",
-  unmanaged: "Unmanaged",
-  outside: "Outside DevHub",
+  worker: "管理下",
+  unmanaged: "管理外",
+  outside: "DevHub 外",
 } as const;
 
 /**
@@ -225,7 +227,7 @@ function when(ms: number, now: number): string {
   });
   return new Date(now).toDateString() === at.toDateString()
     ? time
-    : `${at.toLocaleDateString("en-US", { month: "short", day: "numeric" })} ${time}`;
+    : `${at.toLocaleDateString("ja-JP", { month: "numeric", day: "numeric" })} ${time}`;
 }
 
 /** A value for `<input type="datetime-local">`, in local time. */
@@ -263,37 +265,38 @@ export function ExtraUsageMonth({ report }: { report: TokenReportWire }) {
   const money = (minor: number | undefined) =>
     minor === undefined ? "—" : formatMinor(minor, extra.currency);
   return (
-    <section className="tm-header tk-api" aria-label="Extra usage this month">
+    <section className="tm-header tk-api" aria-label="今月の Extra usage">
       <div className="tm-header-top">
         <div className="tm-meter-caption">
-          <span className="tm-key">Extra usage this month</span>
+          <span className="tm-key">今月の Extra usage</span>
           <span className="tm-figure">
-            {extra.enabled ? "on" : "off or used up"} · read{" "}
+            {extra.enabled ? "オン" : "オフまたは使い切り"} · 取得{" "}
             {when(extra.readAt, report.takenAt)}
           </span>
         </div>
         <span className="tm-of tk-source">
-          Claude plan's usage credits, from Anthropic's usage endpoint — every
-          use of the plan, not only DevHub's; not the Console's API credits
+          Claude プランの使用クレジット（Anthropic
+          の使用量エンドポイントから取得）— DevHub
+          以外も含むプランのすべての使用分。Console の API クレジットではない
         </span>
       </div>
       <dl className="tk-figures">
         <Figure
-          label="Extra usage used"
+          label="Extra usage の使用額"
           value={money(extra.used)}
-          title="Spent on extra usage this month, as Anthropic's usage endpoint says"
+          title="Anthropic の使用量エンドポイントによる、今月の Extra usage の支出"
         />
         <Figure
-          label="Monthly limit"
+          label="月間上限"
           value={
             extra.monthlyLimit === undefined
-              ? "none set"
+              ? "未設定"
               : money(extra.monthlyLimit)
           }
-          title="The monthly spend limit set in Claude's Settings > Usage (/usage-credits)"
+          title="Claude の Settings > Usage（/usage-credits）で設定した月間の支出上限"
         />
         <Figure
-          label="Remaining"
+          label="残り"
           value={
             remaining === undefined
               ? extra.monthlyLimit === undefined && extra.enabled
@@ -301,7 +304,7 @@ export function ExtraUsageMonth({ report }: { report: TokenReportWire }) {
                 : "—"
               : money(remaining)
           }
-          title="Monthly limit less extra usage used"
+          title="月間上限から Extra usage を引いた額"
         />
       </dl>
     </section>
@@ -319,37 +322,37 @@ export function ApiMonth({ report }: { report: TokenReportWire }) {
   if (api === undefined) return null;
   const { credit, devhub } = api;
   return (
-    <section className="tm-header tk-api" aria-label="API spend this month">
+    <section className="tm-header tk-api" aria-label="今月の API 支出">
       <div className="tm-header-top">
         <div className="tm-meter-caption">
-          <span className="tm-key">API this month (DevHub)</span>
+          <span className="tm-key">今月の API（DevHub）</span>
           <span className="tm-figure">
-            since {when(api.from, report.takenAt)}
+            {when(api.from, report.takenAt)} から
           </span>
         </div>
         <span className="tm-of tk-source">
           {credit.exhausted === undefined
-            ? "DevHub's own tracking: its Agents' requests on the API key, at list price — use of the key elsewhere is not counted; not a balance"
-            : `The API refused a request ${when(credit.exhausted.at, report.takenAt)}: the credit balance is too low, so DevHub does not use the API`}
+            ? "DevHub 自身の集計: DevHub のエージェントが API キーで行ったリクエストを定価で計算 — ほかでのキーの使用は含まない。残高ではない"
+            : `${when(credit.exhausted.at, report.takenAt)}に API がリクエストを拒否: クレジット残高が不足しているため、DevHub は API を使わない`}
         </span>
       </div>
       <dl className="tk-figures">
         <Figure
-          label="API spend this month"
+          label="今月の API 支出"
           value={`~${formatCost(credit.spendUsd)}`}
-          title="DevHub's tracked API cost this month: its own Agents' API-billed requests at list price"
+          title="DevHub が集計した今月の API 費用: DevHub のエージェントによる API 課金リクエストを定価で計算"
         />
         {credit.limitUsd <= 0 ? null : (
           <Figure
-            label="Remaining of limit"
+            label="上限までの残り"
             value={formatCost(credit.remainingUsd)}
             title={`[claude] api_monthly_limit_usd ${formatCost(credit.limitUsd)} less DevHub's tracked spend: a hard limit. Once the spend reaches it, DevHub stops choosing the API key and moves Agents on it back to the subscription`}
           />
         )}
         <Figure
-          label="DevHub on API"
+          label="API での DevHub"
           value={formatTokens(devhub.total)}
-          title="Tokens DevHub's own Agents ran on their Agent SDK backend (the API key) this month"
+          title="今月、DevHub のエージェントが Agent SDK バックエンド（API キー）で使ったトークン"
         />
       </dl>
     </section>
@@ -385,57 +388,57 @@ function Summary({
   const percent = (share: number) => `${(share * 100).toFixed(2)}%`;
   const unit = view === "raw" ? "" : " weighted";
   return (
-    <section className="tm-header tk-summary" aria-label="Token totals">
+    <section className="tm-header tk-summary" aria-label="トークンの合計">
       <div className="tm-header-top">
         <div className="tm-meter-caption">
-          <span className="tm-key">{range.label}</span>
+          <span className="tm-key">{reportWords(range.label)}</span>
           <span className="tm-figure">
             {when(range.from, report.takenAt)} –{" "}
             {when(range.to, report.takenAt)}
           </span>
         </div>
         <span className="tm-of tk-source">
-          {range.source}
+          {reportWords(range.source)}
           {range.resetsAt === undefined
             ? ""
-            : ` · resets ${when(range.resetsAt, report.takenAt)}`}
+            : ` · ${when(range.resetsAt, report.takenAt)}にリセット`}
         </span>
       </div>
       <dl className="tk-figures">
         {view === "raw" ? (
           <>
             <Figure
-              label="Total tokens"
+              label="合計トークン"
               value={formatTokens(totals.total)}
-              title="All input processed, cache included, and output"
+              title="キャッシュを含む処理済みのすべての入力と出力"
             />
             <Figure
-              label="Input processed"
+              label="処理済みの入力"
               value={formatTokens(totals.processedInput)}
             />
-            <Figure label="Output" value={formatTokens(totals.output)} />
+            <Figure label="出力" value={formatTokens(totals.output)} />
             <Figure
-              label="Requests"
+              label="リクエスト"
               value={totals.requests.toLocaleString("en-US")}
             />
           </>
         ) : (
           <>
             <Figure
-              label="Est. cost"
+              label="見積もり費用"
               value={formatCost(totals.cost)}
-              title="Estimated at Anthropic's API list price; a Claude plan is not billed this"
+              title="Anthropic の API 定価での見積もり。Claude プランではこの額は請求されない"
             />
             <Figure
-              label="Weighted input"
+              label="重み付き入力"
               value={formatTokens(totals.weightedInput)}
-              title="Input as tokens at base input price"
+              title="基本入力価格に換算した入力トークン"
             />
-            <Figure label="Output" value={formatTokens(totals.output)} />
+            <Figure label="出力" value={formatTokens(totals.output)} />
             <Figure
-              label="Cache hit rate"
+              label="キャッシュヒット率"
               value={formatRate(totals.hitRate)}
-              title="Cache reads of all input"
+              title="全入力のうちキャッシュ読み取りの割合"
             />
           </>
         )}
@@ -443,7 +446,7 @@ function Summary({
       <div
         className="tm-meter tk-input"
         role="img"
-        aria-label={`Input${unit}: ${parts.map((part) => `${part.label} ${formatTokens(part.amount)} (${percent(part.share)})`).join(", ")}`}
+        aria-label={`入力${unit}: ${parts.map((part) => `${part.label} ${formatTokens(part.amount)} (${percent(part.share)})`).join(", ")}`}
       >
         {parts.map((part) =>
           part.amount > 0 ? (
@@ -456,7 +459,7 @@ function Summary({
           ) : null,
         )}
       </div>
-      <ul className="tm-legend" aria-label="Where the input went">
+      <ul className="tm-legend" aria-label="入力の内訳">
         {parts.map((part) => (
           <li key={part.key}>
             <span
@@ -471,18 +474,18 @@ function Summary({
       </ul>
       {view === "weighted" ? (
         <p className="tk-note">
-          Cost is an estimate at Anthropic&apos;s API list price (prices of{" "}
-          {report.prices.asOf}); a Claude plan is not billed this — its 5-hour
-          and weekly windows are what limit it.
+          費用は Anthropic の API 定価（{report.prices.asOf}{" "}
+          時点の価格）での見積もり。Claude プランではこの額は請求されず、5
+          時間枠と週間枠が上限になる。
           {totals.unpricedTokens > 0
-            ? ` ${formatTokens(totals.unpricedTokens)} tokens on models with no pinned price (Codex’s) are not in it.`
+            ? ` 価格が固定されていないモデル（Codex）の ${formatTokens(totals.unpricedTokens)} トークンは含まない。`
             : ""}
         </p>
       ) : null}
       {report.overlapping ? (
         <p className="tk-note">
-          An Agent bound to two tasks at once counts toward both: the rows add
-          up to more than the total.
+          2
+          つのタスクに同時に結び付いたエージェントは両方に計上されるため、行の合計は全体より多くなる。
         </p>
       ) : null}
     </section>
@@ -536,12 +539,12 @@ function sparkLabel(
   });
   const at = report.range.from + peak * report.bucketMs;
   const value = series[peak] ?? 0;
-  return `Peak ${view === "raw" ? formatTokens(value) : formatCost(value)} around ${when(at, report.takenAt)}`;
+  return `ピーク ${view === "raw" ? formatTokens(value) : formatCost(value)}（${when(at, report.takenAt)} 頃）`;
 }
 
 function detailOf(row: TokenRowWire): string | undefined {
   const parts = [
-    row.detail,
+    row.detail === undefined ? undefined : reportWords(row.detail),
     row.kind === "agent" && row.role !== undefined && row.role !== "outside"
       ? ROLE_LABEL[row.role]
       : undefined,
@@ -605,7 +608,7 @@ function Row({
             <path d="M3.5 2 L7 5 L3.5 8" />
           </svg>
         </button>
-        <span className="tm-label">{row.label}</span>
+        <span className="tm-label">{reportWords(row.label)}</span>
         {detail === undefined ? null : (
           <span className="tm-detail">{detail}</span>
         )}
@@ -636,12 +639,12 @@ function Sources({ report }: { report: TokenReportWire }) {
   );
   if (said.length === 0) return null;
   return (
-    <ul className="tk-sources" aria-label="Transcripts">
+    <ul className="tk-sources" aria-label="トランスクリプト">
       {said.map((one) => (
         <li key={`${one.machine}/${one.cli}/${one.root}`}>
           {one.problem === undefined
-            ? `Reading older ${one.cli === "claude" ? "Claude" : "Codex"} transcripts${one.machine === "local" ? "" : ` on ${one.machine.replace(/^ssh:/u, "")}`}: the figures will grow.`
-            : `${one.cli === "claude" ? "Claude" : "Codex"} on ${one.machine.replace(/^ssh:/u, "")} could not be read: ${one.problem}`}
+            ? `${one.machine === "local" ? "" : `${one.machine.replace(/^ssh:/u, "")} の`}${one.cli === "claude" ? "Claude" : "Codex"} の古いトランスクリプトを読み込み中: 数値は増えます。`
+            : `${one.machine.replace(/^ssh:/u, "")} の ${one.cli === "claude" ? "Claude" : "Codex"} を読み取れませんでした: ${one.problem}`}
         </li>
       ))}
     </ul>
@@ -778,7 +781,7 @@ export function TokensView({
       {toolbar(
         <>
           <Segmented
-            label="View"
+            label="表示"
             options={VIEWS}
             value={view}
             onChange={chooseView}
@@ -789,19 +792,19 @@ export function TokensView({
             disabled={report === undefined}
             onClick={copy}
           >
-            {copied ? "Copied" : "Copy Table"}
+            {copied ? "コピーしました" : "表をコピー"}
           </button>
         </>,
       )}
       <div className="tk-controls">
         <Segmented
-          label="Range"
+          label="期間"
           options={RANGES}
           value={range}
           onChange={setRange}
         />
         <Segmented
-          label="Group by"
+          label="グループ化"
           options={GROUPINGS}
           value={by}
           onChange={setBy}
@@ -809,7 +812,7 @@ export function TokensView({
         {range === "custom" ? (
           <div className="tk-custom">
             <label>
-              <span className="tm-key">From</span>
+              <span className="tm-key">開始</span>
               <input
                 type="datetime-local"
                 value={localInput(custom.from)}
@@ -821,7 +824,7 @@ export function TokensView({
               />
             </label>
             <label>
-              <span className="tm-key">To</span>
+              <span className="tm-key">終了</span>
               <input
                 type="datetime-local"
                 value={localInput(custom.to)}
@@ -837,7 +840,7 @@ export function TokensView({
       </div>
       {report === undefined ? (
         <div className="tm-loading mac-caption">
-          {loading ? "Reading transcripts…" : "No report."}
+          {loading ? "トランスクリプトを読み込み中…" : "レポートなし。"}
         </div>
       ) : (
         <>
@@ -851,7 +854,7 @@ export function TokensView({
             className="tm-table tk-table"
             data-view={view}
             role="treegrid"
-            aria-label="Tokens"
+            aria-label="トークン"
             aria-activedescendant={
               selected === undefined ? undefined : `tk-row-${selected}`
             }
@@ -863,7 +866,7 @@ export function TokensView({
                 {GROUPINGS.find((one) => one.key === by)?.label}
               </div>
               <div role="columnheader" className="tk-trend">
-                Trend
+                推移
               </div>
               {columns.map((column) => (
                 <div
@@ -897,7 +900,7 @@ export function TokensView({
             </div>
             {rows.length === 0 ? (
               <div className="tm-loading mac-caption">
-                No requests in this range.
+                この期間にリクエストはありません。
               </div>
             ) : (
               rows.map((visible) => (

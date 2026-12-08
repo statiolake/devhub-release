@@ -134,18 +134,18 @@ describe("a closing workspace row", () => {
   it("is not selectable", () => {
     mount(snapshotWith(CLOSING));
     expect(
-      screen.getByRole("button", { name: /widget workspace/ }),
+      screen.getByRole("button", { name: /widget ワークスペース/ }),
     ).toBeDisabled();
   });
 
   it("offers no close, no remove and no new agent", () => {
     mount(snapshotWith(CLOSING));
-    expect(screen.queryByRole("button", { name: /^Close/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: / を閉じる$/ })).toBeNull();
     expect(
       screen.queryByRole("button", { name: /^Remove the worktree/ }),
     ).toBeNull();
     expect(
-      screen.queryByRole("button", { name: /^Create agent in widget/ }),
+      screen.queryByRole("button", { name: /^widget にエージェントを作成/ }),
     ).toBeNull();
   });
 
@@ -153,16 +153,18 @@ describe("a closing workspace row", () => {
     // The negatives above are only worth anything if the controls are there to
     // be withdrawn in the first place.
     mount(snapshotWith(IDLE));
-    expect(screen.getByRole("button", { name: /^Close/ })).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: /^Create agent in widget/ }),
+      screen.getByRole("button", { name: / を閉じる$/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /^widget にエージェントを作成/ }),
     ).toBeInTheDocument();
   });
 
   it("says it is busy, and is not italic about it", () => {
     mount(snapshotWith(CLOSING));
     const item = screen
-      .getByRole("button", { name: /widget workspace/ })
+      .getByRole("button", { name: /widget ワークスペース/ })
       .closest(".sidebar-tree-item");
     expect(item).toHaveAttribute("aria-busy", "true");
     expect(item).toHaveClass("is-closing");
@@ -190,13 +192,17 @@ describe("the row's exit", () => {
     // Not a tree item: it answers nothing, so nothing should land on it.
     expect(ghost).toHaveAttribute("aria-hidden", "true");
     // The empty state does not appear underneath it.
-    expect(screen.queryByText("No workspaces open")).toBeNull();
+    expect(
+      screen.queryByText("開いているワークスペースはありません"),
+    ).toBeNull();
 
     act(() => {
       vi.advanceTimersByTime(CLOSING_EXIT_MS);
     });
     expect(document.querySelector(".is-exiting")).toBeNull();
-    expect(screen.getByText("No workspaces open")).toBeInTheDocument();
+    expect(
+      screen.getByText("開いているワークスペースはありません"),
+    ).toBeInTheDocument();
   });
 
   it("does not haunt a row that left without closing", () => {

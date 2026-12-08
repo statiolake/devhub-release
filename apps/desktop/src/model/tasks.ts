@@ -199,6 +199,14 @@ export interface Task {
    */
   readonly approvals?: Readonly<Record<string, TaskApproval>>;
   /**
+   * The state of its workflow it was last read in without breaching a
+   * guard (docs/orchestrator.md, "Guarded moves"), with its Project
+   * placement then: what a move on GitHub that a guard forbids is judged
+   * against, and where its member is told to move the card back to. Kept
+   * across a restart; dropped when the task is done.
+   */
+  readonly placed?: TaskPlacement;
+  /**
    * The events the person muted on it (docs/orchestrator.md, "Muting an
    * event: `suppress_event`"): 「通知を止めてよい」 on a `suppress_event`, by
    * event and subject (a `ci_failing` by its pull request). Kept across a
@@ -254,6 +262,16 @@ export interface Task {
    */
   readonly usageWait?: UsageWait;
   /**
+   * Its close or drop was decided and its cleanup stopped at work left in
+   * one of its worktrees (docs/orchestrator.md, "Completion": the
+   * cleanup's hold): uncommitted or untracked files, or commits not
+   * pushed. The task is 待機 (後片付け待ち) and the leader is given
+   * `cleanup_leftovers` until it settles it: `task cleanup T --discard`,
+   * or the work committed and pushed and `task cleanup T`. Kept across a
+   * restart; it goes with the task, once the cleanup has run.
+   */
+  readonly cleanupHold?: CleanupHold;
+  /**
    * The last verdict of the watch on illegal waiting (`waitWatch.ts`,
    * `docs/orchestrator.md`, "Waiting on background work"): what, about which
    * agent, when, and what DevHub stopped. Shown on the task.
@@ -272,6 +290,19 @@ export interface Task {
    * read the tasks by it. Every open task has one; a done task drops it.
    */
   readonly priority?: number;
+}
+
+/** Where a task was last read legitimately (`Task.placed`). */
+export interface TaskPlacement {
+  /** The workflow's Project, `OWNER/N`. */
+  readonly project: string;
+  /** The state's name. */
+  readonly state: string;
+  /** Its Status lane then; null: none. */
+  readonly lane: string | null;
+  /** Its assignees then, lower-cased and sorted. */
+  readonly assignees: readonly string[];
+  readonly at: number;
 }
 
 /** One proceeded step (`Task.approvals`). */
@@ -409,6 +440,26 @@ export interface UsageWait {
   readonly resetsAt?: number;
   /** When DevHub first saw the stop. */
   readonly since: number;
+}
+
+/** What a close or a drop's cleanup ends in: the task closed, or dropped. */
+export type CleanupWhat = "完了" | "外す";
+
+/** A cleanup stopped at a worktree's leftovers (`Task.cleanupHold`). */
+export interface CleanupHold {
+  /** What it was for: the close (完了), or the drop (外す). */
+  readonly what: CleanupWhat;
+  /** Why it was decided, in words (`マスターの「完了」`, `ワークフローが完了`). */
+  readonly why: string;
+  /** The close's note, kept for the close (`Task.done.note`). */
+  readonly note?: string;
+  /**
+   * What was left, a line per worktree and per thing: `git status` lines,
+   * commits not pushed. What `task cleanup --discard` would discard.
+   */
+  readonly leftovers: readonly string[];
+  /** When the cleanup last stopped at them. */
+  readonly at: number;
 }
 
 /** A start that failed to launch, and why. */
@@ -598,6 +649,30 @@ function usageWaitFrom(value: unknown): { usageWait?: UsageWait } {
       entry,
       since,
       ...(resetsAt === undefined ? {} : { resetsAt }),
+    },
+  };
+}
+
+/** A cleanup's hold read back; undefined when it does not read. */
+function cleanupHoldFrom(value: unknown): { cleanupHold?: CleanupHold } {
+  if (!isRecord(value)) return {};
+  const { what, why, note, leftovers, at } = value;
+  if (
+    (what !== "完了" && what !== "外す") ||
+    typeof why !== "string" ||
+    typeof at !== "number" ||
+    !(note === undefined || typeof note === "string") ||
+    !Array.isArray(leftovers) ||
+    !leftovers.every((one) => typeof one === "string")
+  )
+    return {};
+  return {
+    cleanupHold: {
+      what,
+      why,
+      ...(note === undefined ? {} : { note }),
+      leftovers: leftovers as string[],
+      at,
     },
   };
 }
@@ -1043,10 +1118,12 @@ export function completeTask(
     nag: _nag,
     startFailure: _failure,
     usageWait: _usage,
+    cleanupHold: _hold,
     waitVerdict: _wait,
     pinned: _pinned,
     priority: _priority,
     approvals: _approvals,
+    placed: _placed,
     suppressed: _suppressed,
     ...rest
   } = task;
@@ -1569,6 +1646,7 @@ function taskFrom(value: unknown, index: number): Task {
     // `lastReview` (the retired 完了 review) is the loader's to drop, said
     // (`model/taskMigration.ts`, `withoutLeftovers`).
     ...(isRecord(done) ? {} : approvalsFrom(value["approvals"])),
+    ...(isRecord(done) ? {} : placedFrom(value["placed"])),
     ...(isRecord(done) ? {} : suppressedFrom(value["suppressed"])),
     ...(Array.isArray(value["metWaits"])
       ? {
@@ -1581,6 +1659,7 @@ function taskFrom(value: unknown, index: number): Task {
     // run queue's and reminder's) are the loader's to drop, said.
     ...(isRecord(done) ? {} : startFailureFrom(value["startFailure"])),
     ...(isRecord(done) ? {} : usageWaitFrom(value["usageWait"])),
+    ...(isRecord(done) ? {} : cleanupHoldFrom(value["cleanupHold"])),
     ...(isRecord(done) ? {} : wordsFrom(value["instruction"])),
     ...(isRecord(done)
       ? {}
@@ -1616,6 +1695,26 @@ function suppressedFrom(value: unknown): { suppressed?: Task["suppressed"] } {
     return [{ event, subject, escalation, at }];
   });
   return suppressed.length === 0 ? {} : { suppressed };
+}
+
+/** A task's `placed`, read back; one that does not read is left out. */
+function placedFrom(value: unknown): { placed?: TaskPlacement } {
+  if (!isRecord(value)) return {};
+  const { project, state, lane, assignees, at } = value;
+  if (
+    typeof project !== "string" ||
+    project === "" ||
+    typeof state !== "string" ||
+    state === "" ||
+    (lane !== null && typeof lane !== "string") ||
+    !Array.isArray(assignees) ||
+    !assignees.every((one) => typeof one === "string") ||
+    typeof at !== "number"
+  )
+    return {};
+  return {
+    placed: { project, state, lane, assignees: assignees as string[], at },
+  };
 }
 
 /** A task's `approvals`, read back; one that does not read is left out. */

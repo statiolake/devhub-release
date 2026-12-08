@@ -102,7 +102,6 @@ describe("scrollbars", () => {
       ["shell/styles/macos.css", ".mac-list"],
       ["shell/styles/macos.css", ".chord-help-rows"],
       ["shell/styles/macos.css", ".picker-aside"],
-      ["shell/styles/toast.css", ".notice-center-list"],
       ["shell/agents/orchestrator.css", ".orchestrator-graph"],
       ["shell/agents/orchestrator.css", ".orchestrator-thread"],
       ["shell/conversation/conversation.css", ".conversation-scroll"],

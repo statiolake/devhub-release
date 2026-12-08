@@ -124,7 +124,7 @@ export class EditorSearch {
 	private async run(job: Job, request: EditorSearchRequestWire): Promise<void> {
 		const { id } = job;
 		if (request.kind === "grep" && request.pattern === "") {
-			this.say(job, { id, kind: "error", message: "the pattern is empty" });
+			this.say(job, { id, kind: "error", message: "パターンが空です" });
 			return;
 		}
 		const rg = await this.runtime.rgProgram();

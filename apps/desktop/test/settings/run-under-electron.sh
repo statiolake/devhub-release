@@ -2,7 +2,8 @@
 # The Settings window's text baselines, measured in DevHub's own Electron
 # (layout needs a real page): every label and the first line of its value,
 # and text beside smaller text in one control, share a baseline.
-# Under xvfb-run on Linux when there is no display.
+# On an Xvfb display of its own on Linux when there is none
+# (scripts/with-xvfb.sh).
 set -euo pipefail
 
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -21,6 +22,6 @@ args=()
 [ "$(id -u)" = 0 ] && args+=(--no-sandbox)
 run=("$ELECTRON" ${args[@]+"${args[@]}"} --disable-gpu "$TEST_DIR/settings-under-electron.mjs")
 if [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ]; then
-	run=(xvfb-run -a -s "-screen 0 1280x1024x24" "${run[@]}")
+	run=("$APP_DIR/../../scripts/with-xvfb.sh" "${run[@]}")
 fi
 "${run[@]}"

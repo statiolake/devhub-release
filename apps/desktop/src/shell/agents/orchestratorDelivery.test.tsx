@@ -66,12 +66,12 @@ function mount(board: Partial<OrchestratorBoardWire>) {
 }
 
 function events(): HTMLElement {
-  return screen.getByRole("radiogroup", { name: "Orchestrator mode" });
+  return screen.getByRole("radiogroup", { name: "Orchestrator のモード" });
 }
 
 function card(): HTMLElement {
   fireEvent.mouseEnter(events().parentElement!);
-  return screen.getByRole("dialog", { name: "Orchestrator mode" });
+  return screen.getByRole("dialog", { name: "Orchestrator のモード" });
 }
 
 describe("the mode control's card", () => {
@@ -95,7 +95,7 @@ describe("the mode control's card", () => {
       vi.advanceTimersByTime(GITHUB_CARD_LINGER_MS);
     });
     expect(
-      screen.queryByRole("dialog", { name: "Orchestrator mode" }),
+      screen.queryByRole("dialog", { name: "Orchestrator のモード" }),
     ).toBeNull();
     fireEvent.click(screen.getByRole("radio", { name: "Saving" }));
     expect(setOrchestratorMode).toHaveBeenCalledWith("saving");
@@ -151,9 +151,9 @@ describe("the mode control", () => {
         resetsAt,
       },
     });
-    expect(screen.getByText("auto")).toBeInTheDocument();
+    expect(screen.getByText("自動")).toBeInTheDocument();
     expect(card()).toHaveTextContent(
-      `Saving by itself: Claude 5-hour at 82% (80% or more). Back to full when it resets at ${clockTime(resetsAt)}.`,
+      `自動で Saving: Claude の 5 時間枠 が 82%（80% 以上）。${clockTime(resetsAt)} のリセット時に Full に戻る。`,
     );
   });
 
@@ -168,7 +168,7 @@ describe("the mode control", () => {
     });
     expect(screen.queryByText(/に自動で Off/u)).toBeNull();
     expect(card()).toHaveTextContent(
-      `Off by itself at ${clockTime(at)} (auto_off)`,
+      `${clockTime(at)} に自動で Off（auto_off）`,
     );
   });
 });

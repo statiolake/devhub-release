@@ -74,8 +74,8 @@ export function RequestButton({
         ref={button}
         type="button"
         className="orchestrator-request-button"
-        aria-label="New request to the orchestrator"
-        title={`New request to the orchestrator (${displayKeys("⌘Q +")})`}
+        aria-label="Orchestrator への新規リクエスト"
+        title={`Orchestrator への新規リクエスト (${displayKeys("⌘Q +")})`}
         aria-expanded={open}
         aria-controls="orchestrator-request-composer"
         onClick={() => {
@@ -92,7 +92,7 @@ export function RequestButton({
           id="orchestrator-request-composer"
           className="orchestrator-request-composer"
           role="dialog"
-          aria-label="New request"
+          aria-label="新規リクエスト"
         >
           <PopupOpen />
           <p className="orchestrator-request-hint">
@@ -102,8 +102,8 @@ export function RequestButton({
             <textarea
               ref={field}
               className="conversation-composer-input orchestrator-request-input"
-              aria-label="Request"
-              placeholder="e.g. Find and fix the garbled text in the invoice CSV"
+              aria-label="リクエスト"
+              placeholder="例: 請求書の CSV の文字化けを見つけて直す"
               rows={3}
               value={text}
               onChange={(event) => {

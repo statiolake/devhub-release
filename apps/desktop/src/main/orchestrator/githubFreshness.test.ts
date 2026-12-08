@@ -654,16 +654,16 @@ describe("the GitHub source with REST's change detection", () => {
 			at,
 			outcome: "failed",
 			problem:
-				"REST change detection: DevHub could not get this from GitHub. GitHub answered 403.",
+				"REST change detection: GitHub から取得できませんでした。 GitHub answered 403.",
 		});
 	});
 
-	it("stops watching while suspended", async () => {
+	it("stops watching when it stops", async () => {
 		const one = sourceWorld();
 		one.source.follow(true);
 		await one.time.advance(0);
 		const asked = one.rest.asked.length;
-		one.source.follow(true, true);
+		one.source.follow(false);
 		await one.time.advance(5 * FRESH_MS);
 		expect(one.rest.asked.length).toBe(asked);
 	});

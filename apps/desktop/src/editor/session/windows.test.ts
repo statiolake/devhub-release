@@ -112,7 +112,7 @@ describe("session windows: :q", () => {
     s = setModified(s, 1, true);
     for (const force of [false, true]) {
       const step = closeWindow(s, { force });
-      expect(step.error).toBe("E444: Cannot close last window");
+      expect(step.error).toBe("E444: 最後のウィンドウを閉じることはできません");
       expect(step.effects).toEqual([]);
       expect(step.session).toBe(s);
     }
@@ -177,7 +177,7 @@ describe("session windows: :q", () => {
     s = must(step);
     expect(layout(s)).toBe("2");
     expect(s.tabPages).toHaveLength(2);
-    expect(onlyWindow(s).message).toBe("Already only one window");
+    expect(onlyWindow(s).message).toBe("既にウィンドウは 1 つしかありません");
   });
 });
 
@@ -260,7 +260,9 @@ describe("session windows: CTRL-W", () => {
     expect(x.tabPages.map((p) => windowsOf(p.layout))).toEqual([[2, 3], [1]]);
     expect(x.currentTab).toBe(1);
     expect(currentWindowId(x)).toBe(1);
-    expect(moveWindowToNewTab(x).message).toBe("Already only one window");
+    expect(moveWindowToNewTab(x).message).toBe(
+      "既にウィンドウは 1 つしかありません",
+    );
   });
 
   it("+ - _ = resize in the page's units, and equalise again", () => {

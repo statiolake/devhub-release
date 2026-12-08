@@ -35,7 +35,7 @@ function mount(initialQuery?: string, createProject = vi.fn()) {
 }
 
 function field() {
-  return screen.getByRole("textbox", { name: "New Project" });
+  return screen.getByRole("textbox", { name: "新規プロジェクト" });
 }
 
 describe("the new project sheet", () => {

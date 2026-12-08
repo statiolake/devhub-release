@@ -59,7 +59,7 @@ describe("/ ? n N", () => {
     const missing = vim("|abc").keys("/x<CR>").is("|abc");
     expect(missing.engine.lastFailed).toBe(true);
     expect(missing.engine.message).toEqual({
-      text: "E486: Pattern not found: x",
+      text: "E486: パターンは見つかりませんでした: x",
       error: true,
     });
   });
@@ -172,9 +172,7 @@ describe("patterns are JavaScript regular expressions", () => {
   it("E383 for an invalid pattern: the cursor stays, nothing is remembered", () => {
     const v = vim("|a(b").keys("/(b<CR>").is("|a(b");
     expect(v.engine.lastFailed).toBe(true);
-    expect(v.engine.message?.text).toMatch(
-      /^E383: Invalid search string: \(b/u,
-    );
+    expect(v.engine.message?.text).toMatch(/^E383: 無効な検索文字列です: \(b/u);
     expect(v.services?.state.get(lastSearch, v.buffer.id)).toBeUndefined();
   });
 
@@ -239,7 +237,7 @@ describe("'wrapscan'", () => {
 
   it("on says it went round", () => {
     const v = vim("a b |a").keys("/a<CR>").is("|a b a");
-    expect(v.engine.message?.text).toBe("search hit BOTTOM, continuing at TOP");
+    expect(v.engine.message?.text).toBe("下まで検索したので上に戻ります");
   });
 
   it("a count that runs out stops there", () => {

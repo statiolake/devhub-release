@@ -35,7 +35,7 @@ export function CommandPaletteSheet({
         id: String(index),
         label: row.title,
         searchText: paletteSearchText(row),
-        ...(row.recent ? { detail: "recently used" } : {}),
+        ...(row.recent ? { detail: "最近使用" } : {}),
         accessory: () =>
           row.chords.length === 0 ? null : (
             <span className="chord-help-keys">
@@ -50,11 +50,11 @@ export function CommandPaletteSheet({
 
   return (
     <Picker
-      title="Commands"
-      question="Which DevHub command do you want to run?"
+      title="コマンド"
+      question={undefined}
       items={items}
-      emptyNoMatch="No command matches that."
-      emptyNoItems="Nothing can be run here."
+      emptyNoMatch="一致するコマンドはありません。"
+      emptyNoItems="ここで実行できるものはありません。"
       onChoose={({ id }) => {
         onDismiss(Number(id));
       }}

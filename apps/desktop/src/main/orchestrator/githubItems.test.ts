@@ -1,5 +1,4 @@
 import { CardGoneError } from "./cardGone.js";
-import { OFF_LINKED_INTERVAL_MS } from "./mode.js";
 import { describe, expect, it } from "vitest";
 import {
 	GitHubItemSource,
@@ -658,62 +657,6 @@ describe("the GitHub items", () => {
 		expect(run.delays).toEqual([0]);
 		expect(paced).toEqual([90_000]);
 	});
-
-	it("asks nothing while suspended, and polls once on resume", async () => {
-		const github: GitHub = { assigned: [] };
-		const run = world(github);
-		await run.next();
-		run.source.follow(true, true);
-		await run.source.tick();
-		expect(run.asked).toHaveLength(1);
-		github.assigned = [{ kind: "Issue", id: "I1", number: 1 }];
-		run.source.follow(true, false);
-		await run.source.caughtUp();
-		expect(run.asked).toHaveLength(2);
-		expect(run.source.items()).toHaveLength(1);
-	});
-});
-
-describe("while off (suspended)", () => {
-	it("reads only the items the open tasks link, every 20 minutes, and a closing one is seen", async () => {
-		const issue = url(1, "issues");
-		const github: GitHub = {
-			assigned: [{ kind: "Issue", id: "I1", number: 1 }],
-			byUrl: { [issue]: { kind: "Issue", id: "I1", number: 1 } },
-		};
-		const run = world(github, { linked: [issue] });
-		await run.next();
-		expect(run.source.items()?.map((one) => one.state)).toEqual(["open"]);
-		const before = run.asked.length;
-		run.source.follow(true, true);
-		expect(run.pending?.ms).toBe(OFF_LINKED_INTERVAL_MS);
-		// Nothing is asked before its time; then one request, by URL only.
-		await run.source.tick();
-		expect(run.asked).toHaveLength(before);
-		github.byUrl = {
-			[issue]: { kind: "Issue", id: "I1", number: 1, state: "CLOSED" },
-		};
-		run.clock.now += OFF_LINKED_INTERVAL_MS;
-		await run.source.tickOff();
-		expect(run.asked).toHaveLength(before + 1);
-		const asked = run.asked.at(-1)!;
-		expect(asked.variables).toEqual({ u0: issue });
-		expect(asked.query).not.toContain("search(");
-		expect(asked.query).not.toContain("pulls:");
-		expect(run.source.items()?.map((one) => one.state)).toEqual(["closed"]);
-		expect(run.pending?.ms).toBe(OFF_LINKED_INTERVAL_MS);
-		expect(run.source.state().mode).toBe("suspended");
-	});
-
-	it("asks nothing while off when no open task links an item", async () => {
-		const run = world({ assigned: [] });
-		await run.next();
-		const before = run.asked.length;
-		run.source.follow(true, true);
-		await run.source.tickOff();
-		expect(run.asked).toHaveLength(before);
-		expect(run.pending?.ms).toBe(OFF_LINKED_INTERVAL_MS);
-	});
 });
 
 describe("the GitHub cost", () => {
@@ -1123,15 +1066,6 @@ describe("the GitHub items, never silently unread", () => {
 		]);
 		expect(reading.lanes.has("corp/2")).toBe(false);
 	});
-
-	it("says, while suspended before the first pass, that card events wait for it", () => {
-		const run = world({ assigned: [] });
-		run.source.follow(true, true);
-		expect(run.source.state()).toMatchObject({ mode: "suspended" });
-		expect(run.source.state().reading).toBe(
-			"the first full pass is not done (off): card events wait for it",
-		);
-	});
 });
 
 describe("the GitHub interval", () => {
@@ -1328,24 +1262,6 @@ describe("reading every capped list fairly (no starvation)", () => {
 			Math.ceil(count / MAX_WATCHED_PULLS),
 		);
 	});
-
-	it("reads the linked items while off with the same fairness", async () => {
-		const { github, urls } = uncovered(30);
-		github.remaining = 4900;
-		const run = world(github, { linked: urls, random: seeded(9) });
-		await run.next();
-		run.source.follow(true, true);
-		const seen: string[][] = [];
-		for (let round = 0; round < 2; round += 1) {
-			run.clock.now += 20 * 60_000;
-			await run.source.tickOff();
-			seen.push(linkedAsked(run.asked.at(-1)!));
-		}
-		expect(seen[0]).toHaveLength(MAX_LINKED_ITEMS);
-		// The second read starts with the 10 the first left out.
-		const left = urls.filter((one) => !seen[0]!.includes(one));
-		expect(seen[1]!.slice(0, 10).sort()).toEqual(left.sort());
-	});
 });
 
 describe("linked items due a read on demand (due)", () => {
@@ -1450,13 +1366,11 @@ describe("linked items due a read on demand (due)", () => {
 		expect([...run.source.due()!.read].sort()).toEqual([...urls].sort());
 	});
 
-	it("has nothing due while suspended or stopped", async () => {
+	it("has nothing due while stopped", async () => {
 		const { github, urls } = uncovered(3);
 		github.failing = true;
 		const run = world(github, { linked: urls });
 		await run.next();
-		run.source.follow(true, true);
-		expect(run.source.due()).toBeUndefined();
 		run.source.follow(false);
 		expect(run.source.due()).toBeUndefined();
 	});
@@ -1687,10 +1601,7 @@ describe("readNow, whatever the polling does", () => {
 		]);
 	});
 
-	it("reads while suspended and while not polling at all", async () => {
-		const off = world(github());
-		off.source.follow(true, true);
-		expect((await off.source.readNow(card))?.item.number).toBe(600);
+	it("reads while not polling at all", async () => {
 		const idle = world(github());
 		idle.source.stop();
 		expect((await idle.source.readNow(card))?.item.number).toBe(600);
@@ -1716,7 +1627,10 @@ describe("Project workflow placement", () => {
 		issue: {
 			id: "issue-id",
 			state: "OPEN",
-			assignees: { totalCount: 1, nodes: [{ id: "bob-id", login: "bob" }] },
+			assignees: {
+				totalCount: 0,
+				nodes: [] as { id: string; login: string }[],
+			},
 			projectItems: {
 				pageInfo: { hasNextPage: false },
 				nodes: [
@@ -1742,17 +1656,17 @@ describe("Project workflow placement", () => {
 			],
 		},
 	];
-	const restore = {
-		kind: "restore",
-		expected: { lane: "Unmatched", assignees: ["bob"] },
-		start: { lane: "Queue", assignees: ["alice"] },
+	const entry = {
+		entry: { lane: "Queue", assign_to_me: true },
+		expected: { lane: "Unmatched", assignees: [] },
+		onProject: true,
 	} as const;
 	/** A REST that answers the fields, and each write as GitHub would. */
 	function rest(
 		options: { readonly ignore?: string; readonly patched?: string } = {},
 	) {
 		const written: { method: string; path: string; body?: unknown }[] = [];
-		let assignees = ["bob"];
+		let assignees: string[] = [];
 		return {
 			written,
 			get: (path: string) =>
@@ -1782,7 +1696,7 @@ describe("Project workflow placement", () => {
 		};
 	}
 
-	it("restores the observed lane and the original assignees with REST writes", async () => {
+	it("writes a state's entry, its lane and the viewer assigned, with REST writes", async () => {
 		const queries: string[] = [];
 		const github = rest();
 		const source = new GitHubItemSource({
@@ -1795,7 +1709,7 @@ describe("Project workflow placement", () => {
 			rest: github,
 			setTimer: () => ({ cancel: () => undefined }),
 		});
-		await source.changeWorkflowPlacement(card, "acme/7", restore);
+		await source.changeWorkflowPlacement(card, "acme/7", entry);
 		// One GraphQL read to verify; every write is REST's.
 		expect(queries).toHaveLength(1);
 		expect(queries[0]).toMatch(/^query/u);
@@ -1810,12 +1724,30 @@ describe("Project workflow placement", () => {
 				path: "/repos/acme/app/issues/123/assignees",
 				body: { assignees: ["alice"] },
 			},
-			{
-				method: "DELETE",
-				path: "/repos/acme/app/issues/123/assignees",
-				body: { assignees: ["bob"] },
-			},
 		]);
+	});
+
+	it("never takes over another person's assignment", async () => {
+		const github = rest();
+		const theirs = snapshot();
+		theirs.issue.assignees = {
+			totalCount: 1,
+			nodes: [{ id: "bob-id", login: "bob" }],
+		};
+		const source = new GitHubItemSource({
+			settings: () => ({ projects: ["acme/7"], interval: "90s" }),
+			token: async () => ({ token: "fake" }),
+			post: async () => ({ data: theirs }),
+			rest: github,
+			setTimer: () => ({ cancel: () => undefined }),
+		});
+		await expect(
+			source.changeWorkflowPlacement(card, "acme/7", {
+				...entry,
+				expected: { lane: "Unmatched", assignees: ["bob"] },
+			}),
+		).rejects.toThrow(/assigned to someone else/u);
+		expect(github.written).toEqual([]);
 	});
 
 	it("adds the Issue to a user's Project by its repository and number, then sets the lane", async () => {
@@ -1831,7 +1763,6 @@ describe("Project workflow placement", () => {
 			setTimer: () => ({ cancel: () => undefined }),
 		});
 		await source.changeWorkflowPlacement(card, "acme/7", {
-			kind: "entry",
 			entry: { lane: "Queue" },
 			expected: { lane: null, assignees: [] },
 			onProject: false,
@@ -1859,7 +1790,7 @@ describe("Project workflow placement", () => {
 			setTimer: () => ({ cancel: () => undefined }),
 		});
 		await expect(
-			source.changeWorkflowPlacement(card, "acme/7", restore),
+			source.changeWorkflowPlacement(card, "acme/7", entry),
 		).rejects.toThrow(/not the Issue's card-id/u);
 	});
 
@@ -1872,7 +1803,7 @@ describe("Project workflow placement", () => {
 			setTimer: () => ({ cancel: () => undefined }),
 		});
 		await expect(
-			source.changeWorkflowPlacement(card, "acme/7", restore),
+			source.changeWorkflowPlacement(card, "acme/7", entry),
 		).rejects.toThrow(/did not assign alice/u);
 	});
 
@@ -1890,8 +1821,8 @@ describe("Project workflow placement", () => {
 		});
 		await expect(
 			source.changeWorkflowPlacement(card, "acme/7", {
-				...restore,
-				expected: { lane: "Some other lane", assignees: ["bob"] },
+				...entry,
+				expected: { lane: "Some other lane", assignees: [] },
 			}),
 		).rejects.toThrow(/placement changed/u);
 		expect(github.written).toEqual([]);

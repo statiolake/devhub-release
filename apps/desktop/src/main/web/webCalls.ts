@@ -67,6 +67,7 @@ const CHANNEL_CALLS: Readonly<Record<string, string>> = {
 	setOrchestratorMode: CHANNELS.setOrchestratorMode,
 	routeOrchestratorFork: CHANNELS.routeOrchestratorFork,
 	dropOrchestratorFork: CHANNELS.dropOrchestratorFork,
+	moveOrchestratorTask: CHANNELS.moveOrchestratorTask,
 	setOrchestratorTaskPinned: CHANNELS.setOrchestratorTaskPinned,
 	runTaskCommand: CHANNELS.runTaskCommand,
 	openOrchestratorFile: CHANNELS.openOrchestratorFile,
@@ -173,7 +174,7 @@ export async function runWebCall(
 	if (channel !== undefined) {
 		const handler = targets.handler(channel);
 		if (handler === undefined)
-			throw new CallRefused(503, "DevHub has not finished starting.");
+			throw new CallRefused(503, "DevHub はまだ起動中です。");
 		return await handler(PHONE_EVENT as never, ...args);
 	}
 	const work = Object.hasOwn(CONVERSATION_CALLS, call)
@@ -185,7 +186,7 @@ export async function runWebCall(
 			throw new CallRefused(400, "A conversation request names an Agent.");
 		const run = targets.conversationWork()?.get(work);
 		if (run === undefined)
-			throw new CallRefused(503, "DevHub has not finished starting.");
+			throw new CallRefused(503, "DevHub はまだ起動中です。");
 		return await run(agentId as AgentId, ...rest);
 	}
 	if (BROWSER_CALLS.has(call)) return await browserCall(targets, call, args);
@@ -208,7 +209,7 @@ async function browserCall(
 		throw new CallRefused(400, "A browser request names a Workspace.");
 	const browsers = targets.browsers();
 	if (browsers === undefined)
-		throw new CallRefused(503, "DevHub has not finished starting.");
+		throw new CallRefused(503, "DevHub はまだ起動中です。");
 	if (call === "browser.get") return browsers.browser(workspaceId);
 	if (!BROWSER_MODES.has(mode))
 		throw new CallRefused(400, "The browser's mode is full, secret or off.");

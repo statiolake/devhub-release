@@ -129,7 +129,9 @@ function mount(collapsed: boolean) {
     </SidebarContext.Provider>,
   );
   const pane = () =>
-    screen.getByRole("complementary", { name: "Workspace navigation" });
+    screen.getByRole("complementary", {
+      name: "ワークスペースのナビゲーション",
+    });
   const setCollapsed = (next: boolean) => {
     view.rerender(
       <SidebarContext.Provider value={value}>
@@ -188,7 +190,7 @@ describe("the floating Sidebar", () => {
     expect(pane()).not.toHaveAttribute("data-collapsed");
     // The docked column's own controls are there, as docked.
     expect(
-      screen.getByRole("button", { name: "Open workspace picker" }),
+      screen.getByRole("button", { name: "ワークスペースピッカーを開く" }),
     ).toBeInTheDocument();
     expect(overlays()).toEqual([true]);
   });
@@ -275,7 +277,7 @@ describe("the floating Sidebar", () => {
   it("is held by focus the keyboard put in it", async () => {
     const { pane } = mount(true);
     point(pane());
-    const row = screen.getByRole("button", { name: /widget workspace/ });
+    const row = screen.getByRole("button", { name: /widget ワークスペース/ });
     fireEvent.keyDown(row, { key: "ArrowDown" });
     act(() => {
       row.focus();
@@ -302,7 +304,9 @@ describe("the floating Sidebar", () => {
   it("folds away after a row is chosen, the way a tab bar does", async () => {
     const { pane } = mount(true);
     point(pane());
-    fireEvent.click(screen.getByRole("button", { name: /^Scratch workspace/ }));
+    fireEvent.click(
+      screen.getByRole("button", { name: /^Scratch ワークスペース/ }),
+    );
     await wait(CLOSE_MS);
     expect(pane()).not.toHaveAttribute("data-overlay");
     expect(overlays()).toEqual([true, false]);
@@ -320,7 +324,7 @@ describe("the floating Sidebar", () => {
     const { pane } = mount(true);
     point(pane());
     const row = screen
-      .getByRole("button", { name: /widget workspace/ })
+      .getByRole("button", { name: /widget ワークスペース/ })
       .closest<HTMLElement>("[draggable=true]");
     if (!row) throw new Error("the row is not draggable");
     fireEvent.dragStart(row);

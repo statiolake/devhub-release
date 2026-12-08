@@ -183,6 +183,26 @@ export function workflowCorrectionMessage(id: number, outcome: string): string {
 	);
 }
 /**
+ * To a member: a move of its task's Issue that a guard of the workflow
+ * forbids, and what DevHub did (docs/orchestrator.md, "Guarded moves").
+ */
+export function workflowGuardMessage(
+	id: number,
+	what: string,
+	outcome: string,
+	step: string,
+): string {
+	return spoken(
+		SYSTEM_NOTICE,
+		injected("workflow_guard", {
+			TASK: String(id),
+			WHAT: what,
+			OUTCOME: outcome,
+			STEP: step,
+		}),
+	);
+}
+/**
  * To a member stopped at its CLI's usage limit, once the limit has reset
  * (docs/orchestrator.md, "Usage limits"): go on where it stopped.
  */

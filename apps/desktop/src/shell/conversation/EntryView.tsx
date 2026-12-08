@@ -151,17 +151,16 @@ const MAX_INDENT = 3;
  */
 const ORIGIN_NOTES: Readonly<Record<SentOrigin, string | undefined>> = {
   person: undefined,
-  injection: "Sent by a template",
-  command: "Sent with the devhub command",
-  review: "Sent from the Review tab",
-  extension: "Sent by an extension",
-  orchestrator: "Sent by the orchestrator",
-  event: "Sent by DevHub: orchestrator events",
-  "fork-summary": "Sent by DevHub: the delivery leaders' summaries",
-  "browser-comments": "Sent from the browser: comments on the page",
-  "after-limit": "Sent automatically after the limit reset",
-  "auto-compact":
-    "Sent automatically to compact before the prompt cache expired",
+  injection: "テンプレートから送信",
+  command: "devhub コマンドで送信",
+  review: "レビュータブから送信",
+  extension: "拡張機能から送信",
+  orchestrator: "Orchestrator から送信",
+  event: "DevHub から送信: Orchestrator のイベント",
+  "fork-summary": "DevHub から送信: 配信リーダーの要約",
+  "browser-comments": "ブラウザから送信: ページへのコメント",
+  "after-limit": "上限のリセット後に自動送信",
+  "auto-compact": "Prompt cache が切れる前に Compact のため自動送信",
 };
 
 export function PersonBubble({
@@ -206,8 +205,8 @@ function answerLines(answer: AnswerEntry["answers"][number]): string[] {
     ...(answer.written === undefined ? [] : [answer.written]),
   ];
   return [
-    ...(lines.length === 0 ? ["(no answer)"] : lines),
-    ...(answer.notes === undefined ? [] : [`Note: ${answer.notes}`]),
+    ...(lines.length === 0 ? ["（回答なし）"] : lines),
+    ...(answer.notes === undefined ? [] : [`メモ: ${answer.notes}`]),
   ];
 }
 
@@ -231,9 +230,9 @@ function AnswerView({ entry }: { readonly entry: AnswerEntry }) {
               {answer.question}
             </div>
             {answer.secret ? (
-              <div className="conversation-answer-empty">Hidden</div>
+              <div className="conversation-answer-empty">非表示</div>
             ) : answer.chosen.length === 0 && answer.written === undefined ? (
-              <div className="conversation-answer-empty">No answer</div>
+              <div className="conversation-answer-empty">回答なし</div>
             ) : (
               <ul className="conversation-answer-given">
                 {answer.chosen.map((label) => (
@@ -246,14 +245,14 @@ function AnswerView({ entry }: { readonly entry: AnswerEntry }) {
             )}
             {answer.notes === undefined || answer.secret ? null : (
               <div className="conversation-answer-notes">
-                Note: {answer.notes}
+                メモ: {answer.notes}
               </div>
             )}
           </div>
         ))}
       </PersonBubble>
       <div className="conversation-message-actions">
-        <CopyButton text={answerText(entry)} label="Copy reply" />
+        <CopyButton text={answerText(entry)} label="返信をコピー" />
       </div>
     </div>
   );
@@ -296,7 +295,7 @@ function NotFromYouView({ entry }: { readonly entry: UserEntry }) {
   return (
     <div className="conversation-other" data-folded={folded || undefined}>
       <div className="conversation-other-label">
-        Message to the Agent (not from you)
+        エージェントへのメッセージ（あなたからではない）
       </div>
       {entry.text !== "" ? (
         <div ref={text} className="conversation-other-text" data-find-fold="">
@@ -317,10 +316,10 @@ function NotFromYouView({ entry }: { readonly entry: UserEntry }) {
             aria-expanded={!folded}
             onClick={() => setUnfolded(folded)}
           >
-            {folded ? "Show all" : "Show less"}
+            {folded ? "すべて表示" : "折りたたむ"}
           </button>
         ) : null}
-        <CopyButton text={entry.text} label="Copy message" />
+        <CopyButton text={entry.text} label="メッセージをコピー" />
       </div>
     </div>
   );
@@ -355,20 +354,20 @@ function PersonMessageView({
           <button
             type="button"
             className="conversation-rewind"
-            aria-label="Rewind to here"
-            title="Take the conversation back to before this message"
+            aria-label="ここまで巻き戻す"
+            title="会話をこのメッセージの前まで戻す"
             onClick={() => setConfirming(true)}
           >
             <RewindIcon />
           </button>
         ) : null}
-        <CopyButton text={entry.text} label="Copy message" />
+        <CopyButton text={entry.text} label="メッセージをコピー" />
       </div>
       {confirming && rewindable ? (
         <div
           className="conversation-confirm"
           role="group"
-          aria-label="Rewind to here"
+          aria-label="ここまで巻き戻す"
         >
           <span className="conversation-confirm-note">{REWIND_NOTE}</span>
           <button
@@ -379,14 +378,14 @@ function PersonMessageView({
               void rewind(entry).catch(reportFailure);
             }}
           >
-            Rewind
+            巻き戻す
           </button>
           <button
             type="button"
             className="conversation-confirm-cancel"
             onClick={() => setConfirming(false)}
           >
-            Cancel
+            キャンセル
           </button>
         </div>
       ) : null}
@@ -421,7 +420,7 @@ function BlockView({
       if (block.text === "") return null;
       return (
         <details className="conversation-thinking">
-          <summary>{streaming ? "Thinking…" : "Thought"}</summary>
+          <summary>{streaming ? "思考中…" : "思考"}</summary>
           <div className="conversation-thinking-text">{block.text}</div>
         </details>
       );
@@ -431,9 +430,9 @@ function BlockView({
 }
 
 const STEP_LABELS: Readonly<Record<PlanStep["status"], string>> = {
-  pending: "To do",
-  in_progress: "Under way",
-  completed: "Done",
+  pending: "未着手",
+  in_progress: "進行中",
+  completed: "完了",
 };
 
 /** A plan as a checklist: each step with a box that says how it stands. */
@@ -475,7 +474,7 @@ function AssistantView({ entry }: { readonly entry: AssistantEntry }) {
       ))}
       {answers ? (
         <div className="conversation-message-actions">
-          <CopyButton text={source} label="Copy answer" />
+          <CopyButton text={source} label="回答をコピー" />
         </div>
       ) : null}
     </div>
@@ -519,21 +518,21 @@ const ToolBody = memo(function ToolBody({
     <div className="conversation-tool-body">
       {entry.plan !== undefined ? (
         <>
-          <div className="conversation-tool-section">Plan</div>
+          <div className="conversation-tool-section">計画</div>
           <PlanChecklist steps={entry.plan} />
         </>
       ) : null}
       {entry.asked !== undefined ? (
         <>
-          <div className="conversation-tool-section">Questions</div>
+          <div className="conversation-tool-section">質問</div>
           <QuestionRecord asked={entry.asked} />
         </>
       ) : null}
-      <div className="conversation-tool-section">Input</div>
+      <div className="conversation-tool-section">入力</div>
       <JsonView value={entry.input} />
       {output !== undefined && output.length > 0 ? (
         <>
-          <div className="conversation-tool-section">Output</div>
+          <div className="conversation-tool-section">出力</div>
           <OutputView output={output} />
         </>
       ) : null}
@@ -577,14 +576,14 @@ function RunInBackground({ call }: { readonly call: EntryId }) {
     <button
       type="button"
       className="conversation-tool-run-in-background"
-      title="Move this to the background and let the turn go on"
+      title="これをバックグラウンドに移してターンを続ける"
       onClick={(event) => {
         event.preventDefault();
         event.stopPropagation();
         void runInBackground(call).catch(reportFailure);
       }}
     >
-      Run in Background
+      バックグラウンドで実行
     </button>
   );
 }
@@ -604,10 +603,10 @@ function ToolSummary({
       {entry.outsideSandbox ? (
         <span
           className="conversation-tool-sandbox"
-          title="Ran outside the sandbox"
-          aria-label="Ran outside the sandbox"
+          title="サンドボックス外で実行"
+          aria-label="サンドボックス外で実行"
         >
-          unsandboxed
+          サンドボックス外
         </span>
       ) : null}
       {note === undefined ? null : (
@@ -806,7 +805,7 @@ function CommandView({ entry }: { readonly entry: CommandEntry }) {
       data-failed={entry.failed || undefined}
     >
       <code className="conversation-command-line">
-        {entry.line ?? "Command output"}
+        {entry.line ?? "コマンドの出力"}
       </code>
       {entry.output !== undefined && entry.output !== "" ? (
         <pre className="conversation-command-output">
@@ -827,13 +826,13 @@ function CompactionView({ entry }: { readonly entry: CompactionEntry }) {
     entry.preTokens === undefined
       ? undefined
       : entry.postTokens === undefined
-        ? `from ${entry.preTokens.toLocaleString("en-US")} tokens`
-        : `from ${entry.preTokens.toLocaleString("en-US")} to ${entry.postTokens.toLocaleString("en-US")} tokens`,
+        ? `${entry.preTokens.toLocaleString("en-US")} トークンから`
+        : `${entry.preTokens.toLocaleString("en-US")} トークンから ${entry.postTokens.toLocaleString("en-US")} トークンへ`,
   ].filter((fact): fact is string => fact !== undefined);
   return (
     <div className="conversation-compaction" role="separator">
       <span className="conversation-compaction-text">
-        Conversation compacted
+        会話を Compact しました
         {facts.length > 0 ? ` · ${facts.join(" · ")}` : ""}
       </span>
     </div>
@@ -853,7 +852,7 @@ function NoticeView({ entry }: { readonly entry: NoticeEntry }) {
       <div className="conversation-notice-text">{entry.text}</div>
       {entry.folded !== undefined && entry.folded.length > 0 ? (
         <details className="conversation-notice-folded">
-          <summary>The refused partial answer (hidden)</summary>
+          <summary>拒否された途中の回答（非表示）</summary>
           <div className="conversation-notice-folded-entries">
             {entry.folded.map((each) => (
               <EntryView key={each.id} entry={each} depth={1} />
@@ -863,7 +862,7 @@ function NoticeView({ entry }: { readonly entry: NoticeEntry }) {
       ) : null}
       {entry.raw !== undefined ? (
         <details className="conversation-notice-raw">
-          <summary>Event as received</summary>
+          <summary>受信したイベント</summary>
           <JsonView value={entry.raw} />
         </details>
       ) : null}
@@ -882,8 +881,8 @@ function NoticeView({ entry }: { readonly entry: NoticeEntry }) {
 const OUTCOME_LABELS: Readonly<
   Record<Exclude<TurnEndEntry["outcome"], "completed">, string>
 > = {
-  interrupted: "Turn interrupted",
-  failed: "Turn failed",
+  interrupted: "ターンを中断",
+  failed: "ターンが失敗",
 };
 
 function TurnEndView({
@@ -925,7 +924,7 @@ export function SendingView({ message }: { readonly message: SendingMessage }) {
       <div
         className="conversation-user"
         data-origin={message.origin}
-        title="Sending…"
+        title="送信中…"
         aria-busy="true"
       >
         <PersonBubble origin={message.origin}>
@@ -953,9 +952,7 @@ export function CompactingView() {
       data-entry-id="compacting"
     >
       <div className="conversation-compaction" data-running="" role="status">
-        <span className="conversation-compaction-text">
-          Compacting the conversation…
-        </span>
+        <span className="conversation-compaction-text">会話を Compact 中…</span>
       </div>
     </div>
   );
@@ -995,25 +992,25 @@ export function LimitResumeView({ resume }: { readonly resume: LimitResume }) {
 export function limitResumeLine(
   resume: LimitResume,
   now: number,
-): readonly [string, "info" | "warning", "Cancel" | "Dismiss"] {
+): readonly [string, "info" | "warning", "キャンセル" | "閉じる"] {
   switch (resume.kind) {
     case "scheduled":
       return [
-        `Rate limited — resuming at ${clockTime(resume.at, now)}`,
+        `レート制限中 — ${clockTime(resume.at, now)} に再開`,
         "info",
-        "Cancel",
+        "キャンセル",
       ];
     case "unscheduled":
       return [
-        `Rate limited — not resuming by itself: ${resume.reason}`,
+        `レート制限中 — 自動では再開しない: ${resume.reason}`,
         "info",
-        "Dismiss",
+        "閉じる",
       ];
     case "failed":
       return [
-        `Rate limited — could not resume: ${resume.failure}`,
+        `レート制限中 — 再開できませんでした: ${resume.failure}`,
         "warning",
-        "Dismiss",
+        "閉じる",
       ];
   }
 }

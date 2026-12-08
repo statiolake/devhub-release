@@ -74,6 +74,12 @@ export interface GraphNode {
   readonly place?: TaskPlanWire["place"];
   /** 処理中 held for a member's run slot (`TaskWire.queued`): marked Queued. */
   readonly queued?: true;
+  /**
+   * Its close or drop held at work left in its worktrees
+   * (`TaskWire.cleanupHold`), whatever its state: marked until the leader
+   * settles it.
+   */
+  readonly cleanupHeld?: true;
   /** Its deadline at risk. */
   readonly risk?: "behind" | "late" | "overdue";
   /** Pinned by the person (`TaskWire.pinned`): goes as in full in any mode. */
@@ -156,6 +162,9 @@ export function planGraph(
           : { voidGates: task.plan.voidGates }),
         ...(due === undefined ? {} : { due }),
         ...(task.queued === true ? { queued: true as const } : {}),
+        ...(task.cleanupHold === undefined
+          ? {}
+          : { cleanupHeld: true as const }),
         place: task.plan.place,
       },
       preds: task.plan.after.map((one) => one.ref),
@@ -383,7 +392,7 @@ function gateDraft(gate: GateWire): Draft {
     node: {
       ref: gate.ref,
       kind: "gate",
-      label: `gate ${String(gate.id)}`,
+      label: `ゲート ${String(gate.id)}`,
       title: gate.conditions.map((one) => one.short).join(" / "),
       state: "gate",
       by: gate.by,

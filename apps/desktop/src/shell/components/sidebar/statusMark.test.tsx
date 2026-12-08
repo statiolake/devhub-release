@@ -104,12 +104,12 @@ describe("the Agent status mark", () => {
       render(<StatusMark status={status} />);
       const mark = screen.getByRole("img");
       const label = {
-        working: "Working",
-        background: "Background",
-        waiting: "Waiting",
-        idle: "Idle",
-        error: "Error",
-        unknown: "Unknown",
+        working: "処理中",
+        background: "バックグラウンド",
+        waiting: "応答待ち",
+        idle: "待機",
+        error: "エラー",
+        unknown: "不明",
       }[status];
       expect(mark).toHaveAccessibleName(label);
       expect(mark).not.toHaveAttribute("data-tooltip");

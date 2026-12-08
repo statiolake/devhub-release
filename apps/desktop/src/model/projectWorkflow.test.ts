@@ -4,7 +4,9 @@ import {
   parseProjectWorkflows,
   primaryEntryPoint,
   readWorkflow,
+  workflowBreach,
   workflowEntries,
+  workflowSteps,
 } from "./projectWorkflow.js";
 
 const definition = {
@@ -712,5 +714,156 @@ describe("a state marked drop", () => {
         "acme/7": [closed, author, reader, { ...dropping, drop: false }],
       }),
     ).toThrow("acme/7[3].drop");
+  });
+});
+
+describe("guarded moves: workflowBreach", () => {
+  const parse = (value: unknown) =>
+    parseProjectWorkflows(value, (path, hint) => {
+      throw new Error(hint === undefined ? path : `${path}: ${hint}`);
+    });
+  const [closed, , reader] = definition["acme/7"];
+  const lane = (name: string) => [
+    { fact: "issue.state", equals: "open" },
+    { fact: "issue.lane", equals: name },
+  ];
+  const review = {
+    name: "review",
+    work: "waiting",
+    exit_approval: "leave-review",
+    when: lane("Review"),
+  };
+  const merge = {
+    name: "merge",
+    work: "active",
+    approval: "merge",
+    when: lane("Merge"),
+  };
+  const blocked = { name: "blocked", work: "waiting", when: lane("Blocked") };
+  const states = parse({
+    "acme/7": [closed, reader, review, merge, blocked],
+  })["acme/7"]!;
+  const at = (name: string) =>
+    ({ "issue.state": "open", "issue.lane": name }) as const;
+  const none = () => false;
+
+  it("is a move into a gated state whose step is not proceeded, and none once it is", () => {
+    expect(workflowBreach(states, at("Merge"), none, "blocked")).toMatchObject({
+      kind: "enter",
+      state: { name: "merge" },
+      step: "merge",
+    });
+    expect(
+      workflowBreach(
+        states,
+        at("Merge"),
+        (step) => step === "merge",
+        "blocked",
+      ),
+    ).toBeUndefined();
+    // Nothing recorded before: still a move into the gated state.
+    expect(workflowBreach(states, at("Merge"), none, undefined)).toMatchObject({
+      kind: "enter",
+    });
+    // Unmatched for another reason (a lane no state names): not a guard's.
+    expect(
+      workflowBreach(states, at("Elsewhere"), none, "blocked"),
+    ).toBeUndefined();
+  });
+
+  it("is a move out of a state with exit_approval whose step is not proceeded, wherever it went", () => {
+    for (const facts of [at("Blocked"), at("Elsewhere"), at("Merge")])
+      expect(workflowBreach(states, facts, none, "review")).toMatchObject({
+        kind: "leave",
+        state: { name: "review" },
+        step: "leave-review",
+      });
+    // Staying is never a breach; leaving with the step proceeded is none.
+    expect(
+      workflowBreach(states, at("Review"), none, "review"),
+    ).toBeUndefined();
+    expect(
+      workflowBreach(
+        states,
+        at("Blocked"),
+        (step) => step === "leave-review",
+        "review",
+      ),
+    ).toBeUndefined();
+    // Entering it is free.
+    expect(
+      workflowBreach(states, at("Review"), none, "blocked"),
+    ).toBeUndefined();
+  });
+
+  it("decides nothing on facts not read or an approval not known", () => {
+    expect(
+      workflowBreach(states, { "issue.state": "open" }, none, "review"),
+    ).toBeUndefined();
+    expect(
+      workflowBreach(states, at("Blocked"), () => undefined, "review"),
+    ).toBeUndefined();
+  });
+
+  it('is kept through the settings and named by approved and the steps; refused when empty, on a done = "auto" or a drop state', () => {
+    expect(states[2]).toMatchObject({ exit_approval: "leave-review" });
+    expect(workflowSteps(states)).toEqual(["leave-review", "merge"]);
+    const config = interpretConfig({
+      version: 4,
+      orchestrator: {
+        github: {
+          projects: ["acme/7"],
+          workflows: { "acme/7": [closed, reader, review] },
+        },
+      },
+    });
+    expect(configDocument(config)).toMatchObject({
+      orchestrator: {
+        github: {
+          workflows: { "acme/7": [{}, {}, { exit_approval: "leave-review" }] },
+        },
+      },
+    });
+    // The fact approved may name it.
+    expect(() =>
+      parse({
+        "acme/7": [
+          closed,
+          reader,
+          review,
+          {
+            ...blocked,
+            when: [
+              ...blocked.when,
+              { fact: "approved", contains: "leave-review", not: true },
+            ],
+          },
+        ],
+      }),
+    ).not.toThrow();
+    for (const bad of [
+      [closed, reader, { ...review, exit_approval: "" }],
+      [closed, reader, { ...review, exit_approval: 1 }],
+      [{ ...closed, exit_approval: "x" }, reader],
+      [
+        closed,
+        reader,
+        { ...blocked, work: "paused", drop: true, exit_approval: "x" },
+      ],
+    ])
+      expect(() => parse({ "acme/7": bad })).toThrow(/exit_approval/u);
+    expect(() =>
+      interpretConfig({
+        version: 4,
+        orchestrator: {
+          github: {
+            projects: ["acme/7"],
+            workflows: {
+              "acme/7": [closed, reader, { ...review, exit_approval: "" }],
+            },
+          },
+        },
+      }),
+    ).toThrow(/exit_approval/u);
   });
 });

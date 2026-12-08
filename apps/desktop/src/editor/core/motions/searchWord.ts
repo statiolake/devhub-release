@@ -140,20 +140,20 @@ export function searchCount(
       wrap,
     );
     if (found === undefined) {
-      if (wrap) ctx.error(`E486: Pattern not found: ${pattern}`);
+      if (wrap) ctx.error(`E486: パターンは見つかりませんでした: ${pattern}`);
       else
         ctx.message(
           backwards
-            ? `E384: Search hit TOP without match for: ${pattern}`
-            : `E385: Search hit BOTTOM without match for: ${pattern}`,
+            ? `E384: 上まで検索しましたが該当箇所はありません: ${pattern}`
+            : `E385: 下まで検索しましたが該当箇所はありません: ${pattern}`,
         );
       return undefined;
     }
     if (found.wrapped) {
       ctx.message(
         backwards
-          ? "search hit TOP, continuing at BOTTOM"
-          : "search hit BOTTOM, continuing at TOP",
+          ? "上まで検索したので下に戻ります"
+          : "下まで検索したので上に戻ります",
       );
     }
     at = found.match.start;
@@ -181,7 +181,7 @@ function defineWordSearch(
         ctx.cursors.cursors[ctx.cursors.primary].head,
       );
       if (word === undefined) {
-        ctx.error("E348: No string under cursor");
+        ctx.error("E348: カーソルの位置に文字列がありません");
         return undefined;
       }
       const pattern = patternOf(
@@ -269,7 +269,7 @@ function defineDeclaration(id: string, keys: string, local: boolean) {
           type: "exclusive",
           defer: firstLocation(
             ctx.features.request(feature, { pos: head }),
-            `no ${feature} found`,
+            `${feature} が見つかりません`,
           ),
         };
       }
@@ -281,7 +281,7 @@ function defineDeclaration(id: string, keys: string, local: boolean) {
         word === undefined ||
         !isKeywordClass(charClassAt(word.text, 0, false))
       ) {
-        ctx.error("E349: No identifier under cursor");
+        ctx.error("E349: カーソルの位置には識別子がありません");
         return undefined;
       }
       const pattern = patternOf(word.text, true);
@@ -302,7 +302,7 @@ function defineDeclaration(id: string, keys: string, local: boolean) {
             type: "exclusive",
           };
       }
-      ctx.error(`E486: Pattern not found: ${pattern}`);
+      ctx.error(`E486: パターンは見つかりませんでした: ${pattern}`);
       return undefined;
     },
   });

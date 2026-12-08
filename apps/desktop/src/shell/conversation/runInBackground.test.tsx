@@ -75,7 +75,7 @@ const moved = (transcript: Transcript): Transcript =>
   ]);
 
 const action = () =>
-  screen.queryByRole("button", { name: "Run in Background" });
+  screen.queryByRole("button", { name: "バックグラウンドで実行" });
 const row = () =>
   document.querySelector<HTMLElement>(".conversation-tool-entry")!;
 
@@ -114,10 +114,12 @@ describe("Run in Background on a call's row", () => {
     expect(action()).toBeNull();
     expect(row()).toHaveAttribute("data-status", "running");
     expect(row().querySelector(".conversation-tool-status")).toHaveTextContent(
-      "In the background",
+      "バックグラウンド",
     );
     expect(
-      screen.getByRole("button", { name: /1 background task$|Build the app/ }),
+      screen.getByRole("button", {
+        name: /バックグラウンドタスク 1 件$|Build the app/,
+      }),
     ).toBeInTheDocument();
   });
 

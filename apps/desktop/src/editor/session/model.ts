@@ -371,10 +371,10 @@ export function cursorsFor(
 // ---- names --------------------------------------------------------------------------
 
 /** The name Vim gives a buffer without a file. */
-export const NO_NAME = "[No Name]";
+export const NO_NAME = "[無名]";
 
 /** The Markdown preview's name (`:ls`, its tab and window title). */
-export const PREVIEW_NAME = "Markdown Preview";
+export const PREVIEW_NAME = "Markdown プレビュー";
 
 /** `path` absolute (relative ones are from `root`), with `.` `..` and doubled `/` gone. */
 export function normalisePath(root: string, path: string): string {

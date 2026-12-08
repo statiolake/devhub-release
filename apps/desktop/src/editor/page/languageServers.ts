@@ -71,7 +71,7 @@ export function pageServerPorts(target: ServersTarget): PageServerPorts {
           () => true,
           (failure: unknown) => {
             target.say(
-              `${server} asked to open ${shown.uri}: ${failure instanceof Error ? failure.message : String(failure)}`,
+              `${server} が ${shown.uri} を開くよう求めました: ${failure instanceof Error ? failure.message : String(failure)}`,
               true,
             );
             return false;
@@ -148,8 +148,8 @@ export function lspHost(hosts: PageHosts, target: ServersTarget): LspHost {
       const s = target.session;
       const from = currentWindowId(s);
       const added = addList(s, {
-        title: `LSP log: ${name}`,
-        text: text === "" ? `(${name} has logged nothing)` : text,
+        title: `LSP ログ: ${name}`,
+        text: text === "" ? `(${name} のログはありません)` : text,
         from,
       });
       const step = splitWindow(added.session, {

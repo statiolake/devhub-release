@@ -125,7 +125,7 @@ describe("terminal client transport", () => {
   it("shows the words the main process chose, not the code again", () => {
     // The contract's own summary for a code that has one...
     expect(terminalErrorSummary(new TerminalFailure("stale_target"))).toBe(
-      "The terminal target is stale.",
+      "ターミナルの対象が古くなっています。",
     );
     // ...and, where the main process said something the code cannot, that.
     // Re-deriving here produced "Terminal unavailable (runtime unavailable)",
@@ -138,7 +138,7 @@ describe("terminal client transport", () => {
       ),
     ).toBe(named);
     expect(terminalErrorSummary(new Error("boom"))).toBe(
-      "The terminal connection is unavailable.",
+      "ターミナルに接続できません。",
     );
   });
 

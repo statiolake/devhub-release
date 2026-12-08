@@ -54,8 +54,8 @@ export function settingsConditionText(
   if (problems.length === 0) return undefined;
   return (
     (folder === undefined
-      ? "The language servers' settings: "
-      : `The language servers' settings of the Workspace at ${folder}: `) +
-    problems.map(settingsProblemText).join("; ")
+      ? "言語サーバーの設定: "
+      : `${folder} のワークスペースの言語サーバーの設定: `) +
+    problems.map(settingsProblemText).join("、")
   );
 }

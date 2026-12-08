@@ -44,13 +44,13 @@ async function askToMove() {
     },
   };
   render(<SettingsApp client={client} saveDelayMs={TEST_SAVE_DELAY_MS} />);
-  fireEvent.click(await screen.findByRole("tab", { name: "Terminal" }));
-  const field = await screen.findByRole("textbox", { name: /socket/iu });
+  fireEvent.click(await screen.findByRole("tab", { name: "ターミナル" }));
+  const field = await screen.findByRole("textbox", { name: /ソケット/u });
   fireEvent.change(field, { target: { value: "devhub-other" } });
   // The field commits on blur, not on every keystroke: what leaves this window
   // is a name somebody finished typing.
   fireEvent.blur(field);
-  fireEvent.click(await screen.findByRole("button", { name: "Change…" }));
+  fireEvent.click(await screen.findByRole("button", { name: "変更…" }));
   await screen.findByRole("dialog");
   return { applied };
 }
@@ -72,7 +72,7 @@ function rows(): string[] {
 describe("changing the tmux socket", () => {
   it("offers two rows, with the one that changes nothing first", async () => {
     await askToMove();
-    expect(rows()).toEqual(["Keep the current socket", "Move the terminals"]);
+    expect(rows()).toEqual(["現在のソケットのままにする", "ターミナルを移す"]);
     expect(sheetOptions()[0]).toHaveAttribute("aria-selected", "true");
   });
 
@@ -80,12 +80,14 @@ describe("changing the tmux socket", () => {
     await askToMove();
     expect(
       screen.getByText(
-        "Your current sessions are closed and recreated there, so what is running in them stops.",
+        "現在のセッションは閉じてそこに作り直すので、実行中のものは止まります。",
       ),
     ).toBeInTheDocument();
     // And what is already on the socket, which is the other half of the fact.
-    expect(screen.getByText("DevHub sessions there")).toBeInTheDocument();
-    expect(screen.getByText("Other sessions there")).toBeInTheDocument();
+    expect(
+      screen.getByText("そこにある DevHub のセッション"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("そこにあるほかのセッション")).toBeInTheDocument();
   });
 
   it("moves nothing on Return, because keeping is the row it lands on", async () => {
@@ -108,7 +110,7 @@ describe("changing the tmux socket", () => {
 
   it("moves the terminals on the second row", async () => {
     const { applied } = await askToMove();
-    fireEvent.click(screen.getByText("Move the terminals"));
+    fireEvent.click(screen.getByText("ターミナルを移す"));
     await waitFor(() => {
       expect(applied).toEqual(["devhub-other"]);
     });

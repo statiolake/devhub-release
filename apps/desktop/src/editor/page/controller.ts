@@ -241,6 +241,7 @@ import {
 import { ExtensionDiagnostics, statusCounts } from "./diagnostics";
 import { DecorationSync, MarkerSync } from "./markers";
 import { ExtensionEditor, type ExtensionEditorTarget } from "./extensionEditor";
+import { LanguageActivation } from "./languageActivation";
 import { hostLanguageFeatures } from "./languageFeatures";
 import { registerCompletion, windowMenu } from "./completion";
 import { registerInline, windowInline } from "./inline";
@@ -453,9 +454,9 @@ function isLargeModel(model: monaco.editor.ITextModel): boolean {
 
 /** The status bar's note on a large file: what is off, as VS Code's notification says it. */
 const LARGE_FILE_NOTE = {
-  label: "Large File",
+  label: "大きなファイル",
   detail:
-    "Syntax highlighting, wrapping and folding are turned off for this large file to keep the Editor responsive.",
+    "エディタの応答性を保つため、この大きなファイルでは構文ハイライト、折り返し、折りたたみをオフにしています。",
 };
 
 /** The current window, if the session has one yet. */
@@ -553,6 +554,10 @@ export class EditorController {
   private readonly decorations = new DecorationSync();
   /** A Workspace's `editor` for extensions: the broker's `editor/*`. */
   readonly extensionEditor: ExtensionEditor;
+  /** Extensions' `language:<id>`: each language the Editor has a file buffer of, to the broker. */
+  private readonly languageActivation = new LanguageActivation((text) => {
+    this.say(text, true);
+  });
   private readonly hostSources = new WeakMap<
     monaco.editor.ITextModel,
     HostDocSource
@@ -620,6 +625,7 @@ export class EditorController {
         this.toldActive = undefined;
         this.pages.surface.connect(rpc);
         this.extensionEditor.connect(rpc);
+        this.languageActivation.connect(rpc);
         this.tellActive();
       },
       servers: pageServerPorts(this.serversTarget()),
@@ -738,7 +744,7 @@ export class EditorController {
       set: (buffer, value) => {
         const file = this.models.get(buffer.id)?.file;
         if (file === undefined)
-          return "E: 'endofline' is a file's: this buffer has no file";
+          return "E: 'endofline' はファイルのオプションです: このバッファにはファイルがありません";
         file.eol = value as boolean;
         return undefined;
       },
@@ -1245,7 +1251,7 @@ export class EditorController {
    */
   runStep(step: Step): void {
     if (isFailed(step)) {
-      this.say(step.error ?? "it could not be done", true);
+      this.say(step.error ?? "実行できませんでした", true);
       this.changed();
       return;
     }
@@ -1306,7 +1312,7 @@ export class EditorController {
     if (m === undefined || m === from) return undefined;
     if (this.models.get(m.buffer)?.file?.status === "loading") {
       return {
-        error: `E: "${this.nameOf(m.buffer)}" is still being read: the rest of the keys do not run`,
+        error: `E: "${this.nameOf(m.buffer)}" はまだ読み込み中です: 残りのキーは実行しません`,
       };
     }
     this.handedTo.add(m);
@@ -2090,7 +2096,7 @@ export class EditorController {
       const lines = await this.pages.surface.log(repository);
       const step = extensionLogStep(this.store.state, repository, lines);
       if (isFailed(step)) {
-        this.say(step.error ?? "the log could not be shown", true);
+        this.say(step.error ?? "ログを表示できませんでした", true);
         return;
       }
       this.apply(step);
@@ -2171,17 +2177,17 @@ export class EditorController {
     const name = this.nameOf(loaded.number);
     const size = `${(bytes / 1024 / 1024).toFixed(1)} MB`;
     const answer = await this.ports.ask({
-      title: `${name} is very large (${size})`,
+      title: `${name} はとても大きなファイルです (${size})`,
       question:
-        "The whole file is read over the connection. Some features are turned off for a large file.",
-      rows: [{ label: "Open Anyway" }, { label: "Don't Open" }],
+        "ファイル全体を接続経由で読み込みます。大きなファイルでは一部の機能をオフにします。",
+      rows: [{ label: "それでも開く" }, { label: "開かない" }],
     });
     if (!this.still(loaded)) return;
     if (answer === 0) this.readFile(loaded, true);
     else
       this.takeRead(loaded, {
         kind: "refused",
-        reason: `very large (${size}), not opened`,
+        reason: `大きすぎるため (${size}) 開いていません`,
       });
   }
 
@@ -2213,7 +2219,7 @@ export class EditorController {
         file.base = null;
         file.eol = true;
         file.empty = true;
-        this.say(`"${name}" [New]`, false);
+        this.say(`"${name}" [新]`, false);
         break;
       case "refused":
         file.status = "refused";
@@ -2344,7 +2350,7 @@ export class EditorController {
     const loaded = this.models.get(buffer);
     const file = loaded?.file;
     if (!loaded || !file) {
-      this.say("E32: No file name", true);
+      this.say("E32: ファイル名がありません", true);
       return Promise.resolve(false);
     }
     const why = unwritable(file);
@@ -2433,7 +2439,7 @@ export class EditorController {
     const loaded = this.models.get(buffer);
     const file = loaded?.file;
     if (!loaded || !file) {
-      this.say("E32: No file name", true);
+      this.say("E32: ファイル名がありません", true);
       return;
     }
     if (file.status === "loading") return;
@@ -2564,9 +2570,9 @@ export class EditorController {
         const entry = this.store.state.buffers.get(buffer);
         const unchangeable =
           loaded.file?.status === "refused"
-            ? `it was not opened (${loaded.file.reason ?? "refused"})`
+            ? `開かれていません (${loaded.file.reason ?? "refused"})`
             : entry?.readOnly === true || entry?.list !== undefined
-              ? "it is read-only"
+              ? "読み取り専用です"
               : undefined;
         return {
           lines: new MonacoBuffer(buffer, loaded.model),
@@ -2795,7 +2801,7 @@ export class EditorController {
         }
         if (read.kind === "text") {
           if (!e.append && !e.force) {
-            stop("E13: File exists (add ! to override)");
+            stop("E13: ファイルが存在します (! を追加で上書)");
             return false;
           }
           hash = read.hash;
@@ -2832,7 +2838,9 @@ export class EditorController {
               this.afterFiles();
               return true;
             case "changed":
-              stop(e.append ? E949 : "E13: File exists (add ! to override)");
+              stop(
+                e.append ? E949 : "E13: ファイルが存在します (! を追加で上書)",
+              );
               return false;
             case "failed":
               stop(writeFailedMessage(written.reason));
@@ -2863,7 +2871,7 @@ export class EditorController {
       .then((read) => {
         if (!this.still(loaded)) return;
         if (read.kind === "absent") {
-          this.say(`E484: Can't open file ${name}`, true);
+          this.say(`E484: ファイル ${name} を開けません`, true);
         } else if (read.kind === "large") {
           throw new Error("editor page: a read with large came back large");
         } else if (read.kind === "refused") {
@@ -2886,7 +2894,7 @@ export class EditorController {
               // Said once its windows are on the new model.
               this.afterFiles();
               this.say(
-                `"${name}" ${String(file.length)}L, ${String(read.text.length)}B; a large file now: undo starts here`,
+                `"${name}" ${String(file.length)}L, ${String(read.text.length)}B; 大きなファイルになりました: アンドゥはここから始まります`,
                 false,
               );
               this.afterFiles();
@@ -3087,7 +3095,8 @@ export class EditorController {
   /**
    * Tell the hosts which buffers they may have (`PageHosts.documents`): a
    * file's, read, not in Monaco's large-file mode. Never a `list` or `page`
-   * buffer, nor an untitled one, which no server can name.
+   * buffer, nor an untitled one, which no server can name. Their
+   * languages go to the broker as `language:<id>` (`LanguageActivation`).
    */
   private syncHosts(): void {
     if (this.syncingHosts) return;
@@ -3118,6 +3127,7 @@ export class EditorController {
         });
       }
       this.hosts.documents(docs);
+      this.languageActivation.languages(docs.map((doc) => doc.language));
     } finally {
       this.syncingHosts = false;
     }
@@ -3278,13 +3288,13 @@ export class EditorController {
     return {
       ...status,
       language:
-        id === "plaintext" ? "Plain Text" : (language?.aliases?.[0] ?? id),
-      indent: `${spaces ? "Spaces" : "Tab Size"}: ${String(width)}`,
+        id === "plaintext"
+          ? "プレーンテキスト"
+          : (language?.aliases?.[0] ?? id),
+      indent: `${spaces ? "スペース" : "タブ幅"}: ${String(width)}`,
       encoding: "UTF-8",
       eol: m.model.getEOL() === "\r\n" ? "CRLF" : "LF",
-      ...(recording === undefined
-        ? {}
-        : { recording: `Recording @${recording}` }),
+      ...(recording === undefined ? {} : { recording: `記録中 @${recording}` }),
       ...(waiting?.busy === true
         ? { waiting: `${waiting.server}: ${waiting.what}` }
         : {}),

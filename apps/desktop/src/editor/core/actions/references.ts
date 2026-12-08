@@ -33,12 +33,12 @@ export const references = defineAction({
       pending,
       (after, locations) => {
         if (locations.length === 0) {
-          after.error(`E: ${pending.server}: no references found`);
+          after.error(`E: ${pending.server}: 参照が見つかりません`);
           return;
         }
         showLocationList(
           after,
-          `references: ${String(locations.length)} locations`,
+          `参照: ${String(locations.length)} 箇所`,
           locations,
         );
       },
@@ -60,7 +60,7 @@ export const documentSymbols = defineAction({
       pending,
       (after, symbols) => {
         if (symbols.length === 0) {
-          after.error(`E: ${pending.server}: no symbols found`);
+          after.error(`E: ${pending.server}: シンボルが見つかりません`);
           return;
         }
         after.symbols.open(symbols);

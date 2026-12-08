@@ -48,12 +48,12 @@ export function ThemePreviewSheet({
 
   return (
     <Picker
-      title="Preview Theme"
-      question="Which colour theme should DevHub wear for this session?"
+      title="テーマのプレビュー"
+      question="設定は変えず、このセッションだけに適用します。"
       items={items}
-      emptyNoMatch="No theme matches that."
-      emptyNoItems="No colour theme is installed."
-      note="Return keeps it until DevHub restarts or the settings are applied; Escape goes back. Settings are not changed."
+      emptyNoMatch="一致するテーマはありません。"
+      emptyNoItems="カラーテーマがインストールされていません。"
+      note="Return で DevHub の再起動か設定の適用まで維持し、Escape で元に戻します。設定は変更しません。"
       onActiveChange={onActiveChange}
       onChoose={({ id }) => {
         onDismiss(Number(id));

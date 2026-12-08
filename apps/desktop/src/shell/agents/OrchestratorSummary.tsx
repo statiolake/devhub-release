@@ -96,44 +96,45 @@ export function summaryGroups(
       {
         ...waiting,
         key: `${waiting.state}-of`,
-        short: `of ${String(run.count + waiting.count)}`,
+        short: `/ ${String(run.count + waiting.count)}`,
       },
     ];
   };
   return [
     {
-      name: "Master",
-      title: "Waiting on you: escalations to answer",
+      name: "マスター",
+      title: "あなた待ち: 回答するエスカレーション",
       counts: [{ ...answer, tone: answer.count > 0 ? "call" : undefined }],
     },
     {
-      name: "Member",
-      who: "Member:",
-      title: "The task agents: running of the limit, of all running and queued",
+      name: "メンバー",
+      who: "メンバー:",
+      title:
+        "タスクのエージェント: 上限に対する実行数 / 実行中とキュー待ちの合計",
       counts: queue(
-        { ...processing, label: "Running", count: slots },
+        { ...processing, label: "実行中", count: slots },
         run?.limit,
         { ...processing, count: accepted },
       ),
     },
     {
-      name: "Leader",
-      who: "Leader:",
+      name: "リーダー",
+      who: "リーダー:",
       title:
-        "The orchestrator: leader turns running of the limit, of all running and waiting",
+        "Orchestrator: 上限に対する実行中のリーダーのターン数 / 実行中と待機の合計",
       counts: queue({ ...of("checking"), count: checking }, checks?.limit, {
         ...of("checking"),
         count: pending,
       }),
     },
     {
-      name: "Waiting",
+      name: "待機",
       title:
-        "Held by a gate, a predecessor or their cards; or their cards not read yet",
+        "ゲート、先行タスク、そのカードで止まっている。またはカードをまだ読み込んでいない",
       counts: [
         of("waiting"),
         ...(unread.count > 0 ? [unread] : []),
-        { state: "gate", label: "Gates", count: board.plan.gates.length },
+        { state: "gate", label: "ゲート", count: board.plan.gates.length },
         ...(neglected.count > 0
           ? [{ ...neglected, tone: "warning" as const }]
           : []),
@@ -174,7 +175,7 @@ export function GraphSummary({
       className="orchestrator-summary"
       data-run=""
       role="group"
-      aria-label="Counts"
+      aria-label="件数"
     >
       {summaryGroups(board).map((group) => (
         <div
@@ -200,8 +201,8 @@ export function GraphSummary({
                 aria-label={`${one.label} ${one.text ?? String(one.count)}`}
                 title={
                   one.count === 0
-                    ? `Nothing is ${one.label.toLowerCase()}`
-                    : `Go to the next node: ${one.label}`
+                    ? `${one.label.toLowerCase()}: なし`
+                    : `次のノードに移動: ${one.label}`
                 }
                 onClick={() => {
                   jump(one.state);

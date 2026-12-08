@@ -109,16 +109,20 @@ export type DevHubMethod =
 	| "Runtime.releaseObject"
 	| "Page.captureScreenshot";
 
+/**
+ * What hears an Agent's command before it goes (`DebuggerMux.onAgentCommand`):
+ * nothing, or a promise the command waits for.
+ */
+export type AgentCommandListener = (
+	method: string,
+	params: Readonly<Record<string, unknown>>,
+	sessionId: string | undefined,
+) => Promise<void> | undefined;
+
 export class DebuggerMux {
 	private readonly target: DebuggerTarget;
 	private readonly listeners = new Set<DebuggerEventListener>();
-	private readonly commandListeners = new Set<
-		(
-			method: string,
-			params: Readonly<Record<string, unknown>>,
-			sessionId: string | undefined,
-		) => void
-	>();
+	private readonly commandListeners = new Set<AgentCommandListener>();
 	private wired = false;
 	/** Input commands an Agent has sent that have not answered yet. */
 	private inputInFlight = 0;
@@ -190,13 +194,21 @@ export class DebuggerMux {
 					return {};
 				}
 				// Every client is an Agent's road: what it acts on is drawn
-				// (`agentCursor.ts`), as it is sent.
+				// (`agentCursor.ts`), as it is sent. An input waits for what the
+				// drawing says it must: the Agent's cursor gliding to where it
+				// acts, so the person sees the press land where the cursor is.
+				const arrivals: Promise<void>[] = [];
 				for (const listener of [...this.commandListeners]) {
-					try {
-						listener(method, params, sessionId);
-					} catch {
-						// A drawing never stops a command.
-					}
+					const arrival = listener(method, params, sessionId);
+					if (arrival !== undefined) arrivals.push(arrival);
+				}
+				if (arrivals.length > 0) {
+					await Promise.all(arrivals);
+					// The person may have switched Agents off, or closed the
+					// tab, while the cursor was on its way.
+					const shutNow = options.gate?.();
+					if (shutNow !== undefined) throw new GateClosed(shutNow);
+					if (this.target.isDestroyed()) throw new Error("the tab is closed");
 				}
 				const input = method.startsWith("Input.");
 				if (input) this.inputInFlight += 1;
@@ -235,25 +247,21 @@ export class DebuggerMux {
 	}
 
 	/**
-	 * DevHub's own question to the page, outside every Agent's road: what
-	 * the tab's id is, and where an element an Agent acts on is and what it
-	 * is called (the cursor). Not gated, and only ever a read.
-	 */
-	/**
 	 * Hear each command an Agent sends, allowed and about to go — whichever
-	 * road it came by — for the cursor that shows where it acts.
+	 * road it came by — for the cursor that shows where it acts. A promise
+	 * the listener answers holds the command until it settles (the cursor
+	 * arriving where an input acts); it never rejects.
 	 */
-	onAgentCommand(
-		listener: (
-			method: string,
-			params: Readonly<Record<string, unknown>>,
-			sessionId: string | undefined,
-		) => void,
-	): () => void {
+	onAgentCommand(listener: AgentCommandListener): () => void {
 		this.commandListeners.add(listener);
 		return () => this.commandListeners.delete(listener);
 	}
 
+	/**
+	 * DevHub's own question to the page, outside every Agent's road: what
+	 * the tab's id is, and where an element an Agent acts on is and what it
+	 * is called (the cursor). Not gated, and only ever a read.
+	 */
 	async internal(
 		method:
 			| "Target.getTargetInfo"

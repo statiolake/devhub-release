@@ -43,8 +43,8 @@
 #   cli         pnpm run test:cli (gofmt, go vet, go test in cli/) checks
 #   app         the app smoke test (scripts/smoke_packaged_app.py). On macOS
 #               against dist/DevHub.app when one is built; on Linux against
-#               the packaged layout (package-nightly.py --layout-only) under
-#               xvfb-run, which also loads its node-pty and its wasm.  test-app
+#               the packaged layout (package-nightly.py --layout-only) on an
+#               Xvfb display, which also loads its node-pty and its wasm.  test-app
 #               Then, but against a bundle, a Workspace terminal's scroll
 #               frame by frame on the source build (test/app/).
 #   quit        quitting the source build while it is busy: five seeds of
@@ -67,7 +67,8 @@
 #   projects' shared workers (apps/desktop/vite.config.ts, testFiles()); the
 #   files that mostly wait on a real tmux or ssh run in processes of their own
 #   (DEVHUB_TEST_WAITING_WORKERS, 2).
-# - The Electron suites run side by side, each on an Xvfb display of its own.
+# - The Electron suites run side by side, each on an Xvfb display of its own
+#   (scripts/with-xvfb.sh: the display goes with the run however it ends).
 # - A step whose inputs have not changed since it last succeeded is skipped:
 #   the system packages, `pnpm install`, the desktop build (which the app
 #   stage reuses; DEVHUB_REBUILD=1 builds anyway) and the devhub command.
@@ -83,6 +84,17 @@
 #
 # Free disk is reported at the end with what the install keeps.
 set -uo pipefail
+
+# No descriptor but stdin, stdout and stderr goes on to what this run starts.
+# Run under `flock LOCK scripts/test-local.sh`, every child would otherwise
+# hold the lock's descriptor, and one that outlives the run (a leaked Xvfb or
+# server) would hold the lock for good; flock itself keeps the lock until
+# this script exits. 255 is bash's own, close-on-exec.
+for fd in /dev/fd/*; do
+	fd="${fd##*/}"
+	case "$fd" in 0 | 1 | 2 | 255) continue ;; esac
+	eval "exec $fd>&-" 2>/dev/null
+done
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
@@ -177,6 +189,7 @@ TEST_WRITABLE=(
 	apps/desktop/out/test-editor
 	apps/desktop/out/test-settings
 	apps/desktop/out/test-title-bar
+	apps/desktop/out/test-shell-focus
 	apps/desktop/out/test-extension-host
 )
 
@@ -416,9 +429,11 @@ prepare_binaries() {
 # git, and sshd: DevHub's own ssh is tested against a real one,
 # `realSshd.test.ts`). Not tmux: the tests and the app run DevHub's own
 # (out/tmux).
+# fonts-noto-cjk: the UI is in Japanese (docs/ui-glossary.md), and without a
+# CJK font Chromium draws its text as boxes.
 # Debian/Ubuntu package names; only installed when missing.
 LINUX_PACKAGES=(
-	xvfb xauth xdotool fonts-dejavu-core openssh-client openssh-server lsof git curl ca-certificates build-essential python3
+	xvfb xauth xdotool fonts-dejavu-core fonts-noto-cjk openssh-client openssh-server lsof git curl ca-certificates build-essential python3
 	libgtk-3-0t64 libnss3 libasound2t64 libgbm1 libxss1 libxtst6 libxkbfile1 libsecret-1-0
 	libdrm2 libxdamage1 libxrandr2 libxcomposite1 libatk-bridge2.0-0t64 libcups2t64 libkrb5-3 libgssapi-krb5-2
 )
@@ -649,21 +664,19 @@ stage_vitest() {
 # own scratch and out/test-* directory, and here its own XDG_CONFIG_HOME (so
 # no two share Electron's profile) and, on Linux, its own Xvfb display (they
 # test which window has the focus, which another suite's windows would take).
-# Each starts its search for a free display number somewhere else, so they
-# do not race `xvfb-run -a` for the same one.
-PTY_RUNS=(terminal browser editor settings titleBar extensionHost)
+# Xvfb picks the free display itself (scripts/with-xvfb.sh), so they do not
+# race for one.
+PTY_RUNS=(terminal browser editor settings titleBar shellFocus extensionHost)
 
 pty_runs() {
-	local log_dir="$1" pids=() run started=$SECONDS status failed=0 i=0 display
+	local log_dir="$1" pids=() run started=$SECONDS status failed=0 i=0
 	shift
-	display=$((200 + RANDOM % 4000))
 	for run in "$@"; do
 		local wrap=()
 		# The terminal suite needs no display.
 		if [ "$run" != terminal ] && [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ]; then
-			wrap=(xvfb-run -a -n "$((display + i * 50))" -s "-screen 0 1280x1024x24")
+			wrap=(../../scripts/with-xvfb.sh)
 		fi
-		i=$((i + 1))
 		(
 			config="$(mktemp -d "${TMPDIR:-/tmp}/devhub-pty-config-XXXXXX")"
 			trap 'rm -rf "$config"' EXIT
@@ -832,18 +845,17 @@ stage_app() {
 		: >"$build"
 	fi
 	if [ "$OS" = Linux ]; then
-		# Two apps side by side, each on a display of its own (searched for
-		# from different numbers, so they do not race for one): a Workspace
+		# Two apps side by side, each on a display of its own: a Workspace
 		# terminal's scroll, frame by frame, on the source build, and the smoke
 		# test of the packaged app's own tree, run by npm's Electron.
-		local scroll="$LOG_DIR/app-scroll.log" display=$((200 + RANDOM % 4000)) started=$SECONDS
-		(cd apps/desktop && xvfb-run -a -n "$display" -s "-screen 0 1280x1024x24" node test/app/terminal-scroll.mjs) >"$scroll" 2>&1 &
+		local scroll="$LOG_DIR/app-scroll.log" started=$SECONDS
+		(cd apps/desktop && ../../scripts/with-xvfb.sh node test/app/terminal-scroll.mjs) >"$scroll" 2>&1 &
 		local scrolling=$! smoked=0 scrolled=0
 		if scripts/package-nightly.py --layout-only "$layout" >>"$build" 2>&1; then
 			local args=()
 			# Chromium refuses to run as root with its sandbox on.
 			[ "$(id -u)" = 0 ] && args+=(--electron-arg=--no-sandbox)
-			xvfb-run -a -n "$((display + 50))" -s "-screen 0 1280x1024x24" scripts/smoke_packaged_app.py --layout "$layout" "${args[@]}" || smoked=1
+			scripts/with-xvfb.sh scripts/smoke_packaged_app.py --layout "$layout" "${args[@]}" || smoked=1
 			echo "(smoke test: $((SECONDS - started))s)"
 		else
 			tail -40 "$build"
@@ -869,7 +881,7 @@ stage_quit() {
 	fi
 	prepare_binaries >"$LOG_DIR/quit-binaries.log" 2>&1 || { tail -40 "$LOG_DIR/quit-binaries.log"; return 1; }
 	if [ "$OS" = Linux ]; then
-		(cd apps/desktop && xvfb-run -a -n "$((4300 + RANDOM % 4000))" -s "-screen 0 1280x1024x24" node test/app/quit-fuzz.mjs --seeds 5 --stride 6)
+		(cd apps/desktop && ../../scripts/with-xvfb.sh node test/app/quit-fuzz.mjs --seeds 5 --stride 6)
 	else
 		(cd apps/desktop && node test/app/quit-fuzz.mjs --seeds 5 --stride 6)
 	fi

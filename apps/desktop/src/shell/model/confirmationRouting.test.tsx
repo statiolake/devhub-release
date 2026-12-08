@@ -237,7 +237,7 @@ describe("a dispatch refused with a failure main already drew", () => {
           new Error(
             JSON.stringify({
               code: "workspace_unavailable",
-              summary: "The workspace is unavailable.",
+              summary: "ワークスペースを使用できません。",
               detail: "/src/api could not be opened as a workspace",
               module: "workspace",
               runtimeVersion: "0.0.0",
@@ -276,7 +276,7 @@ describe("an unawaited request refused with a failure main already drew", () => 
     new Error(
       JSON.stringify({
         code: "workspace_unavailable",
-        summary: "The workspace is unavailable.",
+        summary: "ワークスペースを使用できません。",
         module: "workspace",
         runtimeVersion: "0.0.0",
         timestampMs: 1,

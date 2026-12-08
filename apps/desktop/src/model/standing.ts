@@ -30,7 +30,7 @@
  *     that wait in one message, each said once while it holds.
  *   - A **one-off** (`direct_talk`, `report_withdrawn`, `workflow_check`,
  *     and DevHub's own to the main leader: `gate_removed`, `links_changed`,
- *     `workflow_reset`, and a script's `emitted` while off) is said once and gone: it has no condition that
+ *     `workflow_reset`, `workflow_guard`, and a script's `emitted` while off) is said once and gone: it has no condition that
  *     stands.
  *
  * Pure.
@@ -44,6 +44,7 @@ export const STANDING_KINDS_LIST = [
   "start_failed",
   "wait_unrecorded",
   "workflow_unmatched",
+  "cleanup_leftovers",
   "gate_overdue",
   "deadline_passed",
   "direct_talk",
@@ -59,6 +60,7 @@ export const STANDING_KINDS_LIST = [
   "gate_removed",
   "links_changed",
   "workflow_reset",
+  "workflow_guard",
   "emitted",
   "ci_failing",
   "review_comments",
@@ -142,6 +144,13 @@ export const STANDING_KINDS: Readonly<Record<StandingKind, KindRule>> = {
   },
   workflow_unmatched: {
     title: "ワークフローの工程に当てはまらない",
+    to: "leader",
+    via: "notice",
+    limit: 2,
+    then: "devhub_bug",
+  },
+  cleanup_leftovers: {
+    title: "完了・外すときの後片付けが worktree に残った作業で止まった",
     to: "leader",
     via: "notice",
     limit: 2,
@@ -251,6 +260,14 @@ export const STANDING_KINDS: Readonly<Record<StandingKind, KindRule>> = {
     oneOff: true,
     stale: false,
   },
+  workflow_guard: {
+    title: "承認のない工程の移動を GitHub で戻した (戻せなかった)",
+    to: "leader",
+    via: "own",
+    limit: 1,
+    oneOff: true,
+    stale: false,
+  },
   emitted: {
     title: "off の間にスクリプトが送った知らせ (orchestrator emit)",
     to: "leader",
@@ -292,7 +309,7 @@ export const STANDING_KINDS: Readonly<Record<StandingKind, KindRule>> = {
     limit: 1,
   },
   workflow_check: {
-    title: "ワークフローの工程を直した",
+    title: "ワークフローの工程を直す",
     to: "member",
     via: "member",
     limit: 1,
@@ -331,7 +348,12 @@ export interface Standing {
  */
 export function withOneOffs(
   rows: readonly Standing[],
-  kind: "gate_removed" | "links_changed" | "workflow_reset" | "emitted",
+  kind:
+    | "gate_removed"
+    | "links_changed"
+    | "workflow_reset"
+    | "workflow_guard"
+    | "emitted",
   texts: readonly string[],
   at: number,
 ): readonly Standing[] {

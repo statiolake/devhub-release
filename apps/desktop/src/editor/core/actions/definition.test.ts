@@ -83,7 +83,9 @@ describe("CTRL-] and gd with a server", () => {
     v.keys("<C-]>");
     features.requests[0].resolve([]);
     await flush();
-    expect(v.engine.message?.text).toBe("E: fake-ls: no definition found");
+    expect(v.engine.message?.text).toBe(
+      "E: fake-ls: definitionが見つかりません",
+    );
   });
 
   it("dgd after an operator searches text, asking nothing", () => {
@@ -98,7 +100,7 @@ describe("without a provider", () => {
     const { v, features } = setup("fo|o", []);
     v.keys("<C-]>");
     expect(v.engine.message?.text).toBe(
-      "E: no language server for rust provides definitions",
+      "E: rust の言語サーバーはどれも定義を提供していません",
     );
     expect(features.requests).toHaveLength(0);
   });
@@ -127,7 +129,7 @@ describe("grt and gri", () => {
     await flush();
     const s = session.state;
     const list = currentBuffer(s).list;
-    expect(list?.title).toBe("type definition: 2 locations");
+    expect(list?.title).toBe("型定義: 2 箇所");
     expect(list?.text.split("\n")).toEqual(["/w/a.rs:2:1:bar", "/w/b.rs:1:2:"]);
   });
 });

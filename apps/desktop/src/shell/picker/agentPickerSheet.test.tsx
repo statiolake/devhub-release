@@ -179,7 +179,7 @@ describe("launching from New Agent", () => {
 
   it("opens beside the editor on Option-click, and with Command-Option-click turns the presentation too", () => {
     const { dispatch } = mount();
-    fireEvent.click(row(/^New Codex Session/u), { altKey: true });
+    fireEvent.click(row(/^新規 Codex セッション/u), { altKey: true });
     expect(dispatch).toHaveBeenLastCalledWith(
       expect.objectContaining({ split: true, presentation: "gui" }),
     );
@@ -211,7 +211,7 @@ describe("launching from New Agent", () => {
 
   it("takes Option from a click too", () => {
     const { dispatch } = mount();
-    fireEvent.click(row(/^New Codex Session/u), { metaKey: true });
+    fireEvent.click(row(/^新規 Codex セッション/u), { metaKey: true });
     expect(dispatch).toHaveBeenCalledWith(
       expect.objectContaining({ profileId: "codex", presentation: "tui" }),
     );
@@ -221,23 +221,23 @@ describe("launching from New Agent", () => {
 describe("what the sheet says will happen", () => {
   it("names each profile's own presentation", () => {
     mount();
-    expect(row(/^New Claude Session/u)).toHaveTextContent("TUI");
-    expect(row(/^New Codex Session/u)).toHaveTextContent("GUI");
-    expect(row(/^New Cursor Session/u)).toHaveTextContent("TUI");
+    expect(row(/^新規 Claude セッション/u)).toHaveTextContent("TUI");
+    expect(row(/^新規 Codex セッション/u)).toHaveTextContent("GUI");
+    expect(row(/^新規 Cursor セッション/u)).toHaveTextContent("TUI");
   });
 
   it("names the other one while Option is held, and only then", () => {
     mount();
     const dialog = screen.getByRole("dialog");
     fireEvent.keyDown(dialog, { key: "Meta", metaKey: true });
-    expect(row(/^New Claude Session/u)).toHaveTextContent("GUI");
-    expect(row(/^New Codex Session/u)).toHaveTextContent("TUI");
+    expect(row(/^新規 Claude セッション/u)).toHaveTextContent("GUI");
+    expect(row(/^新規 Codex セッション/u)).toHaveTextContent("TUI");
     // Nowhere to turn it, so nothing to say differently.
-    expect(row(/^New Cursor Session/u)).toHaveTextContent("TUI");
+    expect(row(/^新規 Cursor セッション/u)).toHaveTextContent("TUI");
 
     fireEvent.keyUp(dialog, { key: "Meta", metaKey: false });
-    expect(row(/^New Claude Session/u)).toHaveTextContent("TUI");
-    expect(row(/^New Codex Session/u)).toHaveTextContent("GUI");
+    expect(row(/^新規 Claude セッション/u)).toHaveTextContent("TUI");
+    expect(row(/^新規 Codex セッション/u)).toHaveTextContent("GUI");
   });
 
   it("stops naming the other one when the window loses the keyboard", () => {
@@ -246,16 +246,16 @@ describe("what the sheet says will happen", () => {
       key: "Meta",
       metaKey: true,
     });
-    expect(row(/^New Claude Session/u)).toHaveTextContent("GUI");
+    expect(row(/^新規 Claude セッション/u)).toHaveTextContent("GUI");
     // Option let go in another app is a keyup this sheet never hears.
     fireEvent.blur(window);
-    expect(row(/^New Claude Session/u)).toHaveTextContent("TUI");
+    expect(row(/^新規 Claude セッション/u)).toHaveTextContent("TUI");
   });
 
   it("says what Option does", () => {
     mount();
     expect(screen.getByRole("status")).toHaveTextContent(
-      `${displayKeys("⌘↩")} opens it as the other of TUI and GUI.`,
+      `${displayKeys("⌘↩")} で TUI と GUI のもう一方で開きます。`,
     );
   });
 });
@@ -274,8 +274,8 @@ describe("earlier sessions in the Workspace's folder", () => {
       [PLACE, "claude"],
       [PLACE, "codex"],
     ]);
-    expect(row(/^New Claude Session/u)).toBeInTheDocument();
-    expect(row(/^Earlier sessions/u)).toHaveTextContent("Reading…");
+    expect(row(/^新規 Claude セッション/u)).toBeInTheDocument();
+    expect(row(/^以前のセッション/u)).toHaveTextContent("読み込み中…");
 
     const now = Date.now();
     await act(async () => {
@@ -291,7 +291,7 @@ describe("earlier sessions in the Workspace's folder", () => {
       await claude.promise;
     });
     // One listing still out: its quiet row stays.
-    expect(row(/^Earlier sessions/u)).toBeInTheDocument();
+    expect(row(/^以前のセッション/u)).toBeInTheDocument();
     await act(async () => {
       codex.resolve([
         {
@@ -306,15 +306,15 @@ describe("earlier sessions in the Workspace's folder", () => {
       await codex.promise;
     });
     expect(
-      screen.queryByRole("option", { name: /^Earlier sessions/u }),
+      screen.queryByRole("option", { name: /^以前のセッション/u }),
     ).toBeNull();
     // New rows first, then the sessions newest first across profiles.
     expect(optionNames()).toEqual([
-      "New Claude Session",
-      "New Codex Session",
-      "New Cursor Session | Cursor — busy and waiting only",
-      "Codex Session: Fix the login flow | 2 hours ago · feature/128-wip",
-      "Claude Session: Write the README | 3 days ago",
+      "新規 Claude セッション",
+      "新規 Codex セッション",
+      "新規 Cursor セッション | Cursor — 処理中と応答待ちのみ",
+      "Codex セッション: Fix the login flow | 2 hours ago · feature/128-wip",
+      "Claude セッション: Write the README | 3 days ago",
     ]);
   });
 
@@ -344,7 +344,7 @@ describe("earlier sessions in the Workspace's folder", () => {
     await screen.findByRole("option", { name: /README/u });
     narrowTo("readme");
     expect(optionNames()).toEqual([
-      expect.stringMatching(/^Claude Session: Write the README/u),
+      expect.stringMatching(/^Claude セッション: Write the README/u),
     ]);
   });
 
@@ -366,7 +366,7 @@ describe("earlier sessions in the Workspace's folder", () => {
       ) as unknown as PickerValue["listAgentSessions"],
     );
     const session = await screen.findByRole("option", {
-      name: /^Codex Session: Fix the login flow/u,
+      name: /^Codex セッション: Fix the login flow/u,
     });
     // Codex's own default is GUI; Option makes this one a terminal.
     expect(session).toHaveTextContent("GUI");
@@ -406,7 +406,7 @@ describe("earlier sessions in the Workspace's folder", () => {
     await screen.findByRole("option", { name: /Fix the login flow/u });
     narrowTo("login");
     const ended = await screen.findByRole("list", {
-      name: "How the session ended",
+      name: "セッションの終わり方",
     });
     expect(preview).toHaveBeenCalledWith(PLACE, "claude", "s-1", ROOT);
     expect(
@@ -432,7 +432,7 @@ describe("earlier sessions in the Workspace's folder", () => {
     expect(
       await screen.findByText(/codex app-server ended: boom/u),
     ).toBeInTheDocument();
-    expect(row(/^New Codex Session/u)).toBeInTheDocument();
-    expect(row(/^Claude Session: Write the README/u)).toBeInTheDocument();
+    expect(row(/^新規 Codex セッション/u)).toBeInTheDocument();
+    expect(row(/^Claude セッション: Write the README/u)).toBeInTheDocument();
   });
 });

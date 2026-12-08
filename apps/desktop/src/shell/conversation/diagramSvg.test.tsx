@@ -161,14 +161,14 @@ describe("an SVG prepared to be drawn", () => {
       return result.ok ? undefined : result.error;
     };
     expect(fail("<svg xmlns='http://www.w3.org/2000/svg'><g></svg>")).toMatch(
-      /does not parse/,
+      /SVG を解析できません/,
     );
     expect(fail('<svg xmlns="urn:other"><rect/></svg>')).toMatch(/xmlns/);
     expect(fail("<html xmlns='http://www.w3.org/1999/xhtml'/>")).toMatch(
-      /not one <svg>/,
+      /単一の <svg> ではありません/,
     );
     expect(fail(`<svg>${" ".repeat(MAX_SVG_SOURCE)}</svg>`)).toMatch(
-      /too large/,
+      /大きすぎて/,
     );
   });
 
@@ -229,7 +229,7 @@ describe("a diagram in an answer", () => {
     draw(
       '```svg\n<svg xmlns="http://www.w3.org/2000/svg" onload="x()"><script>x()</script><rect width="4" height="2"/></svg>\n```\n',
     );
-    const image = screen.getByRole("img", { name: "SVG image" });
+    const image = screen.getByRole("img", { name: "SVG 画像" });
     expect(image.getAttribute("src")).toMatch(/^data:image\/svg\+xml/);
     expect(document.querySelector("script")).toBeNull();
     expect(document.querySelector("[onload]")).toBeNull();
@@ -240,7 +240,7 @@ describe("a diagram in an answer", () => {
 
   it("draws a closed mermaid block as a picture, from a data URL", async () => {
     draw(`Here:\n\n${FLOW}`);
-    const image = await screen.findByRole("img", { name: "Mermaid diagram" });
+    const image = await screen.findByRole("img", { name: "Mermaid の図" });
     expect(image.getAttribute("src")).toMatch(/^data:image\/svg\+xml/);
     expect(image).toHaveAttribute("width", "40");
     expect(mermaid.render).toHaveBeenCalledWith(
@@ -255,7 +255,7 @@ describe("a diagram in an answer", () => {
 
   it("draws an svg block as an image at once", () => {
     draw("```svg\n" + PICTURE + "\n```\n");
-    const image = screen.getByRole("img", { name: "SVG image" });
+    const image = screen.getByRole("img", { name: "SVG 画像" });
     expect(decodeURIComponent(image.getAttribute("src")!)).toContain("<rect");
   });
 
@@ -273,7 +273,7 @@ describe("a diagram in an answer", () => {
       </ConversationActionsProvider>,
     );
     expect(
-      await screen.findByRole("img", { name: "Mermaid diagram" }),
+      await screen.findByRole("img", { name: "Mermaid の図" }),
     ).toBeInTheDocument();
   });
 
@@ -289,7 +289,9 @@ describe("a diagram in an answer", () => {
   it("draws a source that will not draw as its code, with why", async () => {
     draw("```mermaid\nbad graph\n```\n");
     expect(
-      await screen.findByText("Diagram not drawn: Parse error on line 1: bad"),
+      await screen.findByText(
+        "図 を描画できません: Parse error on line 1: bad",
+      ),
     ).toBeInTheDocument();
     expect(document.querySelector(".conversation-code pre")?.textContent).toBe(
       "bad graph",
@@ -297,15 +299,15 @@ describe("a diagram in an answer", () => {
     cleanup();
     draw("```svg\n<svg xmlns='http://www.w3.org/2000/svg'><g></svg>\n```\n");
     expect(
-      screen.getByText(/^SVG not drawn: The SVG does not parse/),
+      screen.getByText(/^SVG を描画できません: SVG を解析できません/),
     ).toBeInTheDocument();
   });
 
   it("toggles between the picture and its source, by icon", async () => {
     draw(FLOW);
     await screen.findByRole("img");
-    const show = screen.getByRole("button", { name: "Show source" });
-    expect(show).toHaveAttribute("title", "Show source");
+    const show = screen.getByRole("button", { name: "ソースを表示" });
+    expect(show).toHaveAttribute("title", "ソースを表示");
     expect(show.textContent).toBe("");
     fireEvent.click(show);
     expect(screen.queryByRole("img")).toBeNull();
@@ -314,16 +316,16 @@ describe("a diagram in an answer", () => {
     );
     // Its source's copy is the code's.
     expect(
-      screen.getByRole("button", { name: "Copy code" }),
+      screen.getByRole("button", { name: "コードをコピー" }),
     ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Show diagram" }));
+    fireEvent.click(screen.getByRole("button", { name: "図を表示" }));
     expect(screen.getByRole("img")).toBeInTheDocument();
   });
 
   it("copies the picture as a transparent PNG through main, and says so", async () => {
     const { actions } = draw(FLOW);
     await screen.findByRole("img");
-    const copy = screen.getByRole("button", { name: "Copy image" });
+    const copy = screen.getByRole("button", { name: "画像をコピー" });
     await act(async () => {
       fireEvent.click(copy);
     });
@@ -334,7 +336,7 @@ describe("a diagram in an answer", () => {
     );
     expect(actions.writeClipboardImage).toHaveBeenCalledWith(PNG_BYTES);
     expect(actions.writeClipboard).not.toHaveBeenCalled();
-    expect(copy).toHaveAttribute("title", "Copied");
+    expect(copy).toHaveAttribute("title", "コピーしました");
   });
 
   it("copies a picture drawn for a light page, whatever the screen's theme", async () => {
@@ -347,7 +349,7 @@ describe("a diagram in an answer", () => {
         expect.objectContaining({ scheme: "dark" }),
       );
       await act(async () => {
-        fireEvent.click(screen.getByRole("button", { name: "Copy image" }));
+        fireEvent.click(screen.getByRole("button", { name: "画像をコピー" }));
       });
       expect(mermaid.render).toHaveBeenLastCalledWith(
         "graph TD\n  A --> B",
@@ -364,7 +366,7 @@ describe("a diagram in an answer", () => {
   it("copies an SVG with currentColor as the copy's dark ink", async () => {
     draw("```svg\n<svg xmlns='http://www.w3.org/2000/svg'><g/></svg>\n```\n");
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Copy image" }));
+      fireEvent.click(screen.getByRole("button", { name: "画像をコピー" }));
     });
     const [svg] = png.svgToPng.mock.calls[0]!;
     expect(svg).toContain(`color="${COPY_THEME.ink}"`);
@@ -374,12 +376,12 @@ describe("a diagram in an answer", () => {
     png.svgToPng.mockRejectedValue(new Error("no canvas"));
     const { actions } = draw(FLOW);
     await screen.findByRole("img");
-    const copy = screen.getByRole("button", { name: "Copy image" });
+    const copy = screen.getByRole("button", { name: "画像をコピー" });
     await act(async () => {
       fireEvent.click(copy);
     });
     expect(actions.reportFailure).toHaveBeenCalled();
-    expect(copy).toHaveAttribute("title", "Copy image");
+    expect(copy).toHaveAttribute("title", "画像をコピー");
   });
 
   describe("a right-click on it", () => {
@@ -399,9 +401,9 @@ describe("a diagram in an answer", () => {
       const actions = await choose(undefined);
       expect(actions.showContextMenu).toHaveBeenCalledWith({
         items: [
-          { id: "copy-image-transparent", label: "Copy Image (Transparent)" },
-          { id: "copy-image-white", label: "Copy Image (White Background)" },
-          { id: "copy-source", label: "Copy Source" },
+          { id: "copy-image-transparent", label: "画像をコピー（透過）" },
+          { id: "copy-image-white", label: "画像をコピー（白背景）" },
+          { id: "copy-source", label: "ソースをコピー" },
         ],
         at: { x: 12, y: 34 },
       });

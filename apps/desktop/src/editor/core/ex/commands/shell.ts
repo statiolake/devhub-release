@@ -45,7 +45,7 @@ import type {
 import { defineEx, defineState } from "../../registry";
 import { exSpans, type Span } from "../dispatch";
 
-const MACHINE_SHELL_ONLY = "E: :machine takes only a shell command";
+const MACHINE_SHELL_ONLY = "E: :machine はシェルコマンドだけを受け付けます";
 
 /** `:machine` before a command that runs a file, not a shell command: said, and `true`. */
 export function refuseMachine(ctx: ExContext, command: ExCommand): boolean {
@@ -86,7 +86,8 @@ export function expandShellBang(
       continue;
     }
     if (c === "!") {
-      if (previous === undefined) return { error: "E34: No previous command" };
+      if (previous === undefined)
+        return { error: "E34: 以前にコマンドがありません" };
       out += previous;
       continue;
     }
@@ -166,7 +167,7 @@ export function expandShellPercent(
       if (file.current === undefined) {
         return {
           error:
-            "E499: Empty file name for '%' or '#', only works with \":p:h\"",
+            "E499: '%' や '#' が無名ファイルなので \":p:h\" を伴わない使い方はできません",
         };
       }
       let path = applyFileModifiers(file.current, mods.replace(/:p/gu, ""));
@@ -254,8 +255,8 @@ function report(command: string, result: ShellResultLike): string {
   if (result.code !== 0) {
     lines.push(
       result.code === null
-        ? `shell terminated by ${result.signal ?? "a signal"}`
-        : `shell returned ${result.code}`,
+        ? `シェルが ${result.signal ?? "シグナル"} で終了しました`
+        : `シェルが ${result.code} を返しました`,
     );
   }
   return lines.join("\n");

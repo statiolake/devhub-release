@@ -117,10 +117,10 @@ export function inputRefusal(state: ConversationState): string | undefined {
 export function composerPlaceholder(state: ConversationState): string {
   switch (state.phase) {
     case "connecting":
-      return "Connecting… sent once it is ready";
+      return "接続中… 準備ができたら送信";
     case "ready":
       return state.turn === "rewinding"
-        ? "Rewinding… sent once that is done"
+        ? "巻き戻し中… 完了したら送信"
         : COMPOSER_PLACEHOLDER;
     case "broken":
       return BROKEN_REFUSALS[state.failure.code];
@@ -129,16 +129,16 @@ export function composerPlaceholder(state: ConversationState): string {
 
 const BROKEN_REFUSALS = {
   protocol_mismatch:
-    "This conversation takes no more input: DevHub could not read what the Agent said.",
+    "この会話はこれ以上入力を受け付けません: エージェントの出力を読み取れませんでした。",
   not_signed_in:
-    "This conversation takes no more input until the Agent's CLI is signed in again and restarted.",
+    "エージェントの CLI に再サインインして再起動するまで、この会話は入力を受け付けません。",
   refused:
-    "This conversation takes no more input: the Agent's CLI refused to start.",
+    "この会話はこれ以上入力を受け付けません: エージェントの CLI が起動を拒否しました。",
 } as const;
 
 /** What Rewind says before it drops anything. */
 export const REWIND_NOTE =
-  "Rewind to before this message? It and everything after it leave the conversation, and its words come back to the composer. Files the Agent changed are not changed back.";
+  "このメッセージの前まで巻き戻しますか？ このメッセージ以降は会話から消え、その文面は入力欄に戻ります。エージェントが変更したファイルは元に戻りません。";
 
 /**
  * The images among `files`, read into their own bytes. A file of another
@@ -153,7 +153,7 @@ export async function readImages(
   );
   if (refused !== undefined) {
     throw new Error(
-      `${refused.name || "The pasted file"} cannot be attached: the Agent takes PNG, JPEG, GIF or WebP images.`,
+      `${refused.name || "貼り付けたファイル"} は添付できません: エージェントが受け付ける画像は PNG、JPEG、GIF、WebP です。`,
     );
   }
   return Promise.all(
@@ -172,7 +172,7 @@ export async function readImages(
           reader.onerror = () =>
             reject(
               reader.error ??
-                new Error(`${file.name || "The image"} could not be read.`),
+                new Error(`${file.name || "画像"} を読み取れませんでした。`),
             );
           reader.readAsDataURL(file);
         }),
@@ -193,15 +193,15 @@ export function Attachments({
 }) {
   if (images.length === 0) return null;
   return (
-    <ul className="conversation-attachments" aria-label="Attached images">
+    <ul className="conversation-attachments" aria-label="添付した画像">
       {images.map((image, index) => (
         <li key={index} className="conversation-attachment">
           <ImageView image={image} />
           <button
             type="button"
             className="conversation-attachment-remove"
-            aria-label={`Remove ${image.label}`}
-            title="Remove"
+            aria-label={`${image.label} を削除`}
+            title="削除"
             onClick={() => remove(image)}
           >
             ×
@@ -288,7 +288,7 @@ function draftWords(
  * for — Send's tooltip, the empty transcript, the `/` list itself — and not
  * in every empty field.
  */
-export const COMPOSER_PLACEHOLDER = "Message the Agent…";
+export const COMPOSER_PLACEHOLDER = "エージェントにメッセージ…";
 
 /**
  * The commands a `/` offers, drawn as DevHub's other lists are (`mac-list`,
@@ -323,7 +323,7 @@ function CompletionList({
         ref={listRef}
         className="mac-list conversation-completion-list"
         role="listbox"
-        aria-label={commands[0]?.trigger === "$" ? "Skills" : "Commands"}
+        aria-label={commands[0]?.trigger === "$" ? "スキル" : "コマンド"}
         id="conversation-completions"
       >
         {commands.map((command, index) => (
@@ -658,7 +658,7 @@ export function Composer({
           <textarea
             ref={inputRef}
             className="conversation-composer-input"
-            aria-label="Message to the Agent"
+            aria-label="エージェントへのメッセージ"
             rows={1}
             value={text}
             disabled={refusal !== undefined}
@@ -719,8 +719,8 @@ export function Composer({
             <button
               type="button"
               className="conversation-attach-picture"
-              aria-label="Attach pictures"
-              title="Attach pictures"
+              aria-label="画像を添付"
+              title="画像を添付"
               disabled={refusal !== undefined}
               onClick={() => pictureInputRef.current?.click()}
             >
@@ -742,8 +742,8 @@ export function Composer({
               <button
                 type="button"
                 className="conversation-stop"
-                aria-label="Stop"
-                title="Stop the turn (⎋ or ⌃C)"
+                aria-label="停止"
+                title="ターンを停止 (⎋ または ⌃C)"
                 onClick={() => {
                   void interrupt().catch(reportFailure);
                 }}
@@ -754,8 +754,8 @@ export function Composer({
             <button
               type="button"
               className="conversation-send"
-              aria-label="Send"
-              title={`Send (${SEND_KEY})`}
+              aria-label="送信"
+              title={`送信 (${SEND_KEY})`}
               disabled={
                 refusal !== undefined ||
                 (text.trim() === "" && attachments.length === 0)

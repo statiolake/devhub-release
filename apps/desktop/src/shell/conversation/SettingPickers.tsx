@@ -58,9 +58,9 @@ import { displayKeys } from "../../model/keyNotation";
 const SETTING_NAMES = ["model", "effort", "mode"] as const;
 
 export const SETTING_LABELS: Readonly<Record<SettingName, string>> = {
-  model: "Model",
+  model: "モデル",
   effort: "Effort",
-  mode: "Permissions",
+  mode: "権限",
 };
 
 /**
@@ -69,15 +69,15 @@ export const SETTING_LABELS: Readonly<Record<SettingName, string>> = {
  * moment before the CLI has answered is not known.
  */
 export const UNKNOWN_VALUE: Readonly<Record<SettingName, string>> = {
-  model: "Not known yet",
-  effort: "Not known yet",
-  mode: "Not known yet",
+  model: "まだ不明",
+  effort: "まだ不明",
+  mode: "まだ不明",
 };
 
 const UNKNOWN_HINT: Readonly<Record<SettingName, string>> = {
-  model: "The Agent has not answered yet: its model shows once it has",
-  effort: "The Agent has not answered yet: its effort shows once it has",
-  mode: "The Agent names its permissions when its first turn starts",
+  model: "エージェントがまだ応答していない: 応答するとモデルを表示",
+  effort: "エージェントがまだ応答していない: 応答すると Effort を表示",
+  mode: "最初のターンが始まると、エージェントが権限を知らせる",
 };
 
 /** The settings that have a default for new sessions. */
@@ -103,8 +103,8 @@ function defaultRow(
 /** Who says the default, in the words a hint says it. */
 function sourceSentence(offer: DefaultOffer): string {
   return offer.known.source === "profile"
-    ? "set by the Agent profile's own arguments"
-    : `set in ${savedIn(offer.defaults.cli)}`;
+    ? "エージェントプロファイル自身の引数で設定"
+    : `${savedIn(offer.defaults.cli)} で設定`;
 }
 
 /**
@@ -113,7 +113,7 @@ function sourceSentence(offer: DefaultOffer): string {
  */
 function shadowedBy(offer: DefaultOffer): string | undefined {
   return offer.known.source === "profile"
-    ? `this Agent's profile names its own in its arguments, so its new sessions keep that; the default is for ${CLI_WORDS[offer.defaults.cli]}'s other profiles`
+    ? `このエージェントのプロファイルは引数で独自に指定しているため、新しいセッションもそれを使う。既定値は ${CLI_WORDS[offer.defaults.cli]} のほかのプロファイル用`
     : undefined;
 }
 
@@ -443,18 +443,18 @@ function ChoosableSetting({
                   <span
                     className="mac-caption conversation-setting-default"
                     data-default="true"
-                    title={`New sessions start on this: ${sourceSentence(offer)}`}
+                    title={`新しいセッションはこれで開始: ${sourceSentence(offer)}`}
                   >
-                    Default
+                    既定
                   </span>
                 ) : offer.set === undefined ? null : (
                   <span
                     role="button"
-                    aria-label={`Make ${row.label} the default for new sessions`}
+                    aria-label={`${row.label} を新しいセッションの既定にする`}
                     className="mac-caption conversation-setting-default"
                     data-make-default="true"
                     title={[
-                      `Make this the default for new sessions, in ${savedIn(offer.defaults.cli)}. This session is not changed. (${displayKeys("⌥↩")})`,
+                      `${savedIn(offer.defaults.cli)} で、これを新しいセッションの既定にする。このセッションは変わらない。（${displayKeys("⌥↩")}）`,
                       shadowedBy(offer),
                     ]
                       .filter((each) => each !== undefined)
@@ -464,7 +464,7 @@ function ChoosableSetting({
                       makeDefault(row);
                     }}
                   >
-                    Make default
+                    既定にする
                   </span>
                 )}
               </li>

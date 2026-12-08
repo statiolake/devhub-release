@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 
 /**
- * The band over a managed Agent's conversation (`DirectTalkBanner`): a few
- * words and the direct-mode switch. Its layout: `directBannerLayout.test.ts`.
+ * The band over a managed Agent's conversation (`DirectTalkBanner`): the
+ * direct-mode switch alone (no note restating it, #164). Its layout: `directBannerLayout.test.ts`.
  */
 
 import "@testing-library/jest-dom/vitest";
@@ -13,28 +13,27 @@ import { DirectTalkBanner } from "./ConversationPane";
 afterEach(cleanup);
 
 describe("DirectTalkBanner", () => {
-  it("says it is managed, with a short switch", () => {
-    render(<DirectTalkBanner direct={false} toggle={() => {}} />);
-    expect(
-      screen.getByText("This agent is managed by the orchestrator."),
-    ).toBeInTheDocument();
+  it("is the switch alone, off", () => {
+    const { container } = render(
+      <DirectTalkBanner direct={false} toggle={() => {}} />,
+    );
+    expect(container.querySelector(".conversation-direct")).toHaveTextContent(
+      /^Orchestrator の指示を保留$/u,
+    );
     const toggle = screen.getByRole("switch", {
-      name: "Hold back the orchestrator’s instructions",
+      name: "Orchestrator の指示を保留",
     });
     expect(toggle).toHaveAttribute("aria-checked", "false");
-    expect(toggle.getAttribute("title")).toMatch(
-      /holds the orchestrator's instructions/,
-    );
+    expect(toggle.getAttribute("title")).toMatch(/直接入力すると自動でオン/u);
   });
 
-  it("says direct talk is on, and switches it off", () => {
+  it("shows direct talk on by its switch, and switches it off", () => {
     const toggle = vi.fn();
-    render(<DirectTalkBanner direct toggle={toggle} />);
-    expect(
-      screen.getByText(
-        "Direct talk: instructions from the orchestrator are held back.",
-      ),
-    ).toBeInTheDocument();
+    const { container } = render(<DirectTalkBanner direct toggle={toggle} />);
+    expect(container.querySelector(".conversation-direct")).toHaveAttribute(
+      "data-direct",
+      "true",
+    );
     const button = screen.getByRole("switch");
     expect(button).toHaveAttribute("aria-checked", "true");
     fireEvent.click(button);

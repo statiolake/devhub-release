@@ -100,10 +100,10 @@ describe("a devhub: link in Markdown", () => {
     expect(
       chips().map((chip) => [chip.dataset["kind"], chip.textContent]),
     ).toEqual([
-      ["agent", "AgentAPI fix"],
-      ["workspace", "Workspacelogin-fix"],
-      ["file", "Filea b.ts:40:2"],
-      ["escalation", "Escalation!12列を追加してよいか"],
+      ["agent", "エージェントAPI fix"],
+      ["workspace", "ワークスペースlogin-fix"],
+      ["file", "ファイルa b.ts:40:2"],
+      ["escalation", "エスカレーション!12列を追加してよいか"],
       ["orchestrator", "OrchestratorOrchestrator"],
     ]);
     // The agent's status mark, as the Sidebar draws it.
@@ -128,10 +128,10 @@ describe("a devhub: link in Markdown", () => {
       ...document.querySelectorAll<HTMLElement>(".devhub-link.is-missing"),
     ];
     expect(missing.map((one) => one.textContent)).toEqual([
-      "goneNot found",
-      "badNot found",
-      "outsideNot found",
-      "oldNot found",
+      "gone見つかりません",
+      "bad見つかりません",
+      "outside見つかりません",
+      "old見つかりません",
     ]);
   });
 
@@ -139,7 +139,7 @@ describe("a devhub: link in Markdown", () => {
     drawn("[o](devhub:orchestrator)", null);
     expect(chips()).toEqual([]);
     expect(document.querySelector(".devhub-link.is-missing")).toHaveTextContent(
-      "oNot found",
+      "o見つかりません",
     );
   });
 
@@ -163,9 +163,11 @@ describe("a devhub: link in Markdown", () => {
     await act(async () => {
       await Promise.resolve();
     });
-    expect(chips().map((chip) => chip.textContent)).toEqual(["AgentAPI fix"]);
+    expect(chips().map((chip) => chip.textContent)).toEqual([
+      "エージェントAPI fix",
+    ]);
     expect(document.querySelector(".devhub-link.is-missing")).toHaveTextContent(
-      "bNot found",
+      "b見つかりません",
     );
   });
 

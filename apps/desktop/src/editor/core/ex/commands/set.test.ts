@@ -82,9 +82,9 @@ describe(":set forms", () => {
   it(":set lists what is not default; :set all lists all; :set all& resets", () => {
     const v = vim("|a");
     v.keys(":set<CR>");
-    expect(said(v)).toBe("--- Options ---");
+    expect(said(v)).toBe("--- オプション ---");
     v.keys(":set ic tw=3<CR>:set<CR>");
-    expect(said(v)).toBe("--- Options ---\n  ignorecase\n  textwidth=3");
+    expect(said(v)).toBe("--- オプション ---\n  ignorecase\n  textwidth=3");
     v.keys(":set all<CR>");
     expect(said(v)).toContain("\n  incsearch");
     expect(said(v)).toContain("  textwidth=3");
@@ -111,7 +111,7 @@ describe(":set errors", () => {
   it("E518 for an unknown option; the arguments before it applied", () => {
     const v = vim("|a");
     v.keys(":set ic nonsense tw=9<CR>");
-    expect(said(v)).toBe("E518: Unknown option: nonsense");
+    expect(said(v)).toBe("E518: 未知のオプションです: nonsense");
     expect(v.option("ignorecase")).toBe(true);
     expect(v.option("textwidth")).toBe(0);
   });
@@ -119,22 +119,22 @@ describe(":set errors", () => {
   it("E474 for a boolean given a value, no/inv of a non-boolean, and a refused value", () => {
     const v = vim("|a");
     v.keys(":set ic=1<CR>");
-    expect(said(v)).toBe("E474: Invalid argument: ic=1");
+    expect(said(v)).toBe("E474: 無効な引数です: ic=1");
     v.keys(":set notw<CR>");
-    expect(said(v)).toBe("E474: Invalid argument: notw");
+    expect(said(v)).toBe("E474: 無効な引数です: notw");
     v.keys(":set tw!<CR>");
-    expect(said(v)).toBe("E474: Invalid argument: tw!");
+    expect(said(v)).toBe("E474: 無効な引数です: tw!");
     v.keys(":set nf=foo<CR>");
-    expect(said(v)).toBe("E474: Invalid argument: nrformats=foo");
+    expect(said(v)).toBe("E474: 無効な引数です: nrformats=foo");
     expect(v.option("nrformats")).toBe("bin,hex");
   });
 
   it("E521 for a number that is none, E487 for one refused", () => {
     const v = vim("|a");
     v.keys(":set ts=x<CR>");
-    expect(said(v)).toBe("E521: Number required after =: ts=x");
+    expect(said(v)).toBe("E521: = の後には数字が必要です: ts=x");
     v.keys(":set ts=0<CR>");
-    expect(said(v)).toBe("E487: Argument must be positive");
+    expect(said(v)).toBe("E487: 引数は正の値でなければなりません");
     expect(v.option("tabstop")).toBe(4);
   });
 
@@ -191,9 +191,9 @@ describe("[editor.options] at startup (OptionStore.startup)", () => {
       shiftwidth: 0,
     });
     expect(refused).toEqual([
-      "E518: Unknown option: nonsense",
-      "E474: Invalid argument: wrapscan=yes (a boolean option)",
-      "E487: Argument must be positive",
+      "E518: 未知のオプションです: nonsense",
+      "E474: 無効な引数です: wrapscan=yes (boolean のオプション)",
+      "E487: 引数は正の値でなければなりません",
     ]);
     expect(v.option("ignorecase")).toBe(true);
     // A buffer option is what a buffer starts with.

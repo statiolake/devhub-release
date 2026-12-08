@@ -49,7 +49,7 @@ export type ShellWindowKind =
 
 export const WINDOW_TITLES: Readonly<Record<ShellWindowKind, string>> = {
 	shell: "DevHub",
-	settings: "DevHub Settings",
+	settings: "DevHub 設定",
 	taskManager: "DevHub Task Manager",
 	tokenManager: "DevHub Token Manager",
 	// Every one of these but `shell`, `settings`, `taskManager` and `tokenManager` is a view inside the shell

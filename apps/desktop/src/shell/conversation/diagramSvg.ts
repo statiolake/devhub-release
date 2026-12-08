@@ -150,7 +150,7 @@ export function prepareSvg(
   if (markup.length > max) {
     return {
       ok: false,
-      error: `The SVG is too large to draw (${Math.round(markup.length / 1024)} KB).`,
+      error: `SVG が大きすぎて描画できません（${Math.round(markup.length / 1024)} KB）。`,
     };
   }
   let document: Document;
@@ -162,14 +162,14 @@ export function prepareSvg(
   } catch (error) {
     return {
       ok: false,
-      error: `The SVG does not parse: ${error instanceof Error ? error.message : String(error)}`,
+      error: `SVG を解析できません: ${error instanceof Error ? error.message : String(error)}`,
     };
   }
   const failure = document.getElementsByTagName("parsererror")[0];
   if (failure !== undefined) {
     return {
       ok: false,
-      error: `The SVG does not parse: ${firstLine(failure.textContent ?? "") || "malformed XML"}`,
+      error: `SVG を解析できません: ${firstLine(failure.textContent ?? "") || "XML の形式が不正"}`,
     };
   }
   const root = document.documentElement;
@@ -178,8 +178,8 @@ export function prepareSvg(
       ok: false,
       error:
         root.localName === "svg"
-          ? 'The SVG has no xmlns="http://www.w3.org/2000/svg".'
-          : "The block is not one <svg>.",
+          ? 'SVG に xmlns="http://www.w3.org/2000/svg" がありません。'
+          : "ブロックが単一の <svg> ではありません。",
     };
   }
   for (const node of [...document.childNodes]) {
@@ -219,5 +219,5 @@ export function errorLine(error: unknown): string {
     lines.length > 1 && lines[0]!.endsWith(":")
       ? `${lines[0]} ${lines.at(-1)}`
       : (lines[0] ?? "");
-  return firstLine(said) || "Unknown error.";
+  return firstLine(said) || "不明なエラー。";
 }

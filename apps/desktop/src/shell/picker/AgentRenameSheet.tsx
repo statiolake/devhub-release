@@ -75,14 +75,14 @@ export function AgentRenameSheet({
       // Re-asking is remounting: the picker is set up once, and stops
       // listening the moment a row is taken.
       key={attempt}
-      title="Rename Agent"
-      question="The name is how this agent appears in the sidebar."
+      title="エージェント名を変更"
+      question={undefined}
       initialQuery={typed ?? agent.displayName}
       items={[]}
       pinned={[
         {
           id: RENAME_TO_TYPED,
-          label: "Rename it",
+          label: "名前を変更",
           // Nothing typed is nothing to rename it to, and a row that can only
           // fail should not be the row Return takes.
           needsQuery: true,
@@ -98,7 +98,7 @@ export function AgentRenameSheet({
         if (trimmed.length === 0) {
           // Whitespace passes `needsQuery`, which only knows the field is not
           // empty. A name made of spaces is not a name.
-          setFailure("A name cannot be only spaces.");
+          setFailure("空白だけの名前は使えません。");
           setTyped(choice.query);
           setAttempt((count) => count + 1);
           return;
@@ -112,7 +112,9 @@ export function AgentRenameSheet({
             onDismiss();
             return;
           }
-          setFailure("The agent could not be renamed. Try again.");
+          setFailure(
+            "エージェント名を変更できませんでした。もう一度お試しください。",
+          );
           setTyped(choice.query);
           setAttempt((count) => count + 1);
         });

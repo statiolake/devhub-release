@@ -630,14 +630,19 @@ describe("the permission fixture", () => {
 					reason: undefined,
 				},
 				choices: [
-					{ id: "allow", label: "Allow once", tone: "allow", takesText: false },
+					{
+						id: "allow",
+						label: "今回だけ許可",
+						tone: "allow",
+						takesText: false,
+					},
 					{
 						id: "suggestion:0",
 						label: "Always allow Bash(pwd)",
 						tone: "allow",
 						takesText: false,
 					},
-					{ id: "deny", label: "Deny", tone: "deny", takesText: true },
+					{ id: "deny", label: "拒否", tone: "deny", takesText: true },
 				],
 			},
 		]);
@@ -656,18 +661,19 @@ describe("the permission fixture", () => {
 
 	it("writes the user message the fixture recorded", () => {
 		const adapter = new ClaudeAdapter("boot-a");
-		expect(
-			adapter.encode({
-				kind: "send",
-				images: [],
-				text: "Run pwd with Bash",
-				origin: "person",
-			}),
-		).toEqual([
-			lines.find(
-				(each) => each.side === "sent" && each.line.includes('"type":"user"'),
-			)!.line,
-		]);
+		const [line] = adapter.encode({
+			kind: "send",
+			images: [],
+			text: "Run pwd with Bash",
+			origin: "person",
+		});
+		const recorded = lines.find(
+			(each) => each.side === "sent" && each.line.includes('"type":"user"'),
+		);
+		expect(JSON.parse(line!)).toEqual({
+			...JSON.parse(recorded!.line),
+			uuid: expect.any(String),
+		});
 	});
 
 	it("folds to the same transcript whether replayed or followed live", () => {
@@ -817,6 +823,7 @@ describe("user messages", () => {
 		});
 		expect(JSON.parse(line!)).toEqual({
 			type: "user",
+			uuid: expect.any(String),
 			message: { role: "user", content: "/review 12" },
 			parent_tool_use_id: null,
 			session_id: "",
@@ -870,6 +877,65 @@ describe("user messages", () => {
 		expect((entry(adapter, "user:u2") as UserEntry).origin).toBe("person");
 	});
 
+	it("warns about an unmatched replay without consuming a send with the same text", () => {
+		const adapter = new ClaudeAdapter("boot");
+		adapter.received(init());
+		const [line] = perform(adapter, {
+			kind: "send",
+			text: "hello",
+			images: [],
+			origin: "person",
+		});
+		const { uuid } = JSON.parse(line!);
+		const replay = (id: string) =>
+			json({ ...JSON.parse(echo("hello", id)), isReplay: true });
+
+		adapter.received(replay("unknown-uuid"));
+		expect(adapter.transcript.entries).toMatchObject([
+			{
+				kind: "notice",
+				level: "warning",
+				text: expect.stringContaining("could not match"),
+			},
+		]);
+		expect(adapter.transcript.sending).toMatchObject([{ id: "sent:1" }]);
+		adapter.received(replay(uuid));
+		expect(entry(adapter, `user:${uuid}`)).toMatchObject({
+			kind: "user",
+			origin: "person",
+			send: "sent:1",
+		});
+		expect(adapter.transcript.sending).toEqual([]);
+	});
+
+	it("pairs replayed prompts in order when the old input log has no UUIDs", () => {
+		const adapter = new ClaudeAdapter("boot");
+		adapter.received(init());
+		for (const [text, origin] of [
+			["/cost", "person"],
+			["  hello  ", "injection"],
+			["hello", "person"],
+		]) {
+			adapter.sent(
+				json({
+					type: "user",
+					message: { role: "user", content: text },
+					devhub_origin: origin,
+				}),
+			);
+		}
+		for (const uuid of ["u1", "u2"]) {
+			adapter.received(
+				json({ ...JSON.parse(echo("hello", uuid)), isReplay: true }),
+			);
+		}
+		expect(adapter.transcript.entries).toMatchObject([
+			{ kind: "user", origin: "injection", send: "sent:2", text: "  hello  " },
+			{ kind: "user", origin: "person", send: "sent:3", text: "hello" },
+		]);
+		expect(adapter.transcript.sending).toMatchObject([{ id: "sent:1" }]);
+	});
+
 	it("that DevHub did not send are not the person's: live, and the same in a replay", () => {
 		/** What DevHub wrote and what the CLI printed, in the order they happened. */
 		const play = (adapter: ClaudeAdapter) => {
@@ -897,7 +963,7 @@ describe("user messages", () => {
 		expect(play(new ClaudeAdapter("boot"))).toEqual(drawn);
 	});
 
-	it("read back from a session file are the person's: the file does not say who sent them", () => {
+	it("read back from a session file are the person's when no uuid of DevHub's says whom for", () => {
 		const adapter = new ClaudeAdapter("boot");
 		adapter.received(
 			json({
@@ -968,10 +1034,10 @@ describe("permission requests", () => {
 			reason: "rm is not in the allow list",
 		});
 		expect(request!.choices.map((each) => each.label)).toEqual([
-			"Allow once",
+			"今回だけ許可",
 			"Always allow Bash(rm -rf build)",
 			"Switch to acceptEdits",
-			"Deny",
+			"拒否",
 		]);
 	});
 
@@ -1148,9 +1214,7 @@ describe("permission requests", () => {
 					{ id: "Which features?", multiSelect: true },
 				],
 			},
-			choices: [
-				{ id: "deny", label: "Decline", tone: "deny", takesText: true },
-			],
+			choices: [{ id: "deny", label: "拒否", tone: "deny", takesText: true }],
 		});
 		const [line] = adapter.encode({
 			kind: "answer",
@@ -1463,7 +1527,7 @@ describe("settings", () => {
 		expect(adapter.transcript.entries.at(-1)).toMatchObject({
 			kind: "notice",
 			level: "error",
-			text: "set_model was refused: Unknown model nonsense",
+			text: "set_model は拒否されました: Unknown model nonsense",
 		});
 	});
 
@@ -1547,7 +1611,7 @@ describe("the end of a turn", () => {
 		expect(adapter.transcript.entries.at(-1)).toMatchObject({
 			kind: "notice",
 			level: "error",
-			text: "The API refused the request: rate_limit",
+			text: "API がリクエストを拒否しました: rate_limit",
 		});
 		expect(adapter.transcript.state).toEqual({
 			phase: "ready",
@@ -2108,8 +2172,13 @@ describe("an MCP server's elicitation", () => {
 				],
 			},
 			choices: [
-				{ id: "decline", label: "Decline", tone: "deny", takesText: false },
-				{ id: "cancel", label: "Cancel", tone: "neutral", takesText: false },
+				{ id: "decline", label: "拒否", tone: "deny", takesText: false },
+				{
+					id: "cancel",
+					label: "キャンセル",
+					tone: "neutral",
+					takesText: false,
+				},
 			],
 		});
 	});
@@ -4605,7 +4674,7 @@ describe("the turn a message starts, ended by the CLI's result", () => {
 		adapter.received(localResult("compact"));
 		expect(conversationStatus(adapter.transcript)).toBe("idle");
 		expect(outline(adapter)).toEqual([
-			"notice(error): Compacting the conversation failed: The summary was too long.",
+			"notice(error): 会話の Compact に失敗しました: The summary was too long.",
 			"command: /compact",
 			"turn-end completed",
 		]);
@@ -6226,7 +6295,7 @@ describe("a teammate", () => {
 			drawn.map((each) => [each.kind, "text" in each ? each.text : ""]),
 		).toEqual([
 			["user", "go"],
-			["notice", "From researcher: Found the cause in parser.ts."],
+			["notice", "researcher から: Found the cause in parser.ts."],
 		]);
 	});
 
@@ -6665,7 +6734,7 @@ describe("what works in the background", () => {
 		expect(adapter.transcript.entries.at(-1)).toMatchObject({
 			kind: "notice",
 			level: "error",
-			text: "stop_task was refused: No task found with ID: b1",
+			text: "stop_task は拒否されました: No task found with ID: b1",
 		});
 		expect(adapter.transcript.backgroundTasks.map((task) => task.id)).toEqual([
 			"b1",
@@ -6896,7 +6965,7 @@ describe("moving what the turn waits on to the background", () => {
 		expect(adapter.transcript.entries.at(-1)).toMatchObject({
 			kind: "notice",
 			level: "info",
-			text: "Nothing was moved to the background: the call had already returned.",
+			text: "バックグラウンドに移したものはありません: 呼び出しはすでに戻っていました。",
 		});
 	});
 
@@ -6916,7 +6985,7 @@ describe("moving what the turn waits on to the background", () => {
 		expect(adapter.transcript.entries.at(-1)).toMatchObject({
 			kind: "notice",
 			level: "error",
-			text: "background_tasks was refused: Background tasks are disabled in this session.",
+			text: "background_tasks は拒否されました: Background tasks are disabled in this session.",
 		});
 	});
 
@@ -7006,7 +7075,7 @@ describe("a Workflow call", () => {
 		);
 		const run = (entry(adapter, WORKFLOW) as ToolEntry).workflow!;
 		expect(run.agents).toMatchObject([
-			{ index: 3, label: "Agent 3", state: "failed", error: "boom" },
+			{ index: 3, label: "エージェント 3", state: "failed", error: "boom" },
 		]);
 		expect(skippedLines(adapter)).toEqual([]);
 	});
@@ -8065,5 +8134,54 @@ describe("a Workflow run with many background subagents", () => {
 					each.kind === "notice" && each.text.includes("workflow_status"),
 			),
 		).toHaveLength(1);
+	});
+});
+
+// statiolake/project-items#169: whom DevHub wrote a message for survives a
+// resume, by the uuid it gave the message, which the session file keeps.
+describe("a resumed session's messages of DevHub's", () => {
+	it("say whom DevHub wrote them for, by the uuid the session file keeps; any other is the person's", () => {
+		const writer = new ClaudeAdapter("boot");
+		writer.received(init());
+		const [line] = perform(writer, {
+			kind: "send",
+			text: "[リーダー] 要約",
+			images: [],
+			origin: "fork-summary",
+		});
+		const uuid = (JSON.parse(line!) as { uuid: string }).uuid;
+		expect(uuid).toMatch(
+			/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
+		);
+		// The session file, as the CLI keeps it: the uuid, not DevHub's key.
+		const file = [
+			{
+				type: "user",
+				uuid,
+				parentUuid: null,
+				message: { role: "user", content: "[リーダー] 要約" },
+			},
+			{
+				type: "user",
+				uuid: "0f6d2c1e-1111-4222-8333-444455556666",
+				parentUuid: uuid,
+				message: { role: "user", content: "今日の優先度は？" },
+			},
+		]
+			.map((record) =>
+				JSON.stringify({ isSidechain: false, sessionId: "s1", ...record }),
+			)
+			.join("\n");
+		const resumed = new ClaudeAdapter("boot");
+		for (const history of claudeHistoryLines("s1", file))
+			resumed.received(history);
+		expect(
+			resumed.transcript.entries.flatMap((each) =>
+				each.kind === "user" ? [[each.text, each.origin]] : [],
+			),
+		).toEqual([
+			["[リーダー] 要約", "fork-summary"],
+			["今日の優先度は？", "person"],
+		]);
 	});
 });

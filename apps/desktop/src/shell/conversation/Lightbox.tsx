@@ -111,8 +111,8 @@ export function Lightbox({
         <button
           type="button"
           className="conversation-copy conversation-lightbox-close"
-          aria-label="Close"
-          title="Close"
+          aria-label="閉じる"
+          title="閉じる"
           onClick={onClose}
         >
           <CloseIcon />
@@ -174,7 +174,7 @@ export function LightboxPicture({
             });
         }}
         draggable={false}
-        title={actual ? "Fit to window" : "Actual size"}
+        title={actual ? "ウインドウに合わせる" : "実際のサイズ"}
         onClick={() => setActual((shown) => !shown)}
       />
     </div>

@@ -83,7 +83,7 @@ function asking(command: string) {
 
 function card(): HTMLElement {
   return screen.getByRole("group", {
-    name: "The Agent is waiting for an answer",
+    name: "エージェントが回答を待っている",
   });
 }
 

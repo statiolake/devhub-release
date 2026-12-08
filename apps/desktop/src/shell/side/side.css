@@ -104,6 +104,22 @@ body {
   box-shadow: inset 0 0 0 1.5px var(--focus-ring);
 }
 
+.side-tab-close {
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  margin-right: -3px;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-control);
+  color: var(--secondary);
+}
+
+.side-tab-close:hover {
+  background: var(--wash-strong);
+  color: var(--primary);
+}
+
 .side-tab-dot {
   width: 6px;
   height: 6px;

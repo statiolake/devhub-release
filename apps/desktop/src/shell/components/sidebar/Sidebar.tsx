@@ -9,7 +9,6 @@ import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
   type ReactElement,
-  type ReactNode,
 } from "react";
 import {
   type AgentProfile,
@@ -54,15 +53,9 @@ import {
   groupByLane,
   orchestratorItems,
   type LaneGroup,
-  type LaneId,
-  type LaneSpec,
   type OrchestratorItem,
 } from "./orchestratorLanes";
-import {
-  useOrchestratorFolds,
-  useSettledArrangement,
-  type OrchestratorFolds,
-} from "./orchestratorGroup";
+import { useSettledArrangement } from "./orchestratorGroup";
 import { useGlide } from "../../glide";
 import { useSharedStructure } from "../../model/sharedStructure";
 import { StatusMark, unreadShows } from "./StatusMark";
@@ -92,6 +85,13 @@ import {
   type RowIdentity,
   workspaceRowFacts,
 } from "./rowDescription";
+
+/** An orchestrator mode as its control says it (`OrchestratorDelivery`'s `MODES`). */
+const MODE_WORDS: Readonly<Record<"full" | "saving" | "off", string>> = {
+  full: "Full",
+  saving: "Saving",
+  off: "Off",
+};
 
 export interface SidebarProps {
   readonly snapshot: AppSnapshot;
@@ -230,7 +230,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
    * rows, not a copy: either selects it, and both show it selected.
    */
   readonly side?: "orchestrator" | "own" | undefined;
-  /** `aria-level`: 1 at the top, 3 under one of the Orchestrator's lanes. */
+  /** `aria-level`: 1 at the top, 2 under the Orchestrator row. */
   readonly level?: number;
   /**
    * Under the Orchestrator row, in a lane: where it stands is the lanes'
@@ -329,7 +329,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
   const facts = [
     ...workspaceRowFacts(workspace, repository),
     ...(resumable === undefined ? [] : resumable.facts),
-    ...(tidy === undefined ? [] : [{ text: `Needs tidying: ${tidy}` }]),
+    ...(tidy === undefined ? [] : [{ text: `整理が必要: ${tidy}` }]),
   ];
   const issue = repository?.issue;
   const description = describe(facts);
@@ -432,13 +432,13 @@ const WorkspaceRow = memo(function WorkspaceRow({
               <span className="row-label">{workspace.label}</span>
               {tidy === undefined ? null : (
                 <span className="row-tidy" data-tidy={tidy}>
-                  Needs tidying
+                  整理が必要
                 </span>
               )}
               {repository?.branch === undefined || issue ? null : (
                 <span className="row-branch">
                   {repository.branch}
-                  {repository.unborn ? " · empty" : ""}
+                  {repository.unborn ? " · 空" : ""}
                 </span>
               )}
             </span>
@@ -490,7 +490,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
               <StatusMark
                 status={terminals.status}
                 unread={terminals.unread}
-                subject="Terminal"
+                subject="ターミナル"
               />
             </span>
           )}
@@ -517,7 +517,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
               // Why it is off, or that the profiles behind it need
               // attention, is in its name and nowhere on hover: the button
               // has no tooltip of its own (no small control in a row does).
-              aria-label={`Create agent in ${workspace.label}${createAgentCaveat(agentProfilesAvailability, agentProfiles.length)}`}
+              aria-label={`${workspace.label} にエージェントを作成${createAgentCaveat(agentProfilesAvailability, agentProfiles.length)}`}
               disabled={
                 agentProfilesAvailability === "unavailable" ||
                 agentProfiles.length === 0
@@ -542,8 +542,8 @@ const WorkspaceRow = memo(function WorkspaceRow({
               type="button"
               aria-label={
                 deletesWorktree
-                  ? `Close the worktree ${workspace.label}`
-                  : `Close ${workspace.label}`
+                  ? `ワークツリー ${workspace.label} を閉じる`
+                  : `${workspace.label} を閉じる`
               }
               // No hover of its own. That the last close stopped, or that
               // this one removes a worktree and asks first, is a line in the
@@ -617,7 +617,7 @@ function AgentTree({
     <ul
       className="agent-tree"
       role="group"
-      aria-label={`${workspace.label} agents`}
+      aria-label={`${workspace.label} のエージェント`}
     >
       {agents.map((agent) => (
         <AgentRowItem
@@ -818,7 +818,7 @@ const AgentRowItem = memo(function AgentRowItem({
             data-tree-item-id={`agent:${agent.id}`}
             tabIndex={agentSelected ? 0 : -1}
             aria-current={agentSelected ? "page" : undefined}
-            aria-label={`${agentDescription}${model === undefined ? "" : `, model ${model}`}`}
+            aria-label={`${agentDescription}${model === undefined ? "" : `、モデル ${model}`}`}
             disabled={agent.controlState.kind === "stopping"}
             // Option-click opens the Agent beside its workbench; a
             // plain click gives it the whole content area. The same
@@ -850,8 +850,8 @@ const AgentRowItem = memo(function AgentRowItem({
                     className="row-model billing-tag"
                     title={
                       agent.billingVia === "profile"
-                        ? "On API billing: its profile hands the CLI an API key"
-                        : "On API billing: Claude's subscription is at its usage limit"
+                        ? "API 課金: プロファイルが CLI に API キーを渡している"
+                        : "API 課金: Claude のサブスクリプションが使用上限に達している"
                     }
                   >
                     API
@@ -860,7 +860,7 @@ const AgentRowItem = memo(function AgentRowItem({
                 {agent.account === undefined ? null : (
                   <span
                     className="row-model billing-tag"
-                    title={`On the Claude account “${agent.account}”: the account it started on ran out`}
+                    title={`Claude アカウント「${agent.account}」で実行中: 起動時のアカウントが上限に達した`}
                   >
                     {agent.account}
                   </span>
@@ -875,9 +875,9 @@ const AgentRowItem = memo(function AgentRowItem({
                 {agent.asleep === true ? (
                   <span
                     className="row-model asleep-tag"
-                    title="Asleep: its idle CLI is stopped; the next message starts it again"
+                    title="スリープ中: 待機中の CLI を停止中。次のメッセージで再起動"
                   >
-                    Asleep
+                    スリープ中
                   </span>
                 ) : null}
               </span>
@@ -890,7 +890,7 @@ const AgentRowItem = memo(function AgentRowItem({
             <button
               className="row-action-button agent-row-action"
               type="button"
-              aria-label={`Stop ${agent.displayName}`}
+              aria-label={`「${agent.displayName}」を停止`}
               onClick={() =>
                 dispatch(
                   stopFailed
@@ -958,13 +958,13 @@ function createAgentCaveat(
 ): string {
   const reason =
     availability === "degraded"
-      ? "agent profiles need attention"
+      ? "エージェントプロファイルに要対応の問題あり"
       : enabledProfiles === 0
-        ? "no enabled agent profiles"
+        ? "有効なエージェントプロファイルなし"
         : undefined;
   if (availability === "unavailable" || enabledProfiles === 0)
-    return reason === undefined ? ", unavailable" : `, unavailable: ${reason}`;
-  return reason === undefined ? "" : `, ${reason}`;
+    return reason === undefined ? "、使用不可" : `、使用不可: ${reason}`;
+  return reason === undefined ? "" : `、${reason}`;
 }
 
 /**
@@ -1065,7 +1065,7 @@ function WorkspaceMarks({
         <span
           className="mac-spinner row-issue-spinner"
           role="status"
-          aria-label={`Reading Issue #${String(repository.pending.number)}`}
+          aria-label={`Issue #${String(repository.pending.number)} を読み込み中`}
         />
       ) : null}
       {/* The row cannot say what it is working on, and this is why. It is a
@@ -1168,7 +1168,7 @@ function SidebarResizeHandle({
     <div
       className={`sidebar-resize-handle${dragging ? " is-dragging" : ""}`}
       role="separator"
-      aria-label="Resize sidebar"
+      aria-label="サイドバーのサイズを変更"
       aria-orientation="vertical"
       aria-valuemin={200}
       aria-valuemax={400}
@@ -1211,10 +1211,11 @@ function SidebarResizeHandle({
  * and its right-click shows the folder's editor (the Workspace selected, the
  * row still the one highlighted).
  *
- * Under it is the orchestrator's work, by lane (`orchestratorLanes.ts`): its
- * helpers and the Workspaces it opened, under the board's lane headings. With
- * nothing there it is one row, as it always was: no disclosure, no count.
- * Folded, it is one row again, with how many items it holds beside the badge.
+ * Under it is the orchestrator's work (`orchestratorLanes.ts`): its helpers
+ * and the Workspaces it opened, one column in the board's lane order, with no
+ * headings: a row's mark and motion say its status. With
+ * nothing there it is one row, as it always was. It does not fold: what the
+ * orchestrator is doing is always in view.
  */
 function OrchestratorRow({
   snapshot,
@@ -1224,9 +1225,6 @@ function OrchestratorRow({
   agentProfilesAvailability,
   onCreateAgent,
   groups,
-  folds,
-  onFoldGroup,
-  onFoldLane,
   pointerHandlers,
   renderItem,
 }: {
@@ -1239,9 +1237,6 @@ function OrchestratorRow({
   readonly onCreateAgent: (workspaceId: string) => void;
   /** The lanes with something in them, as drawn (`useSettledArrangement`). */
   readonly groups: readonly LaneGroup<OrchestratorItem>[];
-  readonly folds: OrchestratorFolds;
-  readonly onFoldGroup: (folded: boolean) => void;
-  readonly onFoldLane: (lane: LaneId, folded: boolean) => void;
   readonly pointerHandlers: ReturnType<
     typeof useSettledArrangement
   >["pointerHandlers"];
@@ -1271,29 +1266,28 @@ function OrchestratorRow({
     0,
   );
   const total = groups.reduce((sum, group) => sum + group.items.length, 0);
-  // The rail draws the group as well, row for row: the same lanes, folded
-  // the same way, each heading a quiet mark and each item its mark, so that
-  // every row stands at the same height in the rail as in the Sidebar it
-  // grows into. A row the pointer was going for stays under it as it grows.
+  // The rail draws the group as well, row for row, each item its mark, so
+  // that every row stands at the same height in the rail as in the Sidebar
+  // it grows into. A row the pointer was going for stays under it as it
+  // grows.
   const hasGroup = total > 0;
-  const open = hasGroup && !folds.group;
   const facts = [
     "Orchestrator",
     agent === undefined
-      ? "no orchestrator running"
+      ? "Orchestrator は停止中"
       : `${agent.displayName}, ${agent.status}`,
-    `${String(waiting)} waiting for your answer`,
+    `回答待ち ${String(waiting)} 件`,
     ...(board.inProgress.length > 0
       ? [
-          `${String(board.inProgress.length)} in progress${queuedWords(board.inProgress)}`,
+          `進行中 ${String(board.inProgress.length)} 件${queuedWords(board.inProgress)}`,
         ]
       : []),
     // The mode, always: off at every launch, so its absence would hide it.
-    `mode: ${board.mode ?? "off"}${board.autoSaving === undefined ? "" : " (by itself: usage over the saving threshold)"}`,
-    ...(total > 0 ? [`${String(total)} under it`] : []),
+    `モード: ${MODE_WORDS[board.mode ?? "off"]}${board.autoSaving === undefined ? "" : "（自動: 使用量が Saving のしきい値を超過）"}`,
+    ...(total > 0 ? [`配下 ${String(total)} 件`] : []),
     // Every delivery is a fork of the leader, on its own model; the gate
     // checker and members on their purposes' profiles.
-    "leader: every delivery a fork, on [orchestrator] model",
+    "リーダー: 配信ごとにフォークし、[orchestrator] のモデルで実行",
     ...(board.purposes === undefined || board.purposes.length === 0
       ? []
       : [...board.purposes.map((one) => `${one.purpose}: ${one.profile}`)]),
@@ -1304,9 +1298,9 @@ function OrchestratorRow({
       role="treeitem"
       aria-level={1}
       aria-selected={selected}
-      aria-expanded={hasGroup ? open : undefined}
+      aria-expanded={hasGroup ? true : undefined}
       data-orchestrator="true"
-      data-open={open ? "true" : undefined}
+      data-open={hasGroup ? "true" : undefined}
       {...(hasGroup ? pointerHandlers : {})}
     >
       <div
@@ -1347,33 +1341,7 @@ function OrchestratorRow({
         }
       >
         <div className="row-head">
-          {collapsed ? null : hasGroup ? (
-            // The mark, and the disclosure in its place under the pointer or
-            // the keyboard: a column, not a new one. Not a stop of its own —
-            // the row's → and ← fold it — so it takes no tab.
-            <button
-              className="row-glyph orchestrator-disclosure"
-              type="button"
-              tabIndex={-1}
-              aria-label={
-                open
-                  ? "Fold the orchestrator's work"
-                  : "Show the orchestrator's work"
-              }
-              aria-expanded={open}
-              onClick={() => {
-                onFoldGroup(open);
-              }}
-            >
-              <Glyph
-                name="orchestrator"
-                className="orchestrator-disclosure-mark"
-              />
-              <Chevron />
-            </button>
-          ) : (
-            <WorkspaceGlyph glyphName="orchestrator" />
-          )}
+          {collapsed ? null : <WorkspaceGlyph glyphName="orchestrator" />}
           <button
             className="sidebar-context-button"
             type="button"
@@ -1403,13 +1371,6 @@ function OrchestratorRow({
                   <StatusMark status={agent.status} unread={agent.unread} />
                 </span>
               )}
-              {/* Folded, the row still says what it holds: the total, quiet,
-                  and the badge, which is a request to you and never folds. */}
-              {hasGroup && !open ? (
-                <span className="orchestrator-total" aria-hidden="true">
-                  {total}
-                </span>
-              ) : null}
               {waiting > 0 ? (
                 <span className="orchestrator-badge" aria-hidden="true">
                   {waiting}
@@ -1426,7 +1387,7 @@ function OrchestratorRow({
             <button
               className="row-action-button"
               type="button"
-              aria-label={`Create agent in Orchestrator${createAgentCaveat(agentProfilesAvailability, agentProfiles.length)}`}
+              aria-label={`Orchestrator にエージェントを作成${createAgentCaveat(agentProfilesAvailability, agentProfiles.length)}`}
               disabled={
                 agentProfilesAvailability === "unavailable" ||
                 agentProfiles.length === 0
@@ -1438,112 +1399,17 @@ function OrchestratorRow({
           ) : null}
         </div>
       </div>
-      {open ? (
+      {hasGroup ? (
         <ul
           className="orchestrator-lanes"
           role="group"
-          aria-label="The orchestrator's work"
+          aria-label="Orchestrator の作業"
         >
-          {groups.map((group) => (
-            <LaneHeading
-              key={group.lane.id}
-              lane={group.lane}
-              count={group.items.length}
-              folded={folds.lanes[group.lane.id]}
-              onFold={(folded) => {
-                onFoldLane(group.lane.id, folded);
-              }}
-            >
-              {group.items.map(renderItem)}
-            </LaneHeading>
-          ))}
+          {/* One column, no headings: a row's icon and motion say its
+              status. The items stay in the order the board gave them. */}
+          {groups.flatMap((group) => group.items).map(renderItem)}
         </ul>
       ) : null}
-    </li>
-  );
-}
-
-/** The disclosure's chevron: right when folded, down when open (CSS). */
-function Chevron() {
-  return (
-    <svg className="sidebar-chevron" viewBox="0 0 10 10" aria-hidden="true">
-      <path d="M3.5 2 L6.5 5 L3.5 8" />
-    </svg>
-  );
-}
-
-/**
- * One lane under the Orchestrator row: the board's word for it, its colour as
- * a dot (要対応, the one that is not a board lane, wears the needs-action
- * mark instead), and how many items are in it. A tree item of its own, so the
- * arrows walk it and fold it; a click folds it too. Only drawn with something
- * in it.
- */
-function LaneHeading({
-  lane,
-  count,
-  folded,
-  onFold,
-  children,
-}: {
-  readonly lane: LaneSpec;
-  readonly count: number;
-  readonly folded: boolean;
-  readonly onFold: (folded: boolean) => void;
-  readonly children: ReactNode;
-}) {
-  return (
-    <li
-      className="sidebar-tree-item orchestrator-lane-item"
-      role="treeitem"
-      aria-level={2}
-      aria-selected={false}
-      aria-expanded={!folded}
-      data-lane={lane.id}
-    >
-      <div
-        className="sidebar-row lane-row"
-        data-lane={lane.id}
-        data-tooltip-lines={JSON.stringify(
-          tooltipLines([
-            { text: `${lane.title} · ${String(count)}` },
-            { text: lane.hint },
-          ]),
-        )}
-      >
-        <div className="row-head">
-          <span className="row-glyph lane-chevron" aria-hidden="true">
-            <Chevron />
-          </span>
-          <button
-            className="sidebar-context-button"
-            type="button"
-            data-tree-item-id={`lane:${lane.id}`}
-            tabIndex={-1}
-            aria-label={`${lane.title}, ${String(count)}`}
-            onClick={() => {
-              onFold(!folded);
-            }}
-          >
-            <span className="lane-mark" aria-hidden="true" />
-            <span className="row-text">
-              <span className="row-label">{lane.title}</span>
-            </span>
-          </button>
-          <span className="lane-count" aria-hidden="true">
-            {count}
-          </span>
-        </div>
-      </div>
-      {folded ? null : (
-        <ul
-          className="orchestrator-lane-items"
-          role="group"
-          aria-label={lane.title}
-        >
-          {children}
-        </ul>
-      )}
     </li>
   );
 }
@@ -1553,7 +1419,7 @@ function LaneHeading({
  * its Agents under it, as anywhere else in the Sidebar — whatever number of
  * Agents it holds. It used to be drawn as its one Agent's row when it held
  * one; then the Workspace itself had no row, and selecting its terminal
- * selected nothing the Sidebar showed. It does not fold: its lane does.
+ * selected nothing the Sidebar showed. It does not fold.
  */
 const ManagedWorkspaceItem = memo(function ManagedWorkspaceItem({
   workspace,
@@ -1606,7 +1472,7 @@ const ManagedWorkspaceItem = memo(function ManagedWorkspaceItem({
       onAgentMenu={onAgentMenu}
       onWorkspaceMenu={onWorkspaceMenu}
       reorder={reorder}
-      level={3}
+      level={2}
       underOrchestrator
       side="orchestrator"
     />
@@ -1701,16 +1567,12 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
     });
     return groupByLane(drawnItems, (item) => item.lane);
   }, [items, settled.drawn]);
-  const { folds, setGroupFolded, setLaneFolded } = useOrchestratorFolds();
   // What the group looks like, as one string: a change of it is the one
   // cause the tree's rows glide for (`useGlide`'s `cause`).
   const groupShape = [
-    folds.group ? "folded" : "open",
     ...groups.map(
       (group) =>
-        `${group.lane.id}${folds.lanes[group.lane.id] ? "-" : "+"}:${group.items
-          .map((item) => item.key)
-          .join(",")}`,
+        `${group.lane.id}:${group.items.map((item) => item.key).join(",")}`,
     ),
   ].join("|");
   // Rows that have finished closing, still on screen for as long as it takes
@@ -1822,15 +1684,15 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
     }
     const active = document.activeElement;
     // The keyboard was on a row that is not there any more. Either it went
-    // (a close, a fold): the tab stop's row takes it. Or it moved — a lane
+    // (a close): the tab stop's row takes it. Or it moved — a lane
     // change draws the row anew under another heading — and it is still
     // here by its id: the keyboard goes with it.
     const lost =
       Boolean(previousId) &&
       treeHadFocus.current &&
       (active === document.body || active === tree || active === null);
-    // Only when the keyboard was in the tree: a row folded or closed while
-    // the person is elsewhere (the mouse on a disclosure, the page blurred)
+    // Only when the keyboard was in the tree: a row closed while
+    // the person is elsewhere (the page blurred)
     // takes nothing anywhere.
     const activeWasRemoved =
       Boolean(previousId) &&
@@ -1998,51 +1860,6 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
   const paneRef = useRef<HTMLElement>(null);
   const overlay = useSidebarOverlay(collapsed, paneRef, reorder.active);
 
-  /**
-   * Folding the group or a lane. A row the keyboard is on that the fold takes
-   * away hands the keyboard to the row that folded, so it is never lost.
-   */
-  const keepFocusOn = (holder: string) => {
-    const tree = workspaceTreeRef.current;
-    const active = document.activeElement;
-    if (!tree || !(active instanceof HTMLElement)) return;
-    const row = tree.querySelector<HTMLButtonElement>(
-      `[data-tree-item-id="${holder}"]`,
-    );
-    const branch = row?.closest<HTMLElement>("[role=treeitem]");
-    if (row && branch?.contains(active) && active !== row) {
-      treeFocusId.current = holder;
-      setTreeTabStop(tree, row);
-      row.focus();
-    }
-  };
-  const foldGroup = (folded: boolean) => {
-    if (folded) keepFocusOn("orchestrator");
-    setGroupFolded(folded);
-  };
-  const foldLane = (lane: LaneId, folded: boolean) => {
-    if (folded) keepFocusOn(`lane:${lane}`);
-    setLaneFolded(lane, folded);
-  };
-  /** What `item` folds, if it folds: the Orchestrator row's group, a lane. */
-  const foldTarget = (
-    item: HTMLElement,
-  ):
-    | { readonly folded: boolean; readonly set: (folded: boolean) => void }
-    | undefined => {
-    if (item.getAttribute("aria-expanded") === null) return undefined;
-    if (item.dataset["orchestrator"] === "true")
-      return { folded: folds.group, set: foldGroup };
-    const lane = item.dataset["lane"] as LaneId | undefined;
-    if (lane === undefined) return undefined;
-    return {
-      folded: folds.lanes[lane],
-      set: (folded) => {
-        foldLane(lane, folded);
-      },
-    };
-  };
-
   const drawnCollapsed = collapsed && overlay.phase === "closed";
   const drawn = useMemo(
     () =>
@@ -2056,7 +1873,7 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
   );
 
   // Rows that change place because the Orchestrator's group did — a lane
-  // change, an item arriving, a fold — glide there (240 ms, the standard
+  // change, an item arriving — glide there (240 ms, the standard
   // curve), and what arrives rises in (`glide.ts`, docs/motion.md). Every commit is measured, but only a change
   // of the group's shape moves anything: the rail folding, a row renamed or
   // a Workspace opened below are drawn where they land, as before.
@@ -2064,7 +1881,7 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
     workspaceTreeRef,
     ".sidebar-row",
     sidebarRowKey,
-    [snapshot, groups, folds, drawnCollapsed],
+    [snapshot, groups, drawnCollapsed],
     // A row that changes lane passes over the rows between: it dips while
     // it does. Its neighbours, moved a row or two, only glide.
     { cause: boardRead ? groupShape : "", dimBeyond: 64 },
@@ -2074,7 +1891,7 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
     <aside
       ref={paneRef}
       className="sidebar"
-      aria-label="Workspace navigation"
+      aria-label="ワークスペースのナビゲーション"
       // Collapsed is drawn and never rendered differently: the same rows in the
       // same order, with the words taken off. So the tree the arrows walk, the
       // labels a screen reader reads and the roving tab stop are one set of
@@ -2092,13 +1909,10 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
       // card goes, the way a browser's tab bar folds away after a tab is
       // picked.
       onClickCapture={(event) => {
-        // A lane's heading folds its lane and goes nowhere: the card stays.
         const item = (event.target as Element).closest<HTMLElement>(
           "[data-tree-item-id]",
         );
-        if (item !== null && !item.dataset["treeItemId"]?.startsWith("lane:")) {
-          overlay.dismiss();
-        }
+        if (item !== null) overlay.dismiss();
       }}
       // A row is in the air, so the rows it may not land among are dimmed:
       // the lit part of the list is the range. See `styles/reorder.css`.
@@ -2125,7 +1939,7 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
           ref={workspaceTreeRef}
           className="workspace-tree"
           role="tree"
-          aria-label="Open workspaces"
+          aria-label="開いているワークスペース"
           onFocusCapture={(event) => {
             const button = (
               event.target as HTMLElement
@@ -2208,19 +2022,11 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
             }
             const item = activeItem.closest<HTMLElement>("[role=treeitem]");
             if (!item) return;
-            // The tree's horizontal keys, as WAI-ARIA's tree has them. A
-            // Workspace is always open, so on one → and ← only walk between
-            // it and its Agents. What folds — the Orchestrator row's group
-            // and each of its lanes — → opens, and → again enters its first
-            // child; ← folds an open one, and on anything else goes to the
-            // parent.
-            const folding = foldTarget(item);
+            // The tree's horizontal keys, as WAI-ARIA's tree has them. Every
+            // row with children is always open — a Workspace, and the
+            // Orchestrator row's group — so → and ← only walk: → enters the
+            // first child, ← goes to the parent.
             if (event.key === "ArrowRight") {
-              if (folding !== undefined && folding.folded) {
-                event.preventDefault();
-                folding.set(false);
-                return;
-              }
               const child = item.querySelector<HTMLButtonElement>(
                 ":scope > [role=group] [data-tree-item-id]:not([disabled])",
               );
@@ -2230,11 +2036,6 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
               return;
             }
             if (event.key === "ArrowLeft") {
-              if (folding !== undefined && !folding.folded) {
-                event.preventDefault();
-                folding.set(true);
-                return;
-              }
               const parent =
                 item.parentElement?.closest<HTMLElement>("[role=treeitem]");
               if (!parent) return;
@@ -2257,9 +2058,6 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
             agentProfilesAvailability={agentProfiles.availability}
             onCreateAgent={openAgentPicker}
             groups={groups}
-            folds={folds}
-            onFoldGroup={foldGroup}
-            onFoldLane={foldLane}
             pointerHandlers={settled.pointerHandlers}
             renderItem={(item) =>
               item.kind === "helper" ? (
@@ -2276,7 +2074,7 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
                   closing={item.workspace.close.kind === "running"}
                   onAgentMenu={openAgentMenu}
                   reorder={reorder}
-                  level={3}
+                  level={2}
                   underOrchestrator
                   draggable={false}
                 />
@@ -2329,7 +2127,7 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
                 leaves the heading and its buttons where they always were. */}
           <li role="none">
             <div className="sidebar-section-heading">
-              <h2>Workspaces</h2>
+              <h2>ワークスペース</h2>
               {/* The two ways to start work, kept together at the trailing edge:
                   open a workspace you have, or take an Issue and let DevHub make
                   one. */}
@@ -2337,7 +2135,7 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
                 <button
                   className="section-action-button"
                   type="button"
-                  aria-label="Assign issue"
+                  aria-label="Issue をアサイン"
                   onClick={openIssueAssignment}
                 >
                   {/* An act, not a state: DevHub's own mark, the same one the
@@ -2350,7 +2148,7 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
                   ref={pickerTriggerRef}
                   className="section-action-button"
                   type="button"
-                  aria-label="Open workspace picker"
+                  aria-label="ワークスペースピッカーを開く"
                   onClick={openPicker}
                 >
                   <Glyph name="plus" />
@@ -2397,7 +2195,9 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
             )
           ) : (
             <li role="none">
-              <p className="sidebar-empty">No workspaces open</p>
+              <p className="sidebar-empty">
+                開いているワークスペースはありません
+              </p>
             </li>
           )}
         </ul>
@@ -2432,7 +2232,7 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
  */
 function queuedWords(tasks: readonly { readonly queued?: true }[]): string {
   const queued = tasks.filter((one) => one.queued === true).length;
-  return queued === 0 ? "" : ` (${String(queued)} queued)`;
+  return queued === 0 ? "" : `（${String(queued)} 件キュー待ち）`;
 }
 
 /**
@@ -2456,7 +2256,7 @@ function resumableWorkAt(
         ...(last.resumable
           ? [
               {
-                text: `Resumable: ${last.name} (devhub --tell agent resume %${String(task.id)})`,
+                text: `再開可能: ${last.name} (devhub --tell agent resume %${String(task.id)})`,
               },
             ]
           : []),

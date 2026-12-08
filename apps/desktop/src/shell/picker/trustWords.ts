@@ -21,11 +21,11 @@ export function machineLabel(machine: string, hostname?: string): string {
 
 /** Why a folder is asked about on its own, in a sentence. */
 export const FOLDER_REASON: Readonly<Record<TrustFolderReason, string>> = {
-  "not-a-repository": "Not in a git repository, so only this folder.",
+  "not-a-repository": "git リポジトリ内ではないため、このフォルダのみ。",
   untracked:
-    "Inside a repository whose commits do not have it, so only this folder, not the repository.",
+    "コミットに含まれていないリポジトリ内のため、リポジトリではなくこのフォルダのみ。",
   "git-unavailable":
-    "DevHub cannot run git on this machine to tell its repository, so only this folder.",
+    "このマシンで git を実行してリポジトリを判別できないため、このフォルダのみ。",
 };
 
 export function unitPath(unit: TrustUnitWire): string {
@@ -36,11 +36,11 @@ export function unitPath(unit: TrustUnitWire): string {
 export function unitKind(unit: TrustUnitWire): string {
   switch (unit.kind) {
     case "repository":
-      return "Repository";
+      return "リポジトリ";
     case "folder":
-      return "Folder";
+      return "フォルダ";
     case "parent":
-      return "Everything under";
+      return "フォルダ以下すべて";
   }
 }
 
@@ -67,7 +67,7 @@ export function identityTarget(identity: McpIdentityWire): string {
 function fileFact(label: string, file: McpFileWire): readonly [string, string] {
   return file.kind === "hashed"
     ? [label, `${file.path} (${shortHash(file.sha256)})`]
-    : [label, `${file.path}, not hashed: ${file.reason}`];
+    : [label, `${file.path}、ハッシュ未計算: ${file.reason}`];
 }
 
 /** One label and value per fact of a server's identity, for a list of them. */
@@ -76,35 +76,36 @@ export function identityFacts(
 ): readonly (readonly [string, string])[] {
   const facts: (readonly [string, string])[] = [];
   if (identity.transport === "http") {
-    facts.push(["Connects to", identity.url ?? ""]);
+    facts.push(["接続先", identity.url ?? ""]);
     if ((identity.headers ?? []).length > 0)
       facts.push([
-        "Headers",
-        `${(identity.headers ?? []).map((header) => header.name).join(", ")} (values hidden)`,
+        "ヘッダー",
+        `${(identity.headers ?? []).map((header) => header.name).join(", ")}（値は非表示）`,
       ]);
     return facts;
   }
-  facts.push(["Runs", identityTarget(identity)]);
+  facts.push(["実行", identityTarget(identity)]);
   const pkg = identity.package;
   if (pkg !== undefined) {
     facts.push([
-      "Package",
-      `${pkg.spec} (${pkg.ecosystem}, ${pkg.pinned ? "pinned" : "unpinned: trusted as what it is now, asked again when that changes"})`,
+      "パッケージ",
+      `${pkg.spec} (${pkg.ecosystem}, ${pkg.pinned ? "固定" : "固定なし: 現在の内容を信頼し、変わったら再確認"})`,
     ]);
     facts.push([
-      "Resolves to",
+      "解決先",
       pkg.resolved.kind === "resolved"
-        ? `${pkg.resolved.version} · ${shortHash(pkg.resolved.digest)} · from ${pkg.resolved.from}`
-        : `could not be told: ${pkg.resolved.reason}`,
+        ? `${pkg.resolved.version} · ${shortHash(pkg.resolved.digest)} · ${pkg.resolved.from} から`
+        : `判別できない: ${pkg.resolved.reason}`,
     ]);
   }
   if (identity.binary !== undefined)
-    facts.push(fileFact("Program", identity.binary));
-  for (const file of identity.files ?? []) facts.push(fileFact("Script", file));
-  if (identity.cwd !== undefined) facts.push(["Folder", identity.cwd]);
+    facts.push(fileFact("プログラム", identity.binary));
+  for (const file of identity.files ?? [])
+    facts.push(fileFact("スクリプト", file));
+  if (identity.cwd !== undefined) facts.push(["フォルダ", identity.cwd]);
   if ((identity.env ?? []).length > 0)
     facts.push([
-      "Environment",
+      "環境",
       (identity.env ?? [])
         .map((entry) => `${entry.name}=${word(entry.value)}`)
         .join(" "),

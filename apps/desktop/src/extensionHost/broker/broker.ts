@@ -234,6 +234,12 @@ export class Broker {
   readonly #subscriptions = new Map<string, Subscription>();
   /** The Workspace a `ui` part's `part(role)` reaches: the last page that activated it. */
   readonly #lastWorkspace = new Map<string, string>();
+  /**
+   * The languages each Workspace's Editor page has had a buffer of
+   * (`language:<id>`): a `machine` or `toolchain` part such an event
+   * activates starts when its host connects, if it was not there yet.
+   */
+  readonly #languagesSeen = new Map<string, Set<ActivationEvent>>();
   #extensions = new Map<string, BrokerExtension>();
   /** Extensions configured away whose parts may still be stopping (their deactivate's log). */
   readonly #retiring = new Map<string, BrokerExtension>();
@@ -534,6 +540,7 @@ export class Broker {
       if (instance.repository === repository && instance.state === "down")
         this.#instances.delete(key);
     }
+    void this.#startupUi();
     for (const host of this.#hosts) void this.#startup(host);
   }
 
@@ -567,6 +574,7 @@ export class Broker {
     // A manifest changed: its defaults, or what it declares.
     this.#settingsMayHaveChanged();
     this.#configured();
+    void this.#startupUi();
     for (const host of this.#hosts) void this.#startup(host);
   }
 
@@ -582,6 +590,8 @@ export class Broker {
     rpc.onClose(() => {
       if (this.#pages.get(workspace) !== rpc) return;
       this.#pages.delete(workspace);
+      // Its buffers went with it; a page attached again says its own.
+      this.#languagesSeen.delete(workspace);
       this.#servicesOf.pageGone(workspace);
     });
     rpc.handle("ext/activate", async ({ event }) => ({
@@ -766,31 +776,49 @@ export class Broker {
 
   // --- activation ------------------------------------------------------------
 
-  /** An activation event from a Workspace's page: the parts it starts. */
+  /**
+   * An activation event from a Workspace's page: the parts it starts. A
+   * `language:<id>` event (a buffer of that language opened in the
+   * Editor) starts a `machine` or `toolchain` part only where its host
+   * runs and the Workspace is active; the others start when their host
+   * connects or the Workspace is active again (`#startup`).
+   */
   async activate(
     workspace: string,
     event: ActivationEvent,
   ): Promise<PartAddress[]> {
     await this.#ready;
+    const language = event.startsWith("language:");
+    if (language) {
+      const seen =
+        this.#languagesSeen.get(workspace) ?? new Set<ActivationEvent>();
+      seen.add(event);
+      this.#languagesSeen.set(workspace, seen);
+    }
     const activated: PartAddress[] = [];
     const failures: string[] = [];
     await Promise.all(
       [...this.#extensions.values()].flatMap((extension) =>
-        partsForEvent(extension.manifest, event).map(async (role) => {
-          if (role === "ui") {
-            this.#lastWorkspace.set(extension.repository, workspace);
-          }
-          try {
-            await this.#ensure(
-              extension.repository,
-              role,
-              role === "ui" ? null : workspace,
-            );
-            activated.push({ extension: extension.repository, role });
-          } catch (failure: unknown) {
-            failures.push(failureText(failure));
-          }
-        }),
+        partsForEvent(extension.manifest, event)
+          .filter(
+            (role) =>
+              !language || role === "ui" || this.#hostUp(workspace, role),
+          )
+          .map(async (role) => {
+            if (role === "ui") {
+              this.#lastWorkspace.set(extension.repository, workspace);
+            }
+            try {
+              await this.#ensure(
+                extension.repository,
+                role,
+                role === "ui" ? null : workspace,
+              );
+              activated.push({ extension: extension.repository, role });
+            } catch (failure: unknown) {
+              failures.push(failureText(failure));
+            }
+          }),
       ),
     );
     // A part's own output can be in a failure: redacted like the log.
@@ -800,13 +828,54 @@ export class Broker {
     return activated;
   }
 
+  /** Whether `workspace` is active and a host of it runs `role`. */
+  #hostUp(workspace: string, role: PartRole): boolean {
+    if (this.#suspended.has(workspace)) return false;
+    return [...this.#hosts].some(
+      (host) =>
+        host.workspace === workspace &&
+        (host.roles as readonly string[]).includes(role),
+    );
+  }
+
+  /**
+   * DevHub's start (the broker's configuration): each `ui` part declared
+   * with `startup` starts. A `ui` part is DevHub's, not a Workspace's, so
+   * it waits for no host and no page.
+   */
+  async #startupUi(): Promise<void> {
+    await this.#ready;
+    for (const extension of this.#extensions.values()) {
+      if (!partsForEvent(extension.manifest, "startup").includes("ui"))
+        continue;
+      this.#ensure(extension.repository, "ui", null).catch((failure: unknown) =>
+        this.#options.log(
+          "error",
+          `${extension.manifest.name} ui did not start: ${failureText(failure)}`,
+        ),
+      );
+    }
+  }
+
+  /**
+   * A Workspace's host is up (or the Workspace active again): its parts
+   * that `startup` activates, and those a `language:<id>` its Editor has
+   * had a buffer of activates, start in it.
+   */
   async #startup(host: HostConnection): Promise<void> {
     await this.#ready;
     if (!this.#hosts.has(host)) return;
     // Inactive: `resume` runs it.
     if (this.#suspended.has(host.workspace)) return;
+    const events: ActivationEvent[] = [
+      "startup",
+      ...(this.#languagesSeen.get(host.workspace) ?? []),
+    ];
     for (const extension of this.#extensions.values()) {
-      for (const role of partsForEvent(extension.manifest, "startup")) {
+      const roles = new Set(
+        events.flatMap((event) => partsForEvent(extension.manifest, event)),
+      );
+      for (const role of roles) {
         if (role === "ui" || !host.roles.includes(role)) continue;
         this.#ensure(extension.repository, role, host.workspace).catch(
           (failure: unknown) =>

@@ -901,7 +901,7 @@ describe("a refusal", () => {
 		);
 		expect(await drawnAs(readBranchStatus(REFERENCE, "token"))).toMatchObject({
 			code: "github_unavailable",
-			summary: "DevHub could not get this from GitHub.",
+			summary: "GitHub から取得できませんでした。",
 		});
 	});
 
@@ -923,7 +923,7 @@ describe("a refusal", () => {
 			(error: unknown) => error,
 		);
 		expect(failureText(failure)).toBe(
-			"DevHub could not get this from GitHub. GitHub answered 500 to /repos/example/widget/pulls.",
+			"GitHub から取得できませんでした。GitHub answered 500 to /repos/example/widget/pulls.",
 		);
 		expect(JSON.stringify(errorWire(failure))).not.toContain("secret-token");
 	});

@@ -46,9 +46,9 @@ import { Lightbox, LightboxPicture, opensLightbox } from "./Lightbox";
 
 /** The items a right-click on a drawn diagram offers, in order. */
 export const DIAGRAM_MENU = [
-  { id: "copy-image-transparent", label: "Copy Image (Transparent)" },
-  { id: "copy-image-white", label: "Copy Image (White Background)" },
-  { id: "copy-source", label: "Copy Source" },
+  { id: "copy-image-transparent", label: "画像をコピー（透過）" },
+  { id: "copy-image-white", label: "画像をコピー（白背景）" },
+  { id: "copy-source", label: "ソースをコピー" },
 ] as const;
 
 /** What a copied picture is painted on: nothing, or a sheet of paper. */
@@ -80,9 +80,9 @@ const NAMES: Record<
   DiagramKind,
   { readonly alt: string; readonly what: string }
 > = {
-  mermaid: { alt: "Mermaid diagram", what: "Diagram" },
-  svg: { alt: "SVG image", what: "SVG" },
-  "vega-lite": { alt: "Vega-Lite chart", what: "Chart" },
+  mermaid: { alt: "Mermaid の図", what: "図" },
+  svg: { alt: "SVG 画像", what: "SVG" },
+  "vega-lite": { alt: "Vega-Lite のグラフ", what: "グラフ" },
 };
 
 type Drawing = SvgResult | { readonly ok: "pending" };
@@ -144,7 +144,7 @@ export const Diagram = memo(function Diagram({
       <div className="conversation-diagram-failed">
         <CodeBlock code={code} info={info} settled />
         <p className="conversation-diagram-error" role="note">
-          {NAMES[kind].what} not drawn: {drawing.error}
+          {NAMES[kind].what} を描画できません: {drawing.error}
         </p>
       </div>
     );
@@ -194,7 +194,9 @@ function DrawnDiagram({
       kind={kind}
       language={headerLanguage(info, kind)}
       actions={toggle}
-      copy={<CopyButton copy={() => copyImage(undefined)} label="Copy image" />}
+      copy={
+        <CopyButton copy={() => copyImage(undefined)} label="画像をコピー" />
+      }
       menu={DIAGRAM_MENU.map(({ id, label }) => ({ id, label, run: run[id] }))}
       enlarge={() => setEnlarged(true)}
     >

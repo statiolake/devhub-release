@@ -683,7 +683,7 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 			console.warn(`[devhub] ${this.name}: ${broke}`);
 			this.notice(
 				"error",
-				`DevHub's account of the messages it wrote to ${this.name} broke: ${broke}`,
+				`${this.name} に書き込んだメッセージの DevHub 側の記録が壊れました: ${broke}`,
 				undefined,
 			);
 		}
@@ -989,7 +989,7 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 		this.rewinding = undefined;
 		this.notice(
 			"warning",
-			`OpenCode could not be rewound: ${reason || "the fork of the session failed"}. Nothing was taken back.`,
+			`OpenCode を巻き戻せませんでした: ${reason || "セッションのフォークに失敗しました"}。何も取り消していません。`,
 			undefined,
 		);
 	}
@@ -1130,7 +1130,7 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 				this.cli.asked.delete(key);
 				this.notice(
 					"warning",
-					`${this.name} refused the setting: ${words}`,
+					`${this.name} が設定を拒否しました: ${words}`,
 					error,
 				);
 				return;
@@ -1413,12 +1413,17 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 				choices: [
 					{
 						id: "accept",
-						label: "Accept plan",
+						label: "プランを承認",
 						tone: "allow",
 						takesText: false,
 					},
-					{ id: "reject", label: "Reject", tone: "deny", takesText: true },
-					{ id: "cancel", label: "Cancel", tone: "neutral", takesText: false },
+					{ id: "reject", label: "却下", tone: "deny", takesText: true },
+					{
+						id: "cancel",
+						label: "キャンセル",
+						tone: "neutral",
+						takesText: false,
+					},
 				],
 			},
 		});
@@ -1691,7 +1696,7 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 			change: change ?? was?.change,
 			asked: undefined,
 			denial: denied
-				? { summary: "Refused when OpenCode asked", detail: undefined }
+				? { summary: "OpenCode の問い合わせ時に拒否", detail: undefined }
 				: undefined,
 		};
 		this.emit({ type: "entry", entry });

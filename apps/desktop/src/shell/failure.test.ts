@@ -12,7 +12,7 @@ describe("a failure as the page shows it", () => {
   it("keeps the title main gave a refusal it knows by name, as Electron carries it", () => {
     const refusal: AppError = {
       code: "conversation_not_resumable",
-      summary: "DevHub cannot go on with this session.",
+      summary: "このセッションを続けられません。",
       detail:
         "DevHub cannot tell which Claude session this terminal Agent is in",
       module: "agent",

@@ -40,7 +40,7 @@ describe("a choice", () => {
     expect(screen.queryByText("Editor")).toBeNull();
     expect(document.querySelector(".picker-question")).toBeNull();
     expect(document.querySelector(".picker-footer")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "キャンセル" })).toBeNull();
     fireEvent.keyDown(sheet(), { key: "ArrowDown" });
     fireEvent.keyDown(sheet(), { key: "Enter" });
     expect(onDismiss).toHaveBeenCalledWith(1);

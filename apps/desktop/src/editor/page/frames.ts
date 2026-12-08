@@ -193,12 +193,12 @@ export interface StatusLine {
 }
 
 const MODE_NAMES: Readonly<Record<Mode, string>> = {
-  normal: "Normal",
-  insert: "Insert",
-  replace: "Replace",
-  visual: "Visual",
-  visualLine: "Visual Line",
-  visualBlock: "Visual Block",
+  normal: "ノーマル",
+  insert: "挿入",
+  replace: "置換",
+  visual: "ビジュアル",
+  visualLine: "ビジュアル 行",
+  visualBlock: "ビジュアル 矩形",
 };
 
 /** What the status bar and a window's title say of a window: its buffer, its mode, its cursors. */
@@ -213,8 +213,8 @@ export function statusLine(
   const inContainer = entry.on === "toolchain" && entry.path !== undefined;
   const flags = [
     ...(entry.readOnly === true ? ["Read-only"] : []),
-    ...(entry.conflict ? ["Conflict"] : []),
-    ...(inContainer ? ["Container"] : []),
+    ...(entry.conflict ? ["競合"] : []),
+    ...(inContainer ? ["コンテナ"] : []),
   ];
   return {
     name: inContainer
@@ -224,9 +224,9 @@ export function statusLine(
     flags,
     mode: MODE_NAMES[state.mode],
     ...(state.cursors > 1
-      ? { cursors: `${String(state.cursors)} cursors` }
+      ? { cursors: `カーソル ${String(state.cursors)} 個` }
       : {}),
-    position: `Ln ${String(state.line)}, Col ${String(state.column)}`,
+    position: `${String(state.line)} 行、${String(state.column)} 列`,
   };
 }
 

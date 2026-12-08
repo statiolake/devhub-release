@@ -59,7 +59,7 @@ export function windowSignature(options: {
           if (markdown === undefined) {
             if (shown) options.floats.close();
             shown = false;
-            if (how.auto !== true) options.say("No signature help available");
+            if (how.auto !== true) options.say("シグネチャヘルプはありません");
             return;
           }
           options.floats.open({

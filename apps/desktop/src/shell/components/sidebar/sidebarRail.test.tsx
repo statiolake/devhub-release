@@ -156,7 +156,9 @@ function mount(
     </SidebarContext.Provider>,
   );
   return Object.assign(
-    screen.getByRole("complementary", { name: "Workspace navigation" }),
+    screen.getByRole("complementary", {
+      name: "ワークスペースのナビゲーション",
+    }),
     { dispatch, openLink },
   );
 }
@@ -171,22 +173,22 @@ describe("the collapsed rail", () => {
   it("keeps every row, in the same order, as the same buttons", () => {
     mount(true);
     expect(
-      screen.getByRole("button", { name: /^Scratch workspace/ }),
+      screen.getByRole("button", { name: /^Scratch ワークスペース/ }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: /widget workspace/ }),
+      screen.getByRole("button", { name: /widget ワークスペース/ }),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Codex/ })).toBeInTheDocument();
   });
 
   it("keeps the tree, so the keyboard is unchanged", () => {
     mount(true);
-    const tree = screen.getByRole("tree", { name: "Open workspaces" });
+    const tree = screen.getByRole("tree", { name: "開いているワークスペース" });
     // The workspaces' rows and the Orchestrator's, above them.
     expect(tree.querySelectorAll("[data-tree-item-id]")).toHaveLength(4);
     // The roving tab stop is still on the selected row.
     expect(
-      screen.getByRole("button", { name: /widget workspace/ }),
+      screen.getByRole("button", { name: /widget ワークスペース/ }),
     ).toHaveAttribute("tabindex", "0");
   });
 
@@ -207,7 +209,7 @@ describe("the collapsed rail", () => {
     mount(true);
     const lines = JSON.parse(
       screen
-        .getByRole("button", { name: /^Scratch workspace/ })
+        .getByRole("button", { name: /^Scratch ワークスペース/ })
         .closest(".sidebar-row")
         ?.getAttribute("data-tooltip-lines") ?? "[]",
     ) as { text: string }[];
@@ -220,12 +222,12 @@ describe("the collapsed rail", () => {
   it("takes away the resize handle, because a rail has no width to set", () => {
     mount(true);
     expect(
-      screen.queryByRole("separator", { name: "Resize sidebar" }),
+      screen.queryByRole("separator", { name: "サイドバーのサイズを変更" }),
     ).toBeNull();
     cleanup();
     mount(false);
     expect(
-      screen.getByRole("separator", { name: "Resize sidebar" }),
+      screen.getByRole("separator", { name: "サイドバーのサイズを変更" }),
     ).toBeInTheDocument();
   });
 });
@@ -372,12 +374,12 @@ describe("what a rail entry does under the pointer", () => {
     // no mark to look at.
     expect(button.getAttribute("aria-label")).toBe(
       [
-        "widget workspace",
-        "repository github.com/example/widget",
-        "path /projects/widget",
-        "branch feature/128-tidy",
-        "Issue #128, open: Tidy the rail",
-        "Pull request #131, draft: Tidy the rail",
+        "widget ワークスペース",
+        "リポジトリ github.com/example/widget",
+        "パス /projects/widget",
+        "ブランチ feature/128-tidy",
+        "Issue #128、オープン: Tidy the rail",
+        "プルリクエスト #131、ドラフト: Tidy the rail",
       ].join("\n"),
     );
   });

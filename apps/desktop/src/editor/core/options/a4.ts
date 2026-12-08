@@ -21,6 +21,6 @@ export const nrformats = defineOption<string>({
       .filter((flag) => flag !== "" && !SUPPORTED.has(flag));
     return bad.length === 0
       ? undefined
-      : `E474: Invalid argument: nrformats=${value}`;
+      : `E474: 無効な引数です: nrformats=${value}`;
   },
 });

@@ -51,8 +51,8 @@ const input: TaskTreeInput = {
 		{ pid: 130, type: "Utility", name: "pty-host" },
 	],
 	pages: [
-		{ pid: 110, name: "Window page" },
-		{ pid: 111, name: "Sidebar page" },
+		{ pid: 110, name: "ウインドウのページ" },
+		{ pid: 111, name: "サイドバーのページ" },
 	],
 	workspaces: [
 		{
@@ -131,11 +131,13 @@ describe("attributing processes", () => {
 	it("groups a Workspace's terminal and Agents under it", () => {
 		expect(shape(find(tree.rows, "workspace:w1"))).toEqual({
 			widget: [
-				{ Terminal: [{ "zsh[201]": ["nvim[202]"] }, "tmux client[131]"] },
+				{
+					ターミナル: [{ "zsh[201]": ["nvim[202]"] }, "tmux クライアント[131]"],
+				},
 				{
 					"Fix the build": [
 						{ "claude[210]": ["mcp[211]"] },
-						"tmux client[150]",
+						"tmux クライアント[150]",
 					],
 				},
 			],
@@ -156,24 +158,24 @@ describe("attributing processes", () => {
 	it("keeps DevHub's own processes as DevHub, without what they started", () => {
 		expect(shape(find(tree.rows, "devhub"))).toEqual({
 			DevHub: [
-				"Main[100]",
+				"メイン[100]",
 				"GPU[101]",
 				"Network Service[102]",
-				"Window page[110]",
-				"Sidebar page[111]",
-				"Terminal host (pty)[130]",
+				"ウインドウのページ[110]",
+				"サイドバーのページ[111]",
+				"ターミナルホスト (pty)[130]",
 			],
 		});
 	});
 
 	it("puts the server and its anchor session under tmux, and the rest under Other", () => {
 		expect(shape(find(tree.rows, "tmux"))).toEqual({
-			tmux: ["tmux server[200]", "zsh[230]"],
+			tmux: ["tmux サーバー[200]", "zsh[230]"],
 		});
 		const other = find(tree.rows, "other");
-		expect(shape(other)).toEqual({ Other: ["git[140]"] });
+		expect(shape(other)).toEqual({ その他: ["git[140]"] });
 		expect(other.children[0]!.detail).toBe(
-			"from Main · git status --porcelain=v2",
+			"from メイン · git status --porcelain=v2",
 		);
 	});
 
@@ -336,7 +338,7 @@ describe("a GUI Agent, and what is not DevHub's cost", () => {
 					],
 				},
 				{
-					"Journal stream[140]": [
+					"ジャーナルストリーム[140]": [
 						"tail[141]",
 						{ "sh[142]": ["cat[143]"] },
 						"sleep[144]",
@@ -374,7 +376,7 @@ describe("a GUI Agent, and what is not DevHub's cost", () => {
 	});
 
 	it("says a utility's name as words", () => {
-		expect(utilityLabel("pty-host [7]")).toBe("Terminal host (pty)");
+		expect(utilityLabel("pty-host [7]")).toBe("ターミナルホスト (pty)");
 		expect(utilityLabel("agent-host")).toBe("Agent host");
 		expect(utilityLabel("some-new-thing")).toBe("Some new thing");
 		expect(utilityLabel("Network Service")).toBe("Network Service");
@@ -395,7 +397,7 @@ describe("a journal stream no Agent here owns", () => {
 			tmux: { serverPid: undefined, panes: [], clients: [] },
 		});
 		expect(shape(find(stray.rows, "devhub"))).toEqual({
-			DevHub: ["Main[100]", "Agent journal stream[140]"],
+			DevHub: ["メイン[100]", "エージェントのジャーナルストリーム[140]"],
 		});
 	});
 });

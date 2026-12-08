@@ -233,7 +233,9 @@ describe("stopping an Agent, asked on the modal layer", () => {
     mount(snapshotWith(true), onDismiss);
 
     await waitFor(() => {
-      expect(screen.getByText("Stop “claude 1”?")).toBeInTheDocument();
+      expect(
+        screen.getByText("「claude 1」を停止しますか？"),
+      ).toBeInTheDocument();
     });
     // Nothing settled it, so nothing may close it: a modal that closes itself
     // leaves the layer up with an empty page on it.
@@ -256,7 +258,7 @@ describe("stopping an Agent, asked on the modal layer", () => {
   it("offers two rows, with Cancel first and therefore under Return", async () => {
     mount(snapshotWith(true), vi.fn());
     await waitFor(() => {
-      expect(rows()).toEqual(["Cancel", "Stop the Agent"]);
+      expect(rows()).toEqual(["キャンセル", "エージェントを停止"]);
     });
     expect(screen.getAllByRole("option")[0]).toHaveAttribute(
       "aria-selected",
@@ -302,7 +304,7 @@ describe("stopping an Agent, asked on the modal layer", () => {
       expect(rows()).toHaveLength(2);
     });
 
-    fireEvent.click(screen.getByText("Stop the Agent"));
+    fireEvent.click(screen.getByText("エージェントを停止"));
 
     await waitFor(() => {
       expect(dispatch).toHaveBeenCalledWith({
@@ -332,7 +334,7 @@ describe("stopping an Agent, asked on the modal layer", () => {
       expect(rows()).toHaveLength(2);
     });
 
-    fireEvent.click(screen.getByText("Stop the Agent"));
+    fireEvent.click(screen.getByText("エージェントを停止"));
 
     await waitFor(() => {
       expect(onDismiss).toHaveBeenCalled();
@@ -350,8 +352,8 @@ describe("continuing an Agent that is not idle, asked on the modal layer", () =>
   afterEach(cleanup);
 
   for (const [presentation, where, row] of [
-    ["tui", "in a terminal", "Continue in terminal"],
-    ["gui", "in the GUI", "Continue in GUI"],
+    ["tui", "ターミナル", "ターミナルで続ける"],
+    ["gui", "GUI", "GUI で続ける"],
   ] as const) {
     const purpose: ConfirmationPurposeWire = {
       kind: "agent_continue",
@@ -363,15 +365,15 @@ describe("continuing an Agent that is not idle, asked on the modal layer", () =>
       mount(snapshotWith(true), vi.fn(), purpose);
       await waitFor(() => {
         expect(
-          screen.getByText(`Continue “claude 1” ${where}?`),
+          screen.getByText(`「claude 1」を${where}で続けますか？`),
         ).toBeInTheDocument();
       });
       expect(
         screen.getByText(
-          "It is not idle. Its CLI is stopped and the session resumed in a new Agent: the turn it is in, a question it is waiting on, and any subagents or background tasks it started stop with it.",
+          "待機中ではありません。CLI を停止し、新しいエージェントでセッションを再開します: 実行中のターン、回答待ちの質問、起動したサブエージェントやバックグラウンドタスクも一緒に停止します。",
         ),
       ).toBeInTheDocument();
-      expect(rows()).toEqual(["Cancel", row]);
+      expect(rows()).toEqual(["キャンセル", row]);
     });
 
     it(`continues on the second row (${presentation})`, async () => {
@@ -419,7 +421,7 @@ describe("continuing an Agent that is not idle, asked on the modal layer", () =>
     await waitFor(() => {
       expect(rows()).toHaveLength(2);
     });
-    fireEvent.click(screen.getByText("Continue in GUI"));
+    fireEvent.click(screen.getByText("GUI で続ける"));
     await waitFor(() => {
       expect(onDismiss).toHaveBeenCalled();
     });
@@ -433,9 +435,9 @@ describe("closing a workspace with things open in it", () => {
   it("names the workspace and offers the two answers", async () => {
     mount(snapshotWith(true), vi.fn(), CLOSE_WORKSPACE);
     await waitFor(() => {
-      expect(screen.getByText("Close “folderA”?")).toBeInTheDocument();
+      expect(screen.getByText("「folderA」を閉じますか？")).toBeInTheDocument();
     });
-    expect(rows()).toEqual(["Cancel", "Close the workspace"]);
+    expect(rows()).toEqual(["キャンセル", "ワークスペースを閉じる"]);
   });
 
   /**
@@ -446,13 +448,15 @@ describe("closing a workspace with things open in it", () => {
   it("keeps the diagnostics, and only the ones that are not clean", async () => {
     mount(snapshotWith(true), vi.fn(), CLOSE_WORKSPACE);
     await waitFor(() => {
-      expect(screen.getByText("Agents")).toBeInTheDocument();
+      expect(screen.getByText("エージェント")).toBeInTheDocument();
     });
-    expect(screen.getByText("2 busy")).toBeInTheDocument();
-    expect(screen.getByText("Unsaved files")).toBeInTheDocument();
+    expect(screen.getByText("2 件処理中")).toBeInTheDocument();
+    expect(screen.getByText("未保存のファイル")).toBeInTheDocument();
     expect(screen.getByText("main.ts, Untitled-1")).toBeInTheDocument();
     // A clean resource is not news, and listing it would bury the ones that are.
-    expect(screen.queryByText("Split terminal panes")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("分割したターミナルペイン"),
+    ).not.toBeInTheDocument();
   });
 
   it("says that closing discards the unsaved files", async () => {
@@ -460,7 +464,7 @@ describe("closing a workspace with things open in it", () => {
     await waitFor(() => {
       expect(
         screen.getByText(
-          "Everything listed below is closed with it. Unsaved changes are discarded.",
+          "以下のものもすべて閉じます。未保存の変更は破棄されます。",
         ),
       ).toBeInTheDocument();
     });
@@ -477,7 +481,7 @@ describe("closing a workspace with things open in it", () => {
     );
     await waitFor(() => {
       expect(
-        screen.getByText("a.ts, b.ts, c.ts, d.ts, e.ts, and 2 more"),
+        screen.getByText("a.ts, b.ts, c.ts, d.ts, e.ts、ほか 2 件"),
       ).toBeInTheDocument();
     });
   });
@@ -496,13 +500,13 @@ describe("closing a workspace with things open in it", () => {
     await waitFor(() => {
       expect(
         screen.getByText(
-          "Could not read whether there are unsaved files: Could not verify: the editor is not answering — timed out",
+          "未保存のファイルの有無を読み取れない: 確認できない: エディタが応答しない — timed out",
         ),
       ).toBeInTheDocument();
     });
     expect(
       screen.getByText(
-        "Everything listed below is closed with it. Unsaved changes are discarded.",
+        "以下のものもすべて閉じます。未保存の変更は破棄されます。",
       ),
     ).toBeInTheDocument();
   });
@@ -511,20 +515,20 @@ describe("closing a workspace with things open in it", () => {
     mount(snapshotWith(true), vi.fn(), closeWorkspaceWith({ kind: "clean" }));
     await waitFor(() => {
       expect(
-        screen.getByText("Everything listed below is closed with it."),
+        screen.getByText("以下のものもすべて閉じます。"),
       ).toBeInTheDocument();
     });
-    expect(screen.queryByText("Unsaved files")).not.toBeInTheDocument();
+    expect(screen.queryByText("未保存のファイル")).not.toBeInTheDocument();
   });
 
   for (const worktree of ["remove", "remove-anyway"] as const) {
     it(`says the folder is removed when the close is "${worktree}"`, async () => {
       mount(snapshotWith(true), vi.fn(), { ...CLOSE_WORKSPACE, worktree });
       await waitFor(() => {
-        expect(screen.getByText("Worktree")).toBeInTheDocument();
+        expect(screen.getByText("ワークツリー")).toBeInTheDocument();
       });
       expect(
-        screen.getByText("The folder is removed from disk"),
+        screen.getByText("フォルダはディスクから削除される"),
       ).toBeInTheDocument();
     });
   }
@@ -532,9 +536,9 @@ describe("closing a workspace with things open in it", () => {
   it("does not mention the folder when the worktree is kept", async () => {
     mount(snapshotWith(true), vi.fn(), CLOSE_WORKSPACE);
     await waitFor(() => {
-      expect(screen.getByText("Unsaved files")).toBeInTheDocument();
+      expect(screen.getByText("未保存のファイル")).toBeInTheDocument();
     });
-    expect(screen.queryByText("Worktree")).not.toBeInTheDocument();
+    expect(screen.queryByText("ワークツリー")).not.toBeInTheDocument();
   });
 
   it("closes the workspace on the second row", async () => {
@@ -543,7 +547,7 @@ describe("closing a workspace with things open in it", () => {
       expect(rows()).toHaveLength(2);
     });
 
-    fireEvent.click(screen.getByText("Close the workspace"));
+    fireEvent.click(screen.getByText("ワークスペースを閉じる"));
 
     await waitFor(() => {
       expect(dispatch).toHaveBeenCalledWith({
@@ -579,16 +583,16 @@ describe("restarting an Agent's session that is not idle, asked on the modal lay
     });
     await waitFor(() => {
       expect(
-        screen.getByText("Restart the session of “claude 1”?"),
+        screen.getByText("「claude 1」のセッションを再起動しますか？"),
       ).toBeInTheDocument();
     });
     expect(
       screen.getByText(
-        "It is not idle. Its CLI is stopped and started again on the same session: the turn it is in, a question it is waiting on, and any subagents or background tasks it started stop with it.",
+        "待機中ではありません。CLI を停止し、同じセッションで再起動します: 実行中のターン、回答待ちの質問、起動したサブエージェントやバックグラウンドタスクも一緒に停止します。",
       ),
     ).toBeInTheDocument();
-    expect(rows()).toEqual(["Cancel", "Restart Session"]);
-    fireEvent.click(screen.getByText("Restart Session"));
+    expect(rows()).toEqual(["キャンセル", "セッションを再起動"]);
+    fireEvent.click(screen.getByText("セッションを再起動"));
     await waitFor(() => {
       expect(dispatch).toHaveBeenCalledWith({
         type: "confirm_restart_agent",
@@ -612,7 +616,9 @@ describe("what a confirmation knows about itself", () => {
       agentId: AGENT_ID,
     });
     await waitFor(() => {
-      expect(screen.getByText("Stop “claude 1”?")).toBeInTheDocument();
+      expect(
+        screen.getByText("「claude 1」を停止しますか？"),
+      ).toBeInTheDocument();
     });
   });
 
@@ -676,9 +682,9 @@ describe("the one Cancel a confirmation has", () => {
       await waitFor(() => {
         expect(rows()).toHaveLength(2);
       });
-      expect(rows()[0]).toBe("Cancel");
-      expect(screen.getAllByText("Cancel")).toHaveLength(1);
-      expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+      expect(rows()[0]).toBe("キャンセル");
+      expect(screen.getAllByText("キャンセル")).toHaveLength(1);
+      expect(screen.queryByRole("button", { name: "キャンセル" })).toBeNull();
     });
   }
 });

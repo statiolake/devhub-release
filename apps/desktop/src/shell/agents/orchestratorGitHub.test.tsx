@@ -73,7 +73,7 @@ function pill(): HTMLElement {
 
 function card(): HTMLElement {
   fireEvent.mouseEnter(pill().parentElement!);
-  return screen.getByRole("dialog", { name: "GitHub polling" });
+  return screen.getByRole("dialog", { name: "GitHub の取得" });
 }
 
 const LAST = Date.UTC(2026, 10, 5, 3, 0, 0);
@@ -83,7 +83,7 @@ describe("the mode control", () => {
   it("names the modes in words, with no pending count: nothing waits", () => {
     mount({ mode: "full", paused: false });
     expect(
-      screen.getByRole("radiogroup", { name: "Orchestrator mode" }),
+      screen.getByRole("radiogroup", { name: "Orchestrator のモード" }),
     ).toHaveTextContent(/^FullSavingOff$/u);
     expect(screen.getByRole("radio", { name: "Full" })).toHaveAttribute(
       "aria-checked",
@@ -96,7 +96,6 @@ describe("the mode control", () => {
 describe("the GitHub pill", () => {
   it.each([
     [{ state: "active", boards: [] } as const, "active"],
-    [{ state: "suspended", boards: [] } as const, "suspended"],
     [{ state: "idle", boards: [] } as const, "idle"],
     [
       { state: "active", boards: [], problem: "HTTP 502" } as const,
@@ -175,17 +174,19 @@ describe("the GitHub pill", () => {
       },
     });
     const box = card();
-    expect(box).toHaveTextContent(`Last poll (GraphQL)${clockTime(LAST)}: ok`);
     expect(box).toHaveTextContent(
-      `Last poll (REST)${clockTime(LAST + 1_000)}: ok`,
+      `最後の取得（GraphQL）${clockTime(LAST)}: ok`,
     );
     expect(box).toHaveTextContent(
-      `Rate limit (GraphQL graphql)${(4321).toLocaleString()} / ${(5000).toLocaleString()} left, 679 used, resets ${clockTime(reset)}`,
+      `最後のポーリング（REST）${clockTime(LAST + 1_000)}: ok`,
     );
     expect(box).toHaveTextContent(
-      `Rate limit (REST core)${(4990).toLocaleString()} / ${(5000).toLocaleString()} left, 10 used`,
+      `レート制限（GraphQL graphql）残り ${(4321).toLocaleString()} / ${(5000).toLocaleString()}、使用 679、${clockTime(reset)} にリセット`,
     );
-    expect(box).not.toHaveTextContent("Last failure");
+    expect(box).toHaveTextContent(
+      `レート制限（REST core）残り ${(4990).toLocaleString()} / ${(5000).toLocaleString()}、使用 10`,
+    );
+    expect(box).not.toHaveTextContent("最後の失敗");
   });
 
   it("never claims budget once the requests after the reading failed for a rate limit", () => {
@@ -236,16 +237,16 @@ describe("the GitHub pill", () => {
     });
     const box = card();
     expect(box).toHaveTextContent(
-      `Last failure (GraphQL)${clockTime(now - 60_000)}: GitHub answered 403: secondary rate limit.`,
+      `最後の失敗（GraphQL）${clockTime(now - 60_000)}: GitHub answered 403: secondary rate limit.`,
     );
     expect(box).toHaveTextContent(
-      `Rate limit (GraphQL graphql)none to claim: refused at ${clockTime(now - 60_000)}`,
+      `レート制限（GraphQL graphql）要求できる枠なし: ${clockTime(now - 60_000)} に拒否`,
     );
     expect(box).toHaveTextContent(
-      `Last poll (REST)${clockTime(now - 30_000)}: failed: REST change detection`,
+      `最後のポーリング（REST）${clockTime(now - 30_000)}: 失敗: REST change detection`,
     );
     expect(box).toHaveTextContent(
-      `Rate limit (REST)none to claim: GitHub's secondary rate limit: waiting 60 s: waiting until ${clockTime(now + 30_000)}`,
+      `レート制限（REST）要求できる枠なし: GitHub's secondary rate limit: waiting 60 s: ${clockTime(now + 30_000)} まで待機`,
     );
   });
 
@@ -274,7 +275,7 @@ describe("the GitHub pill", () => {
       },
     });
     expect(card()).toHaveTextContent(
-      `Rate limit (REST core)stale: reset at ${clockTime(now - 3_600_000)} went by, not read since`,
+      `レート制限（REST core）古い値: ${clockTime(now - 3_600_000)} のリセットを過ぎ、以降未取得`,
     );
   });
 
@@ -289,8 +290,8 @@ describe("the GitHub pill", () => {
     });
     expect(screen.queryByRole("dialog")).toBeNull();
     const box = card();
-    expect(box).toHaveTextContent("Active");
-    const boards = within(box).getByRole("list", { name: "Projects" });
+    expect(box).toHaveTextContent("稼働中");
+    const boards = within(box).getByRole("list", { name: "プロジェクト" });
     expect(boards).toHaveTextContent("acme/7 Roadmap");
     const link = within(box).getByRole("link", { name: "acme/7" });
     expect(link).toHaveAttribute(
@@ -302,8 +303,10 @@ describe("the GitHub pill", () => {
       "https://github.com/orgs/acme/projects/7",
     );
     expect(within(box).getByRole("link", { name: "me/2" })).toBeVisible();
-    expect(box).toHaveTextContent(`Last poll (GraphQL)${clockTime(LAST)}: ok`);
-    expect(box).toHaveTextContent(`Next poll${clockTime(NEXT)}`);
+    expect(box).toHaveTextContent(
+      `最後の取得（GraphQL）${clockTime(LAST)}: ok`,
+    );
+    expect(box).toHaveTextContent(`次回の取得${clockTime(NEXT)}`);
   });
 
   it("says when the last request was sent and how it went, and never a next poll before it", () => {
@@ -316,9 +319,9 @@ describe("the GitHub pill", () => {
       },
     });
     expect(card()).toHaveTextContent(
-      `Last poll (GraphQL)${clockTime(LAST)}: in flight`,
+      `最後の取得（GraphQL）${clockTime(LAST)}: 実行中`,
     );
-    expect(card()).toHaveTextContent("Next pollright after this one");
+    expect(card()).toHaveTextContent("次回の取得この直後");
     cleanup();
     mount({
       github: {
@@ -329,7 +332,7 @@ describe("the GitHub pill", () => {
         nextAt: LAST - 1_000,
       },
     });
-    expect(card()).toHaveTextContent("Next pollright after this one");
+    expect(card()).toHaveTextContent("次回の取得この直後");
     expect(card()).not.toHaveTextContent(clockTime(LAST - 1_000));
     cleanup();
     mount({
@@ -343,16 +346,18 @@ describe("the GitHub pill", () => {
       },
     });
     expect(card()).toHaveTextContent(
-      `Last poll (GraphQL)${clockTime(LAST)}: failed, see Last error`,
+      `最後の取得（GraphQL）${clockTime(LAST)}: 失敗、「最後のエラー」を参照`,
     );
   });
 
   it("says none are assigned with no Project registered, and that the tasks' cards are read all the same", () => {
     mount({ github: { state: "active", boards: [], assigned: 0 } });
     expect(card()).toHaveTextContent(
-      "Assigned to menone: no Project registered (the cards the tasks link are read all the same)",
+      "自分にアサインなし: Project が登録されていない（タスクがリンクするカードはそれでも読み込む）",
     );
-    expect(within(card()).queryByRole("list", { name: "Projects" })).toBeNull();
+    expect(
+      within(card()).queryByRole("list", { name: "プロジェクト" }),
+    ).toBeNull();
   });
 
   it("counts the open items assigned to me, and lists the lanes' Projects", () => {
@@ -363,9 +368,9 @@ describe("the GitHub pill", () => {
         boards: [{ ref: "acme/7" }, { ref: "me/2" }],
       },
     });
-    expect(card()).toHaveTextContent("Assigned to me5 open items");
+    expect(card()).toHaveTextContent("自分にアサインオープンな項目 5 件");
     const boards = within(card()).getByRole("list", {
-      name: "Projects",
+      name: "プロジェクト",
     });
     expect(boards).toHaveTextContent("acme/7");
   });
@@ -381,9 +386,11 @@ describe("the GitHub pill", () => {
       },
     });
     const box = card();
-    expect(box).toHaveTextContent("Backing off: see Last error");
-    expect(box).toHaveTextContent("Last errorGitHub answered 502");
-    expect(box).toHaveTextContent(`Next poll${clockTime(NEXT)}`);
+    expect(box).toHaveTextContent(
+      "間隔を空けて再試行中: 「最後のエラー」を参照",
+    );
+    expect(box).toHaveTextContent("最後のエラーGitHub answered 502");
+    expect(box).toHaveTextContent(`次回の取得${clockTime(NEXT)}`);
   });
 
   it("never says a bare not read yet: what is read, the last error and where, or why it is not polled", () => {
@@ -394,9 +401,9 @@ describe("the GitHub pill", () => {
         reading: "searching the open items assigned to me, page 2",
       },
     });
-    expect(card()).toHaveTextContent("Assigned to menot known yet: reading");
+    expect(card()).toHaveTextContent("自分にアサインまだ不明: 読み込み中");
     expect(card()).toHaveTextContent(
-      "Readingsearching the open items assigned to me, page 2",
+      "読み込み中searching the open items assigned to me, page 2",
     );
     expect(card()).not.toHaveTextContent("not read yet");
     cleanup();
@@ -410,33 +417,26 @@ describe("the GitHub pill", () => {
         problemAt: LAST,
       },
     });
-    expect(card()).toHaveTextContent("Assigned to menot known: see Last error");
     expect(card()).toHaveTextContent(
-      `Last errorsince ${clockTime(LAST)}: Project acme/7: Your token has not been granted the required scopes`,
+      "自分にアサイン不明: 「最後のエラー」を参照",
     );
-    cleanup();
-    mount({ github: { state: "suspended", boards: [] } });
     expect(card()).toHaveTextContent(
-      "Assigned to menot known: events are paused",
+      `最後のエラー${clockTime(LAST)} から: Project acme/7: Your token has not been granted the required scopes`,
     );
     cleanup();
     mount({ github: { state: "idle", boards: [] } });
-    expect(card()).toHaveTextContent("Assigned to menot polled");
+    expect(card()).toHaveTextContent("自分にアサイン取得しない");
   });
 
-  it("says suspended, and idle with why", () => {
-    mount({ github: { state: "suspended", boards: [], lastAt: LAST } });
-    expect(card()).toHaveTextContent("Suspended: events are paused");
-    expect(card()).not.toHaveTextContent("Next poll");
-    cleanup();
+  it("says idle with why", () => {
     mount({ github: { state: "idle", boards: [] } });
-    expect(card()).toHaveTextContent("Idle: GitHub is not followed yet");
+    expect(card()).toHaveTextContent("待機: GitHub をまだ追跡していない");
     cleanup();
     mount({
       orchestratorAgentId: undefined,
       github: { state: "idle", boards: [] },
     });
-    expect(card()).toHaveTextContent("Idle: no orchestrator is running");
+    expect(card()).toHaveTextContent("待機: Orchestrator は停止中");
   });
 
   it("stays while the pointer moves into it, and goes once it has left both", () => {
@@ -480,13 +480,13 @@ describe("the GitHub pill", () => {
     // Not both, one over the other, while the first lingers.
     const shown = screen.getAllByRole("dialog");
     expect(shown).toHaveLength(1);
-    expect(shown[0]).toHaveAccessibleName("GitHub polling");
+    expect(shown[0]).toHaveAccessibleName("GitHub の取得");
     // And from the keyboard back: the GitHub card goes at once.
     fireEvent.blur(pill(), { relatedTarget: mode });
     fireEvent.focus(mode);
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
     expect(screen.getByRole("dialog")).toHaveAccessibleName(
-      "Orchestrator mode",
+      "Orchestrator のモード",
     );
   });
 
@@ -520,6 +520,6 @@ describe("the GitHub pill", () => {
   it("opens from the keyboard too", () => {
     mount({ github: { state: "active", boards: [] } });
     fireEvent.focus(pill());
-    expect(screen.getByRole("dialog")).toHaveTextContent("Active");
+    expect(screen.getByRole("dialog")).toHaveTextContent("稼働中");
   });
 });

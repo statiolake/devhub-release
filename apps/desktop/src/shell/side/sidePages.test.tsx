@@ -21,7 +21,7 @@ import type {
   SideWire,
 } from "../../ipc/contract";
 import { SideArea } from "./SideApp";
-import { sideSurface } from "./SidePages";
+import { sideSurface, useSidePages } from "./SidePages";
 
 let started = 0;
 
@@ -57,6 +57,7 @@ const side = (tab: SideWire["tab"]): SideWire => ({
       tab: "page:me/pager",
       repository: "me/pager",
       title: "Pager",
+      closable: false,
     },
   ],
   terminal: true,
@@ -76,6 +77,37 @@ const side = (tab: SideWire["tab"]): SideWire => ({
 });
 
 describe("an extension's side tab", () => {
+  it("opens its page, starting the extension, only once its tab has been in front", () => {
+    const pages: SideWire["pages"] = [
+      {
+        tab: "page:me/lazy",
+        repository: "me/lazy",
+        title: "Lazy",
+        closable: false,
+      },
+      {
+        tab: "page:me/other",
+        repository: "me/other",
+        title: "Other",
+        closable: false,
+      },
+    ];
+    function Area({ front }: { readonly front: string }) {
+      useSidePages(pages, front);
+      return null;
+    }
+    const drawn = render(<Area front="terminal" />);
+    expect(sideSurface().pages.has("me/lazy")).toBe(false);
+    expect(sideSurface().pages.has("me/other")).toBe(false);
+    drawn.rerender(<Area front="page:me/lazy" />);
+    expect(sideSurface().pages.has("me/lazy")).toBe(true);
+    expect(sideSurface().pages.has("me/other")).toBe(false);
+    // Back on the terminal: it stays open, its badge on the strip.
+    drawn.rerender(<Area front="terminal" />);
+    expect(sideSurface().pages.has("me/lazy")).toBe(true);
+    drawn.unmount();
+  });
+
   it("is on the strip with its title and its badge", () => {
     const page = sideSurface().open("me/pager", "me/pager");
     expect(started).toBe(1);
@@ -98,6 +130,31 @@ describe("an extension's side tab", () => {
     expect(acts).toEqual([{ kind: "show-tab", tab: "page:me/pager" }]);
   });
 
+  it("has a close only when on_demand, which closes the page", () => {
+    const acts: SideAction[] = [];
+    const always = side("terminal");
+    const drawn = render(
+      <SideArea
+        side={always}
+        act={(a) => acts.push(a)}
+        onChromeHeight={() => undefined}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Pager を閉じる" })).toBeNull();
+    drawn.rerender(
+      <SideArea
+        side={{
+          ...always,
+          pages: always.pages.map((page) => ({ ...page, closable: true })),
+        }}
+        act={(a) => acts.push(a)}
+        onChromeHeight={() => undefined}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Pager を閉じる" }));
+    expect(acts).toEqual([{ kind: "close-page", repository: "me/pager" }]);
+  });
+
   it("in front: drawn, shown, and its keys the page's", () => {
     const page = sideSurface().open("me/pager", "me/pager");
     render(
@@ -108,7 +165,7 @@ describe("an extension's side tab", () => {
       />,
     );
     expect(page.shown).toBe(true);
-    expect(screen.getByRole("status")).toHaveTextContent("Starting Pager…");
+    expect(screen.getByRole("status")).toHaveTextContent("Pager を起動中…");
     react(() => {
       page.rendered([
         {
@@ -272,7 +329,7 @@ describe("an extension's side tab", () => {
       />,
     );
     expect(
-      screen.getByText(/me\/gone is not installed and enabled any more/u),
+      screen.getByText(/me\/gone\s*はインストールされていないか無効になった/u),
     ).toBeInTheDocument();
   });
 });

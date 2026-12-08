@@ -179,7 +179,7 @@ export class EditApplier {
       const one = this.loaded(step);
       if (one === undefined)
         throw new Refused(
-          `E: ${step.file.path} was unloaded while the edit waited for it`,
+          `E: 編集の待機中に ${step.file.path} が閉じられました`,
         );
       return one;
     });
@@ -212,7 +212,7 @@ export class EditApplier {
             this.resolved(step, await this.load(step.file.path));
           if (one === undefined)
             throw new Refused(
-              `E: ${step.file.path} was unloaded while the edit waited for it`,
+              `E: 編集の待機中に ${step.file.path} が閉じられました`,
             );
           this.check(one);
           this.target.edit(one.buffer, [sorted(one.edits)]);
@@ -222,7 +222,7 @@ export class EditApplier {
     } catch (failure: unknown) {
       if (failure instanceof Refused && done > 0)
         throw new Refused(
-          `${failure.message} (the edit stopped there: ${String(done)} of its ${String(edit.length)} steps were carried out)`,
+          `${failure.message} (編集はそこで停止: ${String(done)}/${String(edit.length)} ステップを実行済み)`,
         );
       throw failure;
     }
@@ -236,7 +236,9 @@ export class EditApplier {
         if (at.kind !== "none") {
           if (op.overwrite !== true) {
             if (op.ignoreIfExists === true) return;
-            throw new Refused(`E: cannot create ${op.file.path}: it exists`);
+            throw new Refused(
+              `E: ${op.file.path} を作成できません: 既に存在します`,
+            );
           }
           done(await t.remove(op.file.path), "replace", op.file.path);
         }
@@ -249,7 +251,7 @@ export class EditApplier {
           if (op.overwrite !== true) {
             if (op.ignoreIfExists === true) return;
             throw new Refused(
-              `E: cannot rename ${op.from.path} to ${op.to.path}: it exists`,
+              `E: ${op.from.path} を ${op.to.path} に名前変更できません: 既に存在します`,
             );
           }
           done(await t.remove(op.to.path), "replace", op.to.path);
@@ -263,12 +265,12 @@ export class EditApplier {
         if (at.kind === "none") {
           if (op.ignoreIfNotExists === true) return;
           throw new Refused(
-            `E: cannot delete ${op.file.path}: it is not there`,
+            `E: ${op.file.path} を削除できません: 存在しません`,
           );
         }
         if (at.kind === "directory" && at.entries > 0 && op.recursive !== true)
           throw new Refused(
-            `E: cannot delete ${op.file.path}: the folder is not empty and the edit does not delete what is in it`,
+            `E: ${op.file.path} を削除できません: フォルダが空ではなく、編集は中身を削除しません`,
           );
         done(await t.remove(op.file.path), "delete", op.file.path);
         return;
@@ -292,7 +294,7 @@ export class EditApplier {
     if (!entry.directory) return { kind: "file" };
     const inside = await this.target.list(path);
     if (inside.kind === "failed")
-      throw new Refused(`E: cannot list ${path}: ${inside.reason}`);
+      throw new Refused(`E: ${path} を一覧できません: ${inside.reason}`);
     return { kind: "directory", entries: inside.entries.length };
   }
 
@@ -326,7 +328,7 @@ export class EditApplier {
       return await this.target.load(path);
     } catch (failure: unknown) {
       throw new Refused(
-        `E: cannot open ${path} to edit it: ${failure instanceof Error ? failure.message : String(failure)}`,
+        `E: 編集のために ${path} を開けません: ${failure instanceof Error ? failure.message : String(failure)}`,
       );
     }
   }
@@ -336,16 +338,16 @@ export class EditApplier {
     const path = step.file.path;
     const text = this.target.text(buffer);
     if (text === undefined)
-      throw new Refused(`E: ${path} is not loaded to be edited`);
+      throw new Refused(`E: ${path} は編集用に読み込まれていません`);
     if (text.unchangeable !== undefined)
-      throw new Refused(`E: cannot edit ${path}: ${text.unchangeable}`);
+      throw new Refused(`E: ${path} を編集できません: ${text.unchangeable}`);
     if (step.version !== undefined) {
       const now = this.target.version(buffer);
       if (now !== step.version)
         throw new Refused(
           now === undefined
-            ? `E: the edit was made for version ${String(step.version)} of ${path}, which no language server was sent`
-            : `E: ${path} changed since the edit was made (version ${String(step.version)}, now ${String(now)}): nothing was changed`,
+            ? `E: 編集は ${path} のバージョン ${String(step.version)} 向けですが、そのバージョンはどの言語サーバーにも送っていません`
+            : `E: 編集の作成後に ${path} が変更されました (バージョン ${String(step.version)}、現在 ${String(now)}): 何も変更していません`,
         );
     }
     for (const e of edits) {
@@ -353,7 +355,7 @@ export class EditApplier {
         checkRange(text.lines, e.range);
       } catch (failure: unknown) {
         throw new Refused(
-          `E: the edit to ${path} is not in its text: ${failure instanceof Error ? failure.message : String(failure)}`,
+          `E: ${path} への編集がテキストの範囲外です: ${failure instanceof Error ? failure.message : String(failure)}`,
         );
       }
     }
@@ -362,7 +364,7 @@ export class EditApplier {
       if (
         comparePos(rangeStart(order[i + 1].range), rangeEnd(order[i].range)) < 0
       )
-        throw new Refused(`E: the edit to ${path} has overlapping changes`);
+        throw new Refused(`E: ${path} への編集に重なる変更があります`);
   }
 }
 
@@ -388,12 +390,12 @@ function refuseContainerFiles(edit: WorkspaceEdit): void {
     for (const file of files)
       if (file.on === "toolchain")
         throw new Refused(
-          `E: the edit changes ${file.path} in the container, which the Editor cannot edit yet`,
+          `E: 編集はコンテナ内の ${file.path} を変更しますが、エディタはまだそれを編集できません`,
         );
   }
 }
 
 function done(result: EditorPathDoneWire, what: string, path: string): void {
   if (result.kind !== "done")
-    throw new Refused(`E: cannot ${what} ${path}: ${result.reason}`);
+    throw new Refused(`E: ${what} を ${path} できません: ${result.reason}`);
 }

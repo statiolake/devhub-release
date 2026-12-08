@@ -87,29 +87,31 @@ const selected = () =>
 
 describe("a collection of workspace sources", () => {
   it("selects the first entry and shows that entry's form", async () => {
-    await open("Workspaces", testConfig({ workspaceSources: SOURCES }));
+    await open("ワークスペース", testConfig({ workspaceSources: SOURCES }));
 
     expect(options()).toHaveLength(2);
     expect(selected()).toHaveTextContent("personal");
-    expect(screen.getByLabelText("Workspace source identifier")).toHaveValue(
+    expect(screen.getByLabelText("ワークスペースのソースの識別子")).toHaveValue(
       "personal",
     );
     // The other entry's fields are not on screen at all — that is the whole
     // difference from the stacked forms this replaced.
-    expect(screen.queryByLabelText("Command timeout")).not.toBeInTheDocument();
+    expect(
+      screen.queryByLabelText("コマンドのタイムアウト"),
+    ).not.toBeInTheDocument();
   });
 
   it("moves the selection with the arrow keys", async () => {
-    await open("Workspaces", testConfig({ workspaceSources: SOURCES }));
+    await open("ワークスペース", testConfig({ workspaceSources: SOURCES }));
 
     fireEvent.keyDown(list(), { key: "ArrowDown" });
 
     expect(selected()).toHaveTextContent("ghq");
     // A command source is a different form, not the same form with fields
     // greyed out.
-    expect(screen.getByLabelText("Command timeout")).toHaveValue("2000");
+    expect(screen.getByLabelText("コマンドのタイムアウト")).toHaveValue("2000");
     expect(
-      screen.queryByLabelText("Workspace root path"),
+      screen.queryByLabelText("ワークスペースのルートのパス"),
     ).not.toBeInTheDocument();
 
     fireEvent.keyDown(list(), { key: "ArrowUp" });
@@ -120,18 +122,20 @@ describe("a collection of workspace sources", () => {
     // A third kind of source, not a folder source with the depth fields
     // hidden: what it needs is a template and one switch.
     const { saves } = await open(
-      "Workspaces",
+      "ワークスペース",
       testConfig({ workspaceSources: WITH_DATED }),
     );
     fireEvent.keyDown(list(), { key: "ArrowDown" });
     fireEvent.keyDown(list(), { key: "ArrowDown" });
     expect(selected()).toHaveTextContent("daily");
-    expect(screen.queryByLabelText("Command timeout")).not.toBeInTheDocument();
     expect(
-      screen.queryByLabelText("Workspace root path"),
+      screen.queryByLabelText("コマンドのタイムアウト"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByLabelText("ワークスペースのルートのパス"),
     ).not.toBeInTheDocument();
 
-    const field = screen.getByLabelText("Dated workspace path");
+    const field = screen.getByLabelText("日付付きワークスペースのパス");
     expect(field).toHaveValue("~/workspace/daily/YYYY/MMDD");
     fireEvent.change(field, { target: { value: "~/notes/YYYY-MM-DD" } });
     fireEvent.blur(field);
@@ -145,11 +149,11 @@ describe("a collection of workspace sources", () => {
   });
 
   it("refuses a template whose brackets do not close", async () => {
-    await open("Workspaces", testConfig({ workspaceSources: WITH_DATED }));
+    await open("ワークスペース", testConfig({ workspaceSources: WITH_DATED }));
     fireEvent.keyDown(list(), { key: "ArrowDown" });
     fireEvent.keyDown(list(), { key: "ArrowDown" });
 
-    const field = screen.getByLabelText("Dated workspace path");
+    const field = screen.getByLabelText("日付付きワークスペースのパス");
     fireEvent.change(field, { target: { value: "~/notes/[YYYY" } });
     fireEvent.blur(field);
     expect(field).toBeInvalid();
@@ -157,11 +161,11 @@ describe("a collection of workspace sources", () => {
 
   it("appends a source, selects it, and gives it an identifier nobody has", async () => {
     const { saves } = await open(
-      "Workspaces",
+      "ワークスペース",
       testConfig({ workspaceSources: SOURCES }),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Add Source" }));
+    fireEvent.click(screen.getByRole("button", { name: "ソースを追加" }));
 
     expect(options()).toHaveLength(3);
     expect(selected()).toHaveTextContent("source-1");
@@ -176,12 +180,12 @@ describe("a collection of workspace sources", () => {
 
   it("removes the selected source and nothing else", async () => {
     const { saves } = await open(
-      "Workspaces",
+      "ワークスペース",
       testConfig({ workspaceSources: SOURCES }),
     );
 
     fireEvent.keyDown(list(), { key: "End" });
-    fireEvent.click(screen.getByRole("button", { name: "Remove Source" }));
+    fireEvent.click(screen.getByRole("button", { name: "ソースを削除" }));
 
     expect(options()).toHaveLength(1);
     await vi.waitFor(() => {
@@ -192,27 +196,29 @@ describe("a collection of workspace sources", () => {
   });
 
   it("says the collection is empty instead of showing an empty form", async () => {
-    await open("Workspaces", testConfig({ workspaceSources: [] }));
+    await open("ワークスペース", testConfig({ workspaceSources: [] }));
 
     expect(options()).toHaveLength(0);
-    expect(screen.getByText("No workspace sources")).toBeInTheDocument();
     expect(
-      screen.queryByLabelText("Workspace source identifier"),
+      screen.getByText("ワークスペースのソースがありません"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByLabelText("ワークスペースのソースの識別子"),
     ).not.toBeInTheDocument();
     // The empty state carries the one action that resolves it.
     expect(
-      screen.getAllByRole("button", { name: "Add Source" }).length,
+      screen.getAllByRole("button", { name: "ソースを追加" }).length,
     ).toBeGreaterThan(0);
   });
 
   it("adds a name to the ignore list only once it has been typed", async () => {
     const { saves } = await open(
-      "Workspaces",
+      "ワークスペース",
       testConfig({ workspaceSources: SOURCES }),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Add Name" }));
-    const blank = screen.getByLabelText("New skipped name");
+    fireEvent.click(screen.getByRole("button", { name: "名前を追加" }));
+    const blank = screen.getByLabelText("除外する名前（新規）");
 
     // The bug this pins: Add used to append "" to the list, so the debounced
     // save asked DevHub to accept an empty exclusion — refused, with a notice
@@ -233,22 +239,24 @@ describe("a collection of workspace sources", () => {
 
   it("takes the blank row away again when it is left empty", async () => {
     const { saves } = await open(
-      "Workspaces",
+      "ワークスペース",
       testConfig({ workspaceSources: SOURCES }),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Add Name" }));
-    fireEvent.blur(screen.getByLabelText("New skipped name"));
+    fireEvent.click(screen.getByRole("button", { name: "名前を追加" }));
+    fireEvent.blur(screen.getByLabelText("除外する名前（新規）"));
 
-    expect(screen.queryByLabelText("New skipped name")).not.toBeInTheDocument();
+    expect(
+      screen.queryByLabelText("除外する名前（新規）"),
+    ).not.toBeInTheDocument();
     await new Promise((resolve) => setTimeout(resolve, TEST_SAVE_QUIET_MS));
     expect(saves).toEqual([]);
   });
 
   it("cannot be asked for a combination of kinds the config refuses", async () => {
-    await open("Workspaces", testConfig({ workspaceSources: SOURCES }));
+    await open("ワークスペース", testConfig({ workspaceSources: SOURCES }));
 
-    const popup = screen.getByLabelText("What to match");
+    const popup = screen.getByLabelText("一致させる対象");
     expect(
       within(popup)
         .getAllByRole("option")
@@ -288,19 +296,19 @@ describe("a collection of agent profiles", () => {
   ];
 
   it("is the same shape as the other one", async () => {
-    await open("Agents", testConfig({ agentProfiles: PROFILES }));
+    await open("エージェント", testConfig({ agentProfiles: PROFILES }));
 
     expect(options()).toHaveLength(2);
     expect(selected()).toHaveTextContent("Codex");
 
     fireEvent.keyDown(list(), { key: "ArrowDown" });
-    expect(screen.getByLabelText("Agent display name")).toHaveValue("Claude");
-    expect(screen.getByLabelText("Argument 1")).toHaveValue("--verbose");
+    expect(screen.getByLabelText("エージェントの表示名")).toHaveValue("Claude");
+    expect(screen.getByLabelText("引数 1")).toHaveValue("--verbose");
   });
 
   it("keeps a renamed variable where it was", async () => {
     const { saves } = await open(
-      "Agents",
+      "エージェント",
       testConfig({
         agentProfiles: [
           {
@@ -320,7 +328,7 @@ describe("a collection of agent profiles", () => {
       }),
     );
 
-    const name = screen.getByLabelText("Environment variable 1 name");
+    const name = screen.getByLabelText("環境変数 1 の名前");
     fireEvent.change(name, { target: { value: "RENAMED" } });
     fireEvent.keyDown(name, { key: "Enter" });
 
@@ -334,10 +342,10 @@ describe("a collection of agent profiles", () => {
 
   it("sets how a profile's agents are shown", async () => {
     const { saves } = await open(
-      "Agents",
+      "エージェント",
       testConfig({ agentProfiles: PROFILES }),
     );
-    const popup = screen.getByLabelText("Agent presentation");
+    const popup = screen.getByLabelText("エージェントの表示方法");
     expect(popup).toHaveValue("tui");
     fireEvent.change(popup, { target: { value: "gui" } });
     await vi.waitFor(() => {
@@ -347,12 +355,12 @@ describe("a collection of agent profiles", () => {
 
   it("offers no GUI for a kind that has none, and takes a GUI profile back to the terminal", async () => {
     const { saves } = await open(
-      "Agents",
+      "エージェント",
       testConfig({
         agentProfiles: [{ ...PROFILES[0]!, presentation: "gui" }],
       }),
     );
-    fireEvent.change(screen.getByLabelText("Agent runtime"), {
+    fireEvent.change(screen.getByLabelText("エージェントのランタイム"), {
       target: { value: "custom" },
     });
     await vi.waitFor(() => {
@@ -361,17 +369,17 @@ describe("a collection of agent profiles", () => {
         presentation: "tui",
       });
     });
-    const popup = screen.getByLabelText("Agent presentation");
+    const popup = screen.getByLabelText("エージェントの表示方法");
     expect(
       within(popup)
         .getAllByRole("option")
         .map((one) => one.textContent),
-    ).toEqual(["Default (Terminal (TUI))", "Terminal (TUI)"]);
+    ).toEqual(["デフォルト（ターミナル（TUI））", "ターミナル（TUI）"]);
   });
 
   it("offers the app-wide default for a profile, saying what it comes to", async () => {
     const { saves } = await open(
-      "Agents",
+      "エージェント",
       testConfig({
         agents: {
           defaultPresentation: "gui",
@@ -389,12 +397,12 @@ describe("a collection of agent profiles", () => {
         ],
       }),
     );
-    const popup = screen.getByLabelText("Agent presentation");
+    const popup = screen.getByLabelText("エージェントの表示方法");
     expect(
       within(popup)
         .getAllByRole("option")
         .map((one) => one.textContent),
-    ).toEqual(["Default (GUI)", "Terminal (TUI)", "GUI"]);
+    ).toEqual(["デフォルト（GUI）", "ターミナル（TUI）", "GUI"]);
     fireEvent.change(popup, { target: { value: "default" } });
     await vi.waitFor(() => {
       expect(saves.at(-1)?.agentProfiles[0]?.presentation).toBe("default");
@@ -402,13 +410,13 @@ describe("a collection of agent profiles", () => {
   });
 
   it("turns going on after a usage limit off, and edits its message, refusing an empty one", async () => {
-    const { saves } = await open("General", testConfig({}));
-    fireEvent.click(screen.getByLabelText("Resume after a limit"));
+    const { saves } = await open("一般", testConfig({}));
+    fireEvent.click(screen.getByLabelText("上限後に再開"));
     await vi.waitFor(() => {
       expect(saves.at(-1)?.agents.resumeAfterLimit).toBe(false);
     });
     const field = screen.getByLabelText(
-      "Message sent after a usage limit resets",
+      "使用量の上限リセット後に送るメッセージ",
     );
     expect(field).toHaveValue("続けて");
     fireEvent.change(field, { target: { value: "   " } });
@@ -422,10 +430,13 @@ describe("a collection of agent profiles", () => {
   });
 
   it("edits the app-wide default in General", async () => {
-    const { saves } = await open("General", testConfig({}));
-    fireEvent.change(screen.getByLabelText("Default agent presentation"), {
-      target: { value: "gui" },
-    });
+    const { saves } = await open("一般", testConfig({}));
+    fireEvent.change(
+      screen.getByLabelText("エージェントのデフォルトの表示方法"),
+      {
+        target: { value: "gui" },
+      },
+    );
     await vi.waitFor(() => {
       expect(saves.at(-1)?.agents).toEqual({
         defaultPresentation: "gui",
@@ -442,8 +453,8 @@ describe("a collection of agent profiles", () => {
   });
 
   it("edits the model and effort new sessions start on, refusing what the CLI does not take", async () => {
-    const { saves } = await open("General", testConfig({}));
-    const model = screen.getByLabelText("Claude Code model");
+    const { saves } = await open("一般", testConfig({}));
+    const model = screen.getByLabelText("Claude Code のモデル");
     expect(model).toHaveValue(BUILT_IN_CLI_DEFAULTS.claude.model);
     fireEvent.change(model, { target: { value: "two words" } });
     fireEvent.blur(model);
@@ -453,7 +464,7 @@ describe("a collection of agent profiles", () => {
     await vi.waitFor(() => {
       expect(saves.at(-1)?.agents.claude.model).toBe("sonnet");
     });
-    fireEvent.change(screen.getByLabelText("Claude Code effort"), {
+    fireEvent.change(screen.getByLabelText("Claude Code の Effort"), {
       target: { value: "max" },
     });
     await vi.waitFor(() => {
@@ -462,7 +473,7 @@ describe("a collection of agent profiles", () => {
         effort: "max",
       });
     });
-    const codexEffort = screen.getByLabelText("Codex effort");
+    const codexEffort = screen.getByLabelText("Codex の Effort");
     fireEvent.change(codexEffort, { target: { value: "HIGH" } });
     fireEvent.blur(codexEffort);
     expect(codexEffort).toBeInvalid();
@@ -474,8 +485,10 @@ describe("a collection of agent profiles", () => {
   });
 
   it("says the collection is empty", async () => {
-    await open("Agents", testConfig({ agentProfiles: [] }));
-    expect(screen.getByText("No agent profiles")).toBeInTheDocument();
+    await open("エージェント", testConfig({ agentProfiles: [] }));
+    expect(
+      screen.getByText("エージェントプロファイルがありません"),
+    ).toBeInTheDocument();
   });
 });
 
@@ -489,7 +502,7 @@ function withCommitAction(): SettingsConfig {
       {
         trigger: "commit",
         id: "commit_changes",
-        displayName: "Commit the changes",
+        displayName: "変更をコミット",
         template: "commit it",
         confirmBeforeSend: true,
         button: true,
@@ -504,10 +517,10 @@ describe("the actions an agent is sent", () => {
     // The membership *is* theirs now: every action has the same trigger — the
     // Issue flow asks which one to start with — so an action somebody adds has
     // somewhere to be chosen from, which is what a fixed set could not offer.
-    const { saves } = await open("Actions", testConfig({}));
+    const { saves } = await open("アクション", testConfig({}));
 
-    expect(selected()).toHaveTextContent("Work on the Issue");
-    fireEvent.click(screen.getByRole("button", { name: "Add Action" }));
+    expect(selected()).toHaveTextContent("Issue に取り組む");
+    fireEvent.click(screen.getByRole("button", { name: "アクションを追加" }));
 
     await vi.waitFor(() => {
       expect(saves.at(-1)?.agentActions).toHaveLength(2);
@@ -518,23 +531,23 @@ describe("the actions an agent is sent", () => {
       /^action-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Remove Action" }));
+    fireEvent.click(screen.getByRole("button", { name: "アクションを削除" }));
     await vi.waitFor(() => {
       expect(saves.at(-1)?.agentActions).toHaveLength(1);
     });
   });
 
   it("saves the name and the wording", async () => {
-    const { saves } = await open("Actions", testConfig({}));
+    const { saves } = await open("アクション", testConfig({}));
 
-    const name = screen.getByLabelText("Agent action name");
+    const name = screen.getByLabelText("Agent Action の名前");
     fireEvent.change(name, { target: { value: "Review it" } });
     fireEvent.blur(name);
     await vi.waitFor(() => {
       expect(saves.at(-1)?.agentActions[0]?.displayName).toBe("Review it");
     });
 
-    const message = screen.getByLabelText("Agent action message");
+    const message = screen.getByLabelText("Agent Action のメッセージ");
     fireEvent.change(message, { target: { value: "review {{ISSUE_URL}}" } });
     fireEvent.blur(message);
     await vi.waitFor(() => {
@@ -550,18 +563,18 @@ describe("the actions an agent is sent", () => {
    * answer — and it answers it once per group instead of once per row.
    */
   it("groups the actions under what fires them", async () => {
-    await open("Actions", withCommitAction());
+    await open("アクション", withCommitAction());
     const headings = within(list())
       .getAllByRole("presentation")
       .map((one) => one.textContent);
-    expect(headings).toEqual(["Assigning an Issue", "Uncommitted changes"]);
+    expect(headings).toEqual(["Issue をアサインしたとき", "未コミットの変更"]);
   });
 
   it("adds a new action under the trigger that is selected", async () => {
-    const { saves } = await open("Actions", withCommitAction());
+    const { saves } = await open("アクション", withCommitAction());
     // The commit action, which is the second row of the tree.
     fireEvent.click(options()[1] as HTMLElement);
-    fireEvent.click(screen.getByRole("button", { name: "Add Action" }));
+    fireEvent.click(screen.getByRole("button", { name: "アクションを追加" }));
     await vi.waitFor(() => {
       expect(saves.at(-1)?.agentActions).toHaveLength(3);
     });
@@ -571,17 +584,17 @@ describe("the actions an agent is sent", () => {
   });
 
   it("saves the per-action review toggle", async () => {
-    const { saves } = await open("Actions", testConfig({}));
+    const { saves } = await open("アクション", testConfig({}));
     expect(saves).toHaveLength(0);
-    fireEvent.click(screen.getByLabelText("Review before sending"));
+    fireEvent.click(screen.getByLabelText("送信前に確認"));
     await vi.waitFor(() => {
       expect(saves.at(-1)?.agentActions[0]?.confirmBeforeSend).toBe(false);
     });
   });
 
   it("turns an action off rather than deleting the wording", async () => {
-    const { saves } = await open("Actions", testConfig({}));
-    fireEvent.click(screen.getByLabelText("Offer this action"));
+    const { saves } = await open("アクション", testConfig({}));
+    fireEvent.click(screen.getByLabelText("このアクションを提供"));
     await vi.waitFor(() => {
       expect(saves.at(-1)?.agentActions[0]?.enabled).toBe(false);
     });
@@ -589,9 +602,9 @@ describe("the actions an agent is sent", () => {
   });
 
   it("saves whether a Smart Button action is drawn as a button", async () => {
-    const { saves } = await open("Actions", withCommitAction());
+    const { saves } = await open("アクション", withCommitAction());
     fireEvent.click(options()[1] as HTMLElement);
-    fireEvent.click(screen.getByLabelText("Show as a Smart Button"));
+    fireEvent.click(screen.getByLabelText("Smart Buttons として表示"));
     await vi.waitFor(() => {
       expect(saves.at(-1)?.agentActions[1]?.button).toBe(false);
     });
@@ -600,8 +613,8 @@ describe("the actions an agent is sent", () => {
   });
 
   it("has no button switch for an Issue action, which is not a button", async () => {
-    await open("Actions", testConfig({}));
-    expect(screen.queryByLabelText("Show as a Smart Button")).toBeNull();
+    await open("アクション", testConfig({}));
+    expect(screen.queryByLabelText("Smart Buttons として表示")).toBeNull();
   });
 
   /**
@@ -614,16 +627,20 @@ describe("the actions an agent is sent", () => {
    * push buttons with the destructive one on the right.
    */
   it("asks before resetting the screen, and then asks main to do it", async () => {
-    const { resets, saves } = await open("Actions", testConfig({}));
+    const { resets, saves } = await open("アクション", testConfig({}));
     fireEvent.click(
-      screen.getByRole("button", { name: /Reset agent actions to defaults/u }),
+      screen.getByRole("button", {
+        name: /Agent Action をデフォルトに戻す/u,
+      }),
     );
     const question = await screen.findByRole("dialog");
     expect(within(question).getAllByRole("option")[0]).toHaveAccessibleName(
-      /Keep these settings/u,
+      /この設定のままにする/u,
     );
     fireEvent.click(
-      within(question).getByRole("option", { name: /Reset agent actions/u }),
+      within(question).getByRole("option", {
+        name: /Agent Action をリセット/u,
+      }),
     );
     await vi.waitFor(() => {
       expect(resets).toEqual([["agentActions"]]);
@@ -632,13 +649,15 @@ describe("the actions an agent is sent", () => {
   });
 
   it("does not reset when the question is answered with the safe row", async () => {
-    const { resets } = await open("Actions", testConfig({}));
+    const { resets } = await open("アクション", testConfig({}));
     fireEvent.click(
-      screen.getByRole("button", { name: /Reset agent actions to defaults/u }),
+      screen.getByRole("button", {
+        name: /Agent Action をデフォルトに戻す/u,
+      }),
     );
     const question = await screen.findByRole("dialog");
     fireEvent.click(
-      within(question).getByRole("option", { name: /Keep these settings/u }),
+      within(question).getByRole("option", { name: /この設定のままにする/u }),
     );
     expect(resets).toHaveLength(0);
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -648,11 +667,11 @@ describe("the actions an agent is sent", () => {
      accessible name, because "Reset to defaults" alone does not say which
      defaults and a screen reader has no heading beside it to borrow from. */
   it("offers the same link, named for its screen, on a form screen too", async () => {
-    await open("General", testConfig({}));
+    await open("一般", testConfig({}));
     const link = screen.getByRole("button", {
-      name: "Reset general settings to defaults",
+      name: "一般設定 をデフォルトに戻す",
     });
-    expect(link).toHaveTextContent("Reset to defaults");
+    expect(link).toHaveTextContent("デフォルトに戻す");
     expect(link).toHaveClass("sf-reset-link");
   });
 
@@ -665,7 +684,7 @@ describe("the actions an agent is sent", () => {
    */
   it("does not offer the identifier, and never changes one", async () => {
     const { saves } = await open(
-      "Actions",
+      "アクション",
       testConfig({
         agentActions: [
           {
@@ -691,7 +710,7 @@ describe("the actions an agent is sent", () => {
     );
     expect(screen.queryByLabelText("Agent action identifier")).toBeNull();
 
-    const name = screen.getByLabelText("Agent action name");
+    const name = screen.getByLabelText("Agent Action の名前");
     fireEvent.change(name, { target: { value: "Review it too" } });
     fireEvent.blur(name);
     await vi.waitFor(() => {
@@ -706,10 +725,10 @@ describe("the actions an agent is sent", () => {
   });
 
   it("says which variables the message may use, and what $name does", async () => {
-    await open("Actions", testConfig({}));
-    const note = screen.getByText(/are replaced when it is sent/u);
+    await open("アクション", testConfig({}));
+    const note = screen.getByText(/は送信時に置き換える/u);
     expect(note).toHaveTextContent("{{ISSUE_URL}}");
     expect(note).toHaveTextContent("{{ISSUE_NO}}");
-    expect(note).toHaveTextContent(/Claude Code is sent \/name/u);
+    expect(note).toHaveTextContent(/\$name で始まる行はスキルとして送る/u);
   });
 });

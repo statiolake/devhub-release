@@ -129,11 +129,11 @@ function readField(
     const chosen = raw as readonly string[];
     for (const value of chosen) offered(field, input.options, value);
     if (chosen.length === 0)
-      return field.required ? { problem: "Required" } : { value: undefined };
+      return field.required ? { problem: "必須" } : { value: undefined };
     if (input.minItems !== undefined && chosen.length < input.minItems)
-      return { problem: `Choose at least ${input.minItems}` };
+      return { problem: `${input.minItems} 個以上選択` };
     if (input.maxItems !== undefined && chosen.length > input.maxItems)
-      return { problem: `Choose at most ${input.maxItems}` };
+      return { problem: `${input.maxItems} 個以下で選択` };
     return { value: [...chosen] };
   }
   if (typeof raw !== "string")
@@ -149,23 +149,23 @@ function readField(
   }
   const text = input.kind === "text" ? raw : raw.trim();
   if (text === "")
-    return field.required ? { problem: "Required" } : { value: undefined };
+    return field.required ? { problem: "必須" } : { value: undefined };
   switch (input.kind) {
     case "text":
       if (input.minLength !== undefined && text.length < input.minLength)
-        return { problem: `At least ${input.minLength} characters` };
+        return { problem: `${input.minLength} 文字以上` };
       if (input.maxLength !== undefined && text.length > input.maxLength)
-        return { problem: `At most ${input.maxLength} characters` };
+        return { problem: `${input.maxLength} 文字以内` };
       return { value: text };
     case "number": {
       const number = Number(text);
-      if (!Number.isFinite(number)) return { problem: "Not a number" };
+      if (!Number.isFinite(number)) return { problem: "数値ではありません" };
       if (input.integer && !Number.isInteger(number))
-        return { problem: "A whole number" };
+        return { problem: "整数を入力" };
       if (input.minimum !== undefined && number < input.minimum)
-        return { problem: `At least ${input.minimum}` };
+        return { problem: `${input.minimum} 以上` };
       if (input.maximum !== undefined && number > input.maximum)
-        return { problem: `At most ${input.maximum}` };
+        return { problem: `${input.maximum} 以下` };
       return { value: number };
     }
     case "choice":

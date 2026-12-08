@@ -59,13 +59,13 @@ export interface ElicitationReply {
 const REMEMBER_CHOICES: Readonly<Record<Remember, RequestChoice>> = {
 	session: {
 		id: "remember:session",
-		label: "Accept for this session",
+		label: "このセッションで承認",
 		tone: "allow",
 		takesText: false,
 	},
 	always: {
 		id: "remember:always",
-		label: "Always accept",
+		label: "常に承認",
 		tone: "allow",
 		takesText: false,
 	},
@@ -73,14 +73,14 @@ const REMEMBER_CHOICES: Readonly<Record<Remember, RequestChoice>> = {
 
 const DECLINE: RequestChoice = {
 	id: "decline",
-	label: "Decline",
+	label: "拒否",
 	tone: "deny",
 	takesText: false,
 };
 
 const CANCEL: RequestChoice = {
 	id: "cancel",
-	label: "Cancel",
+	label: "キャンセル",
 	tone: "neutral",
 	takesText: false,
 };

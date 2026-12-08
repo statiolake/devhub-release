@@ -63,10 +63,10 @@ const number = new Intl.NumberFormat("en-US");
  */
 export function countText(query: string, status: SearchStatus): string {
   if (query === "") return "";
-  if (status.total === 0) return status.complete ? "No results" : "Searching…";
+  if (status.total === 0) return status.complete ? "一致なし" : "検索中…";
   const which =
     status.current === undefined ? "–" : number.format(status.current + 1);
-  return `${which} of ${number.format(status.total)}${status.complete ? "" : "…"}`;
+  return `${which} / ${number.format(status.total)}${status.complete ? "" : "…"}`;
 }
 
 export const FindBar = forwardRef<
@@ -229,18 +229,14 @@ export const FindBar = forwardRef<
   const count = countText(query, status);
   const none = status.total === 0;
   return (
-    <div
-      className="conversation-find"
-      role="search"
-      aria-label="Find in the conversation"
-    >
+    <div className="conversation-find" role="search" aria-label="会話内を検索">
       <div className="conversation-find-row">
         <input
           ref={field}
           type="text"
           className="conversation-find-field"
-          aria-label="Find"
-          placeholder="Find"
+          aria-label="検索"
+          placeholder="検索"
           spellCheck={false}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
@@ -256,8 +252,8 @@ export const FindBar = forwardRef<
         <button
           type="button"
           className="conversation-find-button conversation-find-case"
-          aria-label="Match case"
-          title="Match case"
+          aria-label="大文字と小文字を区別"
+          title="大文字と小文字を区別"
           aria-pressed={caseSensitive}
           onClick={() => setCaseSensitive((was) => !was)}
         >
@@ -266,8 +262,8 @@ export const FindBar = forwardRef<
         <button
           type="button"
           className="conversation-find-button"
-          aria-label="Previous match"
-          title={`Previous match (${displayKeys("⇧↩, ⇧F3")})`}
+          aria-label="前の一致"
+          title={`前の一致 (${displayKeys("⇧↩, ⇧F3")})`}
           disabled={none}
           onClick={() => step(-1)}
         >
@@ -276,8 +272,8 @@ export const FindBar = forwardRef<
         <button
           type="button"
           className="conversation-find-button"
-          aria-label="Next match"
-          title="Next match (Return, F3)"
+          aria-label="次の一致"
+          title="次の一致 (Return, F3)"
           disabled={none}
           onClick={() => step(1)}
         >
@@ -286,8 +282,8 @@ export const FindBar = forwardRef<
         <button
           type="button"
           className="conversation-find-button"
-          aria-label="Close"
-          title="Close (⎋)"
+          aria-label="閉じる"
+          title="閉じる (⎋)"
           onClick={onClose}
         >
           <CloseIcon />

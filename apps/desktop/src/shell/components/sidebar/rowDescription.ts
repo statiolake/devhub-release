@@ -26,6 +26,17 @@ import {
 } from "../shell/diagnosticLabel";
 
 /**
+ * A needs-action clause (the code the board and `status` carry) in a
+ * person's words; an unknown one as it is.
+ */
+const NEEDS_ACTION_WORDS: Readonly<Record<string, string>> = {
+  untasked: "どのタスクにも紐づいていない",
+  check_due: "確認が必要",
+  neglected: "放置されている",
+  idle: "待機中のまま",
+};
+
+/**
  * What a row knows, as a list of facts — for everyone who is not reading the
  * row itself.
  *
@@ -191,11 +202,23 @@ export function issueMark(
   return `#${String(issue.number)} ${issue.title}`;
 }
 
+/** An Issue's or a pull request's state, in words. */
+const STATE_WORDS: Readonly<Record<string, string>> = {
+  open: "オープン",
+  closed: "クローズ",
+  merged: "マージ済み",
+  draft: "ドラフト",
+};
+
+function stateWords(state: string): string {
+  return STATE_WORDS[state] ?? state;
+}
+
 /** The Issue, in full, for a reader who cannot see the mark beside it. */
 export function issueLabel(
   issue: NonNullable<WorkspaceRepositoryWire["issue"]>,
 ): string {
-  return `Issue #${String(issue.number)}, ${issue.state}: ${issue.title}`;
+  return `Issue #${String(issue.number)}、${stateWords(issue.state)}: ${issue.title}`;
 }
 
 /**
@@ -241,7 +264,7 @@ export function pullRequestMark(
 export function pullRequestLabel(
   pullRequest: NonNullable<WorkspaceRepositoryWire["pullRequest"]>,
 ): string {
-  return `Pull request #${String(pullRequest.number)}, ${pullRequest.state}: ${pullRequest.title}`;
+  return `プルリクエスト #${String(pullRequest.number)}、${stateWords(pullRequest.state)}: ${pullRequest.title}`;
 }
 
 /**
@@ -260,10 +283,10 @@ export function unresolvedConversationsText(
 ): string | undefined {
   const { unresolved, uncounted } = conversations;
   if (unresolved === 0 && uncounted === 0) return undefined;
-  const counted = `${String(unresolved)} unresolved conversation${unresolved === 1 ? "" : "s"}`;
+  const counted = `未解決の会話 ${String(unresolved)} 件`;
   return uncounted === 0
     ? counted
-    : `${counted}, ${String(uncounted)} more not counted`;
+    : `${counted}、ほか未集計 ${String(uncounted)} 件`;
 }
 
 /**
@@ -301,19 +324,18 @@ const CHECKS_GLYPH: Record<PullRequestChecks["state"], GlyphName> = {
  * says the verdict alone rather than "0 of 12".
  */
 export function checksText(checks: PullRequestChecks): string {
-  const checksOf = (count: number) =>
-    `${String(count)} check${count === 1 ? "" : "s"}`;
+  const checksOf = (count: number) => `${String(count)} 件のチェック`;
   switch (checks.state) {
     case "failing":
       return checks.failing === 0
-        ? "CI: failing"
-        : `CI: failing (${String(checks.failing)} of ${checksOf(checks.total)})`;
+        ? "CI: 失敗"
+        : `CI: 失敗（${checksOf(checks.total)}中 ${String(checks.failing)} 件）`;
     case "pending":
       return checks.pending === 0
-        ? "CI: pending"
-        : `CI: pending (${String(checks.pending)} of ${checksOf(checks.total)})`;
+        ? "CI: 実行中"
+        : `CI: 実行中（${checksOf(checks.total)}中 ${String(checks.pending)} 件）`;
     case "passing":
-      return `CI: passing (${checksOf(checks.total)})`;
+      return `CI: 成功（${checksOf(checks.total)}）`;
   }
 }
 
@@ -473,7 +495,7 @@ export function workspaceRowFacts(
   ].filter((part): part is string => part !== undefined);
   const spokenWhereabouts = [
     workspace.location.kind === "ssh"
-      ? `on ${workspace.location.host}`
+      ? `${workspace.location.host} 上`
       : undefined,
   ].filter((part): part is string => part !== undefined);
   return said([
@@ -481,7 +503,9 @@ export function workspaceRowFacts(
     // one — everything under it qualifies it.
     {
       text: workspace.label,
-      spoken: [`${workspace.label} workspace`, ...spokenWhereabouts].join(", "),
+      spoken: [`${workspace.label} ワークスペース`, ...spokenWhereabouts].join(
+        ", ",
+      ),
       style: "name",
       ...(whereabouts.length === 0
         ? {}
@@ -495,7 +519,7 @@ export function workspaceRowFacts(
       : {
           icon: "repository",
           text: repositoryPage(repository.repositoryUrl),
-          spoken: `repository ${repositoryPage(repository.repositoryUrl)}`,
+          spoken: `リポジトリ ${repositoryPage(repository.repositoryUrl)}`,
           style: "muted",
           ...gitHubHref(repository.repositoryUrl),
         },
@@ -518,14 +542,14 @@ export function workspaceRowFacts(
       text: workspace.displayRoot,
       spoken:
         mainCheckout === undefined
-          ? `path ${workspace.displayRoot}`
-          : `path ${workspace.displayRoot}, worktree of ${writtenLikeRoot(workspace, mainCheckout)}`,
+          ? `パス ${workspace.displayRoot}`
+          : `パス ${workspace.displayRoot}、${writtenLikeRoot(workspace, mainCheckout)} のワークツリー`,
       style: "muted",
       copy: workspace.root,
       ...(mainCheckout === undefined
         ? {}
         : {
-            qualifier: `(worktree of ${writtenLikeRoot(workspace, mainCheckout)})`,
+            qualifier: `（ワークツリー元: ${writtenLikeRoot(workspace, mainCheckout)}）`,
             qualifierCopy: mainCheckout,
             // The copy button sits right after the path it copies, inside the
             // bracket, rather than after the bracket.
@@ -540,12 +564,12 @@ export function workspaceRowFacts(
     closeFailed
       ? {
           icon: "statusError",
-          text: `Retry close: ${closeFailureLabel(
+          text: `閉じる処理を再試行: ${closeFailureLabel(
             closeFailed.step,
             closeFailed.diagnostic,
             closeFailed.detail,
           )}`,
-          spoken: `close failed: ${closeFailureLabel(closeFailed.step, closeFailed.diagnostic, closeFailed.detail)}`,
+          spoken: `閉じる処理に失敗: ${closeFailureLabel(closeFailed.step, closeFailed.diagnostic, closeFailed.detail)}`,
           style: "danger",
         }
       : undefined,
@@ -557,14 +581,14 @@ export function workspaceRowFacts(
       : workspace.terminals.status === "working"
         ? {
             icon: "statusWorking",
-            text: "A command is running in a terminal",
-            spoken: "terminal working",
+            text: "ターミナルでコマンドを実行中",
+            spoken: "ターミナル処理中",
             tone: "working",
           }
         : {
             icon: "statusUnread",
-            text: "A terminal command finished",
-            spoken: "terminal finished, unread",
+            text: "ターミナルのコマンドが終了",
+            spoken: "ターミナル終了、未読",
             tone: "idle",
           },
     // What it is on.
@@ -573,11 +597,11 @@ export function workspaceRowFacts(
       : {
           icon: "branch",
           text: repository.unborn
-            ? `${repository.branch} · empty`
+            ? `${repository.branch} · 空`
             : repository.branch,
           spoken: repository.unborn
-            ? `branch ${repository.branch}, no commits yet`
-            : `branch ${repository.branch}`,
+            ? `ブランチ ${repository.branch}、コミットなし`
+            : `ブランチ ${repository.branch}`,
           style: "muted",
         },
     // What it is for, and how it is going out.
@@ -596,7 +620,7 @@ export function workspaceRowFacts(
     issue && issueRepositoryElsewhere(repository, issue) !== undefined
       ? {
           icon: "repository",
-          text: `Issue in ${issueRepositoryElsewhere(repository, issue) as string}`,
+          text: `${issueRepositoryElsewhere(repository, issue) as string} の Issue`,
           style: "muted",
         }
       : undefined,
@@ -610,8 +634,8 @@ export function workspaceRowFacts(
     ...(pullRequest ? pullRequestFacts(pullRequest) : []),
     repository?.pending
       ? {
-          text: `Reading #${String(repository.pending.number)}`,
-          spoken: `reading #${String(repository.pending.number)}`,
+          text: `#${String(repository.pending.number)} を読み込み中`,
+          spoken: `#${String(repository.pending.number)} を読み込み中`,
           style: "muted",
         }
       : undefined,
@@ -619,8 +643,8 @@ export function workspaceRowFacts(
     repository?.unavailable
       ? {
           icon: "statusError",
-          text: `Unavailable: ${unavailableText(repository.unavailable)}`,
-          spoken: `issue unavailable: ${unavailableText(repository.unavailable)}`,
+          text: `使用不可: ${unavailableText(repository.unavailable)}`,
+          spoken: `Issue を使用不可: ${unavailableText(repository.unavailable)}`,
           style: "danger",
         }
       : undefined,
@@ -630,15 +654,15 @@ export function workspaceRowFacts(
 function runtimeHealthLabel(health: AgentSnapshot["runtimeHealth"]): string {
   switch (health) {
     case "starting":
-      return "Starting runtime";
+      return "ランタイムを起動中";
     case "degraded":
-      return "Runtime needs attention";
+      return "ランタイムに要対応の問題あり";
     case "unavailable":
-      return "Runtime unavailable";
+      return "ランタイムを使用不可";
     case "failed":
-      return "Runtime unavailable";
+      return "ランタイムを使用不可";
     case "healthy":
-      return "Connected";
+      return "接続済み";
   }
 }
 
@@ -650,7 +674,7 @@ function runtimeHealthLabel(health: AgentSnapshot["runtimeHealth"]): string {
  */
 export function agentNote(agent: AgentSnapshot): string | undefined {
   const control = agent.controlState;
-  if (control.kind === "stopping") return "Stopping";
+  if (control.kind === "stopping") return "停止中";
   if (control.kind === "stop-failed")
     return closeDiagnosticLabel(control.diagnostic);
   if (agent.failure) return agentFailureLabel(agent.failure);
@@ -684,11 +708,11 @@ export function agentRowFacts(
     {
       icon: unread ? "statusUnread" : STATUS_GLYPH[agent.status],
       text: unread
-        ? `${statusLabel(agent.status)} · unread`
+        ? `${statusLabel(agent.status)} · 未読`
         : statusLabel(agent.status),
       spoken: unread
-        ? `${statusLabel(agent.status)} agent, unread`
-        : `${statusLabel(agent.status)} agent`,
+        ? `${statusLabel(agent.status)} エージェント、未読`
+        : `${statusLabel(agent.status)} エージェント`,
       tone: agent.unread !== undefined && unread ? agent.unread : agent.status,
     },
     // What it says it is doing, in its own words.
@@ -696,7 +720,7 @@ export function agentRowFacts(
       ? undefined
       : { text: agent.activity, style: "muted" },
     // Its idle CLI is stopped: a badge on the row, said in words here.
-    agent.asleep === true ? { text: "Asleep", style: "muted" } : undefined,
+    agent.asleep === true ? { text: "スリープ中", style: "muted" } : undefined,
     // Why it may not be doing what its status says.
     note === undefined ? undefined : { text: note, style: "note" },
     owner === undefined
@@ -759,11 +783,11 @@ export function agentTooltipFacts(
       : undefined,
     model === undefined
       ? undefined
-      : { text: `Model: ${model}`, style: "muted" },
+      : { text: `モデル: ${model}`, style: "muted" },
     agent.managed === true
       ? {
           icon: "orchestrator",
-          text: "Managed by the orchestrator",
+          text: "Orchestrator が管理",
           style: "muted",
         }
       : undefined,
@@ -785,7 +809,7 @@ export function agentTooltipFacts(
       ? undefined
       : {
           icon: "orchestratorNeedsAction",
-          text: `Needs action: ${orchestration.needsAction}`,
+          text: `要対応: ${NEEDS_ACTION_WORDS[orchestration.needsAction] ?? orchestration.needsAction}`,
           tone: "waiting",
         },
     // Its own key/value pairs (`model/agentMeta.ts`), quietly, one a line:
@@ -798,7 +822,7 @@ export function agentTooltipFacts(
     agent.controlState.kind === "stop-failed"
       ? {
           icon: "statusError",
-          text: `Retry stop: ${closeDiagnosticLabel(agent.controlState.diagnostic)}`,
+          text: `停止を再試行: ${closeDiagnosticLabel(agent.controlState.diagnostic)}`,
           style: "danger",
         }
       : undefined,

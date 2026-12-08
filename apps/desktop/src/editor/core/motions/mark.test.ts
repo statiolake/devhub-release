@@ -141,9 +141,9 @@ describe("a file mark in another buffer", () => {
     const v = vim("a|b\ncd", { session: s });
     v.services?.state.set(fileMarks, 1, markIn2);
     v.keys("d`A").is("a|b\ncd");
-    expect(v.engine.message?.text).toBe("E20: Mark not set");
+    expect(v.engine.message?.text).toBe("E20: マークは設定されていません");
     v.keys("v`A");
-    expect(v.engine.message?.text).toBe("E20: Mark not set");
+    expect(v.engine.message?.text).toBe("E20: マークは設定されていません");
     expect(currentBuffer(s.state).number).toBe(1);
   });
 

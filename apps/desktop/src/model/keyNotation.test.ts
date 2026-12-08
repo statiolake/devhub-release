@@ -83,6 +83,8 @@ describe("displayKeys", () => {
       "Enter starts a new line",
     );
     expect(displayKeys("⌥↑", "other")).toBe("Alt+↑");
-    expect(displayKeys("Press a key…", "other")).toBe("Press a key…");
+    expect(displayKeys("キーを押してください…", "other")).toBe(
+      "キーを押してください…",
+    );
   });
 });

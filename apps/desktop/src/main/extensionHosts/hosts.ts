@@ -90,11 +90,6 @@ import {
 	settingsProblemText,
 	type SettingsProblem,
 } from "../../model/settingsProblems.js";
-import {
-	fileKindsWire,
-	type FileKindWire,
-	type HostFilesWire,
-} from "../../ipc/extensionFiles.js";
 import { RestartBudget } from "../../extensionHost/restarts.js";
 
 /** One end of a mesh port: Electron's `MessagePortMain`, or a test's. */
@@ -245,12 +240,6 @@ export interface ExtensionHostsPorts {
 	): void;
 	/** `INACTIVE_STOP_MS` unless a test says otherwise. */
 	readonly inactiveStopMs?: number;
-	/**
-	 * A Workspace's file kinds as its machine host reports them
-	 * (`host/files`), each time they move; `undefined` when the Workspace
-	 * closed. A host that disconnects says nothing: its last report stands.
-	 */
-	files?(workspace: string, state: HostFilesWire | undefined): void;
 }
 
 /**
@@ -450,7 +439,6 @@ export class ExtensionHosts {
 		if (record.inactive !== undefined) clearTimeout(record.inactive);
 		record.inactive = undefined;
 		for (const host of record.hosts ?? []) this.#stop(host);
-		this.#ports.files?.(record.id, undefined);
 	}
 
 	// --- activity ---------------------------------------------
@@ -886,26 +874,6 @@ export class ExtensionHosts {
 		if (control !== undefined) {
 			this.#configure(control);
 			this.#tellUiServers(control);
-		}
-		// The machine hosts' file kinds (`host/configuration` is read once).
-		const kinds = this.#fileKinds();
-		for (const record of this.#workspaces.values()) {
-			for (const host of record.hosts ?? []) {
-				const machine = host.run?.control;
-				if (!host.roles.includes("machine") || machine === undefined) continue;
-				if (!machine.closed) machine.notify("host/files/configure", { kinds });
-			}
-		}
-	}
-
-	/** The file kinds the enabled extensions declare (`files`), for a machine host. */
-	#fileKinds(): FileKindWire[] {
-		try {
-			return fileKindsWire(this.#ports.extensions.config().extensions);
-		} catch (failure: unknown) {
-			// A lock that cannot be read: said by `#configure`; no kind is kept.
-			this.#ports.log(`no file kind can be kept: ${text(failure)}`);
-			return [];
 		}
 	}
 
@@ -1481,12 +1449,6 @@ export class ExtensionHosts {
 				this.#setState(record, host, "down", message);
 			},
 		);
-		if (host.roles.includes("machine")) {
-			run.control.on("host/files", (state) => {
-				if (host.run !== run || record.ended) return;
-				this.#ports.files?.(record.id, state);
-			});
-		}
 		const pageEnd: ExtensionHostEndWire = {
 			generation: ++record.generation,
 			peer: { kind: "host", roles: host.roles },
@@ -1591,7 +1553,6 @@ export class ExtensionHosts {
 			folder: host.folder,
 			servers,
 			workspaceSettings,
-			files: host.roles.includes("machine") ? this.#fileKinds() : [],
 			mounts:
 				host.place.paths.mounts === undefined
 					? null

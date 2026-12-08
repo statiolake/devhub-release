@@ -149,7 +149,9 @@ describe("the worktree for a branch", () => {
 			ensureWorktree(command, repository, ISSUE_128, "feature/128-else", {
 				folderName: "chosen",
 			}),
-		).rejects.toThrow(/chosen is already the worktree of feature\/128-tidy/u);
+		).rejects.toThrow(
+			/chosen はすでに .* ではなく feature\/128-tidy のワークツリー/u,
+		);
 	});
 
 	it("links to its repository by a relative path when this git can", async () => {
@@ -211,7 +213,7 @@ describe("the worktree for a branch", () => {
 		await expect(
 			ensureWorktree(command, repository, ISSUE_128, "feature/128-short-name"),
 		).rejects.toThrow(
-			/widget_128 is already the worktree of feature\/128-wip, not of feature\/128-short-name/u,
+			/widget_128 はすでに feature\/128-short-name ではなく feature\/128-wip のワークツリーです/u,
 		);
 		// And nothing was made on the way.
 		expect(
@@ -330,7 +332,7 @@ describe("the worktree for a branch", () => {
 		);
 		await expect(
 			ensureWorktree(command, repository, ISSUE_128, "feature/128-tidy"),
-		).rejects.toThrow(/could not be fetched/u);
+		).rejects.toThrow(/最新の変更を取得できませんでした/u);
 	});
 
 	it("branches from the copy on disk once it has been allowed to", async () => {
@@ -373,7 +375,7 @@ describe("the worktree for a branch", () => {
 	it("refuses a branch name that is only whitespace", async () => {
 		await expect(
 			ensureWorktree(command, repository, ISSUE_128, "   "),
-		).rejects.toThrow(/Enter a branch name/u);
+		).rejects.toThrow(/ブランチ名を入力してください/u);
 	});
 });
 
@@ -416,7 +418,7 @@ describe("a branch for work with no Issue yet", () => {
 				{ kind: "branch" },
 				"investigate-gone",
 			),
-		).rejects.toThrow(/on neither this machine nor any remote/u);
+		).rejects.toThrow(/このマシンにも、このクローンのどのリモートにも/u);
 	});
 });
 
@@ -520,7 +522,7 @@ describe("a branch that already exists somewhere", () => {
 		expect(await findBranch(command, repository, "patch-1")).toBeUndefined();
 		await expect(
 			ensureWorktree(command, repository, PULL_REQUEST, "patch-1"),
-		).rejects.toThrow(/on neither this machine nor any remote/u);
+		).rejects.toThrow(/このマシンにも、このクローンのどのリモートにも/u);
 	});
 
 	it("says which worktree already has it, so no second one is asked for", async () => {
@@ -657,7 +659,7 @@ describe("a clone of an empty repository", () => {
 		// reason is known — and it says what would fix it.
 		await expect(
 			ensureWorktree(command, empty, ISSUE_128, "feature/1-start"),
-		).rejects.toThrow(/no commits yet/u);
+		).rejects.toThrow(/まだコミットが(ない|ありません)/u);
 	});
 
 	it("is not mistaken for a folder that is not a repository", async () => {
@@ -1005,10 +1007,10 @@ describe("a merged pull request whose head was deleted (master-only repo, #3)", 
 		const merged = { kind: "pull", number: 3 } as const;
 		await expect(
 			ensureWorktree(command, repository, merged, "claude/gone"),
-		).rejects.toThrow(/on neither this machine nor any remote/u);
+		).rejects.toThrow(/このマシンにも、このクローンのどのリモートにも/u);
 		await expect(
 			switchRootBranch(command, repository, merged, "claude/gone"),
-		).rejects.toThrow(/on neither this machine nor any remote/u);
+		).rejects.toThrow(/このマシンにも、このクローンのどのリモートにも/u);
 	});
 });
 
@@ -1059,7 +1061,7 @@ describe("a branch in the root checkout", () => {
 		await writeFile(join(repository, "README"), "changed\n");
 		await expect(
 			switchRootBranch(command, repository, ISSUE_128, "feature/128-wip"),
-		).rejects.toThrow(/uncommitted changes/u);
+		).rejects.toThrow(/コミットされていない変更があります/u);
 		const head = await runGit(command, ["branch", "--show-current"], {
 			cwd: repository,
 		});
@@ -1070,7 +1072,7 @@ describe("a branch in the root checkout", () => {
 		await ensureWorktree(command, repository, ISSUE_128, "feature/128-wip");
 		await expect(
 			switchRootBranch(command, repository, ISSUE_128, "feature/128-wip"),
-		).rejects.toThrow(/already checked out in/u);
+		).rejects.toThrow(/はすでに .* にチェックアウトされています/u);
 	});
 });
 
@@ -1369,7 +1371,7 @@ describe("the environment git runs in", () => {
 				timeoutMs: 5000,
 			}),
 		).rejects.toThrow(
-			"git fetch did not answer in 5s. (ssh:example-host: /usr/bin/git fetch origin in /home/u/devhub)",
+			"git fetch が 5 秒以内に応答しませんでした。 (ssh:example-host: /usr/bin/git fetch origin in /home/u/devhub)",
 		);
 	});
 
@@ -1390,7 +1392,7 @@ describe("the environment git runs in", () => {
 		expect(failure).toBeInstanceOf(NamedFailure);
 		expect((failure as NamedFailure).wire).toMatchObject({
 			code: "git_fetch_failed",
-			summary: `The latest changes could not be fetched: ${NO_USERNAME} (ssh:example-host: /usr/bin/git fetch origin in /home/u/devhub)`,
+			summary: `最新の変更を取得できませんでした: ${NO_USERNAME} (ssh:example-host: /usr/bin/git fetch origin in /home/u/devhub)`,
 		});
 		// Every git of the fetch ran in the host's environment.
 		for (const request of seen) expect(request.env?.["HOME"]).toBe("/home/u");
@@ -1566,7 +1568,7 @@ describe("a clone's main checkout, as git says (project-items#131)", () => {
 		const answer = await readCheckout(there, "/home/u/src/app");
 		expect(answer.kind).toBe("unknown");
 		expect(answer.kind === "unknown" && answer.reason).toMatch(
-			/git rev-parse did not answer in 30s\. \(ssh:loaded-host: \/usr\/bin\/git rev-parse .* in \/home\/u\/src\/app\)/u,
+			/git rev-parse が 30 秒以内に応答しませんでした。 \(ssh:loaded-host: \/usr\/bin\/git rev-parse .* in \/home\/u\/src\/app\)/u,
 		);
 	});
 

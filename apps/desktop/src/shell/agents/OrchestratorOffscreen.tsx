@@ -104,7 +104,7 @@ export function OffscreenAnswers({
               if (pane && node) revealNode(pane, node);
             }}
           >
-            {arrow} {count} more needs answer
+            {arrow} さらに {count} 件が回答待ち
           </button>
         );
       })}

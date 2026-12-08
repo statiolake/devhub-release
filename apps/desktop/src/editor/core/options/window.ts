@@ -59,7 +59,7 @@ export const scrolloff = defineOption<number>({
   validate: (n) =>
     Number.isInteger(n) && n >= 0
       ? undefined
-      : `E487: Argument must be positive: scrolloff=${String(n)}`,
+      : `E487: 引数は正の値でなければなりません: scrolloff=${String(n)}`,
 });
 
 export const fileformat = defineOption<string>({

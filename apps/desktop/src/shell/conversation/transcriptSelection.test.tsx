@@ -20,7 +20,7 @@ const SESSION = transcriptOf([
   put(assistant("a1", "Some prose.\n\n```ts\nconst answer = 42;\n```")),
   put(
     tool("task", "Task: look", {
-      name: "Task",
+      name: "タスク",
       status: "running",
       spawns: {
         label: "Look",
@@ -46,7 +46,7 @@ describe("selecting text in a GUI Agent", () => {
   it("starts in a subagent's work, whether inline or filling the pane", () => {
     draw(SESSION);
     expect(isSelectable(entry("inner"))).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "Maximize Look" }));
+    fireEvent.click(screen.getByRole("button", { name: "Look を最大化" }));
     expect(isSelectable(entry("inner"))).toBe(true);
   });
 

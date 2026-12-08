@@ -95,18 +95,20 @@ import { displayKeys } from "../../model/keyNotation";
 
 export function waitingSentence(count: number): string {
   return count === 1
-    ? "1 request is waiting for an answer"
-    : `${count} requests are waiting for an answer`;
+    ? "回答待ちのリクエスト 1 件"
+    : `回答待ちのリクエスト ${count} 件`;
 }
 
 /** What the transcript's place shows before anything has been said. */
 function EmptyTranscript() {
   return (
     <div className="conversation-empty">
-      <div className="conversation-empty-title">What should the Agent do?</div>
+      <div className="conversation-empty-title">
+        エージェントに何をさせますか？
+      </div>
       <div className="conversation-empty-hint">
-        {SEND_KEY} sends, {displayKeys("↩")} starts a new line, and / lists the
-        Agent's commands.
+        {SEND_KEY} で送信、{displayKeys("↩")} で改行、/
+        でエージェントのコマンドを一覧。
       </div>
     </div>
   );
@@ -308,10 +310,10 @@ export function ConversationSurface({
   const findScope = useMemo(
     () =>
       maximized === undefined
-        ? { key: "conversation", name: "Searching the conversation" }
+        ? { key: "conversation", name: "会話を検索中" }
         : {
             key: maximized.id,
-            name: `Searching subagent ${maximized.spawns.label}`,
+            name: `サブエージェント ${maximized.spawns.label} を検索中`,
           },
     [maximized],
   );
@@ -560,7 +562,7 @@ export function ConversationSurface({
                                     onClick={jumpToLatest}
                                   >
                                     <ArrowDownIcon />
-                                    {unseen ? "New output" : "Latest"}
+                                    {unseen ? "新しい出力" : "最新"}
                                   </button>
                                 )}
                               </div>

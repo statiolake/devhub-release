@@ -24,7 +24,9 @@ export function TokenManagerApp({ client }: { client: TokenManagerApi }) {
   const [failure, setFailure] = useState<AppError>();
   useEffect(() => devhub().onNativeError(setFailure), []);
   const onError = useCallback((error: unknown) => {
-    setMessage(`Could not read the transcripts: ${failureWords(error)}`);
+    setMessage(
+      `トランスクリプトを読み取れませんでした: ${failureWords(error)}`,
+    );
   }, []);
   const close = useCallback(() => {
     void client.close();
@@ -54,7 +56,7 @@ export function TokenManagerApp({ client }: { client: TokenManagerApi }) {
               setFailure(undefined);
             }}
           >
-            Dismiss
+            閉じる
           </button>
         </footer>
       )}

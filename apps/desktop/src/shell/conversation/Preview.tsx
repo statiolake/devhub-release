@@ -94,7 +94,7 @@ export const FencePreview = memo(function FencePreview({
     );
   }
   const Icon = ICONS[kind.id];
-  const label = showSource ? kind.showLabel : "Show source";
+  const label = showSource ? kind.showLabel : "ソースを表示";
   const toggle = (
     <button
       type="button"

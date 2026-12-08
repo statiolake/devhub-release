@@ -34,6 +34,8 @@ import {
 	ESCALATION_KINDS,
 	MEMBER_KINDS,
 	isMemberKind,
+	SUPPRESS_NEEDS,
+	SUPPRESS_ONLY,
 	suppressRefusal,
 	type EscalationKind,
 	type MemberKind,
@@ -745,6 +747,11 @@ export type TellCommand =
 			readonly attachments?: readonly TellAttachment[];
 	  }
 	| { readonly verb: "task-drop"; readonly id: number }
+	| {
+			readonly verb: "task-cleanup";
+			readonly id: number;
+			readonly discard: boolean;
+	  }
 	| { readonly verb: "task-show"; readonly id: number }
 	| {
 			readonly verb: "task-workflow-enter";
@@ -1451,6 +1458,14 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    with no card, a card of the person's or
                                    unread, or anything running for it; the
                                    main leader: any card)
+  task cleanup <t> [--discard]     the leader only: settle a close or drop
+                                   whose cleanup stopped at work left in
+                                   the task's worktrees (待機: 後片付け待ち,
+                                   the notice cleanup_leftovers): run it
+                                   again (refused while work is left);
+                                   --discard discards what is left
+                                   (uncommitted and untracked files; the
+                                   branch and its commits stay)
   task show <t>                    the task, its agents and its open
                                    questions
   task list                        the open tasks (DevHub keeps no other)
@@ -2669,14 +2684,10 @@ function parseEscalation(
 				(event !== undefined || pr !== undefined) &&
 				kind !== "suppress_event"
 			)
-				throw new Refusal(
-					"--event and --pr go with --kind suppress_event only.",
-				);
+				throw new Refusal(SUPPRESS_ONLY);
 			if (kind === "suppress_event") {
 				if (event === undefined || pr === undefined)
-					throw new Refusal(
-						"--kind suppress_event needs --event ci_failing and --pr <the pull request's URL>: which news to mute, about which of your task's pull requests.",
-					);
+					throw new Refusal(SUPPRESS_NEEDS);
 				const why = suppressRefusal(event);
 				if (why !== undefined) throw new Refusal(why);
 			}
@@ -3189,6 +3200,15 @@ function parseTask(
 			const flags = readFlags(rest, { values: [], switches: [] });
 			const [id] = positionals(flags, ["<task>"]);
 			return { verb: "task-drop", id: taskId(id) };
+		}
+		case "cleanup": {
+			const flags = readFlags(rest, { values: [], switches: ["--discard"] });
+			const [id] = positionals(flags, ["<task>"]);
+			return {
+				verb: "task-cleanup",
+				id: taskId(id),
+				discard: flags.switches.has("--discard"),
+			};
 		}
 		case "show": {
 			const [id] = positionals(readFlags(rest, NO_FLAGS), ["<task>"]);

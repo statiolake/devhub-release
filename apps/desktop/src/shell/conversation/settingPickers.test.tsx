@@ -60,8 +60,8 @@ describe("a session that has not named its settings yet", () => {
         mode: { current: undefined, choices: [{ id: "ask", label: "Ask" }] },
       }),
     );
-    expect(picked("Model")).toBe(UNKNOWN_VALUE.model);
-    expect(picked("Permissions")).toBe(UNKNOWN_VALUE.mode);
+    expect(picked("モデル")).toBe(UNKNOWN_VALUE.model);
+    expect(picked("権限")).toBe(UNKNOWN_VALUE.mode);
     const effort = document.querySelector('[data-setting="effort"]');
     expect(effort).toHaveTextContent(`Effort${UNKNOWN_VALUE.effort}`);
     expect(effort).toHaveAttribute("data-unknown");
@@ -81,7 +81,7 @@ describe("a session that has not named its settings yet", () => {
         },
       }),
     );
-    expect(picked("Model")).toBe("Large");
+    expect(picked("モデル")).toBe("Large");
     expect(picked("Effort")).toBe(UNKNOWN_VALUE.effort);
   });
 
@@ -107,7 +107,7 @@ describe("a session that has not named its settings yet", () => {
         effort: { current: undefined, choices: [], unchangeable: why },
       }),
     );
-    expect(picked("Model")).toBe("old-model");
+    expect(picked("モデル")).toBe("old-model");
     const effort = document.querySelector('[data-setting="effort"]');
     expect(effort).toHaveTextContent(`Effort${UNKNOWN_VALUE.effort}${why}`);
     expect(screen.queryByRole("combobox", { name: "Effort" })).toBeNull();
@@ -124,9 +124,9 @@ describe("a session that has not named its settings yet", () => {
         },
       }),
     );
-    expect(picked("Effort")).toBe("Not known yet");
+    expect(picked("Effort")).toBe("まだ不明");
     expect(settingPicker("Effort").getAttribute("title")).toMatch(
-      /has not answered yet/,
+      /まだ応答していない/,
     );
     expect(
       openSetting("Effort").map((row) => row.getAttribute("aria-checked")),
@@ -146,10 +146,10 @@ describe("a session that has not named its settings yet", () => {
         },
       }),
     );
-    expect(picked("Model")).toBe("full-opus (opus)");
-    expect(settingPicker("Model")).toHaveAttribute("title", "Model: Opus");
+    expect(picked("モデル")).toBe("full-opus (opus)");
+    expect(settingPicker("モデル")).toHaveAttribute("title", "モデル: Opus");
     expect(
-      openSetting("Model").map((row) => [row.textContent, row.title]),
+      openSetting("モデル").map((row) => [row.textContent, row.title]),
     ).toEqual([
       ["full-opus (opus)", "Opus"],
       ["full-sonnet (sonnet)", "Sonnet"],
@@ -165,9 +165,9 @@ describe("a session that has not named its settings yet", () => {
         mode: { current: "ask", choices: [{ id: "ask", label: "Ask" }] },
       }),
     );
-    expect(picked("Model")).toBe("Small");
+    expect(picked("モデル")).toBe("Small");
     expect(picked("Effort")).toBe("high");
-    expect(picked("Permissions")).toBe("Ask");
+    expect(picked("権限")).toBe("Ask");
     expect(document.querySelector("[data-unknown]")).toBeNull();
   });
 });
@@ -233,7 +233,7 @@ describe("an open picker", () => {
 
   it("closes when it can no longer take a change, and stays closed when it can again", () => {
     const { redraw } = draw(withSession(THREE));
-    openSetting("Model");
+    openSetting("モデル");
     const at = (turn: "rewinding" | "none") =>
       transcriptOf([
         { type: "session", session: THREE },
@@ -247,8 +247,8 @@ describe("an open picker", () => {
 
   it("closes when the keyboard leaves it", () => {
     draw(withSession(THREE));
-    openSetting("Model");
-    fireEvent.blur(settingPicker("Model"));
+    openSetting("モデル");
+    fireEvent.blur(settingPicker("モデル"));
     expect(screen.queryByRole("listbox")).toBeNull();
   });
 
@@ -295,7 +295,7 @@ describe("how a picker is drawn", () => {
   it("is no <select>: the platform's menu can't be set to DevHub's size", () => {
     draw(withSession(THREE));
     expect(document.querySelector(".conversation-settings select")).toBeNull();
-    expect(settingPicker("Model").tagName).toBe("BUTTON");
+    expect(settingPicker("モデル").tagName).toBe("BUTTON");
   });
 
   it("centres the closed picker's words and arrow on one line, at the composer's size", () => {
@@ -318,7 +318,9 @@ describe("how a picker is drawn", () => {
     // The arrow is drawn, centred by the box, not a text glyph on the baseline.
     draw(withSession(THREE));
     expect(
-      settingPicker("Model").querySelector(".conversation-setting-chevron svg"),
+      settingPicker("モデル").querySelector(
+        ".conversation-setting-chevron svg",
+      ),
     ).not.toBeNull();
   });
 
@@ -380,13 +382,11 @@ describe("the defaults for new sessions", () => {
   it("marks the default row and offers the others, saved in DevHub's settings", async () => {
     const { cliDefaults } = drawn();
     await waitFor(() => expect(cliDefaults).toHaveBeenCalled());
-    const rows = openSetting("Model");
-    await waitFor(() =>
-      expect(marks(rows)).toEqual(["Default", "Make default"]),
-    );
+    const rows = openSetting("モデル");
+    await waitFor(() => expect(marks(rows)).toEqual(["既定", "既定にする"]));
     expect(
       rows[1]!.querySelector("[data-make-default]")!.getAttribute("title"),
-    ).toMatch(/\[agents\.claude\] in DevHub's settings\.toml/);
+    ).toMatch(/DevHub の settings\.toml の \[agents\.claude\]/);
   });
 
   it("makes a row the default without changing the session, and reads the defaults again", async () => {
@@ -394,7 +394,7 @@ describe("the defaults for new sessions", () => {
     await waitFor(() => expect(cliDefaults).toHaveBeenCalled());
     await act(async () => {});
     const rows = openSetting("Effort");
-    expect(marks(rows)).toEqual(["Make default", "Default", "Make default"]);
+    expect(marks(rows)).toEqual(["既定にする", "既定", "既定にする"]);
     // max is a level like any other: DevHub names it on the command line.
     const max = rows[2]!.querySelector("[data-make-default]")!;
     expect(max).not.toHaveAttribute("aria-disabled");
@@ -408,11 +408,11 @@ describe("the defaults for new sessions", () => {
     const { cliDefaults, setCliDefault } = drawn();
     await waitFor(() => expect(cliDefaults).toHaveBeenCalled());
     await act(async () => {});
-    settingPicker("Model").focus();
-    key("Model", "ArrowDown");
-    key("Model", "ArrowDown");
-    expect(highlighted("Model")).toMatch(/^full-haiku/);
-    fireEvent.keyDown(settingPicker("Model"), { key: "Enter", altKey: true });
+    settingPicker("モデル").focus();
+    key("モデル", "ArrowDown");
+    key("モデル", "ArrowDown");
+    expect(highlighted("モデル")).toMatch(/^full-haiku/);
+    fireEvent.keyDown(settingPicker("モデル"), { key: "Enter", altKey: true });
     expect(setCliDefault).toHaveBeenCalledWith("model", "haiku");
   });
 
@@ -422,9 +422,12 @@ describe("the defaults for new sessions", () => {
       effort: { value: "max", source: "profile" },
     });
     const rows = openSetting("Effort");
-    await waitFor(() => expect(marks(rows)).toEqual(["", "", "Default"]));
+    await waitFor(() => expect(marks(rows)).toEqual(["", "", "既定"]));
     key("Effort", "Home");
-    fireEvent.keyDown(settingPicker("Effort"), { key: "Enter", altKey: true });
+    fireEvent.keyDown(settingPicker("Effort"), {
+      key: "Enter",
+      altKey: true,
+    });
     expect(setCliDefault).not.toHaveBeenCalled();
   });
 
@@ -435,14 +438,14 @@ describe("the defaults for new sessions", () => {
     });
     await waitFor(() => expect(cliDefaults).toHaveBeenCalled());
     await act(async () => {});
-    const rows = openSetting("Model");
-    expect(marks(rows)).toEqual(["Make default", "Default"]);
+    const rows = openSetting("モデル");
+    expect(marks(rows)).toEqual(["既定にする", "既定"]);
     expect(
       rows[1]!.querySelector("[data-default]")!.getAttribute("title"),
-    ).toMatch(/profile's own arguments/);
+    ).toMatch(/エージェントプロファイル自身の引数/);
     expect(
       rows[0]!.querySelector("[data-make-default]")!.getAttribute("title"),
-    ).toMatch(/names its own in its arguments/);
+    ).toMatch(/引数で独自に指定している/);
   });
 
   it("reports defaults that cannot be read, and a default that cannot be saved", async () => {
@@ -460,7 +463,7 @@ describe("the defaults for new sessions", () => {
     );
     await act(async () => {});
     fireEvent.click(
-      openSetting("Model")[1]!.querySelector("[data-make-default]")!,
+      openSetting("モデル")[1]!.querySelector("[data-make-default]")!,
     );
     await waitFor(() =>
       expect(reportFailure).toHaveBeenCalledWith(
@@ -508,8 +511,8 @@ describe("the defaults for new sessions", () => {
     draw(withSession(codex), fakeActions({ cliDefaults }));
     await waitFor(() => expect(cliDefaults).toHaveBeenCalled());
     await act(async () => {});
-    const rows = openSetting("Model");
-    expect(marks(rows)).toEqual(["Make default", "Default"]);
+    const rows = openSetting("モデル");
+    expect(marks(rows)).toEqual(["既定にする", "既定"]);
     expect(
       rows[0]!.querySelector("[data-make-default]")!.getAttribute("title"),
     ).toMatch(/\[agents\.codex\]/);

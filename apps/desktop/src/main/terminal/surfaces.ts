@@ -49,7 +49,7 @@ export function terminalFailureFromPort(failure: unknown): TerminalFailure {
 		// Never the bare sentence: the cause's own words, scrubbed.
 		return new TerminalFailure("internal", {
 			cause: failure,
-			summary: `The terminal request failed: ${describeFailure(failure)}`,
+			summary: `ターミナルへのリクエストに失敗しました: ${describeFailure(failure)}`,
 		});
 	}
 	// The port's detail, where it has one, is the sentence: it names the

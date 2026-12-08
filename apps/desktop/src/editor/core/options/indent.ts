@@ -8,7 +8,9 @@
 import { defineOption } from "../registry";
 
 const positive = (n: number) =>
-  Number.isInteger(n) && n > 0 ? undefined : "E487: Argument must be positive";
+  Number.isInteger(n) && n > 0
+    ? undefined
+    : "E487: 引数は正の値でなければなりません";
 
 export const tabstop = defineOption<number>({
   name: "tabstop",

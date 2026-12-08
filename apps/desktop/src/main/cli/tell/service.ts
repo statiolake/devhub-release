@@ -87,6 +87,7 @@ import {
 	type EscalationKind,
 	type EventSuppression,
 	type MemberKind,
+	type NewEscalation,
 	type SuppressibleEvent,
 } from "../../../model/escalations.js";
 import type { DecoyCounts } from "../../../model/decoys.js";
@@ -887,6 +888,22 @@ export interface TellPorts {
 	): Promise<Readonly<Record<string, string>>>;
 }
 
+/**
+ * The orchestrator's request for `escalation new`'s `request`: every field
+ * as the tell service gave it — a field added here reaches the store with
+ * nothing else to change — with its attachments drawn into `markdown` by
+ * the caller (statiolake/project-items#168: a port that listed the fields
+ * by hand left a suppress_event's `--event` and `--pr` out).
+ */
+export function escalationRequest(
+	request: TellNewEscalation,
+	markdown: string,
+): NewEscalation & { readonly raisedBy?: string } {
+	const { attachments: _attachments, ...rest } = request;
+	void _attachments;
+	return { ...rest, markdown };
+}
+
 /** A new escalation, as `escalation new` asks for one. */
 export interface TellNewEscalation {
 	readonly taskId: number;
@@ -1147,6 +1164,12 @@ export interface TellOrchestratorPorts {
 	 * may be running; its agents are stopped and its worktrees removed.
 	 */
 	dropTask(id: number, mainLeader: boolean): Promise<void>;
+	/**
+	 * `task cleanup`: the close or drop held at the task's worktrees'
+	 * leftovers run again, what is left discarded with `discard`; settles
+	 * with what it was (完了 or 外す), throws while work is left.
+	 */
+	cleanupTask(id: number, discard: boolean): Promise<"完了" | "外す">;
 	/** Every escalation the store holds: drafts, the pending, the last closed. */
 	escalations(): readonly EscalationWire[];
 	raise(request: TellNewEscalation): EscalationWire;
@@ -2565,6 +2588,21 @@ export class TellService {
 					data: null,
 				};
 			}
+			case "task-cleanup": {
+				if (!this.callerIsOrchestrator() && !this.callerIsFork())
+					throw new Error(
+						"task cleanup is the leader's (the orchestrator and its forks): ask it.",
+					);
+				const task = this.task(command.id);
+				const what = await this.ports.orchestrator.cleanupTask(
+					command.id,
+					command.discard,
+				);
+				return {
+					message: `${what === "完了" ? "Closed" : "Dropped"} ${taskLine(task)}: its agents were stopped and its worktrees removed${command.discard ? ", what was left in them discarded (the branches and their commits stay)" : ""}.`,
+					data: null,
+				};
+			}
 			case "task-show":
 				return this.showTask(command.id);
 			case "task-workflow-enter": {
@@ -2596,7 +2634,7 @@ export class TellService {
 				this.ports.orchestrator.pause();
 				return {
 					message:
-						"The orchestrator is off: only the person's words are sent; anything else is dropped, not kept for later, and GitHub polling is suspended. 'orchestrator mode full' (or saving, or resume) turns it on, and the first pass says what still stands.",
+						"The orchestrator is off: only the person's words are sent; anything else is dropped, not kept for later. GitHub is still read, so the board stays current. 'orchestrator mode full' (or saving, or resume) turns it on, and the first pass says what still stands.",
 					data: { paused: true, mode: "off" },
 				};
 			case "orchestrator-mode": {
@@ -8076,7 +8114,7 @@ export function answeredBy(
 	return `answered via devhub CLI by ${who}`;
 }
 
-/** `orchestrator status`'s GitHub line: polling, suspended by the pause, or idle and why. */
+/** `orchestrator status`'s GitHub line: polling (in every mode), or idle and why. */
 /** The mode in words: what it does, and why when saving was automatic. */
 function modeLine(
 	mode: "full" | "saving" | "off",
@@ -8086,7 +8124,7 @@ function modeLine(
 		case "full":
 			return "mode: full (each event at once, a leader turn of its own)";
 		case "off":
-			return "mode: off (only your words and pinned tasks go; what still stands is said once on; GitHub not polled unless a task is pinned; every launch starts off)";
+			return "mode: off (only your words and pinned tasks go; what still stands is said once on; GitHub still read; every launch starts off)";
 		case "saving":
 			return auto === undefined
 				? "mode: saving (chosen): full with lower concurrency (at most 2 leader turns and 2 running tasks)"
@@ -8109,13 +8147,11 @@ function githubPollingLine(board: OrchestratorBoardWire): string {
 	const iso = (at: number) => new Date(at).toISOString();
 	const { last, next } = pollTimes(board.github);
 	const why =
-		state === "suspended"
-			? " (events paused: GitHub is not polled)"
-			: state === "idle"
-				? board.orchestratorAgentId === undefined
-					? " (no orchestrator)"
-					: " (not followed yet)"
-				: "";
+		state === "idle"
+			? board.orchestratorAgentId === undefined
+				? " (no orchestrator)"
+				: " (not followed yet)"
+			: "";
 	return [
 		`GitHub polling: ${state}${why}`,
 		...(assigned !== undefined
@@ -8446,6 +8482,12 @@ function taskDetailLines(task: TaskWire, now: number): string[] {
 			? []
 			: [
 					`may be stale: ${task.mayBeStale.reasons.join("; ")} — task done, or task drop`,
+				]),
+		...(task.cleanupHold === undefined
+			? []
+			: [
+					`cleanup held (${task.cleanupHold.what}: ${task.cleanupHold.why}): work left in its worktrees — task cleanup ${String(task.id)} --discard discards it, or have it committed and pushed and task cleanup ${String(task.id)}`,
+					...task.cleanupHold.leftovers.map((one) => `  ${one}`),
 				]),
 		...(task.waitVerdict === undefined
 			? []

@@ -37,7 +37,7 @@ describe("a workspace whose workbench kept stopping", () => {
     render(<Unavailable workspace={gaveUp()} actions={[]} onClose={vi.fn()} />);
 
     expect(
-      screen.getByText(/kept stopping, so DevHub stopped restarting it/),
+      screen.getByText(/停止を繰り返したため、再起動を中止しました/),
     ).toBeInTheDocument();
     expect(screen.queryByText(/native app shell/)).toBeNull();
   });
@@ -47,12 +47,12 @@ describe("a workspace whose workbench kept stopping", () => {
     render(
       <Unavailable
         workspace={gaveUp()}
-        actions={[{ label: "Retry", primary: true, run: retry }]}
+        actions={[{ label: "再試行", primary: true, run: retry }]}
         onClose={vi.fn()}
       />,
     );
 
-    screen.getByRole("button", { name: "Retry" }).click();
+    screen.getByRole("button", { name: "再試行" }).click();
     expect(retry).toHaveBeenCalledTimes(1);
   });
 });

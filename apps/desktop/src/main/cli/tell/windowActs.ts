@@ -190,10 +190,20 @@ function disposition(
 	answer: TellCloseAnswers["worktree"],
 ): WorktreeDisposition {
 	if (workspace.worktree === undefined || answer !== "remove") return "keep";
-	// A clean one is what the window removes without asking (git still
-	// refuses if that was a stale poll); otherwise it is the sheet's Delete the
-	// worktree, which is the one answer that means --force.
-	return workspace.worktree.dirty === false ? "remove" : "remove-anyway";
+	return worktreeRemoval(workspace.worktree.dirty);
+}
+
+/**
+ * How a worktree said to be removed is removed, by whether it holds
+ * changes (undefined: not known). A clean one is what the window removes
+ * without asking (git still refuses if that was a stale poll); otherwise
+ * it is the sheet's Delete the worktree, which is the one answer that
+ * means --force.
+ */
+export function worktreeRemoval(
+	dirty: boolean | undefined,
+): "remove" | "remove-anyway" {
+	return dirty === false ? "remove" : "remove-anyway";
 }
 
 /**

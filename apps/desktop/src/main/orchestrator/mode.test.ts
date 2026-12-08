@@ -430,6 +430,10 @@ const EVERY_KIND: Record<string, OrchestratorEvent> = {
 			},
 		],
 	},
+	"person.changed_priority": {
+		type: "person.changed_priority",
+		pairs: [[2, 1]],
+	},
 	"person.manage_agent": {
 		type: "person.manage_agent",
 		agent: { id: "w2", name: "x" },
@@ -480,6 +484,7 @@ describe("every kind in every mode", () => {
 			"person.answered": ["at_once", "at_once", "at_once"],
 			"person.new_request": ["at_once", "at_once", "at_once"],
 			"person.manage_agent": ["at_once", "at_once", "at_once"],
+			"person.changed_priority": ["at_once", "at_once", "at_once"],
 			// Everything else at once in full and saving alike, and dropped
 			// while off — never kept for later (there is no queue). The
 			// loop's own lines ask first (`takes`) and are not dispatched

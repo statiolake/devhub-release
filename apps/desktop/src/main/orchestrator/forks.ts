@@ -330,11 +330,6 @@ export function needsRouter(summary: string): boolean {
 	return summary.includes(ROUTER_FLAG);
 }
 
-/** The router's message carrying the forks' summaries. */
-export function routerSummaryMessage(summaries: readonly string[]): string {
-	return [injected("fork_summaries"), ...summaries].join("\n");
-}
-
 /**
  * The origin `routerSummaryMessage` is written with (`INJECTED_ORIGINS`),
  * every time it is sent: what the main leader's pane tells it by, to hide
@@ -344,6 +339,30 @@ export const SUMMARY_ORIGIN = "fork-summary" satisfies InjectedOrigin;
 
 /** Whom a message to the router is written for: DevHub's events, or the summaries. */
 export type RouterOrigin = "event" | typeof SUMMARY_ORIGIN;
+
+/**
+ * A message to the router with whom it is written for: the words and their
+ * origin made in one place, so no sender can give the summaries' words
+ * without their origin (statiolake/project-items#169).
+ */
+export interface RouterMessage {
+	readonly text: string;
+	readonly origin: RouterOrigin;
+}
+
+/**
+ * The router's message carrying the delivery leaders' summaries — or any
+ * one-line record DevHub tells the main leader in their shape — written
+ * with `SUMMARY_ORIGIN`, always.
+ */
+export function routerSummaryMessage(
+	summaries: readonly string[],
+): RouterMessage {
+	return {
+		text: [injected("fork_summaries"), ...summaries].join("\n"),
+		origin: SUMMARY_ORIGIN,
+	};
+}
 
 export interface ForkPorts {
 	/** `[orchestrator] fork_deliveries`. */
@@ -1982,14 +2001,9 @@ export class ForkPool {
 	/** Tell the router the summaries pending, as one message. */
 	flushSummaries(orchestratorId: string): void {
 		if (this.#pending.length === 0) return;
-		const summaries = this.#pending;
+		const message = routerSummaryMessage(this.#pending);
 		this.#pending = [];
-		this.ports.deliver(
-			orchestratorId,
-			routerSummaryMessage(summaries),
-			[],
-			SUMMARY_ORIGIN,
-		);
+		this.ports.deliver(orchestratorId, message.text, [], message.origin);
 		this.ports.changed?.();
 	}
 
