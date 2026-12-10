@@ -133,6 +133,8 @@ export interface EngineCore {
   oneNormalCommand(then?: readonly Key[]): void;
   /** The running command's keys go into the insert log as `items` (`InsertContext.logAs`). */
   logAs(items: readonly InsertLogItem[]): void;
+  /** The insert starts again after this command (`InsertContext.restartInsert`). */
+  restartInsert(): void;
   /** Close the undo step (none while `feedKeys` keeps one step). */
   undoStop(): void;
   /** Everything `f` changes is one undo step (an ex line); nested, the outermost one. */
@@ -328,10 +330,12 @@ export class Engine implements EngineCore {
   /** The insert or replace mode session, while one is on. */
   private session:
     | {
-        readonly options: InsertOptions;
+        options: InsertOptions;
         readonly beforeEach: ((repetition: number) => void) | undefined;
         log: InsertLogItem[];
         command?: Command;
+        /** A cursor key started it again (`restartInsert`): nothing typed since keeps the last change. */
+        restarted?: boolean;
       }
     | undefined;
   private readonly shared: EngineShared;
@@ -344,6 +348,8 @@ export class Engine implements EngineCore {
   /** `i_CTRL-O`: the insert or replace mode its one command returns to. */
   private oneCommand: Mode | undefined;
   private oneCommandAsked = false;
+  /** The running command asked for the insert to start again (`restartInsert`). */
+  private restartAsked = false;
   /** What the running command's keys are logged as instead (`logAs`). */
   private loggedAs: readonly InsertLogItem[] | undefined;
   /** What the input being handled typed in insert mode, for `inputDone` (`HookEvent`). */
@@ -987,7 +993,11 @@ export class Engine implements EngineCore {
     if (kind === ":" && isVisual(this.modeNow)) this.setMode("escape");
   }
 
-  handleViewCursors(places: CursorPlaces): void {
+  handleViewCursors(
+    places: CursorPlaces,
+    /** `"line"`: a triple-click's, Vim's mouse makes it visual line mode. */
+    unit: "char" | "line" = "char",
+  ): void {
     // A click while a question or a command waits moves nothing: the view
     // shows ours again.
     if (this.asked || this.shared.wait) {
@@ -1000,12 +1010,35 @@ export class Engine implements EngineCore {
           c.head.lineNumber !== c.anchor.lineNumber ||
           c.head.column !== c.anchor.column,
       );
+      // A selection made in insert mode is Vim's (insert) VISUAL: the
+      // insert waits, as for `i_CTRL-O v`, and comes back after the visual
+      // command or <Esc>.
+      if (
+        selects &&
+        this.session &&
+        this.oneCommand === undefined &&
+        (this.modeNow === "insert" || this.modeNow === "replace")
+      ) {
+        this.oneCommand = this.modeNow;
+        this.oneCommandAtEol = [];
+        this.modeNow = "normal";
+      }
+      const visual = unit === "line" ? "visualLine" : "visual";
       if (this.modeNow === "normal" && selects)
-        this.modeNow = transition(this.modeNow, "visual");
+        this.modeNow = transition(this.modeNow, visual);
+      else if (isVisual(this.modeNow) && selects && unit === "line")
+        this.modeNow = transition(this.modeNow, "visualLine");
       else if (isVisual(this.modeNow) && !selects)
         this.modeNow = transition(this.modeNow, "escape");
       this.parser = INITIAL;
       this.setCursors(this.placesToSet(places));
+      // A click that ends (insert) VISUAL: back to the insert there.
+      if (
+        !selects &&
+        this.oneCommand !== undefined &&
+        this.modeNow === "normal"
+      )
+        this.backToInsert();
     });
   }
 
@@ -1095,6 +1128,10 @@ export class Engine implements EngineCore {
         command.keys.length,
         ...loggedAs,
       );
+    }
+    if (this.restartAsked) {
+      this.restartAsked = false;
+      this.restart(command);
     }
     if (this.oneCommandAsked) {
       // i_CTRL-O: normal mode, the insert kept, until one command is done.
@@ -1208,6 +1245,37 @@ export class Engine implements EngineCore {
       throw new Error("engine: logAs outside insert mode");
     }
     this.loggedAs = items;
+  }
+
+  restartInsert(): void {
+    if (
+      !this.session ||
+      (this.modeNow !== "insert" && this.modeNow !== "replace")
+    ) {
+      throw new Error("engine: restartInsert outside insert mode");
+    }
+    this.restartAsked = true;
+  }
+
+  /**
+   * Vim's start_arrow / stop_arrow: what the insert typed before `command`
+   * (a cursor key) is the last change, and the insert goes on as a new one,
+   * `i` (or `R`) with no count, its log empty: `.` types only what comes
+   * after, the count is not repeated.
+   */
+  private restart(command: Command): void {
+    const session = this.session;
+    if (!session || this.replaying) return;
+    session.log.splice(-command.keys.length);
+    if (session.command && session.log.length > 0) {
+      this.shared.lastChange = { command: session.command, log: session.log };
+    }
+    const id = this.modeNow === "replace" ? "replaceMode" : "insertBefore";
+    const key = this.modeNow === "replace" ? "R" : "i";
+    session.command = { kind: "action", id, chars: [], keys: [key] };
+    session.log = [];
+    session.options = { ...session.options, count: undefined };
+    session.restarted = true;
   }
 
   oneNormalCommand(then: readonly Key[] = []): void {
@@ -1340,7 +1408,10 @@ export class Engine implements EngineCore {
       return { failed: false };
     }
     if (this.feeding >= MAX_FEED_DEPTH) {
-      this.messageNow = { text: "E223: 再帰的マッピング", error: true };
+      this.messageNow = {
+        text: "E223: マッピングが再帰しています",
+        error: true,
+      };
       return { failed: true };
     }
     this.feeding++;
@@ -1438,7 +1509,11 @@ export class Engine implements EngineCore {
       }
       this.session = undefined;
       this.shared.lastInserted = insertedText(session.log);
-      if (!this.replaying && session.command) {
+      if (
+        !this.replaying &&
+        session.command &&
+        !(session.restarted === true && session.log.length === 0)
+      ) {
         this.shared.lastChange = { command: session.command, log: session.log };
       }
     }

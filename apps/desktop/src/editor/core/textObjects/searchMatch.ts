@@ -44,13 +44,13 @@ export function matchAt(
 ): Match | undefined {
   const last = ctx.get(lastSearch);
   if (last === undefined) {
-    ctx.error("E35: 以前に正規表現がありません");
+    ctx.error("E35: 以前の検索パターンがありません");
     return undefined;
   }
   const { pattern } = last;
   const invalid = regexError(pattern);
   if (invalid !== undefined) {
-    ctx.error(`E383: 無効な検索文字列です: ${pattern} (${invalid})`);
+    ctx.error(`E383: 検索パターンが正しくありません: ${pattern} (${invalid})`);
     return undefined;
   }
   const matchCase = searchMatchCase(
@@ -60,7 +60,7 @@ export function matchAt(
   );
   const wrap = ctx.option(wrapscan);
   const notFound = () => {
-    ctx.error(`E486: パターンは見つかりませんでした: ${pattern}`);
+    ctx.error(`E486: 見つかりません: ${pattern}`);
     return undefined;
   };
   // The match the cursor is on: the last one starting at or before it

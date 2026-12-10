@@ -29,6 +29,7 @@ import {
   type WorkspaceRepositoryWire,
 } from "../../../ipc/contract";
 import { closingDeletesWorktree } from "../../../model/worktrees";
+import { whatStands } from "../../../model/forMaster";
 import { agentLeadingText } from "../../../model/domain";
 import {
   useChordArmed,
@@ -1259,12 +1260,16 @@ function OrchestratorRow({
   const agent = snapshot.workspaces
     .flatMap((workspace) => workspace.agents)
     .find((one) => one.id === snapshot.orchestratorAgentId);
-  // The escalations waiting for the person's answer, each on its task.
-  const waiting = board.answer.reduce(
-    (sum, task) =>
-      sum + task.escalations.filter((one) => one.state === "open").length,
-    0,
-  );
+  // What waits for the person's answer, each on its task: what stands on
+  // it for the master (`whatStands`): its open bug reports, else its
+  // escalations shown — never both.
+  const waiting = board.answer.reduce((sum, task) => {
+    const stands = whatStands(
+      task.escalations.filter((one) => one.state === "open"),
+      task.bugReports ?? [],
+    );
+    return sum + stands.escalations.length + stands.bugs.length;
+  }, 0);
   const total = groups.reduce((sum, group) => sum + group.items.length, 0);
   // The rail draws the group as well, row for row, each item its mark, so
   // that every row stands at the same height in the rail as in the Sidebar
@@ -1524,8 +1529,7 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
   const snapshot = useSharedStructure(published);
   const dispatchIntent = useSidebarDispatch();
   const sidebar = useSidebar();
-  const { dispatch, agentProfiles, usageLimits, closeWorkspace, retry } =
-    sidebar;
+  const { dispatch, agentProfiles, usageLimits, closeWorkspace } = sidebar;
   const repositoryStatus = useSharedStructure(sidebar.repositoryStatus);
   const repositories = useMemo(
     () =>
@@ -1729,15 +1733,8 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
         // message at all any more: the Agents are a view of their own, so main
         // focuses them the way it focuses a workbench.
         if (command === "focus_sidebar") focusSidebar();
-        // "Try Again" on an app-scoped notice. The notice is drawn on the
-        // `toasts` view and what it restarts is this page's projection, so the
-        // button's two ends are in two pages and main is what joins them. The
-        // chord that puts a notice *away* is not here any more, for the same
-        // reason in the other direction: the page that has the notice is the
-        // page that can retire it.
-        if (command === "retry_app") retry();
       }),
-    [focusSidebar, openPicker, retry],
+    [focusSidebar, openPicker],
   );
 
   const [inProgressWidth, setInProgressWidth] = useState<number | null>(null);

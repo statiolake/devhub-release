@@ -26,6 +26,7 @@
  *   its way; `request` is a trigger from typing.
  */
 
+import type { ServerFailures } from "./serverFailures";
 import type {
   AcceptedItem,
   InlineItem,
@@ -62,7 +63,7 @@ export interface InlineOptions {
     item: InlineItem,
     event: InlineEvent,
   ): void;
-  say(text: string): void;
+  failures: ServerFailures;
 }
 
 /** Monaco's item for each of ours, and back. */
@@ -92,6 +93,7 @@ export function registerInline(options: InlineOptions): monaco.IDisposable {
       });
       try {
         const answer = await pending.settled;
+        options.failures.answered(pending.server, "inlineCompletion");
         const items = answer.items.map((item) => {
           const one: monaco.languages.InlineCompletion = {
             insertText: item.insertText,
@@ -108,9 +110,7 @@ export function registerInline(options: InlineOptions): monaco.IDisposable {
         return { items };
       } catch (error) {
         if (!token.isCancellationRequested)
-          options.say(
-            `E: ${pending.server}: ${error instanceof Error ? error.message : String(error)}`,
-          );
+          options.failures.failed(pending.server, "inlineCompletion", error);
         return { items: [] };
       } finally {
         cancelled.dispose();

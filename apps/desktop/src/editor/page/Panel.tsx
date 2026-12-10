@@ -187,7 +187,6 @@ export function Panel({
       <div
         className="devhub-editor-panel-body"
         data-output={message.output === true ? "" : undefined}
-        data-error={message.error ? "" : undefined}
       >
         {table ? (
           table.rows.length === 0 ? (

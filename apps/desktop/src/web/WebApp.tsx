@@ -109,12 +109,6 @@ function Layout({
   const { state } = useAgents();
   if (state.status === "loading")
     return <p className="web-empty">DevHub に接続中…</p>;
-  if (state.status === "error")
-    return (
-      <p className="web-empty" role="alert">
-        {state.error.summary}
-      </p>
-    );
   const snapshot = state.snapshot;
   const sidebarRoute = route.kind === "agents" || route.kind === "unknown";
   return (

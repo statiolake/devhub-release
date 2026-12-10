@@ -125,7 +125,9 @@ function isFileOf(entry: BufferEntry, file: NamedFile): boolean {
 /** A `++opt` word a file argument may not start with here. */
 function badArgument(ctx: ExContext, arg: string): boolean {
   if (arg.startsWith("++")) {
-    ctx.error(`E474: 無効な引数です: ${arg.split(/\s/u)[0]} (UTF-8 のみ)`);
+    ctx.error(
+      `E474: 引数が正しくありません: ${arg.split(/\s/u)[0]} (UTF-8 のみ)`,
+    );
     return true;
   }
   return false;
@@ -191,13 +193,11 @@ function write(ctx: ExContext, command: ExCommand): void {
     return;
   }
   if (toOwn && partial && !append && !command.bang) {
-    ctx.error("E140: バッファの一部を書込むには ! を使用してください");
+    ctx.error("E140: バッファの一部を書き込むには ! を付けてください");
     return;
   }
   if (toOwn && entry.readOnly === true && !command.bang) {
-    ctx.error(
-      "E45: 'readonly' オプションが設定されています (! を追加で上書き)",
-    );
+    ctx.error("E45: 読み取り専用です (! を付けると上書きします)");
     return;
   }
   if (toOwn && !append && !partial) {
@@ -271,8 +271,7 @@ export const writeAll = defineEx({
       if (entry.kind !== "file" || entry.path === undefined) {
         error ??= `E141: バッファ ${String(entry.number)} には名前がありません`;
       } else if (entry.readOnly === true && !command.bang) {
-        error ??=
-          "E45: 'readonly' オプションが設定されています (! を追加で上書き)";
+        error ??= "E45: 読み取り専用です (! を付けると上書きします)";
       } else {
         effects.push({
           type: "writeBuffer",
@@ -302,7 +301,7 @@ export const saveAs = defineEx({
     if (path === undefined) return;
     const other = bufferForPath(state, path);
     if (other !== undefined && other !== ctx.buffer.id) {
-      ctx.error("E139: 同じ名前のファイルが他のバッファで読込まれています");
+      ctx.error("E139: 同じファイルがすでに別のバッファで開かれています");
       return;
     }
     ctx.session.apply(
@@ -378,7 +377,9 @@ function reedit(ctx: ExContext, command: ExCommand, state: Session): void {
     return;
   }
   if (entry.modified && !command.bang) {
-    ctx.error("E37: 最後の変更が保存されていません (! を追加で変更を破棄)");
+    ctx.error(
+      "E37: 保存していない変更があります (! を付けると変更を破棄します)",
+    );
     return;
   }
   ctx.session.apply(

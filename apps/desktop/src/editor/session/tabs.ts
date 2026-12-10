@@ -55,9 +55,9 @@ export function tabPageIndex(
   } else if (/^\d+$/u.test(a)) {
     n = Math.max(1, Number(a)) - 1;
   } else {
-    return { error: "E474: 無効な引数です" };
+    return { error: "E474: 引数が正しくありません" };
   }
-  if (n < 0 || n >= length) return { error: "E474: 無効な引数です" };
+  if (n < 0 || n >= length) return { error: "E474: 引数が正しくありません" };
   return n;
 }
 
@@ -108,10 +108,11 @@ export function tabMoveTarget(
   if (m) {
     const by = m[2] ? Number(m[2]) : 1;
     const to = m[1] === "+" ? current + by : current - by;
-    if (to < 0 || to >= length) return { error: "E474: 無効な引数です" };
+    if (to < 0 || to >= length)
+      return { error: "E474: 引数が正しくありません" };
     return to;
   }
-  if (!/^\d+$/u.test(a)) return { error: "E474: 無効な引数です" };
+  if (!/^\d+$/u.test(a)) return { error: "E474: 引数が正しくありません" };
   const n = Number(a);
   return Math.max(0, Math.min(length - 1, n <= current ? n : n - 1));
 }
@@ -267,6 +268,50 @@ export function tabMove(session: Session, to: number): Step {
   const at = Math.max(0, Math.min(tabPages.length, to));
   tabPages.splice(at, 0, moved);
   return ok({ ...session, tabPages, currentTab: at });
+}
+
+/**
+ * A tab dragged along the tab strip: page `from` put at index `to`, the
+ * current page staying current wherever it goes (`:tabm` for a page that
+ * need not be the current one).
+ */
+export function tabMoveFrom(session: Session, from: number, to: number): Step {
+  const tabPages = [...session.tabPages];
+  const current = tabPages[session.currentTab];
+  const [moved] = tabPages.splice(from, 1);
+  tabPages.splice(Math.max(0, Math.min(tabPages.length, to)), 0, moved);
+  return ok({ ...session, tabPages, currentTab: tabPages.indexOf(current) });
+}
+
+/**
+ * The modified buffers closing tab page `index` would leave hidden, no other
+ * tab page showing them: what a close by the pointer asks about before it
+ * closes (a GUI editor's question; `:tabclose` itself hides them, 'hidden').
+ */
+export function unsavedIn(
+  session: Session,
+  index: number,
+): readonly BufferNumber[] {
+  const shownElsewhere = new Set<BufferNumber>();
+  session.tabPages.forEach((tab, i) => {
+    if (i === index) return;
+    for (const w of windowsOf(tab.layout)) {
+      const win = session.windows.get(w);
+      if (win) shownElsewhere.add(win.buffer);
+    }
+  });
+  const out: BufferNumber[] = [];
+  for (const w of windowsOf(session.tabPages[index].layout)) {
+    const buffer = session.windows.get(w)?.buffer;
+    if (
+      buffer === undefined ||
+      shownElsewhere.has(buffer) ||
+      out.includes(buffer)
+    )
+      continue;
+    if (session.buffers.get(buffer)?.modified === true) out.push(buffer);
+  }
+  return out;
 }
 
 // ---- what is drawn -------------------------------------------------------------------------

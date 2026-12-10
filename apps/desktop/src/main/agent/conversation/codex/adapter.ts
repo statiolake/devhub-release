@@ -177,6 +177,7 @@ import type { ServerRequest } from "./protocol/ServerRequest.js";
 import type { ApprovalsReviewer } from "./protocol/v2/ApprovalsReviewer.js";
 import type { AskForApproval } from "./protocol/v2/AskForApproval.js";
 import type { CollabAgentStatus } from "./protocol/v2/CollabAgentStatus.js";
+import { codexBareThread, type CodexBareThread } from "../bare.js";
 import type { CommandExecutionRequestApprovalResponse } from "./protocol/v2/CommandExecutionRequestApprovalResponse.js";
 import type { FileChangeRequestApprovalResponse } from "./protocol/v2/FileChangeRequestApprovalResponse.js";
 import type { GetAccountParams } from "./protocol/v2/GetAccountParams.js";
@@ -221,6 +222,12 @@ export interface CodexAdapterOptions {
 		| string
 		| (() => string | undefined)
 		| undefined;
+	/**
+	 * A bare profile's thread (`../bare.ts`, `codexBareThread`): its base
+	 * instructions, sandbox, approval policy and config, and no developer
+	 * instructions of DevHub's.
+	 */
+	readonly bare?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -1696,8 +1703,13 @@ export class CodexAdapter implements ProtocolAdapter {
 		}
 	}
 
-	/** `developerInstructions` as of now: a host's skill is known only once the host is. */
-	private instructions(): { developerInstructions?: string } {
+	/**
+	 * What the thread is told as it opens: a bare one's own settings
+	 * (`codexBareThread`), else `developerInstructions` as of now — a host's
+	 * skill is known only once the host is.
+	 */
+	private instructions(): { developerInstructions?: string } | CodexBareThread {
+		if (this.options.bare === true) return codexBareThread();
 		const given = this.options.developerInstructions;
 		const text = typeof given === "function" ? given() : given;
 		return text === undefined ? {} : { developerInstructions: text };

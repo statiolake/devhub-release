@@ -78,7 +78,7 @@ describe(":g :v", () => {
   it("no match is a message; the default shows the lines; | belongs to the command", () => {
     const v = vim("|a\nb");
     v.keys(":g/z/d<CR>");
-    expect(v.engine.message?.text).toBe("パターンは見つかりませんでした: z");
+    expect(v.engine.message?.text).toBe("見つかりません: z");
     v.keys(":v/[ab]/d<CR>");
     expect(v.engine.message?.text).toBe(
       "パターンが全ての行で見つかりました: [ab]",
@@ -91,22 +91,20 @@ describe(":g :v", () => {
   it("errors, the last search, a failing command stops it", () => {
     const v = vim("|a\nb\na");
     v.keys(":g<CR>");
-    expect(v.engine.message?.text).toBe("E35: 以前に正規表現がありません");
+    expect(v.engine.message?.text).toBe("E35: 以前の検索パターンがありません");
     v.keys(":gx<CR>");
     expect(v.engine.lastFailed).toBe(true);
     v.keys(":g/(/d<CR>");
     expect(v.engine.message?.text).toMatch(/^E383/u);
     v.keys(":g/a/s/q/z/<CR>");
-    expect(v.engine.message?.text).toBe(
-      "E486: パターンは見つかりませんでした: q",
-    );
+    expect(v.engine.message?.text).toBe("E486: 見つかりません: q");
     v.keys("n").is("|a\nb\na");
   });
 
   it("N cursors: collapses to one; :g in :g", () => {
     vim("|a\nb\n‖a").keys(":g/a/d<CR>").is("|b");
     expect(vim("|a\nb").keys(":g/a/g/b/d<CR>").engine.message?.text).toBe(
-      "パターンは見つかりませんでした: b",
+      "見つかりません: b",
     );
   });
 });

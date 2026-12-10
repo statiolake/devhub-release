@@ -100,12 +100,12 @@ describe("ex ranges resolved", () => {
     const s = spy();
     const v = vim("a\n|b", { entries: [s.entry] }).keys(":3spy<CR>");
     expect(v.engine.message).toEqual({
-      text: "E16: 無効な範囲です",
+      text: "E16: 範囲が正しくありません",
       error: true,
     });
     expect(v.engine.lastFailed).toBe(true);
     v.keys(":.-3spy<CR>");
-    expect(v.engine.message?.text).toBe("E16: 無効な範囲です");
+    expect(v.engine.message?.text).toBe("E16: 範囲が正しくありません");
     expect(s.seen).toHaveLength(0);
     v.keys(":99<CR>").is("a\n|b");
     v.keys(":0<CR>").is("|a\nb");
@@ -118,7 +118,7 @@ describe("ex ranges resolved", () => {
     expect(s.spans()).toEqual([[span(3, 4)]]);
     v.keys(":'b spy<CR>");
     expect(v.engine.message).toEqual({
-      text: "E20: マークは設定されていません",
+      text: "E20: マークが設定されていません",
       error: true,
     });
     v.keys("gg:'aspy<CR>");
@@ -138,7 +138,7 @@ describe("ex ranges resolved", () => {
     expect(s.spans()[5]).toEqual([span(2)]);
     v.keys(":/nope/spy<CR>");
     expect(v.engine.message).toEqual({
-      text: "E486: パターンは見つかりませんでした: nope",
+      text: "E486: 見つかりません: nope",
       error: true,
     });
     const w = vim("|foo\nbar", {
@@ -147,12 +147,12 @@ describe("ex ranges resolved", () => {
     });
     w.keys(":/foo/spy<CR>");
     expect(w.engine.message?.text).toBe(
-      "E385: 下まで検索しましたが該当箇所はありません: foo",
+      "E385: 末尾まで検索しましたが見つかりません: foo",
     );
     expect(
       vim("|a", { entries: [s.entry] }).keys(":\\/spy<CR>").engine.message
         ?.text,
-    ).toBe("E35: 以前に正規表現がありません");
+    ).toBe("E35: 以前の検索パターンがありません");
   });
 
   it("a count after the name: from the range's last line, or each cursor's", () => {
@@ -192,12 +192,12 @@ describe("the ex line", () => {
     const v = vim("|a\nb", { entries: [mark] });
     v.keys(":mark|frob|2mark<CR>").is("|a!\nb");
     expect(v.engine.message).toEqual({
-      text: "E492: エディタのコマンドではありません: frob",
+      text: "E492: そのコマンドはありません: frob",
       error: true,
     });
     expect(v.engine.lastFailed).toBe(true);
     v.keys(":mark|9mark|2mark<CR>").is("|a!!\nb");
-    expect(v.engine.message?.text).toBe("E16: 無効な範囲です");
+    expect(v.engine.message?.text).toBe("E16: 範囲が正しくありません");
   });
 
   it("an empty line runs nothing and does not fail", () => {

@@ -375,6 +375,11 @@ describe("what a phone may call", () => {
 				["W", "/w/a.ts", { kind: "lines", from: 1, to: 2 }],
 			],
 			["openOrchestratorFile", CHANNELS.openOrchestratorFile, ["/w/b.ts"]],
+			[
+				"openFileInBrowser",
+				CHANNELS.openFileInBrowser,
+				["/w/report.html", "builtin", { agentId: "A" }],
+			],
 			["attachContainer", CHANNELS.attachContainer, ["W"]],
 			["closeWorkspace", CHANNELS.closeWorkspace, ["W"]],
 			["restartOrchestrator", CHANNELS.restartOrchestrator, [true]],

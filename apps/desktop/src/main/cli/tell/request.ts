@@ -23,6 +23,7 @@ import {
 	TELL_USAGE,
 	type TellAttachment,
 	type TellCommand,
+	type TellVerb,
 } from "./command.js";
 
 export type TellWords =
@@ -62,6 +63,9 @@ export function tellFromWords(
 		return { kind: "help", usage: TELL_USAGE };
 	}
 	let command: TellCommand = parsed.command;
+	const stdinProblem = stdinTextProblem(command, stdin);
+	if (stdinProblem !== undefined)
+		return { kind: "invalid", message: stdinProblem };
 	if (readsStdin(command)) {
 		if (stdin === undefined) return { kind: "needs-stdin" };
 		command = withStdinText(command, stdin);
@@ -220,6 +224,7 @@ function expandTellPaths(
 		case "issue-assign":
 		case "agent-wait-many":
 		case "session-meta":
+		case "group-show":
 			return command.workspace === undefined
 				? command
 				: {
@@ -250,6 +255,174 @@ export function expandWorkspacePath(
 		: workspace;
 }
 
+/** One verb's command. */
+type CommandOf<V extends TellVerb> = TellCommand extends infer C
+	? C extends { readonly verb: infer W }
+		? V extends W
+			? C
+			: never
+		: never
+	: never;
+
+/** The fields of a verb's command that hold a string: where text can stand. */
+type StringField<V extends TellVerb> = {
+	[K in keyof CommandOf<V>]-?: K extends "verb"
+		? never
+		: CommandOf<V>[K] extends string | undefined
+			? K
+			: never;
+}[keyof CommandOf<V>];
+
+/**
+ * Which `-` is text, for every verb: the fields where a `-` stands for what
+ * is piped in, or `own` for a verb that reads stdin on its own terms
+ * (`browser`'s words, `secrets set`'s value). The one statement of it —
+ * `readsStdin` and `withStdinText` both read it — and a `Record` over every
+ * verb, so a verb added without saying which of its texts may be `-` does
+ * not compile (#185: `bug --body -` was missing from two hand-kept lists).
+ */
+export const STDIN_TEXT_FIELDS: {
+	readonly [V in TellVerb]: readonly StringField<V>[] | "own";
+} = {
+	help: [],
+	sure: [],
+	skill: [],
+	"settings-check": [],
+	workspaces: [],
+	"workspace-open": [],
+	"workspace-close": [],
+	"workspace-status": [],
+	"workspace-manage": [],
+	agents: [],
+	profiles: [],
+	"issue-actions": [],
+	"agent-rename": [],
+	"agent-meta": [],
+	"agent-new": ["prompt"],
+	"agent-manage": [],
+	"issue-assign": ["prompt"],
+	"agent-status": [],
+	"agent-wait": [],
+	"agent-wait-many": [],
+	"agent-read": [],
+	"agent-send": ["text"],
+	"agent-interrupt": [],
+	"group-ask": [],
+	"group-show": [],
+	"agent-requests": [],
+	"agent-forward": ["note"],
+	"agent-answer": ["text"],
+	"agent-stop": [],
+	"agent-restart": [],
+	sessions: [],
+	"session-meta": [],
+	"agent-resume": ["prompt"],
+	"terminal-open": [],
+	"terminal-status": [],
+	browser: "own",
+	"terminal-close": [],
+	"terminal-panes": [],
+	commands: [],
+	usage: [],
+	"secrets-set": "own",
+	"secrets-list": [],
+	"secrets-delete": [],
+	"extensions-list": [],
+	"extensions-update": [],
+	"extensions-forget": [],
+	"debug-keys": [],
+	"debug-cpu-profile": [],
+	"usage-tokens": [],
+	run: [],
+	focus: [],
+	link: [],
+	notify: ["text"],
+	"escalation-edit": ["body"],
+	"bug-new": ["body"],
+	"bug-separate": ["reason"],
+	"escalation-new": ["body"],
+	decoy: [],
+	"escalation-screen": ["reason", "text"],
+	"escalation-show": [],
+	"escalation-reraise": ["body"],
+	"escalation-list": [],
+	"escalation-withdraw": ["note"],
+	"task-new": [],
+	"task-edit": [],
+	"task-deadline": [],
+	"task-after": [],
+	"task-before": [],
+	"task-deps-set": [],
+	"task-plan": [],
+	"task-gate-new": ["note"],
+	"task-gate-pass": ["note"],
+	"task-priority": [],
+	"decisions-search": [],
+	"decisions-show": [],
+	"orchestrator-forks-stop": [],
+	"task-gate-wait": ["note"],
+	"task-gate-edit": ["note"],
+	"task-gate-remove": [],
+	"task-link": [],
+	"task-bind": [],
+	"task-unbind": [],
+	"task-done": ["body"],
+	"task-drop": [],
+	"task-cleanup": [],
+	"task-show": [],
+	"task-workflow-enter": [],
+	"task-list": [],
+	board: [],
+	status: [],
+	"orchestrator-start": ["prompt"],
+	"orchestrator-status": [],
+	"orchestrator-stop": [],
+	"orchestrator-restart": [],
+	"orchestrator-pause": [],
+	"orchestrator-resume": [],
+	"orchestrator-mode": [],
+	"orchestrator-forks": [],
+	"orchestrator-forks-drop": [],
+	"orchestrator-events": [],
+	"orchestrator-emit": ["text"],
+	"orchestrator-timer-list": [],
+};
+
+/** The fields of this command that are `-`: the text to read from stdin. */
+function stdinFieldsOf(command: TellCommand): readonly string[] {
+	const fields = STDIN_TEXT_FIELDS[command.verb];
+	if (fields === "own") return [];
+	const record = command as unknown as Readonly<Record<string, unknown>>;
+	return (fields as readonly string[]).filter(
+		(field) => record[field] === STDIN_TEXT,
+	);
+}
+
+/** The flag a text field is given by, for a refusal that names what was typed. */
+function flagOf(command: TellCommand, field: string): string {
+	return (command.verb === "agent-send" || command.verb === "notify") &&
+		field === "text"
+		? "-"
+		: `--${field} -`;
+}
+
+/**
+ * Why piped text cannot stand where `-` did, if it cannot: one stdin read
+ * for two `-`, or nothing piped in. An empty report is never what was meant.
+ */
+function stdinTextProblem(
+	command: TellCommand,
+	stdin: string | undefined,
+): string | undefined {
+	const fields = stdinFieldsOf(command);
+	if (fields.length > 1)
+		return `${fields.map((field) => flagOf(command, field)).join(" and ")}: only one text can be read from what is piped in; give the others on the command line.`;
+	if (stdin === undefined || fields.length === 0) return undefined;
+	if (stdin.trim() === "")
+		return `${flagOf(command, fields[0]!)} reads the text from what is piped in, and nothing was piped in (an empty input): pipe the text, e.g. '... ${flagOf(command, fields[0]!)} < report.md'.`;
+	return undefined;
+}
+
 /**
  * Text given as `-` is what is piped in: a prompt or a message too long, or
  * too full of quotes, for a command line. One trailing newline is the pipe's,
@@ -261,50 +434,30 @@ export function withStdinText(
 ): TellCommand {
 	const text = stdin.replace(/\n$/, "");
 	switch (command.verb) {
-		case "agent-send":
-		case "orchestrator-emit":
-			return command.text === STDIN_TEXT ? { ...command, text } : command;
-		case "agent-resume":
-		case "agent-new":
-		case "issue-assign":
-		case "orchestrator-start":
-			return command.prompt === STDIN_TEXT
-				? { ...command, prompt: text }
-				: command;
-		case "escalation-new":
-		case "escalation-reraise":
-		case "task-done":
-			return command.body === STDIN_TEXT ? { ...command, body: text } : command;
 		case "browser":
 			// Exactly as piped: the text an Agent types, or the function it runs.
 			return browserReadsStdin(command.words) ? { ...command, stdin } : command;
 		case "secrets-set":
 			// A key has no whitespace of its own: a pasted line's ends are not it.
 			return { ...command, value: stdin.trim() };
-		default:
-			return command;
+		default: {
+			const fields = stdinFieldsOf(command);
+			if (fields.length === 0) return command;
+			return {
+				...command,
+				...Object.fromEntries(fields.map((field) => [field, text])),
+			} as TellCommand;
+		}
 	}
 }
 
 function readsStdin(command: TellCommand): boolean {
 	switch (command.verb) {
-		case "agent-send":
-		case "orchestrator-emit":
-			return command.text === STDIN_TEXT;
-		case "agent-resume":
-		case "agent-new":
-		case "issue-assign":
-		case "orchestrator-start":
-			return command.prompt === STDIN_TEXT;
-		case "escalation-new":
-		case "escalation-reraise":
-		case "task-done":
-			return command.body === STDIN_TEXT;
 		case "browser":
 			return browserReadsStdin(command.words);
 		case "secrets-set":
 			return true;
 		default:
-			return false;
+			return stdinFieldsOf(command).length > 0;
 	}
 }

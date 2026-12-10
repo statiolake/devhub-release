@@ -13,6 +13,9 @@
  * forward and goes there (an in-page navigation, never a reload); a link
  * with no fragment brings the tab forward where it is, leaving the place
  * the person scrolled or followed to.
+ *
+ * A local file DevHub opened in the browser (`file:`, "A local HTML file")
+ * is a page by the same rule: opening it again brings its tab forward.
  */
 
 /** A tab as the rule sees it: its container and the address it shows. */
@@ -35,7 +38,7 @@ export type LinkTabAction =
 
 /**
  * `url` with what does not change the page set aside, or `undefined` when
- * it is no web address (nothing matches it).
+ * it is no web address or local file (nothing matches it).
  */
 export function samePageKey(url: string): string | undefined {
 	let parsed: URL;
@@ -44,7 +47,11 @@ export function samePageKey(url: string): string | undefined {
 	} catch {
 		return undefined;
 	}
-	if (parsed.protocol !== "http:" && parsed.protocol !== "https:")
+	if (
+		parsed.protocol !== "http:" &&
+		parsed.protocol !== "https:" &&
+		parsed.protocol !== "file:"
+	)
 		return undefined;
 	parsed.hash = "";
 	if (parsed.pathname.length > 1 && parsed.pathname.endsWith("/"))

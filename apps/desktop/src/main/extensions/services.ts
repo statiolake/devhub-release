@@ -48,7 +48,7 @@ export interface ExtensionServicesPorts {
 	font(): { readonly family: string; readonly size: number };
 	/** The extension's name, for a title. */
 	nameOf(repository: string): string;
-	/** A quiet notice (`publishCondition`), one slot per extension. */
+	/** What the extension says, as a notice of its own (`report`). */
 	notify(
 		repository: string,
 		name: string,

@@ -206,6 +206,9 @@ export function projectionBridge(): ProjectionBridge {
 			on<AppSnapshot>(CHANNELS.snapshotChanged, listener),
 		dispatch: (intent: AppIntent) =>
 			ipcRenderer.invoke(CHANNELS.dispatch, intent) as Promise<AppOutcome>,
+		failedToStart: (error: AppError) => {
+			ipcRenderer.send(CHANNELS.failedToStart, error);
+		},
 	};
 }
 

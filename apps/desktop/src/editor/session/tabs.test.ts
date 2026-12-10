@@ -24,6 +24,8 @@ import {
   tabClose,
   tabLabel,
   tabMove,
+  tabMoveFrom,
+  unsavedIn,
   tabMoveTarget,
   tabNew,
   tabOnly,
@@ -71,7 +73,7 @@ describe("session tab pages: numbers", () => {
     expect(tabPageIndex("+2", 0, 3)).toBe(2);
     expect(tabPageIndex("-1", 2, 3)).toBe(1);
     expect(tabPageIndex("-", 2, 3)).toBe(1);
-    const e474 = { error: "E474: 無効な引数です" };
+    const e474 = { error: "E474: 引数が正しくありません" };
     expect(tabPageIndex("4", 0, 3)).toEqual(e474);
     expect(tabPageIndex("+3", 0, 3)).toEqual(e474);
     expect(tabPageIndex("x", 0, 3)).toEqual(e474);
@@ -88,11 +90,35 @@ describe("session tab pages: numbers", () => {
     expect(tabMoveTarget("+1", 1, 4)).toBe(2);
     expect(tabMoveTarget("-", 1, 4)).toBe(0);
     expect(tabMoveTarget("+3", 1, 4)).toEqual({
-      error: "E474: 無効な引数です",
+      error: "E474: 引数が正しくありません",
     });
     const moved = must(tabMove(abc(), 2));
     expect(labels(moved)).toEqual(["b", "c", "a"]);
     expect(moved.currentTab).toBe(2);
+  });
+
+  it("a dragged tab moves its page; the current page stays current", () => {
+    let moved = must(tabMoveFrom(abc(), 2, 0));
+    expect(labels(moved)).toEqual(["c", "a", "b"]);
+    expect(moved.currentTab).toBe(1);
+    moved = must(tabMoveFrom(abc(), 0, 2));
+    expect(labels(moved)).toEqual(["b", "c", "a"]);
+    expect(moved.currentTab).toBe(2);
+    expect(labels(must(tabMoveFrom(abc(), 1, 9)))).toEqual(["a", "c", "b"]);
+  });
+
+  it("a page's unsaved buffers are the modified ones no other page shows", () => {
+    let s = abc();
+    const b = s.windows.get(s.tabPages[1].current)?.buffer ?? 0;
+    const a = s.windows.get(s.tabPages[0].current)?.buffer ?? 0;
+    expect(unsavedIn(s, 1)).toEqual([]);
+    s = setModified(s, b, true);
+    expect(unsavedIn(s, 1)).toEqual([b]);
+    s = setModified(s, a, true);
+    expect(unsavedIn(s, 1)).toEqual([b]);
+    // shown in another page too: closing this one hides nothing
+    s = must(splitWindow({ ...s, currentTab: 2 }, { side: "left", buffer: b }));
+    expect(unsavedIn(s, 1)).toEqual([]);
   });
 
   it("closing the current page goes to the next one, or the previous from the last", () => {

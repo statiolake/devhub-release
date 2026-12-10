@@ -181,6 +181,15 @@ const KEEP_ALIASES = new Set([
   "previousLine",
   "guiSearch",
   "yankLine",
+  // `actions/cursorKeys.ts`: moves.
+  "shiftLeft",
+  "shiftRight",
+  "ctrlLeft",
+  "ctrlRight",
+  "ctrlHome",
+  "ctrlEnd",
+  "shiftUp",
+  "shiftDown",
 ]);
 
 const CHANGE_ALIASES = new Set([

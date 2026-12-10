@@ -116,7 +116,7 @@ describe("the orchestrator's timers", () => {
 		]);
 		expect(
 			sent.find((one) => one.startsWith("[timer.elapsed] thread")),
-		).toContain("マスターが settings に置いたもの");
+		).toContain("タイマー「thread」の時刻です。その仕事をしてください。");
 	});
 
 	it("are off while off: each firing is dropped, logged, nothing is sent on turning on, and the next goes on schedule", () => {

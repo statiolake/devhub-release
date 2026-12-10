@@ -1076,7 +1076,6 @@ a {
     .conversation-surface *,
     .smart-buttons,
     .smart-buttons *,
-    .agent-failure-banner,
     .orchestrator-node[data-beat]
   ),
   :not(
@@ -1084,7 +1083,6 @@ a {
     .conversation-surface *,
     .smart-buttons,
     .smart-buttons *,
-    .agent-failure-banner,
     .orchestrator-node[data-beat]
   )::before,
   :not(
@@ -1092,7 +1090,6 @@ a {
     .conversation-surface *,
     .smart-buttons,
     .smart-buttons *,
-    .agent-failure-banner,
     .orchestrator-node[data-beat]
   )::after {
     transition-duration: 0.01ms !important;

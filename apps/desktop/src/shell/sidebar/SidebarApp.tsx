@@ -17,9 +17,9 @@
  *   and the palette.
  * - **is pushed**: `snapshotChanged`, `appearanceChanged`,
  *   `repositoryStatusChanged`, `agentProfilesChanged`, `themeChanged`, and
- *   `menuCommand` — of which it answers `open_workspace_picker`,
- *   `focus_sidebar` and `retry_app`. The other two commands that used to
- *   arrive here belong to other pages now and are delivered to them.
+ *   `menuCommand` — of which it answers `open_workspace_picker` and
+ *   `focus_sidebar`. The other commands that used to arrive here belong
+ *   to other pages now, or to main.
  * - **asks**: `dispatch`, `openModal`, `closeWorkspace`, `openLink`,
  *   `previewLayout` (the width under the pointer, while a drag lasts),
  *   `focusSurface` (Escape, which is a request to main because what should get

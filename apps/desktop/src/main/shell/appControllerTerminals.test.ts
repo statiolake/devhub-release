@@ -19,6 +19,7 @@ import { localWorkspace, scratchModel } from "../../model/testWorkspaces.js";
 import type { LiveTaskAgent } from "../../model/tasks.js";
 import { TaskStore } from "../orchestrator/taskStore.js";
 import { AppController } from "./appController.js";
+import type { Notice } from "./noticeBoard.js";
 
 const CLAUDE = AgentProfile.create(
 	agentProfileId("claude"),
@@ -381,24 +382,23 @@ describe("AppController and terminal agents", () => {
 			if (intent.type === "set_agent_managed") throw new Error("refused");
 			return { kind: "applied" };
 		});
-		const warnings: string[] = [];
-		const warn = vi
-			.spyOn(console, "warn")
-			.mockImplementation((line: string) => {
-				warnings.push(line);
-			});
+		const published: Notice[] = [];
+		app.report = (notice: Notice) => published.push(notice);
 		call("restoreSessionMeta", gui, { role: "a" }, true);
 		await new Promise((settle) => setTimeout(settle, 0));
 		expect(tried).toEqual([
 			{ type: "set_agent_managed", agentId: gui, managed: true },
 			{ type: "set_agent_meta", agentId: gui, key: "role", value: "a" },
 		]);
-		expect(warnings).toEqual([
-			expect.stringMatching(
-				/its session was managed, and could not be put back under the orchestrator's management: refused/u,
-			),
+		// Said on the toast, not only on the log.
+		expect(published).toEqual([
+			expect.objectContaining({
+				summary: expect.stringContaining(
+					"オーケストレーターの管理下に戻す処理",
+				) as unknown,
+				detail: "refused",
+			}),
 		]);
-		warn.mockRestore();
 		done();
 	});
 });

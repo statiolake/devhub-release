@@ -22,6 +22,7 @@
  *   the row and gives the engine `<C-y>` (`onRow`), so a click is the key.
  */
 
+import type { ServerFailures } from "./serverFailures";
 import type {
   AcceptedItem,
   CompletionItem,
@@ -68,12 +69,12 @@ function suggestion(
 
 /**
  * The page's one completion provider: `features(model)` is the language
- * servers of the buffer the model is (none: it offers nothing), `say` shows
- * a server's error.
+ * servers of the buffer the model is (none: it offers nothing), `failures`
+ * says a server's error.
  */
 export function registerCompletion(options: {
   features(model: monaco.editor.ITextModel): LanguageFeatures | undefined;
-  say(text: string): void;
+  failures: ServerFailures;
 }): monaco.IDisposable {
   return monaco.languages.registerCompletionItemProvider("*", {
     provideCompletionItems: async (model, position, context, token) => {
@@ -89,6 +90,7 @@ export function registerCompletion(options: {
       });
       try {
         const answer = await pending.settled;
+        options.failures.answered(pending.server, "completion");
         const word = model.getWordUntilPosition(position);
         const range = {
           startLineNumber: position.lineNumber,
@@ -102,9 +104,7 @@ export function registerCompletion(options: {
         };
       } catch (error) {
         if (!token.isCancellationRequested) {
-          options.say(
-            `E: ${pending.server}: ${error instanceof Error ? error.message : String(error)}`,
-          );
+          options.failures.failed(pending.server, "completion", error);
         }
         return { suggestions: [] };
       } finally {

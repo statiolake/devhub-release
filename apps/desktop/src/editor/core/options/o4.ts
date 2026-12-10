@@ -15,7 +15,7 @@ export const textwidth = defineOption<number>({
   validate: (value) =>
     Number.isInteger(value) && value >= 0
       ? undefined
-      : "E487: 引数は正の値でなければなりません",
+      : "E487: 引数には正の数を指定してください",
 });
 
 export const joinspaces = defineOption<boolean>({

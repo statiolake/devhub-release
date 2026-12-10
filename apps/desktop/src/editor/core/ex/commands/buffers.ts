@@ -56,7 +56,7 @@ export const buffer = defineEx({
     const n = command.spans?.[0].end;
     if (n !== undefined) {
       if (arg !== "") {
-        ctx.error(`E488: 余分な文字が後ろにあります: ${arg}`);
+        ctx.error(`E488: 余分な文字があります: ${arg}`);
         return;
       }
       // `:$b`: the last buffer
@@ -75,11 +75,11 @@ function stepCount(ctx: ExContext, arg: string): number | undefined {
   const a = arg.trim();
   if (a === "") return 1;
   if (!/^\d+$/u.test(a)) {
-    ctx.error(`E488: 余分な文字が後ろにあります: ${a}`);
+    ctx.error(`E488: 余分な文字があります: ${a}`);
     return undefined;
   }
   if (Number(a) === 0) {
-    ctx.error("E939: 正のカウントが必要です");
+    ctx.error("E939: 回数には正の数を指定してください");
     return undefined;
   }
   return Number(a);
@@ -197,7 +197,7 @@ function remove(ctx: ExContext, wipe: boolean): void {
   const names = ctx.command.args.trim().split(/\s+/u).filter(Boolean);
   const span = ctx.command.spans?.[0];
   if (span !== undefined && names.length > 0) {
-    ctx.error(`E488: 余分な文字が後ろにあります: ${names.join(" ")}`);
+    ctx.error(`E488: 余分な文字があります: ${names.join(" ")}`);
     return;
   }
   let targets = names.length > 0 ? names : ["%"];
@@ -212,8 +212,8 @@ function remove(ctx: ExContext, wipe: boolean): void {
     if (targets.length === 0) {
       ctx.error(
         wipe
-          ? "E517: 破棄されたバッファはありません"
-          : "E516: 削除されたバッファはありません",
+          ? "E517: 破棄するバッファがありません"
+          : "E516: 削除するバッファがありません",
       );
       return;
     }

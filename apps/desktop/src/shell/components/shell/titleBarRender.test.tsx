@@ -69,8 +69,6 @@ function mount(
       return () => undefined;
     },
     onAgentProfiles: () => () => undefined,
-    onAppCondition: () => () => undefined,
-    onNativeError: () => () => undefined,
     onWorkspacePicker: () => () => undefined,
     getRepositoryStatus: async () => ({ sequence: 0, workspaces: [] }),
     onRepositoryStatus: () => () => undefined,

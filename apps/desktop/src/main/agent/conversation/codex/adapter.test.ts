@@ -35,6 +35,7 @@ import {
 	type CodexAdapterOptions,
 } from "./adapter.js";
 import { appServerArgs } from "./argv.js";
+import { BARE_INSTRUCTIONS } from "../bare.js";
 
 const MAIN = "00000000-0000-7000-8000-00000000000a";
 const CHILD = "00000000-0000-7000-8000-00000000000b";
@@ -4068,6 +4069,44 @@ describe("DevHub's own instructions for the thread", () => {
 			method: "thread/start",
 			params: { cwd: CWD, developerInstructions: "read SKILL.md" },
 		});
+	});
+});
+
+describe("a bare profile's thread", () => {
+	it("opens with the bare base instructions, a read-only sandbox that never asks, its tools and instruction blocks off, and no developer instructions of DevHub's", () => {
+		const harness = new Harness({
+			...OPTIONS,
+			developerInstructions: "read SKILL.md",
+			bare: true,
+		});
+		const [initialize, account] = fixture("handshake.handwritten.ndjson");
+		harness.start();
+		harness.receive(initialize!);
+		harness.receive(account!);
+		const start = harness.lastWrite() as {
+			method: string;
+			params: Record<string, unknown>;
+		};
+		expect(start).toMatchObject({
+			method: "thread/start",
+			params: {
+				cwd: CWD,
+				baseInstructions: BARE_INSTRUCTIONS,
+				sandbox: "read-only",
+				approvalPolicy: "never",
+				config: {
+					"features.shell_tool": false,
+					"features.unified_exec": false,
+					"features.apps": false,
+					"features.plugins": false,
+					"features.hooks": false,
+					web_search: "disabled",
+					project_doc_max_bytes: 0,
+					"skills.include_instructions": false,
+				},
+			},
+		});
+		expect(start.params).not.toHaveProperty("developerInstructions");
 	});
 });
 

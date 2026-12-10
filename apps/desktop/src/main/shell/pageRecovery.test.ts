@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { EventEmitter } from "node:events";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+	installRendererRecovery,
+	supervisePage,
 	MAX_RELOAD_DELAY_MS,
 	UNRESPONSIVE_RELOAD_MS,
 	WAKE_GRACE_MS,
@@ -8,6 +11,14 @@ import {
 	reloadDelayMs,
 	type PageSituation,
 } from "./pageRecovery.js";
+
+vi.mock("../electron.js", () => ({
+	electron: {
+		app: { on: () => undefined },
+		powerMonitor: { on: () => undefined },
+		webContents: { getAllWebContents: () => [] },
+	},
+}));
 
 const NOW = 1_000_000;
 
@@ -196,5 +207,73 @@ describe("a child process gone", () => {
 		expect(gpuGoneAction({ type: "GPU", reason: "crashed" }, true)).toEqual({
 			kind: "nothing",
 		});
+	});
+});
+
+/** A page's contents as `supervisePage` listens to them. */
+function fakePage() {
+	const events = new EventEmitter();
+	const page = Object.assign(events, {
+		isDestroyed: () => false,
+		getURL: () => "devhub-app://shell/sidebar.html",
+		reload: vi.fn(),
+		forcefullyCrashRenderer: vi.fn(() => {
+			events.emit("render-process-gone", undefined, {
+				reason: "killed",
+				exitCode: 9,
+			});
+		}),
+	});
+	return page;
+}
+
+describe("a page DevHub reloads", () => {
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.restoreAllMocks();
+	});
+
+	it("is said, not healed silently: its renderer went", () => {
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const said = vi.fn();
+		installRendererRecovery(() => false, said);
+		const page = fakePage();
+		supervisePage(page as never, "sidebar", () => false);
+		page.emit("render-process-gone", undefined, {
+			reason: "crashed",
+			exitCode: 11,
+		});
+		expect(said).toHaveBeenCalledWith(
+			"sidebar",
+			"its renderer went (crashed, 11); reloaded",
+		);
+	});
+
+	it("is said once when DevHub ended its hung renderer itself", () => {
+		vi.useFakeTimers();
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		const said = vi.fn();
+		installRendererRecovery(() => false, said);
+		const page = fakePage();
+		supervisePage(page as never, "agents", () => false);
+		page.emit("unresponsive");
+		vi.advanceTimersByTime(UNRESPONSIVE_RELOAD_MS);
+		expect(page.forcefullyCrashRenderer).toHaveBeenCalledTimes(1);
+		expect(said.mock.calls).toEqual([
+			["agents", "it did not respond for 30s; reloaded"],
+		]);
+	});
+
+	it("is not said when DevHub is quitting", () => {
+		const said = vi.fn();
+		installRendererRecovery(() => true, said);
+		const page = fakePage();
+		supervisePage(page as never, "picker", () => true);
+		page.emit("render-process-gone", undefined, {
+			reason: "killed",
+			exitCode: 9,
+		});
+		expect(said).not.toHaveBeenCalled();
 	});
 });

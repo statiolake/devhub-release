@@ -6,12 +6,16 @@
  *
  * `:q` closes the window, not the buffer: the buffer becomes hidden, as
  * Neovim's default 'hidden' makes it, so nothing asks and nothing is lost.
+ * In the editor's only window `:q` closes the buffer instead, as a modern
+ * editor closes its last editor.
  */
 
 import {
   equalize,
   exchange,
   layoutRects,
+  moveBorder,
+  type Border,
   leaf,
   moveToEdge,
   neighbour,
@@ -40,6 +44,8 @@ import {
   windowsShowing,
   withBuffer,
   withTab,
+  withWindow,
+  bufferName,
   type BufferNumber,
   type Effect,
   type Session,
@@ -149,14 +155,14 @@ function without(tab: TabPage, window: WindowId): TabPage {
 }
 
 /**
- * `:q` `:close` `CTRL-W q c` (`force`: `:q!` `ZQ`): close `window` (default:
- * the current one). Its buffer becomes hidden; with `force` it is unloaded
- * and its changes are dropped, unless another window (of any tab page)
- * shows it. The last window of a tab page closes the tab page. In the last
- * window of the last tab page: `E444: Cannot close last window`, and
- * nothing closes or is dropped (`:qa` is what empties the editor). The focus
- * goes to the previous window (`CTRL-W p`'s), else to the one that gets the
- * space.
+ * `:q` `:close` `CTRL-W q c` (`force`: `:q!` `ZQ`), and `:wq` `:x` `ZZ`
+ * after their write: close `window` (default: the current one). Its buffer
+ * becomes hidden; with `force` it is unloaded and its changes are dropped,
+ * unless another window (of any tab page) shows it. The last window of a
+ * tab page closes the tab page. The last window of the last tab page is
+ * not closed: its buffer is (`closeLastWindow`), as a modern editor closes
+ * its last editor. The focus goes to the previous window (`CTRL-W p`'s),
+ * else to the one that gets the space.
  */
 export function closeWindow(
   session: Session,
@@ -167,9 +173,6 @@ export function closeWindow(
   const index = tabIndexOf(session, window);
   const tab = session.tabPages[index];
   const alone = windowsOf(tab.layout).length === 1;
-  if (alone && session.tabPages.length === 1) {
-    return failed(session, "E444: 最後のウィンドウを閉じることはできません");
-  }
   // A write of the buffer is on its way (`:wq`): close once it has landed,
   // and not if it failed.
   if (bufferOf(session, win.buffer).writing === true) {
@@ -181,6 +184,9 @@ export function closeWindow(
         force: args.force === true,
       },
     ]);
+  }
+  if (alone && session.tabPages.length === 1) {
+    return closeLastWindow(session, window, args.force === true);
   }
   const effects: Effect[] = [];
   let s = session;
@@ -204,6 +210,54 @@ export function closeWindow(
   windows.delete(window);
   effects.push({ type: "closeWindow", window });
   return ok({ ...s, windows }, effects);
+}
+
+/**
+ * `:q` in the editor's only window: the window stays and its buffer is
+ * closed — unloaded and unlisted as `:bd` leaves it — and the window shows
+ * a new empty untitled buffer. A modified buffer is not closed without
+ * `force` (`:q!`, which drops its changes): the error is E37 / E162 naming
+ * it, which the page asks about (`docs/editor.md` "Feedback"). A window
+ * that already shows an empty untitled buffer nothing has changed has
+ * nothing to close.
+ */
+function closeLastWindow(
+  session: Session,
+  window: WindowId,
+  force: boolean,
+): Step {
+  const entry = bufferOf(session, windowOf(session, window).buffer);
+  if (entry.modified && !force) {
+    return failed(session, quitRefusal(bufferName(session, entry)));
+  }
+  if (entry.kind === "untitled" && !entry.modified) return ok(session);
+  const effects: Effect[] = [];
+  const added = addEntry(session, { kind: "untitled" });
+  let s = ensureLoaded(added.session, added.buffer, effects);
+  s = withWindow(s, {
+    ...windowOf(s, window),
+    buffer: added.buffer,
+    alternate: entry.number,
+  });
+  if (entry.loaded) {
+    effects.push({
+      type: "unloadBuffer",
+      buffer: entry.number,
+      discard: entry.modified,
+    });
+  }
+  s = withBuffer(s, {
+    ...entry,
+    listed: false,
+    loaded: false,
+    modified: false,
+  });
+  return ok(s, effects);
+}
+
+/** Neovim's message for a quit a modified buffer stops: E37, then E162 naming it. */
+export function quitRefusal(name: string): string {
+  return `E37: 保存していない変更があります  E162: バッファ "${name}" に保存していない変更があります`;
 }
 
 /** `:on[ly]` `CTRL-W o`: close every other window of `window`'s tab page. */
@@ -470,6 +524,36 @@ export function equalizeWindows(session: Session): Step {
     withTab(session, session.currentTab, {
       ...tab,
       layout: equalize(tab.layout),
+    }),
+  );
+}
+
+/**
+ * A border between windows dragged by the pointer (a sash) to `at`, in
+ * `geometry`'s units: its two neighbours share their extent anew, no window
+ * below one line or column, the others as they were. As a resize key does,
+ * it gives those windows sizes of their own until 'equalalways' or `CTRL-W
+ * =` makes them equal again.
+ */
+export function dragBorder(
+  session: Session,
+  geometry: WindowGeometry,
+  border: Pick<Border, "path" | "index" | "axis">,
+  at: number,
+): Step {
+  const tab = currentTabPage(session);
+  const dimension = border.axis === "row" ? "width" : "height";
+  return ok(
+    withTab(session, session.currentTab, {
+      ...tab,
+      layout: moveBorder(
+        tab.layout,
+        geometry.area,
+        border.path,
+        border.index,
+        at,
+        windowExtent(geometry, dimension, 1),
+      ),
     }),
   );
 }

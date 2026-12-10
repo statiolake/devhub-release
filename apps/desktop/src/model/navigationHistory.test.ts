@@ -54,6 +54,29 @@ describe("navigation history", () => {
     expect(h.can("forward", always)).toBe(false);
   });
 
+  /**
+   * An entry is a place and how it was left (a popover open over the
+   * Orchestrator's diagram): `same` compares the place, and the cursor's
+   * entry is written with how it is now — never a visit, so Forward stays,
+   * and Back and Forward bring the entry back as it was left.
+   */
+  it("keeps how the cursor's entry was left, without cutting Forward off", () => {
+    const place = (entry: string) => entry.split("+")[0];
+    const h = new NavigationHistory("a", {
+      same: (left, right) => place(left) === place(right),
+    });
+    h.visit("b");
+    h.visit("c");
+    h.go("back", always);
+    expect(h.keep("b+popover")).toBe(true);
+    expect(h.visit("b+other")).toBe(false);
+    expect(h.list).toEqual(["a", "b+other", "c"]);
+    expect(h.can("forward", always)).toBe(true);
+    expect(h.keep("d")).toBe(false);
+    expect(h.go("forward", always)).toBe("c");
+    expect(h.go("back", always)).toBe("b+other");
+  });
+
   it("keeps the same place twice in a row as one entry", () => {
     const h = history("a", "a", "b", "b");
     expect(h.list).toEqual(["a", "b"]);

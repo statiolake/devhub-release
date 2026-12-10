@@ -63,7 +63,7 @@ function patternLine(
   if (substitute) {
     // `\&`: the last substitute pattern
     if (ctx.get(lastSubstitute) === undefined) {
-      return { error: "E33: 以前に置換正規表現がありません" };
+      return { error: "E33: 以前の置換がありません" };
     }
   }
   const pattern = substitute
@@ -72,11 +72,13 @@ function patternLine(
       ? previous?.pattern
       : typed;
   if (pattern === undefined) {
-    return { error: "E35: 以前に正規表現がありません" };
+    return { error: "E35: 以前の検索パターンがありません" };
   }
   const invalid = regexError(pattern);
   if (invalid !== undefined) {
-    return { error: `E383: 無効な検索文字列です: ${pattern} (${invalid})` };
+    return {
+      error: `E383: 検索パターンが正しくありません: ${pattern} (${invalid})`,
+    };
   }
   if (typed !== undefined && typed !== "") {
     ctx.set(lastSearch, { pattern, backwards, offset: undefined });
@@ -94,12 +96,11 @@ function patternLine(
     wrap,
   );
   if (found === undefined) {
-    if (wrap)
-      return { error: `E486: パターンは見つかりませんでした: ${pattern}` };
+    if (wrap) return { error: `E486: 見つかりません: ${pattern}` };
     return {
       error: backwards
-        ? `E384: 上まで検索しましたが該当箇所はありません: ${pattern}`
-        : `E385: 下まで検索しましたが該当箇所はありません: ${pattern}`,
+        ? `E384: 先頭まで検索しましたが見つかりません: ${pattern}`
+        : `E385: 末尾まで検索しましたが見つかりません: ${pattern}`,
     };
   }
   return { line: found.match.start.lineNumber };
@@ -110,17 +111,17 @@ function markLine(ctx: CommandContext, char: string, slot: Slot): Resolved {
     return { line: char === "<" ? slot.visual.start : slot.visual.end };
   }
   const name = markName(char);
-  if (name === undefined) return { error: "E78: 未知のマーク" };
+  if (name === undefined) return { error: "E78: そのマークはありません" };
   if (isFileMark(name)) {
     const mark = ctx.get(fileMarks).get(name);
     if (!mark || mark.buffer !== ctx.buffer.id)
-      return { error: "E20: マークは設定されていません" };
+      return { error: "E20: マークが設定されていません" };
     return { line: mark.pos.lineNumber };
   }
   const pos = ctx.get(marks).get(name);
   if (pos === undefined) {
     if (name === "'") return { line: 1 };
-    return { error: "E20: マークは設定されていません" };
+    return { error: "E20: マークが設定されていません" };
   }
   return { line: Math.min(pos.lineNumber, ctx.buffer.getLineCount()) };
 }
@@ -242,7 +243,7 @@ function numberRange(range: ParsedRange): Span | { readonly error: string } {
   for (const address of range.addresses) {
     const base = address.base;
     if (base.kind !== "line" && base.kind !== "last") {
-      return { error: "E14: 無効なアドレスです" };
+      return { error: "E14: 行の指定が正しくありません" };
     }
     const at = base.kind === "line" ? base.line : Infinity;
     got.push(at + address.offsets.reduce((a, b) => a + b, 0));
@@ -280,7 +281,7 @@ export function resolveCommand(
         end = Math.min(end, last);
       }
       if (Math.min(start, end) < 0 || Math.max(start, end) > last) {
-        return { error: "E16: 無効な範囲です" };
+        return { error: "E16: 範囲が正しくありません" };
       }
       if (start > end) [start, end] = [end, start];
       if (entry.zero !== true) {

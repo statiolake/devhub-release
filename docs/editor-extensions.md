@@ -466,7 +466,7 @@ active)` (`main/extensionHosts/hosts.ts`), called from
   call log and remembered; `startup` is held while suspended. Resume
   waits for the stops, `#ensure`s each remembered part and runs `startup`;
   each that does not start is in `failures`, which main shows as an app
-  error (`ExtensionHostsPorts.failed` → `publishError`, "An extension").
+  error (`ExtensionHostsPorts.failed` → main's `report`, "An extension").
   `ExtensionHostsPorts.failed` also says a host `down` while no Editor
   page is attached to show it. Pages keep their state in the renderer; a
   part's storage is main's and is untouched; a page's `ui` part is
@@ -1228,8 +1228,8 @@ Gaps the master's Neovim setup showed when it moved to DevHub
   - A `list` or `page` buffer is never sent, and neither is a buffer in
     Monaco's large-file mode (its status says so).
 - **Server → client.**
-  - `window/showMessage` is a notification, and `logMessage` goes to the
-    log.
+  - `window/showMessage` is a message in the Editor, an error DevHub's
+    notice; `logMessage` goes to the log.
   - `window/showMessageRequest` is a quick pick question.
   - `$/progress` is a status item.
   - `workspace/configuration` answers from `settings`.
@@ -1328,8 +1328,8 @@ LocationLink[]`; hover's `MarkupContent`, `MarkedString` or a list (plain
   request; the server's `RequestCancelled` (`-32800`) is the answer. A
   server's errors keep their codes on the page's port.
 - **Server → client.** `window/logMessage` and stderr to the server's
-  log; `window/showMessage` → `lsp/message` (a message on the page, an
-  error's in the error colour); `$/progress` → `lsp/progress` (the status
+  log; `window/showMessage` → `lsp/message` (a message on the page; an
+  error is DevHub's notice, `EditorPagePorts.failed`); `$/progress` → `lsp/progress` (the status
   item: `rust-analyzer: Indexing 40%`, until it ends);
   `window/showMessageRequest` → `lsp/ask` (DevHub's quick pick, the
   actions as rows); `window/showDocument` → `lsp/showDocument` (a file
@@ -2384,8 +2384,8 @@ command = "clippy"` are the same path). A quoted `"rust-analyzer.check.command"`
   untrusted folder) is said in main's log, in the log of each of the
   Workspace's hosts as it starts (`the settings: …`), where the Editor
   shows it, and to the person as a standing condition, one per scope (the
-  person's file, or one Workspace: `settings-tree:<id>`, through
-  `publishCondition`), up while it holds and taken down when it is
+  person's file, or one Workspace: `settings-tree:<id>`, through main's
+  keyed `report`), up while it holds and resolved when it is
   mended or the Workspace closes; a broken `editor-settings.toml` is said
   when its watch fires, whether or not a Workspace reads it. A file that
   does not read, or a Workspace whose folder is not found on its machine,
@@ -3473,8 +3473,8 @@ UI services and UI state.
   for rows that need it.
 - **Main.** `ui.ask`/`input`/`pick` are DevHub's quick pick
   (`picker.ask`, title the extension's name; a dismissal answers
-  `undefined`). `ui.notify` is a quiet notice (`publishCondition`, one slot
-  per extension; an error stays, the others go after
+  `undefined`). `ui.notify` is a notice (main's `report`, an event: an
+  error in the error look, the others as a status; each goes after
   `general.notice_seconds`). `clipboard.*` is Electron's clipboard.
   `browser.open` parses the URL and refuses anything but `http`/`https`
   before `shell.openExternal`. `browser.pickElement(workspace)` (the

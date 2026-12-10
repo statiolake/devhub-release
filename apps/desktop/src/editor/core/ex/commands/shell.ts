@@ -87,7 +87,7 @@ export function expandShellBang(
     }
     if (c === "!") {
       if (previous === undefined)
-        return { error: "E34: 以前にコマンドがありません" };
+        return { error: "E34: 以前のシェルコマンドがありません" };
       out += previous;
       continue;
     }
@@ -167,7 +167,7 @@ export function expandShellPercent(
       if (file.current === undefined) {
         return {
           error:
-            "E499: '%' や '#' が無名ファイルなので \":p:h\" を伴わない使い方はできません",
+            "E499: 名前のないファイルでは '%' や '#' を :p:h なしで使えません",
         };
       }
       let path = applyFileModifiers(file.current, mods.replace(/:p/gu, ""));

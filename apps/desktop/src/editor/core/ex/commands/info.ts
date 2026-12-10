@@ -162,7 +162,7 @@ export const marksList = defineEx({
       });
     }
     if (wanted.length > 0 && rows.length === 0) {
-      ctx.error(`E283: "${command.args.trim()}" に対応するマークがありません`);
+      ctx.error(`E283: "${command.args.trim()}" に当たるマークがありません`);
       return;
     }
     ctx.table(
@@ -203,9 +203,7 @@ function setMarkAt(ctx: ExContext, command: ExCommand): void {
   const name = command.args.trim();
   const mark = name === "`" ? "'" : name;
   if (!/^(?:[a-zA-Z]|['[\]<>])$/u.test(mark)) {
-    ctx.error(
-      "E191: 引数は 1 文字の英字か引用符 (' か `) でなければなりません",
-    );
+    ctx.error("E191: 引数には英字 1 文字か ' か ` を指定してください");
     return;
   }
   const spans = command.spans;
@@ -281,20 +279,20 @@ export const execute = defineEx({
     if (name === "@") {
       const last = ctx.get(lastExecuted);
       if (last === undefined) {
-        ctx.error("E748: 以前に使用したレジスタがありません");
+        ctx.error("E748: 前に実行したレジスタがありません");
         return;
       }
       name = last;
     }
     if (!ctx.registers.isValid(name) || /^[_+*]$/u.test(name)) {
-      ctx.error(`E354: 無効なレジスタ名: '${name}'`);
+      ctx.error(`E354: レジスタ名が正しくありません: '${name}'`);
       return;
     }
     const value = ctx.registers.get(name);
     if (!value) {
       ctx.error(
         name === ":"
-          ? "E30: 以前にコマンド行がありません"
+          ? "E30: 繰り返すコマンドがありません"
           : `E748: レジスタ ${name} は空です`,
       );
       return;

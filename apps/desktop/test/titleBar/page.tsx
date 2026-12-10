@@ -1,7 +1,8 @@
 /**
  * The title bar as the layout test draws it: the real `TitleBar` and the real
  * stylesheets, with the window's title taken from the query (`?title=…`) and
- * the bar's controls all enabled and the Keep awake switch on, so every
+ * the bar's controls all enabled and the Keep awake switch on (off with
+ * `?awake=0`), so every
  * control the bar can hold is there.
  */
 
@@ -14,7 +15,10 @@ import "../../src/shell/styles/windowBackground.css";
 import "../../src/shell/styles/shell.css";
 import "../../src/shell/styles/macos.css";
 
-const title = new URLSearchParams(location.search).get("title") ?? "";
+const query = new URLSearchParams(location.search);
+const title = query.get("title") ?? "";
+// `?awake=0` draws the Keep awake switch off; it is on by default.
+const awake = query.get("awake") !== "0";
 const snapshot = {
   schemaVersion: 1,
   revision: 1,
@@ -34,8 +38,6 @@ window.devhub = {
   getWindowTitle: async () => title,
   onWindowTitle: () => () => undefined,
   onAgentProfiles: () => () => undefined,
-  onAppCondition: () => () => undefined,
-  onNativeError: () => () => undefined,
   onWorkspacePicker: () => () => undefined,
   getRepositoryStatus: async () => ({ sequence: 0, workspaces: [] }),
   onRepositoryStatus: () => () => undefined,
@@ -50,7 +52,7 @@ createRoot(document.getElementById("root")!).render(
         canGoForward={true}
         sideShown={true}
         sideAvailable={true}
-        keepAwake={true}
+        keepAwake={awake}
         unreadNotifications={3}
         onDispatch={() => undefined}
         onBellArea={() => undefined}

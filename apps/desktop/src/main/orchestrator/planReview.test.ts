@@ -136,12 +136,12 @@ describe("the plan review's schedule", () => {
 	it("says explicitly to re-plan, and to say what changed or why nothing did", () => {
 		const { later, reviews } = service("full");
 		later(30 * MINUTE);
-		const [head] = reviews()[0]!.split("\n");
-		expect(head).toContain("計画の見直しの時期 (開いているタスク 1 件)");
-		expect(head).toContain("前回から: 前回の見直しがない (起動後の最初)");
-		expect(head).toContain("devhub --tell --json task plan で計画全体を読む");
-		expect(head).toContain("task priority set T1 T2");
-		expect(head).toContain("「計画: 変更なし — <短い理由>」と、優先度順を書く");
+		const [head, facts] = reviews()[0]!.split("\n");
+		expect(head).toContain("計画を見直してください (開いているタスク 1 件)");
+		expect(head).toContain("最後に「計画: …」と優先度順を書く");
+		expect(facts).toBe("前回から: 前回の見直しがない (起動後の最初)");
+		// The procedure is the charter's (12), never restated in the line.
+		expect(head).not.toContain("task priority set");
 	});
 
 	it("counts across launches from the last review, kept in the tasks file", () => {
@@ -251,11 +251,11 @@ describe("external gates: gate.check", () => {
 			expect(checks()).toHaveLength(1);
 			const lines = checks()[0]!.split("\n");
 			expect(lines[0]).toMatch(
-				/^\[gate\.check\] — 外のこと \(DevHub からは見えないもの\) を待つゲート 2 件の確認の時期: 満たされていますか？ .*task gate pass G --note .*task gate wait G --note .*解決: /u,
+				/^\[gate\.check\] — 各ゲートが満たされたか確かめ、task gate pass G --note "…" か task gate wait G --note "…" で答えてください。$/u,
 			);
 			expect(lines.slice(1)).toEqual([
 				expect.stringMatching(
-					/^ {2}gate=1 「Bob の承認」 by human: Bob — 待っているもの: %1。前回の確認: まだ一度もない。30分ごとに聞く。task gate pass 1 \/ task gate wait 1 --note "…"$/u,
+					/^ {2}gate=1 「Bob の承認」 by human: Bob — 待っているもの: %1$/u,
 				),
 				expect.stringMatching(/^ {2}gate=2 「法務の OK」 by human: legal — /u),
 			]);
@@ -269,7 +269,10 @@ describe("external gates: gate.check", () => {
 			expect(checks()[1]).toContain("gate=1 「Bob の承認」");
 			expect(checks()[1]).toContain("「Slack を確認: まだ」");
 			expect(checks()[1]).toContain("gate=2 「法務の OK」");
-			expect(checks()[1]).toContain("前回の確認: まだ一度もない");
+			// gate 2, never answered, has no last check to show.
+			expect(checks()[1]).toMatch(
+				/gate=2 「法務の OK」 by human: legal — 待っているもの: %\d+$/mu,
+			);
 			// Both answered: nothing more is asked.
 			run.passGate(2, "法務から OK");
 			run.waitGate(1, "まだ");
@@ -318,7 +321,7 @@ describe("the person's requests", () => {
 			"請求書 CSV の文字化けを直す\n\n取引先から報告あり",
 		);
 		expect(sent).toEqual([
-			`%${String(made.id)} マスターからの依頼 (この依頼からタスクを作りました。devhub --tell task edit ${String(made.id)} で題名を整え、エージェントの割り当てで進めてください。Issue のある仕事なら、その Issue のタスクを作り直す (task new --issue)。既存のタスクへの指示として統合できるなら、そのエージェントに伝えたうえでこのタスクはすぐ完了にしてよい):\n請求書 CSV の文字化けを直す\n\n取引先から報告あり`,
+			`%${String(made.id)} マスターからの依頼 (タスク %${String(made.id)} を作りました):\n請求書 CSV の文字化けを直す\n\n取引先から報告あり`,
 		]);
 		// Taken (`sentAt`) once the turn that carried it is over: here the
 		// main leader's, over at the next reading.

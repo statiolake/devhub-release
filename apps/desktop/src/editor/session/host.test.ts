@@ -9,7 +9,8 @@ import { describe, expect, it } from "vitest";
 import { defineAction } from "../core/registry";
 import { vim } from "../core/testing/vim";
 import { SessionStore } from "./host";
-import { currentWindowId, emptySession } from "./model";
+import { setModified } from "./buffers";
+import { currentWindowId, emptySession, ok } from "./model";
 import { closeWindow, splitWindow } from "./windows";
 import { nextTab } from "./tabs";
 
@@ -61,10 +62,11 @@ describe("session port", () => {
 
   it("a step's error fails the command with its message, at every cursor count", () => {
     const store = new SessionStore(emptySession("/work"));
+    store.apply(ok(setModified(store.state, 1, true)));
     const v = vim("a|b‖c", { entries, session: store });
     v.keys("<C-w>q");
     expect(v.engine.message).toEqual({
-      text: "E444: 最後のウィンドウを閉じることはできません",
+      text: expect.stringMatching(/^E37: .*E162: /u) as unknown as string,
       error: true,
     });
     expect(store.state.windows.size).toBe(1);

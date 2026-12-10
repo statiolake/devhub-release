@@ -71,6 +71,22 @@ const NAMED_CODES: Readonly<Record<string, string>> = {
 /** No layout learned: what `code` says, the US layout. */
 const US_ONLY = new BaseKeys();
 
+/**
+ * Keys that type nothing, so Option has no character of the layout's to
+ * reach with them: Option with one is Meta whatever `optionIsMeta` says
+ * (`<M-Left>`, MacVim's Option+arrow; `<D-M-Down>`, decision 7's).
+ */
+const NAVIGATION = new Set([
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+]);
+
 const NONE: KeyRead = { kind: "none" };
 const COMPOSE: KeyRead = { kind: "compose" };
 
@@ -106,7 +122,7 @@ export function readKey(
   const mods =
     (event.metaKey ? "D-" : "") +
     (event.ctrlKey ? "C-" : "") +
-    (meta ? "M-" : "");
+    (meta || (event.altKey && NAVIGATION.has(event.key)) ? "M-" : "");
   const named =
     KEY_NAMES[event.key] ?? (meta ? NAMED_CODES[event.code] : undefined);
   if (named !== undefined) {

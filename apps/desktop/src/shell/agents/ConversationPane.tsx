@@ -31,6 +31,7 @@ import {
   type Transcript,
 } from "../../model/conversation";
 import { foldForkReports, withoutForkReports } from "../../model/forkReports";
+import type { BrowserOpener } from "../../model/fileOpeners";
 import { ConversationSurface } from "../conversation/ConversationSurface";
 import { issueRepositoryOf } from "../conversation/issueLinks";
 import { McpPanel, type McpPanelActions } from "../conversation/McpPanel";
@@ -52,6 +53,7 @@ export function ConversationPane({
   apiBilling,
   apiAsk,
   leader = false,
+  filesHere = false,
 }: {
   readonly agentId: string;
   /** The Agent's Workspace: whose GitHub repository a bare `#12` is in. */
@@ -73,6 +75,11 @@ export function ConversationPane({
    * has the band that hides the delivery leaders' reports (`ForkReportsBanner`).
    */
   readonly leader?: boolean;
+  /**
+   * Its Workspace is on this Mac, so a link to an HTML file it writes also
+   * opens in a browser (`model/fileOpeners.ts`); on another machine, not.
+   */
+  readonly filesHere?: boolean;
 }) {
   const {
     reportFailure: reportAppFailure,
@@ -88,8 +95,14 @@ export function ConversationPane({
   const issueRepository = useMemo(() => issueRepositoryOf(row), [row]);
   const { transcript, draft } = useConversation(agentId, reportFailure, hidden);
   // The delivery leaders' reports and the bare 「了解」 to each, left out of
-  // what is drawn while the person says so (`model/forkReports.ts`).
-  const [hidingReports, setHidingReports] = useHideForkReports();
+  // what is drawn while the person says so (`model/forkReports.ts`). The
+  // band is the main leader's, by what the agent is — never by what its
+  // transcript holds: a member receives DevHub's own messages too (`event`,
+  // `orchestrator`), and its pane neither has the band nor hides them
+  // (statiolake/project-items#192).
+  const reportsBand = leader;
+  const [hidingChoice, setHidingReports] = useHideForkReports();
+  const hidingReports = reportsBand && hidingChoice;
   const folding = useMemo(
     () => foldForkReports(transcript.entries, transcript.sending),
     [transcript.entries, transcript.sending],
@@ -99,7 +112,6 @@ export function ConversationPane({
       hidingReports ? withoutForkReports(transcript, folding) : transcript,
     [hidingReports, transcript, folding],
   );
-  const reportsBand = leader || folding.reports > 0;
   // Not declared as `ConversationActions`: that interface grows with the
   // surface (the composer, the header), and what this pane binds is every
   // call the bridge can make for one Agent — the surface takes what it uses.
@@ -158,10 +170,16 @@ export function ConversationPane({
         bridge.conversation.embedSignature(agentId, path),
       openFile: (path: string, range: FileRange | undefined) =>
         bridge.conversation.openFile(agentId, path, range),
+      ...(filesHere
+        ? {
+            openFileIn: (path: string, where: BrowserOpener) =>
+              bridge.openFileInBrowser(path, where, { agentId }),
+          }
+        : {}),
       reportFailure,
       voice: bridge.voice,
     };
-  }, [agentId, reportFailure]);
+  }, [agentId, reportFailure, filesHere]);
   const [resuming, setResuming] = useState(false);
   const [managingMcp, setManagingMcp] = useState(false);
   const mcpActions: McpPanelActions = useMemo(() => {
@@ -615,9 +633,10 @@ function counted(count: number, what: string): string {
 }
 
 /**
- * The main leader's band (statiolake/project-items#130): the switch that
- * hides the delivery leaders' reports and the bare 「了解」 to each
- * (`model/forkReports.ts`), and, while they are hidden, how many are. The
+ * The main leader's band (statiolake/project-items#130, #187): the switch
+ * that hides what DevHub wrote on its own account — the delivery leaders'
+ * reports, its events and notices — and the bare 「了解」 to each, by
+ * origin (`model/forkReports.ts`), and, while they are hidden, how many are. The
  * same band as direct talk's (`ConversationBand`). Display only: the
  * conversation, the leader's context and the notifications are untouched.
  */
@@ -640,7 +659,7 @@ export function ForkReportsBanner({
       title={
         hiding
           ? `${counted(reports, "報告")}と${counted(acks, "「了解」")}を非表示`
-          : "配信リーダーの報告と「了解」だけの返事を隠す。"
+          : "DevHub が送った報告やイベントと、「了解」だけの返事を隠す。"
       }
       toggle={toggle}
     />

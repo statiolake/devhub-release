@@ -31,6 +31,8 @@ contextBridge.exposeInMainWorld("devhub", {
   },
   readClipboard: () => ipcRenderer.invoke(channels.readClipboard),
   writeClipboard: (text) => ipcRenderer.invoke(channels.writeClipboard, text),
+  showContextMenu: (request) =>
+    ipcRenderer.invoke(channels.showContextMenu, request),
   // An extension page's web frames (XT14): none in these tests.
   frames: {
     register: () => Promise.reject(new Error("no web frames in this test")),
@@ -56,6 +58,18 @@ contextBridge.exposeInMainWorld("devhub", {
     ipcRenderer.on(channels.editorFileChanged, handler);
     return () =>
       ipcRenderer.removeListener(channels.editorFileChanged, handler);
+  },
+  reportEditorNotice: (notice) => {
+    ipcRenderer.send(channels.editorNotice, notice);
+  },
+  resolveEditorNotice: (key) => {
+    ipcRenderer.send(channels.resolveEditorNotice, key);
+  },
+  onEditorNoticeAction: (listener) => {
+    const handler = (_event, action) => listener(action);
+    ipcRenderer.on(channels.editorNoticeAction, handler);
+    return () =>
+      ipcRenderer.removeListener(channels.editorNoticeAction, handler);
   },
   tellEditorModified: (names) => {
     ipcRenderer.send(channels.editorModified, names);
@@ -85,6 +99,14 @@ contextBridge.exposeInMainWorld("devhub", {
       listener();
     });
   },
+  // `open_in_builtin_browser` / `open_in_system_browser`, as the real bridge.
+  onEditorOpenInBrowser: (listener) => {
+    ipcRenderer.on(channels.editorOpenInBrowser, (_event, where) => {
+      listener(where);
+    });
+  },
+  openEditorFileInBrowser: (path, where) =>
+    ipcRenderer.invoke(channels.openEditorFileInBrowser, path, where),
   openEditorLink: (url) => ipcRenderer.invoke(channels.openEditorLink, url),
   resolveEditorPaths: (cwd, paths) =>
     ipcRenderer.invoke(channels.resolveEditorPaths, cwd, paths),

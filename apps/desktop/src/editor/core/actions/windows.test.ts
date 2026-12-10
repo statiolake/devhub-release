@@ -6,16 +6,19 @@ import {
   type LayoutNode,
 } from "../../session/layout";
 import { SessionStore } from "../../session/host";
+import { setModified } from "../../session/buffers";
 import {
+  bufferOf,
   currentTabPage,
   currentWindow,
   currentWindowId,
   emptySession,
+  ok,
   type Session,
   type Step,
 } from "../../session/model";
 import { openPath } from "../../session/open";
-import { focusWindow, splitWindow } from "../../session/windows";
+import { focusWindow, quitRefusal, splitWindow } from "../../session/windows";
 import { vim } from "../testing/vim";
 
 function must(step: Step): Session {
@@ -133,7 +136,7 @@ describe("CTRL-W w W p t b", () => {
 });
 
 describe("CTRL-W c q o =", () => {
-  it("c and q close the window; the last one fails with E444", () => {
+  it("c and q close the window; in the last one q closes its buffer, not a modified one", () => {
     const s = three();
     const v = vim("a‖bc", { session: s });
     v.keys("<C-w>c");
@@ -141,13 +144,21 @@ describe("CTRL-W c q o =", () => {
     v.keys("<C-w>q");
     expect(windowsOf(currentTabPage(s.state).layout)).toHaveLength(1);
     expect(s.effects.filter((e) => e.type === "closeWindow")).toHaveLength(2);
+    s.apply(ok(setModified(s.state, currentWindow(s.state).buffer, true)));
     v.keys("<C-w>q");
     expect(windowsOf(currentTabPage(s.state).layout)).toHaveLength(1);
     expect(v.engine.lastFailed).toBe(true);
     expect(v.engine.message).toEqual({
-      text: "E444: 最後のウィンドウを閉じることはできません",
+      text: quitRefusal("a"),
       error: true,
     });
+    s.apply(ok(setModified(s.state, currentWindow(s.state).buffer, false)));
+    v.keys("<C-w>q");
+    expect(v.engine.lastFailed).toBe(false);
+    expect(windowsOf(currentTabPage(s.state).layout)).toHaveLength(1);
+    expect(bufferOf(s.state, currentWindow(s.state).buffer).kind).toBe(
+      "untitled",
+    );
   });
 
   it("o closes every other window; with one window it says so", () => {

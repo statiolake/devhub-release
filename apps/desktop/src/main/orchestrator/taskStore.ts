@@ -93,6 +93,12 @@ import {
 } from "../../model/tasks.js";
 import { convertOldFiles, readTasksFile } from "../../model/taskMigration.js";
 import {
+	bugOpen,
+	bugTaskTitle,
+	keptBugReports,
+	type BugReport,
+} from "../../model/bugReports.js";
+import {
 	GATE_CONDITIONS_MAX,
 	GateConditionError,
 	checkedGate,
@@ -129,8 +135,6 @@ import {
 	answerInFile,
 	raiseEscalation,
 	withdrawInFile,
-	moveInFile,
-	slotFree,
 	standingFor,
 	type DevhubRaise,
 	type DevhubRaised,
@@ -364,7 +368,6 @@ export function withoutDone(file: TasksFile): TasksFile {
 export type LoopField =
 	| "instruction"
 	| "escalationAnswers"
-	| "nag"
 	| "startFailure"
 	| "usageWait"
 	| "cleanupHold"
@@ -555,7 +558,44 @@ export class TaskStore {
 	drop(ids: readonly number[], now: number): void {
 		const gone = new Set(ids.filter((id) => this.task(id) !== undefined));
 		if (gone.size === 0) return;
-		this.#commit(withoutTasks(withTasksClosed(this.#file, gone, now), gone));
+		this.#commit(
+			withoutTasks(
+				this.#bugsKept(withTasksClosed(this.#file, gone, now), gone, now),
+				gone,
+			),
+		);
+	}
+
+	/**
+	 * `file` with each open bug report on tasks `ids` (about to close) moved
+	 * to a task of its own, as 「別タスクに移す」 does: a report is never
+	 * withdrawn by its task closing (docs/orchestrator.md, "Bug reports"),
+	 * it stays until the master handles it.
+	 */
+	#bugsKept(file: TasksFile, ids: ReadonlySet<number>, now: number): TasksFile {
+		let out = file;
+		for (const was of file.bugReports ?? []) {
+			if (!ids.has(was.taskId) || !bugOpen(was)) continue;
+			const made = this.#madeTask(
+				out,
+				{ title: bugTaskTitle(was), tracking: true },
+				now,
+			);
+			const next: BugReport = {
+				...was,
+				blocking: false,
+				taskId: made.id,
+				about: was.about ?? was.taskId,
+				moved: { at: now, by: "devhub", reason: "タスクが閉じた" },
+			};
+			out = {
+				...made.file,
+				bugReports: (made.file.bugReports ?? []).map((one) =>
+					one.id === was.id ? next : one,
+				),
+			};
+		}
+		return out;
 	}
 
 	escalation(id: number): Escalation | undefined {
@@ -760,14 +800,126 @@ export class TaskStore {
 	#tracking(
 		file: TasksFile,
 		title: string,
-		bug: boolean,
 		now: number,
 	): { readonly file: TasksFile; readonly id: number } {
 		return this.#madeTask(
 			file,
-			{ title: trackingTitle(title, bug), tracking: true },
+			{ title: trackingTitle(title), tracking: true },
 			now,
 		);
+	}
+
+	// --- bug reports (`model/bugReports.ts`) ----------------------------------
+
+	/** Every bug report kept: the open ones, and the last handled. */
+	bugReports(): readonly BugReport[] {
+		return this.#file.bugReports ?? [];
+	}
+
+	bugReport(id: number): BugReport | undefined {
+		return this.bugReports().find((one) => one.id === id);
+	}
+
+	/** Task `taskId`'s bug reports, open or handled. */
+	bugReportsOf(taskId: number): readonly BugReport[] {
+		return this.bugReports().filter((one) => one.taskId === taskId);
+	}
+
+	get nextBugReportId(): number {
+		return this.#file.nextBugReport ?? 1;
+	}
+
+	/**
+	 * A bug report raised (`model/bugReports.ts`): blocking, on task
+	 * `taskId`; separate, on a task of its own made for it (`Task.tracking`,
+	 * 「DevHub の不具合: …」), naming the task it came from (none: taskId 0).
+	 * Returned as stored.
+	 */
+	raiseBug(
+		request: Omit<
+			BugReport,
+			"id" | "at" | "about" | "handled" | "moved" | "answer"
+		>,
+		now: number,
+	): BugReport {
+		let file = this.#file;
+		const id = this.nextBugReportId;
+		let taskId = request.taskId;
+		let about: number | undefined;
+		if (!request.blocking) {
+			const made = this.#madeTask(
+				file,
+				{ title: bugTaskTitle(request), tracking: true },
+				now,
+			);
+			file = made.file;
+			// DevHub's own failure about no task names none (taskId 0).
+			about = request.taskId > 0 ? request.taskId : undefined;
+			taskId = made.id;
+		}
+		const report: BugReport = {
+			...request,
+			id,
+			taskId,
+			...(about === undefined ? {} : { about }),
+			at: now,
+		};
+		this.#commit({
+			...file,
+			nextBugReport: id + 1,
+			bugReports: [...(file.bugReports ?? []), report],
+		});
+		return this.requireBug(id);
+	}
+
+	requireBug(id: number): BugReport {
+		const one = this.bugReport(id);
+		if (one === undefined) throw new Error(`bug ${String(id)} does not exist.`);
+		return one;
+	}
+
+	/** Bug report `id`, replaced by what `change` makes of it. */
+	setBug(id: number, change: (was: BugReport) => BugReport): BugReport {
+		const was = this.requireBug(id);
+		const next = change(was);
+		this.#commit({
+			...this.#file,
+			bugReports: keptBugReports(
+				this.bugReports().map((one) => (one.id === id ? next : one)),
+			),
+		});
+		return this.requireBug(id);
+	}
+
+	/**
+	 * Blocking bug report `id` moved to a task of its own (「別タスクに移す」,
+	 * `bug separate`): its task's error state ends, the report stands there.
+	 */
+	separateBug(
+		id: number,
+		moved: { readonly by: string; readonly reason?: string },
+		now: number,
+	): BugReport {
+		const was = this.requireBug(id);
+		const made = this.#madeTask(
+			this.#file,
+			{ title: bugTaskTitle(was), tracking: true },
+			now,
+		);
+		const next: BugReport = {
+			...was,
+			blocking: false,
+			taskId: made.id,
+			about: was.taskId,
+			moved: { at: now, ...moved },
+		};
+		this.#commit({
+			...made.file,
+			bugReports: (made.file.bugReports ?? []).map((one) =>
+				one.id === id ? next : one,
+			),
+		});
+		return this.requireBug(id);
 	}
 
 	/** The open task that links one of `links` (as an item), and which. */
@@ -1171,12 +1323,7 @@ export class TaskStore {
 	 * row of the ledger, until it is said.
 	 */
 	addOneOff(
-		kind:
-			| "gate_removed"
-			| "links_changed"
-			| "workflow_reset"
-			| "workflow_guard"
-			| "emitted",
+		kind: "gate_removed" | "links_changed" | "workflow_reset" | "emitted",
 		words: readonly string[],
 		now: number,
 	): void {
@@ -1278,7 +1425,11 @@ export class TaskStore {
 	 */
 	complete(id: number, note: string | undefined, now: number): Task {
 		const done = completeTask(this.requireTask(id), note, now);
-		const file = withTasksClosed(this.#file, new Set([id]), now);
+		const file = this.#bugsKept(
+			withTasksClosed(this.#file, new Set([id]), now),
+			new Set([id]),
+			now,
+		);
 		this.#commit({
 			...file,
 			tasks: file.tasks.map((one) => (one.id === id ? done : one)),
@@ -1415,27 +1566,18 @@ export class TaskStore {
 		return escalation;
 	}
 
-	/**
-	 * Draft `id` shown (`promoteDraft`): its hour starts now. The task's nag
-	 * was for the condition before it (`Task.nag`): cleared in the same write.
-	 */
+	/** Draft `id` shown (`promoteDraft`): its hour starts now. */
 	promote(id: number, now: number): Escalation {
 		const { file, escalation } = promoteDraft(this.#file, id, now);
-		this.#commit({
-			...file,
-			tasks: file.tasks.map((one) => {
-				if (one.id !== escalation.taskId || one.nag === undefined) return one;
-				const { nag: _nag, ...rest } = one;
-				return rest;
-			}),
-		});
+		this.#commit(file);
 		return escalation;
 	}
 
 	/**
-	 * DevHub's raise, shown at once (`raiseByDevhub`): on `raise.taskId`
-	 * when its slot is free (`slotFree`), else on a tracking task made for
-	 * it in the same write. Nothing while one stands for its condition.
+	 * DevHub's raise, shown at once (`raiseByDevhub`): on `raise.taskId`,
+	 * beside whatever stands there (a member's live request); about no
+	 * task, on a tracking task made for it in the same write. Nothing while
+	 * one stands for its condition.
 	 */
 	raiseByDevhub(raise: DevhubRaise, now: number): DevhubRaised {
 		if (raise.taskId !== undefined) {
@@ -1448,14 +1590,9 @@ export class TaskStore {
 		const standing = standingFor(this.#file, raise.condition);
 		if (standing !== undefined) return { kind: "stands", escalation: standing };
 		const on =
-			raise.taskId !== undefined && slotFree(this.#file, raise.taskId)
+			raise.taskId !== undefined
 				? { file: this.#file, id: raise.taskId }
-				: this.#tracking(
-						this.#file,
-						raise.title,
-						raise.condition.kind === "devhub_bug",
-						now,
-					);
+				: this.#tracking(this.#file, raise.title, now);
 		const { file, raised } = raiseByDevhub(on.file, raise, on.id, now);
 		this.#commit(file);
 		return raised;
@@ -1553,24 +1690,6 @@ export class TaskStore {
 		const { file, escalation } = withdrawInFile(this.#file, id, note, now);
 		this.#commit(file);
 		return { escalation };
-	}
-
-	/**
-	 * DevHub's pending escalation `id` moved off its task to a tracking task
-	 * made for it, its number kept (`moveInFile`), its condition still
-	 * naming the task it was on.
-	 */
-	toTracking(id: number, now: number): Escalation {
-		const one = this.requireEscalation(id);
-		const on = this.#tracking(
-			this.#file,
-			one.title,
-			one.kind === "devhub_bug",
-			now,
-		);
-		const { file, escalation } = moveInFile(on.file, id, on.id);
-		this.#commit(file);
-		return escalation;
 	}
 
 	/**

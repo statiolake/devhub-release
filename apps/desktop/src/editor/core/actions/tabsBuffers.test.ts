@@ -121,7 +121,7 @@ describe("CTRL-^", () => {
     const v = vim("a‖bc", { session: s });
     v.keys("<C-^>");
     expect(v.engine.message).toEqual({
-      text: "E23: 副ファイルはありません",
+      text: "E23: 直前のファイルがありません",
       error: true,
     });
     expect(shown(s)).toBe(1);

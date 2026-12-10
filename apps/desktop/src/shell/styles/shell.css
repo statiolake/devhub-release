@@ -223,10 +223,23 @@
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
-  /* One width for both wordings, centred: toggling must not move the bar. */
-  display: inline-block;
-  width: 16ch;
+  /* Both wordings share one cell: the label is as wide as the longer of
+     them, whichever is shown, so toggling must not move the bar. */
+  display: inline-grid;
   text-align: center;
+}
+
+.title-bar-keep-awake-label > span {
+  grid-area: 1 / 1;
+}
+
+.title-bar-keep-awake[aria-pressed="true"]
+  .title-bar-keep-awake-label
+  > [data-off],
+.title-bar-keep-awake[aria-pressed="false"]
+  .title-bar-keep-awake-label
+  > :not([data-off]) {
+  visibility: hidden;
 }
 
 .title-bar-keep-awake[aria-pressed="true"] {
@@ -1603,39 +1616,39 @@ body.is-resizing-sidebar {
 
 /* ----------------------------------------------------------------- panes */
 
-/* The seam, laid in the one strip of the content area no child view covers.
-   The owner reserves it — `SPLIT_DIVIDER` in `main/shell/windowLayout.ts` —
-   and reserves it wide enough to be grabbed, because an element here cannot
-   reach over its neighbours any more: outside this strip the pointer belongs
-   to the workbench or to the Agent. What the eye sees is one line, and what
-   the hand finds is the whole strip: the strip is the Agent's own ground,
-   `--surface`, which is the theme's background (`shellPaletteOfTheme`) and
-   so the same colour as a terminal Agent's ground (`terminalPaletteOfTheme`)
-   and a conversation's (`.agents-main`), retinted with them whenever the
-   theme changes; it reads as the Agent's edge, and the line is on the
-   strip's far side from the Agent, against its neighbour — the workbench left
-   of a split's Agent, the right area right of (or under) an Agent. A band of
-   the chrome's colour either side of the line used to read as a thick
-   divider of a second colour (project-items#141). */
+/* The seam: one pixel of the content area no child view covers, and that
+   pixel is its line. The owner reserves exactly that much — `SEAM_LINE` in
+   `main/shell/windowLayout.ts` — so the views either side are flush against
+   the line whatever they draw (project-items#190; the line against the
+   Agent's own view is #178's, and it still is). It used to be six pixels, the
+   line and a strip of ground to grab it by, and beside a page that is not
+   the ground's colour — a white web page in the browser — the strip read as
+   a gap between the divider and its neighbour.
+
+   What the hand finds is wider than the line all the same: a clear grab layer
+   of main's own lies over the line and three pixels past it either side
+   (`seamGrabs`, `main/shell/seamGrab.ts`), over the neighbours' views where
+   no element here can reach, and gives this page every mouse event it takes
+   — on the line until a press, then at the pointer. The divider below is
+   what hovers, drags and takes the keys, as it always was. */
 .split-seam {
   position: fixed;
   display: flex;
-  width: 6px;
+  width: 1px;
+  /* Under the line, which is translucent: the colour it always was. */
   background: var(--surface);
 }
 
 .split-divider {
   position: relative;
   display: flex;
-  justify-content: flex-start;
   width: 100%;
   height: 100%;
   background: transparent;
   cursor: col-resize;
 }
 
-/* The line itself, and the only thing the seam paints apart from the
-   ground: on hover, drag or keyboard focus it takes the accent, the same one
+/* The line itself, and the only thing the seam paints: on hover, drag or keyboard focus it takes the accent, the same one
    pixel. */
 .split-divider::after {
   display: block;
@@ -1658,19 +1671,13 @@ body.is-resizing-sidebar {
 }
 
 /* The divider between the Agent and its right area (its terminal, browser
-   and pages): the same strip, sized by the owner — upright right of a full
-   Agent, level under a split's, where the area sits under the Agent. The
-   line is against the area, past the Agent's ground. */
+   and pages): the same line, sized by the owner — upright right of a full
+   Agent, level under a split's, where the area sits under the Agent. */
 .terminal-seam {
   width: auto;
 }
 
-.terminal-seam .split-divider {
-  justify-content: flex-end;
-}
-
 .terminal-seam.is-stacked .split-divider {
-  align-items: flex-end;
   cursor: row-resize;
 }
 
@@ -1698,90 +1705,33 @@ body.is-resizing-sidebar {
 }
 
 /*
- * A failure about the Agent on screen, over the Agent on screen
- * (`agents/AgentFailure.tsx`).
- *
- * The sheet stands in the middle of this pane, over the pane dimmed, and
- * covers nothing outside it: a failure is shown at its subject, and the
- * Sidebar and every other Agent stay usable. The pane shows through the dim,
- * because what the Agent said up to the failure is usually the reason for it.
- * Absolute within the pane rather than fixed over the page, so it is the
- * pane that is dimmed.
+ * Why the Agent on screen stopped (`AgentPane`'s note): one line along the
+ * top of its pane, for as long as its readings say it. What can be done about
+ * it is the failure's toast; this is only the state of this place. It floats
+ * (elevation 2) a step in from the pane's edges rather than being a bar
+ * across it, so the content under it reads as still there.
  */
-.agent-failure-scrim {
-  position: absolute;
-  z-index: var(--z-sheet);
-  align-items: center;
-  padding: var(--space-4);
-}
-
-.agent-failure-sheet {
-  width: min(520px, 100%);
-  border-radius: 12px;
-}
-
-.agent-failure-sheet .picker-title {
-  white-space: normal;
-}
-
-.agent-failure-detail {
-  margin: 0;
-  padding: var(--space-3) var(--space-4);
-  color: var(--primary);
-  overflow-wrap: anywhere;
-  user-select: text;
-}
-
-/*
- * The same failure once the sheet is dismissed: one line along the top of
- * the pane, with the same actions, for as long as the failure holds. It
- * floats (elevation 2) a step in from the pane's edges rather than being a
- * bar across it, so the content under it reads as still there, and it drops
- * in from above as it appears.
- */
-.agent-failure-banner {
+.agent-failure-note {
   position: absolute;
   z-index: var(--z-chrome);
   top: var(--space-2);
   right: var(--space-3);
   left: var(--space-3);
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  overflow: hidden;
   border-radius: var(--radius-card);
   backdrop-filter: var(--material-blur);
   background: var(--material-float);
   box-shadow: var(--elevation-2);
   color: var(--secondary);
-  animation: agent-failure-banner-in var(--motion-slow) var(--ease-enter);
-}
-
-@keyframes agent-failure-banner-in {
-  from {
-    opacity: 0;
-    transform: translateY(calc(-1 * var(--motion-rise)))
-      scale(var(--motion-scale-in));
-  }
-}
-
-.agent-failure-banner-text {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.agent-failure-banner-text strong {
+.agent-failure-note strong {
   color: var(--danger);
   font-weight: 600;
-}
-
-.agent-failure-banner-actions {
-  display: flex;
-  flex: none;
-  gap: var(--space-2);
 }
 
 /*
@@ -1793,8 +1743,8 @@ body.is-resizing-sidebar {
  * the bottom-left, so the bottom-right is the one region a pane is least often
  * saying something in. Drawn only while there is something to say, on its own
  * ground so it reads over a terminal of any colour, and at full strength: it
- * is the answer to something the person asked for, and a failure among it is
- * never a suggestion. No border and no rounding: it cannot be pressed, so it
+ * is the answer to something the person asked for. A send that failed is the
+ * toast's to say. No border and no rounding: it cannot be pressed, so it
  * does not look like a button.
  */
 .agent-injection-status {
@@ -1811,20 +1761,12 @@ body.is-resizing-sidebar {
   gap: 2px;
 }
 
-.agent-injection-note,
-.agent-injection-failure {
+.agent-injection-note {
   max-width: 100%;
   margin: 0;
   font-size: 11px;
-  text-align: right;
-}
-
-.agent-injection-note {
   color: var(--secondary);
-}
-
-.agent-injection-failure {
-  color: var(--danger);
+  text-align: right;
 }
 
 body.is-resizing-split {

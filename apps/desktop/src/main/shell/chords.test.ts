@@ -1479,6 +1479,17 @@ describe("the right area beside an Agent", () => {
 			kind: "toggle-markdown-preview",
 			workspaceId: SCRATCH_ID,
 		});
+		// The Editor's HTML file in a browser: the Workspace in view's Editor.
+		expect(run("open_in_builtin_browser", snapshotOf())).toEqual({
+			kind: "open-editor-file-in-browser",
+			workspaceId: SCRATCH_ID,
+			where: "builtin",
+		});
+		expect(run("open_in_system_browser", snapshotOf())).toEqual({
+			kind: "open-editor-file-in-browser",
+			workspaceId: SCRATCH_ID,
+			where: "system",
+		});
 	});
 
 	it("cycles to the right area once it is shown", () => {

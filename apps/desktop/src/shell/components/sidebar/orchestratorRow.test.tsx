@@ -167,7 +167,7 @@ describe("the Orchestrator row", () => {
       id: 40,
       taskId: 30,
       origin: "devhub",
-      kind: "devhub_bug",
+      kind: "observed",
     });
     mount(snapshot(true), {
       ...EMPTY_BOARD,
@@ -182,6 +182,35 @@ describe("the Orchestrator row", () => {
               id: 41,
               state: "withdrawn",
               withdrawn: { at: 0, note: "1 時間経過: 状況を再確認" },
+            },
+          ],
+        }),
+      ],
+    });
+    const row = treeItems()[0]!;
+    expect(row.querySelector(".orchestrator-badge")).toHaveTextContent("2");
+    expect(
+      within(row).getByRole("button", { name: /回答待ち 2 件/u }),
+    ).toBeVisible();
+  });
+
+  it("counts an open bug report among those waiting for an answer, as the board does", () => {
+    mount(snapshot(true), {
+      ...EMPTY_BOARD,
+      orchestratorAgentId: "orch",
+      answer: [
+        askingTask(1),
+        taskWire({
+          id: 2,
+          state: "answer",
+          bugReports: [
+            {
+              id: 1,
+              blocking: true,
+              origin: "rule",
+              title: "誰も解消できなかった: ci_failing",
+              markdown: "x",
+              at: 0,
             },
           ],
         }),

@@ -49,8 +49,6 @@ import {
 export interface SidebarValue {
   readonly appearance: AppAppearance | undefined;
   readonly dispatch: (intent: AppIntent) => Promise<AppOutcome | undefined>;
-  /** "Try Again" on an app-scoped notice, routed here by `retry_app`. */
-  readonly retry: () => void;
   readonly agentProfiles: AgentProfiles;
   readonly repositoryStatus: RepositoryStatusWire;
   /** Claude's and Codex's rate limits, for the readout at the foot. */
@@ -147,16 +145,16 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
     [bridge, reportFailure],
   );
 
-  const { state, dispatch, retry, attempt } = useProjection(
+  const { state, dispatch } = useProjection(
     bridge,
     reportFailure,
     raiseConfirmation,
   );
-  const appearance = useAppearance(bridge, reportFailure, attempt);
-  const repositoryStatus = useRepositoryStatus(bridge, reportFailure, attempt);
-  const agentProfiles = useAgentProfiles(bridge, attempt);
-  const usageLimits = useUsageLimits(bridge, reportFailure, attempt);
-  const board = useOrchestratorBoard(bridge, reportFailure, attempt);
+  const appearance = useAppearance(bridge, reportFailure);
+  const repositoryStatus = useRepositoryStatus(bridge, reportFailure);
+  const agentProfiles = useAgentProfiles(bridge);
+  const usageLimits = useUsageLimits(bridge, reportFailure);
+  const board = useOrchestratorBoard(bridge, reportFailure);
 
   const closeWorkspace = useCallback(
     (workspaceId: string) => {
@@ -190,7 +188,6 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
     () => ({
       appearance,
       dispatch,
-      retry,
       agentProfiles,
       repositoryStatus,
       usageLimits,
@@ -212,7 +209,6 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
       attachContainer,
       reportFailure,
       repositoryStatus,
-      retry,
       usageLimits,
     ],
   );

@@ -1163,7 +1163,7 @@ describe("a workspace row, continued", () => {
   it("keeps what it knows when a look fails, and leaves the why to the toast", () => {
     // A network that dropped must not read as an issue that closed — and the
     // reason it dropped is about the whole application, not about this list,
-    // so the Sidebar's foot is not where it is said. See `shell/notices.ts`.
+    // so the Sidebar's foot is not where it is said. See `main/shell/noticeBoard.ts`.
     mount({ ...WORKING_ON, diagnostic: "GitHub answered 502." });
     expect(
       document.querySelector(".row-issue-title.is-issue-open"),

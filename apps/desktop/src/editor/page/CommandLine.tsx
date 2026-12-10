@@ -12,7 +12,10 @@
  * changes ('incsearch', `controller.previewSearch`).
  *
  * It is made anew for each line (Chrome mounts it while one is awaited),
- * starting with the engine's `lineStart` (`'<,'>`).
+ * starting with the engine's `lineStart` (`'<,'>`), or with a line that
+ * failed, opened again. Under the field it says why that line failed, or
+ * what a search line finds (`3/17`, `0/0`), as VS Code's quick input and
+ * find widget do (`Chrome.lineNote`, `docs/editor.md` "Feedback").
  */
 
 import {
@@ -55,7 +58,7 @@ import {
   CompletionMenu,
   completionRowId,
 } from "./CompletionMenu";
-import type { EditorController } from "./controller";
+import type { EditorController, LineNote } from "./controller";
 
 /** The class the command line's input (and the pager) carries: the page's listeners let its events through. */
 export const COMMAND_LINE_INPUT = "devhub-editor-cmdline-input";
@@ -76,11 +79,13 @@ export function CommandLine({
   rect,
   kind,
   start,
+  note,
   controller,
 }: {
   readonly rect: Rect;
   readonly kind: CmdlineKind;
   readonly start: string;
+  readonly note: LineNote | undefined;
   readonly controller: EditorController;
 }) {
   const input = useRef<HTMLInputElement>(null);
@@ -154,7 +159,10 @@ export function CommandLine({
       if (el.value !== next.text) el.value = next.text;
       el.setSelectionRange(next.caret, next.caret);
     }
-    if (next.text !== before.text) controller.previewSearch(kind, next.text);
+    if (next.text !== before.text) {
+      controller.lineEdited();
+      controller.previewSearch(kind, next.text);
+    }
     redraw();
     void prefetch(next);
   };
@@ -212,7 +220,10 @@ export function CommandLine({
   const onChange = () => {
     const before = state.current.text;
     const now = synced();
-    if (now.text !== before) controller.previewSearch(kind, now.text);
+    if (now.text !== before) {
+      controller.lineEdited();
+      controller.previewSearch(kind, now.text);
+    }
     redraw();
     void prefetch(now);
   };
@@ -283,6 +294,15 @@ export function CommandLine({
                 : undefined
             }
           />
+          {note !== undefined && kind !== ":" ? (
+            <span
+              className="devhub-editor-cmdline-count"
+              data-none={note.error ? "" : undefined}
+              aria-live="polite"
+            >
+              {note.text}
+            </span>
+          ) : null}
           {state.current.awaitingRegister ? (
             <span
               className="devhub-editor-cmdline-register"
@@ -292,6 +312,11 @@ export function CommandLine({
             </span>
           ) : null}
         </div>
+        {note !== undefined && kind === ":" ? (
+          <div className="devhub-editor-cmdline-note" role="alert">
+            {note.text}
+          </div>
+        ) : null}
       </div>
       {menu ? (
         <CompletionMenu

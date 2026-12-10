@@ -33,6 +33,7 @@ import "./shimEntry.js";
 import minimist from "minimist";
 import { electron } from "./electron.js";
 import { startupTrace } from "./diagnostics/startupTrace.js";
+import { exitWithError, STARTUP_FAILED_TITLE } from "./diagnostics/mainErrors.js";
 import { migrateUserDataDirectory } from "./userDataMigration.js";
 import { installMainLog, mainLogPath } from "./diagnostics/mainLog.js";
 import { startEventLoopLagMonitor } from "./diagnostics/eventLoopLag.js";
@@ -133,9 +134,10 @@ if (!app.requestSingleInstanceLock()) {
 
 	app.once("ready", () => {
 		startupTrace("main:ready");
+		// A launch that failed is said in a native box (there may be no window
+		// to say it in) and is the end of the process (`mainErrors.ts`).
 		void onReady().catch((error: unknown) => {
-			console.error("[devhub] startup failed:", error);
-			app.exit(1);
+			exitWithError(STARTUP_FAILED_TITLE, error);
 		});
 	});
 }

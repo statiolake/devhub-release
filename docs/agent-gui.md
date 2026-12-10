@@ -121,6 +121,77 @@ profile's own arguments first and its own flags after them, so a
 (OpenCode's and Cursor's are in `hostCommand.ts`). The
 [sources](#sources) are where each flag and message comes from.
 
+## Bare profiles
+
+A profile with `bare = true` (`[[agent_profiles]]`, Claude or Codex) starts
+its sessions bare: **no tools and the least of a system prompt**, for
+questions that need only words — the fastest and cheapest the profile's
+model answers. DevHub's `quick_text` steps run on such a profile
+(`docs/orchestrator.md`, "quick_text steps"), but it is a profile option like
+any other: any GUI Agent can be started from one. "Bare" only takes away:
+the model and effort are the profile's own (its `args`, else
+`[agents.<cli>]`), so put the lowest effort the question needs there
+(`--effort low`, `-c model_reasoning_effort=low`). A bare profile is GUI
+only: `presentation = "tui"` with it is refused on load, and so is a launch
+of it as a terminal. (`main/agent/conversation/bare.ts` holds what follows.)
+
+Every launch of a bare profile leaves out **DevHub's own additions**: the
+`/devhub` skill (`--add-dir`, Codex's developer instructions), the
+orchestrator's charter, the link instructions (`GUI_AGENT_INSTRUCTIONS`),
+and the folder-trust check (nothing of the project is loaded, so there is
+nothing to trust). Then each CLI, through its public surface only:
+
+- **Claude**: after the profile's arguments, before the structured flags,
+
+      --tools "" --setting-sources "" --strict-mcp-config
+      --disable-slash-commands --system-prompt "<the bare prompt>"
+
+  — the CLI's documented flags, and on the Agent SDK backend
+  (`docs/claude-billing.md`) the SDK's documented `query()` options they
+  map to (`sdkOptions.ts`): `tools: []` (no built-in tool),
+  `settingSources: []` (no user, project or local settings: no CLAUDE.md,
+  and no hooks, plugins or permissions from them), `strictMcpConfig: true`
+  with no `mcpServers` (no MCP server), `systemPrompt: "<the bare prompt>"`
+  (a custom string in place of the `claude_code` preset), and
+  `extraArgs: { "disable-slash-commands": null }` (no skills, no slash
+  commands; the SDK has no option of its own for that). `--bare` is still
+  never used: it reads an API key only. The session is kept on disk as any
+  other (it is what the Token Manager and `/resume` read).
+
+- **Codex**: `thread/start` (and `thread/resume`, `thread/fork`) with its own
+  parameters: `baseInstructions: "<the bare prompt>"` in place of Codex's
+  base instructions, no `developerInstructions`, `sandbox: "read-only"`,
+  `approvalPolicy: "never"`, and `config` overrides (dotted keys, as `-c`):
+  `features.<f> = false` for every feature that brings a tool
+  (`shell_tool`, `unified_exec`, `view_image`, `sleep_tool`, `multi_agent`,
+  `apps`, `plugins`, `hooks`, `image_generation`, `goals`, `browser_use`,
+  `computer_use`, `tool_suggest`), `web_search = "disabled"`,
+  `tools.experimental_request_user_input.enabled` and
+  `tools.update_plan.enabled = false`, the instruction blocks off
+  (`include_permissions_instructions`, `include_environment_context`,
+  `include_apps_instructions`, `include_collaboration_mode_instructions`,
+  `skills.include_instructions`, `skills.bundled.enabled`), and
+  `project_doc_max_bytes = 0` (no AGENTS.md). The project is not marked
+  trusted for it, so its `.codex/config.toml` is not loaded.
+
+The bare prompt is one line: answer the message directly, in exactly the
+form it asks for, and nothing else; there are no tools.
+
+**What bare cannot take away**, and why:
+
+- The organisation's managed settings and policy (Claude's managed
+  settings, its managed hooks; Codex's `requirements.toml`): they are
+  meant to apply to every session.
+- Codex: the MCP servers named in the person's own `~/.codex/config.toml`
+  (a config override can turn off a server only by its name, and an empty
+  `mcp_servers` does not remove the ones there), and its `apply_patch` tool,
+  which no feature turns off — a read-only sandbox that never asks refuses
+  every write it would make. The person's own `developer_instructions`
+  there also still apply.
+- The Codex keys are those of Codex 0.175.0's published config schema;
+  DevHub has not run them against a real Codex, and what an older Codex
+  does with a feature name it does not know has not been seen.
+
 ## Why this is fine to use with your own subscription
 
 DevHub drives the CLI you installed and signed in to. It adds nothing between
@@ -1233,20 +1304,22 @@ every other — and on the left three pages, as tabs (`docs/orchestrator.md`,
    says it again; a task has one controlling Issue, and any other the data
    has is said once, as an anomaly. There is no button for the full view:
    the popover says all the page does, and a pane too small for it fills
-   with it. **A popover is not a place in Back and
-   Forward** (statiolake/project-items#166): it is the pane's own, as a
-   lightbox is. Back with one open closes it and moves nothing else;
-   Back and Forward never open one — coming back to the Orchestrator
-   shows the diagram bare; and opening, moving or closing one (Escape, a
-   click outside, the node again, an answer sent) changes nothing in the
-   history, so one opened after Back cuts nothing off. The mouse's side
-   buttons are Back and Forward there too, not a click outside. Everything in a popover wraps and scrolls, never cut. Done work
+   with it. **A popover is the state of its history entry, not a
+   place of its own** (statiolake/project-items#166, #188): Back and
+   Forward bring the diagram back with the popover it was left with —
+   following a link out of one and coming Back finds it open, and
+   Forward still goes where the link led; Back with one open closes it
+   and moves nothing else; and opening, moving or closing one (Escape, a
+   click outside, the node again, an answer sent) writes the entry on
+   screen, never a visit, so one opened after Back cuts nothing off. The
+   mouse's side buttons are Back and Forward there too, not a click
+   outside. Everything in a popover wraps and scrolls, never cut. Done work
    is not drawn. Its chips work
    as everywhere — the contact agent's pill, link chips (Issue, PR,
    `devhub:`), the Issue rows and the pull request rows, the links in the body; click or
    Enter, and the right-click menu. Jumping to an agent is a
-   navigation of its own; Back from the agent comes back to the diagram,
-   without the popover.
+   navigation of its own; Back from the agent comes back to the diagram
+   with the popover open.
 
    **A task's agent pill**, in a task's view and in the popover, is the
    way to it: open, a click (or Enter) jumps to it; stopped with a
@@ -1285,8 +1358,10 @@ between them is a divider, as the split's is: drag it (the conversation's
 view follows the pointer through `previewLayout`), ←/→ on it to step 2%,
 a double click for the default. The share is the model's (`resize_orchestrator_board`)
 and kept in `state.json` (`split.board_share`, written only when moved),
-across launches. On the Terminal tab the terminal stops short of the
-seam's 6px, so the divider is taken there too.
+across launches. On the Terminal and Editor tabs the page stops at the
+hairline, the board's last pixel, flush against it; the divider is taken
+through main's grab layer over it, as every seam is
+(`main/shell/seamGrab.ts`, project-items#190).
 
 It follows the light and dark themes through the same design tokens as the
 conversation, and every card and task node is a button in the tab order.
@@ -1716,7 +1791,9 @@ kept the same way, in `injections.json`, and are sent after a restart as
 before. Two kinds are not: one still under its review sheet (quitting closes
 the sheet, as Cancel does), and one whose sender waits to hear what became
 of it — the orchestrator's deliveries, which it keeps on its tasks and says
-again after a restart (`docs/orchestrator.md`), and the browser's comments,
+again after a restart (`docs/orchestrator.md`), a group chat's turn, which the
+group reads back and sends once if it never arrived (`docs/group-chat.md`),
+and the browser's comments,
 which are lost with a restart while they wait (their drawer has already let
 go of them). A queued text DevHub was sending when it quit is not sent again:
 it is said at start, with its words, for you to send again if it did not
@@ -1865,38 +1942,45 @@ stops (_Authentication failed_):
 
 The fix is the CLI's own sign-in, in a terminal on the Agent's machine:
 `claude auth login` (or `/login` inside claude), or `codex login`. DevHub
-never signs in on your behalf. Then **Try again** restarts the Agent's CLI on
+never signs in on your behalf. Then **再試行** restarts the Agent's CLI on
 the same session ([Restart Session](#restarting-the-session)).
 
 ### How a failure is shown
 
 A failure of a GUI Agent's conversation — authentication failed, the CLI
 refused to start, a protocol mismatch, the host lost — and a terminal Agent's
-runtime failures are all drawn the same way, over that Agent's pane and
-nothing else:
+runtime failures are all said the same way
+(`main/shell/agentFailureNotices.ts`):
 
-- A sheet in the middle of the pane, over the pane dimmed, so what the Agent
-  said up to the failure stays in view behind it. It has the failure's name,
-  its sentence, the detail (the CLI's reason and the fix), and:
-  - **Try again**, where Restart Session can be taken — the same
-    `restart_agent` as the Sidebar's menu. A CLI that stopped itself (signed
-    out, refusing to start) runs nothing, so nothing is asked first.
-  - The way out the failure has: **Open a terminal to sign in** (a terminal
+- **A toast**, one per Agent and failure while the Agent's readings say it
+  (keyed `agent-failure:<agent>:<code>`), naming the Agent, with the
+  failure's sentence, the detail (the CLI's reason and the fix), and its
+  buttons, pressed in main:
+  - **再試行**, the first: following the conversation again where its
+    machine stopped it, starting the Agent again where its start failed or
+    its machine's Tailscale sign-in did, and otherwise Restart Session where
+    it can be taken — the same `restart_agent` as the Sidebar's menu. A CLI
+    that stopped itself (signed out, refusing to start) runs nothing, so
+    nothing is asked first.
+  - The way out the failure has: **ターミナルを開いてサインイン** (a terminal
     Agent from the same profile, on the same machine) for authentication,
-    **Continue in terminal** for a conversation DevHub cannot follow.
-  - **Dismiss** (or Escape), which leaves a line along the top of the pane
-    with the same actions. The composer stays closed.
-- How long it stands is one rule for every failure: the sheet is up from the
-  moment a failure appears until it is dismissed; the failure, sheet or line,
-  is drawn for as long as the Agent's readings say it; a different failure is
-  asked about with the sheet again.
+    **ターミナルで続ける** for a conversation DevHub cannot follow (not
+    while the Agent is on the API key: the toast says why instead).
+  - Like every keyed notice, it hides after `general.notice_seconds` and
+    stays open in the notification history, buttons and all, until the
+    readings stop saying it; a different failure is a new toast. A machine
+    waiting on its Tailscale sign-in is its machine's notice, not each
+    Agent's.
+- **One line along the top of the pane** says why it stopped (the failure's
+  name and sentence), for as long as the readings say it: the state of that
+  place. The composer stays closed.
 
 **Continue in terminal** is the way out of a GUI Agent:
 
 - It is a small floating button in the top right corner of the
   conversation's column (left of the subagent column when one is open),
-  translucent until it is pointed at or focused. It is also on the failure
-  sheet when the conversation broke (the host was lost, a protocol mismatch,
+  translucent until it is pointed at or focused. It is also on the failure's
+  toast when the conversation broke (the host was lost, a protocol mismatch,
   or the CLI refused to start).
 - It starts a terminal Agent from the same profile, resuming the same
   session: `claude --resume <session id>`, `codex resume <thread id>`, or
@@ -1911,7 +1995,8 @@ Agent: the
 same floating button in the same place, the top right corner of its pane (the
 bottom right is where the pane says what became of a message DevHub queued
 for the Agent, from an Issue assignment or the Agent actions sheet: what it
-waits for, a cancel or a failure; in a GUI pane a message that went is not
+waits for, or a cancel — one that could not be sent is a toast
+(`inject:<agent>`), with the reason; in a GUI pane a message that went is not
 said there, because the transcript shows it where it went, marked by who
 had it sent: _Sent by a template_, _Sent with the devhub command_, _Sent
 from the Review tab_, _Sent by an extension_, _Sent by the orchestrator_
@@ -2276,7 +2361,7 @@ thread read-only, so its `exit` frees nothing. A GUI Agent's app-server holds
 only the thread it is on (and that thread's subagents), and Stop ends it
 (the hang-up tmux sends, which a stdio app-server does not catch). A GUI
 Agent refused a thread another process holds says so, and what to do: close
-it there, then **Try again**.
+it there, then **再試行** on its toast.
 
 ## Restarting the session
 
@@ -2303,7 +2388,7 @@ is reconnected from the [MCP panel](#mcp-servers-mcp) without a restart.)
   not yet taken never reached it; messages DevHub still holds are written to
   the new CLI once it is ready.
 - It is what a conversation its CLI stopped is for — signed out, or refusing
-  to start: after signing in, **Try again** on the pane's failure sheet (or
+  to start: after signing in, **再試行** on the failure's toast (or
   Restart Session) starts the CLI again, and the new CLI's start lifts the
   stop. The same session goes on.
 - A **terminal Agent** (Claude, Codex or OpenCode in its tmux pane) is restarted too,

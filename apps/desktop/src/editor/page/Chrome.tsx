@@ -4,9 +4,9 @@
  * tab strip (one tab per tab page), a slim title over each window when the
  * tab page is split, the separators, the status bar along the bottom, the
  * command input while `:` `/` `?` is typed (`CommandLine.tsx`), a one-line
- * message in the status bar or, for an error, a notification
- * (`Messages.tsx`), a command's question (`Question.tsx`), and the panel
- * for a listing or an output (`Panel.tsx`). All of it is placed from
+ * message in the status bar, a command's question (`Question.tsx`), and the
+ * panel for a listing or an output (`Panel.tsx`). An error is none of these:
+ * it is DevHub's notice (`notices.ts`). All of it is placed from
  * `frames.ts`, in DevHub's UI font; the editors themselves are the
  * controller's, outside React.
  *
@@ -16,19 +16,26 @@
  * and `CTRL-W` (`docs/editor.md`).
  */
 
-import { useSyncExternalStore, type MouseEvent } from "react";
+import {
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type MouseEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import type { Rect } from "../session/layout";
 import { box, CommandLine } from "./CommandLine";
 import type { EditorController } from "./controller";
 import { FileGlyph } from "./fileTree/icons";
-import type {
-  PageFrames,
-  StatusBar as StatusBarState,
-  StatusLine,
-  TabLineItem,
+import {
+  CONFLICT_FLAG,
+  type PageFrames,
+  type Sash as SashFrame,
+  type StatusBar as StatusBarState,
+  type StatusLine,
+  type TabLineItem,
 } from "./frames";
 import { Float } from "./Float";
-import { Messages } from "./MessageOverlay";
 import { Panel } from "./Panel";
 import { Question } from "./Question";
 
@@ -82,22 +89,24 @@ export function Chrome({
           </div>
         );
       })}
+      {frames.sashes.map((sash) => (
+        <Sash
+          key={`${sash.border.path.join(".")}:${String(sash.border.index)}`}
+          sash={sash}
+          controller={controller}
+        />
+      ))}
       <StatusBar
         rect={frames.statusBar}
         status={chrome.statusBar}
-        message={
-          chrome.message?.error === true || chrome.awaited !== undefined
-            ? undefined
-            : chrome.message?.text
-        }
+        message={chrome.awaited !== undefined ? undefined : chrome.message}
       />
       {chrome.question !== undefined ? (
         <Question area={frames.windowArea} question={chrome.question} />
-      ) : chrome.message?.error === true && chrome.awaited === undefined ? (
-        <Messages area={frames.windowArea} message={chrome.message} />
       ) : null}
       {chrome.awaited === undefined ? null : (
         <CommandLine
+          key={chrome.lineSerial}
           rect={commandInputRect(
             chrome.awaited,
             frames,
@@ -105,6 +114,7 @@ export function Chrome({
           )}
           kind={chrome.awaited}
           start={chrome.lineStart}
+          note={chrome.lineNote}
           controller={controller}
         />
       )}
@@ -190,6 +200,24 @@ function CloseGlyph() {
   );
 }
 
+/** Where a tab being dragged would go: before tab `slot` (the tab count: after the last). */
+interface TabDrag {
+  readonly from: number;
+  readonly slot: number;
+}
+
+/** How far the pointer moves with the button held before a press on a tab is a drag. */
+const DRAG_THRESHOLD = 4;
+
+/**
+ * The tab strip (one tab per tab page), to the pointer as VS Code's: a
+ * press goes to the tab page, the middle button or the close button (shown
+ * on the current tab and under the pointer; a dot in its place when the
+ * page holds a modified buffer) closes it, a drag along the strip moves it
+ * (a line where it would go), and a double-click on the strip's empty part
+ * opens a new tab page (`:tabnew`). None of it takes the focus from the
+ * editor.
+ */
 function TabStrip({
   rect,
   tabs,
@@ -199,12 +227,60 @@ function TabStrip({
   readonly tabs: readonly TabLineItem[];
   readonly controller: EditorController;
 }) {
+  const [drag, setDrag] = useState<TabDrag | undefined>(undefined);
+  const dragged = useRef(false);
   // A base name two tabs share shows its folder too, as VS Code's does.
   const bases = new Map<string, number>();
   for (const tab of tabs) {
     const { base } = splitName(tab.label);
     bases.set(base, (bases.get(base) ?? 0) + 1);
   }
+  const startDrag = (
+    event: ReactPointerEvent<HTMLDivElement>,
+    from: number,
+  ) => {
+    if (event.button !== 0) return;
+    const strip = event.currentTarget.parentElement;
+    if (!strip) return;
+    const startX = event.clientX;
+    const pointer = event.pointerId;
+    dragged.current = false;
+    let slot: number | undefined;
+    const slotAt = (x: number) =>
+      [...strip.querySelectorAll(".devhub-editor-tab")].filter((tab) => {
+        const r = tab.getBoundingClientRect();
+        return r.left + r.width / 2 < x;
+      }).length;
+    const move = (e: PointerEvent) => {
+      if (e.pointerId !== pointer) return;
+      if (!dragged.current && Math.abs(e.clientX - startX) < DRAG_THRESHOLD)
+        return;
+      if (!dragged.current) {
+        dragged.current = true;
+        strip.setPointerCapture(pointer);
+      }
+      const next = slotAt(e.clientX);
+      if (next !== slot) {
+        slot = next;
+        setDrag({ from, slot: next });
+      }
+    };
+    const end = (e: PointerEvent) => {
+      if (e.pointerId !== pointer) return;
+      strip.removeEventListener("pointermove", move);
+      strip.removeEventListener("pointerup", end);
+      strip.removeEventListener("pointercancel", end);
+      if (strip.hasPointerCapture(pointer))
+        strip.releasePointerCapture(pointer);
+      setDrag(undefined);
+      if (dragged.current && slot !== undefined && e.type === "pointerup") {
+        controller.moveTabPage(from, slot > from ? slot - 1 : slot);
+      }
+    };
+    strip.addEventListener("pointermove", move);
+    strip.addEventListener("pointerup", end);
+    strip.addEventListener("pointercancel", end);
+  };
   return (
     <div
       className="devhub-editor-tabs"
@@ -212,20 +288,47 @@ function TabStrip({
       aria-label="タブページ"
       style={box(rect)}
       onMouseDown={keepFocus}
+      onDoubleClick={(event) => {
+        if (event.target === event.currentTarget) controller.newTabPage();
+      }}
     >
       {tabs.map((tab) => {
         const { base, folder } = splitName(tab.label);
         const number = String(tab.index + 1);
+        const drop =
+          drag === undefined ||
+          drag.slot === drag.from ||
+          drag.slot === drag.from + 1
+            ? undefined
+            : drag.slot === tab.index
+              ? "before"
+              : drag.slot === tabs.length && tab.index === tabs.length - 1
+                ? "after"
+                : undefined;
         return (
           <div
-            key={tab.index}
+            key={tab.id}
             className="devhub-editor-tab"
             role="tab"
             aria-selected={tab.current}
             title={`${tab.container ? "[コンテナ] " : ""}${tab.label}${tab.windows > 1 ? ` (ウインドウ ${String(tab.windows)} 個)` : ""}  ·  ${number}gt`}
             data-modified={tab.modified ? "" : undefined}
+            data-dragged={drag?.from === tab.index ? "" : undefined}
+            data-drop={drop}
+            onPointerDown={(event) => {
+              startDrag(event, tab.index);
+            }}
             onClick={() => {
+              if (dragged.current) {
+                dragged.current = false;
+                return;
+              }
               controller.goToTabPage(tab.index);
+            }}
+            onAuxClick={(event) => {
+              if (event.button !== 1) return;
+              event.preventDefault();
+              if (tabs.length > 1) controller.closeTabPage(tab.index);
             }}
           >
             <span className="devhub-editor-tab-icon">
@@ -250,8 +353,13 @@ function TabStrip({
               type="button"
               tabIndex={-1}
               className="devhub-editor-tab-close"
+              // The last tab page cannot be closed (E784): only its dot.
+              disabled={tabs.length === 1}
               aria-label={`タブページ ${number} を閉じる (:tabclose ${number})`}
               title={`閉じる (:tabclose ${number})`}
+              onPointerDown={(event) => {
+                event.stopPropagation();
+              }}
               onClick={(event) => {
                 event.stopPropagation();
                 controller.closeTabPage(tab.index);
@@ -264,6 +372,61 @@ function TabStrip({
         );
       })}
     </div>
+  );
+}
+
+/**
+ * A border between windows, to the pointer (VS Code's sash): dragged, it
+ * moves the border, the neighbours resized and the focus left in the
+ * editor; double-clicked, every window is made equal (`CTRL-W =`). The
+ * resize pointer over it; the line itself is the separator or the title's
+ * edge under it, lit in the accent while hovered or dragged.
+ */
+function Sash({
+  sash,
+  controller,
+}: {
+  readonly sash: SashFrame;
+  readonly controller: EditorController;
+}) {
+  const across = sash.border.axis === "row";
+  const startDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    // No preventDefault: it would also cancel the press's mouse events;
+    // the focus stays in the editor by `keepFocus` on mousedown.
+    const handle = event.currentTarget;
+    handle.setPointerCapture(event.pointerId);
+    handle.dataset.dragging = "";
+    const origin = (
+      handle.offsetParent ?? handle.ownerDocument.body
+    ).getBoundingClientRect();
+    const at = (e: PointerEvent) =>
+      across ? e.clientX - origin.left : e.clientY - origin.top;
+    const move = (e: PointerEvent) => {
+      controller.dragBorder(sash.border, at(e));
+    };
+    const end = (e: PointerEvent) => {
+      handle.releasePointerCapture(e.pointerId);
+      delete handle.dataset.dragging;
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", end);
+      handle.removeEventListener("pointercancel", end);
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", end);
+    handle.addEventListener("pointercancel", end);
+  };
+  return (
+    <div
+      className="devhub-editor-sash"
+      data-axis={sash.border.axis}
+      style={box(sash.rect)}
+      onPointerDown={startDrag}
+      onMouseDown={keepFocus}
+      onDoubleClick={() => {
+        controller.equalizeWindows();
+      }}
+    />
   );
 }
 
@@ -361,7 +524,7 @@ function StatusBar({
               <span
                 key={flag}
                 className="devhub-editor-statusbar-flag"
-                data-warn={flag === "Conflict" ? "" : undefined}
+                data-warn={flag === CONFLICT_FLAG ? "" : undefined}
               >
                 {flag}
               </span>

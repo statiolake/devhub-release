@@ -17,11 +17,12 @@
  *   (`features` answers none for it), gets none: the Monarch colours stay.
  * - `refresh` says Monaco must ask again where the servers' providing
  *   changed (a server started, or registered tokens late).
- * - A server's error is said once per buffer and message
- *   (`E: <server>: <message>`): a server that is busy answers the same
+ * - A server's error is DevHub's notice, said once until that server
+ *   answers again (`ServerFailures`): a server that is busy answers the same
  *   error at every edit.
  */
 
+import type { ServerFailures } from "./serverFailures";
 import type {
   Answer,
   LanguageFeatures,
@@ -40,11 +41,10 @@ export interface SemanticTokensProvider extends monaco.IDisposable {
 
 export function registerSemanticTokens(options: {
   features(model: monaco.editor.ITextModel): LanguageFeatures | undefined;
-  say(text: string): void;
+  failures: ServerFailures;
 }): SemanticTokensProvider {
   const changed = new monaco.Emitter<void>();
   const provided = new WeakMap<monaco.editor.ITextModel, boolean>();
-  const said = new WeakMap<monaco.editor.ITextModel, string>();
   const legend = (): monaco.languages.SemanticTokensLegend => ({
     tokenTypes: [...SEMANTIC_TOKEN_TYPES],
     tokenModifiers: [...SEMANTIC_TOKEN_MODIFIERS],
@@ -64,15 +64,11 @@ export function registerSemanticTokens(options: {
     });
     try {
       const answer = await pending.settled;
-      said.delete(model);
+      options.failures.answered(pending.server, feature);
       return answer;
     } catch (error) {
       if (!token.isCancellationRequested) {
-        const text = `E: ${pending.server}: ${error instanceof Error ? error.message : String(error)}`;
-        if (said.get(model) !== text) {
-          said.set(model, text);
-          options.say(text);
-        }
+        options.failures.failed(pending.server, feature, error);
       }
       return null;
     } finally {

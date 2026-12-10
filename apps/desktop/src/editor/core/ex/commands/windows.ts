@@ -3,7 +3,7 @@
  * "Buffers, windows, tab pages"): `:sp :vs :new :vne`, `:q :q!
  * :clo :on`, `:wq :x :exit`, `:qa :qa! :wqa :xa`, and `:restart`. They are the session's
  * operations (`editor/session/`), run once however many cursors there are;
- * a step that fails fails the command (E444, E37 / E162).
+ * a step that fails fails the command (E37 / E162).
  *
  * `:wq` `:x` `:wqa` `:xa` write through the ex commands `w` and `wa`
  * (E3's), so a write that fails (E32, E212, a conflict) stops them before

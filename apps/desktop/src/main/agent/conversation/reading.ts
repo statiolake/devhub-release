@@ -14,6 +14,7 @@ import {
 	conversationActivity,
 	conversationStatus,
 	contextKey,
+	isGroupTurn,
 	isMaintenanceTurn,
 	permissionAsk,
 	questionAsk,
@@ -37,6 +38,8 @@ export interface ConversationObservation {
 	readonly promptCache?: PromptCache | undefined;
 	/** The turn running is upkeep, not work (`isMaintenanceTurn`). */
 	readonly maintenance?: boolean;
+	/** The turn running answers the Workspace's group chat (`isGroupTurn`). */
+	readonly groupTurn?: true;
 	/** The idle CLI is stopped (`ConversationReading.asleep`): a mark on the row, not its words. */
 	readonly asleep?: true;
 	/** Which context a message sent now lands in (`contextKey`). */
@@ -181,6 +184,7 @@ export function observeConversation(
 		...(isMaintenanceTurn(transcript) || reading.restoring === true
 			? { maintenance: true }
 			: {}),
+		...(isGroupTurn(transcript) ? { groupTurn: true as const } : {}),
 		contextKey: contextKey(transcript),
 		...(() => {
 			const ask = permissionAsk(transcript);

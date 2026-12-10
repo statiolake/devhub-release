@@ -280,9 +280,8 @@ function ModalLayer() {
 export function PickerApp() {
   return (
     // This page draws no alerts, and does not have to say so: every page
-    // raises what began in it to main and draws only what main sent it, and
-    // main sends `nativeError` to the page that draws failures. Nothing
-    // arrives here, so nothing is drawn here.
+    // raises what began in it to main, and main draws every notice on the
+    // `toasts` page. Nothing arrives here, so nothing is drawn here.
     <PickerProvider>
       <ModalLayer />
     </PickerProvider>

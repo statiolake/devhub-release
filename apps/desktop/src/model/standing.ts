@@ -1,37 +1,36 @@
 /**
- * The ledger (`docs/orchestrator.md`, "The ledger"): every condition DevHub
- * tells someone about — the leader, a task's member, the person — is one
- * row, kept in the tasks file (`TasksFile.standings`) while the condition
- * holds, with how many times it was said. One rule for all of them: while
- * condition C holds about subject S, say it to its reader at most `limit`
- * times per marks, and when it still holds after that, do what the kind's
- * row says (`then`). A restart of DevHub reads the rows back, so nothing
- * is said twice and no count is forgotten.
+ * The ledger (`docs/orchestrator.md`, "The ledger"): every event DevHub
+ * observes — about a task, or about an Issue, an agent or a gate no task
+ * holds — is one row, kept in the tasks file (`TasksFile.standings`) while
+ * its condition holds, with the rungs of its ladder told so far. A restart
+ * of DevHub reads the rows back, so nothing is told twice and no rung is
+ * forgotten.
  *
  * - **Rules** are pure functions of the facts: each returns the conditions
  *   holding now within what it looked at (its scope). `standingsNow` turns
  *   them into rows: the same condition (subject, kind, marks) keeps its
- *   count, a new one starts at none, one that no longer holds is gone.
- * - **Marks.** Other marks are another condition: the count starts again.
- *   A kind with a count (`count`: unresolved threads, comments) is new
- *   again only when the count passes the highest recorded.
- * - **The kinds** differ only by their row in `STANDING_KINDS`: whom it is
- *   said to (`to`), what says it (`via`), how many times (`limit`), and what
- *   follows when it still holds after them (`then`).
- *   - `notice` kinds go to one leader turn about the task with its other
- *     notices; `screening` and `question` each by a leader turn of their
- *     own. Those that retry are given once and once more (the leader's one
- *     retry); then DevHub raises an escalation on it (`then`: a
- *     `devhub_bug`, `#raiseExhausted`), its condition the row's.
- *   - `own` kinds are said by a turn or message their rule sends itself
+ *   rungs, a new one starts with none, one that no longer holds is gone.
+ * - **Marks.** Other marks are another event: its ladder starts again. A
+ *   kind with a count (`count`: unresolved threads, comments) is the same
+ *   event while the count only grows: its rungs are kept.
+ * - **The kinds** differ only by their row in `STANDING_KINDS`: the first
+ *   responder (`first`) and what tells it (`via`). There is no count and
+ *   no "then": **the ladder** is fixed — member, leader, master — and an
+ *   event starts on its first responder's rung (`nextRung`). Each rung is
+ *   told once (`rungs`); the master's is a blocking bug report DevHub
+ *   raises on the task (`model/bugReports.ts`).
+ *   - `event` kinds are the task's events: **one in flight per task**
+ *     (`eventInFlight`), the rest waiting in its queue.
+ *   - `screening` and `question` are an escalation's and a request's own
+ *     handling, each by a leader turn of its own.
+ *   - `own` kinds are told by a turn or message their rule sends itself
  *     (`untracked_issue`, `gate_check`, `illegal_wait`, …).
- *   - `member` kinds (`ci_failing`, `review_comments`, `comment`, …) are
- *     the task's observations: the loop's `deliver` gives the member all
- *     that wait in one message, each said once while it holds.
- *   - A **one-off** (`direct_talk`, `report_withdrawn`, `workflow_check`,
- *     and DevHub's own to the main leader: `gate_removed`, `links_changed`,
- *     `workflow_reset`, `workflow_guard`, and a script's `emitted` while off) is said once and gone: it has no condition that
- *     stands.
+ *   - A **one-off** (`direct_talk`, `report_withdrawn`, `card_held`, and
+ *     DevHub's own to the main leader: `gate_removed`, `links_changed`,
+ *     `workflow_reset`, and a script's `emitted` while off) is told once
+ *     and gone: it has no condition that stands. The member's `comment`,
+ *     `mention` and `pr_closed` are one-off occurrences too, each waiting
+ *     its turn in the task's queue.
  *
  * Pure.
  */
@@ -40,27 +39,25 @@ import { taskSubject } from "./subject.js";
 
 export const STANDING_KINDS_LIST = [
   "start_member",
-  "stalled",
+  "no_progress",
   "start_failed",
   "wait_unrecorded",
   "workflow_unmatched",
   "cleanup_leftovers",
   "gate_overdue",
-  "deadline_passed",
   "direct_talk",
   "report_withdrawn",
+  "card_held",
   "screening",
   "question",
   "untracked_issue",
   "dependency_sync",
-  "sync_refused",
   "illegal_wait",
   "agent_untasked",
   "gate_check",
   "gate_removed",
   "links_changed",
   "workflow_reset",
-  "workflow_guard",
   "emitted",
   "ci_failing",
   "review_comments",
@@ -69,253 +66,147 @@ export const STANDING_KINDS_LIST = [
   "conflict",
   "mention",
   "pr_closed",
-  "workflow_check",
 ] as const;
 
 export type StandingKind = (typeof STANDING_KINDS_LIST)[number];
 
-/** How the rows of one kind are said, and what follows when they are not settled. */
+/** A rung of the ladder: whom an event is told to (the master's is a bug report). */
+export type Rung = "member" | "leader" | "master";
+
+/** Who an event is told to first, and how. */
 export interface KindRule {
-  /** Its words, as a line and a DevHub bug name it. */
+  /** Its words, as a line. */
   readonly title: string;
-  /** Whom it is said to. */
-  readonly to: "leader" | "member" | "person";
+  /** Its first responder: the rung it starts on. */
+  readonly first: "leader" | "member";
   /**
-   * What says it: a leader turn about the task with its other notices
-   * (`notice`, the loop's `notify`), one of its own (`screening`,
-   * `question`), a turn or an act its rule sends or does itself (`own`),
-   * or the loop's message to the task's member with the task's other
-   * observations (`member`, the loop's `deliver`). Nothing of the ledger
-   * goes to the person: what needs the person is an escalation
-   * (`model/escalations.ts`).
+   * What tells it: the task's ladder (`event`, one at a time per task), a
+   * leader turn of its own (`screening`, `question`), or a turn or an act
+   * its rule sends or does itself (`own`). Nothing of the ledger goes to the
+   * person: the master's rung is a bug report, and what needs the person's
+   * decision is an escalation (`model/escalations.ts`).
    */
-  readonly via: "notice" | "screening" | "question" | "own" | "member";
-  /** How many times it is said per marks: once, or once and its one retry. */
-  readonly limit: 1 | 2;
-  /** Said once and gone: it has no condition that stands. */
+  readonly via: "event" | "screening" | "question" | "own";
+  /** Told once and gone: it has no condition that stands. */
   readonly oneOff?: true;
   /**
-   * Whether a turn that says it goes stale while it waits (a fork's slot,
+   * Whether a turn that tells it goes stale while it waits (a fork's slot,
    * a failed fork's hold): `false`, never — a one-off is off the ledger
-   * once given, so nothing there tells whether it still holds; it goes
-   * whatever waited beside it. Absent: it goes only while it still stands.
+   * once told, so nothing there tells whether it still holds.
    */
   readonly stale?: false;
   /**
-   * What DevHub does once it was said `limit` times and still holds: raise
-   * an escalation on it (`model/escalations.ts`) — a DevHub bug
-   * (`devhub_bug`: a failure that is almost always DevHub's own or a design
-   * error, 「リトライ」 counting it afresh), or the member's question it is
-   * (`forward`, which the person can answer); absent: nothing more. While
-   * that escalation is pending, the row is said no more.
+   * Told once per marks, no ladder past it: a duty on a clock (`gate_check`,
+   * `illegal_wait`), or an occurrence that stands for nothing to make
+   * untrue (`comment`, `mention`, `pr_closed`: a member that does nothing
+   * about one leaves the task not moving, which is `no_progress`).
    */
-  readonly then?: "devhub_bug" | "forward";
+  readonly once?: true;
 }
+
+const leaderEvent = (title: string): KindRule => ({
+  title,
+  first: "leader",
+  via: "event",
+});
+const memberEvent = (title: string, once = false): KindRule => ({
+  title,
+  first: "member",
+  via: "event",
+  ...(once ? { once: true as const } : {}),
+});
+const leaderOneOff = (title: string, via: KindRule["via"]): KindRule => ({
+  title,
+  first: "leader",
+  via,
+  oneOff: true,
+  stale: false,
+});
 
 /** Every kind's rule: the one place a kind's handling is read from. */
 export const STANDING_KINDS: Readonly<Record<StandingKind, KindRule>> = {
-  start_member: {
-    title: "担当のメンバーがいない",
-    to: "leader",
-    via: "notice",
-    limit: 2,
-    then: "devhub_bug",
-  },
-  stalled: {
-    title: "止まっている",
-    to: "leader",
-    via: "notice",
-    limit: 2,
-    then: "devhub_bug",
-  },
-  start_failed: {
-    title: "起動に失敗した",
-    to: "leader",
-    via: "notice",
-    limit: 2,
-    then: "devhub_bug",
-  },
-  wait_unrecorded: {
-    title: "待ちが記録されていない",
-    to: "leader",
-    via: "notice",
-    limit: 2,
-    then: "devhub_bug",
-  },
-  workflow_unmatched: {
-    title: "ワークフローの工程に当てはまらない",
-    to: "leader",
-    via: "notice",
-    limit: 2,
-    then: "devhub_bug",
-  },
-  cleanup_leftovers: {
-    title: "完了・外すときの後片付けが worktree に残った作業で止まった",
-    to: "leader",
-    via: "notice",
-    limit: 2,
-    then: "devhub_bug",
-  },
-  gate_overdue: {
-    title: "ゲートが予定を過ぎた",
-    to: "leader",
-    via: "own",
-    limit: 1,
-  },
-  deadline_passed: {
-    title: "期限を過ぎた",
-    to: "leader",
-    via: "notice",
-    limit: 1,
-  },
-  direct_talk: {
-    title: "マスターとの直接対話が終わった",
-    to: "leader",
-    via: "notice",
-    limit: 1,
-    oneOff: true,
-    stale: false,
-  },
-  report_withdrawn: {
-    title:
-      "リーダーの報告を取り下げた (1 時間たった、またはメンバーが動き出した)",
-    to: "leader",
-    via: "notice",
-    limit: 1,
-    oneOff: true,
-    stale: false,
-  },
+  start_member: leaderEvent("担当のメンバーがいない"),
+  no_progress: memberEvent("前のターンから何も動いていない"),
+  start_failed: leaderEvent("起動に失敗した"),
+  wait_unrecorded: leaderEvent("待ちが記録されていない"),
+  workflow_unmatched: leaderEvent("ワークフローの工程に当てはまらない"),
+  cleanup_leftovers: leaderEvent(
+    "完了・外すときの後片付けが worktree に残った作業で止まった",
+  ),
+  gate_overdue: { title: "ゲートが予定を過ぎた", first: "leader", via: "own" },
+  direct_talk: leaderOneOff("マスターとの直接対話が終わった", "event"),
+  report_withdrawn: leaderOneOff(
+    "リーダーの報告を取り下げた (1 時間たった、またはメンバーが動き出した)",
+    "event",
+  ),
+  card_held: leaderOneOff("カードが保留・外す工程に移った", "event"),
   screening: {
     title: "メンバーのエスカレーションの審査に判定が出ない",
-    to: "leader",
+    first: "leader",
     via: "screening",
-    limit: 2,
-    then: "devhub_bug",
   },
   question: {
     title: "メンバーの質問に答えが出ない",
-    to: "leader",
+    first: "leader",
     via: "question",
-    limit: 2,
-    then: "forward",
   },
-
   untracked_issue: {
     title: "担当になった未追跡の Issue",
-    to: "leader",
+    first: "leader",
     via: "own",
-    limit: 1,
   },
   dependency_sync: {
     title: "依存の GitHub 同期で取り込めないもの",
-    to: "leader",
+    first: "leader",
     via: "own",
-    limit: 1,
-  },
-  sync_refused: {
-    title: "GitHub の blocked-by に書けなかった",
-    to: "leader",
-    via: "own",
-    limit: 1,
   },
   illegal_wait: {
     title: "待たないように言った",
-    to: "member",
+    first: "member",
     via: "own",
-    limit: 1,
+    once: true,
   },
   agent_untasked: {
     title: "管理下のエージェントがどのタスクにも紐づいていない",
-    to: "leader",
+    first: "leader",
     via: "own",
-    limit: 1,
   },
   gate_check: {
     title: "外のことを待つゲートの確認の時期",
-    to: "leader",
+    first: "leader",
     via: "own",
-    limit: 1,
+    once: true,
   },
-  gate_removed: {
-    title: "DevHub がゲートを外した",
-    to: "leader",
-    via: "own",
-    limit: 1,
-    oneOff: true,
-    stale: false,
-  },
-  links_changed: {
-    title: "タスクのリンクを DevHub が直した",
-    to: "leader",
-    via: "own",
-    limit: 1,
-    oneOff: true,
-    stale: false,
-  },
-  workflow_reset: {
-    title: "起動時にワークフローの入口へ入れた",
-    to: "leader",
-    via: "own",
-    limit: 1,
-    oneOff: true,
-    stale: false,
-  },
-  workflow_guard: {
-    title: "承認のない工程の移動を GitHub で戻した (戻せなかった)",
-    to: "leader",
-    via: "own",
-    limit: 1,
-    oneOff: true,
-    stale: false,
-  },
-  emitted: {
-    title: "off の間にスクリプトが送った知らせ (orchestrator emit)",
-    to: "leader",
-    via: "own",
-    limit: 1,
-    oneOff: true,
-    stale: false,
-  },
-  ci_failing: { title: "CI が落ちた", to: "member", via: "member", limit: 1 },
-  review_comments: {
-    title: "未解決のレビュー",
-    to: "member",
-    via: "member",
-    limit: 1,
-  },
-  pr_under_closed_issue: {
-    title: "閉じた Issue の下の PR",
-    to: "member",
-    via: "member",
-    limit: 1,
-  },
-  comment: { title: "新しいコメント", to: "member", via: "member", limit: 1 },
-  conflict: {
-    title: "PR が衝突している",
-    to: "member",
-    via: "member",
-    limit: 1,
-  },
-  mention: {
-    title: "メンション・レビュー依頼",
-    to: "member",
-    via: "member",
-    limit: 1,
-  },
-  pr_closed: {
-    title: "PR が閉じた・マージされた",
-    to: "member",
-    via: "member",
-    limit: 1,
-  },
-  workflow_check: {
-    title: "ワークフローの工程を直す",
-    to: "member",
-    via: "member",
-    limit: 1,
-    oneOff: true,
-  },
+  gate_removed: leaderOneOff("DevHub がゲートを外した", "own"),
+  links_changed: leaderOneOff("タスクのリンクを DevHub が直した", "own"),
+  workflow_reset: leaderOneOff("起動時にワークフローの入口へ入れた", "own"),
+  emitted: leaderOneOff(
+    "off の間にスクリプトが送った知らせ (orchestrator emit)",
+    "own",
+  ),
+  ci_failing: memberEvent("CI が落ちている"),
+  review_comments: memberEvent("未解決のレビュー"),
+  pr_under_closed_issue: memberEvent("閉じた Issue の下の PR"),
+  comment: memberEvent("新しいコメント", true),
+  conflict: memberEvent("PR が衝突している"),
+  mention: memberEvent("メンション・レビュー依頼", true),
+  pr_closed: memberEvent("PR が閉じた・マージされた", true),
 };
+
+/**
+ * The kinds DevHub observes on a task's cards (`TaskObservations`): their
+ * rows are written by the observations alone (`#recordEvents`), every
+ * other kind of a task's by the service's own reading of the task.
+ */
+export const OBSERVED_KINDS: ReadonlySet<StandingKind> = new Set<StandingKind>([
+  "ci_failing",
+  "review_comments",
+  "pr_under_closed_issue",
+  "comment",
+  "conflict",
+  "mention",
+  "pr_closed",
+]);
 
 export function isStandingKind(value: string): value is StandingKind {
   return (STANDING_KINDS_LIST as readonly string[]).includes(value);
@@ -337,8 +228,79 @@ export interface Standing {
    * recorded while it holds — only a count past it is a new condition.
    */
   readonly count?: number;
-  /** How many times it was said. */
-  readonly given: number;
+  /** The rungs of its ladder told so far, oldest first (`nextRung`). */
+  readonly rungs?: readonly RungTold[];
+  /**
+   * Not news, never told: DevHub's side or the person (the viewer) wrote
+   * it, or a card's comments first read (a baseline).
+   */
+  readonly quiet?: true;
+}
+
+/**
+ * A rung told: to whom, when, and what was said (the leader's audit quotes
+ * the member's). The master's is recorded once the master closed its bug
+ * report quietly (「閉じる」, `BugReportHandling`): the ladder is over for
+ * this event, told to nobody again while it stands as it is.
+ */
+export interface RungTold {
+  readonly to: "member" | "leader" | "master";
+  readonly at: number;
+  readonly text: string;
+  /**
+   * The leader turn that carried it failed (its words lost, or never acted
+   * on): told to nobody, and DevHub's own failure says so. The ladder waits
+   * on it — no rung after it — until the person's 「再試行」 takes it off and
+   * the event is told on this rung again.
+   */
+  readonly failed?: true;
+}
+
+/** Whether `row` was told at all. */
+export function told(row: Pick<Standing, "rungs">): boolean {
+  return (row.rungs?.length ?? 0) > 0;
+}
+
+/**
+ * The rung `row` is told on next: its first responder's when it was told
+ * nothing; the leader after the member; the master after the leader.
+ */
+export function nextRung(
+  row: Pick<Standing, "kind" | "rungs" | "quiet">,
+): Rung | undefined {
+  if (row.quiet === true) return undefined;
+  if (row.rungs?.at(-1)?.failed === true) return undefined;
+  const last = row.rungs?.at(-1)?.to;
+  if (last === undefined) return STANDING_KINDS[row.kind].first;
+  if (last === "master") return undefined;
+  const rule = STANDING_KINDS[row.kind];
+  if (rule.once === true || rule.oneOff === true) return undefined;
+  return last === "member" ? "leader" : "master";
+}
+
+/** `row` told on rung `to` at `at`, saying `text`. */
+export function withRung(
+  row: Standing,
+  to: RungTold["to"],
+  at: number,
+  text: string,
+  failed = false,
+): Standing {
+  return {
+    ...row,
+    rungs: [
+      ...(row.rungs ?? []),
+      { to, at, text, ...(failed ? { failed: true as const } : {}) },
+    ],
+  };
+}
+
+/** `row` without the rungs a failed leader turn recorded (`RungTold.failed`): told on that rung again. */
+export function withoutFailedRungs(row: Standing): Standing {
+  const rungs = (row.rungs ?? []).filter((one) => one.failed !== true);
+  const { rungs: _rungs, ...rest } = row;
+  void _rungs;
+  return rungs.length === 0 ? rest : { ...rest, rungs };
 }
 
 /**
@@ -348,12 +310,7 @@ export interface Standing {
  */
 export function withOneOffs(
   rows: readonly Standing[],
-  kind:
-    | "gate_removed"
-    | "links_changed"
-    | "workflow_reset"
-    | "workflow_guard"
-    | "emitted",
+  kind: "gate_removed" | "links_changed" | "workflow_reset" | "emitted",
   texts: readonly string[],
   at: number,
 ): readonly Standing[] {
@@ -367,7 +324,6 @@ export function withOneOffs(
       marks: text,
       text,
       at,
-      given: 0,
     };
     if (!out.some((one) => sameCondition(one, row))) out.push(row);
   }
@@ -434,18 +390,19 @@ export function standingsNow(
 ): readonly Standing[] {
   const out: Standing[] = [];
   for (const one of before)
-    if (STANDING_KINDS[one.kind].oneOff === true && one.given === 0)
-      out.push(one);
+    if (STANDING_KINDS[one.kind].oneOff === true && !told(one)) out.push(one);
   for (const one of added)
     if (!out.some((kept) => sameCondition(kept, one)))
-      out.push({ ...one, at: now, given: 0 });
+      out.push({ ...one, at: now });
   for (const one of holding) {
     if (STANDING_KINDS[one.kind].oneOff === true) continue;
     const was = before.find((old) => sameCondition(old, one));
+    // A count past the highest recorded (a new comment, more threads
+    // waiting on us) is a new fact: told afresh, from its first rung.
     const more = (one.count ?? 0) > (was?.count ?? 0);
     out.push(
       was === undefined || more
-        ? { ...one, at: now, given: 0 }
+        ? { ...one, at: now }
         : { ...was, text: one.text },
     );
   }
@@ -456,43 +413,67 @@ export function standingsNow(
 }
 
 /**
- * The rows to be said now by `via`: under their limit (the caller leaves
- * out those an escalation stands for).
+ * The rows of `via` not told yet: a one-off, a duty, a screening, a
+ * question, or an event of no task — each told on its own first rung.
  */
-export function standingsDue(
+export function standingsUntold(
   rows: readonly Standing[],
   via: KindRule["via"],
 ): readonly Standing[] {
   return rows.filter(
-    (one) =>
-      STANDING_KINDS[one.kind].via === via &&
-      one.given < STANDING_KINDS[one.kind].limit,
+    (one) => STANDING_KINDS[one.kind].via === via && !told(one),
   );
 }
 
 /**
- * The rows said `limit` times that still hold, of a kind with something
- * that follows (`then`): an escalation raised on each (the caller leaves
- * out those one stands for already).
+ * The task's event in flight (docs/orchestrator.md, "One event at a
+ * time"), of its rows `rows`: **one at a time**, at whatever rung. The one
+ * already told is in flight until its condition is read false; with none,
+ * the queue's head — the leader's events before the member's (a member
+ * cannot settle a CI failure while the task has no member, or while its
+ * step is wrong), then the oldest (`at`), `no_progress` last and only when
+ * nothing else waits. **Reach first**: an event in flight for the member
+ * while the task has no member (`member` false) waits at the queue's
+ * head, its rung kept, and the leader's (`start_member`) is taken.
  */
-export function standingsExhausted(
+export function eventInFlight(
   rows: readonly Standing[],
-): readonly Standing[] {
-  return rows.filter(
-    (one) =>
-      STANDING_KINDS[one.kind].then !== undefined &&
-      one.given >= STANDING_KINDS[one.kind].limit,
-  );
+  member: boolean,
+): Standing | undefined {
+  const events = rows.filter((one) => STANDING_KINDS[one.kind].via === "event");
+  const rung = (one: Standing) => nextRung(one);
+  const reachable = (one: Standing) =>
+    rung(one) !== undefined && (member || rung(one) !== "member");
+  const flying = events
+    .filter((one) => told(one))
+    .sort((a, b) => (a.rungs?.[0]?.at ?? 0) - (b.rungs?.[0]?.at ?? 0))
+    .find(reachable);
+  if (flying !== undefined) return flying;
+  const queue = events
+    .filter((one) => !told(one) && reachable(one))
+    .sort((a, b) => rank(a) - rank(b) || a.at - b.at);
+  return queue[0];
 }
 
-/** `rows` with each of `given` said once more. */
-export function standingsGiven(
+/** Its place in a task's queue: the leader's first, `no_progress` last. */
+function rank(row: Standing): number {
+  if (row.kind === "no_progress") return 2;
+  return STANDING_KINDS[row.kind].first === "leader" ? 0 : 1;
+}
+
+/** `rows` with each of `given` told on rung `to` at `at`, saying `text`. */
+export function standingsTold(
   rows: readonly Standing[],
   given: readonly Pick<Standing, "subject" | "kind" | "marks">[],
+  to: RungTold["to"],
+  at: number,
+  text: (row: Standing) => string = (row) => row.text,
+  /** The turn that carried them failed (`RungTold.failed`). */
+  failed = false,
 ): readonly Standing[] {
   return rows.map((one) =>
     given.some((each) => sameCondition(each, one))
-      ? { ...one, given: one.given + 1 }
+      ? withRung(one, to, at, text(one), failed)
       : one,
   );
 }
@@ -522,7 +503,7 @@ export function readStandings(value: unknown): {
 function standingFrom(one: unknown): Standing | undefined {
   if (typeof one !== "object" || one === null) return undefined;
   const record = one as Record<string, unknown>;
-  const { subject, kind, marks, text, at, given, count } = record;
+  const { subject, kind, marks, text, at, count, rungs } = record;
   // A row of the person's board before version 7 (`board`, `answered`,
   // `note`): an escalation now, converted once on load — never read as a
   // row and its number dropped in silence.
@@ -534,20 +515,47 @@ function standingFrom(one: unknown): Standing | undefined {
     !isStandingKind(kind) ||
     typeof marks !== "string" ||
     typeof text !== "string" ||
-    typeof at !== "number" ||
-    typeof given !== "number"
+    typeof at !== "number"
   )
     return undefined;
+  const told = Array.isArray(rungs)
+    ? rungs.flatMap((one: unknown): RungTold[] => {
+        if (typeof one !== "object" || one === null) return [];
+        const rung = one as Record<string, unknown>;
+        return (rung["to"] === "member" ||
+          rung["to"] === "leader" ||
+          rung["to"] === "master") &&
+          typeof rung["at"] === "number" &&
+          typeof rung["text"] === "string"
+          ? [
+              {
+                to: rung["to"],
+                at: rung["at"],
+                text: rung["text"],
+                ...(rung["failed"] === true ? { failed: true as const } : {}),
+              },
+            ]
+          : [];
+      })
+    : [];
   return {
     subject,
     kind,
     marks,
     text,
     at,
-    given,
     ...(typeof count === "number" ? { count } : {}),
+    ...(told.length === 0 ? {} : { rungs: told }),
+    ...(record["quiet"] === true ? { quiet: true as const } : {}),
   };
 }
+
+/** Who a rung was told to, as a report says it. */
+const RUNG_WORDS: Readonly<Record<RungTold["to"], string>> = {
+  member: "メンバー",
+  leader: "リーダー",
+  master: "マスター",
+};
 
 /** Task `id`'s rows of `rows`. */
 export function taskStandings(
@@ -559,28 +567,39 @@ export function taskStandings(
 }
 
 /**
- * The escalation DevHub raises on row `row` its sayings did not settle
- * (`then: "devhub_bug"`): almost always a DevHub bug or a design error —
- * what the row says, and that the leader was told it `given` times.
+ * The bug report DevHub raises on event `row` nobody on its ladder made
+ * untrue (the master's rung): titled 「誰も解消できなかった: …」, with the
+ * event, every rung told and when, and the facts DevHub believes (`facts`:
+ * each with where and when it was read) — so the master can spot the wrong
+ * one.
  */
-export function unsettledNotice(row: Standing): {
-  readonly title: string;
-  readonly markdown: string;
-} {
+export function unsettledEvent(
+  row: Standing,
+  facts: readonly string[],
+): { readonly title: string; readonly markdown: string } {
   const rule = STANDING_KINDS[row.kind];
   const about = row.subject.startsWith("task ")
     ? `%${row.subject.slice("task ".length)} の `
-    : "";
+    : `${row.subject} の `;
+  const iso = (at: number) => new Date(at).toISOString();
   return {
-    title:
-      `DevHub の不具合: ${about}${row.kind} がリーダーの ${String(rule.limit)} 回の番で片づかない`.slice(
-        0,
-        200,
-      ),
+    title: `誰も解消できなかった: ${about}${row.kind} (${rule.title})`.slice(
+      0,
+      200,
+    ),
     markdown: [
-      `DevHub は ${row.kind} (${rule.title}) をリーダーに ${String(row.given)} 回知らせたが、条件が続いている。たいていは DevHub の不具合か設計の誤り。`,
+      "## 問題",
+      "メンバーもリーダーもこれを解消しなかった。DevHub の事実認識が誤っている可能性がある。",
       "",
-      row.text,
+      "## DevHub が見ている事実",
+      `- ${row.kind}: ${row.text}`,
+      ...facts.map((one) => `- ${one}`),
+      "",
+      "## 通知",
+      ...(row.rungs ?? []).map(
+        (one) =>
+          `- ${RUNG_WORDS[one.to]} (${iso(one.at)}): ${one.text.split("\n")[0] ?? ""}`,
+      ),
     ].join("\n"),
   };
 }

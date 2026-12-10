@@ -33,7 +33,15 @@ import { ignoreMonacoCancellations } from "../monaco/load";
 import { followOpens } from "./opens";
 import { openPage } from "../session/open";
 import { windowsOf } from "../session/layout";
-import { currentTabPage } from "../session/model";
+import {
+  bufferOf,
+  currentTabPage,
+  currentWindow,
+  failed,
+  machinePath,
+} from "../session/model";
+import { isHtmlFile } from "../../model/fileOpeners";
+
 import { FileTreePane, TREE_FILTER_INPUT } from "./fileTree/FileTree";
 import { PAGE_INPUT } from "./extensionPage/List";
 import { PageWindows } from "./extensionPage/PageWindows";
@@ -120,11 +128,18 @@ async function start(): Promise<void> {
     firstTheme,
   ]);
   const controller = new EditorController(windowsLayer, where, worn, {
+    report: (notice) => {
+      bridge.reportEditorNotice(notice);
+    },
+    resolve: (key) => {
+      bridge.resolveEditorNotice(key);
+    },
     saveSession: (session) => {
       bridge.saveEditorSession(session);
     },
     readClipboard: () => bridge.readClipboard(),
     writeClipboard: (text) => bridge.writeClipboard(text),
+    showMenu: (request) => bridge.showContextMenu(request),
     runShell: (id, requests) => bridge.runShell(id, requests),
     cancelShell: (id) => {
       bridge.cancelShell(id);
@@ -156,6 +171,10 @@ async function start(): Promise<void> {
     removePath: (path) => bridge.deleteEditorPath(path),
   });
   started = controller;
+  // A notice's button pressed: the page runs its closure (`notices.ts`).
+  bridge.onEditorNoticeAction(({ handle, index }) => {
+    controller.notices.act(handle, index);
+  });
   // Web frames of the Editor's extension pages: main asks for their files.
   controller.pages.surface.useFrames(bridge.frames);
   // The extension hosts: the page's ends come as window messages from
@@ -254,6 +273,22 @@ async function start(): Promise<void> {
   const preview = new MarkdownPreview(controller);
   bridge.onEditorToggleMarkdownPreview(() => {
     preview.toggle();
+  });
+  // `open_in_builtin_browser` / `open_in_system_browser`: the current
+  // window's file, when it is an HTML file on the Workspace's machine
+  // (`model/fileOpeners.ts`); main refuses one on another machine.
+  const NOT_HTML =
+    "E: HTML ファイルではありません: ブラウザで開けるのは .html / .htm のファイルです";
+  bridge.onEditorOpenInBrowser((where) => {
+    const s = controller.session;
+    const path = machinePath(bufferOf(s, currentWindow(s).buffer));
+    if (path === undefined || !isHtmlFile(path)) {
+      controller.runStep(failed(s, NOT_HTML));
+      return;
+    }
+    bridge
+      .openEditorFileInBrowser(path, where)
+      .catch(controller.floatPorts.reportFailure);
   });
   const previewPorts: PreviewPorts = {
     // As a float's: the engine's clipboard follows, a failure is the root's.
@@ -411,6 +446,18 @@ async function start(): Promise<void> {
   window.addEventListener("focus", () => {
     controller.refreshClipboard();
   });
+  // The middle button pastes nothing anywhere on the page: Chromium on
+  // Linux pastes the X primary selection on its release into the focused
+  // input, which is the editor's even when the press was on the chrome
+  // (a tab closed by the middle button), and would reach the engine as a
+  // GUI paste (`<D-v>`). A Mac has no such paste.
+  window.addEventListener(
+    "mouseup",
+    (event) => {
+      if (event.button === 1) event.preventDefault();
+    },
+    true,
+  );
   // A change made just before the page goes is kept all the same.
   window.addEventListener("pagehide", () => {
     controller.flushSave();

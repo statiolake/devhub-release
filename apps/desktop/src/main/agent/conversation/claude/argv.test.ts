@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { claudeStructuredCommand } from "./argv.js";
+import { BARE_INSTRUCTIONS } from "../bare.js";
 import { GUI_AGENT_INSTRUCTIONS } from "../linkInstructions.js";
 
 describe("the structured command line", () => {
@@ -70,5 +71,39 @@ describe("the structured command line", () => {
 			"/notes.md",
 		]);
 		expect(out.at(-1)).toBe(GUI_AGENT_INSTRUCTIONS);
+	});
+});
+
+describe("a bare profile's command line", () => {
+	it("adds no tools, no setting sources, strict MCP, no slash commands and the bare prompt, and none of DevHub's instructions", () => {
+		const { args } = claudeStructuredCommand(
+			{ file: "claude", args: ["--model", "haiku"], env: {} },
+			true,
+		);
+		expect(args).toEqual([
+			"--model",
+			"haiku",
+			"--tools",
+			"",
+			"--setting-sources",
+			"",
+			"--strict-mcp-config",
+			"--disable-slash-commands",
+			"--system-prompt",
+			BARE_INSTRUCTIONS,
+			"-p",
+			"--input-format",
+			"stream-json",
+			"--output-format",
+			"stream-json",
+			"--verbose",
+			"--include-partial-messages",
+			"--forward-subagent-text",
+			"--replay-user-messages",
+			"--permission-prompt-tool",
+			"stdio",
+		]);
+		expect(args.join("\n")).not.toContain(GUI_AGENT_INSTRUCTIONS);
+		expect(args).not.toContain("--append-system-prompt");
 	});
 });

@@ -3,9 +3,9 @@
  * each carried out with F8's `openPath` in the current window, at its line
  * and column, and the page focused.
  *
- * A `devhub --wait` open goes to a tab page of its own, so `:wq` closes
- * it: the Editor's last window never closes (E444), and a commit message
- * opened there would leave nothing for `:q` to close. It is followed until
+ * A `devhub --wait` open goes to a tab page of its own, so `:wq` closing
+ * it leaves the person's windows as they were (in the only window `:q`
+ * closes the buffer, which ends the wait as well). It is followed until
  * its file is closed here — no window shows its buffer any more, or the
  * buffer is gone or unloaded (`:q`, `:wq`, `:x`, `ZZ`, `:bd`) — and main is
  * told, once.

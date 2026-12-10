@@ -1118,7 +1118,7 @@ describe("devhub --tell task", () => {
 		).toMatch(/takes a verdict/u);
 	});
 
-	it("takes a suppress_event's --event and --pr: ci_failing only, refused by name otherwise, and only with that kind", () => {
+	it("takes a suppress_event's --event and --pr: any event DevHub says, refused by name otherwise, and only with that kind", () => {
 		const PR = "https://github.com/acme/app/pull/42";
 		const raise = (...extra: string[]) => [
 			"escalation",
@@ -1146,8 +1146,9 @@ describe("devhub --tell task", () => {
 			kind: "suppress_event",
 			suppress: { event: "ci_failing", pr: PR },
 		});
+		// Any event of the task: the master judges whether muting it is right.
 		expect(
-			refusal(
+			told(
 				...raise(
 					"--kind",
 					"suppress_event",
@@ -1157,9 +1158,17 @@ describe("devhub --tell task", () => {
 					PR,
 				),
 			),
-		).toMatch(/--event "review_comments" cannot be muted: only ci_failing/u);
+		).toMatchObject({
+			suppress: { event: "review_comments", pr: PR },
+		});
+		expect(
+			told(...raise("--kind", "suppress_event", "--event", "no_progress")),
+		).toMatchObject({ suppress: { event: "no_progress" } });
+		expect(
+			refusal(...raise("--kind", "suppress_event", "--event", "ci_broken")),
+		).toMatch(/--event "ci_broken" is no event DevHub says/u);
 		expect(refusal(...raise("--kind", "suppress_event", "--pr", PR))).toMatch(
-			/needs --event ci_failing and --pr/u,
+			/--kind suppress_event needs --event/u,
 		);
 		expect(
 			refusal(

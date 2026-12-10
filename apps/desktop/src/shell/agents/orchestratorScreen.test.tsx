@@ -316,6 +316,463 @@ function mount(
 }
 
 describe("the Orchestrator board", () => {
+  it("shows a task's open bug reports in its graph popover, with the master's buttons — alone, never beside an escalation on its task", () => {
+    motion(true);
+    const report = {
+      blocking: true,
+      origin: "rule" as const,
+      markdown: "誰も解消できなかった",
+      at: NOW - 60_000,
+      retry: true as const,
+    };
+    mount({
+      ...BOARD,
+      answer: [
+        askingTask(1, {
+          bugReports: [
+            {
+              ...report,
+              id: 1,
+              title: "誰も解消できなかった: ci_failing",
+              event: "ci_failing",
+            },
+          ],
+        }),
+        taskWire({
+          id: 7,
+          state: "answer",
+          bugReports: [
+            {
+              ...report,
+              id: 2,
+              title: "誰も解消できなかった: no_progress",
+              event: "no_progress",
+            },
+          ],
+        }),
+      ],
+    });
+    toGraph();
+    for (const [task, id, title] of [
+      [1, 1, "ci_failing"],
+      [7, 2, "no_progress"],
+    ] as const) {
+      fireEvent.click(
+        document.querySelector<HTMLElement>(
+          `[data-task-id="${String(task)}"]`,
+        )!,
+      );
+      const popover = document.querySelector<HTMLElement>(
+        ".orchestrator-graph-popover",
+      )!;
+      const bug = popover.querySelector<HTMLElement>(
+        `.orchestrator-bug[data-bug-id="${String(id)}"]`,
+      );
+      expect(bug).toHaveTextContent(title);
+      // Its buttons are its composer's quick replies, at the popover's foot.
+      expect(
+        within(
+          popover.querySelector<HTMLElement>(".orchestrator-popover-foot")!,
+        ).getByRole("button", { name: "再試行" }),
+      ).toBeVisible();
+      // Task 1's wire carries an escalation too (never sent so): the
+      // report stands alone.
+      expect(
+        popover.querySelector('.orchestrator-report[data-kind="escalation"]'),
+      ).toBeNull();
+      fireEvent.keyDown(popover, { key: "Escape" });
+    }
+  });
+
+  it("gives a bug report no words of its own: the master's words go by the task's bar, which carries its special actions as quick replies — 「再試行」 where there is something to try — the popover and the task page alike", async () => {
+    motion(true);
+    const handleBugReport = vi.fn(() => Promise.resolve());
+    (window.devhub as { handleBugReport?: unknown }).handleBugReport =
+      handleBugReport;
+    const base = {
+      blocking: true,
+      markdown: "本文",
+      at: NOW - 60_000,
+    };
+    mount({
+      ...BOARD,
+      answer: [
+        taskWire({
+          id: 7,
+          title: "止まる",
+          state: "answer",
+          bugReports: [
+            {
+              ...base,
+              id: 2,
+              origin: "rule",
+              title: "誰も解消できなかった: no_progress",
+              event: "no_progress",
+              retry: true,
+            },
+            {
+              ...base,
+              id: 3,
+              origin: "agent",
+              title: "devhub が読めない",
+            },
+          ],
+        }),
+      ],
+    });
+    toGraph();
+    const options = (root: Element) =>
+      [
+        ...root.querySelectorAll<HTMLElement>(
+          ".orchestrator-composer > .orchestrator-options > .orchestrator-option",
+        ),
+      ].map((one) => one.textContent);
+    const bars = (root: Element) =>
+      [...root.querySelectorAll<HTMLElement>("textarea")].map((one) =>
+        one.getAttribute("aria-label"),
+      );
+    fireEvent.click(document.querySelector<HTMLElement>('[data-task-id="7"]')!);
+    const popover = document.querySelector<HTMLElement>(
+      ".orchestrator-graph-popover",
+    )!;
+    // The popover is about its first report, as it is about a task's first
+    // question: its actions are the foot's quick replies, its field the
+    // task's bar, the one place for the master's words.
+    expect(popover.querySelector(".orchestrator-card-id")).toHaveTextContent(
+      "%7 (bug 2)",
+    );
+    const foot = popover.querySelector(".orchestrator-popover-foot")!;
+    expect(options(foot)).toEqual([
+      "再試行",
+      "閉じる",
+      "既知: 通知しない",
+      "別タスクに移す",
+    ]);
+    expect(bars(popover)).toEqual(["%7 についての指示"]);
+    expect(popover).not.toHaveTextContent("リーダーへの言葉");
+    fireEvent.click(
+      within(foot as HTMLElement).getByRole("button", { name: "再試行" }),
+    );
+    expect(handleBugReport).toHaveBeenCalledWith(2, "retry");
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fireEvent.keyDown(popover, { key: "Escape" });
+    // The task page: each report with its composer under it, as each
+    // question is, its quick replies its own actions.
+    act(() => {
+      moveTo!(7);
+    });
+    const card = (id: number) =>
+      document.querySelector<HTMLElement>(
+        `.orchestrator-reading .orchestrator-bug[data-bug-id="${String(id)}"]`,
+      )!;
+    expect({ rule: options(card(2)), agent: options(card(3)) }).toEqual({
+      rule: ["再試行", "閉じる", "既知: 通知しない", "別タスクに移す"],
+      agent: ["閉じる", "別タスクに移す"],
+    });
+    expect([...bars(card(2)), ...bars(card(3))]).toEqual([
+      "%7 についての指示",
+      "%7 についての指示",
+    ]);
+    const page = document.querySelector<HTMLElement>(".orchestrator-reading")!;
+    expect(page).not.toHaveTextContent("リーダーへの言葉");
+    // Not said to be in progress while a report holds it.
+    expect(page).not.toHaveTextContent("このタスクは進行中です");
+  });
+
+  it("draws a bug report in an escalation's own format (one component, its kind an attribute), in the popover and on the task page, and closes it quietly by its special action; never beside an escalation on its task", async () => {
+    motion(true);
+    const handleBugReport = vi.fn(() => Promise.resolve());
+    (window.devhub as { handleBugReport?: unknown }).handleBugReport =
+      handleBugReport;
+    mount({
+      ...BOARD,
+      answer: [
+        askingTask(1, {
+          // Raised by DevHub: its line of where it came from, as a report's.
+          escalations: [
+            questionWire({ id: 1, taskId: 1, origin: "devhub", subject: "" }),
+          ],
+        }),
+        askingTask(41, {
+          // A wire carrying both (never sent so): what stands is the
+          // report alone (`whatStands`).
+          escalations: [questionWire({ id: 2, taskId: 41 })],
+          bugReports: [
+            {
+              id: 4,
+              blocking: true,
+              origin: "agent",
+              title: "devhub が読めない",
+              markdown: "読めない: **太字**",
+              at: NOW - 60_000,
+            },
+          ],
+        }),
+      ],
+    });
+    toGraph();
+    // The shape of a raised thing, as both kinds draw it: what sits where.
+    const shape = (one: Element) =>
+      [...one.querySelectorAll("*")]
+        .filter(
+          (each) =>
+            each.classList.contains("orchestrator-card-id") ||
+            each.classList.contains("orchestrator-popover-title") ||
+            each.classList.contains("orchestrator-popover-heading") ||
+            each.classList.contains("orchestrator-popover-ask") ||
+            each.classList.contains("orchestrator-popover-text") ||
+            each.classList.contains("orchestrator-entry-byline") ||
+            each.classList.contains("orchestrator-entry-time") ||
+            each.classList.contains("orchestrator-cause") ||
+            each.classList.contains("orchestrator-entry-body"),
+        )
+        .map((each) => each.className);
+    const reports = (root: HTMLElement) =>
+      [...root.querySelectorAll<HTMLElement>(".orchestrator-report")].map(
+        (one) => ({ kind: one.dataset["kind"], tag: one.tagName }),
+      );
+    // The escalation's shape, on task 1's popover.
+    fireEvent.click(document.querySelector<HTMLElement>('[data-task-id="1"]')!);
+    const asked = document.querySelector<HTMLElement>(
+      ".orchestrator-graph-popover",
+    )!;
+    expect(reports(asked)).toEqual([{ kind: "escalation", tag: "SECTION" }]);
+    const escalationShape = shape(
+      asked.querySelector('.orchestrator-report[data-kind="escalation"]')!,
+    );
+    // Another node's click moves the popover there.
+    fireEvent.click(
+      document.querySelector<HTMLElement>('[data-task-id="41"]')!,
+    );
+    const popover = document.querySelector<HTMLElement>(
+      ".orchestrator-graph-popover",
+    )!;
+    expect(reports(popover)).toEqual([{ kind: "bug", tag: "SECTION" }]);
+    const bug = popover.querySelector('.orchestrator-report[data-kind="bug"]')!;
+    expect(shape(bug)).toEqual(escalationShape);
+    // Its body is Markdown, drawn as an escalation's is.
+    expect(
+      bug.querySelector(".orchestrator-entry-body strong"),
+    ).toHaveTextContent("太字");
+    // What marks it: its own number and its label.
+    expect(bug.querySelector(".orchestrator-card-id")).toHaveTextContent(
+      "bug 4",
+    );
+    expect(bug).toHaveTextContent("不具合報告");
+    // 「閉じる」: one click, the report's special action, nothing typed.
+    fireEvent.click(
+      within(
+        popover.querySelector<HTMLElement>(".orchestrator-popover-foot")!,
+      ).getByRole("button", { name: "閉じる" }),
+    );
+    expect(handleBugReport).toHaveBeenCalledWith(4, "close");
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fireEvent.keyDown(popover, { key: "Escape" });
+    act(() => {
+      moveTo!(41);
+    });
+    const page = document.querySelector<HTMLElement>(".orchestrator-reading")!;
+    expect(reports(page)).toEqual([{ kind: "bug", tag: "ARTICLE" }]);
+    const bugPage = shape(
+      page.querySelector('.orchestrator-report[data-kind="bug"]')!,
+    );
+    act(() => {
+      moveTo!(1);
+    });
+    const other = document.querySelector<HTMLElement>(".orchestrator-reading")!;
+    expect(reports(other)).toEqual([{ kind: "escalation", tag: "ARTICLE" }]);
+    expect(
+      shape(
+        other.querySelector('.orchestrator-report[data-kind="escalation"]')!,
+      ),
+    ).toEqual(bugPage);
+  });
+
+  // statiolake/project-items#191: 「完了、直してほしいとかと同じスタイルで
+  // 来てくれる想定」. A bug report is laid out as an escalation is, wherever
+  // either is drawn: the popover's head names it beside the task, its facts
+  // say what it is, who raised it and when; its card holds no buttons; its
+  // buttons are the quick replies over the composer at the popover's foot,
+  // and on the task page the composer under its card — differing only in
+  // the words (kind label, number, which buttons).
+  it("lays a bug report out exactly as a 完了 or 直してほしい escalation: head, facts, card, quick replies over the composer — the popover and the task page alike", () => {
+    motion(true);
+    (window.devhub as { handleBugReport?: unknown }).handleBugReport = vi.fn(
+      () => Promise.resolve(),
+    );
+    const bug = (
+      id: number,
+      over: Partial<NonNullable<TaskWire["bugReports"]>[number]>,
+    ) => ({
+      id,
+      blocking: true,
+      origin: "agent" as const,
+      title: `不具合 ${String(id)}`,
+      markdown: "本文",
+      at: NOW - 60_000,
+      ...over,
+    });
+    mount({
+      ...BOARD,
+      answer: [
+        askingTask(11, {
+          escalations: [
+            questionWire({
+              id: 11,
+              taskId: 11,
+              kind: "done",
+              origin: "leader",
+              title: "完了の報告",
+              recommendation: undefined,
+              question: {
+                markdown: "終わりました",
+                at: NOW - 60_000,
+                options: ["完了", "直してほしい"],
+              },
+            }),
+          ],
+        }),
+        askingTask(12, {
+          escalations: [
+            questionWire({
+              id: 12,
+              taskId: 12,
+              kind: "proceed",
+              origin: "leader",
+              title: "マージしてよいか",
+              recommendation: undefined,
+              question: {
+                markdown: "マージします",
+                at: NOW - 60_000,
+                options: ["すすめてよい", "直してほしい"],
+              },
+            }),
+          ],
+        }),
+        taskWire({ id: 13, state: "answer", bugReports: [bug(3, {})] }),
+        taskWire({
+          id: 14,
+          state: "answer",
+          bugReports: [
+            bug(4, { origin: "rule", event: "ci_failing", retry: true }),
+          ],
+        }),
+        taskWire({
+          id: 15,
+          state: "answer",
+          bugReports: [bug(5, { blocking: false, about: 3 })],
+        }),
+      ],
+    });
+    toGraph();
+    // What sits where, with the words left out: each region in order, the
+    // head's number as its pattern, the facts' first term as what it is.
+    const skeleton = (root: Element) => {
+      const head = root.querySelector(
+        ".orchestrator-popover-head .orchestrator-card-id",
+      );
+      const card = root.querySelector(".orchestrator-report")!;
+      const composer = root.querySelector(".orchestrator-composer")!;
+      return {
+        head: head?.textContent
+          ?.replace(/!\d+/u, "<ref>")
+          .replace(/bug \d+/u, "<ref>")
+          .replace(/\d+/gu, "N"),
+        facts: [...root.querySelectorAll(".orchestrator-popover-facts dt")]
+          .slice(0, 2)
+          .map((one, index) =>
+            index === 0
+              ? ["エスカレーション", "不具合報告"].includes(
+                  one.textContent ?? "",
+                )
+              : one.textContent,
+          ),
+        card: card.tagName,
+        // No button of its own but its composer's: its actions are its
+        // quick replies.
+        cardButtons: [...card.querySelectorAll("button")].filter(
+          (one) =>
+            one.closest(".orchestrator-composer") === null &&
+            one.closest(".orchestrator-entry-body") === null,
+        ).length,
+        composerPlace: composer.parentElement!.className,
+        // Each quick reply's look (as a set: which buttons, and how many,
+        // are the words that differ).
+        replies: [
+          ...new Set(
+            [
+              ...composer.querySelectorAll(
+                ":scope > .orchestrator-options > button",
+              ),
+            ].map((one) => one.className),
+          ),
+        ],
+        placeholder: /^上から選ぶか、/u.test(
+          composer.querySelector("textarea")!.getAttribute("placeholder") ?? "",
+        ),
+      };
+    };
+    const popover = (task: number) => {
+      fireEvent.click(
+        document.querySelector<HTMLElement>(
+          `[data-task-id="${String(task)}"]`,
+        )!,
+      );
+      const shown = document.querySelector<HTMLElement>(
+        ".orchestrator-graph-popover",
+      )!;
+      const drawn = skeleton(shown);
+      fireEvent.keyDown(shown, { key: "Escape" });
+      return drawn;
+    };
+    const done = popover(11);
+    expect(done.replies).toEqual(["orchestrator-option"]);
+    expect(done.head).toBe("%N (<ref>)");
+    for (const task of [12, 13, 14, 15]) {
+      const drawn = popover(task);
+      expect(drawn).toEqual(done);
+    }
+    // The task page: the card, and the composer under it, alike.
+    const page = (task: number) => {
+      act(() => {
+        moveTo!(task);
+      });
+      const reading = document.querySelector(".orchestrator-reading")!;
+      const card = reading.querySelector(".orchestrator-report")!;
+      const composer = card.querySelector(":scope > .orchestrator-composer");
+      return {
+        card: card.tagName,
+        composer: composer === null,
+        replies: [
+          ...new Set(
+            [
+              ...(composer?.querySelectorAll(
+                ":scope > .orchestrator-options > button",
+              ) ?? []),
+            ].map((one) => one.className),
+          ),
+        ],
+        cardButtons: [...card.querySelectorAll("button")].filter(
+          (one) =>
+            one.closest(".orchestrator-composer") === null &&
+            one.closest(".orchestrator-entry-body") === null,
+        ).length,
+      };
+    };
+    const donePage = page(11);
+    expect(donePage).toEqual({
+      card: "ARTICLE",
+      composer: false,
+      replies: ["orchestrator-option"],
+      cardButtons: 0,
+    });
+    for (const task of [12, 13, 14, 15]) expect(page(task)).toEqual(donePage);
+  });
+
   it("jumps to an escalation's agent as a deliberate move, for Back and Forward", () => {
     motion(true);
     const dispatch = mount();
@@ -604,9 +1061,9 @@ describe("DevHub's escalation on its tracking task, answered", () => {
       id: 40,
       taskId: 40,
       origin: "devhub",
-      kind: "devhub_bug",
+      kind: "observed",
       title: "タスクがリンクする 1 枚のカードを GitHub から読めていない",
-      question: { markdown: "- 理由: 上限", at: NOW, options: ["リトライ"] },
+      question: { markdown: "- 理由: 上限", at: NOW },
     });
     motion(false);
     mount({
@@ -3938,7 +4395,7 @@ describe("the グラフ tab", () => {
           escalations: asking.escalations.map((one) => ({
             ...one,
             origin: "devhub" as const,
-            kind: "devhub_bug" as const,
+            kind: "observed" as const,
             subject: "devhub_bug card_read acme/app#5 not-found",
           })),
         },
@@ -4111,6 +4568,26 @@ describe("the グラフ tab", () => {
       "shot.png",
       { type: "image/png" },
     );
+
+  // project-items#180: the composer names whom the words go to, as main says.
+  it.each([
+    ["member", "%3 のメンバーに指示"],
+    ["leader", "%3 のリーダーに指示"],
+  ] as const)(
+    "names the instruction's recipient as main decides it: %s",
+    (to, placeholder) => {
+      mount({
+        ...PLAN,
+        waiting: PLAN.waiting.map((one) => ({ ...one, instructTo: to })),
+      });
+      toGraph();
+      fireEvent.click(screen.getByRole("button", { name: /%3 リリース/u }));
+      const popover = screen.getByRole("dialog", { name: /%3 リリース/u });
+      expect(
+        within(popover).getByRole("textbox", { name: "%3 についての指示" }),
+      ).toHaveAttribute("placeholder", placeholder);
+    },
+  );
 
   it("ends a task's popover with the instruction's composer: words and pictures, sent with ⌘Return, no Instruct button", async () => {
     mount(PLAN);

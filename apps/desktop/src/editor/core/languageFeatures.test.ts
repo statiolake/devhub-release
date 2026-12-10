@@ -82,7 +82,8 @@ describe("'filetype' bound to the page (OptionStore.bind)", () => {
     options.bind("filetype", {
       get: () => language,
       set: (_, value) => {
-        if (value === "nope") return "E474: 無効な引数です: filetype=nope";
+        if (value === "nope")
+          return "E474: 引数が正しくありません: filetype=nope";
         language = String(value);
         return undefined;
       },

@@ -36,7 +36,6 @@ import type {
   TaskWire,
 } from "../../ipc/contract";
 import { SENDABLE_IMAGE_TYPES, type ImageRef } from "../../model/conversation";
-import { RETRY_OPTION } from "../../model/devhubEscalation";
 import { escalationQuickReplies, YES_REPLY } from "../../model/escalations";
 import type { VoiceApi } from "../../ipc/voice";
 import { Attachments, readImages } from "../conversation/Composer";
@@ -53,6 +52,7 @@ import { SEND_KEY, useMessageKeys } from "../conversation/messageKeys";
 import { useAgentsPart } from "./AgentsContext";
 import { devhub } from "./client";
 import { memory } from "./orchestratorMemory";
+import type { SpecialAction } from "./OrchestratorReport";
 import { ThreadActions } from "./orchestratorRichText";
 
 /** A failure in the words main gave it, never the wire it crossed IPC in. */
@@ -293,8 +293,7 @@ function yesLabel(text: string): string {
 /**
  * Why `option`, pressed for `escalation`, takes no pictures (main refuses
  * them: nothing reads them there); undefined: it takes them. 「完了」 on a
- * task's `done` question only closes it; a DevHub rule's 「リトライ」 is
- * carried out by DevHub alone.
+ * task's `done` question only closes it.
  */
 function optionRefusesPictures(
   escalation: EscalationWire,
@@ -304,8 +303,6 @@ function optionRefusesPictures(
     option === YES_REPLY ? escalation.recommendation?.option : option;
   if (escalation.kind === "done" && chosen === "完了")
     return "「完了」はタスクを閉じるだけで、画像はだれにも読まれません: 画像を外すか、「直してほしい」か言葉で答えてください。";
-  if (escalation.origin === "devhub" && chosen === RETRY_OPTION)
-    return "「リトライ」は DevHub が規則どおりに実行するだけで、画像は読まれません: 画像を外すか、言葉で答えてください。";
   return undefined;
 }
 
@@ -482,13 +479,30 @@ export function AnswerComposer({
 }
 
 /**
- * The person's instruction about a task, in their words and pictures: the
- * task's `instruction`, sent by the loop to its member — a decision of
- * theirs with no question asked, logged as one (`docs/orchestrator.md`,
- * "The person's words"). Words, pictures, or both.
+ * The person's instruction about a task, in their words and pictures: to
+ * whoever main says receives it (`TaskWire.instructTo`) — the task's
+ * `instruction`, sent by the loop to its member, or with no member the
+ * leader at once — a decision of theirs with no question asked, logged as
+ * one (`docs/orchestrator.md`, "The person's words"). Words, pictures, or
+ * both. The placeholder names that recipient, as it is.
  */
-export function InstructComposer({ task }: { readonly task: TaskWire }) {
+export function InstructComposer({
+  task,
+  actions = [],
+}: {
+  readonly task: TaskWire;
+  /**
+   * A bug report's special actions (`bugActions`): its quick replies, in
+   * the row an escalation's options are in, each run in main by rule; the
+   * field is still the task's bar (statiolake/project-items#191).
+   */
+  readonly actions?: readonly SpecialAction[];
+}) {
   const reportFailure = useAgentsPart("reportFailure");
+  // While one special action runs none can be pressed; one that failed
+  // says why, where it was pressed.
+  const [acting, setActing] = useState(false);
+  const [actionFailed, setActionFailed] = useState<string | undefined>();
   const [text, setTextState] = useState(
     () => memory.instructions.get(task.id) ?? "",
   );
@@ -554,6 +568,38 @@ export function InstructComposer({ task }: { readonly task: TaskWire }) {
         pressFocusesField(event, input.current);
       }}
     >
+      {actions.length === 0 ? null : (
+        <div className="orchestrator-options" aria-label="クイック返信">
+          {actions.map((one) => (
+            <button
+              key={one.label}
+              type="button"
+              className="orchestrator-option"
+              disabled={acting}
+              onClick={() => {
+                setActing(true);
+                setActionFailed(undefined);
+                void one.run().then(
+                  () => {
+                    setActing(false);
+                  },
+                  (error: unknown) => {
+                    setActing(false);
+                    setActionFailed(message(error));
+                  },
+                );
+              }}
+            >
+              {one.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {actionFailed === undefined ? null : (
+        <p className="orchestrator-composer-error" role="alert">
+          できませんでした: {actionFailed}
+        </p>
+      )}
       {failed === undefined ? null : (
         <p className="orchestrator-composer-error" role="alert">
           指示を送信できませんでした: {failed}
@@ -572,7 +618,7 @@ export function InstructComposer({ task }: { readonly task: TaskWire }) {
           setText(value);
         }}
         label={`${id} についての指示`}
-        placeholder={`${id} のメンバーに指示`}
+        placeholder={`${actions.length > 0 ? "上から選ぶか、" : ""}${id} の${task.instructTo === "leader" ? "リーダー" : "メンバー"}に指示`}
         pictures={pictures}
         sendLabel={`${id} についての指示を送信`}
         canSend={canSend}
@@ -590,10 +636,13 @@ export function InstructComposer({ task }: { readonly task: TaskWire }) {
 export function PopoverFoot({
   task,
   question,
+  actions,
   onAnswered,
 }: {
   readonly task: TaskWire;
   readonly question: EscalationWire | undefined;
+  /** The bug report the popover is about: its special actions, as quick replies. */
+  readonly actions?: readonly SpecialAction[];
   readonly onAnswered: (taskId: number) => void;
 }) {
   if (question !== undefined)
@@ -609,7 +658,10 @@ export function PopoverFoot({
   if (task.done !== undefined) return null;
   return (
     <Foot>
-      <InstructComposer task={task} />
+      <InstructComposer
+        task={task}
+        {...(actions === undefined ? {} : { actions })}
+      />
     </Foot>
   );
 }

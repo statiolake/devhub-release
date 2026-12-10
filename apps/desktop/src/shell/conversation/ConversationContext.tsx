@@ -26,6 +26,7 @@ import type {
 } from "../../ipc/contract";
 import type { EmbedFileWire, FileRange } from "../../ipc/conversation";
 import type { VoiceApi } from "../../ipc/voice";
+import type { OpenFileIn } from "./linkMenu";
 import type {
   EntryId,
   ImageRef,
@@ -159,6 +160,12 @@ export interface ConversationActions {
     path: string,
     range: FileRange | undefined,
   ) => Promise<void>;
+  /**
+   * Open an HTML file it links in DevHub's built-in browser or the system
+   * browser (`model/fileOpeners.ts`): given only where the conversation's
+   * files are on this Mac, so a file link offers the browsers only there.
+   */
+  readonly openFileIn?: OpenFileIn;
   readonly reportFailure: (error: unknown) => void;
   /**
    * Dictation (`dictation.ts`): the microphone permission and the bundled

@@ -226,7 +226,7 @@ type Issue implements Node & UniformResourceLocatable {
   blockedBy(first: Int): IssueConn
   timelineItems(itemTypes: [IssueTimelineItemsItemType], last: Int): TimelineConn
   projectItems(first: Int, includeArchived: Boolean): ProjectV2ItemConn }
-type ReviewThread { isResolved: Boolean comments(first: Int): CommentConn }
+type ReviewThread { isResolved: Boolean comments(first: Int, last: Int): CommentConn }
 type ReviewThreadConn { pageInfo: PageInfo nodes: [ReviewThread] }
 type StatusCheckRollup { state: String }
 type Commit { oid: String statusCheckRollup: StatusCheckRollup }

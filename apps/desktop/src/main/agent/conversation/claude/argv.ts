@@ -15,6 +15,7 @@
  */
 
 import type { AgentSessionCommand } from "../../../terminal/ports.js";
+import { CLAUDE_BARE_FLAGS } from "../bare.js";
 import { GUI_AGENT_INSTRUCTIONS } from "../linkInstructions.js";
 
 export const CLAUDE_STRUCTURED_FLAGS: readonly string[] = [
@@ -33,7 +34,19 @@ export const CLAUDE_STRUCTURED_FLAGS: readonly string[] = [
 
 export function claudeStructuredCommand(
 	cli: AgentSessionCommand,
+	/**
+	 * A bare profile's session (`../bare.ts`): no tools, no settings, no
+	 * MCP, no skills, `BARE_INSTRUCTIONS` as its whole system prompt — and
+	 * none of DevHub's instructions. An `--append-system-prompt` the profile
+	 * passes is the person's own and is kept.
+	 */
+	bare = false,
 ): AgentSessionCommand {
+	if (bare)
+		return {
+			...cli,
+			args: [...cli.args, ...CLAUDE_BARE_FLAGS, ...CLAUDE_STRUCTURED_FLAGS],
+		};
 	const { args, appended } = withoutAppendedPrompt(cli.args);
 	return {
 		...cli,

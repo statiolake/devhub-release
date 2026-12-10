@@ -55,7 +55,7 @@ function landing(
     return { pos: match.start, type: "exclusive" };
   }
   const parsed = parseOffset(offset);
-  if (parsed === undefined) return `E474: 無効な引数です: ${offset}`;
+  if (parsed === undefined) return `E474: 引数が正しくありません: ${offset}`;
   if (parsed.kind === "line") {
     const last = ctx.buffer.getLineCount();
     const line = Math.min(Math.max(match.start.lineNumber + parsed.n, 1), last);
@@ -97,12 +97,12 @@ function searchFrom(
   for (let i = 0; i < count; i++) {
     let found = findMatch(ctx.buffer, pattern, matchCase, at, backwards, wrap);
     if (found === undefined) {
-      if (wrap) ctx.error(`E486: パターンは見つかりませんでした: ${pattern}`);
+      if (wrap) ctx.error(`E486: 見つかりません: ${pattern}`);
       else
         ctx.message(
           backwards
-            ? `E384: 上まで検索しましたが該当箇所はありません: ${pattern}`
-            : `E385: 下まで検索しましたが該当箇所はありません: ${pattern}`,
+            ? `E384: 先頭まで検索しましたが見つかりません: ${pattern}`
+            : `E385: 末尾まで検索しましたが見つかりません: ${pattern}`,
         );
       return undefined;
     }
@@ -171,12 +171,14 @@ function defineSearch(id: string, key: "/" | "?") {
       const pattern = typed.pattern === "" ? previous?.pattern : typed.pattern;
       ctx.set(searchHistory, pushHistory(ctx.get(searchHistory), text));
       if (pattern === undefined) {
-        ctx.error("E35: 以前に正規表現がありません");
+        ctx.error("E35: 以前の検索パターンがありません");
         return undefined;
       }
       const invalid = regexError(pattern);
       if (invalid !== undefined) {
-        ctx.error(`E383: 無効な検索文字列です: ${pattern} (${invalid})`);
+        ctx.error(
+          `E383: 検索パターンが正しくありません: ${pattern} (${invalid})`,
+        );
         return undefined;
       }
       // a line with nothing on it repeats the last offset too, `//` does not
@@ -201,14 +203,16 @@ function defineRepeat(id: string, key: "n" | "N", reverse: boolean) {
     run(ctx, cursor, count): MotionResult | undefined {
       const last = ctx.get(lastSearch);
       if (last === undefined) {
-        ctx.error("E35: 以前に正規表現がありません");
+        ctx.error("E35: 以前の検索パターンがありません");
         return undefined;
       }
       // `n` after `:noh` draws the matches again (Vim's no_hlsearch).
       ctx.set(switchedOff, undefined);
       const invalid = regexError(last.pattern);
       if (invalid !== undefined) {
-        ctx.error(`E383: 無効な検索文字列です: ${last.pattern} (${invalid})`);
+        ctx.error(
+          `E383: 検索パターンが正しくありません: ${last.pattern} (${invalid})`,
+        );
         return undefined;
       }
       return searchFrom(

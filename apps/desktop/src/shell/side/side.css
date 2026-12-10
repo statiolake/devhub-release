@@ -846,3 +846,218 @@ body {
   --devhub-page-danger: var(--danger);
   --devhub-page-warning: var(--waiting);
 }
+
+/* ------------------------------------------------------------ the group */
+
+/* The グループ tab (`GroupPage.tsx`): drawn here whole, under the strip. */
+.group {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  background: var(--surface);
+  color: var(--primary);
+  font-size: 13px;
+}
+
+.side-tab-dot[data-state="unread"] {
+  background: var(--accent);
+}
+
+.side-tab-dot[data-state="answering"] {
+  background: var(--waiting);
+}
+
+.group-members {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border-bottom: 1px solid var(--wash-strong);
+}
+
+.group-member {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 1px 2px 1px 6px;
+  border-radius: var(--radius-control);
+  background: var(--wash);
+}
+
+.group-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--secondary);
+}
+
+.group-dot[data-status="working"],
+.group-dot[data-status="background"] {
+  background: var(--accent);
+}
+
+.group-dot[data-status="waiting"] {
+  background: var(--waiting);
+}
+
+.group-dot[data-status="error"] {
+  background: var(--danger);
+}
+
+.group-member-remove {
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--secondary);
+  font: inherit;
+}
+
+.group-member-remove:hover {
+  background: var(--wash-strong);
+  color: var(--primary);
+}
+
+.group-rename,
+.group-join {
+  max-width: 100%;
+  font: inherit;
+}
+
+.group-log {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--space-2);
+}
+
+.group-empty {
+  margin: 0;
+  color: var(--secondary);
+}
+
+.group-entry {
+  margin-bottom: var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.group-entry[data-kind="note"] {
+  color: var(--secondary);
+  font-size: 12px;
+}
+
+.group-entry-head {
+  color: var(--secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.group-entry-text {
+  white-space: pre-wrap;
+}
+
+.group-entry-markdown p {
+  margin: var(--space-1) 0;
+}
+
+.group-entry-markdown pre {
+  overflow-x: auto;
+  font-family: var(--font-mono);
+}
+
+.group-speaker {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+}
+
+.group-speaker:hover {
+  text-decoration: underline;
+}
+
+.group-none {
+  color: var(--secondary);
+}
+
+.group-link {
+  text-decoration: underline;
+}
+
+.group-floor,
+.group-held {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-top: 1px solid var(--wash-strong);
+  color: var(--secondary);
+  font-size: 12px;
+}
+
+.group-held {
+  color: var(--waiting);
+}
+
+.group-input {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border-top: 1px solid var(--wash-strong);
+}
+
+.group-text {
+  box-sizing: border-box;
+  width: 100%;
+  resize: vertical;
+  font: inherit;
+}
+
+.group-input-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 12px;
+}
+
+.group-to {
+  min-width: 0;
+  flex: 1;
+  color: var(--secondary);
+}
+
+.group-budget input {
+  width: 3.5em;
+  margin: 0 var(--space-1);
+  font: inherit;
+}
+
+.group-offers {
+  position: absolute;
+  bottom: 100%;
+  left: var(--space-2);
+  margin: 0;
+  padding: var(--space-1) 0;
+  border-radius: var(--radius-control);
+  background: var(--raised);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 20%);
+  list-style: none;
+}
+
+.group-offers li {
+  padding: 2px var(--space-2);
+}
+
+.group-offers li[aria-selected="true"] {
+  background: var(--wash-strong);
+}

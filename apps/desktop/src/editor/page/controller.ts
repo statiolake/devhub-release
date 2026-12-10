@@ -88,6 +88,7 @@ import type { CmdlineEnv, CmdlineKind } from "../core/cmdline";
 import {
   endIncsearch,
   followScroll,
+  searchCount,
   showIncsearch,
   type HighlightHost,
 } from "../core/actions/highlight";
@@ -138,11 +139,13 @@ import type { InputTarget } from "../monaco/input";
 import { monaco } from "../monaco/load";
 import { THEME_NAME } from "../monaco/theme";
 import { listenMouse } from "../monaco/mouse";
+import { editMenu } from "./editMenu";
 import { editorOptions, sizeClass, windowOptions } from "../monaco/options";
 import { MonacoView } from "../monaco/view";
 import {
   addBuffer,
   appendList,
+  deleteBuffers,
   listBuffers,
   setModified,
   noteCursors,
@@ -162,6 +165,7 @@ import {
   cursorsFor,
   tabWindows,
   type BufferEntry,
+  andThen,
   ok,
   type BufferNumber,
   type Effect,
@@ -173,12 +177,25 @@ import {
 } from "../session/model";
 import { parseSession, serializeSession } from "../session/persist";
 import { quitAll } from "../session/quit";
-import { goToTab, tabClose } from "../session/tabs";
-import { closeWindow, goToWindow } from "../session/windows";
+import {
+  goToTab,
+  tabClose,
+  tabMoveFrom,
+  tabNew,
+  unsavedIn,
+} from "../session/tabs";
+import {
+  closeWindow,
+  dragBorder,
+  equalizeWindows,
+  goToWindow,
+} from "../session/windows";
+import type { Border } from "../session/layout";
 import type {
   EditorFileChangeWire,
   EditorFileReadWire,
   EditorListingWire,
+  EditorNoticeWire,
   EditorPathDoneWire,
   EditorFileWriteWire,
   FileRef,
@@ -190,23 +207,32 @@ import type {
   EditorViewWire,
   EditorThemeWire,
   OpenTerminalOutcomeWire,
+  ContextMenuRequestWire,
 } from "../../ipc/contract";
 import {
-  conflictMessage,
+  CHANGED_DETAIL,
+  changedSummary,
+  CONFLICT_DETAIL,
+  conflictKey,
+  conflictSummary,
   externalChange,
   fileKey,
   fileOfKey,
-  goneMessage,
+  GONE_DETAIL,
+  goneKey,
+  goneSummary,
   loadingFile,
-  refusedMessage,
+  readFailedSummary,
+  readKey,
+  refusedSummary,
   reloadedMessage,
   Told,
   unwritable,
-  writeFailedMessage,
+  writeFailedSummary,
+  writeKey,
   writtenMessage,
   writtenText,
   bufferText,
-  E949,
   type FileState,
 } from "./files";
 import {
@@ -225,6 +251,9 @@ import {
 } from "./hotExit";
 import { COMMAND_LINE_INPUT } from "./CommandLine";
 import { MessageCenter } from "./messages";
+import { EditorNotices, errorNotice, type EditorNotice } from "./notices";
+import { feedbackOf, unsavedAnswers, type Origin } from "./feedback";
+import { ServerFailures } from "./serverFailures";
 import {
   asFileText,
   PageHosts,
@@ -266,8 +295,19 @@ import type { JsonValue, RpcPeer } from "../../ipc/extensionHost";
 /** What the controller needs of the bridge. */
 export interface EditorPagePorts {
   saveSession(session: string): void;
+  /**
+   * An error or a warning, to DevHub's notices (`notices.ts`): the
+   * Editor's own (`E…` on what the person typed, a file that changed on
+   * disk, a write that failed), a language server's or an extension's.
+   * Only what is not an error stays in the status bar (`say`).
+   */
+  report(notice: EditorNoticeWire): void;
+  /** The fact `key` no longer holds. */
+  resolve(key: string): void;
   readClipboard(): Promise<string>;
   writeClipboard(text: string): Promise<void>;
+  /** A right-click's menu (`editMenu.ts`), native: the id chosen, if any. */
+  showMenu(request: ContextMenuRequestWire): Promise<string | undefined>;
   /** `:!` and its kin, on the Workspace's machine (main's `editorHost/shell.ts`). */
   runShell(
     id: number,
@@ -389,16 +429,30 @@ export interface Chrome {
   readonly tabs: readonly TabLineItem[];
   /** The command line the current engine waits for, by its first character. */
   readonly awaited: ":" | "/" | "?" | undefined;
-  /** What that command line starts with (`'<,'>`). */
+  /** What that command line starts with (`'<,'>`, or the line that failed, opened again). */
   readonly lineStart: string;
-  /** The one-line message shown (`messages.ts`). */
-  readonly message: Message | undefined;
+  /**
+   * Under the command line's field (`docs/editor.md` "Feedback"): why the
+   * line typed failed, or what a search line finds (`3/17`, `0/0`).
+   * `error`: drawn as a validation message.
+   */
+  readonly lineNote: LineNote | undefined;
+  /** Which command line this is: a new one (one opened again too) is a new input. */
+  readonly lineSerial: number;
+  /** The one-line message shown (`messages.ts`): never an error. */
+  readonly message: string | undefined;
   /** The panel's message (a listing, an output), while it is open. */
   readonly pager: Message | undefined;
   /** What the current engine asks (`:s///c`), shown as a notification while it waits. */
   readonly question: Question | undefined;
   /** The float, while one is open (`openFloat`). */
   readonly float: FloatShown | undefined;
+}
+
+/** What a command line's field says under it (`Chrome.lineNote`). */
+export interface LineNote {
+  readonly text: string;
+  readonly error: boolean;
 }
 
 /** What opens a float (`EditorController.openFloat`). */
@@ -532,7 +586,27 @@ export class EditorController {
   commits = 0;
   private inside = 0;
   composing = false;
-  /** The message row and the pager. */
+  /** The errors and warnings, as DevHub's notices. */
+  readonly notices = new EditorNotices({
+    report: (notice) => {
+      this.ports.report(notice);
+    },
+    resolve: (key) => {
+      this.ports.resolve(key);
+    },
+  });
+  /** What the command running came from: its error is said there (`feedback.ts`). */
+  private origin: Origin = "keys";
+  /** The command line running, as typed. */
+  private originLine = "";
+  /** A command line that failed: opened again with it, and why (`handleLine`). */
+  private failedLine:
+    | { readonly text: string; readonly why: string }
+    | undefined;
+  private lineNote: LineNote | undefined;
+  private lineText: string | undefined;
+  private lineSerial = 0;
+  /** The status bar's message and the panel. */
   readonly messages = new MessageCenter();
   /** The page's ends of the extension hosts, and the documents sent to them. */
   readonly hosts: PageHosts;
@@ -556,7 +630,11 @@ export class EditorController {
   readonly extensionEditor: ExtensionEditor;
   /** Extensions' `language:<id>`: each language the Editor has a file buffer of, to the broker. */
   private readonly languageActivation = new LanguageActivation((text) => {
-    this.say(text, true);
+    this.report({ summary: text });
+  });
+  /** A language server's failing request, said once while it fails. */
+  private readonly serverFailures = new ServerFailures((text) => {
+    this.report({ summary: text });
   });
   private readonly hostSources = new WeakMap<
     monaco.editor.ITextModel,
@@ -605,16 +683,14 @@ export class EditorController {
           if (m.model === model) return m.services.language?.features;
         return undefined;
       },
-      say: (text) => {
-        this.say(text, true);
-      },
+      failures: this.serverFailures,
     });
     this.hosts = new PageHosts({
       reconnect: () => {
         this.ports.reconnectHosts();
       },
       anomaly: (text) => {
-        this.say(text, true);
+        this.report({ summary: text });
       },
       changed: () => {
         this.semantic.refresh();
@@ -656,9 +732,7 @@ export class EditorController {
           if (m.model === model) return m.services.language?.features;
         return undefined;
       },
-      say: (text) => {
-        this.say(text, true);
-      },
+      failures: this.serverFailures,
     });
     // The one inline completions provider: the servers of the buffer
     // a window shows in that model, their items' events back to them.
@@ -683,9 +757,7 @@ export class EditorController {
           item: item.source as JsonValue,
         });
       },
-      say: (text) => {
-        this.say(text, true);
-      },
+      failures: this.serverFailures,
     });
     // The page gaining or losing the focus (another pane, the window): the
     // current window's caret is filled or hollow (`syncActive`).
@@ -783,13 +855,12 @@ export class EditorController {
       ...kept.step.effects,
     ]);
     // `[editor.options]`: what the options refuse is said, the rest applies.
-    const refused = this.shared.options
-      .startup(start.options)
-      .map((text) => `[editor.options] ${text}`);
-    if (refused.length === 1) {
-      this.messages.shown = { text: refused[0], error: true };
-    } else if (refused.length > 1) {
-      this.messages.pager = { text: refused.join("\n"), error: true };
+    const refused = this.shared.options.startup(start.options);
+    if (refused.length > 0) {
+      this.report({
+        summary: "設定の [editor.options] の一部を適用できませんでした",
+        detail: refused.join("\n"),
+      });
     }
     this.store = new SessionStore(
       initial,
@@ -838,13 +909,6 @@ export class EditorController {
         }
         if (this.giveBackFocus()) return;
         if (this.holding(() => this.target.handleKey(key))) return;
-        // An error's notification goes with the next key, as VS Code's
-        // toasts go with Esc: it lies over the text.
-        if (this.messages.shown?.error === true) {
-          this.messages.shown = undefined;
-          this.chromeNow = undefined;
-        }
-        if (this.messages.clearEcho()) this.chromeNow = undefined;
         const m = current();
         this.run(m, () => {
           m.engine.handleKey(key);
@@ -925,12 +989,139 @@ export class EditorController {
     if (kind === "/" || kind === "?") endIncsearch(this.highlightHost(m));
     if (kind === ":") endSubstitutePreview(this.highlightHost(m));
     this.lineScroll = undefined;
-    if (kind !== undefined && line !== "") {
-      this.messages.expectEcho(`${kind}${line}`);
+    this.lineSerial += 1;
+    this.lineNote = undefined;
+    this.lineText = undefined;
+    this.failedLine = undefined;
+    this.origin = kind ?? "keys";
+    this.originLine = line;
+    // What the status bar said before is old news once a line runs: it says
+    // what the line says, or nothing (the line is not echoed).
+    this.messages.shown = undefined;
+    try {
+      this.run(m, () => {
+        m.engine.handleLine(line);
+      });
+    } finally {
+      this.origin = "keys";
     }
+    const failed = this.failedLine;
+    this.failedLine = undefined;
+    if (failed !== undefined && kind !== undefined)
+      this.reopenLine(kind, failed);
+  }
+
+  /**
+   * A command line that failed opens again holding what was typed, and why
+   * under it, as a quick input keeps its text with a validation message
+   * (`docs/editor.md` "Feedback"). Only from normal mode: a line that left
+   * the window in another mode is not typed again.
+   */
+  private reopenLine(
+    kind: CmdlineKind,
+    failed: { readonly text: string; readonly why: string },
+  ): void {
+    const m = this.mounted.get(currentWindowId(this.store.state));
+    if (m === undefined || m.engine.mode !== "normal") return;
     this.run(m, () => {
-      m.engine.handleLine(line);
+      m.engine.handleKey(kind);
     });
+    if (m.engine.awaitedLine !== kind) return;
+    this.lineSerial += 1;
+    this.lineText = failed.text;
+    this.lineNote = { text: failed.why, error: true };
+    this.changed();
+  }
+
+  /** The command line's text was edited: a failure said under it is about another text now. */
+  lineEdited(): void {
+    if (
+      this.lineNote?.error !== true ||
+      this.current().engine.awaitedLine !== ":"
+    )
+      return;
+    this.lineNote = undefined;
+    this.redraw();
+  }
+
+  /**
+   * An error a command said, where it belongs (`feedback.ts`): nothing, the
+   * command line, the cursor, or a notice whose buttons answer an unsaved
+   * close.
+   */
+  private sayError(text: string, m: Mounted): void {
+    const said = feedbackOf(text, this.origin);
+    switch (said.kind) {
+      case "none":
+        return;
+      case "line":
+        this.failedLine = { text: this.originLine, why: said.text };
+        return;
+      case "cursor":
+        this.sayAtCursor(m, said.text);
+        return;
+      case "unsaved": {
+        const typed = this.origin === ":" ? this.originLine : "q";
+        const answers = unsavedAnswers(typed);
+        const verb = /^\s*e(d(it?)?)?\b/u.test(typed) ? "開き直す" : "閉じる";
+        this.askUnsaved({
+          names: this.nameOf(m.buffer),
+          detail: said.text,
+          verb,
+          save: () => {
+            this.runLine(answers.save);
+          },
+          discard: () => {
+            this.runLine(answers.discard);
+          },
+        });
+        return;
+      }
+    }
+  }
+
+  /**
+   * The unsaved-changes question (`feedback.ts`, class 4), the one prompt
+   * for every close that would lose changes, by the keys or by the pointer:
+   * a notice that stays, its buttons 保存して{verb} / 破棄して{verb}.
+   */
+  private askUnsaved(question: {
+    readonly key?: string;
+    readonly names: string;
+    readonly detail: string;
+    readonly verb: string;
+    readonly save: () => void;
+    readonly discard: () => void;
+  }): void {
+    this.report({
+      ...(question.key === undefined ? {} : { key: question.key }),
+      summary: `${question.names} に保存していない変更があります`,
+      detail: question.detail,
+      actions: [
+        { label: `保存して${question.verb}`, run: question.save },
+        { label: `破棄して${question.verb}`, run: question.discard },
+      ],
+    });
+  }
+
+  /** What a key could not do, said at the cursor, as VS Code says "No definition found". */
+  private sayAtCursor(m: Mounted, text: string): void {
+    if (currentWindowId(this.store.state) !== m.window) return;
+    const set = m.engine.cursors;
+    const at = set.cursors[set.primary].head;
+    if (m.editor.getScrolledVisiblePosition(at) === null) return;
+    this.openFloat({
+      at,
+      parts: [{ kind: "markdown", text: escapeMarkdown(text) }],
+    });
+  }
+
+  /** An ex command line, as if typed after `:` (a notice's answer). */
+  runLine(line: string): void {
+    if (this.current().engine.mode !== "normal") this.target.handleKey("<Esc>");
+    this.target.handleKey(":");
+    if (this.current().engine.awaitedLine !== ":") return;
+    this.handleLine(line);
   }
 
   cancelLine(): void {
@@ -947,6 +1138,8 @@ export class EditorController {
     }
     if (kind === ":") endSubstitutePreview(this.highlightHost(m));
     this.lineScroll = undefined;
+    this.lineNote = undefined;
+    this.lineText = undefined;
     this.run(m, () => {
       m.engine.cancelLine();
     });
@@ -1029,10 +1222,9 @@ export class EditorController {
     try {
       return await this.pages.surface.complete(repository, before);
     } catch (failure: unknown) {
-      this.say(
-        failure instanceof Error ? failure.message : String(failure),
-        true,
-      );
+      this.report({
+        summary: failure instanceof Error ? failure.message : String(failure),
+      });
       return [];
     }
   }
@@ -1053,13 +1245,22 @@ export class EditorController {
       return;
     }
     const set = m.engine.cursors;
-    const start = showIncsearch(
-      this.highlightHost(m),
-      text,
-      kind,
-      set.cursors[set.primary].head,
-    );
+    const head = set.cursors[set.primary].head;
+    const host = this.highlightHost(m);
+    const start = showIncsearch(host, text, kind, head);
     if (start) m.view.reveal(start, "centerIfOutside");
+    // What the line finds, in its field (`3/17`, `0/0`), as VS Code's find widget.
+    const count = searchCount(host, text, kind, head);
+    this.lineNote =
+      count === undefined
+        ? undefined
+        : count.kind === "invalid"
+          ? { text: "無効なパターン", error: true }
+          : {
+              text: `${String(count.index)}/${String(count.total)}`,
+              error: count.total === 0,
+            };
+    this.redraw();
   }
 
   /**
@@ -1251,7 +1452,7 @@ export class EditorController {
    */
   runStep(step: Step): void {
     if (isFailed(step)) {
-      this.say(step.error ?? "実行できませんでした", true);
+      this.stepFailed(step.error ?? "実行できませんでした");
       this.changed();
       return;
     }
@@ -1264,6 +1465,8 @@ export class EditorController {
     this.handedTo.clear();
     for (const one of ran) {
       this.messages.note(one.engine);
+      const error = this.messages.takeError();
+      if (error !== undefined) this.sayError(error, one);
       this.showQuestion(one);
       this.noteCursorsOf(one);
     }
@@ -1703,16 +1906,14 @@ export class EditorController {
             command: item.command,
           });
           pending.settled.catch((error: unknown) => {
-            this.say(
-              `E: ${pending.server}: ${error instanceof Error ? error.message : String(error)}`,
-              true,
-            );
+            this.report({
+              summary: `${pending.server}: ${error instanceof Error ? error.message : String(error)}`,
+            });
           });
         } catch (error) {
-          this.say(
-            `E: ${item.server}: ${error instanceof Error ? error.message : String(error)}`,
-            true,
-          );
+          this.report({
+            summary: `${item.server}: ${error instanceof Error ? error.message : String(error)}`,
+          });
         }
       },
     });
@@ -1751,9 +1952,10 @@ export class EditorController {
         if (!set) throw new Error("signature help asked before the window");
         return set.cursors[set.primary].head;
       },
-      say: (text) => {
-        this.say(text, true);
+      report: (text) => {
+        this.report({ summary: text });
       },
+      failures: this.serverFailures,
     });
     const { engine, services } = createEngine({
       buffer: lines,
@@ -1796,7 +1998,7 @@ export class EditorController {
               // After the command: loading a file applies a session step.
               queueMicrotask(() => {
                 void this.applyWorkspaceEdit(rest).then((failure) => {
-                  if (failure !== undefined) this.say(failure, true);
+                  if (failure !== undefined) this.report({ summary: failure });
                 });
               });
             }),
@@ -1842,15 +2044,29 @@ export class EditorController {
           this.apply(goToWindow(this.store.state, window));
         }
       }),
-      listenMouse(editor, lines, (reported) => {
+      listenMouse(editor, lines, (reported, unit) => {
         // A click while a line is typed or the pager is open moves nothing.
         if (this.giveBackFocus()) {
           view.showCursors(engine.cursors, engine.mode);
           return;
         }
         this.run(m, () => {
-          engine.handleViewCursors(reported);
+          engine.handleViewCursors(reported, unit);
         });
+      }),
+      // A right-click: the edit menu (`editMenu.ts`), Vim's 'mousemodel'
+      // `popup_setpos`: outside the selection the cursor goes there first.
+      editor.onContextMenu((e) => {
+        if (this.asking() || this.giveBackFocus()) return;
+        const at = {
+          x: e.event.browserEvent.clientX,
+          y: e.event.browserEvent.clientY,
+        };
+        // Where the pointer is, not the event's target: a right-click's
+        // target can be Monaco's input under it, at the cursor.
+        const hit = editor.getTargetAtClientPoint(at.x, at.y)?.position;
+        const pos = hit ? editor.getModel()?.validatePosition(hit) : undefined;
+        void this.openEditMenu(window, pos, at);
       }),
     );
     self.m = m;
@@ -2065,8 +2281,11 @@ export class EditorController {
       apply: (step) => {
         this.apply(step);
       },
-      say: (text, error) => {
-        this.say(text, error);
+      say: (text) => {
+        this.say(text);
+      },
+      report: (notice) => {
+        this.report(notice);
       },
       ask: (request) => this.ports.ask(request),
       focus: () => {
@@ -2096,24 +2315,93 @@ export class EditorController {
       const lines = await this.pages.surface.log(repository);
       const step = extensionLogStep(this.store.state, repository, lines);
       if (isFailed(step)) {
-        this.say(step.error ?? "ログを表示できませんでした", true);
+        this.report(errorNotice(step.error ?? "ログを表示できませんでした"));
         return;
       }
       this.apply(step);
     } catch (failure: unknown) {
-      this.say(
-        failure instanceof Error ? failure.message : String(failure),
-        true,
-      );
+      this.report({
+        summary: failure instanceof Error ? failure.message : String(failure),
+      });
     }
   }
 
-  say(text: string, error: boolean): void {
+  /**
+   * A file that was not opened, said in DevHub's notices: refused for what
+   * it is (a directory, binary, too large) is a reply to opening it; a read
+   * that itself failed (the machine, the connection) of a buffer is a fact
+   * of that buffer (`readKey`) until it is read, with 再試行.
+   */
+  private sayRefused(
+    name: string,
+    read: Extract<EditorFileReadWire, { kind: "refused" }>,
+    buffer?: BufferNumber,
+  ): void {
+    if (read.failed === true && buffer !== undefined) {
+      this.report({
+        key: readKey(buffer),
+        summary: readFailedSummary(name),
+        detail: read.reason,
+        actions: [
+          {
+            label: "再試行",
+            run: () => {
+              this.readFileAgain(buffer);
+            },
+          },
+        ],
+      });
+      return;
+    }
+    this.report({
+      summary:
+        read.failed === true ? readFailedSummary(name) : refusedSummary(name),
+      detail: read.reason,
+    });
+  }
+
+  /** A step asked for outside a command line that failed: nothing when it is no error (`feedback.ts`), else a notice. */
+  stepFailed(error: string): void {
+    if (feedbackOf(error, "keys").kind === "none") return;
+    this.report(errorNotice(error));
+  }
+
+  /** What a key in the current window cannot do, said at its cursor (`sayAtCursor`). */
+  sayCannot(text: string): void {
+    const m = this.mounted.get(currentWindowId(this.store.state));
+    if (m !== undefined) this.sayAtCursor(m, text);
+  }
+
+  /** `:w {file}` onto a file that is there: asked, as Save As asks (上書き). */
+  private existsNotice(
+    name: string,
+    e: Extract<Effect, { type: "writeFile" }>,
+  ): EditorNotice {
+    return {
+      summary: `${name} は既にあります`,
+      actions: [
+        {
+          label: "上書き",
+          run: () => {
+            void this.writeElsewhere({ ...e, force: true, append: false });
+          },
+        },
+      ],
+    };
+  }
+
+  /** A message in the status bar, as a command's: never an error (`report`). */
+  say(text: string): void {
     const m = this.mounted.get(currentWindowId(this.store.state));
     if (!m) return;
-    m.engine.setMessage({ text, error });
+    m.engine.setMessage({ text, error: false });
     this.messages.note(m.engine);
     this.chromeNow = undefined;
+  }
+
+  /** An error or a warning: DevHub's notice (`notices.ts`). */
+  report(notice: EditorNotice): void {
+    this.notices.report(notice);
   }
 
   /** A file buffer's model, still the one `loaded` is (not unloaded meanwhile). */
@@ -2167,7 +2455,11 @@ export class EditorController {
       },
       (error: unknown) => {
         if (this.still(loaded))
-          this.takeRead(loaded, { kind: "refused", reason: String(error) });
+          this.takeRead(loaded, {
+            kind: "refused",
+            reason: String(error),
+            failed: true,
+          });
       },
     );
   }
@@ -2219,7 +2511,7 @@ export class EditorController {
         file.base = null;
         file.eol = true;
         file.empty = true;
-        this.say(`"${name}" [新]`, false);
+        this.say(`"${name}" [新]`);
         break;
       case "refused":
         file.status = "refused";
@@ -2227,7 +2519,7 @@ export class EditorController {
         this.store.update((now) =>
           updateBuffer(now, loaded.number, { readOnly: true }),
         );
-        this.say(refusedMessage(name, read.reason), true);
+        this.sayRefused(name, read, loaded.number);
         break;
     }
     this.readDone(loaded);
@@ -2259,7 +2551,6 @@ export class EditorController {
     kept: EditorHotExitBufferWire,
     read: EditorFileReadWire,
   ): void {
-    const name = this.nameOf(loaded.number);
     const action = restoreFile(kept, read);
     file.status = "ready";
     file.bom = kept.bom;
@@ -2279,13 +2570,12 @@ export class EditorController {
             conflict: { diskHash: action.diskHash },
           }),
         );
-        this.say(conflictMessage(name), true);
         break;
       case "deleted":
         this.retext(loaded, kept.text);
         loaded.savedAlt = DELETED;
         file.base = null;
-        this.say(goneMessage(name), true);
+        file.gone = true;
         break;
     }
     // Its windows start again at the session's cursors, on the text
@@ -2350,17 +2640,17 @@ export class EditorController {
     const loaded = this.models.get(buffer);
     const file = loaded?.file;
     if (!loaded || !file) {
-      this.say("E32: ファイル名がありません", true);
+      this.stepFailed("ファイル名がありません");
       return Promise.resolve(false);
     }
+    const name = this.nameOf(buffer);
     const why = unwritable(file);
     if (why !== undefined) {
-      this.say(why, true);
+      this.report({ summary: writeFailedSummary(name), detail: why });
       return Promise.resolve(false);
     }
     const text = this.written(loaded, file);
     const alt = loaded.model.getAlternativeVersionId();
-    const name = this.nameOf(buffer);
     const done = (written: EditorFileWrittenWire): boolean => {
       if (!this.still(loaded)) return false;
       let landed = false;
@@ -2369,18 +2659,37 @@ export class EditorController {
           landed = true;
           file.base = written.hash;
           file.empty = text === "";
+          file.gone = undefined;
           loaded.savedAlt = alt;
           this.store.update((now) =>
             updateBuffer(now, buffer, { conflict: undefined }),
           );
-          this.say(writtenMessage(name, written, text), false);
+          this.notices.resolve(writeKey(buffer));
+          this.say(writtenMessage(name, written, text));
           this.hosts.saved(buffer);
           break;
         case "changed":
-          this.say(E949, true);
+          // A reply to the write; the conflict itself, with its remedies,
+          // is the buffer's fact (`syncFileNotices`).
+          this.report({
+            summary: changedSummary(name),
+            detail: CHANGED_DETAIL,
+          });
           break;
         case "failed":
-          this.say(writeFailedMessage(written.reason), true);
+          this.report({
+            key: writeKey(buffer),
+            summary: writeFailedSummary(name),
+            detail: written.reason,
+            actions: [
+              {
+                label: "再試行",
+                run: () => {
+                  void this.tracked(buffer, this.writeFile(buffer, force));
+                },
+              },
+            ],
+          });
           break;
       }
       this.afterFiles();
@@ -2430,7 +2739,7 @@ export class EditorController {
         ? quitAll(now, { force: effect.force })
         : closeWindow(now, { window: effect.window, force: effect.force });
       this.apply(step);
-      if (step.error !== undefined) this.say(step.error, true);
+      if (step.error !== undefined) this.stepFailed(step.error);
     });
   }
 
@@ -2439,7 +2748,7 @@ export class EditorController {
     const loaded = this.models.get(buffer);
     const file = loaded?.file;
     if (!loaded || !file) {
-      this.say("E32: ファイル名がありません", true);
+      this.stepFailed("ファイル名がありません");
       return;
     }
     if (file.status === "loading") return;
@@ -2448,24 +2757,34 @@ export class EditorController {
     void this.ports.readFile(this.fileOf(buffer), true).then((read) => {
       if (!this.still(loaded)) return;
       if (read.kind === "absent") {
-        this.say(goneMessage(name), true);
+        if (file.status === "ready") {
+          file.base = null;
+          file.gone = true;
+          loaded.savedAlt = DELETED;
+          this.store.update((now) =>
+            updateBuffer(now, buffer, { conflict: undefined }),
+          );
+        } else {
+          this.report({ summary: goneSummary(name) });
+        }
       } else if (read.kind === "large") {
         throw new Error("editor page: a read with large came back large");
       } else if (read.kind === "refused") {
-        this.say(refusedMessage(name, read.reason), true);
+        this.sayRefused(name, read, buffer);
       } else {
         const wasRefused = file.status === "refused";
         this.reloadText(loaded, this.lines(file, read.text));
         file.status = "ready";
         file.base = read.hash;
         file.bom = read.bom;
+        file.gone = undefined;
         this.store.update((now) =>
           updateBuffer(now, buffer, {
             conflict: undefined,
             ...(wasRefused ? { readOnly: undefined } : {}),
           }),
         );
-        this.say(reloadedMessage(name), false);
+        this.say(reloadedMessage(name));
       }
       this.afterFiles();
     });
@@ -2505,20 +2824,25 @@ export class EditorController {
           this.reloadText(loaded, this.lines(file, action.text));
           file.base = action.hash;
           file.bom = action.bom;
-          this.say(reloadedMessage(name), false);
+          file.gone = undefined;
+          this.say(reloadedMessage(name));
           break;
         case "conflict":
+          file.gone = undefined;
           this.store.update((now) =>
             updateBuffer(now, loaded.number, {
               conflict: { diskHash: action.diskHash },
             }),
           );
-          this.say(conflictMessage(name), true);
           break;
         case "deleted":
+          // No disk version left to conflict with: the deleted fact only.
           file.base = null;
+          file.gone = true;
           loaded.savedAlt = DELETED;
-          this.say(goneMessage(name), true);
+          this.store.update((now) =>
+            updateBuffer(now, loaded.number, { conflict: undefined }),
+          );
           break;
       }
     }
@@ -2784,8 +3108,8 @@ export class EditorController {
     );
     const alt = loaded.model.getAlternativeVersionId();
     const name = relativeTo(this.store.state.root, e.path);
-    const stop = (message: string) => {
-      this.say(message, true);
+    const stop = (notice: EditorNotice) => {
+      this.report(notice);
       this.afterFiles();
     };
     return this.ports
@@ -2796,12 +3120,13 @@ export class EditorController {
         let hash: string | null = null;
         let bom = loaded.file?.bom ?? false;
         if (read.kind === "refused") {
-          stop(refusedMessage(name, read.reason));
+          this.sayRefused(name, read);
+          this.afterFiles();
           return false;
         }
         if (read.kind === "text") {
           if (!e.append && !e.force) {
-            stop("E13: ファイルが存在します (! を追加で上書)");
+            stop(this.existsNotice(name, e));
             return false;
           }
           hash = read.hash;
@@ -2834,16 +3159,21 @@ export class EditorController {
                 );
                 this.tellMain();
               }
-              this.say(writtenMessage(name, written, out), false);
+              this.say(writtenMessage(name, written, out));
               this.afterFiles();
               return true;
             case "changed":
               stop(
-                e.append ? E949 : "E13: ファイルが存在します (! を追加で上書)",
+                e.append
+                  ? { summary: changedSummary(name), detail: CHANGED_DETAIL }
+                  : this.existsNotice(name, e),
               );
               return false;
             case "failed":
-              stop(writeFailedMessage(written.reason));
+              stop({
+                summary: writeFailedSummary(name),
+                detail: written.reason,
+              });
               return false;
           }
         };
@@ -2871,11 +3201,11 @@ export class EditorController {
       .then((read) => {
         if (!this.still(loaded)) return;
         if (read.kind === "absent") {
-          this.say(`E484: ファイル ${name} を開けません`, true);
+          this.report({ summary: `${name} はありません` });
         } else if (read.kind === "large") {
           throw new Error("editor page: a read with large came back large");
         } else if (read.kind === "refused") {
-          this.say(refusedMessage(name, read.reason), true);
+          this.sayRefused(name, read);
         } else {
           const file = fileLines(read.text);
           if (file.length > 0) {
@@ -2895,7 +3225,6 @@ export class EditorController {
               this.afterFiles();
               this.say(
                 `"${name}" ${String(file.length)}L, ${String(read.text.length)}B; 大きなファイルになりました: アンドゥはここから始まります`,
-                false,
               );
               this.afterFiles();
               return;
@@ -2924,7 +3253,6 @@ export class EditorController {
           }
           this.say(
             `"${name}" ${String(file.length)}L, ${String(read.text.length)}B`,
-            false,
           );
         }
         this.afterFiles();
@@ -3014,7 +3342,14 @@ export class EditorController {
     this.current().editor.focus();
   }
 
+  /** Only the chrome changed (a command line's note): drawn again. */
+  private redraw(): void {
+    this.chromeNow = undefined;
+    for (const listener of [...this.listeners]) listener();
+  }
+
   private changed(): void {
+    this.syncFileNotices();
     // The hosts first: `ui.active`'s version is theirs.
     this.syncHosts();
     this.tellActive();
@@ -3023,6 +3358,70 @@ export class EditorController {
     this.chromeNow = undefined;
     for (const listener of [...this.listeners]) listener();
     this.scheduleSave();
+  }
+
+  /**
+   * The buffers' file facts as notices (`files.ts`), each one notice while
+   * it holds: a conflict (the file changed on disk and the buffer too,
+   * with 再読み込み and 上書き保存), a file gone from disk (with 保存, which
+   * writes it back), and a read or a write that failed (said where it
+   * failed, with 再試行) until the buffer is read or written. A buffer
+   * unloaded takes its facts with it.
+   */
+  private syncFileNotices(): void {
+    const s = this.store.state;
+    const holding = new Set<string>();
+    for (const loaded of this.models.values()) {
+      const file = loaded.file;
+      const entry = s.buffers.get(loaded.number);
+      if (file === undefined || entry === undefined) continue;
+      const n = loaded.number;
+      const name = bufferName(s, entry);
+      if (entry.conflict !== undefined) {
+        holding.add(conflictKey(n));
+        if (!this.notices.holds(conflictKey(n)))
+          this.report({
+            key: conflictKey(n),
+            summary: conflictSummary(name),
+            detail: CONFLICT_DETAIL,
+            actions: [
+              {
+                label: "再読み込み",
+                run: () => {
+                  this.readFileAgain(n);
+                },
+              },
+              {
+                label: "上書き保存",
+                run: () => {
+                  void this.tracked(n, this.writeFile(n, true));
+                },
+              },
+            ],
+          });
+      } else if (file.gone === true) {
+        holding.add(goneKey(n));
+        if (!this.notices.holds(goneKey(n)))
+          this.report({
+            key: goneKey(n),
+            summary: goneSummary(name),
+            detail: GONE_DETAIL,
+            actions: [
+              {
+                label: "保存",
+                run: () => {
+                  void this.tracked(n, this.writeFile(n, false));
+                },
+              },
+            ],
+          });
+      }
+      if (file.status === "refused") holding.add(readKey(n));
+      holding.add(writeKey(n));
+    }
+    for (const key of this.notices.keys(""))
+      if (!holding.has(key) && /^(conflict|gone|read|write):/u.test(key))
+        this.notices.resolve(key);
   }
 
   /**
@@ -3165,7 +3564,9 @@ export class EditorController {
       statusBar: current && here ? this.statusBar(current, here) : undefined,
       tabs: tabLineItems(s),
       awaited: current?.engine.awaitedLine,
-      lineStart: current?.engine.lineStart ?? "",
+      lineStart: this.lineText ?? current?.engine.lineStart ?? "",
+      lineNote: this.lineNote,
+      lineSerial: this.lineSerial,
       message: this.messages.shown,
       pager: this.messages.pager,
       question: current?.engine.question,
@@ -3337,9 +3738,145 @@ export class EditorController {
   /** A tab's close button pressed: `:tabclose {N}`. */
   closeTabPage(index: number): void {
     if (this.asking() || this.giveBackFocus()) return;
-    const step = tabClose(this.store.state, { index });
-    if (step.error !== undefined) this.say(step.error, true);
-    else this.apply(step);
+    const state = this.store.state;
+    const unsaved = unsavedIn(state, index);
+    if (unsaved.length === 0) {
+      const step = tabClose(state, { index });
+      if (step.error !== undefined) this.stepFailed(step.error);
+      else this.apply(step);
+      this.focus();
+      return;
+    }
+    // A GUI editor asks before a close by the pointer would leave unsaved
+    // changes out of sight: the unsaved-changes question (`feedback.ts`).
+    const id = state.tabPages[index].id;
+    const names = unsaved.map((b) => this.nameOf(b)).join("、");
+    const indexNow = () =>
+      this.store.state.tabPages.findIndex((tab) => tab.id === id);
+    this.askUnsaved({
+      key: `unsaved-tab:${String(id)}`,
+      names,
+      detail: "タブページを閉じる前に保存するか、変更を破棄してください。",
+      verb: "閉じる",
+      save: () => {
+        this.notices.resolve(`unsaved-tab:${String(id)}`);
+        if (indexNow() < 0) return;
+        this.apply(
+          ok(
+            this.store.state,
+            unsaved.map((buffer) => ({
+              type: "writeBuffer" as const,
+              buffer,
+              force: false,
+            })),
+          ),
+        );
+        void Promise.all([...this.inflight.keys()]).then((landed) => {
+          const at = indexNow();
+          if (!landed.every(Boolean) || at < 0) return;
+          this.closeTabPage(at);
+        });
+      },
+      discard: () => {
+        this.notices.resolve(`unsaved-tab:${String(id)}`);
+        const at = indexNow();
+        if (at < 0) return;
+        const step = andThen(tabClose(this.store.state, { index: at }), (s) =>
+          deleteBuffers(s, {
+            buffers: unsaved.filter((b) => s.buffers.has(b)),
+            force: true,
+          }),
+        );
+        if (step.error !== undefined) this.stepFailed(step.error);
+        else this.apply(step);
+      },
+    });
+  }
+
+  /** The edit menu at `at` (this page's coordinates), after a right-click at `pos` in `window`. */
+  private async openEditMenu(
+    window: WindowId,
+    pos: Pos | undefined,
+    at: { readonly x: number; readonly y: number },
+  ): Promise<void> {
+    const m = this.mounted.get(window);
+    if (!m) return;
+    const set = m.engine.cursors;
+    if (
+      pos !== undefined &&
+      !set.cursors.some((c) => {
+        const [from, to] =
+          comparePos(c.anchor, c.head) <= 0
+            ? [c.anchor, c.head]
+            : [c.head, c.anchor];
+        return comparePos(from, pos) <= 0 && comparePos(pos, to) <= 0;
+      })
+    ) {
+      this.run(m, () => {
+        m.engine.handleViewCursors({
+          cursors: [{ anchor: pos, head: pos }],
+          primary: 0,
+        });
+      });
+    }
+    const entry = this.store.state.buffers.get(m.buffer);
+    const items = editMenu({
+      mode: m.engine.mode,
+      modifiable: entry?.readOnly !== true,
+      provides: (feature) =>
+        m.services.language?.features?.provides(feature) ?? false,
+    });
+    const chosen = await this.ports.showMenu({
+      items: items.map(({ id, label, enabled, separatorBefore }) => ({
+        id,
+        label,
+        ...(enabled ? {} : { enabled: false as const }),
+        ...(separatorBefore === true ? { separatorBefore } : {}),
+      })),
+      at,
+    });
+    const item = items.find((one) => one.id === chosen);
+    if (!item || this.mounted.get(window) !== m) return;
+    if (this.current() !== m) this.goToWindowOf(window);
+    // A paste reads the system clipboard first: the page's copy can lag it.
+    if (item.id === "paste") {
+      const seq = (this.clipboardSeq += 1);
+      const text = await this.ports.readClipboard();
+      if (seq === this.clipboardSeq) this.clipboardText = text;
+    }
+    for (const key of item.keys) this.target.handleKey(key);
+  }
+
+  /**
+   * A border between windows dragged (a sash) to `at`, in the page's
+   * units: its neighbours resized as `CTRL-W < >` / `+ -` would, the focus
+   * left where it is.
+   */
+  dragBorder(border: Border, at: number): void {
+    if (this.asking() || this.giveBackFocus()) return;
+    this.apply(dragBorder(this.store.state, this.geometry(), border, at));
+  }
+
+  /** A border between windows double-clicked: every window equal, as `CTRL-W =`. */
+  equalizeWindows(): void {
+    if (this.asking() || this.giveBackFocus()) return;
+    this.apply(equalizeWindows(this.store.state));
+    this.focus();
+  }
+
+  /** A tab dragged along the strip: its tab page moved to `to`, as `:tabmove` moves one. */
+  moveTabPage(from: number, to: number): void {
+    if (this.asking() || this.giveBackFocus()) return;
+    if (from === to) return;
+    this.apply(tabMoveFrom(this.store.state, from, to));
+  }
+
+  /** The tab strip's empty part double-clicked: a new tab page, as `:tabnew` (after the last). */
+  newTabPage(): void {
+    if (this.asking() || this.giveBackFocus()) return;
+    this.apply(
+      tabNew(this.store.state, { at: this.store.state.tabPages.length }),
+    );
     this.focus();
   }
 
@@ -3555,4 +4092,9 @@ function keepRestoredScroll(
       scrolled.dispose();
     },
   };
+}
+
+/** Text as Markdown that shows it as it is (a float draws Markdown). */
+function escapeMarkdown(text: string): string {
+  return text.replace(/[\\`*_[\]<>#|~]/gu, (c) => `\\${c}`);
 }

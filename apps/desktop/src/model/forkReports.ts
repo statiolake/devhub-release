@@ -1,34 +1,43 @@
 /**
- * The main leader's conversation without the delivery leaders' reports
- * (statiolake/project-items#130): what its pane leaves out while the person
- * has 「Hide the leaders' reports」 on, so that their own talk with the main
- * leader is not lost between them. Display only — the transcript, the
- * leader's context and the notifications are what they were.
+ * The main leader's conversation without DevHub's own messages
+ * (statiolake/project-items#130, #187): what its pane leaves out while the
+ * person has 「Hide the leaders' reports」 on, so that their own talk with
+ * the main leader is not lost between them. Display only — the transcript,
+ * the leader's context and the notifications are what they were.
  *
- * **A report** is the message DevHub wrote with the origin `fork-summary`
- * (`routerSummaryMessage`, `SUMMARY_ORIGIN`): 「[リーダー] DevHub が配信ごとの
- * リーダーで処理した結果の要約です…」. Told by that origin, which DevHub
- * writes into the line itself, never by its words: a person who pastes the
- * same words is not hidden. A report sent before the origin existed was
- * written as `event` and stays shown.
+ * **What is hidden is told by one fact: the origin** DevHub wrote the
+ * message with (`UserEntry.origin`, `SendingMessage.origin`), recorded at the
+ * injection and written into the line itself — never by its words: a person
+ * who pastes the same words is not hidden. `HIDDEN_BY_BAND` says it for
+ * every origin, and is a `Record` over them all, so an origin added later
+ * is classified or does not compile. Hidden: what DevHub writes on its own
+ * account — the delivery leaders' reports and every one-line record in
+ * their shape (`fork-summary`), the orchestrator loop's events, notices and
+ * follow-ups (`event`: 「!12 への回答の続き: …」 among them — every
+ * `INJECTED_TEXTS` entry DevHub's loop writes goes as `event` unless it says
+ * otherwise, so a text added later is hidden by construction), what it
+ * writes at the orchestrator's request (`orchestrator`), its usage-limit
+ * resume (`after-limit`) and its keep-warm compact (`auto-compact`). Shown:
+ * the person's own words — typed here (`person`), or carried by DevHub for
+ * the main leader to act on (`person-words`: an answer, an instruction, a
+ * request) — and what the person or another program asked for: a template,
+ * a `devhub --tell` command, an extension, the Review tab, page comments,
+ * the group chat, and what DevHub did not write (`other`).
  *
- * **An acknowledgement** is the main leader's reply to a report when it is
- * nothing more than one of `BARE_ACKS`: the answers that follow the report,
- * up to the end of the turn (no other message in between, no tool call, the
- * turn completed), whose words together are one of them — trailing
+ * **An acknowledgement** is the main leader's reply to a hidden message
+ * when it is nothing more than one of `BARE_ACKS`: the answers that follow
+ * it, up to the end of the turn (no other message in between, no tool call,
+ * the turn completed), whose words together are one of them — trailing
  * punctuation and spaces aside, thinking aside. Anything written beyond it
  * (「了解。!12 は …」, a call, a question) shows the reply whole.
  *
  * A turn's end is left out with them when everything in its turn was.
  *
  * **Wherever the pane draws one** (statiolake/project-items#169), by the
- * same origin: a report written while the leader's turn runs is drawn as
+ * same origin: a message written while the leader's turn runs is drawn as
  * sending (`Transcript.sending`) until the CLI takes it, and hidden there
  * too; a resumed session's past says it by the uuid DevHub gave the message
- * (`originUuid` in the Claude adapter, Codex's `devhub-<origin>-N`); and
- * every message DevHub writes to the main leader in the reports' shape is
- * written with it (`routerSummaryMessage` makes the words and the origin
- * together).
+ * (`originUuid` in the Claude adapter, Codex's `devhub-<origin>-N`).
  */
 
 import type {
@@ -66,12 +75,33 @@ export function isBareAck(text: string): boolean {
   return BARE_ACKS.includes(bareAckWords(text));
 }
 
-/** Whether a message written with `origin` is a report: the one fact the pane hides by. */
+/**
+ * Whether the band hides a message written with each origin: the one
+ * statement of it (see the head of this file), total over the origins.
+ */
+export const HIDDEN_BY_BAND: Readonly<Record<UserOrigin, boolean>> = {
+  "fork-summary": true,
+  event: true,
+  orchestrator: true,
+  "after-limit": true,
+  "auto-compact": true,
+  person: false,
+  "person-words": false,
+  injection: false,
+  command: false,
+  review: false,
+  extension: false,
+  "browser-comments": false,
+  group: false,
+  other: false,
+};
+
+/** Whether a message written with `origin` is hidden: the one fact the pane hides by. */
 export function isReportOrigin(origin: UserOrigin): boolean {
-  return origin === "fork-summary";
+  return HIDDEN_BY_BAND[origin];
 }
 
-/** Whether `entry` is a report: the delivery leaders' summaries, by origin. */
+/** Whether `entry` is one DevHub wrote on its own account, by origin. */
 export function isForkReport(entry: TranscriptEntry): boolean {
   return (
     entry.kind === "user" &&
@@ -81,11 +111,11 @@ export function isForkReport(entry: TranscriptEntry): boolean {
 }
 
 export interface ForkReportFolding {
-  /** Every entry left out: reports, acknowledgements, turn ends of nothing else. */
+  /** Every entry left out: DevHub's messages, acknowledgements, turn ends of nothing else. */
   readonly hidden: ReadonlySet<EntryId>;
-  /** The messages sending that are left out: reports the CLI has not taken yet. */
+  /** The messages sending that are left out: DevHub's, the CLI has not taken yet. */
   readonly hiddenSends: ReadonlySet<string>;
-  /** How many reports are among them, entries and sending alike. */
+  /** How many of DevHub's messages are among them, entries and sending alike. */
   readonly reports: number;
   /** How many acknowledgements (a reply each). */
   readonly acks: number;

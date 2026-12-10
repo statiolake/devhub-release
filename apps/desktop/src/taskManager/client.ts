@@ -1,16 +1,9 @@
-import type { TaskManagerPageBridge } from "../ipc/contract";
 import type { TaskManagerApi } from "../ipc/taskManager";
-import { pageBridge } from "../shell/bridge";
 
 declare global {
   interface Window {
     readonly devhubTaskManager?: TaskManagerApi;
   }
-}
-
-/** The failure contract every DevHub page has; see `TaskManagerPageBridge`. */
-export function devhub(): TaskManagerPageBridge {
-  return pageBridge<TaskManagerPageBridge>("Task Manager");
 }
 
 /** Everything the window is for, as the preload built it. */

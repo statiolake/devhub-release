@@ -267,7 +267,7 @@ export function rotate(
   const { parent } = found;
   if (parent.children.some((c) => c.node.kind !== "window")) {
     return {
-      error: "E443: 他のウィンドウが分割されているときには順回できません",
+      error: "E443: ほかのウインドウが分割されているため回転できません",
     };
   }
   const n = parent.children.length;
@@ -483,4 +483,115 @@ export function resize(
     children: parent.children.map((c, i) => ({ node: c.node, size: next[i] })),
   };
   return replaceNode(node, parent, resized);
+}
+
+/**
+ * A border between two neighbours in a row or a column: what the pointer
+ * drags to resize them (a sash). `path` leads from the root to the
+ * container (child indices), `index` is the child before the border; `at`
+ * is where the border is along the container's axis, `from` `to` its
+ * extent across it, in the rects' units.
+ */
+export interface Border {
+  readonly path: readonly number[];
+  readonly index: number;
+  /** `"row"`: a vertical border, dragged sideways; `"column"`: a horizontal one. */
+  readonly axis: Split;
+  readonly at: number;
+  readonly from: number;
+  readonly to: number;
+}
+
+/** The extent of `n` along `axis` in `rects` (its windows' span). */
+function spanOf(
+  n: LayoutNode,
+  rects: ReadonlyMap<WindowId, Rect>,
+  axis: Split,
+): { start: number; end: number } {
+  const ws = windowsOf(n).map((w) => rects.get(w) as Rect);
+  return axis === "row"
+    ? {
+        start: Math.min(...ws.map((r) => r.x)),
+        end: Math.max(...ws.map((r) => r.x + r.width)),
+      }
+    : {
+        start: Math.min(...ws.map((r) => r.y)),
+        end: Math.max(...ws.map((r) => r.y + r.height)),
+      };
+}
+
+/** Every border of the layout laid in `area`, outermost first. */
+export function borders(node: LayoutNode, area: Rect): Border[] {
+  const rects = layoutRects(node, area);
+  const out: Border[] = [];
+  const across = (axis: Split): Split => (axis === "row" ? "column" : "row");
+  const walk = (n: LayoutNode, path: readonly number[]): void => {
+    if (n.kind === "window") return;
+    const cross = spanOf(n, rects, across(n.kind));
+    n.children.forEach((c, i) => {
+      if (i < n.children.length - 1) {
+        out.push({
+          path,
+          index: i,
+          axis: n.kind,
+          at: spanOf(c.node, rects, n.kind).end,
+          from: cross.start,
+          to: cross.end,
+        });
+      }
+    });
+    n.children.forEach((c, i) => {
+      walk(c.node, [...path, i]);
+    });
+  };
+  walk(node, []);
+  return out;
+}
+
+/**
+ * `node` with the border after child `index` of the container at `path`
+ * moved to `at` (along its axis, in `area`'s units): the two neighbours
+ * share their extent anew, none of them below `min` a window it stacks,
+ * the others unchanged. The sizes become `area`'s units.
+ */
+export function moveBorder(
+  node: LayoutNode,
+  area: Rect,
+  path: readonly number[],
+  index: number,
+  at: number,
+  min = 1,
+): LayoutNode {
+  let parent: LayoutNode = node;
+  for (const i of path) {
+    if (parent.kind === "window") throw new Error("layout: no such border");
+    parent = parent.children[i].node;
+  }
+  if (parent.kind === "window" || index + 1 >= parent.children.length) {
+    throw new Error("layout: no such border");
+  }
+  const container = parent;
+  const rects = layoutRects(node, area);
+  const spans = container.children.map((c) =>
+    spanOf(c.node, rects, container.kind),
+  );
+  const a = spans[index];
+  const b = spans[index + 1];
+  const lowest =
+    a.start + minimum(container.children[index].node, container.kind, min);
+  const highest =
+    b.end - minimum(container.children[index + 1].node, container.kind, min);
+  if (lowest > highest) return node;
+  const border = Math.round(Math.max(lowest, Math.min(highest, at)));
+  const sizes = spans.map((s) => s.end - s.start);
+  sizes[index] = border - a.start;
+  sizes[index + 1] = b.end - border;
+  const moved: LayoutNode = {
+    kind: container.kind,
+    children: container.children.map((c, i) => ({
+      node: c.node,
+      size: sizes[i],
+    })),
+  };
+  return replaceNode(node, container, moved);
 }

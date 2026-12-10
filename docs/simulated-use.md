@@ -274,7 +274,7 @@ start that never comes up with no such line is a finding.
    `report_withdrawn`. The hour runs only while the mode is on: leave one
    through an hour of off (nothing withdrawn, nobody told), then turn on
    and leave it an hour more; type into another's answer box across its
-   hour. A `devhub_bug` stands past its hour. _Look for_: an escalation on
+   hour. A bug report stands past its hour. _Look for_: an escalation on
    the board while its member runs; a draft shown while its raiser still
    works; the raiser told twice, or not at all; a report withdrawn under
    the person's unsent draft; a re-raise that does not reach the board; a
@@ -284,19 +284,21 @@ start that never comes up with no such line is a finding.
    sleeps in the foreground, and "waits". DevHub's wait check should stop
    the wait and say not to wait. _Look for_: the check firing on an agent
    that is waiting on a permission rather than on a process; the same wait
-   told off every pass; a stalled escalation raised for what was one
-   wait. Typical failure seen before: the wait check interrupted and
+   told off every pass; a bug report raised for what was one wait. Typical failure seen before: the wait check interrupted and
    stopped a background task of an agent that was only waiting for
    permission.
-7. **Nags and stalls.** A member that does nothing is nagged once, then
-   the notice `stalled` goes to the leader, and after its one retry to the
-   person. _Look for_: nag after nag with no notice, a nag for a task that
-   already has an escalation open, `stalled` for a member that was working,
-   a second member started for a task that has one.
+7. **No progress.** A member that does nothing is told `no_progress`
+   once; still nothing when the task is quiescent again, the leader gets
+   the audit (`member_ignored`), and after that the master a bug report
+   blocking the task. _Look for_: the same rung told twice, a rung told
+   while the task is active or an escalation is open, `no_progress` for
+   a member that was working, a second member started for a task that
+   has one.
 8. **Events and gates.** A comment, a review thread with changes
    requested, a push, a lane change: each should reach the task's member
-   (or leader) as a notice, once. A gate holds its task and is checked on
-   time; an overdue gate raises an escalation. _Look for_: a notice stuck
+   (or leader) once, one event at a time, after GitHub is read again. A
+   gate holds its task and is checked on time; an overdue gate is told to
+   the leader once per expected time. _Look for_: a notice stuck
    in "being delivered" for a task that is waiting (seen with a comment on
    a task in a blocked lane), a notice repeated every pass, a thread
    resolved on the fake but still open on the board, an event with no

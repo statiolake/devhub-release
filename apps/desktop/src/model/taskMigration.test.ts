@@ -738,8 +738,16 @@ describe("version 5 to 6: the answers are facts, the reader reads only what is k
       v5({ standings: [row("task 1", "g5 500"), row("gate 6", "700")] }),
       0,
     );
-    expect(file.standings).toEqual([row("gate 6", "700")]);
-    expect(said).toEqual([expect.stringContaining("task 1 (g5 500) left out")]);
+    // Version 9: said once, it is its leader's rung told.
+    const { given: _given, ...kept } = row("gate 6", "700");
+    void _given;
+    expect(file.standings).toEqual([
+      { ...kept, rungs: [{ to: "leader", at: 10, text: "過ぎた" }] },
+    ]);
+    expect(said).toEqual([
+      expect.stringContaining("task 1 (g5 500) left out"),
+      expect.stringContaining("a gate_overdue row (gate 6) said 1 time(s)"),
+    ]);
   });
 
   it("is what the reader read from version 5 before, once: a v6 file of it reads the same, and converts nothing again", () => {
@@ -845,11 +853,15 @@ describe("version 5 to 6: the answers are facts, the reader reads only what is k
     );
     // The current version reads only what is kept: the same file as it
     // was refuses. (Version 6 itself is converted first, on load.)
-    expect(() => tasksFromJson({ ...file, version: 8 })).toThrow(
-      /gate 1 of the tasks file does not read/u,
-    );
     expect(() =>
-      tasksFromJson({ ...v5(), version: 8, edges: [{ from: "t7", to: "t1" }] }),
+      tasksFromJson({ ...file, version: TASKS_FILE_VERSION }),
+    ).toThrow(/gate 1 of the tasks file does not read/u);
+    expect(() =>
+      tasksFromJson({
+        ...v5(),
+        version: TASKS_FILE_VERSION,
+        edges: [{ from: "t7", to: "t1" }],
+      }),
     ).toThrow(/an edge of the tasks file names a node that is not there/u);
     expect(() => tasksFromJson({ ...file, version: 6 })).toThrow(
       /the tasks file is version 6/u,
@@ -1044,5 +1056,60 @@ describe("what only a conversion or an older build wrote, at every version (`rea
         99,
       ),
     ).not.toHaveProperty("aside");
+  });
+
+  it("a bug report's words for the leader (gone: the master's words go by the task's bar): an open report's dropped, the words said; one handled by them leaves the history, said", () => {
+    const plain = JSON.parse(
+      JSON.stringify(migrateTasksV5(v5(), 0).file),
+    ) as Record<string, unknown>;
+    const report = {
+      taskId: 1,
+      blocking: true,
+      origin: "rule",
+      title: "誰も解消できなかった: no_progress",
+      markdown: "本文",
+      condition: { subject: "task 1", kind: "no_progress", marks: "" },
+      at: 5,
+    };
+    const { file, said, aside } = readTasksFile(
+      {
+        ...plain,
+        version: TASKS_FILE_VERSION,
+        bugReports: [
+          { ...report, id: 1, answer: { markdown: "もう一度やらせて", at: 6 } },
+          {
+            ...report,
+            id: 2,
+            answer: { markdown: "見直して", at: 6 },
+            handled: { at: 7, how: "words" },
+          },
+          { ...report, id: 3, handled: { at: 7, how: "reread" } },
+          {
+            ...report,
+            id: 4,
+            origin: "agent",
+            condition: undefined,
+            handled: { at: 7, how: "reread" },
+          },
+        ],
+        nextBugReport: 5,
+      },
+      "/d/tasks.json",
+      99,
+    );
+    expect(said).toEqual([
+      "bug 1's words for the leader (「もう一度やらせて」, at 1970-01-01T00:00:00.006Z) were dropped: the master's words go by the task's own bar now; the report stays open.",
+      "bug 2, handled by words for the leader, was dropped from the handled reports: that handling is gone.",
+      "bug 3, handled 「直した・読み直して」 (gone), is recorded as handled by 「再試行」, which is what it did.",
+      "bug 4, handled 「直した・読み直して」 (gone), is recorded as handled by 「閉じる」, which is what it did.",
+    ]);
+    expect(aside).toBe(`/d/tasks.json.v${String(TASKS_FILE_VERSION)}.migrated`);
+    expect(file.bugReports?.map((one) => [one.id, one.handled?.how])).toEqual([
+      [1, undefined],
+      [3, "retry"],
+      [4, "close"],
+    ]);
+    expect(file.bugReports?.[0]).not.toHaveProperty("answer");
+    expect(file.nextBugReport).toBe(5);
   });
 });

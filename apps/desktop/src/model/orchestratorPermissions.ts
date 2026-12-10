@@ -48,6 +48,8 @@ export const DEFAULT_ORCHESTRATOR_PERMISSIONS: readonly string[] = [
   "escalation show",
   "escalation list",
   "escalation edit",
+  // A bug report on DevHub, and moving a blocking one to a task of its own.
+  "bug",
   // `task gate …` is under `task`: there is no `gate` verb.
   "task",
   // A gate the agent made itself, run after DevHub's second look.

@@ -22,6 +22,8 @@ import { sendLinksToTheBrowser } from "./externalLinks.js";
 import {
 	keyboardChild,
 	movesStalePicture,
+	SEAM_NAMES,
+	seamGrabs,
 	stagingRect,
 	terminalExtent,
 	terminalSeam,
@@ -37,7 +39,9 @@ import {
 	type LayoutInput,
 	type LayoutState,
 	type PopupPage,
+	type SeamName,
 } from "./windowLayout.js";
+import { SeamGrabView } from "./seamGrab.js";
 import { POPUP_PAGES, popupPageOf } from "./popupPages.js";
 import type { TitleBarMode } from "../../model/config.js";
 import {
@@ -258,6 +262,8 @@ export class ShellWindow {
 	readonly toasts: ToastsView;
 	readonly picker: PickerView;
 	readonly tooltip: TooltipView;
+	/** The dividers' grab layers, one per seam (`seamGrab.ts`). */
+	private readonly seamGrabViews = new Map<SeamName, SeamGrabView>();
 	/**
 	 * Told when the window came forward or went away.
 	 *
@@ -422,6 +428,25 @@ export class ShellWindow {
 				this.layout();
 			},
 		});
+		for (const seam of SEAM_NAMES) {
+			const grab = new SeamGrabView();
+			grab.adopt({
+				window: this.window,
+				target: (owner) => {
+					if (owner === "shell")
+						return { contents: this.window.webContents, x: 0, y: 0 };
+					const contents = this.agents.contents();
+					if (contents === undefined) return undefined;
+					const at = this.agents.bounds();
+					return { contents, x: at.x, y: at.y };
+				},
+				released: () => {
+					this.layout();
+					this.focusSurface();
+				},
+			});
+			this.seamGrabViews.set(seam, grab);
+		}
 		this.picker = new PickerView(
 			preloadFor("picker"),
 			`${pageBase}/picker.html`,
@@ -565,6 +590,7 @@ export class ShellWindow {
 			this.toasts,
 			this.tooltip,
 			this.picker,
+			...this.seamGrabViews.values(),
 		];
 		(shown.has("agents") ? first : later).push(this.agents);
 		(shown.has("conversations") ? first : later).push(this.conversations);
@@ -684,6 +710,16 @@ export class ShellWindow {
 			this.keyboardFollowsLoad(contents);
 			contents?.on("focus", () => {
 				this.picker.reclaimFrom(contents);
+				// Only a click puts the keys in the strip or the toolbar. This
+				// page is also where main puts them while the page they belong
+				// to is not there yet — a Workspace's Editor made for the file
+				// `devhub FILE` opens, a terminal still coming up
+				// (`keyboardChild`'s "the area's own page") — and that focus,
+				// reported as the person's, made the strip where the keys stay:
+				// when the Editor arrived it did not get them, and what was
+				// typed next went to the strip's tab buttons
+				// (statiolake/project-items#184).
+				if (this.focusTarget() === contents) return;
 				this.contentFocused({ kind: "side", workspaceId: id, part: "chrome" });
 			});
 			this.sideViews.set(id, view);
@@ -1182,8 +1218,9 @@ export class ShellWindow {
 				return this.toasts.contents() ?? this.window.webContents;
 			case "picker":
 				return this.picker.contents() ?? this.window.webContents;
+			case "seamGrab":
 			case "tooltip":
-				// There is nothing in a tooltip to type into, and
+				// There is nothing in a tooltip or a grab layer to type into, and
 				// `keyboardChild` never names it. Reaching here means the one
 				// answer to "where do the keys go" has started giving an answer
 				// that is not a place DevHub can put them, which is a broken
@@ -1540,6 +1577,7 @@ export class ShellWindow {
 			return;
 		}
 		const children = this.stage(windowLayout(this.layoutInput()), mode);
+		const grabs = seamGrabs(this.windowSize(), this.state);
 		// Bounds first, and every child that is not drawn hidden, before
 		// anything is shown: a view made visible before it is sized shows its
 		// previous size for a frame.
@@ -1640,6 +1678,18 @@ export class ShellWindow {
 				case "tooltip":
 					this.tooltip.place(child.rect, child.visible);
 					break;
+				case "seamGrab": {
+					const seam = child.identity.seam;
+					this.seamGrabViews
+						.get(seam)
+						?.place(
+							child.visible
+								? grabs.find((one) => one.seam === seam)
+								: undefined,
+							child.rect,
+						);
+					break;
+				}
 			}
 		}
 

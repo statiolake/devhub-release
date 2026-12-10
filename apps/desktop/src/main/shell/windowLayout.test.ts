@@ -115,7 +115,8 @@ describe("the rectangle the editor is laid into", () => {
 			state({ surface: { kind: "split", editorKey: "/a", ratio: 0.5 } }),
 		);
 		expect(rect.x).toBe(248);
-		expect(rect.width).toBe(593);
+		// Half of the area less the seam's one pixel, its line.
+		expect(rect.width).toBe(596);
 	});
 });
 
@@ -131,6 +132,9 @@ describe("the child list", () => {
 			"workspaceTerminal",
 			"agents",
 			"conversations",
+			"seamGrab",
+			"seamGrab",
+			"seamGrab",
 			"picker",
 			"toasts",
 			"tooltip",
@@ -214,6 +218,9 @@ describe("the child list", () => {
 				"workspaceTerminal",
 				"agents",
 				"conversations",
+				"seamGrab",
+				"seamGrab",
+				"seamGrab",
 				"picker",
 				"toasts",
 				"tooltip",
@@ -246,6 +253,7 @@ describe("the child list", () => {
 				side: 5,
 				browserPage: 5,
 				editor: 5,
+				seamGrab: 5.5,
 				picker: 6,
 				toasts: 7,
 				tooltip: 8,
@@ -596,10 +604,11 @@ describe("the Sidebar and the Agents as children of their own", () => {
 		const workbench = workbenchRect(WINDOW, split);
 		const agents = agentsRect(WINDOW, split);
 		// The seam belongs to neither: it is drawn on the window's own page,
-		// in the one strip of the content area no child view covers, which is
-		// what makes it draggable at all.
-		expect(agents.x - (workbench.x + workbench.width)).toBe(6);
-		expect(workbench.width + 6 + agents.width).toBe(1192);
+		// in the one pixel of the content area no child view covers — its
+		// line, and nothing else, so both are flush against it
+		// (project-items#190).
+		expect(agents.x - (workbench.x + workbench.width)).toBe(1);
+		expect(workbench.width + 1 + agents.width).toBe(1192);
 	});
 
 	it("draws exactly one of the Agents and an editor for a selection", () => {
@@ -799,6 +808,9 @@ describe("where a tooltip goes", () => {
 			"workspaceTerminal",
 			"agents",
 			"conversations",
+			"seamGrab",
+			"seamGrab",
+			"seamGrab",
 			"picker",
 			"toasts",
 			"tooltip",
@@ -876,18 +888,19 @@ describe("the right area beside a full Agent", () => {
 
 	it("lays a full Agent inside the content, and the area right of it", () => {
 		const area = surfaceRect(WINDOW, full);
-		// Less one seam, the area taking 40% of what is left.
-		const sideWidth = Math.round((area.width - 6) * 0.4);
-		const contentWidth = area.width - 6 - sideWidth;
+		// Less one seam — its line, one pixel — the area taking 40% of what
+		// is left.
+		const sideWidth = Math.round((area.width - 1) * 0.4);
+		const contentWidth = area.width - 1 - sideWidth;
 		expect(agentsRect(WINDOW, full)).toEqual({ ...area, width: contentWidth });
 		expect(terminalExtent(WINDOW, full)).toEqual(area);
 		expect(terminalSeam(WINDOW, full)).toEqual({
 			...area,
 			x: area.x + contentWidth,
-			width: 6,
+			width: 1,
 		});
 		const slot = {
-			x: area.x + contentWidth + 6,
+			x: area.x + contentWidth + 1,
 			y: area.y,
 			width: sideWidth,
 			height: area.height,

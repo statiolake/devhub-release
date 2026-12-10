@@ -92,6 +92,8 @@ function controller() {
 		directOf: () => false,
 		// An outcome's snapshot carries the extensions' task entries: none.
 		enabledExtensionsValue: [],
+		// ...and the bell's count, from the notice board: nothing said.
+		board: { unread: () => 0 },
 	};
 	const app = Object.assign(Object.create(AppController.prototype), fields);
 	const rows = () =>

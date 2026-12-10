@@ -10,8 +10,8 @@
  * Right of whatever the selection shows, when its Agent is the view's and the
  * pane is open (`model/agentTerminal.ts`, laid out by
  * `main/shell/windowLayout.ts`). The divider left of it is not here: it is the
- * strip no view covers, drawn on the window's own page, which is the only way
- * a pointer can meet the pixels the eye sees between two native views.
+ * one pixel no view covers, drawn on the window's own page, and the pointer
+ * meets it through main's grab layer over it (`main/shell/seamGrab.ts`).
  *
  * # Its contract with main
  *
@@ -46,8 +46,8 @@ export function PaneApp({ terminalId }: { readonly terminalId: string }) {
   const reportFailure = useRaiseFailure(bridge);
   // This page asks no questions; a confirmation, should one ever come back
   // from a dispatch here, is the picker's to draw.
-  const { state, attempt } = useProjection(bridge, reportFailure, () => {});
-  const appearance = useAppearance(bridge, reportFailure, attempt);
+  const { state } = useProjection(bridge, reportFailure, () => {});
+  const appearance = useAppearance(bridge, reportFailure);
   if (appearance !== undefined) startupMark("pane:appearance");
   if (state.status !== "ready") return null;
   startupMark("pane:projection");

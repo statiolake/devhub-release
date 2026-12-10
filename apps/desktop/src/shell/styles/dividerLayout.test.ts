@@ -5,7 +5,10 @@
  * what the eye sees, not what a rule says. The seam used to be the chrome's
  * colour either side of its hairline, a band of a second colour six pixels
  * wide; a page that is one web frame (the Review's) used to be ringed in the
- * accent, its one region always the current one.
+ * accent, its one region always the current one. Then it was the line and a
+ * five-pixel strip of ground to grab it by, which beside a page that is not
+ * the ground's colour — a white web page in the browser — read as a gap
+ * (project-items#190): the line is flush against both neighbours now.
  */
 
 import { describe, expect, it } from "vitest";
@@ -18,17 +21,32 @@ import {
 } from "../../model/themes/theme";
 import { layOut, layoutCommand, type Painted } from "./layoutPage";
 
-/** The Agent's ground (`.agents-main`), the seam, and the right area's. */
+/**
+ * The Agent's ground (`.agents-main`), the seam — as wide as main lays it,
+ * `SEAM_LINE` in `main/shell/windowLayout.ts` — and the neighbour's.
+ */
 const AGENT = 27;
-const SEAM = 6;
+const SEAM = 1;
+/** A neighbour that is not the ground's colour: a web page in the browser. */
+const PAGE = "#fafafa";
 
-const seam = (name: string, scheme: string, classes: string) =>
+/**
+ * A seam between the Agent and a page. The right area's seam is as wide as
+ * main says (`style`); a split's is as wide as the stylesheet makes it, so it
+ * is given none.
+ */
+const seam = (
+  name: string,
+  scheme: string,
+  classes: string,
+  width = `width:${String(SEAM)}px;`,
+) =>
   `<div data-measure data-pixels="${name}" data-shot="${name}" style="color-scheme:${scheme};display:flex;width:60px;height:40px">
     <div style="width:${AGENT}px;flex:none;background:var(--surface)"></div>
-    <div class="split-seam terminal-seam" style="position:static;width:${SEAM}px;height:40px;flex:none">
+    <div class="split-seam terminal-seam" style="position:static;${width}height:40px;flex:none">
       <div class="split-divider${classes}" role="separator" tabindex="0"></div>
     </div>
-    <div style="flex:1;background:var(--surface)"></div>
+    <div style="flex:1;background:${PAGE}"></div>
   </div>`;
 
 /**
@@ -150,7 +168,7 @@ describe.skipIf(layoutCommand === undefined)("divider and frame paint", () => {
           {
             name: `split-${scheme}`,
             variants: {
-              rest: seam(`split-${scheme}`, scheme, "").replace(
+              rest: seam(`split-${scheme}`, scheme, "", "").replace(
                 "split-seam terminal-seam",
                 "split-seam",
               ),
@@ -185,24 +203,28 @@ describe.skipIf(layoutCommand === undefined)("divider and frame paint", () => {
       return one!;
     };
     for (const scheme of schemes) {
-      // Beside a full Agent: the Agent's ground up to the right area, and
-      // one pixel of line against the area — at rest and while dragged.
+      // Beside a full Agent: the line is the Agent's own edge — one pixel
+      // right where the Agent's view ends, so a band across the Agent
+      // (the direct-talk one) reaches it with no gap
+      // (project-items#178) — and the page beside it starts on the next
+      // pixel, with no ground between (project-items#190). At rest and
+      // while dragged.
       for (const name of [`terminal-${scheme}`, `dragged-${scheme}`]) {
         const { row } = shot(name);
-        expect(marks(row), name).toEqual([AGENT + SEAM - 1]);
+        expect(marks(row).slice(0, 2), name).toEqual([AGENT, AGENT + 1]);
+        expect(row[AGENT + 1], name).toBe(PAGE);
       }
-      expect(shot(`dragged-${scheme}`).row[AGENT + SEAM - 1]).not.toBe(
-        shot(`terminal-${scheme}`).row[AGENT + SEAM - 1],
+      expect(shot(`dragged-${scheme}`).row[AGENT]).not.toBe(
+        shot(`terminal-${scheme}`).row[AGENT],
       );
       // Under a split's Agent: the same, level.
-      expect(marks(shot(`stacked-${scheme}`).column)).toEqual([
-        AGENT + SEAM - 1,
-      ]);
-      // A split's seam: the line against the workbench, the rest the
-      // Agent's ground.
+      expect(marks(shot(`stacked-${scheme}`).column)).toEqual([AGENT]);
+      // A split's seam, as wide as the stylesheet makes it: the line alone,
+      // flush against the workbench on its left and the Agent on its right
+      // — no strip of ground on either side (project-items#190).
       const split = shot(`split-${scheme}`).row;
-      expect(marks(split)).toEqual([AGENT]);
-      expect(split[AGENT + 1]).toBe(split.at(-1));
+      expect(marks(split).slice(0, 2)).toEqual([AGENT, AGENT + 1]);
+      expect(split[AGENT + 1]).toBe(PAGE);
       // A page that is one frame: the frame's own pixels to its edges.
       expect(edges(shot(`lone-${scheme}`))).toEqual([
         INSIDE,
@@ -214,13 +236,13 @@ describe.skipIf(layoutCommand === undefined)("divider and frame paint", () => {
       expect(shot(`paned-${scheme}`).row[0]).not.toBe(INSIDE);
     }
     // Beside an Agent's terminal, in a theme: the terminal's ground runs up
-    // to the one line, which is against the right area.
+    // to the one line, which is the Agent's own edge.
     for (const name of THEMED) {
       const { row } = shot(`themed-${name}`);
       expect(row[0], name).toBe(
         terminalPaletteOfTheme(theme(name)).background.toLowerCase(),
       );
-      expect(marks(row), name).toEqual([AGENT + SEAM - 1]);
+      expect(marks(row), name).toEqual([AGENT]);
     }
   }, 150_000);
 });

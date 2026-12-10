@@ -7,7 +7,9 @@
  * tab in front under the strip and the toolbar. So everything here is the
  * top of the area — and, where nothing is laid over it, the empty states.
  *
- * - **The strip**: Terminal, Browser, Editor and the extensions' side pages, drawn like the Orchestrator
+ * - **The グループ tab** (`GroupPage`): the Workspace's group chat, drawn here
+ *   whole; its tab carries a dot while a member answers or a 発言 is unread.
+ * - **The strip**: Terminal, Browser, Editor, グループ and the extensions' side pages, drawn like the Orchestrator
  *   screen's (`orchestrator.css`), the arrows moving between them as there.
  *   `Cmd+Q Cmd+V` switches them from anywhere. At its right end, the
  *   switch for Agents' access — off by default — whichever tab is selected
@@ -47,6 +49,8 @@ import {
   type ReactNode,
 } from "react";
 import type {
+  GroupAction,
+  GroupWire,
   BrowserChromeWire,
   BrowserCommentsWire,
   BrowserPageProblemWire,
@@ -61,11 +65,13 @@ import { toAppError } from "../failure";
 import { devhub } from "./client";
 import { SidePage, useBadge, useSidePages } from "./SidePages";
 import { displayKeys } from "../../model/keyNotation";
+import { GroupPage } from "./GroupPage";
 
 const TABS = [
   { tab: "terminal", label: "ターミナル" },
   { tab: "browser", label: "ブラウザ" },
   { tab: "editor", label: "エディタ" },
+  { tab: "group", label: "グループ" },
 ] as const;
 
 export function SideApp() {
@@ -86,9 +92,32 @@ export function SideApp() {
       off();
     };
   }, []);
+  const [group, setGroup] = useState<GroupWire | undefined>(undefined);
+  useEffect(() => {
+    let live = true;
+    const off = devhub().onGroup((next) => {
+      if (live) setGroup(next);
+    });
+    void devhub()
+      .getGroup()
+      .then((first) => {
+        if (live) setGroup((now) => now ?? first);
+      })
+      .catch((error: unknown) => devhub().raiseFailure(toAppError(error)));
+    return () => {
+      live = false;
+      off();
+    };
+  }, []);
   useSidePages(side?.pages ?? [], side?.tab);
   if (side === undefined) return null;
-  return <SideArea side={side} act={act} />;
+  return <SideArea side={side} act={act} group={group} groupAct={groupAct} />;
+}
+
+function groupAct(action: GroupAction): void {
+  void devhub()
+    .groupAct(action)
+    .catch((error: unknown) => devhub().raiseFailure(toAppError(error)));
 }
 
 function act(action: SideAction): void {
@@ -101,10 +130,15 @@ function act(action: SideAction): void {
 export function SideArea({
   side,
   act,
+  group,
+  groupAct = () => {},
   onChromeHeight,
 }: {
   readonly side: SideWire;
   readonly act: (action: SideAction) => void;
+  /** The Workspace's group chat; undefined until it is read. */
+  readonly group?: GroupWire;
+  readonly groupAct?: (action: GroupAction) => void;
   readonly onChromeHeight?: (height: number) => void;
 }) {
   const chrome = useRef<HTMLDivElement>(null);
@@ -123,10 +157,15 @@ export function SideArea({
   const problem = browser.tabs.find(
     (tab) => tab.id === browser.activeTab,
   )?.problem;
+  // On screen, what came is read.
+  const unreadShown = side.tab === "group" && group?.unread === true;
+  useEffect(() => {
+    if (unreadShown) groupAct({ kind: "read" });
+  }, [unreadShown, groupAct]);
   return (
     <div className="side" data-tab={side.tab} data-state={state}>
       <div className="side-chrome" ref={chrome}>
-        <Strip side={side} act={act} state={state} />
+        <Strip side={side} act={act} state={state} group={group} />
         {side.tab === "browser" ? (
           <>
             <div className="browser-head">
@@ -148,6 +187,7 @@ export function SideArea({
       {side.tab === "browser" && problem !== undefined ? (
         <PageProblem problem={problem} act={act} />
       ) : null}
+      {side.tab === "group" ? <GroupPage group={group} act={groupAct} /> : null}
       {side.pages.map((page) =>
         page.tab === side.tab ? <SidePage key={page.tab} wire={page} /> : null,
       )}
@@ -202,11 +242,19 @@ function Strip({
   side,
   act,
   state,
+  group,
 }: {
   readonly side: SideWire;
   readonly act: (action: SideAction) => void;
   readonly state: BrowserState;
+  readonly group: GroupWire | undefined;
 }) {
+  const groupState =
+    group?.floor !== undefined
+      ? "answering"
+      : group?.unread === true
+        ? "unread"
+        : undefined;
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
   // DevHub's tabs, then the extensions' side pages.
   const tabs: readonly SideTab[] = [
@@ -244,7 +292,9 @@ function Strip({
             title={
               one.tab === "browser"
                 ? displayKeys("ブラウザ (Cmd+Q Cmd+V)")
-                : displayKeys("ターミナル (Cmd+Q Cmd+J)")
+                : one.tab === "group"
+                  ? "グループ"
+                  : displayKeys("ターミナル (Cmd+Q Cmd+J)")
             }
             onClick={() => act({ kind: "show-tab", tab: one.tab })}
           >
@@ -258,6 +308,17 @@ function Strip({
                   state === "asked"
                     ? "エージェントがあなたを待っている"
                     : "エージェントが操作中"
+                }
+              />
+            ) : null}
+            {one.tab === "group" && groupState !== undefined ? (
+              <span
+                className="side-tab-dot"
+                data-state={groupState}
+                aria-label={
+                  groupState === "answering"
+                    ? "メンバーが回答中"
+                    : "読んでいない発言があります"
                 }
               />
             ) : null}

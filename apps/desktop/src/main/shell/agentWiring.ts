@@ -525,6 +525,12 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 		let skill: DevhubSkill | undefined;
 		let prepared = false;
 		const skilledProfile = async () => {
+			// A bare session loads nothing of the project and is given none of
+			// DevHub's additions (`bare.ts`): nothing to trust, nothing added.
+			if (profile.bare) {
+				prepared = true;
+				return profile;
+			}
 			const outcome = await trustFor(
 				agentId,
 				agentName(agentId),
@@ -540,6 +546,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 			);
 		};
 		const developerInstructions = () => {
+			if (profile.bare) return undefined;
 			const orchestrator = options.orchestratorSkill?.(machine, agentId);
 			return codexGuiInstructions(
 				skill,
@@ -611,6 +618,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 							: {}),
 						started: claudeStarted(profile.args),
 						hostHere: machine === "local",
+						...(profile.bare ? { bare: true } : {}),
 					},
 					{
 						prepareHost: async () => {
@@ -622,6 +630,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 									kind,
 									command: skilled.command,
 									args: [...skilled.args],
+									bare: skilled.bare,
 								},
 								instructions:
 									kind === "codex" ? developerInstructions() : undefined,
@@ -1183,10 +1192,16 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 		const started = await profileProcess(profile, () =>
 			options.machineRuntime(machine),
 		);
-		const skilled = withOrchestratorSkill(
-			withDevhubSkill(profile, await options.devhubSkill?.(machine)),
-			options.orchestratorSkill?.(machine, agentId),
-		);
+		if (profile.bare && presentation !== "gui")
+			throw new Error(
+				`${profile.displayName} is a bare profile: its Agents run in DevHub's conversation view (GUI) only`,
+			);
+		const skilled = profile.bare
+			? profile
+			: withOrchestratorSkill(
+					withDevhubSkill(profile, await options.devhubSkill?.(machine)),
+					options.orchestratorSkill?.(machine, agentId),
+				);
 		// Claude Code's shell, decided on the Agent's machine before
 		// anything is made for it: a host with no bash or zsh refuses here,
 		// in DevHub's words, rather than in the CLI's inside the session.
@@ -1205,10 +1220,12 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 		if (presentation === "gui") {
 			// Trust before anything of the CLI runs: the session starts it,
 			// and it connects the project's servers as it starts.
-			const trusted = withProjectTrust(
-				skilled,
-				await trustFor(agentId, name, machine, workspaceRoot, profile),
-			);
+			const trusted = profile.bare
+				? skilled
+				: withProjectTrust(
+						skilled,
+						await trustFor(agentId, name, machine, workspaceRoot, profile),
+					);
 			const runtime = options.machineRuntime(machine);
 			const directory = await stateDirectory(machine, agentId);
 			await runtime.makeDirectory(directory);
@@ -1449,6 +1466,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 				activity: string | undefined;
 				promptCache?: PromptCache | undefined;
 				maintenance?: boolean;
+				groupTurn?: true;
 				asleep?: true;
 				contextKey?: string;
 				permission?: PermissionAsk;
@@ -1495,6 +1513,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 					readonly activity: string | undefined;
 					readonly promptCache?: PromptCache | undefined;
 					readonly maintenance?: boolean;
+					readonly groupTurn?: true;
 					readonly asleep?: true;
 					readonly contextKey?: string;
 					readonly permission?: PermissionAsk;
@@ -1599,6 +1618,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 						? {}
 						: { promptCache: reading.promptCache }),
 					...(reading.maintenance === true ? { maintenance: true } : {}),
+					...(reading.groupTurn === true ? { groupTurn: true as const } : {}),
 					...(reading.asleep === true ? { asleep: true as const } : {}),
 					...(reading.contextKey === undefined
 						? {}
@@ -1840,6 +1860,7 @@ function adapterFor(
 				resumeThreadId: codexStructuredArgs(profile.args).resumeThreadId,
 				forkThreadId: codexStructuredArgs(profile.args).forkThreadId,
 				developerInstructions: context.developerInstructions,
+				...(profile.bare ? { bare: true } : {}),
 			});
 		case "opencode":
 			return new OpenCodeAdapter({

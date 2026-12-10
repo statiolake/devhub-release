@@ -60,7 +60,7 @@ function run(ctx: ChangeContext, name: string, count: number): boolean {
   if (name === ":") {
     const line = ctx.registers.get(":");
     if (line === undefined) {
-      ctx.error("E30: 以前にコマンド行がありません");
+      ctx.error("E30: 繰り返すコマンドがありません");
       return false;
     }
     const text = line.values.flat().join("\n");
@@ -69,7 +69,7 @@ function run(ctx: ChangeContext, name: string, count: number): boolean {
     return true;
   }
   if (!ctx.registers.isValid(name) || /^[_+*]$/u.test(name)) {
-    ctx.error(`E354: 無効なレジスタ名: '${name}'`);
+    ctx.error(`E354: レジスタ名が正しくありません: '${name}'`);
     return false;
   }
   const value = ctx.registers.get(name);
@@ -97,7 +97,7 @@ function run(ctx: ChangeContext, name: string, count: number): boolean {
 function resolve(ctx: ChangeContext, char: string): string | undefined {
   if (char !== "@") return char;
   const last = ctx.get(lastExecuted);
-  if (last === undefined) ctx.error("E748: 以前に使用したレジスタがありません");
+  if (last === undefined) ctx.error("E748: 前に実行したレジスタがありません");
   return last;
 }
 
@@ -147,7 +147,7 @@ export const executeLastRecorded = defineAction({
   run(ctx, count) {
     const name = ctx.get(lastRecorded);
     if (name === undefined) {
-      ctx.error("E748: 以前に記録したレジスタがありません");
+      ctx.error("E748: 記録したレジスタがありません");
       return;
     }
     ctx.set(lastExecuted, name);

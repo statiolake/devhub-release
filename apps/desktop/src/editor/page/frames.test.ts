@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 import { emptySession, type Session } from "../session/model";
 import { splitWindow } from "../session/windows";
 import { tabClose, tabNew } from "../session/tabs";
-import { setModified } from "../session/buffers";
+import { setModified, updateBuffer } from "../session/buffers";
 import { openPath } from "../session/open";
 import {
+  CONFLICT_FLAG,
   pageFrames,
+  SASH_WIDTH,
   tabLineShown,
   STATUS_BAR_HEIGHT,
   statusLine,
@@ -74,6 +76,36 @@ describe("the page's frames", () => {
     expect(right.current).toBe(false);
   });
 
+  it("puts a sash over each border between windows, straddling it, for the pointer to drag", () => {
+    expect(pageFrames(start(), PAGE, 2).sashes).toEqual([]);
+    const vs = pageFrames(
+      splitWindow(start(), { side: "left" }).session,
+      PAGE,
+      2,
+    );
+    expect(vs.sashes).toHaveLength(1);
+    const [sash] = vs.sashes;
+    expect(sash.border.axis).toBe("row");
+    expect(sash.rect).toEqual({
+      x: 400 - SASH_WIDTH / 2,
+      y: TOP,
+      width: SASH_WIDTH,
+      height: BOTTOM - TOP,
+    });
+    const sp = pageFrames(
+      splitWindow(start(), { side: "above" }).session,
+      PAGE,
+      2,
+    );
+    expect(sp.sashes[0].border.axis).toBe("column");
+    expect(sp.sashes[0].rect).toEqual({
+      x: 0,
+      y: TOP + Math.round((BOTTOM - TOP) / 2) - SASH_WIDTH / 2,
+      width: 800,
+      height: SASH_WIDTH,
+    });
+  });
+
   it("stacks three windows of :sp, each with its own title above it, sharing the height exactly", () => {
     let s = splitWindow(start(), { side: "above" }).session;
     s = splitWindow(s, { side: "above" }).session;
@@ -105,6 +137,7 @@ describe("the tab strip", () => {
     expect(tabLineItems(start())).toEqual([
       {
         index: 0,
+        id: 1,
         label: "[無名]",
         windows: 1,
         modified: false,
@@ -122,6 +155,7 @@ describe("the tab strip", () => {
     expect(tabLineItems(s)).toEqual([
       {
         index: 0,
+        id: 1,
         label: "src/a.ts",
         windows: 2,
         modified: true,
@@ -130,6 +164,7 @@ describe("the tab strip", () => {
       },
       {
         index: 1,
+        id: 2,
         label: "[無名]",
         windows: 1,
         modified: false,
@@ -149,6 +184,7 @@ describe("a container file's marks (CW6)", () => {
     expect(tabLineItems(s)).toEqual([
       {
         index: 0,
+        id: 1,
         label: "/usr/lib/rustlib/src/lib.rs",
         windows: 1,
         modified: false,
@@ -195,6 +231,18 @@ describe("a window's status", () => {
       mode: "ビジュアル 行",
       position: "1 行、1 列",
     });
+  });
+
+  it("says a read-only buffer and a conflict in Japanese, the conflict as the flag the status bar warns of", () => {
+    const s = updateBuffer(start(), 1, {
+      readOnly: true,
+      conflict: { diskHash: "h" },
+    });
+    const state = { mode: "normal", cursors: 1, line: 1, column: 1 } as const;
+    expect(statusLine(s, 1, state).flags).toEqual([
+      "読み取り専用",
+      CONFLICT_FLAG,
+    ]);
   });
 });
 

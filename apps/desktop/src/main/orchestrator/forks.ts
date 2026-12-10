@@ -81,6 +81,7 @@ import {
 } from "./events.js";
 import { sameCondition, type Condition } from "../../model/standing.js";
 import { SILENT_TURN_MS } from "../../model/memberState.js";
+import { turnWordsAfter } from "../../model/turns.js";
 
 /** The most forks running at once; the rest wait, in order. */
 export const FORK_CAP = 3;
@@ -169,6 +170,12 @@ export interface ForkDelivery {
 	/** The message(s) the router would have been sent, in order. */
 	readonly texts: readonly string[];
 	readonly events: readonly OrchestratorEvent[];
+	/**
+	 * How many of `texts`, from the first, are the person's own words
+	 * (`carriesPersonWords`): written to the router as `person-words`, the
+	 * rest — DevHub's events, a follow-up added later — as `event`. Absent: none.
+	 */
+	readonly words?: number;
 }
 
 /** What a fork is called in the Sidebar, and in its summary line. */
@@ -193,6 +200,11 @@ export function forkSubject(events: readonly OrchestratorEvent[]): {
 				return {
 					key: `%${String(only.task.id)}`,
 					label: `%${String(only.task.id)} の依頼の対応`,
+				};
+			case "person.instructed":
+				return {
+					key: `%${String(only.task.id)}`,
+					label: `%${String(only.task.id)} への指示の対応`,
 				};
 			case "person.manage_agent":
 				return {
@@ -337,8 +349,11 @@ export function needsRouter(summary: string): boolean {
  */
 export const SUMMARY_ORIGIN = "fork-summary" satisfies InjectedOrigin;
 
-/** Whom a message to the router is written for: DevHub's events, or the summaries. */
-export type RouterOrigin = "event" | typeof SUMMARY_ORIGIN;
+/**
+ * Whom a message to the router is written for: DevHub's events, the
+ * summaries, or the person's own words it carries (`ForkDelivery.words`).
+ */
+export type RouterOrigin = "event" | typeof SUMMARY_ORIGIN | "person-words";
 
 /**
  * A message to the router with whom it is written for: the words and their
@@ -407,14 +422,6 @@ export interface ForkPorts {
 		events: readonly OrchestratorEvent[],
 		queuedAt: number,
 	) => boolean;
-	/**
-	 * Whether a delivery about these subjects is held in the queue now: a
-	 * task of it is 処理中 (an agent of it at work, `model/taskState.ts`).
-	 * Deliveries about a task wait until its agents stop working, so 処理中
-	 * and 確認中 never overlap. Nothing bypasses it, the person's words to
-	 * the orchestrator included. Absent: never held.
-	 */
-	readonly holds?: (subjects: ReadonlySet<string>) => boolean;
 	/**
 	 * Whether a delivery waits for the mode to turn on: one off does not
 	 * send (the plan review), queued before the mode went off. Absent:
@@ -652,22 +659,8 @@ export function forkTurnOf(entries: readonly TranscriptEntry[]): ForkTurn {
 			entry.parent === null,
 	);
 	if (asked < 0) return { over: false, text: undefined };
-	const after = entries.slice(asked + 1);
-	const last = after.findLast(
-		(entry) =>
-			entry.kind === "assistant" &&
-			entry.parent === null &&
-			entry.blocks.some((block) => block.kind === "text"),
-	);
-	return {
-		over: after.some((entry) => entry.kind === "turn-end"),
-		text:
-			last?.kind === "assistant"
-				? last.blocks
-						.flatMap((block) => (block.kind === "text" ? [block.markdown] : []))
-						.join("\n")
-				: undefined,
-	};
+	const { over, text } = turnWordsAfter(entries, asked);
+	return { over, text };
 }
 
 /**
@@ -816,8 +809,8 @@ export class ForkPool {
 	 * What held it (`#holdExhausted`): said (`held`) until a fork gets past
 	 * the profiles again (it starts, or fails for another reason), nothing
 	 * waits, or the hold is lifted to try again (`retryHeld`) — said again
-	 * once that try is held. DevHub's escalation for it is a `devhub_bug`,
-	 * which stands until answered, so a try between does not take it off.
+	 * once that try is held. DevHub's own failure for it is an アプリ内通知 with
+	 * 再試行 (`retryHeld`), up while it is held.
 	 */
 	#heldBy: PurposesExhausted | undefined;
 
@@ -1033,7 +1026,7 @@ export class ForkPool {
 	 * one, `cap`), oldest first, each whose subjects no running fork (nor an
 	 * older waiting delivery) is on. A pinned task's go first, past the cap
 	 * (and count toward it); one held by anything but the cap — its subject,
-	 * its task at work, no session — holds no place, so it never keeps the
+	 * the mode, no session — holds no place, so it never keeps the
 	 * rest from a free leader turn. The router in a turn holds nothing back: a
 	 * fork reads its conversation as far as it is recorded.
 	 */
@@ -1104,8 +1097,6 @@ export class ForkPool {
 			if (running >= cap)
 				return `every leader slot is taken (${String(running)}/${String(cap)})`;
 		}
-		if (this.ports.holds?.(next.subjects) === true)
-			return "its task is 処理中 (an agent of it at work, or the person talking to it): it goes once they stop";
 		if (blocked.some((subjects) => overlaps(subjects, next.subjects)))
 			return "a delivery about the same subject is ahead of it";
 		// A gate check or a screening forks nothing: it waits for no router session.
@@ -1203,7 +1194,12 @@ export class ForkPool {
 		this.flushSummaries(waiting.orchestratorId);
 		const pictures = picturesOf(waiting.delivery.events);
 		for (const [index, text] of waiting.delivery.texts.entries())
-			this.#sendRouter(running, text, index === 0 ? pictures : []);
+			this.#sendRouter(
+				running,
+				text,
+				index === 0 ? pictures : [],
+				index < (waiting.delivery.words ?? 0) ? "person-words" : "event",
+			);
 		this.ports.log?.(
 			`[devhub] the main leader itself carries ${waiting.key} (${waiting.label})`,
 		);
@@ -1232,10 +1228,15 @@ export class ForkPool {
 		running: Running,
 		text: string,
 		pictures: readonly string[] = [],
+		origin: RouterOrigin = "event",
 	): void {
 		const receipt: RouterReceipt = { at: this.#now() };
 		running.sends?.push(receipt);
-		const sent = this.ports.deliver(running.orchestratorId, text, pictures);
+		// `event` is the port's own default: given only when it is another.
+		const sent =
+			origin === "event"
+				? this.ports.deliver(running.orchestratorId, text, pictures)
+				: this.ports.deliver(running.orchestratorId, text, pictures, origin);
 		if (!(sent instanceof Promise)) {
 			receipt.taken = true;
 			if (sent.written !== undefined) receipt.written = sent.written;
@@ -1478,8 +1479,8 @@ export class ForkPool {
 	/**
 	 * The hold lifted now: what waits tries to start again — held again,
 	 * and said so (`held`), once a start finds every purpose still
-	 * exhausted; not said as held meanwhile, so 「リトライ」 on DevHub's
-	 * escalation for it is not met by a new one before the try has told.
+	 * exhausted; not said as held meanwhile, so 「再試行」 on DevHub's
+	 * `no_profile` notice is not met by a new one before the try has told.
 	 */
 	retryHeld(): void {
 		this.#heldUntil = undefined;

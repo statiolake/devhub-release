@@ -1,12 +1,15 @@
 /**
  * What `AppController` itself does to bring a Tailscale sign-in notice back
- * when the person goes to its machine. Its methods are called on an object
+ * when the person goes to its machine, and to offer an open again. Its methods are called on an object
  * holding only what they read: the whole controller needs Electron.
  */
 
 import { describe, expect, it, vi } from "vitest";
 import type { NavigationContext } from "../../model/domain.js";
+import { errorWireAt, NamedFailure } from "../../model/wire.js";
+import { NoticeJournal } from "../diagnostics/notices.js";
 import { AppController } from "./appController.js";
+import { NoticeBoard } from "./noticeBoard.js";
 
 interface Place {
 	readonly id: string;
@@ -62,60 +65,82 @@ describe("going to a machine whose sign-in stands", () => {
 	});
 });
 
-describe("a button pressed on a notice", () => {
-	function pressing(retry: "started" | "running" | "none") {
-		const order: string[] = [];
-		const started = vi.fn(() => order.push("action started"));
-		const sent: unknown[] = [];
-		const action = vi.fn();
+/**
+ * 再試行 on an open from the picker: hung on the notice main drew its failure
+ * as, and asking the same request again.
+ */
+describe("an open the person asked for, that failed", () => {
+	function asking() {
+		const board = new NoticeBoard({
+			changed: () => undefined,
+			journal: new NoticeJournal({ write: () => undefined }),
+		});
 		const app = Object.assign(Object.create(AppController.prototype), {
-			noticeRetries: {
-				retry: (_identity: string, token: string) => {
-					order.push("retry");
-					return token === "7" ? retry : "none";
-				},
-			},
-			tailscaleSignIns: { action },
-			personStartedAction: started,
-			send: (...args: unknown[]) => sent.push(args),
+			board,
+			saidAs: new WeakMap<object, number>(),
 		}) as {
-			tryAgainPressed(identity: unknown, token: unknown): void;
-			conditionPressed(source: string, action: string): void;
+			report(notice: { summary: string }): number;
+			askedAgain<T>(request: () => Promise<T>): Promise<T>;
+			saidAs: WeakMap<object, number>;
 		};
-		return { app, started, sent, action, order };
+		/** A request whose refusal main draws, as `accept` does. */
+		const drawnRefusal = () => {
+			const refusal = new NamedFailure({
+				...errorWireAt("workspace_unavailable"),
+				reported: true,
+			});
+			app.saidAs.set(refusal, app.report({ summary: refusal.wire.summary }));
+			return refusal;
+		};
+		return { app, board, drawnRefusal };
 	}
 
-	it("is the person's next action, told before Try Again asks a request again", () => {
-		const { app, sent, order } = pressing("started");
-		app.tryAgainPressed("app\u0000workspace_unavailable", "7");
-		// Before: the retry's own failure must not be retired with the old one.
-		expect(order).toEqual(["action started", "retry"]);
-		expect(sent).toEqual([]);
+	it("offers 再試行 on the notice its failure was drawn as, which asks it again", async () => {
+		const { app, board, drawnRefusal } = asking();
+		const request = vi.fn((): Promise<void> => Promise.reject(drawnRefusal()));
+		await expect(app.askedAgain(request)).rejects.toBeInstanceOf(NamedFailure);
+		const [toast] = board.toasts();
+		expect(toast?.actions).toEqual(["再試行"]);
+		request.mockImplementation(() => Promise.resolve());
+		board.act(toast?.id ?? -1, 0);
+		expect(request).toHaveBeenCalledTimes(2);
+		// The notice it was on went with the press.
+		expect(board.toasts()).toEqual([]);
 	});
 
-	it("asks nothing more while that retry is being asked", () => {
-		const { app, sent, started } = pressing("running");
-		app.tryAgainPressed("app\u0000workspace_unavailable", "7");
-		// The press is still the person's next action.
-		expect(started).toHaveBeenCalledTimes(1);
-		expect(sent).toEqual([]);
+	it("draws a retry's failure like the first, with a 再試行 of its own", async () => {
+		const { app, board, drawnRefusal } = asking();
+		const request = vi.fn(() => Promise.reject(drawnRefusal()));
+		await expect(app.askedAgain(request)).rejects.toBeInstanceOf(NamedFailure);
+		board.act(board.toasts()[0]?.id ?? -1, 0);
+		await vi.waitFor(() => {
+			expect(board.toasts().map((toast) => toast.actions)).toEqual([
+				["再試行"],
+			]);
+		});
+		expect(request).toHaveBeenCalledTimes(2);
 	});
 
-	it("starts the projection over for a notice with no request behind it", () => {
-		const { app, sent, started } = pressing("none");
-		app.tryAgainPressed("app\u0000persistence_degraded", undefined);
-		expect(started).toHaveBeenCalledTimes(1);
-		expect(sent).toHaveLength(1);
+	it("says a retry's failure nothing drew, so it never fails in silence", async () => {
+		const { app, board, drawnRefusal } = asking();
+		const request = vi.fn(() => Promise.reject(drawnRefusal()));
+		await expect(app.askedAgain(request)).rejects.toBeInstanceOf(NamedFailure);
+		request.mockImplementation(() =>
+			Promise.reject(new Error("the host is gone")),
+		);
+		board.act(board.toasts()[0]?.id ?? -1, 0);
+		await vi.waitFor(() => {
+			expect(board.toasts().map((toast) => toast.detail)).toEqual([
+				"the host is gone",
+			]);
+		});
 	});
 
-	it("is the person's next action on Sign In Again, and not on the others", () => {
-		const { app, started, action } = pressing("none");
-		const source = "tailscale-sign-in-waiting:ssh:devbox";
-		app.conditionPressed(source, "open");
-		app.conditionPressed(source, "cancel");
-		expect(started).not.toHaveBeenCalled();
-		app.conditionPressed("tailscale-sign-in-failed:ssh:devbox", "retry");
-		expect(started).toHaveBeenCalledTimes(1);
-		expect(action).toHaveBeenCalledTimes(3);
+	it("offers nothing for a failure main did not draw: that is the page's to say", async () => {
+		const { app, board } = asking();
+		await expect(
+			app.askedAgain(() => Promise.reject(new Error("refused"))),
+		).rejects.toThrow("refused");
+		expect(board.history()).toEqual([]);
 	});
 });

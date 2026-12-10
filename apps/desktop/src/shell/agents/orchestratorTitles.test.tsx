@@ -79,7 +79,7 @@ describe("the board's titles", () => {
           id: 40,
           taskId: 30,
           origin: "devhub",
-          kind: "devhub_bug",
+          kind: "observed",
           title: "カードを読めていない",
         }),
       ],

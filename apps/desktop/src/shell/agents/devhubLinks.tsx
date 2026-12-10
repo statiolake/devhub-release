@@ -44,6 +44,8 @@ export function AgentsDevhubLinks({
       reportFailure,
       copyLink: (link, markdown) => devhub().copyDevhubLink(link, markdown),
       showContextMenu: (request) => devhub().showContextMenu(request),
+      openFileIn: (path, where, workspaceId) =>
+        devhub().openFileInBrowser(path, where, { workspaceId }),
     };
   }, [snapshot, board, dispatch, reportFailure]);
   return <DevhubLinksProvider value={value}>{children}</DevhubLinksProvider>;

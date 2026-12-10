@@ -19,6 +19,10 @@
  * over" listeners (`onSidebarRestarted`, the picker's republish, the
  * conversation detach) run as they do for any load.
  *
+ * A page DevHub reloads is not healed silently, though: a renderer that died
+ * or hung is a DevHub bug, and each one is said on the toast as it is
+ * reloaded (`installRendererRecovery`'s `said`).
+ *
  * The decisions are `pageRecoveryAction` and `gpuGoneAction`, pure and tested;
  * what is left below them is listening and timers.
  */
@@ -153,6 +157,17 @@ function describe(reason: string, exitCode: number | undefined): string {
 }
 
 let lastWakeAt = Number.NEGATIVE_INFINITY;
+
+/** Where a page that had to be reloaded is said; `installRendererRecovery`. */
+let said: ((page: string, what: string) => void) | undefined;
+
+function sayRecovered(page: string, what: string): void {
+	if (said === undefined)
+		throw new Error(
+			`page '${page}' was recovered before page recovery was installed: ${what}`,
+		);
+	said(page, what);
+}
 const supervised = new WeakSet<Electron.WebContents>();
 
 /**
@@ -173,6 +188,8 @@ export function supervisePage(
 	let waitStartedAt: number | undefined;
 	let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
 	let reloadTimer: ReturnType<typeof setTimeout> | undefined;
+	/** The renderer's going is DevHub's own kill, already said. */
+	let forcedCrash = false;
 
 	const situation = (): PageSituation => {
 		const now = Date.now();
@@ -233,6 +250,11 @@ export function supervisePage(
 				return;
 			case "kill":
 				stopWaiting();
+				sayRecovered(
+					name,
+					`it did not respond for ${String(UNRESPONSIVE_RELOAD_MS / 1000)}s; reloaded`,
+				);
+				forcedCrash = true;
 				console.error(
 					`[devhub] page '${name}' unresponsive for ${String(UNRESPONSIVE_RELOAD_MS / 1000)}s: ending its renderer to reload it`,
 				);
@@ -271,7 +293,13 @@ export function supervisePage(
 			console.error(
 				`[devhub] page '${name}' renderer gone (${describe(details.reason, details.exitCode)}): ${what}`,
 			);
+			if (action.kind === "reload" && !forcedCrash)
+				sayRecovered(
+					name,
+					`its renderer went (${describe(details.reason, details.exitCode)}); reloaded`,
+				);
 		}
+		forcedCrash = false;
 		act({ kind: "gone", reason: details.reason, exitCode: details.exitCode });
 	});
 	contents.on("unresponsive", () => {
@@ -300,9 +328,14 @@ let installed = false;
  * The application-wide half: the GPU process, and waking up. Once per run.
  *
  * Adds one `child-process-gone` listener to `app`, counted in
- * `APPLICATION_WIDE_LISTENERS`.
+ * `APPLICATION_WIDE_LISTENERS`. `sayReloaded` is where a page that had to be
+ * reloaded is said (the toast); it is needed from the first page loaded on.
  */
-export function installRendererRecovery(quitting: () => boolean): void {
+export function installRendererRecovery(
+	quitting: () => boolean,
+	sayReloaded: (page: string, what: string) => void,
+): void {
+	said = sayReloaded;
 	if (installed) return;
 	installed = true;
 	electron.app.on("child-process-gone", (_event, details) => {

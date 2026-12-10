@@ -67,6 +67,8 @@ export interface OpenSpec {
 	readonly resumeThreadId: string | undefined;
 	/** Codex: the thread the profile's arguments fork (`codexForkArgs`). */
 	readonly forkThreadId?: string;
+	/** Codex: a bare profile's thread (`codexBareThread`). */
+	readonly bare?: boolean;
 	/** Claude: the model and effort its command line names (`claudeStarted`). */
 	readonly started: ClaudeStarted;
 	/**
@@ -93,6 +95,8 @@ export interface CliProfile {
 	readonly kind: "claude" | "codex" | "opencode" | "cursor";
 	readonly command: string;
 	readonly args: readonly string[];
+	/** A bare profile's (`AgentProfile.bare`, `bare.ts`). */
+	readonly bare?: boolean;
 }
 
 /** Where a host on this machine is, and what it runs: main's answer to `prepare-host`. */

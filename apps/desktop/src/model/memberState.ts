@@ -2,7 +2,7 @@
  * A task's member as one moment shows it: the one function (`memberStateOf`)
  * that every reader of "is it working", "does it wait on the person" and
  * "is its question queued" reads — the task's state (`taskStateOf`), the
- * nag's and `stalled`'s exemption, the handover's "seen", the limiter's
+ * `no_progress` exemption, the handover's "seen", the limiter's
  * busy tasks and the wire. Pure: its input is one moment's facts, nothing
  * kept from an earlier pass; the mode is read in one place (`off`).
  */
@@ -138,7 +138,7 @@ export function agentWorks(agent: MemberAgent): boolean {
  * An agent running, as an escalation on its task reads it
  * (docs/orchestrator.md, "An escalation and a running member"): a turn of
  * work (`agentWorks`; words merely queued are not one yet), not silent on
- * DevHub's words (a turn stuck so is the person's to see, `member_silent`).
+ * DevHub's words (a turn stuck so is a blocking bug report, `OrchestratorService`).
  */
 export function agentRuns(
   agent: MemberAgent & { readonly silentSince?: number },

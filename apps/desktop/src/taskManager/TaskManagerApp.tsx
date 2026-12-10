@@ -32,15 +32,12 @@ import {
   type TaskRowWire,
   type TaskSnapshotWire,
 } from "../ipc/taskManager";
-import type { AppError } from "../ipc/appShell";
-import { useRaiseFailure } from "../shell/model/pageModel";
-import { devhub } from "./client";
 import { visibleRows, type SortKey, type VisibleRow } from "./rows";
 import "../shell/styles/tokens.css";
 import "../shell/styles/windowBackground.css";
 import "../shell/styles/macos.css";
 import "./taskManager.css";
-import { failureWords } from "../shell/failure";
+import { failureWords, subscribeToUnhandled } from "../shell/failure";
 
 /** How often a visible window asks again. */
 export const REFRESH_MS = 2_000;
@@ -348,10 +345,17 @@ function Row({
 }
 
 export function TaskManagerApp({ client }: { client: TaskManagerApi }) {
-  const raise = useRaiseFailure(devhub());
+  // The one place this window says a failure: what it asked of main and was
+  // refused, said where the person asked it, and anything else this page let
+  // go of. Not on the shell window's notices, which may be behind this window.
   const [message, setMessage] = useState<string>();
-  const [failure, setFailure] = useState<AppError>();
-  useEffect(() => devhub().onNativeError(setFailure), []);
+  useEffect(
+    () =>
+      subscribeToUnhandled((error) => {
+        setMessage(failureWords(error));
+      }),
+    [],
+  );
   const onSnapshotError = useCallback((error: unknown) => {
     setMessage(`プロセスを読み取れませんでした: ${failureWords(error)}`);
   }, []);
@@ -412,10 +416,10 @@ export function TaskManagerApp({ client }: { client: TaskManagerApi }) {
         }, 1_500);
       },
       (error: unknown) => {
-        raise(error);
+        setMessage(`コピーできませんでした: ${failureWords(error)}`);
       },
     );
-  }, [client, raise]);
+  }, [client]);
 
   const onKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
@@ -555,15 +559,14 @@ export function TaskManagerApp({ client }: { client: TaskManagerApi }) {
           </div>
         </>
       )}
-      {message === undefined && failure === undefined ? null : (
+      {message === undefined ? null : (
         <footer className="tm-message" role="status">
-          <span>{message ?? failure?.summary}</span>
+          <span>{message}</span>
           <button
             type="button"
             className="mac-button plain"
             onClick={() => {
               setMessage(undefined);
-              setFailure(undefined);
             }}
           >
             閉じる

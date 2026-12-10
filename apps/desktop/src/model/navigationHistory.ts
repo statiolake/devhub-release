@@ -98,6 +98,23 @@ export class NavigationHistory<T> {
   }
 
   /**
+   * Write `entry` over the cursor's entry when it is the same place, and
+   * answer whether it was.
+   *
+   * An entry is a place *and* how the place was left — what `same` does not
+   * compare (a popover open over the Orchestrator's diagram): the way a
+   * browser's entry keeps its state as the page changes it. So the cursor's
+   * entry always holds the place as it is on screen, Back and Forward bring
+   * it back so, and writing it is neither a visit nor a replace: nothing
+   * ahead is cut off and no other entry is touched.
+   */
+  keep(entry: T): boolean {
+    if (!this.same(this.current, entry)) return false;
+    this.entries[this.index] = entry;
+    return true;
+  }
+
+  /**
    * Note that the selection is now `entry`.
    *
    * `replace` is for a move that is not a new place: the model passes it when
@@ -105,10 +122,12 @@ export class NavigationHistory<T> {
    * between the halves of one split — so the entry is updated in place and
    * Back still means "the place before this split".
    *
-   * Answers whether anything changed.
+   * The same place as the cursor's entry is no visit: it is kept (`keep`).
+   *
+   * Answers whether the place changed.
    */
   visit(entry: T, replace = false): boolean {
-    if (this.same(this.current, entry)) return false;
+    if (this.keep(entry)) return false;
     if (replace) {
       this.entries[this.index] = entry;
       return true;

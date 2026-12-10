@@ -16,6 +16,7 @@ import {
 	type EditorPathDoneWire,
 	type EditorFileChangeWire,
 	type EditorFileReadWire,
+	type EditorNoticeActionWire,
 	type EditorFileWrittenWire,
 	type EditorOpenWire,
 	type EditorShowExtensionWire,
@@ -28,6 +29,7 @@ import {
 	type ShellOutcomeWire,
 } from "../ipc/contract.js";
 import type { EmbedFileWire } from "../ipc/conversation.js";
+import type { BrowserOpener } from "../model/fileOpeners.js";
 import {
 	EXTENSION_HOST_PORT_MESSAGE,
 	type ExtensionHostEndWire,
@@ -57,6 +59,10 @@ const api: EditorBridge = {
 		ipcRenderer.invoke(CHANNELS.readClipboard) as Promise<string>,
 	writeClipboard: (text) =>
 		ipcRenderer.invoke(CHANNELS.writeClipboard, text) as Promise<void>,
+	showContextMenu: (request) =>
+		ipcRenderer.invoke(CHANNELS.showContextMenu, request) as Promise<
+			string | undefined
+		>,
 	runShell: (id, requests) =>
 		ipcRenderer.invoke(
 			CHANNELS.runShell,
@@ -113,6 +119,21 @@ const api: EditorBridge = {
 			ipcRenderer.removeListener(CHANNELS.editorSearchEvent, handler);
 		};
 	},
+	reportEditorNotice: (notice) => {
+		ipcRenderer.send(CHANNELS.editorNotice, notice);
+	},
+	resolveEditorNotice: (key) => {
+		ipcRenderer.send(CHANNELS.resolveEditorNotice, key);
+	},
+	onEditorNoticeAction: (listener) => {
+		const handler = (_event: unknown, action: EditorNoticeActionWire) => {
+			listener(action);
+		};
+		ipcRenderer.on(CHANNELS.editorNoticeAction, handler);
+		return () => {
+			ipcRenderer.removeListener(CHANNELS.editorNoticeAction, handler);
+		};
+	},
 	tellEditorModified: (names) => {
 		ipcRenderer.send(CHANNELS.editorModified, names);
 	},
@@ -167,6 +188,20 @@ const api: EditorBridge = {
 			listener();
 		});
 	},
+	onEditorOpenInBrowser: (listener) => {
+		ipcRenderer.on(
+			CHANNELS.editorOpenInBrowser,
+			(_event, where: BrowserOpener) => {
+				listener(where);
+			},
+		);
+	},
+	openEditorFileInBrowser: (path, where) =>
+		ipcRenderer.invoke(
+			CHANNELS.openEditorFileInBrowser,
+			path,
+			where,
+		) as Promise<void>,
 	resolveEditorPaths: (cwd, paths) =>
 		ipcRenderer.invoke(CHANNELS.resolveEditorPaths, cwd, paths) as Promise<
 			readonly (string | null)[]

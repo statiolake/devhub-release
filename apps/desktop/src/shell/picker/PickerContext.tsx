@@ -262,12 +262,12 @@ export function PickerProvider({ children }: { children: ReactNode }) {
 
   // The sheet is drawn *here*, so a confirmation is held right here: this is
   // the one page in DevHub where a question can be both seen and answered.
-  const { state, dispatch, applySnapshot, attempt } = useProjection(
+  const { state, dispatch, applySnapshot } = useProjection(
     bridge,
     reportFailure,
     setPendingConfirmation,
   );
-  const agentProfiles = useAgentProfiles(bridge, attempt);
+  const agentProfiles = useAgentProfiles(bridge);
   const picker = useWorkspacePickerRun(bridge, reportFailure);
 
   /**

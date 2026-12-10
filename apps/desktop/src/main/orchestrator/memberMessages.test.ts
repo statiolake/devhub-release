@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { devhubSkillText } from "../agent/devhubSkill.js";
+import { devhubSkillText, memberSkillText } from "../agent/devhubSkill.js";
 import { CHARTER_ROLES, charterFor } from "./orchestratorCharter.js";
 import { orchestratorSkillText } from "./orchestratorSkill.js";
 import {
@@ -9,8 +9,8 @@ import {
 	directLeaveMessage,
 	planFirstMessage,
 	decidedMessage,
-	eventsMessage,
-	nagMessage,
+	eventMessage,
+	noProgressFact,
 	limitResumeMessage,
 	reopenMessage,
 	returnedMessage,
@@ -20,23 +20,27 @@ import {
 	VAGUE_FRAMINGS,
 	MEMBER_SPEAKERS,
 } from "./memberMessages.js";
+import { injected } from "../../model/injectedTexts.js";
+import { kindList } from "../../model/ruleCards.js";
 
 /** Every text DevHub itself puts into a worker's conversation, and who it says speaks. */
 const WORKER_BOUND: Record<string, readonly [string, string]> = {
 	directEnter: [SYSTEM_NOTICE, directEnterMessage()],
 	directLeave: [SYSTEM_NOTICE, directLeaveMessage()],
 	planFirst: [SYSTEM_NOTICE, planFirstMessage()],
-	nag: [SYSTEM_NOTICE, nagMessage({ id: 4, title: "完了確認" })],
-	nagInWorkflow: [
+	noProgress: [
 		SYSTEM_NOTICE,
-		nagMessage(
+		eventMessage(
 			{ id: 4, title: "完了確認" },
-			{ name: "Review", instruction: "PR を出す" },
+			noProgressFact(
+				{ id: 4, title: "完了確認" },
+				{ name: "Review", instruction: "PR を出す" },
+			),
 		),
 	],
 	events: [
 		SYSTEM_NOTICE,
-		eventsMessage({ id: 4, title: "完了確認" }, [{ text: "- CI: 失敗" }]),
+		eventMessage({ id: 4, title: "完了確認" }, "CI が失敗しています"),
 	],
 	decidedByRouter: [
 		LEADER,
@@ -124,4 +128,70 @@ describe("model-facing prose calls everyone by role", () => {
 				.filter((line) => !GLOSSARY.test(line) && OLD_NAMES.test(line));
 			expect(bad).toEqual([]);
 		});
+});
+
+describe('a member\'s notification is the fact alone (docs/orchestrator.md, "Who is told first")', () => {
+	const task = { id: 12, title: "ログイン画面の修正" };
+	const ci = injected("event_ci_failing", {
+		PR: "https://github.com/o/app/pull/9 (head abc1234)",
+		URL: "https://github.com/o/app/pull/9",
+	});
+	const delivered = {
+		event: eventMessage(task, ci),
+		gated: eventMessage(task, ci, "前が未了: %3"),
+		noProgress: eventMessage(
+			task,
+			noProgressFact(task, { name: "Review", instruction: "PR を出す" }),
+		),
+		illegalWait: spoken(
+			SYSTEM_NOTICE,
+			injected("illegal_wait", {
+				TASK: "12",
+				VERDICT: "BACKGROUND",
+				STOPPED: "バックグラウンド「npm run dev」",
+			}),
+		),
+	};
+
+	for (const [name, text] of Object.entries(delivered))
+		it(`${name}: no menu, kind catalogue, bug paragraph or second header; the task named once`, () => {
+			expect(text).not.toContain("次のどれかを選んでください");
+			expect(text).not.toContain(kindList("ja"));
+			expect(text).not.toContain("devhub_bug");
+			expect(text).not.toContain("バックグラウンドのタスク (開発サーバー");
+			expect(text.match(/システム通知/gu)).toHaveLength(1);
+			expect(text.match(/%12/gu)?.length ?? 0).toBeLessThanOrEqual(1);
+		});
+
+	it("is one line: the fact as read, with where it was read", () => {
+		expect(delivered.event).toBe(
+			"システム通知: %12「ログイン画面の修正」: CI が失敗しています: https://github.com/o/app/pull/9 (head abc1234)",
+		);
+		expect(delivered.gated.split("\n")).toEqual([
+			"システム通知: (まだ番ではありません: 前が未了: %3)",
+			"%12「ログイン画面の修正」: CI が失敗しています: https://github.com/o/app/pull/9 (head abc1234)",
+		]);
+	});
+
+	it("no_progress says the fact and the step's instruction, not what to do (the nag's three ways are gone)", () => {
+		expect(delivered.noProgress).toBe(
+			"システム通知: %12「ログイン画面の修正」: 止まっています (工程「Review」: PR を出す)。前のターンから何も変わっていません。",
+		);
+		for (const text of Object.values(delivered).slice(0, 3)) {
+			expect(text).not.toContain("escalation new");
+			expect(text).not.toContain("task done");
+			expect(text).not.toContain("してください");
+		}
+	});
+
+	it("leaves what to do to the member's skill, said there once", () => {
+		const skill = memberSkillText("devhub");
+		for (const words of [
+			"**システム通知は DevHub が見ている事実を述べる。**",
+			"**A move on GitHub is never approval.**",
+			"**Plan first (plan_first)**",
+			"**DevHub の不具合・足りない機能は不具合報告で上げる**",
+		])
+			expect(skill.split(words)).toHaveLength(2);
+	});
 });

@@ -25,7 +25,7 @@ import type {
 } from "../ipc/extensions";
 import { ExtensionsGroup, mismatchWords, stateWords } from "./ExtensionsGroup";
 import { SettingsApp } from "./SettingsApp";
-import { stubShellBridge, testClient, testConfig } from "./testHarness";
+import { testClient, testConfig } from "./testHarness";
 
 afterEach(cleanup);
 
@@ -397,7 +397,6 @@ describe("Settings ▸ Extensions", () => {
 
 describe("the Settings window's Extensions screen", () => {
   it("is its own screen, and main can open the window at it", async () => {
-    stubShellBridge();
     const { client } = testClient(config);
     let show: ((section: "Extensions") => void) | undefined;
     render(

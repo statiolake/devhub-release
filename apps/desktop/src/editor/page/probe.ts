@@ -402,18 +402,30 @@ export function installProbe(options: ProbeOptions): void {
       const input = page.querySelector<HTMLInputElement>(
         "input.devhub-editor-cmdline-input",
       );
-      // the message shown: an error's notification, else the status bar's
-      const row =
-        page.querySelector<HTMLElement>(
-          ".devhub-editor-notification.devhub-editor-message",
-        ) ?? page.querySelector<HTMLElement>(".devhub-editor-message");
+      // the message shown: the status bar's (an error is DevHub's notice)
+      const row = page.querySelector<HTMLElement>(".devhub-editor-message");
       return {
         awaited: c.chrome().awaited ?? null,
         value: input?.value ?? null,
         caret: input?.selectionStart ?? null,
         focused: input !== null && document.activeElement === input,
         row: row?.textContent ?? null,
-        error: row?.hasAttribute("data-error") ?? false,
+        /** Why the line failed, under the field. */
+        note:
+          page.querySelector(".devhub-editor-cmdline-note")?.textContent ??
+          null,
+        /** What a search line finds (`3/17`), and whether it is none. */
+        count:
+          page.querySelector(".devhub-editor-cmdline-count")?.textContent ??
+          null,
+        none:
+          page
+            .querySelector(".devhub-editor-cmdline-count")
+            ?.hasAttribute("data-none") ?? false,
+        /** A float's text at the cursor (`sayAtCursor`), if one is open. */
+        float:
+          page.querySelector(".devhub-editor-float")?.textContent?.trim() ??
+          null,
       };
     },
     /** The panel: its title, a table's columns, its lines (a row's cells joined by tabs) on screen, where it is, and whether it has the keys. */

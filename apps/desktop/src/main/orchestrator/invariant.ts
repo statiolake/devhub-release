@@ -131,6 +131,11 @@ export interface PullFacts {
 		| "none";
 	/** Its unresolved review threads; absent: not read yet. */
 	readonly unresolved?: number;
+	/**
+	 * Its unresolved review threads whose last comment is not the viewer's
+	 * (`review_comments`); absent: not read yet.
+	 */
+	readonly awaiting?: number;
 	/** Its head commit's checks; `none` when nothing reported; absent: not read yet. */
 	readonly checks?: "passing" | "failing" | "pending" | "none";
 	/** Its head commit (`oid`), when read: a new failing head is a new onset. */
@@ -250,7 +255,11 @@ export interface InvariantTask {
 		readonly name: string;
 		readonly instruction?: string | undefined;
 	};
-	readonly workflowUnmatched?: true;
+	/**
+	 * Its Issue is in no workflow state, where it was read (`レーン …、アサイン …`):
+	 * `workflow_unmatched`.
+	 */
+	readonly workflowUnmatched?: { readonly where: string };
 	/** Its cards' URLs: its controlling Issue and its pull requests. */
 	readonly cardUrls: readonly string[];
 	/** Its bound agents, by id (open or not). */
@@ -279,13 +288,6 @@ export interface InvariantTask {
 	};
 	/** Its cards are blocked, no open gate is before it and no agent of it is at work (`wait_unrecorded`). */
 	readonly blockedNoGate?: true;
-	/**
-	 * Its pull requests, by key, whose `ci_failing` is not said now
-	 * (`eventMutes`): held by a `suppress_event` still waiting, or muted by
-	 * the person. Their rows go; held, a failure standing when the hold ends
-	 * is said again.
-	 */
-	readonly ciMuted?: readonly string[];
 }
 
 export interface InvariantInput {
@@ -393,6 +395,11 @@ export interface Observation extends Condition {
 export interface TaskObservations {
 	readonly seen: readonly Observation[];
 	readonly notRead: NotRead;
+	/**
+	 * A card of it, or a pull request's details (checks, threads), not read
+	 * now: what shows the task moving (`no_progress`'s marks) is not known.
+	 */
+	readonly factsNotRead: boolean;
 }
 
 /**
@@ -519,7 +526,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 		const id = String(task.id);
 		const reasons: LeaderReason[] = [];
 		const onset: string[] = [];
-		const resolve: string[] = [];
+		const where: string[] = [];
 		const marks: Record<string, number> = {};
 		const seen: Observation[] = [];
 		const subject = taskSubject(task.id);
@@ -557,17 +564,14 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 		for (const card of unreadCards) gaps.push({ card });
 		// Which pull requests stand under a closed Issue needs every card.
 		if (unreadCards.length > 0) gaps.push({ kind: "pr_under_closed_issue" });
-		// Its pull requests whose CI news is held or muted (`ciMuted`): not
-		// said, their rows gone, read or not.
-		const ciMuted = new Set(task.ciMuted ?? []);
 		// A merged or closed pull request has been read, and found to say
 		// none of these (they are read only of an open one, and its rules
 		// read only open ones): no gap, so its rows go — never kept unread,
 		// to be said again.
 		for (const one of open) {
-			if (one.pull.checks === undefined && !ciMuted.has(one.key))
+			if (one.pull.checks === undefined)
 				gaps.push({ kind: "ci_failing", card: one.key });
-			if (one.pull.unresolved === undefined)
+			if (one.pull.awaiting === undefined)
 				gaps.push({ kind: "review_comments", card: one.key });
 		}
 		const openKeys = new Set(open.map((one) => one.key));
@@ -587,9 +591,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 				gaps.push({ kind: "conflict", card });
 		}
 		// A head whose checks still run says nothing yet: the outcome decides.
-		for (const one of open.filter(
-			(pr) => pr.pull.checks === "failing" && !ciMuted.has(pr.key),
-		)) {
+		for (const one of open.filter((pr) => pr.pull.checks === "failing")) {
 			const ref = one.pull.url ?? one.ref;
 			const head = one.pull.head;
 			seen.push({
@@ -602,15 +604,17 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 				}),
 			});
 		}
-		for (const one of open.filter((pr) => (pr.pull.unresolved ?? 0) > 0))
+		// Unresolved threads whose last comment is not ours: a thread we
+		// answered last waits on the reviewer, not on the member.
+		for (const one of open.filter((pr) => (pr.pull.awaiting ?? 0) > 0))
 			seen.push({
 				subject,
 				kind: "review_comments",
 				marks: one.key,
-				count: one.pull.unresolved ?? 0,
+				count: one.pull.awaiting ?? 0,
 				text: injected("event_review_comments", {
 					PR: one.pull.url ?? one.ref,
-					COUNT: String(one.pull.unresolved ?? 0),
+					COUNT: String(one.pull.awaiting ?? 0),
 				}),
 			});
 		for (const one of orphans)
@@ -669,8 +673,8 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 					WHERE: where,
 					WHAT:
 						item.asked.reason === "review_requested"
-							? "レビューを頼まれた"
-							: "メンションされた",
+							? "レビューを頼まれました"
+							: "メンションされました",
 				}),
 			});
 		}
@@ -698,45 +702,34 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 		const notRead = gapsNotRead(gaps);
 		observations.set(task.id, {
 			seen,
-			// A muted pull request's CI row goes, even of a card not read.
-			notRead:
-				ciMuted.size === 0
-					? notRead
-					: (row) =>
-							!(
-								row.kind === "ci_failing" &&
-								ciMuted.has(row.marks.replace(/@[^@]*$/u, ""))
-							) && notRead(row),
+			notRead,
+			factsNotRead: gaps.some(
+				(gap) =>
+					gap.kind === undefined ||
+					gap.kind === "ci_failing" ||
+					gap.kind === "review_comments",
+			),
 		});
 		if (task.blockedNoGate === true) {
 			reasons.push("wait_unrecorded");
 			marks["wait_unrecorded"] = 1;
 			onset.push(
-				`Issue のワークフロー工程が待ち (waiting) なのに、何を待っているかが記録されていない (工程「${task.workflow?.name ?? "?"}」)`,
-			);
-			resolve.push(
-				`wait_unrecorded: 待っているものがあるなら task gate new --before ${id} --until <cmd:/external:/time:/changed:(タスク外のもの)> --by <満たす者> --expect <期間> でゲートとして記録する。本当は待っていないなら、担当エージェントに GitHub で Issue を工程に合うように動かさせる (agent send。DevHub はレーンを動かさない)。解決: ゲートが付くか、Issue が待ちの工程を出る`,
+				`工程「${task.workflow?.name ?? "?"}」で待ちですが、待つものが記録されていません`,
 			);
 		}
-		if (task.workflowUnmatched === true) {
+		if (task.workflowUnmatched !== undefined) {
 			reasons.push("workflow_unmatched");
 			marks["workflow_unmatched"] = 1;
-			onset.push("現在の状態が Project のどの工程にも当てはまりません");
-			resolve.push(
-				`task show ${id} で事実を確認し、現在の状態を修正するか、設定された入口に task workflow enter ${id} で投入してください`,
-			);
+			onset.push("Issue がどの工程にも当てはまりません");
+			where.push(task.workflowUnmatched.where);
 		}
 		if (reasons.length === 0) continue;
-		if (task.workflow !== undefined) {
+		if (task.workflow !== undefined)
 			marks[`workflow ${task.workflow.name}`] = 1;
-			onset.push(
-				`工程「${task.workflow.name}」${task.workflow.instruction === undefined ? "" : `。${task.workflow.instruction}`}`,
-			);
-		}
 		leader.set(task.id, {
 			reasons,
 			onset: onset.join("。"),
-			detail: `対応が必要 (${reasons.join(", ")})。${resolve.join("。")}`,
+			detail: where.length === 0 ? "" : `(${where.join("。")})`,
 			marks,
 		});
 	}
@@ -765,7 +758,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 		}
 		const breach: Breach = {
 			clause: "untasked",
-			detail: `管理下のエージェントがどの開いたタスクにも紐づいていない。中身を読んで (agent read ${shortId(agent.id)}) 合うタスクに task bind するか、task new で作って bind する。要らなければ未 push の作業がないか聞いてから agent stop ${shortId(agent.id)}。解決: 開いたタスクに紐づくか、止まる`,
+			detail: `${shortId(agent.id)} はどのタスクにも紐づいていません。`,
 		};
 		standings.set(agent.id, { settled: false, breach });
 		needsAction.push({

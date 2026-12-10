@@ -51,14 +51,14 @@ import {
   escalationFrom,
   finiteTime,
   isRecord,
-  isSuppressibleEvent,
   strings,
   TITLE_LIMIT,
   type Escalation,
   type SuppressedEvent,
 } from "./escalations.js";
 import { conditionShort } from "./gateConditions.js";
-import { readStandings, type Standing } from "./standing.js";
+import { isStandingKind, readStandings, type Standing } from "./standing.js";
+import { bugReportFrom, type BugReport } from "./bugReports.js";
 import { taskSubject } from "./subject.js";
 import { FOLLOWED_KINDS } from "./sessionNames.js";
 import {
@@ -232,21 +232,6 @@ export interface Task {
    * answer. Absent: none waits.
    */
   readonly escalationAnswers?: readonly EscalationAnswer[];
-  /**
-   * The loop's nag ("Nagging"): sent once for a condition (its
-   * fingerprint); the next time it would go with the fingerprint
-   * unchanged, DevHub gives the leader the notice `stalled` instead. Cleared when something is
-   * delivered to the member, the person's answer goes to a leader turn, an
-   * escalation is raised, or a start comes up — and by a restart of DevHub:
-   * it is never read back from the file (a restart resumes every member's
-   * turn afresh, and a count kept across it raised `stalled` on the first
-   * idle after the restart).
-   */
-  readonly nag?: {
-    readonly count: number;
-    readonly fingerprint: string;
-    readonly at: number;
-  };
   /**
    * Its last start (the leader's, or the loop's resume) failed: why, and
    * how many in a row. Cleared when an agent of it comes up; the second
@@ -809,19 +794,14 @@ export function sameCard(a: string, b: string): boolean {
 
 /**
  * The title of the tracking task made for escalation `title`
- * (`Task.tracking`): 「DevHub の不具合: … を追跡」 for a DevHub bug, else
- * 「… を追跡」, at most a title long.
+ * (`Task.tracking`): 「… を追跡」, at most a title long.
  */
-export function trackingTitle(title: string, bug: boolean): string {
-  const subject = title
-    .trim()
-    .replace(/^DevHub (?:への要望|の不具合)[:：]\s*/u, "")
-    .trim();
-  const head = bug ? "DevHub の不具合: " : "";
+export function trackingTitle(title: string): string {
+  const subject = title.trim();
   const tail = " を追跡";
-  const room = TITLE_LIMIT - [...head].length - [...tail].length;
+  const room = TITLE_LIMIT - [...tail].length;
   const cut = [...subject];
-  return `${head}${cut.length > room ? `${cut.slice(0, room - 1).join("")}…` : subject}${tail}`;
+  return `${cut.length > room ? `${cut.slice(0, room - 1).join("")}…` : subject}${tail}`;
 }
 
 export function createTask(id: number, request: NewTask, now: number): Task {
@@ -963,9 +943,8 @@ export function bindAgent(
     boundAt: now,
   };
   const { stoppedAt: _stopped, ...live } = entry;
-  // An agent on the task: the start that failed is answered, and a nag
-  // is for the condition before it (work starts).
-  const { startFailure: _failure, nag: _nag, ...open } = task;
+  // An agent on the task: the start that failed is answered.
+  const { startFailure: _failure, ...open } = task;
   return {
     ...open,
     agents: [
@@ -1115,7 +1094,6 @@ export function completeTask(
   const {
     instruction: _instruction,
     escalationAnswers: _answers,
-    nag: _nag,
     startFailure: _failure,
     usageWait: _usage,
     cleanupHold: _hold,
@@ -1471,7 +1449,7 @@ export function observedAgent(
  * `migrateTasksV2`, `migrateTasksV3`, `migrateTasksV4`, `migrateTasksV5`,
  * `migrateTasksV6`).
  */
-export const TASKS_FILE_VERSION = 8;
+export const TASKS_FILE_VERSION = 9;
 
 export interface TasksFile {
   readonly version: typeof TASKS_FILE_VERSION;
@@ -1489,6 +1467,13 @@ export interface TasksFile {
   readonly reviewedAt?: number;
   readonly tasks: readonly Task[];
   readonly escalations: readonly Escalation[];
+  /**
+   * The bug reports (`model/bugReports.ts`): DevHub said wrong, apart from
+   * the escalations, numbered apart (`bug N`).
+   */
+  readonly bugReports?: readonly BugReport[];
+  /** The number the next bug report gets. */
+  readonly nextBugReport?: number;
   /** The plan's gates (`model/plan.ts`), numbered apart from the tasks. */
   readonly gates: readonly Gate[];
   readonly nextGate: number;
@@ -1664,7 +1649,6 @@ function taskFrom(value: unknown, index: number): Task {
     ...(isRecord(done)
       ? {}
       : escalationAnswersFrom(value["escalationAnswers"], where)),
-    // `nag` is not read back: a restart resets it (`Task.nag`).
     ...(isRecord(done) ? {} : waitVerdictFrom(value["waitVerdict"])),
     ...(!isRecord(done) && value["pinned"] === true
       ? { pinned: true as const }
@@ -1682,17 +1666,24 @@ function suppressedFrom(value: unknown): { suppressed?: Task["suppressed"] } {
   if (!Array.isArray(value)) return {};
   const suppressed = value.flatMap((one): SuppressedEvent[] => {
     if (!isRecord(one)) return [];
-    const { event, subject, escalation, at } = one;
+    const { event, subject, escalation, bug, at } = one;
     if (
       typeof event !== "string" ||
-      !isSuppressibleEvent(event) ||
+      !isStandingKind(event) ||
       typeof subject !== "string" ||
-      subject === "" ||
-      typeof escalation !== "number" ||
+      (typeof escalation !== "number" && typeof bug !== "number") ||
       typeof at !== "number"
     )
       return [];
-    return [{ event, subject, escalation, at }];
+    return [
+      {
+        event,
+        subject,
+        ...(typeof escalation === "number" ? { escalation } : {}),
+        ...(typeof bug === "number" ? { bug } : {}),
+        at,
+      },
+    ];
   });
   return suppressed.length === 0 ? {} : { suppressed };
 }
@@ -1795,6 +1786,25 @@ export function tasksFromJson(value: unknown): TasksFile {
   const escalationIds = new Set(escalations.map((one) => one.id));
   if (escalationIds.size !== escalations.length)
     refuse("the tasks file has two escalations with one id.");
+  // A bug report that does not read refuses the file: one left out would
+  // let a task its blocking report holds go.
+  const bugReports = (() => {
+    const raw = value["bugReports"];
+    if (raw === undefined) return [];
+    if (!Array.isArray(raw))
+      refuse("the tasks file's bug reports are not a list.");
+    return raw.map((one: unknown, at: number) => {
+      const read = bugReportFrom(one);
+      if (read === undefined)
+        refuse(
+          `bug report ${String(at + 1)} of the tasks file does not read: ${JSON.stringify(one)}`,
+        );
+      return read;
+    });
+  })();
+  const bugIds = new Set(bugReports.map((one) => one.id));
+  if (bugIds.size !== bugReports.length)
+    refuse("the tasks file has two bug reports with one id.");
   // Every escalation is on a task (`escalationFrom` refuses one on none:
   // version 7's are converted, `migrateTasksV7`); a closed one may name a
   // task no longer held. What the board held apart before version 7 is
@@ -1869,6 +1879,15 @@ export function tasksFromJson(value: unknown): TasksFile {
       : {}),
     tasks,
     escalations,
+    ...(bugReports.length === 0 ? {} : { bugReports }),
+    ...(bugReports.length === 0 && value["nextBugReport"] === undefined
+      ? {}
+      : {
+          nextBugReport: nextNumber(
+            value["nextBugReport"],
+            Math.max(0, ...bugIds),
+          ),
+        }),
     gates,
     nextGate: nextNumber(value["nextGate"], Math.max(0, ...gateIds)),
     edges,

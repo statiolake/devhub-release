@@ -21,6 +21,7 @@ import type {
   TaskSnapshotWire,
 } from "../ipc/taskManager";
 import { REFRESH_MS, TaskManagerApp } from "./TaskManagerApp";
+import { reportUnhandled } from "../shell/failure";
 import { visibleRows } from "./rows";
 
 const MB = 1024 ** 2;
@@ -111,11 +112,6 @@ function client(): TaskManagerApi & {
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
-  window.devhub = {
-    raiseFailure: vi.fn(),
-    onTheme: () => () => undefined,
-    onNativeError: () => () => undefined,
-  };
 });
 afterEach(() => {
   cleanup();
@@ -247,6 +243,32 @@ describe("what a row does", () => {
     expect(api.copy).toHaveBeenCalled();
     fireEvent.keyDown(grid, { key: "Escape" });
     expect(api.close).toHaveBeenCalled();
+  });
+
+  /**
+   * The window draws a refusal of its own request itself: main sends nothing
+   * back, and the shell window's notices may be behind this one.
+   */
+  it("says why the copy was refused, in this window", async () => {
+    const api = client();
+    api.copy.mockRejectedValueOnce(new Error("the clipboard is locked"));
+    await shown(api);
+    fireEvent.click(
+      screen.getByRole("button", { name: "スナップショットをコピー" }),
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "the clipboard is locked",
+    );
+  });
+
+  it("says what this page let go of, in this window", async () => {
+    await shown(client());
+    act(() => {
+      reportUnhandled(new Error("a listener threw"));
+    });
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "a listener threw",
+    );
   });
 
   it("says why an action was refused", async () => {

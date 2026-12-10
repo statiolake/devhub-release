@@ -399,6 +399,7 @@ function agentWire(agent: AgentSnapshot, directOf: DirectOf): AgentWire {
       ? {}
       : { promptCache: agent.promptCache }),
     ...(agent.maintenance === true ? { maintenance: true } : {}),
+    ...(agent.groupTurn === true ? { groupTurn: true } : {}),
     ...(agent.asleep === true ? { asleep: true } : {}),
     injection: agent.injection,
     automaticActions: agent.automaticActions,
@@ -847,38 +848,17 @@ export function errorWireAt(
   code: AppErrorCodeWire,
   timestampMs = 0,
 ): AppErrorWire {
+  // What is wrong is in DevHub's settings, which the person can open and
+  // fix. Trying again is not here: it is the caller's to offer, with what it
+  // asks again (`main/shell/noticeBoard.ts`).
   const actions: AppErrorActionWire[] =
-    // Something that already happened, or that trying again cannot change:
-    // there is nothing to try again.
-    code === "color_theme_unavailable" ||
-    code === "state_migrated" ||
-    code === "api_billing_switched" ||
-    code === "input_source_unavailable" ||
-    code === "usage_unreadable" ||
-    // Said, not acted on: the next move on GitHub is read anew.
-    code === "workflow_guarded" ||
-    // Installed once per machine per run: there is no later attempt for a
-    // button to start, and the detail says what to fix.
-    code === "terminal_launcher_unavailable" ||
-    // Pressing the chord again is the retry, and it goes further back.
-    code === "closed_not_reopened" ||
-    // The command is the retry, once what the detail names is put right.
-    code === "container_unavailable" ||
-    // The link is the person's to open again; trying again here leads to
-    // the same nowhere.
-    code === "link_unavailable" ||
-    // Trying again opens the same missing file.
-    code === "file_not_found"
-      ? []
-      : // Trying again reads the same file; what answers it is fixing the file.
-        code === "settings_refused"
-        ? ["open_settings"]
-        : code === "unexpected_failure" ||
-            code === "persistence_degraded" ||
-            code === "editor_unavailable" ||
-            code === "editor_restart_exhausted"
-          ? ["retry", "open_settings"]
-          : ["retry"];
+    code === "settings_refused" ||
+    code === "unexpected_failure" ||
+    code === "persistence_degraded" ||
+    code === "editor_unavailable" ||
+    code === "editor_restart_exhausted"
+      ? ["open_settings"]
+      : [];
   return {
     code,
     summary: SAFE_ERROR_SUMMARY[code],
@@ -1469,12 +1449,6 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
         type: "restart_agent",
         agentId: tryParse(() => parseAgentId(wire.agentId)),
       };
-    case "retry_agent_start":
-    case "open_agent_sign_in":
-      // Main answers these itself, before any intent is made of the wire
-      // (`AppController.dispatchFromPage`): one reaching here is a page
-      // speaking to the model past main.
-      throw new Error(`${wire.type} is main's to answer, not the model's`);
     case "confirm_restart_agent":
       return {
         type: "confirm_restart_agent",

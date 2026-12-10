@@ -136,8 +136,6 @@ function client(
     getWindowTitle: async () => "DevHub",
     onWindowTitle: () => () => undefined,
     onAgentProfiles: () => () => undefined,
-    onAppCondition: () => () => undefined,
-    onNativeError: () => () => undefined,
     onWorkspacePicker: () => () => undefined,
     getRepositoryStatus: () => later({ sequence: 0, workspaces: [] }),
     onRepositoryStatus: () => () => undefined,
@@ -314,7 +312,7 @@ describe("reviewing what DevHub is about to say", () => {
           module: "agent",
           timestampMs: 1,
           runtimeVersion: "0.1.0",
-          actions: ["retry"],
+          actions: [],
         }),
       );
     });

@@ -27,6 +27,7 @@ import {
 	type SessionMetaRecord,
 } from "../../../model/sessionMeta.js";
 import type { SessionNameKind } from "../../../model/sessionNames.js";
+import { setAside } from "../../storage/jsonFile.js";
 
 export class SessionMetaFile {
 	readonly #path: string;
@@ -63,8 +64,7 @@ export class SessionMetaFile {
 				!(error instanceof SyntaxError || error instanceof SessionMetaRefused)
 			)
 				throw error;
-			const aside = `${path}.corrupt`;
-			renameSync(path, aside);
+			const aside = setAside(path);
 			return {
 				index: new SessionMetaFile(path, [], now),
 				refused: `${path} could not be read (${error.message}); it was moved to ${aside}, and the stopped sessions' metadata starts empty.`,

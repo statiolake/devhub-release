@@ -173,7 +173,9 @@ export interface SurfaceViewportProps {
  * — and a divider drawn on the Agent pane's leading edge would put its grab
  * area a few pixels from where the eye says the seam is. So the seam *is* this
  * element, the hole stops where it starts, and the pointer meets the same
- * pixels it can see.
+ * pixel it can see — and three past it either side, through main's grab
+ * layer over the line, which passes its events here (`main/shell/seamGrab.ts`,
+ * project-items#190).
  */
 function SplitDivider({
   ratio,

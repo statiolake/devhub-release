@@ -5,7 +5,9 @@
  * A record is made when the master answers an escalation (`answer`),
  * corrects a member by talking to it directly (`correction`), or tells the
  * leader something — a request, an instruction about a task from its
- * popover, their words to it (`instruction`). It is made at once, with their words
+ * popover, their words to it (`instruction`) — or presses a bug report's
+ * special action (`bug_report`: the button, recorded as written, never
+ * summarised). It is made at once, with their words
  * as written, so it is searchable the moment they are said; a
  * `quick_text` step then summarises them into what was decided and its
  * scope (`decisionPrompt`), and the summary replaces the record's text
@@ -39,7 +41,12 @@ import {
 import { dirname, join } from "node:path";
 
 /** Where a decision came from. */
-export const DECISION_KINDS = ["answer", "correction", "instruction"] as const;
+export const DECISION_KINDS = [
+	"answer",
+	"correction",
+	"instruction",
+	"bug_report",
+] as const;
 export type DecisionKind = (typeof DECISION_KINDS)[number];
 
 export interface Decision {

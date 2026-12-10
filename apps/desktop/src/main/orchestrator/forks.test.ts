@@ -1,5 +1,5 @@
 import { SAVING_FORK_CAP } from "./mode.js";
-import { ANSWER_SPREAD, answerAbout } from "./events.js";
+import { answerAbout } from "./events.js";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_ORCHESTRATOR } from "../../model/orchestratorSettings.js";
 import { guiAgentCli } from "../agent/conversation/hostCommand.js";
@@ -31,7 +31,11 @@ import {
 } from "./forks.js";
 import { TaskStore } from "./taskStore.js";
 import { taskRef } from "../../model/plan.js";
-import { OrchestratorService, type LiveAgent } from "./orchestratorService.js";
+import {
+	OrchestratorService,
+	type LiveAgent,
+	type OwnFailure,
+} from "./orchestratorService.js";
 import { isDraft, type Escalation } from "../../model/escalations.js";
 
 /**
@@ -106,8 +110,8 @@ function pool(
 		stale?: (events: readonly OrchestratorEvent[], queuedAt: number) => boolean;
 		/** How many may run at once (saving's cap), for a delivery's events. */
 		cap?: (events: readonly OrchestratorEvent[]) => number;
-		/** Whether a delivery about these subjects is held (its task 処理中). */
-		holds?: (subjects: ReadonlySet<string>) => boolean;
+		/** Whether a delivery waits for the mode to turn on. */
+		offHeld?: (events: readonly OrchestratorEvent[]) => boolean;
 		/** Which deliveries are about a pinned task. */
 		pinned?: (events: readonly OrchestratorEvent[]) => boolean;
 		/** What a send to the router settles to; absent: taken at once. */
@@ -147,7 +151,7 @@ function pool(
 	const ports: ForkPorts = {
 		...(options.cap === undefined ? {} : { cap: options.cap }),
 		...(options.pinned === undefined ? {} : { pinned: options.pinned }),
-		...(options.holds === undefined ? {} : { holds: options.holds }),
+		...(options.offHeld === undefined ? {} : { offHeld: options.offHeld }),
 		enabled: () => state.enabled,
 		problem: () => options.problem,
 		start: (request) => {
@@ -300,7 +304,7 @@ describe("the words", () => {
 			ORCH,
 			["[リーダー] !11: 担当に渡した"],
 		);
-		expect(text.startsWith("!12 「承認する」\n\n— DevHub より:")).toBe(true);
+		expect(text.startsWith("!12 「承認する」\n\n(fork。")).toBe(true);
 		expect(text).toContain(`メインリーダーは ${ORCH}`);
 		// How a fork ends is the charter's, which it inherits.
 		expect(text).not.toContain(ROUTER_FLAG);
@@ -580,8 +584,8 @@ describe("the pool", () => {
 	});
 
 	// The master: saving, "0/2 of 3" — handlers free, and nothing ran. A
-	// pinned task's waiting delivery took a place in the cap even while its
-	// own task held it (処理中): two such filled saving's two, and every other
+	// pinned task's waiting delivery took a place in the cap even while
+	// something else held it: two such filled saving's two, and every other
 	// delivery — a worker's escalation to screen among them — waited on
 	// places nobody could use.
 	it("a pinned delivery held by anything but the cap holds no place: the rest get the free handlers, and the board says why each waits", async () => {
@@ -591,11 +595,11 @@ describe("the pool", () => {
 					one.type === "task.notice" &&
 					(one.task.id === 8 || one.task.id === 9),
 			);
-		const busy = new Set(["task 8", "task 9"]);
+		let off = true;
 		const run = pool({
 			cap: () => SAVING_FORK_CAP,
 			pinned: pinnedTask,
-			holds: (subjects) => [...subjects].some((one) => busy.has(one)),
+			offHeld: (events) => off && pinnedTask(events),
 		});
 		run.forks.offer(ORCH, delivery(needs(9)));
 		run.forks.offer(ORCH, delivery(needs(8)));
@@ -606,11 +610,11 @@ describe("the pool", () => {
 		]);
 		const queued = run.forks.list().filter((one) => one.state === "queued");
 		expect(queued.map((one) => one.held)).toEqual([
-			expect.stringMatching(/処理中/u),
-			expect.stringMatching(/処理中/u),
+			expect.stringMatching(/the mode is off/u),
+			expect.stringMatching(/the mode is off/u),
 		]);
-		// Its task stops: the pinned ones go, past the cap.
-		busy.clear();
+		// The hold lifts: the pinned ones go, past the cap.
+		off = false;
 		run.forks.pump();
 		await tick();
 		expect(run.started).toHaveLength(3);
@@ -1147,6 +1151,8 @@ describe("the service with forks", () => {
 		const clock = { now: 1_000_000 };
 		const sent: string[] = [];
 		const started: { label: string; text: string }[] = [];
+		/** DevHub's own failures on the アプリ内通知, by key. */
+		const notices = new Map<string, OwnFailure>();
 		const agents: LiveAgent[] = [
 			{
 				id: ORCH,
@@ -1160,6 +1166,12 @@ describe("the service with forks", () => {
 		];
 		const service = new OrchestratorService({
 			store: TaskStore.inMemory(),
+			report: (key, failure) => {
+				notices.set(key, failure);
+			},
+			resolve: (key) => {
+				notices.delete(key);
+			},
 			// Every agent here is DevHub's own, a managed Claude agent
 			// (`followOf`), unless the test says otherwise.
 			agents: () =>
@@ -1252,7 +1264,17 @@ describe("the service with forks", () => {
 			service.observe();
 			await tick();
 		};
-		return { service, sent, started, agents, router, clock, to, turn };
+		return {
+			service,
+			sent,
+			started,
+			agents,
+			router,
+			clock,
+			to,
+			turn,
+			notices,
+		};
 	}
 
 	const BODY =
@@ -1320,94 +1342,73 @@ describe("the service with forks", () => {
 		);
 	});
 
-	it("raises no usable profile while the pool is held, on a tracking task of its own: it stands past its hour, 「リトライ」 tries now, and nothing new is raised once nothing holds", async () => {
+	it("says no usable profile while the pool is held, as DevHub's own failure on the アプリ内通知: no escalation, no task waits on it, it stands past its hour, 「再試行」 tries now, and it is taken down once nothing holds", async () => {
 		let exhausted = true;
 		const run = world({ exhausted: () => exhausted });
 		run.service.assign(ORCH);
 		run.service.observe();
 		const task = run.service.newTask({ title: "移行" });
-		const rows = () =>
-			run.service
-				.board()
-				.filter(
-					(one) =>
-						one.state === "open" &&
-						one.subject?.startsWith("no_profile ") === true,
-				);
+		const notice = () => run.notices.get("orchestrator:no_profile");
 		run.service.events.dispatch({
 			type: "custom.check",
 			text: `%${String(task.id)}`,
 		});
 		await tick();
 		await tick();
-		const [row] = rows();
-		expect(row).toMatchObject({ origin: "devhub", kind: "devhub_bug" });
-		expect(row!.question.options).toContain("リトライ");
-		expect(row!.taskId).not.toBe(task.id);
-		expect(run.service.task(row!.taskId)?.tracking).toBe(true);
-		expect(row!.question.markdown).toContain(
-			"claude-max (anthropic): 上限に達した",
-		);
-		expect(
-			run.service.wire().answer.find((one) => one.id === row!.taskId)
-				?.escalations,
-		).toEqual([row]);
-		// It holds no task's work: no task waits on the person for it.
-		expect(run.service.taskStates().get(task.id)?.kind).not.toBe("answer");
-		// Level: the same one while the pool is held.
 		run.service.observe();
-		expect(rows()).toEqual([row]);
-		// A devhub_bug: the hour does not review it, it stands, its number
-		// kept.
+		expect(notice()?.summary).toContain("使えるプロファイルがありません");
+		expect(notice()?.detail).toContain("claude-max (anthropic): 上限に達した");
+		expect(notice()?.retry).toBeDefined();
+		// Not an escalation, and no task waits on the person for it.
+		expect(
+			run.service.board().filter((one) => one.origin === "devhub"),
+		).toEqual([]);
+		expect(run.service.taskStates().get(task.id)?.kind).not.toBe("answer");
+		// Level: the same one while the pool is held, past any hour.
 		run.clock.now += 2 * 3_600_000;
 		run.service.observe();
-		expect(rows()).toEqual([row]);
-		// 「リトライ」 while still exhausted: tried now, held again, and raised
-		// again under a new number (the answered one is closed).
-		await run.service.answer(row!.id, "リトライ", "リトライ");
+		expect([...run.notices.keys()]).toEqual(["orchestrator:no_profile"]);
+		// 「再試行」 while still exhausted: tried now, held again, said again.
+		notice()!.retry!();
 		await tick();
 		await tick();
 		run.service.observe();
-		expect(rows()).toHaveLength(1);
-		const [fresh] = rows();
-		expect(fresh!.id).toBeGreaterThan(row!.id);
-		expect(fresh!.question.markdown).toContain(
-			"claude-max (anthropic): 上限に達した",
-		);
-		// A profile usable again: 「リトライ」 starts it, and nothing new is
-		// raised.
+		expect(notice()?.detail).toContain("claude-max (anthropic): 上限に達した");
+		// A profile usable again: 「再試行」 starts it, and the notice goes.
 		exhausted = false;
-		await run.service.answer(fresh!.id, "リトライ", "リトライ");
+		notice()!.retry!();
 		await tick();
 		await tick();
 		run.service.observe();
-		expect(rows()).toEqual([]);
+		expect(notice()).toBeUndefined();
 	});
 
-	it("raises a handler with no task that could not start as DevHub's escalation on a tracking task, once while it stands", async () => {
+	it("says a handler with no task that could not start as DevHub's own failure on the アプリ内通知, once while it stands, never an escalation", async () => {
 		const run = world({ startFails: true });
 		run.service.assign(ORCH);
 		run.service.observe();
-		const alarms = () =>
-			run.service.board().filter((one) => one.origin === "devhub");
 		for (let again = 0; again < 3; again += 1) {
 			run.service.events.dispatch({ type: "custom.check", text: "x" });
 			await tick();
 			await tick();
 		}
-		expect(alarms()).toEqual([
-			expect.objectContaining({
-				subject: expect.stringMatching(/^devhub_bug handler_start_failed /u),
-			}),
+		const keys = [...run.notices.keys()];
+		expect(keys).toEqual([
+			expect.stringMatching(/^orchestrator:step:handler_start_failed:/u),
 		]);
-		expect(run.service.task(alarms()[0]!.taskId)?.tracking).toBe(true);
-		expect(alarms()[0]!.title).toContain("起動できなかった");
-		expect(run.service.wire().answer.flatMap((one) => one.escalations)).toEqual(
-			alarms(),
+		expect(run.notices.get(keys[0]!)?.summary).toContain(
+			"起動できませんでした",
+		);
+		expect(run.notices.get(keys[0]!)?.retry).toBeDefined();
+		expect(
+			run.service.board().filter((one) => one.origin === "devhub"),
+		).toEqual([]);
+		expect(run.service.tasks().filter((one) => one.tracking === true)).toEqual(
+			[],
 		);
 	});
 
-	it("raises a handler that could not start as DevHub's escalation on its task, once while it stands", async () => {
+	it("says a handler that could not start, about its task, as DevHub's own failure on the アプリ内通知, once while it stands; the task's escalations are untouched", async () => {
 		const run = world({ startFails: true });
 		run.service.assign(ORCH);
 		run.service.observe();
@@ -1423,23 +1424,17 @@ describe("the service with forks", () => {
 		await run.service.answer(one.id, "承認する");
 		await tick();
 		await tick();
-		const bugs = () =>
-			run.service
-				.board()
-				.filter((esc) => esc.origin === "devhub" && esc.taskId === task.id);
-		expect(bugs().map((esc) => [esc.taskId, esc.title])).toEqual([
-			[task.id, expect.stringMatching(/^DevHub の不具合: /u)],
-		]);
-		expect(bugs()[0]!.question.markdown).toContain("claude: spawn failed");
-		// The task's open one (the answered !1 is kept beside it, closed).
+		const key = `orchestrator:step:handler_start_failed:%${String(task.id)}`;
+		expect([...run.notices.keys()]).toEqual([key]);
+		expect(run.notices.get(key)?.detail).toContain("claude: spawn failed");
+		expect(run.notices.get(key)?.retry).toBeDefined();
+		// Nothing raised on the task: its answered !1 is kept, closed.
 		expect(
 			run.service
 				.taskWire(run.service.task(task.id)!)
 				.escalations.filter((esc) => esc.state === "open"),
-		).toEqual(bugs());
-		// The same again: the same row, under the same number (a delivery
-		// about no task is DevHub's escalation about no task).
-		const [first] = bugs();
+		).toEqual([]);
+		// The same again: the one notice.
 		run.service.events.dispatch({
 			type: "custom.retry",
 			text: `%${String(task.id)}`,
@@ -1451,7 +1446,13 @@ describe("the service with forks", () => {
 		} as OrchestratorEvent);
 		await tick();
 		await tick();
-		expect(bugs()).toEqual([first]);
+		// The person's words on the task fail the same way: the one notice
+		// for the task (the custom check, about no task, is its own).
+		expect(
+			[...run.notices.keys()].filter((one) =>
+				one.endsWith(`:%${String(task.id)}`),
+			),
+		).toEqual([key]);
 	});
 
 	it("sends init to the orchestrator, and forks an answer instead of sending it", async () => {
@@ -1553,7 +1554,7 @@ describe("the service with forks", () => {
 			agentId: WORKER,
 		});
 		const nagged = () =>
-			run.sent.some((text) => text.includes("止まったままで"));
+			run.sent.some((text) => text.includes(": 止まっています"));
 		const state = () => run.service.taskStates().get(task.id)?.kind;
 		await run.service.answer(one.id, "承認する");
 		await tick();
@@ -1659,7 +1660,7 @@ describe("the service with forks", () => {
 		await tick();
 		expect(run.started).toEqual([]);
 		expect(run.sent).toEqual([
-			`!${String(one.id)} 「承認する」\n${answerAbout({ id: task.id, title: "移行" }, one.id, "本番DB")}\n${ANSWER_SPREAD}`,
+			`!${String(one.id)} 「承認する」\n${answerAbout({ id: task.id, title: "移行" }, one.id, "本番DB")}`,
 		]);
 	});
 	describe("external gate checks", () => {

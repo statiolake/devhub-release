@@ -1,30 +1,22 @@
 /**
- * The notification history: the toasts DevHub put up in the window's
- * bottom-right corner this run, newest first, so one that hid itself before
- * it was read can be found again (the person: 「通知履歴は macOS に送る完了通知
- * ではなく、右下に出るエラー履歴にして」).
+ * The notification history: every notice DevHub raised this run, newest
+ * first, so a toast that hid itself before it was read can be found again
+ * (the person: 「通知履歴は macOS に送る完了通知ではなく、右下に出るエラー履歴にして」).
  *
- * One list, one keeper. The `toasts` page already holds every notice that
- * reached the screen (`model/noticeCenter.ts`, `shell/notices.ts`): what
- * each said, when, whether what it reports is still in force, whether the
- * person saw it. It reports that list to main whenever it changes
- * (`reportNoticeHistory`); main counts the unread on the title bar's bell and
- * draws the rows from it in the popover that drops from the bell. Choosing a
- * row goes back to the page, which does what the toast offered — Try Again,
- * Open Settings, a condition's own button — if it still can.
+ * One list, one keeper: main's notice board (`main/shell/noticeBoard.ts`),
+ * which raised every one of them and knows what each said, when, whether
+ * what it reports still holds, and whether the person saw it. The title
+ * bar's bell counts the unread; the popover that drops from it draws these
+ * rows; choosing one that still holds presses its first button.
  *
- * Memory only, as the page's list is: what happened this run, at most
- * `NOTICE_CENTER_LIMIT` entries. The OS notifications DevHub sends (an
- * Agent finished, an escalation) are not in it: the system keeps those.
+ * Memory only: what happened this run, at most `NOTICE_HISTORY_LIMIT`
+ * entries. The OS notifications DevHub sends (an Agent finished, an
+ * escalation) are not in it: the system keeps those.
  *
- * Pure, so the rules are tested without a page.
+ * Pure, so the rules are tested without a window.
  */
 
-import type {
-  NoticeHistoryEntryWire,
-  NotificationHistoryRowWire,
-} from "../ipc/contract.js";
-import { NOTICE_CENTER_LIMIT } from "./noticeCenter.js";
+import type { NotificationHistoryRowWire } from "../ipc/contract.js";
 import { closedAgo } from "./recentlyClosed.js";
 
 /**
@@ -33,10 +25,13 @@ import { closedAgo } from "./recentlyClosed.js";
  */
 export const NOTIFICATION_HISTORY = "通知履歴";
 
-export function unreadCount(
-  entries: readonly NoticeHistoryEntryWire[],
-): number {
-  return entries.filter((entry) => entry.unread).length;
+/** As much of an entry as a row is drawn from. */
+export interface NotificationHistoryEntry {
+  readonly at: number;
+  readonly summary: string;
+  readonly detail?: string;
+  /** Its first button's label, while what it reports still holds. */
+  readonly action?: string;
 }
 
 /**
@@ -44,7 +39,7 @@ export function unreadCount(
  * its second line), and what choosing it does while it still can.
  */
 export function notificationRows(
-  entries: readonly NoticeHistoryEntryWire[],
+  entries: readonly NotificationHistoryEntry[],
   now: number,
 ): NotificationHistoryRowWire[] {
   return entries.map((entry) => {
@@ -55,52 +50,7 @@ export function notificationRows(
         entry.detail === undefined || entry.detail === ""
           ? when
           : `${when} · ${entry.detail}`,
-      ...(entry.target === undefined ? {} : { target: entry.target }),
+      ...(entry.action === undefined ? {} : { target: entry.action }),
     };
   });
-}
-
-/**
- * The page's report, as far as it reads: an entry that is not one is
- * dropped rather than refusing the rest, and the list is held to the page's
- * own bound.
- */
-export function decodeNoticeHistory(value: unknown): NoticeHistoryEntryWire[] {
-  if (!Array.isArray(value)) return [];
-  const entries: NoticeHistoryEntryWire[] = [];
-  for (const raw of value as unknown[]) {
-    const entry = decodeEntry(raw);
-    if (entry !== undefined) entries.push(entry);
-    if (entries.length === NOTICE_CENTER_LIMIT) break;
-  }
-  return entries;
-}
-
-function decodeEntry(raw: unknown): NoticeHistoryEntryWire | undefined {
-  if (typeof raw !== "object" || raw === null) return undefined;
-  const { key, at, summary, detail, live, target, unread } = raw as Record<
-    string,
-    unknown
-  >;
-  if (
-    typeof key !== "number" ||
-    !Number.isSafeInteger(key) ||
-    typeof at !== "number" ||
-    !Number.isFinite(at) ||
-    typeof summary !== "string" ||
-    (detail !== undefined && typeof detail !== "string") ||
-    (live !== "alert" && live !== "status") ||
-    (target !== undefined && typeof target !== "string") ||
-    typeof unread !== "boolean"
-  )
-    return undefined;
-  return {
-    key,
-    at,
-    summary,
-    ...(detail === undefined ? {} : { detail }),
-    live,
-    ...(target === undefined ? {} : { target }),
-    unread,
-  };
 }

@@ -30,7 +30,6 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { DEFAULT_NOTICE_SECONDS } from "./noticeCenter.js";
 import {
   ACTION_TRIGGERS,
   BUILT_IN_ACTIONS,
@@ -128,6 +127,7 @@ import {
   updateTomlDocument,
   type TomlValue,
 } from "./tomlDocument.js";
+import { DEFAULT_NOTICE_SECONDS } from "../ipc/contract.js";
 
 /**
  * The shape this build writes.
@@ -394,6 +394,15 @@ export interface ConfiguredAgentProfile {
    * `claude` profile: a Sonnet agent that asks Opus. Absent: no advisor.
    */
   readonly advisor?: string;
+  /**
+   * `bare = true`: its sessions start with no tools and the least of a
+   * system prompt — no CLAUDE.md, settings, MCP servers, skills or hooks,
+   * none of DevHub's own instructions — for questions that need only words,
+   * as fast and cheap as the model answers (`docs/agent-gui.md`, "Bare
+   * profiles"). The model and effort stay the profile's. Claude and Codex,
+   * GUI only. Absent: false.
+   */
+  readonly bare?: boolean;
 }
 
 export interface AgentsConfig {
@@ -431,6 +440,12 @@ export interface AgentsConfig {
    */
   readonly sleep_idle_after_seconds: number;
   /**
+   * How many turns the members of a Workspace's group chat may start by
+   * `group ask` in one round, as its control starts (`docs/group-chat.md`).
+   * A whole number, 0 or more; the control keeps the person's last choice.
+   */
+  readonly group_budget: number;
+  /**
    * `[agents.claude]` / `[agents.codex]`: the model and effort every new
    * session of that CLI starts on, unless the Agent's command line names
    * its own (`model/cliDefaults.ts`).
@@ -445,9 +460,11 @@ export interface AgentsConfig {
  * terminal. The one place that answer is worked out.
  */
 export function profilePresentation(
-  profile: Pick<ConfiguredAgentProfile, "kind" | "presentation">,
+  profile: Pick<ConfiguredAgentProfile, "kind" | "presentation" | "bare">,
   agents: AgentsConfig,
 ): AgentPresentation {
+  // A bare session is DevHub's conversation view only (`bare`).
+  if (profile.bare === true) return "gui";
   if (profile.presentation !== undefined) return profile.presentation;
   return presentationsFor(profile.kind).includes(agents.default_presentation)
     ? agents.default_presentation
@@ -1234,6 +1251,7 @@ export function defaultConfig(): Config {
       auto_compact_lead_seconds: 60,
       auto_compact_min_tokens: 100_000,
       sleep_idle_after_seconds: DEFAULT_SLEEP_IDLE_AFTER_SECONDS,
+      group_budget: 2,
       claude: BUILT_IN_CLI_DEFAULTS.claude,
       codex: BUILT_IN_CLI_DEFAULTS.codex,
     },
@@ -2281,6 +2299,13 @@ function validateAgentProfiles(
     ) {
       fail("invalid_profile", `${prefix}.advisor`);
     }
+    if (
+      profile.bare === true &&
+      ((profile.kind !== "claude" && profile.kind !== "codex") ||
+        profile.presentation === "tui")
+    ) {
+      fail("invalid_profile", `${prefix}.bare`);
+    }
     for (const [key, value] of Object.entries(profile.env)) {
       if (!isEnvironmentName(key)) {
         fail("invalid_environment_key", `${prefix}.env`);
@@ -2913,6 +2938,7 @@ function agentProfileFromTable(
       "hidden",
       "description",
       "advisor",
+      "bare",
     ],
     prefix,
   );
@@ -2985,6 +3011,7 @@ function agentProfileFromTable(
     ...(table["advisor"] === undefined
       ? {}
       : { advisor: optionalString(table, "advisor", prefix, "").trim() }),
+    ...(optionalBoolean(table, "bare", prefix, false) ? { bare: true } : {}),
   };
 }
 
@@ -3123,6 +3150,7 @@ export function interpretConfig(document: unknown): Config {
       "auto_compact_lead_seconds",
       "auto_compact_min_tokens",
       "sleep_idle_after_seconds",
+      "group_budget",
       ...CLI_NAMES,
     ],
     "agents",
@@ -3686,6 +3714,17 @@ export function interpretConfig(document: unknown): Config {
         defaults.agents.sleep_idle_after_seconds,
         true,
       ),
+      group_budget: (() => {
+        const value = positiveNumber(
+          agentsTable,
+          "group_budget",
+          defaults.agents.group_budget,
+          true,
+        );
+        if (!Number.isInteger(value))
+          fail("invalid_type", "agents.group_budget");
+        return value;
+      })(),
       claude: cliStart("claude"),
       codex: cliStart("codex"),
     },
@@ -3891,6 +3930,7 @@ export function configDocument(config: Config): Record<string, TomlValue> {
       auto_compact_lead_seconds: config.agents.auto_compact_lead_seconds,
       auto_compact_min_tokens: config.agents.auto_compact_min_tokens,
       sleep_idle_after_seconds: config.agents.sleep_idle_after_seconds,
+      group_budget: config.agents.group_budget,
       claude: { ...config.agents.claude },
       codex: { ...config.agents.codex },
     },
@@ -3932,6 +3972,7 @@ export function configDocument(config: Config): Record<string, TomlValue> {
         ? {}
         : { description: profile.description }),
       ...(profile.advisor === undefined ? {} : { advisor: profile.advisor }),
+      ...(profile.bare === true ? { bare: true } : {}),
     })),
   } as Record<string, TomlValue>;
 }
@@ -4055,6 +4096,8 @@ export class ConfigStore {
     }
     const revision = contentRevision(text);
     if (this.active?.revision === revision) {
+      // Back to the bytes last accepted: whatever was wrong is not now.
+      this.diagnostic = undefined;
       return { kind: "unchanged", revision };
     }
     let loaded: LoadedConfig;

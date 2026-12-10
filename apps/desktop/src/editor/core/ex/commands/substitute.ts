@@ -511,7 +511,7 @@ function run(ctx: ExContext, command: ExCommand, wanted: Wanted): void {
   const { pattern, replacement, flags } = wanted;
   const invalid = regexError(pattern);
   if (invalid !== undefined) {
-    ctx.error(`E383: 無効な検索文字列です: ${pattern} (${invalid})`);
+    ctx.error(`E383: 検索パターンが正しくありません: ${pattern} (${invalid})`);
     return;
   }
   const matchCase =
@@ -539,8 +539,7 @@ function run(ctx: ExContext, command: ExCommand, wanted: Wanted): void {
   );
   const lineCount = new Set(matches.map((m) => m.range.startLineNumber)).size;
   if (matches.length === 0) {
-    if (flags.error)
-      ctx.error(`E486: パターンは見つかりませんでした: ${pattern}`);
+    if (flags.error) ctx.error(`E486: 見つかりません: ${pattern}`);
     return;
   }
   if (flags.count) {
@@ -805,11 +804,11 @@ function substitute(
 ): void {
   const parsed = parseSubstitute(command.args);
   if (parsed.trailing !== undefined) {
-    ctx.error(`E488: 余分な文字が後ろにあります: ${parsed.trailing}`);
+    ctx.error(`E488: 余分な文字があります: ${parsed.trailing}`);
     return;
   }
   if (parsed.count === 0) {
-    ctx.error("E939: 正のカウントが必要です");
+    ctx.error("E939: 回数には正の数を指定してください");
     return;
   }
   const previous = ctx.get(lastSubstitute);
@@ -825,7 +824,7 @@ function substitute(
     replacement = parsed.replacement ?? "";
     if (parsed.pattern === "") {
       if (search === undefined) {
-        ctx.error("E35: 以前に正規表現がありません");
+        ctx.error("E35: 以前の検索パターンがありません");
         return;
       }
       pattern = search.pattern;
@@ -833,13 +832,13 @@ function substitute(
     } else pattern = parsed.pattern;
   } else {
     if (previous === undefined) {
-      ctx.error("E35: 以前に正規表現がありません");
+      ctx.error("E35: 以前の検索パターンがありません");
       return;
     }
     replacement = previous.replacement;
     if (typed.searchPattern || how.forceSearch) {
       if (search === undefined) {
-        ctx.error("E35: 以前に正規表現がありません");
+        ctx.error("E35: 以前の検索パターンがありません");
         return;
       }
       pattern = search.pattern;

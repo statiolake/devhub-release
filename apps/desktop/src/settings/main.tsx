@@ -15,9 +15,9 @@
  * What every DevHub page installs, installed here too: the palette it was
  * served wearing, the selection guard, and the root failure handler. Settings
  * draws what that handler catches in its own window (`SettingsApp`'s app
- * failure slot) rather than on the shell window's notices — a report about the
- * thing the person is looking at, drawn on a window they are not looking at,
- * is a report nobody reads. See `main/shell/publishAudience.ts`.
+ * failure slot), and does not send it to main to be sent back: a report about
+ * the thing the person is looking at, drawn on the shell window's notices, is
+ * a report nobody reads.
  */
 
 import { StrictMode } from "react";

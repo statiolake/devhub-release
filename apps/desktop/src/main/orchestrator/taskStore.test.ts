@@ -75,21 +75,23 @@ describe("the task store on disk", () => {
 		const open = store.createTask({ title: "C" }, 1);
 		const row = (
 			id: number,
-			kind: "ci_failing" | "stalled",
-			given: number,
+			kind: "ci_failing" | "no_progress",
+			told: number,
 		) => ({
 			subject: `task ${String(id)}`,
 			kind,
 			marks: "m",
 			text: "t",
 			at: 1,
-			given,
+			...(told === 0
+				? {}
+				: { rungs: [{ to: "member" as const, at: 1, text: "t" }] }),
 		});
 		store.setStandings(
 			() => false,
 			() => [
 				row(done.id, "ci_failing", 1),
-				row(done.id, "stalled", 0),
+				row(done.id, "no_progress", 0),
 				row(dropped.id, "ci_failing", 0),
 				row(open.id, "ci_failing", 1),
 			],
@@ -146,7 +148,7 @@ describe("the task store on disk", () => {
 		expect(loaded.migrated).toEqual([
 			"an empty list of link checks (linkChecks) was dropped: nothing waits on GitHub apart from the pull-request sync.",
 		]);
-		expect(readFileSync(`${path}.v8.migrated`, "utf8")).toBe(before);
+		expect(readFileSync(`${path}.v9.migrated`, "utf8")).toBe(before);
 		expect(JSON.parse(readFileSync(path, "utf8"))).not.toHaveProperty(
 			"linkChecks",
 		);
@@ -218,23 +220,17 @@ describe("the task store on disk", () => {
 		});
 		const { store, refused, migrated } = TaskStore.load(dir);
 		expect(refused).toBeUndefined();
-		expect(migrated?.join(" ")).toContain("version 8");
+		expect(migrated?.join(" ")).toContain("version 9");
 		expect(migrated?.join(" ")).toContain(
 			'a stored row of the ledger does not read and was left out: {"subject":"task 1","text":"鍵がない"',
 		);
 		expect(migrated?.join(" ")).toContain(
 			'a stored row of the ledger does not read and was left out: {"subject":"task 1","kind":"mystery"',
 		);
+		// Version 9: stalled is no_progress, read again (dropped); what was
+		// said is its first responder's rung, told; the turn-end workflow
+		// check is gone (dropped).
 		expect(store.standings()).toEqual([
-			{
-				subject: "task 1",
-				kind: "stalled",
-				marks: "f1",
-				text: "止まっている",
-				at: 2,
-				given: 2,
-				// Its bug (!7) is not in the file: nothing was raised for it.
-			},
 			{
 				subject: "task 1",
 				kind: "question",
@@ -244,7 +240,6 @@ describe("the task store on disk", () => {
 				// Answered by the person (version 6's `answered`): version 7
 				// keeps no such mark; the answer went to the leader, and the
 				// count starts again.
-				given: 0,
 			},
 			{
 				subject: "task 1",
@@ -253,17 +248,15 @@ describe("the task store on disk", () => {
 				text: "未解決 3",
 				at: 4,
 				count: 3,
-				given: 1,
-			},
-			{
-				subject: "task 1",
-				kind: "workflow_check",
-				marks: "acme/app#1",
-				text: "直した",
-				at: 6,
-				given: 0,
+				rungs: [{ to: "member", at: 4, text: "未解決 3" }],
 			},
 		]);
+		expect(migrated?.join(" ")).toContain(
+			"a stalled row (task 1 f1) was dropped",
+		);
+		expect(migrated?.join(" ")).toContain(
+			"a workflow_check row (task 1 acme/app#1) was dropped",
+		);
 		expect(store.task(1)).not.toHaveProperty("notices");
 		expect(store.task(1)).not.toHaveProperty("events");
 		expect(existsSync(join(dir, `${TASKS_FILE}.v2.migrated`))).toBe(true);
@@ -351,7 +344,7 @@ describe("the task store on disk", () => {
 		});
 		const { store, refused, migrated } = TaskStore.load(dir);
 		expect(refused).toBeUndefined();
-		expect(migrated?.join(" ")).toContain("converted to version 8");
+		expect(migrated?.join(" ")).toContain("converted to version 9");
 		// Version 7: one store. The member's report keeps the task, under its
 		// number; what DevHub had on the board about the task (a notice
 		// turned to the person, a card it could not read, a CLI's permission
@@ -360,25 +353,19 @@ describe("the task store on disk", () => {
 		// task are an escalation of their own. No usable profile is the
 		// fork pool's to say again; the closed one goes. Version 8: each
 		// open one about no task is on a tracking task of its own.
-		expect(store.escalations().map((one) => one.id)).toEqual([
-			6, 7, 8, 10, 11, 12,
-		]);
+		// Version 9: DevHub's bugs (!6, !8) are bug reports, separate on
+		// their tracking tasks; the unread cards (!7) are DevHub's own
+		// failure on the アプリ内通知 now, read again: dropped (its tracking
+		// task, empty, closes on the first pass, `#closeTracking`).
+		expect(store.escalations().map((one) => one.id)).toEqual([10, 11, 12]);
 		const by = new Map(store.escalations().map((one) => [one.id, one]));
-		expect(by.get(7)).toMatchObject({
-			origin: "devhub",
-			kind: "observed",
-			condition: { subject: "devhub", kind: "github_unread", marks: "cards" },
-		});
-		const tracking = (id: number) => {
-			const task = store.task(by.get(id)!.taskId);
-			return task?.tracking === true ? task.id : undefined;
-		};
-		expect(tracking(7)).toBe(3);
+		const tracking = (taskId: number) =>
+			store.task(taskId)?.tracking === true ? taskId : undefined;
 		expect(store.task(3)?.title).toBe(
 			"タスクがリンクする 1 枚のカードを GitHub から読めていない を追跡",
 		);
 		expect(migrated?.join(" ")).toContain(
-			"!7 「タスクがリンクする 1 枚のカードを GitHub から読めていない」 was open about no task: it is on its tracking task %3",
+			"!7 「タスクがリンクする 1 枚のカードを GitHub から読めていない」 (github_unread) was dropped: an unread card is an in-app notice now",
 		);
 		expect(by.get(10)).toMatchObject({
 			taskId: 1,
@@ -387,10 +374,11 @@ describe("the task store on disk", () => {
 		});
 		expect(by.get(10)).not.toHaveProperty("condition");
 		expect(
-			[6, 8, 11, 12].map((id) => [tracking(id), by.get(id)?.condition]),
+			[11, 12].map((id) => [
+				tracking(by.get(id)!.taskId),
+				by.get(id)?.condition,
+			]),
 		).toEqual([
-			[2, { subject: "task 1", kind: "stalled", marks: "f" }],
-			[4, { subject: "task 1", kind: "devhub_bug", marks: "card-read %1" }],
 			[
 				5,
 				{ subject: "task 1", kind: "permission", marks: "agent=w1 request=r1" },
@@ -404,26 +392,31 @@ describe("the task store on disk", () => {
 				},
 			],
 		]);
+		expect(
+			store
+				.bugReports()
+				.map((one) => [one.id, tracking(one.taskId), one.blocking, one.origin]),
+		).toEqual([
+			[1, 2, false, "devhub"],
+			[2, 4, false, "devhub"],
+		]);
 		expect(migrated?.join(" ")).toContain(
 			"DevHub's !6 goes on about no task beside !10 (one shown per task)",
 		);
-		// The ledger keeps the rows the leader is told of, off the board.
+		expect(migrated?.join(" ")).toContain(
+			"!6 「DevHub の不具合: %1 の stalled がリーダーの 2 回の番で片づかない」, an open DevHub bug, is bug 1 now (devhub, separate on %2)",
+		);
+		// The ledger keeps the rows the leader is told of, off the board:
+		// stalled is no_progress now, read again; what was said is its
+		// first responder's rung.
 		expect(store.standings()).toEqual([
-			{
-				subject: "task 1",
-				kind: "stalled",
-				marks: "f",
-				text: "止まっている",
-				at: 2,
-				given: 2,
-			},
 			{
 				subject: "task 1",
 				kind: "question",
 				marks: "member_question agent=w1 request=q1",
 				text: "W が質問して待っている",
 				at: 2,
-				given: 2,
+				rungs: [{ to: "leader", at: 2, text: "W が質問して待っている" }],
 			},
 		]);
 		// The board's count goes on from where it was.
@@ -475,19 +468,19 @@ describe("the task store on disk", () => {
 			}),
 		);
 		const { store, migrated } = TaskStore.load(dir, undefined, 50);
-		expect(migrated?.join(" ")).toContain("converted to version 8");
-		expect(store.file.version).toBe(8);
+		expect(migrated?.join(" ")).toContain("converted to version 9");
+		expect(store.file.version).toBe(9);
 		expect(store.file).not.toHaveProperty("gateNotices");
 		expect(store.file).not.toHaveProperty("linkNotices");
+		// Version 9: stalled is no_progress, read again (dropped); a row
+		// never said has no rung.
 		expect(store.standings()).toEqual([
-			expect.objectContaining({ kind: "stalled", given: 1 }),
 			{
 				subject: "devhub",
 				kind: "gate_removed",
 				marks: "gate=3 を %1 から外した: カードがもうブロックされていない",
 				text: "gate=3 を %1 から外した: カードがもうブロックされていない",
 				at: 50,
-				given: 0,
 			},
 			{
 				subject: "devhub",
@@ -495,9 +488,11 @@ describe("the task store on disk", () => {
 				marks: "- %1「A」: リンクのラベルを外した (1 件)",
 				text: "- %1「A」: リンクのラベルを外した (1 件)",
 				at: 50,
-				given: 0,
 			},
 		]);
+		expect(migrated?.join(" ")).toContain(
+			"a stalled row (task 1 ) was dropped",
+		);
 		expect(existsSync(join(dir, `${TASKS_FILE}.v4.migrated`))).toBe(true);
 		const again = TaskStore.load(dir, undefined, 60);
 		expect(again.migrated).toBeUndefined();
@@ -656,7 +651,7 @@ describe("the task store on disk", () => {
 			expect(refused).toContain("converted again at the next start");
 			// What the conversion did is said all the same; the copy aside
 			// is said as what precedes the write, not as done.
-			expect(migrated?.join(" ")).toContain("version 8");
+			expect(migrated?.join(" ")).toContain("version 9");
 			expect(migrated?.join(" ")).toContain(
 				"before the converted one is written",
 			);
@@ -676,14 +671,14 @@ describe("the task store on disk", () => {
 			store.setPinned(1, true);
 			store.flush();
 			expect(readFileSync(aside, "utf8")).toBe(before);
-			expect(JSON.parse(readFileSync(path, "utf8")).version).toBe(8);
+			expect(JSON.parse(readFileSync(path, "utf8")).version).toBe(9);
 			writeFileSync(path, before);
 		}
 		rmSync(aside, { force: true });
 		const next = TaskStore.load(dir);
 		expect(next.refused).toBeUndefined();
-		expect(next.migrated?.join(" ")).toContain("version 8");
-		expect(JSON.parse(readFileSync(path, "utf8")).version).toBe(8);
+		expect(next.migrated?.join(" ")).toContain("version 9");
+		expect(JSON.parse(readFileSync(path, "utf8")).version).toBe(9);
 		expect(readFileSync(aside, "utf8")).toBe(before);
 	});
 
@@ -749,28 +744,28 @@ describe("the task store on disk", () => {
 		);
 		const { store, migrated } = TaskStore.load(dir, undefined, 10);
 		expect(migrated?.join(" ")).toMatch(
-			/converted to the plan and the ledger \(version 8\): no stored status, 1 gates and 2 edges/u,
+			/converted to the plan and the ledger \(version 9\): no stored status, 1 gates and 2 edges/u,
 		);
 		expect(existsSync(`${path}.v1.migrated`)).toBe(true);
+		// Version 9: stalled is no_progress, read again (dropped, said once);
+		// what was said is its member's rung, told.
 		expect(store.standings()).toEqual([
-			{
-				subject: "task 1",
-				kind: "stalled",
-				marks: "f",
-				text: "止まる",
-				at: 3,
-				given: 1,
-			},
 			{
 				subject: "task 1",
 				kind: "conflict",
 				marks: "acme/app#5",
 				text: "衝突",
 				at: 4,
-				given: 1,
+				rungs: [{ to: "member", at: 4, text: "衝突" }],
 			},
 		]);
-		expect(JSON.parse(readFileSync(path, "utf8")).version).toBe(8);
+		expect(
+			migrated?.filter((line) => line.includes('"kind":"stalled"')),
+		).toEqual([]);
+		expect(migrated?.join(" ")).toContain(
+			"a stalled row (task 1 f) was dropped",
+		);
+		expect(JSON.parse(readFileSync(path, "utf8")).version).toBe(9);
 		expect(store.file.edges).toEqual([
 			{ from: "t1", to: "t2" },
 			{ from: "g1", to: "t2" },
@@ -901,11 +896,13 @@ describe("version 6 to 7: one store of escalations (the simulated-use fixture's 
 	it("converts once: every shape under its number on one board, DevHub's beside the task's shown one about no task, the old file copied aside; strict thereafter", () => {
 		const dir = folder({ [TASKS_FILE]: v6() });
 		const { store, migrated } = TaskStore.load(dir);
-		expect(migrated?.join(" ")).toContain("converted to version 8");
+		expect(migrated?.join(" ")).toContain("converted to version 9");
 		expect(existsSync(join(dir, `${TASKS_FILE}.v6.migrated`))).toBe(true);
 		const by = new Map(store.escalations().map((one) => [one.id, one]));
-		// Version 8: the closed one about no task (!3) goes, said.
-		expect([...by.keys()].sort((a, b) => a - b)).toEqual([1, 4, 5, 7]);
+		// Version 8: the closed one about no task (!3) goes, said. Version 9:
+		// no usable profile (!5) is an アプリ内通知, read again (dropped); the
+		// notice turned to the person (!7) is the master's rung, a bug report.
+		expect([...by.keys()].sort((a, b) => a - b)).toEqual([1, 4]);
 		expect(migrated?.join(" ")).toContain(
 			"!3 「カードを読めない」 was closed and about no task: dropped",
 		);
@@ -933,26 +930,20 @@ describe("version 6 to 7: one store of escalations (the simulated-use fixture's 
 		expect(migrated?.join(" ")).toContain(
 			"!4 「権限の確認: W」 was open about no task: it is on its tracking task %3",
 		);
-		// No usable profile: DevHub's devhub_bug on its tracking task, with 「リトライ」.
-		expect(by.get(5)).toMatchObject({
-			origin: "devhub",
-			kind: "devhub_bug",
-			condition: { subject: "devhub", kind: "no_profile" },
-			question: { options: ["リトライ"] },
-		});
-		expect(store.task(by.get(5)!.taskId)).toMatchObject({
-			id: 4,
-			tracking: true,
-			title: "DevHub の不具合: 使えるプロファイルがない を追跡",
-		});
-		// The notice turned to the person: DevHub's devhub_bug on task 2; the
-		// notice stays the leader's row.
-		expect(by.get(7)).toMatchObject({
-			origin: "devhub",
-			kind: "devhub_bug",
-			taskId: 2,
-			condition: { subject: "task 2", kind: "start_member" },
-		});
+		expect(migrated?.join(" ")).toContain(
+			"!5 「使えるプロファイルがない」 (no_profile) was dropped: no usable profile is an in-app notice now",
+		);
+		// The notice turned to the person: a bug report raised by rule,
+		// blocking task 2; the notice stays the leader's row, its rung told.
+		expect(store.bugReports()).toEqual([
+			expect.objectContaining({
+				id: 1,
+				taskId: 2,
+				blocking: true,
+				origin: "rule",
+				condition: { subject: "task 2", kind: "start_member", marks: "none" },
+			}),
+		]);
 		expect(store.standings()).toEqual([
 			{
 				subject: "task 2",
@@ -960,7 +951,7 @@ describe("version 6 to 7: one store of escalations (the simulated-use fixture's 
 				marks: "none",
 				text: "担当がいない",
 				at: 5,
-				given: 2,
+				rungs: [{ to: "leader", at: 5, text: "担当がいない" }],
 			},
 		]);
 		expect(store.nextEscalationId).toBe(12);
@@ -1013,14 +1004,15 @@ describe("version 6 to 7: one store of escalations (the simulated-use fixture's 
 		const { store, migrated, refused } = TaskStore.load(dir);
 		expect(refused).toBeUndefined();
 		const by = new Map(store.escalations().map((one) => [one.id, one]));
-		expect([...by.keys()].sort((a, b) => a - b)).toEqual([4, 5]);
+		// Version 9: the unread cards (!5) are DevHub's own failure on the
+		// アプリ内通知, read again: dropped, said.
+		expect([...by.keys()].sort((a, b) => a - b)).toEqual([4]);
 		expect(by.get(4)?.title).toBe("権限の確認: W が rm を");
-		expect(by.get(5)).toMatchObject({
-			title: "GitHub のカードを読めていない",
-			condition: { kind: "github_unread", marks: "cards" },
-		});
-		expect(by.get(5)?.question.markdown).toContain(
-			"GitHub から読めていなかった",
+		expect(migrated?.join(" ")).toContain(
+			"!5 「GitHub のカードを読めていない」 was open about no task",
+		);
+		expect(migrated?.join(" ")).toContain(
+			"!5 「GitHub のカードを読めていない」 (github_unread) was dropped",
 		);
 		expect(migrated?.join(" ")).toContain(
 			'the board\'s "devhub_bug" row (!6) did not make an escalation and was left out',
@@ -1029,62 +1021,49 @@ describe("version 6 to 7: one store of escalations (the simulated-use fixture's 
 });
 
 describe('every escalation is on a task (docs/orchestrator.md, "Tracking tasks")', () => {
-	const unread = (marks: string, taskId?: number) => ({
+	const asked = (marks: string, taskId?: number) => ({
 		...(taskId === undefined ? {} : { taskId }),
-		condition: { subject: "devhub", kind: "github_unread", marks },
-		title: `未読 ${marks}`,
-		markdown: "カードを読めていない",
+		condition: { subject: "devhub", kind: "permission", marks },
+		title: `権限 ${marks}`,
+		markdown: "rm を実行してよいか",
 	});
 
 	it("puts DevHub's raise that names no task on a tracking task of its own, one per escalation, with no made-up deadline", () => {
 		const store = TaskStore.inMemory();
-		const a = store.raiseByDevhub(unread("a"), 1);
-		const b = store.raiseByDevhub(unread("b"), 1);
+		const a = store.raiseByDevhub(asked("a"), 1);
+		const b = store.raiseByDevhub(asked("b"), 1);
 		expect(a.kind).toBe("raised");
 		expect(b.kind).toBe("raised");
 		const [first, second] = [a, b].map((one) =>
 			store.requireTask(one.escalation.taskId),
 		);
-		expect(first).toMatchObject({ tracking: true, title: "未読 a を追跡" });
-		expect(second).toMatchObject({ tracking: true, title: "未読 b を追跡" });
+		expect(first).toMatchObject({ tracking: true, title: "権限 a を追跡" });
+		expect(second).toMatchObject({ tracking: true, title: "権限 b を追跡" });
 		expect(first!.id).not.toBe(second!.id);
 		// A deadline only when one is given: DevHub never invents one.
 		expect(first!.deadline).toBeUndefined();
-		// A DevHub bug's tracking task says so.
-		const bug = store.raiseByDevhub(
-			{
-				condition: { subject: "devhub", kind: "devhub_bug", marks: "x" },
-				title: "DevHub の不具合: 壊れた",
-				markdown: "壊れた",
-			},
-			1,
-		);
-		expect(store.requireTask(bug.escalation.taskId).title).toBe(
-			"DevHub の不具合: 壊れた を追跡",
-		);
 	});
 
-	it("puts it on its task while the slot is free, else on a tracking task, its condition still naming the task", () => {
+	it("puts it on its task, beside what stands there, its condition still naming the task (nothing retreats to a tracking task)", () => {
 		const store = TaskStore.inMemory();
 		const task = store.createTask({ title: "A" }, 1);
-		const on = store.raiseByDevhub(unread("a", task.id), 2);
+		const on = store.raiseByDevhub(asked("a", task.id), 2);
 		expect(on.escalation.taskId).toBe(task.id);
-		const beside = store.raiseByDevhub(unread("b", task.id), 2);
-		expect(beside.escalation.taskId).not.toBe(task.id);
-		expect(store.requireTask(beside.escalation.taskId).tracking).toBe(true);
-		// Moved off its task (its member runs): onto a tracking task, its
-		// number kept.
-		const moved = store.toTracking(on.escalation.id, 3);
-		expect(moved.id).toBe(on.escalation.id);
-		expect(store.requireTask(moved.taskId).tracking).toBe(true);
-		expect(store.escalationsOf(task.id)).toEqual([]);
+		const beside = store.raiseByDevhub(asked("b", task.id), 2);
+		expect(beside.escalation.taskId).toBe(task.id);
+		expect(store.tasks().filter((one) => one.tracking === true)).toEqual([]);
+		expect(store.escalationsOf(task.id).map((one) => one.id)).toEqual([
+			on.escalation.id,
+			beside.escalation.id,
+		]);
+		expect(beside.escalation.condition?.marks).toBe("b");
 	});
 
 	it("withdraws a task's open escalations and its draft with it when it is done or dropped", () => {
 		const store = TaskStore.inMemory();
 		const done = store.createTask({ title: "done" }, 1);
 		const dropped = store.createTask({ title: "dropped" }, 1);
-		const shown = store.raiseByDevhub(unread("a", done.id), 2).escalation;
+		const shown = store.raiseByDevhub(asked("a", done.id), 2).escalation;
 		const draft = store.raise(
 			{
 				taskId: dropped.id,
@@ -1203,9 +1182,17 @@ describe('every escalation is on a task (docs/orchestrator.md, "Tracking tasks")
 		const loaded = TaskStore.load(dir, undefined, 10);
 		expect(loaded.refused).toBeUndefined();
 		const now = loaded.store;
-		expect(now.file.version).toBe(8);
-		const tracked = now.escalation(2)!;
-		expect(now.requireTask(tracked.taskId)).toMatchObject({
+		expect(now.file.version).toBe(9);
+		// Version 9: DevHub's bug (!2) is a bug report, separate on its
+		// tracking task.
+		expect(now.escalation(2)).toBeUndefined();
+		const [tracked] = now.bugReports();
+		expect(tracked).toMatchObject({
+			blocking: false,
+			origin: "devhub",
+			title: "DevHub の不具合: 壊れた",
+		});
+		expect(now.requireTask(tracked!.taskId)).toMatchObject({
 			tracking: true,
 			title: "DevHub の不具合: 壊れた を追跡",
 		});
@@ -1214,12 +1201,15 @@ describe('every escalation is on a task (docs/orchestrator.md, "Tracking tasks")
 			at: 10,
 			note: TASK_CLOSED_NOTE,
 		});
-		expect(now.requireTask(open.id).escalationAnswers?.[0]?.others).toEqual([
-			{ id: 2, taskId: tracked.taskId, title: "DevHub の不具合: 壊れた" },
-		]);
+		// The answer named it on its tracking task (version 8); no
+		// escalation now, it names it no more (version 9).
+		expect(now.requireTask(open.id).escalationAnswers?.[0]?.others).toEqual([]);
 		const said = loaded.migrated?.join(" ") ?? "";
 		expect(said).toContain(
-			`!2 「DevHub の不具合: 壊れた」 was open about no task: it is on its tracking task %${String(tracked.taskId)}`,
+			`!2 「DevHub の不具合: 壊れた」 was open about no task: it is on its tracking task %${String(tracked!.taskId)}`,
+		);
+		expect(said).toContain(
+			`answer for the leader named !2, no escalation now: left out of what it names.`,
 		);
 		expect(said).toContain(
 			"!3 「閉じた」 was closed and about no task: dropped",
@@ -1229,6 +1219,119 @@ describe('every escalation is on a task (docs/orchestrator.md, "Tracking tasks")
 		);
 		expect(said).toContain("named !3, about no task and dropped");
 		expect(existsSync(`${path}.v7.migrated`)).toBe(true);
+		expect(TaskStore.load(dir).migrated).toBeUndefined();
+	});
+
+	it("converts a version-8 file once: a row said is told on its first responder's rung, rows and escalations of what is gone are dropped, an open DevHub bug is a bug report, each said", () => {
+		const dir = folder();
+		const { store } = TaskStore.load(dir);
+		const open = store.createTask({ title: "open" }, 1);
+		store.raise(
+			{
+				taskId: open.id,
+				title: "q",
+				markdown: "b",
+				origin: "leader",
+				kind: "proceed",
+				recommendation: { text: "r", reversible: true },
+			},
+			2,
+		);
+		store.flush();
+		const path = join(dir, TASKS_FILE);
+		const file = JSON.parse(readFileSync(path, "utf8")) as Record<
+			string,
+			unknown
+		>;
+		const base = (file["escalations"] as Record<string, unknown>[])[0]!;
+		const subject = `task ${String(open.id)}`;
+		file["version"] = 8;
+		file["nextEscalation"] = 4;
+		file["escalations"] = [
+			{ ...base, draft: undefined },
+			{
+				...base,
+				id: 2,
+				draft: undefined,
+				title: "DevHub が CI を読み違えた",
+				kind: "devhub_bug",
+				recommendation: undefined,
+			},
+			{
+				...base,
+				id: 3,
+				draft: undefined,
+				title: "カードを読めない",
+				kind: "observed",
+				origin: "devhub",
+				recommendation: undefined,
+				condition: { subject, kind: "github_unread", marks: "cards" },
+			},
+		];
+		file["standings"] = [
+			{
+				subject,
+				kind: "ci_failing",
+				marks: "pr1@abc",
+				text: "CI が落ちている",
+				at: 3,
+				given: 1,
+			},
+			{
+				subject,
+				kind: "stalled",
+				marks: "fp",
+				text: "止まっている",
+				at: 3,
+				given: 2,
+			},
+		];
+		(file["tasks"] as Record<string, unknown>[])[0]!["nag"] = {
+			count: 1,
+			fingerprint: "fp",
+		};
+		writeFileSync(path, JSON.stringify(file));
+		const loaded = TaskStore.load(dir, undefined, 10);
+		expect(loaded.refused).toBeUndefined();
+		const now = loaded.store;
+		expect(now.file.version).toBe(9);
+		expect(now.standings()).toEqual([
+			{
+				subject,
+				kind: "ci_failing",
+				marks: "pr1@abc",
+				text: "CI が落ちている",
+				at: 3,
+				rungs: [{ to: "member", at: 3, text: "CI が落ちている" }],
+			},
+		]);
+		expect(now.escalation(1)?.kind).toBe("proceed");
+		expect(now.escalation(2)).toBeUndefined();
+		expect(now.escalation(3)).toBeUndefined();
+		expect(now.bugReports()).toEqual([
+			expect.objectContaining({
+				id: 1,
+				taskId: open.id,
+				blocking: true,
+				origin: "agent",
+				title: "DevHub が CI を読み違えた",
+			}),
+		]);
+		expect(now.requireTask(open.id)).not.toHaveProperty("nag");
+		const said = loaded.migrated?.join(" ") ?? "";
+		expect(said).toContain("converted to version 9");
+		expect(said).toContain(
+			`a ci_failing row (${subject}) said 1 time(s): its member's rung is told.`,
+		);
+		expect(said).toContain("a stalled row (");
+		expect(said).toContain(
+			`!2 「DevHub が CI を読み違えた」, an open DevHub bug, is bug 1 now (agent, blocking %${String(open.id)}).`,
+		);
+		expect(said).toContain(
+			"!3 「カードを読めない」 (github_unread) was dropped",
+		);
+		expect(said).toContain(`%${String(open.id)}'s nag was dropped`);
+		expect(existsSync(`${path}.v8.migrated`)).toBe(true);
 		expect(TaskStore.load(dir).migrated).toBeUndefined();
 	});
 });

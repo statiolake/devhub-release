@@ -111,7 +111,7 @@ describe(":set errors", () => {
   it("E518 for an unknown option; the arguments before it applied", () => {
     const v = vim("|a");
     v.keys(":set ic nonsense tw=9<CR>");
-    expect(said(v)).toBe("E518: 未知のオプションです: nonsense");
+    expect(said(v)).toBe("E518: そのオプションはありません: nonsense");
     expect(v.option("ignorecase")).toBe(true);
     expect(v.option("textwidth")).toBe(0);
   });
@@ -119,22 +119,22 @@ describe(":set errors", () => {
   it("E474 for a boolean given a value, no/inv of a non-boolean, and a refused value", () => {
     const v = vim("|a");
     v.keys(":set ic=1<CR>");
-    expect(said(v)).toBe("E474: 無効な引数です: ic=1");
+    expect(said(v)).toBe("E474: 引数が正しくありません: ic=1");
     v.keys(":set notw<CR>");
-    expect(said(v)).toBe("E474: 無効な引数です: notw");
+    expect(said(v)).toBe("E474: 引数が正しくありません: notw");
     v.keys(":set tw!<CR>");
-    expect(said(v)).toBe("E474: 無効な引数です: tw!");
+    expect(said(v)).toBe("E474: 引数が正しくありません: tw!");
     v.keys(":set nf=foo<CR>");
-    expect(said(v)).toBe("E474: 無効な引数です: nrformats=foo");
+    expect(said(v)).toBe("E474: 引数が正しくありません: nrformats=foo");
     expect(v.option("nrformats")).toBe("bin,hex");
   });
 
   it("E521 for a number that is none, E487 for one refused", () => {
     const v = vim("|a");
     v.keys(":set ts=x<CR>");
-    expect(said(v)).toBe("E521: = の後には数字が必要です: ts=x");
+    expect(said(v)).toBe("E521: = の後には数を指定してください: ts=x");
     v.keys(":set ts=0<CR>");
-    expect(said(v)).toBe("E487: 引数は正の値でなければなりません");
+    expect(said(v)).toBe("E487: 引数には正の数を指定してください");
     expect(v.option("tabstop")).toBe(4);
   });
 
@@ -191,9 +191,9 @@ describe("[editor.options] at startup (OptionStore.startup)", () => {
       shiftwidth: 0,
     });
     expect(refused).toEqual([
-      "E518: 未知のオプションです: nonsense",
-      "E474: 無効な引数です: wrapscan=yes (boolean のオプション)",
-      "E487: 引数は正の値でなければなりません",
+      "E518: そのオプションはありません: nonsense",
+      "E474: 引数が正しくありません: wrapscan=yes (boolean のオプション)",
+      "E487: 引数には正の数を指定してください",
     ]);
     expect(v.option("ignorecase")).toBe(true);
     // A buffer option is what a buffer starts with.

@@ -97,7 +97,7 @@ describe("expansion", () => {
       cmd: "echo ! \\%",
     });
     expect(expandShellBang("!", undefined)).toEqual({
-      error: "E34: 以前にコマンドがありません",
+      error: "E34: 以前のシェルコマンドがありません",
     });
   });
 
@@ -209,7 +209,7 @@ describe(":!cmd", () => {
   it("E34 without a previous command, E471 without one", () => {
     const { v, sh } = shellVim("|a");
     v.keys(":!!<CR>");
-    expect(said(v)).toBe("E34: 以前にコマンドがありません");
+    expect(said(v)).toBe("E34: 以前のシェルコマンドがありません");
     v.keys(":!<CR>");
     expect(said(v)).toBe("E471: 引数が必要です");
     expect(sh.started).toHaveLength(0);

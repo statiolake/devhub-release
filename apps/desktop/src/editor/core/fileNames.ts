@@ -100,7 +100,8 @@ export function expandFileName(arg: string, env: NameEnv): Named {
     } else if (c === "~" && i === 0 && (arg[1] === "/" || arg.length === 1)) {
       if (env.home === undefined)
         return {
-          error: "E474: 無効な引数です: ~ (ホームディレクトリが不明です)",
+          error:
+            "E474: 引数が正しくありません: ~ (ホームディレクトリが不明です)",
         };
       out += env.home;
       i += 1;
@@ -112,7 +113,7 @@ export function expandFileName(arg: string, env: NameEnv): Named {
         if (which === undefined)
           return {
             error:
-              "E499: '%' や '#' が無名ファイルなので \":p:h\" を伴わない使い方はできません",
+              "E499: 名前のないファイルでは '%' や '#' を :p:h なしで使えません",
           };
       } else {
         const digits = /^\d+/u.exec(arg.slice(i))?.[0];
@@ -121,13 +122,13 @@ export function expandFileName(arg: string, env: NameEnv): Named {
           which = env.ofBuffer?.(Number(digits));
           if (which === undefined)
             return {
-              error: `E194: '#${digits}' を置き換える副ファイルの名前がありません`,
+              error: `E194: '#${digits}' に当たるファイルがありません`,
             };
         } else {
           which = env.alternate;
           if (which === undefined)
             return {
-              error: "E194: '#' を置き換える副ファイルの名前がありません",
+              error: "E194: '#' に当たるファイルがありません",
             };
         }
       }

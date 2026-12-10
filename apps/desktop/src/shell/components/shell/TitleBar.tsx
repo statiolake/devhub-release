@@ -406,8 +406,14 @@ export function TitleBar({
           }}
         >
           <KeepAwakeMark />
+          {/* Both wordings sit in one cell, the one not shown hidden, so
+              the label is as wide as the longer of them and no wider, and
+              toggling does not move the bar. */}
           <span className="title-bar-keep-awake-label">
-            {keepAwake ? "Awake ON" : "Awake OFF"}
+            <span aria-hidden={keepAwake ? undefined : true} data-off="">
+              Awake OFF
+            </span>
+            <span aria-hidden={keepAwake ? true : undefined}>Awake ON</span>
           </span>
         </button>
         <button

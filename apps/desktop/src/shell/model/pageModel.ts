@@ -5,8 +5,8 @@
  * members on one context — and it took every subscription DevHub has whether
  * or not the page drawing it had anything to do with them. The notices page
  * was told about workspaces; the sidebar was told about the workspace picker's
- * candidates; every page took `nativeError`, which is what made the failure
- * echo possible at all.
+ * candidates; every page took the failures main published, which is what
+ * made a failure echoing between main and the pages possible at all.
  *
  * Each page has a provider of its own now, holding exactly the contract its
  * header declares. What they share is here: one hook per projection, so that
@@ -94,11 +94,9 @@ export function useRaiseFailure(bridge: PageBridge): (error: unknown) => void {
 }
 
 export interface Projection {
-  /** Loading, ready with a snapshot, or stopped before there was one. */
+  /** Loading, or ready with a snapshot. */
   readonly state: AppLoadState;
   readonly dispatch: (intent: AppIntent) => Promise<AppOutcome | undefined>;
-  /** Start this page's projection over — "Try Again" on a start failure. */
-  readonly retry: () => void;
   /**
    * Take a snapshot a call answered with, under the same ordering rule the
    * subscription follows. Every call that changes the model answers with one,
@@ -106,8 +104,6 @@ export interface Projection {
    * on the next push.
    */
   readonly applySnapshot: (snapshot: AppSnapshot) => void;
-  /** Which attempt this is; other projections restart with it. */
-  readonly attempt: number;
 }
 
 /**
@@ -130,7 +126,6 @@ export function useProjection(
    */
   onConfirmationRequired: (confirmation: PendingConfirmation) => void,
 ): Projection {
-  const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<AppLoadState>({ status: "loading" });
   const lastRevision = useRef(-1);
   const lastEventCursor = useRef(0);
@@ -167,7 +162,10 @@ export function useProjection(
         applyIfActive(replay.snapshot);
         applyIfActive(await bridge.getSnapshot());
       } catch (error) {
-        if (live()) setState({ status: "error", error: toAppError(error) });
+        // Main could not answer its own page: DevHub did not start. Main
+        // shows it and exits; the page goes on saying it is starting until
+        // then (`ProjectionBridge.failedToStart`).
+        if (live()) bridge.failedToStart(toAppError(error));
       }
     };
 
@@ -177,7 +175,7 @@ export function useProjection(
       generation.current += 1;
       for (const dispose of disposers) dispose();
     };
-  }, [applySnapshot, attempt, bridge]);
+  }, [applySnapshot, bridge]);
 
   const dispatch = useCallback(
     async (intent: AppIntent): Promise<AppOutcome | undefined> => {
@@ -206,13 +204,7 @@ export function useProjection(
     [applySnapshot, bridge, onConfirmationRequired, raiseFailure],
   );
 
-  const retry = useCallback(() => {
-    generation.current += 1;
-    setState({ status: "loading" });
-    setAttempt((current) => current + 1);
-  }, []);
-
-  return { state, dispatch, retry, applySnapshot, attempt };
+  return { state, dispatch, applySnapshot };
 }
 
 /**
@@ -226,7 +218,6 @@ export function useProjection(
 export function useAppearance(
   bridge: AppearanceBridge,
   raiseFailure: (error: unknown) => void,
-  attempt: number,
 ): AppAppearance | undefined {
   const [appearance, setAppearance] = useState<AppAppearance>();
   const lastSequence = useRef(-1);
@@ -245,7 +236,7 @@ export function useAppearance(
       active = false;
       dispose();
     };
-  }, [attempt, bridge, raiseFailure]);
+  }, [bridge, raiseFailure]);
 
   return appearance;
 }
@@ -261,7 +252,6 @@ export function useAppearance(
 export function useRepositoryStatus(
   bridge: RepositoryStatusBridge,
   raiseFailure: (error: unknown) => void,
-  attempt: number,
 ): RepositoryStatusWire {
   const [status, setStatus] = useState<RepositoryStatusWire>({
     sequence: 0,
@@ -286,7 +276,7 @@ export function useRepositoryStatus(
       active = false;
       dispose();
     };
-  }, [attempt, bridge, raiseFailure]);
+  }, [bridge, raiseFailure]);
 
   return status;
 }
@@ -299,7 +289,6 @@ export function useRepositoryStatus(
 export function useUsageLimits(
   bridge: UsageLimitsBridge,
   raiseFailure: (error: unknown) => void,
-  attempt: number,
 ): UsageLimitsWire {
   const [limits, setLimits] = useState<UsageLimitsWire>({ clis: [] });
   useEffect(() => {
@@ -313,7 +302,7 @@ export function useUsageLimits(
       active = false;
       dispose();
     };
-  }, [attempt, bridge, raiseFailure]);
+  }, [bridge, raiseFailure]);
   return limits;
 }
 
@@ -321,7 +310,6 @@ export function useUsageLimits(
 export function useOrchestratorBoard(
   bridge: OrchestratorBoardBridge,
   raiseFailure: (error: unknown) => void,
-  attempt: number,
 ): OrchestratorBoardWire {
   const [board, setBoard] = useState<OrchestratorBoardWire>(EMPTY_BOARD);
   useEffect(() => {
@@ -344,7 +332,7 @@ export function useOrchestratorBoard(
       active = false;
       dispose();
     };
-  }, [attempt, bridge, raiseFailure]);
+  }, [bridge, raiseFailure]);
   return board;
 }
 
@@ -363,10 +351,7 @@ const PROFILES_UNAVAILABLE: AgentProfiles = {
  * page has to be able to tell them apart — so it is answered with the
  * unavailable projection, which says which of the two this is.
  */
-export function useAgentProfiles(
-  bridge: AgentProfilesBridge,
-  attempt: number,
-): AgentProfiles {
+export function useAgentProfiles(bridge: AgentProfilesBridge): AgentProfiles {
   const [profiles, setProfiles] = useState<AgentProfiles>(PROFILES_UNAVAILABLE);
   const lastSequence = useRef(0);
 
@@ -392,7 +377,7 @@ export function useAgentProfiles(
       active = false;
       dispose();
     };
-  }, [attempt, bridge]);
+  }, [bridge]);
 
   return profiles;
 }

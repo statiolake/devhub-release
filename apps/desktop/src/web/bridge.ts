@@ -519,6 +519,9 @@ export function createWebBridge(options: {
 
   return {
     raiseFailure: (error) => options.raiseFailure(error),
+    // A phone that could not read DevHub's model is not DevHub failing to
+    // start: it is said in the phone's own failure area, like any other.
+    failedToStart: (error) => options.raiseFailure(error),
     onTheme: listen(channels.themeChanged),
 
     getSnapshot: async () => mine(await call<AppSnapshot>("getSnapshot")),
@@ -567,6 +570,7 @@ export function createWebBridge(options: {
     // Pictures go as their bytes: `{ "$bytes": … }` on the wire (`webWire.ts`).
     answerEscalation: (id, markdown, choice, pictures) =>
       call("answerEscalation", id, markdown, choice, pictures),
+    handleBugReport: (id, how) => call("handleBugReport", id, how),
     sendOrchestratorRequest: (text) => call("sendOrchestratorRequest", text),
     sendOrchestratorInstruction: (task, text, pictures) =>
       call("sendOrchestratorInstruction", task, text, pictures),
@@ -685,6 +689,14 @@ export function createWebBridge(options: {
         call("openLinkedFile", workspaceId, path, range),
       ),
     devhubSessionAgent: (session) => call("devhubSessionAgent", session),
+    // The desktop's browser, or the desktop's system browser: run there.
+    openFileInBrowser: (path, where, target) =>
+      onDesktop(
+        where === "builtin"
+          ? "デスクトップの内蔵ブラウザで開きました。"
+          : "デスクトップのシステムブラウザで開きました。",
+        call<void>("openFileInBrowser", path, where, target),
+      ),
     saveSlidesPdf: (request) =>
       onDesktop(
         "スライドはデスクトップの DevHub から保存します。",

@@ -5,7 +5,7 @@
  * (rotate), `H J K L` (move to an edge) and `T` (to a new tab page). They
  * are the session's operations (`editor/session/windows.ts`), run once for
  * the window however many cursors it has; a step that fails fails the
- * command (`E444`, `E443`, a beep with no previous window or no window to
+ * command (E37 / E162, `E443`, a beep with no previous window or no window to
  * exchange with).
  *
  * `h j k l` go by the geometry of the windows (`SessionPort.geometry`), from

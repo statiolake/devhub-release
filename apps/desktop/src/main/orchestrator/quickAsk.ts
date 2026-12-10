@@ -1,48 +1,128 @@
 /**
  * DevHub's `quick_text` steps: one short natural-language question to the
- * `quick_text` purpose's profile, as a one-shot CLI run with no session and
- * no tools to speak of — Claude Code's `-p`, Codex's `exec`. Two uses:
- * summarising a decision for the log, and picking which of many open
- * escalations a person's worded answer touches (`relatedPrompt`), after the
- * answer has gone (`OrchestratorService.answer`). Only optimisations: with
- * no usable `quick_text` profile the step is skipped.
+ * `quick_text` purpose's profile. Three uses: summarising a decision for
+ * the log (`decisionPrompt`), picking which of many open escalations a
+ * person's worded answer touches (`relatedPrompt`), and the wait audit's
+ * judgment of a member's long turn (`waitPrompt`, `waitWatch.ts`). Only the
+ * first two are optimisations, skipped without a usable profile; the audit
+ * makes no check without one, and a check that fails is a bug report.
+ *
+ * Each question is a GUI session of its own, run as every Agent is — the
+ * same adapters, host, accounting and visibility (`docs/orchestrator.md`,
+ * "quick_text steps"): DevHub starts a fresh session on the profile with the
+ * question as its first message (`QuickSessionPorts.start`), reads the
+ * answer off its conversation once that turn is over (`quickReplyOf`), and
+ * closes it. A fresh session per question: no question carries an earlier
+ * one's context, and a bare profile (`[[agent_profiles]] bare`) makes the
+ * session's own prompt one line, so there is nothing worth keeping warm.
  */
 
-import { execFile } from "node:child_process";
-import {
-	withSecretReader,
-	type SecretLocations,
-} from "../secrets/secretLaunch.js";
+import type { Transcript } from "../../model/conversation.js";
+import { turnWordsAfter } from "../../model/turns.js";
 import type { OtherEscalation } from "./events.js";
 
-/** The longest a `quick_text` step may take before it is given up on. */
+/** The longest a `quick_text` step may take, its session's start included. */
 export const QUICK_ASK_TIMEOUT_MS = 60_000;
 
-/** The part of a profile a one-shot run needs. */
-export interface QuickProfile {
-	readonly kind: string;
-	readonly command: string;
-	readonly args: readonly string[];
-	readonly env: Readonly<Record<string, string>>;
-	/** Where its secrets are here (`profileProcess`), read as it starts. */
-	readonly secrets: SecretLocations;
+/** How often a question's conversation is read for its answer. */
+export const QUICK_READ_EVERY_MS = 500;
+
+/** How DevHub runs one question's session. */
+export interface QuickSessionPorts {
+	/**
+	 * Start a fresh GUI session on the `quick_text` purpose's first usable
+	 * profile (no fallback), `prompt` queued as its first message: its agent
+	 * id. Undefined: no usable profile — the step is skipped.
+	 */
+	readonly start: (prompt: string) => Promise<string | undefined>;
+	/** Its conversation as it stands. */
+	readonly transcript: (
+		agentId: string,
+	) => Promise<Pick<Transcript, "entries" | "dropped" | "state">>;
+	/** Close it: its row goes, its session stays. Reports its own failure. */
+	readonly close: (agentId: string) => void;
+	/** Waits `ms` (a test's clock). Absent: a timer. */
+	readonly sleep?: (ms: number) => Promise<void>;
+	/** Now, in ms (a test's clock). Absent: `Date.now`. */
+	readonly now?: () => number;
+}
+
+/** What a question's conversation says so far. */
+export type QuickReply =
+	| { readonly kind: "waiting" }
+	| { readonly kind: "answered"; readonly text: string }
+	| { readonly kind: "failed"; readonly why: string };
+
+/**
+ * The answer, from the session's conversation: its one message's turn, over
+ * and completed — its final text (trimmed; "" when it said nothing). A
+ * conversation that broke, a message dropped or a turn that did not
+ * complete is a failure, in the conversation's own words.
+ */
+export function quickReplyOf(
+	transcript: Pick<Transcript, "entries" | "dropped" | "state">,
+): QuickReply {
+	if (transcript.state.phase === "broken") {
+		const { code, detail } = transcript.state.failure;
+		return { kind: "failed", why: `its session broke (${code}): ${detail}` };
+	}
+	const dropped = transcript.dropped[0];
+	if (dropped !== undefined)
+		return {
+			kind: "failed",
+			why: `its CLI dropped the question (${dropped.reason})`,
+		};
+	const asked = transcript.entries.findIndex(
+		(entry) => entry.kind === "user" && entry.parent === null,
+	);
+	if (asked < 0) return { kind: "waiting" };
+	const turn = turnWordsAfter(transcript.entries, asked);
+	if (!turn.over) return { kind: "waiting" };
+	if (turn.outcome !== "completed")
+		return {
+			kind: "failed",
+			why: `its turn ended ${turn.outcome ?? "without an outcome"}`,
+		};
+	return { kind: "answered", text: (turn.text ?? "").trim() };
 }
 
 /**
- * The argv of a one-shot run of `prompt` on `profile`: Claude's `-p`
- * (print mode, after the profile's own arguments: `--model`, `--effort`),
- * Codex's `exec` (the profile's `-m` / `-c model_reasoning_effort=…` go
- * before it, as Codex's global options). Undefined: a kind with no
- * one-shot mode DevHub knows.
+ * Ask `prompt` in a session of its own: its answer; undefined when there is
+ * no usable `quick_text` profile. Rejects — with the reason — when the
+ * session could not start, failed, or did not answer within
+ * `QUICK_ASK_TIMEOUT_MS`. The session is closed either way.
  */
-export function quickArgs(
-	profile: QuickProfile,
+export async function quickAsk(
+	ports: QuickSessionPorts,
 	prompt: string,
-): readonly string[] | undefined {
-	if (profile.kind === "claude") return [...profile.args, "-p", prompt];
-	if (profile.kind === "codex")
-		return [...profile.args, "exec", "--skip-git-repo-check", prompt];
-	return undefined;
+): Promise<string | undefined> {
+	const now = ports.now ?? Date.now;
+	const sleep =
+		ports.sleep ??
+		((ms: number) =>
+			new Promise<void>((resolve) => {
+				setTimeout(resolve, ms);
+			}));
+	const deadline = now() + QUICK_ASK_TIMEOUT_MS;
+	const agentId = await ports.start(prompt);
+	if (agentId === undefined) return undefined;
+	try {
+		for (;;) {
+			const reply = quickReplyOf(await ports.transcript(agentId));
+			if (reply.kind === "answered") return reply.text;
+			if (reply.kind === "failed")
+				throw new Error(
+					`the quick_text session ${agentId} failed: ${reply.why}`,
+				);
+			if (now() >= deadline)
+				throw new Error(
+					`the quick_text session ${agentId} did not answer within ${String(QUICK_ASK_TIMEOUT_MS / 1000)} s`,
+				);
+			await sleep(QUICK_READ_EVERY_MS);
+		}
+	} finally {
+		ports.close(agentId);
+	}
 }
 
 /** The question an answer's related escalations are picked with. */
@@ -79,38 +159,4 @@ export function relatedIds(
 		.filter((id) => known.has(id));
 	if (ids.length > 0) return [...new Set(ids)];
 	return /\bNONE\b/u.test(reply) ? [] : undefined;
-}
-
-/** Run `prompt` on `profile` once: its standard output, trimmed. */
-export function quickAsk(
-	profile: QuickProfile,
-	prompt: string,
-	environment: Readonly<Record<string, string | undefined>>,
-	cwd: string,
-): Promise<string> {
-	const args = quickArgs(profile, prompt);
-	if (args === undefined)
-		return Promise.reject(
-			new Error(`a ${profile.kind} profile has no one-shot mode`),
-		);
-	const [file, ...argv] = withSecretReader(
-		[profile.command, ...args],
-		profile.secrets,
-	);
-	return new Promise((resolve, reject) => {
-		execFile(
-			file!,
-			argv,
-			{
-				cwd,
-				env: { ...environment, ...profile.env },
-				timeout: QUICK_ASK_TIMEOUT_MS,
-				maxBuffer: 1024 * 1024,
-			},
-			(error, stdout) => {
-				if (error !== null) reject(error);
-				else resolve(String(stdout).trim());
-			},
-		);
-	});
 }

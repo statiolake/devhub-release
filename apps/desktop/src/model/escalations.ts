@@ -9,8 +9,7 @@
  *   person's words and decides — tells the member, acts itself, records
  *   it. A kind's special button (`KindCard.special`) has DevHub do one
  *   thing by rule first (「完了」 closes the task, 「すすめてよい」 records
- *   the approval, 「リトライ」 runs again what failed); the answer still
- *   goes to the leader.
+ *   the approval); the answer still goes to the leader.
  * - **Every escalation is on a task** (`Escalation.taskId`): one raised
  *   about no task, or that cannot be shown on its own, is put on a tracking
  *   task made for it (`Task.tracking`), which closes with it. Constructing
@@ -18,11 +17,11 @@
  * - **It ends by an answer, at the hour, with its member running, or with
  *   its task** — nothing else takes it off the board: no premise, no
  *   condition read false. Its member running withdraws what its task
- *   shows (a `devhub_bug` goes to a tracking task instead, its number
- *   kept); its task closed or dropped withdraws it. At the hour every kind
- *   but `devhub_bug` is withdrawn (`KindCard.hour`); whatever still needs
- *   the person is raised again by whoever raised it (an agent judging
- *   again, DevHub's rule reading its condition again).
+ *   shows (but a kind that `standsWhileRunning`); its task closed or
+ *   dropped withdraws it. At the hour every kind is withdrawn
+ *   (`THE_HOUR_MS`); whatever still needs the person is raised again by
+ *   whoever raised it (an agent judging again, DevHub's rule reading its
+ *   condition again).
  * - **Two slots per task**: one shown, one draft. What an agent raises is
  *   the task's draft (a second is refused, naming it), shown once its
  *   raiser stops and the slot is free; what DevHub raises is shown at
@@ -40,8 +39,7 @@
  * keeps them on disk, with their tasks, is `main/orchestrator/taskStore.ts`.
  */
 
-import { REQUEST_UPDATED, RETRY_OPTION } from "./devhubEscalation.js";
-import { STANDING_KINDS, isStandingKind } from "./standing.js";
+import { isStandingKind, type StandingKind } from "./standing.js";
 import {
   formatDevhubLink,
   isDevhubLink,
@@ -58,14 +56,14 @@ export type EscalationOrigin = "member" | "leader" | "devhub";
 /**
  * The kinds a member chooses from (`escalation new --kind`): permission to
  * go ahead with a step that is hard to undo, something agents cannot do by
- * construction (a credential, a secret, access), a DevHub bug, muting an
- * event DevHub keeps saying about its pull request (`suppress_event`).
+ * construction (a credential, a secret, access), muting an event of its
+ * task DevHub keeps saying, believed wrong (`suppress_event`). A DevHub bug
+ * is no escalation: it is a bug report (`model/bugReports.ts`).
  * `done` is `task done`'s, never `escalation new`'s; `observed` is DevHub's.
  */
 export const MEMBER_KINDS = [
   "proceed",
   "blocked_by_mechanism",
-  "devhub_bug",
   "suppress_event",
 ] as const;
 
@@ -102,8 +100,6 @@ export type SpecialEffect =
   | "close"
   /** 「すすめてよい」: the step is recorded (`Task.approvals`), its premise unchanged. */
   | "approve"
-  /** 「リトライ」: DevHub runs again what it raised it on (a failure, a notice the leader's turns did not settle). */
-  | "retry"
   /** 「上限回復まで待つ」: the task waits on the reset, holding no slot, and its member is resumed then. */
   | "wait_reset"
   /** 「閉じて開き直す」: the member's agent closed, a member started afresh on a profile chosen by usage. */
@@ -123,8 +119,9 @@ export interface SpecialButton {
 
 /**
  * A kind's card ("The kinds"): the one place a kind is read from. A kind
- * is a label and two facts — whether the hour reviews it, and its special
- * buttons; everything else about an escalation is the same for every kind.
+ * is a label and two facts — whether it stands while its member runs, and
+ * its special buttons; everything else about an escalation (the hour
+ * included) is the same for every kind.
  */
 export interface KindCard {
   readonly kind: EscalationKind;
@@ -134,11 +131,6 @@ export interface KindCard {
   readonly examples?: Words;
   /** Who raises it, in words (the spec's table; nothing branches on it). */
   readonly raisedBy: string;
-  /**
-   * Withdrawn at the hour (`THE_HOUR_MS`) while unanswered: every kind but
-   * `devhub_bug`, which stands until it is answered.
-   */
-  readonly hour: boolean;
   /**
    * Stands while its task's member runs (docs/orchestrator.md, "An
    * escalation and a running member"): not withdrawn when the member moves
@@ -170,87 +162,58 @@ export const SUPPRESS_YES = "通知を止めてよい";
 export const SUPPRESS_NO = "通知を続ける";
 
 /**
- * The events a `suppress_event` may mute (docs/orchestrator.md, "Muting an
- * event: `suppress_event`"): a closed list, `ci_failing` alone for now. The
- * shape is generic — an event kind and its subject — but muting any news
- * would mostly be wrong and would hide what the member must hear.
- */
-export const SUPPRESSIBLE_EVENTS = ["ci_failing"] as const;
-
-export type SuppressibleEvent = (typeof SUPPRESSIBLE_EVENTS)[number];
-
-export function isSuppressibleEvent(event: string): event is SuppressibleEvent {
-  return (SUPPRESSIBLE_EVENTS as readonly string[]).includes(event);
-}
-
-/**
- * Why `event` may not be muted; undefined: it may (`SUPPRESSIBLE_EVENTS`).
- * Said by name, with why.
+ * Why `event` may not be muted; undefined: it may — any event of a task
+ * (docs/orchestrator.md, "What an agent may ask early: `suppress_event`"):
+ * the master judges whether muting it is right, not a list of DevHub's.
  */
 export function suppressRefusal(event: string): string | undefined {
-  if (isSuppressibleEvent(event)) return undefined;
-  return `--event ${JSON.stringify(event)} cannot be muted: only ${SUPPRESSIBLE_EVENTS.join(", ")} can (a CI failure whose cause is outside the work, e.g. an external service, that DevHub would otherwise say on every new head). Other news (review comments, comments, conflicts, mentions, a closed pull request) is about the work itself: handle it, or escalate what blocks you with another kind.`;
+  if (isStandingKind(event)) return undefined;
+  return `--event ${JSON.stringify(event)} is no event DevHub says: name the event as its notification did (ci_failing, review_comments, no_progress, …).`;
 }
 
 /** Refused: `--event` or `--pr` on another kind than `suppress_event`. */
 export const SUPPRESS_ONLY =
   "--event and --pr go with --kind suppress_event only.";
 
-/** Refused: a `suppress_event` without its event and subject — the command line's and the store's one wording. */
+/** Refused: a `suppress_event` without its event — the command line's and the store's one wording. */
 export const SUPPRESS_NEEDS =
-  "--kind suppress_event needs --event ci_failing and --pr <the pull request's URL>: which news to mute, about which of your task's pull requests.";
+  "--kind suppress_event needs --event <the event's kind> (and --pr <URL> to mute it about one pull request only): which event of your task to mute.";
 
 /**
- * What a `suppress_event` asks to mute (`Escalation.suppress`): an event
- * kind and its subject — for `ci_failing`, a pull request of the task by its
- * card key (`https://github.com/o/r/pull/12`).
+ * What a `suppress_event` asks to mute (`Escalation.suppress`), and what
+ 「既知: 通知しない」 mutes: an event of the task by its kind, and its
+ * subject — a card of the task by its key (`https://github.com/o/r/pull/12`),
+ * or empty for every row of that kind on the task.
  */
 export interface EventSuppression {
-  readonly event: SuppressibleEvent;
+  readonly event: StandingKind;
   readonly subject: string;
 }
 
 /**
- * An event muted for good on a task (`Task.suppressed`): the person's
- * 「通知を止めてよい」 on `suppress_event` `escalation`. It ends with the
- * subject (its pull request closed or merged) or the task.
+ * An event muted on a task (`Task.suppressed`): the person's
+ * 「通知を止めてよい」 on `suppress_event` `escalation`, or 「既知: 通知しない」
+ * on a bug report (`bug`). It lasts until its condition is read false once
+ * (no row of it stands), or the task ends.
  */
 export interface SuppressedEvent extends EventSuppression {
-  readonly escalation: number;
+  readonly escalation?: number;
+  readonly bug?: number;
   readonly at: number;
 }
 
-/** How an event about a subject stands muted: held by an escalation, or muted. */
-export interface EventMute {
-  /** `held`: a `suppress_event` about it is pending or a draft; `muted`: approved. */
-  readonly state: "held" | "muted";
-  readonly escalation: number;
-}
-
-/**
- * The subjects whose `event` is not said on a task now, by subject: those
- * the person muted (`suppressed`, `Task.suppressed`), and those a
- * `suppress_event` of the task's still waiting — a draft, screened or on the
- * board — holds (docs/orchestrator.md, "Muting an event: `suppress_event`").
- * Level-triggered: the hold ends the moment that escalation closes, and a
- * condition holding then is said again.
- */
-export function eventMutes(
-  event: SuppressibleEvent,
-  suppressed: readonly SuppressedEvent[] | undefined,
-  escalations: readonly Escalation[],
-): ReadonlyMap<string, EventMute> {
-  const out = new Map<string, EventMute>();
-  for (const one of escalations) {
-    const asked = one.suppress;
-    if (one.kind !== "suppress_event" || asked?.event !== event) continue;
-    if (!isPending(one) && !isDraft(one)) continue;
-    out.set(asked.subject, { state: "held", escalation: one.id });
-  }
-  for (const one of suppressed ?? [])
-    if (one.event === event)
-      out.set(one.subject, { state: "muted", escalation: one.escalation });
-  return out;
+/** Whether a row of kind `kind` with marks `marks` is under mute `one`. */
+export function mutes(
+  one: EventSuppression,
+  row: { readonly kind: string; readonly marks: string },
+): boolean {
+  return (
+    one.event === row.kind &&
+    (one.subject === "" ||
+      row.marks === one.subject ||
+      row.marks.startsWith(`${one.subject}@`) ||
+      row.marks.startsWith(`${one.subject} `))
+  );
 }
 
 /** Every kind's card: the one table. */
@@ -267,7 +230,6 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
     },
     raisedBy:
       "a member (`escalation new --kind proceed [--step S]`), the leader",
-    hour: true,
     options: ["すすめてよい", "直してほしい"],
     specials: [
       {
@@ -290,30 +252,9 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
       en: "a login, a credential or secret, an OAuth approval, access",
     },
     raisedBy: "a member, the leader",
-    hour: true,
     options: ["済ませた", "できない"],
     memberNote:
       "Say what is needed, where (which machine, which command) and what goes on once done; never the secret itself.",
-  },
-  devhub_bug: {
-    kind: "devhub_bug",
-    means: {
-      ja: "DevHub の不具合",
-      en: "DevHub misbehaving or lacking what the work needs",
-    },
-    examples: {
-      ja: "DevHub が自分で見つけた失敗、リーダーの 2 回の番で片づかない通知、使えるプロファイルがない",
-      en: "a failure DevHub found in itself, a notice the leader's two turns did not settle, no usable profile",
-    },
-    raisedBy: "a member, the leader (or an outside caller), DevHub",
-    hour: false,
-    specials: [
-      {
-        button: RETRY_OPTION,
-        effect: "retry",
-        does: "DevHub runs again what failed (a notice's count starts again; held deliveries are started now); offered when DevHub raised it",
-      },
-    ],
   },
   done: {
     kind: "done",
@@ -322,7 +263,6 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
       en: "the work is finished, nothing left",
     },
     raisedBy: "`task done` (never `escalation new`)",
-    hour: true,
     options: ["完了", "直してほしい"],
     specials: [
       {
@@ -339,11 +279,10 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
       en: "something DevHub sees that only the person can settle",
     },
     examples: {
-      ja: "メンバーの CLI の権限の確認・質問、黙ったメンバー、読めないカード",
-      en: "a member's CLI on a permission prompt or a question, a silent member, cards DevHub cannot read",
+      ja: "メンバーの CLI の権限の確認・質問",
+      en: "a member's CLI on a permission prompt or a question",
     },
     raisedBy: "DevHub; the leader (`agent forward`)",
-    hour: true,
   },
   usage_limit: {
     kind: "usage_limit",
@@ -356,9 +295,6 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
       en: "which CLI, when the limit resets, the task it stopped",
     },
     raisedBy: "DevHub",
-    // The reset can be hours off: withdrawn at the hour, the person would
-    // lose the choice while the task still waits.
-    hour: false,
     options: [LIMIT_WAIT, LIMIT_REOPEN],
     specials: [
       {
@@ -376,31 +312,28 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
   suppress_event: {
     kind: "suppress_event",
     means: {
-      ja: "DevHub の知らせが誤りなので、その PR について止めてよいか",
-      en: "muting news DevHub keeps giving about a pull request, believed wrong",
+      ja: "DevHub の通知が誤りなので、そのイベントを止めてよいか",
+      en: "muting an event of the task DevHub keeps telling, believed wrong",
     },
     examples: {
       ja: "作業の外の原因 (外部サービスの障害など) で落ち続ける CI の ci_failing",
       en: "ci_failing for a CI that fails from a cause outside the work, such as an external service",
     },
     raisedBy:
-      "a member (`escalation new --kind suppress_event --event ci_failing --pr URL`), the leader",
-    // Nothing outside DevHub settles whether DevHub should go on saying
-    // it: withdrawn at the hour, the news would only come back.
-    hour: false,
+      "a member (`escalation new --kind suppress_event --event KIND [--pr URL]`), the leader",
     // Not about the member being stuck: its member working on (other
-    // work, other news) leaves it — and its hold — standing.
+    // work, other news) leaves it standing.
     standsWhileRunning: true,
     options: [SUPPRESS_YES, SUPPRESS_NO],
     specials: [
       {
         button: SUPPRESS_YES,
         effect: "suppress",
-        does: 'the event is no longer said about that pull request (`Task.suppressed`), until it is closed or merged or the task ends; any other answer ends the hold, and a failure standing then is said again ("Muting an event: `suppress_event`")',
+        does: 'the event is no longer told (`Task.suppressed`) until its condition is read false once, or the task ends ("What an agent may ask early: `suppress_event`")',
       },
     ],
     memberNote:
-      "Only `--event ci_failing` is taken, about one of your task's pull requests (`--pr URL`), when you believe its CI fails from a cause outside the work. While it waits, DevHub holds that pull request's `ci_failing`; the master's 「通知を止めてよい」 mutes it until the pull request closes, any other answer brings it back.",
+      "Name the event as its notification did (`--event ci_failing`, …), and `--pr URL` to mute it about one pull request only, when you believe DevHub is wrong about it (a CI failing from a cause outside the work). The master's 「通知を止めてよい」 mutes it until its condition is read false once; any other answer leaves it told.",
   },
   browser_handover: {
     kind: "browser_handover",
@@ -413,9 +346,6 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
       en: "a sign-in, 2FA, a captcha",
     },
     raisedBy: "DevHub (a member's `devhub --tell browser ask`)",
-    // The member is blocked on exactly this: withdrawn at the hour, it
-    // would wait on a request nobody shows.
-    hour: false,
     // Its member is in a turn the whole time (the waiting `browser ask`):
     // that is the wait itself, not the member moving on.
     standsWhileRunning: true,
@@ -431,8 +361,8 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
 };
 
 /**
- * The hour (`docs/orchestrator.md`, "The hour"): an escalation of a kind
- * the hour reviews (`KindCard.hour`), open this long of the orchestrator's
+ * The hour (`docs/orchestrator.md`, "The hour"): an escalation of any kind,
+ * open this long of the orchestrator's
  * time from its raise (`createdAt`), is withdrawn by DevHub — what it asks
  * the person ("may I contact X?", "may I merge Y first?") is most often
  * settled outside DevHub within it, which DevHub cannot see. Whoever
@@ -450,8 +380,6 @@ export const DONE_OPTIONS = KIND_CARDS.done.options!;
 export const PROCEED_YES = KIND_CARDS.proceed.specials![0]!.button;
 /** A `done`'s 「完了」: the task closed at once. */
 export const DONE_YES = KIND_CARDS.done.specials![0]!.button;
-/** An agent's DevHub bug that asks for an update: its one button. */
-export { REQUEST_UPDATED, RETRY_OPTION };
 
 export type EscalationState =
   | "draft"
@@ -596,8 +524,8 @@ export interface Escalation {
 
 /**
  * What DevHub raised an escalation on (`Escalation.condition`): its rule's
- * condition — subject, kind and marks, as the ledger keys one — or a
- * failure (kind `devhub_bug`, marked `<what failed> <subject>`).
+ * condition — subject, kind and marks, as the ledger keys one (a live
+ * request of a member's: its prompt, its question, its usage limit).
  */
 export interface EscalationCondition {
   readonly subject: string;
@@ -640,37 +568,6 @@ export function standsFor(
   condition: EscalationCondition,
 ): boolean {
   return isPending(one) && raisedOn(one, condition);
-}
-
-/**
- * Whether `condition` is a row of the ledger turned to the person: a
- * notice to the leader its turns did not settle (`then: "devhub_bug"`), or
- * a member's question no leader turn answered (`then: "forward"`). It is
- * that row said, never a fact the row's own condition reads (the
- * service's `#escalated` with `turned` false).
- */
-export function fromLedger(condition: EscalationCondition): boolean {
-  return isStandingKind(condition.kind);
-}
-
-/**
- * Whether 「リトライ」 has something to run again for `condition`: a
- * failure (`devhub_bug`: the rule that found it tries again), a notice
- * to the leader its turns did not settle (counted afresh for the leader),
- * or deliveries held for no usable profile (`no_profile`: started now).
- */
-export function retryable(condition: EscalationCondition): boolean {
-  return (
-    condition.kind === "devhub_bug" ||
-    condition.kind === "no_profile" ||
-    (isStandingKind(condition.kind) &&
-      STANDING_KINDS[condition.kind].then === "devhub_bug")
-  );
-}
-
-/** Whether 「リトライ」 is offered on `one`: its condition is `retryable`. */
-export function offersRetry(one: Escalation): boolean {
-  return one.condition !== undefined && retryable(one.condition);
 }
 
 /**
@@ -769,9 +666,9 @@ export function isPending(escalation: Escalation): boolean {
  * screening, or on the board — or is its draft. A draft counts: its raiser
  * has said its part, and the next move is DevHub's (showing it once its
  * raiser and the member stop, `#promoteDrafts`) or the leader's, never the
- * member's — a member nagged over its own `task done` stalls on nothing.
- * The one fact every "has the member escalated?" reads: the loop's nag and
- * `stalled`, a nag on its way, the notices' pending.
+ * member's — a member told `no_progress` over its own `task done` waits on
+ * nothing. The one fact every "has the member escalated?" reads: the loop's
+ * `no_progress`, an event on its way, the notices' pending.
  *
  * A report the leader sends back is withdrawn, so it does not count: the
  * send-back is a delivery to the member (it works on it, or its run waits
@@ -923,7 +820,7 @@ export interface NewEscalation {
   readonly links?: readonly string[];
   /** What each link is (`--link URL=LABEL`), by the link as given. */
   readonly linkLabels?: Readonly<Record<string, string>>;
-  /** What "yes" does: DevHub's own kinds' (deny, リトライ); absent on a member's. */
+  /** What "yes" does: DevHub's own kinds' (deny); absent on a member's. */
   readonly recommendation?: Recommendation;
   /** Who raised it: always said, never guessed. */
   readonly origin: EscalationOrigin;
@@ -1005,8 +902,7 @@ export function requireEscalationTask(taskId: unknown, what: string): number {
 
 /**
  * A `suppress_event`'s event and subject, checked: required on that kind,
- * refused on any other; an event not in `SUPPRESSIBLE_EVENTS` is refused by
- * name.
+ * refused on any other; what is no event kind is refused by name.
  */
 export function checkSuppression(
   kind: EscalationKind,
@@ -1019,9 +915,9 @@ export function checkSuppression(
   if (suppress === undefined) refuse(SUPPRESS_NEEDS);
   const why = suppressRefusal(suppress.event);
   if (why !== undefined) refuse(why);
-  if (suppress.subject.trim() === "")
-    refuse("--pr names the pull request whose news to mute.");
-  return { suppress: { event: suppress.event, subject: suppress.subject } };
+  return {
+    suppress: { event: suppress.event, subject: suppress.subject.trim() },
+  };
 }
 
 /** Make an escalation, held for screening if a member raised it. */
@@ -1459,8 +1355,8 @@ function suppressFrom(value: unknown): { suppress?: EventSuppression } {
   if (!isRecord(value)) return {};
   const event = value["event"];
   const subject = value["subject"];
-  if (typeof event !== "string" || !isSuppressibleEvent(event)) return {};
-  if (typeof subject !== "string" || subject === "") return {};
+  if (typeof event !== "string" || !isStandingKind(event)) return {};
+  if (typeof subject !== "string") return {};
   return { suppress: { event, subject } };
 }
 
@@ -1524,7 +1420,7 @@ export function kindOptions(
  * The special button `escalation`'s answer `markdown` presses
  * (`KindCard.specials`): 「すすめてよい」 on a `proceed`, 「完了」 on a
  * `done`, 「上限回復まで待つ」 or 「閉じて開き直す」 on a `usage_limit`,
- * 「通知を止めてよい」 on a `suppress_event`, 「リトライ」 on one that offers it (`offersRetry`); undefined: none — the
+ * 「通知を止めてよい」 on a `suppress_event`; undefined: none — the
  * answer is words (and a quick reply) for the leader.
  */
 export function specialOf(
@@ -1533,10 +1429,9 @@ export function specialOf(
 ): SpecialEffect | undefined {
   const said = markdown.trim();
   const special = (KIND_CARDS[escalation.kind].specials ?? []).find(
-    (one) => one.effect !== "retry" && one.button === said,
+    (one) => one.button === said,
   );
-  if (special !== undefined) return special.effect;
-  return said === RETRY_OPTION && offersRetry(escalation) ? "retry" : undefined;
+  return special?.effect;
 }
 
 /**

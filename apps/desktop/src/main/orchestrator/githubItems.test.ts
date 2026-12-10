@@ -255,6 +255,24 @@ describe("the GitHub items", () => {
 		]);
 	});
 
+	it("counts as awaiting only the unresolved threads whose last comment is not ours (review_comments)", async () => {
+		const run = world({
+			assigned: [{ kind: "PullRequest", id: "P9", number: 9 }],
+			details: {
+				P9: { decision: "CHANGES_REQUESTED", unresolved: 3, answered: 2 },
+			},
+		});
+		await run.next();
+		await run.next();
+		expect(run.source.items()?.[0]?.pull).toMatchObject({
+			unresolved: 3,
+			awaiting: 1,
+		});
+		expect(run.asked[1]?.query).toContain(
+			"latest: comments(last:1){ nodes{ author{ login } } }",
+		);
+	});
+
 	it("gives a pull request as an item, with its details read once a pass", async () => {
 		const run = world({
 			assigned: [{ kind: "PullRequest", id: "P9", number: 9 }],
@@ -288,6 +306,7 @@ describe("the GitHub items", () => {
 			state: "open",
 			review: "changes_requested",
 			unresolved: 2,
+			awaiting: 2,
 			checks: "failing",
 			// For the PR row: its title, and its diff's size (free with the rest).
 			title: "#9",
@@ -1364,6 +1383,64 @@ describe("linked items due a read on demand (due)", () => {
 		await run.next();
 		expect(run.source.items()).toBeUndefined();
 		expect([...run.source.due()!.read].sort()).toEqual([...urls].sort());
+	});
+
+	it("reads a task's merged pull request's details through: a miss is due at once, read with them, and kept across passes", async () => {
+		const pr = url(40, "pull");
+		const github: GitHub = {
+			assigned: [],
+			byUrl: {
+				[pr]: { kind: "PullRequest", id: "P40", number: 40, state: "MERGED" },
+			},
+			details: { P40: { state: "MERGED", decision: "APPROVED" } },
+		};
+		const run = world(github, { linked: [pr] });
+		await run.next();
+		// The pass read the card, never its details (it watches open ones):
+		// a miss like an unread card, never "not read yet" for good.
+		expect(run.source.items()?.[0]?.pull).toMatchObject({ state: "merged" });
+		expect(run.source.items()?.[0]?.pull).not.toHaveProperty("review");
+		expect(run.source.due()).toEqual({ read: [pr], unread: [pr] });
+		const read = await run.source.readNow(pr);
+		expect(read?.pull).toMatchObject({ state: "merged", review: "approved" });
+		expect(run.source.due()).toEqual({ read: [], unread: [] });
+		// Kept across passes while a task links it, whatever its state.
+		await pass(run);
+		await pass(run);
+		expect(run.source.items()?.[0]?.pull).toMatchObject({
+			state: "merged",
+			review: "approved",
+		});
+		expect(run.source.due()).toEqual({ read: [], unread: [] });
+	});
+
+	it("never lays a task's pull request's older details over its newer state: they are read again", async () => {
+		const pr = url(41, "pull");
+		const github: GitHub = {
+			assigned: [],
+			byUrl: {
+				[pr]: { kind: "PullRequest", id: "P41", number: 41, state: "CLOSED" },
+			},
+			details: { P41: { state: "CLOSED" } },
+		};
+		const run = world(github, { linked: [pr] });
+		await run.next();
+		await run.source.readNow(pr);
+		expect(run.source.items()?.[0]?.pull).toMatchObject({ state: "closed" });
+		// Reopened: the pass reads the card, its details (closed, unwatched) not.
+		github.byUrl![pr] = { ...github.byUrl![pr]!, state: "OPEN" };
+		github.details = { P41: { state: "OPEN", decision: "APPROVED" } };
+		await pass(run);
+		const pull = run.source.items()?.[0]?.pull;
+		expect(pull).toMatchObject({ state: "open" });
+		expect(pull).not.toHaveProperty("review");
+		expect(run.source.due()?.read).toEqual([pr]);
+		await run.source.readNow(pr);
+		expect(run.source.items()?.[0]?.pull).toMatchObject({
+			state: "open",
+			review: "approved",
+		});
+		expect(run.source.due()).toEqual({ read: [], unread: [] });
 	});
 
 	it("has nothing due while stopped", async () => {

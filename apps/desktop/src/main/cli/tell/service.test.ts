@@ -10,7 +10,7 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { ANSWER_SPREAD, answerAbout } from "../../orchestrator/events.js";
+import { answerAbout } from "../../orchestrator/events.js";
 import type { StartCommand } from "../../../model/tasks.js";
 import type { SessionContext } from "../../orchestrator/sessionContext.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -20,6 +20,10 @@ import { VERB_CARDS, type CardedVerb } from "../../../model/ruleCards.js";
 import { COMMANDS } from "../../../model/commands.js";
 import { parseControlRequest } from "../protocol.js";
 import { parseTellArguments, TELL_USAGE } from "./command.js";
+import { GroupService } from "../../group/groupService.js";
+import { groupsInMemory } from "../../group/groupStore.js";
+import { EMPTY_TRANSCRIPT } from "../../../model/conversation.js";
+import type { DeliveryResult } from "../../agent/injection.js";
 import { tellFromWords } from "./request.js";
 import type {
 	EscalationWire,
@@ -53,6 +57,7 @@ import {
 	type TellCaller,
 	type TellAgent,
 	type TellConversation,
+	type TellGroupPorts,
 	type TellPorts,
 	type TellTerminal,
 	type TellEditorPane,
@@ -76,6 +81,7 @@ import { fixtureReport } from "./tokensTestKit.js";
 import {
 	OrchestratorService,
 	escalationWire,
+	type OwnFailure,
 } from "../../orchestrator/orchestratorService.js";
 import type { ItemFacts } from "../../orchestrator/invariant.js";
 import { TASK_CLOSED_NOTE } from "../../../model/escalations.js";
@@ -245,6 +251,24 @@ class FakeConversation implements TellConversation {
 
 class FakePorts implements TellPorts {
 	calls: string[] = [];
+	/** No groups unless a test gives some (the group tests use the real service). */
+	group: TellGroupPorts = {
+		ask: () => {
+			throw new Error("you are not a member of a group");
+		},
+		sendRefusal: () => undefined,
+		show: (workspaceId) => ({
+			workspaceId,
+			members: [],
+			others: [],
+			log: [],
+			queue: [],
+			held: [],
+			left: 2,
+			budget: 2,
+			unread: false,
+		}),
+	};
 	/** What each agent made was said to be for (`DEVHUB_CONTEXT`), in order. */
 	contexts: (SessionContext | undefined)[] = [];
 	queued: [string, string][] = [];
@@ -317,7 +341,15 @@ class FakePorts implements TellPorts {
 	readonly decisionLog = DecisionLog.inMemory();
 	/** The service's store: setup that closes a task without the evaluator. */
 	readonly store = TaskStore.inMemory();
+	/** DevHub's own failures on the アプリ内通知, by key (`report` / `resolve`). */
+	readonly notices = new Map<string, OwnFailure>();
 	readonly service = new OrchestratorService({
+		report: (key, failure) => {
+			this.notices.set(key, failure);
+		},
+		resolve: (key) => {
+			this.notices.delete(key);
+		},
 		decisions: this.decisionLog,
 		invariant: () => ({
 			items: this.items,
@@ -455,6 +487,8 @@ class FakePorts implements TellPorts {
 				this.service.raise(escalationRequest(request, request.markdown)),
 			);
 		},
+		raiseBugReport: (request) => this.service.raiseBugReport(request),
+		separateBugReport: (id, moved) => this.service.separateBugReport(id, moved),
 		editEscalation: (id, change) =>
 			escalationWire(this.service.editEscalation(id, change)),
 		withdraw: (id, note) => escalationWire(this.service.withdraw(id, note)),
@@ -5609,6 +5643,65 @@ describe("the Orchestrator row from the command line", () => {
 		void ports;
 	});
 
+	// statiolake/project-items#191: a bug report reads as an escalation
+	// does wherever the CLI lists them: on the board the same line in the
+	// same place (`? bug N 「…」 asked …`), in `task show` the same block
+	// (number and title, origin, the body, its buttons).
+	it("lists a bug report as it lists an escalation: the board's line, task show's block", async () => {
+		const { service } = orchestrated();
+		const run = (args: string[]) => viaSocket(service, args, coordinator);
+		await run(["task", "new", "--title", "完了の例"]);
+		await run(["task", "new", "--title", "不具合の例"]);
+		await run(["task", "done", "1", "--body", "終わりました"]);
+		const raised = await run([
+			"bug",
+			"通知が誤っている",
+			"--body",
+			"CI は通っている",
+			"--blocking",
+			"--task",
+			"2",
+		]);
+		// Under the task's own line (`status`, and the board's 回答待ち from
+		// the same lines): an escalation's is `? !N 「…」 asked 3s ago`.
+		expect(raised.message).toContain("Raised bug 1");
+		expect((await run(["status", "%2"])).message.split("\n")[1]).toMatch(
+			/^\? bug 1 「通知が誤っている」 asked \d+s ago$/u,
+		);
+		// An escalation's block (`task show` prints it so once shown; a
+		// draft, as here, `escalation show` does), and the report's.
+		const done = (await run(["escalation", "show", "1"])).message;
+		const bug = (await run(["task", "show", "2"])).message;
+		// Lines either may have or not (what DevHub recorded raising it,
+		// its links) aside.
+		const shape = (lines: readonly string[]) =>
+			lines
+				.filter((line) => !/^(起票のきっかけ|links): /u.test(line))
+				.map((line) =>
+					line
+						.replace(/^(!\d+|bug \d+) .*$/u, "<ref> <title>")
+						.replace(/^origin: .*$/u, "origin: <origin>")
+						.replace(/^--- the (question|report), .*$/u, "--- <at>")
+						.replace(/^(options|actions): .*$/u, "<buttons>"),
+				);
+		expect(shape(done.split("\n").slice(1))).toEqual([
+			"<ref> <title>",
+			"origin: <origin>",
+			"--- <at>",
+			"終わりました",
+			"<buttons>",
+		]);
+		expect(shape(bug.split("\n\n")[1]!.split("\n"))).toEqual([
+			"<ref> <title>",
+			"origin: <origin>",
+			"--- <at>",
+			"CI は通っている",
+			"<buttons>",
+		]);
+		expect(bug).toContain('actions: "閉じる", "別タスクに移す"');
+		expect(bug).not.toMatch(/^bug 1 \(blocking/mu);
+	});
+
 	it("gives a new task a priority by --priority / --priority-before / --priority-after, else below the lowest, and task priority moves it", async () => {
 		const { service, ports } = orchestrated();
 		const run = (args: string[]) => viaSocket(service, args, coordinator);
@@ -5913,6 +6006,19 @@ describe("the Orchestrator row from the command line", () => {
 		});
 		const task = ports.store.syncPulls(fresh.id, [PR], fresh.updatedAt);
 		ports.service.bindTask(task.id, ["aaaa1111-0000"]);
+		// What it mutes stands on the task: its pull request's CI failing.
+		ports.store.setStandings(
+			() => false,
+			() => [
+				{
+					subject: `task ${String(task.id)}`,
+					kind: "ci_failing",
+					marks: `${PR}@abc1234`,
+					text: "CI が失敗しています",
+					at: 1,
+				},
+			],
+		);
 		const worker = callerFromOrigin("local\tscratch\taaaa1111-0000");
 		const made = await viaSocket(
 			service,
@@ -5958,7 +6064,6 @@ describe("the Orchestrator row from the command line", () => {
 			links: ["https://example.com"],
 			linkLabels: { "https://example.com": "l" },
 			attachments: [{ name: "a.png", bytes: new Uint8Array() }],
-			recommendation: { text: "r", reversible: true },
 			agentId: "aaaa1111-0000",
 		} as const satisfies Required<TellNewEscalation>;
 		const { attachments: _attachments, ...rest } = request;
@@ -6085,32 +6190,32 @@ describe("the Orchestrator row from the command line", () => {
 		const { service, ports } = orchestrated();
 		const raised = ports.store.raiseByDevhub(
 			{
+				// A CLI's permission prompt of an agent no task has.
 				condition: {
 					subject: "devhub",
-					kind: "devhub_bug",
-					marks: "card_read acme/app#5 not-found",
+					kind: "permission",
+					marks: "agent=w9 request=r1",
 				},
-				title: "タスクがリンクする 1 枚のカードを GitHub から読めていない",
-				markdown: "- 理由: 上限",
+				title: "権限の確認: W9 が rm を",
+				markdown: "- rm -rf build",
 			},
 			Date.now(),
 		).escalation;
 		const on = ports.service.task(raised.taskId)!;
 		expect(on).toMatchObject({
 			tracking: true,
-			title:
-				"DevHub の不具合: タスクがリンクする 1 枚のカードを GitHub から読めていない を追跡",
+			title: "権限の確認: W9 が rm を を追跡",
 		});
 		const id = String(raised.id);
 		const list = (await viaSocket(service, ["escalation", "list"], coordinator))
 			.message;
-		expect(list).toContain(`!${id}  open  %${String(on.id)}  devhub_bug `);
+		expect(list).toContain(`!${id}  open  %${String(on.id)}  observed `);
 		expect(list).not.toContain("undefined");
 		const board = await viaSocket(service, ["board"], coordinator);
 		expect(board.message).toContain(
 			"回答待ち answer — waiting for the person (1):",
 		);
-		expect(board.message).toContain(`? !${id} 「タスクがリンクする`);
+		expect(board.message).toContain(`? !${id} 「権限の確認: W9`);
 		expect(board.message).not.toContain("about no task");
 		expect(board.data).not.toHaveProperty("untasked");
 		const status = await viaSocket(
@@ -6126,9 +6231,7 @@ describe("the Orchestrator row from the command line", () => {
 		const shown = (
 			await viaSocket(service, ["escalation", "show", id], coordinator)
 		).message;
-		expect(shown).toContain(
-			"origin: devhub (devhub_bug card_read acme/app#5 not-found)",
-		);
+		expect(shown).toContain("origin: devhub (permission agent=w9 request=r1)");
 		expect(shown).toContain(`task: %${String(on.id)}`);
 		expect(shown).not.toMatch(/警報|alarm/u);
 	});
@@ -6384,6 +6487,8 @@ describe("the Orchestrator row from the command line", () => {
 				"pause",
 				"pickAgent",
 				"raise",
+				"raiseBugReport",
+				"separateBugReport",
 				"decoy",
 				"decoyCounts",
 				"forwardQuestion",
@@ -6453,7 +6558,7 @@ describe("the Orchestrator row from the command line", () => {
 		// The init line, then the person's grant DevHub says for them.
 		expect(ports.delivered[0]?.[1]).toContain(GRANT_HEAD);
 		expect(ports.delivered[0]?.[1]?.split("\n\n---\n\n")[0]).toBe(
-			"DevHub からのイベントです (対象ごとに 1 行)。各行を処理してください。\n[devhub.init] — リーダーが起動しました。devhub --tell board で現状を確認",
+			"[devhub.init] — devhub --tell board で現状を確認してください。",
 		);
 		await expect(
 			viaSocket(
@@ -6487,6 +6592,8 @@ describe("the Orchestrator row from the command line", () => {
 					state: "open",
 					review: "changes_requested",
 					unresolved: 2,
+					// The threads waiting on us: what review_comments counts.
+					awaiting: 2,
 					checks: "failing",
 				},
 			},
@@ -6657,7 +6764,7 @@ describe("the Orchestrator row from the command line", () => {
 		ports.service.observe();
 		await ports.service.answer(1, "a");
 		expect(ports.delivered.map(([, text]) => text)).toEqual([
-			`!1 「a」\n${answerAbout({ id: 1, title: "仕事" }, 1, "one")}\n${ANSWER_SPREAD}`,
+			`!1 「a」\n${answerAbout({ id: 1, title: "仕事" }, 1, "one")}`,
 		]);
 		ports.delivered = [];
 		ports.service.request("b");
@@ -6784,9 +6891,7 @@ describe("the Orchestrator row from the command line", () => {
 				.map((row) => row.marks),
 		).toEqual(["custom.deploy staging OK"]);
 		await viaSocket(service, ["orchestrator", "resume"], undefined);
-		expect(ports.delivered.map(([, text]) => text)).toEqual([
-			`DevHub からのイベントです (対象ごとに 1 行)。各行を処理してください。\n${line}`,
-		]);
+		expect(ports.delivered.map(([, text]) => text)).toEqual([line]);
 		// Said once: the row is gone, and a later pass says nothing more.
 		ports.service.observe();
 		expect(ports.delivered).toHaveLength(1);
@@ -8823,7 +8928,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 		const notice = planFirstMessage();
 		expect(notice).toMatch(/^システム通知: /u);
 		expect(notice).toContain("--kind proceed");
-		expect(notice).toContain("リーダーの LGTM を受けてから実装を始めて");
+		expect(notice).toContain("リーダーの LGTM を待ってください");
 		// With an action: after the action's words, in the same message.
 		{
 			const { ports, service } = world();
@@ -10359,7 +10464,7 @@ describe("a card an operation needs, read from GitHub on demand", () => {
 		expect(calls).toEqual([CARD, CARD]);
 	});
 
-	it("fails the operation with GitHub's reason; DevHub's escalation goes on a tracking task beside the task's shown one, 「リトライ」 offered", async () => {
+	it("fails the operation with GitHub's reason; the card is DevHub's own failure on the アプリ内通知, 「再試行」 offered, beside the task's shown escalation", async () => {
 		const { ports, calls, run } = onDemand();
 		ports.items = [];
 		await run(["task", "new", "--title", "API", "--issue", CARD]);
@@ -10398,48 +10503,41 @@ describe("a card an operation needs, read from GitHub on demand", () => {
 		);
 		expect(error?.message).toContain("token's scopes");
 		expect(error?.message).not.toContain("AAAAAAAAAAAAAAAAAAAAAAAA");
-		// One escalation shown per task: !1 keeps it; DevHub's goes on a
-		// tracking task, its condition naming the card and %1, 「リトライ」
-		// offered.
+		// One escalation shown per task: !1 keeps it. The card is DevHub's
+		// own failure, not an escalation: one notice per card, its URL, the
+		// task over it, GitHub's words, and 「再試行」.
 		expect(
 			ports.service.board().filter((one) => one.taskId === 1),
 		).toHaveLength(1);
-		const theirs = () =>
-			ports.service
-				.board()
-				.filter((one) => one.origin === "devhub" && one.state === "open");
 		expect(
-			theirs().map((one) => [
-				ports.service.task(one.taskId)?.tracking,
-				one.kind,
-				one.subject,
-			]),
-		).toEqual([
-			[true, "devhub_bug", `devhub_bug card-read ${CARD} not-found %1`],
-		]);
-		const bug = theirs()[0]!;
-		expect(bug.question.options).toContain("リトライ");
-		expect(bug.title).toContain("DevHub の不具合:");
-		expect(bug.question.markdown).toContain(CARD);
-		expect(bug.question.markdown).toContain("task gate new");
-		expect(bug.question.markdown).toContain("Could not resolve");
-		expect(bug.question.markdown).toContain("トークンのスコープ");
+			ports.service.board().filter((one) => one.origin === "devhub"),
+		).toEqual([]);
+		const key = `orchestrator:github_unread:${CARD}`;
+		const notice = () => ports.notices.get(key);
+		expect([...ports.notices.keys()]).toEqual([key]);
+		expect(notice()?.summary).toContain(CARD);
+		expect(notice()?.detail).toContain("タスク: %1");
+		expect(notice()?.detail).toContain("Could not resolve");
+		expect(notice()?.detail).toContain("トークンのスコープ");
+		expect(notice()?.detail).not.toContain("AAAAAAAAAAAAAAAAAAAAAAAA");
+		expect(notice()?.retry).toBeDefined();
 		expect(ports.service.escalation(1)?.question.markdown).not.toContain(CARD);
 		const wire = ports.service.taskWire(ports.service.task(1)!);
 		expect(wire.cardsHold).toBe("カード未読");
-		// Again: the same card and reason, no second one.
+		// Again: the same card and reason, the one notice.
 		await expect(run(gate)).rejects.toThrow(/could not read/u);
-		expect(theirs()).toHaveLength(1);
-		// `escalation show` reads it.
-		const show = (await run(["escalation", "show", String(bug.id)])).message;
-		expect(show).toContain(bug.title);
-		// The leader withdraws its own: DevHub's stands as it was.
-		await run(["escalation", "withdraw", "1"]);
-		expect(theirs().map((one) => one.id)).toEqual([bug.id]);
-		// DevHub's own: a leader cannot withdraw it (the person's, or the hour's).
-		await expect(
-			run(["escalation", "withdraw", String(bug.id)]),
-		).rejects.toThrow(/raised by DevHub/u);
+		expect([...ports.notices.keys()]).toEqual([key]);
+		// 「再試行」 reads it again; read, the notice is taken down.
+		ports.readCard = (url) => {
+			calls.push(url);
+			readBlocked(ports, url);
+			return Promise.resolve();
+		};
+		notice()!.retry!();
+		for (let i = 0; i < 5; i += 1) await Promise.resolve();
+		await new Promise((resolve) => setImmediate(resolve));
+		expect(calls.at(-1)).toBe(CARD);
+		expect(ports.notices.has(key)).toBe(false);
 	});
 
 	it("reads it again at sure when it is unread then, and checks on what was read", async () => {
@@ -10463,11 +10561,16 @@ describe("a card an operation needs, read from GitHub on demand", () => {
 		);
 		ports.service.newTask({ title: "待つ", issue: CARD });
 		const answer = await viaSocket(service, gate, agent);
-		expect(calls).toEqual([CARD]);
+		// The operation's read; the pass may read the task's cards again
+		// before telling the leader of it (its start_member: "re-read before
+		// any urge"), never another card.
+		expect(calls[0]).toBe(CARD);
+		expect(new Set(calls)).toEqual(new Set([CARD]));
 		const id = SURE.exec(answer.message)![1]!;
 		ports.items = [];
+		const before = calls.length;
 		const made = await viaSocket(service, ["sure", id], agent);
-		expect(calls).toEqual([CARD, CARD]);
+		expect(calls.slice(before)).toEqual([CARD]);
 		expect(made.message).toMatch(/^Made gate=1 /u);
 	});
 
@@ -10803,5 +10906,114 @@ describe("devhub --tell while DevHub quits", () => {
 		await expect(
 			service.run({ verb: "workspaces" }, undefined),
 		).resolves.toBeDefined();
+	});
+});
+
+describe("the group chat from the command line (docs/group-chat.md)", () => {
+	const A = "aaaa1111-0000";
+	const B = "dddd4444-0000";
+	const asA = callerFromOrigin(`local\tw1\t${A}`);
+
+	function grouped() {
+		const { service, ports, conversation } = setup();
+		ports.spaces[0] = workspace({
+			agents: [
+				agent({ status: "idle" }),
+				agent({ id: B, name: "Codex 1", kind: "codex", status: "idle" }),
+			],
+		});
+		const delivered: ((result: DeliveryResult) => void)[] = [];
+		const groups = new GroupService(
+			{
+				agents: () =>
+					[A, B].map((id) => ({
+						id,
+						name: id,
+						workspaceId: "w1",
+						status: "idle",
+						presentation: "gui" as const,
+						orchestrators: false,
+						kind: id === A ? "claude" : "codex",
+						contextKey: "s:0",
+					})),
+				workspaceName: () => "app",
+				transcript: () => Promise.resolve(EMPTY_TRANSCRIPT),
+				queue: (_agentId, _text, done) => {
+					delivered.push(done);
+					return `i${String(delivered.length)}`;
+				},
+				withdraw: () => {},
+				failed: () => {},
+				changed: () => {},
+				budget: () => 2,
+			},
+			groupsInMemory(),
+		);
+		ports.group = {
+			ask: (callerId, handles) => groups.ask(callerId, handles),
+			sendRefusal: (callerId, targetId) =>
+				groups.sendRefusal(callerId, targetId),
+			show: (workspaceId) => groups.wire(workspaceId),
+		};
+		groups.join("w1", A);
+		groups.join("w1", B);
+		const [ha, hb] = groups.state("w1").members.map((one) => one.handle);
+		return {
+			service,
+			ports,
+			conversation,
+			groups,
+			delivered,
+			ha: ha!,
+			hb: hb!,
+		};
+	}
+
+	it("parses group ask and group show", () => {
+		expect(
+			parseTellArguments(["group", "ask", "codex-b", "claude-a"]),
+		).toMatchObject({
+			kind: "tell",
+			command: { verb: "group-ask", handles: ["codex-b", "claude-a"] },
+		});
+		expect(parseTellArguments(["group", "show"])).toMatchObject({
+			kind: "tell",
+			command: { verb: "group-show" },
+		});
+		expect(parseTellArguments(["group", "ask"])).toMatchObject({
+			kind: "invalid",
+			message: expect.stringMatching(/missing <handle>/),
+		});
+	});
+
+	it("answers group ask from the caller's identity, only during its own group turn", async () => {
+		const { service, groups, delivered, ha, hb } = grouped();
+		await expect(
+			service.run({ verb: "group-ask", handles: [hb] }, asA),
+		).rejects.toThrow(/グループの番の中でだけ/);
+		await expect(
+			service.run({ verb: "group-ask", handles: [hb] }, coordinator),
+		).rejects.toThrow(/not a member of a group/);
+		groups.send("w1", `@${ha} 設計を見て`);
+		delivered[0]!({ kind: "written", written: 1 });
+		const answer = await service.run({ verb: "group-ask", handles: [hb] }, asA);
+		expect(answer.message).toContain(`queued: ${hb} speaks after your turn`);
+		const shown = await service.run({ verb: "group-show" }, asA);
+		expect(shown.message).toContain(`answering: ${ha} (`);
+		// Its ask waits on its turn's end; the round's budget is spent now.
+		expect(shown.message).toContain("budget left this round: 1");
+		expect(shown.message).toContain("設計を見て");
+	});
+
+	it("refuses agent send between two members, naming group ask; any other agent send is as before", async () => {
+		const { service, conversation } = grouped();
+		await expect(
+			service.run({ verb: "agent-send", agent: "Codex 1", text: "hi" }, asA),
+		).rejects.toThrow(/group ask/);
+		await service.run(
+			{ verb: "agent-send", agent: "Claude 1", text: "from outside" },
+			coordinator,
+		);
+		expect(conversation.submitted).toEqual(["from outside"]);
 	});
 });

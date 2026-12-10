@@ -380,6 +380,29 @@ A message to a busy agent is held and delivered when its turn ends, just like
 the master's composer does. Terminal agents get it typed in once they are
 idle; reading, interrupting and answering need a GUI agent.
 
+## The group chat (when you are a member of one)
+
+The master can put a Workspace's GUI agents into one group chat (its
+グループ tab). A message that starts with \`[グループ #N–#M]\` is your group
+turn: it carries, oldest first and whole, everything said in the group since
+your last turn (the master's messages and each member's final text; never
+tool calls or their output).
+
+- **Your reply's final text is your 発言**: everyone in the group gets it,
+  whole, at the head of their next group turn. Nothing else you do in the
+  turn reaches them.
+- **Hand the floor over only when you need another member's view**, during
+  your group turn: \`devhub --tell group ask <handle> [<handle>...]\`. It takes
+  no text (your final text is what they read) and answers at once: queued
+  (with the round's budget left), already due, or held (the budget is used:
+  the master decides). If you hand over nothing, the floor goes back to the
+  master. If you have nothing to add, say so in a line.
+- **Turns are one at a time**, so no two members work at once because of
+  the group; the master decides who does hands-on work.
+- **\`agent send\` to another member is refused**: the group is the channel.
+  \`agent read\` and \`agent wait\` stay allowed.
+- \`devhub --tell group show\` prints your group: members, who is due, the log.
+
 ## Answer their questions
 
     devhub --tell agent requests A
@@ -481,13 +504,16 @@ ${NUMBER_NOTATION}
 
 If a command fails, its message says why; fix the arguments rather than
 retrying the same thing. Anyone may tell the master what DevHub lacks or
-gets wrong: \`escalation new --kind devhub_bug\`; never change DevHub
-yourself. If the problem blocks your task, or keeps notifying you without
-end, raise it on that task (\`--task T\`: it overrides the task's other
-escalation). If you can go on without it, only less well, the leader leaves
-\`--task\` out: DevHub makes a task to track it (「DevHub の不具合: … を追跡」)
-and raises it there, so the task in progress is not held (a task holds one
-pending escalation).
+gets wrong: \`devhub --tell bug "<title>" --body -\`, a bug report — no
+draft, no screening, it reaches the master at once; never change DevHub
+yourself. It goes on a task of its own (naming yours), so your work goes
+on; \`--blocking\` puts it on your task instead and stops the task until
+the master handles it — only when you cannot go on. A bug report is
+stronger than an escalation: an escalation shown on that task is
+withdrawn, and one raised meanwhile waits as a draft until the report is
+handled. Found a way around a
+blocking one: \`bug separate N --reason …\`. A report stays until the
+master handles it.
 `;
 }
 
@@ -581,8 +607,36 @@ before, no escalation is needed.
 \`--to-master\` does not exist: every escalation is screened by the leader,
 which raises what is the master's — just raise it, with its kind.
 
-**DevHub の不具合・足りない機能は、作業を続けられる場合も \`--kind devhub_bug\` で上げる。**
-ほかのエスカレーションと同じく自分のタスクの下書きになり、番を終えるとボードに出る (タスクに 1 つ)。
+**システム通知は DevHub が見ている事実を述べる。** その事実を成り立たなくする
+(GitHub を自分で編集することも含む) か、マスターに上げる (エスカレーション) /
+不具合として報告する。事実が変わらないまま番を終えるのは違反で、リーダーに伝わる。
+何をするかは通知に書かれない: 事実を読んで決める。通知は一度だけ届き、同じものが
+繰り返し届くことはない。
+
+**DevHub の不具合・足りない機能は不具合報告で上げる** (エスカレーションではない):
+\`devhub --tell bug "…" --body -\`。下書きも審査もなく、すぐマスターに届く。
+既定では別タスクに置かれ、作業は止まらないので続ける。DevHub が見ている事実が
+誤っている (通知の事実が実際と違う) ときは、通知の内容と実際に確かめた状態を添える。
+不具合のせいで作業を進められないときだけ \`--blocking\`: タスクはマスターが扱うまで止まる
+(不具合報告はエスカレーションより強い: タスクに出ているエスカレーションは取り下げられ、
+その間に上げたものは下書きのまま待つ)。
+回避の道が見つかったら \`devhub --tell bug separate N --reason …\` で別タスクに移す。
+
+**A move on GitHub is never approval.** When your task's Issue was
+moved into (or out of) a state that needs approval without the master's
+「すすめてよい」, move it back on GitHub to the state it names (reopen a closed Issue first), or ask for the
+step with \`escalation new --kind proceed --step S\`; once approved, the
+move stands.
+
+**Plan first (plan_first)**: when your first message tells you to raise
+the plan first (\`方針: …\`), before a large change (several files, design
+or structure) raise the plan as \`escalation new --kind proceed --title
+"方針: …" --body -\` — what changes and how, the files, the options you did
+not take and why, how you will verify it — and end your turn without
+implementing (reading on is fine). The leader screens it and answers; it
+does not go to the master. On 「LGTM」 implement it; when it returns points,
+revise the plan and raise it again. A small, plain change (one file, a
+mechanical fix) goes ahead without a plan.
 
 **Never wait** — neither by ending a turn with background tasks running
 (a dev server, a watcher, a long build, CI) nor by sitting in a sleep or a
@@ -591,12 +645,13 @@ and tells you to escalate instead. Keep working in the foreground on
 something else, or raise an escalation saying what you are waiting for and
 why; DevHub tells you when something changes (CI, reviews, comments,
 conflicts, mentions, a pull request closed). When nobody moves your task,
-no escalation is pending and no gate holds it, DevHub reminds you once; if
-nothing changes after that, it tells the leader (\`stalled\`).
+no escalation is pending and no gate holds it, DevHub tells you so once
+(止まっています): a システム通知 like any other.
 
-    devhub --tell escalation new --kind ${MEMBER_KIND_CHOICES} --title T --body - [--step S] [--event ci_failing --pr URL] [--attach FILE=CAPTION]... [--link URL=LABEL]...
+    devhub --tell escalation new --kind ${MEMBER_KIND_CHOICES} --title T --body - [--step S] [--event KIND [--pr URL]] [--attach FILE=CAPTION]... [--link URL=LABEL]...
     devhub --tell escalation edit 12 --title T --body -   # 12: your draft; amend it before your turn ends
     devhub --tell task done 12 --body -        # the work is done (where the workflow allows it)
+    devhub --tell bug "…" --body - [--blocking] # DevHub is wrong: a bug report (separate unless --blocking)
     devhub --tell task link 12 <PR URL>        # attach your PR to your task now (12: your task); only a PR GitHub relates to the task's Issue
     devhub --tell task show 12                 # your task, read-only: its workflow state, what it needs
 

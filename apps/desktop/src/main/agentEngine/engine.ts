@@ -276,6 +276,7 @@ export class ConversationEngine {
 							resumeThreadId: spec.resumeThreadId,
 							forkThreadId: spec.forkThreadId,
 							developerInstructions: () => opened.instructions,
+							...(spec.bare === true ? { bare: true } : {}),
 						});
 		const conversation = new AgentConversation(
 			host,

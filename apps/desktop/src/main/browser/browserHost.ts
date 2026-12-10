@@ -903,6 +903,21 @@ export class BrowserHost {
 	}
 
 	/**
+	 * 内蔵ブラウザで開く on a local HTML file (`docs/browser.md`, "A local
+	 * HTML file"): `fileUrl` (a `file:` URL main made from a path it
+	 * checked) in the full session, its tab brought forward if one shows it.
+	 * Loaded by main, never followed from a page: `pageNavigable` still
+	 * refuses `file:` to every page, an Agent's `navigate` too, and the tab
+	 * is not kept across a restart (`keptTabs`).
+	 */
+	async openFile(workspaceId: string, fileUrl: string): Promise<void> {
+		if (!fileUrl.startsWith("file:///"))
+			throw new Error(`${fileUrl} is not a local file's address.`);
+		await this.browser(workspaceId).openOrActivate(fileUrl, FULL_SESSION);
+		this.publish(workspaceId);
+	}
+
+	/**
 	 * システムブラウザで開く: the page on screen handed to the system browser.
 	 * A blank tab, or none, has nothing to hand over: said, not ignored.
 	 */

@@ -4,8 +4,8 @@
  * A file that is there and does not read — not JSON, or not the shape its
  * reader takes — is never quietly replaced by a default: the next save would
  * write over the only copy of what was in it. It is moved aside to
- * `<path>.corrupt`, as the Agent records, the session metadata, folder trust
- * and the task board do, and the reader is told so in a sentence it hands on
+ * `<path>.corrupt` (`setAside`), as the Agent records, the session metadata
+ * and folder trust are, and the reader is told so in a sentence it hands on
  * (`refused`), the same sentence those say. A file that is not there is the
  * ordinary first run, and anything else — a folder that cannot be read — is
  * thrown: it is not this file's to guess at.
@@ -14,8 +14,15 @@
  * crash mid-write leaves the old file or the new one, never half of one.
  */
 
-import { readFile, rename } from "node:fs/promises";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import {
+	linkSync,
+	mkdirSync,
+	readFileSync,
+	renameSync,
+	unlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { dirname } from "node:path";
 
 export interface JsonRead<T> {
@@ -49,9 +56,7 @@ export function readJsonFile<T>(
 		if (isMissing(error)) return { value: undefined, refused: undefined };
 		throw error;
 	}
-	const read = decoded(path, text, decode, lost);
-	if (read.aside !== undefined) renameSync(path, read.aside);
-	return { value: read.value, refused: read.refused };
+	return decoded(path, text, decode, lost);
 }
 
 /** `readJsonFile`, for a reader that is asynchronous. */
@@ -67,9 +72,7 @@ export async function readJsonFileAsync<T>(
 		if (isMissing(error)) return { value: undefined, refused: undefined };
 		throw error;
 	}
-	const read = decoded(path, text, decode, lost);
-	if (read.aside !== undefined) await rename(path, read.aside);
-	return { value: read.value, refused: read.refused };
+	return decoded(path, text, decode, lost);
 }
 
 function decoded<T>(
@@ -77,19 +80,44 @@ function decoded<T>(
 	text: string,
 	decode: (value: unknown) => T,
 	lost: string,
-): JsonRead<T> & { readonly aside?: string } {
+): JsonRead<T> {
 	try {
 		return { value: decode(JSON.parse(text)), refused: undefined };
 	} catch (error: unknown) {
 		if (!(error instanceof SyntaxError || error instanceof JsonShapeRefused))
 			throw error;
-		const aside = `${path}.corrupt`;
+		const aside = setAside(path);
 		return {
-			aside,
 			value: undefined,
 			refused: `${path} could not be read (${error.message}); it was moved to ${aside}, and ${lost}.`,
 		};
 	}
+}
+
+/**
+ * Move a file DevHub would not read out of the way, to the first of
+ * `<path>.corrupt`, `<path>.corrupt.1`, … that is free, and say where. Linked
+ * there and then unlinked here, never renamed: a rename replaces what is at
+ * the name, which is a file an earlier start set aside, the only copy of what
+ * was in it then.
+ */
+export function setAside(path: string): string {
+	for (let suffix = 0; suffix < 1000; suffix += 1) {
+		const aside =
+			suffix === 0 ? `${path}.corrupt` : `${path}.corrupt.${String(suffix)}`;
+		try {
+			linkSync(path, aside);
+		} catch (error: unknown) {
+			if ((error as NodeJS.ErrnoException | undefined)?.code === "EEXIST")
+				continue;
+			throw error;
+		}
+		unlinkSync(path);
+		return aside;
+	}
+	throw new Error(
+		`${path} could not be set aside: ${path}.corrupt to .corrupt.999 are all taken`,
+	);
 }
 
 /**

@@ -33,6 +33,7 @@ import type { AgentStatus } from "../../ipc/appShell";
 import { StatusMark } from "../components/sidebar/StatusMark";
 import { createPublishedContext } from "../model/publishedValue";
 import { devhubMenu, linkMenuHandlers, type ShowMenu } from "./linkMenu";
+import type { BrowserOpener } from "../../model/fileOpeners";
 
 export interface DevhubLinks {
   readonly places: LinkPlaces;
@@ -45,6 +46,17 @@ export interface DevhubLinks {
   readonly copyLink: (link: string, markdown: boolean) => Promise<void>;
   /** A native menu at `at`, resolved to the id chosen (`linkMenu.ts`). */
   readonly showContextMenu: ShowMenu;
+  /**
+   * A `devhub:file` link's HTML file in a browser (`model/fileOpeners.ts`),
+   * in the browser of `workspaceId`, the Workspace that holds it. Absent
+   * where there is no browser to ask; offered only for a Workspace on this
+   * Mac (`LinkableWorkspace.local`).
+   */
+  readonly openFileIn?: (
+    path: string,
+    where: BrowserOpener,
+    workspaceId: string,
+  ) => Promise<void>;
 }
 
 /**
@@ -210,11 +222,23 @@ function Chip({
   const open = () => links.navigate(target);
   // A right-click (or Shift+F10, ⌘C on it focused): Open, Copy Link, Copy
   // Markdown Link — the Sidebar row menu's words (`linkMenu.ts`).
+  const { openFileIn } = links;
   const menu = linkMenuHandlers(
     () =>
       devhubMenu(formatDevhubLink(linkToTarget(target)), {
         open,
         copyLink: links.copyLink,
+        ...(target.kind !== "file"
+          ? {}
+          : {
+              file: target.path,
+              ...(openFileIn === undefined || !target.workspace.local
+                ? {}
+                : {
+                    openIn: (file: string, where: BrowserOpener) =>
+                      openFileIn(file, where, target.workspace.id),
+                  }),
+            }),
       }),
     links.showContextMenu,
     links.reportFailure,

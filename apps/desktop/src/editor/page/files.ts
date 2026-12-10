@@ -8,12 +8,18 @@
  * | Buffer     | Disk          | What happens                                              |
  * | ---------- | ------------- | --------------------------------------------------------- |
  * | Unmodified | Changed       | Reloaded at once, as a minimal line diff, one undo step   |
- * | Modified   | Changed       | Conflict (W12): flagged; `:w` says E949, `:w!` overwrites |
- * | Either     | Deleted       | E211: kept and marked modified; `:w` writes it back       |
+ * | Modified   | Changed       | Conflict (W12): flagged; `:w` refuses, `:w!` overwrites   |
+ * | Either     | Deleted       | Gone (E211): kept and marked modified; `:w` writes it back |
  * | Untitled   | —             | Not watched                                               |
  *
  * A container file (`FileRef.on = "toolchain"`) is the same: main
  * reads, writes and polls it through the Workspace's toolchain.
+ *
+ * What goes wrong is said in DevHub's notices (`notices.ts`), each naming
+ * the file: a conflict, a file gone, a read or a write that failed are
+ * facts of their buffer (`conflictKey` …), one notice while they hold; a
+ * file refused for what it is, or a write refused, is a reply to the
+ * command. What went right (written, reloaded) is the status bar's.
  */
 
 import type {
@@ -57,6 +63,8 @@ export interface FileState {
   empty: boolean;
   /** Why it was refused. */
   reason?: string;
+  /** The file was deleted on disk (E211) and the buffer kept: until it is there again. */
+  gone?: boolean;
 }
 
 export function loadingFile(): FileState {
@@ -161,34 +169,61 @@ export function writtenMessage(
   return `"${name}" ${flags.map((f) => `${f} `).join("")}${String(lineCount(text))}L, ${String(written.bytes)}B 書込み`;
 }
 
-export const E949 = "E949: 書込み中にファイルが変更されました";
-
-export function writeFailedMessage(reason: string): string {
-  return `E212: 書込み用にファイルを開けません: ${reason}`;
-}
-
 export function reloadedMessage(name: string): string {
   return `"${name}" を再読込しました`;
 }
 
-export function conflictMessage(name: string): string {
-  return `W12: 警告: ファイル "${name}" が変更され DevHub のバッファも変更されました`;
+/** The notices' keys of a buffer's facts (`notices.ts`). */
+export const conflictKey = (buffer: number): string =>
+  `conflict:${String(buffer)}`;
+export const goneKey = (buffer: number): string => `gone:${String(buffer)}`;
+export const readKey = (buffer: number): string => `read:${String(buffer)}`;
+export const writeKey = (buffer: number): string => `write:${String(buffer)}`;
+
+/** W12: the file changed on disk while its buffer was changed too. */
+export function conflictSummary(name: string): string {
+  return `${name} がディスク上で変更されました。エディタにも保存していない変更があります`;
 }
 
-export function goneMessage(name: string): string {
-  return `E211: ファイル "${name}" は既に存在しません`;
+export const CONFLICT_DETAIL =
+  "再読み込みするとディスクの内容になります（エディタの変更は u で戻せます）。上書き保存するとエディタの内容で書き込みます。";
+
+/** E211: the file was deleted on disk; the buffer keeps the text. */
+export function goneSummary(name: string): string {
+  return `${name} はディスク上から削除されました`;
 }
 
-export function refusedMessage(name: string, reason: string): string {
-  return `"${name}" ${reason}`;
+export const GONE_DETAIL =
+  "エディタの内容は残っています。保存するとファイルを書き戻します。";
+
+/** E212: a write that failed (the machine, permissions). */
+export function writeFailedSummary(name: string): string {
+  return `${name} を保存できませんでした`;
+}
+
+/** E949: the file is not what the buffer was read at; the write was refused. */
+export function changedSummary(name: string): string {
+  return `${name} を保存しませんでした: ディスク上で変更されています`;
+}
+
+export const CHANGED_DETAIL =
+  "エディタの内容で上書きするには、変更のお知らせの「上書き保存」を押してください。";
+
+/** A file not opened for what it is (a directory, binary, too large, the person said no). */
+export function refusedSummary(name: string): string {
+  return `${name} を開いていません`;
+}
+
+/** A read that itself failed (the machine, the connection). */
+export function readFailedSummary(name: string): string {
+  return `${name} を読み込めませんでした`;
 }
 
 /** Why a buffer cannot be written now, or `undefined` when it can. */
 export function unwritable(file: FileState): string | undefined {
-  if (file.status === "loading")
-    return "E212: 書込み用にファイルを開けません: まだ読み込み中です";
+  if (file.status === "loading") return "まだ読み込み中です";
   if (file.status === "refused")
-    return `E212: 書込み用にファイルを開けません: 開かれていません (${file.reason ?? "refused"})`;
+    return `開かれていません (${file.reason ?? "refused"})`;
   return undefined;
 }
 

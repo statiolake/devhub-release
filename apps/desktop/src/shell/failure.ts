@@ -24,7 +24,7 @@ export class UserFacingFailure extends Error {
   constructor(
     message: string,
     readonly detail?: string,
-    /** The buttons it offers; the generic pair when it does not say. */
+    /** The buttons it offers; the generic one when it does not say. */
     readonly actions?: readonly AppErrorActionWire[],
   ) {
     super(message);
@@ -38,7 +38,7 @@ export const FALLBACK_ERROR: AppError = {
   module: "app",
   timestampMs: 0,
   runtimeVersion: "unknown",
-  actions: ["retry", "open_settings"],
+  actions: ["open_settings"],
 };
 
 /**

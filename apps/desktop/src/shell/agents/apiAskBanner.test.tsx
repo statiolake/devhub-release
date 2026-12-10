@@ -10,7 +10,6 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiAskBanner } from "./ConversationPane";
-import { ON_SDK_TERMINAL } from "./AgentFailure";
 
 afterEach(cleanup);
 
@@ -60,9 +59,5 @@ describe("the 5-hour limit's question", () => {
     expect(screen.getByRole("group")).toHaveTextContent(
       "pbpaste | devhub --tell secrets set anthropic-api-key",
     );
-  });
-
-  it("says why the terminal is not offered on the API key", () => {
-    expect(ON_SDK_TERMINAL).toMatch(/サブスクリプション/u);
   });
 });

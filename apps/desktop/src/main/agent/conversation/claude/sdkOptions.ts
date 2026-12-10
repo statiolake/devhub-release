@@ -15,7 +15,9 @@
  * - the settings: `--model`, `--effort`, `--permission-mode`
  *   (`--dangerously-skip-permissions` too), `--add-dir` (the devhub skill's
  *   folder among them) → `additionalDirectories`, `--settings`,
- *   `--allowedTools`/`--disallowedTools`, `--plugin-dir` → `plugins`,
+ *   `--allowedTools`/`--disallowedTools`, `--tools` → `tools` (`""`: `[]`,
+ *   no built-in tool), `--setting-sources` → `settingSources` (`""`: `[]`),
+ *   `--strict-mcp-config` → `strictMcpConfig`, `--plugin-dir` → `plugins`,
  *   `--append-system-prompt` → Claude Code's own system prompt with DevHub's
  *   instructions appended, `--system-prompt` → a custom one;
  * - DevHub's structured flags are the SDK's own business (`-p`, the formats,
@@ -50,6 +52,9 @@ export interface SdkArgvOptions {
 	settings?: string;
 	allowedTools?: string[];
 	disallowedTools?: string[];
+	tools?: string[];
+	settingSources?: ("user" | "project" | "local")[];
+	strictMcpConfig?: boolean;
 	plugins?: { type: "local"; path: string }[];
 	systemPrompt?:
 		| string
@@ -68,6 +73,8 @@ const SDK_OWN: Readonly<Record<string, boolean>> = {
 	"--verbose": false,
 	"--permission-prompt-tool": true,
 };
+
+const SOURCES = new Set(["user", "project", "local"]);
 
 const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
 const MODES = new Set([
@@ -188,6 +195,22 @@ export function sdkOptionsFromArgv(argv: readonly string[]): SdkArgvOptions {
 					...(options.disallowedTools ?? []),
 					...list(value()),
 				];
+				continue;
+			case "--tools":
+				options.tools = list(value());
+				continue;
+			case "--setting-sources": {
+				const sources = list(value());
+				for (const source of sources)
+					if (!SOURCES.has(source))
+						throw new Error(
+							`--setting-sources ${source} is not a setting source Claude has`,
+						);
+				options.settingSources = sources as SdkArgvOptions["settingSources"];
+				continue;
+			}
+			case "--strict-mcp-config":
+				options.strictMcpConfig = true;
 				continue;
 			case "--plugin-dir":
 				plugins.push({ type: "local", path: value() });

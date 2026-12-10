@@ -152,6 +152,26 @@ describe("a settings file edited into one DevHub cannot use", () => {
 		expect(settings.config.appearance.terminalFontSize).toBe(16);
 	});
 
+	it("is over once the file is put back as it was last accepted, and said again when it breaks again", async () => {
+		write(GOOD);
+		const settings = await opened();
+		const { accepted, refused } = heard(settings);
+		write(BROKEN);
+		await settings.check();
+		expect(refused).toHaveLength(1);
+		// The same bytes DevHub last accepted: nothing to apply, but the
+		// refusal no longer holds.
+		write(GOOD);
+		await settings.check();
+		expect(accepted.map(({ from }) => from)).toEqual(["file"]);
+		expect(settings.diagnostic()).toBeUndefined();
+		await settings.check();
+		expect(accepted).toHaveLength(1);
+		write(BROKEN);
+		await settings.check();
+		expect(refused).toHaveLength(2);
+	});
+
 	it("keeps the file and the key when it ends as text, as the devhub command prints it", async () => {
 		write(BROKEN);
 		const notice = (await opened()).launchRefusal!;

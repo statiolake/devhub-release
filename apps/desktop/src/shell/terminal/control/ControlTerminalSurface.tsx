@@ -76,6 +76,9 @@ import {
 } from "./links";
 import { WheelLines } from "../../grid/wheelLines";
 import { surfaceBridge } from "../surfaceBridge";
+import { pageBridge } from "../../bridge";
+import type { PageBridge } from "../../../ipc/contract";
+import { FALLBACK_ERROR } from "../../failure";
 import "./copyMode.css";
 import {
   applyControl,
@@ -1399,6 +1402,18 @@ export function ControlTerminalSurface({
       startupMark(`terminal:first-message`);
       if (message.kind === "notice") {
         say(message.text);
+        return;
+      }
+      // DevHub's own, not tmux's: main's notices say it.
+      if (message.kind === "failure") {
+        pageBridge<PageBridge>("terminal surface").raiseFailure({
+          ...FALLBACK_ERROR,
+          module: "terminal",
+          summary: message.summary,
+          ...(message.detail === undefined ? {} : { detail: message.detail }),
+          timestampMs: Date.now(),
+          actions: [],
+        });
         return;
       }
       if (message.kind === "clipboard") {

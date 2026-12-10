@@ -58,6 +58,7 @@
  * | (unbound)                   | `show_terminal` / `show_browser` |
  * | `Cmd+Q Cmd+E`               | `show_editor`             |
  * | (palette only)              | `toggle_markdown_preview` |
+ * | (palette only)              | `open_in_builtin_browser` / `open_in_system_browser` |
  * | `Cmd+Q Cmd+T`               | `browser_take_over`       |
  * | (palette only)              | `toggle_browser_agents`   |
  * | (palette only)              | `browser_pick_element`    |
@@ -460,6 +461,8 @@ export type CommandId =
   | "show_browser"
   | "show_editor"
   | "toggle_markdown_preview"
+  | "open_in_builtin_browser"
+  | "open_in_system_browser"
   | "browser_take_over"
   | "toggle_browser_agents"
   | "browser_pick_element"
@@ -761,6 +764,23 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // letters are kept for DevHub-wide moves; bind one in `[keybindings]`.
     id: "toggle_markdown_preview",
     label: "エディタの Markdown プレビューを切り替える",
+    needs: "workspace",
+    category: "View",
+    defaultKeys: [],
+  },
+  {
+    // The Editor's current file, an HTML one, in the Workspace's built-in
+    // browser or the system browser (`model/fileOpeners.ts`, the same two a
+    // link to one offers on its menu). Palette only, as the preview.
+    id: "open_in_builtin_browser",
+    label: "エディタの HTML ファイルを内蔵ブラウザで開く",
+    needs: "workspace",
+    category: "View",
+    defaultKeys: [],
+  },
+  {
+    id: "open_in_system_browser",
+    label: "エディタの HTML ファイルをシステムブラウザで開く",
     needs: "workspace",
     category: "View",
     defaultKeys: [],
@@ -1193,6 +1213,8 @@ export const PALETTE_ONLY_COMMANDS: ReadonlySet<CommandId> = new Set([
   "reopen_in_container",
   "open_container_terminal",
   "toggle_markdown_preview",
+  "open_in_builtin_browser",
+  "open_in_system_browser",
 ]);
 
 const BY_ID = new Map<string, CommandDefinition>(

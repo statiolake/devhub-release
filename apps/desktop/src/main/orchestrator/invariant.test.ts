@@ -118,12 +118,9 @@ describe("the invariant, about tasks", () => {
 		expect(watch.needsAction()).toEqual([]);
 		const leader = reading.leader.get(7)!;
 		expect(leader.reasons).toEqual(["wait_unrecorded"]);
-		expect(leader.onset).toContain(
-			"Issue のワークフロー工程が待ち (waiting) なのに",
-		);
-		expect(leader.detail).toContain(
-			"wait_unrecorded: 待っているものがあるなら",
-		);
+		expect(leader.onset).toContain("待つものが記録されていません");
+		// The fact alone: what to do is the leader's charter's.
+		expect(leader.detail).not.toMatch(/task gate new|してください/u);
 		expect(leader.marks).toMatchObject({ wait_unrecorded: 1 });
 	});
 
@@ -157,6 +154,7 @@ function withPull(
 					state: "open",
 					review: "none",
 					unresolved: 0,
+					awaiting: 0,
 					checks: "passing",
 					...pull,
 				},
@@ -193,6 +191,7 @@ describe("what a task's rules could not read now: unread is not false", () => {
 			state: "open",
 			review: "none",
 			unresolved: 0,
+			awaiting: 0,
 			checks: "passing",
 		},
 		comments: { count: 0 },
@@ -238,6 +237,7 @@ describe("what a task's rules could not read now: unread is not false", () => {
 		const {
 			review: _r,
 			unresolved: _u,
+			awaiting: _a,
 			checks: _c,
 			...known
 		} = pullItem().pull!;
@@ -337,10 +337,16 @@ describe("a task's observations: what its member must hear (its rows to the memb
 		).toEqual([]);
 	});
 
-	it("counts unresolved review threads, the count the mark", () => {
-		expect(observed(readInvariant(withPull({ unresolved: 3 })))).toEqual([
-			["task 7: review_comments https://github.com/acme/app/pull/9", 3],
+	it("counts the unresolved review threads whose last comment is not ours, the count the mark", () => {
+		expect(
+			observed(readInvariant(withPull({ unresolved: 3, awaiting: 2 }))),
+		).toEqual([
+			["task 7: review_comments https://github.com/acme/app/pull/9", 2],
 		]);
+		// Every thread answered by us: nothing waits on us.
+		expect(
+			observed(readInvariant(withPull({ unresolved: 3, awaiting: 0 }))),
+		).toEqual([]);
 	});
 
 	it("says an open pull request under a closed Issue", () => {

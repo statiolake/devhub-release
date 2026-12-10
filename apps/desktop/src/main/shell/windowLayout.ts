@@ -86,18 +86,30 @@ const SIDEBAR_GLYPH_WIDTH = { compact: 16, comfortable: 18 } as const;
  */
 const HAIRLINE = 1;
 /**
- * `.split-divider`'s own width. The seam is an element, not a border.
+ * A seam's width in the layout: its line, and nothing else.
  *
- * Six pixels rather than the one it paints, because the seam is also the thing
- * the split is dragged by and it is now the only strip of the content area no
- * child view covers. It used to be one pixel with a three-pixel hit area hung
- * off each side — an element reaching over its neighbours, which it could do
- * while both neighbours were boxes in the same document. Over a native view it
- * cannot: outside this strip the pointer belongs to the editor or to the
- * Agent, so a grab area wider than the strip is a grab area that is silently
- * not there. The strip is the honest width instead.
+ * Every divider between two areas — the editor and a split's Agent, the
+ * Agent and its right area, the Orchestrator's board and its conversation —
+ * takes exactly the one pixel it paints, so the line is flush against both
+ * neighbours whatever they draw (project-items#190). It used to take six:
+ * the line and a five-pixel strip to grab it by, because over a native view
+ * no element of the window's own page can reach. The strip was ground, and
+ * beside a page that is not the ground's colour — a white web page in the
+ * browser — it read as a gap between the divider and its neighbour.
+ *
+ * The hand still finds more than a pixel: each seam has a grab layer over it
+ * (`seamGrabs`, `SEAM_REACH` either side of the line), which takes no room in
+ * the layout and passes what it is given to the page that draws the line.
  */
-const SPLIT_DIVIDER = 6;
+export const SEAM_LINE = 1;
+const SPLIT_DIVIDER = SEAM_LINE;
+/**
+ * How far a seam's grab layer reaches past its line on either side: the
+ * width of the old strip, split evenly over the two neighbours, so the
+ * divider is as easy to take as it was and a click on either neighbour is
+ * taken from it no more than three pixels from its edge.
+ */
+export const SEAM_REACH = 3;
 /**
  * `--sidebar-overlay-shadow`: the room past the floating Sidebar's trailing
  * edge that its shadow is drawn in.
@@ -216,6 +228,11 @@ export interface LayoutState {
 	 * (`BOARD_DEFAULT_SHARE`); absent: the default.
 	 */
 	readonly boardShare?: number;
+	/**
+	 * The Orchestrator's row is the one on screen, and with it its board: the
+	 * board's seam has a grab layer (`seamGrabs`). Absent is no board.
+	 */
+	readonly board?: boolean;
 	/**
 	 * The right area drawn beside the full Agent `surface` shows: its
 	 * Workspace, the share of the content width it takes, which tab is in
@@ -350,9 +367,35 @@ export type ChildIdentity =
 	| { readonly kind: "browserPage"; readonly workspaceId: string }
 	/** A Workspace's Editor page (`editor.html`), on the right area's エディタ tab. */
 	| { readonly kind: "editor"; readonly workspaceId: string }
+	/** A divider's grab layer, over its line (`seamGrabs`). */
+	| { readonly kind: "seamGrab"; readonly seam: SeamName }
 	| { readonly kind: "toasts" }
 	| { readonly kind: "picker" }
 	| { readonly kind: "tooltip" };
+
+/**
+ * The dividers: the editor's against a split's Agent (`split`), the Agent's
+ * against its right area (`side`), the Orchestrator's board against its
+ * conversation (`board`).
+ */
+export type SeamName = "split" | "side" | "board";
+
+/** Every seam, in the order their grab layers are stacked. */
+export const SEAM_NAMES: readonly SeamName[] = ["split", "side", "board"];
+
+/**
+ * A divider's grab layer: where it lies, which way its line runs, the line
+ * itself, and the page that draws the line and so takes the drag — the
+ * window's own page for the split's and the right area's, the Agents page for
+ * the board's.
+ */
+export interface SeamGrab {
+	readonly seam: SeamName;
+	readonly rect: LayoutRect;
+	readonly line: LayoutRect;
+	readonly orientation: "vertical" | "horizontal";
+	readonly owner: "shell" | "agents";
+}
 
 export interface LayoutChild {
 	readonly identity: ChildIdentity;
@@ -567,9 +610,9 @@ function within(
  * where the Agent is. A full Agent gives it its share of the content area
  * (`surfaceRect`) on the right; a split's Agent — the right half — gives it
  * its share of that half's height at the bottom, the editor keeping the whole
- * left half. Either way the seam is as wide as the editor/Agent split's
- * own, for the same reason: a seam is the strip no view covers, which is the
- * only place the window's own page can draw a divider the pointer can grab.
+ * left half. Either way the seam is the editor/Agent split's own: its one
+ * pixel of line, which no view covers and the window's own page draws, taken
+ * through its grab layer (`seamGrabs`).
  * The Workspace's own view (the editor surface) is its pages, filling the
  * whole of it: no seam. With nothing in the
  * content area — starting, an editor being rebuilt, a folder that is gone —
@@ -670,8 +713,11 @@ export function agentsRect(
  * `width: clamp(380px, 46%, 720px)` in `shell/agents/orchestrator.css`,
  * which this has to say the same as.
  */
-/** The board's trailing seam, the divider's hit area (its hairline inside). */
-export const BOARD_SEAM = 6;
+/**
+ * The board's trailing seam: its hairline, the board's own last pixel, and
+ * nothing else (`SEAM_LINE`). The divider is taken through its grab layer.
+ */
+export const BOARD_SEAM = SEAM_LINE;
 
 /** The board keeps this much at least: its tabs and a column of the graph. */
 export const BOARD_MIN_WIDTH = 380;
@@ -719,8 +765,8 @@ export function boardTerminalRect(
 	return {
 		x: agents.x,
 		y: agents.y + ORCHESTRATOR_BOARD_HEADER,
-		// Short of the board's seam (`.orchestrator-board-divider`, 6px), so
-		// the divider can be taken on this tab too.
+		// Short of the board's seam (`.orchestrator-board-divider`, its one
+		// pixel), so the line is drawn on this tab too, flush against both.
 		width: Math.max(0, board - BOARD_SEAM),
 		height: Math.max(0, agents.height - ORCHESTRATOR_BOARD_HEADER),
 	};
@@ -797,6 +843,99 @@ export function workbenchRect(
 		...surface,
 		width: Math.max(0, Math.round(available * state.surface.ratio)),
 	};
+}
+
+/**
+ * The grab layers over the dividers on screen.
+ *
+ * A divider takes one pixel of the layout (`SEAM_LINE`); what the hand finds
+ * is this: a clear layer `SEAM_REACH` past the line on either side, over the
+ * neighbours' views, which no element of the page drawing the line can reach.
+ * It takes no room — the neighbours are laid flush against the line under it
+ * — and it gives what it is given to that page (`seamGrab.ts`), so the
+ * divider's own element drags, hovers and is double-clicked as it always was.
+ * Kept inside the area the two neighbours share.
+ */
+export function seamGrabs(
+	windowSize: LayoutSize,
+	state: LayoutState,
+): readonly SeamGrab[] {
+	const out: SeamGrab[] = [];
+	const vertical = (
+		seam: SeamName,
+		line: LayoutRect,
+		area: LayoutRect,
+		owner: SeamGrab["owner"],
+	): void => {
+		if (line.width <= 0 || line.height <= 0) return;
+		const left = Math.max(area.x, line.x - SEAM_REACH);
+		const right = Math.min(
+			area.x + area.width,
+			line.x + line.width + SEAM_REACH,
+		);
+		out.push({
+			seam,
+			line,
+			orientation: "vertical",
+			owner,
+			rect: { x: left, y: line.y, width: right - left, height: line.height },
+		});
+	};
+	if (state.surface.kind === "split") {
+		const editor = workbenchRect(windowSize, state);
+		vertical(
+			"split",
+			{
+				x: editor.x + editor.width,
+				y: editor.y,
+				width: SPLIT_DIVIDER,
+				height: editor.height,
+			},
+			contentRect(windowSize, state),
+			"shell",
+		);
+	}
+	const extent = terminalExtent(windowSize, state);
+	const seam = terminalSeam(windowSize, state);
+	if (extent !== undefined && seam !== undefined) {
+		if (terminalStacked(state)) {
+			if (seam.width > 0 && seam.height > 0) {
+				const top = Math.max(extent.y, seam.y - SEAM_REACH);
+				const bottom = Math.min(
+					extent.y + extent.height,
+					seam.y + seam.height + SEAM_REACH,
+				);
+				out.push({
+					seam: "side",
+					line: seam,
+					orientation: "horizontal",
+					owner: "shell",
+					rect: { x: seam.x, y: top, width: seam.width, height: bottom - top },
+				});
+			}
+		} else {
+			vertical("side", seam, extent, "shell");
+		}
+	}
+	if (state.board === true && agentsVisible(state)) {
+		const agents = agentsRect(windowSize, state);
+		const board = Math.min(
+			agents.width,
+			orchestratorBoardWidth(agents.width, state.boardShare),
+		);
+		vertical(
+			"board",
+			{
+				x: agents.x + board - BOARD_SEAM,
+				y: agents.y,
+				width: BOARD_SEAM,
+				height: agents.height,
+			},
+			agents,
+			"agents",
+		);
+	}
+	return out;
 }
 
 /** Where the notices sit: their own size, in the window's bottom corner. */
@@ -1271,6 +1410,18 @@ export function windowLayout(input: LayoutInput): readonly LayoutChild[] {
 					? belowChrome(placement.terminal, strip)
 					: surfaceRect(windowSize, state),
 			visible: shown || onTheBoard,
+		});
+	}
+	// The dividers' grab layers: over the views either side of each line,
+	// under a lifted page's popups, the floating Sidebar and the layers.
+	// Always in the list, hidden while their seam is not on screen.
+	const grabs = seamGrabs(windowSize, state);
+	for (const seam of SEAM_NAMES) {
+		const grab = grabs.find((one) => one.seam === seam);
+		children.push({
+			identity: { kind: "seamGrab", seam },
+			rect: grab?.rect ?? parkedRect(windowSize),
+			visible: grab !== undefined,
 		});
 	}
 	// A page with a popup open: over everything that is the window's own,

@@ -28,6 +28,8 @@ import {
 } from "../../model/intents.js";
 import { coordinatorFor, scratchModel } from "../../model/testWorkspaces.js";
 import { ClaudeAccounts } from "../agent/claudeAccounts.js";
+import { NoticeJournal } from "../diagnostics/notices.js";
+import { NoticeBoard } from "./noticeBoard.js";
 import { AppController } from "./appController.js";
 
 const WS = workspaceId("550e8400-e29b-41d4-a716-446655440000");
@@ -129,9 +131,18 @@ function launching(profile: AgentProfile = PROFILE) {
 	};
 }
 
-/** An `AppController` that has only `fields`. */
+/** An `AppController` that has only `fields`, and a notice board of its own. */
 function controller(fields: object) {
-	return Object.assign(Object.create(AppController.prototype), fields);
+	return Object.assign(
+		Object.create(AppController.prototype),
+		{
+			board: new NoticeBoard({
+				changed: () => undefined,
+				journal: new NoticeJournal({ write: () => undefined }),
+			}),
+		},
+		fields,
+	);
 }
 
 describe("AppController and Claude accounts", () => {
@@ -210,7 +221,7 @@ describe("AppController and Claude accounts", () => {
 			sendSnapshot: (snapshot: AppSnapshotWire) => sent.push(snapshot),
 			projectionChanged: () => undefined,
 			tellMemory: { observe: () => undefined },
-			publishError: () => undefined,
+			report: () => 0,
 			perform: async () => undefined,
 			performEffect: async () => undefined,
 			settle: () => undefined,

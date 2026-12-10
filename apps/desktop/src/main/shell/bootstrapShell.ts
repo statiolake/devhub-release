@@ -166,12 +166,16 @@ export async function bootstrapShell(
 		palette,
 		titleBar,
 	);
-	// The GPU process going, and waking up: every page repaints. The pages'
-	// own renderers are watched where each page is made (`supervisePage`).
-	installRendererRecovery(isQuitting);
 	startupTrace("main:window-created");
 	const controller = await createAppController(userDataPath, settings);
 	startupTrace("main:controller");
+	// The GPU process going, and waking up: every page repaints. The pages'
+	// own renderers are watched where each page is made (`supervisePage`),
+	// and one reloaded is said on the toast. No page is loaded before this
+	// (`openShellPage`, below).
+	installRendererRecovery(isQuitting, (page, what) => {
+		controller.pageReloaded(page, what);
+	});
 	// From here main has somewhere to put a failure nobody caught. Installed as
 	// early as there is a controller to publish through, because everything
 	// after this line is a thing that can fail.
@@ -188,8 +192,10 @@ export async function bootstrapShell(
 		controller.publishAppearance();
 	});
 	for (const problem of shellTheme().takeProblems()) {
-		controller.noteStartupFailure(
-			withDetail(errorWireAt("color_theme_unavailable"), problem),
+		controller.report(
+			controller.noticeOf(
+				withDetail(errorWireAt("color_theme_unavailable"), problem),
+			),
 		);
 	}
 	await controller.startRuntimes(userDataPath, loginEnvironment);
@@ -229,7 +235,6 @@ export async function bootstrapShell(
 	const socketPath = controlSocketPath(userDataPath);
 
 	const control = await startControlServer(socketPath, {
-		personStarted: () => controller.personStartedAction(),
 		activate: () => controller.activateFromCli(),
 		open: (request) => controller.openFromCli(request),
 		waitEnded: (waitMarkerPath) => controller.waitEndedFromCli(waitMarkerPath),

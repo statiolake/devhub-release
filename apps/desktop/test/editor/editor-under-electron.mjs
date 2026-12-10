@@ -45,6 +45,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  chmodSync,
   readdirSync,
   renameSync,
   readFileSync,
@@ -190,6 +191,28 @@ app
 
 /** The Editor page's main, as `main/editorHost/editorHost.ts` answers it. */
 const failures = [];
+/**
+ * The notices the page raised (`reportEditorNotice`), every one in order,
+ * and the facts among them still open, by key (`resolveEditorNotice`
+ * closes one), as main's notice board keeps them.
+ */
+const notices = [];
+const openNotices = new Map();
+/** The right-click menus the page asked for, and the id the test "chooses". */
+const menus = [];
+let menuAnswer;
+/** The page that raised the notices: a button pressed is sent back to it. */
+let noticePage;
+/** The open fact whose key starts with `prefix`, if one is. */
+const openNotice = (prefix) =>
+  [...openNotices.entries()].find(([key]) => key.startsWith(prefix))?.[1];
+/** Press button `index` of `notice`, as the toast's button does. */
+const pressNotice = (notice, index) => {
+  noticePage.send(CHANNELS.editorNoticeAction, {
+    handle: notice.handle,
+    index,
+  });
+};
 /** The links the page asked main to open (`openEditorLink`). */
 const openedLinks = [];
 const sessions = [];
@@ -392,6 +415,14 @@ function answerTheEditorPage() {
   ipcMain.on("editor-test:failure", (_event, error) => {
     failures.push(error);
   });
+  ipcMain.on(CHANNELS.editorNotice, (event, notice) => {
+    noticePage = event.sender;
+    notices.push(notice);
+    if (notice.key !== undefined) openNotices.set(notice.key, notice);
+  });
+  ipcMain.on(CHANNELS.resolveEditorNotice, (_event, key) => {
+    openNotices.delete(key);
+  });
   // After a restart (the hot exit test's reload), the page gets back the
   // session and the modified buffers it last sent, as main keeps them.
   ipcMain.handle(CHANNELS.getEditorStart, () =>
@@ -426,6 +457,11 @@ function answerTheEditorPage() {
     sessions.push(session);
   });
   ipcMain.handle(CHANNELS.readClipboard, () => clipboard.readText());
+  // A right-click's menu: what the page asked for, and the id "chosen".
+  ipcMain.handle(CHANNELS.showContextMenu, (_event, request) => {
+    menus.push(request);
+    return menuAnswer;
+  });
   ipcMain.handle(CHANNELS.writeClipboard, (_event, text) => {
     clipboard.writeText(text);
   });
@@ -786,11 +822,24 @@ async function main() {
   const RESET = `Object.keys(window.reached).forEach((k) => { window.reached[k] = 0; })`;
 
   await win.loadURL(`${SHELL_ORIGIN}/editor.html`);
+  // A page that never mounts says why: what it raised, logged or failed to load.
   await until("the editor", () =>
     page(
       `!!window.devhubEditorProbe && !!document.querySelector(".monaco-editor")`,
     ),
-  );
+  ).catch((error) => {
+    const why = [
+      ...failures.map(
+        (one) =>
+          `raised: ${typeof one === "object" && one !== null ? (one.stack ?? JSON.stringify(one)) : String(one)}`,
+      ),
+      ...logged,
+      ...(loadFailure === undefined ? [] : [`load failure: ${loadFailure}`]),
+    ];
+    throw new Error(
+      `${error.message}\n${why.length === 0 ? "the page raised, logged and failed nothing" : why.join("\n")}`,
+    );
+  });
   win.focus();
   win.webContents.focus();
   await sleep(300);
@@ -1114,13 +1163,19 @@ async function main() {
 
   // ---- the mouse ---------------------------------------------------------------
 
-  async function mouse(type, at, modifiers = [], clickCount = 1) {
+  async function mouse(
+    type,
+    at,
+    modifiers = [],
+    clickCount = 1,
+    button = "left",
+  ) {
     const send = () =>
       win.webContents.sendInputEvent({
         type,
         x: Math.round(at.x),
         y: Math.round(at.y),
-        button: "left",
+        button,
         clickCount,
         modifiers,
       });
@@ -1186,6 +1241,108 @@ async function main() {
     await until("two carets", async () => (await probe("carets()")) === 2);
     await key("Escape");
     assert.equal((await probe("cursors()")).cursors.length, 1);
+  });
+
+  await test("a double-click selects a word (visual mode), a triple-click a line (visual line mode)", async () => {
+    await probe(`setValue("hello world\\nsecond\\n")`);
+    await probe("setCursors([[2, 1]])");
+    const at = mid(await point(1, 8), await point(1, 9));
+    await mouse("mouseDown", at, [], 1);
+    await mouse("mouseUp", at, [], 1);
+    await mouse("mouseDown", at, [], 2);
+    await mouse("mouseUp", at, [], 2);
+    assert.equal(await probe("mode()"), "visual");
+    // `world`, inclusive: the head on its `d`
+    assert.deepEqual((await probe("cursors()")).cursors, [[1, 11, 1, 7]]);
+    await mouse("mouseDown", at, [], 3);
+    await mouse("mouseUp", at, [], 3);
+    assert.equal(await probe("mode()"), "visualLine");
+    await key("Escape");
+    assert.equal(await probe("mode()"), "normal");
+    assert.deepEqual(await probe("errors()"), []);
+  });
+
+  await test("the cursor keys in insert mode move the insert, as Vim's", async () => {
+    await probe(`setValue("hello world\\nsecond\\n")`);
+    await probe("setCursors([[1, 1]])");
+    await key("i");
+    await key("Right");
+    await key("Right");
+    await key("End");
+    await key("Down");
+    // End went past the line's end: Down kept to the end (curswant $)
+    assert.deepEqual((await probe("cursors()")).cursors, [[2, 7, 2, 7]]);
+    await key("Home");
+    await key("X", ["shift"]);
+    assert.equal(await probe("mode()"), "insert");
+    await key("Escape");
+    assert.equal(await probe("value()"), "hello world\nXsecond\n");
+    // `.` repeats what was typed after the last move, as Vim's
+    await key(".");
+    assert.equal(await probe("value()"), "hello world\nXXsecond\n");
+    assert.deepEqual(await probe("errors()"), []);
+  });
+
+  await test("a right-click opens the edit menu, the cursor moved there first; a chosen item runs its keys", async () => {
+    await probe(`setValue("hello world\\nsecond\\n")`);
+    await probe("setCursors([[1, 1]])");
+    menus.length = 0;
+    menuAnswer = "selectAll";
+    const at = mid(await point(2, 3), await point(2, 4));
+    await mouse("mouseDown", at, [], 1, "right");
+    await mouse("mouseUp", at, [], 1, "right");
+    await until("the menu asked for", async () => menus.length === 1);
+    assert.deepEqual(
+      menus[0].items.map((item) => [item.label, item.enabled !== false]),
+      [
+        ["切り取り", true],
+        ["コピー", true],
+        ["貼り付け", true],
+        ["すべて選択", true],
+        // no language server in this window
+        ["定義へ移動", false],
+        ["参照を検索", false],
+        ["名前の変更", false],
+        ["コードアクション", false],
+      ],
+    );
+    // the menu at the click, in the page's coordinates
+    assert.ok(Math.abs(menus[0].at.x - at.x) <= 1, JSON.stringify(menus[0].at));
+    await until(
+      "すべて選択",
+      async () => (await probe("mode()")) === "visualLine",
+    );
+    assert.deepEqual((await probe("cursors()")).cursors, [[3, 1, 1, 1]]);
+    await key("Escape");
+    // nothing chosen: the cursor went where the click was, and that is all
+    menuAnswer = undefined;
+    assert.equal(await probe("mode()"), "normal");
+    assert.equal(menus.length, 1);
+    const other = mid(await point(2, 5), await point(2, 6));
+    await mouse("mouseDown", other, [], 1, "right");
+    await mouse("mouseUp", other, [], 1, "right");
+    await until("the menu asked for", async () => menus.length === 2);
+    await sleep(200);
+    // one menu for one right-click
+    assert.equal(menus.length, 2);
+    assert.deepEqual(
+      (await probe("cursors()")).cursors,
+      [[2, 5, 2, 5]],
+      JSON.stringify({
+        value: await probe("value()"),
+        other,
+        at: menus.map((m) => m.at),
+        p25: await point(2, 5),
+      }),
+    );
+    assert.equal(await probe("mode()"), "normal");
+    // the middle button does nothing in the text
+    const far = mid(await point(1, 2), await point(1, 3));
+    await mouse("mouseDown", far, [], 1, "middle");
+    await mouse("mouseUp", far, [], 1, "middle");
+    assert.deepEqual((await probe("cursors()")).cursors, [[2, 5, 2, 5]]);
+    assert.equal(await probe("value()"), "hello world\nsecond\n");
+    assert.deepEqual(await probe("errors()"), []);
   });
 
   // ---- geometry with a proportional font ------------------------------------
@@ -1513,6 +1670,195 @@ async function main() {
     assert.deepEqual(await probe("errors()"), []);
   });
 
+  await test("the pointer on the chrome: a border dragged and double-clicked, the strip's new tab page, a scrollbar, a tab closed by the middle button with a question, a tab dragged", async () => {
+    // As the test before left it: two tab pages, the first current, its
+    // two windows one above the other.
+    const rectOf = (selector, i = 0) =>
+      page(`(() => {
+        const r = document.querySelectorAll(${JSON.stringify(selector)})[${String(i)}]?.getBoundingClientRect();
+        return r ? { x: r.x, y: r.y, width: r.width, height: r.height } : null;
+      })()`);
+    const centreOf = (r) => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 });
+    const twice = async (at) => {
+      await mouse("mouseDown", at, [], 1);
+      await mouse("mouseUp", at, [], 1);
+      await mouse("mouseDown", at, [], 2);
+      await mouse("mouseUp", at, [], 2);
+    };
+    const heights = async () =>
+      (await probe("geometry()")).map((g) => g.frame.height);
+    // the border: a sash across it, with the resize pointer
+    assert.equal(
+      await page(`document.querySelectorAll(".devhub-editor-sash").length`),
+      1,
+    );
+    assert.equal(
+      await page(
+        `getComputedStyle(document.querySelector(".devhub-editor-sash")).cursor`,
+      ),
+      "row-resize",
+    );
+    const [top0, bottom0] = await heights();
+    const from = centreOf(await rectOf(".devhub-editor-sash"));
+    const to = { x: from.x, y: from.y + 80 };
+    await mouse("mouseDown", from);
+    await mouse("mouseMove", { x: from.x, y: from.y + 40 }, ["leftButtonDown"]);
+    await mouse("mouseMove", to, ["leftButtonDown"]);
+    await mouse("mouseUp", to);
+    const [top1, bottom1] = await heights();
+    assert.ok(top1 >= top0 + 60, `${String(top0)} → ${String(top1)}`);
+    assert.equal(top1 + bottom1, top0 + bottom0);
+    assert.equal(await probe("currentFocused()"), true);
+    // double-clicked: equal again (CTRL-W =)
+    await twice(centreOf(await rectOf(".devhub-editor-sash")));
+    const [top2, bottom2] = await heights();
+    assert.ok(
+      Math.abs(top2 - bottom2) <= 30,
+      `${String(top2)} / ${String(bottom2)}`,
+    );
+    assert.equal(await probe("currentFocused()"), true);
+
+    // a double-click on the strip's empty part: a new tab page at the end
+    const strip = await rectOf(".devhub-editor-tabs");
+    const last = await rectOf(".devhub-editor-tab", 1);
+    const empty = {
+      x: last.x + last.width + 40,
+      y: strip.y + strip.height / 2,
+    };
+    assert.ok(empty.x < strip.x + strip.width);
+    await twice(empty);
+    assert.deepEqual(await probe("session()"), {
+      windows: 4,
+      tabs: 3,
+      currentTab: 2,
+    });
+    assert.equal(await probe("currentFocused()"), true);
+
+    // the scrollbar: over the text at the window's right edge, 10px wide;
+    // a press in its track below the slider pages down
+    await probe(
+      `setValue(${JSON.stringify(Array.from({ length: 300 }, (_, i) => `line ${String(i + 1)}`).join("\n"))})`,
+    );
+    await until(
+      "the scrollbar",
+      async () => (await rectOf(".monaco-editor .scrollbar.vertical")) !== null,
+    );
+    const bar = await rectOf(".monaco-editor .scrollbar.vertical");
+    const text = await rectOf(".monaco-editor");
+    assert.equal(bar.width, 10);
+    assert.equal(bar.x + bar.width, text.x + text.width);
+    assert.equal(await probe("scrollTop()"), 0);
+    // Monaco's scrollbar takes the pointer (its pointerdown is
+    // preventDefault'ed, so no mousedown is dispatched to wait for).
+    const press = async (type, at, modifiers = []) => {
+      win.webContents.sendInputEvent({
+        type,
+        x: Math.round(at.x),
+        y: Math.round(at.y),
+        button: "left",
+        clickCount: 1,
+        modifiers,
+      });
+      await sleep(120);
+    };
+    const slider = await rectOf(".monaco-editor .scrollbar.vertical .slider");
+    await press("mouseDown", {
+      x: bar.x + 5,
+      y: slider.y + slider.height + 30,
+    });
+    await press("mouseUp", { x: bar.x + 5, y: slider.y + slider.height + 30 });
+    await until("a page down", async () => (await probe("scrollTop()")) > 0);
+    // the slider dragged: the window follows it
+    const paged = await probe("scrollTop()");
+    const grip = centreOf(
+      await rectOf(".monaco-editor .scrollbar.vertical .slider"),
+    );
+    await press("mouseDown", grip);
+    await press("mouseMove", { x: grip.x, y: grip.y + 20 }, ["leftButtonDown"]);
+    await press("mouseMove", { x: grip.x, y: grip.y + 60 }, ["leftButtonDown"]);
+    await press("mouseUp", { x: grip.x, y: grip.y + 60 });
+    await until("dragged", async () => (await probe("scrollTop()")) > paged);
+
+    // its buffer changed, the middle button on its tab: a question that
+    // stays until it is answered; 破棄して閉じる closes it. Text selected
+    // by a drag first (X's primary selection on Linux): the middle button
+    // on the strip pastes none of it.
+    const dragLine = await page(`(() => {
+      const lines = [...document.querySelectorAll(".monaco-editor .view-line")]
+        .map((one) => one.getBoundingClientRect())
+        .filter((r) => r.width > 40 && r.height > 0);
+      const r = lines[0];
+      return r ? { x: r.x, y: r.y + r.height / 2, width: r.width } : null;
+    })()`);
+    assert.ok(dragLine, "a line of text on screen");
+    await mouse("mouseDown", { x: dragLine.x + 2, y: dragLine.y });
+    await mouse("mouseMove", { x: dragLine.x + 20, y: dragLine.y }, [
+      "leftButtonDown",
+    ]);
+    await mouse(
+      "mouseMove",
+      { x: dragLine.x + dragLine.width - 2, y: dragLine.y },
+      ["leftButtonDown"],
+    );
+    await mouse("mouseUp", {
+      x: dragLine.x + dragLine.width - 2,
+      y: dragLine.y,
+    });
+    await until("the drag's visual mode", async () =>
+      (await probe("mode()")).startsWith("visual"),
+    );
+    await key("Escape");
+    await key("i");
+    await key("x");
+    await key("Escape");
+    const unpasted = await probe("value()");
+    const before = notices.length;
+    const third = centreOf(await rectOf(".devhub-editor-tab-label", 2));
+    await mouse("mouseDown", third, [], 1, "middle");
+    await mouse("mouseUp", third, [], 1, "middle");
+    await until("the question", async () =>
+      notices
+        .slice(before)
+        .some((one) => /に保存していない変更があります$/u.test(one.summary)),
+    );
+    await sleep(200);
+    assert.equal(await probe("value()"), unpasted);
+    const asked = notices
+      .slice(before)
+      .find((one) => /に保存していない変更があります$/u.test(one.summary));
+    assert.equal(asked.stays, true);
+    assert.deepEqual(asked.actions, ["保存して閉じる", "破棄して閉じる"]);
+    assert.equal((await probe("session()")).tabs, 3);
+    pressNotice(asked, 1);
+    await until("closed", async () => (await probe("session()")).tabs === 2);
+    assert.equal(openNotice(asked.key), undefined);
+
+    // a tab dragged past the other moves its tab page (:tabmove), and back
+    await probe("nextTab()");
+    assert.equal((await probe("session()")).currentTab, 0);
+    const ids = async () => (await probe("tabs()")).map((tab) => tab.id);
+    const order = await ids();
+    const dragTab = async (fromIndex, toX) => {
+      const at = centreOf(await rectOf(".devhub-editor-tab", fromIndex));
+      await mouse("mouseDown", at);
+      await mouse("mouseMove", { x: at.x + (toX > at.x ? 10 : -10), y: at.y }, [
+        "leftButtonDown",
+      ]);
+      await mouse("mouseMove", { x: toX, y: at.y }, ["leftButtonDown"]);
+      await mouse("mouseUp", { x: toX, y: at.y });
+    };
+    const second = await rectOf(".devhub-editor-tab", 1);
+    await dragTab(0, second.x + second.width - 4);
+    assert.deepEqual(await ids(), [order[1], order[0]]);
+    assert.equal((await probe("session()")).currentTab, 1);
+    const first = await rectOf(".devhub-editor-tab", 0);
+    await dragTab(1, first.x + 4);
+    assert.deepEqual(await ids(), order);
+    assert.equal((await probe("session()")).currentTab, 0);
+    assert.equal(await probe("currentFocused()"), true);
+    assert.deepEqual(await probe("errors()"), []);
+  });
+
   await test("a key that changes the session: gt and CTRL-^ from inside a command", async () => {
     await page(RESET);
     const editors = () =>
@@ -1576,23 +1922,53 @@ async function main() {
     assert.equal(await value(), "ne\ntwo");
     assert.equal((await probe("buffer()")).modified, true);
 
-    // Modified: a conflict; :w is refused, :w! overwrites.
+    // Unmodified and reloaded: nothing to tell beyond the status bar.
+    assert.equal(openNotice("conflict:"), undefined);
+    // Modified: a conflict, a notice while it holds; :w is refused, :w! overwrites.
     writeFileSync(path, "an Agent's\n");
     await until("the conflict", async () => (await probe("buffer()")).conflict);
+    await until("the conflict's notice", () => !!openNotice("conflict:"));
+    const conflict = openNotice("conflict:");
     assert.match(
-      await message(),
-      /^W12: 警告: ファイル "[^"]*notes\.txt" が変更され/u,
+      conflict.summary,
+      /notes\.txt がディスク上で変更されました。エディタにも保存していない変更があります$/u,
     );
+    assert.deepEqual(conflict.actions, ["再読み込み", "上書き保存"]);
+    assert.doesNotMatch(conflict.summary, /W12|E\d/u);
+    // Said once while it holds, not in the status bar.
+    assert.doesNotMatch((await message()) ?? "", /W12|ディスク/u);
     assert.equal(await value(), "ne\ntwo");
-    await probe(`ex("w")`);
+    // The status bar marks it, in the warning role.
     await until(
-      "E949",
+      "the status bar's conflict flag, in the warning role",
       async () =>
-        (await message()) === "E949: 書込み中にファイルが変更されました",
+        (await page(
+          `document.querySelector(".devhub-editor-statusbar-flag[data-warn]")?.textContent ?? null`,
+        )) === "競合",
+    );
+    const beforeWrite = notices.length;
+    await probe(`ex("w")`);
+    await until("the refused write's notice", () =>
+      notices
+        .slice(beforeWrite)
+        .some(
+          (one) =>
+            one.key === undefined &&
+            /notes\.txt を保存しませんでした: ディスク上で変更されています$/u.test(
+              one.summary,
+            ),
+        ),
     );
     assert.equal(readFileSync(path, "utf8"), "an Agent's\n");
-    // :e! (E3's, as its step): the disk's text, the buffer's one u away.
-    await probe("reloadFromDisk()");
+    assert.equal(
+      notices
+        .slice(beforeWrite)
+        .filter((one) => one.key?.startsWith("conflict:")).length,
+      0,
+    );
+    // 再読み込み on the notice (`:e!`): the disk's text, the buffer's one u
+    // away, and the conflict over: its notice closes.
+    pressNotice(conflict, 0);
     await until(
       "the disk's text",
       async () => (await value()) === "an Agent's",
@@ -1602,6 +1978,7 @@ async function main() {
       modified: false,
       conflict: false,
     });
+    await until("the conflict's notice closed", () => !openNotice("conflict:"));
     await probe(`key("u")`);
     assert.equal(await value(), "ne\ntwo");
     assert.equal((await probe("buffer()")).modified, true);
@@ -1615,19 +1992,58 @@ async function main() {
       async () => !(await probe("buffer()")).conflict,
     );
 
-    // Deleted: kept, modified; :w writes it back.
+    // Deleted: kept, modified, a notice while it is gone; 保存 writes it back.
     unlinkSync(path);
-    await until("E211", async () =>
-      /^E211: ファイル "[^"]*notes\.txt" は既に存在しません$/u.test(
-        (await message()) ?? "",
-      ),
-    );
+    await until("the gone notice", () => !!openNotice("gone:"));
+    const gone = openNotice("gone:");
+    assert.match(gone.summary, /notes\.txt はディスク上から削除されました$/u);
+    assert.deepEqual(gone.actions, ["保存"]);
     assert.equal((await probe("buffer()")).modified, true);
-    await probe(`ex("w")`);
+    pressNotice(gone, 0);
     await until(
       "written back",
       () => existsSync(path) && readFileSync(path, "utf8") === "ne\ntwo\n",
     );
+    await until("the gone notice closed", () => !openNotice("gone:"));
+
+    // A write that fails: a notice of the buffer's with 再試行, until it is written.
+    await probe(`key("x")`);
+    const unsaved = await value();
+    chmodSync(path, 0o444);
+    await probe(`ex("w")`);
+    await until("the failed write's notice", () => !!openNotice("write:"));
+    const failedWrite = openNotice("write:");
+    assert.match(failedWrite.summary, /notes\.txt を保存できませんでした$/u);
+    assert.deepEqual(failedWrite.actions, ["再試行"]);
+    assert.equal((await probe("buffer()")).modified, true);
+    chmodSync(path, 0o644);
+    pressNotice(failedWrite, 0);
+    await until(
+      "the retried write",
+      () => readFileSync(path, "utf8") === `${unsaved}\n`,
+    );
+    await until(
+      "the failed write's notice closed",
+      () => !openNotice("write:"),
+    );
+    assert.equal((await probe("buffer()")).modified, false);
+
+    // In conflict and then deleted: there is no disk version to conflict
+    // with any more, so the notice is the deleted one, not "changed".
+    await probe(`key("x")`);
+    writeFileSync(path, "the Agent again\n");
+    await until(
+      "the second conflict's notice",
+      () => !!openNotice("conflict:"),
+    );
+    unlinkSync(path);
+    await until("the deleted notice", () => !!openNotice("gone:"));
+    await until("the conflict's notice closed", () => !openNotice("conflict:"));
+    assert.equal((await probe("buffer()")).conflict, false);
+    assert.equal((await probe("buffer()")).modified, true);
+    await probe(`ex("w")`);
+    await until("written back", () => existsSync(path));
+    await until("the deleted notice closed", () => !openNotice("gone:"));
     assert.equal(await probe("outsideChanges()"), 0);
     assert.deepEqual(await probe("errors()"), []);
   });
@@ -1752,12 +2168,25 @@ async function main() {
     assert.match(await message(), /files-b\.txt" \[New\] 2L, 7B 書込み$/u);
     assert.equal((await probe("buffer()")).modified, true);
     assert.equal(readFileSync(path, "utf8"), "one\ntwo\n");
-    // The file is there: E13, and :w! overwrites.
+    // The file is there: asked, as Save As asks; 上書き overwrites.
+    writeFileSync(other, "theirs\n");
+    const beforeExists = notices.length;
     await probe(`ex("w ${other}")`);
+    await until("the question", () =>
+      notices
+        .slice(beforeExists)
+        .some((one) => /files-b\.txt は既にあります$/u.test(one.summary)),
+    );
+    const exists = notices
+      .slice(beforeExists)
+      .find((one) => /files-b\.txt は既にあります$/u.test(one.summary));
+    assert.equal(exists.key, undefined);
+    assert.deepEqual(exists.actions, ["上書き"]);
+    assert.equal(readFileSync(other, "utf8"), "theirs\n");
+    pressNotice(exists, 0);
     await until(
-      "E13",
-      async () =>
-        (await message()) === "E13: ファイルが存在します (! を追加で上書)",
+      "the overwrite",
+      () => readFileSync(other, "utf8") === "ne\ntwo\n",
     );
     // A part of the buffer, appended.
     await probe(`ex("2w >> ${other}")`);
@@ -1773,8 +2202,13 @@ async function main() {
     );
     await probe(`key("u")`);
     assert.equal(await value(), "ne\ntwo");
+    const beforeNope = notices.length;
     await probe(`ex("r ${join(scratch, "nope.txt")}")`);
-    await until("E484", async () => /^E484: /u.test((await message()) ?? ""));
+    await until("the missing file's notice", () =>
+      notices
+        .slice(beforeNope)
+        .some((one) => /nope\.txt はありません$/u.test(one.summary)),
+    );
     // :sav: the buffer is that file, saved.
     const saved = join(scratch, "files-c.txt");
     await probe(`ex("sav ${saved}")`);
@@ -1813,10 +2247,10 @@ async function main() {
     await type("3");
     await key("Enter");
     assert.deepEqual((await probe("cursors()")).cursors, [[3, 1, 3, 1]]);
-    // a line that says nothing stays on the row, as Vim's
+    // a line that says nothing leaves nothing: what was typed is not echoed
     line = await probe("cmdline()");
     assert.equal(line.awaited, null);
-    assert.equal(line.row, ":3");
+    assert.equal(line.row, "");
     assert.equal(await probe("currentFocused()"), true);
     // <Up> walks the history; CTRL-W and CTRL-U edit; <Esc> leaves
     await type(":");
@@ -1852,12 +2286,25 @@ async function main() {
     assert.equal(line.focused, true);
     await key("Escape");
     assert.deepEqual(await probe("errors()"), []);
-    // an error in the error colour
+    // a command that failed: the line again, what was typed and why under
+    // it, as a quick input's validation message; no notice, no message row
+    const beforeFrob = notices.length;
     await type(":frob");
     await key("Enter");
     line = await probe("cmdline()");
-    assert.equal(line.row, "E492: エディタのコマンドではありません: frob");
-    assert.equal(line.error, true);
+    assert.equal(line.awaited, ":");
+    assert.equal(line.value, "frob");
+    assert.equal(line.focused, true);
+    assert.equal(line.note, "そのコマンドはありません: frob");
+    assert.equal(line.row, "");
+    assert.deepEqual(notices.slice(beforeFrob), []);
+    // the line edited: the note is about another text, and goes
+    await type("x");
+    line = await probe("cmdline()");
+    assert.equal(line.value, "frobx");
+    assert.equal(line.note, null);
+    await key("Escape");
+    assert.equal((await probe("cmdline()")).awaited, null);
     assert.equal(await probe("outsideChanges()"), 0);
     assert.deepEqual(await probe("errors()"), []);
   });
@@ -1885,7 +2332,51 @@ async function main() {
     await type("/needle");
     await key("Enter");
     assert.deepEqual((await probe("cursors()")).cursors, [[151, 1, 151, 1]]);
-    assert.equal((await probe("cmdline()")).row, "/needle");
+    assert.equal((await probe("cmdline()")).row, "");
+  });
+
+  await test("a search says what it finds in its field (3/17, 0/0); finding nothing says nothing else", async () => {
+    await probe(
+      `setValue(${JSON.stringify("alpha\nbeta\nalpha\ngamma\nalpha")})`,
+    );
+    await probe(`key("g")`);
+    await probe(`key("g")`);
+    const beforeSearch = notices.length;
+    await type("/alpha");
+    let line = await probe("cmdline()");
+    assert.equal(line.count, "2/3");
+    assert.equal(line.none, false);
+    await type("x");
+    line = await probe("cmdline()");
+    assert.equal(line.count, "0/0");
+    assert.equal(line.none, true);
+    // Enter on no match: the line closes, the cursor stays, nothing is said.
+    await key("Enter");
+    line = await probe("cmdline()");
+    assert.equal(line.awaited, null);
+    assert.equal(line.row, "");
+    assert.equal(line.float, null);
+    assert.deepEqual((await probe("cursors()")).cursors, [[1, 1, 1, 1]]);
+    // n with no match: nothing moves, nothing is said.
+    await key("n");
+    line = await probe("cmdline()");
+    assert.equal(line.row, "");
+    assert.equal(line.float, null);
+    assert.deepEqual((await probe("cursors()")).cursors, [[1, 1, 1, 1]]);
+    // A pattern that does not compile: said in the field.
+    await type("/(");
+    line = await probe("cmdline()");
+    assert.equal(line.count, "無効なパターン");
+    assert.equal(line.none, true);
+    await key("Escape");
+    // A mark that is not set: the key does nothing.
+    await key("'");
+    await key("z");
+    line = await probe("cmdline()");
+    assert.equal(line.row, "");
+    assert.equal(line.float, null);
+    assert.deepEqual(notices.slice(beforeSearch), []);
+    assert.deepEqual(await probe("errors()"), []);
   });
 
   await test(":s previews its matches as it is typed; :s///c asks in the message row", async () => {
@@ -1985,13 +2476,17 @@ async function main() {
       });
       assert.equal(g.title.y + g.title.height, g.frame.y);
     }
-    // no scrollbar band down the right edge (Vim's windows have none)
-    assert.deepEqual(
-      await page(
-        `[...document.querySelectorAll(".monaco-editor .scrollbar, .monaco-editor .slider")].map((s) => [s.className, s.getBoundingClientRect().width, s.getBoundingClientRect().height]).filter(([, w, h]) => w > 0 && h > 0)`,
-      ),
-      [],
-    );
+    // no band for a scrollbar either: a window's scrollbar is drawn over
+    // its text, at its right edge, 10px wide
+    for (const [bar, editor] of await page(
+      `[...document.querySelectorAll(".monaco-editor")].flatMap((e) => [...e.querySelectorAll(".scrollbar.vertical")].map((s) => [s.getBoundingClientRect(), e.getBoundingClientRect()].map((r) => [r.x, r.y, r.width, r.height])))`,
+    )) {
+      assert.equal(bar[2], 10);
+      assert.equal(bar[0] + bar[2], editor[0] + editor[2]);
+      assert.ok(
+        bar[1] >= editor[1] && bar[1] + bar[3] <= editor[1] + editor[3],
+      );
+    }
     await probe("close()");
   });
 
@@ -2066,9 +2561,11 @@ async function main() {
     assert.equal((await probe("session()")).tabs, 4);
     assert.equal(await value(), "hello");
     assert.equal((await probe("buffer()")).modified, true);
-    await until("W12 for agent.txt", async () =>
-      /^W12: 警告: ファイル "[^"]*agent\.txt" が変更され/u.test(
-        (await probe("message()")) ?? "",
+    await until("the conflict's notice for agent.txt", () =>
+      [...openNotices.values()].some(
+        (one) =>
+          one.key.startsWith("conflict:") &&
+          /agent\.txt がディスク上で変更されました/u.test(one.summary),
       ),
     );
     await probe(`key("u")`);
@@ -2344,6 +2841,13 @@ async function main() {
       assert.equal(here.name, "Grep: a -g *.md");
       await key("x");
       assert.match(await probe("message()"), /^E21: /u);
+      // Said at the cursor, plainly, as a read-only editor says it.
+      await until(
+        "read-only, at the cursor",
+        async () =>
+          (await probe("cmdline()")).float ===
+          "読み取り専用のため変更できません",
+      );
       assert.equal(await probe("value()"), list.join("\n"));
       // It survives :restart: its name, its text, read-only, and <CR> opens
       // in the window it was sent from.
@@ -3148,16 +3652,21 @@ async function main() {
         "the conflict",
         async () => (await probe("buffer()")).conflict,
       );
+      const beforeQuit = notices.length;
       if (keys === "ZZ") {
         await probe(`key("Z")`);
         await probe(`key("Z")`);
       } else {
         await probe(`ex(${JSON.stringify(keys.slice(3))})`);
       }
-      await until(
-        `${keys}: E949`,
-        async () =>
-          (await message()) === "E949: 書込み中にファイルが変更されました",
+      await until(`${keys}: the refused write's notice`, () =>
+        notices
+          .slice(beforeQuit)
+          .some((one) =>
+            /を保存しませんでした: ディスク上で変更されています$/u.test(
+              one.summary,
+            ),
+          ),
       );
       await sleep(150);
       assert.equal(readA(), "an Agent's\n");
@@ -3167,6 +3676,72 @@ async function main() {
       assert.doesNotMatch((await message()) ?? "", /E37|E162/u);
     }
     await probe(`ex("qa!")`);
+    assert.equal(await probe("outsideChanges()"), 0);
+    assert.deepEqual(await probe("errors()"), []);
+  });
+
+  await test(":q in the editor's only window closes its buffer; a modified one asks (保存して閉じる / 破棄して閉じる)", async () => {
+    const value = () => probe("value()");
+    const file = join(scratch, "only.txt");
+    const fresh = async () => {
+      writeFileSync(file, "one\ntwo\n");
+      await probe(`ex("qa!")`);
+      await probe(`ex("e ${file}")`);
+      await until("only.txt", async () => (await value()) === "one\ntwo");
+    };
+    const closedToEmpty = async () =>
+      (await probe("buffer()")).path === undefined &&
+      (await probe("session()")).windows === 1 &&
+      (await value()) === "";
+    // Clean: :q, ZQ and CTRL-W q close it; the window stays, on an empty buffer.
+    for (const how of ["ex:q", "ZQ", "<C-w>q"]) {
+      await fresh();
+      if (how.startsWith("ex:")) await probe(`ex("q")`);
+      else
+        for (const k of how.match(/<[^>]+>|./gu))
+          await probe(`key(${JSON.stringify(k)})`);
+      await until(`${how}: the buffer closed`, closedToEmpty);
+    }
+    // :wq writes, then closes it.
+    await fresh();
+    await probe(`key("x")`);
+    await probe(`ex("wq")`);
+    await until(":wq: the buffer closed", closedToEmpty);
+    assert.equal(readFileSync(file, "utf8"), "ne\ntwo\n");
+    // Modified: :q asks, nothing closes until an answer.
+    for (const answer of [0, 1]) {
+      await fresh();
+      await probe(`key("x")`);
+      const before = notices.length;
+      await probe(`ex("q")`);
+      await until(":q: the question", () =>
+        notices.slice(before).some((one) => one.actions?.length === 2),
+      );
+      const asked = notices
+        .slice(before)
+        .find((one) => one.actions?.length === 2);
+      assert.match(asked.summary, /only\.txt に保存していない変更があります$/u);
+      assert.deepEqual(asked.actions, ["保存して閉じる", "破棄して閉じる"]);
+      assert.doesNotMatch(asked.summary, /E\d/u);
+      assert.equal((await probe("buffer()")).path, file);
+      pressNotice(asked, answer);
+      await until(`answer ${String(answer)}: the buffer closed`, closedToEmpty);
+      assert.equal(
+        readFileSync(file, "utf8"),
+        answer === 0 ? "ne\ntwo\n" : "one\ntwo\n",
+      );
+    }
+    // :q! drops the changes and closes it.
+    await fresh();
+    await probe(`key("x")`);
+    await probe(`ex("q!")`);
+    await until(":q!: the buffer closed", closedToEmpty);
+    assert.equal(readFileSync(file, "utf8"), "one\ntwo\n");
+    // An empty untitled buffer has nothing to close: :q says nothing.
+    const before = notices.length;
+    await probe(`ex("q")`);
+    await sleep(100);
+    assert.equal(notices.length, before);
     assert.equal(await probe("outsideChanges()"), 0);
     assert.deepEqual(await probe("errors()"), []);
   });
@@ -3197,11 +3772,23 @@ async function main() {
       "hosted.rs",
       async () => (await probe("value()")) === "fn main() {}",
     );
+    const beforeHover = notices.length;
     await probe(`key("K")`);
     assert.equal(
       await probe("message()"),
       "E: rust の言語サーバーはどれもホバーを提供していません",
     );
+    // Said at the cursor, as VS Code says "No hover": not a notice.
+    await until(
+      "said at the cursor",
+      async () =>
+        (await probe("cmdline()")).float ===
+        "rust の言語サーバーはどれもホバーを提供していません",
+    );
+    assert.deepEqual(notices.slice(beforeHover), []);
+    await probe(`key("l")`);
+    assert.equal((await probe("cmdline()")).float, null);
+    await probe(`key("h")`);
     // The host now runs a server for Rust: it is given the buffer.
     fakeHost.servers = [
       { name: "fake-ls", languages: ["rust"], state: "running" },
@@ -3343,7 +3930,7 @@ async function main() {
     // Monaco has no folding for it: no folds, as Vim says.
     await probe(`key("z")`);
     await probe(`key("c")`);
-    assert.equal(await probe("message()"), "E490: 折畳みがありません");
+    assert.equal(await probe("message()"), "E490: 折りたたみがありません");
     assert.deepEqual(await probe("errors()"), []);
 
     // Past the confirmation limit: asked, and opened on "Open Anyway".
@@ -3365,14 +3952,22 @@ async function main() {
       treeAsked.at(-1).title,
       /remote\.asked はとても大きなファイルです \(12\.0 MB\)/u,
     );
-    // "Don't Open": refused, read-only, said.
+    // "Don't Open": refused, read-only, said in DevHub's notices.
     await probe(`ex("bwipe!")`);
     treeAnswers.push(1);
+    const beforeRefusal = notices.length;
     await probe(`open(${JSON.stringify(asked)})`);
-    await until("the refusal", async () =>
-      /大きすぎるため \(12\.0 MB\) 開いていません/u.test(
-        (await probe("message()")) ?? "",
-      ),
+    await until("the refusal", () =>
+      notices
+        .slice(beforeRefusal)
+        .some(
+          (one) =>
+            one.key === undefined &&
+            /remote\.asked を開いていません$/u.test(one.summary) &&
+            /大きすぎるため \(12\.0 MB\) 開いていません/u.test(
+              one.detail ?? "",
+            ),
+        ),
     );
     assert.equal(await probe("value()"), "");
     // :e! reads it after all: a new model, in the large-file mode.
@@ -4381,6 +4976,7 @@ async function main() {
     const ghost = async () =>
       (await probe("ghost()")).text.replaceAll("\u00a0", " ");
     const failedBefore = failures.length;
+    const noticedBefore = notices.length;
     try {
       await key("i");
       // Typed in one turn of the page (the probe's key path, the engine's
@@ -4462,6 +5058,7 @@ async function main() {
       await key("Escape");
       await until("cancelled", () => fakeHost.cancels.length > 0);
       assert.deepEqual(failures.slice(failedBefore), []);
+      assert.deepEqual(notices.slice(noticedBefore), []);
       await onlyDevHubCarets("CP1: after ghost text");
       await noLeak("CP1");
     } finally {
@@ -4658,6 +5255,7 @@ async function main() {
   await test("XT6: an extension's page beside the buffer, which keeps the keys; its keys, CTRL-W in, out and back", async () => {
     // Only what this case causes: the cases before it are not its.
     const failedBefore = failures.length;
+    const noticedBefore = notices.length;
     console.log(`# failures before the XT6 case: ${String(failedBefore)}`);
     await key("Escape");
     await type(":only");
@@ -4771,10 +5369,12 @@ async function main() {
       false,
     );
     assert.deepEqual(failures.slice(failedBefore), []);
+    assert.deepEqual(notices.slice(noticedBefore), []);
   });
 
   await test("Markdown preview: beside the buffer, drawn from unsaved text, a picture beside it, nothing run, links routed, scroll keys, closed again", async () => {
     const failedBefore = failures.length;
+    const noticedBefore = notices.length;
     await key("Escape");
     await type(":only");
     await key("Enter");
@@ -4815,11 +5415,12 @@ async function main() {
     await type(":e src/editor/core/fuzzy.ts");
     await key("Enter");
     const before = (await probe("session()")).windows;
+    const beforeToggle = notices.length;
     win.webContents.send(CHANNELS.editorToggleMarkdownPreview);
-    await until("the refusal", async () =>
-      /Markdown バッファではありません/u.test(
-        await page(`document.body.textContent ?? ""`),
-      ),
+    await until("the refusal", () =>
+      notices
+        .slice(beforeToggle)
+        .some((one) => /^Markdown バッファではありません/u.test(one.summary)),
     );
     assert.equal((await probe("session()")).windows, before);
     await type(":e notes/doc.md");
@@ -4928,10 +5529,18 @@ async function main() {
     await type(":e!");
     await key("Enter");
     assert.deepEqual(failures.slice(failedBefore), []);
+    // Only the refusal asked for above: nothing failed.
+    assert.deepEqual(
+      notices.slice(noticedBefore).map((one) => one.summary),
+      [
+        "Markdown バッファではありません: プレビューは Markdown ファイルを描画します",
+      ],
+    );
   });
 
   await test("XT9: a codeView and an inline diffView in the theme, a thread and the composer placed, a copy without numbers", async () => {
     const failedBefore = failures.length;
+    const noticedBefore = notices.length;
     await key("Escape");
     win.webContents.send(CHANNELS.editorShowPage, {
       extension: "me/pager",
@@ -5104,7 +5713,7 @@ async function main() {
     assert.equal(clipboard.readText(), "alpha\nbeta");
     // The drag is the diff's engine's visual selection and gives the
     // diff the keys; `c` hands it over in the view's lines with both
-    // numbers, and `x` says E21 under the view.
+    // numbers, and `x` says under the view that it is read-only.
     const current = () =>
       page(
         `document.querySelector(".devhub-extension-page-region[data-current]")?.dataset.type ?? ""`,
@@ -5130,12 +5739,13 @@ async function main() {
       },
     );
     await type("x");
-    await until("E21 under the view", async () =>
+    await until("read-only, said under the view", async () =>
       page(
-        `document.querySelector("[data-type='diffView'] .devhub-view-message")?.textContent.startsWith("E21:") === true`,
+        `document.querySelector("[data-type='diffView'] .devhub-view-message")?.textContent === "読み取り専用のため変更できません"`,
       ),
     );
     assert.deepEqual(failures.slice(failedBefore), []);
+    assert.deepEqual(notices.slice(noticedBefore), []);
     await type(":q");
     await key("Enter");
   });

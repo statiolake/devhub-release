@@ -25,6 +25,7 @@ import {
   moveWindowToEdge,
   moveWindowToNewTab,
   onlyWindow,
+  quitRefusal,
   resizeWindow,
   rotateWindows,
   splitWindow,
@@ -107,15 +108,53 @@ describe("session windows: :q", () => {
     expect(currentWindowId(must(closeWindow(s)))).toBe(2);
   });
 
-  it("in the last window of the last tab page: E444, and nothing closes or is dropped, :q! included", () => {
-    let s = start();
-    s = setModified(s, 1, true);
-    for (const force of [false, true]) {
-      const step = closeWindow(s, { force });
-      expect(step.error).toBe("E444: 最後のウィンドウを閉じることはできません");
-      expect(step.effects).toEqual([]);
-      expect(step.session).toBe(s);
-    }
+  it("in the editor's only window: the window stays and its buffer closes, the window on a new empty buffer", () => {
+    const s = must(openPath(start(), { path: "a" }));
+    const shown = currentWindow(s).buffer;
+    const step = closeWindow(s);
+    const t = must(step);
+    expect(t.windows.size).toBe(1);
+    expect(t.tabPages).toHaveLength(1);
+    const now = bufferOf(t, currentWindow(t).buffer);
+    expect(now.number).not.toBe(shown);
+    expect(now).toMatchObject({ kind: "untitled", loaded: true, listed: true });
+    // Closed as :bd leaves a buffer: unloaded, unlisted, its number kept.
+    expect(bufferOf(t, shown)).toMatchObject({ loaded: false, listed: false });
+    expect(step.effects).toEqual([
+      { type: "loadBuffer", buffer: now.number },
+      { type: "unloadBuffer", buffer: shown, discard: false },
+    ]);
+  });
+
+  it("in the only window a modified buffer is not closed (E37 / E162, which the page asks about); :q! drops its changes", () => {
+    let s = must(openPath(start(), { path: "a" }));
+    const shown = currentWindow(s).buffer;
+    s = setModified(s, shown, true);
+    const refused = closeWindow(s);
+    expect(refused.error).toBe(quitRefusal("a"));
+    expect(refused.session).toBe(s);
+    expect(refused.effects).toEqual([]);
+    const forced = closeWindow(s, { force: true });
+    const t = must(forced);
+    expect(bufferOf(t, currentWindow(t).buffer).kind).toBe("untitled");
+    expect(bufferOf(t, shown)).toMatchObject({
+      loaded: false,
+      listed: false,
+      modified: false,
+    });
+    expect(forced.effects).toContainEqual({
+      type: "unloadBuffer",
+      buffer: shown,
+      discard: true,
+    });
+  });
+
+  it("in the only window an empty untitled buffer has nothing to close", () => {
+    const s = start();
+    const step = closeWindow(s);
+    expect(step.error).toBeUndefined();
+    expect(step.session).toBe(s);
+    expect(step.effects).toEqual([]);
   });
 
   it("the last window of a tab page closes the tab page; the next one is current, the previous one from the last", () => {
@@ -193,10 +232,18 @@ describe("session windows: :q after a write", () => {
     ]);
   });
 
-  it("the last window still fails at once", () => {
+  it("the only window waits for the write too, and then closes its buffer", () => {
     let s = must(openPath(emptySession("/work").session, { path: "a" }));
-    s = updateBuffer(s, 1, { writing: true });
-    expect(closeWindow(s).error).toContain("E444");
+    const shown = currentWindow(s).buffer;
+    s = updateBuffer(s, shown, { writing: true });
+    const step = closeWindow(s);
+    expect(step.session).toBe(s);
+    expect(step.effects).toEqual([
+      { type: "quitAfterWrites", all: false, window: 1, force: false },
+    ]);
+    s = updateBuffer(s, shown, { writing: undefined });
+    const t = must(closeWindow(s));
+    expect(bufferOf(t, shown).loaded).toBe(false);
   });
 });
 

@@ -29,6 +29,7 @@ import type { EditorDirectoryChangeWire } from "../../ipc/contract.js";
 import {
 	EditorFiles,
 	hashText,
+	plainReason,
 	MAX_FILE_BYTES,
 	type FileChange,
 } from "./files.js";
@@ -163,12 +164,12 @@ for (const [name, local, make] of runtimes) {
 			for (const file of ["nul.bin", "latin1.txt"]) {
 				expect(await files.read(join(dir, file))).toEqual({
 					kind: "refused",
-					reason: "binary or not UTF-8, not opened",
+					reason: "バイナリか UTF-8 ではないため開きません",
 				});
 			}
 			expect(await files.read(dir)).toEqual({
 				kind: "refused",
-				reason: "is a directory",
+				reason: "フォルダです",
 			});
 		});
 
@@ -201,7 +202,7 @@ for (const [name, local, make] of runtimes) {
 			await truncate(huge, MAX_FILE_BYTES + 1);
 			expect(await files.read(huge, true)).toEqual({
 				kind: "refused",
-				reason: "larger than 256 MiB, not opened",
+				reason: "256 MiB を超えるため開きません",
 			});
 		});
 
@@ -375,11 +376,11 @@ for (const [name, local, make] of runtimes) {
 			await writeFile(join(dir, "kept.txt"), "mine\n");
 			expect(await files.create(join(dir, "kept.txt"), false)).toEqual({
 				kind: "failed",
-				reason: "kept.txt already exists",
+				reason: "kept.txt はすでにあります",
 			});
 			expect(await files.create(join(dir, "d"), true)).toEqual({
 				kind: "failed",
-				reason: "d already exists",
+				reason: "d はすでにあります",
 			});
 			expect(await readFile(join(dir, "kept.txt"), "utf8")).toBe("mine\n");
 		});
@@ -399,7 +400,7 @@ for (const [name, local, make] of runtimes) {
 				await files.rename(join(dir, "c.txt"), join(dir, "sub/b.txt")),
 			).toEqual({
 				kind: "failed",
-				reason: "b.txt already exists",
+				reason: "b.txt はすでにあります",
 			});
 			expect(await files.rename(join(dir, "sub"), join(dir, "lib"))).toEqual({
 				kind: "done",
@@ -502,5 +503,20 @@ describe("a look at a watched file that a write of DevHub's own overtakes", () =
 			await files.close();
 			await rm(dir, { recursive: true, force: true });
 		}
+	});
+});
+
+describe("a failure's words, as the Editor says them", () => {
+	it("are plain Japanese for what a file system answers most, the cause's own otherwise", () => {
+		expect(plainReason("EACCES: permission denied, open '/x'")).toBe(
+			"権限がありません",
+		);
+		expect(plainReason("cannot create /x: Permission denied")).toBe(
+			"権限がありません",
+		);
+		expect(plainReason("ENOSPC: no space left on device")).toBe(
+			"ディスクに空きがありません",
+		);
+		expect(plainReason("the connection closed")).toBe("the connection closed");
 	});
 });

@@ -201,13 +201,12 @@ describe("the kind cards", () => {
     );
     expect(memberSkillText(CLI)).toContain(memberSkillKinds());
     expect(memberSkillText(CLI)).toContain(
-      "one of the 4 kinds you choose - proceed, blocked_by_mechanism, devhub_bug or suppress_event; done is task done's",
+      "one of the 3 kinds you choose - proceed, blocked_by_mechanism or suppress_event; done is task done's",
     );
     const help = TELL_USAGE.replace(/\n {35}/gu, " ");
     expect(help).toContain(kindList("en"));
     expect(help).toContain(`escalation new --kind ${MEMBER_KIND_CHOICES} `);
     for (const name of [
-      "nag",
       "decoy_kind_question",
       "decoy_wait_background",
     ] as const)

@@ -712,6 +712,9 @@ class Run
   logAs(items: readonly InsertLogItem[]): void {
     this.core.logAs(items);
   }
+  restartInsert(): void {
+    this.core.restartInsert();
+  }
   private settled(what: string): void {
     if (this.change.touched) {
       throw new Error(

@@ -80,9 +80,9 @@ const MEASURE = `(() => {
   };
 })()`;
 
-async function measured(window, width, title, css) {
+async function measured(window, width, title, css, awake = "1") {
   window.setContentSize(width, 200);
-  await window.loadFile(PAGE, { query: { title } });
+  await window.loadFile(PAGE, { query: { title, awake } });
   await window.webContents.executeJavaScript(
     `new Promise((resolve) => { const wait = () => document.body.dataset.ready ? setTimeout(resolve, 100) : setTimeout(wait, 20); wait(); })`,
   );
@@ -105,6 +105,25 @@ function overlaps(m, width) {
     problems.push(`${width}px: text runs past the window's edge`);
   return problems;
 }
+
+/** The Keep awake switch's box, its label's, and the ink of the wording shown. */
+const MEASURE_AWAKE = `(() => {
+  const button = document.querySelector(".title-bar-keep-awake");
+  const sibling = document.querySelector('.title-bar-button[aria-label="右エリアの表示切替"]');
+  const label = button.querySelector(".title-bar-keep-awake-label");
+  const shown = [...label.querySelectorAll("span")].find((s) => getComputedStyle(s).visibility !== "hidden") ?? label;
+  const range = document.createRange();
+  range.selectNodeContents(shown);
+  return {
+    button: button.getBoundingClientRect().width,
+    height: button.getBoundingClientRect().height,
+    siblingHeight: sibling.getBoundingClientRect().height,
+    label: label.getBoundingClientRect().width,
+    ink: range.getBoundingClientRect().width,
+    text: shown.textContent,
+    pressed: button.getAttribute("aria-pressed"),
+  };
+})()`;
 
 async function main() {
   const window = new BrowserWindow({
@@ -159,6 +178,31 @@ async function main() {
     assert.deepEqual(overlaps(short, 1000), []);
     console.log(
       "ok - a short title is whole, and leaves the bar a drag handle",
+    );
+
+    // Keep awake takes the width of its wording, the same on and off.
+    await measured(window, 1000, "t", undefined, "0");
+    const offBox = await window.webContents.executeJavaScript(MEASURE_AWAKE);
+    await measured(window, 1000, "t", undefined, "1");
+    const onBox = await window.webContents.executeJavaScript(MEASURE_AWAKE);
+    assert.equal(offBox.pressed, "false");
+    assert.equal(onBox.pressed, "true");
+    assert.equal(offBox.text, "Awake OFF");
+    assert.equal(onBox.text, "Awake ON");
+    assert.equal(
+      onBox.button,
+      offBox.button,
+      "the Keep awake button changes width between on and off",
+    );
+    assert.equal(onBox.label, offBox.label);
+    // The label is as wide as the longer wording's ink, not a fixed room.
+    assert.ok(
+      offBox.label - offBox.ink <= 1,
+      `the Keep awake label is ${offBox.label}px for ${offBox.ink}px of text`,
+    );
+    assert.equal(offBox.height, offBox.siblingHeight);
+    console.log(
+      `ok - Keep awake is ${offBox.button}px, the same on and off, as wide as its wording`,
     );
 
     const before = await measured(window, 1000, COMMAND, BEFORE);

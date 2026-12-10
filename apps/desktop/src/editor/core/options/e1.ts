@@ -16,5 +16,5 @@ export const inccommand = defineOption<string>({
   validate: (value) =>
     value === "" || value === "nosplit" || value === "split"
       ? undefined
-      : `E474: 無効な引数です: inccommand=${value}`,
+      : `E474: 引数が正しくありません: inccommand=${value}`,
 });

@@ -27,6 +27,24 @@ import { localChannels } from "../host.js";
 import { Broker } from "./broker.js";
 import { CallLog, Redactions, summarizeArguments } from "./callLog.js";
 
+/**
+ * Messages posted on a `pair` and not yet delivered, across every pair: what
+ * `delivered` waits out.
+ */
+let inFlight = 0;
+
+/**
+ * Every message posted so far delivered, and the ones those deliveries posted
+ * in turn. Waiting a fixed time instead raced the chain: each hop is a timer
+ * set when the previous one ran, so a process descheduled for longer than the
+ * wait (every core busy with the other test workers) woke with the wait's own
+ * timer due before the chain's next hop.
+ */
+async function delivered(atLeastMs = 0): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, atLeastMs));
+  while (inFlight > 0) await new Promise((resolve) => setTimeout(resolve, 1));
+}
+
 /** Two ends of an in-memory port, delivering on a later turn as a port does. */
 function pair(): [RpcChannel, RpcChannel] {
   const listeners: ((message: unknown) => void)[] = [];
@@ -35,7 +53,9 @@ function pair(): [RpcChannel, RpcChannel] {
   const end = (index: 0 | 1): RpcChannel => ({
     post: (message: RpcMessage) => {
       const copy: unknown = JSON.parse(JSON.stringify(message));
+      inFlight += 1;
       setTimeout(() => {
+        inFlight -= 1;
         if (!closed) listeners[1 - index]?.(copy);
       }, 0);
     },
@@ -404,7 +424,7 @@ describe("the broker", () => {
       role: "machine",
       subscription: "s1",
     });
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await delivered(5);
     expect(
       broker
         .subscriptionsOf("commands.register", () => true)
@@ -695,7 +715,7 @@ describe("pages (XT6)", () => {
     };
   }
 
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+  const settle = () => delivered(20);
 
   it("opens a page: the part is started and told, its trees and badge reach the surface", async () => {
     const t = pages("side");
@@ -1062,7 +1082,7 @@ describe("UI services (XT10)", () => {
       mode: "normal",
     };
     editor.notify("ui/active", { active } as never);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await delivered(20);
     await expect(call("ui.active")).resolves.toEqual({ mapped: true });
     expect(forwarded).toEqual([
       expect.objectContaining({ member: "ui.active", args: [active] }),
@@ -1200,7 +1220,7 @@ describe("agents and links (XT12)", () => {
       holder("me/sample", "sample", ["links.open", "browser.pick"]),
     );
     const { rpc } = world.host("w1", local);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await delivered(20);
     world.broker.configure({
       extensions: [
         holder("me/sample", "sample", ["links.open", "browser.pick"]),

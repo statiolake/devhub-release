@@ -8184,4 +8184,32 @@ describe("a resumed session's messages of DevHub's", () => {
 			["今日の優先度は？", "person"],
 		]);
 	});
+
+	it("say a group chat's catch-up was the group's (docs/group-chat.md)", () => {
+		const writer = new ClaudeAdapter("boot");
+		writer.received(init());
+		const [line] = perform(writer, {
+			kind: "send",
+			text: "[グループ #1–#2] 本文",
+			images: [],
+			origin: "group",
+		});
+		const uuid = (JSON.parse(line!) as { uuid: string }).uuid;
+		const file = JSON.stringify({
+			isSidechain: false,
+			sessionId: "s1",
+			type: "user",
+			uuid,
+			parentUuid: null,
+			message: { role: "user", content: "[グループ #1–#2] 本文" },
+		});
+		const resumed = new ClaudeAdapter("boot");
+		for (const history of claudeHistoryLines("s1", file))
+			resumed.received(history);
+		expect(
+			resumed.transcript.entries.flatMap((each) =>
+				each.kind === "user" ? [each.origin] : [],
+			),
+		).toEqual(["group"]);
+	});
 });

@@ -69,12 +69,12 @@ export class OptionStore {
     for (const [name, value] of Object.entries(values)) {
       const entry = this.registry.option(name);
       if (!entry) {
-        refused.push(`E518: 未知のオプションです: ${name}`);
+        refused.push(`E518: そのオプションはありません: ${name}`);
         continue;
       }
       if (typeof value !== entry.type) {
         refused.push(
-          `E474: 無効な引数です: ${name}=${String(value)} (${entry.type} のオプション)`,
+          `E474: 引数が正しくありません: ${name}=${String(value)} (${entry.type} のオプション)`,
         );
         continue;
       }

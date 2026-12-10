@@ -440,7 +440,11 @@ export function deliveryContext(
 		if (event.type === "person.answered") {
 			tasks.add(event.task.id);
 			escalations.add(event.escalationId);
-		} else if (event.type === "person.new_request") tasks.add(event.task.id);
+		} else if (
+			event.type === "person.new_request" ||
+			event.type === "person.instructed"
+		)
+			tasks.add(event.task.id);
 		else if (isScreening(event) || isQuestion(event)) tasks.add(event.task.id);
 		else if (event.type === "gate.check" || event.type === "agent.untasked") {
 			const subject = event.subject;

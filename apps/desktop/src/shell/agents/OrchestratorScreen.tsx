@@ -71,12 +71,24 @@ import { focusIsOurs, useNavStack } from "./navStack";
 import { linkMenuHandlers, urlMenu } from "../conversation/linkMenu";
 import { RichText, type ThreadPlaces } from "./orchestratorRichText";
 import { splitAttachments } from "../../model/escalationAttachments";
+import { whatStands } from "../../model/forMaster";
 import { usePopup } from "../popups";
 import { withinLightbox } from "../conversation/Lightbox";
 import { historyDirectionOfButton } from "../historyButtons";
 import { ModeControl } from "./OrchestratorDelivery";
 import { RequestButton } from "./OrchestratorRequest";
-import { AnswerComposer, PopoverFoot } from "./OrchestratorComposer";
+import {
+  AnswerComposer,
+  InstructComposer,
+  PopoverFoot,
+} from "./OrchestratorComposer";
+import {
+  BUG_RAISERS,
+  BugCause,
+  BugReports,
+  bugActions,
+} from "./OrchestratorBugReports";
+import { ReportCard, reportRef, span } from "./OrchestratorReport";
 import { GitHubPill } from "./OrchestratorGitHub";
 import { GraphSummary } from "./OrchestratorSummary";
 import { OffscreenAnswers } from "./OrchestratorOffscreen";
@@ -133,14 +145,7 @@ import {
   type BoardTab,
 } from "./orchestratorMemory";
 
-/** `45s`, `12m`, `3h`, `2d`. */
-export function span(ms: number): string {
-  const seconds = Math.max(0, Math.round(ms / 1000));
-  if (seconds < 60) return `${String(seconds)}s`;
-  if (seconds < 3600) return `${String(Math.floor(seconds / 60))}m`;
-  if (seconds < 172800) return `${String(Math.floor(seconds / 3600))}h`;
-  return `${String(Math.floor(seconds / 86400))}d`;
-}
+export { span };
 
 /** The clock the ages are drawn against, ticking every half minute. */
 function useNow(): number {
@@ -387,8 +392,9 @@ export function OrchestratorBoard({
 /**
  * The seam between the board and the orchestrator's conversation: the
  * split's divider (`SplitDivider`'s look and keys) on the board's trailing
- * edge — the one strip the conversation's native view beside it does not
- * cover. Dragged, the conversation follows the pointer (main lays it out
+ * edge, its last pixel, which the conversation's native view beside it does
+ * not cover. The pointer reaches it through main's grab layer over the line
+ * (`main/shell/seamGrab.ts`, project-items#190). Dragged, the conversation follows the pointer (main lays it out
  * from `previewLayout`); let go, the model keeps the share (state.json).
  * ←/→ step it 2%; a double click goes back to the default.
  */
@@ -931,9 +937,15 @@ export function taskWorkspaces(
   return out;
 }
 
-/** A task's open questions, oldest first. */
+/**
+ * A task's open questions, oldest first: what stands on it for the master
+ * (`whatStands`) — none while a bug report stands there.
+ */
 function openQuestions(task: TaskWire): readonly EscalationWire[] {
-  return task.escalations.filter((one) => one.state === "open");
+  return whatStands(
+    task.escalations.filter((one) => one.state === "open"),
+    task.bugReports ?? [],
+  ).escalations;
 }
 
 /**
@@ -1012,10 +1024,11 @@ function StackPage({
   }, []);
   // The page's scroll, as each entry left it.
   useEntryState(snapshot.historyEntry, under);
-  // The diagram's popover: the pane's own, not a place in Back and Forward
-  // (`placeView`, statiolake/project-items#166). Opened and closed over the
-  // diagram, and the model told so; Back closes one that is open, and
-  // never brings one back.
+  // The diagram's popover: the state of the entry on screen, not a place in
+  // Back and Forward (`placeView`, statiolake/project-items#166, #188).
+  // Opened and closed over the diagram, and the model told so, which writes
+  // it into the entry; Back closes one that is open, and Back and Forward
+  // to an entry bring back the one it was left with (followed here).
   const [pop, setPop] = useState<string | undefined>(() => {
     const said = modelView(snapshot)?.view;
     return said?.kind === "graph" ? said.popover : undefined;
@@ -1061,8 +1074,8 @@ function StackPage({
     [dispatch],
   );
   // Closed (Esc, a click outside, the node again): up to the diagram,
-  // which the model writes over the entry on screen — never a step of the
-  // history (`AppModel.leaveOrchestratorView`), so nothing comes back.
+  // which the model writes into the entry on screen — never a step of the
+  // history (`AppModel.leaveOrchestratorView`).
   const closePop = useCallback(() => {
     setTrail([]);
     setPop(undefined);
@@ -1280,7 +1293,7 @@ const PlanGraphView = memo(function PlanGraphView({
   readonly workspaces: AppSnapshot["workspaces"];
   /** The node whose popover is open over the diagram: one at a time. */
   readonly pop: string | undefined;
-  /** Open a node's popover: the pane's own, not a place (`placeView`). */
+  /** Open a node's popover: the entry's state, not a place (`placeView`). */
   readonly onPop: (ref: string, follow?: boolean) => void;
   /** The node the popover was moved from, for its Back. */
   readonly backTo: string | undefined;
@@ -1593,6 +1606,7 @@ const PlanGraphView = memo(function PlanGraphView({
                 className="orchestrator-node"
                 data-task-id={task.id}
                 data-state={node.state}
+                data-bug={task.bugReports === undefined ? undefined : true}
                 data-queued={node.queued}
                 data-stalled={node.stalled || undefined}
                 data-risk={node.risk}
@@ -1667,10 +1681,11 @@ const PlanGraphView = memo(function PlanGraphView({
                 now={now}
               />
             ) : popTask === undefined ? null : openQuestions(popTask).length >
-              0 ? (
+                0 || popTask.bugReports !== undefined ? (
               // An open question is answered here whatever the node says:
               // a member's run started by an instruction leaves a question
               // the person is typing to (the node says 処理中 meanwhile).
+              // A bug report is drawn the same way (project-items#191).
               <QuestionDetails
                 task={popTask}
                 node={popNode}
@@ -2422,7 +2437,7 @@ function PopoverHead({
   workspaces,
   onFocusWorkspace,
   shortcut,
-  question,
+  raised,
 }: {
   readonly task: TaskWire;
   readonly node: GraphNode;
@@ -2434,8 +2449,8 @@ function PopoverHead({
   readonly onFocusWorkspace: (workspaceId: string) => void;
   /** `t` selects the first (the popover's own key). */
   readonly shortcut: boolean;
-  /** The question the popover is about: its number beside the task's. */
-  readonly question?: EscalationWire;
+  /** What the popover is about, raised on it: its number (`!N`, `bug N`) beside the task's. */
+  readonly raised?: string;
 }) {
   // The pin is the mark at the head's right (as on the board's cards), not
   // a flag; the state is said once — by its Step, in the state's colour,
@@ -2447,7 +2462,7 @@ function PopoverHead({
       <h3 className="orchestrator-popover-title">
         <span className="orchestrator-card-id">
           %{task.id}
-          {question === undefined ? "" : ` (!${String(question.id)})`}
+          {raised === undefined ? "" : ` (${raised})`}
         </span>
         <span className="orchestrator-popover-heading conversation-selectable">
           {task.title}
@@ -2555,8 +2570,9 @@ function TaskFacts({
     readonly agentId?: string;
     readonly links: readonly string[];
   };
-  /** The question the popover is about: who raised it and when, as facts. */
+  /** What the popover is about: what it is, who raised it and when, as facts. */
   readonly question?: {
+    readonly label: "エスカレーション" | "不具合報告";
     readonly at: number;
     readonly raiser: string | undefined;
     readonly contact: TaskAgentWire | undefined;
@@ -2601,7 +2617,7 @@ function TaskFacts({
       <dl className="orchestrator-popover-facts">
         {question === undefined ? null : (
           <>
-            <dt>エスカレーション</dt>
+            <dt>{question.label}</dt>
             <dd>{span(now - question.at)} 前</dd>
             <dt>起票者</dt>
             <dd>
@@ -2779,7 +2795,7 @@ export function PassedByScreening({ task }: { readonly task: TaskWire }) {
 function CauseLine({ escalation }: { readonly escalation: EscalationWire }) {
   if (escalation.origin === "devhub") {
     // The ledger's `<kind> <marks>` says what it is, its kind first; the
-    // board's kind beside it would say `devhub_bug` twice.
+    // board's kind beside it would say it twice.
     const kind = escalation.subject ?? escalation.kind;
     return (
       <p
@@ -2942,28 +2958,96 @@ function QuestionDetails({
   readonly onFocusWorkspace: (workspaceId: string) => void;
 }) {
   const links = useTaskLinks(task);
-  const question = openQuestions(task)[0];
+  // What stands on it for the master (`whatStands`): its first open bug
+  // report, else its first open escalation — never both. Either is drawn
+  // the same way, in this one popover (statiolake/project-items#191).
+  const bug = task.bugReports?.[0];
+  const question = bug === undefined ? openQuestions(task)[0] : undefined;
   const workspaces = useTaskWorkspaces(task, question?.agentId);
   const offers = useTaskOffers(task);
   const reportFailure = useAgentsPart("reportFailure");
-  if (question === undefined) return null;
-  const contact = task.agents.find((one) => one.agentId === question.agentId);
-  const recommendation = question.recommendation;
+  if (question === undefined && bug === undefined) return null;
+  const contact =
+    question === undefined
+      ? undefined
+      : task.agents.find((one) => one.agentId === question.agentId);
+  const recommendation = question?.recommendation;
   // Its links but its task's Issue and pull requests, whatever URL names
   // them: those are the task's rows, above, once.
   const { keys } = taskItems(task);
-  const chips = linksBesides(question.links, keys);
+  const chips =
+    question === undefined ? [] : linksBesides(question.links, keys);
   // Who raised it, by its origin, never guessed: DevHub by a rule, the
   // orchestrator (the leader), else the member — its pill when it is one of
-  // the task's agents.
+  // the task's agents; a bug report's by its own origin.
   const raiser =
-    question.origin === "devhub"
-      ? "DevHub"
-      : question.origin === "leader"
-        ? "Orchestrator"
-        : contact === undefined
-          ? "メンバー"
-          : undefined;
+    bug !== undefined
+      ? BUG_RAISERS[bug.origin]
+      : question!.origin === "devhub"
+        ? "DevHub"
+        : question!.origin === "leader"
+          ? "Orchestrator"
+          : contact === undefined
+            ? "メンバー"
+            : undefined;
+  const card =
+    bug !== undefined ? (
+      <ReportCard
+        kind="bug"
+        id={bug.id}
+        title={bug.title}
+        place="popover"
+        at={bug.at}
+        now={now}
+        blocking={bug.blocking}
+        cause={<BugCause report={bug} />}
+        body={
+          <QuestionBody
+            markdown={bug.markdown}
+            places={places}
+            linkTarget={links(undefined)}
+          />
+        }
+      >
+        <TaskEntries task={task} offers={offers} />
+      </ReportCard>
+    ) : (
+      <ReportCard
+        kind="escalation"
+        id={question!.id}
+        title={question!.title}
+        place="popover"
+        at={question!.question.at}
+        now={now}
+        cause={<CauseLine escalation={question!} />}
+        {...(recommendation === undefined
+          ? {}
+          : { recommendation: recommendation.text })}
+        body={
+          <QuestionBody
+            markdown={question!.question.markdown}
+            places={places}
+            linkTarget={links(question!.agentId)}
+          />
+        }
+        refs={
+          chips.length === 0 ? undefined : (
+            <div className="orchestrator-reading-refs">
+              {chips.map((link) => (
+                <LinkChip
+                  key={link}
+                  link={link}
+                  label={question!.linkLabels?.[link]}
+                  target={links(contact?.agentId)}
+                />
+              ))}
+            </div>
+          )
+        }
+      >
+        <TaskEntries task={task} offers={offers} />
+      </ReportCard>
+    );
   return (
     <div
       className="orchestrator-popover-body orchestrator-popover-question"
@@ -2978,77 +3062,45 @@ function QuestionDetails({
           workspaces={workspaces}
           onFocusWorkspace={onFocusWorkspace}
           shortcut={false}
-          question={question}
+          raised={
+            bug !== undefined
+              ? reportRef("bug", bug.id)
+              : reportRef("escalation", question!.id)
+          }
         />
       </header>
       <TaskFacts
         task={task}
         now={now}
         onFocusAgent={onFocusAgent}
-        {...(question.agentId === undefined
+        {...(question?.agentId === undefined
           ? {}
           : { contact: question.agentId })}
         shown={{
           ...(contact === undefined ? {} : { agentId: contact.agentId }),
-          links: question.links,
+          links: question?.links ?? [],
         }}
-        question={{ at: question.question.at, raiser, contact }}
+        question={{
+          label: bug === undefined ? "エスカレーション" : "不具合報告",
+          at: bug === undefined ? question!.question.at : bug.at,
+          raiser,
+          contact,
+        }}
       />
-      <section
-        className="orchestrator-popover-escalation"
-        aria-label={`!${String(question.id)} ${question.title}`}
-      >
-        <div className="orchestrator-popover-ask">
-          <h4 className="orchestrator-popover-title">
-            <span className="orchestrator-popover-heading conversation-selectable">
-              {question.title}
-            </span>
-          </h4>
-          <CauseLine escalation={question} />
-        </div>
-        <div
-          className="orchestrator-popover-text conversation-selectable conversation-typeset"
-          // The keys go here first: reading it, they scroll the popover.
-          tabIndex={0}
-          aria-label={`!${String(question.id)} の本文`}
-        >
-          {recommendation === undefined ? null : (
-            <p className="orchestrator-popover-recommend">
-              {/* No reversible mark: an escalation has no such flag, its
-                  kind says what the answer does (docs/orchestrator.md,
-                  "The kinds"). */}
-              推奨: {recommendation.text}
-            </p>
-          )}
-          <div className="orchestrator-entry-body">
-            <QuestionBody
-              markdown={question.question.markdown}
-              places={places}
-              linkTarget={links(question.agentId)}
-            />
-          </div>
-          {chips.length === 0 ? null : (
-            <div className="orchestrator-reading-refs">
-              {chips.map((link) => (
-                <LinkChip
-                  key={link}
-                  link={link}
-                  label={question.linkLabels?.[link]}
-                  target={links(contact?.agentId)}
-                />
-              ))}
-            </div>
-          )}
-        </div>
-        <TaskEntries task={task} offers={offers} />
-      </section>
-      {/* Held at the popover's foot while the question scrolls above it:
-          the options, the words and the pictures together, so it reads
-          while one types; and the instruction, a mode of the same field. */}
+      {card}
+      {/* Held at the popover's foot while what was raised scrolls above
+          it: its quick replies — an escalation's options, a bug report's
+          special actions — the words and the pictures together, so it
+          reads while one types. */}
       <PopoverFoot
-        key={question.id}
+        key={
+          bug === undefined
+            ? `!${String(question!.id)}`
+            : `bug ${String(bug.id)}`
+        }
         task={task}
         question={question}
+        {...(bug === undefined ? {} : { actions: bugActions(bug) })}
         onAnswered={onAnswered}
       />
     </div>
@@ -3364,42 +3416,60 @@ const TaskView = memo(function TaskView({
             </div>
           </article>
         )}
-        {questions.map((one) => (
-          <article
-            key={one.id}
-            className="orchestrator-entry orchestrator-question"
-            data-role="orchestrator"
-            data-escalation-id={one.id}
-          >
-            <div className="orchestrator-entry-byline">
-              <span className="orchestrator-card-id">!{one.id}</span>{" "}
-              {one.title}
-              <span className="orchestrator-entry-time">
-                {span(now - one.question.at)} 前
-              </span>
-            </div>
-            {one.links.length === 0 ? null : (
-              <div className="orchestrator-reading-refs">
-                {one.links.map((link) => (
-                  <LinkChip
-                    key={link}
-                    link={link}
-                    label={one.linkLabels?.[link]}
-                    target={links(one.agentId)}
-                  />
-                ))}
-              </div>
+        {task.bugReports === undefined ? null : (
+          <BugReports
+            reports={task.bugReports}
+            now={now}
+            place="page"
+            body={(markdown) => (
+              <QuestionBody
+                markdown={markdown}
+                places={places}
+                linkTarget={links(undefined)}
+              />
             )}
-            <CauseLine escalation={one} />
-            <div className="orchestrator-entry-body">
+          >
+            {/* Under each, as an escalation's answer is under it: its
+                special actions as quick replies, over the task's bar. */}
+            {(report) => (
+              <InstructComposer task={task} actions={bugActions(report)} />
+            )}
+          </BugReports>
+        )}
+        {questions.map((one) => (
+          <ReportCard
+            key={one.id}
+            kind="escalation"
+            id={one.id}
+            title={one.title}
+            place="page"
+            at={one.question.at}
+            now={now}
+            refs={
+              one.links.length === 0 ? undefined : (
+                <div className="orchestrator-reading-refs">
+                  {one.links.map((link) => (
+                    <LinkChip
+                      key={link}
+                      link={link}
+                      label={one.linkLabels?.[link]}
+                      target={links(one.agentId)}
+                    />
+                  ))}
+                </div>
+              )
+            }
+            cause={<CauseLine escalation={one} />}
+            body={
               <QuestionBody
                 markdown={one.question.markdown}
                 places={places}
                 linkTarget={links(one.agentId)}
               />
-            </div>
+            }
+          >
             <AnswerComposer escalation={one} onAnswered={onAnswered} />
-          </article>
+          </ReportCard>
         ))}
         {task.done === undefined ? null : (
           <div className="orchestrator-closed-note">
@@ -3407,7 +3477,9 @@ const TaskView = memo(function TaskView({
             {task.done.note === undefined ? "" : ` — ${task.done.note}`}
           </div>
         )}
-        {questions.length === 0 && task.state !== "done" ? (
+        {questions.length === 0 &&
+        task.bugReports === undefined &&
+        task.state !== "done" ? (
           <div className="orchestrator-closed-note">
             {task.state === "waiting"
               ? "先行するタスクやゲートを待っています。それらが完了すると実行できます。"

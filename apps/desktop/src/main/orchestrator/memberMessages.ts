@@ -117,91 +117,53 @@ export function returnedWords(id: number, title: string, why: string): string {
 }
 
 /**
- * The loop's nag (`docs/orchestrator.md`, "Nagging"): the task's member,
- * once per condition, told the ways out — continue, raise an escalation,
- * or report DevHub — with its workflow state's instruction, when it has one.
+ * The fact of `no_progress` (docs/orchestrator.md, "Who is told first"):
+ * nothing about task `task` moved since its member's last turn, with its
+ * workflow state's instruction when it has one. What to do about it is the
+ * member's skill's (the standing rule), never this text's.
  */
-export function nagMessage(
-	task: {
-		readonly id: number;
-		readonly title: string;
-		readonly issue?: string;
-		readonly pulls?: readonly string[];
-	},
+export function noProgressFact(
+	task: { readonly id: number; readonly title: string },
 	workflow?: {
 		readonly name: string;
 		readonly instruction?: string | undefined;
 	},
 ): string {
-	// A task with its Issue and no pull request: DevHub attaches the ones
-	// GitHub relates to the Issue, so a member that made one is asked to
-	// relate it.
-	const linkPR =
-		task.issue !== undefined && (task.pulls ?? []).length === 0
-			? `\nPR を作成済みなら、PR の本文に Issue を閉じる参照 (Fixes ${task.issue}) を書くか Development で Issue に紐づけてください (DevHub が PR をタスクに付けます)。`
-			: "";
-	return spoken(
-		SYSTEM_NOTICE,
-		injected("nag", {
-			TASK: String(task.id),
-			TITLE: task.title,
-			WORKFLOW:
-				workflow === undefined
-					? ""
-					: `現在の工程は「${workflow.name}」です。${workflow.instruction ?? ""}\n`,
-		}) + linkPR,
-	);
+	return injected("no_progress", {
+		TASK: String(task.id),
+		TITLE: task.title,
+		WORKFLOW:
+			workflow === undefined
+				? ""
+				: ` (工程「${workflow.name}」${workflow.instruction === undefined || workflow.instruction === "" ? "" : `: ${workflow.instruction}`})`,
+	});
 }
 
-/** The task's rows of the ledger to its member, in one message (`deliver`). */
-export function eventsMessage(
+/**
+ * The one event DevHub tells task `task`'s member (docs/orchestrator.md,
+ * "One event at a time"): its fact, as read (`fact`), alone in its
+ * message; a gated task's `gated` (what it waits for) said first.
+ */
+export function eventMessage(
 	task: { readonly id: number; readonly title: string },
-	events: readonly { readonly text: string }[],
-	/**
-	 * The task is gated (`docs/orchestrator.md`, "The loop"): what it waits
-	 * for, said first — not its turn yet, and no escalation needed to wait.
-	 */
+	fact: string,
 	gated?: string,
 ): string {
 	return spoken(
 		SYSTEM_NOTICE,
-		(gated === undefined
-			? ""
-			: `${injected("not_your_turn", { TASK: String(task.id), WHY: gated })}\n`) +
-			injected("task_events", {
+		[
+			...(gated === undefined
+				? []
+				: [injected("not_your_turn", { TASK: String(task.id), WHY: gated })]),
+			injected("task_event", {
 				TASK: String(task.id),
 				TITLE: task.title,
-				EVENTS: events.map((one) => one.text).join("\n"),
+				EVENT: fact,
 			}),
+		].join("\n"),
 	);
 }
 
-export function workflowCorrectionMessage(id: number, outcome: string): string {
-	return spoken(
-		SYSTEM_NOTICE,
-		injected("workflow_correction", { TASK: String(id), OUTCOME: outcome }),
-	);
-}
-/**
- * To a member: a move of its task's Issue that a guard of the workflow
- * forbids, and what DevHub did (docs/orchestrator.md, "Guarded moves").
- */
-export function workflowGuardMessage(
-	id: number,
-	what: string,
-	outcome: string,
-	step: string,
-): string {
-	return spoken(
-		SYSTEM_NOTICE,
-		injected("workflow_guard", {
-			TASK: String(id),
-			WHAT: what,
-			OUTCOME: outcome,
-			STEP: step,
-		}),
-	);
-}
 /**
  * To a member stopped at its CLI's usage limit, once the limit has reset
  * (docs/orchestrator.md, "Usage limits"): go on where it stopped.

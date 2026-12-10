@@ -39,7 +39,6 @@ function everythingSaysOk(): ControlHandlers {
 		toolchain: () => Promise.resolve(0),
 		clipboardWrite: () => Promise.resolve(),
 		clipboardRead: () => Promise.resolve("from the Mac"),
-		personStarted: () => undefined,
 	};
 }
 
@@ -114,7 +113,6 @@ describe("the DevHub control socket", () => {
 		socketPath = join(scratch, "c.sock");
 		calls = [];
 		server = await startControlServer(socketPath, {
-			personStarted: () => undefined,
 			activate: () => {
 				calls.push("activate");
 				return Promise.resolve("DevHub is in front.");
@@ -652,47 +650,6 @@ describe("the DevHub control socket", () => {
 		await expect(
 			startControlServer(socketPath, everythingSaysOk()),
 		).rejects.toThrow(/already listening/);
-	});
-});
-
-describe("a command the person typed", () => {
-	// Their next operation, exactly as a click in the window is: the notice a
-	// person closed stays closed until they do something else, and typing
-	// `devhub …` is doing something else. What DevHub's own machinery asks —
-	// a ping, a `--wait` ending, a workbench resolving its host or its
-	// terminal — is nobody's next operation.
-	it.each([
-		["activate", { kind: "activate" }],
-		["open", { kind: "open", path: "/src/api", cwd: "/src" }],
-		[
-			"add-agent",
-			{ kind: "add-agent", profileId: "claude", args: [], cwd: "/src" },
-		],
-		["version", { kind: "version" }],
-		["metrics", { kind: "metrics" }],
-	])("starts an operation: %s", async (_kind, request) => {
-		const personStarted = vi.fn();
-		await answerControlRequest(JSON.stringify(request), {
-			...everythingSaysOk(),
-			personStarted,
-		});
-		expect(personStarted).toHaveBeenCalledTimes(1);
-	});
-
-	it.each([
-		["ping", { kind: "ping" }],
-		["wait-ended", { kind: "wait-ended", waitMarkerPath: "/src/.wait" }],
-		[
-			"resolve-remote",
-			{ kind: "resolve-remote", machine: "ssh:build-box", attempt: 1 },
-		],
-	])("is not what DevHub's own machinery asks: %s", async (_kind, request) => {
-		const personStarted = vi.fn();
-		await answerControlRequest(JSON.stringify(request), {
-			...everythingSaysOk(),
-			personStarted,
-		});
-		expect(personStarted).not.toHaveBeenCalled();
 	});
 });
 

@@ -104,7 +104,7 @@ function combine(
 
 function number(text: string, arg: string): number {
   if (!/^[+-]?\d+$/u.test(text))
-    throw new Failure(`E521: = の後には数字が必要です: ${arg}`);
+    throw new Failure(`E521: = の後には数を指定してください: ${arg}`);
   return Number(text);
 }
 
@@ -116,7 +116,7 @@ function one(
   listed: TableRow[],
 ): boolean {
   const parsed = SYNTAX.exec(arg)?.groups;
-  if (!parsed) throw new Failure(`E518: 未知のオプションです: ${arg}`);
+  if (!parsed) throw new Failure(`E518: そのオプションはありません: ${arg}`);
   const { name, op = "", value: text } = parsed;
   if (name === "all" && (op === "" || op.startsWith("&")) && text === "") {
     if (op === "") {
@@ -135,8 +135,8 @@ function one(
     info = ctx.options.find(name.slice(3));
     prefix = "inv";
   }
-  if (!info) throw new Failure(`E518: 未知のオプションです: ${name}`);
-  const invalid = new Failure(`E474: 無効な引数です: ${arg}`);
+  if (!info) throw new Failure(`E518: そのオプションはありません: ${name}`);
+  const invalid = new Failure(`E474: 引数が正しくありません: ${arg}`);
   const now = ctx.options.get(info.name);
   if (prefix !== "") {
     if (info.type !== "boolean" || op !== "" || text !== "") throw invalid;

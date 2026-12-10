@@ -65,6 +65,8 @@ const api: AgentsBridge = {
 			choice,
 			pictures,
 		) as Promise<void>,
+	handleBugReport: (id: number, how: "retry" | "close" | "mute" | "separate") =>
+		ipcRenderer.invoke(CHANNELS.handleBugReport, id, how) as Promise<void>,
 	setEscalationDrafts: (ids: readonly number[]) =>
 		ipcRenderer.invoke(CHANNELS.setEscalationDrafts, ids) as Promise<void>,
 	setAgentDirect: (agentId: string, on: boolean) =>
@@ -143,6 +145,13 @@ const api: AgentsBridge = {
 		) as Promise<void>,
 	copyText: (text) =>
 		ipcRenderer.invoke(CHANNELS.copyText, text) as Promise<void>,
+	openFileInBrowser: (path, where, target) =>
+		ipcRenderer.invoke(
+			CHANNELS.openFileInBrowser,
+			path,
+			where,
+			target,
+		) as Promise<void>,
 	resolveEscalationPaths: (cwd, paths) =>
 		ipcRenderer.invoke(CHANNELS.resolveEscalationPaths, cwd, paths) as Promise<
 			readonly (string | null)[]

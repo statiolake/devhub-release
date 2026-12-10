@@ -96,7 +96,8 @@ describe("the charter, by role", () => {
 		// The fork inherits the charter: its note repeats none of it.
 		const message = forkMessage({ texts: ["x"], events: [] }, "o", []);
 		expect(message).not.toContain("decisions search");
-		expect(message).toContain("憲章 4");
+		expect(message).not.toContain("憲章");
+		expect(message).toContain("(fork。メインリーダーは o)");
 	});
 
 	it("tells the fork role about forking", () => {
@@ -133,9 +134,10 @@ describe("the charter, by role", () => {
 				"**メンバーのエスカレーションはあなたの番 (審査) に届く**",
 				"あなたが答えるのは審査の escalation screen N answer だけ",
 				"他人への連絡や本番反映",
-				"**番を終えても条件が続いていれば、もう一度だけ届き",
-				"特別なボタン「リトライ」",
-				"**DevHub の通知 ([通知] %T …)**: ルールが見つけた、あなたが動くべきこと。エスカレーションではない",
+				"**通知はひとつの梯子を上る**",
+				"同じ段に 2 度は届かない",
+				"「再試行」(通知から上がったもの: 事実を読み直し、まだ成り立てば最初の受け手から)",
+				"**システム通知は DevHub が見ている事実を述べる**",
 				"**そして 1 時間たったとき**",
 				"decisions search <語> (マスターの答え・訂正・指示",
 				"ほかの開いている件にも同じ番で当てはめる",
@@ -181,10 +183,12 @@ describe("the charter, by role", () => {
 			"**リーダーが DevHub の動作でつまずいたり、DevHub の操作を一度でも誤ったりしたら",
 		);
 		expect(text).toContain(
-			"回避して終わりにせず、その番で「DevHub への要望: …」として新しいタスクに上げる**",
+			"回避して終わりにせず、その番で「DevHub への要望: …」として上げる**",
 		);
-		// Today's mechanism: a devhub_bug with no --task gets its tracking task.
-		expect(text).toContain("(--task を省いた devhub_bug。");
+		// A bug report, separate by default: a task of its own naming T.
+		expect(text).toContain(
+			'devhub --tell bug "DevHub への要望: <どこでどうつまずいたか>" --task T --body -',
+		);
 		expect(text).toContain("上げなければ次の fork も同じところでつまずく");
 	});
 
@@ -197,7 +201,9 @@ describe("the charter, by role", () => {
 			"(1) 取り消せない外への副作用 (本番への terraform apply",
 		);
 		expect(text).toContain("(2) マスターの手が要る認証情報");
-		expect(text).toContain("(3) DevHub 自身の不具合 (devhub_bug)");
+		expect(text).toContain(
+			"(3) DevHub 自身の不具合 (エスカレーションではなく、メンバーに devhub --tell bug で報告させる)",
+		);
 		expect(text).toContain(
 			"それ以外はマスターに上げずあなたが判断して answer する",
 		);
@@ -216,7 +222,7 @@ describe("the charter, by role", () => {
 			for (const rule of [
 				NO_BACKGROUND_WAIT,
 				"実作業は担当の メンバー に任せるのが既定",
-				"escalation new --kind devhub_bug",
+				'devhub --tell bug "<題>" --body -',
 				"decisions search",
 				"1 タスク 1 エスカレーション",
 				"回答なしに決して先へ進めない",
@@ -233,9 +239,9 @@ describe("the charter, by role", () => {
 			const text = charterFor(role);
 			for (const rule of [
 				"取り消せない・壊す・外に届く判断",
-				"DevHub が上げるエスカレーション (マスターのボード)",
+				"DevHub が上げるもの (マスターのボード)",
 				"DevHub が start_member の通知で担当を頼む",
-				"stalled (一度促したのに担当が何も変えず止まった)",
+				"担当に止まっていることを届ける (no_progress)",
 			])
 				expect({ role, rule, found: text.includes(rule) }).toEqual({
 					role,
@@ -328,8 +334,8 @@ describe("the charter, by role", () => {
 		});
 		expect(gate).toContain("task gate pass");
 		expect(gate).toContain("task gate wait");
-		// The note points at the charter, repeating nothing of it.
-		expect(message).toContain("ゲートの確認係");
+		// The note asks only whether each is met, repeating nothing of the charter.
+		expect(message).toContain("満たされたかだけ答えてください");
 		expect(message).not.toContain("task gate pass");
 		for (const text of [gate, message]) {
 			expect(text).not.toContain("まだ待つのが正しいか");
@@ -342,9 +348,10 @@ describe("the charter, by role", () => {
 		expect(charterFor("fork")).toContain(
 			"**開いているゲートは、満たされたかではなく、まだ適切かを問う**",
 		);
-		expect(
-			reviewGatesWords([{ id: 5, age: "2日", words: "Bob の承認" }]),
-		).toContain("まだ待つのが正しいかを問う");
+		// The line has the facts; the question is the charter's alone.
+		expect(reviewGatesWords([{ id: 5, age: "2日", words: "Bob の承認" }])).toBe(
+			" / ゲート: gate=5 (2日前から; Bob の承認)",
+		);
 	});
 });
 

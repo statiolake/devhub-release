@@ -19,7 +19,9 @@
  *   the selection.
  * - A maintenance turn (`isMaintenanceTurn`: a `/compact`, DevHub's keep-warm
  *   one or the person's) is not work: the Agent is read at the status it had
- *   before it (`workStatus`), so it neither arms nor ends anything.
+ *   before it (`workStatus`), so it neither arms nor ends anything. So is
+ *   a group turn (`isGroupTurn`): it is read in the group's tab
+ *   (`docs/group-chat.md`).
  * - Not for the orchestrator's own (`orchestratorOwns`: the orchestrator,
  *   its forks and leader turns, the agents it manages): their turns end all
  *   the time and are its to watch. What reaches the person from them is an
@@ -109,7 +111,10 @@ export class AgentNotifier {
 					};
 					this.agents.set(agent.id, tracked);
 				}
-				const status = workStatus(agent, tracked.status);
+				const status =
+					agent.groupTurn === true
+						? (tracked.status ?? "idle")
+						: workStatus(agent, tracked.status);
 				tracked.status = status;
 				this.step(tracked, agent.id, status);
 			}

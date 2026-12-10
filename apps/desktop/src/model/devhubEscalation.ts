@@ -6,43 +6,13 @@ import type {
 } from "./conversation.js";
 
 /**
- * The one shape of every escalation DevHub raises of its own kinds
- * (`Escalation.kind`: a DevHub bug, `stalled`, the end of direct talk, a
- * deadline, cards GitHub could not be read for, no profile to run on): what
- * went wrong,
- * the transcript just before it (an excerpt, once read), and what 「リトライ」
- * — the default option — runs again. One builder, so they all read alike.
+ * The transcript excerpts DevHub adds to what it raises (an escalation of
+ * a member's live request, a bug report): the tail of the conversation
+ * just before the problem, read once.
  */
-
-/** The default option of a rule's escalation: run again what failed. */
-export const RETRY_OPTION = "リトライ";
-
-/**
- * The default option of a 「DevHub への要望:」: the person upgraded DevHub,
- * and whoever raised it re-reads its documents and skills.
- */
-export const REQUEST_UPDATED = "DevHub を更新したので読み直してほしい";
 
 /** The most of a transcript an escalation carries: its tail. */
 export const TRANSCRIPT_EXCERPT_CHARS = 3000;
-
-export interface RuleBrief {
-  /** What went wrong, line by line: the problem and its evidence. */
-  readonly problem: readonly string[];
-  /** What 「リトライ」 runs again; absent: the escalation offers other options. */
-  readonly retry?: string;
-}
-
-/** The markdown of a rule's escalation (`RuleBrief`), before any transcript. */
-export function ruleEscalationMarkdown(brief: RuleBrief): string {
-  return [
-    "## 問題",
-    ...brief.problem,
-    ...(brief.retry === undefined
-      ? []
-      : ["", `## ${RETRY_OPTION} (推奨)`, brief.retry]),
-  ].join("\n");
-}
 
 /** The most of one message an excerpt keeps (its start). */
 export const EXCERPT_LINE_CHARS = 2_000;

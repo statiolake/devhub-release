@@ -365,6 +365,7 @@ export function toWireConfig(file: Config): SettingsConfigWire {
 			autoCompactLeadSeconds: config.agents.auto_compact_lead_seconds,
 			autoCompactMinTokens: config.agents.auto_compact_min_tokens,
 			sleepIdleAfterSeconds: config.agents.sleep_idle_after_seconds,
+			groupBudget: config.agents.group_budget,
 			claude: { ...config.agents.claude },
 			codex: { ...config.agents.codex },
 		},
@@ -389,6 +390,7 @@ export function toWireConfig(file: Config): SettingsConfigWire {
 			hidden: profile.hidden === true,
 			description: profile.description ?? "",
 			advisor: profile.advisor ?? "",
+			bare: profile.bare === true,
 		})),
 	};
 }
@@ -552,6 +554,7 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 			auto_compact_lead_seconds: wire.agents.autoCompactLeadSeconds,
 			auto_compact_min_tokens: wire.agents.autoCompactMinTokens,
 			sleep_idle_after_seconds: wire.agents.sleepIdleAfterSeconds,
+			group_budget: wire.agents.groupBudget,
 			claude: { ...wire.agents.claude },
 			codex: { ...wire.agents.codex },
 		},
@@ -587,6 +590,7 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 			...(profile.advisor.trim() === ""
 				? {}
 				: { advisor: profile.advisor.trim() }),
+			...(profile.bare ? { bare: true } : {}),
 		})),
 	};
 }

@@ -61,7 +61,9 @@ The Go command does what the client half did, and nothing the app does:
 beside the service that executes the verbs. One parser, in one language,
 next to the code it feeds; the Go command carries no copy of a 1100-line
 vocabulary that changes with every new verb, and `tellCommandFrom` — a
-second validation of a parse the app now does itself — is deleted.
+second validation of a parse the app now does itself — is deleted. The
+verbs themselves are documented where their feature is: `group ask` and
+`group show`, for instance, in `docs/group-chat.md`.
 
 Not in scope: `devhub-terminal`, the asking program of the terminal
 launcher. It answered VS Code's integrated terminal
@@ -110,13 +112,23 @@ failed mid-request: the app may have acted on what it read.
 reading it whenever a `-` appears means the command never blocks on a pipe
 nobody writes to when `-` was a value and not the text.
 
-Which `-` is text is the app's to say (`readsStdin` in `tell/request.ts`):
-`agent send` and `orchestrator emit` take their text there; `agent new`,
-`issue assign`, `agent resume` and `orchestrator start` their `--prompt`;
-`escalation new` its `--body`. So
-`devhub --tell escalation new … --body - < brief.md` and
-`devhub --tell agent resume %12 --prompt - <<<'…'` need nothing
-new in the Go command: a verb that reads stdin is a line in the app's parser.
+Which `-` is text is the app's to say, in one table: `STDIN_TEXT_FIELDS` in
+`tell/request.ts`, a record over every verb naming the fields where a `-`
+stands for what is piped in (`readsStdin` and `withStdinText` both read it,
+and a verb added without an entry does not compile). Today: `agent send`,
+`notify` and `orchestrator emit` their text, `agent answer` and
+`escalation screen` their `--text`; `agent new`, `issue assign`,
+`agent resume` and `orchestrator start` their `--prompt`; `escalation new`,
+`escalation edit`, `escalation reraise`, `task done` and `bug` their
+`--body`; `bug separate` and `escalation screen` their `--reason`;
+`agent forward`, `escalation withdraw` and `task gate new|pass|wait|edit`
+their `--note`. `browser` and `secrets set` read stdin on their own terms.
+So `devhub --tell bug "…" --body - < report.md` and
+`devhub --tell agent resume %12 --prompt - <<<'…'` need nothing new in the
+Go command: a verb that reads stdin is a line in that table. Two `-` in one
+command are refused (there is one stdin), and so is a pipe with nothing in
+it (empty or only whitespace): a loud usage error, exit 2, never an empty
+report. A terminal on stdin is refused by the command before it reads.
 
 **Compatibility.** The command and the app are one build: the launcher on
 this Mac execs the binary inside the app it was installed from, and a host

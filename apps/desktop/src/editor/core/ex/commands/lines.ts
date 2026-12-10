@@ -61,7 +61,7 @@ function writableRegister(
   const name = command.register;
   if (name === undefined) return { name };
   if (!ctx.registers.isValid(name) || /^[.:/%]$/u.test(name)) {
-    ctx.error(`E354: 無効なレジスタ名: '${name}'`);
+    ctx.error(`E354: レジスタ名が正しくありません: '${name}'`);
     return undefined;
   }
   return { name };
@@ -207,7 +207,7 @@ function destinations(
   );
   const range = parsed.range;
   if (parsed.error !== undefined || !range || range.addresses.length !== 1) {
-    ctx.error("E14: 無効なアドレスです");
+    ctx.error("E14: 行の指定が正しくありません");
     return undefined;
   }
   const resolved = resolveCommand(ctx, { ...parsed, entry });
@@ -221,7 +221,7 @@ function destinations(
 function copyOrMove(ctx: ExContext, command: ExCommand, move: boolean): void {
   const address = command.args.trim();
   if (address === "") {
-    ctx.error("E14: 無効なアドレスです");
+    ctx.error("E14: 行の指定が正しくありません");
     return;
   }
   const spans = exSpans(ctx, command, ".");
@@ -232,7 +232,7 @@ function copyOrMove(ctx: ExContext, command: ExCommand, move: boolean): void {
   else if (dests.length === 1) to = spans.map(() => dests[0]);
   else if (spans.length === 1 && !move) to = spans.flatMap(() => dests);
   else {
-    ctx.error("E14: 無効なアドレスです");
+    ctx.error("E14: 行の指定が正しくありません");
     return;
   }
   const pairs: { span: Span; dest: number }[] =
@@ -243,7 +243,7 @@ function copyOrMove(ctx: ExContext, command: ExCommand, move: boolean): void {
   if (move) {
     for (const { dest } of pairs) {
       if (groups.some((g) => dest >= g.start && dest < g.end)) {
-        ctx.error("E134: 行をそれ自身には移動できません");
+        ctx.error("E134: 行を移動する範囲の中には移動できません");
         return;
       }
     }
@@ -456,7 +456,7 @@ function shift(ctx: ExContext, command: ExCommand, sign: 1 | -1): void {
   const match = /^([<>]*)\s*(\d+)?\s*$/u.exec(command.args);
   const mark = sign > 0 ? ">" : "<";
   if (!match || match[1].replaceAll(mark, "") !== "") {
-    ctx.error(`E488: 余分な文字が後ろにあります: ${command.args.trim()}`);
+    ctx.error(`E488: 余分な文字があります: ${command.args.trim()}`);
     return;
   }
   const times = 1 + match[1].length;
@@ -464,7 +464,7 @@ function shift(ctx: ExContext, command: ExCommand, sign: 1 | -1): void {
   if (match[2] !== undefined) {
     const n = Number(match[2]);
     if (n === 0) {
-      ctx.error("E939: 正のカウントが必要です");
+      ctx.error("E939: 回数には正の数を指定してください");
       return;
     }
     const total = ctx.buffer.getLineCount();
@@ -531,7 +531,7 @@ export const put = defineEx({
   run(ctx, command) {
     const name = command.register;
     if (name !== undefined && !ctx.registers.isValid(name)) {
-      ctx.error(`E354: 無効なレジスタ名: '${name}'`);
+      ctx.error(`E354: レジスタ名が正しくありません: '${name}'`);
       return;
     }
     const value = ctx.registers.get(name);
@@ -680,7 +680,7 @@ function parseSortArgs(args: string): SortOptions | string {
     else if (c === "r") useMatch = true;
     else if (c === "n" || c === "f" || c === "x" || c === "o" || c === "b") {
       if (number !== undefined && number !== c) {
-        return "E474: 無効な引数です";
+        return "E474: 引数が正しくありません";
       }
       number = c;
     } else if (!/[A-Za-z0-9"|]/u.test(c)) {
@@ -697,10 +697,10 @@ function parseSortArgs(args: string): SortOptions | string {
         text += args[end];
         end++;
       }
-      if (end >= args.length) return "E474: 無効な引数です";
+      if (end >= args.length) return "E474: 引数が正しくありません";
       pattern = text;
       i = end;
-    } else return `E474: 無効な引数です: ${args.slice(i)}`;
+    } else return `E474: 引数が正しくありません: ${args.slice(i)}`;
   }
   return { ignoreCase, unique, number, useMatch, pattern };
 }
@@ -733,14 +733,16 @@ export const sort = defineEx({
       if (pattern === "") {
         const previous = ctx.get(lastSearch)?.pattern;
         if (previous === undefined) {
-          ctx.error("E35: 以前に正規表現がありません");
+          ctx.error("E35: 以前の検索パターンがありません");
           return;
         }
         pattern = previous;
       }
       const invalid = regexError(pattern);
       if (invalid !== undefined) {
-        ctx.error(`E383: 無効な検索文字列です: ${pattern} (${invalid})`);
+        ctx.error(
+          `E383: 検索パターンが正しくありません: ${pattern} (${invalid})`,
+        );
         return;
       }
       const matchCase = patternMatchCase(
@@ -865,7 +867,7 @@ export const retab = defineEx({
     let next = size;
     if (arg !== "") {
       if (!/^\d+$/u.test(arg)) {
-        ctx.error(`E474: 無効な引数です: ${arg}`);
+        ctx.error(`E474: 引数が正しくありません: ${arg}`);
         return;
       }
       next = Number(arg);
@@ -942,7 +944,7 @@ function align(
 ): void {
   const arg = command.args.trim();
   if (arg !== "" && !/^\d+$/u.test(arg)) {
-    ctx.error(`E474: 無効な引数です: ${arg}`);
+    ctx.error(`E474: 引数が正しくありません: ${arg}`);
     return;
   }
   const number = arg === "" ? undefined : Number(arg);

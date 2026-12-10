@@ -538,6 +538,7 @@ export function applyControl(
       return changes;
     }
     case "notice":
+    case "failure":
     case "cursor-link":
     case "clipboard":
     case "ended":

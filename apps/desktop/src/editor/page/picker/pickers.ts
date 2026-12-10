@@ -218,17 +218,15 @@ export class Pickers {
     const here = currentBuffer(this.controller.session);
     if (here.on === "toolchain") {
       // The picker's rows open machine paths.
-      this.controller.say(
-        "E: コンテナ内のファイルのシンボルはまだ一覧できません",
-        true,
+      this.controller.sayCannot(
+        "コンテナ内のファイルのシンボルはまだ一覧できません",
       );
       return;
     }
     const path = here.path;
     if (path === undefined) {
-      this.controller.say(
-        "E: このバッファにはシンボルを一覧するファイルがありません",
-        true,
+      this.controller.sayCannot(
+        "このバッファにはシンボルを一覧するファイルがありません",
       );
       return;
     }
@@ -237,10 +235,8 @@ export class Pickers {
 
   /** `<C-s>`: the last picker as it was closed. */
   resume(): void {
-    if (this.last === undefined) {
-      this.controller.say("再開するピッカーがありません", true);
-      return;
-    }
+    // Nothing to resume: the key does nothing.
+    if (this.last === undefined) return;
     this.set(this.last);
   }
 
@@ -305,9 +301,8 @@ export class Pickers {
     const step = openItem(s, item, where);
     if (!isFailed(step)) this.controller.markJump(currentWindowId(s));
     this.controller.apply(step);
-    if (step.error !== undefined) this.controller.say(step.error, true);
-    else if (step.message !== undefined)
-      this.controller.say(step.message, false);
+    if (step.error !== undefined) this.controller.stepFailed(step.error);
+    else if (step.message !== undefined) this.controller.say(step.message);
     if (!isFailed(step)) this.controller.focus();
   }
 
@@ -425,7 +420,10 @@ export class Pickers {
       case "error":
         this.collecting = undefined;
         this.search = undefined;
-        this.controller.say(event.message, true);
+        this.controller.report({
+          summary: "検索できませんでした",
+          detail: event.message,
+        });
         return;
       case "done":
         this.collecting = undefined;
@@ -439,7 +437,7 @@ export class Pickers {
   private showList(sent: Collecting, capped: boolean): void {
     const { matches, query } = sent;
     if (matches.length === 0) {
-      this.controller.say("結果が見つかりません", false);
+      this.controller.say("結果が見つかりません");
       return;
     }
     const s = this.controller.session;
@@ -457,11 +455,11 @@ export class Pickers {
     });
     this.controller.apply(step);
     if (isFailed(step)) {
-      if (step.error !== undefined) this.controller.say(step.error, true);
+      if (step.error !== undefined) this.controller.stepFailed(step.error);
       return;
     }
     const count = `${String(matches.length)}${capped ? "+" : ""}`;
-    this.controller.say(`rg ${query.pattern}${glob}: ${count} 件一致`, false);
+    this.controller.say(`rg ${query.pattern}${glob}: ${count} 件一致`);
   }
 
   /**
@@ -493,7 +491,7 @@ export class Pickers {
     // The jump is the window's the match opens in: `CTRL-O` there comes back.
     if (!isFailed(step)) this.controller.markJump(into ?? win.id);
     this.controller.apply(step);
-    if (step.error !== undefined) this.controller.say(step.error, true);
+    if (step.error !== undefined) this.controller.stepFailed(step.error);
     return true;
   }
 

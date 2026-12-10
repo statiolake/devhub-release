@@ -58,8 +58,7 @@ import {
 import { isImeComposing } from "../shell/accessibility/ime";
 import { applyMonoFont } from "../shell/appearance";
 import { useAlertLifetime } from "../shell/alertLifetime";
-import { useRaiseFailure } from "../shell/model/pageModel";
-import { devhub } from "./client";
+import { subscribeToUnhandled } from "../shell/failure";
 import type { AppError } from "../ipc/appShell";
 import { Picker } from "../shell/components/shell/Picker";
 import {
@@ -419,19 +418,16 @@ export function SettingsApp({
   } = useAlertLifetime<SettingsError>(settingsErrorIdentity);
 
   /**
-   * An app-scoped failure that began in *this* window.
-   *
-   * Settings is an independent window with its own page and its own root
-   * handler, and what that handler catches goes to main like every other
-   * page's does — main journals it, because one journal is the point of the
-   * journal. What comes back comes back *here*, and not to the shell window's
-   * notices: a report about the thing the person is looking at, drawn on a
-   * window they are not looking at, is a report nobody reads. See
-   * `main/shell/publishAudience.ts`.
+   * A request this window made that was refused, and that nothing here
+   * answered in place: a rejected call nobody awaited, a listener that threw.
+   * The window draws it itself, because it is the window the person is
+   * looking at — the shell window's notices may be behind it, or hidden.
+   * Main is not asked to say it back.
    *
    * Its own slot, beside the refusal rather than sharing it. A refused save is
-   * about a field in this window and an app-scoped failure is about DevHub;
-   * they are not alternatives, and either can stand while the other does.
+   * about a field in this window and this is about something DevHub was doing
+   * here; they are not alternatives, and either can stand while the other
+   * does.
    */
   const {
     alert: appFailure,
@@ -440,14 +436,7 @@ export function SettingsApp({
   } = useAlertLifetime<AppError>(
     useCallback((failure: AppError) => failure.code, []),
   );
-  useEffect(() => devhub().onNativeError(drawAppFailure), [drawAppFailure]);
-  // And the raising half. This window's root handler catches what nothing else
-  // did — a rejected save nobody awaited, a listener that threw — and hands it
-  // to main, once. Main journals it and sends it back here, which is the line
-  // above. Without this the handler collected failures and told nobody: the
-  // window went on looking as though the thing it had been asked to do had
-  // happened.
-  useRaiseFailure(devhub());
+  useEffect(() => subscribeToUnhandled(drawAppFailure), [drawAppFailure]);
 
   const generation = useRef(0);
   const lastSequence = useRef(0);

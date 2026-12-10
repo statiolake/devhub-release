@@ -150,13 +150,13 @@ export interface AgentFailureStateWire {
 	readonly code: AgentFailureWire;
 	/** A sentence about DevHub's own configuration. Never provider output. */
 	readonly detail?: string;
-	/** Following the conversation again can get past it: the pane offers Retry. */
+	/** Following the conversation again can get past it: its toast offers Retry. */
 	readonly retryable?: true;
 	/**
-	 * `machine_sign_in`: the machine's Tailscale sign-in, as it stands. The
-	 * pane shows the link and offers to open it (`open_agent_sign_in`, which
-	 * main opens from the machine's own copy, never this one) and Retry
-	 * (`retry_agent_start`).
+	 * `machine_sign_in`: the machine's Tailscale sign-in, as it stands. While
+	 * it waits, the machine's own notice says it, with its link
+	 * (`tailscaleSignInNotice.ts`); once it failed, the Agent's toast offers
+	 * Retry (`AppController.startAgentAgain`).
 	 */
 	readonly signIn?:
 		| {
@@ -169,14 +169,14 @@ export interface AgentFailureStateWire {
 				readonly host: string;
 				readonly reason: string;
 		  };
-	/** The Agent has not started: Retry starts it (`retry_agent_start`). */
+	/** The Agent has not started: Retry starts it (`AppController.startAgentAgain`). */
 	readonly notStarted?: true;
 }
 
 export interface AgentWire {
 	readonly controlState: AgentControlStateWire;
 	/**
-	 * The refusal this Agent's pane is still showing, or nothing.
+	 * The refusal this Agent's pane and toast are still showing, or nothing.
 	 *
 	 * It is retired by the next reconcile that reads this Agent and by nothing
 	 * else — no dismiss, no timer. The pane simply stops drawing it when the
@@ -283,6 +283,11 @@ export interface AgentWire {
 	 */
 	readonly maintenance?: true;
 	/**
+	 * The turn running answers its Workspace's group chat (`isGroupTurn`):
+	 * read in the group, so no "finished" notification is raised for it.
+	 */
+	readonly groupTurn?: true;
+	/**
 	 * Its idle CLI is stopped to free memory, the row and conversation staying:
 	 * said as a badge beside its status, never in its name or activity. Absent
 	 * while it runs. See `ConversationReading.asleep`.
@@ -353,11 +358,14 @@ export interface AppAppearanceWire {
 	 */
 	readonly terminalMacOptionIsMeta: boolean | "left";
 }
-/** `open_microphone_settings` opens System Settings at Privacy & Security → Microphone. */
-export type AppErrorActionWire =
-	| "retry"
-	| "open_settings"
-	| "open_microphone_settings";
+/**
+ * The buttons a failure's code offers wherever it is drawn: `open_settings`
+ * opens DevHub's settings, `open_microphone_settings` System Settings at
+ * Privacy & Security → Microphone. A retry is not one of them: what trying
+ * again means is the caller's, and it offers it as an action of its own
+ * (`main/shell/noticeBoard.ts`).
+ */
+export type AppErrorActionWire = "open_settings" | "open_microphone_settings";
 export type AppErrorCodeWire =
 	| "invalid_intent"
 	| "unknown_context"
@@ -567,16 +575,7 @@ export type AppErrorCodeWire =
 	 * link, or names nothing open, or an Agent that is gone. The detail says
 	 * which, in one sentence.
 	 */
-	| "link_unavailable"
-	/**
-	 * A move on GitHub that a guard of the task's workflow forbids — into a
-	 * state that needs the person's approval, or out of one that needs it to
-	 * be left — was seen, once per move. DevHub does not write it back:
-	 * the member is told to move it back or have the step approved
-	 * (docs/orchestrator.md, "Guarded moves"). The detail names the task,
-	 * the states and the step.
-	 */
-	| "workflow_guarded";
+	| "link_unavailable";
 
 /**
  * The sentence each failure is shown as.
@@ -653,7 +652,6 @@ export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
 	closed_not_reopened: "閉じたものを元に戻せませんでした。",
 	container_unavailable: "そのコンテナを使用できませんでした。",
 	link_unavailable: "DevHub リンクを開けませんでした。",
-	workflow_guarded: "承認のない工程の移動が GitHub でありました。",
 };
 export type AppErrorModuleWire =
 	| "app"
@@ -665,63 +663,6 @@ export type AppErrorModuleWire =
 	| "terminal"
 	| "settings"
 	| "diagnostics";
-/**
- * What makes two app-scoped notices the same notice — the one definition.
- *
- * It is **the code and the subject, and never the sentence**. A notice's words
- * move while the condition behind them stands still: a tmux that will not
- * answer names a different subcommand and a different budget every round
- * (`main/terminal/tmux.ts`), an editor that keeps restarting counts its
- * attempts, and a detail that carries any of that makes every publish a
- * *different* notice. The page keys its stack by identity, so a different
- * identity is a DOM node removed and another added — which, at the rate a
- * reconcile round publishes, is the flicker the owner saw.
- *
- * So identity is the stable part. The sentence still changes on screen when
- * the source has better words; what does not change is which notice it is, and
- * therefore which slot it occupies, whether it was dismissed, and which node
- * draws it.
- *
- * Main and the page both compute it, and they compute it here, because two
- * implementations of "the same notice" are two things that will disagree the
- * first time one of them learns about a new field.
- */
-export function appFailureIdentity(code: AppErrorCodeWire): string {
-	return `app\u0000${code}`;
-}
-
-/**
- * A condition's identity is its source, because its source *is* its slot.
- *
- * One source holds one condition — that is what a channel means — so a source
- * that goes on saying the same thing replaces itself in place, and one that
- * changes its words is the same standing fact described better rather than a
- * new fact.
- */
-export function appConditionIdentity(source: string): string {
-	return `condition\u0000${source}`;
-}
-
-/**
- * How the page took a notice off screen.
- *
- * Main publishes notices and never sees them go: a dismissal and the person's
- * next action are gestures that happen in the page. Without this, a log
- * showing a raise with nothing after it cannot say whether the notice is still
- * up — which is the difference between "it flickered" and "it is standing".
- */
-export type NoticeRetirementWire =
-	| "person"
-	| "next_action"
-	| "source"
-	/** Its time on screen ran out; it is kept in the notification history. */
-	| "timeout";
-
-export interface NoticeRetiredWire {
-	readonly identity: string;
-	readonly reason: NoticeRetirementWire;
-}
-
 export interface AppErrorWire {
 	readonly actions: readonly AppErrorActionWire[];
 	readonly code: AppErrorCodeWire;
@@ -738,19 +679,13 @@ export interface AppErrorWire {
 	 * again: that would be a second notice for one failure.
 	 */
 	readonly reported?: true;
-	/**
-	 * Which publication of its notice this is (`main/shell/noticeRetries.ts`),
-	 * carried back with its Try Again: a press on an older notice of the same
-	 * identity is not a press on this one.
-	 */
-	readonly retryToken?: string;
 }
 /**
  * What the Orchestrator screen's left pane shows: the plan's diagram
  * (`graph`, with a node's popover or none), a task's full page pushed over
  * it (`task`), or the Terminal tab. Part of a history entry whenever the
- * Orchestrator row is selected — without the popover, which is the pane's
- * own and not a place (`placeView` in `model/orchestratorView.ts`).
+ * Orchestrator row is selected — the popover as the entry's state, not
+ * part of the place (`placeView` in `model/orchestratorView.ts`).
  */
 export type OrchestratorPlaceWire =
 	/**
@@ -968,15 +903,6 @@ export type AppIntentWire =
 			readonly type: "confirm_continue_agent";
 	  }
 	| { readonly agentId: string; readonly type: "restart_agent" }
-	/**
-	 * An Agent's pane's Retry for its machine or its start
-	 * (`AgentFailureStateWire.signIn`, `notStarted`): the machine's sign-in
-	 * asked again when it did not finish, and the Agent started when it has
-	 * not. Main's, not the model's: `AppController.retryAgentStart`.
-	 */
-	| { readonly agentId: string; readonly type: "retry_agent_start" }
-	/** Open the sign-in page of the Agent's machine, in its Workspace's browser. */
-	| { readonly agentId: string; readonly type: "open_agent_sign_in" }
 	| {
 			readonly confirmationId: string;
 			readonly type: "confirm_restart_agent";
@@ -1518,8 +1444,7 @@ export type AgentProfile = AgentProfileWire;
 export type AgentProfiles = AgentProfilesWire;
 export type AppLoadState =
 	| { readonly status: "loading" }
-	| { readonly status: "ready"; readonly snapshot: AppSnapshot }
-	| { readonly status: "error"; readonly error: AppError };
+	| { readonly status: "ready"; readonly snapshot: AppSnapshot };
 
 export function contextKey(context: NavigationContext): string {
 	switch (context.kind) {
@@ -1802,4 +1727,9 @@ export function clampSplitRatio(ratio: number): number {
  * A right area's tab (`model/sideArea.ts` `SideTab`): DevHub's three, or an
  * extension's side page by its repository.
  */
-export type SideTabWire = "terminal" | "browser" | "editor" | `page:${string}`;
+export type SideTabWire =
+	| "terminal"
+	| "browser"
+	| "editor"
+	| "group"
+	| `page:${string}`;

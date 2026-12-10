@@ -349,8 +349,8 @@ describe("saving: full's deliveries, each line on its own, at once", () => {
 		});
 		expect(run.sent).toEqual([
 			"[custom.batch] — スクリプトか別のツールが送った知らせ (custom.batch): b",
-			expect.stringMatching(/^\[timer\.elapsed\] slack — .*settings/u),
-			expect.stringMatching(/^\[timer\.elapsed\] slack-check — .*settings/u),
+			expect.stringMatching(/^\[timer\.elapsed\] slack — .*の時刻です/u),
+			expect.stringMatching(/^\[timer\.elapsed\] slack-check — .*の時刻です/u),
 		]);
 	});
 
@@ -416,6 +416,11 @@ const EVERY_KIND: Record<string, OrchestratorEvent> = {
 		type: "person.new_request",
 		task: { id: 2, title: "依頼" },
 		text: "調べて",
+	},
+	"person.instructed": {
+		type: "person.instructed",
+		task: { id: 4, title: "誰もいない" },
+		text: "先にテストを",
 	},
 	"task.notice": {
 		type: "task.notice",
@@ -483,6 +488,7 @@ describe("every kind in every mode", () => {
 			// What the person did: at once, alone, in every mode.
 			"person.answered": ["at_once", "at_once", "at_once"],
 			"person.new_request": ["at_once", "at_once", "at_once"],
+			"person.instructed": ["at_once", "at_once", "at_once"],
 			"person.manage_agent": ["at_once", "at_once", "at_once"],
 			"person.changed_priority": ["at_once", "at_once", "at_once"],
 			// Everything else at once in full and saving alike, and dropped

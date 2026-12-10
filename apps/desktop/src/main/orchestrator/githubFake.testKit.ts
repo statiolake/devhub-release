@@ -133,8 +133,12 @@ export function node(one: Node) {
 }
 
 export interface Details {
+	/** Its state as the live node says it (else OPEN). */
+	state?: string;
 	decision?: string;
 	unresolved?: number;
+	/** Of `unresolved`, how many end on a comment of ours (the viewer's). */
+	answered?: number;
 	checks?: string;
 	additions?: number;
 	deletions?: number;
@@ -207,15 +211,24 @@ export function answerFrom(
 			const one = github.details?.[id] ?? {};
 			return {
 				id,
-				state: "OPEN",
+				state: one.state ?? "OPEN",
 				isDraft: false,
 				reviewDecision: one.decision ?? null,
 				...(one.additions === undefined ? {} : { additions: one.additions }),
 				...(one.deletions === undefined ? {} : { deletions: one.deletions }),
 				reviewThreads: {
 					nodes: [
-						...Array.from({ length: one.unresolved ?? 0 }, () => ({
+						...Array.from({ length: one.unresolved ?? 0 }, (_, index) => ({
 							isResolved: false,
+							latest: {
+								nodes: [
+									{
+										author: {
+											login: index < (one.answered ?? 0) ? ME : "reviewer",
+										},
+									},
+								],
+							},
 						})),
 						{ isResolved: true },
 					],

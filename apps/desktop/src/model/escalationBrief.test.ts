@@ -29,7 +29,7 @@ describe("the release checks", () => {
   it("refuses words that point outside the report, in its title or body", () => {
     expect(
       releaseProblems({
-        kind: "devhub_bug",
+        kind: "blocked_by_mechanism",
         title: "前回の件の続き",
         body: "上記タスクで話した案でよいか\n\n`前回` (コードの中は数えない)",
         links: [],
@@ -42,8 +42,8 @@ describe("the release checks", () => {
     ]);
   });
 
-  it("asks nothing more of a blocked_by_mechanism or a DevHub bug than to stand alone", () => {
-    for (const kind of ["blocked_by_mechanism", "devhub_bug"] as const)
+  it("asks nothing more of a blocked_by_mechanism than to stand alone", () => {
+    for (const kind of ["blocked_by_mechanism"] as const)
       expect(
         releaseProblems({
           kind,

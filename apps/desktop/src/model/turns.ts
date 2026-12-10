@@ -6,11 +6,15 @@
  * message dropped, by name (`Transcript.dropped`): the transcript is the
  * account.
  */
-import type { DropReason } from "./conversation.js";
+import type {
+  DropReason,
+  TranscriptEntry,
+  TurnOutcome,
+} from "./conversation.js";
 
 /**
- * Whether a message dropped for `reason` is DevHub's bug (`devhub_bug`, and
- * a try counted), not the person's doing or the CLI's: the CLI refused a
+ * Whether a message dropped for `reason` is DevHub's own failure (an アプリ内通知,
+ * and a try counted), not the person's doing or the CLI's: the CLI refused a
  * turn DevHub started, or took a message written after it (`passed_over`).
  * A restart, a rewind, a resume or a reload is someone's choice, and a
  * refused steer is given again.
@@ -49,4 +53,55 @@ export function terminalRefusal(what: string): string {
 /** `terminalRefusal`'s words for DevHub's own UI (in Japanese, as the UI is). */
 export function terminalRefusalInUi(what: string): string {
   return `${what}はできません: ターミナル (TUI) のエージェントは Orchestrator の管理下に置けません — DevHub はそのターンの内容を読めないため、いつ動いているかも、渡した言葉がどうなったかもわかりません。代わりに GUI エージェント (--gui) として開始するか、セッションを続けてください。新しい GUI エージェントにはターミナルの会話は引き継がれません。`;
+}
+
+/**
+ * The turn that answered the message at `asked` (a top-level message:
+ * words, or a command line), as the transcript says it: over once a turn
+ * ended after it, with how the last such turn ended, and its words — the
+ * last top-level assistant text after it, up to the next top-level message
+ * (a turn of someone else's). Tool calls, their output, thinking and
+ * subagents are not its words. A fork's turn (`forkTurnOf`) and a group
+ * turn (`main/group/`) are read so.
+ */
+export interface TurnWords {
+  readonly over: boolean;
+  /** Its last words after the message so far (undefined: none). */
+  readonly text: string | undefined;
+  /** How the last turn after it ended; undefined while none has. */
+  readonly outcome?: TurnOutcome;
+}
+
+export function turnWordsAfter(
+  entries: readonly TranscriptEntry[],
+  asked: number,
+): TurnWords {
+  const rest = entries.slice(asked + 1);
+  const next = rest.findIndex(
+    (entry) =>
+      (entry.kind === "user" || entry.kind === "command") &&
+      entry.parent === null,
+  );
+  const after = next < 0 ? rest : rest.slice(0, next);
+  let last: TranscriptEntry | undefined;
+  let end: TranscriptEntry | undefined;
+  for (const entry of after) {
+    if (entry.kind === "turn-end") end = entry;
+    if (
+      entry.kind === "assistant" &&
+      entry.parent === null &&
+      entry.blocks.some((block) => block.kind === "text")
+    )
+      last = entry;
+  }
+  return {
+    over: end !== undefined,
+    text:
+      last?.kind === "assistant"
+        ? last.blocks
+            .flatMap((block) => (block.kind === "text" ? [block.markdown] : []))
+            .join("\n")
+        : undefined,
+    ...(end?.kind === "turn-end" ? { outcome: end.outcome } : {}),
+  };
 }

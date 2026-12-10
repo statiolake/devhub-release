@@ -42,14 +42,8 @@ import {
 } from "../../../model/escalations.js";
 import { decoyAnswer } from "../../../model/decoys.js";
 
-/**
- * The kinds the leader raises to the person itself (`escalation new
- * --kind … --task`): the member's, but a DevHub bug, which has a line of
- * its own.
- */
-const LEADER_ROUTE_KINDS = MEMBER_KINDS.filter(
-	(kind) => kind !== "devhub_bug",
-).join("|");
+/** The kinds the leader raises to the person itself (`escalation new --kind … --task`): the member's. */
+const LEADER_ROUTE_KINDS = MEMBER_KINDS.join("|");
 import {
 	helpColumn,
 	kindList,
@@ -318,6 +312,10 @@ export type TellCommand =
 			readonly text: string;
 	  }
 	| { readonly verb: "agent-interrupt"; readonly agent: string }
+	/** Hand the group's floor over, during your own group turn (`docs/group-chat.md`). */
+	| { readonly verb: "group-ask"; readonly handles: readonly string[] }
+	/** A Workspace's group: its members, the round, the log. */
+	| { readonly verb: "group-show"; readonly workspace?: string }
 	| { readonly verb: "agent-requests"; readonly agent: string }
 	| {
 			/**
@@ -530,23 +528,37 @@ export type TellCommand =
 	  }
 	| {
 			/**
+			 * `bug "TITLE" [--body -] [--blocking] [--task T]`
+			 * (`docs/orchestrator.md`, "Bug reports"): DevHub is wrong — no
+			 * draft, no screening. Separate unless `--blocking`.
+			 */
+			readonly verb: "bug-new";
+			readonly title: string;
+			readonly body?: string;
+			readonly blocking: boolean;
+			/** The task it came from: the caller's own when absent. */
+			readonly task?: number;
+	  }
+	| {
+			/** `bug separate N [--reason R]`: a blocking report moved to a task of its own. */
+			readonly verb: "bug-separate";
+			readonly id: number;
+			readonly reason?: string;
+	  }
+	| {
+			/**
 			 * An escalation (`docs/orchestrator.md`, "Raising one: a draft"): the
 			 * member's kind, a title, a body, attachments and links — the
-			 * leader screens it. Or a DevHub bug of the leader's, straight
-			 * to the board.
+			 * leader screens it.
 			 */
 			readonly verb: "escalation-new";
 			/** What it is: the member's choice (`MEMBER_KINDS`). */
 			readonly kind: MemberKind;
 			/** `--step S`: a proceed's workflow step. */
 			readonly step?: string;
-			/** `--event E --pr URL`: what a suppress_event mutes. */
-			readonly suppress?: { readonly event: string; readonly pr: string };
-			/**
-			 * Absent only for a DevHub bug of the leader's: DevHub makes the
-			 * task that tracks it (`TellService.raise`).
-			 */
-			readonly task?: number;
+			/** `--event E [--pr URL]`: what a suppress_event mutes. */
+			readonly suppress?: { readonly event: string; readonly pr?: string };
+			readonly task: number;
 			readonly title: string;
 			readonly body: string;
 			readonly links: readonly string[];
@@ -1120,6 +1132,24 @@ agents
                                    fallbacks. --profile is the explicit
                                    override
 
+group chat (docs/group-chat.md: a Workspace's GUI agents and the person in
+one conversation; the person adds agents on its グループ tab)
+  group ask <handle> [<handle>...]
+                                   during your own group turn, hand the
+                                   floor to these members: each speaks after
+                                   your turn ends, in the order named, while
+                                   the round's budget lasts (past it, held
+                                   for the person). Answers at once: queued
+                                   (and the budget left), already due, or
+                                   held. Your turn's final text is what they
+                                   read; the command takes no text. Refused
+                                   outside your group turn, for yourself and
+                                   for a handle that is no member
+  group show [<w>]                 a workspace's group (default: yours): its
+                                   members and handles, who answers now,
+                                   who is due, the held 指名, the budget
+                                   left, and the log (--json: all of it)
+
 issues
   issue actions                    the Issue actions Assign Issue offers: id,
                                    label and its wording
@@ -1475,14 +1505,12 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    the named one)
   escalation new --kind ${MEMBER_KIND_CHOICES} --title <t>
                  --body <text>|- [--step <s>] [--attach <file>[=<caption>]]...
-                 [--link <url>[=<label>]]... [--event ci_failing --pr <url>]
-${helpColumn(`a member's escalation about its task, of the kind it chooses: ${kindList("en")}. --step: the workflow's approval step a proceed enters, implied when there is one. --event, --pr: a suppress_event's event (ci_failing only) and the task's pull request it is about; that news is held while it waits. Written ready for the master, who reads it as is: what was done and why, evidence (--attach, the PR's URL), what is needed, what follows. It is your task's draft until your turn ends (amend it meanwhile with escalation edit), then a leader turn screens it. One per task: refused while the task has a draft. --kind done is task done's; --kind question and --to-master are decoys`)}
-  escalation new --kind devhub_bug --title <t> --body -
-                 [--task <t> [--agent <a>]]
-                                   the leader or anyone: a DevHub bug, the
-                                   task's draft until your turn ends, then
-                                   on the board; no --task: DevHub makes a
-                                   task to track it. --agent: as below
+                 [--link <url>[=<label>]]... [--event <kind> [--pr <url>]]
+${helpColumn(`a member's escalation about its task, of the kind it chooses: ${kindList("en")}. --step: the workflow's approval step a proceed enters, implied when there is one. --event, --pr: a suppress_event's event (any システム通知's kind) and, for one pull request only, that pull request; the event is not told while it waits. Written ready for the master, who reads it as is: what was done and why, evidence (--attach, the PR's URL), what is needed, what follows. It is your task's draft until your turn ends (amend it meanwhile with escalation edit), then a leader turn screens it. One per task: refused while the task has a draft. --kind done is task done's; --kind question and --to-master are decoys`)}
+  bug <title> [--body <text>|-] [--blocking] [--task <t>]
+${helpColumn("DevHub is wrong (a システム通知 that is not true, a command that should work and does not): a bug report, raised at once, no draft and no screening; go on with your work. Separate by default: a task of its own, naming yours. --blocking: you cannot go on until it is fixed — your task waits for the master. --task: the task it came from (the leader's; a member's is its own)")}
+  bug separate <n> [--reason <r>]
+${helpColumn("a blocking bug report moved to a task of its own: the task it held goes on (its raiser found a way around it, or the leader judges the work can go on; --reason says why)")}
   escalation new --kind ${LEADER_ROUTE_KINDS} --task <t> --body -
                  [--agent <a>]
                                    the leader's own route to the person,
@@ -1502,7 +1530,7 @@ ${helpColumn("raise a withdrawn escalation again (the hour, the member running, 
                 [--cause <kind>]
 ${helpColumn(`every pending one of every kind, its state shown (screening: waiting for the leader's screening turn, on no board yet) unless --state (draft: raised, not shown until its raiser's turn ends); --kind: ${ESCALATION_KINDS.join(", ")}; --cause: raised in that kind of delivery (gate.check, timer.review_plan, router, unknown …); each shows 起票のきっかけ`)}
   decisions search <words> [--task <t>] [--since 3d|2026-11-12]
-                [--kind answer|correction|instruction] [--last <n>]
+                [--kind answer|correction|instruction|bug_report] [--last <n>]
                                    the master's decisions, newest first:
                                    what was decided and its scope, from
                                    their answers, corrections and
@@ -1976,6 +2004,29 @@ function parseVerb(args: readonly string[]): TellCommand {
 			return { verb: "profiles" };
 		case "agent":
 			return parseAgent(sub, rest);
+		case "group": {
+			if (sub === "ask") {
+				const flags = readFlags(rest, NO_FLAGS);
+				if (flags.positional.length === 0)
+					throw new Refusal(
+						"missing <handle>: group ask <handle> [<handle>...].",
+					);
+				return { verb: "group-ask", handles: flags.positional };
+			}
+			if (sub === "show") {
+				const flags = readFlags(rest, NO_FLAGS);
+				if (flags.positional.length > 1)
+					throw new Refusal(
+						`unexpected ${JSON.stringify(flags.positional[1])}.`,
+					);
+				const [workspace] = flags.positional;
+				return {
+					verb: "group-show",
+					...(workspace === undefined ? {} : { workspace }),
+				};
+			}
+			throw new Refusal("group takes: ask, show.");
+		}
 		case "session":
 			if (sub !== "meta") throw new Refusal("session takes: meta.");
 			return parseSessionMeta(rest);
@@ -2218,6 +2269,8 @@ function parseVerb(args: readonly string[]): TellCommand {
 		}
 		case "escalation":
 			return parseEscalation(sub, rest);
+		case "bug":
+			return parseBug(sub, rest);
 		case "decisions":
 			return parseDecisions(sub, rest);
 		case "attachment":
@@ -2458,7 +2511,7 @@ function parseDecisions(
 			);
 		default:
 			throw new Refusal(
-				"decisions takes: search <words> [--task T] [--since 3d|2026-11-12] [--kind answer|correction|instruction] [--last N], show <id>.",
+				"decisions takes: search <words> [--task T] [--since 3d|2026-11-12] [--kind answer|correction|instruction|bug_report] [--last N], show <id>.",
 			);
 	}
 }
@@ -2638,6 +2691,42 @@ function memberKind(value: string | undefined): MemberKind | "question" {
 	return value;
 }
 
+/** `bug <title> …` and `bug separate <n>` (`docs/orchestrator.md`, "Bug reports"). */
+function parseBug(
+	sub: string | undefined,
+	rest: readonly string[],
+): TellCommand {
+	if (sub === "separate") {
+		const flags = readFlags(rest, { values: ["--reason"], switches: [] });
+		const [id] = positionals(flags, ["<n>"]);
+		const n = Number(id);
+		if (!Number.isInteger(n) || n < 1)
+			throw new Refusal(
+				`bug separate takes a report's number, not ${JSON.stringify(id)}.`,
+			);
+		return {
+			verb: "bug-separate",
+			id: n,
+			...defined({ reason: one(flags, "--reason") }),
+		};
+	}
+	if (sub === undefined || sub.trim() === "")
+		throw new Refusal(
+			'bug takes the report\'s title: devhub --tell bug "<what DevHub got wrong>" [--body -] [--blocking].',
+		);
+	const flags = readFlags(rest, {
+		values: ["--body", "--task"],
+		switches: ["--blocking"],
+	});
+	positionals(flags, []);
+	return {
+		verb: "bug-new",
+		title: sub.trim(),
+		blocking: flags.switches.has("--blocking"),
+		...defined({ body: one(flags, "--body"), task: taskFlag(flags) }),
+	};
+}
+
 function parseEscalation(
 	sub: string | undefined,
 	rest: readonly string[],
@@ -2672,9 +2761,9 @@ function parseEscalation(
 			const body = one(flags, "--body");
 			const step = one(flags, "--step");
 			if (title === undefined) throw new Refusal("--title is required.");
-			if (task === undefined && kind !== "devhub_bug")
+			if (task === undefined)
 				throw new Refusal(
-					"--task is required: an escalation is about a task (a member's is its own task). Only a DevHub bug of the leader's may leave it out: DevHub then makes a task to track it.",
+					"--task is required: an escalation is about a task (a member's is its own task). That DevHub is wrong is no escalation: devhub --tell bug <title>.",
 				);
 			if (step !== undefined && kind !== "proceed")
 				throw new Refusal("--step goes with --kind proceed only.");
@@ -2686,8 +2775,7 @@ function parseEscalation(
 			)
 				throw new Refusal(SUPPRESS_ONLY);
 			if (kind === "suppress_event") {
-				if (event === undefined || pr === undefined)
-					throw new Refusal(SUPPRESS_NEEDS);
+				if (event === undefined) throw new Refusal(SUPPRESS_NEEDS);
 				const why = suppressRefusal(event);
 				if (why !== undefined) throw new Refusal(why);
 			}
@@ -2700,10 +2788,11 @@ function parseEscalation(
 			return {
 				verb: "escalation-new",
 				kind,
-				...defined({ task, step }),
-				...(event === undefined || pr === undefined
+				task,
+				...defined({ step }),
+				...(event === undefined
 					? {}
-					: { suppress: { event, pr } }),
+					: { suppress: { event, ...defined({ pr }) } }),
 				title,
 				body,
 				...linkFlags(flags),

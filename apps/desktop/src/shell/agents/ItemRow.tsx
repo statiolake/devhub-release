@@ -224,15 +224,10 @@ export function PullRowView({
           <span
             key="ci-muted"
             className="orchestrator-pull-ci-muted"
-            data-ci-muted={pull.ciMuted.state}
-            title={
-              pull.ciMuted.state === "muted"
-                ? `CI の失敗はメンバーに知らせない (!${String(pull.ciMuted.escalation)} で承認、この PR が閉じるまで)`
-                : `CI の失敗の知らせを保留中 (!${String(pull.ciMuted.escalation)} の回答待ち)`
-            }
+            data-ci-muted="muted"
+            title={`CI の失敗は通知しない (${pull.ciMuted.by} で承認、失敗が一度消えるまで)`}
           >
-            {pull.ciMuted.state === "muted" ? "CI 通知停止" : "CI 通知保留"} !
-            {pull.ciMuted.escalation}
+            CI 通知停止 {pull.ciMuted.by}
           </span>
         ),
         pull.additions === undefined || pull.deletions === undefined ? null : (

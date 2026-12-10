@@ -35,6 +35,7 @@ import type {
 import { ignorecase, smartcase, wrapscan } from "../options/s1";
 import { hlsearch, incsearch } from "../options/s3";
 import { defineAction, defineEx, defineHook, defineState } from "../registry";
+import { comparePos } from "../types";
 import {
   findMatch,
   lastSearch,
@@ -258,6 +259,51 @@ export function incsearchPreview(
       lines.last,
     ).map(rangeOf),
   };
+}
+
+/** Past this many lines a search line counts nothing (each keystroke would read the whole file). */
+const SEARCH_COUNT_LINES = 200_000;
+
+/**
+ * What a search line typed so far finds, for its field (`docs/editor.md`
+ * "Feedback"): the match it would go to among all of them (`3/17`),
+ * `0/0` when there is none, `invalid` for a pattern that does not compile.
+ * Nothing for an empty line, or a buffer too long to count.
+ */
+export function searchCount(
+  host: Pick<HighlightHost, "buffer" | "option">,
+  text: string,
+  delimiter: "/" | "?",
+  from: Pos,
+):
+  | { readonly kind: "count"; readonly index: number; readonly total: number }
+  | { readonly kind: "invalid"; readonly why: string }
+  | undefined {
+  const { pattern } = splitSearchOffset(text, delimiter);
+  if (pattern === "") return undefined;
+  const why = regexError(pattern);
+  if (why !== undefined) return { kind: "invalid", why };
+  if (host.buffer.getLineCount() > SEARCH_COUNT_LINES) return undefined;
+  const matchCase = patternMatchCase(
+    pattern,
+    host.option(ignorecase),
+    host.option(smartcase),
+  );
+  const all = allMatches(host.buffer, pattern, matchCase);
+  if (all.length === 0) return { kind: "count", index: 0, total: 0 };
+  const found = findMatch(
+    host.buffer,
+    pattern,
+    matchCase,
+    from,
+    delimiter === "?",
+    host.option(wrapscan),
+  );
+  const index =
+    found === undefined
+      ? 0
+      : all.findIndex((m) => comparePos(m.start, found.match.start) === 0) + 1;
+  return { kind: "count", index, total: all.length };
 }
 
 /**

@@ -252,7 +252,14 @@ export class RunningSettings implements SettingsReader {
 		}
 		if (outcome.kind === "applied") {
 			this.#accept(outcome.loaded.config, "file");
+			return;
 		}
+		// Put back as it was last accepted while a refusal stood: nothing new
+		// to run on, but the refusal no longer holds, and is over as a fixed
+		// file's is (the next breakage is said again).
+		const current = this.store.current();
+		if (this.#lastRefusal !== undefined && current !== undefined)
+			this.#accept(current.config, "file");
 	}
 
 	// The Settings window is the file's editor. What follows is what it edits

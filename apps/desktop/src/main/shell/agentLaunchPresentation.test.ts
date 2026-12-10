@@ -22,6 +22,7 @@ import {
 	type AgentProfileKind,
 } from "../../model/domain.js";
 import { CLAUDE_STRUCTURED_FLAGS } from "../agent/conversation/claude/argv.js";
+import { CLAUDE_BARE_FLAGS } from "../agent/conversation/bare.js";
 import { GUI_AGENT_INSTRUCTIONS } from "../agent/conversation/linkInstructions.js";
 import { HOST_NAME, HOST_SCRIPT } from "../agent/conversation/hostScript.js";
 import type { Runtime } from "../runtime/runtime.js";
@@ -185,6 +186,92 @@ describe("launching a GUI Claude Agent", () => {
 			},
 			expect.anything(),
 		);
+	});
+});
+
+describe("launching a bare GUI Claude Agent", () => {
+	it("runs it with the bare flags and none of DevHub's additions: no charter, no skill, no link instructions, no trust asked", async () => {
+		const charters = makeTempDir("devhub-charters-");
+		const check = vi.fn(() =>
+			Promise.reject(new Error("a bare session asks no trust")),
+		);
+		const { adapter, launchAgent } = wired(undefined, {
+			check,
+			orchestratorSkill: {
+				root: charters,
+				skillFile: join(charters, "SKILL.md"),
+				charterDirectory: charters,
+			},
+		});
+		const bare = AgentProfile.create(
+			agentProfileId("quick"),
+			"Quick",
+			"claude",
+			"claude",
+			["--model", "haiku"],
+			new Map(),
+			"gui",
+			undefined,
+			new Map(),
+			true,
+		);
+		const result = await adapter.launch(
+			WORKSPACE,
+			AGENT,
+			bare,
+			"gui",
+			"/srv/api",
+			"quick_text",
+		);
+		expect(result).toEqual({ kind: "started" });
+		expect(check).not.toHaveBeenCalled();
+		const directory = `${HOME}/.devhub/agents-0123456789ab/${AGENT}`;
+		expect(launchAgent).toHaveBeenCalledWith(
+			expect.anything(),
+			{
+				file: "/bin/sh",
+				args: [
+					"-c",
+					HOST_SCRIPT,
+					HOST_NAME,
+					directory,
+					"claude",
+					"--model",
+					"haiku",
+					...CLAUDE_BARE_FLAGS,
+					...CLAUDE_STRUCTURED_FLAGS,
+				],
+				env: {},
+			},
+			expect.anything(),
+		);
+	});
+
+	it("is refused as a terminal Agent", async () => {
+		const { adapter, launchAgent } = wired();
+		const bare = AgentProfile.create(
+			agentProfileId("quick"),
+			"Quick",
+			"claude",
+			"claude",
+			[],
+			new Map(),
+			"gui",
+			undefined,
+			new Map(),
+			true,
+		);
+		const result = await adapter.launch(
+			WORKSPACE,
+			AGENT,
+			bare,
+			"tui",
+			"/srv/api",
+			"quick_text",
+		);
+		expect(result).toMatchObject({ kind: "failed" });
+		expect(JSON.stringify(result)).toContain("bare profile");
+		expect(launchAgent).not.toHaveBeenCalled();
 	});
 });
 

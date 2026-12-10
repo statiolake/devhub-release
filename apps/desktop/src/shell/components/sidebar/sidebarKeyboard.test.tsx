@@ -113,8 +113,6 @@ function snapshotOn(context: AppSnapshot["selection"]["context"]): AppSnapshot {
   } as unknown as AppSnapshot;
 }
 
-const retry = vi.fn();
-
 function mount(snapshot: AppSnapshot) {
   const value = {
     dispatch: vi.fn().mockResolvedValue(undefined),
@@ -122,7 +120,6 @@ function mount(snapshot: AppSnapshot) {
     answerWorktreeClose: vi.fn(() => Promise.resolve({})),
     closeWorkspace: vi.fn(),
     reportFailure: vi.fn(),
-    retry,
     agentProfiles: { sequence: 1, availability: "available", profiles: [] },
     usageLimits: { clis: [] },
     repositoryStatus: { sequence: 1, workspaces: [] },
@@ -200,27 +197,5 @@ describe("Escape in the Sidebar", () => {
       },
     );
     expect(focusSurface).not.toHaveBeenCalled();
-  });
-});
-
-/**
- * The two ends of one button, in two pages.
- *
- * "Try Again" is drawn on the `toasts` view and what it restarts is this
- * page's projection, so main is what joins them. `dismiss_alert` is not here
- * any more, for the same reason in the other direction: the page that has the
- * notice is the page that can retire it.
- */
-describe("retry_app", () => {
-  it("starts this page's projection over", () => {
-    mount(snapshotOn(ON_SCRATCH));
-    send("retry_app");
-    expect(retry).toHaveBeenCalledTimes(1);
-  });
-
-  it("does not answer for a notice it cannot see", () => {
-    mount(snapshotOn(ON_SCRATCH));
-    send("dismiss_alert");
-    expect(retry).not.toHaveBeenCalled();
   });
 });

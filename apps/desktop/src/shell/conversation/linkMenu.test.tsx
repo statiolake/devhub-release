@@ -5,7 +5,9 @@
  * a `devhub:` chip (Open, Copy Link, Copy Markdown Link), a file path (Open,
  * Copy Path, Copy Link), a URL (Open in Browser, Copy Link), a picture
  * (Open, Copy Image, Save Image…) — and the same from the keyboard:
- * Shift+F10 or the menu key on the focused link, ⌘C for its link.
+ * Shift+F10 or the menu key on the focused link, ⌘C for its link. A
+ * link to an HTML file on this Mac also offers the two browsers
+ * (`model/fileOpeners.ts`).
  */
 
 import "@testing-library/jest-dom/vitest";
@@ -225,5 +227,201 @@ describe("a file's devhub: link", () => {
     expect(fileDevhubLink("/w/a.ts", { kind: "lines", from: 3, to: 9 })).toBe(
       "devhub:file/w/a.ts:3",
     );
+  });
+});
+
+describe("a link to an HTML file", () => {
+  const HTML = "/w/app/out/report.html";
+
+  function drawnHtml(
+    source: string,
+    options: {
+      readonly choose?: string;
+      readonly here: boolean;
+      readonly local?: boolean;
+    },
+  ) {
+    const openFileIn = vi.fn(() => Promise.resolve());
+    const openChipFileIn = vi.fn(() => Promise.resolve());
+    const actions = fakeActions({
+      showContextMenu: vi.fn(() => Promise.resolve(options.choose)),
+      resolvePaths: vi.fn((cwd: string | undefined, paths: readonly string[]) =>
+        Promise.resolve(
+          paths.map((path) => {
+            const full = path.startsWith("/") ? path : `${cwd ?? ""}/${path}`;
+            return full === HTML || full === "/w/app/src/a.ts" ? full : null;
+          }),
+        ),
+      ),
+      ...(options.here ? { openFileIn } : {}),
+    });
+    const links: DevhubLinks = {
+      places: {
+        ...PLACES,
+        workspaces: [
+          {
+            id: "W",
+            label: "app",
+            root: "/w/app",
+            local: options.local ?? true,
+            agents: [],
+          },
+        ],
+      },
+      navigate: vi.fn(() => Promise.resolve()),
+      sessionAgent: vi.fn(() => Promise.resolve(null)),
+      reportFailure: vi.fn(),
+      copyLink: vi.fn(() => Promise.resolve()),
+      showContextMenu: vi.fn(() => Promise.resolve(options.choose)),
+      openFileIn: openChipFileIn,
+    };
+    render(
+      <DevhubLinksProvider value={links}>
+        <ConversationActionsProvider value={actions}>
+          <PathLinksProvider
+            value={new PathLinks(actions.resolvePaths, actions.reportFailure)}
+          >
+            <AgentCwdProvider value="/w/app">
+              <Markdown source={source} streaming={false} />
+            </AgentCwdProvider>
+          </PathLinksProvider>
+        </ConversationActionsProvider>
+      </DevhubLinksProvider>,
+    );
+    return { actions, links, openFileIn, openChipFileIn };
+  }
+
+  const THREE = [
+    "エディタで開く",
+    "内蔵ブラウザで開く",
+    "システムブラウザで開く",
+    "パスをコピー",
+    "リンクをコピー",
+  ];
+
+  it("offers the Editor and both browsers on a path in the prose", async () => {
+    const { actions } = drawnHtml("wrote `out/report.html:3`", { here: true });
+    fireEvent.contextMenu(
+      await screen.findByTitle(`${HTML}:3 をエディタで開く`),
+      { clientX: 1, clientY: 1 },
+    );
+    await waitFor(() => {
+      expect(labels(actions.showContextMenu)).toEqual(THREE);
+    });
+  });
+
+  it("opens it in the built-in browser by its absolute path", async () => {
+    const { actions, openFileIn } = drawnHtml("wrote `out/report.html`", {
+      here: true,
+      choose: "open-in-builtin-browser",
+    });
+    fireEvent.contextMenu(
+      await screen.findByTitle(`${HTML} をエディタで開く`),
+      {
+        clientX: 1,
+        clientY: 1,
+      },
+    );
+    await waitFor(() => {
+      expect(openFileIn).toHaveBeenCalledWith(HTML, "builtin");
+    });
+    expect(actions.openFile).not.toHaveBeenCalled();
+  });
+
+  it("opens a Markdown link's target in the system browser", async () => {
+    const { openFileIn } = drawnHtml("[the report](out/report.html)", {
+      here: true,
+      choose: "open-in-system-browser",
+    });
+    fireEvent.contextMenu(
+      await screen.findByRole("link", { name: "the report" }),
+      { clientX: 1, clientY: 1 },
+    );
+    await waitFor(() => {
+      expect(openFileIn).toHaveBeenCalledWith(HTML, "system");
+    });
+  });
+
+  it("keeps a click in the Editor", async () => {
+    const { actions, openFileIn } = drawnHtml("wrote `out/report.html`", {
+      here: true,
+    });
+    fireEvent.click(await screen.findByTitle(`${HTML} をエディタで開く`));
+    await waitFor(() => {
+      expect(actions.openFile).toHaveBeenCalledWith(HTML, undefined);
+    });
+    expect(openFileIn).not.toHaveBeenCalled();
+  });
+
+  it("offers only the usual items for another file", async () => {
+    const { actions } = drawnHtml("see `src/a.ts`", { here: true });
+    fireEvent.contextMenu(
+      await screen.findByTitle("/w/app/src/a.ts をエディタで開く"),
+      { clientX: 1, clientY: 1 },
+    );
+    await waitFor(() => {
+      expect(labels(actions.showContextMenu)).toEqual([
+        "開く",
+        "パスをコピー",
+        "リンクをコピー",
+      ]);
+    });
+  });
+
+  it("offers no browser where the conversation's files are on another machine", async () => {
+    const { actions } = drawnHtml("wrote `out/report.html`", { here: false });
+    fireEvent.contextMenu(
+      await screen.findByTitle(`${HTML} をエディタで開く`),
+      {
+        clientX: 1,
+        clientY: 1,
+      },
+    );
+    await waitFor(() => {
+      expect(labels(actions.showContextMenu)).toEqual([
+        "開く",
+        "パスをコピー",
+        "リンクをコピー",
+      ]);
+    });
+  });
+
+  it("on a devhub:file chip: the browsers for a Workspace on this Mac, in its browser", async () => {
+    const { links, openChipFileIn } = drawnHtml(
+      "[r](devhub:file/w/app/out/report.html)",
+      { here: true, choose: "open-in-builtin-browser" },
+    );
+    fireEvent.contextMenu(
+      document.querySelector<HTMLElement>("button.devhub-link")!,
+      { clientX: 1, clientY: 1 },
+    );
+    await waitFor(() => {
+      expect(openChipFileIn).toHaveBeenCalledWith(HTML, "builtin", "W");
+    });
+    expect(labels(links.showContextMenu)).toEqual([
+      "エディタで開く",
+      "内蔵ブラウザで開く",
+      "システムブラウザで開く",
+      "リンクをコピー",
+      "Markdown リンクをコピー",
+    ]);
+  });
+
+  it("on a devhub:file chip of a Workspace on another machine: none", async () => {
+    const { links } = drawnHtml("[r](devhub:file/w/app/out/report.html)", {
+      here: true,
+      local: false,
+    });
+    fireEvent.contextMenu(
+      document.querySelector<HTMLElement>("button.devhub-link")!,
+      { clientX: 1, clientY: 1 },
+    );
+    await waitFor(() => {
+      expect(labels(links.showContextMenu)).toEqual([
+        "開く",
+        "リンクをコピー",
+        "Markdown リンクをコピー",
+      ]);
+    });
   });
 });

@@ -1,0 +1,449 @@
+import { describe, expect, it } from "vitest";
+import {
+  catchUp,
+  emptyGroup,
+  groupStep,
+  GroupRefused,
+  handleFor,
+  headerRange,
+  mentionsIn,
+  type GroupEntry,
+  type GroupFloor,
+  type GroupInput,
+  type GroupState,
+} from "./group.js";
+
+/** A group driven step by step, every hand-out and its message recorded. */
+class Drive {
+  state: GroupState;
+  /** Each turn handed out, in order, with the message it starts with. */
+  readonly turns: { floor: GroupFloor; text: string }[] = [];
+  readonly logged: GroupEntry[] = [];
+  now = 1;
+  /** The member whose turn was handed out and not yet said to be over. */
+  flying: string | undefined;
+
+  constructor(members: readonly string[], budget = 2) {
+    this.state = emptyGroup(budget);
+    for (const one of members)
+      this.step({ kind: "join", agentId: one, handle: one, cli: "claude" });
+  }
+
+  step(input: GroupInput): string | undefined {
+    const step = groupStep(this.state, input, (this.now += 1));
+    // The inputs that end a turn, said of the member that has it.
+    if (
+      ((input.kind === "answered" || input.kind === "failed") &&
+        input.agentId === this.flying) ||
+      input.kind === "skip" ||
+      (input.kind === "leave" && input.agentId === this.flying)
+    )
+      this.flying = undefined;
+    this.state = step.state;
+    this.logged.push(...step.logged);
+    if (step.deliver !== undefined) {
+      // At most one turn in flight, ever: one is handed out only once the
+      // last is over.
+      expect(this.flying).toBeUndefined();
+      this.flying = step.deliver.agentId;
+      this.turns.push({
+        floor: step.deliver,
+        text: catchUp(this.state, step.deliver.agentId),
+      });
+    }
+    return step.answer;
+  }
+
+  person(text: string, order: readonly string[], drawn = false): void {
+    this.step({ kind: "person", text, order, drawn });
+  }
+
+  /** The floor's member answers: its message written, its asks made, its words logged. */
+  answer(words: string, asks: readonly string[][] = []): string[] {
+    const floor = this.state.floor!;
+    this.step({
+      kind: "written",
+      agentId: floor.agentId,
+      receipt: 1,
+      context: "c1",
+    });
+    const answers = asks.map(
+      (handles) => this.step({ kind: "ask", by: floor.agentId, handles })!,
+    );
+    this.step({ kind: "answered", agentId: floor.agentId, words });
+    return answers;
+  }
+
+  /** Who held the floor, in order. */
+  order(): string[] {
+    return this.turns.map((turn) => turn.floor.agentId);
+  }
+}
+
+/** A tiny seeded source (mulberry32). */
+function seeded(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** The service's draw (Fisher–Yates), on a seeded source. */
+function draw(ids: readonly string[], random: () => number): string[] {
+  const order = [...ids];
+  for (let index = order.length - 1; index > 0; index -= 1) {
+    const other = Math.floor(random() * (index + 1));
+    [order[index], order[other]] = [order[other]!, order[index]!];
+  }
+  return order;
+}
+
+describe("a group chat's rounds", () => {
+  it("(1) runs exactly the person's addressees when no turn asks anyone, then nothing", () => {
+    const g = new Drive(["a", "b", "c"]);
+    g.person("hello", ["b", "a"]);
+    g.answer("b says");
+    g.answer("a says");
+    expect(g.order()).toEqual(["b", "a"]);
+    expect(g.state.floor).toBeUndefined();
+    expect(g.state.queue).toEqual([]);
+  });
+
+  it("(2) never runs more than the addressees plus the budget in a round, and empties its queue", () => {
+    for (let seed = 1; seed <= 300; seed += 1) {
+      const random = seeded(seed);
+      const size = 2 + Math.floor(random() * 4);
+      const members = Array.from({ length: size }, (_, at) => `m${String(at)}`);
+      const budget = Math.floor(random() * 4);
+      const g = new Drive(members, budget);
+      const addressees = members.filter(() => random() < 0.6);
+      const to = addressees.length === 0 ? [members[0]!] : addressees;
+      g.person("go", to);
+      let turns = 0;
+      while (g.state.floor !== undefined) {
+        turns += 1;
+        expect(turns).toBeLessThanOrEqual(to.length + budget);
+        const self = g.state.floor.agentId;
+        const asks = Array.from({ length: Math.floor(random() * 3) }, () =>
+          members.filter((one) => one !== self && random() < 0.5).slice(0, 3),
+        ).filter((one) => one.length > 0);
+        g.answer(`turn ${String(turns)}`, asks);
+      }
+      expect(turns).toBeLessThanOrEqual(to.length + budget);
+      expect(g.state.queue).toEqual([]);
+    }
+  });
+
+  it("(3) ends a ping-pong after the budget: the next ask is held and shown to the person", () => {
+    const g = new Drive(["a", "b"], 2);
+    g.person("discuss", ["a"]);
+    expect(g.answer("a1", [["b"]])).toEqual([
+      "queued: b speaks after your turn (1 of the round's budget left)",
+    ]);
+    expect(g.answer("b1", [["a"]])).toEqual([
+      "queued: a speaks after your turn (0 of the round's budget left)",
+    ]);
+    expect(g.answer("a2", [["b"]])).toEqual([
+      "held: this round's budget is used. The person decides whether b speaks",
+    ]);
+    expect(g.order()).toEqual(["a", "b", "a"]);
+    expect(g.state.floor).toBeUndefined();
+    expect(g.state.held).toEqual([{ agentId: "b", by: "a" }]);
+    expect(g.logged.at(-1)).toMatchObject({ kind: "note" });
+    expect((g.logged.at(-1) as { text: string }).text).toMatch(/保留/u);
+  });
+
+  it("(3) continues by +N, queuing what was held, and stops what is held", () => {
+    const g = new Drive(["a", "b"], 0);
+    g.person("discuss", ["a"]);
+    g.answer("a1", [["b"]]);
+    expect(g.state.held).toHaveLength(1);
+    g.step({ kind: "continue", by: 1 });
+    expect(g.state.floor?.agentId).toBe("b");
+    expect(g.state.floor?.why).toEqual({ kind: "ask", by: "a" });
+    g.answer("b1", [["a"]]);
+    expect(g.state.held).toEqual([{ agentId: "a", by: "b" }]);
+    g.step({ kind: "stop" });
+    expect(g.state.held).toEqual([]);
+    expect(g.state.floor).toBeUndefined();
+    expect(g.order()).toEqual(["a", "b"]);
+  });
+
+  it("(4) hands out one turn at a time, queues a member once, and an ask for a queued member costs nothing", () => {
+    const g = new Drive(["a", "b", "c"], 2);
+    g.person("all", ["a", "b", "c"]);
+    expect(g.state.floor?.agentId).toBe("a");
+    expect(g.state.queue.map((one) => one.agentId)).toEqual(["b", "c"]);
+    expect(g.answer("a", [["b", "c"]])).toEqual([
+      "b is already due this round: it will see your reply\nc is already due this round: it will see your reply",
+    ]);
+    expect(g.state.round.left).toBe(2);
+    expect(g.state.floor?.agentId).toBe("b");
+    expect(g.state.queue.map((one) => one.agentId)).toEqual(["c"]);
+  });
+
+  it("(4a) answers in mention order, a repeated mention at its first place, a 指名 after the last", () => {
+    const members = [
+      { agentId: "A", handle: "a", kind: "claude", cursor: 1 },
+      { agentId: "B", handle: "b", kind: "claude", cursor: 1 },
+      { agentId: "C", handle: "c", kind: "codex", cursor: 1 },
+    ];
+    expect(mentionsIn("@c @a, then @b and @c again", members)).toEqual({
+      agentIds: ["C", "A", "B"],
+      unknown: [],
+    });
+    const g = new Drive(["c", "a", "b"]);
+    g.person("@c @a @b", ["c", "a", "b"]);
+    g.answer("c1", [["a"]]);
+    g.answer("a1", [["c"]]);
+    g.answer("b1");
+    g.answer("c2");
+    expect(g.order()).toEqual(["c", "a", "b", "c"]);
+  });
+
+  it("(4b) takes a drawn order as given, records it with the message, and every member comes first for some seed", () => {
+    const members = ["a", "b", "c", "d"];
+    const firsts = new Set<string>();
+    for (let seed = 1; seed <= 40; seed += 1) {
+      const order = draw(members, seeded(seed));
+      expect([...order].sort()).toEqual(members);
+      firsts.add(order[0]!);
+      const g = new Drive(members);
+      g.person("anyone?", order, true);
+      const message = g.logged.find((entry) => entry.kind === "person");
+      expect(message).toMatchObject({ to: order, drawn: true });
+      // A restart reads the recorded order back: the queue it left is the
+      // order, nothing drawn again.
+      const restarted = JSON.parse(JSON.stringify(g.state)) as GroupState;
+      expect([
+        restarted.floor!.agentId,
+        ...restarted.queue.map((one) => one.agentId),
+      ]).toEqual(order);
+    }
+    expect([...firsts].sort()).toEqual(members);
+  });
+
+  it("(4c) carries the earlier replies to the same message, whole and once, to each later member", () => {
+    for (const drawn of [false, true]) {
+      const g = new Drive(["a", "b", "c"]);
+      const long = "x".repeat(10_000);
+      g.person("question", ["a", "b", "c"], drawn);
+      g.answer(`a's answer ${long}`);
+      g.answer("b's answer");
+      g.answer("c's answer");
+      const [, toB, toC] = g.turns.map((turn) => turn.text);
+      expect(toB).toContain("question");
+      expect(toB!.split(`a's answer ${long}`)).toHaveLength(2);
+      expect(toC!.split(`a's answer ${long}`)).toHaveLength(2);
+      expect(toC!.split("b's answer")).toHaveLength(2);
+    }
+  });
+
+  it("(4d) never hands b out before a's turn has ended, failed or been skipped", () => {
+    for (const end of ["answered", "failed", "skip"] as const) {
+      const g = new Drive(["a", "b"]);
+      g.person("q", ["a", "b"]);
+      expect(g.turns).toHaveLength(1);
+      if (end !== "skip")
+        g.step({ kind: "written", agentId: "a", receipt: 1, context: "c" });
+      expect(g.turns).toHaveLength(1);
+      if (end === "answered")
+        g.step({ kind: "answered", agentId: "a", words: "w" });
+      else if (end === "failed")
+        g.step({ kind: "failed", agentId: "a", why: "boom" });
+      else g.step({ kind: "skip" });
+      expect(g.order()).toEqual(["a", "b"]);
+    }
+  });
+});
+
+describe("group ask", () => {
+  it("(5) is refused for an unknown handle, the caller itself, a non-member and outside the caller's group turn", () => {
+    const g = new Drive(["a", "b"]);
+    g.person("q", ["a"]);
+    // a's message is not written yet: not its group turn.
+    expect(() => g.step({ kind: "ask", by: "a", handles: ["b"] })).toThrow(
+      /グループの番の中でだけ使えます/u,
+    );
+    g.step({ kind: "written", agentId: "a", receipt: 1, context: "c" });
+    expect(() => g.step({ kind: "ask", by: "a", handles: ["zed"] })).toThrow(
+      /zed is not a member/u,
+    );
+    expect(() => g.step({ kind: "ask", by: "a", handles: ["a"] })).toThrow(
+      /cannot ask yourself/u,
+    );
+    expect(() => g.step({ kind: "ask", by: "x", handles: ["b"] })).toThrow(
+      /not a member of this Workspace's group/u,
+    );
+    expect(() => g.step({ kind: "ask", by: "b", handles: ["a"] })).toThrow(
+      GroupRefused,
+    );
+    expect(() =>
+      g.step({ kind: "ask", by: undefined, handles: ["a"] }),
+    ).toThrow(GroupRefused);
+  });
+
+  it("(5) drops a failed turn's 指名, logs it, and gives the budget back", () => {
+    const g = new Drive(["a", "b"], 2);
+    g.person("q", ["a"]);
+    g.step({ kind: "written", agentId: "a", receipt: 1, context: "c" });
+    g.step({ kind: "ask", by: "a", handles: ["b"] });
+    expect(g.state.round.left).toBe(1);
+    g.step({ kind: "failed", agentId: "a", why: "interrupted" });
+    expect(g.state.round.left).toBe(2);
+    expect(g.state.floor).toBeUndefined();
+    expect(g.state.queue).toEqual([]);
+    expect(g.logged.at(-1)).toMatchObject({
+      kind: "note",
+      text: "a の番は失敗しました: interrupted (指名 b は取り消し)",
+    });
+  });
+});
+
+describe("what each member is told", () => {
+  it("(6) says every entry to each member exactly once, whole and in order, but its own 発言; the addressee now, the others at their next turn", () => {
+    const g = new Drive(["a", "b", "c"], 3);
+    const random = seeded(7);
+    for (let round = 0; round < 6; round += 1) {
+      const to = ["a", "b", "c"].filter(() => random() < 0.5);
+      g.person(`p${String(round)}`, to.length === 0 ? ["c"] : to);
+      while (g.state.floor !== undefined) {
+        const self = g.state.floor.agentId;
+        const other = ["a", "b", "c"].find((one) => one !== self)!;
+        g.answer(`${self} r${String(round)}`, random() < 0.4 ? [[other]] : []);
+      }
+    }
+    // Each member's messages, joined: every entry up to its last turn, once.
+    for (const member of ["a", "b", "c"]) {
+      const mine = g.turns.filter((turn) => turn.floor.agentId === member);
+      const told = mine.flatMap((turn) =>
+        [...turn.text.matchAll(/── #(\d+) /gu)].map((match) =>
+          Number(match[1]),
+        ),
+      );
+      const lastUpTo = mine.at(-1)?.floor.upTo ?? 0;
+      const expected = g.state.log
+        .filter(
+          (entry) =>
+            entry.n <= lastUpTo &&
+            !(entry.kind === "said" && entry.agentId === member),
+        )
+        .map((entry) => entry.n);
+      expect(told).toEqual(expected);
+    }
+    // A member addressed alone hears now; the others only at their next turn.
+    const h = new Drive(["a", "b"]);
+    h.person("for a", ["a"]);
+    h.answer("a answers");
+    expect(h.turns).toHaveLength(1);
+    h.person("for b", ["b"]);
+    expect(h.turns[1]!.text).toContain("for a");
+    expect(h.turns[1]!.text).toContain("a answers");
+    expect(h.turns[1]!.text).toContain("for b");
+  });
+
+  it("(7) gives a member that joins later the whole log on its first turn", () => {
+    const g = new Drive(["a", "b"]);
+    g.person("first", ["a", "b"]);
+    g.answer("a1");
+    g.answer("b1");
+    g.step({ kind: "join", agentId: "c", handle: "c", cli: "codex" });
+    g.person("@c hi", ["c"]);
+    const toC = g.turns.at(-1)!;
+    expect(toC.floor.agentId).toBe("c");
+    expect(headerRange(toC.text)).toEqual({ from: 1, to: g.state.log.length });
+    for (const words of ["first", "a1", "b1", "@c hi"])
+      expect(toC.text).toContain(words);
+  });
+
+  it("gives the rules at the head of the first message in a context, and names who asked", () => {
+    const g = new Drive(["a", "b"]);
+    g.person("q", ["a"]);
+    const text = catchUp(g.state, "a", { workspace: "app" });
+    expect(text).toMatch(
+      /^あなたはグループ「app」のメンバー a です。メンバー: a \(claude\), b \(claude\)。/u,
+    );
+    expect(text).toMatch(/\n\[グループ #1–#3\] /u);
+    expect(text.endsWith("あなたの番です。")).toBe(true);
+    g.answer("over to b", [["b"]]);
+    expect(
+      g.turns
+        .at(-1)!
+        .text.endsWith("a があなたを指名しました。あなたの番です。"),
+    ).toBe(true);
+  });
+});
+
+describe("a new round", () => {
+  it("(8) holds the old round's queued and held 指名, does not interrupt the running turn, and holds its ask", () => {
+    const g = new Drive(["a", "b", "c"], 1);
+    g.person("q", ["a"]);
+    g.answer("a1", [["b"]]);
+    g.step({ kind: "written", agentId: "b", receipt: 1, context: "c" });
+    g.step({ kind: "ask", by: "b", handles: ["c"] }); // queued: budget 1→0
+    g.person("new topic", ["c"]);
+    // b still answers: nothing interrupted it.
+    expect(g.state.floor?.agentId).toBe("b");
+    expect(g.step({ kind: "ask", by: "b", handles: ["a"] })).toMatch(
+      /^held: the person wrote since/u,
+    );
+    g.step({ kind: "answered", agentId: "b", words: "b1" });
+    expect(g.state.held.map((one) => one.agentId).sort()).toEqual(["a", "c"]);
+    expect(g.state.floor?.agentId).toBe("c");
+    expect(g.state.floor?.why.kind).toBe("person");
+  });
+});
+
+describe("failures", () => {
+  it("(9) logs a failed turn, hands over nothing, leaves its cursor and moves the floor on", () => {
+    const g = new Drive(["a", "b"]);
+    g.person("q", ["a", "b"]);
+    const before = g.state.members.find((one) => one.agentId === "a")!.cursor;
+    g.step({
+      kind: "failed",
+      agentId: "a",
+      why: "its CLI dropped the message",
+    });
+    expect(g.state.members.find((one) => one.agentId === "a")!.cursor).toBe(
+      before,
+    );
+    expect(g.state.floor?.agentId).toBe("b");
+    expect(g.logged.at(-1)).toMatchObject({ kind: "note" });
+    // Its next turn still carries what it missed.
+    g.answer("b1");
+    g.person("again", ["a"]);
+    expect(g.turns.at(-1)!.text).toContain("q");
+  });
+
+  it("takes the floor back when its member leaves, and the queue goes on", () => {
+    const g = new Drive(["a", "b"]);
+    g.person("q", ["a", "b"]);
+    const step = groupStep(
+      g.state,
+      { kind: "leave", agentId: "a", why: "gone" },
+      9,
+    );
+    expect(step.withdraw?.agentId).toBe("a");
+    expect(step.deliver?.agentId).toBe("b");
+    expect(step.state.members.map((one) => one.handle)).toEqual(["b"]);
+  });
+});
+
+describe("handles", () => {
+  it("defaults to the agent's name, with -2 on a clash, and refuses a space or a taken one", () => {
+    expect(handleFor("Claude Code", [])).toBe("Claude-Code");
+    expect(handleFor("claude", ["claude"])).toBe("claude-2");
+    expect(handleFor("claude", ["claude", "claude-2"])).toBe("claude-3");
+    const g = new Drive(["a", "b"]);
+    expect(() => g.step({ kind: "rename", agentId: "a", handle: "b" })).toThrow(
+      /taken/u,
+    );
+    expect(() =>
+      g.step({ kind: "rename", agentId: "a", handle: "x y" }),
+    ).toThrow(/space/u);
+  });
+});

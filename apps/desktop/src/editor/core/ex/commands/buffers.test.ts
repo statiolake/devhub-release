@@ -247,7 +247,7 @@ describe("a number before the name", () => {
     expect(s.state.buffers.get(1)?.listed).toBe(true);
     v.keys(":5,9bd<CR>");
     expect(v.engine.message).toEqual({
-      text: "E516: 削除されたバッファはありません",
+      text: "E516: 削除するバッファがありません",
       error: true,
     });
     v.keys(":%bw<CR>");

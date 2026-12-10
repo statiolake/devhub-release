@@ -505,10 +505,22 @@ export type ControlToPage =
 	/** Text for the system clipboard: a copy tmux made (`set-clipboard`). */
 	| { readonly kind: "clipboard"; readonly text: string }
 	/**
-	 * Something DevHub did not do and says so quietly: a binding whose
-	 * command tmux does not draw for a control client (`keyGuard.ts`).
+	 * What tmux itself said (`%message`, a command it refused): drawn where
+	 * tmux draws it, along the bottom of the terminal, and faded.
 	 */
 	| { readonly kind: "notice"; readonly text: string }
+	/**
+	 * Something DevHub was asked to do in the terminal and did not: a binding
+	 * whose command it does not draw for a control client (`keyGuard.ts`), a
+	 * popup it could not start, a binding it ran that threw. DevHub's own
+	 * failure, so the page hands it to main's notices (`raiseFailure`) rather
+	 * than drawing it as tmux's.
+	 */
+	| {
+			readonly kind: "failure";
+			readonly summary: string;
+			readonly detail?: string;
+	  }
 	| { readonly kind: "ended"; readonly reason: string };
 
 export type PageToControl =

@@ -13,6 +13,10 @@
  * (`view.ts` moves it forward again to show it). A drag over one grapheme
  * therefore reaches the engine as a caret, and stays in normal mode until
  * it covers two.
+ *
+ * A triple-click (and a drag that follows it) selects whole lines, so it
+ * is reported as such and the engine enters visual line mode, as Vim's
+ * mouse does (`:help double-click`).
  */
 
 import type { Lines } from "../core/buffer";
@@ -71,10 +75,31 @@ export function mouseToPlaces(
 export function listenMouse(
   editor: monaco.editor.ICodeEditor,
   lines: Lines,
-  report: (places: CursorPlaces) => void,
+  report: (places: CursorPlaces, unit: "char" | "line") => void,
 ): monaco.IDisposable {
-  return editor.onDidChangeCursorSelection((e) => {
-    if (e.source !== "mouse") return;
-    report(mouseToPlaces(lines, [e.selection, ...e.secondarySelections]));
+  // The press's click count (Monaco's, which it writes into the event's
+  // `detail`): 3 or more selects lines. Monaco tells the press after it
+  // has made its selection, so a triple-click's line is reported again
+  // here as one; the drag that follows it is reported in lines too.
+  let clicks = 1;
+  const down = editor.onMouseDown((e) => {
+    clicks = e.event.detail;
+    if (clicks < 3 || !e.event.leftButton) return;
+    const selections = editor.getSelections();
+    if (selections && selections.length > 0)
+      report(mouseToPlaces(lines, selections), "line");
   });
+  const changed = editor.onDidChangeCursorSelection((e) => {
+    if (e.source !== "mouse") return;
+    report(
+      mouseToPlaces(lines, [e.selection, ...e.secondarySelections]),
+      clicks >= 3 ? "line" : "char",
+    );
+  });
+  return {
+    dispose: () => {
+      down.dispose();
+      changed.dispose();
+    },
+  };
 }

@@ -226,6 +226,8 @@ export interface AgentSnapshot {
   readonly promptCache: PromptCache | undefined;
   /** The turn running is upkeep, not work (`isMaintenanceTurn`). */
   readonly maintenance?: boolean;
+  /** The turn running answers the group chat (`isGroupTurn`). */
+  readonly groupTurn?: true;
   /** Its idle CLI is stopped (`ConversationReading.asleep`); GUI only. */
   readonly asleep?: true;
   /** Which context a message sent now lands in (`contextKey`); GUI only. */
@@ -386,7 +388,8 @@ export interface AppSnapshot {
 
 /**
  * One entry in Back and Forward: the selection, and — on the Orchestrator
- * row — what its pane shows (`model/orchestratorView.ts`).
+ * row — what its pane shows (`model/orchestratorView.ts`), a node's popover
+ * included as the entry's state rather than its place (`samePlace`).
  */
 export interface NavigationPlace {
   readonly selection: NavigationSelection;
@@ -400,7 +403,8 @@ export function samePlace(
   if (!sameSelection(left.selection, right.selection)) return false;
   if (left.view === undefined || right.view === undefined)
     return left.view === right.view;
-  return sameOrchestratorView(left.view, right.view);
+  // A popover is the entry's state, not the place (`placeView`).
+  return sameOrchestratorView(placeView(left.view), placeView(right.view));
 }
 
 /** What a rolled-back close has to put back, exactly where it was. */
@@ -804,7 +808,7 @@ export class AppModel {
     selection: NavigationSelection = this.selectionValue,
   ): NavigationPlace {
     return selection.context.kind === "orchestrator"
-      ? { selection, view: placeView(this.orchestratorViewValue) }
+      ? { selection, view: this.orchestratorViewValue }
       : { selection };
   }
 
@@ -845,11 +849,12 @@ export class AppModel {
     reason?: NavigationReason,
     drawn = false,
   ): void {
-    // A popover is not a place (`placeView`): opening, moving or closing
-    // one on the diagram records the diagram, which is already the entry
-    // on screen, so nothing is cut off. A `devhub:` link to a task's node
-    // from elsewhere still selects the row and records it, with the
-    // popover open over it.
+    // A popover is the entry's state, not a place (`placeView`): opening,
+    // moving or closing one on the diagram writes the entry on screen
+    // (`NavigationHistory.keep`), so nothing is cut off and Back to it
+    // later brings it back open. A `devhub:` link to a task's node from
+    // elsewhere still selects the row and records it, with the popover open
+    // over it.
     const moved = !sameOrchestratorView(this.orchestratorViewValue, view);
     this.orchestratorViewValue = view;
     if (moved && !drawn) {
@@ -898,8 +903,8 @@ export class AppModel {
       view: parent,
     };
     // A popover closed (Esc, a click outside, the node again, an answer
-    // sent): the diagram under it, written over. It was never a step of
-    // the history, so closing it is never one either.
+    // sent): the diagram under it, written into the entry. It was never a
+    // step of the history, so closing it is never one either.
     if (this.orchestratorViewValue.kind === "graph") {
       this.showOrchestratorView(parent, undefined, drawn);
       return;
@@ -937,9 +942,11 @@ export class AppModel {
   navigateHistory(direction: NavigationDirection, drawn = false): boolean {
     // Back with a popover open over the diagram closes it, and nothing else
     // moves — as a lightbox is closed (`closeLightboxInstead`): it is not a
-    // place, so the cursor stays where it is.
+    // place, so the cursor stays where it is, and its entry is left without
+    // it.
     if (direction === "back" && this.popoverOnScreen()) {
       this.orchestratorViewValue = GRAPH_VIEW;
+      this.history.keep(this.place());
       if (!drawn) {
         this.orchestratorViewSeq += 1;
         this.orchestratorViewArrived = direction;
@@ -965,11 +972,10 @@ export class AppModel {
       true,
     );
     // The pane is put back as the entry had it, before the selection moves,
-    // so the place the selection arrives at is the entry's.
-    if (
-      found.view !== undefined &&
-      !sameOrchestratorView(found.view, this.orchestratorViewValue)
-    ) {
+    // so the place the selection arrives at is the entry's. Told even when
+    // the model's view is that already: the pane may have closed a popover
+    // while the row was not on screen, and the entry brings it back.
+    if (found.view !== undefined) {
       this.orchestratorViewValue = found.view;
       if (!drawn) {
         this.orchestratorViewSeq += 1;
@@ -1605,8 +1611,12 @@ export class AppModel {
     // session, the past read again after a restart of DevHub (the reading
     // before said so: `maintenance`) — ends owing nothing: the mark the
     // Agent had (kept in `state.json`) stays as it was.
+    // So does a group turn: it is read in the group, whose tab says so
+    // (`docs/group-chat.md`).
     const attention =
-      wantsAttention(agent.status, status) && !agent.maintenance;
+      wantsAttention(agent.status, status) &&
+      !agent.maintenance &&
+      !agent.groupTurn;
     // Reading the Agent is what retires its last refusal, and the only thing
     // that does. See `Agent.clearFailure`. A reading that itself says the
     // Agent is failing puts that failure in its place instead.
@@ -1811,6 +1821,13 @@ export class AppModel {
       if (
         this.requireAgent(observation.agentId).setMaintenance(
           observation.maintenance === true,
+        )
+      ) {
+        this.bumpRevision();
+      }
+      if (
+        this.requireAgent(observation.agentId).setGroupTurn(
+          observation.groupTurn === true,
         )
       ) {
         this.bumpRevision();
@@ -2742,6 +2759,7 @@ export class AppModel {
         activity: agent.activity,
         promptCache: agent.promptCache,
         ...(agent.maintenance ? { maintenance: true } : {}),
+        ...(agent.groupTurn ? { groupTurn: true as const } : {}),
         ...(agent.asleep ? { asleep: true as const } : {}),
         ...(agent.contextKey === undefined
           ? {}

@@ -227,7 +227,7 @@ function refusal(summary: string): Error {
       module: "app",
       timestampMs: 0,
       runtimeVersion: "0.1.0",
-      actions: ["retry"],
+      actions: [],
     })}`,
   );
 }

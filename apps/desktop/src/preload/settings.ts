@@ -5,16 +5,15 @@
  * *for* is `window.devhubSettings` and its own channel namespace
  * (`ipc/settings.ts`): read the config, save it against the revision it was
  * drafted from, reload, re-resolve the runtimes, reach the two diagnostics
- * affordances. `window.devhub` carries only the failure contract every DevHub
- * page has — the palette this window wears, what began here told to main, and
- * what main tells back drawn here. It reaches nothing else: this window has no
+ * affordances. `window.devhub` carries only what every DevHub page has — the
+ * palette this window wears, and a crash of the page told to main
+ * (`PageBoundary`). It reaches nothing else: this window has no
  * snapshot, no workspaces and no modal layer, and nothing about it can spell
  * them.
  */
 
 import { contextBridge, ipcRenderer } from "electron";
-import { CHANNELS, type SettingsPageBridge } from "../ipc/contract.js";
-import type { AppError } from "../ipc/appShell.js";
+import type { PageBridge } from "../ipc/contract.js";
 import {
 	SETTINGS_CHANNELS,
 	type SettingsApi,
@@ -46,10 +45,7 @@ import {
 	type WebStatusWire,
 } from "../ipc/web.js";
 
-const devhub: SettingsPageBridge = {
-	...pageBridge(),
-	onNativeError: (listener) => on<AppError>(CHANNELS.nativeError, listener),
-};
+const devhub: PageBridge = pageBridge();
 
 const devhubSettings: SettingsApi = {
 	getSnapshot: () =>

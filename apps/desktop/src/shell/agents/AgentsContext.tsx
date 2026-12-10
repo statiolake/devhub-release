@@ -126,14 +126,14 @@ export function AgentsProvider({ children }: { children: ReactNode }) {
     [bridge, reportFailure],
   );
 
-  const { state, dispatch, applySnapshot, attempt } = useProjection(
+  const { state, dispatch, applySnapshot } = useProjection(
     bridge,
     reportFailure,
     raiseConfirmation,
   );
-  const appearance = useAppearance(bridge, reportFailure, attempt);
-  const repositoryStatus = useRepositoryStatus(bridge, reportFailure, attempt);
-  const board = useOrchestratorBoard(bridge, reportFailure, attempt);
+  const appearance = useAppearance(bridge, reportFailure);
+  const repositoryStatus = useRepositoryStatus(bridge, reportFailure);
+  const board = useOrchestratorBoard(bridge, reportFailure);
 
   // Subscribed before the first read, so an edit cannot land in the gap.
   const [agentActions, setAgentActions] = useState<readonly AgentActionWire[]>(

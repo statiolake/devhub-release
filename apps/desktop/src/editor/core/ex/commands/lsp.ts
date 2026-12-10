@@ -114,7 +114,7 @@ export const lsp = defineEx({
       rest.length > 0 ||
       ((sub === "info" || sub === "format") && name !== undefined)
     ) {
-      ctx.error("E488: 余分な文字が後ろにあります");
+      ctx.error("E488: 余分な文字があります");
       return;
     }
     if (sub === "format") {

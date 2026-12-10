@@ -17,6 +17,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TokenManagerApi } from "../ipc/tokenManager";
 import { TokenManagerApp } from "./TokenManagerApp";
+import { reportUnhandled } from "../shell/failure";
 import { TOKENS_REFRESH_MS } from "./TokensView";
 import { inputParts, visibleTokenRows } from "./tokenRows";
 import { fixtureReport } from "../main/cli/tell/tokensTestKit";
@@ -33,11 +34,6 @@ function client(): TokenManagerApi & {
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
-  window.devhub = {
-    raiseFailure: vi.fn(),
-    onTheme: () => () => undefined,
-    onNativeError: () => () => undefined,
-  };
   Element.prototype.scrollIntoView = vi.fn();
 });
 afterEach(() => {
@@ -101,6 +97,16 @@ describe("the input bar's parts", () => {
 });
 
 describe("the Token Manager", () => {
+  it("says what this page let go of, in this window", async () => {
+    await tokens();
+    act(() => {
+      reportUnhandled(new Error("a listener threw"));
+    });
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "a listener threw",
+    );
+  });
+
   it("asks for Claude's 5-hour window by Agent, and draws the totals and rows", async () => {
     const { api, grid } = await tokens();
     expect(api.tokens).toHaveBeenLastCalledWith({

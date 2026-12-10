@@ -15,6 +15,8 @@
  *   Agent opens is beside the Agent, in its エディタ tab.
  * - **The browser is the Workspace's too** (`main/browser/`): its tabs are
  *   main's, and the model keeps only what the layout is a function of.
+ * - **So is the group chat** (グループ, `docs/group-chat.md`): its GUI
+ *   agents and the person in one conversation, drawn by the area's own page.
  * - **The area is on screen beside a full Agent, or as the Workspace's own
  *   view** (the Workspace selected full: its pages fill the content area).
  *   Not in a split, not on the Orchestrator row (its right half is the
@@ -41,7 +43,7 @@ export const SIDE_MAX_SHARE = 0.85;
 export const SIDE_DEFAULT_SHARE = 0.4;
 
 /** The right area's own tabs, DevHub's. */
-export type BuiltinSideTab = "terminal" | "browser" | "editor";
+export type BuiltinSideTab = "terminal" | "browser" | "editor" | "group";
 
 /**
  * An extension's page placed in the right area (`page.placement: "side"`,
@@ -58,6 +60,7 @@ export const SIDE_TABS: readonly BuiltinSideTab[] = [
   "terminal",
   "browser",
   "editor",
+  "group",
 ];
 
 /**

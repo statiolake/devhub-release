@@ -10,11 +10,7 @@
  * notice the clock had put away would be a connection waiting in silence.
  */
 
-import {
-	appConditionIdentity,
-	type NoticeRetirementWire,
-} from "../../ipc/appShell.js";
-import type { AppConditionWire } from "../../ipc/contract.js";
+import type { Notice } from "./noticeBoard.js";
 import type { RuntimeId } from "../runtime/runtime.js";
 import {
 	isTailscaleHost,
@@ -23,39 +19,30 @@ import {
 } from "../runtime/tailscaleCheck.js";
 
 /**
- * The notice's slot: one per machine and state. Per state, because a
- * person who put the waiting notice away has not put away the news that
- * the sign-in then failed — and a slot put away stays away until its
- * source retracts it, which would leave the failure, and its Sign In
- * Again, with no way onto the screen.
+ * The notice's key: one per machine and state. Per state, because the
+ * sign-in failing after the person put the waiting notice away is news, a
+ * toast of its own, with its Sign In Again.
  */
-export function tailscaleSignInSource(
+export function tailscaleSignInKey(
 	machine: RuntimeId,
 	kind: TailscaleSignIn["kind"],
 ): string {
 	return `tailscale-sign-in-${kind}:${machine}`;
 }
 
-/** Which machine a notice's source names, if it is one of these. */
-export function tailscaleSignInMachine(source: string): RuntimeId | undefined {
-	const match = /^tailscale-sign-in-(?:waiting|failed):(.+)$/u.exec(source);
-	return match?.[1] as RuntimeId | undefined;
+/** What a sign-in's buttons do to the machine that holds it. */
+export interface SignInButtons {
+	readonly open: () => void;
+	readonly cancel: () => void;
+	readonly retry: () => void;
 }
 
-/** What a notice's buttons ask of the runtime. */
-export type TailscaleSignInAction = "open" | "cancel" | "retry";
-
-export function isTailscaleSignInAction(
-	action: string,
-): action is TailscaleSignInAction {
-	return action === "open" || action === "cancel" || action === "retry";
-}
-
-export function tailscaleSignInCondition(
+export function tailscaleSignInNotice(
 	machine: RuntimeId,
 	signIn: TailscaleSignIn,
-): AppConditionWire {
-	const source = tailscaleSignInSource(machine, signIn.kind);
+	buttons: SignInButtons,
+): Notice & { readonly key: string } {
+	const key = tailscaleSignInKey(machine, signIn.kind);
 	switch (signIn.kind) {
 		case "waiting": {
 			// The page the button opens, by name, as the address bar would say
@@ -70,7 +57,7 @@ export function tailscaleSignInCondition(
 					: `サインインページは tailscale.com ではなく ${host ?? ""} にあります: ` +
 						`自分のコントロールサーバーである場合だけ開いてください。`;
 			return {
-				source,
+				key,
 				summary:
 					(signIn.withinSeconds === undefined
 						? `Tailscale のサインイン待ち: DevHub が接続する前に、${signIn.host} が` +
@@ -88,20 +75,20 @@ export function tailscaleSignInCondition(
 				actions: [
 					...(signIn.url === undefined
 						? []
-						: [{ action: "open", label: `${to ?? ""} を開く` }]),
-					{ action: "cancel", label: "キャンセル" },
+						: [{ label: `${to ?? ""} を開く`, run: buttons.open }]),
+					{ label: "キャンセル", run: buttons.cancel },
 				],
 				stays: true,
 			};
 		}
 		case "failed":
 			return {
-				source,
+				key,
 				summary:
 					`${signIn.host} への接続を中止しました: Tailscale の ` +
 					`サインインが完了しませんでした。`,
 				detail: signIn.reason,
-				actions: [{ action: "retry", label: "再サインイン" }],
+				actions: [{ label: "再サインイン", run: buttons.retry }],
 				stays: true,
 			};
 	}
@@ -120,8 +107,11 @@ export interface SignInHolder {
 export interface TailscaleSignInNoticesOptions {
 	/** Every machine there is now; one let go of is not among them. */
 	readonly holders: () => readonly SignInHolder[];
-	/** Put a condition up, move it, or take it down (no summary). */
-	readonly set: (condition: AppConditionWire) => void;
+	/** Say a sign-in, and take it down when it is over (`noticeBoard.ts`). */
+	readonly report: (notice: Notice) => void;
+	readonly resolve: (key: string) => void;
+	/** Put a standing sign-in's toast back on screen. */
+	readonly again: (key: string) => void;
 	readonly openExternal: (url: string) => Promise<void>;
 	/**
 	 * A machine whose sign-in stands: what else says it is not answering
@@ -144,9 +134,7 @@ export interface TailscaleSignInNoticesOptions {
  */
 export class TailscaleSignInNotices {
 	readonly #options: TailscaleSignInNoticesOptions;
-	#sources: ReadonlySet<string> = new Set();
-	/** Standing notices the page put away, by source (`retired`). */
-	readonly #putAway = new Set<string>();
+	#keys: ReadonlySet<string> = new Set();
 
 	constructor(options: TailscaleSignInNoticesOptions) {
 		this.#options = options;
@@ -157,41 +145,25 @@ export class TailscaleSignInNotices {
 		for (const holder of this.#options.holders()) {
 			const signIn = holder.tailscaleSignIn();
 			if (signIn === undefined) continue;
-			const condition = tailscaleSignInCondition(holder.id, signIn);
-			standing.add(condition.source);
-			this.#options.set(condition);
+			const notice = tailscaleSignInNotice(
+				holder.id,
+				signIn,
+				this.#buttons(holder),
+			);
+			standing.add(notice.key);
+			this.#options.report(notice);
 			this.#options.standing(holder.id);
 		}
-		for (const source of this.#sources) {
-			if (standing.has(source)) continue;
-			this.#options.set({ source });
-			// Taken down: its coming back is news, put away or not.
-			this.#putAway.delete(source);
-		}
-		this.#sources = standing;
-	}
-
-	/**
-	 * The page took a notice off screen. One of these, put away by the
-	 * person (or a clock), is remembered as put away until its slot is
-	 * taken down — the page keeps it away from a repeat, and `again` is
-	 * what brings it back.
-	 */
-	retired(identity: string, reason: NoticeRetirementWire): void {
-		if (reason !== "person" && reason !== "timeout") return;
-		const source = this.#sourceOf(identity);
-		if (source !== undefined && this.#sources.has(source)) {
-			this.#putAway.add(source);
-		}
+		for (const key of this.#keys)
+			if (!standing.has(key)) this.#options.resolve(key);
+		this.#keys = standing;
 	}
 
 	/**
 	 * The person went to `machine` — opened a Workspace on it, or chose one
-	 * — while its sign-in stands, and its notice was put away: the notice
-	 * comes back on screen. Taken down and put up again, because a notice
-	 * put away is kept away from a repeat, and this is not a repeat but the
-	 * person arriving where it is the answer. Both waiting and not finished.
-	 * A notice still on screen is left as it is.
+	 * — while its sign-in stands: its toast comes back on screen if it had
+	 * been put away, because this is the person arriving where it is the
+	 * answer. Both waiting and not finished.
 	 */
 	again(machine: RuntimeId): void {
 		const signIn = this.#options
@@ -199,21 +171,7 @@ export class TailscaleSignInNotices {
 			.find((each) => each.id === machine)
 			?.tailscaleSignIn();
 		if (signIn === undefined) return;
-		const source = tailscaleSignInSource(machine, signIn.kind);
-		if (!this.#putAway.has(source)) return;
-		this.#options.set({ source });
-		this.#sources = new Set(
-			[...this.#sources].filter((each) => each !== source),
-		);
-		this.#putAway.delete(source);
-		this.reconcile();
-	}
-
-	#sourceOf(identity: string): string | undefined {
-		const prefix = appConditionIdentity("");
-		return identity.startsWith(prefix)
-			? identity.slice(prefix.length)
-			: undefined;
+		this.#options.again(tailscaleSignInKey(machine, signIn.kind));
 	}
 
 	/** Whether `machine` has a sign-in standing: waiting, or not finished. */
@@ -227,32 +185,23 @@ export class TailscaleSignInNotices {
 	}
 
 	/**
-	 * A button on one of these notices. The page sends the source and the
-	 * button's name and nothing else: the link a sign-in opens is read here,
-	 * from the machine that holds it, never taken from the page.
+	 * The buttons, on the machine that holds the sign-in: the link Open
+	 * opens is read from it when pressed, never kept in the notice.
 	 */
-	action(source: string, action: string): void {
-		const machine = tailscaleSignInMachine(source);
-		const holder = this.#options.holders().find((each) => each.id === machine);
-		if (holder === undefined || !isTailscaleSignInAction(action)) {
-			console.warn(
-				`[devhub] a notice asked for ${action} on ${source}, which has no such button`,
-			);
-			return;
-		}
-		switch (action) {
-			case "open":
+	#buttons(holder: SignInHolder): SignInButtons {
+		return {
+			open: () => {
 				openSignInPage(holder.id, holder, this.#options.openExternal);
-				return;
-			case "cancel":
+			},
+			cancel: () => {
 				holder.cancelTailscaleSignIn();
-				return;
-			case "retry":
+			},
+			retry: () => {
 				holder.retryTailscaleSignIn().catch((failure: unknown) => {
 					this.#options.unreachable(holder.id, failure);
 				});
-				return;
-		}
+			},
+		};
 	}
 }
 

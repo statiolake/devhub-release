@@ -140,12 +140,12 @@ export function searchCount(
       wrap,
     );
     if (found === undefined) {
-      if (wrap) ctx.error(`E486: パターンは見つかりませんでした: ${pattern}`);
+      if (wrap) ctx.error(`E486: 見つかりません: ${pattern}`);
       else
         ctx.message(
           backwards
-            ? `E384: 上まで検索しましたが該当箇所はありません: ${pattern}`
-            : `E385: 下まで検索しましたが該当箇所はありません: ${pattern}`,
+            ? `E384: 先頭まで検索しましたが見つかりません: ${pattern}`
+            : `E385: 末尾まで検索しましたが見つかりません: ${pattern}`,
         );
       return undefined;
     }
@@ -302,7 +302,7 @@ function defineDeclaration(id: string, keys: string, local: boolean) {
             type: "exclusive",
           };
       }
-      ctx.error(`E486: パターンは見つかりませんでした: ${pattern}`);
+      ctx.error(`E486: 見つかりません: ${pattern}`);
       return undefined;
     },
   });

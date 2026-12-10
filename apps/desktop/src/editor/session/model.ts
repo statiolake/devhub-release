@@ -240,7 +240,7 @@ export type Effect =
 export interface Step {
   readonly session: Session;
   readonly effects: readonly Effect[];
-  /** The command fails with this message (`E444: …`). `session` and `effects` still apply. */
+  /** The command fails with this message (`E37: …`). `session` and `effects` still apply. */
   readonly error?: string;
   /** The command fails with no message (Vim's beep). */
   readonly beep?: boolean;

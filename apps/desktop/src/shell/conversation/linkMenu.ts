@@ -20,6 +20,12 @@ import type { KeyboardEvent, MouseEvent } from "react";
 import type { ContextMenuRequestWire } from "../../ipc/contract";
 import type { FileRange } from "../../ipc/conversation";
 import { formatDevhubLink } from "../../model/devhubLink";
+import {
+  BROWSER_OPENER_LABELS,
+  browserOpeners,
+  OPEN_IN_EDITOR_LABEL,
+  type BrowserOpener,
+} from "../../model/fileOpeners";
 
 export interface LinkMenuItem {
   readonly id: string;
@@ -183,9 +189,52 @@ export function fileDevhubLink(
 }
 
 /**
- * A file: Open, Copy Path, Copy Link (`devhub:file/…`). `path` is the file's
- * absolute path, or how to find it (a Markdown link's target, asked of main
- * when chosen; `undefined` when there is none, which the finder has said).
+ * Opening a file in a browser (`model/fileOpeners.ts`): `file` is its
+ * absolute path. Given only where the file is on this Mac — the one place
+ * either browser can load it — so a file on another machine is offered
+ * neither.
+ */
+export type OpenFileIn = (file: string, where: BrowserOpener) => Promise<void>;
+
+/**
+ * What a link to a file opens it with: the one place that says so for
+ * every file link DevHub draws — a path, a Markdown link to a file, a
+ * `devhub:file` chip. Open (the Editor, what a click does), and for an
+ * HTML file on this Mac also 内蔵ブラウザで開く and システムブラウザで開く,
+ * the Editor's item then named as such. `named` is the path as the link
+ * names it (what says it is HTML); `find` the file it is.
+ */
+export function fileOpenItems(
+  named: string,
+  find: () => Promise<string | undefined>,
+  ports: {
+    readonly open: () => Promise<unknown>;
+    readonly openIn?: OpenFileIn;
+  },
+): readonly LinkMenuItem[] {
+  const { openIn } = ports;
+  const browsers = openIn === undefined ? [] : browserOpeners(named, true);
+  if (openIn === undefined || browsers.length === 0)
+    return [{ id: "open", label: "開く", run: ports.open }];
+  return [
+    { id: "open", label: OPEN_IN_EDITOR_LABEL, run: ports.open },
+    ...browsers.map((where) => ({
+      id: `open-in-${where}-browser`,
+      label: BROWSER_OPENER_LABELS[where],
+      run: async () => {
+        const file = await find();
+        if (file !== undefined) await openIn(file, where);
+      },
+    })),
+  ];
+}
+
+/**
+ * A file: its openers (`fileOpenItems`), Copy Path, Copy Link
+ * (`devhub:file/…`). `path` is the file's absolute path, or how to find it
+ * (a Markdown link's target, asked of main when chosen; `undefined` when
+ * there is none, which the finder has said) with `named` the target as
+ * written.
  */
 export function fileMenu(
   path: string | (() => Promise<string | undefined>),
@@ -193,14 +242,22 @@ export function fileMenu(
   ports: {
     readonly open: () => Promise<void>;
     readonly copyText: (text: string) => Promise<void>;
+    readonly openIn?: OpenFileIn;
+    readonly named?: string;
   },
 ): readonly LinkMenuItem[] {
+  const find = () =>
+    typeof path === "string" ? Promise.resolve(path) : path();
   const copy = async (text: (file: string) => string) => {
-    const file = typeof path === "string" ? path : await path();
+    const file = await find();
     if (file !== undefined) await ports.copyText(text(file));
   };
   return [
-    { id: "open", label: "開く", run: ports.open },
+    ...fileOpenItems(
+      ports.named ?? (typeof path === "string" ? path : ""),
+      find,
+      ports,
+    ),
     {
       id: "copy-path",
       label: "パスをコピー",
@@ -215,16 +272,24 @@ export function fileMenu(
   ];
 }
 
-/** A `devhub:` link: Open, Copy Link, Copy Markdown Link. */
+/**
+ * A `devhub:` link: Open, Copy Link, Copy Markdown Link. A `devhub:file`
+ * link's Open is its file's openers (`fileOpenItems`), `file` its path.
+ */
 export function devhubMenu(
   link: string,
   ports: {
     readonly open: () => Promise<void>;
     readonly copyLink: (link: string, markdown: boolean) => Promise<void>;
+    readonly file?: string;
+    readonly openIn?: OpenFileIn;
   },
 ): readonly LinkMenuItem[] {
+  const { file } = ports;
   return [
-    { id: "open", label: "開く", run: ports.open },
+    ...(file === undefined
+      ? [{ id: "open", label: "開く", run: ports.open }]
+      : fileOpenItems(file, () => Promise.resolve(file), ports)),
     {
       id: "copy-link",
       label: "リンクをコピー",

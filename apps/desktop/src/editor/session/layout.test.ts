@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  borders,
   equalize,
   exchange,
   layoutRects,
   leaf,
+  moveBorder,
   moveToEdge,
   neighbour,
   normalise,
@@ -176,7 +178,7 @@ describe("session layout: exchange, rotate, move, resize", () => {
     expect(shape(rotate(three, 1, false, 1) as LayoutNode)).toBe("col(2 3 1)");
     expect(shape(rotate(three, 1, true, 4) as LayoutNode)).toBe("col(3 1 2)");
     expect(rotate(splitWindow(three, 2, 4, "right"), 1, true, 1)).toEqual({
-      error: "E443: 他のウィンドウが分割されているときには順回できません",
+      error: "E443: ほかのウインドウが分割されているため回転できません",
     });
   });
 
@@ -208,5 +210,48 @@ describe("session layout: exchange, rotate, move, resize", () => {
     ]);
     // no column above the window: a width change is nothing
     expect(resize(three, AREA, 2, "width", { by: 5 })).toBe(three);
+  });
+});
+
+describe("session layout: borders the pointer drags", () => {
+  const two = splitWindow(leaf(1), 1, 2, "left"); // row(2 1)
+
+  it("a row has a vertical border between each two neighbours, a column a horizontal one", () => {
+    expect(borders(two, AREA)).toEqual([
+      { path: [], index: 0, axis: "row", at: 60, from: 0, to: 60 },
+    ]);
+    const nested = splitWindow(two, 1, 3, "above"); // row(2 col(3 1))
+    expect(borders(nested, AREA)).toEqual([
+      { path: [], index: 0, axis: "row", at: 60, from: 0, to: 60 },
+      { path: [1], index: 0, axis: "column", at: 30, from: 60, to: 120 },
+    ]);
+    expect(borders(leaf(1), AREA)).toEqual([]);
+  });
+
+  it("moving a border shares its neighbours' extent anew, the others kept", () => {
+    const moved = moveBorder(two, AREA, [], 0, 40);
+    const rects = layoutRects(moved, AREA);
+    expect(rects.get(2)).toEqual({ x: 0, y: 0, width: 40, height: 60 });
+    expect(rects.get(1)).toEqual({ x: 40, y: 0, width: 80, height: 60 });
+    const three = splitWindow(two, 1, 3, "left"); // row(2 3 1)
+    const r = layoutRects(moveBorder(three, AREA, [], 1, 90), AREA);
+    expect([r.get(2)?.width, r.get(3)?.width, r.get(1)?.width]).toEqual([
+      40, 50, 30,
+    ]);
+  });
+
+  it("goes no further than leaves each neighbour its minimum", () => {
+    const rects = layoutRects(moveBorder(two, AREA, [], 0, 2, 10), AREA);
+    expect(rects.get(2)?.width).toBe(10);
+    const far = layoutRects(moveBorder(two, AREA, [], 0, 500, 10), AREA);
+    expect(far.get(1)?.width).toBe(10);
+  });
+
+  it("a nested border moves within its container", () => {
+    const nested = splitWindow(two, 1, 3, "above"); // row(2 col(3 1))
+    const r = layoutRects(moveBorder(nested, AREA, [1], 0, 20), AREA);
+    expect(r.get(3)).toEqual({ x: 60, y: 0, width: 60, height: 20 });
+    expect(r.get(1)).toEqual({ x: 60, y: 20, width: 60, height: 40 });
+    expect(r.get(2)?.width).toBe(60);
   });
 });

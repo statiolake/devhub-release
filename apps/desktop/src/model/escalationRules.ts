@@ -8,12 +8,15 @@
  *   not shown, amended by its raiser (`escalation edit`), refused while
  *   one is there — until its raiser's turn stops and the slot is empty
  *   (`promoteDraft`). What DevHub raises is shown at once
- *   (`raiseByDevhub`): the task's escalation when its slot is free, else
- *   on a tracking task made for it (the store's), its condition still
- *   naming the task — never dropped, never mixed into another's. One
- *   stands per DevHub condition.
- * - **An escalation touches no gate, no edge and no plan**: it stops its
- *   task's nagging, and nothing else.
+ *   (`raiseByDevhub`): on its task, beside whatever escalation stands
+ *   there (a member's live request), or, about no task, on a tracking
+ *   task made for it (the store's) — never dropped, never mixed into
+ *   another's. One stands per DevHub condition.
+ * - **A bug report is stronger than any of them** (`model/forMaster.ts`):
+ *   where one stands, nothing else is shown — a draft waits, DevHub's
+ *   raise is held.
+ * - **An escalation touches no gate, no edge and no plan**: its task
+ *   waits on the master, and nothing else.
  * - **The premise** (a `proceed`'s). Released, it keeps its task's
  *   `premiseRev` and the pull request's head DevHub read; 「すすめてよい」 on
  *   a premise that moved records nothing (`stale`), and the leader is told
@@ -27,7 +30,6 @@ import {
   DONE_OPTIONS,
   EscalationError,
   KIND_CARDS,
-  RETRY_OPTION,
   answerEscalation,
   checkLinks,
   checkMarkdown,
@@ -39,7 +41,6 @@ import {
   isPending,
   isYes,
   kindOptions,
-  retryable,
   screenEscalation,
   specialOf,
   standsFor,
@@ -50,6 +51,8 @@ import {
   type NewEscalation,
 } from "./escalations.js";
 import type { TasksFile } from "./tasks.js";
+import { bugRef } from "./bugReports.js";
+import { overridingBug } from "./forMaster.js";
 
 /** A pull request's head now, by its key; undefined when it cannot be read. */
 export type BranchHeads = (branch: string) => string | undefined;
@@ -246,7 +249,7 @@ export interface DevhubRaise {
   readonly agentId?: string;
   /** Its buttons (a CLI's choices, words for the leader to act on). */
   readonly options?: readonly string[];
-  /** What "yes" does (a CLI's choice DevHub would pick, 「リトライ」). */
+  /** What "yes" does (a CLI's choice DevHub would pick). */
   readonly recommendation?: Escalation["recommendation"];
   /** Why it is raised, when someone said (the leader's `agent forward --note`). */
   readonly origin?: "devhub" | "leader";
@@ -286,9 +289,11 @@ export function slotFree(file: TasksFile, taskId: number): boolean {
 /**
  * The file with DevHub's escalation `raise` registered on task `taskId`
  * (see the module): nothing while one stands for its condition; else
- * raised on it — a `devhub_bug` when it has something to run again
- * (`retryable`), else `observed`. The store picks `taskId` (`slotFree`,
- * else a tracking task): one whose slot is taken is a DevHub bug, thrown.
+ * raised on it, of its kind (`devhubKindOf`), beside whatever escalation
+ * stands there (a member's live request). The store picks `taskId` (its
+ * task, else a tracking task): one not open, or one where a bug report
+ * stands (`overridingBug`: the caller holds the raise), is a DevHub bug,
+ * thrown.
  */
 export function raiseByDevhub(
   file: TasksFile,
@@ -299,18 +304,20 @@ export function raiseByDevhub(
   const standing = standingFor(file, raise.condition);
   if (standing !== undefined)
     return { file, raised: { kind: "stands", escalation: standing } };
-  if (!slotFree(file, taskId))
+  const task = file.tasks.find((one) => one.id === taskId);
+  if (task === undefined || task.done !== undefined)
     throw new Error(
-      `DevHub bug: DevHub's escalation on ${raise.condition.kind} ${raise.condition.subject} was put on %${String(taskId)}, which is not open or shows one already (one escalation per task).`,
+      `DevHub bug: DevHub's escalation on ${raise.condition.kind} ${raise.condition.subject} was put on %${String(taskId)}, which is not open.`,
     );
-  const retry = retryable(raise.condition);
+  // A bug report standing there overrides it (`model/forMaster.ts`): the
+  // caller holds it (`overridingBug`), its condition read again each pass.
+  const bug = overridingBug(file, taskId);
+  if (bug !== undefined)
+    throw new Error(
+      `DevHub bug: DevHub's escalation on ${raise.condition.kind} ${raise.condition.subject} was put on %${String(taskId)}, where ${bugRef(bug.id)} stands: never both.`,
+    );
   const kind = devhubKindOf(raise.condition);
-  const options = [
-    ...(raise.options ?? []),
-    ...(retry && !(raise.options ?? []).includes(RETRY_OPTION)
-      ? [RETRY_OPTION]
-      : []),
-  ];
+  const options = raise.options ?? [];
   const made = createEscalation(
     file.nextEscalation,
     {
@@ -319,15 +326,7 @@ export function raiseByDevhub(
       markdown: raise.markdown,
       ...(options.length === 0 ? {} : { options }),
       ...(raise.recommendation === undefined
-        ? retry
-          ? {
-              recommendation: {
-                text: `${RETRY_OPTION}: DevHub が失敗したことをやり直す (通知なら数え直してリーダーにもう一度知らせる)`,
-                option: RETRY_OPTION,
-                reversible: true,
-              },
-            }
-          : {}
+        ? {}
         : { recommendation: raise.recommendation }),
       origin: raise.origin ?? "devhub",
       kind,
@@ -379,13 +378,13 @@ export const USAGE_LIMIT_CONDITION = "usage_limit";
 
 /**
  * The kind of what DevHub raises on `condition`: a member stopped at a
- * usage limit is a `usage_limit`; a failure DevHub runs again on
- * 「リトライ」 a `devhub_bug`; anything else an `observed`.
+ * usage limit is a `usage_limit`, a `browser ask` a `browser_handover`;
+ * anything else an `observed`.
  */
 export function devhubKindOf(condition: EscalationCondition): EscalationKind {
   if (condition.kind === USAGE_LIMIT_CONDITION) return "usage_limit";
   if (condition.kind === BROWSER_HANDOVER_CONDITION) return "browser_handover";
-  return retryable(condition) ? "devhub_bug" : "observed";
+  return "observed";
 }
 
 /** The file with escalation `id` withdrawn (`note`): closed, kept as it was. */
@@ -406,38 +405,6 @@ export function withdrawInFile(
       ),
     },
     escalation: withdrawn,
-  };
-}
-
-/**
- * The file with DevHub's pending escalation `id` moved to task `taskId`
- * (the tracking task the store made for it), its number and its condition
- * (which names the task it was on) kept: one that stands until answered
- * (`devhub_bug`) when no escalation may be shown on its task (its member
- * runs).
- */
-export function moveInFile(
-  file: TasksFile,
-  id: number,
-  taskId: number,
-): { readonly file: TasksFile; readonly escalation: Escalation } {
-  const one = file.escalations.find((each) => each.id === id);
-  if (one === undefined) refuse(`there is no escalation !${String(id)}.`);
-  if (one.condition === undefined || !isPending(one))
-    refuse(`!${String(id)} is not DevHub's pending escalation.`);
-  if (!slotFree(file, taskId))
-    throw new Error(
-      `DevHub bug: !${String(id)} was moved to %${String(taskId)}, which is not open or shows one already (one escalation per task).`,
-    );
-  const detached: Escalation = { ...one, taskId };
-  return {
-    file: {
-      ...file,
-      escalations: file.escalations.map((each) =>
-        each.id === id ? detached : each,
-      ),
-    },
-    escalation: detached,
   };
 }
 
@@ -620,7 +587,7 @@ export type AnswerOutcome =
    */
   | { readonly kind: "answered"; readonly moved?: readonly string[] }
   /**
-   * A special button (「すすめてよい」, 「完了」, 「リトライ」) or "yes" to
+   * A special button (「すすめてよい」, 「完了」) or "yes" to
    * the recommendation, its premise holding: DevHub carries it out by
    * rule, and the answer goes to the leader.
    */

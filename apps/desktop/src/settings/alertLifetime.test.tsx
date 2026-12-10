@@ -31,8 +31,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SettingsError, SettingsSnapshot } from "../ipc/settings";
 import type { SettingsClient } from "./client";
 import { SettingsApp } from "./SettingsApp";
+import { reportUnhandled } from "../shell/failure";
 import {
-  stubShellBridge,
   testClient,
   testConfig,
   testSnapshot,
@@ -211,30 +211,21 @@ describe("how long a refusal stays on the Settings window", () => {
 /**
  * Settings is its own window, and so is what it has to say.
  *
- * Every page raises what began in it to main, this one included, and main
- * journals it — one journal is the point of the journal. Where it is drawn is
- * the separate question, and for the Settings window the answer is here: a
- * report about the thing the person is looking at, drawn on the shell window's
+ * A request it made and was refused, that nothing in it answered in place,
+ * reaches its root handler, and the window draws it there and then: a report
+ * about the thing the person is looking at, drawn on the shell window's
  * notices, is a report nobody reads, and the shell window may not even be on
- * screen.
+ * screen. It is not sent to main to be sent back: there is no bridge to main
+ * in this test, and the window draws it all the same.
  */
 describe("a failure that began in the Settings window", () => {
   it("is drawn in the Settings window, beside the refusals and not in them", async () => {
-    const bridge = stubShellBridge();
     const { client } = testClient(testConfig());
     render(<SettingsApp client={client} saveDelayMs={TEST_SAVE_DELAY_MS} />);
     await screen.findByRole("tab", { name: "ターミナル" });
 
     act(() => {
-      bridge.raise({
-        code: "unexpected_failure",
-        summary: "DevHub は処理を完了できませんでした。",
-        module: "settings",
-        timestampMs: 1,
-        runtimeVersion: "test",
-        actions: ["retry"],
-        detail: "the tmux socket could not be opened",
-      });
+      reportUnhandled(new Error("the tmux socket could not be opened"));
     });
 
     expect(
@@ -243,21 +234,12 @@ describe("a failure that began in the Settings window", () => {
   });
 
   it("is the person's to put away, like every other alert DevHub draws", async () => {
-    const bridge = stubShellBridge();
     const { client } = testClient(testConfig());
     render(<SettingsApp client={client} saveDelayMs={TEST_SAVE_DELAY_MS} />);
     await screen.findByRole("tab", { name: "ターミナル" });
 
     act(() => {
-      bridge.raise({
-        code: "unexpected_failure",
-        summary: "DevHub は処理を完了できませんでした。",
-        module: "settings",
-        timestampMs: 1,
-        runtimeVersion: "test",
-        actions: ["retry"],
-        detail: "the tmux socket could not be opened",
-      });
+      reportUnhandled(new Error("the tmux socket could not be opened"));
     });
     await act(async () => {
       screen.getByRole("button", { name: "閉じる" }).click();

@@ -9,14 +9,15 @@
  * Agent it is about, only while there is something to say.
  *
  * One line for what is waiting, and one for how the last one ended, replaced
- * by the next one and cleared when something new is queued — a rule that does
- * not depend on which ending it is, so a new kind of ending cannot arrive with
- * nobody having chosen to show it. A failure is an alert, in the failure ink.
+ * by the next one and cleared when something new is queued. A send that
+ * failed is not said here: it is a failure, and main's toast says it, with
+ * its reason (`main/shell/agentFailureNotices.ts`); what still waits is said
+ * here as ever.
  *
  * The corner says only what the pane does not already show. A GUI Agent's
  * transcript draws a message DevHub delivered — where it went among the
  * Agent's replies, marked as a template's — so there "sent" is not said
- * again; what waits, a cancel and a failure are nowhere else, and are. A
+ * again; what waits and a cancel are nowhere else, and are. A
  * terminal shows nothing of the kind, so it hears every ending.
  *
  * It is a status, not a control: words on a plain ground that reads over a
@@ -43,26 +44,22 @@ function waitingNote(injection: AgentSnapshot["injection"]): string {
   }
 }
 
-/** How the last one ended. */
-function resultNote(
-  result: NonNullable<AgentSnapshot["injection"]["lastResult"]>,
-): string {
-  switch (result.kind) {
-    case "sent":
-      return "エージェントに送信しました。";
-    case "cancelled":
-      return "キャンセルしました — 何も送信していません。";
-    default:
-      return result.reason;
-  }
+/** How the last one ended, short of failing. */
+function resultNote(result: { readonly kind: "sent" | "cancelled" }): string {
+  return result.kind === "sent"
+    ? "エージェントに送信しました。"
+    : "キャンセルしました — 何も送信していません。";
 }
 
 export function InjectionStatus({ agent }: { readonly agent: AgentSnapshot }) {
   const { queued } = agent.injection;
+  const ended = agent.injection.lastResult;
   const lastResult =
-    agent.presentation === "gui" && agent.injection.lastResult?.kind === "sent"
+    ended === undefined ||
+    ended.kind === "failed" ||
+    (agent.presentation === "gui" && ended.kind === "sent")
       ? undefined
-      : agent.injection.lastResult;
+      : ended;
   if (queued === 0 && lastResult === undefined) return null;
   return (
     <div className="agent-injection-status">
@@ -72,14 +69,7 @@ export function InjectionStatus({ agent }: { readonly agent: AgentSnapshot }) {
         </p>
       ) : null}
       {lastResult ? (
-        <p
-          className={
-            lastResult.kind === "failed"
-              ? "agent-injection-failure"
-              : "agent-injection-note"
-          }
-          role={lastResult.kind === "failed" ? "alert" : "status"}
-        >
+        <p className="agent-injection-note" role="status">
           {resultNote(lastResult)}
         </p>
       ) : null}

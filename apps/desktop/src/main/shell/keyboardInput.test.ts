@@ -141,6 +141,7 @@ function host(zoomActs = true) {
 		toggleBrowserAgents: record("toggleBrowserAgents"),
 		browserPickElement: record("browserPickElement"),
 		toggleMarkdownPreview: record("toggleMarkdownPreview"),
+		openEditorFileInBrowser: record("openEditorFileInBrowser"),
 		focusSidebar: record("focusSidebar"),
 		toggleSidebar: record("toggleSidebar"),
 		togglePlace: record("togglePlace"),

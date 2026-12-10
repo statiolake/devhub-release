@@ -3,7 +3,8 @@
  * client, carried out here (`PageServerPorts`), and `:lsp` over the hosts
  * (`LspHost`, the core's port).
  *
- * - `window/showMessage` is a message, an error's in the error colour.
+ * - `window/showMessage`: an error or a warning is DevHub's notice
+ *   (`ServersTarget.report`); the rest is the status bar's message.
  * - `window/showMessageRequest` is DevHub's quick pick: its actions as rows.
  * - `window/showDocument`: a file opens in the current window at the
  *   selection's start, a container file as one; any other URI opens
@@ -30,12 +31,16 @@ import {
 import { openPath } from "../session/open";
 import { splitWindow } from "../session/windows";
 import type { PageHosts, PageServerPorts } from "./hosts";
+import { errorNotice, type EditorNotice } from "./notices";
 
 /** What this needs of the controller. */
 export interface ServersTarget {
   readonly session: Session;
   apply(step: Step): void;
-  say(text: string, error: boolean): void;
+  /** A message in the status bar: never an error. */
+  say(text: string): void;
+  /** An error or a warning, to DevHub's notices (`notices.ts`). */
+  report(notice: EditorNotice): void;
   ask(request: QuickPickRequestWire): Promise<number | string>;
   focus(): void;
   /** The edit applier on the page's own path: the failure in words, or `undefined`. */
@@ -47,11 +52,13 @@ export interface ServersTarget {
 export function pageServerPorts(target: ServersTarget): PageServerPorts {
   return {
     message: ({ server, severity, text }) => {
-      target.say(`${server}: ${text}`, severity === "error");
+      if (severity === "error" || severity === "warning")
+        target.report({ summary: `${server}: ${text}` });
+      else target.say(`${server}: ${text}`);
     },
     ask: async ({ server, text, actions }) => {
       if (actions.length === 0) {
-        target.say(`${server}: ${text}`, false);
+        target.say(`${server}: ${text}`);
         return null;
       }
       const answer = await target.ask({
@@ -70,10 +77,9 @@ export function pageServerPorts(target: ServersTarget): PageServerPorts {
         return target.openLink(shown.uri).then(
           () => true,
           (failure: unknown) => {
-            target.say(
-              `${server} が ${shown.uri} を開くよう求めました: ${failure instanceof Error ? failure.message : String(failure)}`,
-              true,
-            );
+            target.report({
+              summary: `${server} が ${shown.uri} を開くよう求めました: ${failure instanceof Error ? failure.message : String(failure)}`,
+            });
             return false;
           },
         );
@@ -92,7 +98,7 @@ export function pageServerPorts(target: ServersTarget): PageServerPorts {
       });
       target.apply(step);
       if (isFailed(step)) {
-        if (step.error !== undefined) target.say(step.error, true);
+        if (step.error !== undefined) target.report(errorNotice(step.error));
         return Promise.resolve(false);
       }
       if (takeFocus) target.focus();
@@ -102,10 +108,9 @@ export function pageServerPorts(target: ServersTarget): PageServerPorts {
       // The host converted it (`convert.ts` `workspaceEditOf`): the core's shape.
       const failure = await target.applyEdit(edit as unknown as WorkspaceEdit);
       if (failure === undefined) return { applied: true };
-      target.say(
-        `${server}${label === undefined ? "" : ` (${label})`}: ${failure}`,
-        true,
-      );
+      target.report({
+        summary: `${server}${label === undefined ? "" : ` (${label})`}: ${failure}`,
+      });
       return { applied: false, failureReason: failure };
     },
   };

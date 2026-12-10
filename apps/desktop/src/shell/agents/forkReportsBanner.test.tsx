@@ -215,6 +215,41 @@ describe("the leaders' reports band", () => {
     expect(screen.queryByRole("switch")).toBeNull();
   });
 
+  // statiolake/project-items#192: a member receives DevHub's own messages
+  // too (its notices and events as `event`, what the orchestrator writes as
+  // `orchestrator`), so "holds a hidden origin" is true of it. The band is
+  // the main leader's by what the agent is, never by what its transcript
+  // holds; and the person's choice made on the leader's pane hides nothing
+  // on a member's, where there is no band to say so or undo it.
+  it("is not over a member that holds DevHub's own messages, and hides nothing there", async () => {
+    window.localStorage.setItem(HIDE_FORK_REPORTS_KEY, "1");
+    await leaderPane(
+      false,
+      transcriptOf([
+        put(user("e1", "[DevHub] !12 にコメントが付きました", "event")),
+        put(assistant("m1", "了解")),
+        put(turnEnd("t1")),
+        put(user("o1", "[DevHub] 進捗がありません", "orchestrator")),
+        put(assistant("m2", "確認します。")),
+        put(turnEnd("t2")),
+        put(user("w1", "テストも直して", "person-words")),
+        put(turnEnd("t3")),
+      ]),
+    );
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.queryByText("リーダーの報告を隠す")).toBeNull();
+    expect(shownIds()).toEqual([
+      "e1",
+      "m1",
+      "t1",
+      "o1",
+      "m2",
+      "t2",
+      "w1",
+      "t3",
+    ]);
+  });
+
   it("is the direct-talk band's band, its switch a keyboard button", () => {
     const toggle = vi.fn();
     const { container } = render(

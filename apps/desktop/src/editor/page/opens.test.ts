@@ -8,6 +8,7 @@ import {
   currentWindow,
   cursorsFor,
   emptySession,
+  tabWindows,
   type Session,
   type Step,
 } from "../session/model";
@@ -95,6 +96,22 @@ describe("the Editor page's opens", () => {
     // Told once: a later change says nothing more.
     target.apply({ session: target.store.state, effects: [] });
     expect(closed).toEqual(["/work/COMMIT_EDITMSG"]);
+  });
+
+  it("says a --wait file is closed by :q in the editor's only window (its tab page alone left)", async () => {
+    const { target, closed } = await started([
+      { path: "/work/COMMIT_EDITMSG", wait: true },
+    ]);
+    // The person closed the other tab page: the file is in the only window.
+    const first = target.store.state.tabPages[0];
+    target.apply(
+      closeWindow(target.store.state, { window: tabWindows(first)[0] }),
+    );
+    expect(target.store.state.windows.size).toBe(1);
+    expect(closed).toEqual([]);
+    target.apply(closeWindow(target.store.state));
+    expect(closed).toEqual(["/work/COMMIT_EDITMSG"]);
+    expect(target.store.state.windows.size).toBe(1);
   });
 
   it("says a --wait file is closed when its buffer is deleted (:bd)", async () => {

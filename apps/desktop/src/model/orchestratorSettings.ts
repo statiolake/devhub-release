@@ -117,7 +117,7 @@ export interface OrchestratorConfig {
   /**
    * `[orchestrator.purposes]`: the profiles each purpose (`PURPOSES`) runs
    * on, by priority. DevHub fixes which purpose its own launches use
-   * (`deliveryPurpose` for gate checks, `quick_text` for its one-shot steps);
+   * (`deliveryPurpose` for gate checks, `quick_text` for its short text steps);
    * the orchestrator names an agent's with `--purpose` (`solver` without
    * one). See `pickPurposeProfile`.
    */
@@ -147,9 +147,10 @@ export interface OrchestratorConfig {
  * its own profiles, so a cheap profile can check gates while a strong one
  * solves, and the person tunes one use without moving the others:
  *
- * - `quick_text`: one-shot natural-language steps with no tools and no
- *   session (`quickAsk.ts`): picking the open escalations a worded answer
- *   touches; also text-only agents;
+ * - `quick_text`: DevHub's short natural-language steps, each a fresh GUI
+ *   session on a (typically bare) profile (`quickAsk.ts`): a decision's
+ *   summary, the open escalations a worded answer touches, the wait audit's
+ *   judgment; also text-only agents;
  * - `gate_checker`: a delivery of `gate.check` events alone — a short fresh
  *   session (not a fork) on a lightweight model, any kind, that only says
  *   whether each gate's condition is met (`orchestratorCharter.ts`, `gate`);
@@ -485,7 +486,7 @@ export const RETIRED_EVENT_TYPES: Readonly<Record<string, string>> = {
   "human.*": "renamed `person.*`: the person's own words and acts",
   "plan.review": "renamed `timer.review_plan`",
   "task.idle":
-    "a task nobody moves goes through the loop: its member is nagged, or the leader asked for one (`task.notice`); a second nag with nothing changed raises `stalled` to the leader",
+    "a task nobody moves goes through the loop: its member is told it is not moving (`no_progress`), or the leader that it has no member (`start_member`), each climbing the one ladder (member, leader, a bug report to the master)",
   "task.maybe_done":
     "a task whose Issue and pull requests are closed or merged is closed by DevHub's completion evaluator, with its cleanup: nothing is said",
   "gate.stalled":
@@ -493,11 +494,11 @@ export const RETIRED_EVENT_TYPES: Readonly<Record<string, string>> = {
   "task.human_direct":
     "the person talking to a task's member raises `direct_talk` on the task, a rule kind for the leader: catch up on the conversation, then answer it",
   "escalation.withdrawn":
-    "DevHub withdraws an escalation only an hour old (approvals and secrets on the board excepted) and its task goes through the loop again; the premise is checked when the answer arrives",
+    "DevHub withdraws an escalation an hour old, whatever its kind, and its task goes through the loop again; the premise is checked when the answer arrives",
   "task.unowned":
-    "a task nobody moves goes through the loop: its member is nagged, or the leader asked for one (`task.notice`); a second nag with nothing changed raises `stalled` to the leader",
+    "a task nobody moves goes through the loop: its member is told it is not moving (`no_progress`), or the leader that it has no member (`start_member`), each climbing the one ladder (member, leader, a bug report to the master)",
   "task.stalled":
-    "a task nobody moves goes through the loop: its member is nagged, or the leader asked for one (`task.notice`); a second nag with nothing changed raises `stalled` to the leader",
+    "a task nobody moves goes through the loop: its member is told it is not moving (`no_progress`), or the leader that it has no member (`start_member`), each climbing the one ladder (member, leader, a bug report to the master)",
   "task.runnable":
     "a task freed in the plan goes through the loop: with nobody on it, the leader is asked for a member (`task.notice`)",
   "task.obsolete":
@@ -521,7 +522,7 @@ export const RETIRED_EVENT_TYPES: Readonly<Record<string, string>> = {
   unsettled:
     "split into one type per change (`agent.untasked`, `gate.check`): each line names the subject and what to do; what the leader settles about a task is a rule kind of escalation",
   "escalation.stalled":
-    "a managed agent that stops with nothing settling it is the loop's: its task's member nagged, or the leader asked for one (`task.notice`); with no task, `agent.untasked`",
+    "a managed agent that stops with nothing settling it is the loop's: its task's `no_progress` or `start_member`; with no task, `agent.untasked`",
   "escalation.waiting_reminder":
     "waiting is the plan's now: a task freed when what is before it is satisfied is `task.runnable`",
   "escalation.wait_due":
@@ -565,19 +566,19 @@ export const RETIRED_EVENT_TYPES: Readonly<Record<string, string>> = {
     "a Workspace's state is read with `workspace status`",
   "workspace.pr_linked": "a Workspace's state is read with `workspace status`",
   "agent.turn_ended":
-    "a managed agent that stops with nothing settling it is the loop's: its task's member nagged, or the leader asked for one (`task.notice`); with no task, `agent.untasked`",
+    "a managed agent that stops with nothing settling it is the loop's: its task's `no_progress` or `start_member`; with no task, `agent.untasked`",
   "agent.asked":
-    "a managed agent that stops with nothing settling it is the loop's: its task's member nagged, or the leader asked for one (`task.notice`); with no task, `agent.untasked`",
+    "a managed agent that stops with nothing settling it is the loop's: its task's `no_progress` or `start_member`; with no task, `agent.untasked`",
   "agent.permission_requested":
-    "a managed agent that stops with nothing settling it is the loop's: its task's member nagged, or the leader asked for one (`task.notice`); with no task, `agent.untasked`",
+    "a managed agent that stops with nothing settling it is the loop's: its task's `no_progress` or `start_member`; with no task, `agent.untasked`",
   "agent.started":
-    "a managed agent that stops with nothing settling it is the loop's: its task's member nagged, or the leader asked for one (`task.notice`); with no task, `agent.untasked`",
+    "a managed agent that stops with nothing settling it is the loop's: its task's `no_progress` or `start_member`; with no task, `agent.untasked`",
   "agent.exited":
     "a task left with no agent on it goes through the loop: the leader is asked for a member (`task.notice`)",
   "agent.failed":
-    "a managed agent that stops with nothing settling it is the loop's: its task's member nagged, or the leader asked for one (`task.notice`); with no task, `agent.untasked`",
+    "a managed agent that stops with nothing settling it is the loop's: its task's `no_progress` or `start_member`; with no task, `agent.untasked`",
   "task.needs_handling":
-    "gone: what only the leader settles about a task is a notice (`task.notice`: `wait_unrecorded`, `workflow_unmatched`, `stalled`, …), given to it, and a gate past its expected time is `devhub.gate_overdue`; a task nobody moves is nagged by the loop",
+    "gone: a task's facts are told one at a time on one ladder (`task.notice` to the leader: `wait_unrecorded`, `workflow_unmatched`, `no_progress` after its member, …), and a gate past its expected time is `devhub.gate_overdue`",
   "task.start_member":
     "renamed `task.notice`: the loop's notices to the leader (`start_member` among them), which `events` does not filter",
   "custom.escalation_screening":
@@ -616,8 +617,7 @@ export const MIN_GITHUB_INTERVAL_MS = 30_000;
 /** The fastest a timer may fire. */
 export const MIN_TIMER_INTERVAL_MS = 10_000;
 
-export const DEFAULT_EVENT_PROMPT =
-  "DevHub からのイベントです (対象ごとに 1 行)。各行を処理してください。\n{EVENT}";
+export const DEFAULT_EVENT_PROMPT = "{EVENT}";
 
 /** Where the orchestrator runs when `[orchestrator] root` is not set. */
 export const DEFAULT_ORCHESTRATOR_ROOT = "~/orchestrator";

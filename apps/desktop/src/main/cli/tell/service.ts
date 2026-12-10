@@ -9,6 +9,7 @@
  * person, and as data for `--json`.
  */
 
+import type { GroupWire } from "../../../ipc/contract.js";
 import {
 	apiLimited,
 	limitedWords,
@@ -88,7 +89,6 @@ import {
 	type EventSuppression,
 	type MemberKind,
 	type NewEscalation,
-	type SuppressibleEvent,
 } from "../../../model/escalations.js";
 import type { DecoyCounts } from "../../../model/decoys.js";
 import {
@@ -97,8 +97,15 @@ import {
 	type DecoyName,
 } from "../../../model/ruleCards.js";
 import { cardKey } from "../../../model/cardTree.js";
-import { trackingTitle, waitVerdictWords } from "../../../model/tasks.js";
-import { REQUEST_UPDATED } from "../../../model/devhubEscalation.js";
+import { waitVerdictWords } from "../../../model/tasks.js";
+import type { StandingKind } from "../../../model/standing.js";
+import {
+	BUG_BUTTONS,
+	bugButtons,
+	bugRef,
+	type BugReport,
+} from "../../../model/bugReports.js";
+import { whatStands } from "../../../model/forMaster.js";
 import type {
 	PendingRequest,
 	PromptCache,
@@ -110,6 +117,7 @@ import type {
 } from "../../../model/conversation.js";
 import type { PastSession } from "../../agent/conversation/resume.js";
 import type {
+	BugReportWire,
 	EscalationWire,
 	GateWire,
 	OrchestratorBoardWire,
@@ -576,8 +584,27 @@ export interface TellStopped {
 	readonly retried: boolean;
 }
 
+/**
+ * The Workspaces' group chats (`main/group/groupService.ts`,
+ * `docs/group-chat.md`), as `group ask`, `group show` and `agent send`
+ * reach them.
+ */
+export interface TellGroupPorts {
+	/** `group ask` from `callerId`: the answer, one line per handle. Throws its refusal. */
+	ask(callerId: string | undefined, handles: readonly string[]): string;
+	/** Why `callerId` may not `agent send` to `targetId` (both of one group); undefined: it may. */
+	sendRefusal(
+		callerId: string | undefined,
+		targetId: string,
+	): string | undefined;
+	/** The group of `workspaceId`, as its tab has it. */
+	show(workspaceId: string): GroupWire;
+}
+
 export interface TellPorts {
 	workspaces(): readonly TellWorkspace[];
+	/** The Workspaces' group chats. */
+	readonly group: TellGroupPorts;
 	/** The Orchestrator row: board, escalations, events. */
 	readonly orchestrator: TellOrchestratorPorts;
 	/** The agent profiles, in the agent picker's order: the first is the default. */
@@ -915,7 +942,7 @@ export interface TellNewEscalation {
 	readonly kind: MemberKind;
 	/** `--step S`: a proceed's workflow step. */
 	readonly step?: string;
-	/** `--event E --pr URL`: a suppress_event's event and pull request. */
+	/** `--event E [--pr URL]`: a suppress_event's event and its subject. */
 	readonly suppress?: EventSuppression;
 	readonly options?: readonly string[];
 	/** A member's: held for the leader's screening, by that member. */
@@ -927,13 +954,6 @@ export interface TellNewEscalation {
 	readonly linkLabels?: Readonly<Record<string, string>>;
 	/** `--attach`: drawn under the body, in its `## 添付`. */
 	readonly attachments?: readonly AttachmentFile[];
-	/** What "yes" does: a DevHub bug's 「読み直してほしい」. */
-	readonly recommendation?: {
-		readonly text: string;
-		readonly option?: string;
-		readonly reversible: boolean;
-		readonly undo?: string;
-	};
 	/** `--agent`: the contact agent, by full id. */
 	readonly agentId?: string;
 }
@@ -1173,6 +1193,19 @@ export interface TellOrchestratorPorts {
 	/** Every escalation the store holds: drafts, the pending, the last closed. */
 	escalations(): readonly EscalationWire[];
 	raise(request: TellNewEscalation): EscalationWire;
+	/** `bug "…" [--blocking]`: an agent's bug report (`OrchestratorService.raiseBugReport`). */
+	raiseBugReport(request: {
+		readonly taskId: number;
+		readonly blocking: boolean;
+		readonly title: string;
+		readonly markdown: string;
+		readonly agentId?: string;
+	}): BugReport;
+	/** `bug separate N`: a blocking report moved to a task of its own. */
+	separateBugReport(
+		id: number,
+		moved: { readonly by: string; readonly reason?: string },
+	): BugReport;
 	/** `escalation reraise N`: a withdrawn one raised again (`OrchestratorService.reraiseEscalation`). */
 	reraiseEscalation(
 		id: number,
@@ -2133,6 +2166,15 @@ export class TellService {
 						);
 			case "agent-send":
 				return this.send(command.agent, command.text, command);
+			case "group-ask": {
+				const answer = this.ports.group.ask(
+					caller?.paneless === true ? undefined : caller?.agentId,
+					command.handles,
+				);
+				return { message: answer, data: { answer } };
+			}
+			case "group-show":
+				return this.groupShow(command.workspace);
 			case "agent-interrupt":
 				return this.interrupt(command.agent);
 			case "agent-requests":
@@ -2238,6 +2280,10 @@ export class TellService {
 				return this.subjectStatus(command.ref);
 			case "escalation-new":
 				return this.raise(command);
+			case "bug-new":
+				return this.bugNew(command);
+			case "bug-separate":
+				return this.bugSeparate(command);
 			case "escalation-show":
 				return this.showEscalation(command.id, command.body === true);
 			case "escalation-reraise":
@@ -2962,13 +3008,7 @@ export class TellService {
 			...section(
 				"回答待ち answer — waiting for the person",
 				board.answer,
-				(task) =>
-					task.escalations
-						.filter((one) => one.state === "open")
-						.map(
-							(one) =>
-								`    ? !${String(one.id)} 「${one.title}」 asked ${span(now - one.question.at)} ago`,
-						),
+				(task) => raisedLines(task, now).map((line) => `    ${line}`),
 			),
 			...section("処理中 in_progress", board.inProgress),
 			...section("待機 waiting", board.waiting),
@@ -3142,6 +3182,7 @@ export class TellService {
 		const lines = [
 			taskLine(task),
 			...taskDetailLines(task, now),
+			...(task.bugReports ?? []).flatMap((one) => ["", ...bugReportLines(one)]),
 			...task.escalations.flatMap((one) => ["", ...escalationLines(one)]),
 		];
 		return { message: lines.join("\n"), data: task };
@@ -3254,9 +3295,8 @@ export class TellService {
 	 * escalation of the kind it chose, refused only for what cannot be an
 	 * escalation at all — an empty body, no task, an attachment that cannot
 	 * be read, a step that is not its workflow's. It goes to the leader's
-	 * screening turn. A DevHub bug of the leader's (or an outside caller's)
-	 * goes straight to the board, on a tracking task made for it when no
-	 * `--task` is given (docs/orchestrator.md, "Tracking tasks").
+	 * screening turn; the leader's goes to the board as it is. A DevHub bug
+	 * is no escalation: `bug` reports it.
 	 */
 	private async raise(
 		command: Extract<TellCommand, { verb: "escalation-new" }>,
@@ -3265,9 +3305,6 @@ export class TellService {
 			throw new Error(
 				"the body is empty: say what was done and why, what happened (with evidence), what is needed now and what you will do once answered.",
 			);
-		// Escalations are the members': a leader (the router, its forks, the
-		// gate checker) has one raised by the task's member — but a DevHub
-		// bug is anyone's.
 		const context = this.sessionContext();
 		// Who raised it, said truthfully: a member is a member even where
 		// its context is not read (a paneless call from its own process).
@@ -3285,89 +3322,113 @@ export class TellService {
 					));
 		// A leader's escalation goes to the person as it is: its own route,
 		// for what a screening wrongly held back (docs/orchestrator.md, "The
-		// leader's own route to the person"). The parser has required --task
-		// for every kind but a DevHub bug.
+		// leader's own route to the person").
 		const memberId = member ? this.caller?.agentId : undefined;
-		// No --task (a leader's DevHub bug only): a task is made to track it,
-		// once the escalation passes every check below.
-		const task =
-			command.task === undefined ? undefined : this.task(command.task);
-		if (task?.state === "done")
+		const task = this.task(command.task);
+		if (task.state === "done")
 			throw new Error(
 				`%${String(task.id)} is done: an escalation is about open work.`,
 			);
-		if (task === undefined && command.agent !== undefined)
-			throw new Error(
-				"a DevHub bug with no --task goes on a new task of its own: give --task to use --agent.",
-			);
 		const links = await this.checkedLinks(command.links, command.body);
 		const attachments = this.attachedFiles(command.attachments);
-		const tracking =
-			task === undefined
-				? this.ports.orchestrator.newTask({
-						title: trackingTitle(command.title, command.kind === "devhub_bug"),
-						tracking: true,
-					})
-				: undefined;
-		const on = task ?? tracking!;
-		// A DevHub bug not raised by a member goes to the board as it is.
-		const leaders = command.kind === "devhub_bug" && !member;
-		let made: EscalationWire;
-		try {
-			made = this.ports.orchestrator.raise({
-				taskId: on.id,
-				kind: command.kind,
-				...(command.step === undefined ? {} : { step: command.step }),
-				...(command.suppress === undefined
-					? {}
-					: {
-							suppress: {
-								event: command.suppress.event as SuppressibleEvent,
-								subject: command.suppress.pr,
-							},
-						}),
-				origin: member ? "member" : "leader",
-				title: command.title,
-				markdown: command.body,
-				links,
-				...labelsFor(command.links, links, command.linkLabels),
-				...(attachments.length === 0 ? {} : { attachments }),
-				// A DevHub bug is answered 「読み直してほしい」 unless they say otherwise.
-				...(command.kind === "devhub_bug"
-					? {
-							options: [REQUEST_UPDATED],
-							recommendation: {
-								text: REQUEST_UPDATED,
-								option: REQUEST_UPDATED,
-								reversible: true,
-							},
-						}
+		const made = this.ports.orchestrator.raise({
+			taskId: task.id,
+			kind: command.kind,
+			...(command.step === undefined ? {} : { step: command.step }),
+			...(command.suppress === undefined
+				? {}
+				: {
+						suppress: {
+							event: command.suppress.event as StandingKind,
+							subject: command.suppress.pr ?? "",
+						},
+					}),
+			origin: member ? "member" : "leader",
+			title: command.title,
+			markdown: command.body,
+			links,
+			...labelsFor(command.links, links, command.linkLabels),
+			...(attachments.length === 0 ? {} : { attachments }),
+			// The contact: the member itself by default.
+			...(command.agent !== undefined
+				? { agentId: this.boundAgentId(task.id, command.agent) }
+				: memberId !== undefined
+					? { agentId: memberId }
 					: {}),
-				// The contact: the member itself by default.
-				...(command.agent !== undefined
-					? { agentId: this.boundAgentId(on.id, command.agent) }
-					: memberId !== undefined
-						? { agentId: memberId }
-						: {}),
-				...(this.caller?.agentId === undefined
-					? {}
-					: { raisedBy: this.caller.agentId }),
-				...(memberId === undefined || leaders ? {} : { screeningBy: memberId }),
-			});
-		} catch (error: unknown) {
-			// Nothing is left of an escalation that was not raised.
-			if (tracking !== undefined)
-				await this.ports.orchestrator.dropTask(tracking.id, true);
-			throw error;
-		}
+			...(this.caller?.agentId === undefined
+				? {}
+				: { raisedBy: this.caller.agentId }),
+			...(memberId === undefined ? {} : { screeningBy: memberId }),
+		});
 		this.memory.markAnswerSeen(callerKey(this.caller), made.id);
-		const tracked =
-			tracking === undefined
-				? ""
-				: ` %${String(tracking.id)}「${tracking.title}」 was made to track it (no --task).`;
 		return {
-			message: `Raised !${String(made.id)} 「${made.title}」 (${made.kind}) on %${String(on.id)} as its draft.${tracked} ${draftWords(made.id, memberId !== undefined && !leaders)}${attachedWords(attachments)}`,
+			message: `Raised !${String(made.id)} 「${made.title}」 (${made.kind}) on %${String(task.id)} as its draft. ${draftWords(made.id, memberId !== undefined)}${attachedWords(attachments)}`,
 			data: made,
+		};
+	}
+
+	/**
+	 * `bug` (`docs/orchestrator.md`, "Bug reports"): a report that DevHub is
+	 * wrong, raised at once and cheaply — no draft, no screening; the
+	 * caller goes on. Separate by default (a task of its own, naming the
+	 * caller's task); `--blocking`, on the caller's task, its error state.
+	 * The task comes from the caller's context, `--task` for the leader.
+	 */
+	private bugNew(
+		command: Extract<TellCommand, { verb: "bug-new" }>,
+	): TellAnswer {
+		const callerId = this.caller?.agentId;
+		const own =
+			callerId === undefined
+				? undefined
+				: this.ports.orchestrator
+						.tasks()
+						.find(
+							(one) =>
+								one.state !== "done" &&
+								one.agents.some((agent) => agent.agentId === callerId),
+						);
+		const taskId = command.task ?? own?.id;
+		if (taskId === undefined)
+			throw new Error(
+				"--task is required: a bug report names the task it came from (a member's is its own task).",
+			);
+		const task = this.task(taskId);
+		if (task.state === "done")
+			throw new Error(
+				`%${String(task.id)} is done: a bug report is about open work.`,
+			);
+		const made = this.ports.orchestrator.raiseBugReport({
+			taskId: task.id,
+			blocking: command.blocking,
+			title: command.title,
+			markdown: command.body ?? command.title,
+			...(callerId === undefined ? {} : { agentId: callerId }),
+		});
+		return {
+			message: command.blocking
+				? `Raised bug ${String(made.id)} 「${made.title}」 on %${String(task.id)}, blocking: the task waits for the master (its error state). End your turn.`
+				: `Raised bug ${String(made.id)} 「${made.title}」 on %${String(made.taskId)} (a task of its own, about %${String(task.id)}). Go on with your work.`,
+			data: made,
+		};
+	}
+
+	/**
+	 * `bug separate N`: a blocking report moved to a task of its own — its
+	 * raiser found a way around it, or the leader judges the work can go on
+	 * (`--reason`). Never automatic.
+	 */
+	private bugSeparate(
+		command: Extract<TellCommand, { verb: "bug-separate" }>,
+	): TellAnswer {
+		const by = this.caller?.agentId ?? "outside";
+		const moved = this.ports.orchestrator.separateBugReport(command.id, {
+			by,
+			...(command.reason === undefined ? {} : { reason: command.reason }),
+		});
+		return {
+			message: `bug ${String(moved.id)} is on %${String(moved.taskId)} now, a task of its own: %${String(moved.about ?? 0)} goes on.`,
+			data: moved,
 		};
 	}
 
@@ -3771,6 +3832,35 @@ export class TellService {
 		throw new Error(
 			"this needs --workspace <w> here: this devhub is not running in a DevHub terminal or agent, so there is no workspace to default to.",
 		);
+	}
+
+	/** `group show [W]`: the named Workspace's group, or the caller's own. */
+	private groupShow(name: string | undefined): TellAnswer {
+		const workspace =
+			name !== undefined
+				? this.workspace(name)
+				: this.workspaceOf(this.callerAgent());
+		const group = this.ports.group.show(workspace.id);
+		const lines = [
+			`group of ${workspace.name} (${workspace.id})`,
+			group.members.length === 0
+				? "no members"
+				: `members: ${group.members.map((one) => `${one.handle} (${one.kind}, ${one.status})`).join(", ")}`,
+			`answering: ${group.floor === undefined ? "nobody (the person's turn)" : `${group.floor.handle} (${group.floor.state})`}`,
+			`due: ${group.queue.length === 0 ? "none" : group.queue.join(" → ")}`,
+			`held: ${group.held.length === 0 ? "none" : group.held.join(", ")}`,
+			`budget left this round: ${String(group.left)} (a round starts with ${String(group.budget)})`,
+			"",
+			...group.log.flatMap((entry) => [
+				entry.kind === "person"
+					? `#${String(entry.n)} master → ${entry.drawn ? `everyone (order: ${entry.to.join(" → ")})` : entry.to.join(", ")}`
+					: entry.kind === "said"
+						? `#${String(entry.n)} ${entry.handle}${entry.asked.length === 0 ? "" : ` → asks ${entry.asked.join(", ")}`}`
+						: `#${String(entry.n)} DevHub`,
+				entry.text,
+			]),
+		];
+		return { message: lines.join("\n"), data: group };
 	}
 
 	private workspace(name: string): TellWorkspace {
@@ -5444,6 +5534,12 @@ export class TellService {
 		command?: Extract<TellCommand, { verb: "agent-send" }>,
 	): Promise<TellAnswer> {
 		const agent = this.agent(name);
+		// Between two members of one group the floor goes by `group ask`.
+		const grouped = this.ports.group.sendRefusal(
+			this.caller?.paneless === true ? undefined : this.caller?.agentId,
+			agent.id,
+		);
+		if (grouped !== undefined) throw new Error(grouped);
 		// The leader's words to a task's member are the task's instruction
 		// (`Task.instruction`): the loop sends them into its conversation,
 		// even while it works — one way for every word to the member.
@@ -8322,6 +8418,7 @@ function subjectText(
 		case "task":
 			return [
 				taskLine(found.task),
+				...raisedLines(found.task, now),
 				...taskDetailLines(found.task, now),
 				needs,
 				...found.items.flatMap(itemLines),
@@ -8530,6 +8627,54 @@ function originWords(one: EscalationWire): string {
 	return `origin: ${one.origin} (${kind.join(" ")})`;
 }
 
+/**
+ * What stands on a task for the master (`whatStands`: its open bug reports,
+ * else its open escalations), one line each, in one form whatever it is
+ * (statiolake/project-items#191): `? !N 「…」 asked 3m ago`,
+ * `? bug N 「…」 asked 3m ago`.
+ */
+function raisedLines(task: TaskWire, now: number): string[] {
+	const stands = whatStands(
+		task.escalations.filter((one) => one.state === "open"),
+		task.bugReports ?? [],
+	);
+	return [
+		...stands.bugs.map(
+			(one) =>
+				`? ${bugRef(one.id)} 「${one.title}」 asked ${span(now - one.at)} ago`,
+		),
+		...stands.escalations.map(
+			(one) =>
+				`? !${String(one.id)} 「${one.title}」 asked ${span(now - one.question.at)} ago`,
+		),
+	];
+}
+
+/**
+ * A bug report, as `task show` prints it: the form of an escalation's
+ * (`escalationLines`) — its number and title, where it came from, its body,
+ * and its buttons (its special actions, an escalation's options) — so the
+ * two read alike (statiolake/project-items#191).
+ */
+function bugReportLines(one: BugReportWire): string[] {
+	const how = [
+		one.blocking
+			? "blocking: タスクを止めている"
+			: one.about === undefined
+				? "separate"
+				: `separate, from %${String(one.about)}`,
+		one.event === undefined ? undefined : `event ${one.event}`,
+	].filter((part) => part !== undefined);
+	const actions = bugButtons(one).map((button) => BUG_BUTTONS[button]);
+	return [
+		`${bugRef(one.id)} ${one.title}  [open]`,
+		`origin: ${one.origin} (${how.join(", ")})`,
+		`--- the report, ${new Date(one.at).toISOString()}`,
+		one.markdown,
+		`actions: ${actions.map((action) => JSON.stringify(action)).join(", ")}`,
+	];
+}
+
 function escalationLines(one: EscalationWire): string[] {
 	return [
 		`!${String(one.id)} ${one.title}  [${one.state}]`,
@@ -8715,9 +8860,6 @@ function planLines(task: TaskWire, now: number): string[] {
 						`指示 (${one.from === "person" ? "マスター" : one.from === "devhub" ? "DevHub" : "リーダー"}, 担当に届け中): ${one.text}`,
 				)),
 		...(task.events ?? []).map((one) => `知らせ (担当に届け中): ${one.text}`),
-		...(task.nag === undefined
-			? []
-			: [`催促: ${String(task.nag.count)} 回 (次も変わらなければ stalled)`]),
 		...(plan.deadline === undefined
 			? []
 			: [`deadline: ${whenWords(plan.deadline.at, now)}`]),
@@ -8905,9 +9047,7 @@ export function cardTreeWords(task: TaskWire): string {
 			`    └ ${pull.url}${cls(pull)}${
 				pull.ciMuted === undefined
 					? ""
-					: pull.ciMuted.state === "muted"
-						? ` — CI の失敗は知らせない (!${String(pull.ciMuted.escalation)} で承認、PR が閉じるまで)`
-						: ` — CI の失敗の知らせを保留中 (!${String(pull.ciMuted.escalation)} の回答待ち)`
+					: ` — CI の失敗は通知しない (${pull.ciMuted.by} で承認、失敗が一度消えるまで)`
 			}`,
 		);
 	return `\n${lines.join("\n")}${task.cardsHold === undefined ? "" : `\n待機: ${task.cardsHold}`}`;

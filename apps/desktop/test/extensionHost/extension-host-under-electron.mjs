@@ -985,6 +985,19 @@ exports.activate = (ctx) => ctx.log.info(
       };
     });
     ipcMain.on("side-test:failure", (_event, error) => failures.push(error));
+    // The area's グループ tab reads its group while it draws any tab.
+    ipcMain.removeHandler("side-test:group");
+    ipcMain.handle("side-test:group", () => ({
+      workspaceId: "w1",
+      members: [],
+      others: [],
+      log: [],
+      queue: [],
+      held: [],
+      left: 2,
+      budget: 2,
+      unread: false,
+    }));
     ipcMain.handle("side-test:side", () => ({
       workspaceId: "w1",
       tab: "page:me/review",
@@ -1329,6 +1342,19 @@ window.addEventListener("load", async () => {
     ipcMain.removeHandler("side-test:side");
     const failures = [];
     ipcMain.on("side-test:failure", (_event, error) => failures.push(error));
+    // The area's グループ tab reads its group while it draws any tab.
+    ipcMain.removeHandler("side-test:group");
+    ipcMain.handle("side-test:group", () => ({
+      workspaceId: "w1",
+      members: [],
+      others: [],
+      log: [],
+      queue: [],
+      held: [],
+      left: 2,
+      budget: 2,
+      unread: false,
+    }));
     ipcMain.handle("side-test:side", () => ({
       workspaceId: "w1",
       tab: "page:me/vis",

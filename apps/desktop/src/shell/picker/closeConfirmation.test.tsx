@@ -136,8 +136,6 @@ function client(
     getWindowTitle: async () => "DevHub",
     onWindowTitle: () => () => undefined,
     onAgentProfiles: () => () => undefined,
-    onAppCondition: () => () => undefined,
-    onNativeError: () => () => undefined,
     onWorkspacePicker: () => () => undefined,
     getRepositoryStatus: () => later({ sequence: 0, workspaces: [] }),
     onRepositoryStatus: () => () => undefined,

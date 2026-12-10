@@ -167,7 +167,8 @@ export function hostSessionCommand(
  * a GUI presentation — so reaching another kind here is that rule broken.
  */
 export function guiAgentCli(
-	profile: Pick<AgentProfile, "kind" | "command" | "args">,
+	profile: Pick<AgentProfile, "kind" | "command" | "args"> &
+		Partial<Pick<AgentProfile, "bare">>,
 	process: Pick<ProfileProcess, "env">,
 	session?: readonly string[],
 ): AgentSessionCommand {
@@ -181,7 +182,7 @@ export function guiAgentCli(
 	};
 	switch (profile.kind) {
 		case "claude":
-			return claudeStructuredCommand(cli);
+			return claudeStructuredCommand(cli, profile.bare === true);
 		case "codex":
 			return { ...cli, args: codexStructuredArgs(cli.args).args };
 		case "opencode":

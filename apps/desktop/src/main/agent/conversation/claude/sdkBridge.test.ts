@@ -5,6 +5,9 @@
 
 import { EventEmitter } from "node:events";
 import { describe, expect, it } from "vitest";
+import { BARE_INSTRUCTIONS } from "../bare.js";
+import { guiAgentCli } from "../hostCommand.js";
+import { GUI_AGENT_INSTRUCTIONS } from "../linkInstructions.js";
 import {
 	runSdkBridge,
 	unsupportedOnSdk,
@@ -404,6 +407,49 @@ describe("the argv the CLI would have run, as SDK options", () => {
 		expect(Object.keys(options.extraArgs ?? {})).not.toContain(
 			"permission-prompt-tool",
 		);
+	});
+});
+
+describe("a bare profile on the SDK backend", () => {
+	it("starts with no built-in tools, no setting sources, no MCP server, no skills, and the bare prompt as the whole system prompt", async () => {
+		const cli = guiAgentCli(
+			{
+				kind: "claude",
+				command: "claude",
+				args: ["--model", "haiku", "--effort", "low"],
+				bare: true,
+			},
+			{ env: {} },
+		);
+		const { fake, running } = await bridge(cli.args);
+		// What the bridge hands the SDK's query().
+		const options = fake.options();
+		running.stop();
+		expect(options).toMatchObject({
+			model: "haiku",
+			effort: "low",
+			tools: [],
+			settingSources: [],
+			strictMcpConfig: true,
+			systemPrompt: BARE_INSTRUCTIONS,
+			extraArgs: { "disable-slash-commands": null },
+		});
+		// None of DevHub's own instructions, skills or plugins.
+		expect(options.additionalDirectories).toBeUndefined();
+		expect(options.plugins).toBeUndefined();
+		expect(JSON.stringify(options)).not.toContain(
+			GUI_AGENT_INSTRUCTIONS.slice(0, 40),
+		);
+	});
+
+	it("is not what an ordinary profile starts with", () => {
+		const options = sdkOptionsFromArgv(
+			guiAgentCli({ kind: "claude", command: "claude", args: [] }, { env: {} })
+				.args,
+		);
+		expect(options.tools).toBeUndefined();
+		expect(options.settingSources).toBeUndefined();
+		expect(options.strictMcpConfig).toBeUndefined();
 	});
 });
 

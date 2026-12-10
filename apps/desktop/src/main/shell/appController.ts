@@ -14,6 +14,8 @@
  * happens to be current.
  */
 
+import { GroupService } from "../group/groupService.js";
+import { groupsOnDisk } from "../group/groupStore.js";
 import { createDraftOwnerWatch } from "../orchestrator/draftOwner.js";
 import { startPerfProbe } from "../orchestrator/perfProbe.js";
 import {
@@ -29,6 +31,12 @@ import { mainKeyTrace } from "../diagnostics/mainKeyTrace.js";
 import { AgentCreations } from "./agentCreations.js";
 import { formatKeyTrace, type KeyTraceEntry } from "../../model/keyTrace.js";
 import { startupTrace } from "../diagnostics/startupTrace.js";
+import {
+	exitWithError,
+	STARTUP_FAILED_TITLE,
+	STATE_REFUSED_TITLE,
+	StartupRefusal,
+} from "../diagnostics/mainErrors.js";
 import { afterFirstTerminal } from "./launchMilestones.js";
 import { APP_ROOT } from "./appRoot.js";
 import { randomUUID } from "node:crypto";
@@ -64,10 +72,9 @@ import { pageIpc, pageIpcHandler } from "../pageIpc.js";
 import {
 	CHANNELS,
 	type AgentActionWire,
+	type GroupAction,
 	type ChordHelpRowWire,
 	type SidePageWire,
-	type NoticeHistoryCommandWire,
-	type NoticeHistoryEntryWire,
 	type NoticeSettingsWire,
 	type LayoutPreviewWire,
 	type AssignmentBranchWire,
@@ -90,8 +97,6 @@ import {
 } from "../../ipc/contract.js";
 import { popoverAnchorOf } from "./popoverAnchor.js";
 import {
-	appConditionIdentity,
-	appFailureIdentity,
 	type AgentLaunchWire,
 	type AgentProfiles,
 	type AppAppearance,
@@ -101,7 +106,6 @@ import {
 	type AppOutcomeWire,
 	type AppSnapshotWire,
 	type CloseDiagnosticWire,
-	type NoticeRetiredWire,
 	type ReplayWire,
 	clampBoardShare,
 	sidebarOrder,
@@ -268,6 +272,8 @@ import {
 	markCleanShutdown,
 	StateError,
 	type PersistedAppState,
+	type SnapshotKeyReport,
+	type StateLoad,
 } from "../../model/persistence.js";
 import {
 	agentProfilesWire,
@@ -331,6 +337,12 @@ import {
 } from "../../model/taskCommands.js";
 import { BrowserHost, opensInTheBrowser } from "../browser/browserHost.js";
 import { isLinkTarget, routeLink } from "./linkRoute.js";
+import { localKindOf, openFileInBrowser } from "./fileInBrowser.js";
+import {
+	BROWSER_OPENER_LABELS,
+	isBrowserOpener,
+	type BrowserOpener,
+} from "../../model/fileOpeners.js";
 import { routePage } from "./pageRoute.js";
 import { setLinkOpener } from "./externalLinks.js";
 import { followForExtension } from "./openFromUrl.js";
@@ -344,6 +356,7 @@ import {
 import { WindowAttention, platformDock } from "./windowAttention.js";
 import { KeepAwake, platformPowerBlocker } from "./keepAwake.js";
 import { AgentNotifier, type AgentNotification } from "./agentNotifications.js";
+import { AgentFailureNotices } from "./agentFailureNotices.js";
 import {
 	EscalationNotifier,
 	type EscalationNotification,
@@ -364,12 +377,18 @@ const ORCHESTRATOR_SAVING_CONDITION = "orchestrator_saving";
  * slot — copying again replaces it — taken down after `LINK_COPIED_MS`.
  */
 const LINK_COPIED_CONDITION = "link_copied";
-/** A condition's button to Settings ▸ Extensions (`pointToExtensionSettings`). */
-const OPEN_EXTENSION_SETTINGS = "open-extension-settings";
+
 /** The notice of a `show_page` whose extension is not installed or allowed. */
 const extensionSettingsSource = (repository: string): string =>
 	`extension-install:${repository}`;
 const LINK_COPIED_MS = 3_000;
+/**
+ * A save of `state.json` that failed: one notice while saves fail, ended by
+ * the next that lands (`saveState`).
+ */
+const STATE_NOT_SAVED = "state_not_saved";
+/** `settings.toml` refused: one notice until an edit is accepted. */
+const SETTINGS_REFUSED = "settings_refused";
 
 /** Why a link from outside names nothing open, by what it names. */
 const LINK_NOT_FOUND: Readonly<Record<DevhubLinkKind, string>> = {
@@ -486,11 +505,7 @@ import {
 	platformSecretStore,
 	type SecretStore,
 } from "../secrets/secretStore.js";
-import {
-	installSecretStore,
-	processProfileOf,
-	profileProcess,
-} from "../secrets/secretLaunch.js";
+import { installSecretStore } from "../secrets/secretLaunch.js";
 
 /**
  * A small JSON value kept in a file of its own (`storage/jsonFile.ts`):
@@ -626,7 +641,7 @@ import { AgentReconcilers, type ReconcileHost } from "./agentReconciler.js";
 import { PollCadence } from "./pollCadence.js";
 import { liveEditorPages, touched } from "./editorPages.js";
 import { followPresence } from "./presence.js";
-import { AppConditions } from "./appConditions.js";
+import { NoticeBoard, type Notice, type NoticeAction } from "./noticeBoard.js";
 import { MachineConditions } from "./machineConditions.js";
 import {
 	disposeRuntime,
@@ -723,11 +738,7 @@ import {
 	type ClosedPlaceRecord,
 	type ClosedWorktreeRecord,
 } from "../../model/recentlyClosed.js";
-import {
-	decodeNoticeHistory,
-	notificationRows,
-	unreadCount,
-} from "../../model/notificationHistory.js";
+import { notificationRows } from "../../model/notificationHistory.js";
 import {
 	cliDefaultsOf,
 	isCliName,
@@ -754,11 +765,7 @@ import {
 } from "../runtime/tailscaleCheck.js";
 import { bundledSshPath, bundledToolsRelease } from "../runtime/bundledSsh.js";
 import { onSshNotice } from "../runtime/sshClient.js";
-import {
-	signInPageToOpen,
-	TailscaleSignInNotices,
-} from "./tailscaleSignInNotice.js";
-import { NoticeRetries } from "./noticeRetries.js";
+import { TailscaleSignInNotices } from "./tailscaleSignInNotice.js";
 import { SessionSweeper, sweepAccounting } from "./sessionSweep.js";
 import { changeSocket, machineName } from "./socketChange.js";
 import {
@@ -1314,6 +1321,46 @@ export class AppController {
 	 * Notifies when an Agent of the person's finishes or needs them. See
 	 * `agentNotifications.ts`.
 	 */
+	/**
+	 * A failure about one Agent, as a toast while the snapshot says it. See
+	 * `agentFailureNotices.ts`.
+	 */
+	private readonly agentFailures = new AgentFailureNotices({
+		report: (notice) => this.report(notice),
+		resolve: (key) => this.resolve(key),
+		buttons: {
+			followAgain: async (agentId) => {
+				const conversation = await this.conversationsOrThrow().of(
+					agentId as AgentId,
+				);
+				await conversation.followAgain();
+			},
+			startAgain: (agentId) => this.startAgentAgain(agentId as AgentId),
+			restart: (agentId) => this.requestRestartAgent(agentId),
+			openTerminal: (agent) =>
+				this.dispatchFromPage({
+					type: "request_create_agent",
+					workspaceId: agent.workspaceId,
+					profileId: agent.profileId,
+					presentation: "tui",
+				}),
+			continueInTerminal: async (agentId) => {
+				// Before the CLI names a session (its first turn) there is
+				// nothing to resume: the terminal Agent starts a new one.
+				const session = await this.conversationsOrThrow().session(
+					agentId as AgentId,
+				);
+				await this.continueAgentIn(agentId as AgentId, "tui", session);
+			},
+		},
+	});
+
+	private conversationsOrThrow() {
+		if (this.agentWiring === undefined)
+			throw new Error("DevHub's Agents are not wired yet.");
+		return this.agentWiring.conversations;
+	}
+
 	private readonly agentNotifier = new AgentNotifier({
 		settings: () => this.notifierSettings(),
 		windowFocused: () => this.shellFocused,
@@ -1408,17 +1455,9 @@ export class AppController {
 		notification.show();
 	}
 	private readonly machineConditions = new MachineConditions({
-		publish: (source, summary, reason) => {
-			const event = {
-				code: summary === undefined ? "" : "machine_not_answering",
-				subject: source,
-				source: "reconcile",
-				identity: appConditionIdentity(source),
-				reason,
-			};
-			if (summary === undefined) this.notices.retracted(event);
-			else this.notices.raised(event);
-			this.publishCondition(source, summary);
+		publish: (source, summary) => {
+			if (summary === undefined) this.resolve(source);
+			else this.report({ key: source, summary });
 		},
 	});
 	/**
@@ -1576,8 +1615,10 @@ export class AppController {
 			workspaceOfAgent: (agentId) =>
 				this.coordinator.model.workspaceForAgent(parseAgentId(agentId))?.id,
 			failed: (error, doing) => {
-				this.publishError(
-					errorWire(error, doing ?? "システムのブラウザでページを開く処理"),
+				this.report(
+					this.noticeOf(
+						errorWire(error, doing ?? "システムのブラウザでページを開く処理"),
+					),
 				);
 			},
 			commentTarget: (workspaceId) => {
@@ -1618,15 +1659,20 @@ export class AppController {
 			this.orchestrator?.observe();
 		});
 		if (this.browsers.refused !== undefined)
-			this.noteStartupFailure(
-				withDetail(errorWireAt("persistence_degraded"), this.browsers.refused),
+			this.report(
+				this.noticeOf(
+					withDetail(
+						errorWireAt("persistence_degraded"),
+						this.browsers.refused,
+					),
+				),
 			);
 		shellWindow().setBrowserPages(this.browsers.pages());
 		// A link one of DevHub's pages let go of (a `target=_blank`, a
 		// navigation away) opens as a clicked one does.
 		setLinkOpener((url, from) =>
 			this.openLink(url, from, undefined).catch((error: unknown) => {
-				this.publishError(errorWire(error, `${url} を開く処理`));
+				this.report(this.noticeOf(errorWire(error, `${url} を開く処理`)));
 			}),
 		);
 		// The right area's エディタ tab (`docs/editor.md`).
@@ -1680,6 +1726,10 @@ export class AppController {
 				shellWindowIfCreated()?.picker.ask(request) ?? Promise.resolve(-1),
 			openContainerTerminal: (workspaceId) =>
 				this.openContainerTerminal(workspaceId),
+			report: (notice) => this.report(notice),
+			resolve: (key) => {
+				this.resolve(key);
+			},
 			openLink: async (url, workspaceId, sender) => {
 				// A `devhub:` link is a place inside DevHub, never the
 				// system's to open (`model/devhubLink.ts`).
@@ -1687,6 +1737,8 @@ export class AppController {
 					throw new Error(`${url} is not a link to open outside DevHub`);
 				await this.openLink(url, sender, { workspaceId });
 			},
+			openFileInBrowser: (workspaceId, path, where) =>
+				this.openFileInBrowser(path, where, { workspaceId }),
 		});
 		const uiRunner = new UiRunner({
 			open: () => electronRunnerPage(UI_RUNNER_DIRECTORY),
@@ -1794,11 +1846,12 @@ export class AppController {
 				),
 			log: (line) => console.warn(`[workspace settings] ${line}`),
 			// A standing condition per scope: up while it holds, down when mended.
-			said: (scope, problems) =>
-				this.publishCondition(
-					`settings-tree:${scope?.workspace ?? ""}`,
-					settingsConditionText(scope?.folder, problems),
-				),
+			said: (scope, problems) => {
+				const key = `settings-tree:${scope?.workspace ?? ""}`;
+				const text = settingsConditionText(scope?.folder, problems);
+				if (text === undefined) this.resolve(key);
+				else this.report({ key, summary: text });
+			},
 		});
 		this.workspaceSettingsStore = workspaceSettingsStore;
 		workspaceSettingsStore.onDidChange((workspaceId, settings, restart) =>
@@ -1838,8 +1891,8 @@ export class AppController {
 				}),
 			log: (line: string) => console.error(`[review] ${line}`),
 			said: (text: string) =>
-				this.noteStartupFailure(
-					withDetail(errorWireAt("persistence_degraded"), text),
+				this.report(
+					this.noticeOf(withDetail(errorWireAt("persistence_degraded"), text)),
 				),
 		};
 		const reviewConverted = convertReviewFile(reviewMigration).then(
@@ -1893,17 +1946,13 @@ export class AppController {
 					.name ?? repository,
 			showPage: (workspaceId, repository) =>
 				this.pageShown(parseWorkspaceId(workspaceId), repository),
-			notify: (repository, name, kind, text) => {
-				const source = `extension:${repository}`;
-				clearTimeout(this.extensionNotices.get(source));
-				this.publishCondition(source, `${name}: ${text}`);
-				if (kind === "error") return;
-				this.extensionNotices.set(
-					source,
-					setTimeout(() => {
-						this.publishCondition(source, undefined);
-					}, this.config.general.notice_seconds * 1000),
-				);
+			// What an extension says is an event of its own: drawn, and gone
+			// with its toast.
+			notify: (_repository, name, kind, text) => {
+				this.report({
+					summary: `${name}: ${text}`,
+					level: kind === "error" ? "error" : "info",
+				});
 			},
 			ask: (request) =>
 				shellWindowIfCreated()?.picker.ask(request) ?? Promise.resolve(-1),
@@ -2015,18 +2064,25 @@ export class AppController {
 			now: () => Date.now(),
 			log: (line) => console.warn(`[extension hosts] ${line}`),
 			failed: (_workspace, message) =>
-				this.publishError(errorWire(new Error(message), "拡張機能の処理")),
+				this.report(
+					this.noticeOf(errorWire(new Error(message), "拡張機能の処理")),
+				),
 			// A standing notice per Workspace, not an error folded into another's.
-			settingsUnread: (workspace, message) =>
-				this.publishCondition(`settings-unread:${workspace ?? ""}`, message),
+			settingsUnread: (workspace, message) => {
+				const key = `settings-unread:${workspace ?? ""}`;
+				if (message === undefined) this.resolve(key);
+				else this.report({ key, summary: message });
+			},
 		});
 		themePublicationIfInstalled()?.addSink("the Editor pages", () => {
 			this.publishEditorLook();
 			return Promise.resolve();
 		});
 		if (this.editors.refused !== undefined)
-			this.noteStartupFailure(
-				withDetail(errorWireAt("persistence_degraded"), this.editors.refused),
+			this.report(
+				this.noticeOf(
+					withDetail(errorWireAt("persistence_degraded"), this.editors.refused),
+				),
 			);
 		// The Sidebar's page started over, so whatever it was floating is
 		// gone with it; the view goes back to its column.
@@ -2049,8 +2105,10 @@ export class AppController {
 		);
 		this.drafts = drafts.drafts;
 		if (drafts.refused !== undefined) {
-			this.noteStartupFailure(
-				withDetail(errorWireAt("persistence_degraded"), drafts.refused),
+			this.report(
+				this.noticeOf(
+					withDetail(errorWireAt("persistence_degraded"), drafts.refused),
+				),
 			);
 		}
 		const limitResumes = AgentRecords.load(
@@ -2060,8 +2118,10 @@ export class AppController {
 		);
 		this.limitResumes = limitResumes.records;
 		if (limitResumes.refused !== undefined) {
-			this.noteStartupFailure(
-				withDetail(errorWireAt("persistence_degraded"), limitResumes.refused),
+			this.report(
+				this.noticeOf(
+					withDetail(errorWireAt("persistence_degraded"), limitResumes.refused),
+				),
 			);
 		}
 		const heldMessages = AgentRecords.load(
@@ -2071,8 +2131,10 @@ export class AppController {
 		);
 		this.heldMessages = heldMessages.records;
 		if (heldMessages.refused !== undefined) {
-			this.noteStartupFailure(
-				withDetail(errorWireAt("persistence_degraded"), heldMessages.refused),
+			this.report(
+				this.noticeOf(
+					withDetail(errorWireAt("persistence_degraded"), heldMessages.refused),
+				),
 			);
 		}
 		const injections = AgentRecords.load(
@@ -2082,17 +2144,21 @@ export class AppController {
 		);
 		this.injections = injections.records;
 		if (injections.refused !== undefined) {
-			this.noteStartupFailure(
-				withDetail(errorWireAt("persistence_degraded"), injections.refused),
+			this.report(
+				this.noticeOf(
+					withDetail(errorWireAt("persistence_degraded"), injections.refused),
+				),
 			);
 		}
 		// What a DevHub that quit was sending may or may not have arrived: it
 		// is not sent again, but said with its words (`unfinishedSends`).
 		for (const { agentId, text } of unfinishedSends(this.injections)) {
-			this.noteStartupFailure(
-				withDetail(
-					errorWireAt("unexpected_failure"),
-					`${this.coordinator.model.agent(parseAgentId(agentId))?.displayName ?? agentId} への送信中に DevHub が終了したため、届いていない可能性があります。再送はしません。届いていなければもう一度送ってください: ${text}`,
+			this.report(
+				this.noticeOf(
+					withDetail(
+						errorWireAt("unexpected_failure"),
+						`${this.coordinator.model.agent(parseAgentId(agentId))?.displayName ?? agentId} への送信中に DevHub が終了したため、届いていない可能性があります。再送はしません。届いていなければもう一度送ってください: ${text}`,
+					),
 				),
 			);
 		}
@@ -2173,8 +2239,10 @@ export class AppController {
 		for (const line of folderTrust.dropped)
 			console.warn(`[devhub] folder trust: ${line}`);
 		if (folderTrust.refused !== undefined) {
-			this.noteStartupFailure(
-				withDetail(errorWireAt("persistence_degraded"), folderTrust.refused),
+			this.report(
+				this.noticeOf(
+					withDetail(errorWireAt("persistence_degraded"), folderTrust.refused),
+				),
 			);
 		}
 		const sessionMeta = SessionMetaFile.load(
@@ -2192,8 +2260,10 @@ export class AppController {
 			profileArgs: (profileId) => this.configuredProfile(profileId)?.args,
 		});
 		if (sessionMeta.refused !== undefined) {
-			this.noteStartupFailure(
-				withDetail(errorWireAt("persistence_degraded"), sessionMeta.refused),
+			this.report(
+				this.noticeOf(
+					withDetail(errorWireAt("persistence_degraded"), sessionMeta.refused),
+				),
 			);
 		}
 		this.registerIpc();
@@ -2332,7 +2402,7 @@ export class AppController {
 			controlSocketPath: controlSocketPath(userDataPath),
 			installDevhubCommand: (host) => this.installDevhubCommand(host),
 			reportAnomaly: (failure, what) =>
-				this.publishError(errorWire(failure, what)),
+				this.report(this.noticeOf(errorWire(failure, what))),
 			model: () => this.coordinator.model,
 		});
 		const terminalRuntimes = this.terminalsWiring.runtimes;
@@ -2347,6 +2417,7 @@ export class AppController {
 		this.sweepOrchestratorCharters(userDataPath);
 		this.publishUnusableProfiles(this.config);
 		this.startOrchestratorService(userDataPath);
+		this.startGroups();
 		this.tokenUsage = this.startTokenUsage(userDataPath);
 		const engine =
 			process.env["DEVHUB_CONVERSATIONS_IN_MAIN"] === "1"
@@ -2366,8 +2437,10 @@ export class AppController {
 		);
 		this.apiBilling = apiBilling.records;
 		if (apiBilling.refused !== undefined) {
-			this.noteStartupFailure(
-				withDetail(errorWireAt("persistence_degraded"), apiBilling.refused),
+			this.report(
+				this.noticeOf(
+					withDetail(errorWireAt("persistence_degraded"), apiBilling.refused),
+				),
 			);
 		}
 		const accountRecords = this.loadAccountRecords(
@@ -2375,8 +2448,13 @@ export class AppController {
 		);
 		this.accountRecords = accountRecords.records;
 		if (accountRecords.refused !== undefined) {
-			this.noteStartupFailure(
-				withDetail(errorWireAt("persistence_degraded"), accountRecords.refused),
+			this.report(
+				this.noticeOf(
+					withDetail(
+						errorWireAt("persistence_degraded"),
+						accountRecords.refused,
+					),
+				),
 			);
 		}
 		const restartAgent = async (agentId: string) => {
@@ -2395,7 +2473,9 @@ export class AppController {
 			});
 		};
 		const switchNotice = (text: string) =>
-			this.publishError(withDetail(errorWireAt("api_billing_switched"), text));
+			this.report(
+				this.noticeOf(withDetail(errorWireAt("api_billing_switched"), text)),
+			);
 		this.claudeAccounts = new ClaudeAccounts({
 			accounts: () => this.resolvedClaudeAccounts(),
 			weeklyPercent: () => this.config.claude.api_switch_weekly_percent,
@@ -2442,8 +2522,10 @@ export class AppController {
 				},
 				"the periods on the API start empty",
 				(sentence) => {
-					this.noteStartupFailure(
-						withDetail(errorWireAt("persistence_degraded"), sentence),
+					this.report(
+						this.noticeOf(
+							withDetail(errorWireAt("persistence_degraded"), sentence),
+						),
 					);
 				},
 			),
@@ -2486,8 +2568,8 @@ export class AppController {
 			now: () => Date.now(),
 			log: (line) => console.log(`[devhub] ${line}`),
 			notice: (text) =>
-				this.publishError(
-					withDetail(errorWireAt("api_billing_switched"), text),
+				this.report(
+					this.noticeOf(withDetail(errorWireAt("api_billing_switched"), text)),
 				),
 			changed: () => this.publishSnapshot(),
 		});
@@ -2624,8 +2706,10 @@ export class AppController {
 			machineOf: (workspaceId) => this.machineOf(workspaceId),
 			machineRuntime: (machine) => runtimeById(machine),
 			report: (message, code) =>
-				this.publishError(
-					withDetail(errorWireAt(code ?? "agent_exited"), message),
+				this.report(
+					this.noticeOf(
+						withDetail(errorWireAt(code ?? "agent_exited"), message),
+					),
 				),
 			clientVersion: electron.app.getVersion(),
 			profileTag: remoteProfileTag(controlSocketPath(userDataPath)),
@@ -2826,12 +2910,12 @@ export class AppController {
 			// One standing notice per machine, gone once a sweep of it
 			// finishes: a host that stays away is said once, not per try.
 			postponed: (machine, reason) => {
-				this.publishCondition(
-					`sweep:${machine}`,
-					reason === undefined
-						? undefined
-						: `${machine} で、どのエージェントにも属さないセッションを閉じられませんでした（${reason}）。それらと GUI エージェントのファイルは、${machine} が次に接続するまでそのまま残ります。`,
-				);
+				if (reason === undefined) this.resolve(`sweep:${machine}`);
+				else
+					this.report({
+						key: `sweep:${machine}`,
+						summary: `${machine} で、どのエージェントにも属さないセッションを閉じられませんでした（${reason}）。それらと GUI エージェントのファイルは、${machine} が次に接続するまでそのまま残ります。`,
+					});
 			},
 		});
 		// Before the sweep, not after: a machine that answers is one this run
@@ -2859,10 +2943,12 @@ export class AppController {
 				},
 				(error: unknown) => {
 					console.error("[devhub] sweep: failed at startup", error);
-					this.publishError(
-						errorWire(
-							error,
-							"どのエージェントにも属さないセッションを閉じる処理",
+					this.report(
+						this.noticeOf(
+							errorWire(
+								error,
+								"どのエージェントにも属さないセッションを閉じる処理",
+							),
 						),
 					);
 				},
@@ -2877,8 +2963,8 @@ export class AppController {
 
 	/**
 	 * The `/devhub` skill and its launcher, rewritten for this run (see
-	 * `agent/devhubSkill.ts`). A skill that cannot be written is said and
-	 * skipped: the Agents start without it, which is how they started before.
+	 * `agent/devhubSkill.ts`). A skill that cannot be written is said on the
+	 * toast and skipped: the Agents start without it.
 	 */
 	private writeAgentSkill(userDataPath: string): DevhubSkill | undefined {
 		const skill = devhubSkillPaths(userDataPath);
@@ -2886,8 +2972,10 @@ export class AppController {
 			writeDevhubSkill(skill, launcherScript(launcherRequest(userDataPath)));
 			return skill;
 		} catch (error) {
-			console.error(
-				`[devhub] could not write the /devhub agent skill: ${failureText(error)}`,
+			this.report(
+				this.noticeOf(
+					errorWire(error, "エージェント用スキル /devhub の書き込み"),
+				),
 			);
 			return undefined;
 		}
@@ -2896,7 +2984,7 @@ export class AppController {
 	/**
 	 * The `/devhub-orchestrator` skill, rewritten for this run beside
 	 * `/devhub` and naming the same launcher (`orchestrator/orchestratorSkill.ts`).
-	 * One that cannot be written is said and skipped.
+	 * One that cannot be written is said on the toast and skipped.
 	 */
 	private writeOrchestratorSkill(
 		userDataPath: string,
@@ -2906,8 +2994,13 @@ export class AppController {
 			writeOrchestratorSkill(skill, devhubSkillPaths(userDataPath).cli);
 			return skill;
 		} catch (error) {
-			console.error(
-				`[devhub] could not write the /devhub-orchestrator skill: ${failureText(error)}`,
+			this.report(
+				this.noticeOf(
+					errorWire(
+						error,
+						"エージェント用スキル /devhub-orchestrator の書き込み",
+					),
+				),
 			);
 			return undefined;
 		}
@@ -2928,7 +3021,7 @@ export class AppController {
 			{ maxBuffer: 64 * 1024 * 1024, timeout: 10_000 },
 			(error, stdout) => {
 				if (error !== null) {
-					this.publishError(errorWire(error, what));
+					this.report(this.noticeOf(errorWire(error, what)));
 					return;
 				}
 				try {
@@ -2938,9 +3031,11 @@ export class AppController {
 						since,
 					);
 					if (failed.length > 0)
-						this.publishError(errorWire(new Error(failed.join("; ")), what));
+						this.report(
+							this.noticeOf(errorWire(new Error(failed.join("; ")), what)),
+						);
 				} catch (failure: unknown) {
-					this.publishError(errorWire(failure, what));
+					this.report(this.noticeOf(errorWire(failure, what)));
 				}
 			},
 		);
@@ -3004,8 +3099,10 @@ export class AppController {
 				workspaceId: this.coordinator.model.scratchWorkspaceId,
 				reason: "root_inaccessible",
 			});
-			this.publishError(
-				withDetail(errorWireAt("workspace_unavailable"), today.failure),
+			this.report(
+				this.noticeOf(
+					withDetail(errorWireAt("workspace_unavailable"), today.failure),
+				),
 			);
 		}
 	}
@@ -3095,10 +3192,15 @@ export class AppController {
 		console.log(`[devhub] log: opening ${file}`);
 		const failure = await electron.shell.openPath(file);
 		if (failure.length === 0) return;
-		this.publishError(
-			withDetail(
-				withSummary(errorWireAt("file_not_found"), "ログを開けませんでした。"),
-				`${file}: ${failure}`,
+		this.report(
+			this.noticeOf(
+				withDetail(
+					withSummary(
+						errorWireAt("file_not_found"),
+						"ログを開けませんでした。",
+					),
+					`${file}: ${failure}`,
+				),
 			),
 		);
 	}
@@ -3119,13 +3221,15 @@ export class AppController {
 		try {
 			message = installLauncher(launcherRequest(userDataPath)).message;
 		} catch (error) {
-			this.publishError(
-				withDetail(
-					withSummary(
-						errorWireAt("unexpected_failure"),
-						`'${activeProfile().cliCommandName}' コマンドをインストールできませんでした。`,
+			this.report(
+				this.noticeOf(
+					withDetail(
+						withSummary(
+							errorWireAt("unexpected_failure"),
+							`'${activeProfile().cliCommandName}' コマンドをインストールできませんでした。`,
+						),
+						failureText(error),
 					),
-					failureText(error),
 				),
 			);
 			return;
@@ -3183,7 +3287,7 @@ export class AppController {
 		// failure on. See `chordInputSource.ts`.
 		const inputSource = chordInputSourcePort(APP_ROOT);
 		const report = (failure: unknown) => {
-			this.publishError(errorWire(failure, "キーボードのコード操作"));
+			this.report(this.noticeOf(errorWire(failure, "キーボードのコード操作")));
 		};
 		const chordHost: ChordHost = {
 			snapshot: () => this.chordSnapshot(),
@@ -3216,7 +3320,9 @@ export class AppController {
 				this.showWorkspacePage(parseWorkspaceId(workspaceId), tab, {
 					focus: true,
 				}).catch((failure: unknown) => {
-					this.publishError(errorWire(failure, "キーボードのコード操作"));
+					this.report(
+						this.noticeOf(errorWire(failure, "キーボードのコード操作")),
+					);
 				});
 			},
 			showPage: (workspaceId, repository) => {
@@ -3238,14 +3344,25 @@ export class AppController {
 						this.editors?.toggleMarkdownPreview(id);
 					})
 					.catch((failure: unknown) => {
-						this.publishError(errorWire(failure, "Markdown プレビューの処理"));
+						this.report(
+							this.noticeOf(errorWire(failure, "Markdown プレビューの処理")),
+						);
 					});
+			},
+			openEditorFileInBrowser: (workspaceId, where) => {
+				try {
+					this.editors?.openInBrowser(workspaceId, where);
+				} catch (failure: unknown) {
+					this.report(
+						this.noticeOf(errorWire(failure, BROWSER_OPENER_LABELS[where])),
+					);
+				}
 			},
 			browserPickElement: (workspaceId) => {
 				void this.browsers
 					?.togglePicking(workspaceId)
 					.catch((error: unknown) => {
-						this.publishError(errorWire(error, "要素へのコメント"));
+						this.report(this.noticeOf(errorWire(error, "要素へのコメント")));
 					});
 			},
 			toggleBrowserAgents: (workspaceId) => {
@@ -3287,9 +3404,7 @@ export class AppController {
 				);
 			},
 			manageAgent: (agentId) => {
-				// An Agent row menu's Manage with Orchestrator: the person's
-				// act, so the orchestrator is told.
-				void this.handAgentOver(parseAgentId(agentId)).catch(() => undefined);
+				this.manageAgent(agentId);
 			},
 			manageWorkspace: (workspaceId) => {
 				// The row menu's Manage with Orchestrator.
@@ -3351,7 +3466,7 @@ export class AppController {
 				// might. The Settings window's own refusal is not this: its
 				// Dismiss button is ordinary DOM in a window where Tab works, so
 				// it was never out of the keyboard's reach.
-				this.sendToDisplay(CHANNELS.menuCommand, "dismiss_alert");
+				this.board.dismissNewest();
 			},
 			// A close typed from the keyboard is a move like every other chord
 			// that goes somewhere: it ends on the row the model repairs the
@@ -3709,19 +3824,15 @@ export class AppController {
 		this.extensionHosts?.reconfigure();
 		this.workspaceSettingsStore
 			.rulesChanged()
-			.catch((failure: unknown) =>
-				console.error(
-					`[workspace settings] not read again after the extensions changed: ${failure instanceof Error ? failure.message : String(failure)}`,
-				),
+			.catch(
+				this.sayFailure("拡張機能の変更後にワークスペース設定を読み直す処理"),
 			);
 		this.readSidePageExtensions();
 		this.extensionsAwaitingValue = this.extensionServiceValue?.awaiting() ?? 0;
 		refreshMenu();
 		// An extension that runs now: its "not installed" notice goes.
 		for (const extension of this.pageExtensionsValue)
-			this.conditions.set({
-				source: extensionSettingsSource(extension.repository),
-			});
+			this.resolve(extensionSettingsSource(extension.repository));
 		this.applyChordLayout();
 		for (const id of this.sideShown) this.browsers?.publish(id);
 		// The task entries the action areas offer.
@@ -3861,7 +3972,9 @@ export class AppController {
 			shown === undefined || shown === "terminal" ? "browser" : "terminal";
 		this.showWorkspacePage(workspaceId, tab, { focus: true }).catch(
 			(failure: unknown) => {
-				this.publishError(errorWire(failure, "キーボードのコード操作"));
+				this.report(
+					this.noticeOf(errorWire(failure, "キーボードのコード操作")),
+				);
 			},
 		);
 	}
@@ -3888,7 +4001,7 @@ export class AppController {
 	private showPage(workspaceId: WorkspaceId, repository: string): void {
 		if (this.pointToExtensionSettings(repository)) return;
 		this.pageShown(workspaceId, repository).catch((failure: unknown) => {
-			this.publishError(errorWire(failure, "キーボードのコード操作"));
+			this.report(this.noticeOf(errorWire(failure, "キーボードのコード操作")));
 		});
 	}
 
@@ -3921,11 +4034,19 @@ export class AppController {
 					: `${name} ${local.version} を実行できません: ${local.problems.join("; ")}`;
 		const source = extensionSettingsSource(repository);
 		// Pressed again: said again, not swallowed as the same condition.
-		this.conditions.set({ source });
-		this.conditions.set({
-			source,
+		this.resolve(source);
+		this.report({
+			key: source,
 			summary: `${why}。設定 ▸ 拡張機能 でインストールして許可すると、ページが開きます。`,
-			actions: [{ action: OPEN_EXTENSION_SETTINGS, label: "拡張機能を開く" }],
+			actions: [
+				{
+					label: "拡張機能を開く",
+					run: () => {
+						this.resolve(source);
+						openSettingsWindow("Extensions");
+					},
+				},
+			],
 		});
 		return true;
 	}
@@ -4008,7 +4129,7 @@ export class AppController {
 		try {
 			this.closePage(workspaceId, repository);
 		} catch (failure: unknown) {
-			this.publishError(errorWire(failure, "キーボードのコード操作"));
+			this.report(this.noticeOf(errorWire(failure, "キーボードのコード操作")));
 		}
 	}
 
@@ -4066,6 +4187,58 @@ export class AppController {
 			});
 		this.showSideArea(route.workspaceId, "browser", { focus: true });
 		await browsers.openLink(route.workspaceId, url);
+	}
+
+	/**
+	 * 内蔵ブラウザで開く / システムブラウザで開く on an HTML file
+	 * (`model/fileOpeners.ts`, `fileInBrowser.ts`): a link's menu, or the
+	 * palette on the Editor's file. `target` says whose file it is and whose
+	 * browser it opens in: an Agent's (its Workspace's), a Workspace's, or —
+	 * neither, the Orchestrator's files on this Mac — the Orchestrator row's
+	 * Workspace's. A file of a Workspace on another machine is refused.
+	 */
+	private async openFileInBrowser(
+		path: string,
+		where: BrowserOpener,
+		target: LinkTarget,
+	): Promise<void> {
+		const model = this.coordinator.model;
+		const asker =
+			target.agentId === undefined ? undefined : parseAgentId(target.agentId);
+		const workspace =
+			target.workspaceId !== undefined
+				? model.workspace(parseWorkspaceId(target.workspaceId))
+				: asker !== undefined
+					? model.workspaceForAgent(asker)
+					: undefined;
+		if (
+			(target.workspaceId !== undefined || asker !== undefined) &&
+			workspace === undefined
+		)
+			throw new Error("The Workspace this file belongs to is no longer open.");
+		const workspaceId =
+			workspace?.id ??
+			model.orchestratorWorkspaceId ??
+			model.scratchWorkspaceId;
+		await openFileInBrowser(
+			path,
+			where,
+			workspace === undefined || runtimeIdFor(workspace.location) === "local",
+			{
+				kindOf: localKindOf,
+				openExternal: (url) => electron.shell.openExternal(url),
+				openInBuiltin: async (url) => {
+					const browsers = this.browsers;
+					if (browsers === undefined)
+						throw new Error("DevHub's browser is not ready yet.");
+					await this.showWorkspacePage(workspaceId, "browser", {
+						focus: true,
+						...(asker === undefined ? {} : { asker }),
+					});
+					await browsers.openFile(workspaceId, url);
+				},
+			},
+		);
 	}
 
 	/**
@@ -4377,7 +4550,9 @@ export class AppController {
 						extensionRow.repository,
 						extensionRow.action.id,
 					).catch((failure: unknown) => {
-						this.publishError(errorWire(failure, "コマンドパレットの処理"));
+						this.report(
+							this.noticeOf(errorWire(failure, "コマンドパレットの処理")),
+						);
 					});
 				return;
 			}
@@ -4399,7 +4574,7 @@ export class AppController {
 		row: ReturnType<typeof parseExtensionRowId>,
 	): void {
 		const fail = (failure: unknown): void => {
-			this.publishError(errorWire(failure, "コマンドパレットの処理"));
+			this.report(this.noticeOf(errorWire(failure, "コマンドパレットの処理")));
 		};
 		if (row.action.kind === "task") {
 			fail(new Error("a task entry runs on a task, not a Workspace"));
@@ -4806,6 +4981,8 @@ export class AppController {
 		for (const machine of this.workspaceMachines()) remembered.add(machine);
 		this.state.session_machines = [...remembered];
 		await this.stateStore.saveState(this.state);
+		// Saved: a save that failed before (`STATE_NOT_SAVED`) is over.
+		this.resolve(STATE_NOT_SAVED);
 	}
 
 	//#region sessions across worktrees, and the names they were given
@@ -4906,11 +5083,11 @@ export class AppController {
 						type: "set_agent_managed",
 						agentId,
 						managed: true,
-					}).catch((error: unknown) => {
-						console.warn(
-							`[devhub] Agent ${agentId}: its session was managed, and could not be put back under the orchestrator's management: ${failureText(error)}`,
-						);
-					});
+					}).catch(
+						this.sayFailure(
+							`${this.agentCalled(agentId)} をオーケストレーターの管理下に戻す処理`,
+						),
+					);
 				for (const [key, value] of Object.entries(meta)) {
 					await this.dispatchAwaiting({
 						type: "set_agent_meta",
@@ -4919,11 +5096,11 @@ export class AppController {
 						value,
 					});
 				}
-			})().catch((error: unknown) => {
-				console.warn(
-					`[devhub] Agent ${agentId}: its session's metadata could not be given back: ${failureText(error)}`,
-				);
-			});
+			})().catch(
+				this.sayFailure(
+					`${this.agentCalled(agentId)} にセッションのメタデータを戻す処理`,
+				),
+			);
 		});
 	}
 
@@ -4983,11 +5160,11 @@ export class AppController {
 							type: "rename_agent",
 							agentId,
 							displayName: name,
-						}).catch((error: unknown) => {
-							console.warn(
-								`[devhub] Agent ${agentId}: its session's name could not be given back: ${failureText(error)}`,
-							);
-						});
+						}).catch(
+							this.sayFailure(
+								`${this.agentCalled(agentId)} にセッション名 ${name} を戻す処理`,
+							),
+						);
 					});
 					continue;
 				}
@@ -5012,7 +5189,17 @@ export class AppController {
 				const before = this.state.session_names;
 				this.rememberSessionName(kind, session, now.displayName);
 				if (this.state.session_names !== before) {
-					void this.saveState().catch(() => undefined);
+					void this.saveState().catch((error: unknown) => {
+						this.report(
+							this.noticeOf(
+								withDetail(
+									errorWireAt("persistence_degraded"),
+									this.persistenceReason(error),
+								),
+								{ key: STATE_NOT_SAVED },
+							),
+						);
+					});
 				}
 			});
 		}
@@ -5357,10 +5544,13 @@ export class AppController {
 	private setRecentlyClosed(stack: ClosedEntryRecord[]): void {
 		this.state.recently_closed = stack;
 		void this.saveState().catch((error: unknown) => {
-			this.publishError(
-				withDetail(
-					errorWireAt("persistence_degraded"),
-					this.persistenceReason(error),
+			this.report(
+				this.noticeOf(
+					withDetail(
+						errorWireAt("persistence_degraded"),
+						this.persistenceReason(error),
+					),
+					{ key: STATE_NOT_SAVED },
 				),
 			);
 		});
@@ -5490,12 +5680,13 @@ export class AppController {
 					return answer === 0;
 				},
 				onBuild: (building) => {
-					this.publishCondition(
-						condition,
-						building
-							? `${folder} の Dev Container をビルド中${docker.machine.where}…`
-							: undefined,
-					);
+					if (!building) this.resolve(condition);
+					else
+						this.report({
+							key: condition,
+							summary: `${folder} の Dev Container をビルド中${docker.machine.where}…`,
+							level: "info",
+						});
 				},
 			});
 			if (outcome.kind === "declined") return;
@@ -5641,11 +5832,6 @@ export class AppController {
 		};
 	}
 
-	private readonly extensionNotices = new Map<
-		string,
-		ReturnType<typeof setTimeout>
-	>();
-
 	/**
 	 * `workspace.terminal.run`: a window in the Workspace's tmux
 	 * session running `argv` on its machine, or in its container.
@@ -5746,24 +5932,17 @@ export class AppController {
 	}
 
 	private publishContainerFailure(error: unknown): void {
-		this.publishError(
-			withDetail(
-				errorWireAt("container_unavailable"),
-				error instanceof PortFailure && error.detail !== undefined
-					? error.detail
-					: failureText(error),
+		this.report(
+			this.noticeOf(
+				withDetail(
+					errorWireAt("container_unavailable"),
+					error instanceof PortFailure && error.detail !== undefined
+						? error.detail
+						: failureText(error),
+				),
 			),
 		);
 	}
-
-	/**
-	 * The toasts this run, newest first, as the `toasts` page last reported
-	 * them (`reportNoticeHistory`): the notification history and the bell's
-	 * count. The page keeps the list; this is the copy main draws from.
-	 * Nothing until the page first reports (and on a controller a test
-	 * assembles without its constructor).
-	 */
-	private noticeHistory: readonly NoticeHistoryEntryWire[] | undefined;
 
 	/**
 	 * Where the title bar's bell is, as the window's own page last said
@@ -5773,17 +5952,15 @@ export class AppController {
 	private bellArea: PopoverAnchorWire | undefined;
 
 	/**
-	 * `Notification History…`, `Cmd+Q M` and the title bar's bell: the toasts
-	 * this run, newest first, every one seen as the list goes up. The chosen
-	 * one goes back to the `toasts` page, which does what the toast offered
-	 * if it still can (`model/notificationHistory.ts`).
+	 * `Notification History…`, `Cmd+Q M` and the title bar's bell: every
+	 * notice this run, newest first (`noticeBoard.ts`), every one seen as
+	 * the list goes up. Choosing one that still holds presses its first
+	 * button (`model/notificationHistory.ts`).
 	 */
 	private async openNotificationHistory(): Promise<void> {
-		const entries = [...(this.noticeHistory ?? [])];
+		const entries = this.board.history();
 		const rows = notificationRows(entries, Date.now());
-		this.sendToDisplay(CHANNELS.noticeHistory, {
-			kind: "read",
-		} satisfies NoticeHistoryCommandWire);
+		this.board.readAll();
 		const anchor = this.bellArea;
 		const chosen = await shellWindow().picker.choose({
 			kind: "notification-history",
@@ -5791,11 +5968,7 @@ export class AppController {
 			...(anchor === undefined ? {} : { anchor }),
 		});
 		const entry = entries[chosen];
-		if (entry === undefined) return;
-		this.sendToDisplay(CHANNELS.noticeHistory, {
-			kind: "choose",
-			key: entry.key,
-		} satisfies NoticeHistoryCommandWire);
+		if (entry?.action !== undefined) this.board.act(entry.id, 0);
 	}
 
 	/** `Recently Closed…`: the stack as a list, and the chosen one reopened. */
@@ -5849,20 +6022,24 @@ export class AppController {
 					? await this.reopenWorkspace(entry, progress)
 					: await this.reopenAgent(entry, progress);
 			if (notes.length > 0) {
-				this.publishError(
-					withDetail(
-						errorWireAt("closed_not_reopened"),
-						`${closedEntryLabel(entry)} を復元しましたが、一部は戻りませんでした: ${notes.join(" ")}`,
+				this.report(
+					this.noticeOf(
+						withDetail(
+							errorWireAt("closed_not_reopened"),
+							`${closedEntryLabel(entry)} を復元しましたが、一部は戻りませんでした: ${notes.join(" ")}`,
+						),
 					),
 				);
 			}
 		} catch (error: unknown) {
 			const label = closedEntryLabel(entry);
 			if (error instanceof ReopenRefused) {
-				this.publishError(
-					withDetail(
-						errorWireAt("closed_not_reopened"),
-						`${label} を開き直せません: ${error.message} 最近閉じた項目から外しました。`,
+				this.report(
+					this.noticeOf(
+						withDetail(
+							errorWireAt("closed_not_reopened"),
+							`${label} を開き直せません: ${error.message} 最近閉じた項目から外しました。`,
+						),
 					),
 				);
 				return;
@@ -5872,14 +6049,16 @@ export class AppController {
 					restoreEntry(this.state.recently_closed, index, entry),
 				);
 			}
-			this.publishError(
-				withDetail(
-					errorWireAt("closed_not_reopened"),
-					`${label} を開き直せませんでした: ${failureText(error)}${
-						progress.opened
-							? ""
-							: " 最近閉じた項目に残っています。Cmd+Q Shift+T で再試行できます。"
-					}`,
+			this.report(
+				this.noticeOf(
+					withDetail(
+						errorWireAt("closed_not_reopened"),
+						`${label} を開き直せませんでした: ${failureText(error)}${
+							progress.opened
+								? ""
+								: " 最近閉じた項目に残っています。Cmd+Q Shift+T で再試行できます。"
+						}`,
+					),
 				),
 			);
 		}
@@ -6150,10 +6329,13 @@ export class AppController {
 			to,
 		);
 		void this.saveState().catch((error: unknown) => {
-			this.publishError(
-				withDetail(
-					errorWireAt("persistence_degraded"),
-					this.persistenceReason(error),
+			this.report(
+				this.noticeOf(
+					withDetail(
+						errorWireAt("persistence_degraded"),
+						this.persistenceReason(error),
+					),
+					{ key: STATE_NOT_SAVED },
 				),
 			);
 		});
@@ -6313,7 +6495,7 @@ export class AppController {
 	 * outlives the app, and quitting detaches the clients rather than killing
 	 * the work. Whatever was still in flight against a runtime fails now,
 	 * because it is gone; with the pages closed that is said on the log, not
-	 * drawn (`publishError`), and the model's moves it causes are not carried
+	 * drawn (`report`), and the model's moves it causes are not carried
 	 * out (`drain`).
 	 */
 	shutdownPlan(): {
@@ -6602,15 +6784,55 @@ export class AppController {
 		);
 	}
 
-	/**
-	 * One `quick_text` step (`quickAsk.ts`): the reply of the purpose's
-	 * first usable profile, on `quick_text` alone (no fallback); undefined:
-	 * none usable.
-	 */
 	/** When each running tool call was first seen running (`activity`). */
 	private toolSeen = new Map<string, number>();
 
-	private async quickText(prompt: string): Promise<string | undefined> {
+	/**
+	 * One `quick_text` step (`quickAsk.ts`): the reply of a fresh GUI session
+	 * on the purpose's first usable profile, on `quick_text` alone (no
+	 * fallback); undefined: none usable.
+	 */
+	private quickText(prompt: string): Promise<string | undefined> {
+		return quickAsk(
+			{
+				start: (question) =>
+					this.creatingAgent(() => this.startQuickSession(question)),
+				transcript: async (agentId) => {
+					const wiring = this.agentWiring;
+					if (wiring === undefined)
+						throw new Error("DevHub's agents are not running");
+					return (
+						await (
+							await wiring.conversations.of(parseAgentId(agentId))
+						).snapshot()
+					).transcript;
+				},
+				close: (agentId) => {
+					const agent = this.coordinator.model.agent(parseAgentId(agentId));
+					if (agent === undefined) return;
+					void stopAsTheRowDoes(agent, (intent) =>
+						this.dispatchAwaiting(intent),
+					).catch(
+						this.sayFailure(
+							`quick_text のセッション ${agent.displayName} を閉じる処理`,
+						),
+					);
+				},
+			},
+			prompt,
+		);
+	}
+
+	/**
+	 * A `quick_text` question's own session: a GUI agent in the
+	 * orchestrator's Workspace on the purpose's profile — a helper under the
+	 * Orchestrator row while it runs (as the gate checker is), its session
+	 * kept with `purpose=quick_text` (and the orchestrator as its `parent`)
+	 * once it is closed, for `--tell sessions` and the Token Manager — with
+	 * `prompt` queued as its first message. Its id; undefined: no usable
+	 * profile.
+	 */
+	private async startQuickSession(prompt: string): Promise<string | undefined> {
 		const pick = pickPurposeProfile(
 			this.config.orchestrator.purposes,
 			"quick_text",
@@ -6620,26 +6842,53 @@ export class AppController {
 		if (pick.kind !== "profile") return undefined;
 		const profile = this.configuredProfile(pick.profile);
 		if (profile === undefined) return undefined;
-		const started = await profileProcess(
-			processProfileOf(profile),
-			localRuntime,
-		);
-		return quickAsk(
-			{
-				...profile,
-				env: started.env,
-				secrets: started.secrets,
-				args: this.startArgs(
-					profile.kind,
-					profile.args,
-					false,
-					profile.advisor,
-				),
-			},
-			prompt,
-			this.launchEnvironment,
-			homedir(),
-		);
+		const model = this.coordinator.model;
+		const workspaceId = model.orchestratorWorkspaceId;
+		const workspace =
+			workspaceId === undefined ? undefined : model.workspace(workspaceId);
+		if (workspace === undefined)
+			throw new Error(
+				"the orchestrator's Workspace is not open: a quick_text session runs there",
+			);
+		const before = this.modelOrLaunchingAgentIds();
+		await this.dispatchAwaiting({
+			type: "create_agent",
+			workspaceId: workspace.id,
+			profileId: agentProfileId(profile.id),
+			presentation: "full",
+			focus: "none",
+			agentPresentation: "gui",
+		});
+		const created = this.coordinator.model.workspaces
+			.flatMap((one) => one.agents)
+			.find((agent) => !before.has(agent.id));
+		if (created === undefined)
+			throw new Error("DevHub did not start the quick_text session");
+		const id = created.id;
+		await this.dispatchAwaiting({
+			type: "rename_agent",
+			agentId: id,
+			displayName: "quick_text",
+		});
+		await this.dispatchAwaiting({
+			type: "set_agent_meta",
+			agentId: id,
+			key: "purpose",
+			value: "quick_text",
+		});
+		const orchestratorId = this.orchestrator?.orchestratorAgentId;
+		if (orchestratorId !== undefined)
+			await this.dispatchAwaiting({
+				type: "set_agent_meta",
+				agentId: id,
+				key: "parent",
+				value: orchestratorId,
+			});
+		if (
+			agents()?.queueInjection(id, prompt, "orchestrator", false) === undefined
+		)
+			throw new Error("DevHub's agents are not running");
+		return String(id);
 	}
 
 	/** What a token report needs of the app besides the index. */
@@ -6777,7 +7026,7 @@ export class AppController {
 
 	private projected(model: AppSnapshotWire): AppSnapshotWire {
 		const taskCommands = this.taskCommandsWire();
-		const unreadNotifications = unreadCount(this.noticeHistory ?? []);
+		const unreadNotifications = this.board.unread();
 		const wire = {
 			...model,
 			...(taskCommands.length === 0 ? {} : { taskCommands }),
@@ -6897,8 +7146,13 @@ export class AppController {
 	/** Where a start's words on snapshot keys go (`snapshotKeys.ts`). */
 	readonly snapshotKeySink: SnapshotKeySink = {
 		migrated: (text) =>
-			this.noteStartupFailure(withDetail(errorWireAt("state_migrated"), text)),
-		condition: (source, text) => this.publishCondition(source, text),
+			this.report(
+				this.noticeOf(withDetail(errorWireAt("state_migrated"), text)),
+			),
+		condition: (source, text) => {
+			if (text === undefined) this.resolve(source);
+			else this.report({ key: source, summary: text });
+		},
 		log: (level, text) =>
 			level === "error"
 				? console.error(`[devhub] ${text}`)
@@ -7383,43 +7637,107 @@ export class AppController {
 
 	/**
 	 * Push to the one page that draws this, and to no other. See
-	 * `publishAudience.ts` for why a failure has a smaller audience than a
+	 * `publishAudience.ts` for why the toasts have a smaller audience than a
 	 * projection does.
 	 */
-	private sendToDisplay(
-		channel: string,
-		payload: unknown,
-		origin?: Electron.WebContents,
-	): void {
+	private sendToDisplay(channel: string, payload: unknown): void {
 		// No page is drawn on once they are closed (`lifecycle.ts`); a failure
-		// is said on the log by `publishError` before it gets here.
+		// is said on the log by `report` instead.
 		if (pagesClosed()) return;
-		for (const contents of displayAudience(shellWindow(), origin)) {
+		for (const contents of displayAudience(shellWindow())) {
 			contents.send(channel, payload);
 		}
 	}
 
 	/**
-	 * A standing condition going up, or its own source taking it down.
-	 *
-	 * To the page that draws notices and to no other — the same audience a
-	 * failure has, for the same reason. A condition used to go out on the
-	 * projection audience, which was every page that draws from the model; a
-	 * condition is not the model, and the page that draws it is the one page
-	 * that has no model at all.
+	 * Every notice DevHub raises, and the notification history: main's, the
+	 * one list (`noticeBoard.ts`). The `toasts` page draws what is on screen
+	 * from it, and the bell counts what is unread in it.
 	 */
-	private publishCondition(source: string, summary: string | undefined): void {
-		this.conditions.observe(source, summary);
+	private readonly board = new NoticeBoard({
+		changed: () => {
+			this.noticesChanged();
+		},
+		journal: this.notices,
+	});
+
+	/**
+	 * Say something to the person: a failure, or a fact that stands until
+	 * `resolve(key)` (see `noticeBoard.ts` for the rules). Every notice main
+	 * raises is raised here, whatever raised it: a loop, a request, a page's
+	 * own failure (`raiseFailure`), the orchestrator.
+	 *
+	 * With the pages closed (`lifecycle.ts`) there is nobody to draw a
+	 * notice for: what failed is said on the log, as what it is. Once the
+	 * shutdown lets go of the runtimes, that is work that was in flight on
+	 * them; before (a shutdown past its deadline closes the pages without
+	 * letting go of anything), it is a failure like any other.
+	 */
+	report(notice: Notice): number {
+		if (pagesClosed()) {
+			const said = `${notice.key ?? "event"}: ${notice.detail ?? notice.summary}`;
+			if (runtimesLetGo())
+				console.log(
+					`[devhub] quit: after DevHub closed its pages, not drawn: ${said}`,
+				);
+			else
+				console.error(
+					`[devhub] quit: a failure after DevHub closed its pages, not drawn: ${said}`,
+				);
+		}
+		return this.board.report(notice);
+	}
+
+	/** What was reported under `key` no longer holds. */
+	resolve(key: string): void {
+		this.board.resolve(key);
 	}
 
 	/**
-	 * What holds right now, one entry per source — so a source clearing its
-	 * own condition leaves every other source's standing. See
-	 * `appConditions.ts`.
+	 * A failure in DevHub's own words (`AppErrorWire`), as a notice: its
+	 * sentence, its cause, and the buttons its code offers.
 	 */
-	private readonly conditions = new AppConditions((condition) => {
-		this.sendToDisplay(CHANNELS.appCondition, condition);
-	});
+	noticeOf(
+		error: AppErrorWire,
+		more: Pick<Notice, "key" | "actions"> = {},
+	): Notice {
+		const offered: NoticeAction[] = error.actions.map((action) =>
+			action === "open_settings"
+				? {
+						label: "設定を開く",
+						run: () => {
+							openSettingsWindow();
+						},
+					}
+				: {
+						label: "マイクの設定を開く",
+						run: () => electron.shell.openExternal(MICROPHONE_SETTINGS_URL),
+					},
+		);
+		return {
+			...(more.key === undefined ? {} : { key: more.key }),
+			summary: error.summary,
+			...(error.detail == null ? {} : { detail: error.detail }),
+			actions: [...(more.actions ?? []), ...offered],
+		};
+	}
+
+	/** Coalesced into one send a turn, and the bell's count with it. */
+	private noticesPending = false;
+	private unreadSaid = 0;
+
+	private noticesChanged(): void {
+		if (this.noticesPending) return;
+		this.noticesPending = true;
+		queueMicrotask(() => {
+			this.noticesPending = false;
+			this.sendToDisplay(CHANNELS.notices, this.board.toasts());
+			const unread = this.board.unread();
+			if (unread === this.unreadSaid) return;
+			this.unreadSaid = unread;
+			if (!pagesClosed()) this.publishSnapshot();
+		});
+	}
 
 	/** Every machine's Tailscale sign-in, onto the notices. */
 	private readonly tailscaleSignIns = new TailscaleSignInNotices({
@@ -7427,7 +7745,13 @@ export class AppController {
 			liveRuntimes().filter(
 				(runtime): runtime is SshRuntime => runtime instanceof SshRuntime,
 			),
-		set: (condition) => this.conditions.set(condition),
+		report: (notice) => this.report(notice),
+		resolve: (key) => {
+			this.resolve(key);
+		},
+		again: (key) => {
+			this.board.again(key);
+		},
 		openExternal: (url) => electron.shell.openExternal(url),
 		// One notice per fact: the sign-in's says why the host is not
 		// answering, and says what to do.
@@ -7455,7 +7779,8 @@ export class AppController {
 	 * would not stop, an option in the person's config it was built without.
 	 */
 	private readonly stopHearingSsh = onSshNotice((source, text) => {
-		this.publishCondition(source, text);
+		if (text === undefined) this.resolve(source);
+		else this.report({ key: source, summary: text });
 	});
 
 	/** `general.notice_seconds`, to the page that draws the notices. */
@@ -7499,6 +7824,7 @@ export class AppController {
 		refreshMenu();
 		this.arrivedAtWorkspace();
 		this.syncOrchestratorSoon();
+		this.syncGroupsSoon();
 		// An Agent nobody has read yet is the window asking to be looked at,
 		// and it is a fact about the projection like the menu and the title —
 		// so it is answered here, where everything that follows the projection
@@ -7508,6 +7834,9 @@ export class AppController {
 		// The title bar's Keep awake switch, onto the power save blocker.
 		this.keepAwake.observe(this.snapshot());
 		this.agentNotifier.observe(this.snapshot());
+		this.agentFailures.observe(
+			this.snapshot().workspaces.flatMap((workspace) => workspace.agents),
+		);
 		// The arrangement is a function of the projection like everything else
 		// here, so it is said here rather than at each place a selection moves.
 		this.publishLayoutState();
@@ -7811,6 +8140,7 @@ export class AppController {
 						: surface,
 				keyboard,
 				boardShare: this.boardSharePreview ?? snapshot.boardShare,
+				...(layout.kind === "orchestrator" ? { board: true } : {}),
 				...(side === undefined ? {} : { side }),
 				...(conversation === undefined ? {} : { conversation }),
 				...(this.popupPages.size === 0 ? {} : { popups: [...this.popupPages] }),
@@ -7850,7 +8180,9 @@ export class AppController {
 
 	/** Why an installed extension does not run, as a standing notice (`RunningExtensionsOptions.said`). */
 	extensionNotRunning(repository: string, why: string | undefined): void {
-		this.publishCondition(`extension-not-running:${repository}`, why);
+		const key = `extension-not-running:${repository}`;
+		if (why === undefined) this.resolve(key);
+		else this.report({ key, summary: why });
 	}
 
 	private extensionServiceValue: ExtensionService | undefined;
@@ -8011,8 +8343,10 @@ export class AppController {
 			return await opening;
 		} catch (error: unknown) {
 			this.orchestratorWorkspaceRefused = root;
-			this.publishError(
-				errorWire(error, `Orchestrator のフォルダ ${root} を開く処理`),
+			this.report(
+				this.noticeOf(
+					errorWire(error, `Orchestrator のフォルダ ${root} を開く処理`),
+				),
 			);
 			throw error;
 		} finally {
@@ -8202,7 +8536,9 @@ export class AppController {
 				this.usageLimitsChanged(limits),
 			),
 			report: (failure) => {
-				this.publishError(errorWire(failure, "CLI の使用量上限の読み取り"));
+				this.report(
+					this.noticeOf(errorWire(failure, "CLI の使用量上限の読み取り")),
+				);
 			},
 		});
 		// Each listed Claude account read on its own (`[claude] accounts`):
@@ -8313,7 +8649,13 @@ export class AppController {
 			// it had just received. The page that draws notices has no
 			// projection now — it does not need one — so the source says it
 			// itself, which is where every other condition is already said.
-			this.publishCondition(REPOSITORY_STATUS_CONDITION, status.diagnostic);
+			if (status.diagnostic === undefined)
+				this.resolve(REPOSITORY_STATUS_CONDITION);
+			else
+				this.report({
+					key: REPOSITORY_STATUS_CONDITION,
+					summary: status.diagnostic,
+				});
 			// Review comments arriving and CI failing are news from here.
 			this.runAutomaticActions();
 			// A pull request moved: the invariant's facts may have.
@@ -8351,26 +8693,25 @@ export class AppController {
 			);
 			if (problem === undefined) continue;
 			now.add(profile.id);
-			this.publishCondition(`profile-plaintext:${profile.id}`, problem);
+			this.report({ key: `profile-plaintext:${profile.id}`, summary: problem });
 		}
 		for (const id of this.unusableProfiles) {
-			if (!now.has(id))
-				this.publishCondition(`profile-plaintext:${id}`, undefined);
+			if (!now.has(id)) this.resolve(`profile-plaintext:${id}`);
 		}
 		this.unusableProfiles = now;
 		// The file's profile under the orchestrator's own id, which DevHub
 		// runs without (`withoutReservedProfile`).
 		const setAside = this.settings.setAside;
-		this.publishCondition(
-			"profile-reserved-id",
-			setAside === undefined
-				? undefined
-				: reservedProfileProblem({
-						displayName: setAside.profile.display_name,
-						purposes: setAside.purposes,
-						account: setAside.account,
-					}),
-		);
+		if (setAside === undefined) this.resolve("profile-reserved-id");
+		else
+			this.report({
+				key: "profile-reserved-id",
+				summary: reservedProfileProblem({
+					displayName: setAside.profile.display_name,
+					purposes: setAside.purposes,
+					account: setAside.account,
+				}),
+			});
 	}
 
 	/**
@@ -8396,62 +8737,42 @@ export class AppController {
 	}
 
 	/**
-	 * Publish an app-scoped failure, and write down that it happened.
-	 *
-	 * Deliberately *not* throttled. The rule that stops a notice flapping is
-	 * `model/noticeEpisodes.ts`, and it is applied at the one seam every
-	 * app-scoped notice passes through — `shell/notices.ts`, in the page that
-	 * draws them — because main is not the only publisher: the App Shell page
-	 * raises its own failures without coming through here at all. Throttling
-	 * here as well would be a second implementation of the rule, and the log
-	 * would then record the rate main *allowed* rather than the rate something
-	 * published at. The second number is the whole point of the journal.
+	 * A DevHub page whose renderer died or hung, reloaded (`pageRecovery.ts`):
+	 * a DevHub bug, said once per page per run.
 	 */
-	private publishError(
-		error: AppErrorWire,
-		/**
-		 * The page a failure began on, when main knows it.
-		 *
-		 * Consulted for one thing only — a failure raised in the Settings
-		 * window is drawn in the Settings window. See `publishAudience.ts`.
-		 */
-		origin?: Electron.WebContents,
-	): void {
-		// With the pages closed (`lifecycle.ts`) there is nobody to draw a
-		// notice for: what failed is said on the log, as what it is. Once the
-		// shutdown lets go of the runtimes, that is work that was in flight on
-		// them; before (a shutdown past its deadline closes the pages without
-		// letting go of anything), it is a failure like any other.
-		if (pagesClosed()) {
-			const said = `${error.code}: ${error.detail ?? error.summary}`;
-			if (runtimesLetGo())
-				console.log(
-					`[devhub] quit: after DevHub closed its pages, not drawn: ${said}`,
-				);
-			else
-				console.error(
-					`[devhub] quit: a failure after DevHub closed its pages, not drawn: ${said}`,
-				);
+	pageReloaded(page: string, what: string): void {
+		if (this.pagesReloaded.has(page)) {
+			console.error(`[devhub] page '${page}' again: ${what}`);
 			return;
 		}
-		// A failure published before there is a page — or into a window that has
-		// gone — is in the log too. `module` is the source: it is already the
-		// wire's own answer to "which part of DevHub said this", so no raising
-		// site has to be told about the journal to appear in it.
-		const retryToken = this.noticeRetries.published(
-			appFailureIdentity(error.code),
+		this.pagesReloaded.add(page);
+		this.report(
+			this.noticeOf(
+				withSummary(
+					withDetail(errorWireAt("unexpected_failure"), `${page}: ${what}`),
+					"DevHub の画面が止まったため読み込み直しました。",
+				),
+			),
 		);
-		this.notices.raised({
-			code: error.code,
-			subject: "app",
-			source: error.module,
-			identity: appFailureIdentity(error.code),
-			reason: error.detail ?? error.summary,
-		});
-		this.sendToDisplay(
-			CHANNELS.nativeError,
-			{ ...error, retryToken } satisfies AppErrorWire,
-			origin,
+	}
+
+	private readonly pagesReloaded = new Set<string>();
+
+	/**
+	 * What a `.catch` on work nobody awaits says: the failure of `what`, on
+	 * the toast. Never dropped, never only on the log.
+	 */
+	private sayFailure(what: string): (error: unknown) => void {
+		return (error) => {
+			this.report(this.noticeOf(errorWire(error, what)));
+		};
+	}
+
+	/** An Agent as the person knows it: its name, or its id once it has gone. */
+	private agentCalled(agentId: string): string {
+		return (
+			this.coordinator.model.agent(parseAgentId(agentId))?.displayName ??
+			agentId
 		);
 	}
 
@@ -8508,97 +8829,56 @@ export class AppController {
 	}
 
 	/**
-	 * Try Again pressed on the app notice `identity`. Any press is the
-	 * person's next action: the failure it was on leaves the screen, and
-	 * what the retry meets is news. A retry already running is pressed for
-	 * nothing more than that.
+	 * A request the person made from the picker, whose failure's 再試行 asks
+	 * it again — the same open, same place, same agent. Offered on the notice
+	 * main drew the failure as (`saidAs`); one main did not draw is the
+	 * page's to say, and is said without. A failure the retry meets is drawn
+	 * like the first, with its own 再試行; one nothing drew is said here, so a
+	 * retry never fails in silence.
 	 */
-	tryAgainPressed(identity: unknown, token: unknown): void {
-		// First, as for a condition's button: told after the retry started,
-		// the page would retire the retry's own failure with the stale one.
-		this.personStartedAction();
-		const pressed = this.noticeRetries.retry(
-			typeof identity === "string" ? identity : undefined,
-			typeof token === "string" ? token : undefined,
-		);
-		if (pressed !== "none") return;
-		this.send(CHANNELS.menuCommand, "retry_app");
-	}
-
-	/**
-	 * A button pressed on a condition notice. Sign In Again is the person's
-	 * next action: the failures on screen were about before it (an open
-	 * refused by the latch it takes down), and what the press itself meets
-	 * is news, not more of the same episode. Opening the sign-in page or
-	 * cancelling asks DevHub for nothing new.
-	 */
-	conditionPressed(source: string, action: string): void {
-		if (action === "retry") this.personStartedAction();
-		if (action === OPEN_EXTENSION_SETTINGS) {
-			this.conditions.set({ source });
-			openSettingsWindow("Extensions");
-			return;
+	private async askedAgain<T>(request: () => Promise<T>): Promise<T> {
+		try {
+			return await request();
+		} catch (error: unknown) {
+			const said =
+				typeof error === "object" && error !== null
+					? this.saidAs.get(error)
+					: undefined;
+			if (said !== undefined)
+				this.board.offer(said, {
+					label: "再試行",
+					run: () =>
+						this.askedAgain(request).catch((again: unknown) => {
+							const failure = namedFailure(again, "開く操作の再試行");
+							if (failure.wire.reported !== true)
+								this.report(this.noticeOf(failure.wire));
+						}),
+				});
+			throw error;
 		}
-		this.tailscaleSignIns.action(source, action);
 	}
-
-	/** What Try Again on an app notice asks again. See `noticeRetries.ts`. */
-	private readonly noticeRetries = new NoticeRetries((error) => {
-		const failure = namedFailure(error, "開く操作の再試行");
-		if (failure.wire.reported !== true) this.publishError(failure.wire);
-	});
 
 	/**
-	 * A request the person made from the picker, which its failure's Try
-	 * Again asks again — the same open, same place, same agent. A failure
-	 * the retry itself meets is drawn like the first; one nothing drew is
-	 * drawn here, so a retry never fails in silence.
+	 * The notice each refusal main drew was drawn as, by the rejection the
+	 * request waiting on it is answered with: where `askedAgain` hangs its
+	 * 再試行.
 	 */
-	private askedAgain<T>(request: () => Promise<T>): Promise<T> {
-		return this.noticeRetries.attempt(request, (error) =>
-			error instanceof NamedFailure && error.wire.reported === true
-				? appFailureIdentity(error.wire.code)
-				: undefined,
-		);
-	}
+	private readonly saidAs = new WeakMap<object, number>();
 
 	/**
 	 * The main process's root boundary: a failure nothing caught.
 	 *
-	 * Published like any other app-scoped failure, because to the person there
-	 * is no difference — something DevHub was doing did not happen. What makes
-	 * it worth a door of its own is that until there was one, main's unhandled
+	 * Reported like any other failure, because to the person there is no
+	 * difference — something DevHub was doing did not happen. What makes it
+	 * worth a door of its own is that until there was one, main's unhandled
 	 * rejections went to a stderr warning and nowhere else. See
 	 * `mainFailureRoot.ts`.
 	 */
 	raiseUnhandled(reason: unknown): void {
-		this.publishError(errorWire(reason, "DevHub のバックグラウンド処理"));
+		this.report(
+			this.noticeOf(errorWire(reason, "DevHub のバックグラウンド処理")),
+		);
 	}
-
-	/**
-	 * A failure from before there was a page, kept until there is one.
-	 *
-	 * Startup does things a person needs to be told about — reading the
-	 * workbench's settings file is one — and it does them before the App Shell
-	 * page exists. Published there and then, the message goes to a window with
-	 * nothing loaded in it and is gone. So it waits, and the notices page
-	 * saying it is listening delivers it: that is what "there is somebody to
-	 * tell" means. It used to be any page's first request for the snapshot,
-	 * which said nothing about the notices page once every page in the window
-	 * started at the same moment. It is delivered once, because an alert that
-	 * comes back every time the page reloads cannot be dismissed.
-	 */
-	noteStartupFailure(error: AppErrorWire): void {
-		// Noted after the page started listening: it is there to tell now.
-		if (this.noticesListened) this.publishError(error);
-		else this.startupFailures.push(error);
-	}
-
-	/** Whether the notices page has said it is listening (`noticesListening`). */
-	private noticesListened = false;
-
-	/** Every one, in order: a second failure before the page must not hide the first. */
-	private startupFailures: AppErrorWire[] = [];
 
 	/**
 	 * Refuse an operation, and say why *where its subject is*.
@@ -8631,12 +8911,15 @@ export class AppController {
 		token: OperationToken,
 		failure: OperationRefusal,
 	): void {
-		this.reportFailure(failure);
-		this.accept({
-			type: "operation_failed",
-			token,
-			failure: refusalWire(failure),
-		});
+		const said = this.reportFailure(failure);
+		this.accept(
+			{
+				type: "operation_failed",
+				token,
+				failure: refusalWire(failure),
+			},
+			said,
+		);
 	}
 
 	/**
@@ -8647,7 +8930,8 @@ export class AppController {
 	 * knows the answer to, and the two would disagree the first time a new
 	 * raising site forgot one of them.
 	 */
-	private reportFailure(failure: RefusedOperation): void {
+	/** The notice it was drawn as, when it was drawn as one. */
+	private reportFailure(failure: RefusedOperation): number | undefined {
 		switch (failure.subject) {
 			case "agent":
 				// Into the Agent's own state, so the pane draws it and the row
@@ -8658,18 +8942,18 @@ export class AppController {
 					...(failure.detail === undefined ? {} : { detail: failure.detail }),
 				});
 				this.publishSnapshot();
-				return;
+				return undefined;
 			case "workspace":
 				this.coordinator.model.markWorkspaceUnavailable(
 					failure.id,
 					failure.code,
 				);
 				this.publishSnapshot();
-				return;
+				return undefined;
 			case "machine":
 				// A host waiting on a Tailscale sign-in, or whose sign-in did
 				// not finish, has its own notice, which says why and what to do.
-				if (this.tailscaleSignIns.stands(failure.id)) return;
+				if (this.tailscaleSignIns.stands(failure.id)) return undefined;
 				// Not a toast per round. The condition goes up once for the
 				// episode and comes down when the machine has been answering
 				// again for long enough to believe — one place, one rule.
@@ -8684,10 +8968,9 @@ export class AppController {
 						? `${failure.id} から応答がありません。`
 						: `${failure.id} から応答がありません。${failure.detail}`,
 				);
-				return;
+				return undefined;
 			case "app":
-				this.publishError(refusalWire(failure));
-				return;
+				return this.report(this.noticeOf(refusalWire(failure)));
 		}
 	}
 
@@ -8711,12 +8994,19 @@ export class AppController {
 			return outcome;
 		} catch (error) {
 			this.drain();
-			this.publishError(errorWire(error, `DevHub 自身の ${intent.type}`));
+			this.report(
+				this.noticeOf(errorWire(error, `DevHub 自身の ${intent.type}`)),
+			);
 			return undefined;
 		}
 	}
 
-	private accept(event: ProviderEvent): void {
+	/**
+	 * Feed a provider event back. `said` is the notice its failure was already
+	 * drawn as (`failOperation`), which the request's rejection carries to
+	 * `askedAgain`.
+	 */
+	private accept(event: ProviderEvent, said?: number): void {
 		const id = event.token.operationId;
 		try {
 			const outcome = this.coordinator.acceptProviderEvent({
@@ -8733,7 +9023,16 @@ export class AppController {
 				crash(error);
 				this.reject(id, error);
 			} else {
-				if (refusal.publish) this.publishError(refusal.publish);
+				const drawn =
+					refusal.publish === undefined
+						? said
+						: this.report(this.noticeOf(refusal.publish));
+				if (
+					drawn !== undefined &&
+					typeof refusal.rejection === "object" &&
+					refusal.rejection !== null
+				)
+					this.saidAs.set(refusal.rejection, drawn);
 				this.reject(id, refusal.rejection);
 			}
 		}
@@ -8851,7 +9150,8 @@ export class AppController {
 				console.log(
 					`[devhub] quit: ${event.effect.kind} after DevHub closed its pages: not carried out`,
 				);
-			else if (event.kind === "error") this.publishError(event.error.wire);
+			else if (event.kind === "error")
+				this.report(this.noticeOf(event.error.wire));
 		}
 	}
 
@@ -8889,7 +9189,7 @@ export class AppController {
 							latest = this.snapshot();
 							break;
 						case "error":
-							this.publishError(event.error.wire);
+							this.report(this.noticeOf(event.error.wire));
 							break;
 						case "effect":
 							effects.push(event.effect);
@@ -8924,19 +9224,31 @@ export class AppController {
 					// Effects are performed with nobody waiting on them, so the
 					// same rule applies: a failure goes to the error surface, never
 					// to `unhandledRejection`. The shutdown waits a moment for
-					// those under way (`effectsEnded`).
-					const performed = this.perform(effect).catch((error: unknown) => {
-						// An effect that failed because the world did is news, and goes
-						// to the error surface. An effect that failed because DevHub's
-						// own assumption broke is not, and no amount of drawing it
-						// would help: effects run in loops, so it would be drawn at the
-						// loop's cadence. See `invariant.ts`.
-						if (isInvariantViolation(error)) {
-							crash(error);
-							return;
-						}
-						this.publishError(errorWire(error, `${effect.kind} の実行`));
-					});
+					// those under way (`effectsEnded`). Effects run in loops, so
+					// a kind that fails is one notice while it fails, under its
+					// own key, and the next of its kind that succeeds ends it.
+					const key = `effect:${effect.kind}`;
+					const performed = this.perform(effect).then(
+						() => {
+							this.resolve(key);
+						},
+						(error: unknown) => {
+							// An effect that failed because the world did is news,
+							// and goes to the error surface. An effect that failed
+							// because DevHub's own assumption broke is not, and no
+							// amount of drawing it would help. See `invariant.ts`.
+							if (isInvariantViolation(error)) {
+								crash(error);
+								return;
+							}
+							this.report(
+								this.noticeOf(errorWire(error, `${effect.kind} の実行`), {
+									key,
+								}),
+							);
+						},
+					);
+
 					this.effectsInFlight.set(performed, effect.kind);
 					void performed.finally(() => {
 						this.effectsInFlight.delete(performed);
@@ -9089,9 +9401,10 @@ export class AppController {
 		if (dropped.length > 0) {
 			const text = droppedHeldNotice(dropped);
 			console.warn(`[devhub] ${text}`);
-			this.publishError(withDetail(errorWireAt("state_migrated"), text));
-			for (const agentId of dropped)
-				this.publishCondition(heldSource(agentId), undefined);
+			this.report(
+				this.noticeOf(withDetail(errorWireAt("state_migrated"), text)),
+			);
+			for (const agentId of dropped) this.resolve(heldSource(agentId));
 		}
 		this.sweepSessionNames();
 		this.sessionMeta.sweep();
@@ -9306,10 +9619,12 @@ export class AppController {
 					this.publishSnapshot();
 				},
 				(error: unknown) => {
-					this.publishError(
-						errorWire(
-							error,
-							`${firing.actionId} の自動アクション ${firing.agentId}`,
+					this.report(
+						this.noticeOf(
+							errorWire(
+								error,
+								`${firing.actionId} の自動アクション ${firing.agentId}`,
+							),
 						),
 					);
 				},
@@ -9774,7 +10089,7 @@ export class AppController {
 						? error.wire
 						: undefined;
 			if (failure === undefined) throw error;
-			this.publishError(failure);
+			this.report(this.noticeOf(failure));
 			this.accept({ type: "operation_failed", token, failure });
 			return;
 		}
@@ -9797,7 +10112,7 @@ export class AppController {
 			await wiring.restartTerminal(agentId);
 		} catch (error: unknown) {
 			if (error instanceof NamedFailure) {
-				this.publishError(error.wire);
+				this.report(this.noticeOf(error.wire));
 				this.accept({ type: "operation_failed", token, failure: error.wire });
 				return;
 			}
@@ -10013,10 +10328,12 @@ export class AppController {
 		// same path every other failure the person sees goes down, so there is
 		// one alert to read and one to dismiss.
 		if (leftRunning.length > 0) {
-			this.publishError(
-				withDetail(
-					errorWireAt("workspace_sessions_left_running"),
-					sessionsLeftRunningDetail(leftRunning),
+			this.report(
+				this.noticeOf(
+					withDetail(
+						errorWireAt("workspace_sessions_left_running"),
+						sessionsLeftRunningDetail(leftRunning),
+					),
 				),
 			);
 		}
@@ -10260,10 +10577,12 @@ export class AppController {
 		}
 		if (reason === undefined) return;
 		console.error(`[devhub] the devhub command on ${runtime.id}: ${reason}`);
-		this.publishError(
-			withDetail(
-				errorWireAt("terminal_launcher_unavailable"),
-				`${runtime.id}: ${reason}`,
+		this.report(
+			this.noticeOf(
+				withDetail(
+					errorWireAt("terminal_launcher_unavailable"),
+					`${runtime.id}: ${reason}`,
+				),
 			),
 		);
 	}
@@ -10547,7 +10866,7 @@ export class AppController {
 			// marked as drawn — the same rule a refused completion follows.
 			const refusal = refusalOf(error, false);
 			if (refusal.kind === "crash") throw error;
-			if (refusal.publish) this.publishError(refusal.publish);
+			if (refusal.publish) this.report(this.noticeOf(refusal.publish));
 			throw refusal.rejection;
 		}
 		const answer = this.awaitOutcome(outcome);
@@ -10575,12 +10894,14 @@ export class AppController {
 	 * page has the request it made. Finder has neither: it hands DevHub a path
 	 * and stops listening. So the failure has nowhere to go but the one place
 	 * DevHub shows failures that belong to the application rather than to a
-	 * workspace or an Agent — the same `publishError` every other rootless
+	 * workspace or an Agent — the same `report` every other rootless
 	 * failure ends at. Without it, "Open With ▸ DevHub" on a file DevHub cannot
 	 * open does nothing at all, and nothing is the one report nobody can act on.
 	 */
 	noteFailure(error: unknown): void {
-		this.publishError(errorWire(error, "DevHub に渡されたものを開く処理"));
+		this.report(
+			this.noticeOf(errorWire(error, "DevHub に渡されたものを開く処理")),
+		);
 	}
 
 	/**
@@ -10614,10 +10935,15 @@ export class AppController {
 	copyText(text: string): void {
 		electron.clipboard.writeText(text);
 		clearTimeout(this.linkCopiedTimer);
-		this.publishCondition(LINK_COPIED_CONDITION, undefined);
-		this.publishCondition(LINK_COPIED_CONDITION, `コピーしました: ${text}`);
+		// Copied again: a new toast, not the old one's words changed.
+		this.resolve(LINK_COPIED_CONDITION);
+		this.report({
+			key: LINK_COPIED_CONDITION,
+			summary: `コピーしました: ${text}`,
+			level: "info",
+		});
 		this.linkCopiedTimer = setTimeout(() => {
-			this.publishCondition(LINK_COPIED_CONDITION, undefined);
+			this.resolve(LINK_COPIED_CONDITION);
 		}, LINK_COPIED_MS);
 	}
 
@@ -10657,7 +10983,6 @@ export class AppController {
 	 * one notice, `link_unavailable`, saying why.
 	 */
 	async openDevhubUrl(url: string): Promise<void> {
-		this.personStartedAction();
 		this.bringToFront();
 		const parsed = parseExternalDevhubUrl(url);
 		if (!parsed.ok)
@@ -10868,11 +11193,6 @@ export class AppController {
 		path: string,
 		selection: FileSelection | undefined,
 	): Promise<void> {
-		// A click on a link is the person starting an action: it retires the
-		// failure on screen, and the memory of one they dismissed, so one
-		// failed open cannot hold the notice up — or keep the next failure
-		// quiet — after the opens that follow it.
-		this.personStartedAction();
 		const machine = this.agentMachine(agentId);
 		const workspace = this.coordinator.model.workspaceForAgent(agentId);
 		if (!workspace) throw new Error(`no Agent ${agentId} is open`);
@@ -11092,7 +11412,7 @@ export class AppController {
 	 * `editor.open` for an extension: the file, checked like a link's,
 	 * handed to the Workspace's Editor at `at`; the エディタ page is shown
 	 * (`showWorkspacePage`) only when `reveal`. The person did not ask, so it is no navigation
-	 * move (no `personStartedAction`).
+	 * move.
 	 */
 	private async openForExtension(
 		workspaceId: WorkspaceId,
@@ -11484,6 +11804,177 @@ export class AppController {
 
 	/** The board, the escalations and the events, once user data is known. */
 	private orchestrator: OrchestratorService | undefined;
+
+	/** The Workspaces' group chats (`main/group/groupService.ts`). */
+	private groups: GroupService | undefined;
+
+	/** The group chats, kept beside `state.json`, fed the agents as they stand. */
+	private startGroups(): void {
+		this.groups = new GroupService(
+			{
+				agents: () =>
+					this.roster().map((agent) => ({
+						id: agent.id,
+						name: agent.displayName,
+						workspaceId: agent.workspaceId,
+						status: agent.status,
+						presentation: turnReadable(agent) ? "gui" : "tui",
+						orchestrators:
+							agent.managed ||
+							this.coordinator.model.orchestratorAgentId === agent.id ||
+							this.isOrchestratorFork(agent.id),
+						kind: agent.kind,
+						...(agent.written === undefined ? {} : { written: agent.written }),
+						...(agent.queued > 0 || agent.inFlight === true
+							? { sending: true }
+							: {}),
+						...(agent.silentSince === undefined
+							? {}
+							: { silentSince: agent.silentSince }),
+						...(agent.contextKey === undefined
+							? {}
+							: { contextKey: agent.contextKey }),
+					})),
+				workspaceName: (workspaceId) =>
+					this.roster().find((one) => one.workspaceId === workspaceId)
+						?.workspaceLabel ??
+					(() => {
+						const workspace = this.coordinator.model.workspace(
+							parseWorkspaceId(workspaceId),
+						);
+						return workspace === undefined
+							? undefined
+							: posix.basename(String(workspace.root)) || workspaceId;
+					})(),
+				transcript: async (agentId) => {
+					const wiring = this.agentWiring;
+					if (wiring === undefined)
+						throw new Error("DevHub's agents are not running");
+					return (
+						await (
+							await wiring.conversations.of(parseAgentId(agentId))
+						).snapshot()
+					).transcript;
+				},
+				queue: (agentId, text, delivered) => {
+					const id = agents()?.queueInjection(
+						parseAgentId(agentId),
+						text,
+						"group",
+						false,
+						false,
+						undefined,
+						undefined,
+						delivered,
+					);
+					if (id === undefined)
+						throw new Error("DevHub's agents are not running yet");
+					return id;
+				},
+				withdraw: (agentId, injectionId) => {
+					agents()?.cancelInjection(parseAgentId(agentId), injectionId);
+				},
+				failed: (summary, detail) => {
+					console.error(`[devhub] group chat: ${summary}: ${detail}`);
+					// An event: each failure is its own, and the log keeps it.
+					this.report({ summary, detail });
+				},
+				changed: (workspaceId) => {
+					this.publishGroup(workspaceId);
+				},
+				budget: () => this.config.agents.group_budget,
+				every: (ms, run) => {
+					const timer = setInterval(run, ms);
+					return { cancel: () => clearInterval(timer) };
+				},
+			},
+			groupsOnDisk(
+				dirname(this.stateStore.path),
+				() =>
+					new Set(
+						this.coordinator.model.workspaces.map((one) => String(one.id)),
+					),
+			),
+		);
+	}
+
+	/** Tell a right area's page its Workspace's group chat, if it has a page. */
+	private publishGroup(workspaceId: string): void {
+		const groups = this.groups;
+		if (groups === undefined) return;
+		const contents = shellWindowIfCreated()?.sideContents(workspaceId);
+		if (contents === undefined || contents.isDestroyed()) return;
+		contents.send(CHANNELS.groupChanged, groups.wire(workspaceId));
+	}
+
+	/**
+	 * The groups read the agents once per turn of the event loop, however
+	 * many projections it sent; the グループ tab on screen is read.
+	 */
+	private syncGroupsSoon(): void {
+		if (this.groupsSyncDue) return;
+		this.groupsSyncDue = true;
+		setImmediate(() => {
+			this.groupsSyncDue = false;
+			const groups = this.groups;
+			if (groups === undefined) return;
+			groups.observe();
+			const side = this.coordinator.model.visibleSide();
+			if (side?.tab === "group") groups.read(side.workspaceId);
+			for (const workspaceId of groups.workspaces())
+				this.publishGroup(workspaceId);
+		});
+	}
+
+	private groupsSyncDue = false;
+
+	/** What the person did on a グループ tab. */
+	private async groupAct(
+		workspaceId: string,
+		action: GroupAction,
+	): Promise<void> {
+		const groups = this.groups;
+		if (groups === undefined)
+			throw new Error("the group chats are not loaded yet");
+		switch (action.kind) {
+			case "send":
+				groups.send(workspaceId, action.text);
+				return;
+			case "join":
+				groups.join(workspaceId, action.agentId);
+				return;
+			case "leave":
+				groups.leave(workspaceId, action.agentId);
+				return;
+			case "rename":
+				groups.rename(workspaceId, action.agentId, action.handle);
+				return;
+			case "skip":
+				groups.skip(workspaceId);
+				return;
+			case "continue":
+				groups.continueHeld(workspaceId, action.by);
+				return;
+			case "stop":
+				groups.stopHeld(workspaceId);
+				return;
+			case "budget":
+				groups.setBudget(workspaceId, action.budget);
+				return;
+			case "read":
+				groups.read(workspaceId);
+				return;
+			case "open-agent":
+				await this.dispatchAwaiting(
+					intentFromWire({
+						type: "select_context",
+						context: { kind: "agent", agentId: action.agentId },
+						reason: "explicit",
+					}),
+				);
+				return;
+		}
+	}
 	/** The board last published: what the done Workspaces are read off. */
 	private lastBoard:
 		| import("../../ipc/contract.js").OrchestratorBoardWire
@@ -11530,11 +12021,7 @@ export class AppController {
 				: { problem: closed.questions.map((one) => one.why).join("; ") };
 		},
 		release: (workspace) => {
-			void this.dispatchAwaiting({
-				type: "set_workspace_managed",
-				workspaceId: this.workspaceIdOf(workspace.id),
-				managed: false,
-			}).catch(() => undefined);
+			this.releaseWorkspace(this.workspaceIdOf(workspace.id));
 		},
 		reasons: (reasons) => this.orchestrator?.setTidy(reasons),
 		note: (line, event) =>
@@ -11981,11 +12468,11 @@ export class AppController {
 				}
 				void stopAsTheRowDoes(agent, (intent) => this.dispatchAwaiting(intent))
 					.then(forget)
-					.catch((error: unknown) => {
-						console.warn(
-							`[devhub] orchestrator fork ${forkId} could not be closed: ${failureText(error)}`,
-						);
-					});
+					.catch(
+						this.sayFailure(
+							`オーケストレーターのフォーク ${agent.displayName} を閉じる処理`,
+						),
+					);
 			},
 		};
 	}
@@ -12229,7 +12716,6 @@ export class AppController {
 		path: unknown,
 		range: unknown,
 	): Promise<void> {
-		this.personStartedAction();
 		if (typeof path !== "string" || !path.startsWith("/"))
 			throw new Error(`${JSON.stringify(path)} is not a file to open`);
 		const workspace = this.coordinator.model.workspaces.find(
@@ -12321,7 +12807,6 @@ export class AppController {
 		path: unknown,
 		range: unknown,
 	): Promise<void> {
-		this.personStartedAction();
 		if (typeof path !== "string" || !path.startsWith("/"))
 			throw new Error(`${JSON.stringify(path)} is not a file to open`);
 		const machine = runtimeMachine("local");
@@ -12449,14 +12934,51 @@ export class AppController {
 		);
 		if (refused !== undefined) {
 			console.error(`[devhub] ${refused}`);
-			this.publishError(
-				errorWire(new Error(refused), "Orchestrator のタスクの読み込み"),
+			this.report(
+				this.noticeOf(
+					errorWire(new Error(refused), "Orchestrator のタスクの読み込み"),
+				),
 			);
 		}
 		// A line each: what a conversion changed, and every thing it dropped.
 		for (const line of migrated ?? []) console.warn(`[devhub] tasks: ${line}`);
 		this.orchestrator = new OrchestratorService({
 			store,
+			// DevHub's own failures: level-triggered on the アプリ内通知, with
+			// 再試行 where it can be tried again.
+			report: (key, failure) => {
+				const retry = failure.retry;
+				this.report({
+					key,
+					summary: failure.summary,
+					...(failure.detail === undefined ? {} : { detail: failure.detail }),
+					...(retry === undefined
+						? {}
+						: { actions: [{ label: "再試行", run: retry }] }),
+				});
+			},
+			resolve: (key) => {
+				this.resolve(key);
+			},
+			// A bug report: on the desktop at once, as an escalation shown is;
+			// its click opens its task.
+			bugRaised: (report) => {
+				if (!this.notifierSettings().enabled) return;
+				this.showNotification(
+					{
+						title: `DevHub の不具合報告 bug ${String(report.id)}${report.blocking ? " (タスクを止めている)" : ""}`,
+						body: report.title,
+						sound: this.notifierSettings().sound,
+					},
+					() => {
+						this.openDevhubUrl(
+							formatDevhubLink({ kind: "task", id: report.taskId }),
+						).catch((error: unknown) => {
+							this.noteFailure(error);
+						});
+					},
+				);
+			},
 			decisions: DecisionLog.at(join(userDataPath, "devhub"), (line) => {
 				console.log(line);
 			}),
@@ -12480,10 +13002,14 @@ export class AppController {
 			// ends or the person chooses.
 			modeChanged: (change, auto) => {
 				const notice = savingNotice(change);
-				this.publishCondition(
-					ORCHESTRATOR_SAVING_CONDITION,
-					auto === undefined ? undefined : notice,
-				);
+				if (auto === undefined || notice === undefined)
+					this.resolve(ORCHESTRATOR_SAVING_CONDITION);
+				else
+					this.report({
+						key: ORCHESTRATOR_SAVING_CONDITION,
+						summary: notice,
+						level: "info",
+					});
 			},
 			forks: this.orchestratorForkPorts(),
 			finishTaskWork: (task) =>
@@ -12500,11 +13026,11 @@ export class AppController {
 				void this.agentWiring.conversations
 					.of(agent.id)
 					.then((conversation) => conversation.cancelLimitResume())
-					.catch((error: unknown) => {
-						console.warn(
-							`[devhub] ${agentId}: its resume after the usage limit could not be called off: ${failureText(error)}`,
-						);
-					});
+					.catch(
+						this.sayFailure(
+							`${agent.displayName} の使用上限後の再開を取り消す処理`,
+						),
+					);
 			},
 			closeAgent: async (agentId) => {
 				await stopAsTheRowDoes(this.cliAgent(agentId), (intent) =>
@@ -12661,11 +13187,11 @@ export class AppController {
 								`[devhub] agent=${agentId}: background task ${task.id} cannot be stopped: ${task.stoppable.reason}`,
 							);
 					await conversation.command({ kind: "interrupt" });
-				})().catch((error: unknown) => {
-					console.warn(
-						`[devhub] agent=${agentId}: its background work could not be stopped: ${failureText(error)}`,
-					);
-				});
+				})().catch(
+					this.sayFailure(
+						`${this.agentCalled(agentId)} のバックグラウンド作業を止める処理`,
+					),
+				);
 			},
 			// A member found waiting: its turn interrupted (its running call
 			// with it), then its background tasks stopped.
@@ -12719,11 +13245,6 @@ export class AppController {
 			},
 			changeWorkflowPlacement: (url, project, change) =>
 				this.githubItems.changeWorkflowPlacement(url, project, change),
-			// A guarded move seen, once per move: the person's error notice,
-			// kept in the notification history (the toasts' history).
-			guardNotice: (_task, detail) => {
-				this.publishError(withDetail(errorWireAt("workflow_guarded"), detail));
-			},
 			relatedEscalations: async (answer, candidates) => {
 				const reply = await this.quickText(relatedPrompt(answer, candidates));
 				return reply === undefined ? undefined : relatedIds(reply, candidates);
@@ -12979,11 +13500,11 @@ export class AppController {
 				type: "set_agent_managed",
 				agentId: parseAgentId(agent.id),
 				managed: false,
-			}).catch((error: unknown) => {
-				console.warn(
-					`[devhub] ${agent.name} (${agent.id}) could not be taken out of the orchestrator's management: ${failureText(error)}`,
-				);
-			});
+			}).catch(
+				this.sayFailure(
+					`ターミナルの ${agent.name} をオーケストレーターの管理から外す処理`,
+				),
+			);
 		}
 	}
 
@@ -13678,6 +14199,20 @@ export class AppController {
 		const orchestrator = () => this.requireOrchestrator();
 		return {
 			workspaces: () => this.tellWorkspaces(),
+			group: {
+				ask: (callerId, handles) => {
+					if (this.groups === undefined)
+						throw new Error("the group chats are not loaded yet");
+					return this.groups.ask(callerId, handles);
+				},
+				sendRefusal: (callerId, targetId) =>
+					this.groups?.sendRefusal(callerId, targetId),
+				show: (workspaceId) => {
+					if (this.groups === undefined)
+						throw new Error("the group chats are not loaded yet");
+					return this.groups.wire(workspaceId);
+				},
+			},
 			// The person answers in the window (`CHANNELS.answerEscalation`);
 			// a command answers only for them, as DevHub's handler, within
 			// `leaderTurnAnswerRefusal` (`orchestrator.answerFor`).
@@ -13822,6 +14357,9 @@ export class AppController {
 						),
 					);
 				},
+				raiseBugReport: (request) => orchestrator().raiseBugReport(request),
+				separateBugReport: (id, moved) =>
+					orchestrator().separateBugReport(id, moved),
 				reraiseEscalation: (id, changes, raisedBy) => {
 					const o = orchestrator();
 					const old = o.escalation(id);
@@ -14950,6 +15488,7 @@ export class AppController {
 	private watchConfig(): void {
 		const unsubscribe = this.settings.subscribe({
 			accepted: (config, from) => {
+				this.resolve(SETTINGS_REFUSED);
 				this.settingsAccepted(config);
 				this.voiceSetup?.settingsChanged();
 				// An extension enabled, disabled, granted or set: the broker hears it.
@@ -14958,7 +15497,7 @@ export class AppController {
 				if (from === "file") publishSettingsSnapshot();
 			},
 			refused: (notice) => {
-				this.publishError(notice);
+				this.report(this.noticeOf(notice, { key: SETTINGS_REFUSED }));
 				publishSettingsSnapshot();
 			},
 		});
@@ -15044,6 +15583,30 @@ export class AppController {
 	 * orchestrator's own word and tells it nothing. Never the orchestrator
 	 * itself; a press that changes nothing tells nothing.
 	 */
+	/**
+	 * An Agent row menu's (or chord's) Manage with Orchestrator: the person's
+	 * act, so the orchestrator is told. A refusal (the orchestrator's own
+	 * Agent, a terminal) is said on the toast: nothing else on screen moves.
+	 */
+	manageAgent(agentId: string): void {
+		void this.handAgentOver(parseAgentId(agentId)).catch(
+			this.sayFailure(
+				`${this.agentCalled(agentId)} をオーケストレーターの管理下に置く処理`,
+			),
+		);
+	}
+
+	/** The orchestrator lets go of a Workspace; a refusal is said, not dropped. */
+	releaseWorkspace(workspaceId: WorkspaceId): void {
+		void this.dispatchAwaiting({
+			type: "set_workspace_managed",
+			workspaceId,
+			managed: false,
+		}).catch(
+			this.sayFailure("ワークスペースをオーケストレーターの管理から外す処理"),
+		);
+	}
+
 	private async handAgentOver(agentId: AgentId): Promise<IntentOutcome> {
 		if (agentId === this.orchestrator?.orchestratorAgentId)
 			throw namedFailure(
@@ -15073,11 +15636,11 @@ export class AppController {
 			)?.branch;
 			void this.orchestrator
 				?.handedOver(agentId, branch ?? undefined)
-				.catch((error: unknown) => {
-					console.warn(
-						`[devhub] the orchestrator could not be told about Agent ${agentId}: ${failureText(error)}`,
-					);
-				});
+				.catch(
+					this.sayFailure(
+						`${this.agentCalled(agentId)} を引き受けたことをオーケストレーターに伝える処理`,
+					),
+				);
 		}
 		return settled;
 	}
@@ -15090,17 +15653,11 @@ export class AppController {
 		return undefined;
 	}
 
-	personStartedAction(): void {
-		this.sendToDisplay(CHANNELS.actionStarted, undefined);
-	}
-
 	private async dispatchFromPage(wire: AppIntentWire): Promise<AppOutcomeWire> {
-		if (wire.type === "retry_agent_start" || wire.type === "open_agent_sign_in")
-			return this.answerAgentSignIn(wire.type, wire.agentId as AgentId);
 		// Not awaited: the sheet stands until the person answers it.
 		if (wire.type === "open_notification_history") {
 			void this.openNotificationHistory().catch((error: unknown) => {
-				this.publishError(errorWire(error, "通知履歴の処理"));
+				this.report(this.noticeOf(errorWire(error, "通知履歴の処理")));
 			});
 			return { kind: "noop", snapshot: this.snapshot() };
 		}
@@ -15150,20 +15707,13 @@ export class AppController {
 	}
 
 	/**
-	 * The buttons on the pane of an Agent whose machine is held for a
-	 * Tailscale sign-in, or whose start failed there (`AgentFailure`): main's
-	 * to answer, because the link a sign-in opens is read from the machine
-	 * that holds it, never taken from the page, and a start is main's own.
-	 *
-	 * Retry is the person's: it signs in again where the last sign-in did not
-	 * finish, starts again an Agent whose start failed, and asks the machine
-	 * again — and the round it ends with puts on the pane what stands now, the
-	 * same sign-in with its current link while it still waits.
+	 * Retry on the toast of an Agent whose machine is held for a Tailscale
+	 * sign-in that failed, or whose start failed there
+	 * (`agentFailureNotices.ts`): it signs in again where the last sign-in
+	 * did not finish, starts again an Agent whose start failed, and asks the
+	 * machine again — and the round it ends with says what stands now.
 	 */
-	private async answerAgentSignIn(
-		action: "retry_agent_start" | "open_agent_sign_in",
-		agentId: AgentId,
-	): Promise<AppOutcomeWire> {
+	private async startAgentAgain(agentId: AgentId): Promise<void> {
 		const workspace = this.coordinator.model.workspaceForAgent(agentId);
 		if (workspace === undefined)
 			throw namedFailure(new Error(`There is no Agent ${agentId} open.`));
@@ -15173,36 +15723,22 @@ export class AppController {
 				new Error(`${agentId}'s Workspace is on no machine DevHub knows.`),
 			);
 		const runtime = runtimeById(machine);
-		const held = runtime instanceof SshRuntime ? runtime : undefined;
-		if (action === "open_agent_sign_in") {
-			const url = held === undefined ? undefined : signInPageToOpen(held);
-			if (url === undefined) {
-				console.warn(
-					`[devhub] the Tailscale sign-in page of ${machine} was asked for from ${agentId}'s pane, and there is none waiting`,
+		if (
+			runtime instanceof SshRuntime &&
+			runtime.tailscaleSignIn()?.kind === "failed"
+		) {
+			// Not awaited: it waits on the person signing in, which the
+			// machine's notice says meanwhile.
+			runtime.retryTailscaleSignIn().catch((failure: unknown) => {
+				this.machineConditions.pressFailed(
+					machine,
+					`DevHub is not getting an answer from ${machine}. ` +
+						namedFailure(failure, "再試行").wire.summary,
 				);
-			} else {
-				await this.openLink(url, undefined, { workspaceId: workspace.id });
-			}
-		} else {
-			if (held?.tailscaleSignIn()?.kind === "failed") {
-				// Not awaited: it waits on the person signing in, which the
-				// pane says meanwhile.
-				held.retryTailscaleSignIn().catch((failure: unknown) => {
-					this.machineConditions.pressFailed(
-						machine,
-						`DevHub is not getting an answer from ${machine}. ` +
-							namedFailure(failure, "再試行").wire.summary,
-					);
-				});
-			}
-			this.agentWiring?.retryStart(agentId);
+			});
 		}
-		// `outcomeOf`, as every outcome a page is handed: a bare model outcome
-		// would take each Agent's billing and account off the page until the
-		// next push.
-		return this.outcomeOf(
-			await this.dispatchAwaiting({ type: "reconcile_agent", agentId }),
-		);
+		this.agentWiring?.retryStart(agentId);
+		await this.dispatchAwaiting({ type: "reconcile_agent", agentId });
 	}
 
 	private async pickFolder(): Promise<string | undefined> {
@@ -15584,6 +16120,19 @@ export class AppController {
 			);
 		}
 
+		// A right area's グループ tab: its Workspace's group chat.
+		handle(CHANNELS.getGroup, (event) => {
+			const workspaceId = shellWindowIfCreated()?.sideOf(event.sender);
+			if (workspaceId === undefined || this.groups === undefined)
+				throw new Error("this page is not a right area's");
+			return this.groups.wire(workspaceId);
+		});
+		handle(CHANNELS.groupAct, (event, action: GroupAction) => {
+			const workspaceId = shellWindowIfCreated()?.sideOf(event.sender);
+			if (workspaceId === undefined)
+				throw new Error("this page is not a right area's");
+			return this.groupAct(workspaceId, action);
+		});
 		// An extension page in a right area asks the quick pick (a row's menu, `g?`).
 		handle(CHANNELS.askSidePage, (event, request: unknown) => {
 			if (shellWindowIfCreated()?.sideOf(event.sender) === undefined)
@@ -15609,7 +16158,6 @@ export class AppController {
 			// nothing under it moves (`closeLightboxInstead`).
 			if (intent.type === "navigate_history" && this.closeLightboxInstead())
 				return { kind: "noop", snapshot: this.snapshot() };
-			this.personStartedAction();
 			// An answer to a question — Go to's row, above all — is a move the
 			// person made from the keyboard, and it lands where a chord's does:
 			// in what it chose, not back in the Sidebar the question was asked
@@ -16010,6 +16558,24 @@ export class AppController {
 			CHANNELS.getOrchestratorBoard,
 			() => this.orchestrator?.wire() ?? EMPTY_BOARD,
 		);
+		// The person's handling of a bug report: the window's alone.
+		handle(CHANNELS.handleBugReport, (_event, id: unknown, how: unknown) => {
+			try {
+				if (
+					typeof id !== "number" ||
+					(how !== "retry" &&
+						how !== "close" &&
+						how !== "mute" &&
+						how !== "separate")
+				)
+					throw new Error(
+						"a bug report's handling names the report and how (retry, close, mute, separate)",
+					);
+				this.requireOrchestrator().handleBugReport(id, how);
+			} catch (error: unknown) {
+				throw namedFailure(error);
+			}
+		});
 		// The person's answer to an escalation: the window's. `--tell` reaches
 		// only `OrchestratorService.answerFor`, DevHub answering for them.
 		handle(
@@ -16359,11 +16925,6 @@ export class AppController {
 		handle(CHANNELS.openSettings, () => {
 			openSettingsWindow();
 		});
-		// A fixed URL, never one the page names: the Microphone pane of
-		// Privacy & Security, where a refused dictation is undone.
-		handle(CHANNELS.openMicrophoneSettings, () =>
-			electron.shell.openExternal(MICROPHONE_SETTINGS_URL),
-		);
 		handle(CHANNELS.openLink, async (event, url: unknown, target: unknown) => {
 			// A `devhub:` link is a place inside DevHub, never the system's to
 			// open (`model/devhubLink.ts`); the page navigates it itself.
@@ -16381,6 +16942,35 @@ export class AppController {
 				throw namedFailure(error);
 			}
 		});
+		// A link menu's 内蔵ブラウザで開く / システムブラウザで開く on an HTML
+		// file (`model/fileOpeners.ts`). Reads nothing of its event: the
+		// phone reaches it too (`webCalls.ts`).
+		handle(
+			CHANNELS.openFileInBrowser,
+			async (_event, path: unknown, where: unknown, target: unknown) => {
+				if (typeof path !== "string" || !isBrowserOpener(where))
+					throw namedFailure(
+						new Error(
+							`${JSON.stringify([path, where])} is not a file and a browser to open it in`,
+						),
+					);
+				// None (`null` from the phone, which sends JSON): the
+				// Orchestrator's files, on this Mac.
+				if (target !== undefined && target !== null && !isLinkTarget(target))
+					throw namedFailure(
+						new Error(`${JSON.stringify(target)} is not a link's Workspace`),
+					);
+				try {
+					await this.openFileInBrowser(
+						path,
+						where,
+						isLinkTarget(target) ? target : {},
+					);
+				} catch (error: unknown) {
+					throw namedFailure(error);
+				}
+			},
+		);
 		// A `devhub:file` link, clicked: the file opened in the workspace that
 		// holds it, as an explicit move (`openLinkedFile`).
 		handle(
@@ -16511,11 +17101,23 @@ export class AppController {
 		// one lifetime rule, whichever page the failure began on. One way, and
 		// received-is-never-raised on the page side, is what keeps this from
 		// being a loop — see `raiseFailure` in `ipc/contract.ts`.
-		receive(CHANNELS.raiseFailure, (event, error: AppErrorWire) => {
-			// The sender is passed on so that a failure raised in the Settings
-			// window is drawn there. Every page in the shell window is answered
-			// the same way whatever it was; see `publishAudience.ts`.
-			this.publishError(error, event.sender);
+		receive(CHANNELS.raiseFailure, (_event, error: AppErrorWire) => {
+			this.report(this.noticeOf(error));
+		});
+		// A page main could not answer with its own model: DevHub did not
+		// start (or no longer can), and says so and exits rather than drawing
+		// a window of retries (`ProjectionBridge`, `diagnostics/mainErrors.ts`).
+		receive(CHANNELS.failedToStart, (_event, error: AppErrorWire) => {
+			exitWithError(
+				STARTUP_FAILED_TITLE,
+				[
+					error.summary,
+					error.detail ?? "",
+					`${error.module} · ${error.code} · ${error.runtimeVersion}`,
+				]
+					.filter((line) => line !== "")
+					.join("\n\n"),
+			);
 		});
 		// The `toasts` view is exactly as big as the notices it is drawing,
 		// because a native view takes every click inside its bounds whether or
@@ -16602,48 +17204,30 @@ export class AppController {
 		receive(CHANNELS.tooltipPointer, (_event, inside: boolean) => {
 			shellWindow().tooltip.pointerIs(inside);
 		});
-		// "Try Again" on a notice. The button is on the toasts page and what it
-		// restarts is the App Shell page's projection, so main is what joins
-		// them — the same shape as every other command a page carries out.
-		// A notice a request failed into (an open) asks that request again;
-		// any other is the projection's to start over.
-		receive(CHANNELS.retryApp, (_event, identity: unknown, token: unknown) => {
-			this.tryAgainPressed(identity, token);
-		});
-		receive(
-			CHANNELS.conditionAction,
-			(
-				_event,
-				pressed: { readonly source: string; readonly action: string },
-			) => {
-				this.conditionPressed(pressed.source, pressed.action);
-			},
-		);
-		// The page that draws notices is listening: the first moment there is
-		// anywhere to say what went wrong before it existed. See
-		// `noteStartupFailure`.
-		receive(CHANNELS.noticesListening, () => {
-			this.noticesListened = true;
-			this.publishNoticeSettings();
-			this.conditions.replay();
-			const pending = this.startupFailures;
-			this.startupFailures = [];
-			for (const failure of pending) this.publishError(failure);
-		});
-		// The other half of the journal: main sees every raise and none of the
-		// ways a notice leaves the screen, two of which are gestures in the
-		// page. See `diagnostics/notices.ts`.
-		// The `toasts` page's list of what it said: the notification history
-		// and the bell's count. Only that page keeps one.
-		receive(CHANNELS.reportNoticeHistory, (event, value: unknown) => {
+		// The toasts page's gestures, by the id of the entry they are on
+		// (`noticeBoard.ts`): a button pressed — on a toast, or in the
+		// notification history — the toast put away or its time up, the
+		// toast reached by the pointer or the keyboard.
+		receive(CHANNELS.noticeAct, (event, id: unknown, index: unknown) => {
 			if (event.sender !== shellWindow().toasts.contents()) return;
-			const before = unreadCount(this.noticeHistory ?? []);
-			this.noticeHistory = decodeNoticeHistory(value);
-			if (unreadCount(this.noticeHistory) !== before) this.publishSnapshot();
+			if (typeof id !== "number" || typeof index !== "number") return;
+			this.board.act(id, index);
 		});
-		handle(CHANNELS.noticeRetired, (_event, retired: NoticeRetiredWire) => {
-			this.notices.retiredByPage(retired.identity, retired.reason);
-			this.tailscaleSignIns.retired(retired.identity, retired.reason);
+		receive(CHANNELS.noticeHide, (event, id: unknown, reason: unknown) => {
+			if (event.sender !== shellWindow().toasts.contents()) return;
+			if (typeof id !== "number") return;
+			this.board.hide(id, reason === "timeout" ? "timeout" : "person");
+		});
+		receive(CHANNELS.noticeSeen, (event, id: unknown) => {
+			if (event.sender !== shellWindow().toasts.contents()) return;
+			if (typeof id === "number") this.board.seen(id);
+		});
+		// The page that draws notices is listening, for the first time or
+		// after a reload: what is on screen, and how long a toast stays up.
+		// A notice raised before there was a page is drawn now.
+		receive(CHANNELS.noticesListening, () => {
+			this.publishNoticeSettings();
+			this.sendToDisplay(CHANNELS.notices, this.board.toasts());
 		});
 		handle(
 			CHANNELS.closeModal,
@@ -16796,23 +17380,6 @@ export async function createAppController(
 	const stateStore = new JsonStateStore(
 		join(userDataPath, "devhub", "state.json"),
 	);
-	const load = await stateStore.loadState();
-	const state = load.state;
-	const previousExit =
-		state.shutdown.launch_generation === 0
-			? ("unknown" as const)
-			: state.shutdown.clean
-				? ("clean" as const)
-				: ("unclean" as const);
-	// Before anything else is written, and written so that neither the file
-	// nor its `.bak` keeps a key an Agent's snapshot gave once it is in the
-	// secret store (`startState`): the store the controller uses too.
-	const snapshotKeys = await startState(
-		stateStore,
-		state,
-		platformSecretStore(dirname(stateStore.path)),
-	);
-
 	const profiles = config.agentProfiles.map((profile) =>
 		toDomainProfile(profile, config.agents),
 	);
@@ -16820,24 +17387,49 @@ export async function createAppController(
 	// a file from yesterday names yesterday's folder as an ordinary Workspace,
 	// and today's becomes Scratch.
 	const today = await scratchDay(config.scratch.daily, new Date(), homedir());
-	let model: AppModel;
-	let projectionFailure: string | undefined;
+	let load: StateLoad;
+	let previousExit: "clean" | "unclean" | "unknown";
+	let started: {
+		readonly report: SnapshotKeyReport;
+		readonly projected: AppModel;
+	};
 	try {
-		model = hydrateModel(state, profiles, today.workspace);
+		load = await stateStore.loadState();
+		const state = load.state;
+		previousExit =
+			state.shutdown.launch_generation === 0
+				? "unknown"
+				: state.shutdown.clean
+					? "clean"
+					: "unclean";
+		// Before anything else is written, and written so that neither the file
+		// nor its `.bak` keeps a key an Agent's snapshot gave once it is in the
+		// secret store (`startState`): the store the controller uses too. The
+		// model is the file accepted, and it is accepted before that first
+		// write, so a file DevHub refuses is never written over.
+		started = await startState(
+			stateStore,
+			state,
+			platformSecretStore(dirname(stateStore.path)),
+			(moved) => hydrateModel(moved, profiles, today.workspace),
+		);
 	} catch (error) {
-		// Two different things used to arrive here and both started the app
-		// empty in silence, which is every workspace gone and a working-looking
-		// app that says nothing. They are told apart by what threw.
-		//
-		// A `StateError` is the document describing something the domain refuses
-		// — the file names the field and the value, the file is kept rather than
-		// overwritten, and the person is told on the first render. Anything else
-		// is a bug in the projection itself, and a bug is a crash with the cause
-		// attached: starting empty would move it somewhere it cannot be found.
+		// A state file DevHub will not use — newer than this build, not a
+		// private file, one that parses and names something the domain
+		// refuses, one it cannot write — is the end of this start, with the
+		// file and the reason, and the file as it was. Starting on an empty
+		// model instead is every Workspace gone at the first saves. Anything
+		// else is a bug in the projection, and goes up as one.
 		if (!(error instanceof StateError)) throw error;
-		projectionFailure = error.describe(stateStore.path);
-		model = new AppModel(today.workspace);
+		throw new StartupRefusal(
+			STATE_REFUSED_TITLE,
+			`${error.describe(stateStore.path)}\n\nDevHub はこのファイルに手を加えずに終了します。ファイルを直すか別の場所へ移してから、もう一度起動してください。`,
+			{ cause: error },
+		);
 	}
+	const state = load.state;
+	const model = started.projected;
+	const snapshotKeys = started.report;
 	if (today.failure !== undefined) {
 		model.markWorkspaceUnavailable(
 			model.scratchWorkspaceId,
@@ -16857,20 +17449,27 @@ export async function createAppController(
 	// The one notice about a settings file this run could not use. Nothing
 	// else says it: everything runs on the defaults in the meantime.
 	if (settings.launchRefusal !== undefined) {
-		current.noteStartupFailure(settings.launchRefusal);
+		current.report(
+			current.noticeOf(settings.launchRefusal, { key: SETTINGS_REFUSED }),
+		);
 	}
-	// A file DevHub refused is a session that vanished, and there is exactly one
-	// place to say so before there is a page to say it to. Both halves report
-	// the same way: the file would not load, or it loaded and would not project.
-	const stateFailure = load.metadata.corruptionDetail ?? projectionFailure;
-	if (stateFailure !== undefined) {
-		current.noteStartupFailure(
-			withDetail(errorWireAt("persistence_degraded"), stateFailure),
+	// A file that would not parse was set aside (`JsonStateStore`), and there
+	// is exactly one place to say so before there is a page to say it to.
+	if (load.metadata.corruptionDetail !== undefined) {
+		current.report(
+			current.noticeOf(
+				withDetail(
+					errorWireAt("persistence_degraded"),
+					load.metadata.corruptionDetail,
+				),
+			),
 		);
 	}
 	if (today.failure !== undefined) {
-		current.noteStartupFailure(
-			withDetail(errorWireAt("workspace_unavailable"), today.failure),
+		current.report(
+			current.noticeOf(
+				withDetail(errorWireAt("workspace_unavailable"), today.failure),
+			),
 		);
 	}
 	// What moving the file forward changed without the person, and the keys

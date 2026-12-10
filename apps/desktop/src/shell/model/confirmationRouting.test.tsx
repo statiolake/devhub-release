@@ -242,7 +242,7 @@ describe("a dispatch refused with a failure main already drew", () => {
               module: "workspace",
               runtimeVersion: "0.0.0",
               timestampMs: 1,
-              actions: ["retry"],
+              actions: [],
               reported: true,
             }),
           ),
@@ -280,7 +280,7 @@ describe("an unawaited request refused with a failure main already drew", () => 
         module: "workspace",
         runtimeVersion: "0.0.0",
         timestampMs: 1,
-        actions: ["retry"],
+        actions: [],
         ...(reported ? { reported: true } : {}),
       }),
     );

@@ -184,7 +184,8 @@ const PURPOSE_LABELS: Readonly<Record<Purpose, string>> = {
 };
 
 const PURPOSE_HELP: Readonly<Record<Purpose, string>> = {
-  quick_text: "ツールを使わない短いテキスト処理。空: 省略する。",
+  quick_text:
+    "DevHub の短いテキスト処理 (問いごとに新しい GUI セッション。bare のプロファイル向け)。空: 省略する。",
   gate_checker:
     "ゲートの条件の確認だけをする。空: chore → solver → Orchestrator 自身。",
   chore: "単純で機械的な作業。空: solver。",
@@ -453,6 +454,24 @@ export function GeneralSection({
               update({
                 ...config,
                 agents: { ...config.agents, sleepIdleAfterSeconds },
+              });
+            }}
+          />
+        </Row>
+        <Row
+          label="グループの議論の枠"
+          help="1 ラウンドでメンバー同士の指名が始められるターン数の初期値。グループの入力欄の横で変えられる。"
+        >
+          <NumberField
+            label="グループの議論の枠"
+            value={config.agents.groupBudget}
+            min={0}
+            max={Number.MAX_SAFE_INTEGER}
+            unit="ターン"
+            onCommit={(groupBudget) => {
+              update({
+                ...config,
+                agents: { ...config.agents, groupBudget },
               });
             }}
           />
@@ -1625,6 +1644,7 @@ export function AgentsSection({
               hidden: false,
               description: "",
               advisor: "",
+              bare: false,
             },
           ],
         });
@@ -1757,6 +1777,16 @@ export function AgentsSection({
                 }}
               />
             </Row>
+            {profile.kind === "claude" || profile.kind === "codex" ? (
+              <SwitchRow
+                label="素の起動 (bare)"
+                help="ツールなし・最小のシステムプロンプトで GUI セッションを起動する。設定・MCP・スキル・フック・DevHub の指示を読まない。文章だけの短い問い (quick_text) 向け。"
+                checked={profile.bare}
+                onChange={(bare) => {
+                  replace({ ...profile, bare });
+                }}
+              />
+            ) : null}
             {profile.kind === "claude" ? (
               <Row
                 label="Advisor"

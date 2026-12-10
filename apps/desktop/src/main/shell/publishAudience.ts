@@ -20,20 +20,18 @@
  * page that draws it and to no other, and the page-side half of the rule is
  * that what arrived is never raised again.
  *
- * # Where a failure is drawn depends on where it can be seen
+ * # Where a failure is drawn
  *
  * There is now a page whose whole job is drawing them: the `toasts` view. It
  * has no snapshot, no model and no other reason to exist, and it is a child of
  * the shell window, so a failure sent there is drawn over whatever is on
  * screen — including a workbench, which the App Shell page could never do.
  *
- * The Settings window is the exception, and it is an exception about *being
- * seen* rather than about being routed. Settings is an independent window with
- * its own page and its own root handler. A failure that began there, drawn on
- * the shell window's toasts, is a report about the thing the person is looking
- * at, put somewhere they are not looking — and possibly on a window that is
- * hidden. So it goes back to the window it came from. Main still journals it
- * either way: `publishError` is one door, and this only decides who is told.
+ * Every failure main says goes there. The Settings, Task Manager and Token
+ * Manager windows are not an exception routed here: a request one of them
+ * made and was refused is that window's to draw, and it draws it itself, in
+ * the window the person is looking at (`SettingsApp`, `TaskManagerApp`,
+ * `TokenManagerApp`). Main does not send anything back to them.
  */
 
 /** As much of a shell window as an audience is decided from. */
@@ -128,39 +126,11 @@ export function projectionAudience<Contents>(
 	].filter((contents): contents is Contents => contents !== undefined);
 }
 
-/**
- * The one page that draws app-scoped failures and conditions.
- *
- * `origin` is the page a failure began on, when one is known. It is consulted
- * for exactly one thing: a failure raised in a window that is not this one is
- * drawn in that window, because that is the window the person is looking at.
- * Anything else — main's own failures, the App Shell page's, the picker's,
- * the toasts page's own — is drawn on the toasts view.
- */
+/** The one page that draws app-scoped failures and conditions. */
 export function displayAudience<Contents>(
 	pages: Pages<Contents>,
-	origin?: Contents,
 ): readonly Contents[] {
-	if (origin !== undefined && !ownedBy(pages, origin)) return [origin];
 	if (pages.window.isDestroyed()) return [];
 	const toasts = pages.toasts.contents();
 	return toasts ? [toasts] : [];
-}
-
-/** Whether these contents are one of the shell window's own pages. */
-function ownedBy<Contents>(
-	pages: Pages<Contents>,
-	contents: Contents,
-): boolean {
-	if (pages.window.isDestroyed()) return false;
-	return (
-		contents === pages.window.webContents ||
-		contents === pages.sidebar.contents() ||
-		contents === pages.agents.contents() ||
-		contents === pages.conversations?.contents() ||
-		contents === pages.picker.contents() ||
-		contents === pages.toasts.contents() ||
-		contents === pages.tooltip.contents() ||
-		panesOf(pages).includes(contents)
-	);
 }

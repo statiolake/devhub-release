@@ -48,8 +48,9 @@ describe("the page's side of the LSP client", () => {
     ]);
   });
 
-  it("gives a server's edit to the applier, saying a refusal with its label; opens a URI as a link, a failure said", async () => {
+  it("gives a server's edit to the applier, a refusal with its label DevHub's notice; opens a URI as a link, a failure a notice", async () => {
     const said: string[] = [];
+    const failed: string[] = [];
     const opened: string[] = [];
     const ports = pageServerPorts({
       get session(): never {
@@ -57,6 +58,7 @@ describe("the page's side of the LSP client", () => {
       },
       apply: () => undefined,
       say: (text) => said.push(text),
+      report: (notice) => failed.push(notice.summary),
       ask: () => Promise.resolve(-1),
       focus: () => undefined,
       applyEdit: (edit) =>
@@ -99,9 +101,32 @@ describe("the page's side of the LSP client", () => {
         actions: ["a"],
       }),
     ).toBeNull();
-    expect(said).toEqual([
+    expect(failed).toEqual([
       "ra (Fix): E: moved",
       "copilot が https://y を開くよう求めました: no Workspace to show it in",
     ]);
+    expect(said).toEqual([]);
+  });
+
+  it("says a server's error and warning as DevHub's notices, and its other messages in the status bar", () => {
+    const said: string[] = [];
+    const failed: string[] = [];
+    const ports = pageServerPorts({
+      get session(): never {
+        throw new Error("not read");
+      },
+      apply: () => undefined,
+      say: (text) => said.push(text),
+      report: (notice) => failed.push(notice.summary),
+      ask: () => Promise.resolve(-1),
+      focus: () => undefined,
+      applyEdit: () => Promise.resolve(undefined),
+      openLink: () => Promise.resolve(),
+    });
+    ports.message({ server: "ra", severity: "error", text: "crashed" });
+    ports.message({ server: "ra", severity: "warning", text: "no Cargo.toml" });
+    ports.message({ server: "ra", severity: "info", text: "indexing" });
+    expect(failed).toEqual(["ra: crashed", "ra: no Cargo.toml"]);
+    expect(said).toEqual(["ra: indexing"]);
   });
 });

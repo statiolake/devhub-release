@@ -59,7 +59,7 @@ describe("/ ? n N", () => {
     const missing = vim("|abc").keys("/x<CR>").is("|abc");
     expect(missing.engine.lastFailed).toBe(true);
     expect(missing.engine.message).toEqual({
-      text: "E486: パターンは見つかりませんでした: x",
+      text: "E486: 見つかりません: x",
       error: true,
     });
   });
@@ -172,7 +172,9 @@ describe("patterns are JavaScript regular expressions", () => {
   it("E383 for an invalid pattern: the cursor stays, nothing is remembered", () => {
     const v = vim("|a(b").keys("/(b<CR>").is("|a(b");
     expect(v.engine.lastFailed).toBe(true);
-    expect(v.engine.message?.text).toMatch(/^E383: 無効な検索文字列です: \(b/u);
+    expect(v.engine.message?.text).toMatch(
+      /^E383: 検索パターンが正しくありません: \(b/u,
+    );
     expect(v.services?.state.get(lastSearch, v.buffer.id)).toBeUndefined();
   });
 

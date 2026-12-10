@@ -114,6 +114,6 @@ describe(":lsp", () => {
       "E: :lsp enable: info、restart、stop、log、format のいずれでもありません",
     );
     v.keys(":lsp info x<CR>");
-    expect(v.engine.message?.text).toBe("E488: 余分な文字が後ろにあります");
+    expect(v.engine.message?.text).toBe("E488: 余分な文字があります");
   });
 });

@@ -21,8 +21,22 @@ arrangement to a list of children — each with a rectangle, a visibility and a
 position in the list. **The list's order is the z-order**, lowest first:
 
     the window's own page → the Sidebar → every editor area (the one on
-    screen last among them) → the Agents → every right area (its page, its terminal, its browser's tab) → the notices
-    → the questions → the tooltip
+    screen last among them) → the Agents → every right area (its page, its terminal, its browser's tab)
+    → the dividers' grab layers → the notices → the questions → the tooltip
+
+**A divider is its line.** Each seam — the editor's against a split's Agent,
+the Agent's against its right area, the Orchestrator's board against its
+conversation — takes one pixel of the layout (`SEAM_LINE`), so the views
+either side are flush against the line whatever they draw (project-items#190;
+it used to take six, and the five-pixel strip of ground beside the line read
+as a gap next to a white web page). The hand takes it through a grab layer
+(`seamGrabs`, `main/shell/seamGrab.ts`): a clear view over the line and three
+pixels past it either side, over the neighbours, under a page lifted for its
+popup. It passes every mouse event to the page that draws the line — the
+window's own page, or the Agents page for the board's — on the line until a
+press and at the pointer while one is held (the layer then covers the window
+until the release), so that page's divider hovers, drags and takes a double
+click as before; let go, the keys go back where the layout says.
 
 The tooltip is on top of everything, the questions included. Not because it
 may stand over a modal — it may not: a question coming up takes the tooltip
@@ -112,12 +126,12 @@ role.)
 | the Conversations     | `conversations.html` | every running GUI Agent's conversation, the same way, in the Agents' rectangle (right of the board for a GUI Orchestrator) | as the Agents (the same preload)                                                                                                                                                                                                                                                               |
 | a terminal            | `pane.html`          | a Workspace's terminal, as its editor area or in the right area (beside an Agent, or as the Workspace's view): a terminal surface | the projection, the appearance, the terminal transport, `openLink`, `writeClipboard` |
 | a right area          | `side.html`          | a Workspace's right area: the tab strip (ターミナル, ブラウザ), its browser's tabs and toolbar, what the browser says, the empty states ([browser.md](browser.md)) | what it draws (`getSide`, `onSide`), `act` (every thing the person does in it), `reportChromeHeight`, `onFocusAddress` |
-| the notices           | `toasts.html`        | what the application has to say, over whatever is on screen                                                                | `nativeError`, `appCondition`, `actionStarted`, `menuCommand`, `noticeSettings`, `noticeHistory`, `reportListening`, `reportNoticeRetired`, `reportNoticeHistory`, `reportToastsSize`, `retryApp`, `openSettings`                                                                              |
+| the notices           | `toasts.html`        | what the application has to say, over whatever is on screen                                                                | `notices` and `noticeSettings` in; `noticeAct`, `noticeHide`, `noticeSeen`, `reportListening`, `reportToastsSize` and `writeClipboard` out                                                                                                                                                      |
 | the tooltip           | `tooltip.html`       | one box with a row's facts in it, over whatever is on screen; its GitHub pages are links                                   | `tooltipText` in; `tooltipSize`, `tooltipPointer`, `openLink` (GitHub pages only) and `writeClipboard` (a row's paths) out. **Nothing else** — in particular not the anchor or the side, which are the owner's.                                                                         |
 | the questions         | `picker.html`        | every sheet DevHub stops on, over every view but the notices                                                               | `modalsChanged` **(only here)**, the projection, the appearance (for the monospace family alone), the agent profiles and actions, a folder's earlier Agent sessions and their previews, every way of opening a Workspace, the two ends of a reviewed message, the worktree close, `closeModal` |
-| Settings              | `settings.html`      | its own window                                                                                                             | `SETTINGS_CHANNELS` in full, plus the failure contract every page has                                                                                                                                                                                                                          |
-| Task Manager          | `task-manager.html`  | its own window: what each Workspace and Agent costs (           [task-manager.md](task-manager.md))                        | `TASK_MANAGER_CHANNELS` in full, plus the failure contract every page has                                                                                                                                                                                                                      |
-| Token Manager         | `token-manager.html` | its own window: who used how many tokens ([token-manager.md](token-manager.md))                        | `TOKEN_USAGE_CHANNELS` and `TOKEN_MANAGER_CHANNELS`, plus the failure contract every page has                                                                                                                                                                                                                      |
+| Settings              | `settings.html`      | its own window                                                                                                             | `SETTINGS_CHANNELS` in full, plus what every page has (`PageBridge`)                                                                                                                                                                                                                            |
+| Task Manager          | `task-manager.html`  | its own window: what each Workspace and Agent costs (           [task-manager.md](task-manager.md))                        | `TASK_MANAGER_CHANNELS` in full, plus what every page has (`PageBridge`)                                                                                                                                                                                                                        |
+| Token Manager         | `token-manager.html` | its own window: who used how many tokens ([token-manager.md](token-manager.md))                        | `TOKEN_USAGE_CHANNELS` and `TOKEN_MANAGER_CHANNELS`, plus what every page has (`PageBridge`)                                                                                                                                                                                                                        |
 
 Every one of them also has `raiseFailure` and `onTheme`, which is what "a
 DevHub page" means.
@@ -340,44 +354,88 @@ a picker, for the one that is not on top. The rules are in
   again. Once something has been opened, a failure is said and the entry is
   gone.
 
-## Failures go one way
+## Failures go one way: `report` and `resolve`
 
-A failure is an event, not a description, and a page that is told one and has
-nowhere to put it can only hand it back — which is what made it go round main
-and the page forever.
+Everything DevHub says to the person — a failure, a standing condition, a
+link copied — is one entry in main's notice board
+(`main/shell/noticeBoard.ts`), and there are two calls to learn:
 
-    something fails
-      → the page it began on raises it, once (`raiseFailure`)
-      → main journals it (`publishError`)
-      → main publishes it to the page that *draws* failures
+    report({ key?, summary, detail?, actions? }) → id
+    resolve(key)
 
-The page-side half of the rule is the other half: **what arrived is drawn and
-never raised again; what began here is raised and never drawn here.**
+- **A `key` is a fact, for as long as it holds.** A report under a key that is
+  open raises no new toast: it updates the words and the buttons of the entry
+  in place, so a sweep that fails on every pass is one toast while it fails
+  (level-triggered). `resolve(key)` closes it; the next report under that key
+  is a new toast — it recurred. `sweep:<machine>`, `settings_refused`,
+  `state_not_saved`, `agent-failure:<agent>:<code>`, `inject:<agent>`,
+  `tailscale-sign-in-…:<machine>` and the rest are keys.
+- **No `key` is an event**: always a new toast, closed once it leaves the
+  screen or its action was pressed.
+- **An action is a closure, held in main.** `{ label, run }`: pressing it on a
+  toast or in the history runs it there. A 再試行 is only an action — the
+  closure that asks the same thing again — so there are no retry tokens and
+  nothing for a page to carry back. An action that fails is said in its turn;
+  one whose retry fails again reports under the same key, still open, so
+  nothing flickers.
 
-`main/shell/publishAudience.ts` is the only thing that decides who is told.
-App-scoped failures go to the `toasts` view — a page with no model, no
+A page reports only what began on it, and once (`raiseFailure`): its root
+handler's `error` and `unhandledrejection`, the intents it started, and what
+it was given to say and could not say itself — a terminal's own failures
+(a binding it does not draw, a popup it could not start: `ControlToPage`
+`failure`, while tmux's own `%message` stays at the bottom of the terminal),
+the Editor's failures (a read of a file that failed, a language server's or
+an extension's error, a command that could not run). Main reports it as an
+event. The Editor also reports the states of its files that hold (a
+conflict with the disk, a file deleted under its buffer, a write that
+failed) as facts under keys it names: `EditorPagePorts.report` /
+`resolve`, which main namespaces to the page (`editor:<page>:<key>`) and
+resolves when the page is gone; a button on one is a closure kept in the
+page, which main runs back by the notice's handle (`editorNoticeAction`).
+What the person typed and the Editor answers where it was typed (the
+search field's count, the command line's note, a float at the cursor) is
+not a notice at all (`docs/editor.md`, Feedback). **What arrived is drawn and never raised again; what
+began here is raised and never drawn here.**
+
+A failure about one Agent is the Agent's own state (`AgentWire.failure`),
+which main reports under that Agent's key while the snapshot says it
+(`main/shell/agentFailureNotices.ts`), with its 再試行 and its way out to a
+terminal as closures; the pane keeps one line saying why it stopped. A
+message DevHub queued for an Agent that it could not send is said the same
+way (`inject:<agent>`), while the corner of the pane says what still waits.
+
+`main/shell/publishAudience.ts` is the only thing that decides which page is
+told what. The toasts go to the `toasts` view — a page with no model, no
 snapshot and nothing else that could fail while it is telling you something
-failed — and it is a child of the shell window, so a notice is drawn _over_
-every other view, which the window's own page could never do.
+failed — whole, whenever they change (`notices`, `ToastWire`), and when it
+(re)starts listening. It is a child of the shell window, so a notice is drawn
+_over_ every other view, which the window's own page could never do. It
+draws them and says back only what the person did: a button pressed
+(`noticeAct`), a toast put away or its time up (`noticeHide`), a toast seen
+(`noticeSeen`).
 
-The Settings window is the one exception, and it is about being seen rather
-than about routing: a failure that began there is drawn there, because a report
-about the window the person is looking at, drawn on a window they are not, is a
-report nobody reads.
+The Settings, Task Manager and Token Manager windows are their own windows,
+and the toasts are in the shell window behind them: a report about the window
+the person is looking at, drawn on a window they are not, is a report nobody
+reads. So they do not raise what their root handler catches — a request of
+theirs that was refused and that nothing answered in place, a listener that
+threw. They draw it themselves, in their own band or footer, and main sends
+nothing back to them. Only a crash of one of their pages (`PageBoundary`) is
+raised, and it is drawn on the toasts like any other page's.
 
 ## The notices hide themselves into the notification history
 
 A toast stays up for `general.notice_seconds` (default 8, Settings > General >
 Notifications; `0` never hides one) and then hides itself
-(`shell/toasts/autoHide.ts`). The clock stops while the pointer is on the
-toast, while the keyboard is in it, and while words in it are selected; when
-the person moves away it runs on from where it stopped, with at least two
-seconds left. Both kinds hide: a failure, and a standing condition (a `gh`
-missing, a machine not answering) — a condition has been said once it has
-been seen, and keeping it in the corner for as long as it holds is what made
-the corner noisy. Hiding is not dismissing, but it is put away the same way:
-the lifetime rule remembers it, so a repeat does not bring it straight back,
-and main's journal hears it left with reason `timeout`.
+(`shell/toasts/autoHide.ts`); one that `stays` (a sign-in waiting on the
+person) never does. The clock stops while the pointer is on the toast, while
+the keyboard is in it, and while words in it are selected; when the person
+moves away it runs on from where it stopped, with at least two seconds left.
+Hiding is not resolving: a keyed entry stays open in the history with its
+actions, so its 再試行 still works after the toast faded, and a report under
+its key while it stands does not bring it back. Main's journal hears an event
+leave with reason `timeout` or `person`, and a keyed entry close with
+`resolved`.
 
 ## The notification history
 
@@ -387,39 +445,29 @@ What reached the screen as a toast is kept in the **notification history**
 notifications DevHub sends (an Agent finished or waits, an escalation,
 `devhub notify`) are not in it: the system keeps those.
 
-**One list, one keeper.** The notices page already holds every notice that
-reached the screen (`model/noticeCenter.ts`, `shell/notices.ts`): the last
-100, in memory for this run, newest first — a notice whose words moved while
-it stood is the same entry. Each is `current` while what it reports is in
-force (a failure until the person's next action or a newer failure, a
-condition until its source retracts it) and unread until the person has seen
-it (the pointer or the keyboard on its toast, the toast's ×, or opening the
-history). The page reports the list to main whenever it changes
-(`reportNoticeHistory`, `NoticeHistoryEntryWire`); main keeps the last copy
-to draw from and counts the unread for the bell. There is no second list:
-the corner's own notice center, which drew the same entries in place of the
-stack, is gone.
+**One list, one keeper: main's board.** The last 100 entries, in memory for
+this run, newest first (the oldest closed ones go first; one that still
+stands is kept) — a keyed entry whose words moved while it stood is the same
+entry. Each is open while what it reports holds and unread until the person
+has seen it (the pointer or the keyboard on its toast, its ×, or opening the
+history).
 
 **What a row says** (`model/notificationHistory.ts`,
 `shell/picker/NotificationHistorySheet.tsx`): what the toast said (the row's
-name); when, and its second line if it had one (under it); and, at the row's
-right end, what choosing it does while the entry is current — the toast's own
-button: a condition's own action, else 再試行, 設定を開く or マイクの設定を開く.
-Nothing above the rows: the title and the rows say what the list is. An
-empty history says 通知はありません。
+name); when, and its detail if it had one (under it); and, at the row's right
+end while the entry is open, its first action's label. Nothing above the
+rows: the title and the rows say what the list is. An empty history says
+通知はありません。
 
-**Choosing a row** goes back to the notices page (`noticeHistory`, `choose`),
-which does what the toast offered if the entry is still current
-(`noticeTarget` in `shell/toasts/ToastsApp.tsx`) — Try Again carries the
-publication it was drawn from, as the toast's button does. An entry that has
-ended offers nothing, and choosing it only closes the history.
+**Choosing a row** presses that first action, in main, as the toast's button
+would; an entry that has closed offers nothing, and choosing it only closes
+the history.
 
 It drops from the title bar's bell as a popover on the questions page
 (`notification-history`): from the bell, and from `Cmd+Q M`
 (`open_notification_history`, 通知履歴… in the palette) all the same — the
-popover points at the bell however it was opened. Opening it tells the
-notices page every entry is seen (`noticeHistory`, `read`), so the bell's
-count goes. The window's own page says where the bell is whenever it moves
+popover points at the bell however it was opened. Opening it marks every
+entry seen, so the bell's count goes. The window's own page says where the bell is whenever it moves
 (`reportBellArea`, a rectangle in window coordinates, or `null` while the bar
 is not drawn), main keeps it and hands it over as the request's `anchor` (and
 moves a standing popover with it: the count beside the bell goes and the bell
@@ -438,9 +486,9 @@ the palette's command, the bell's tooltip and the popover's title all read
 it.
 
 The bell is the one count outside the list: the snapshot carries how many
-entries hid before they were seen (`unreadNotifications`, added by main in
-`projected` from the page's last report), and the bell is lit as Keep awake
-is when on, with the number beside it.
+entries the person has not seen (`unreadNotifications`, added by main in
+`projected` from the board), and the bell is lit as Keep awake is when on,
+with the number beside it.
 
 ## The palette is a third audience
 
@@ -604,6 +652,21 @@ into, so there is nothing a press there could want the keys for. In short:
 | a click while it was asked for, not on a row       | the Sidebar                                          |
 | Escape in it                                       | the surface                                          |
 
+**The right area's own page holds the keys only after a click into it.**
+`side.html` — the strip, the browser's toolbar — is also where main puts the
+keys while the page they belong to is not there yet: a Workspace's Editor
+being made for the file `devhub FILE` opens, a terminal still coming up
+(`keyboardChild`'s "the area's own page"). Its focus used to be reported as
+a click into the strip (`part: "chrome"`), which made the strip the
+keyboard's place: when the Editor arrived it did not get the keys, and what
+was typed next went to the strip's tab buttons — Return on the focused
+ターミナル tab even switched the area back (statiolake/project-items#184).
+A focus on that page while it is already where the keys belong is main's
+own placing and is not reported; a click into it while the keys are
+anywhere else is. So `devhub FILE` from a terminal pane that had the keys
+— the right area's, a Workspace's, an Agent's — lands them in the Editor
+once its page is there, whether or not the page existed before.
+
 Selecting a row in the Sidebar is the one thing that means two different things,
 and which it means is on the event. **A pointer selection hands the keyboard
 over**: somebody clicked a row — expanded or on the rail — and what they want
@@ -755,8 +818,9 @@ by `devhub <file>` or `--wait`, a link, an extension's `editor.open` with
 already; else beside the Agent whose open it is, when it is the
 Workspace's; else beside the Workspace's paired Agent; else in the
 Workspace's own view. Never refused for want of an Agent. The
-divider between the Agent and the area is the seam no view covers, drawn on
-the window's own page from `terminalSeam`; dragging it previews
+divider between the Agent and the area is the one-pixel seam no view covers,
+drawn on the window's own page from `terminalSeam` and taken through its grab
+layer; dragging it previews
 (`previewLayout({ terminalShare })`) and commits `resize_side_area`.
 
 **Its views.** The area's own page (`side.html#<workspace id>`) is laid over
@@ -966,7 +1030,7 @@ there** — not when the selection only passes over it:
 | `Cmd+Q N`/`P` (stepping past places), the Sidebar walked from the keyboard (its Return included), a selection repaired after a close or an exit, a command line that does not take focus, an Agent finishing                                                                                                                                                                                  | no                    |
 | a tab chosen on the Orchestrator pane, an escalation that left the board while it was read                                                                                                                                                                                                                                                                                                        | written over the entry on screen, as `replaceState` does |
 | Back and Forward themselves (the arrows, keys, side buttons, swipes)                                                                                                                                                                                                                                                                                                                              | no                    |
-| a node's popover opened, moved or closed on the diagram — a lightbox's kind of thing, not a place (`placeView`); Back with one open closes it and moves nothing else, and Back and Forward never open one (statiolake/project-items#166) | no |
+| a node's popover opened, moved or closed on the diagram — the state of the entry on screen, not a place (`placeView`): written into that entry (`NavigationHistory.keep`), so Back and Forward bring the entry back with it open, and Back with one open closes it and moves nothing else (statiolake/project-items#166, #188) | no — the entry on screen is written, Forward kept |
 
 "In it" means its views: the Agents' page (a GUI conversation, a TUI's
 terminal, the board) and a terminal pane (`pane.html`) — `isDestinationSurface` in `historyKeys.ts`. The Sidebar is choosing

@@ -265,13 +265,13 @@ describe("the /devhub-orchestrator skill", () => {
 			"decisions.md",
 			"タスク",
 			"devhub --tell --json status",
-			"stalled (一度促したのに担当が何も変えず止まった)",
-			"[通知] %T",
+			"担当に止まっていることを届ける (no_progress)",
+			"[task.notice] %T",
 			"[agent.untasked]",
 			"作成時に与えた **Issue 1 つ (管理する Issue)**",
 			"DevHub が start_member の通知で担当を頼む",
-			"DevHub が上げるエスカレーション (マスターのボード)",
-			"この答えで判断できるものは代わりに答える・取り下げよ",
+			"DevHub が上げるもの (マスターのボード)",
+			"同じ判断で片づくものは、審査待ちならその番で審査し",
 			"既存のタスクへの指示として統合できるなら",
 			"**イベント (一度だけ)**",
 			"**状態 (始まったときに一度)**",
@@ -283,11 +283,11 @@ describe("the /devhub-orchestrator skill", () => {
 			"エスカレーションは担当への催促だけを止め",
 			"auto_off",
 			"**そして 1 時間たったとき**",
-			"escalation new --kind devhub_bug",
+			'devhub --tell bug "<題>" --body -',
 			"「解決: …」",
 			"[gate.check]",
 			"[timer.review_plan]",
-			"追跡用タスクの上に必ず見える",
+			"DevHub 自身の失敗はアプリ内通知として、必ずマスターに見える",
 			"**タスクのないエスカレーションはない**",
 			"前提が変わっていた",
 			"task gate wait G --note",
@@ -463,9 +463,7 @@ describe("planning every task: a DAG, real dependencies over dates", () => {
 			expect(text).toContain("ポーリング");
 			expect(text).toMatch(/--by.*必須/u);
 			expect(text).toMatch(/作れない|断る/u);
-			expect(text).toContain(
-				"stalled (一度促したのに担当が何も変えず止まった)",
-			);
+			expect(text).toContain("担当に止まっていることを届ける (no_progress)");
 			expect(text).not.toMatch(/--rev\b/u);
 			// A merge conflict is an ordinary task between the two.
 			expect(text).toContain("--after A --before B");

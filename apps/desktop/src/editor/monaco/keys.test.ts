@@ -40,6 +40,18 @@ describe("a keydown as a Key", () => {
     expect(read(ev("F1"))).toBe("<F1>");
   });
 
+  it("Option with a key that types nothing is Meta, whatever optionIsMeta says", () => {
+    expect(read(ev("ArrowLeft", { altKey: true }))).toBe("<M-Left>");
+    expect(read(ev("ArrowRight", { altKey: true }))).toBe("<M-Right>");
+    expect(read(ev("ArrowDown", { metaKey: true, altKey: true }))).toBe(
+      "<D-M-Down>",
+    );
+    expect(read(ev("Home", { altKey: true }))).toBe("<M-Home>");
+    // Keys that type something stay the layout's.
+    expect(read(ev("Backspace", { altKey: true }))).toBe("<BS>");
+    expect(read(ev("Enter", { altKey: true }))).toBe("<CR>");
+  });
+
   it("Ctrl: case means nothing, Shift on a letter is said", () => {
     expect(read(ev("w", { ctrlKey: true }))).toBe("<C-w>");
     expect(read(ev("W", { ctrlKey: true, shiftKey: true }))).toBe("<C-S-w>");

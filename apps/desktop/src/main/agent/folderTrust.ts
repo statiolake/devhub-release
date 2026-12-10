@@ -83,6 +83,7 @@ import {
 	type GuiCli,
 	type McpServerConfig,
 } from "./mcpServers.js";
+import { setAside } from "../storage/jsonFile.js";
 
 const VERSION = 3;
 /** The person said no, or could not be asked. */
@@ -291,8 +292,7 @@ export class FolderTrust {
 				!(error instanceof SyntaxError || error instanceof FolderTrustRefused)
 			)
 				throw error;
-			const aside = `${path}.corrupt`;
-			renameSync(path, aside);
+			const aside = setAside(path);
 			return {
 				trust: new FolderTrust(path, options, emptyState()),
 				refused: `${path} could not be read (${error.message}); it was moved to ${aside}, and every folder is asked about again.`,

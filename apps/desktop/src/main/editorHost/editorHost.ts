@@ -22,6 +22,7 @@
 
 import type {
 	EditorFileWriteWire,
+	EditorNoticeWire,
 	FileRef,
 	EditorOpenWire,
 	EditorShowExtensionWire,
@@ -38,6 +39,10 @@ import type {
 } from "../../ipc/contract.js";
 import type { EditorCommandWire } from "../../ipc/extensionBroker.js";
 import { CHANNELS } from "../../ipc/contract.js";
+import {
+	isBrowserOpener,
+	type BrowserOpener,
+} from "../../model/fileOpeners.js";
 import type { PublishedTheme } from "../../model/publishedTheme.js";
 import { editorTheme } from "../../model/themes/monacoTheme.js";
 import type { Theme } from "../../model/themes/theme.js";
@@ -60,6 +65,7 @@ import {
 	readEmbedFile,
 } from "../agent/conversation/embedFiles.js";
 import { isQuitting } from "../shell/lifecycle.js";
+import type { Notice } from "../shell/noticeBoard.js";
 
 export interface EditorWorkspace {
 	readonly root: string;
@@ -107,6 +113,10 @@ export interface EditorHostPorts {
 	 * Rejects, in the error's own words, when it cannot (no container).
 	 */
 	openContainerTerminal(workspaceId: string): Promise<void>;
+	/** Say it in DevHub's notices (`NoticeBoard.report`). */
+	report(notice: Notice): number;
+	/** The fact `key` no longer holds (`NoticeBoard.resolve`). */
+	resolve(key: string): void;
 	/**
 	 * A web page a server asked the Editor of `workspaceId` to show: the one
 	 * link opener's (`AppController.openLink`), as a link clicked there.
@@ -115,6 +125,16 @@ export interface EditorHostPorts {
 		url: string,
 		workspaceId: string,
 		sender: Electron.WebContents,
+	): Promise<void>;
+	/**
+	 * The Editor's HTML file `path` in `workspaceId`'s built-in browser or
+	 * the system browser (`AppController.openFileInBrowser`), refused for a
+	 * Workspace on another machine.
+	 */
+	openFileInBrowser(
+		workspaceId: string,
+		path: string,
+		where: BrowserOpener,
 	): Promise<void>;
 }
 
@@ -163,6 +183,8 @@ export class EditorHost {
 	private readonly retired = new Set<number>();
 	/** Each window's view as a page last flushed, by its web contents' id. */
 	private readonly flushedViews = new Map<number, readonly EditorViewWire[]>();
+	/** Each page's open notices (`noticeKey`), by its web contents' id: resolved when it goes. */
+	private readonly notices = new Map<number, Set<string>>();
 	/** Each window's view as a discarded page went, by session key, for the page made again. */
 	private readonly views = new Map<string, readonly EditorViewWire[]>();
 
@@ -302,6 +324,20 @@ export class EditorHost {
 			if (workspaceId === undefined) throw new Error("the Workspace is gone");
 			await this.ports.openLink(url, workspaceId, event.sender);
 		});
+		// `open_in_builtin_browser` / `open_in_system_browser`: the page's
+		// current file, which it found to be HTML.
+		handle(
+			CHANNELS.openEditorFileInBrowser,
+			async (event, path: unknown, where: unknown) => {
+				if (typeof path !== "string" || !isBrowserOpener(where))
+					throw new Error(
+						`${JSON.stringify([path, where])} is not a file and a browser to open it in`,
+					);
+				const workspaceId = this.ports.editorOf(event.sender);
+				if (workspaceId === undefined) throw new Error("the Workspace is gone");
+				await this.ports.openFileInBrowser(workspaceId, path, where);
+			},
+		);
 		// The Markdown preview's links and pictures, on the Workspace's
 		// machine, through the conversation's own readers.
 		handle(
@@ -424,6 +460,48 @@ export class EditorHost {
 			if (typeof id === "number")
 				this.searches.get(event.sender.id)?.cancel(id);
 		});
+		// The page's errors and warnings: DevHub's notices, its facts under
+		// keys of its own (`noticeKey`), their buttons run back in the page.
+		listen(CHANNELS.editorNotice, (event, notice: unknown) => {
+			const said = editorNotice(notice);
+			const contents = event.sender;
+			this.workspaceOf(contents);
+			this.followPage(contents);
+			const key = said.key;
+			if (key !== undefined) {
+				const open = this.notices.get(contents.id) ?? new Set<string>();
+				this.notices.set(contents.id, open);
+				open.add(key);
+			}
+			const handle = said.handle;
+			this.ports.report({
+				...(key === undefined ? {} : { key: noticeKey(contents.id, key) }),
+				summary: said.summary,
+				...(said.detail === undefined ? {} : { detail: said.detail }),
+				...(said.stays === true ? { stays: true } : {}),
+				...(handle === undefined
+					? {}
+					: {
+							actions: (said.actions ?? []).map((label, index) => ({
+								label,
+								run: () => {
+									if (contents.isDestroyed())
+										throw new Error("the Editor page is gone");
+									contents.send(CHANNELS.editorNoticeAction, {
+										handle,
+										index,
+									});
+								},
+							})),
+						}),
+			});
+		});
+		listen(CHANNELS.resolveEditorNotice, (event, key: unknown) => {
+			if (typeof key !== "string")
+				throw new Error("the Editor's resolved notice has no key");
+			if (this.notices.get(event.sender.id)?.delete(key) !== true) return;
+			this.ports.resolve(noticeKey(event.sender.id, key));
+		});
 		listen(CHANNELS.editorModified, (event, names: unknown) => {
 			if (
 				!Array.isArray(names) ||
@@ -535,6 +613,26 @@ export class EditorHost {
 		if (!sent) {
 			throw new Error(
 				"the Editor of this Workspace is not ready to show the Markdown preview; try again",
+			);
+		}
+	}
+
+	/**
+	 * `open_in_builtin_browser` / `open_in_system_browser` in
+	 * `workspaceId`'s Editor pages: each opens its current file, an HTML
+	 * one, through `openEditorFileInBrowser`, or says why not.
+	 */
+	openInBrowser(workspaceId: string, where: BrowserOpener): void {
+		let sent = false;
+		for (const contents of this.ports.editorPages()) {
+			if (contents.isDestroyed()) continue;
+			if (this.ports.editorOf(contents) !== workspaceId) continue;
+			contents.send(CHANNELS.editorOpenInBrowser, where);
+			sent = true;
+		}
+		if (!sent) {
+			throw new Error(
+				"このワークスペースのエディタが開いていないため、開くファイルがありません。",
 			);
 		}
 	}
@@ -782,6 +880,10 @@ export class EditorHost {
 			this.files.delete(id);
 			this.searches.get(id)?.close();
 			this.searches.delete(id);
+			// Its facts went with it; a page made again says again what holds.
+			for (const key of this.notices.get(id) ?? [])
+				this.ports.resolve(noticeKey(id, key));
+			this.notices.delete(id);
 			if (workspaceId === undefined) return;
 			// Discarded to be made again (`discarding`): its modified buffers
 			// are still its Workspace's (hot exit keeps them, a close asks
@@ -943,4 +1045,39 @@ function treeOf(tree: unknown): EditorTreeWire {
 	)
 		throw new Error("the Editor's file tree is not a place");
 	return { open: t.open, width: Math.round(t.width) };
+}
+
+/** A page's notice key as the board keeps it: its own, under the page. */
+function noticeKey(page: number, key: string): string {
+	return `editor:${String(page)}:${key}`;
+}
+
+/** What the page sent as a notice, checked. */
+export function editorNotice(value: unknown): EditorNoticeWire {
+	const v = value as Partial<Record<keyof EditorNoticeWire, unknown>> | null;
+	if (
+		typeof v !== "object" ||
+		v === null ||
+		typeof v.summary !== "string" ||
+		(v.key !== undefined && typeof v.key !== "string") ||
+		(v.detail !== undefined && typeof v.detail !== "string") ||
+		(v.handle !== undefined && typeof v.handle !== "string") ||
+		(v.stays !== undefined && typeof v.stays !== "boolean") ||
+		(v.actions !== undefined &&
+			(!Array.isArray(v.actions) ||
+				v.actions.some((one) => typeof one !== "string")))
+	)
+		throw new Error("the Editor's notice is not one");
+	if (v.actions !== undefined && v.actions.length > 0 && v.handle === undefined)
+		throw new Error("an Editor notice with buttons has no handle");
+	return {
+		summary: v.summary,
+		...(v.key === undefined ? {} : { key: v.key }),
+		...(v.detail === undefined ? {} : { detail: v.detail }),
+		...(v.actions === undefined
+			? {}
+			: { actions: v.actions as readonly string[] }),
+		...(v.handle === undefined ? {} : { handle: v.handle }),
+		...(v.stays === true ? { stays: true } : {}),
+	};
 }

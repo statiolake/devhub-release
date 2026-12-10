@@ -47,6 +47,7 @@ import { keyLabels } from "./keyLabel";
 import { PAGE_INPUT } from "./List";
 import type { ExtensionPage } from "./surface";
 import type { ViewKeys } from "./viewKeys";
+import { feedbackOf, plainText } from "../feedback";
 
 /** The Editor's theme as this page wears it; none until main's first word. */
 export function useEditorTheme(): EditorThemeWire | undefined {
@@ -602,7 +603,9 @@ function useViewKeys(keys: ViewKeys | undefined): number {
  * The line `/` or `?` waits for, under the view: a `PAGE_INPUT`, so the
  * page's listeners leave its keys to it. `<CR>` searches, `<Esc>` cancels;
  * either gives the keys back to the page. Otherwise the engine's last word
- * (`E21: …`, `E486: Pattern not found`) is said there.
+ * is said there, as the Editor's windows say it (`feedback.ts`): a key that
+ * cannot do anything (a search that found nothing) says nothing, another
+ * error its words without Vim's code (a change in the read-only view).
  */
 export function ViewLine({ keys }: { readonly keys: ViewKeys | undefined }) {
   useViewKeys(keys);
@@ -615,13 +618,15 @@ export function ViewLine({ keys }: { readonly keys: ViewKeys | undefined }) {
   if (kind !== "/" && kind !== "?") {
     const message = keys.message;
     if (message === undefined || message.text === "") return null;
+    const error = message.error || /^E\d+:/u.test(message.text);
+    if (error && feedbackOf(message.text, "keys").kind === "none") return null;
     return (
       <div
         className="devhub-view-message"
-        role={message.error ? "alert" : "status"}
-        data-error={message.error ? "" : undefined}
+        role={error ? "alert" : "status"}
+        data-error={error ? "" : undefined}
       >
-        {message.text}
+        {error ? plainText(message.text) : message.text}
       </div>
     );
   }

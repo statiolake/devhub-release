@@ -128,10 +128,19 @@ session. `AppController.showWorkspacePage` puts the Editor on screen and
   sends every later open to that page at once.
 - **The open.** `openPath` in the current window, at the 1-based line and
   column (`Pos`), clamped to the text once it is read; a selection with an
-  end puts the cursor at its start. The page takes the focus.
+  end puts the cursor at its start. The page takes the focus, and main
+  puts the window's keys in it (`showWorkspacePage` with `focus`): from
+  a terminal pane that had them, and when the page is made for the open,
+  as soon as it has loaded (`docs/window-and-pages.md`, "The right
+  area's own page holds the keys only after a click into it";
+  statiolake/project-items#184). The `devhub` command raises DevHub when
+  another app is in front (`ShellWindow.raise`), as any `devhub` command
+  line does: it is the person's own command.
 - **`devhub --wait`.** The open goes to a tab page of its own (`tab: true`),
-  so `:wq` has a window to close — the Editor's last window never closes
-  (E444). The page follows the file until no window shows its buffer or the
+  so `:wq` closing it leaves the person's windows as they were. That is
+  for the layout only: in the Editor's only window `:q` closes the buffer
+  (and the window shows a new empty one), which ends the wait as well. The
+  page follows the file until no window shows its buffer or the
   buffer is unloaded or wiped (`:q`, `:wq`, `:x`, `ZZ`, `:bd`, `:bw`) and
   says so once (`tellEditorClosed`); main removes the wait marker on the
   Workspace's machine, and the waiting `devhub` returns. A page loaded
@@ -802,9 +811,11 @@ queued or in flight has `writing` set in the live session; `closeWindow`
 the effect `quitAfterWrites`, sequenced after the writes. The page waits for
 every write in flight, and only if all of them landed does it run the
 quit on the session as it is then (`:qa` may still stop on another
-modified buffer, E37 / E162). A write that fails (E949, E212, E13) has said so, and the
-quit does not happen: nothing closes, no change is dropped. `:q` of the
-last window is E444 at once. A write typed earlier that is still in
+modified buffer, which asks). A write that fails (changed meanwhile, the
+disk refusing, a file already there) has said so in a notice, and the
+quit does not happen: nothing closes, no change is dropped. `:wq` in the
+editor's only window waits the same way and then closes the buffer. A
+write typed earlier that is still in
 flight makes a later `:qa` wait the same way. All
 the engines of one page share one register, option and state store
 (`createEngine({ shared })`): engine-scope state (file marks, the last
@@ -829,8 +840,15 @@ window and quitting", "Buffers", "Tab pages"; commits `ab986cc8`,
 - **`:q` closes the window, not the buffer.** The buffer becomes hidden:
   Neovim's default 'hidden' applies, so nothing asks and nothing is lost.
   Closing the last window of a tab page closes the tab page. In the last
-  window of the last tab page, `:q` says
-  `E444: Cannot close last window` and closes nothing. `:q!` unloads the
+  window of the last tab page — the editor's only window — `:q` closes the
+  buffer instead, as a modern editor closes its last editor: the buffer is
+  unloaded and unlisted as `:bd` leaves it, and the window shows a new
+  empty untitled buffer (one already showing an empty untitled buffer has
+  nothing to close). A modified buffer is not closed without `!`: the
+  editor asks, 保存して閉じる / 破棄して閉じる
+  ([Feedback](#feedback-what-a-modern-editor-says-and-where)); `:q!` drops
+  its changes and closes it. `:wq` `:x` `ZZ` write first, then close it
+  the same way; `:clo` and `CTRL-W q c` are `:q`. Elsewhere `:q!` unloads the
   buffer and drops its changes only if no other window of any tab page
   shows it. The focus goes to the previous window (`CTRL-W p`'s), else to
   the window that gets the space. `:wq` `:x` `ZZ` `ZQ`
@@ -908,17 +926,20 @@ contents, a line in `:marks`) and terminal output (`:!`). The layout is
   current window's buffer (its folder too when two tabs share a base
   name, and the number of windows when it is split). A modified tab page
   shows a dot where its close button is. A press on a tab goes to that tab
-  page, a press on the close button is `:tabclose {N}`; neither takes the
-  focus from the editor. From the keyboard they are `{N}gt`, `gt` / `gT`
-  and `:tabclose {N}` (the button's label says so).
+  page, a press on the close button or the middle button on the tab is
+  `:tabclose {N}`, a tab dragged along the strip is `:tabmove`, and a
+  double-click on the strip's empty part is `:$tabnew`; none takes the
+  focus from the editor ([The mouse](#the-mouse)). From the keyboard they
+  are `{N}gt`, `gt` / `gT`, `:tabclose {N}` (the button's label says so),
+  `:tabmove` and `:tabnew`.
 - **The status bar** (`StatusBar`): one for the page, along the bottom,
   about the current window, in the theme's `statusBar.*` colours. On the
-  left the mode (`Normal`, `Insert`, `Visual Line` …), `Recording @q`
-  while a macro is recorded, the buffer name with `Modified`,
-  `Read-only` and `Conflict`, and the last one-line message; on the right
-  the number of cursors when there is more than one, `Ln 4, Col 2`, the
-  indent (`Spaces: 2` / `Tab Size: 4`), `UTF-8` (decision 5), `LF` /
-  `CRLF` and the language.
+  left the mode (`ノーマル`, `挿入`, `ビジュアル 行` …), `記録中 @q`
+  while a macro is recorded, the buffer name with `変更あり`,
+  `読み取り専用` and `競合` (in the warning role), and the last one-line
+  message; on the right the number of cursors when there is more than one
+  (`カーソル 3 個`), `4 行、2 列`, the indent (`スペース: 2` / `タブ幅: 4`),
+  `UTF-8` (decision 5), `LF` / `CRLF` and the language.
 - **A window's title**: only when the tab page has two or more windows,
   a slim row above each window with its file as a breadcrumb and a dot when
   modified. The current window's is in the text's ink, the others' dimmed;
@@ -948,10 +969,17 @@ contents, a line in `:marks`) and terminal output (`:!`). The layout is
   undo step. A command that asks ends its line: more commands after it on
   the line, or a command running it (`:g`, `:normal`, fed keys, `.`), is an
   error and nothing is asked.
-- **Messages** (`messages.ts`): a one-line message shows in the status
-  bar; an `E…` error is a notification at the bottom right of the windows
-  (`Messages.tsx`), its glyph and text in the error token's colour, until
-  the next message.
+- **Messages** (`messages.ts`): a one-line message that is not an error
+  (written, reloaded, a listing's title, `:set` echoes) shows in the status
+  bar. A command line that ran and said nothing leaves the status bar as it
+  was: `:w` says what it wrote, `:3` or `:q` says nothing, and the line
+  typed is not echoed back (it carried no information). The Editor draws no
+  error line of its own: an error goes where a modern editor says it
+  ([Feedback](#feedback-what-a-modern-editor-says-and-where)) — nowhere
+  when the key simply cannot do anything, under the command line or at
+  the cursor when it is a reply to what was typed, or DevHub's notice
+  (`notices.ts`, `EditorPagePorts.report`) when it is a failure or a state
+  the person must know.
 - **The panel** (`Panel.tsx`): what a command says in more than one line
   docks over the bottom of the windows, as VS Code's panel. A command gives
   it structure (`core/table.ts`): a listing is `ctx.table({ title,
@@ -966,6 +994,103 @@ contents, a line in `:marks`) and terminal output (`:!`). The layout is
   <Space> b d u G g` move in it, `:` closes it and starts a command line,
   and its header says where in it the view is. Everything is reachable
   from the keyboard.
+
+## Feedback: what a modern editor says, and where
+
+The Editor keeps Vim's keys and modes, but it is a modern editor, not Vim
+(decision 10): what it says, and where, is what VS Code would say there.
+The engine still words its errors as Vim does (`E486: …`, which the core's
+tests read); `page/feedback.ts` decides where each goes, and none reaches
+the person with Vim's code. Four places:
+
+1. **Nothing.** Not an error at all: the key simply does nothing (`n` with
+   no match, a mark that is not set, the end of the change list, `<C-s>`
+   with no picker to resume). Vim's beep, without the beep.
+2. **Where it happened.** A reply to what was typed, said in that widget:
+   - **The search field** (`/`, `?`) says what the pattern finds as it is
+     typed — `2/3` (the match it goes to among all of them), `0/0` in the
+     error colour when there is none, `無効なパターン` for one that does
+     not compile — as VS Code's find widget (`searchCount`). `<CR>` on no
+     match closes it with nothing said; `n` / `N` then do nothing.
+   - **The command line** (`:`): a line that failed opens again with what
+     was typed, and why under the field, as a quick input's validation
+     message (`EditorController.reopenLine`); editing the line takes the
+     note away, `<Esc>` leaves it.
+   - **At the cursor**: a key in a window that cannot do what it asks
+     (`K` with no hover, `gd` with no definition, a change in a read-only
+     buffer) says so in a float at the cursor, as VS Code's "No definition
+     found"; it goes when the cursor moves or the text changes.
+   - The picker, the file tree's root and an extension's view say their
+     own failures in place, as before.
+3. **A notice.** A failure, or a state the person must know that no widget
+   shows: DevHub's in-app notification (`notices.ts` → `report` /
+   `resolve` in main, `main/shell/noticeBoard.ts`), each naming the file.
+   A state that holds is a fact under a key, one notice while it holds and
+   resolved when it no longer does; a one-off is an event. A button is a
+   closure in the page that main runs back by the notice's handle. A notice
+   with buttons — a question, or a remedy for a standing fact (a conflict,
+   a file gone, a failed write or read) — stays on screen until it is
+   answered, resolved or dismissed (`EditorNoticeWire.stays`, the notice
+   board's `stays`); a one-off without buttons times out as any notice.
+4. **A question.** A close that would lose unsaved changes asks as a
+   notice whose buttons are the answers (保存して閉じる / 破棄して閉じる,
+   or …開き直す for `:e`): the command again after `:w` (`:wa` for `:qa`),
+   or with `!` (`unsavedAnswers`). A large file asks in the quick pick
+   ([Large files](#large-files)); `:s///c` asks in its question.
+
+**The words** are plain Japanese in DevHub's UI voice
+([ui-glossary.md](ui-glossary.md)), naming the file where there is one:
+`見つかりません: foo`, `引数が正しくありません`, `そのコマンドはありません`,
+`保存していない変更があります (! を付けると変更を破棄します)`. Vim's codes
+stay at the front of the core's strings (`E486: 見つかりません: foo`), where
+the tests and `feedback.ts` read them, and are dropped before anything is
+drawn (`plainText`). Main's reasons are worded the same way at their source
+(`main/editorHost/files.ts`): `フォルダです`, `書き込めませんでした`, and
+an OS error's reason (`EACCES`, `ENOSPC`, `EROFS`, …) as `plainReason`
+says it, never the system's English.
+
+What each says, by Vim's code (the core's wording, its code dropped;
+**?** marks a choice the owner may overrule):
+
+| Code                                                                                              | What                                                                                          | From keys                                                              | From a `:` line                                |
+| ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- | ---------------------------------------------- |
+| E486, E384, E385                                                                                  | the search found nothing                                                                      | nothing (the field said `0/0`)                                         | under the line (`:s`, `:g`, a `/pat/` address) |
+| E35, E33, E30, E34                                                                                | no previous search, substitute, command line, shell command                                   | nothing                                                                | under the line                                 |
+| E20, E78                                                                                          | a mark that is not set, an unknown mark                                                       | nothing                                                                | under the line                                 |
+| E348, E349                                                                                        | no string / identifier at the cursor (`*`, `#`, `gd` as text)                                 | nothing                                                                | —                                              |
+| E490                                                                                              | no fold                                                                                       | nothing                                                                | under the line                                 |
+| E662, E663, E664                                                                                  | the change list's start, end, empty                                                           | nothing                                                                | under the line                                 |
+| E748                                                                                              | the register is empty / no previous register (`@@`)                                           | nothing                                                                | under the line                                 |
+| E85, E86, E23                                                                                     | no listed buffer, no such buffer, no alternate file                                           | nothing                                                                | under the line                                 |
+| E443                                                                                              | cannot rotate with another window split                                                       | nothing                                                                | under the line                                 |
+| E784                                                                                              | the last tab page cannot close                                                                | nothing                                                                | under the line                                 |
+| E21                                                                                               | a change in a read-only buffer                                                                | at the cursor, `読み取り専用のため変更できません`                      | under the line                                 |
+| E353                                                                                              | a block register put / replace outside block visual mode                                      | at the cursor **?**                                                    | under the line                                 |
+| E354                                                                                              | an invalid register name                                                                      | at the cursor **?**                                                    | under the line                                 |
+| E223                                                                                              | a recursive mapping                                                                           | at the cursor **?**                                                    | under the line                                 |
+| E37, E162, E89                                                                                    | unsaved changes (`:q`, `:qa`, `:e`, `:bd`, a window close)                                    | a notice with 保存して… / 破棄して…                                    | the same notice                                |
+| E383                                                                                              | an invalid search pattern                                                                     | the search field says `無効なパターン`; `<CR>` opens it again with why | under the line                                 |
+| E10, E14, E16, E146, E147, E464, E471, E474, E477, E481, E487, E488, E492, E499, E518, E521, E939 | a command line Vim does not take (a bad address, range, argument, option, an unknown command) | —                                                                      | under the line                                 |
+| E13, E32, E45, E134, E139, E140, E141, E191, E194, E283, E93, E94, E516, E517                     | a command refused (a file there, no file name, no such buffer, a move into itself …)          | —                                                                      | under the line                                 |
+| `E: <server>: …`, `E: … はどれも…を提供していません`, timeouts                                    | a language feature that has nothing or failed (`K`, `gd`, `gr`, `grn`, `=`)                   | at the cursor                                                          | under the line                                 |
+| `E: …` (comment string, rename here, the edit applier)                                            | a key's command that cannot run here                                                          | at the cursor                                                          | under the line                                 |
+| 割込まれました                                                                                    | `CTRL-C` stopped a wait                                                                       | nothing                                                                | nothing                                        |
+
+The page's own, each naming the file (`files.ts`):
+
+| What                                                                                                                                        | Where                                                                                                                                          | Buttons                                |
+| ------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| The file changed on disk while the buffer was changed too (Vim's W12)                                                                       | a notice under `conflict:<buffer>`, resolved when the conflict is over (`:e!`, `:w!`, the disk back at the buffer's base, the buffer unloaded) | 再読み込み (`:e!`), 上書き保存 (`:w!`) |
+| A clean buffer whose file changed                                                                                                           | reloaded at once; the status bar says `"name" を再読込しました`                                                                                | —                                      |
+| The file was deleted on disk (E211)                                                                                                         | a notice under `gone:<buffer>`, resolved when it is written back or there again                                                                | 保存 (writes it back)                  |
+| A write that failed (E212)                                                                                                                  | a notice under `write:<buffer>`, resolved when it is written                                                                                   | 再試行                                 |
+| `:w` refused, the file changed meanwhile (E949)                                                                                             | a notice (an event); the conflict's notice has the remedies                                                                                    | —                                      |
+| A buffer's read that failed (the machine, the connection)                                                                                   | a notice under `read:<buffer>`, resolved once it is read                                                                                       | 再試行 (`:e!`)                         |
+| A file not opened for what it is (a directory, binary, too large, the person said no)                                                       | a notice (an event) naming the file, why in its detail **?**                                                                                   | —                                      |
+| `:w {file}` onto a file that is there (E13)                                                                                                 | a notice (an event), as Save As asks                                                                                                           | 上書き                                 |
+| `:r {file}` of a file that is not there (E484)                                                                                              | a notice (an event)                                                                                                                            | —                                      |
+| `[editor.options]` the settings set and the Editor refused                                                                                  | one notice at start, each refusal a line of its detail                                                                                         | —                                      |
+| A language server's `showMessage` error or warning, a failing background request, an extension host's anomaly, a workspace edit not applied | a notice (`serverFailures.ts` says a failing request once until it answers again)                                                              | —                                      |
 
 ## Keys: what reaches Monaco
 
@@ -1060,7 +1185,94 @@ mode are Vim's, as in devhubVim's note; the GUI clipboard there is
   visual mode once it covers two. A click puts Monaco's caret on the nearest
   boundary, so a click on the right half of a character lands on the next
   one. Alt+click keeps Monaco's primary where it was. Keyboard-only use is the primary path, and nothing
-  needs the pointer.
+  needs the pointer. Everything else the mouse does is [The mouse](#the-mouse).
+
+### Insert mode's cursor keys
+
+As Vim's (`:help ins-special-special`), each a move of every cursor that
+starts the insert again where they land (`InsertContext.restartInsert`:
+the undo step is broken, and `.` repeats only what was typed after the
+last move, as `i` would): `<Left>` `<Right>` (across lines as 'whichwrap'
+says, `[` `]`), `<Up>` `<Down>` (keeping the column the cursor wants),
+`<Home>` `<End>`, `<C-Home>` `<C-End>`, `<S-Left>` `<S-Right>` (a word,
+`b` / `w`), `<C-Left>` `<C-Right>` (a WORD, `B` / `W`), `<PageUp>`
+`<PageDown>` and `<S-Up>` `<S-Down>` (a page, the cursor kept in the
+window) (`core/insert/move.ts`). Normal and visual mode have the shifted
+and CTRL ones too (`core/actions/cursorKeys.ts`). A Mac's Option+arrow is
+`<M-Left>` whatever `mac_option_is_meta` says, since an arrow types no
+character (`monaco/keys.ts`), and is `<C-Left>`'s WORD move, as MacVim's;
+`Cmd+Option+Down` is decision 7's `<D-M-Down>`. There is no select mode
+and no shift-selection: Shift+arrows move by words and pages, as in Vim.
+
+## The mouse
+
+The keyboard is the primary path; the mouse does what a modern GUI editor's
+does (decision 11), on Vim's model. What it does is always one of the
+engine's own commands, so the keyboard and the mouse cannot disagree.
+
+**In the text** (`monaco/mouse.ts`, `Engine.handleViewCursors`):
+
+- A click puts the cursor there; in visual mode it leaves visual mode.
+  A click into another window makes that window current first.
+- A drag selects: visual mode. A double-click selects a word (visual
+  mode), a triple-click a line (visual line mode, as Vim's), a quadruple
+  click the buffer. Shift+click extends the selection from where it was.
+  Dragging past the window's edge scrolls it (Monaco's autoscroll).
+- In insert mode a drag or a double-click is visual mode for one command,
+  as `CTRL-O v` is (Vim's `(insert) VISUAL`): its command, or `<Esc>`, or a
+  click, goes back to the insert.
+- Alt+click adds a cursor (decision 7). Shift+Alt+drag is Monaco's column
+  selection, which reaches the engine as one cursor per line, each with its
+  selection; it is not Vim's visual block mode (Monaco leaves out a line
+  too short to reach the column, so the block's extent is not known).
+- The middle button does nothing in the text (no X primary-selection paste,
+  no column selection): a Mac has neither. Nor does it paste anywhere else
+  on the page: on Linux Chromium would paste the primary selection into the
+  editor's input after a middle click on the tab strip (`main.tsx`).
+- The wheel and a trackpad scroll the window under the pointer, without
+  making it current.
+- A right-click opens the edit menu (`page/editMenu.ts`), outside the
+  selection after moving the cursor there (Vim's `popup_setpos`): 切り取り,
+  コピー, 貼り付け, すべて選択 (`<D-x>` `<D-c>` `<D-v>` `<D-a>`), then
+  定義へ移動, 参照を検索, 名前の変更, コードアクション (`<C-]>` `grr` `grn`
+  `gra`, as a normal-mode command from any mode). An item is the keys it
+  types, greyed when it could not work: cutting, pasting and renaming in a
+  read-only buffer, a language server's item when no server of the buffer
+  provides it. It is a native menu (`showContextMenu`, as the Sidebar's
+  rows have), drawn by DevHub; an extension's entries would join it after a
+  separator (`editMenu`'s `extra`, decision 26), though the manifest has no
+  such contribution yet.
+
+**Between windows** (`page/frames.ts` `sashes`, `Chrome.tsx` `Sash`): a
+6px handle straddles each border between windows, with the resize pointer
+(`col-resize` / `row-resize`) and the accent line VS Code's sash shows on
+hover. Dragged, it moves that border (`session/layout.ts` `moveBorder`,
+`dragBorder`), in whole columns and rows, neither neighbour below its
+minimum, as `CTRL-W < >` / `+ -` would; double-clicked, every window is
+made equal (`CTRL-W =`). A press on a window or its title makes it current.
+The editor keeps the focus throughout.
+
+**The tab strip**: a press on a tab goes to it; its close button, or the
+middle button on the tab, closes the tab page; a tab dragged along the
+strip moves its tab page (`tabMoveFrom`, a 4px threshold, the accent line
+where it would land); a double-click on the strip's empty part opens a new
+tab page at the end. The last tab page has no close button, only its dot
+(E784). A tab page closed by the mouse whose buffers have unsaved changes
+that no other tab page shows (`unsavedIn`) asks first, as a notice that
+stays: 保存して閉じる (written, then closed) or 破棄して閉じる (closed,
+those buffers deleted). The strip is still shown as 'showtabline' says.
+
+**Scrollbars** (`monaco/options.ts`): each window has a vertical scrollbar
+over the text at its right edge, 10px, that shows while the window scrolls
+or the pointer is over it and fades otherwise (Monaco's `auto`), a rounded
+slider in the theme's scrollbar colours. The slider drags; a press in the
+track pages (`scrollByPage`). A horizontal one appears only with
+`'nowrap'`. No marks on the track (search matches, diagnostics,
+changes): DevHub draws no coloured bars at the side, and the overview
+ruler stays off.
+
+**The status bar** has nothing to press: none of its items is drawn as a
+button, and each one's detail is its tooltip.
 
 ## IME and Japanese input
 
@@ -1340,8 +1552,7 @@ host:
 - **Write**: `:w` sends the text and the hash the buffer was read at. Main
   takes the file's hash on its machine (`sha256sum`, or `shasum -a 256`:
   the file is not read over the link), and if it is different, refuses with
-  `E949: File changed while writing` (Vim's
-  "WARNING: The file has been changed since reading it!!!"), and `:w!`
+  a notice that the file changed since it was read (Vim's E949), and `:w!`
   overwrites. Otherwise main writes, keeping the file's mode (the text as
   stdin to `sh -c 'cat > "$1"'` through `runtime.exec`: the remote
   `writeTextFile` sets the mode it is given), and returns the new hash. Between the check and the write there is a
@@ -1381,9 +1592,9 @@ host:
 
 | Buffer     | Disk changed | What happens                                                                                                                                                                                                                                                                                                 |
 | ---------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Unmodified | Changed      | **Reloaded at once**, as Vim with 'autoread'. The new text is applied as a minimal line diff, so cursors, marks and folds outside the changed lines stay where they are. It is one undo step, so `u` shows what the Agent changed. The message is `"name" reloaded`                                          |
-| Modified   | Changed      | **Conflict**, without merging. The buffer is flagged (`[conflict]` in the status line and `:ls`), and the message is `W12: Warning: File "name" has changed and the buffer was changed in DevHub as well`. `:e!` takes the disk version (your changes stay one `u` away). `:w!` overwrites. `:w` says `E949` |
-| Either     | Deleted      | `E211: File "name" no longer available`. The buffer is kept and marked modified. `:w` writes it back                                                                                                                                                                                                         |
+| Unmodified | Changed      | **Reloaded at once**, as Vim with 'autoread'. The new text is applied as a minimal line diff, so cursors, marks and folds outside the changed lines stay where they are. It is one undo step, so `u` shows what the Agent changed. The status bar says `"name" を再読込しました`                              |
+| Modified   | Changed      | **Conflict**, without merging. The buffer is flagged (`[conflict]` in the status line and `:ls`), and a notice says so under `conflict:<buffer>` until it is over, with 再読み込み (`:e!`, the disk version; your changes stay one `u` away) and 上書き保存 (`:w!`). `:w` is refused in a notice |
+| Either     | Deleted      | A notice under `gone:<buffer>` that the file was deleted, with 保存. The buffer is kept and marked modified; a conflict ends (there is no disk version left to conflict with). `:w` writes it back, and the notice resolves |
 | Untitled   | —            | Not watched                                                                                                                                                                                                                                                                                                  |
 
 - **Shell commands** (devhubVim's "Shell commands"; in the Workspace's
@@ -1454,9 +1665,10 @@ policy with its kept hash as its base:
   gives the disk version back, unmodified. This is the undo history kept:
   Monaco's undo stack is internal and is not carried across a restart, so
   the steps before the restart are not there.
-- **Changed meanwhile**: the kept text, flagged as W12's conflict (`:w`
-  says E949, `:w!` overwrites, `:e!` takes the disk's).
-- **Deleted meanwhile**: the kept text, E211; `:w` writes it back.
+- **Changed meanwhile**: the kept text, flagged as a conflict with its
+  notice (`:w` is refused, `:w!` overwrites, `:e!` takes the disk's).
+- **Deleted meanwhile**: the kept text, with the deleted notice; `:w`
+  writes it back.
 
 An untitled buffer is its empty text with the kept text one undo step on.
 Windows start at the session's cursors; a kept buffer the session does not
@@ -1695,6 +1907,15 @@ extension carries a renderer of its own for it.
   current window, which keeps the keys, or closes the current tab page's
   preview window. The current window must show Markdown to open it, else
   `E: Not a Markdown buffer` and nothing opens.
+- **An HTML file is not previewed here**: `open_in_builtin_browser` and
+  `open_in_system_browser` (the palette, no key shipped) send the Editor's
+  current file, when it is `.html` / `.htm` on this Mac, to the
+  Workspace's built-in browser or the system browser
+  (`CHANNELS.editorOpenInBrowser`, the page answering with
+  `openEditorFileInBrowser`; `docs/browser.md`, "A local HTML file"). The
+  file on disk is what is shown, not unsaved changes. Another buffer says
+  `E: HTML ファイルではありません: …`; a Workspace on another machine is
+  refused by main, said as a notice.
 - **The window.** The session has one `preview` buffer
   (`session/preview.ts`: `togglePreview`), read-only, named `Markdown
   Preview`, shown in an ordinary window: split, resized, closed (`:q`),
@@ -1748,7 +1969,7 @@ registered (they were not).
 | Macros recorded commands                                                                                                  | Macros record keys (Vim's model; `"ap` works)                                                                                    |
 | Tab pages were editor working sets; some editors could not be kept                                                        | A tab page is a layout in the model; models are kept, editors made again                                                         |
 | Comment widgets, webview normal mode, empty editor groups, nav mode across the workbench                                  | Not applicable. `CTRL-W` works within the Editor page; across DevHub it is `Cmd+Q`                                               |
-| `:q` closed an editor group; `:qa` closed the Workspace                                                                   | `:q` closes a window (E444 on the last). `:qa` returns to an empty editor; `:restart` restarts the Editor                        |
+| `:q` closed an editor group; `:qa` closed the Workspace                                                                   | `:q` closes a window (in the only one, its buffer). `:qa` returns to an empty editor; `:restart` restarts the Editor           |
 | `:!cmd` in a terminal tab                                                                                                 | `:!cmd` output in the panel; filters as before, through `Runtime.exec`                                                            |
 | `:js` / `:jsdo` in the local extension host                                                                               | Not in this phase (no extension host)                                                                                            |
 | Encodings were VS Code's (`:set fenc`, `++enc`)                                                                           | UTF-8 only in this phase                                                                                                         |
@@ -1844,3 +2065,25 @@ The design's open questions, as the master answered them:
    of VS Code and Atom, and VS Code is the reference for every piece of
    chrome (tabs, status bar, command input, notifications, panels, theme
    colours).
+10. **Feedback as a modern editor gives it** (「vimを作りたかったわけでは
+    なくモダンエディタを作りたかったので」). The Editor has no Vim message
+    line: no `E…` is drawn as a message. Each thing it can say goes where
+    VS Code would say it — nowhere when a key just cannot do anything, the
+    widget it happened in (the search field's `0/0`, the command line, the
+    cursor), DevHub's in-app notification for a failure or a state the
+    person must know, a question where an answer is needed
+    ([Feedback](#feedback-what-a-modern-editor-says-and-where)).
+11. **Vim's model, a modern editor's look and mouse**
+    (「キーバインドや概念はvimでよい（たとえば、タブもファイルではなく分割の
+    コンテナ）。見た目とマウス体験の話。」, and 「必要ない複雑性は消し、
+    同じ本質を実現できるなかで最も単純な設計と実装こそが正しいです。」).
+    Vim's keys and concepts stay: tab pages (a container of splits, not a
+    file), buffers hidden ones included, windows, registers, the ex line,
+    modal editing, the option names. What is a GUI editor's is how it looks
+    and what the mouse does: overlay scrollbars, borders dragged, the tab
+    strip by the mouse, the mouse in the text, the edit menu
+    ([The mouse](#the-mouse)), and words in plain Japanese. Not taken
+    from the editors around it, by this decision: a tab per file, preview
+    tabs, dropping tab pages or hidden buffers, folding the inputs into
+    palettes, `unnamedplus`, autosave, settings layers, renaming タブページ
+    and ウインドウ, a non-modal mode, `Cmd+F` as a literal search.

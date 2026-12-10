@@ -66,7 +66,7 @@ describe(":marks", () => {
 
   it("filters, and says when none match", () => {
     const v = vim("|a").keys("ma:marks b<CR>");
-    expect(text(v)).toBe('E283: "b" に対応するマークがありません');
+    expect(text(v)).toBe('E283: "b" に当たるマークがありません');
     expect(v.engine.lastFailed).toBe(true);
   });
 });

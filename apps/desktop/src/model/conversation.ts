@@ -145,7 +145,13 @@ export type TranscriptEntry =
  * `routerSummaryMessage`): its own origin so that a pane can tell it from
  * the rest by what DevHub wrote, not by its words (`model/forkReports.ts`);
  * and the person's comments on elements of a page in DevHub's browser,
- * sent from its comments drawer (`browser-comments`, `docs/browser.md`).
+ * sent from its comments drawer (`browser-comments`, `docs/browser.md`);
+ * and a Workspace's group chat starting a member's group turn (`group`,
+ * `docs/group-chat.md`); and the person's own words that DevHub's loop
+ * carries to an agent to act on — an answer, an instruction, a request
+ * (`person-words`, `personDeliveries`) — written apart from its events so
+ * that the main leader's pane keeps them shown while it hides DevHub's own
+ * messages (`model/forkReports.ts`, #187).
  */
 export const INJECTED_ORIGINS = [
   "injection",
@@ -156,6 +162,8 @@ export const INJECTED_ORIGINS = [
   "event",
   "fork-summary",
   "browser-comments",
+  "group",
+  "person-words",
 ] as const;
 export type InjectedOrigin = (typeof INJECTED_ORIGINS)[number];
 
@@ -2584,6 +2592,27 @@ export function isMaintenanceTurn(transcript: Transcript): boolean {
   }
   const first = transcript.sending[0];
   return first !== undefined && isCompactCommand(first.text);
+}
+
+/**
+ * Whether the turn running answers a Workspace's group chat: the last
+ * top-level message since the last turn's end is the group's (origin
+ * `group`), or, until one is drawn, the oldest written and not yet taken
+ * is. Such a turn is read in the group (`docs/group-chat.md`): it marks the
+ * group's tab, not the Agent's row, and raises no "finished" notification.
+ * Decided by origin, as `isMaintenanceTurn` decides upkeep.
+ */
+export function isGroupTurn(transcript: Transcript): boolean {
+  const { state, entries } = transcript;
+  if (state.phase !== "ready" || state.turn !== "running") return false;
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index]!;
+    if (entry.kind === "turn-end") break;
+    if (entry.parent !== null) continue;
+    if (entry.kind === "user") return entry.origin === "group";
+    if (entry.kind === "answer" || entry.kind === "command") return false;
+  }
+  return transcript.sending[0]?.origin === "group";
 }
 
 /**

@@ -251,13 +251,22 @@ describe("the person's direct talk, on the agent", () => {
     void _b;
     void _r;
     expect(v6(file(report)).escalations[0]!.origin).toBe("member");
-    expect(
-      v6(file({ ...report, class: "devhub_request" })).escalations[0]!.origin,
-    ).toBe("leader");
+    // The leader's DevHub request was a devhub_bug escalation: version 8 to
+    // 9 makes it a bug report the leader raised, holding its task.
+    const request = v6(file({ ...report, class: "devhub_request" }));
+    expect(request.escalations).toEqual([]);
+    expect(request.bugReports).toEqual([
+      expect.objectContaining({ origin: "agent", blocking: true }),
+    ]);
     // One from before its class: its title says it.
     expect(
-      v6(file({ ...report, title: "DevHub への要望: 何か" })).escalations[0],
-    ).toMatchObject({ origin: "leader", kind: "devhub_bug" });
+      v6(file({ ...report, title: "DevHub への要望: 何か" })).bugReports,
+    ).toEqual([
+      expect.objectContaining({
+        origin: "agent",
+        title: "DevHub への要望: 何か",
+      }),
+    ]);
   });
 });
 
@@ -439,6 +448,31 @@ describe("what a task holds", () => {
     ).toThrow(
       `version ${String(TASKS_FILE_VERSION + 1)}, and this DevHub reads ${String(TASKS_FILE_VERSION)}`,
     );
+    // A bug report whose handling does not read is refused, never read as
+    // open (it would hold its task again) nor its words for the leader
+    // kept (that way is gone: `readTasksFile` drops them, said).
+    const report = {
+      id: 1,
+      taskId: 1,
+      blocking: true,
+      origin: "agent",
+      title: "t",
+      markdown: "m",
+      at: 1,
+    };
+    expect(
+      tasksFromJson({
+        ...file,
+        bugReports: [{ ...report, handled: { at: 2, how: "retry" } }],
+      }).bugReports,
+    ).toMatchObject([{ handled: { how: "retry" } }]);
+    for (const bad of [
+      { ...report, handled: { at: 2, how: "words" } },
+      { ...report, answer: { markdown: "x", at: 2 } },
+    ])
+      expect(() => tasksFromJson({ ...file, bugReports: [bad] })).toThrow(
+        /bug report 1 of the tasks file does not read/u,
+      );
   });
 
   it("reads #12, 12, T12 and %12 as ids", () => {

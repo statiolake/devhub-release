@@ -18,7 +18,7 @@ describe("a failure as the page shows it", () => {
       module: "agent",
       timestampMs: 1,
       runtimeVersion: "0.1.0",
-      actions: ["retry"],
+      actions: [],
     };
     const carried = new Error(
       `Error invoking remote method 'conversation:continue-in-gui': Error: ${JSON.stringify(refusal)}`,

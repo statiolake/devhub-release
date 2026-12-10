@@ -16,5 +16,5 @@ export const showtabline = defineOption<number>({
   validate: (n) =>
     n === 0 || n === 1 || n === 2
       ? undefined
-      : `E474: 無効な引数です: showtabline=${String(n)}`,
+      : `E474: 引数が正しくありません: showtabline=${String(n)}`,
 });

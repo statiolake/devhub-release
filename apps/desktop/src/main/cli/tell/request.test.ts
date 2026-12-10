@@ -262,3 +262,64 @@ describe("agent resume text from stdin", () => {
 		).toMatchObject({ command: { verb: "agent-resume", prompt: "続けて" } });
 	});
 });
+
+describe("every text a '-' can stand for reads what is piped in (#185)", () => {
+	// One case per verb and text flag: the words, and where the text lands.
+	const cases: readonly (readonly [readonly string[], string])[] = [
+		[["bug", "Wrong pane", "--body", "-"], "body"],
+		[["bug", "separate", "3", "--reason", "-"], "reason"],
+		[["escalation", "edit", "4", "--body", "-"], "body"],
+		[["escalation", "reraise", "4", "--body", "-"], "body"],
+		[["escalation", "withdraw", "4", "--note", "-"], "note"],
+		[["escalation", "screen", "4", "release", "--reason", "-"], "reason"],
+		[
+			["escalation", "screen", "4", "answer", "--text", "-", "--reason", "r"],
+			"text",
+		],
+		[["task", "done", "2", "--body", "-"], "body"],
+		[["task", "gate", "pass", "5", "--note", "-"], "note"],
+		[["task", "gate", "wait", "5", "--note", "-"], "note"],
+		[["task", "gate", "edit", "5", "--note", "-"], "note"],
+		[["agent", "forward", "a", "r1", "--note", "-"], "note"],
+		[["agent", "answer", "a", "r1", "--text", "-"], "text"],
+		[["agent", "send", "a", "-"], "text"],
+		[["notify", "-"], "text"],
+		[["orchestrator", "emit", "--type", "custom.x", "--text", "-"], "text"],
+	];
+	for (const [argv, field] of cases) {
+		it(`${argv.join(" ")}: asks for stdin, then puts it in ${field}`, () => {
+			expect(tellFromWords(argv, "/w", "/h", undefined)).toEqual({
+				kind: "needs-stdin",
+			});
+			const told = tellFromWords(argv, "/w", "/h", "line one\nline two\n");
+			expect(told.kind).toBe("tell");
+			const command = (told as { command: Record<string, unknown> }).command;
+			expect(command[field]).toBe("line one\nline two");
+		});
+	}
+
+	it("refuses an empty pipe loudly rather than sending an empty text", () => {
+		for (const stdin of ["", "\n", "  \n\t"]) {
+			const told = tellFromWords(
+				["bug", "Wrong pane", "--body", "-"],
+				"/w",
+				"/h",
+				stdin,
+			);
+			expect(told.kind).toBe("invalid");
+			expect((told as { message: string }).message).toMatch(
+				/--body -.*nothing was piped in/u,
+			);
+		}
+	});
+
+	it("refuses two '-' in one command: there is one stdin", () => {
+		const told = tellFromWords(
+			["escalation", "screen", "4", "answer", "--text", "-", "--reason", "-"],
+			"/w",
+			"/h",
+			undefined,
+		);
+		expect(told.kind).toBe("invalid");
+	});
+});

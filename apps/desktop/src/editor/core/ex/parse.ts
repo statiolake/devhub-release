@@ -149,7 +149,7 @@ function readAddress(
     base = { kind: "last" };
   } else if (c === "'") {
     const name = r.s[r.i + 1];
-    if (name === undefined) return "E14: 無効なアドレスです";
+    if (name === undefined) return "E14: 行の指定が正しくありません";
     r.i += 2;
     base = { kind: "mark", name };
   } else if (c === "/" || c === "?") {
@@ -158,7 +158,7 @@ function readAddress(
   } else if (c === "\\") {
     const next = r.s[r.i + 1];
     if (next !== "/" && next !== "?" && next !== "&") {
-      return "E10: \\ の後は / か ? か & でなければなりません";
+      return "E10: \\ の後には / か ? か & を書いてください";
     }
     r.i += 2;
     base = {
@@ -328,7 +328,7 @@ export function parseExCommand(
     if (rest.args.trim() !== "") {
       return {
         ...failed(
-          `E492: エディタのコマンドではありません: ${typedCommand()}`,
+          `E492: そのコマンドはありません: ${typedCommand()}`,
           rest.end,
         ),
         range,
@@ -362,7 +362,7 @@ export function parseExCommand(
   }
   if (matches.length === 0) {
     return {
-      ...failed(`E492: エディタのコマンドではありません: ${typedCommand()}`),
+      ...failed(`E492: そのコマンドはありません: ${typedCommand()}`),
       range,
       nameStart,
       name,
@@ -370,7 +370,7 @@ export function parseExCommand(
   }
   if (matches.length > 1) {
     return {
-      ...failed(`E464: ユーザー定義コマンドのあいまいな使用です: ${name}`),
+      ...failed(`E464: コマンド名があいまいです: ${name}`),
       range,
       nameStart,
       name,
@@ -416,12 +416,13 @@ export function parseExCommand(
   };
   const kind = entry.args ?? "none";
   let error: string | undefined;
-  if (bang && entry.bang !== true) error = "E477: ! は許可されていません";
+  if (bang && entry.bang !== true)
+    error = "E477: このコマンドには ! を付けられません";
   else if (range && (entry.range ?? false) === false)
-    error = "E481: 範囲指定は許可されていません";
-  else if (count === 0) error = "E939: 正のカウントが必要です";
+    error = "E481: このコマンドには範囲を付けられません";
+  else if (count === 0) error = "E939: 回数には正の数を指定してください";
   else if (kind === "none" && args.trim() !== "")
-    error = `E488: 余分な文字が後ろにあります: ${args.trim()}`;
+    error = `E488: 余分な文字があります: ${args.trim()}`;
   else if (kind === "required" && args.trim() === "")
     error = "E471: 引数が必要です";
   return error === undefined ? parsed : { ...parsed, error };

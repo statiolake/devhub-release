@@ -121,7 +121,7 @@ describe(":s", () => {
     const v = vim("|a");
     v.keys(":s/x/y/<CR>");
     expect(v.engine.message).toEqual({
-      text: "E486: パターンは見つかりませんでした: x",
+      text: "E486: 見つかりません: x",
       error: true,
     });
     v.keys(":s/x/y/e<CR>");
@@ -129,11 +129,11 @@ describe(":s", () => {
     v.keys(":s/(/y/<CR>");
     expect(v.engine.message?.text).toMatch(/^E383/u);
     v.keys(":s/a/b/ x<CR>");
-    expect(v.engine.message?.text).toBe("E488: 余分な文字が後ろにあります: x");
+    expect(v.engine.message?.text).toBe("E488: 余分な文字があります: x");
     v.is("|a");
     const w = vim("|a");
     w.keys(":s<CR>");
-    expect(w.engine.message?.text).toBe("E35: 以前に正規表現がありません");
+    expect(w.engine.message?.text).toBe("E35: 以前の検索パターンがありません");
   });
 
   it("n counts, p # l print, the report", () => {
@@ -267,7 +267,7 @@ describe("'inccommand' preview", () => {
   it("\\& before any :s is E33", () => {
     const v = vim("|a");
     v.keys(":\\&s/a/b/<CR>");
-    expect(v.engine.message?.text).toBe("E33: 以前に置換正規表現がありません");
+    expect(v.engine.message?.text).toBe("E33: 以前の置換がありません");
   });
 });
 

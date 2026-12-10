@@ -183,6 +183,41 @@ GitHub checkout they name, else Scratch. Any scheme but `http(s)` (`mailto:`…)
 to the system's handler. `devhub:` links (a file: the editor, the レビュー tab)
 are DevHub's own and unchanged.
 
+**A local HTML file.** An Agent often writes its report as a local `.html`
+file; a link to one (a path in a conversation, a Markdown link to a file, a
+`devhub:file` chip) still opens it in the Editor on a click, and its
+right-click menu adds **内蔵ブラウザで開く** and **システムブラウザで開く**
+beside **エディタで開く** (`fileOpenItems` in
+`shell/conversation/linkMenu.ts`, the one place that says what a file link
+offers; which files are HTML — `.html` / `.htm`, any case — is
+`model/fileOpeners.ts`). The same two are commands, `open_in_builtin_browser`
+and `open_in_system_browser`, reached from the palette (or a binding the
+person adds): they act on the Editor's current file, which must be HTML.
+
+- **内蔵ブラウザで開く** loads the file's `file:` URL in a tab of the
+  Workspace's browser — the link's Workspace, as a web link's (an Agent's
+  file: its Workspace; the Orchestrator's: the open Workspace that holds
+  it, else the Orchestrator row's) — on the full session, shown where its
+  ブラウザ page is shown (`routePage`). Main loads it
+  (`BrowserHost.openFile`), after checking the path is an HTML file on this
+  Mac (`main/shell/fileInBrowser.ts`); nothing else can: the address does
+  not take `file:`, a page never follows one (`pageNavigable`), an Agent's
+  `navigate` and `page.goto` refuse it. So the report's own links to other
+  local files are not followed from it either, while what it loads
+  relative to itself (its pictures, styles and scripts) is, as Chromium
+  loads a `file:` page's own resources. Opening it again brings its tab
+  forward and reloads it, since the Agent may have written it again
+  (`tabReuse.ts` takes `file:` addresses as pages). A `file:` tab is not
+  kept across a restart (`keptTabs`).
+- **システムブラウザで開く** hands the same `file:` URL to the system
+  (`shell.openExternal`), which opens it with what opens HTML files there.
+- **Only a file on this Mac.** A Workspace on another machine (SSH,
+  Tailscale) has its files there, which neither browser can load: its
+  links offer neither (`LinkableWorkspace.local`, the Workspace's location
+  for a conversation), and the palette's commands on such a Workspace's
+  Editor are refused, saying so. A file that has gone since the link was
+  drawn is said as gone.
+
 **A link brings forward the tab showing it.** Opening a task's pull request
 from the board, then from its popover, then from the conversation is one
 tab, not three: a link whose page a tab of its browser already shows brings
@@ -263,7 +298,8 @@ so no page can bind `Cmd+Q`.
   learns of them from its log and the toolbar's strip.
 - **Other schemes** (`mailto:`, `zoommtg:`): asked of the person, refused
   while an Agent drives. `devhub:`, `file:`, `javascript:` are never followed
-  from a page. A certificate error is refused, with no "proceed anyway".
+  from a page (a local HTML file is opened by main alone, from DevHub's own
+  menu or palette: **A local HTML file**, above). A certificate error is refused, with no "proceed anyway".
 - **The user agent** is Chromium's, without `Electron/…`.
 
 **Incognito** is per tab: `devhub-incognito-N`, a partition with no

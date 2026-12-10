@@ -128,7 +128,7 @@ describe(":q :q! :clo :on", () => {
     return new SessionStore({ session: s, effects: [] });
   }
 
-  it(":q and :clo close the window; the last one fails with E444", () => {
+  it(":q and :clo close the window; in the last one :q closes its buffer", () => {
     const s = three();
     const { v } = vim("a‖bc", s);
     v.keys(":q<CR>");
@@ -137,11 +137,11 @@ describe(":q :q! :clo :on", () => {
     expect(wins(s)).toHaveLength(1);
     v.keys(":q<CR>");
     expect(wins(s)).toHaveLength(1);
-    expect(v.engine.lastFailed).toBe(true);
-    expect(v.engine.message).toEqual({
-      text: "E444: 最後のウィンドウを閉じることはできません",
-      error: true,
-    });
+    expect(v.engine.lastFailed).toBe(false);
+    expect(v.engine.message).toBeUndefined();
+    expect(s.state.buffers.get(currentWindow(s.state).buffer)?.kind).toBe(
+      "untitled",
+    );
   });
 
   it(":q leaves a modified buffer hidden, :q! drops it", () => {
@@ -231,15 +231,17 @@ describe(":wq :x", () => {
     expect(wins(dirty)).toHaveLength(1);
   });
 
-  it("in the last window it writes, then fails with E444", () => {
+  it("in the last window it writes, then closes the buffer", () => {
     const s = one(true);
     const { v, w } = vim("a‖bc", s);
     v.keys(":wq<CR>");
     expect(w.calls).toEqual(["write"]);
-    expect(v.engine.message).toEqual({
-      text: "E444: 最後のウィンドウを閉じることはできません",
-      error: true,
-    });
+    expect(v.engine.lastFailed).toBe(false);
+    expect(wins(s)).toHaveLength(1);
+    expect(s.state.buffers.get(1)?.loaded).toBe(false);
+    expect(s.state.buffers.get(currentWindow(s.state).buffer)?.kind).toBe(
+      "untitled",
+    );
   });
 
   it("a write that fails closes nothing", () => {
@@ -379,7 +381,7 @@ describe("a number before the name, file names", () => {
     const { v } = vim("a‖bc", s);
     v.keys(":.sp<CR>");
     expect(v.engine.message).toEqual({
-      text: "E14: 無効なアドレスです",
+      text: "E14: 行の指定が正しくありません",
       error: true,
     });
     expect(wins(s)).toHaveLength(1);

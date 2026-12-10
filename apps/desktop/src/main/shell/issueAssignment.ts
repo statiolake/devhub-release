@@ -39,6 +39,7 @@ export function toDomainProfile(
 		profilePresentation(profile, agents),
 		chosenModel,
 		new Map(Object.entries(profile.secrets ?? {})),
+		profile.bare === true,
 	);
 }
 

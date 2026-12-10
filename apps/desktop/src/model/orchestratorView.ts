@@ -8,7 +8,7 @@
  * way following a link is. So a history entry on the Orchestrator row is
  * the selection *and* this view (`AppModel`), and Back from a task's page
  * is the diagram it was opened from. A node's popover over the diagram is
- * in the view (the pane draws it) but not in the place (`placeView`).
+ * in the entry, as its state, but not in the place (`placeView`).
  *
  * Only identity is here: which task, or the Terminal tab. How the place
  * looked —
@@ -70,11 +70,13 @@ export function samePage(
 }
 
 /**
- * The view as a place in Back and Forward records it: a popover is not
- * part of it (statiolake/project-items#166). A popover is the pane's own,
- * as a lightbox is — opened and closed over the diagram without being
- * somewhere — so the entry is the diagram under it, Back and Forward never
- * bring one back, and opening one after Back cuts nothing off.
+ * The view as a place in Back and Forward: what makes two entries the same
+ * place (`samePlace`). A node's popover over the diagram is not part of it —
+ * it is the state of the entry, kept with it as a browser keeps an entry's
+ * scroll (`NavigationHistory.keep`). So opening, moving or closing one
+ * writes the entry on screen and is never a visit that cuts Forward off
+ * (statiolake/project-items#166), and Back and Forward bring the entry back
+ * with the popover it was left with (statiolake/project-items#188).
  */
 export function placeView(view: OrchestratorView): OrchestratorView {
   return view.kind === "graph" && view.popover !== undefined

@@ -49,7 +49,11 @@ describe("a small JSON file of DevHub's own", () => {
 			"the periods start empty",
 		);
 		expect(shaped.refused).toContain("it is not a list");
-		expect(readFileSync(`${path}.corrupt`, "utf8")).toBe('{"a":1}');
+		// Never over the one an earlier read set aside: that is the only copy
+		// of what the file held then.
+		expect(shaped.refused).toContain(`it was moved to ${path}.corrupt.1,`);
+		expect(readFileSync(`${path}.corrupt`, "utf8")).toBe("{ half");
+		expect(readFileSync(`${path}.corrupt.1`, "utf8")).toBe('{"a":1}');
 	});
 
 	it("throws what is not the file's own failure, rather than starting empty", () => {

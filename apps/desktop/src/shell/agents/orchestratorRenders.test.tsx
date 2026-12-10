@@ -221,9 +221,9 @@ describe("an escalation that names no task", () => {
           id: 40,
           taskId: 40,
           origin: "devhub",
-          kind: "devhub_bug",
+          kind: "observed",
           title: "タスクがリンクする 1 枚のカードを GitHub から読めていない",
-          question: { markdown: "- 理由: 上限", at: 0, options: ["リトライ"] },
+          question: { markdown: "- 理由: 上限", at: 0 },
         }),
       ],
     });

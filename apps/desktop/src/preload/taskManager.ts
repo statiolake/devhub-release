@@ -8,20 +8,16 @@
  */
 
 import { contextBridge, ipcRenderer } from "electron";
-import { CHANNELS, type TaskManagerPageBridge } from "../ipc/contract.js";
-import type { AppError } from "../ipc/appShell.js";
+import type { PageBridge } from "../ipc/contract.js";
 import {
 	TASK_MANAGER_CHANNELS,
 	type TaskManagerApi,
 	type TaskRevealWire,
 	type TaskSnapshotWire,
 } from "../ipc/taskManager.js";
-import { on, pageBridge } from "./bridge.js";
+import { pageBridge } from "./bridge.js";
 
-const devhub: TaskManagerPageBridge = {
-	...pageBridge(),
-	onNativeError: (listener) => on<AppError>(CHANNELS.nativeError, listener),
-};
+const devhub: PageBridge = pageBridge();
 
 const devhubTaskManager: TaskManagerApi = {
 	snapshot: () =>

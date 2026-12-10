@@ -27,11 +27,13 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import {
   copyFile,
+  link,
   mkdir,
   open,
   readFile,
   rename,
   stat,
+  unlink,
 } from "node:fs/promises";
 import { dirname } from "node:path";
 import {
@@ -298,7 +300,7 @@ const STATE_ERROR_REASON: Readonly<Record<StateErrorCode, string>> = {
   STATE_PERMISSION_DENIED: "permission was denied",
   STATE_UNSAFE_PATH: "the path is not a private regular file",
   STATE_CORRUPT: "the file on disk could not be parsed",
-  STATE_INVALID: "the state DevHub was about to write is not valid",
+  STATE_INVALID: "the state is not one DevHub accepts",
   STATE_NEWER_VERSION: "the file on disk was written by a newer DevHub",
   STATE_INVALID_TRANSITION: "the state changed in a way the store forbids",
   STATE_CANCELLED: "the write was cancelled",
@@ -392,8 +394,6 @@ export interface LoadMetadata {
    * that vanished for no stated reason.
    */
   readonly corruptionDetail?: string;
-  readonly primaryQuarantined: boolean;
-  readonly backupQuarantined: boolean;
   readonly migrated: boolean;
   /**
    * What a migration changed that the person would otherwise not know about,
@@ -501,6 +501,8 @@ export interface AgentStateRecord {
   profile_presentation?: AgentPresentation;
   /** The model its start chose over its profile's (`AgentProfile.chosenModel`). */
   profile_chosen_model?: string;
+  /** Its profile was bare (`AgentProfile.bare`). Written only when so. */
+  profile_bare?: boolean;
   /** How the Agent was launched to be shown. See version 11. */
   presentation: AgentPresentation;
   ordinal: number;
@@ -1420,6 +1422,7 @@ function launchProfile(
       presentation,
       record.profile_chosen_model,
       secrets,
+      record.profile_bare === true,
     ),
   );
 }
@@ -1656,17 +1659,27 @@ async function moveSnapshotKeys(
  * store keeps the file it replaces as `.bak`, so the second write is what
  * leaves no copy holding the key. A file with none is written once, as
  * before, and a second start of a moved file finds none.
+ *
+ * `project` is the run's acceptance of the file (`hydrateModel`), and it
+ * comes before the first write: a file DevHub refuses — one that parses and
+ * names something the domain will not take — throws out of here with the
+ * file and its `.bak` exactly as they were. Starting anyway on an empty model
+ * would make the next save write that model over the file, and the one after
+ * over its `.bak`: every Workspace gone within seconds. The start ends with
+ * the refusal instead (`createAppController`).
  */
-export async function startState(
+export async function startState<T>(
   store: Pick<JsonStateStore, "saveState">,
   state: PersistedAppState,
   keys: SnapshotKeyStore | undefined,
-): Promise<SnapshotKeyReport> {
+  project: (state: PersistedAppState) => T,
+): Promise<{ readonly report: SnapshotKeyReport; readonly projected: T }> {
   const report = await moveSnapshotKeys(state, keys);
+  const projected = project(state);
   markStarting(state);
   await store.saveState(state);
   if (report.moved.length > 0) await store.saveState(state);
-  return report;
+  return { report, projected };
 }
 
 /**
@@ -2068,6 +2081,7 @@ export function stateFromSnapshot(
         ...(agent.profile.chosenModel === undefined
           ? {}
           : { profile_chosen_model: agent.profile.chosenModel }),
+        ...(agent.profile.bare ? { profile_bare: true } : {}),
         presentation: agent.presentation,
         ordinal: agent.ordinal,
         temporary_name: agent.displayName,
@@ -2579,6 +2593,9 @@ function decodeAgentRecord(where: string, value: unknown): AgentStateRecord {
     profile_chosen_model: decodeOptional(
       object["profile_chosen_model"],
       (entry) => decodeString(at("profile_chosen_model"), entry),
+    ),
+    profile_bare: decodeOptional(object["profile_bare"], (entry) =>
+      decodeBoolean(at("profile_bare"), entry),
     ),
     presentation: decodeMember(
       at("presentation"),
@@ -3410,7 +3427,7 @@ export class JsonStateStore {
   private async loadStateLocked(): Promise<StateLoad> {
     const primary = await readCandidate(this.path);
     if (primary.kind === "missing") {
-      return this.loadBackupOrFresh("missing", false);
+      return this.loadBackupOrFresh("missing");
     }
     if (primary.kind === "unsafe") {
       fail("STATE_UNSAFE_PATH");
@@ -3420,12 +3437,8 @@ export class JsonStateStore {
       fail("STATE_NEWER_VERSION");
     }
     if (decoded.kind === "corrupt") {
-      const quarantined = await quarantine(this.path);
-      return this.loadBackupOrFresh(
-        "corrupt_primary",
-        quarantined,
-        decoded.detail,
-      );
+      await quarantine(this.path);
+      return this.loadBackupOrFresh("corrupt_primary", decoded.detail);
     }
     if (decoded.migrated) {
       await this.saveStateLocked(decoded.state);
@@ -3434,8 +3447,6 @@ export class JsonStateStore {
       state: decoded.state,
       metadata: {
         origin: "primary",
-        primaryQuarantined: false,
-        backupQuarantined: false,
         migrated: decoded.migrated,
         migrationNotes: decoded.migrationNotes,
       },
@@ -3444,7 +3455,6 @@ export class JsonStateStore {
 
   private async loadBackupOrFresh(
     reason: RecoveryReason,
-    primaryQuarantined: boolean,
     primaryDetail?: string,
   ): Promise<StateLoad> {
     const backup = await readCandidate(this.backupPath);
@@ -3458,8 +3468,6 @@ export class JsonStateStore {
           origin: "fresh",
           recoveryReason: reason,
           corruptionDetail: primaryDetail,
-          primaryQuarantined,
-          backupQuarantined: false,
           migrated: false,
           migrationNotes: [],
         },
@@ -3470,15 +3478,13 @@ export class JsonStateStore {
       fail("STATE_NEWER_VERSION");
     }
     if (decoded.kind === "corrupt") {
-      const backupQuarantined = await quarantine(this.backupPath);
+      await quarantine(this.backupPath);
       return {
         state: freshState(),
         metadata: {
           origin: "fresh",
           recoveryReason: "corrupt_primary_and_backup",
           corruptionDetail: primaryDetail ?? decoded.detail,
-          primaryQuarantined,
-          backupQuarantined,
           migrated: false,
           migrationNotes: [],
         },
@@ -3493,8 +3499,6 @@ export class JsonStateStore {
         origin: "backup",
         recoveryReason: reason,
         corruptionDetail: primaryDetail,
-        primaryQuarantined,
-        backupQuarantined: false,
         migrated: decoded.migrated,
         migrationNotes: decoded.migrationNotes,
       },
@@ -3572,15 +3576,17 @@ export class JsonStateStore {
  * Move a file that would not parse out of the way instead of deleting it.
  *
  * The user's state is theirs; a corrupt file is evidence and might be
- * recoverable by hand. Returns whether it was moved, because the load result
- * says so and the app can tell the user where it went.
+ * recoverable by hand. It goes to the first `.corrupt.<n>` not taken —
+ * linked there, which never replaces a file an earlier start set aside as a
+ * rename would, then unlinked here. One that cannot be moved is a refusal of
+ * the whole load or save: left where it is, the next save would write over
+ * it.
  */
-async function quarantine(path: string): Promise<boolean> {
+async function quarantine(path: string): Promise<void> {
   for (let suffix = 0; suffix < 1000; suffix += 1) {
     const candidate = `${path}.corrupt.${String(suffix)}`;
     try {
-      await rename(path, candidate);
-      return true;
+      await link(path, candidate);
     } catch (error) {
       if (
         error instanceof Error &&
@@ -3589,10 +3595,19 @@ async function quarantine(path: string): Promise<boolean> {
       ) {
         continue;
       }
-      return false;
+      throw mapIoError(error, path);
     }
+    try {
+      await unlink(path);
+    } catch (error) {
+      throw mapIoError(error, path);
+    }
+    return;
   }
-  return false;
+  throw new StateError("STATE_IO", {
+    path,
+    cause: new Error(`${path}.corrupt.0 to .corrupt.999 are all taken`),
+  });
 }
 
 export { Agent };

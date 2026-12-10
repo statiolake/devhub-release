@@ -236,7 +236,9 @@ devhub --tell issue assign <url> [--repo GITHUB-URL] [--workspace W] --branch fe
 devhub --tell issue assign <url> [--repo GITHUB-URL] [--workspace W] --branch NAME|--root --editor-only [--offline]
 devhub --tell agent read A [--last N] [--since CURSOR] [--full]   # a GUI agent's transcript, with a cursor; long entries clipped and marked
 devhub --tell agent read A --entry ID                 # one entry, whole (moves no cursor)
-devhub --tell agent send A TEXT|-                     # held until its turn ends, like the composer
+devhub --tell agent send A TEXT|-                     # held until its turn ends, like the composer (refused between two members of a group chat)
+devhub --tell group ask HANDLE...                     # during your group turn, give those members of your group chat the next turns (docs/group-chat.md)
+devhub --tell group show [W]                          # a workspace's group chat: members, who answers, the round's budget, the log
 devhub --tell agent interrupt A
 devhub --tell agent requests A                        # open questions (and permission prompts, read-only)
 devhub --tell agent answer A REQUEST --option N... | --text T

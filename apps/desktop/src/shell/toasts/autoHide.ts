@@ -1,8 +1,8 @@
 /**
  * A toast's time on screen.
  *
- * `general.notice_seconds` after it appears it hides itself (into the notice
- * center; see `shell/notices.ts`), `0` never. The clock stops while the
+ * `general.notice_seconds` after it appears it hides itself (it stays in the
+ * notification history; see `main/shell/noticeBoard.ts`), `0` never. The clock stops while the
  * person is with it — the pointer over it, the keyboard in it, or words in it
  * selected (they are being copied) — and when they leave it runs on from
  * where it stopped, with at least `RESUME_FLOOR_MS` left, so a toast does not

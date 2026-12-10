@@ -495,6 +495,8 @@ export interface InsertContext extends CommandContext {
   /** Edits of the engine's own at the cursors (replace mode, `CTRL-W`), as `ChangeContext.edit`. */
   edit(range: Range, text: string): EditRef;
   placeCursor(index: number, at: Placement): void;
+  /** All the cursors, replacing the set (the insert's cursor keys), as `ChangeContext.placeCursors`. */
+  placeCursors(places: readonly Placement[], primary: number): void;
   /** Close the undo step here and start another (`i_CTRL-W`, `i_CTRL-U`). */
   breakUndo(): void;
   /**
@@ -529,10 +531,17 @@ export interface InsertContext extends CommandContext {
    * only moved the menu as nothing.
    */
   logAs(items: readonly InsertLogItem[]): void;
+  /**
+   * A cursor key moved the cursors (`i_<Left>`, Vim's start_arrow): the
+   * insert starts again after this command, as `i` (`R`) with no count, so
+   * `.` repeats only what is typed from here and undo has a step here
+   * (`breakUndo` is the command's).
+   */
+  restartInsert(): void;
 }
 
 /** Vim's error for a change to a buffer that is not modifiable (`ChangeContext.modifiable`). */
-export const MODIFIABLE_OFF = "E21: 変更できません、'modifiable' がオフです";
+export const MODIFIABLE_OFF = "E21: 読み取り専用のため変更できません";
 
 /** What a command asks (`ChangeContext.ask`). */
 export interface Question {

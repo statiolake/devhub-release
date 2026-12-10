@@ -99,7 +99,10 @@ function page() {
   const screens = new Map<number, string[]>();
   let layout: Extract<ControlToPage, { kind: "layout" }> | undefined;
   let ended: string | undefined;
+  /** What tmux said, drawn along the terminal's bottom. */
   const notices: string[] = [];
+  /** DevHub's own failures, which the page hands to main's notices. */
+  const failures: string[] = [];
   let prompt: Extract<ControlToPage, { kind: "prompt" }> | undefined;
   let menu: Extract<ControlToPage, { kind: "menu" }> | undefined;
   let chooser: Extract<ControlToPage, { kind: "chooser" }> | undefined;
@@ -136,6 +139,7 @@ function page() {
     else if (message.kind === "display-panes-closed") numbers = undefined;
     else if (message.kind === "ended") ended = message.reason;
     else if (message.kind === "notice") notices.push(message.text);
+    else if (message.kind === "failure") failures.push(message.summary);
     else if (message.kind === "pane") {
       const seq = message.seq;
       queueMicrotask(() => painter?.receive({ kind: "ack", seq }));
@@ -155,6 +159,7 @@ function page() {
     },
     screens,
     notices,
+    failures,
     get layout() {
       return layout;
     },
@@ -1674,10 +1679,12 @@ describe.skipIf(TMUX === undefined)(
       const pane = await until("the pane", () => view.layout?.panes[0]?.pane);
       // A buffer chooser is said, not run, and so is a popup with no pty to
       // run it in (`ControlClientOptions.popup`): the client answers on.
+      // DevHub's own failures, not tmux's words: main's notices say them.
       client.receive({ kind: "keys", keys: ["C-q", "m", "C-q", "="] });
-      await until("two notices", () => view.notices.length === 2);
-      expect(view.notices[0]).toContain("display-popup");
-      expect(view.notices[1]).toContain("choose-buffer");
+      await until("two failures", () => view.failures.length === 2);
+      expect(view.failures[0]).toContain("display-popup");
+      expect(view.failures[1]).toContain("choose-buffer");
+      expect(view.notices).toEqual([]);
       client.receive({
         kind: "bytes",
         bytes: new TextEncoder().encode("echo still-here\r"),
@@ -1688,7 +1695,8 @@ describe.skipIf(TMUX === undefined)(
       // A binding that enters copy mode and leaves it is left alone.
       client.receive({ kind: "keys", keys: ["C-q", "y"] });
       await new Promise((resolve) => setTimeout(resolve, 600));
-      expect(view.notices).toHaveLength(2);
+      expect(view.failures).toHaveLength(2);
+      expect(view.notices).toEqual([]);
       client.stop();
       await until("the end", () => view.ended);
     });

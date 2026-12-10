@@ -42,7 +42,6 @@ const mac = {
 };
 
 const handlers: ControlHandlers = {
-	personStarted: () => undefined,
 	activate: () => Promise.resolve(""),
 	open: () => Promise.resolve(""),
 	waitEnded: () => Promise.resolve(""),

@@ -6,6 +6,7 @@
  * replaces it); a server's error is said as completion's is.
  */
 
+import type { ServerFailures } from "./serverFailures";
 import type {
   Floats,
   LanguageFeatures,
@@ -22,7 +23,9 @@ export function windowSignature(options: {
   language(): string;
   /** The primary cursor. */
   cursor(): Pos;
-  say(text: string): void;
+  /** That there is no help, asked for: DevHub's notice (`notices.ts`). */
+  report(text: string): void;
+  failures: ServerFailures;
 }): SignaturePopup {
   let shown = false;
   let asking: Pending<unknown> | undefined;
@@ -52,6 +55,7 @@ export function windowSignature(options: {
         (help) => {
           if (epoch !== mine) return;
           asking = undefined;
+          options.failures.answered(pending.server, "signatureHelp");
           const markdown =
             help === null
               ? undefined
@@ -59,7 +63,8 @@ export function windowSignature(options: {
           if (markdown === undefined) {
             if (shown) options.floats.close();
             shown = false;
-            if (how.auto !== true) options.say("シグネチャヘルプはありません");
+            if (how.auto !== true)
+              options.report("シグネチャヘルプはありません");
             return;
           }
           options.floats.open({
@@ -73,9 +78,7 @@ export function windowSignature(options: {
         (error: unknown) => {
           if (epoch !== mine) return;
           asking = undefined;
-          options.say(
-            `E: ${pending.server}: ${error instanceof Error ? error.message : String(error)}`,
-          );
+          options.failures.failed(pending.server, "signatureHelp", error);
         },
       );
     },

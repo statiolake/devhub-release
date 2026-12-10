@@ -1086,8 +1086,9 @@ What DevHub does not draw yet is not let do that
   repeats and `switch-client -T`. The prefix is held until the key after it
   says which binding it is; a binding whose command waits on the client
   (the commands above, their aliases, inside an `if-shell` too) is not sent,
-  and the page says so quietly ("C-q m: display-popup is not drawn by DevHub
-  yet"). A table tmux was already in is reset. Keys typed
+  and DevHub says so as its own notice ("C-q m: display-popup is not drawn
+  by DevHub yet", `ControlToPage` `failure`, which the page hands to main's
+  `raiseFailure`), not along the terminal's bottom, which is tmux's. A table tmux was already in is reset. Keys typed
   before the bindings were first read wait for them.
 - A key bound to nothing in the root table is the pane's, and goes to it
   as itself (`send-keys` without `-K`, `KeyRoute.pane`): tmux would only

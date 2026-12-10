@@ -58,6 +58,9 @@ export function wrappingFor(
     : "simple";
 }
 
+/** The scrollbars' breadth, as DevHub's own (`tokens.css`: a 10px bar, its thumb inset). */
+export const SCROLLBAR_SIZE = 10;
+
 /** A window's options, on `model` (its size decides the wrapping, `wrappingFor`). */
 export function editorOptions(
   model: monaco.editor.ITextModel | null,
@@ -115,16 +118,19 @@ export function editorOptions(
     overviewRulerBorder: false,
     hideCursorInOverviewRuler: true,
     minimap: { enabled: false },
-    // No scrollbars, as Vim's windows have none: the status line says where
-    // the cursor is. A visible one is a 14px band down the window's right
-    // edge whose slider stops short of the status line (`scrollBeyondLastLine`
-    // makes the content taller than the window). The wheel still scrolls.
+    // An overlay scrollbar, as a native GUI editor's (the owner's ruling:
+    // Vim's model, a GUI's look and mouse): drawn while the text is taller
+    // than the window, faded out until the pointer is over the window or it
+    // scrolls; its slider dragged, a press in its track pages. No marks in
+    // it: no coloured bars at the side (`overviewRulerLanes: 0`). The
+    // horizontal one is `windowOptions`' ('nowrap' alone).
     scrollbar: {
-      vertical: "hidden",
+      vertical: "auto",
       horizontal: "hidden",
-      verticalScrollbarSize: 0,
-      horizontalScrollbarSize: 0,
+      verticalScrollbarSize: SCROLLBAR_SIZE,
+      horizontalScrollbarSize: SCROLLBAR_SIZE,
       useShadows: false,
+      scrollByPage: true,
     },
     renderLineHighlight: "none",
     // Sticky scroll is not loaded, but its option, on by default, still has
@@ -151,6 +157,13 @@ export function editorOptions(
     },
     // Alt+click adds a cursor, reported to the engine.
     multiCursorModifier: "alt",
+    // The middle button does nothing in the text: no X primary-selection
+    // paste (`selectionClipboard`, a feature module this page does not
+    // load) and no column selection, which Monaco's core makes of a middle
+    // drag otherwise. `scrollOnMiddleClick` is what tells the core to leave
+    // the press alone; its own feature (`middleScroll`) is not loaded.
+    selectionClipboard: false,
+    scrollOnMiddleClick: true,
   };
 }
 
@@ -182,6 +195,15 @@ export function windowOptions(
 ): monaco.editor.IEditorOptions {
   return {
     wordWrap: o.wrap ? "on" : "off",
+    // A horizontal scrollbar only when lines do not wrap ('nowrap').
+    scrollbar: {
+      vertical: "auto",
+      horizontal: o.wrap ? "hidden" : "auto",
+      verticalScrollbarSize: SCROLLBAR_SIZE,
+      horizontalScrollbarSize: SCROLLBAR_SIZE,
+      useShadows: false,
+      scrollByPage: true,
+    },
     lineNumbers: o.relativenumber ? "relative" : o.number ? "on" : "off",
     // Without 'list', VS Code's look: the whitespace of a selection.
     renderWhitespace: o.list ? "all" : "selection",

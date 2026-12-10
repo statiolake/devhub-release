@@ -17,7 +17,7 @@ import {
   type Session,
   type Step,
 } from "./model";
-import { goToWindow } from "./windows";
+import { goToWindow, quitRefusal } from "./windows";
 
 /**
  * The first modified buffer, in Neovim's order (check_changed_any): the
@@ -45,10 +45,7 @@ export function quitBlocker(session: Session): BufferEntry | undefined {
   return undefined;
 }
 
-/** Neovim's message for a quit a modified buffer stops: E37, then E162 naming it. */
-export function quitRefusal(name: string): string {
-  return `E37: 最後の変更が保存されていません  E162: バッファ "${name}" の変更は保存されていません`;
-}
+export { quitRefusal } from "./windows";
 
 /**
  * `:qa` (`force`: `:qa!`). A modified buffer stops it (not with `force`):

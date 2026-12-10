@@ -1,7 +1,10 @@
 import { useMemo, type ReactNode } from "react";
 import type { AppAppearance, AppSnapshot } from "../../ipc/appShell";
 import { runningAgentSurfaces } from "../components/shell/surfacePool";
-import { AgentFailure } from "./AgentFailure";
+import {
+  agentFailureSummary,
+  agentFailureTitle,
+} from "../../model/agentFailureWords";
 import { TerminalSurface } from "../terminal/TerminalSurface";
 import { InjectionStatus } from "../components/shell/InjectionStatus";
 import { SmartButtons } from "./SmartButtons";
@@ -101,6 +104,11 @@ export function AgentPane({
                 appearance={appearance}
                 hidden={surface.key !== activeKey}
                 leader={snapshot.orchestratorAgentId === surface.agentId}
+                filesHere={
+                  snapshot.workspaces.find(
+                    (workspace) => workspace.id === surface.workspaceId,
+                  )?.location?.kind === "local"
+                }
               />
             </ComposerFooterExtra.Provider>
           ) : (
@@ -140,21 +148,18 @@ function OverThePane({
 }) {
   return (
     <>
-      {/* A failure about this Agent is drawn over this Agent's pane, because
-          that is where its subject is: a sheet over the pane dimmed, then a
-          banner once dismissed (`AgentFailure`). Keyed by the failure, so a
-          different one is asked about afresh; retired by the next reading
-          that does not say it. */}
+      {/* Why this Agent stopped, in a line along the top of its pane: the
+          state of this place. The failure itself, with what can be done
+          about it, is main's toast (`agentFailureNotices.ts`). */}
       {active.failure ? (
-        <AgentFailure
-          key={`${active.failure.code}\n${active.failure.detail ?? ""}`}
-          agent={active}
-          failure={active.failure}
-        />
+        <p className="mac agent-failure-note" role="status">
+          <strong>{agentFailureTitle(active.failure.code)}</strong>{" "}
+          {agentFailureSummary(active.failure.code)}
+        </p>
       ) : null}
       <InjectionStatus agent={active} />
       {/* After the status, so a terminal's buttons can stand on it. Not over
-          a failure: the failure's actions are what the pane offers then. */}
+          a failure: the failure's toast offers what can be done then. */}
       {active.failure === undefined ? (
         <SmartButtons
           agent={active}

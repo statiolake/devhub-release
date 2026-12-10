@@ -2,8 +2,9 @@
 
 /**
  * What the pane says about a message DevHub queued for its Agent: that it is
- * waiting and for what, and how the last one ended — a failure as an alert.
- * Nothing at all when there is nothing to say.
+ * waiting and for what, and how the last one ended short of failing — a
+ * failure is main's toast (`main/shell/agentFailureNotices.ts`). Nothing at
+ * all when there is nothing to say.
  */
 
 import "@testing-library/jest-dom/vitest";
@@ -75,7 +76,7 @@ describe("the injection status in an Agent's pane", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("still says in a GUI Agent's pane what its transcript does not: what waits, and how one ended that never went", () => {
+  it("still says in a GUI Agent's pane what its transcript does not: what waits, and a cancel", () => {
     mount(
       {
         queued: 1,
@@ -86,9 +87,6 @@ describe("the injection status in an Agent's pane", () => {
     );
     expect(screen.getByRole("status")).toHaveTextContent(
       "エージェントのターン終了待ち",
-    );
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "The Agent ended first.",
     );
     cleanup();
     mount(
@@ -102,8 +100,8 @@ describe("the injection status in an Agent's pane", () => {
     expect(screen.getByRole("status")).toHaveTextContent(/キャンセルしました/u);
   });
 
-  it("keeps a failed send on screen as an alert", () => {
-    mount({
+  it("leaves a failed send to its toast, and says only what still waits", () => {
+    const { container } = mount({
       queued: 0,
       waitingFor: "nothing_queued",
       lastResult: {
@@ -111,8 +109,17 @@ describe("the injection status in an Agent's pane", () => {
         reason: "The pane closed before the text could be typed.",
       },
     });
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "The pane closed before the text could be typed.",
+    expect(container).toBeEmptyDOMElement();
+    cleanup();
+    mount({
+      queued: 1,
+      waitingFor: "agent_busy",
+      lastResult: { kind: "failed", reason: "The Agent ended first." },
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText(/The Agent ended first/)).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "エージェントのターン終了待ち",
     );
   });
 });

@@ -279,6 +279,7 @@ describe("a collection of agent profiles", () => {
       hidden: false,
       description: "",
       advisor: "",
+      bare: false,
     },
     {
       id: "claude",
@@ -292,6 +293,7 @@ describe("a collection of agent profiles", () => {
       hidden: false,
       description: "",
       advisor: "",
+      bare: false,
     },
   ];
 
@@ -323,6 +325,7 @@ describe("a collection of agent profiles", () => {
             hidden: false,
             description: "",
             advisor: "",
+            bare: false,
           },
         ],
       }),
@@ -389,6 +392,7 @@ describe("a collection of agent profiles", () => {
           autoCompactLeadSeconds: 60,
           autoCompactMinTokens: 100_000,
           sleepIdleAfterSeconds: 3600,
+          groupBudget: 2,
           claude: BUILT_IN_CLI_DEFAULTS.claude,
           codex: BUILT_IN_CLI_DEFAULTS.codex,
         },
@@ -446,6 +450,7 @@ describe("a collection of agent profiles", () => {
         autoCompactLeadSeconds: 60,
         autoCompactMinTokens: 100_000,
         sleepIdleAfterSeconds: 3600,
+        groupBudget: 2,
         claude: BUILT_IN_CLI_DEFAULTS.claude,
         codex: BUILT_IN_CLI_DEFAULTS.codex,
       });

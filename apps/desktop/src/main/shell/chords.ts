@@ -37,6 +37,7 @@
 import { chordKeyId, type ChordKey } from "../../model/chordKeys.js";
 import { pairedAgentId } from "../../model/appModel.js";
 import type { TogglePlace } from "../../model/intents.js";
+import type { BrowserOpener } from "../../model/fileOpeners.js";
 import { moveAgent, moveWorkspace } from "../../model/workspaceOrder.js";
 import type { BuiltinSideTab, SideTab } from "../../model/sideArea.js";
 import { formatDevhubLink } from "../../model/devhubLink.js";
@@ -178,6 +179,15 @@ export type ChordEffect =
 	| {
 			readonly kind: "toggle-markdown-preview";
 			readonly workspaceId: string;
+	  }
+	/**
+	 * The Workspace's Editor's current file, an HTML one, opened in its
+	 * built-in browser or the system browser (`model/fileOpeners.ts`).
+	 */
+	| {
+			readonly kind: "open-editor-file-in-browser";
+			readonly workspaceId: string;
+			readonly where: BrowserOpener;
 	  }
 	| { readonly kind: "toggle-browser-agents"; readonly workspaceId: string }
 	| { readonly kind: "browser-pick-element"; readonly workspaceId: string }
@@ -765,6 +775,15 @@ export function resolveChord(
 		case "toggle_markdown_preview":
 			if (!workspace) return undefined;
 			return { kind: "toggle-markdown-preview", workspaceId: workspace.id };
+
+		case "open_in_builtin_browser":
+		case "open_in_system_browser":
+			if (!workspace) return undefined;
+			return {
+				kind: "open-editor-file-in-browser",
+				workspaceId: workspace.id,
+				where: commandId === "open_in_builtin_browser" ? "builtin" : "system",
+			};
 
 		case "switch_side_tab":
 		case "show_terminal":

@@ -37,6 +37,39 @@
   outline: none;
 }
 
+/* A window's scrollbar (`monaco/options.ts`): DevHub's own (`tokens.css`),
+   one thin thumb with no track, in the page's ink, a little wider under the
+   pointer or while it is dragged. Monaco fades it out while the pointer is
+   away and nothing scrolls. */
+.devhub-editor-page
+  .monaco-editor
+  .monaco-scrollable-element
+  > .scrollbar
+  > .slider {
+  box-sizing: border-box;
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background: color-mix(
+      in srgb,
+      var(--devhub-editor-foreground) var(--ink-scrollbar),
+      transparent
+    )
+    padding-box;
+}
+
+.devhub-editor-page
+  .monaco-editor
+  .monaco-scrollable-element
+  > .scrollbar
+  > :is(.slider:hover, .slider.active) {
+  border-width: 2px;
+  background-color: color-mix(
+    in srgb,
+    var(--devhub-editor-foreground) var(--ink-scrollbar-hover),
+    transparent
+  );
+}
+
 /* The carets and highlights are `monaco/view.css`'s; here, a window's
    caret without the keys. */
 /* A window without the keys (another window is current, or the page itself
@@ -66,6 +99,49 @@
 .devhub-editor-separator {
   position: absolute;
   background: var(--devhub-editor-border);
+}
+
+/* A border between windows, to the pointer (`Chrome.tsx` `Sash`): a strip
+   straddling the separator (a column's: the title's top edge), over the
+   editors, the resize pointer over it. Hovered a moment or dragged, its
+   middle is lit in the accent, 2px, as VS Code's sash. */
+.devhub-editor-sash {
+  position: absolute;
+  z-index: var(--z-raised);
+  touch-action: none;
+}
+
+.devhub-editor-sash[data-axis="row"] {
+  cursor: col-resize;
+}
+
+.devhub-editor-sash[data-axis="column"] {
+  cursor: row-resize;
+}
+
+.devhub-editor-sash::after {
+  content: "";
+  position: absolute;
+  background: transparent;
+  transition: background-color 120ms ease;
+}
+
+.devhub-editor-sash[data-axis="row"]::after {
+  inset: 0 calc(50% - 1px);
+}
+
+.devhub-editor-sash[data-axis="column"]::after {
+  inset: calc(50% - 1px) 0;
+}
+
+.devhub-editor-sash:hover::after {
+  transition-delay: 300ms;
+  background: var(--devhub-editor-accent);
+}
+
+.devhub-editor-sash[data-dragging]::after {
+  transition-delay: 0ms;
+  background: var(--devhub-editor-accent);
 }
 
 /* The tab strip: one tab per tab page. The current tab is the editor's
@@ -111,6 +187,20 @@
   color: var(--devhub-editor-foreground);
   background: var(--devhub-editor-background);
   box-shadow: none;
+}
+
+/* A tab being dragged along the strip (`Chrome.tsx` `TabStrip`): faded, and
+   a 2px line in the accent where it would go. */
+.devhub-editor-tab[data-dragged] {
+  opacity: 0.6;
+}
+
+.devhub-editor-tab[data-drop="before"] {
+  box-shadow: inset 2px 0 0 var(--devhub-editor-accent);
+}
+
+.devhub-editor-tab[data-drop="after"] {
+  box-shadow: inset -2px 0 0 var(--devhub-editor-accent);
 }
 
 .devhub-editor-tab-icon {
@@ -177,6 +267,21 @@
 
 .devhub-editor-tab[data-modified]
   .devhub-editor-tab-close:not(:hover)
+  .devhub-editor-tab-dot {
+  display: block;
+}
+
+/* The last tab page cannot be closed (E784): its button is only the dot. */
+.devhub-editor-tab-close:disabled {
+  pointer-events: none;
+}
+
+.devhub-editor-tab-close:disabled svg {
+  display: none;
+}
+
+.devhub-editor-tab[data-modified]
+  .devhub-editor-tab-close:disabled
   .devhub-editor-tab-dot {
   display: block;
 }
@@ -413,7 +518,36 @@
   color: var(--devhub-editor-accent);
 }
 
-/* ---- notifications: an error, a command's question ------------------------ */
+/* What a search line finds, at the field's end (`3/17`; none: `0/0`). */
+.devhub-editor-cmdline-count {
+  flex: none;
+  font-size: 12px;
+  color: var(--devhub-editor-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.devhub-editor-cmdline-count[data-none] {
+  color: var(--devhub-editor-error);
+}
+
+/* Why the line typed failed, under the field, as a quick input's validation message. */
+.devhub-editor-cmdline-note {
+  position: absolute;
+  top: 100%;
+  left: -1px;
+  right: -1px;
+  box-sizing: border-box;
+  padding: 4px 8px;
+  font-size: 12px;
+  line-height: 17px;
+  overflow-wrap: anywhere;
+  color: var(--devhub-editor-foreground);
+  background: var(--devhub-editor-widget);
+  border: 1px solid var(--devhub-editor-error);
+  border-radius: 0 0 6px 6px;
+}
+
+/* ---- a command's question, as a notification ------------------------------- */
 
 .devhub-editor-notification {
   position: absolute;
@@ -439,11 +573,6 @@
   display: flex;
   padding-top: 1px;
   color: var(--devhub-editor-accent);
-}
-
-.devhub-editor-notification[data-error] .devhub-editor-notification-icon,
-.devhub-editor-notification[data-error] .devhub-editor-notification-text {
-  color: var(--devhub-editor-error);
 }
 
 .devhub-editor-notification-text {
@@ -558,10 +687,6 @@
   overflow: hidden;
   white-space: pre;
   text-overflow: ellipsis;
-}
-
-.devhub-editor-panel-body[data-error] > .devhub-editor-pager-line {
-  color: var(--devhub-editor-error);
 }
 
 /* `:!`: terminal output, in the editor's font. */

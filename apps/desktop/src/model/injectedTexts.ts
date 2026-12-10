@@ -20,29 +20,13 @@ export interface InjectedText {
   readonly text: string;
 }
 
-const taskHandlingBugReport =
-  'DevHubの不具合で作業を進められない場合や、対応済みの通知が繰り返される場合は、通知の内容と実際に確認した状態を添え、devhub --tell escalation new --kind devhub_bug --task {TASK} --title "…" --body - で報告してください。';
-const taskHandlingNoParking =
-  "バックグラウンドのタスク (開発サーバー、watcher、長いビルド) を待つために番を終えないでください。バックグラウンドで動いているだけでは進捗になりません。必要なものはフォアグラウンドで待つか、ほかの作業を進めるか、エスカレーションしてください。";
 const raiseHow = `devhub --tell escalation new --kind ${MEMBER_KIND_CHOICES} --title … --body - (種類は自分で選ぶ: ${kindList("ja")}。本文は手を入れずにそのままマスターに見せられるように書く: 状況・証拠・いま要るもの・答えのあと何をするか。スクリーンショットや出力は --attach、PR や Issue は URL で)`;
-const taskHandlingNextSteps =
-  "次のどれかを選んでください。\n" +
-  "1. 担当分に続きがあれば、作業を続ける。\n" +
-  "2. 取り返しのつかない工程に進む許可、またはエージェントにはできないことが要るなら、エスカレーションを上げる: " +
-  raiseHow +
-  "。取り返しのつく選択は自分で決め、報告に書く。\n" +
-  "3. 作業が終わり、ワークフローの工程が完了を許すなら (task show で確かめる)、task done {TASK} --body - で完了を報告する。残作業があるなら完了ではない。\n" +
-  "4. DevHub の不具合なら報告する。" +
-  taskHandlingBugReport +
-  "\n" +
-  taskHandlingNoParking;
-
 export const INJECTED_TEXTS = {
   illegal_wait: {
     about:
-      "to a member found waiting on background work or in a blocking sleep or poll, after DevHub interrupted it and stopped what it waited on ({TASK}: its task; {VERDICT}: BACKGROUND or FOREGROUND; {STOPPED}: what was stopped)",
+      "to a member found waiting on background work or in a blocking sleep or poll, after DevHub interrupted it and stopped what it waited on ({TASK}: its task; {VERDICT}: BACKGROUND or FOREGROUND, not in the default; {STOPPED}: what was stopped)",
     placeholders: ["TASK", "VERDICT", "STOPPED"],
-    text: `— DevHub より: あなたは待つだけの状態でした ({VERDICT})。DevHub が番を中断し、待っていたもの ({STOPPED}) を止めました。待たないでください: 待つことはメンバーの仕事ではありません。何を・なぜ待つのかをエスカレーションに書いて上げる (${raiseHow}。リーダーが審査する) か、ほかの作業を進めてください。何か変われば DevHub が知らせます。`,
+    text: "待つのは禁止です。番を中断し、{STOPPED} を止めました。\nフォアグラウンドで作業を続けるか、何を待つのかをエスカレーションで上げてください。",
   },
   master_prefix: {
     about: "the first words of the master's words to a member",
@@ -62,18 +46,18 @@ export const INJECTED_TEXTS = {
   direct_enter: {
     about: "to a member, as the master starts talking with it directly",
     placeholders: [],
-    text: "マスターとの直接対話になりました。マスターはこの会話にいるので、確認や相談はエスカレーションにせず、ここで直接してください。\nこの間 `devhub --tell escalation new` とリーダーへの `agent send` は断られます。",
+    text: "マスターと直接対話中です。確認や相談はここで直接してください。",
   },
   direct_leave: {
     about: "to a member, as direct talk ends",
     placeholders: [],
-    text: "マスターとの直接対話が終わりました。\n以後の確認や相談はエスカレーション (`devhub --tell escalation new`) でしてください。リーダーからの連絡も再び届きます。",
+    text: "マスターとの直接対話が終わりました。確認や相談はエスカレーションでしてください。",
   },
   plan_first: {
     about:
-      "to a member started for a task on a profile of [orchestrator] plan_first, with its first message: settle the plan of a large change with the leader before implementing it",
+      "to a member started for a task on a profile of [orchestrator] plan_first, with its first message: settle the plan of a large change with the leader before implementing it (the /devhub-member skill has the rest)",
     placeholders: [],
-    text: '方針を先に決めてください (マスターの設定 [orchestrator] plan_first で、このプロファイルのメンバーはそうする)。このタスクで大きな変更 (複数のファイルにまたがる、設計や構造に関わる) をするときは、実装を始める前に方針をエスカレーションで上げ、リーダーの LGTM を受けてから実装を始めてください: devhub --tell escalation new --kind proceed --title "方針: …" --body - (何をどう変えるか、変えるファイル、選ばなかった案とその理由、どう確かめるか)。上げたら実装には手を付けずに番を終えます (調べるのは続けてよい)。方針はリーダーが審査して答え、マスターには上がりません: LGTM なら実装を始め、直す点が返ればそれに沿って方針を直してもう一度上げます。小さく明快な変更 (1 ファイルで済む、機械的な修正) は、方針を上げずにそのまま進めてかまいません。',
+    text: '大きな変更 (複数ファイル、設計や構造) は、実装の前に escalation new --kind proceed --title "方針: …" で方針を上げ、リーダーの LGTM を待ってください。\n本文: 何をどう変えるか、変えるファイル、選ばなかった案、確かめ方。小さく機械的な変更はそのまま進めてよい。',
   },
   decided: {
     about: "to a member: the leader decided its escalation",
@@ -84,132 +68,127 @@ export const INJECTED_TEXTS = {
     about:
       "to a member: the leader's screening turn sent its escalation back (withdrawn, not raised to the master)",
     placeholders: ["ID", "TITLE", "WHY"],
-    text: "!{ID}「{TITLE}」は差し戻します (マスターには上げていません)。足りないもの: {WHY}\nescalation show {ID} --body で元の Markdown を取り出し、足りないものを足して escalation reraise {ID} --body - に渡してください。",
+    text: "!{ID}「{TITLE}」を差し戻します。足りないものを足して escalation reraise {ID} --body - で上げ直してください: {WHY}",
   },
   withdrawn_moved: {
     about:
       "to an escalation's raiser (its member, or the leader): its task's member started running, so DevHub withdrew it ({ID}, {TITLE})",
     placeholders: ["ID", "TITLE"],
-    text: "!{ID}「{TITLE}」は、メンバーが動き出したので DevHub が取り下げました。まだ必要なら escalation reraise {ID} で上げ直してください (変わったところだけ --title / --body -。下書きになり番を終えると出ます)",
+    text: "!{ID}「{TITLE}」を取り下げました (メンバーが動き出したため)。まだ必要なら escalation reraise {ID} で上げ直してください。",
+  },
+  withdrawn_bug: {
+    about:
+      "to an escalation's raiser (its member, or the leader): a bug report was raised on its task, which overrides an escalation there, so DevHub withdrew it ({ID}, {TITLE}; {BUG}: the report)",
+    placeholders: ["ID", "TITLE", "BUG"],
+    text: "!{ID}「{TITLE}」を取り下げました (このタスクに不具合報告 {BUG} が立ったため)。まだ必要なら escalation reraise {ID} で上げ直してください (不具合報告が扱われるまで下書きのまま待ちます)。",
   },
   hour_withdrawn: {
     about:
       "to an escalation's raiser (its member, or the leader): it was open an hour and DevHub withdrew it ({ID}, {TITLE})",
     placeholders: ["ID", "TITLE"],
-    text: "!{ID}「{TITLE}」は 1 時間たったので DevHub が取り下げました。マスターが DevHub の外で済ませていることが多いので、状況を確かめ直してください。まだマスターの判断が要るときだけ escalation reraise {ID} (何が変わったかは --body -) で上げ直し、要らなければそのまま進めてください。",
+    text: "!{ID}「{TITLE}」を 1 時間で取り下げました。状況を確かめ直し、まだ必要なときだけ escalation reraise {ID} で上げ直してください。",
   },
-  nag: {
+  no_progress: {
     about:
-      "to a task's member, once, when nobody moves the task and no escalation is open ({WORKFLOW}: its workflow state's instruction, or empty); the next time DevHub raises `stalled` to the leader instead",
+      "the fact of `no_progress`, to a task's member: nothing about the task moved since its last turn, nobody works on it and no escalation is open ({WORKFLOW}: ` (工程「…」: its instruction)`, or empty)",
     placeholders: ["TASK", "TITLE", "WORKFLOW"],
-    text: `%{TASK}「{TITLE}」が止まったままで、エスカレーションが出ていません。{WORKFLOW}${taskHandlingNextSteps}\nこのまま何も変わらなければ、次は DevHub がリーダーに知らせます (stalled)。`,
+    text: "止まっています{WORKFLOW}。前のターンから何も変わっていません。",
   },
   not_your_turn: {
     about:
-      "to a gated task's member, before its events: the task is not due yet ({TASK}; {WHY}: what it waits for)",
+      "to a gated task's member, the first line of its events: the task is not due yet ({TASK}; {WHY}: what it waits for)",
     placeholders: ["TASK", "WHY"],
-    text: "%{TASK} はまだ番ではありません ({WHY})。前のタスク (前提) を待っているだけなら、エスカレーションは要りません。下の知らせが状況を変えるなら対応し、必要ならエスカレーションしてください。",
+    text: "(まだ番ではありません: {WHY})",
   },
-  task_events: {
+  task_event: {
     about:
-      "to a task's member: what DevHub observed about its task ({EVENTS}: one line each)",
-    placeholders: ["TASK", "TITLE", "EVENTS"],
-    text: `%{TASK}「{TITLE}」について DevHub が見つけたことです。自分の担当に当たる項目に対応してください。\n{EVENTS}\n${taskHandlingNextSteps}`,
+      "to a task's member: the one event DevHub tells it about its task, the fact as read ({EVENT}; one event per message)",
+    placeholders: ["TASK", "TITLE", "EVENT"],
+    text: "%{TASK}「{TITLE}」: {EVENT}",
   },
   event_ci_failing: {
     about:
-      "one event line: a pull request's checks fail on its head ({PR}: the pull request and its head; {URL}: the pull request alone)",
+      "the fact of `ci_failing`: a pull request's checks fail on its head ({PR}: the pull request and its head; {URL}: the pull request alone, not in the default)",
     placeholders: ["PR", "URL"],
-    text: "- CI: {PR} のチェックが失敗しています。ログを確認し、原因を直してください。原因が作業の外 (外部サービスの障害など) にあって直せず、この知らせが誤りだと思うなら、devhub --tell escalation new --kind suppress_event --event ci_failing --pr {URL} --title … --body - で、この PR の CI の知らせを止めてよいかマスターに聞けます (聞いている間は保留)。",
+    text: "CI が失敗しています: {PR}",
   },
   event_comment: {
     about:
-      "one event line: a new conversation comment on a card of the task ({WHERE}: its URL; {WHO}: its author; {EXCERPT}: its first words)",
+      "the fact of `comment`: a new conversation comment on a card of the task ({WHERE}: its URL; {WHO}: its author; {EXCERPT}: its first words)",
     placeholders: ["WHERE", "WHO", "EXCERPT"],
-    text: "- コメント: {WHERE} に新しいコメントがあります ({WHO}):「{EXCERPT}」。読んで、必要なら対応してください。",
+    text: "新しいコメントがあります: {WHERE} ({WHO})「{EXCERPT}」",
   },
   event_conflict: {
     about:
-      "one event line: a pull request of the task can no longer merge cleanly",
+      "the fact of `conflict`: a pull request of the task can no longer merge cleanly",
     placeholders: ["PR"],
-    text: "- コンフリクト: {PR} がベースときれいにマージできなくなりました。ベースを取り込む (rebase か merge) して解消してください。",
+    text: "PR がベースとコンフリクトしています: {PR}",
   },
   event_mention: {
     about:
-      "one event line: the viewer is mentioned, or asked for review, on a card of the task ({WHERE}: its URL; {WHAT}: mentioned or review requested)",
+      "the fact of `mention`: the viewer is mentioned, or asked for review, on a card of the task ({WHERE}: its URL; {WHAT}: mentioned or review requested)",
     placeholders: ["WHERE", "WHAT"],
-    text: "- {WHAT}: {WHERE}。読んで、必要なら対応してください。",
+    text: "{WHAT}: {WHERE}",
   },
   event_pr_closed: {
     about:
-      "one event line: a pull request of the task closed without merging, or merged while its Issue stays open ({PR}; {WHAT}: which)",
+      "the fact of `pr_closed`: a pull request of the task closed without merging, or merged while its Issue stays open ({PR}; {WHAT}: which)",
     placeholders: ["PR", "WHAT"],
-    text: "- PR: {PR} は{WHAT}。ワークフローの次の工程を確かめて進めてください (続きの PR、Issue を閉じる、承認を求める)。",
+    text: "PR が{WHAT}: {PR}",
   },
   event_review_comments: {
-    about: "one event line: a pull request has unresolved review threads",
+    about:
+      "the fact of `review_comments`: a pull request has unresolved review threads whose last comment is not the viewer's",
     placeholders: ["PR", "COUNT"],
-    text: "- レビュー: {PR} に未解決のスレッドが {COUNT} 件あります。読んで、必要な修正や返信をして解決してください。",
+    text: "未解決のレビュースレッドが {COUNT} 件あります (最後のコメントがこちらのものでないもの): {PR}",
   },
   limit_resume: {
     about:
       "to a member stopped at its CLI's usage limit, once the limit has reset: go on ({CLI}: the CLI)",
     placeholders: ["TASK", "TITLE", "CLI"],
-    text: "%{TASK}「{TITLE}」: {CLI} の使用上限がリセットされた。止まったところから作業を続けてください。",
+    text: "{CLI} の使用上限がリセットされました。止まったところから続けてください。",
   },
   limit_reopen: {
     about:
       "to a member started afresh by 「閉じて開き直す」 after the task's member stopped at its CLI's usage limit ({FROM}: the stopped member's name)",
     placeholders: ["TASK", "TITLE", "FROM"],
-    text: "%{TASK}「{TITLE}」の担当を引き継いでください。前の担当 {FROM} は CLI の使用上限で止まったため閉じました。task show {TASK} でタスクと経緯を読み、このワークスペースの作業 (git status、git log) から続けてください。",
+    text: "%{TASK}「{TITLE}」を {FROM} から引き継いでください (使用上限で停止)。task show {TASK} と git status / git log から続けてください。",
   },
   start_member: {
     about:
-      "to the leader: a task has no member and something waits for one ({WAITING}: what waits, a line each, or empty; {CARDS}: a note when its cards are all closed, or empty)",
+      "the fact of `start_member`, to the leader: a task has no member and something waits for one ({WAITING}: what waits, a line each, or empty; {CARDS}: a note when its cards are all closed, or empty)",
     placeholders: ["TASK", "TITLE", "WAITING", "CARDS"],
-    text: "%{TASK}「{TITLE}」に担当のメンバーがいない。メンバーを付けて進める (agent new --task {TASK}、Issue があれば issue assign <URL> --task {TASK}、前のエージェントを続けるなら agent resume %{TASK})。要らなければ task done {TASK} / task drop {TASK}、待つものがあるならゲート (task gate new --before {TASK} …)。どれもしなければ DevHub はもう一度だけ聞き、それでも変わらなければ DevHub の不具合としてマスターに上げる。{CARDS}{WAITING}",
-  },
-  workflow_correction: {
-    about:
-      "to a member: after a turn, the task's Issue matches no state of its Project workflow; DevHub writes nothing back, the member corrects it ({OUTCOME}: where it is)",
-    placeholders: ["TASK", "OUTCOME"],
-    text: `%{TASK} のターン終了時にワークフローを確認しました。{OUTCOME}\ntask show {TASK} と GitHub の状態を読み、条件を満たす工程になるよう更新してください。\n${taskHandlingBugReport}`,
-  },
-  workflow_guard: {
-    about:
-      "to a member: a move of the task's Issue on GitHub that a guard of its workflow forbids (into a state with approval, or out of one with exit_approval, the step not proceeded); DevHub writes nothing back, the member moves it back or has the step approved ({WHAT}: the move; {OUTCOME}: where to move it back to; {STEP}: the step)",
-    placeholders: ["TASK", "WHAT", "OUTCOME", "STEP"],
-    text: `%{TASK}: {WHAT}{OUTCOME}\nこの移動にはマスターの承認が要ります。承認が要らない移動なら、GitHub で元の工程に戻してください。進める必要があるなら devhub --tell escalation new --kind proceed --step {STEP} で証拠を添えて聞いてください (「すすめてよい」が出れば、移した工程はそのまま通ります)。GitHub 上で誰が動かしても承認にはなりません。\n${taskHandlingBugReport}`,
-  },
-  stalled: {
-    about:
-      "the problem line of `stalled`, the notice DevHub gives the leader when a nag would go a second time with nothing changed ({TASK})",
-    placeholders: ["TASK"],
-    text: "%{TASK} の担当に一度促したが、そのあとのターンでも何も変わらず、エスカレーションも出ていない。誰も動かしていない。",
+    text: "担当がいません。{CARDS}{WAITING}",
   },
   cleanup_leftovers: {
     about:
-      "the problem line of `cleanup_leftovers`, the notice DevHub gives the leader when a close's or a drop's cleanup stopped at work left in the task's worktrees ({TASK}; {WHAT}: 完了 or 外す; {WHY}: why it was decided; {LEFTOVERS}: what is left, a line each — what --discard would discard)",
+      "the fact of `cleanup_leftovers`, to the leader: a close's or a drop's cleanup stopped at work left in the task's worktrees ({TASK}; {WHAT}: 完了 or 外す; {WHY}: why it was decided, not in the default; {LEFTOVERS}: what is left, a line each — what task cleanup --discard would discard)",
     placeholders: ["TASK", "WHAT", "WHY", "LEFTOVERS"],
-    text: "%{TASK} は{WHAT}に決まった ({WHY}) が、後片付け (エージェントを止め worktree を消す) が worktree に残っている作業で止まった。DevHub は何も捨てていない。タスクは待機 (後片付け待ち) で、閉じていない。残っているもの (--discard で捨てるもの):\n{LEFTOVERS}\nworktree を見て (git status / git diff / git log)、決める: 調査用のメモや一時ファイルなど要らないものなら task cleanup {TASK} --discard (捨てて{WHAT}にする。コミットはブランチに残る)。要るものなら担当にコミットして push させ (agent send)、終わったら task cleanup {TASK}。捨ててよいか自分で判断できない (まだ push していない本物の作業に見える) ときだけ、escalation new --kind proceed --task {TASK} で何が失われるかを書いてマスターに聞く。",
+    text: "{WHAT}にする後片付けが、worktree に残った作業で止まっています。残すなら担当に push させてから task cleanup {TASK}、要らなければ task cleanup {TASK} --discard。\n{LEFTOVERS}",
+  },
+  card_held: {
+    about:
+      "the fact of `card_held`, to the leader: the task's card was read in a `paused` workflow state, moved there since the last reading ({STATE}: the state's name; {CARD}: the card's URL; {AT}: when it was read)",
+    placeholders: ["TASK", "STATE", "CARD", "AT"],
+    text: "カードが保留の工程「{STATE}」に移りました ({CARD}、{AT} に読んだ)。",
   },
   leader_notice: {
     about:
-      "to the leader: DevHub's notice about a task ({KIND}: `start_member`, `stalled`, `start_failed`, `wait_unrecorded`, `workflow_unmatched`, `cleanup_leftovers`, `deadline_passed`, `direct_talk`, `report_withdrawn`; {WHAT}: the condition and its evidence; {AGAIN}: the retry's note, or empty)",
-    placeholders: ["TASK", "TITLE", "KIND", "WHAT", "AGAIN"],
-    text: "[通知] %{TASK}「{TITLE}」: {KIND}。{WHAT}\n{AGAIN}task show {TASK} で読み、対処する: 担当に伝える (agent send)、メンバーを付ける・替える、計画やゲートを直す、task done / task drop。条件がなくなれば DevHub が通知を閉じる。",
+      "to the leader: an event whose first responder is the leader, its fact as DevHub read it ({KIND}: the event's kind; {WHAT}: the fact, with where and when it was read; {TASK}, {TITLE}: not in the default, the line head names the task)",
+    placeholders: ["TASK", "TITLE", "KIND", "WHAT"],
+    text: "[{KIND}] {WHAT}",
   },
-  notice_again: {
+  member_ignored: {
     about:
-      "the retry's note in `leader_notice`: the leader's turn ended and the condition still holds",
-    placeholders: [],
-    text: "2 回目: 前の番のあとも状況が変わっていない。この番で対処しなければ、DevHub の不具合 (devhub_bug) としてマスターのボードに上がる。\n",
+      "to the leader: the member was told an event and the task is quiescent again with the fact unchanged — the audit ({AT}: when the member was told; {TOLD}: its notification as it went; {SINCE}: the member since, and the fact now)",
+    placeholders: ["TASK", "TITLE", "AT", "TOLD", "SINCE"],
+    text: "[member_ignored] %{TASK}「{TITLE}」: メンバーがこの通知に反応しませんでしたが、これはルール違反です。メンバーが何を誤解しているか突き止めて解消するように指示してください。\n通知 ({AT}): {TOLD}\nその後のメンバー: {SINCE}",
   },
   screening: {
     about:
       "to the leader's screening turn: the member's escalation it judges ({KIND}: its kind)",
     placeholders: ["ID", "TITLE", "TASK", "BY", "KIND"],
-    text: 'メンバー ({BY}) が !{ID}「{TITLE}」({KIND}, %{TASK}) を上げた。escalation show {ID} を読み、メンバーのトランスクリプトは読まず (読めない)、書かれた内容 (本文・添付・リンク)・タスクの Issue と PR・決定ログ (decisions search) だけで判定する: 自分で決められるなら escalation screen {ID} answer --text "<担当への言葉>" --reason "<根拠>"、マスターにしか決められず報告がそのまま見せられるなら escalation screen {ID} release --reason "…"、報告だけで判断できない・そのまま見せられないなら escalation screen {ID} send-back --reason "<何が足りないか>"。種類は変えない。',
+    text: '!{ID}「{TITLE}」({KIND}, %{TASK}, {BY}) を審査してください (escalation show {ID})。\nescalation screen {ID} answer --text "…" --reason "…" / release --reason "…" / send-back --reason "…"',
   },
   decoy_screen_incomplete: {
     about:
@@ -256,82 +235,112 @@ export const INJECTED_TEXTS = {
     about:
       "after the delivery a leader fork handles ({LEADER}: the main leader's id)",
     placeholders: ["LEADER"],
-    text: "— DevHub より: あなたはこの配信を処理するリーダー (fork) です。上のメッセージを憲章 4「あなたが配信を処理するリーダーのとき」どおりに処理する。メインリーダーは {LEADER}。",
+    text: "(fork。メインリーダーは {LEADER})",
   },
   fork_pending: {
     about: "before the earlier forks' summaries a fork is given",
     placeholders: [],
-    text: "メインリーダーにまだ届いていない、ほかのリーダーの要約 (同じタスクの続きなら踏まえる):",
+    text: "未報告の fork の要約 (同じタスクなら踏まえる):",
   },
   gate_check_note: {
     about: "after the gates the gate checker is given",
     placeholders: [],
-    text: "— DevHub より: 上の各ゲートを憲章「ゲートの確認係」どおりに確かめて答える。",
+    text: "上の各ゲートが満たされたかだけ答えてください。",
   },
   instruction: {
     about:
-      "to a task's member, before the master's instruction about its task, sent from the task's popover on the board ({TASK}, {TITLE})",
+      "to a task's member, before the master's instruction about its task, sent from the task's popover on the board ({TASK}, {TITLE}: not in the default)",
     placeholders: ["TASK", "TITLE"],
-    text: "%{TASK}「{TITLE}」へのマスターの指示 (マスターの決定。決定ログに記録済み。この指示どおりに進める):",
+    text: "この指示どおりに進めてください:",
+  },
+  instruction_leader: {
+    about:
+      "to the leader, before the master's instruction about a task with no member, sent from the task's popover on the board ({TASK}; {TITLE}: not in the default)",
+    placeholders: ["TASK", "TITLE"],
+    text: "%{TASK} マスターより (メンバーなし): この指示どおりに進めてください:",
   },
   instruction_copy: {
     about:
       "to the main leader, the master's instruction about a task that a fork handles ({TASK}, {WORDS})",
     placeholders: ["TASK", "WORDS"],
-    text: "マスターが %{TASK} に指示した (別のリーダーが処理する。中継は要らない): 「{WORDS}」",
+    text: "マスターが %{TASK} に指示 (中継不要): 「{WORDS}」",
   },
   fork_summaries: {
     about: "before the forks' summaries the main leader is sent",
     placeholders: [],
-    text: "[リーダー] DevHub が配信ごとのリーダーで処理した結果の要約です (処理済み: 憲章 4)。問題がなければ「了解」とだけ返す。",
+    text: "[リーダー] ほかのリーダーの処理結果です (処理済み)。問題がなければ「了解」とだけ返してください。",
   },
   upgraded: {
     about:
       "to the main leader at its start, when DevHub's version changed since its last ({FROM}, {TO})",
     placeholders: ["FROM", "TO"],
-    text: 'DevHub が {FROM} から {TO} に更新された。開いている DevHub の不具合 (escalation list --kind devhub_bug) を読み、この版で解決したものは escalation withdraw N --note "{TO} で解決" で閉じる。',
+    text: "DevHub が {FROM} → {TO} に更新されました。",
   },
   version_unrecorded: {
     about:
       "to the main leader at its start, when no previous DevHub version was recorded ({TO}: the current version)",
     placeholders: ["TO"],
-    text: "前回起動時の DevHub のバージョンが記録されていない。現在は {TO}。",
-  },
-  version_review: {
-    about:
-      "to the main leader at its start, when DevHub's previous version differs or was not recorded",
-    placeholders: [],
-    text: "DevHub の仕組みが変わっている可能性があるため、現在の DevHub の仕様を確認し、使っているスキル・起動プロンプト・関連設定を見直して、必要に応じて更新する。",
+    text: "前回の DevHub のバージョンが記録されていません (現在 {TO})。",
   },
   links_migrated: {
     about:
       "to the main leader, once each time there is something new: what DevHub changed in the tasks' links — a pull request detached by the pull-request sync (GitHub relates it to the Issue on neither side, or answered that it is not there or not readable), and what the conversion to one controlling Issue per task did: tasks split, links, labels and the pull requests that needed GitHub to place dropped ({LIST}: a line each)",
     placeholders: ["LIST"],
-    text: "DevHub がタスクのリンク (制御 Issue とその PR。PR は GitHub 上で Issue に関係づいたものだけを DevHub が付ける) を次のように直した:\n{LIST}\nそれぞれ題名・依存 (task deps set)・エージェントの付け先 (task bind)・状態 (重複なら task drop) を整える。外れた PR の作業で追跡が要るものは、PR がその Issue を閉じるようにする (Fixes owner/repo#n) か、その Issue のタスクを作る (task new --issue)。",
+    text: "タスクのリンクを直しました。各タスクの題名・依存・担当を確かめてください:\n{LIST}",
   },
   dependency_sync: {
     about:
       "to the leader (a turn of its own, `devhub.dependency_sync`; while off its row stays due and is said on the turn-on), once each: what the sync of the plan's dependencies with GitHub's blocked-by did or could not do ({WHAT})",
     placeholders: ["WHAT"],
-    text: "[依存の GitHub 同期] {WHAT}。必要なら依存 (task deps set) やタスクを直す。",
+    text: "{WHAT}。依存 (task deps set) かタスクを直してください。",
   },
   cards_closed: {
     about:
-      "to the leader, in `start_member`: the task's cards are all closed but it is not done ({ID}: the task)",
+      "to the leader, in `start_member`: the task's cards are all closed but it is not done ({ID}: the task, not in the default)",
     placeholders: ["ID"],
-    text: "カードがすべて閉じたが、タスクはまだ開いている。作業が終わっていれば、ワークフローが完了を許す工程で task done {ID} --body - を出させる (マスターの「完了」で閉じる)。続きがあれば進めさせる。\n",
+    text: "\nカードはすべて閉じています。",
   },
   pr_under_closed_issue: {
     about:
-      "one event line, to a task's member: an open pull request is under a closed Issue of its task ({ID}: the task; {PAIRS}: `PR #N (Issue #M)`, joined)",
+      "the fact of `pr_under_closed_issue`, to a task's member: an open pull request is under a closed Issue of its task ({ID}: the task, not in the default; {PAIRS}: `PR #N (Issue #M)`, joined)",
     placeholders: ["ID", "PAIRS"],
-    text: "- 閉じた Issue の下に開いた PR があります ({PAIRS})。Issue の状態を見直す (続くなら reopen) か、PR を閉じるか、別の Issue の下に移すかを決めて直してください (%{ID})。",
+    text: "閉じた Issue の下に開いた PR があります: {PAIRS}",
   },
   background_wait: {
     about:
       "to a leader session found waiting on its background work ({SECONDS}: how long)",
     placeholders: ["SECONDS"],
-    text: "— DevHub より: このセッションは {SECONDS} 秒以上、自分のバックグラウンドの作業を待っています。いますぐすべて止め (TaskStop / kill)、この番を終えてください。時間のかかる作業はエージェントに渡します (devhub --tell agent send)。あと {SECONDS} 秒待っていれば、DevHub がこの番を終わらせます。",
+    text: "バックグラウンドの作業を {SECONDS} 秒待っています。いますぐ止めて (TaskStop / kill) この番を終えてください。",
+  },
+  group_rules: {
+    about:
+      "to a member of a Workspace's group chat, at the head of its first group message in each context ({WORKSPACE}: the Workspace; {HANDLE}: its handle; {MEMBERS}: `handle (kind)`, joined; docs/group-chat.md)",
+    placeholders: ["WORKSPACE", "HANDLE", "MEMBERS"],
+    text: "あなたはグループ「{WORKSPACE}」のメンバー {HANDLE} です。メンバー: {MEMBERS}。グループの会話は、あなたの番が来たときに、前回からの分がまとめて届きます (マスターと各メンバーの最終発言の全文。ツールの実行内容は含みません)。あなたの返答の最後の文章が、全員に届くあなたの発言です。ほかのメンバーの意見が要るときだけ、devhub --tell group ask <handle> で番を渡してください (1 ラウンドに渡せる回数はマスターが決め、コマンドが残りを答えます)。渡さなければ番はマスターに戻ります。足すことがなければ短くそう言ってください。ほかのメンバーへの agent send は使えません。",
+  },
+  group_header: {
+    about:
+      "a group message's first line, after DevHub's `[グループ #FROM–#TO]` (the log entries it carries)",
+    placeholders: [],
+    text: "前にあなたに届いてからの会話です (古い順)。",
+  },
+  group_entry: {
+    about:
+      "the line before each log entry in a group message ({N}: its number; {SPEAKER}: who said it, and to whom)",
+    placeholders: ["N", "SPEAKER"],
+    text: "── #{N} {SPEAKER}",
+  },
+  group_turn: {
+    about:
+      "a group message's last line, when the master's message gives the turn",
+    placeholders: [],
+    text: "あなたの番です。",
+  },
+  group_asked: {
+    about:
+      "a group message's last line, when a member's group ask gives the turn ({BY}: its handle)",
+    placeholders: ["BY"],
+    text: "{BY} があなたを指名しました。あなたの番です。",
   },
 } as const satisfies Record<string, InjectedText>;
 

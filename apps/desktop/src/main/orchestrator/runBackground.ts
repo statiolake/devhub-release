@@ -1,7 +1,7 @@
 /**
  * `run_background` for members' runs (`docs/orchestrator.md`,
  * "Concurrency: `run_background`"): the one limiter of members' turns — a
- * start, a resume, a delivery, a nag. It accepts a run at once and starts it
+ * start, a resume, an event told. It accepts a run at once and starts it
  * when its limit allows; a leader turn goes through the fork pool's cap
  * (`forks.ts`), the other half of the same function.
  *
@@ -38,7 +38,7 @@ import { Handovers, type HandoverPorts, type WriteAt } from "./handover.js";
 export type MemberRunKind = "start" | "send";
 
 /** The task's words a run carries to its member (`resume`: after a usage limit reset). */
-export type MemberRunField = "instruction" | "events" | "nag" | "resume";
+export type MemberRunField = "instruction" | "event" | "resume";
 
 export interface MemberRunPorts extends HandoverPorts {
 	/** Whether a task is open: a run of one done, gone or being closed never starts. */
@@ -152,14 +152,14 @@ export class MemberRuns {
 
 	/**
 	 * Whether `task`'s member is about to run by DevHub: a run accepted or
-	 * running, or words handed over and not seen yet — but a nag not
-	 * started, which is dropped when its turn comes if the member reported
-	 * meanwhile (its draft written).
+	 * running, or words handed over and not seen yet — but an event not
+	 * started, which is dropped when its turn comes if the task is no longer
+	 * quiescent then (its member reported meanwhile, a draft written).
 	 */
 	coming(task: number): boolean {
 		return (
 			this.#runs.some(
-				(one) => one.task === task && (one.field !== "nag" || one.started),
+				(one) => one.task === task && (one.field !== "event" || one.started),
 			) || this.handedOver(task)
 		);
 	}

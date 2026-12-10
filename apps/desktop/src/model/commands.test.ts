@@ -175,6 +175,8 @@ describe("the registry itself", () => {
       "reopen_in_container",
       "open_container_terminal",
       "toggle_markdown_preview",
+      "open_in_builtin_browser",
+      "open_in_system_browser",
     ]);
     expect(keysForCommand(bindings, "focus_sidebar")).toEqual([]);
   });

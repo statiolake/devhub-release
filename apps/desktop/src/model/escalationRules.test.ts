@@ -15,14 +15,12 @@ import {
 import {
   answerInFile,
   editDraft,
-  moveInFile,
   premiseProblems,
   promoteDraft,
   raiseByDevhub,
   raiseEscalation,
   releaseScreened,
   reraiseRequest,
-  slotFree,
   withdrawInFile,
   type BranchHeads,
 } from "./escalationRules.js";
@@ -67,19 +65,17 @@ function ask(
   };
 }
 
-/** The leader's DevHub bug, on the board. */
-function leaderBug(
+/** The leader's own escalation, straight to the board. */
+function leaderAsk(
   taskId: number,
   patch: Partial<NewEscalation> = {},
 ): NewEscalation {
   return {
     taskId,
-    title: `DevHub の不具合 on ${String(taskId)}`,
-    markdown: "壊れた",
-    kind: "devhub_bug",
+    title: `本番のキー on ${String(taskId)}`,
+    markdown: "本番のキーがない",
+    kind: "blocked_by_mechanism",
     origin: "leader",
-    options: ["リトライ"],
-    recommendation: { text: "リトライ", option: "リトライ", reversible: true },
     ...patch,
   };
 }
@@ -121,12 +117,15 @@ describe("raising one", () => {
     const member = raise(fileWith(1), ask(1), 10).escalation;
     expect(escalationState(member)).toBe("screening");
     expect(member).toMatchObject({ kind: "proceed", origin: "member" });
-    const drafted = raiseEscalation(fileWith(1), leaderBug(1), 10);
-    const bug = promoteDraft(drafted.file, 1, 70).escalation;
-    expect(escalationState(bug)).toBe("open");
-    expect(bug).toMatchObject({ kind: "devhub_bug", origin: "leader" });
-    expect(bug.createdAt).toBe(70);
-    expect(bug.question.at).toBe(70);
+    const drafted = raiseEscalation(fileWith(1), leaderAsk(1), 10);
+    const own = promoteDraft(drafted.file, 1, 70).escalation;
+    expect(escalationState(own)).toBe("open");
+    expect(own).toMatchObject({
+      kind: "blocked_by_mechanism",
+      origin: "leader",
+    });
+    expect(own.createdAt).toBe(70);
+    expect(own.question.at).toBe(70);
     expect(() => promoteDraft(drafted.file, 2, 70)).toThrow(/not a draft/u);
   });
 
@@ -190,83 +189,50 @@ describe("one draft per task", () => {
   });
 });
 
-describe("DevHub's raise beside the task's slots (no addenda: the store puts it on a tracking task when the slot is taken)", () => {
-  const devhub = (marks: string, kind = "devhub_bug") => ({
+describe("DevHub's raise beside the task's escalations (no tracking task for a taken slot)", () => {
+  const devhub = (marks: string, kind = "permission") => ({
     taskId: 1,
     condition: { subject: "task 1", kind, marks },
     title: `DevHub ${marks}`,
-    markdown: "壊れた",
+    markdown: "確認を待っている",
   });
 
-  it("is raised on the task it is given while its slot is free; one whose slot is taken (shown or screening) is a DevHub bug, thrown; nothing while one stands for its condition", () => {
-    const free = raiseByDevhub(fileWith(1), devhub("cleanup"), 1, 20);
+  it("is raised on the task it is given, beside whatever is shown or screened there; nothing while one stands for its condition; a task not open is a DevHub bug, thrown", () => {
+    const free = raiseByDevhub(fileWith(1), devhub("agent=a1"), 1, 20);
     expect(free.raised.kind).toBe("raised");
     expect(free.raised.escalation).toMatchObject({
       id: 1,
       taskId: 1,
-      kind: "devhub_bug",
+      kind: "observed",
       origin: "devhub",
-      condition: { subject: "task 1", kind: "devhub_bug", marks: "cleanup" },
-      question: { options: ["リトライ"] },
+      condition: { subject: "task 1", kind: "permission", marks: "agent=a1" },
     });
-    expect(raiseByDevhub(free.file, devhub("cleanup"), 1, 21).raised.kind).toBe(
-      "stands",
+    expect(free.raised.escalation.question.options).toBeUndefined();
+    expect(
+      raiseByDevhub(free.file, devhub("agent=a1"), 1, 21).raised.kind,
+    ).toBe("stands");
+    for (const shown of [
+      raise(fileWith(1), leaderAsk(1)).file,
+      raise(fileWith(1), ask(1)).file,
+    ]) {
+      const beside = raiseByDevhub(shown, devhub("agent=a1"), 1, 20);
+      expect(beside.raised.kind).toBe("raised");
+      expect(beside.raised.escalation.taskId).toBe(1);
+      expect(beside.file.escalations.filter(isPending)).toHaveLength(2);
+    }
+    expect(() => raiseByDevhub(fileWith(1), devhub("x"), 2, 20)).toThrow(
+      /DevHub bug: .*not open/u,
     );
-    const shown = raise(
-      fileWith(1),
-      leaderBug(1, {
-        kind: "blocked_by_mechanism",
-        options: undefined,
-        recommendation: undefined,
-      }),
-    );
-    expect(slotFree(shown.file, 1)).toBe(false);
-    expect(() => raiseByDevhub(shown.file, devhub("cleanup"), 1, 20)).toThrow(
-      /DevHub bug: .*one escalation per task/u,
-    );
-    const screening = raise(fileWith(1), ask(1));
-    expect(slotFree(screening.file, 1)).toBe(false);
-    expect(slotFree(fileWith(1), 1)).toBe(true);
-    // Not an open task: no slot.
-    expect(slotFree(fileWith(1), 2)).toBe(false);
   });
 
-  it("a withdrawal takes only the one withdrawn: DevHub's beside it (on another task) stands", () => {
-    const shown = raise(
-      fileWith(2),
-      leaderBug(1, {
-        kind: "blocked_by_mechanism",
-        options: undefined,
-        recommendation: undefined,
-      }),
-    );
-    const beside = raiseByDevhub(shown.file, devhub("cleanup"), 2, 20).file;
+  it("a withdrawal takes only the one withdrawn: DevHub's beside it stands", () => {
+    const shown = raise(fileWith(1), leaderAsk(1));
+    const beside = raiseByDevhub(shown.file, devhub("agent=a1"), 1, 20).file;
     const kept = withdrawInFile(beside, 1, "取り下げ", 30);
     expect(kept.escalation.withdrawn).toEqual({ at: 30, note: "取り下げ" });
     expect(
       kept.file.escalations.filter(isPending).map((one) => one.id),
     ).toEqual([2]);
-  });
-
-  it("moves DevHub's pending one to another task whose slot is free, its number and condition kept; refuses an agent's or a closed one", () => {
-    const bug = raiseByDevhub(fileWith(2), devhub("cleanup"), 1, 20);
-    const moved = moveInFile(bug.file, bug.raised.escalation.id, 2);
-    expect(moved.escalation).toMatchObject({
-      id: bug.raised.escalation.id,
-      taskId: 2,
-      condition: { subject: "task 1" },
-    });
-    expect(() => moveInFile(moved.file, bug.raised.escalation.id, 2)).toThrow(
-      /DevHub bug: .*one escalation per task/u,
-    );
-    const shown = raise(fileWith(2), leaderBug(1));
-    expect(() => moveInFile(shown.file, 1, 2)).toThrow(
-      /not DevHub's pending escalation/u,
-    );
-    const closed = withdrawInFile(bug.file, bug.raised.escalation.id, "x", 30);
-    expect(() => moveInFile(closed.file, bug.raised.escalation.id, 2)).toThrow(
-      /not DevHub's pending escalation/u,
-    );
   });
 });
 
@@ -287,8 +253,8 @@ describe("raising one again (escalation reraise)", () => {
       "メンバーが動き出したので取り下げ",
       20,
     ).file;
-    const bug = raise(withdrawn, leaderBug(1));
-    const again = reraiseRequest(bug.file, 1, { markdown: "変わったこと" });
+    const other = raise(withdrawn, leaderAsk(1));
+    const again = reraiseRequest(other.file, 1, { markdown: "変わったこと" });
     expect(again).toMatchObject({
       taskId: 1,
       kind: "proceed",
@@ -298,7 +264,7 @@ describe("raising one again (escalation reraise)", () => {
       links: [PULL],
       agentId: "w",
     });
-    const answered = answerInFile(bug.file, 2, "リトライ", 30, heads).file;
+    const answered = answerInFile(other.file, 2, "済ませた", 30, heads).file;
     expect(() => reraiseRequest(answered, 2, {})).toThrow(
       /answered: a follow-up is a new escalation/u,
     );
@@ -438,19 +404,31 @@ describe("what was stored before the kinds, migrated once (version 5 to 6)", () 
     expect(older.question.options![0]).toBe("すすめてよい");
   });
 
-  it("reads a secret as blocked_by_mechanism, a DevHub request as devhub_bug", () => {
+  it("reads a secret as blocked_by_mechanism, a DevHub request as a bug report of the leader's (version 9)", () => {
     expect(
       escalationFrom({ ...base, origin: "member", class: "secret" }, "e")!.kind,
     ).toBe("blocked_by_mechanism");
-    expect(
-      escalationFrom(
-        { ...base, origin: "leader", class: "devhub_request" },
-        "e",
-      )!,
-    ).toMatchObject({ kind: "devhub_bug", origin: "leader" });
-    expect(
-      escalationFrom({ ...base, title: "DevHub への要望: x" }, "e")!,
-    ).toMatchObject({ kind: "devhub_bug", origin: "leader" });
+    for (const stored of [
+      { ...base, origin: "leader", class: "devhub_request" },
+      { ...base, title: "DevHub への要望: x" },
+    ]) {
+      const file = migrateTasksV5(
+        JSON.parse(
+          JSON.stringify({ ...fileWith(1), version: 5, escalations: [stored] }),
+        ) as Record<string, unknown>,
+        0,
+      ).file;
+      expect(file.escalations, JSON.stringify(stored)).toEqual([]);
+      expect(file.bugReports, JSON.stringify(stored)).toEqual([
+        expect.objectContaining({
+          id: 1,
+          taskId: 1,
+          blocking: true,
+          origin: "agent",
+          title: stored.title,
+        }),
+      ]);
+    }
   });
 
   it("withdraws a question, a report still with the screener and one sent back, to be raised again with a kind", () => {
@@ -547,11 +525,9 @@ describe("the two slots: what a raise does beside what the task holds", () => {
   const ROLES: readonly [EscalationKind, EscalationOrigin][] = [
     ["proceed", "member"],
     ["blocked_by_mechanism", "member"],
-    ["devhub_bug", "member"],
     ["done", "member"],
     ["proceed", "leader"],
     ["blocked_by_mechanism", "leader"],
-    ["devhub_bug", "leader"],
     ["done", "leader"],
   ];
   const request = (
@@ -582,14 +558,11 @@ describe("the two slots: what a raise does beside what the task holds", () => {
   };
   // The rules as docs/orchestrator.md says them ("One escalation per
   // task", "Raising one: a draft"): an agent's raise is the task's draft,
-  // refused while one is there; DevHub's is shown at once: on the task
-  // when nothing is shown or screened on it, else on a tracking task (the
-  // store's: `TaskStore.raiseByDevhub`).
+  // refused while one is there; DevHub's is shown at once, on the task,
+  // whatever it holds.
   const expected = (slot: Slot, raiser: "agent" | "devhub"): string => {
     if (raiser === "agent") return slot === "draft" ? "refused" : "draft";
-    return slot === "screening" || slot === "open"
-      ? "on a tracking task"
-      : "raised on the task";
+    return "raised on the task";
   };
 
   it("is the same whatever the kind or raiser of what the task holds", () => {
@@ -611,25 +584,23 @@ describe("the two slots: what a raise does beside what the task holds", () => {
             `${slot} (${otherKind}/${otherOrigin}), ${kind}/${origin} raised`,
           ).toBe(expected(slot, "agent"));
         }
-        const devhub = slotFree(file, 1)
-          ? `${
-              raiseByDevhub(
-                file,
-                {
-                  taskId: 1,
-                  condition: {
-                    subject: "task 1",
-                    kind: "devhub_bug",
-                    marks: "x",
-                  },
-                  title: "DevHub",
-                  markdown: "壊れた",
-                },
-                1,
-                3,
-              ).raised.kind
-            } on the task`
-          : "on a tracking task";
+        const devhub = `${
+          raiseByDevhub(
+            file,
+            {
+              taskId: 1,
+              condition: {
+                subject: "task 1",
+                kind: "permission",
+                marks: "x",
+              },
+              title: "DevHub",
+              markdown: "確認を待っている",
+            },
+            1,
+            3,
+          ).raised.kind
+        } on the task`;
         expect(
           devhub,
           `${slot} (${otherKind}/${otherOrigin}), DevHub raised`,
@@ -645,25 +616,23 @@ describe("the two slots: what a raise does beside what the task holds", () => {
     expect([...seen]).toEqual(SLOTS);
   });
 
-  it("gives each kind its hour and its special buttons, and nothing else", () => {
+  it("gives each kind its special buttons, and nothing else: the hour is every kind's", () => {
     const seen = (Object.keys(KIND_CARDS) as EscalationKind[]).map((kind) =>
       [
         kind,
-        KIND_CARDS[kind].hour ? "hour" : "stands",
         KIND_CARDS[kind].specials?.map((one) => one.button).join("・") ?? "-",
         KIND_CARDS[kind].specials?.map((one) => one.effect).join("・") ?? "-",
         kindOptions(kind)?.join("・") ?? "-",
       ].join(" "),
     );
     expect(seen).toEqual([
-      "proceed hour すすめてよい approve すすめてよい・直してほしい",
-      "blocked_by_mechanism hour - - 済ませた・できない",
-      "devhub_bug stands リトライ retry -",
-      "done hour 完了 close 完了・直してほしい",
-      "observed hour - - -",
-      "usage_limit stands 上限回復まで待つ・閉じて開き直す wait_reset・reopen 上限回復まで待つ・閉じて開き直す",
-      "suppress_event stands 通知を止めてよい suppress 通知を止めてよい・通知を続ける",
-      "browser_handover stands できない decline_browser できない",
+      "proceed すすめてよい approve すすめてよい・直してほしい",
+      "blocked_by_mechanism - - 済ませた・できない",
+      "done 完了 close 完了・直してほしい",
+      "observed - - -",
+      "usage_limit 上限回復まで待つ・閉じて開き直す wait_reset・reopen 上限回復まで待つ・閉じて開き直す",
+      "suppress_event 通知を止めてよい suppress 通知を止めてよい・通知を続ける",
+      "browser_handover できない decline_browser できない",
     ]);
   });
 });

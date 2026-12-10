@@ -49,9 +49,6 @@ export interface ShellPageValue {
    */
   readonly windowTitle: string;
   readonly dispatch: (intent: AppIntent) => Promise<AppOutcome | undefined>;
-  /** Start this page's projection over — "Try Again" on a start failure. */
-  readonly retry: () => void;
-  readonly openSettings: () => Promise<void>;
   /** Get rid of a workspace, whatever kind. **The one path**; see the bridge. */
   readonly closeWorkspace: (workspaceId: string) => void;
   readonly chooseWorkspaceFolder: () => Promise<string | undefined>;
@@ -85,13 +82,13 @@ export function ShellPageProvider({ children }: { children: ReactNode }) {
     [bridge, reportFailure],
   );
 
-  const { state, dispatch, retry, attempt } = useProjection(
+  const { state, dispatch } = useProjection(
     bridge,
     reportFailure,
     raiseConfirmation,
   );
-  const appearance = useAppearance(bridge, reportFailure, attempt);
-  const windowTitle = useWindowTitle(bridge, reportFailure, attempt);
+  const appearance = useAppearance(bridge, reportFailure);
+  const windowTitle = useWindowTitle(bridge, reportFailure);
 
   const closeWorkspace = useCallback(
     (workspaceId: string) => {
@@ -106,8 +103,6 @@ export function ShellPageProvider({ children }: { children: ReactNode }) {
       appearance,
       windowTitle,
       dispatch,
-      retry,
-      openSettings: () => bridge.openSettings(),
       closeWorkspace,
       chooseWorkspaceFolder: () => bridge.chooseWorkspaceFolder(),
       reportFailure,
@@ -118,7 +113,6 @@ export function ShellPageProvider({ children }: { children: ReactNode }) {
       closeWorkspace,
       dispatch,
       reportFailure,
-      retry,
       state,
       windowTitle,
     ],
@@ -142,7 +136,6 @@ export function ShellPageProvider({ children }: { children: ReactNode }) {
 function useWindowTitle(
   bridge: ShellPageBridge,
   reportFailure: (error: unknown) => void,
-  attempt: number,
 ): string {
   const [title, setTitle] = useState("");
 
@@ -157,7 +150,7 @@ function useWindowTitle(
       active = false;
       dispose();
     };
-  }, [attempt, bridge, reportFailure]);
+  }, [bridge, reportFailure]);
 
   return title;
 }

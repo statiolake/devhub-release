@@ -5,6 +5,7 @@ import {
   defaultConfig,
   ConfigError,
   interpretConfig as interpretDocument,
+  profilePresentation,
 } from "./config.js";
 
 const interpretConfig = (document: Record<string, unknown>) =>
@@ -304,6 +305,46 @@ describe("[orchestrator] settings", () => {
     expect(
       interpretConfig(configDocument(read)).agentProfiles[0],
     ).toMatchObject({ hidden: true, description: "cheap text work" });
+  });
+
+  it("reads bare on a Claude or Codex profile, writes it back, and makes it a GUI profile; refuses it elsewhere", () => {
+    const read = interpretConfig({
+      agent_profiles: [
+        { id: "quick", kind: "claude", display_name: "Quick", bare: true },
+        { id: "plain", kind: "codex", display_name: "Plain" },
+      ],
+    });
+    expect(read.agentProfiles[0]).toMatchObject({ bare: true });
+    expect(read.agentProfiles[1]).not.toHaveProperty("bare");
+    expect(
+      interpretConfig(configDocument(read)).agentProfiles[0],
+    ).toMatchObject({ bare: true });
+    expect(
+      profilePresentation(read.agentProfiles[0]!, {
+        ...read.agents,
+        default_presentation: "tui",
+      }),
+    ).toBe("gui");
+    expect(
+      refusalOf({
+        agent_profiles: [
+          { id: "o", kind: "opencode", display_name: "O", bare: true },
+        ],
+      }),
+    ).toMatchObject({ code: "invalid_profile" });
+    expect(
+      refusalOf({
+        agent_profiles: [
+          {
+            id: "t",
+            kind: "claude",
+            display_name: "T",
+            bare: true,
+            presentation: "tui",
+          },
+        ],
+      }),
+    ).toMatchObject({ code: "invalid_profile" });
   });
 
   it("picks the first usable profile of a purpose, by the fixed fallbacks", () => {

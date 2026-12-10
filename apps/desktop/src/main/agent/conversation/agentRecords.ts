@@ -28,6 +28,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { dirname } from "node:path";
+import { setAside } from "../../storage/jsonFile.js";
 
 const VERSION = 1;
 
@@ -94,8 +95,7 @@ export class AgentRecords<T> implements AgentRecordStore<T> {
 			if (!(error instanceof SyntaxError || error instanceof RecordRefused)) {
 				throw error;
 			}
-			const aside = `${path}.corrupt`;
-			renameSync(path, aside);
+			const aside = setAside(path);
 			return {
 				records: new AgentRecords(path, kind, accounted, new Map()),
 				refused: `${path} could not be read (${error.message}); it was moved to ${aside}, and ${kind.lost}.`,

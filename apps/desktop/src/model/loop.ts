@@ -3,39 +3,39 @@
  * the task's facts in, what the pass does for it out. Pure: the service
  * reads the facts (`OrchestratorService.#pass`), asks `loopStep` for each
  * open task in the plan order, and carries the actions out — a member's
- * run or a leader turn through `run_background`, a send, a notice.
+ * run or a leader turn through `run_background`, a send, a bug report.
  *
  * ```
  * for task in order_by_priority(tasks):
- *     if the person talks with its member directly: continue   # held, never dropped
  *     if a terminal agent is bound: the person's answer to a leader turn, nothing else
- *     if task.instruction: send(task)              # even while the member works, gated, and in off
- *     if task.escalation_answer and no leader turn: answer(task)   # a leader turn
- *     if its member's question is due, no leader turn and not off: ask(task)   # its own leader turn; one retry, then the board
- *     if task.notices and no leader turn and not off: notify(task)   # a leader turn
- *     if task.is_working() or off: continue
- *     if task.events and a member and its cleanup holds nothing: deliver(task)   # gated or not; escalation or not
- *     elif its screening notice is due: screen it   # a leader turn; once, one retry
- *     elif gated, or an escalation is pending: nothing more   # a gate only stops the nagging
- *     elif its member is not observed yet: nothing here   # no start_member: as while restored
- *     elif no member: nothing here                 # the notice `start_member` asks the leader
- *     elif the nag went and nothing changed: nothing here   # the notice `stalled`
- *     else: nag once
+ *     if task.instruction: send(task)       # the master's words: even while it works, gated, in off, and in direct talk (the person's)
+ *     if task.escalation_answer and no leader turn: answer(task)   # a leader turn, in direct talk too
+ *     if the person talks with its member directly: continue      # nothing else reaches anyone
+ *     if its member's question is due, no leader turn and not off: ask(task)   # its own leader turn
+ *     match judge(task):                    # the one task-level judgment
+ *         active or off: continue           # someone works on it: nothing is told
+ *         escalated: screen it if due; continue   # it waits for the master (an escalation, a bug report)
+ *         quiescent:                        # nobody touches it
+ *             tell(task.event_in_flight, its next rung)   # member, leader, or the master's bug report
  * ```
  *
- * The loop's own notices (`loopNotice`: `model/notices.ts`) are read off
- * the same facts before it asks: a task with no member that needs one has
- * `start_member`, a task nagged with nothing changed `stalled`; the service
- * records them on the task and the loop gives them to a leader turn
- * (`notify`). Both halves of the decision are here, so they cannot drift.
+ * The one judgment (`judge`, "Active and quiescent"): a task is **active**
+ * while anyone works on it — its member's run, a leader delivery naming it
+ * (running, waiting for a fork, or failed and held), the master's words
+ * not yet carried — and nothing is told about it then, nor while the
+ * person talks with its member (`direct`) or the mode leaves it alone
+ * (`left`: off, a terminal bound). Quiescent, an escalation open on it or
+ * a bug report (`escalated`) waits for the master; only then does
+ * a standing condition reach anyone, one event at a time
+ * (`model/standing.ts`, `eventInFlight`). No clock is part of it.
  *
- * Everything it acts on is the task's own field, kept in the store, and is
- * cleared only when it was actually delivered; everything it starts makes
- * the task `is_working()`. So a second pass over the same facts asks for
- * nothing new (the service drops a send already on its way), and nothing
- * can be left behind.
+ * The loop's own conditions (`loopConditions`) are read off the same
+ * facts: a task with no member that needs one has `start_member`, a task
+ * with a member nobody moves `no_progress`; the service records them on
+ * the ledger like every event.
  */
 
+import type { Rung } from "./standing.js";
 import { leftAlone, type WaitReason } from "./taskState.js";
 
 /** Who the task's member is, as the loop reaches it ("The task's member"). */
@@ -69,37 +69,41 @@ export interface LoopTask {
   readonly waitReason?: WaitReason | undefined;
   /**
    * The person talks with its member directly (`TaskAgent.directTalk`):
-   * nothing goes to the member, no leader turn about it starts, nothing
-   * nags; every field stays until they are done.
+   * nothing reaches anyone about it but the person's own words — their
+   * instruction to the member, their answer to the leader; every other
+   * field stays until they are done.
    */
   readonly direct?: boolean;
-  /** Words for the member wait on it (the person's, or the leader's). */
+  /** Words for the member wait on it (the person's, the leader's, or DevHub's). */
   readonly instruction: boolean;
+  /** The person's words are among them: they go even in direct talk. */
+  readonly personWords?: boolean;
   /** The person's answer to its escalation waits for the leader. */
   readonly answer: boolean;
-  /** DevHub's notices wait for a leader turn ("Notices to the leader"). */
-  readonly notices?: boolean;
   /**
    * Its member's CLI waits on a question, and its `question` notice is
    * due (`model/notices.ts`): not with a leader now, not on the board.
    */
   readonly question?: boolean;
-  /** DevHub's observations about it wait for its member. */
-  readonly events: boolean;
+  /**
+   * The next rung of its event in flight (`eventInFlight`): whom DevHub
+   * tells now when it is quiescent; absent when nothing stands for it.
+   */
+  readonly event?: Rung | undefined;
   /**
    * An escalation of it waits for the leader's screening turn, and its
    * `screening` notice is due (`model/notices.ts`): given once, retried
-   * once after a turn with no verdict, then exhausted — a `devhub_bug`.
+   * once; still without a verdict, the master's bug report.
    */
   readonly screening: boolean;
   /**
-   * Its member has escalated: an escalation of it is shown — waiting for
-   * the leader's screening (`screening` too), on the board for the person
-   * — or is its draft, or its CLI waits on a prompt or question
-   * (`escalatedOn`). Exempts it from nagging (and `stalled`), and
-   * nothing else. For the loop's own notices (`loopNotice`) an escalation
-   * DevHub raised on one of them is not counted: it is that notice said,
-   * not the member escalating.
+   * An escalation is open on it — shown on the board, waiting for the
+   * leader's screening (`screening` too), or a draft — or its member's
+   * CLI waits on the person (a prompt or a question): whoever raised it,
+   * DevHub included — or a bug report stands on it (`forMaster`:
+   * blocking, its error state; separate, on its own task). The quiescent
+   * task waits for the master then: nothing is told about it but the
+   * escalation's own screening.
    */
   readonly escalated: boolean;
   readonly member: LoopMember;
@@ -107,10 +111,6 @@ export interface LoopTask {
   readonly memberWorking: boolean;
   /** A leader turn about it: running, or accepted and waiting. */
   readonly leaderWorking: boolean;
-  /** The last nag (`Task.nag`): how many, and the condition's fingerprint. */
-  readonly nag?: { readonly count: number; readonly fingerprint: string };
-  /** What would show that it moved, now ("Nagging"). */
-  readonly fingerprint: string;
 }
 
 /** How a member is reached: a send to its open agent, or its resume. */
@@ -125,28 +125,76 @@ export type LoopAction =
     }
   /** The person's answer to the leader: a leader turn about the task. */
   | { readonly kind: "answer"; readonly task: number }
-  /** The task's waiting notices to the leader: a leader turn. */
-  | { readonly kind: "notify"; readonly task: number }
   /**
-   * The events to the member: a member's run. `gated`: the task is not due
-   * yet, and its member is told so.
+   * Its event in flight told on `rung`: the member (a member's run;
+   * `gated`: the task is not due yet, and its member is told so), the
+   * leader (a leader turn), or the master (a blocking bug report).
    */
   | {
-      readonly kind: "deliver";
+      readonly kind: "tell";
       readonly task: number;
+      readonly rung: Rung;
       readonly via: MemberVia;
       readonly gated: boolean;
     }
   /** Its escalation to the leader's screening turn. */
   | { readonly kind: "screen"; readonly task: number }
   /** Its member's question to a leader turn of its own. */
-  | { readonly kind: "question"; readonly task: number }
-  /** The first nag: continue, or raise an escalation. */
-  | { readonly kind: "nag"; readonly task: number; readonly via: MemberVia };
+  | { readonly kind: "question"; readonly task: number };
+
+/**
+ * The one task-level judgment ("Active and quiescent"): whether anything
+ * about the task may be told to anyone now.
+ *
+ * - `direct`: the person talks with its member — nothing reaches anyone
+ *   (#173) but the person's own words.
+ * - `active`: anyone works on it — its member's run (a turn, words on
+ *   their way, a start or resume in flight), a leader delivery naming it
+ *   (running, waiting, failed and held), or the master's words not yet
+ *   carried (an answer for the leader; an instruction for a member it
+ *   reaches). From the master's answer to the moment nobody touches the
+ *   task is one stretch: nothing cuts into it.
+ * - `left`: the loop leaves it alone (off, not pinned; a terminal bound):
+ *   observed and recorded, never told.
+ * - `escalated`: quiescent, and an escalation is open on it (or its
+ *   member's CLI waits on the person): it waits for the master.
+ * - `quiescent`: nobody touches it — its standing conditions are told.
+ *
+ * No clock: an answer in flight is simply active.
+ */
+export type Judgment = "direct" | "active" | "left" | "escalated" | "quiescent";
+
+/** The facts the judgment reads (`judge`). */
+export type JudgmentFacts = Pick<
+  LoopTask,
+  | "waitReason"
+  | "direct"
+  | "instruction"
+  | "answer"
+  | "escalated"
+  | "member"
+  | "memberWorking"
+  | "leaderWorking"
+>;
+
+/** The one task-level judgment (`Judgment`), for every telling there is. */
+export function judge(task: JudgmentFacts): Judgment {
+  if (task.direct === true) return "direct";
+  if (
+    task.memberWorking ||
+    task.leaderWorking ||
+    task.answer ||
+    (task.instruction &&
+      (task.member === "live" || task.member === "resumable"))
+  )
+    return "active";
+  if (leftAlone(task.waitReason)) return "left";
+  if (task.escalated) return "escalated";
+  return "quiescent";
+}
 
 /** What one pass does for one task. */
 export function loopStep(task: LoopTask): readonly LoopAction[] {
-  if (task.direct === true) return [];
   // Nothing goes to a terminal agent, not even words for it: what it does
   // with them, nobody reads. The person's answer about the task still goes
   // to a leader turn, as every answer does (the leader acts on it: the
@@ -161,8 +209,11 @@ export function loopStep(task: LoopTask): readonly LoopAction[] {
   const actions: LoopAction[] = [];
   let member = task.memberWorking;
   let leader = task.leaderWorking;
-  // The words for the member go even while it works, gated, and in off.
-  if (task.instruction) {
+  // The words for the member go even while it works, gated, and in off —
+  // in direct talk only with the person's among them: the master's words
+  // are no event, and never held (the leader's and DevHub's alone wait for
+  // the talk to end).
+  if (task.instruction && (task.direct !== true || task.personWords === true)) {
     if (task.member === "live") {
       actions.push({ kind: "instruct", task: id, via: "send" });
       member = true;
@@ -171,7 +222,8 @@ export function loopStep(task: LoopTask): readonly LoopAction[] {
       member = true;
     }
   }
-  // The person's answer goes to the leader, even while the member works.
+  // The person's answer goes to the leader, even while the member works
+  // and in direct talk.
   if (task.answer && !leader) {
     actions.push({ kind: "answer", task: id });
     leader = true;
@@ -185,63 +237,65 @@ export function loopStep(task: LoopTask): readonly LoopAction[] {
     task.waitReason.cards.kind === "unknown"
   )
     return actions;
+  // Direct talk: nothing but the person's words reaches anyone (#173).
+  if (task.direct === true) return actions;
   // Its member's question goes to the leader first, gated or not; not in
-  // off. A leader turn about the task: what else is for it waits.
+  // off. A request of the member's, not an event: a leader turn about the
+  // task, and what else is for it waits.
   if (task.question === true && !leader && !off) {
     actions.push({ kind: "question", task: id });
     leader = true;
   }
-  // DevHub's notices go to the leader, gated or not; not in off.
-  if (task.notices === true && !leader && !off) {
-    actions.push({ kind: "notify", task: id });
-    leader = true;
+  const now = judge({
+    ...task,
+    instruction: false,
+    answer: false,
+    memberWorking: member,
+    leaderWorking: leader,
+  });
+  // Someone works on it, or the mode leaves it alone: nothing is told.
+  if (now === "active" || now === "left") return actions;
+  // An escalation open: it waits for the master, but for its own screening.
+  if (task.screening) {
+    actions.push({ kind: "screen", task: id });
+    return actions;
   }
-  if (member || leader || off) return actions;
-  const via: MemberVia = task.member === "live" ? "send" : "resume";
-  // A task whose close waits on its cleanup (`cleanup`) is over: news of
-  // its cards is no work for its member any more. The leader's words still
-  // go (above): committing what must be kept is the leader's to ask.
+  if (now === "escalated") return actions;
+  // Quiescent: its event in flight, on its next rung. A member's event
+  // reaches a member it can (`eventInFlight` takes the leader's first
+  // when it cannot).
+  if (task.event === undefined) return actions;
   if (
-    task.events &&
-    task.waitReason?.kind !== "cleanup" &&
-    (task.member === "live" || task.member === "resumable")
+    task.event === "member" &&
+    task.member !== "live" &&
+    task.member !== "resumable"
   )
-    actions.push({ kind: "deliver", task: id, via, gated });
-  else if (task.screening) actions.push({ kind: "screen", task: id });
-  else if (
-    gated ||
-    task.escalated ||
-    task.member === "none" ||
-    task.member === "unfollowed" ||
-    task.member === "sessionsNotRead" ||
-    (task.nag !== undefined && task.nag.fingerprint === task.fingerprint)
-  ) {
-    // A gate, like a pending escalation, only stops the nagging; no member,
-    // or the nag answered with nothing changed, is a notice's (`notify`).
-  } else actions.push({ kind: "nag", task: id, via });
+    return actions;
+  actions.push({
+    kind: "tell",
+    task: id,
+    rung: task.event,
+    via: task.member === "live" ? "send" : "resume",
+    gated,
+  });
   return actions;
 }
 
 /**
- * The facts the loop's own notice is read off (`loopNotice`). `held`: what
- * holds the task past the mode (`WaitReason`, never `off`): the mode and
- * direct talk only stop the saying (`loopTells`), never the condition.
+ * The facts the loop's own conditions are read off (`loopConditions`).
+ * `held`: what holds the task past the mode (`WaitReason`, never `off`):
+ * the mode, direct talk and an open escalation only stop the telling
+ * (`judge`), never the condition.
  */
-export type LoopNoticeFacts = Pick<
-  LoopTask,
-  | "instruction"
-  | "events"
-  | "escalated"
-  | "member"
-  | "memberWorking"
-  | "nag"
-  | "fingerprint"
-> & { readonly held?: Exclude<WaitReason, { kind: "off" }> | undefined };
+export type LoopNoticeFacts = Pick<LoopTask, "member" | "memberWorking"> & {
+  readonly held?: Exclude<WaitReason, { kind: "off" }> | undefined;
+};
 
 /**
- * Whether the loop's own notice can be read now: not while its member is
- * not read yet (`sessionsNotRead`) or its cards are not (`unknown`). A row of it
- * already standing is then kept as it is, neither cleared nor said.
+ * Whether the loop's own conditions can be read now: not while its member
+ * is not read yet (`sessionsNotRead`) or its cards are not (`unknown`). A
+ * row of them already standing is then kept as it is, neither cleared nor
+ * told.
  */
 export function loopReads(
   task: Pick<LoopNoticeFacts, "held" | "member">,
@@ -253,43 +307,22 @@ export function loopReads(
 }
 
 /**
- * The loop's own notice for a task (`docs/orchestrator.md`, "The loop"),
- * the leaves of `loopStep` that are the leader's: no member while one is
- * needed (`start_member`), or the nag answered with nothing changed
- * (`stalled`). None with a terminal agent, an unfollowed one, or gated;
- * none known while it cannot be read (`loopReads`). Off and direct talk
- * leave the condition as it is: they only stop its saying (`loopTells`).
+ * The loop's own condition for a task (`docs/orchestrator.md`, "Who is
+ * told first"): no member while one is needed (`start_member`, the
+ * leader's), or a member nobody moves (`no_progress`, the member's: its
+ * marks the task's fingerprint, so a move is another event). None with a
+ * terminal agent, an unfollowed one, or held (a gate only stops
+ * `no_progress`; a gated task with no member is not given one); none
+ * known while it cannot be read (`loopReads`). Whether it is told is the
+ * judgment's (`judge`).
  */
-export function loopNotice(
+export function loopConditions(
   task: LoopNoticeFacts,
-): "start_member" | "stalled" | undefined {
+): "start_member" | "no_progress" | undefined {
   if (!loopReads(task) || task.held !== undefined) return undefined;
   if (task.member === "unfollowed") return undefined;
-  if (task.member === "none")
-    // A start already accepted or on its way is the member coming: asking
-    // again starts a second one. An escalation pending
-    // stops the ask unless something waits for the member.
-    return !task.memberWorking &&
-      (!task.escalated || task.instruction || task.events)
-      ? "start_member"
-      : undefined;
-  return !task.escalated &&
-    !task.memberWorking &&
-    // Something to deliver is news to the member: it goes first.
-    !task.events &&
-    task.nag !== undefined &&
-    task.nag.fingerprint === task.fingerprint
-    ? "stalled"
-    : undefined;
-}
-
-/**
- * Whether the leader may be told of the task now — its notices said,
- * counted, put on the board: not while off, with a terminal agent bound
- * (`leftAlone`), or in direct talk. Its rows stand meanwhile.
- */
-export function loopTells(
-  task: Pick<LoopTask, "waitReason" | "direct">,
-): boolean {
-  return !leftAlone(task.waitReason) && task.direct !== true;
+  if (task.memberWorking) return undefined;
+  // A start already accepted or on its way is the member coming: asking
+  // again starts a second one (`memberWorking`, above).
+  return task.member === "none" ? "start_member" : "no_progress";
 }

@@ -247,7 +247,7 @@ export function PathLink({
   const cwd = useAgentCwd();
   const asked = useFileOf(candidate.path);
   const file = resolved ?? asked;
-  const { openFile, reportFailure, showContextMenu, copyText } =
+  const { openFile, openFileIn, reportFailure, showContextMenu, copyText } =
     useConversationActions();
   if (typeof file !== "string") return <>{children}</>;
   const open = () =>
@@ -259,7 +259,12 @@ export function PathLink({
       reportFailure(error);
     });
   const menu = linkMenuHandlers(
-    () => fileMenu(file, candidate.range, { open, copyText }),
+    () =>
+      fileMenu(file, candidate.range, {
+        open,
+        copyText,
+        ...(openFileIn === undefined ? {} : { openIn: openFileIn }),
+      }),
     showContextMenu,
     reportFailure,
   );
@@ -347,8 +352,14 @@ function UngatedFileLink({
   readonly candidate: PathCandidate;
   readonly children: ReactNode;
 }) {
-  const { resolvePaths, openFile, reportFailure, showContextMenu, copyText } =
-    useConversationActions();
+  const {
+    resolvePaths,
+    openFile,
+    openFileIn,
+    reportFailure,
+    showContextMenu,
+    copyText,
+  } = useConversationActions();
   const cwd = useAgentCwd();
   const found = async () => {
     const [path] = await resolvePaths(cwd, [candidate.path]);
@@ -368,7 +379,13 @@ function UngatedFileLink({
     if (path !== undefined) await openFile(path, candidate.range);
   };
   const menu = linkMenuHandlers(
-    () => fileMenu(found, candidate.range, { open, copyText }),
+    () =>
+      fileMenu(found, candidate.range, {
+        open,
+        copyText,
+        named: candidate.path,
+        ...(openFileIn === undefined ? {} : { openIn: openFileIn }),
+      }),
     showContextMenu,
     reportFailure,
   );

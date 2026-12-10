@@ -5,10 +5,8 @@
  * to the implementation. (`gd` `gD` are `motions/searchWord.ts`: deferred
  * with a server, S2's text search without or after an operator.)
  *
- * Without a server for the feature each says so (`E: no language server for
- * rust provides definitions`). A server's error is the command's error: the
- * text is never searched instead. No answer is `E: <server>: no definition
- * found`. `CTRL-]` and `CTRL-W ]` go to the first definition; `grt` and
+ * Without a server for the feature each says so (`E: rust の言語サーバーはどれも定義を提供していません`). A server's error is the command's error: the
+ * text is never searched instead. No answer is `E: <server>: 定義が見つかりません`. `CTRL-]` and `CTRL-W ]` go to the first definition; `grt` and
  * `gri` with several answers open them as a result list below the window
  * (`<CR>` on a line opens it), with one jump.
  */
@@ -32,9 +30,9 @@ type Jumping = Extract<
 >;
 
 const WORDS: Readonly<Record<Jumping, string>> = {
-  definition: "definition",
+  definition: "定義",
   typeDefinition: "型定義",
-  implementation: "implementation",
+  implementation: "実装",
 };
 
 interface Options {

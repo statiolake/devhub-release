@@ -19,8 +19,8 @@ import { QUEUED_TEXT_WORDS, TASK_STATE_WORDS } from "../../../model/taskState";
 import { statusLabel } from "./status";
 import { isGitHubPage } from "../../githubPage";
 import { unreadShows } from "./StatusMark";
+import { agentFailureLabel } from "../../../model/agentFailureWords";
 import {
-  agentFailureLabel,
   closeDiagnosticLabel,
   closeFailureLabel,
 } from "../shell/diagnosticLabel";

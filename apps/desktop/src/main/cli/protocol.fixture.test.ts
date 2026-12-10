@@ -44,6 +44,52 @@ describe("what the devhub command sends", () => {
 		});
 	}
 
+	it("carries group ask's handles, in order, to the app's verb", () => {
+		const asks = lines
+			.map((line) => parseControlRequest(line))
+			.flatMap((request) =>
+				request.kind === "tell" && request.argv[0] === "group"
+					? [tellFromWords(request.argv, request.cwd, request.home, undefined)]
+					: [],
+			);
+		expect(asks).toEqual([
+			{
+				kind: "tell",
+				command: { verb: "group-ask", handles: ["codex-b", "claude-a"] },
+				json: false,
+			},
+		]);
+	});
+
+	it("puts bug's piped --body - where the '-' stood (#185)", () => {
+		const bugs = lines
+			.map((line) => parseControlRequest(line))
+			.flatMap((request) =>
+				request.kind === "tell" && request.argv[0] === "bug"
+					? [
+							tellFromWords(
+								request.argv,
+								request.cwd,
+								request.home,
+								request.stdin,
+							),
+						]
+					: [],
+			);
+		expect(bugs).toEqual([
+			{
+				kind: "tell",
+				command: {
+					verb: "bug-new",
+					title: "Wrong pane",
+					body: "what I saw",
+					blocking: false,
+				},
+				json: false,
+			},
+		]);
+	});
+
 	it("carries --tell's words to a command the app can run", () => {
 		for (const line of lines) {
 			const request = parseControlRequest(line);

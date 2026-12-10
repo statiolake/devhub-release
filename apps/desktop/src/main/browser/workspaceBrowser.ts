@@ -247,7 +247,10 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		if (action.navigate !== undefined) {
 			tab.requested = action.navigate;
 			void tab.contents.loadURL(action.navigate).catch(() => undefined);
-		} else if (tab.problem !== undefined) tab.contents.reload();
+		} else if (tab.problem !== undefined || url.startsWith("file:"))
+			// A local file is shown as it is now: the Agent that wrote it may
+			// have written it again since.
+			tab.contents.reload();
 		return tab;
 	}
 

@@ -15,9 +15,18 @@ import {
   type Transcript,
   type TranscriptEntry,
   type UserOrigin,
+  SENT_ORIGINS,
 } from "./conversation.js";
 import {
+  INJECTED_TEXTS,
+  injected,
+  type InjectedTextName,
+} from "./injectedTexts.js";
+import { relatedMessage } from "../main/orchestrator/events.js";
+import {
   BARE_ACKS,
+  HIDDEN_BY_BAND,
+  isReportOrigin,
   foldForkReports,
   isBareAck,
   isForkReport,
@@ -148,10 +157,89 @@ describe("a report", () => {
   });
 
   it("is not the same words written by anyone else", () => {
-    // Its words alone tell nothing: the person pasting them, DevHub's events
-    // (a report sent before the origin existed) are shown.
+    // Its words alone tell nothing: the person pasting them, or the
+    // person's words DevHub carries, are shown.
     expect(isForkReport(user("p", REPORT, "person"))).toBe(false);
-    expect(isForkReport(user("e", REPORT, "event"))).toBe(false);
+    expect(isForkReport(user("w", REPORT, "person-words"))).toBe(false);
+    expect(isForkReport(user("c", REPORT, "command"))).toBe(false);
+  });
+});
+
+describe("what DevHub writes on its own account (#187)", () => {
+  // The words of every message DevHub's loop writes: each injected text
+  // (the group chat's included) and the hand-built ones, such as the
+  // follow-up to an answer that escaped the band.
+  const texts: readonly (readonly [string, string])[] = [
+    ...Object.keys(INJECTED_TEXTS).map(
+      (name) => [name, injected(name as InjectedTextName)] as const,
+    ),
+    [
+      "relatedMessage",
+      relatedMessage(3, [{ id: 7, taskId: 2, title: "リリース日" }]),
+    ],
+  ];
+
+  it("classifies every origin there is, in one table", () => {
+    for (const origin of [...SENT_ORIGINS, "other" as const])
+      expect(typeof HIDDEN_BY_BAND[origin], origin).toBe("boolean");
+  });
+
+  it("hides every DevHub origin: its events, reports, requests, resumes and compacts", () => {
+    for (const origin of [
+      "event",
+      "fork-summary",
+      "orchestrator",
+      "after-limit",
+      "auto-compact",
+    ] as const)
+      expect(isReportOrigin(origin), origin).toBe(true);
+  });
+
+  it("keeps the person's words and what someone asked for", () => {
+    for (const origin of [
+      "person",
+      "person-words",
+      "injection",
+      "command",
+      "review",
+      "extension",
+      "browser-comments",
+      "group",
+      "other",
+    ] as const)
+      expect(isReportOrigin(origin), origin).toBe(false);
+  });
+
+  for (const [name, text] of texts)
+    it(`hides ${name} as DevHub's loop writes it, and never by its words`, () => {
+      // DevHub's loop writes its texts as `event` unless it says otherwise.
+      const entries = transcriptOf([
+        put(user("p1", "今日は？", "person")),
+        put(assistant("a1", "進めます。")),
+        put(turnEnd("t1")),
+        put(user("d1", text, "event")),
+        put(assistant("a2", "了解")),
+        put(turnEnd("t2")),
+        put(user("p2", text, "person")),
+      ]).entries;
+      expect([...foldForkReports(entries).hidden].sort()).toEqual(
+        ["d1", "a2", "t2"].sort(),
+      );
+    });
+
+  it("hides the follow-up 「!x への回答の続き」 written while the turn runs, as sending", () => {
+    const folding = foldForkReports(
+      [],
+      [
+        {
+          id: "s1",
+          text: relatedMessage(3, [{ id: 7, taskId: 2, title: "t" }]),
+          images: [],
+          origin: "event",
+        },
+      ],
+    );
+    expect([...folding.hiddenSends]).toEqual(["s1"]);
   });
 });
 

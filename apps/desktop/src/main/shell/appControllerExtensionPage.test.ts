@@ -6,7 +6,8 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppConditionWire } from "../../ipc/contract.js";
+import { NoticeJournal } from "../diagnostics/notices.js";
+import { NoticeBoard } from "./noticeBoard.js";
 
 const opened: (string | undefined)[] = [];
 vi.mock("./settingsWindow.js", async (original) => ({
@@ -28,29 +29,25 @@ interface Local {
 }
 
 function controller(local: Local | undefined, runs = false) {
-	const conditions: AppConditionWire[] = [];
-	const errors: unknown[] = [];
 	const shown: string[] = [];
+	const board = new NoticeBoard({
+		changed: () => undefined,
+		journal: new NoticeJournal({ write: () => undefined }),
+	});
 	const app = Object.assign(Object.create(AppController.prototype), {
 		pageExtensionsValue: runs
 			? [{ repository: "statiolake/review-relay", manifest: {} }]
 			: [],
 		extensionServiceValue: { local: () => local },
-		conditions: {
-			set: (condition: AppConditionWire) => conditions.push(condition),
-		},
-		publishError: (error: unknown) => errors.push(error),
+		board,
 		pageShown: (_workspace: string, repository: string) => {
 			shown.push(repository);
 			return Promise.resolve();
 		},
-		personStartedAction: () => undefined,
-		tailscaleSignIns: { action: () => undefined },
 	}) as {
 		showPage(workspace: string, repository: string): void;
-		conditionPressed(source: string, action: string): void;
 	};
-	return { app, conditions, errors, shown };
+	return { app, board, shown };
 }
 
 beforeEach(() => {
@@ -59,7 +56,7 @@ beforeEach(() => {
 
 describe("show_page of a declared extension that is not installed", () => {
 	it("says so and offers Settings ▸ Extensions, which the button opens", () => {
-		const { app, conditions, errors, shown } = controller({
+		const { app, board, shown } = controller({
 			state: "not-installed",
 			enabled: true,
 			version: "v0.7.0",
@@ -67,22 +64,21 @@ describe("show_page of a declared extension that is not installed", () => {
 		});
 		app.showPage("w1", "statiolake/review-relay");
 		expect(shown).toEqual([]);
-		expect(errors).toEqual([]);
-		const said = conditions.at(-1);
-		expect(said?.summary).toBe(
+		const said = board.toasts();
+		expect(said).toHaveLength(1);
+		expect(said[0]?.summary).toBe(
 			"statiolake/review-relay はインストールされていません。設定 ▸ 拡張機能 でインストールして許可すると、ページが開きます。",
 		);
-		expect(said?.actions).toEqual([
-			{ action: "open-extension-settings", label: "拡張機能を開く" },
-		]);
-		app.conditionPressed(said!.source, "open-extension-settings");
+		expect(said[0]?.actions).toEqual(["拡張機能を開く"]);
+		board.act(said[0]?.id ?? -1, 0);
 		expect(opened).toEqual(["Extensions"]);
 		// The notice goes with the press.
-		expect(conditions.at(-1)).toEqual({ source: said!.source });
+		expect(board.toasts()).toEqual([]);
+		expect(board.history()[0]?.open).toBe(false);
 	});
 
 	it("says one installed and not allowed as that, and again on each press", () => {
-		const { app, conditions } = controller({
+		const { app, board } = controller({
 			state: "not-allowed",
 			enabled: true,
 			version: "v0.7.0",
@@ -91,7 +87,8 @@ describe("show_page of a declared extension that is not installed", () => {
 		});
 		app.showPage("w1", "statiolake/review-relay");
 		app.showPage("w1", "statiolake/review-relay");
-		const said = conditions.filter((one) => one.summary !== undefined);
+		// Pressed again: said again, a toast of its own.
+		const said = board.history();
 		expect(said).toHaveLength(2);
 		expect(said[0]?.summary).toMatch(
 			/^Review v0\.7\.0 はインストール済みですが、まだ許可されていません。/u,
@@ -102,10 +99,10 @@ describe("show_page of a declared extension that is not installed", () => {
 		const running = controller(undefined, true);
 		running.app.showPage("w1", "statiolake/review-relay");
 		expect(running.shown).toEqual(["statiolake/review-relay"]);
-		expect(running.conditions).toEqual([]);
+		expect(running.board.history()).toEqual([]);
 		const undeclared = controller(undefined);
 		undeclared.app.showPage("w1", "someone/else");
 		expect(undeclared.shown).toEqual(["someone/else"]);
-		expect(undeclared.conditions).toEqual([]);
+		expect(undeclared.board.history()).toEqual([]);
 	});
 });

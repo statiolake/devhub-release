@@ -5,8 +5,8 @@
  * # What this page is
  *
  * The title bar over both columns when `appearance.title_bar` says `shown`,
- * the three states in which there is no child view to draw — starting, stopped
- * before it started, and nothing selected — and the seam between the two
+ * the two states in which there is no child view to draw — starting, and
+ * nothing selected — and the seam between the two
  * halves of a split. The Sidebar, the Agents, the notices and the questions
  * are children of the window in their own right and are drawn over this page,
  * not in it.
@@ -19,12 +19,12 @@
  *   `windowTitleChanged`, `workbenchAreaChanged` (where main laid the
  *   workbench, so this page leaves that hole), `editorPlaceholder`.
  * - **asks**: `dispatch`, `openModal` (a confirmation, which is drawn on the
- *   `picker` view), `closeWorkspace`, `chooseWorkspaceFolder`, `openSettings`,
+ *   `picker` view), `closeWorkspace`, `chooseWorkspaceFolder`,
  *   `previewLayout` (the split ratio under the pointer, while a drag lasts).
- * - **draws no failure it raised.** What goes wrong here is handed to main and
- *   drawn on the `toasts` view. The one exception is the failure that stopped
- *   this page from starting at all, which fills the content area, because
- *   there is nothing behind it to draw instead.
+ * - **draws no failure.** What goes wrong here is handed to main and drawn on
+ *   the `toasts` view. A failure that stopped this page from starting at all
+ *   is DevHub failing to start: main shows it and exits
+ *   (`ProjectionBridge.failedToStart`).
  *
  * # `window.innerWidth` is not the window
  *
@@ -40,8 +40,7 @@ import { TitleBar } from "./components/shell/TitleBar";
 import { devhub } from "./client";
 import type { PopoverAnchorWire } from "../ipc/contract";
 import { SurfaceViewport } from "./components/shell/SurfaceViewport";
-import type { AppError } from "../ipc/appShell";
-import { Failure, Waiting } from "./components/shell/SurfaceState";
+import { Waiting } from "./components/shell/SurfaceState";
 
 export function AppShell() {
   return (
@@ -51,57 +50,13 @@ export function AppShell() {
   );
 }
 
-/**
- * The whole app could not start.
- *
- * Not an alert: there is nothing to dismiss it back to. It fills the Surface
- * the way any other Surface-level failure does, with the actions the error
- * itself says are worth offering and the identifying line a bug report needs.
- */
-function ErrorSurface({
-  error,
-  retry,
-  openSettings,
-}: {
-  readonly error: AppError;
-  readonly retry: () => void;
-  readonly openSettings: () => Promise<void>;
-}) {
-  const actions = [
-    ...(error.actions.includes("retry")
-      ? [{ label: "再試行", primary: true, run: retry }]
-      : []),
-    ...(error.actions.includes("open_settings")
-      ? [
-          {
-            label: "設定を開く",
-            run: () => {
-              void openSettings();
-            },
-          },
-        ]
-      : []),
-  ];
-
-  return (
-    <section className="surface" aria-label="エラー表示" aria-live="polite">
-      <Failure
-        summary={error.summary}
-        detail={error.detail ?? undefined}
-        actions={actions}
-        technical={`${error.module} · ${error.code} · ${error.runtimeVersion}`}
-      />
-    </section>
-  );
-}
-
 /** Where the bell is, told to main for the history's popover to point at. */
 function reportBellArea(area: PopoverAnchorWire | null): void {
   void devhub().reportBellArea(area);
 }
 
 function Workbench() {
-  const { state, appearance, dispatch, retry, openSettings } = useShellPage();
+  const { state, appearance, dispatch } = useShellPage();
   const onDispatch = useCallback(
     (intent: Parameters<typeof dispatch>[0]) => {
       void dispatch(intent);
@@ -120,18 +75,6 @@ function Workbench() {
         >
           <Waiting label="DevHub を起動中…" />
         </section>
-      </main>
-    );
-  }
-
-  if (state.status === "error") {
-    return (
-      <main className="app-shell app-shell-state">
-        <ErrorSurface
-          error={state.error}
-          retry={retry}
-          openSettings={openSettings}
-        />
       </main>
     );
   }
@@ -177,7 +120,7 @@ function Workbench() {
           the window in their own right — `shell/sidebar` and `shell/agents` —
           which is what lets the owner put an Agent beside an editor, or an
           editor over a rail, without either page knowing the other exists.
-          What is left of the content area is the three states in which there
+          What is left of the content area is the two states in which there
           is no child view to show, and the seam of a split. */}
       <div className="app-shell-content">
         <SurfaceViewport snapshot={state.snapshot} />

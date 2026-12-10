@@ -173,6 +173,16 @@ function useThreadActions(
           return bridge.openLinkedFile(workspace, path, range);
         return bridge.openOrchestratorFile(path, range);
       },
+      // On this Mac, as the paths are found: in the browser of the open
+      // Workspace that holds it, else the Orchestrator row's.
+      openFileIn: (path, where) => {
+        const workspace = workspaceHolding(places.workspaces, path);
+        return bridge.openFileInBrowser(
+          path,
+          where,
+          workspace === undefined ? undefined : { workspaceId: workspace },
+        );
+      },
       copyText: (text) => bridge.copyText(text),
       reportFailure,
     } satisfies ConversationActions;

@@ -413,6 +413,30 @@ describe("the shell window's children", () => {
 			expect(focused).toBe(idOf(editorPage()));
 		});
 
+		/**
+		 * `devhub FILE` with the right area on its terminal and no Editor page
+		 * yet (statiolake/project-items#184): until the page is made the keys
+		 * wait in the area's own page, whose focus was told as a click into
+		 * its strip — and the strip, made the keyboard's place, kept them when
+		 * the Editor came, so what was typed went to its tab buttons.
+		 */
+		it("does not take the area's page standing in for it for a click there", () => {
+			const told: unknown[] = [];
+			shell.onContentFocused((pane) => told.push(pane));
+			shell.syncSideViews([W]);
+			shell.setLayoutState(onEditor);
+			const side = shell.sideContents(W) as unknown as FakeView["webContents"];
+			expect(focused).toBe(idOf(side));
+			// Electron tells of the focus main gave it.
+			side.emit("focus");
+			expect(told).toEqual([]);
+			shell.syncEditorViews([W]);
+			expect(focused).toBe(idOf(editorPage()));
+			// A click into the strip while the keys are elsewhere is one.
+			side.emit("focus");
+			expect(told).toEqual([{ kind: "side", workspaceId: W, part: "chrome" }]);
+		});
+
 		it("leaves the keyboard where it is when the page is not its place", () => {
 			shell.syncSideViews([W]);
 			shell.syncEditorViews([W]);
@@ -724,9 +748,15 @@ describe("the pages in the shell window", () => {
 		expect(loaded).toContain("devhub-app://shell/sidebar.html");
 		expect(loaded).not.toContain("devhub-app://shell/toasts.html");
 		expect(loaded).not.toContain("devhub-app://shell/picker.html");
+		expect(loaded.filter((url) => url.startsWith("data:"))).toEqual([]);
 		vi.advanceTimersByTime(2_000);
 		vi.useRealTimers();
-		expect([...loaded].sort()).toEqual(
+		// The dividers' grab layers (`seamGrab.ts`) run with the layers: a
+		// page of their own, nothing but a cursor.
+		const grabs = loaded.filter((url) => url.startsWith("data:text/html"));
+		expect(grabs).toHaveLength(3);
+		for (const grab of grabs) expect(grab).toContain("col-resize");
+		expect(loaded.filter((url) => !url.startsWith("data:")).sort()).toEqual(
 			[
 				"devhub-app://shell/agents.html",
 				"devhub-app://shell/conversations.html",

@@ -229,7 +229,7 @@ export function editAlternate(
   const window = args.window ?? currentWindowId(session);
   const alternate = windowOf(session, window).alternate;
   if (alternate === undefined || !session.buffers.has(alternate)) {
-    return failed(session, "E23: 副ファイルはありません");
+    return failed(session, "E23: 直前のファイルがありません");
   }
   return editBuffer(session, { window, buffer: alternate });
 }
@@ -412,7 +412,7 @@ export function findBuffer(
   if (a === "#") {
     return win.alternate !== undefined && session.buffers.has(win.alternate)
       ? { buffer: win.alternate }
-      : { error: "E23: 副ファイルはありません" };
+      : { error: "E23: 直前のファイルがありません" };
   }
   const explicitStart = a.startsWith("^");
   const explicitEnd = a.endsWith("$") && !a.endsWith("\\$");
@@ -434,7 +434,7 @@ export function findBuffer(
           options.ignoreCase === true ? "iu" : "u",
         );
       } catch {
-        return { error: `E94: ${a} に該当するバッファはありません` };
+        return { error: `E94: ${a} に当たるバッファはありません` };
       }
       const matches = entries.filter(
         (b) =>
@@ -449,8 +449,8 @@ export function findBuffer(
   }
   return {
     error: ambiguous
-      ? `E93: ${a} に複数の該当がありました`
-      : `E94: ${a} に該当するバッファはありません`,
+      ? `E93: ${a} に当たるバッファが複数あります`
+      : `E94: ${a} に当たるバッファはありません`,
   };
 }
 
@@ -467,8 +467,7 @@ function listedInOrder(session: Session): BufferEntry[] {
  */
 export function stepBuffer(session: Session, by: number): Found {
   const listed = listedInOrder(session);
-  if (listed.length === 0)
-    return { error: "E85: リスト表示されるバッファがありません" };
+  if (listed.length === 0) return { error: "E85: バッファがありません" };
   const current = currentWindow(session).buffer;
   let i = listed.findIndex((b) => b.number === current);
   if (i < 0) {
@@ -483,8 +482,7 @@ export function stepBuffer(session: Session, by: number): Found {
 /** `:bf` / `:bl` (`[B` `]B`): the first / last listed buffer (E85 with none). */
 export function edgeBuffer(session: Session, last: boolean): Found {
   const listed = listedInOrder(session);
-  if (listed.length === 0)
-    return { error: "E85: リスト表示されるバッファがありません" };
+  if (listed.length === 0) return { error: "E85: バッファがありません" };
   return { buffer: (last ? listed[listed.length - 1] : listed[0]).number };
 }
 
@@ -528,13 +526,13 @@ function deleteOne(
   if (!entry || (!wipe && !entry.listed && !entry.loaded)) {
     return failed(
       session,
-      `E516: ${wipe ? "破棄された" : "削除された"}バッファはありません`,
+      `E516: ${wipe ? "破棄する" : "削除する"}バッファがありません`,
     );
   }
   if (entry.modified && !force) {
     return failed(
       session,
-      `E89: バッファ ${String(buffer)} の変更は保存されていません (! で変更を破棄)`,
+      `E89: バッファ ${String(buffer)} に保存していない変更があります (! を付けると変更を破棄します)`,
     );
   }
   const current = currentWindowId(session);

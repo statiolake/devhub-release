@@ -181,6 +181,6 @@ describe(":lsp format", () => {
       "E: rust の言語サーバーはどれも整形を提供していません",
     );
     v.keys(":lsp format x<CR>");
-    expect(v.engine.message?.text).toBe("E488: 余分な文字が後ろにあります");
+    expect(v.engine.message?.text).toBe("E488: 余分な文字があります");
   });
 });

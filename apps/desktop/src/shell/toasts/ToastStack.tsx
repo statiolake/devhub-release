@@ -28,53 +28,43 @@
  * It removes them. A notice can be drawn anywhere in the window now, because
  * the window is what it is drawn in.
  *
- * The other half of the same fix is upstream: a machine that is not answering
- * is published *once per episode*, as a condition with hysteresis
- * (`main/shell/machineConditions.ts`), rather than as a failure raised every
- * round. A stack that cannot flap and a notice that does not flap are two
- * different guarantees, and both are wanted.
+ * What is on it is main's (`main/shell/noticeBoard.ts`): a failure that
+ * stands is one toast while it stands, so the stack cannot flap, and what a
+ * button does is a closure there. This draws the list it is given, and says
+ * which button was pressed on which toast.
  */
 
 import { useEffect, useRef, useState } from "react";
+import type { ToastWire } from "../../ipc/contract";
 import { isImeComposing } from "../accessibility/ime";
-import type { Notice } from "../notices";
 import { useAutoHide } from "./autoHide";
 
 /** What Cmd+C puts on the clipboard with nothing selected: the whole notice. */
-export function noticeText(notice: Notice): string {
-  return notice.detail ? `${notice.summary}\n${notice.detail}` : notice.summary;
+export function noticeText(toast: ToastWire): string {
+  return toast.detail ? `${toast.summary}\n${toast.detail}` : toast.summary;
 }
 
 function Toast({
-  notice,
+  toast,
   hideAfterSeconds,
   onDismiss,
   onHide,
   onSeen,
-  onRetry,
-  onOpenSettings,
-  onOpenMicrophoneSettings,
-  onConditionAction,
+  onAct,
   onCopy,
 }: {
-  readonly notice: Notice;
+  readonly toast: ToastWire;
   readonly hideAfterSeconds: number;
   readonly onDismiss: () => void;
   readonly onHide: () => void;
   readonly onSeen: () => void;
-  readonly onRetry: () => void;
-  readonly onOpenSettings: () => void;
-  readonly onOpenMicrophoneSettings?: () => void;
-  readonly onConditionAction: (source: string, action: string) => void;
+  readonly onAct: (index: number) => void;
   readonly onCopy: (text: string) => Promise<void>;
 }) {
   const dismiss = useRef(onDismiss);
   dismiss.current = onDismiss;
-  // A condition waiting on the person is not the clock's to put away.
-  const clock = useAutoHide(
-    notice.condition?.stays === true ? 0 : hideAfterSeconds,
-    onHide,
-  );
+  // A notice waiting on the person is not the clock's to put away.
+  const clock = useAutoHide(toast.stays ? 0 : hideAfterSeconds, onHide);
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return undefined;
@@ -89,7 +79,9 @@ function Toast({
     <div
       ref={clock.ref}
       className="toast"
-      role={notice.live}
+      // A failure interrupts, since the person may be waiting on what it is
+      // about; a status does not.
+      role={toast.level === "error" ? "alert" : "status"}
       // The person with it is the person seeing it, and the clock waits.
       onPointerEnter={() => {
         clock.onPointerEnter();
@@ -123,7 +115,7 @@ function Toast({
         ) {
           event.preventDefault();
           const selected = window.getSelection()?.toString() ?? "";
-          void onCopy(selected === "" ? noticeText(notice) : selected);
+          void onCopy(selected === "" ? noticeText(toast) : selected);
           return;
         }
         if (event.key === "Escape") {
@@ -133,29 +125,30 @@ function Toast({
       }}
     >
       <span className="toast-mark" aria-hidden="true">
-        {notice.live === "alert" ? "!" : "i"}
+        {toast.level === "error" ? "!" : "i"}
       </span>
-      <p className="toast-summary">{notice.summary}</p>
+      <p className="toast-summary">{toast.summary}</p>
       <div className="toast-actions">
-        {notice.condition?.actions.map((each) => (
+        {toast.actions.map((label, index) => (
           <button
-            key={each.action}
+            // The labels are the toast's own, in its order.
+            key={`${String(index)}:${label}`}
             type="button"
             className="toast-action"
             onClick={() => {
-              onConditionAction(notice.condition?.source ?? "", each.action);
+              onAct(index);
             }}
           >
-            {each.label}
+            {label}
           </button>
         ))}
-        {notice.live === "alert" ? (
+        {toast.level === "error" ? (
           <button
             type="button"
             className="toast-action"
             aria-label="エラーメッセージをコピー"
             onClick={() => {
-              void onCopy(noticeText(notice)).then(() => {
+              void onCopy(noticeText(toast)).then(() => {
                 setCopied(true);
               });
             }}
@@ -163,35 +156,11 @@ function Toast({
             {copied ? "コピーしました" : "コピー"}
           </button>
         ) : null}
-        {notice.actions.includes("retry") ? (
-          <button type="button" className="toast-action" onClick={onRetry}>
-            再試行
-          </button>
-        ) : null}
-        {notice.actions.includes("open_settings") ? (
-          <button
-            type="button"
-            className="toast-action"
-            onClick={onOpenSettings}
-          >
-            設定を開く
-          </button>
-        ) : null}
-        {notice.actions.includes("open_microphone_settings") &&
-        onOpenMicrophoneSettings ? (
-          <button
-            type="button"
-            className="toast-action"
-            onClick={onOpenMicrophoneSettings}
-          >
-            マイクの設定を開く
-          </button>
-        ) : null}
       </div>
       {/* The summary says what to do; the detail says what happened. It sits
           under the actions as well as the summary, so the buttons cost the
           sentence no width. */}
-      {notice.detail ? <p className="toast-detail">{notice.detail}</p> : null}
+      {toast.detail ? <p className="toast-detail">{toast.detail}</p> : null}
       <button
         type="button"
         className="toast-close"
@@ -207,21 +176,18 @@ function Toast({
 }
 
 export interface ToastStackProps {
-  readonly notices: readonly Notice[];
+  /** The toasts on screen, oldest first, as main's board says them. */
+  readonly toasts: readonly ToastWire[];
   /** `general.notice_seconds`: how long a toast stays up; `0` for ever. */
   readonly hideAfterSeconds: number;
-  readonly onDismiss: (identity: string) => void;
-  /** Its time ran out: it goes to the notification history. */
-  readonly onHide: (identity: string) => void;
+  /** The person put toast `id` away. */
+  readonly onDismiss: (id: number) => void;
+  /** Its time ran out: it stays in the notification history. */
+  readonly onHide: (id: number) => void;
   /** The pointer or the keyboard reached it. */
-  readonly onSeen: (identity: string) => void;
-  /** Try Again on this notice: its identity, and its publication. */
-  readonly onRetry: (identity: string, token: string | undefined) => void;
-  readonly onOpenSettings: () => void;
-  /** System Settings → Privacy & Security → Microphone. */
-  readonly onOpenMicrophoneSettings?: () => void;
-  /** A condition's own button: its source and the button's name. */
-  readonly onConditionAction: (source: string, action: string) => void;
+  readonly onSeen: (id: number) => void;
+  /** Button `index` of toast `id` was pressed. */
+  readonly onAct: (id: number, index: number) => void;
   /** Put a notice's words on the clipboard (Cmd+C on a notice). */
   readonly onCopy: (text: string) => Promise<void>;
   /**
@@ -235,15 +201,12 @@ export interface ToastStackProps {
 }
 
 export function ToastStack({
-  notices,
+  toasts,
   hideAfterSeconds,
   onDismiss,
   onHide,
   onSeen,
-  onRetry,
-  onOpenSettings,
-  onOpenMicrophoneSettings,
-  onConditionAction,
+  onAct,
   onCopy,
   ref,
 }: ToastStackProps) {
@@ -251,30 +214,29 @@ export function ToastStack({
   // with that is reported by the effect rather than by an observer: an
   // observer on an element that is no longer in the document sees nothing, and
   // "the stack is empty" is precisely the report that must not be missed.
-  if (notices.length === 0) return null;
+  if (toasts.length === 0) return null;
 
   return (
     <div className="toast-stack" ref={ref}>
-      {notices.map((notice) => (
+      {toasts.map((toast) => (
         <Toast
-          key={notice.identity}
-          notice={notice}
+          // The entry's id: a fact standing is one entry, its words updated
+          // in place, so the node that draws it stays.
+          key={toast.id}
+          toast={toast}
           hideAfterSeconds={hideAfterSeconds}
           onDismiss={() => {
-            onDismiss(notice.identity);
+            onDismiss(toast.id);
           }}
           onHide={() => {
-            onHide(notice.identity);
+            onHide(toast.id);
           }}
           onSeen={() => {
-            onSeen(notice.identity);
+            onSeen(toast.id);
           }}
-          onRetry={() => {
-            onRetry(notice.identity, notice.retryToken);
+          onAct={(index) => {
+            onAct(toast.id, index);
           }}
-          onOpenSettings={onOpenSettings}
-          onOpenMicrophoneSettings={onOpenMicrophoneSettings}
-          onConditionAction={onConditionAction}
           onCopy={onCopy}
         />
       ))}

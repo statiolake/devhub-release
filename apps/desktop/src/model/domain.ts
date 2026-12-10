@@ -1032,6 +1032,12 @@ export class AgentProfile {
      * read by the launch itself, never kept here.
      */
     readonly secrets: ReadonlyMap<string, string>,
+    /**
+     * `[[agent_profiles]] bare`: a GUI session with no tools and the least
+     * of a system prompt, none of DevHub's additions
+     * (`main/agent/conversation/bare.ts`). Only a GUI Claude or Codex Agent.
+     */
+    readonly bare: boolean,
   ) {}
 
   static create(
@@ -1044,6 +1050,7 @@ export class AgentProfile {
     presentation: AgentPresentation = "tui",
     chosenModel?: string,
     secrets: ReadonlyMap<string, string> = new Map(),
+    bare = false,
   ): AgentProfile {
     if (!validDisplayName(displayName)) {
       throw invalid(DomainErrorCode.InvalidDisplayName);
@@ -1052,6 +1059,12 @@ export class AgentProfile {
       throw invalid(DomainErrorCode.InvalidProfile);
     }
     if (!presentationsFor(kind).includes(presentation)) {
+      throw invalid(DomainErrorCode.InvalidProfile);
+    }
+    if (
+      bare &&
+      ((kind !== "claude" && kind !== "codex") || presentation !== "gui")
+    ) {
       throw invalid(DomainErrorCode.InvalidProfile);
     }
     if (
@@ -1077,6 +1090,7 @@ export class AgentProfile {
       presentation,
       chosenModel,
       new Map([...secrets].sort(([left], [right]) => (left < right ? -1 : 1))),
+      bare,
     );
   }
 
@@ -1092,6 +1106,7 @@ export class AgentProfile {
       this.presentation,
       this.chosenModel,
       this.secrets,
+      this.bare,
     );
   }
 
@@ -1103,6 +1118,7 @@ export class AgentProfile {
       this.command !== other.command ||
       this.presentation !== other.presentation ||
       this.chosenModel !== other.chosenModel ||
+      this.bare !== other.bare ||
       this.args.length !== other.args.length ||
       this.env.size !== other.env.size ||
       this.secrets.size !== other.secrets.size
@@ -1580,6 +1596,8 @@ export interface AgentObservation {
    * work.
    */
   readonly maintenance?: boolean;
+  /** The turn running answers the Workspace's group chat (`isGroupTurn`). */
+  readonly groupTurn?: true;
   /** Its idle CLI is stopped, the host waiting in its place; absent when running. */
   readonly asleep?: true;
   /**
@@ -1773,6 +1791,7 @@ export class Agent {
   private activityValue: string | undefined;
   private promptCacheValue: PromptCache | undefined;
   private maintenanceValue = false;
+  private groupTurnValue = false;
   private asleepValue = false;
   private contextKeyValue: string | undefined;
   private permissionValue: PermissionAsk | undefined;
@@ -1911,6 +1930,7 @@ export class Agent {
     copy.activityValue = this.activityValue;
     copy.promptCacheValue = this.promptCacheValue;
     copy.maintenanceValue = this.maintenanceValue;
+    copy.groupTurnValue = this.groupTurnValue;
     copy.asleepValue = this.asleepValue;
     copy.contextKeyValue = this.contextKeyValue;
     copy.permissionValue = this.permissionValue;
@@ -2049,6 +2069,17 @@ export class Agent {
   setAsleep(asleep: boolean): boolean {
     if (this.asleepValue === asleep) return false;
     this.asleepValue = asleep;
+    return true;
+  }
+
+  /** Whether the turn running answers the group chat (`isGroupTurn`). */
+  get groupTurn(): boolean {
+    return this.groupTurnValue;
+  }
+
+  setGroupTurn(groupTurn: boolean): boolean {
+    if (this.groupTurnValue === groupTurn) return false;
+    this.groupTurnValue = groupTurn;
     return true;
   }
 

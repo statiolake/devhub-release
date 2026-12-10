@@ -3550,6 +3550,8 @@ const ORIGIN_CODES: Readonly<Record<SentOrigin, string>> = {
 	"browser-comments": "09",
 	"after-limit": "0a",
 	"auto-compact": "0b",
+	group: "0c",
+	"person-words": "0d",
 };
 
 /** A uuid for a user message DevHub writes for `origin` (`ORIGIN_UUID_TAG`). */

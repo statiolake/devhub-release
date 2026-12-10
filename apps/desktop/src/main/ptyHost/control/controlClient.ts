@@ -946,8 +946,8 @@ export class ControlClient {
 					]);
 				}
 				this.#o.post({
-					kind: "notice",
-					text: `${formatKeys(route.refused.keys)}: ${route.refused.command} is not drawn by DevHub yet.`,
+					kind: "failure",
+					summary: `${formatKeys(route.refused.keys)}: ${route.refused.command} is not drawn by DevHub yet.`,
 				});
 			}
 		}
@@ -1044,8 +1044,8 @@ export class ControlClient {
 		if (!state.ok || inMode !== "1" || COPY_MODES.has(mode ?? "")) return;
 		await this.#command(["copy-mode", "-q", "-t", target]);
 		this.#o.post({
-			kind: "notice",
-			text: `${mode !== undefined && mode !== "" ? mode : "This mode"} is not drawn by DevHub yet.`,
+			kind: "failure",
+			summary: `${mode !== undefined && mode !== "" ? mode : "This mode"} is not drawn by DevHub yet.`,
 		});
 	}
 
@@ -1079,8 +1079,8 @@ export class ControlClient {
 		const spawn = this.#o.popup;
 		if (spawn === undefined) {
 			this.#o.post({
-				kind: "notice",
-				text: "display-popup is not available here.",
+				kind: "failure",
+				summary: "display-popup is not available here.",
 			});
 			this.#keys(rest);
 			return false;
@@ -1150,8 +1150,9 @@ export class ControlClient {
 			pty = spawn(inner.cols, inner.rows);
 		} catch (failure: unknown) {
 			this.#o.post({
-				kind: "notice",
-				text: `display-popup could not start: ${failure instanceof Error ? failure.message : String(failure)}`,
+				kind: "failure",
+				summary: "display-popup could not start.",
+				detail: failure instanceof Error ? failure.message : String(failure),
 			});
 			return false;
 		}
@@ -1344,8 +1345,9 @@ export class ControlClient {
 	#bindingFailed(error: unknown): void {
 		hostKeyTrace.add("pty-host", `binding failed: ${String(error)}`);
 		this.#o.post({
-			kind: "notice",
-			text: `A tmux binding DevHub ran failed: ${error instanceof Error ? error.message : String(error)}`,
+			kind: "failure",
+			summary: "A tmux binding DevHub ran failed.",
+			detail: error instanceof Error ? error.message : String(error),
 		});
 	}
 
@@ -1401,8 +1403,8 @@ export class ControlClient {
 		const waiting = waitingCommand(command);
 		if (waiting !== undefined) {
 			this.#o.post({
-				kind: "notice",
-				text: `${waiting} is not drawn by DevHub yet.`,
+				kind: "failure",
+				summary: `${waiting} is not drawn by DevHub yet.`,
 			});
 			return;
 		}
@@ -1474,8 +1476,9 @@ export class ControlClient {
 			]);
 		} catch (failure: unknown) {
 			this.#o.post({
-				kind: "notice",
-				text: failure instanceof Error ? failure.message : String(failure),
+				kind: "failure",
+				summary: "DevHub could not hand that command to tmux.",
+				detail: failure instanceof Error ? failure.message : String(failure),
 			});
 			return;
 		}
@@ -2417,8 +2420,9 @@ export class ControlClient {
 			lines = [args.replay, ...keys.map((k) => this.#typeInto(k))];
 		} catch (failure: unknown) {
 			this.#o.post({
-				kind: "notice",
-				text: failure instanceof Error ? failure.message : String(failure),
+				kind: "failure",
+				summary: "DevHub could not hand that command to tmux.",
+				detail: failure instanceof Error ? failure.message : String(failure),
 			});
 			return;
 		}

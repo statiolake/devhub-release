@@ -117,7 +117,7 @@ describe("drawing on the pages", () => {
 
 describe("a failure published once the pages are closed", () => {
 	const failure = {
-		code: "machine_command_failed",
+		key: "machine_command_failed",
 		summary: "A command on the machine failed.",
 		detail: "terminal runtime failed",
 	};
@@ -126,7 +126,7 @@ describe("a failure published once the pages are closed", () => {
 		await holdIn("stopped");
 		const said = vi.spyOn(console, "log");
 		const errors = vi.spyOn(console, "error");
-		controller({}).publishError(failure);
+		controller({ board: { report: () => 1 } }).report(failure);
 		expect(String(said.mock.calls.at(-1)?.[0])).toContain(
 			"quit: after DevHub closed its pages, not drawn: machine_command_failed: terminal runtime failed",
 		);
@@ -138,7 +138,7 @@ describe("a failure published once the pages are closed", () => {
 		const errors = vi
 			.spyOn(console, "error")
 			.mockImplementation(() => undefined);
-		controller({}).publishError(failure);
+		controller({ board: { report: () => 1 } }).report(failure);
 		expect(String(errors.mock.calls.at(-1)?.[0])).toContain(
 			"a failure after DevHub closed its pages, not drawn: machine_command_failed",
 		);

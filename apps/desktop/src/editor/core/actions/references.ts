@@ -5,10 +5,9 @@
  * drawn").
  *
  * `grr` always opens the list, even for one reference (`<CR>` on a line
- * opens it); the declaration is included. No answer is `E: <server>: no
- * references found`; a server's error is the command's. Without a server
- * for the feature each says so (`E: no language server for rust provides
- * references`).
+ * opens it); the declaration is included. No answer is `E: <server>: 参照が見つかりません`; a server's error is the
+ * command's. Without a server for the feature each says so
+ * (`E: rust の言語サーバーはどれも参照を提供していません`).
  */
 
 import { noLanguageServer } from "../languageFeatures";

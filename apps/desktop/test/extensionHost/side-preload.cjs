@@ -22,6 +22,8 @@ contextBridge.exposeInMainWorld("devhub", {
   onTheme: none,
   getSide: () => ipcRenderer.invoke("side-test:side"),
   onSide: none,
+  getGroup: () => ipcRenderer.invoke("side-test:group"),
+  onGroup: none,
   act: () => Promise.resolve(),
   reportChromeHeight: () => undefined,
   onFocusAddress: none,

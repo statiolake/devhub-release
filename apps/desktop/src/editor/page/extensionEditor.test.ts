@@ -109,7 +109,7 @@ describe("an extension's editor on the page (XT15)", () => {
     );
     w.setSession(updateBuffer(w.session, w.a, { readOnly: true }));
     await expect(w.editor.edit("/work/src/a.rs", edits, 4)).rejects.toThrow(
-      "E21: 変更できません、'modifiable' がオフです",
+      "E21: 読み取り専用のため変更できません",
     );
     expect(w.applied).toHaveLength(1);
   });

@@ -18,12 +18,11 @@
  *
  * # Only rejections
  *
- * `uncaughtException` is deliberately not handled. Taking it means the process
- * carries on after an exception nobody planned for, which is the shape this
- * whole change exists to remove: a program whose assumptions have failed
- * should stop, not paint. A rejection is different only because nothing stops
- * for one today either — reporting it adds what a person can see without
- * changing what the process does.
+ * `uncaughtException` is not handled here. A program whose assumptions have
+ * failed should stop, not paint, so an exception nothing caught is shown in a
+ * native box and ends the process (`diagnostics/mainErrors.ts`). A rejection
+ * is different only because nothing stops for one today — reporting it adds
+ * what a person can see without changing what the process does.
  *
  * # Except a cancellation
  *

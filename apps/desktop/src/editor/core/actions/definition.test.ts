@@ -83,9 +83,7 @@ describe("CTRL-] and gd with a server", () => {
     v.keys("<C-]>");
     features.requests[0].resolve([]);
     await flush();
-    expect(v.engine.message?.text).toBe(
-      "E: fake-ls: definitionが見つかりません",
-    );
+    expect(v.engine.message?.text).toBe("E: fake-ls: 定義が見つかりません");
   });
 
   it("dgd after an operator searches text, asking nothing", () => {

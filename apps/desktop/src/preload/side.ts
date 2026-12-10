@@ -16,6 +16,8 @@ import {
 	CHANNELS,
 	type ContextMenuRequestWire,
 	type EditorThemeWire,
+	type GroupAction,
+	type GroupWire,
 	type SideAction,
 	type SideBridge,
 	type SideWire,
@@ -32,6 +34,10 @@ const api: SideBridge = {
 	...pageBridge(),
 	getSide: () => ipcRenderer.invoke(CHANNELS.getSide) as Promise<SideWire>,
 	onSide: (listener) => on<SideWire>(CHANNELS.sideChanged, listener),
+	getGroup: () => ipcRenderer.invoke(CHANNELS.getGroup) as Promise<GroupWire>,
+	onGroup: (listener) => on<GroupWire>(CHANNELS.groupChanged, listener),
+	groupAct: (action: GroupAction) =>
+		ipcRenderer.invoke(CHANNELS.groupAct, action) as Promise<void>,
 	act: (action: SideAction) =>
 		ipcRenderer.invoke(CHANNELS.sideAct, action) as Promise<void>,
 	reportChromeHeight: (height) => {

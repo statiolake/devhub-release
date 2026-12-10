@@ -8,8 +8,7 @@
  */
 
 import { contextBridge, ipcRenderer } from "electron";
-import { CHANNELS, type TokenManagerPageBridge } from "../ipc/contract.js";
-import type { AppError } from "../ipc/appShell.js";
+import type { PageBridge } from "../ipc/contract.js";
 import {
 	TOKEN_MANAGER_CHANNELS,
 	type TokenManagerApi,
@@ -20,12 +19,9 @@ import {
 	type TokenReportWire,
 	type TokenView,
 } from "../ipc/tokenUsage.js";
-import { on, pageBridge } from "./bridge.js";
+import { pageBridge } from "./bridge.js";
 
-const devhub: TokenManagerPageBridge = {
-	...pageBridge(),
-	onNativeError: (listener) => on<AppError>(CHANNELS.nativeError, listener),
-};
+const devhub: PageBridge = pageBridge();
 
 const devhubTokenManager: TokenManagerApi = {
 	tokens: (query: TokenQueryWire) =>

@@ -1,0 +1,405 @@
+// A file opened with the `devhub` command takes the keyboard, end to end
+// (statiolake/project-items#184): DevHub from this checkout on the harness
+// profile (`test/harness/app.mjs`), a terminal holding the keys — the
+// Workspace's own, and then the right area's beside an Agent; last an Agent's
+// composer with the right area put away — `devhub FILE`
+// (and `-g FILE:LINE`) from its folder, and then keys typed as a person types
+// them: X input through `xdotool`, which goes wherever the window and
+// Chromium have put the focus, not to a page the test names. The keys must
+// land in the Editor at the file, and none in the terminal: written with
+// `:w`, the file on disk says so.
+//
+//   scripts/with-xvfb.sh node test/app/cli-open-focus.mjs   (after the build)
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { startApp } from "../harness/app.mjs";
+import { makeProfile } from "../harness/profile.mjs";
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// Short: the control socket's path has to fit a socket address.
+const root = mkdtempSync(join(tmpdir(), "dh-open-"));
+const paths = makeProfile(root);
+const port = 9400 + Math.floor(Math.random() * 400);
+const app = await startApp(paths, {
+  port,
+  logPath: join(root, "app.log"),
+  size: [1200, 800],
+  // Everything under the run's root trusted, as Settings ▸ Trust would
+  // have it: the Agent starts without asking (as `quit-fuzz.mjs` does).
+  seed: (userData) => {
+    const dir = join(userData, "devhub");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "folder-trust.json"),
+      JSON.stringify({
+        version: 3,
+        salt: randomBytes(32).toString("hex"),
+        units: [
+          {
+            unit: { kind: "parent", machine: "local", path: root },
+            grantedAt: new Date().toISOString(),
+          },
+        ],
+        servers: [],
+        legacyConfigs: [],
+      }),
+    );
+  },
+});
+
+/** X input, as a person's keyboard gives it. */
+const xdotool = (...args) =>
+  execFileSync("xdotool", args, { env: process.env }).toString();
+const type = (text) => xdotool("type", "--delay", "40", text);
+const key = (...keys) => xdotool("key", "--delay", "60", ...keys);
+
+/** A CDP session on one target. */
+async function cdp(url) {
+  const ws = new WebSocket(url);
+  await new Promise((resolve, reject) => {
+    ws.onopen = resolve;
+    ws.onerror = reject;
+  });
+  let id = 0;
+  const pending = new Map();
+  ws.onmessage = (event) => {
+    const m = JSON.parse(event.data);
+    const waiting = pending.get(m.id);
+    if (waiting === undefined) return;
+    pending.delete(m.id);
+    if (m.error) waiting.reject(new Error(JSON.stringify(m.error)));
+    else waiting.resolve(m.result);
+  };
+  const send = (method, params = {}) =>
+    new Promise((resolve, reject) => {
+      id += 1;
+      pending.set(id, { resolve, reject });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+  return {
+    async evaluate(expression) {
+      const r = await send("Runtime.evaluate", {
+        expression,
+        awaitPromise: true,
+        returnByValue: true,
+      });
+      if (r.exceptionDetails)
+        throw new Error(JSON.stringify(r.exceptionDetails));
+      return r.result.value;
+    },
+    close: () => ws.close(),
+  };
+}
+
+/** Every page target whose document answers `test` truthily. */
+async function pagesWhere(test) {
+  const targets = await (
+    await fetch(`http://127.0.0.1:${String(port)}/json/list`)
+  ).json();
+  const found = [];
+  for (const target of targets.filter((t) => t.type === "page")) {
+    const session = await cdp(target.webSocketDebuggerUrl).catch(
+      () => undefined,
+    );
+    if (session === undefined) continue;
+    const yes = await session.evaluate(test).catch(() => false);
+    session.close();
+    if (yes) found.push(target.url);
+  }
+  return found;
+}
+
+async function until(what, check, timeout = 30_000) {
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    const value = await check();
+    if (value) return value;
+    if (Date.now() > deadline) throw new Error(`timed out: ${what}`);
+    await sleep(250);
+  }
+}
+
+/** Every pane on the app's tmux, with the folder its shell is in. */
+const panes = () => {
+  let listed = "";
+  try {
+    listed = app.tmux(
+      "list-panes",
+      "-a",
+      "-F",
+      "#{pane_id} #{pane_current_path}",
+    );
+  } catch {
+    // No server yet: the Workspace's terminal is still coming up.
+  }
+  return listed
+    .trim()
+    .split("\n")
+    .map((line) => line.split(" "));
+};
+const screenOf = (pane) => app.tmux("capture-pane", "-p", "-t", pane);
+
+const failures = [];
+const check = async (name, fn) => {
+  try {
+    await fn();
+    console.log(`ok - ${name}`);
+  } catch (error) {
+    failures.push(name);
+    console.log(
+      `not ok - ${name}\n${String(error.message).replace(/^/gm, "  ")}`,
+    );
+  }
+};
+
+try {
+  /** The pane of the Workspace's terminal at `folder`, once it is up. */
+  const paneIn = (folder) =>
+    until(`the terminal in ${folder}`, () => {
+      const found = panes().find(([, cwd]) => cwd === folder);
+      return found?.[0];
+    });
+  /** `echo marker` typed: it lands in `pane`'s shell. */
+  const inTerminal = async (pane, marker) => {
+    type(`echo ${marker}`);
+    key("Return");
+    await until(`${marker} in the terminal`, () =>
+      screenOf(pane).includes(marker),
+    );
+  };
+
+  /**
+   * `devhub args`, from `folder`; then a line typed as the Editor's normal
+   * mode takes it (`O`, the text, Escape) and `:w`. The file must have it,
+   * and the terminal that had the keys must not have seen it.
+   */
+  const openAndType = async (name, folder, pane, args, file, marker) => {
+    await check(name, async () => {
+      app.cli(args, folder);
+      await until(`the Editor showing ${file}`, async () =>
+        (
+          await pagesWhere(
+            "[...document.querySelectorAll('.view-lines')].some((el) => el.getBoundingClientRect().width > 0)",
+          )
+        ).some((url) => url.includes("editor")),
+      );
+      await sleep(1500);
+      type("O");
+      type(marker);
+      key("Escape");
+      type(":w");
+      key("Return");
+      const path = join(folder, file);
+      await until(
+        `${marker} written to ${file}`,
+        () => readFileSync(path, "utf8").includes(marker),
+        10_000,
+      ).catch((error) => {
+        const screen = screenOf(pane);
+        throw new Error(
+          `${error.message}; the terminal shows:\n${screen.trimEnd().split("\n").slice(-4).join("\n")}`,
+        );
+      });
+      assert.ok(
+        !screenOf(pane).includes(marker),
+        "the terminal got the keys as well",
+      );
+    });
+  };
+
+  // An Agent in a Workspace, the Workspace's terminal in the right area beside
+  // it, and the keys in that terminal: the Editor's page, made for the
+  // open, is not there while the keys are moved to it, and the area's own
+  // page holds them meanwhile (statiolake/project-items#184).
+  app.cli([paths.workspaceB], paths.workspaceB);
+  const paneB = await paneIn(paths.workspaceB);
+  app.cli(["--agent", "fake", "--"], paths.workspaceB);
+  await until("the Agent's composer", async () =>
+    (await pagesWhere("!!document.querySelector('textarea')")).some((url) =>
+      url.includes("conversations"),
+    ),
+  );
+  await sleep(1500);
+  // The right area on its terminal (the title bar's button at its right
+  // end), and a click into the terminal.
+  const geometry = Object.fromEntries(
+    xdotool("getwindowfocus", "getwindowgeometry", "--shell")
+      .trim()
+      .split("\n")
+      .map((line) => line.split("=")),
+  );
+  const [x, y, width, height] = ["X", "Y", "WIDTH", "HEIGHT"].map((name) =>
+    Number(geometry[name]),
+  );
+  const click = (left, top) =>
+    xdotool(
+      "mousemove",
+      String(Math.round(left)),
+      String(Math.round(top)),
+      "click",
+      "1",
+    );
+  click(x + width - 23, y + 15);
+  await sleep(2000);
+  click(x + width * 0.85, y + height * 0.5);
+  await sleep(800);
+  await check("the right area's terminal has the keys before the open", () =>
+    inTerminal(paneB, "ZZPANEB"),
+  );
+  await openAndType(
+    "devhub FILE from the right area's terminal: the keys land in the new Editor",
+    paths.workspaceB,
+    paneB,
+    ["src/util/util2.ts"],
+    "src/util/util2.ts",
+    "ZZBESIDE",
+  );
+
+  // The other Workspace in its own view, its terminal holding the keys
+  // (the right area put away again first).
+  click(x + width - 23, y + 15);
+  await sleep(1000);
+  app.cli([paths.workspaceA], paths.workspaceA);
+  const paneA = await paneIn(paths.workspaceA);
+  await until(
+    "the terminal drawn",
+    async () =>
+      (
+        await pagesWhere(
+          "!!document.querySelector('.control-grids .grid-canvas')",
+        )
+      ).length > 0,
+  );
+  await sleep(1500);
+  await check("the Workspace's terminal has the keys before the open", () =>
+    inTerminal(paneA, "ZZPANEA"),
+  );
+  // The first open there: the Editor page is made for it.
+  await openAndType(
+    "devhub FILE from the Workspace's terminal: the keys land in the new Editor",
+    paths.workspaceA,
+    paneA,
+    ["src/core/core0.ts"],
+    "src/core/core0.ts",
+    "ZZFIRST",
+  );
+  // The page exists now; `-g FILE:LINE` to another file.
+  await openAndType(
+    "devhub -g FILE:LINE: the keys land in the Editor",
+    paths.workspaceA,
+    paneA,
+    ["-g", "src/ui/ui1.ts:3"],
+    "src/ui/ui1.ts",
+    "ZZSECOND",
+  );
+  // `devhub --wait FILE`, as an EDITOR: its own tab page, the keys in it,
+  // and `:wq` ends the wait.
+  await check(
+    "devhub --wait FILE: the keys land in the Editor, and :wq returns",
+    async () => {
+      const waiting = spawn(app.cliPath, ["--wait", "src/util/util0.ts"], {
+        cwd: paths.workspaceA,
+        env: app.cliEnv,
+        stdio: "ignore",
+      });
+      const ended = new Promise((resolve) => waiting.on("exit", resolve));
+      await sleep(3000);
+      type("O");
+      type("ZZWAITED");
+      key("Escape");
+      type(":wq");
+      key("Return");
+      const path = join(paths.workspaceA, "src/util/util0.ts");
+      await until(
+        "ZZWAITED written",
+        () => readFileSync(path, "utf8").includes("ZZWAITED"),
+        10_000,
+      );
+      const code = await Promise.race([ended, sleep(10_000).then(() => "")]);
+      if (code === "") waiting.kill();
+      assert.equal(code, 0, "the wait did not end");
+      assert.ok(
+        !screenOf(paneA).includes("ZZWAITED"),
+        "the terminal got the keys",
+      );
+    },
+  );
+
+  // A third Workspace with an Agent filling the screen, the right area put
+  // away, the keys in the Agent's composer, and no Editor page yet.
+  const gamma = join(paths.home, "work", "gamma");
+  mkdirSync(join(gamma, "src"), { recursive: true });
+  writeFileSync(join(gamma, "src", "main.ts"), "export const one = 1;\n");
+  app.cli([gamma], gamma);
+  await paneIn(gamma);
+  app.cli(["--agent", "fake", "--"], gamma);
+  // The conversation's page only: the Editor's own input is a textarea too.
+  const composerHas = async (marker) =>
+    (
+      await pagesWhere(
+        `[...document.querySelectorAll('textarea')].some((el) => el.value.includes(${JSON.stringify(marker)}))`,
+      )
+    ).some((url) => url.includes("conversations"));
+  await check("the Agent's composer has the keys before the open", async () => {
+    await until("the Agent's composer", async () =>
+      (await pagesWhere("!!document.querySelector('textarea')")).some((url) =>
+        url.includes("conversations"),
+      ),
+    );
+    await sleep(1500);
+    click(x + width * 0.5, y + height - 60);
+    await sleep(500);
+    type("ZZCOMPOSER");
+    await until("ZZCOMPOSER in the composer", () => composerHas("ZZCOMPOSER"));
+  });
+  await check(
+    "devhub FILE with the keys in an Agent and the right area away: the keys land in the new Editor",
+    async () => {
+      app.cli(["src/main.ts"], gamma);
+      await sleep(4000);
+      type("O");
+      type("ZZAGENT");
+      key("Escape");
+      type(":w");
+      key("Return");
+      const path = join(gamma, "src", "main.ts");
+      await until(
+        "ZZAGENT written to src/main.ts",
+        () => readFileSync(path, "utf8").includes("ZZAGENT"),
+        10_000,
+      );
+      assert.ok(!(await composerHas("ZZAGENT")), "the composer got the keys");
+    },
+  );
+} catch (error) {
+  failures.push(String(error));
+  console.log(`not ok - ${String(error.stack ?? error)}`);
+} finally {
+  app.stop();
+  if (failures.length === 0) {
+    try {
+      rmSync(root, {
+        recursive: true,
+        force: true,
+        maxRetries: 10,
+        retryDelay: 200,
+      });
+    } catch {
+      // What the app's last processes still write: the run's own, in tmp.
+    }
+  } else console.log(`the run's files: ${root}`);
+}
+if (failures.length > 0) {
+  console.log(`${String(failures.length)} failed`);
+  process.exit(1);
+}

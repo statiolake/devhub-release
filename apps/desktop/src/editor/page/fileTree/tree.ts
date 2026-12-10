@@ -60,6 +60,7 @@ import {
   type TreeRow,
   type TreeState,
 } from "./model";
+import { errorNotice, type EditorNotice } from "../notices";
 
 /** What the tree needs of main (`EditorBridge`). */
 export interface TreePorts {
@@ -78,8 +79,8 @@ export interface TreeEditor {
   apply(step: Step): void;
   /** Give the keys to the current window. */
   focus(): void;
-  /** A message in the message row. */
-  say(text: string, error: boolean): void;
+  /** An error: DevHub's notice (`notices.ts`). */
+  report(notice: EditorNotice): void;
   /** An open is a jump of `window`'s (`CTRL-O` comes back). */
   markJump(window: WindowId): void;
   /** A question (`:s///c`) or a shell command waits for the editor's key: the tree takes none. */
@@ -389,7 +390,7 @@ export class FileTree {
   private openFile(path: string, focus = true): void {
     const step = openPath(this.editor.session, { path });
     if (step.error !== undefined) {
-      this.editor.say(step.error, true);
+      this.editor.report(errorNotice(step.error));
       return;
     }
     this.editor.markJump(currentWindowId(this.editor.session));
@@ -419,7 +420,7 @@ export class FileTree {
 
   private failed(what: string, done: EditorPathDoneWire): boolean {
     if (done.kind === "done") return false;
-    this.editor.say(`${what}: ${done.reason}`, true);
+    this.editor.report({ summary: what, detail: done.reason });
     return true;
   }
 
@@ -439,10 +440,9 @@ export class FileTree {
     const folder = answer.endsWith("/");
     const path = normalisePath(directory, answer);
     if (!isWithin(path, directory) || path === directory) {
-      this.editor.say(
-        `作成しませんでした: ${answer} は ${baseName(directory)} の中にありません`,
-        true,
-      );
+      this.editor.report({
+        summary: `作成しませんでした: ${answer} は ${baseName(directory)} の中にありません`,
+      });
       return;
     }
     const done = await this.ports.create(path, folder);
@@ -466,10 +466,9 @@ export class FileTree {
     const to = normalisePath(parent, answer);
     if (to === path) return;
     if (isWithin(to, path)) {
-      this.editor.say(
-        `名前を変更しませんでした: ${answer} は ${baseName(path)} の中にあります`,
-        true,
-      );
+      this.editor.report({
+        summary: `名前を変更しませんでした: ${answer} は ${baseName(path)} の中にあります`,
+      });
       return;
     }
     const done = await this.ports.rename(path, to);

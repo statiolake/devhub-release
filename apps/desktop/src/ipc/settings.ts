@@ -50,6 +50,8 @@ export interface SettingsAgentProfileWire {
 	readonly description: string;
 	/** `advisor` ("" for none): a `claude` profile's `--advisor` model. */
 	readonly advisor: string;
+	/** `bare`: a GUI session with no tools and the least of a system prompt (Claude, Codex). */
+	readonly bare: boolean;
 }
 
 /**
@@ -352,6 +354,8 @@ export interface SettingsConfigWire {
 		readonly autoCompactMinTokens: number;
 		/** `sleep_idle_after_seconds`: 0 never. */
 		readonly sleepIdleAfterSeconds: number;
+		/** `group_budget`: a group chat's budget of turns by 指名 a round starts with. */
+		readonly groupBudget: number;
 		/** `[agents.claude]` / `[agents.codex]` (`model/cliDefaults.ts`). */
 		readonly claude: { readonly model: string; readonly effort: string };
 		readonly codex: { readonly model: string; readonly effort: string };

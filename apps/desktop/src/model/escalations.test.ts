@@ -89,7 +89,7 @@ describe("an escalation: one question, one answer", () => {
           title: "t",
           markdown: "b",
           origin: "leader",
-          kind: "devhub_bug",
+          kind: "blocked_by_mechanism",
           recommendation: { text: "r", reversible: true },
           ...patch,
         },

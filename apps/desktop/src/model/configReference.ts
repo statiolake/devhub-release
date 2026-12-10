@@ -584,6 +584,14 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         example: "1800",
       },
       {
+        key: "agents.group_budget",
+        type: "int >= 0",
+        default: "2",
+        means:
+          "How many turns a Workspace's group chat members may start by group ask in one round, before the person decides; the group's control starts here and keeps the last value chosen.",
+        example: "4",
+      },
+      {
         key: "agents.claude.model",
         type: "string (an alias or a full model id)",
         default: '"opus"',
@@ -772,6 +780,13 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         means:
           "The model Claude's advisor tool consults, as --advisor <model> after the profile's args (an --advisor in args wins). For a Sonnet agent that asks Opus.",
         example: '"opus"',
+      },
+      {
+        key: "agent_profiles[].bare",
+        type: 'boolean (kind claude or codex; not with presentation = "tui")',
+        means:
+          "Start its sessions bare: GUI only, no tools, a one-line system prompt in place of the CLI's, no settings, CLAUDE.md / AGENTS.md, MCP servers, skills, plugins or hooks, and none of DevHub's own instructions or skills. Model and effort stay the profile's (its args, [agents.<cli>]). For questions that need only words, fastest and cheapest — the quick_text purpose's profile. Absent: false.",
+        example: "true",
       },
     ],
   },
@@ -1023,7 +1038,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         key: "orchestrator.purposes.quick_text",
         type: "a GUI profile's id, or a list of them by priority",
         means:
-          "One-shot text steps with no tools and no session: picking the open escalations a worded answer touches when more than 5 are open, after the answer has gone (unset: all are listed; no fallback for that step), summarising each of the master's decisions for the decision log (unset: their words are kept as written), and text-only agents (--purpose quick_text). Falls back to chore, then solver (for those agents). The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
+          "DevHub's short text steps, each a fresh GUI session on this profile (mark it bare = true): picking the open escalations a worded answer touches when more than 5 are open, after the answer has gone (unset: all are listed; no fallback for that step), summarising each of the master's decisions for the decision log (unset: their words are kept as written), judging a member's long turn for the 10-minute wait audit (unset: no check), and text-only agents (--purpose quick_text). Falls back to chore, then solver (for those agents). The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
         example: '["claude"]',
       },
       {

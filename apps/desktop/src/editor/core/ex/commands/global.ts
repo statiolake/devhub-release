@@ -102,7 +102,7 @@ function run(
 ): void {
   const running = ctx.get(marked) !== undefined;
   if (running && hasRange) {
-    ctx.error("E147: 範囲付きの :global は再帰的には使えません");
+    ctx.error("E147: :global の中では範囲付きの :global を使えません");
     return;
   }
   const last = ctx.get(lastSearch);
@@ -110,7 +110,7 @@ function run(
   let command: string;
   if (args.trim() === "") {
     if (last === undefined) {
-      ctx.error("E35: 以前に正規表現がありません");
+      ctx.error("E35: 以前の検索パターンがありません");
       return;
     }
     pattern = last.pattern;
@@ -118,13 +118,13 @@ function run(
   } else {
     const parsed = parseGlobal(args);
     if (parsed === undefined) {
-      ctx.error("E146: 正規表現は文字で区切ることができません");
+      ctx.error("E146: 正規表現は英字では区切れません");
       return;
     }
     command = parsed.command;
     if (parsed.pattern === "") {
       if (last === undefined) {
-        ctx.error("E35: 以前に正規表現がありません");
+        ctx.error("E35: 以前の検索パターンがありません");
         return;
       }
       pattern = last.pattern;
@@ -133,7 +133,7 @@ function run(
   const usesLast = last !== undefined && pattern === last.pattern;
   const invalid = regexError(pattern);
   if (invalid !== undefined) {
-    ctx.error(`E383: 無効な検索文字列です: ${pattern} (${invalid})`);
+    ctx.error(`E383: 検索パターンが正しくありません: ${pattern} (${invalid})`);
     return;
   }
   const matchCase =
@@ -216,7 +216,7 @@ function run(
     ctx.message(
       invert
         ? `パターンが全ての行で見つかりました: ${pattern}`
-        : `パターンは見つかりませんでした: ${pattern}`,
+        : `見つかりません: ${pattern}`,
     );
     return;
   }

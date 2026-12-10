@@ -5,9 +5,9 @@
  *
  * Half of a rule with exactly two halves. This page raises what originated in
  * it — its root handler, and the intents it started — and draws nothing: main
- * journals the failure and publishes it to the page that draws failures, which
- * is not this one. How long it then stays on screen is that page's rule, and
- * `toasts/alertLifetime.test.tsx` is where it is asserted.
+ * reports it on its notice board, whose toasts another page draws. How long it
+ * then stays on screen is the board's rule (`main/shell/noticeBoard.ts`), and
+ * `toasts/toast.test.tsx` is where it is asserted.
  *
  * The two halves used to be one callback, and which one ran was decided by a
  * prop. That made "a failure arrived" and "a failure happened" the same event
@@ -94,7 +94,6 @@ function mount() {
     openLink: async () => undefined,
     openModal: async () => "",
     closeModal: async () => undefined,
-    reportNoticeRetired: async () => undefined,
     raiseFailure: (error: AppError) => {
       raised.push(error);
     },

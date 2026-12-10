@@ -60,13 +60,7 @@ import {
   type TasksFile,
 } from "./tasks.js";
 import { defaultPriority, type Prioritized } from "./priority.js";
-import {
-  STANDING_KINDS,
-  isStandingKind,
-  unsettledNotice,
-  withOneOffs,
-  type StandingKind,
-} from "./standing.js";
+import { STANDING_KINDS, isStandingKind, withOneOffs } from "./standing.js";
 import { parseSubject } from "./subject.js";
 import {
   conditionFrom,
@@ -83,6 +77,7 @@ import {
   type PlanEdge,
 } from "./plan.js";
 import { withOneIssuePerTask } from "./oneIssuePerTask.js";
+import { withPrecedence } from "./forMaster.js";
 
 /**
  * A task as version 1 kept it: a stored status, and a 待機 one's wait —
@@ -561,7 +556,7 @@ export function migrateOldFiles(
   );
   return {
     file: converted.file,
-    said: [...converted.unparsed, ...converted.said],
+    said: converted.said,
   };
 }
 
@@ -678,8 +673,6 @@ export function migrateTasksV1(
   readonly file: TasksFile;
   readonly gates: number;
   readonly edges: number;
-  /** The stored rows of the ledger that do not parse (`unparsedStandings`). */
-  readonly unparsed: readonly string[];
   /** What version 5 to 6 converted that was not as kept (`migrateTasksV5`). */
   readonly said: readonly string[];
 } {
@@ -689,7 +682,6 @@ export function migrateTasksV1(
       file: tasksFromJson(value),
       gates: 0,
       edges: 0,
-      unparsed: [],
       said: [],
     };
   const raw = list(value["tasks"]).filter(isRecord);
@@ -815,7 +807,6 @@ export function migrateTasksV1(
     file: v6.file,
     gates: gates.length,
     edges: edges.length,
-    unparsed: unparsedStandings(v5),
     said: [...said, ...v6.said],
   };
 }
@@ -1555,7 +1546,7 @@ export function migrateTasksV5(
     ...plan,
   };
   const v7 = migrateTasksV6(raw);
-  said.push(...v7.said, ...unparsedStandings(v7.value));
+  said.push(...v7.said);
   const v8 = migrateTasksV7(v7.value, now);
   said.push(...v8.said);
   let file = v8.file;
@@ -1611,6 +1602,55 @@ export function migrateTasksV5(
   return { file, said };
 }
 
+/**
+ * The kinds of a version 6 ledger that went to the person after the
+ * leader's turns (their `then`), as version 6 had them: frozen here, the
+ * ledger of today has no such field.
+ */
+const V6_TURNED: Readonly<
+  Record<
+    string,
+    {
+      readonly title: string;
+      readonly limit: number;
+      readonly then: "devhub_bug" | "forward";
+    }
+  >
+> = {
+  start_member: {
+    title: "担当のメンバーがいない",
+    limit: 2,
+    then: "devhub_bug",
+  },
+  stalled: { title: "止まっている", limit: 2, then: "devhub_bug" },
+  start_failed: { title: "起動に失敗した", limit: 2, then: "devhub_bug" },
+  wait_unrecorded: {
+    title: "待ちが記録されていない",
+    limit: 2,
+    then: "devhub_bug",
+  },
+  workflow_unmatched: {
+    title: "ワークフローの工程に当てはまらない",
+    limit: 2,
+    then: "devhub_bug",
+  },
+  cleanup_leftovers: {
+    title: "完了・外すときの後片付けが worktree に残った作業で止まった",
+    limit: 2,
+    then: "devhub_bug",
+  },
+  screening: {
+    title: "メンバーのエスカレーションの審査に判定が出ない",
+    limit: 2,
+    then: "devhub_bug",
+  },
+  question: {
+    title: "メンバーの質問に答えが出ない",
+    limit: 2,
+    then: "forward",
+  },
+};
+
 /** The kinds of the ledger's rows that were the person's own before version 7. */
 const PERSON_ROWS = new Set([
   "permission",
@@ -1635,27 +1675,23 @@ function rowEscalation(
   const at = num(row["at"]) ?? 0;
   const about = parseSubject(subject);
   const text = String(row["text"] ?? "");
-  const turned =
-    isStandingKind(kind) && STANDING_KINDS[kind].then !== undefined;
+  const turned = V6_TURNED[kind];
   // What 「リトライ」 runs again (`retryable`): a failure, deliveries held
   // for no usable profile.
   const failure = kind === "devhub_bug" || kind === "no_profile";
-  const bug =
-    failure ||
-    (turned && STANDING_KINDS[kind as StandingKind].then === "devhub_bug");
+  const bug = failure || turned?.then === "devhub_bug";
   let title: string;
   let markdown: string;
-  if (turned && kind !== "question") {
-    const said = unsettledNotice({
-      subject,
-      kind: kind as StandingKind,
-      marks: String(row["marks"]),
+  if (turned !== undefined && kind !== "question") {
+    const about = subject.startsWith("task ")
+      ? `%${subject.slice("task ".length)} の `
+      : "";
+    title = `DevHub の不具合: ${about}${kind} がリーダーの ${String(turned.limit)} 回の番で片づかない`;
+    markdown = [
+      `DevHub は ${kind} (${turned.title}) をリーダーに ${String(num(row["given"]) ?? 0)} 回知らせたが、条件が続いている。たいていは DevHub の不具合か設計の誤り。`,
+      "",
       text,
-      at,
-      given: num(row["given"]) ?? 0,
-    });
-    title = said.title;
-    markdown = said.markdown;
+    ].join("\n");
   } else {
     const [first = "", ...rest] = text.split("\n");
     title = first;
@@ -1763,8 +1799,17 @@ export function migrateTasksV6(value: Record<string, unknown>): {
   ): Record<string, unknown> | undefined => {
     try {
       // On no task it is read as on one: version 7 to 8 gives it its
-      // tracking task (`migrateTasksV7`).
-      escalationFrom({ ...one, taskId: one["taskId"] ?? 1 }, what);
+      // tracking task (`migrateTasksV7`). A `devhub_bug` is read as DevHub's
+      // `observed`: version 8 to 9 turns it into a bug report
+      // (`migrateTasksV8`), so this reader no longer has its kind.
+      escalationFrom(
+        {
+          ...one,
+          taskId: one["taskId"] ?? 1,
+          ...(one["kind"] === "devhub_bug" ? { kind: "observed" } : {}),
+        },
+        what,
+      );
       return one;
     } catch (error) {
       said.push(
@@ -1925,24 +1970,27 @@ export function readTasksFile(
   if (!isRecord(parsed)) return { file: tasksFromJson(parsed), said: [] };
   const leftovers = withoutLeftovers(parsed);
   const converted = convertedToCurrent(leftovers.value, path, now);
+  // A task holding an escalation and a bug report both (stored before the
+  // owner's ruling, `model/forMaster.ts`): the precedence applied once.
+  const precedence = withPrecedence(converted.file, now);
   const file =
     leftovers.notices.length === 0
-      ? converted.file
+      ? precedence.file
       : {
-          ...converted.file,
+          ...precedence.file,
           standings: withOneOffs(
-            converted.file.standings ?? [],
+            precedence.file.standings ?? [],
             "links_changed",
             leftovers.notices,
             now,
           ),
         };
-  const said = [...leftovers.said, ...converted.said];
-  // Something dropped from a file of this version: the file as read is
-  // copied aside first, as a version conversion's is.
+  const said = [...leftovers.said, ...converted.said, ...precedence.said];
+  // Something dropped or changed in a file of this version: the file as
+  // read is copied aside first, as a version conversion's is.
   const aside =
     converted.aside ??
-    (leftovers.said.length > 0
+    (leftovers.said.length > 0 || precedence.said.length > 0
       ? `${path}.v${String(leftovers.value["version"])}.migrated`
       : undefined);
   return { file, ...(aside === undefined ? {} : { aside }), said };
@@ -1962,8 +2010,7 @@ function convertedToCurrent(
       file: converted.file,
       aside,
       said: [
-        `the tasks file was converted to the plan and the ledger (version 8): no stored status, ${String(converted.gates)} gates and ${String(converted.edges)} edges made from the 待機 tasks' waits, the tasks' notices and events rows of its standings; the old file is copied aside as ${aside} before the converted one is written.`,
-        ...converted.unparsed,
+        `the tasks file was converted to the plan and the ledger (version 9): no stored status, ${String(converted.gates)} gates and ${String(converted.edges)} edges made from the 待機 tasks' waits, the tasks' notices and events rows of its standings; the old file is copied aside as ${aside} before the converted one is written.`,
         ...converted.said,
       ],
     };
@@ -1990,12 +2037,12 @@ function convertedToCurrent(
       aside,
       said: [
         version === 2
-          ? `the tasks file was converted to the ledger (version 8): the tasks' notices and events are rows of its standings, DevHub's own escalations kept as escalations under their numbers, what was kept for the main leader its one-off rows, and the person's answers for the leader facts; the old file is copied aside as ${aside} before the converted one is written.`
+          ? `the tasks file was converted to the ledger (version 9): the tasks' notices and events are rows of its standings, DevHub's own escalations kept as escalations under their numbers, what was kept for the main leader its one-off rows, and the person's answers for the leader facts; the old file is copied aside as ${aside} before the converted one is written.`
           : version === 3
-            ? `the tasks file was converted to version 8: DevHub's own escalations are kept as escalations under their numbers, what was kept for the main leader its one-off rows, and the person's answers for the leader facts; the old file is copied aside as ${aside} before the converted one is written.`
+            ? `the tasks file was converted to version 9: DevHub's own escalations are kept as escalations under their numbers, what was kept for the main leader its one-off rows, and the person's answers for the leader facts; the old file is copied aside as ${aside} before the converted one is written.`
             : version === 4
-              ? `the tasks file was converted to version 8: the gates DevHub took off and the links it changed, kept for the main leader, are one-off rows of the ledger, and the person's answers for the leader facts; the old file is copied aside as ${aside} before the converted one is written.`
-              : `the tasks file was converted to version 8: the person's answers for the leader are facts, and what was read from older shapes on every load is converted once; the old file is copied aside as ${aside} before the converted one is written.`,
+              ? `the tasks file was converted to version 9: the gates DevHub took off and the links it changed, kept for the main leader, are one-off rows of the ledger, and the person's answers for the leader facts; the old file is copied aside as ${aside} before the converted one is written.`
+              : `the tasks file was converted to version 9: the person's answers for the leader are facts, and what was read from older shapes on every load is converted once; the old file is copied aside as ${aside} before the converted one is written.`,
         ...converted.said,
       ],
     };
@@ -2011,9 +2058,8 @@ function convertedToCurrent(
       file: v8.file,
       aside,
       said: [
-        `the tasks file was converted to version 8: the escalations and what else was on the board (a CLI's prompt, what DevHub raised itself, open or closed) are one store of escalations, numbers kept, each on a task; the old file is copied aside as ${aside} before the converted one is written.`,
+        `the tasks file was converted to version 9: the escalations and what else was on the board (a CLI's prompt, what DevHub raised itself, open or closed) are one store of escalations, numbers kept, each on a task; the old file is copied aside as ${aside} before the converted one is written.`,
         ...converted.said,
-        ...unparsedStandings(converted.value),
         ...v8.said,
       ],
     };
@@ -2027,9 +2073,21 @@ function convertedToCurrent(
       file: converted.file,
       aside,
       said: [
-        `the tasks file was converted to version 8: every escalation is on a task; the old file is copied aside as ${aside} before the converted one is written.`,
+        `the tasks file was converted to version 9: every escalation is on a task; the old file is copied aside as ${aside} before the converted one is written.`,
         ...converted.said,
-        ...unparsedStandings(value),
+      ],
+    };
+  }
+  if (version === 8) {
+    // Version 8: one ladder, bug reports apart (`migrateTasksV8`).
+    const converted = migrateTasksV8(value, now);
+    const aside = `${path}.v8.migrated`;
+    return {
+      file: converted.file,
+      aside,
+      said: [
+        `the tasks file was converted to version 9: each row's notices are the rungs told, open DevHub bugs are bug reports; the old file is copied aside as ${aside} before the converted one is written.`,
+        ...converted.said,
       ],
     };
   }
@@ -2057,6 +2115,24 @@ const RETIRED_TASK_KEYS: Readonly<Record<string, string>> = {
 };
 
 /**
+ * Stored bug report `one` with a handling of 「直した・読み直して」 (`reread`,
+ * gone) as what it did: `retry` on a report raised on an event, else
+ * `close`; said in `said`. Any other report as it is.
+ */
+function rereadConverted(
+  one: Record<string, unknown>,
+  said: string[],
+): Record<string, unknown> {
+  const handled = one["handled"];
+  if (!isRecord(handled) || handled["how"] !== "reread") return one;
+  const how = isRecord(one["condition"]) ? "retry" : "close";
+  said.push(
+    `bug ${String(one["id"])}, handled 「直した・読み直して」 (gone), is recorded as handled by ${how === "retry" ? "「再試行」" : "「閉じる」"}, which is what it did.`,
+  );
+  return { ...one, handled: { ...handled, how } };
+}
+
+/**
  * `value` (a tasks file of any version, as parsed) without what only a
  * conversion or an older build wrote, each thing said (`said`), and the
  * main leader's lines (`notices`):
@@ -2073,6 +2149,15 @@ const RETIRED_TASK_KEYS: Readonly<Record<string, string>> = {
  *   a party, and the mark dropped.
  * - **A gate's `checkEveryMs`** (one cadence now) and **a task's retired
  *   keys** (`RETIRED_TASK_KEYS`): dropped, a line each.
+ * - **A bug report's words for the leader** (`answer`, handled `words`;
+ *   written in version 9 until the master's words went by the task's own
+ *   bar, statiolake/project-items#182): an open report's words are dropped,
+ *   said with the words, and the report stays open; a report handled by
+ *   them leaves the kept handled reports, said.
+ * - **A bug report handled 「直した・読み直して」** (`handled.how: "reread"`,
+ *   version 9 until the report's special actions, statiolake/project-items#189):
+ *   on a report raised on an event it was what 「再試行」 is now (`retry`), on
+ *   any other it closed the report (`close`); converted so, a line each.
  */
 function withoutLeftovers(value: Record<string, unknown>): {
   readonly value: Record<string, unknown>;
@@ -2187,6 +2272,38 @@ function withoutLeftovers(value: Record<string, unknown>): {
           : gate;
       }),
     };
+  const reports = list(value["bugReports"]);
+  if (
+    reports.some(
+      (one) =>
+        isRecord(one) &&
+        ("answer" in one ||
+          (isRecord(one["handled"]) &&
+            (one["handled"]["how"] === "words" ||
+              one["handled"]["how"] === "reread"))),
+    )
+  )
+    out = {
+      ...out,
+      bugReports: reports.flatMap((one): unknown[] => {
+        if (!isRecord(one)) return [one];
+        const ref = `bug ${String(one["id"])}`;
+        if (isRecord(one["handled"]) && one["handled"]["how"] === "words") {
+          said.push(
+            `${ref}, handled by words for the leader, was dropped from the handled reports: that handling is gone.`,
+          );
+          return [];
+        }
+        if (!("answer" in one)) return [rereadConverted(one, said)];
+        const { answer, ...kept } = one;
+        const report = rereadConverted(kept, said);
+        const words = isRecord(answer) ? answer : {};
+        said.push(
+          `${ref}'s words for the leader (「${String(words["markdown"])}」, at ${typeof words["at"] === "number" ? new Date(words["at"]).toISOString() : "an unknown time"}) were dropped: the master's words go by the task's own bar now; ${isRecord(one["handled"]) ? `the report stays handled (${String(one["handled"]["how"])})` : "the report stays open"}.`,
+        );
+        return [report];
+      }),
+    };
   return { value: out, said, notices };
 }
 
@@ -2232,10 +2349,7 @@ export function migrateTasksV7(
       const task = createTask(
         nextTask,
         {
-          title: trackingTitle(
-            String(one["title"] ?? ""),
-            one["kind"] === "devhub_bug",
-          ),
+          title: trackingTitle(String(one["title"] ?? "")),
           tracking: true,
         },
         now,
@@ -2296,13 +2410,18 @@ export function migrateTasksV7(
       }),
     };
   };
-  let file = tasksFromJson({
-    ...value,
-    version: 8,
-    nextTask,
-    tasks: [...tasks.map(answersOn), ...made],
-    escalations,
-  });
+  const v9 = migrateTasksV8(
+    {
+      ...value,
+      version: 8,
+      nextTask,
+      tasks: [...tasks.map(answersOn), ...made],
+      escalations,
+    },
+    now,
+  );
+  said.push(...v9.said);
+  let file = v9.file;
   // Each given the default priority, as the store gives a task it makes
   // (`TaskStore.createTask`); no deadline (one is set only when given).
   for (const task of made) {
@@ -2315,4 +2434,211 @@ export function migrateTasksV7(
     };
   }
   return { file, said };
+}
+
+/**
+ * The rows of a version 8 ledger dropped in version 9, and why: their
+ * kinds are gone (`docs/orchestrator.md`, "Events, notifications and
+ * escalation").
+ */
+const V8_DROPPED_ROWS: Readonly<Record<string, string>> = {
+  workflow_check:
+    "the turn-end workflow check is gone: a workflow mismatch is one event, workflow_unmatched, read again by the next pass",
+  workflow_guard:
+    "the guard's notice is gone: a breach is the task's workflow_unmatched event, read again by the next pass",
+  deadline_passed:
+    "a passed deadline is the board's flag and the plan review's, no event",
+  sync_refused:
+    "a refused dependency sync is DevHub's own failure, an in-app notice read again by the next pass",
+  stalled: "stalled is no_progress now, read again from the member's next turn",
+};
+
+/**
+ * The conditions of version 8's open escalations dropped in version 9:
+ * DevHub's own failures are in-app notices read again on every pass, and
+ * a member's long turn is the audit's.
+ */
+const V8_DROPPED_CONDITIONS: Readonly<Record<string, string>> = {
+  member_silent: "a long turn is the 10-minute audit's now, no escalation",
+  github_unread:
+    "an unread card is an in-app notice now, read again on the next pass",
+  no_profile:
+    "no usable profile is an in-app notice now, read again on the next pass",
+};
+
+/**
+ * Version 8 → 9 (`TASKS_FILE_VERSION`): one ladder, bug reports apart
+ * (`docs/orchestrator.md`, "Events, notifications and escalation"), on
+ * the file as parsed.
+ *
+ * - A row's `given` (how many times it was said) becomes the rung of its
+ *   first responder, told when it was recorded: each rung is told once.
+ *   A row of a kind that is gone is dropped (`V8_DROPPED_ROWS`).
+ * - An open `devhub_bug` escalation becomes a bug report: on a tracking
+ *   task, separate; else blocking, as it held its task. One DevHub raised
+ *   on a row's condition is the ladder's (`origin: "rule"`). A closed one
+ *   is dropped: bug reports keep their own history from now.
+ * - An open escalation on DevHub's own failure or a long turn
+ *   (`V8_DROPPED_CONDITIONS`) is dropped: the pass reads it again.
+ * - A task's nag is dropped: `no_progress` is a row of the ledger.
+ * - An answer on its way to the leader that named an escalation gone
+ *   (dropped, or a bug report now) no longer names it.
+ *
+ * Each thing dropped or turned is a line of `said`.
+ */
+export function migrateTasksV8(
+  value: Record<string, unknown>,
+  now: number,
+): { readonly file: TasksFile; readonly said: readonly string[] } {
+  void now;
+  const said: string[] = [];
+  const standings = Array.isArray(value["standings"])
+    ? value["standings"].flatMap((row: unknown): unknown[] => {
+        if (!isRecord(row)) return [row];
+        const kind = String(row["kind"]);
+        const why = V8_DROPPED_ROWS[kind];
+        if (why !== undefined) {
+          said.push(
+            `a ${kind} row (${String(row["subject"])} ${String(row["marks"])}) was dropped: ${why}.`,
+          );
+          return [];
+        }
+        const { given, ...rest } = row;
+        if (
+          typeof given !== "number" ||
+          given === 0 ||
+          !isStandingKind(kind) ||
+          typeof row["at"] !== "number" ||
+          typeof row["text"] !== "string"
+        )
+          return [rest];
+        const to = STANDING_KINDS[kind].first;
+        said.push(
+          `a ${kind} row (${String(row["subject"])}) said ${String(given)} time(s): its ${to}'s rung is told.`,
+        );
+        return [{ ...rest, rungs: [{ to, at: row["at"], text: row["text"] }] }];
+      })
+    : value["standings"];
+  said.push(...unparsedStandings({ standings }));
+  const tracking = new Set(
+    list(value["tasks"])
+      .filter(isRecord)
+      .filter((task) => task["tracking"] === true)
+      .map((task) => num(task["id"])),
+  );
+  let nextBug = num(value["nextBugReport"]) ?? 1;
+  const bugReports: Record<string, unknown>[] = [
+    ...list(value["bugReports"]).filter(isRecord),
+  ];
+  const escalations = list(value["escalations"]).flatMap((one): unknown[] => {
+    if (!isRecord(one)) return [one];
+    const id = String(one["id"]);
+    const open = one["answer"] === undefined && one["withdrawn"] === undefined;
+    const condition = isRecord(one["condition"]) ? one["condition"] : undefined;
+    const dropped =
+      condition === undefined
+        ? undefined
+        : V8_DROPPED_CONDITIONS[String(condition["kind"])];
+    if (open && dropped !== undefined) {
+      said.push(
+        `!${id} 「${String(one["title"])}」 (${String(condition?.["kind"])}) was dropped: ${dropped}.`,
+      );
+      return [];
+    }
+    if (one["kind"] !== "devhub_bug") return [one];
+    if (!open) {
+      said.push(
+        `!${id} 「${String(one["title"])}」, a closed DevHub bug, was dropped: bug reports are apart from escalations now.`,
+      );
+      return [];
+    }
+    const taskId = num(one["taskId"]);
+    const question = isRecord(one["question"]) ? one["question"] : {};
+    const separate = tracking.has(taskId);
+    const origin =
+      one["origin"] !== "devhub"
+        ? "agent"
+        : condition !== undefined && isStandingKind(String(condition["kind"]))
+          ? "rule"
+          : "devhub";
+    const report = {
+      id: nextBug,
+      taskId,
+      blocking: !separate,
+      origin,
+      ...(typeof one["agentId"] === "string"
+        ? { agentId: one["agentId"] }
+        : {}),
+      title: String(one["title"]),
+      markdown:
+        typeof question["markdown"] === "string"
+          ? question["markdown"]
+          : String(one["title"]),
+      ...(origin === "rule" && condition !== undefined
+        ? {
+            condition: {
+              subject: condition["subject"],
+              kind: condition["kind"],
+              marks: condition["marks"],
+            },
+          }
+        : {}),
+      at: num(one["createdAt"]) ?? now,
+    };
+    nextBug += 1;
+    bugReports.push(report);
+    said.push(
+      `!${id} 「${String(one["title"])}」, an open DevHub bug, is bug ${String(report.id)} now (${origin}, ${separate ? `separate on %${String(taskId)}` : `blocking %${String(taskId)}`}).`,
+    );
+    return [];
+  });
+  // What an answer on its way to the leader names: an escalation this
+  // conversion took away (dropped, a bug report now) is left out, said.
+  const kept = new Set(
+    escalations.flatMap((one) => (isRecord(one) ? [String(one["id"])] : [])),
+  );
+  const gone = new Set(
+    list(value["escalations"])
+      .filter(isRecord)
+      .map((one) => String(one["id"]))
+      .filter((id) => !kept.has(id)),
+  );
+  const tasks = list(value["tasks"]).map((task) => {
+    if (!isRecord(task)) return task;
+    const { nag, ...rest } = task;
+    if (nag !== undefined)
+      said.push(
+        `%${String(task["id"])}'s nag was dropped: no_progress is a row of the ledger, read from the member's next turn.`,
+      );
+    const answers = rest["escalationAnswers"];
+    if (!Array.isArray(answers)) return nag === undefined ? task : rest;
+    return {
+      ...rest,
+      escalationAnswers: answers.map((answer: unknown) => {
+        if (!isRecord(answer) || !Array.isArray(answer["others"]))
+          return answer;
+        const others = answer["others"].filter((other: unknown) => {
+          if (!isRecord(other) || !gone.has(String(other["id"]))) return true;
+          said.push(
+            `%${String(task["id"])}'s answer for the leader named !${String(other["id"])}, no escalation now: left out of what it names.`,
+          );
+          return false;
+        });
+        return { ...answer, others };
+      }),
+    };
+  });
+  return {
+    file: tasksFromJson({
+      ...value,
+      version: 9,
+      tasks,
+      escalations,
+      ...(standings === undefined ? {} : { standings }),
+      ...(bugReports.length === 0
+        ? {}
+        : { bugReports, nextBugReport: nextBug }),
+    }),
+    said,
+  };
 }

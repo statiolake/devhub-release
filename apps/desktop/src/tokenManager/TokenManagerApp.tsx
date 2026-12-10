@@ -9,20 +9,25 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { TokenManagerApi } from "../ipc/tokenManager";
-import type { AppError } from "../ipc/appShell";
-import { devhub } from "./client";
 import { TokensView } from "./TokensView";
 import "../shell/styles/tokens.css";
 import "../shell/styles/windowBackground.css";
 import "../shell/styles/macos.css";
 import "../taskManager/taskManager.css";
 import "./tokenManager.css";
-import { failureWords } from "../shell/failure";
+import { failureWords, subscribeToUnhandled } from "../shell/failure";
 
 export function TokenManagerApp({ client }: { client: TokenManagerApi }) {
   const [message, setMessage] = useState<string>();
-  const [failure, setFailure] = useState<AppError>();
-  useEffect(() => devhub().onNativeError(setFailure), []);
+  // Anything this page let go of is said here too, where the person is
+  // looking, and not on the shell window's notices.
+  useEffect(
+    () =>
+      subscribeToUnhandled((error) => {
+        setMessage(failureWords(error));
+      }),
+    [],
+  );
   const onError = useCallback((error: unknown) => {
     setMessage(
       `トランスクリプトを読み取れませんでした: ${failureWords(error)}`,
@@ -45,15 +50,14 @@ export function TokenManagerApp({ client }: { client: TokenManagerApi }) {
         onClose={close}
         toolbar={toolbar}
       />
-      {message === undefined && failure === undefined ? null : (
+      {message === undefined ? null : (
         <footer className="tm-message" role="status">
-          <span>{message ?? failure?.summary}</span>
+          <span>{message}</span>
           <button
             type="button"
             className="mac-button plain"
             onClick={() => {
               setMessage(undefined);
-              setFailure(undefined);
             }}
           >
             閉じる

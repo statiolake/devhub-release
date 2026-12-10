@@ -12,7 +12,6 @@
 import {
   KIND_CARDS,
   MEMBER_KINDS,
-  REQUEST_UPDATED,
   type EscalationKind,
   type KindCard,
   type MemberKind,
@@ -24,21 +23,14 @@ export { KIND_CARDS, type KindCard, type Words };
 
 // --- Kinds ---------------------------------------------------------------
 
-/**
- * The board's buttons of `kind`, as the cards say them: its own, its
- * special button among them (a `devhub_bug`: 「リトライ」 when DevHub raised
- * it, an agent's request for an update otherwise).
- */
+/** The board's buttons of `kind`, as the cards say them: its own, its special button among them. */
 export function kindButtons(kind: EscalationKind): readonly string[] {
-  const card = KIND_CARDS[kind];
-  if (kind === "devhub_bug")
-    return [card.specials![0]!.button, REQUEST_UPDATED];
-  return card.options ?? [];
+  return KIND_CARDS[kind].options ?? [];
 }
 
 /**
  * The member's kinds in one line, each with what it is for: `proceed
- * (permission to go ahead …), blocked_by_mechanism (…), devhub_bug (…)`
+ * (permission to go ahead …), blocked_by_mechanism (…), suppress_event (…)`
  * in English; `取り返しのつかない工程に進んでよいかは proceed、…` in
  * Japanese.
  */
@@ -55,13 +47,13 @@ export function kindList(language: keyof Words): string {
   }).join("、");
 }
 
-/** `proceed|blocked_by_mechanism|devhub_bug`: what `--kind` takes. */
+/** `proceed|blocked_by_mechanism|suppress_event`: what `--kind` takes. */
 export const MEMBER_KIND_CHOICES = MEMBER_KINDS.join("|");
 
 /** The charter's lines on the kinds and their one lifecycle (Japanese). */
 export function charterKinds(): string {
   const one = (kind: EscalationKind) => {
-    const { means, examples, specials, hour } = KIND_CARDS[kind];
+    const { means, examples, specials } = KIND_CARDS[kind];
     const buttons = kindButtons(kind)
       .map((button) => `「${button}」`)
       .join("/");
@@ -80,14 +72,12 @@ export function charterKinds(): string {
             return `。「${special.button}」でタスクは即座に閉じる`;
           case "approve":
             return `。「${special.button}」で工程の承認が記録される`;
-          case "retry":
-            return `。DevHub が上げたものの「${special.button}」で DevHub が失敗したことをやり直す`;
           case "wait_reset":
             return `。「${special.button}」でタスクは実行枠を使わずにリセットを待ち、リセット後に DevHub がメンバーを再開する`;
           case "reopen":
             return `。「${special.button}」で DevHub がエージェントを閉じ、同じ用途で使用率から選んだプロファイルで担当を起動し直す`;
           case "suppress":
-            return `。上げている間はその PR の知らせを保留し、「${special.button}」でその PR が閉じるかタスクが終わるまで知らせない。ほかの答えで保留は終わり、そのとき続いている失敗はまた知らせる`;
+            return `。「${special.button}」でそのイベントの条件が一度偽と読まれるかタスクが終わるまで通知しない`;
           case "decline_browser":
             return `。マスターがブラウザで操作して返すとエスカレは閉じ、メンバーはすぐ続ける。「${special.button}」(どの答えも) でブラウザの依頼はマスターの言葉とともに断られ、メンバーはすぐ続ける`;
         }
@@ -97,9 +87,9 @@ export function charterKinds(): string {
       KIND_CARDS[kind].standsWhileRunning === true
         ? "。メンバーが動き出しても取り下げない"
         : "";
-    return `${kind} (${raised}${means.ja}${examples === undefined ? "" : `: ${examples.ja}`}${buttons === "" ? "" : `。${buttons}`}${effect}${hour ? "" : "。1 時間では取り下げない"}${running})`;
+    return `${kind} (${raised}${means.ja}${examples === undefined ? "" : `: ${examples.ja}`}${buttons === "" ? "" : `。${buttons}`}${effect}${running})`;
   };
-  return `**エスカレーションの種類はメンバーが選ぶ** (${String(MEMBER_KINDS.length)} つ。ほかに task done が上げる done、DevHub が上げる observed・usage_limit・browser_handover と devhub_bug): ${(Object.keys(KIND_CARDS) as EscalationKind[]).map(one).join("、")}。`;
+  return `**エスカレーションの種類はメンバーが選ぶ** (${String(MEMBER_KINDS.length)} つ。ほかに task done が上げる done、DevHub が上げる observed・usage_limit・browser_handover。どの種類も 1 時間で取り下げる。DevHub の不具合はエスカレーションではなく不具合報告 (devhub --tell bug)): ${(Object.keys(KIND_CARDS) as EscalationKind[]).map(one).join("、")}。`;
 }
 
 /** The member's skill's list of kinds (English Markdown). */
@@ -130,7 +120,6 @@ export function kindsTable(): string {
       "for",
       "the board's buttons",
       "special button: what DevHub does by rule",
-      "the hour",
       "its member running",
     ],
     (Object.values(KIND_CARDS) as KindCard[]).map((card) => [
@@ -145,7 +134,6 @@ export function kindsTable(): string {
         : card.specials
             .map((special) => `「${special.button}」: ${special.does}`)
             .join("; "),
-      card.hour ? "withdrawn" : "stands until answered",
       card.standsWhileRunning === true ? "stands" : "withdrawn",
     ]),
   );
@@ -552,6 +540,18 @@ export const VERB_CARDS = {
     for: ["leader", "anyone"],
     class: "act",
   },
+  "group-ask": {
+    spelled: "group ask",
+    help: "group ask",
+    for: ["anyone"],
+    class: "act",
+  },
+  "group-show": {
+    spelled: "group show",
+    help: "group show",
+    for: ["anyone"],
+    class: "read",
+  },
   "issue-actions": {
     spelled: "issue actions",
     help: "issue actions",
@@ -832,6 +832,18 @@ export const VERB_CARDS = {
   "escalation-new": {
     spelled: "escalation new",
     help: "escalation new",
+    for: ["leader", "member"],
+    class: "act",
+  },
+  "bug-new": {
+    spelled: "bug",
+    help: "bug <title>",
+    for: ["leader", "member", "anyone"],
+    class: "act",
+  },
+  "bug-separate": {
+    spelled: "bug separate",
+    help: "bug separate",
     for: ["leader", "member", "anyone"],
     class: "act",
   },
@@ -850,7 +862,7 @@ export const VERB_CARDS = {
   "escalation-list": {
     spelled: "escalation list",
     help: "escalation list",
-    for: ["person"],
+    for: ["leader"],
     class: "read",
   },
   "escalation-edit": {

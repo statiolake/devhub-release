@@ -1,8 +1,8 @@
 import { dispatcherIn } from "./eventsFixture.js";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_ORCHESTRATOR_EVENTS } from "../../model/orchestratorSettings.js";
+import { charterFor } from "./orchestratorCharter.js";
 import {
-	ANSWER_SPREAD,
 	answerAbout,
 	STATE_TYPES,
 	stateTypeOf,
@@ -150,16 +150,22 @@ describe("an event's line", () => {
 			agents: [],
 			answers: [{ text: "はい" }],
 		});
-		expect(answer).toBe(
-			`!12 「はい」\n${answerAbout(TASK, 12, "q")}\nこの判断で他の開いているエスカレーションも片づかないか確認すること: 審査待ちのものなら審査し (escalation screen … answer --reason)、ボード上のもの (答えるのはマスターだけ) はもう成り立たないなら取り下げる`,
+		// The rule to apply it across is the charter's (6), not the message's.
+		expect(answer).toBe(`!12 「はい」\n${answerAbout(TASK, 12, "q")}`);
+		expect(charterFor("fork")).toContain(
+			"同じ判断で片づくものは、審査待ちならその番で審査し",
 		);
 		const [request] = personMessages({
 			type: "person.new_request",
 			task: { id: 3, title: "依頼" },
 			text: "調べて",
 		});
-		expect(request).toContain(
-			"既存のタスクへの指示として統合できるなら、そのエージェントに伝えたうえでこのタスクはすぐ完了にしてよい",
+		// Folding it into a task is the charter's (6): task drop, never done.
+		expect(request).toBe(
+			"%3 マスターからの依頼 (タスク %3 を作りました):\n調べて",
+		);
+		expect(charterFor("fork")).toContain(
+			"既存のタスクへの指示として統合できるなら、そのエージェントに伝え、依頼のタスクは task drop で外す",
 		);
 	});
 
@@ -180,16 +186,20 @@ describe("an event's line", () => {
 			now,
 		);
 		expect(line).toContain(
-			"開いているゲート: gate=3 (2日前から; #9 が変わったら, by carol, %7 の前)。",
+			" / ゲート: gate=3 (2日前から; #9 が変わったら, by carol, %7 の前)",
 		);
-		expect(line).toContain("満たされたかではなく、まだ待つのが正しいかを問う");
-		expect(line).toContain("待つ相手は正しいか");
-		expect(line).toContain("古くなっていないか");
-		expect(line).toContain("外すか付け替える");
-		// None open: no list, no prompt.
+		// The question to ask of each is the charter's (12).
+		const charter = charterFor("fork");
+		expect(charter).toContain(
+			"**開いているゲートは、満たされたかではなく、まだ適切かを問う**",
+		);
+		expect(charter).toContain("待つ相手は正しいか");
+		expect(charter).toContain("古くなっていないか");
+		expect(charter).toContain("外すか付け替える");
+		// None open: no list.
 		expect(
 			eventLine({ type: "timer.review_plan", open: 1, changed: ["x"] }, now),
-		).not.toContain("開いているゲート");
+		).not.toContain("ゲート:");
 	});
 
 	it("names the plan order's inversions in the plan review, asking to reorder or explain; none, no order line", () => {
@@ -202,8 +212,9 @@ describe("an event's line", () => {
 			},
 			now,
 		);
-		expect(line).toContain(
-			"順番: %1 (待機) が %3 (処理中) より上 — 並べ替えるか、そのままでよい理由を書く。",
+		expect(line).toContain(" / 順番: %1 (待機) が %3 (処理中) より上");
+		expect(charterFor("fork")).toContain(
+			"並べ替えるか、そのままでよい理由を書く",
 		);
 		expect(
 			eventLine({ type: "timer.review_plan", open: 1, changed: ["x"] }, now),
@@ -219,15 +230,13 @@ describe("an event's line", () => {
 			},
 			now,
 		);
-		expect(line).toMatch(
-			/^\[timer\.review_plan\] — 計画の見直しの時期 \(開いているタスク 3 件\)。前回から: %7 完了、マスターの行い 1 件。/u,
+		expect(line).toBe(
+			"[timer.review_plan] — 計画を見直してください (開いているタスク 3 件)。最後に「計画: …」と優先度順を書く。\n前回から: %7 完了、マスターの行い 1 件",
 		);
-		expect(line).toContain("devhub --tell --json task plan");
-		expect(line).toContain(
-			"待機・回答待ち・予定を過ぎたゲートの後ろのタスクが、動けるタスクより上に居座っていないか",
-		);
-		expect(line).not.toContain("--rev");
-		expect(line).toContain(
+		// How to review is the charter's (12), not restated in the line.
+		const charter = charterFor("fork");
+		expect(charter).toContain("devhub --tell --json task plan");
+		expect(charter).toContain(
 			"「計画: <変えたこと>」か「計画: 変更なし — <短い理由>」と、優先度順を書く",
 		);
 		// The plan is not in the line (no queue, no risks): nothing to go stale.
@@ -280,7 +289,7 @@ describe("the person's words", () => {
 				answers: [{ text, option: "すすめてよい" }],
 			}),
 		).toEqual([
-			`!12 選択肢「すすめてよい」 補足「${text}」 (選択肢の効果は DevHub が適用済み。補足はマスターの添えた言葉: あわせて扱う)\n${answerAbout(TASK, 12, "本番DB")}\n${ANSWER_SPREAD}`,
+			`!12 選択肢「すすめてよい」 補足「${text}」\n${answerAbout(TASK, 12, "本番DB")}`,
 		]);
 	});
 
@@ -296,13 +305,13 @@ describe("the person's words", () => {
 			});
 		const about = answerAbout(TASK, 12, "本番DBマイグレーション承認");
 		expect(answer([{ text: "すすめてよい", option: "すすめてよい" }])).toEqual([
-			`!12 「すすめてよい」\n${about}\n${ANSWER_SPREAD}`,
+			`!12 「すすめてよい」\n${about}`,
 		]);
 		expect(answer([{ text: "月曜の朝に\n流して" }])).toEqual([
-			`!12 「月曜の朝に\n流して」\n${about}\n${ANSWER_SPREAD}`,
+			`!12 「月曜の朝に\n流して」\n${about}`,
 		]);
 		expect(answer()).toEqual([
-			`!12 にマスターが回答しました (devhub --tell escalation show 12 で読む)\n${ANSWER_SPREAD}`,
+			`!12 にマスターが回答しました (escalation show 12)`,
 		]);
 	});
 
@@ -319,9 +328,7 @@ describe("the person's words", () => {
 			agents: [],
 			answers: [{ text: "はい" }],
 		});
-		expect(sent).toEqual([
-			`!3 「はい」\n${answerAbout(TASK, 3, "t")}\n${ANSWER_SPREAD}`,
-		]);
+		expect(sent).toEqual([`!3 「はい」\n${answerAbout(TASK, 3, "t")}`]);
 		expect(handed.map((one) => one.type)).toEqual(["person.answered"]);
 		// The line before it was dropped, not kept behind it: nothing waits.
 		expect(dispatcher.recent(2).map((one) => one.fate)).toEqual([
@@ -349,8 +356,8 @@ describe("the person's words", () => {
 			text: "依頼",
 		});
 		expect(sent).toEqual([
-			`!3 「一つ目」\n${answerAbout(TASK, 3, "t")}\n${ANSWER_SPREAD}`,
-			`!3 「二つ目」\n${answerAbout(TASK, 3, "t")}\n${ANSWER_SPREAD}`,
+			`!3 「一つ目」\n${answerAbout(TASK, 3, "t")}`,
+			`!3 「二つ目」\n${answerAbout(TASK, 3, "t")}`,
 			expect.stringMatching(/^%4 マスターからの依頼 .*\n依頼$/u),
 		]);
 		dispatcher.resume();
@@ -550,7 +557,7 @@ describe("the message", () => {
 		).toMatch(/^i \[devhub\.init\]/u);
 	});
 
-	it("includes the version review with a JSON-only or explicit startup prompt", () => {
+	it("includes the version fact with a JSON-only or explicit startup prompt", () => {
 		const init = { type: "devhub.init", upgraded: { to: "1.1" } } as const;
 		const prompts = {
 			event_prompt: "{EVENT}",
@@ -560,7 +567,9 @@ describe("the message", () => {
 		expect(json).toContain(
 			'i [{"type":"devhub.init","upgraded":{"to":"1.1"}}]\n\n',
 		);
-		expect(json).toContain("スキル・起動プロンプト・関連設定を見直して");
+		expect(json).toContain(
+			"前回の DevHub のバージョンが記録されていません (現在 1.1)。",
+		);
 
 		const explicit = eventsMessage(
 			[{ ...init, prompt: "start here" }],
@@ -568,7 +577,9 @@ describe("the message", () => {
 			0,
 		);
 		expect(explicit).toMatch(/^start here\n\n/u);
-		expect(explicit).toContain("スキル・起動プロンプト・関連設定を見直して");
+		expect(explicit).toContain(
+			"前回の DevHub のバージョンが記録されていません (現在 1.1)。",
+		);
 	});
 });
 
@@ -598,9 +609,7 @@ describe("nothing waits", () => {
 		expect(sent).toEqual([]);
 		// The loop's turn is what gives the answer, once one runs.
 		expect(dispatcher.turn(answer("一つ目"))).toBe(true);
-		expect(sent).toEqual([
-			`!3 「一つ目」\n${answerAbout(TASK, 3, "t")}\n${ANSWER_SPREAD}`,
-		]);
+		expect(sent).toEqual([`!3 「一つ目」\n${answerAbout(TASK, 3, "t")}`]);
 	});
 });
 
@@ -694,14 +703,13 @@ describe("an agent the person hands over", () => {
 		const [text] = personMessages(handed as never);
 		expect(text).toBe(
 			[
-				`マスターがエージェント agent=a1b2c3d4 (API fix, ws=web, branch=fix/login) をあなたの管理下に移しました。devhub:agent/${AGENT.id}`,
-				"状態: idle。マスターからの最後の依頼:「ログインの 500 を直して」。どのタスクにも紐づいていません。",
-				"引き取ってください: 中身を devhub --tell agent read a1b2c3d4 で確かめ、合う開いたタスクがあれば devhub --tell task bind <タスク> a1b2c3d4、なければ devhub --tell task new --title … で作って task bind a1b2c3d4 し、次の一手を決める。",
+				`マスターが agent=a1b2c3d4 (API fix, ws=web, branch=fix/login) をあなたの管理下に移しました。agent read a1b2c3d4 で確かめ、タスクに task bind してください。devhub:agent/${AGENT.id}`,
+				"状態: idle。最後の依頼:「ログインの 500 を直して」。",
 			].join("\n"),
 		);
 		const [bound] = personMessages({ ...handed, task: TASK } as never);
-		expect(bound).toContain("%7「ログイン修正」 に紐づいています");
-		expect(bound).toContain("そのタスクのまま進めるか");
+		expect(bound).toContain("%7「ログイン修正」 に紐づき済み。");
+		expect(bound).toContain("合わなければ別のタスクに task bind してください");
 		expect(eventLine({ ...handed, task: TASK }, 0)).toBe(
 			"[person.manage_agent] agent=a1b2c3d4 (API fix) ws=web %7「ログイン修正」 — マスターが管理下に移しました",
 		);

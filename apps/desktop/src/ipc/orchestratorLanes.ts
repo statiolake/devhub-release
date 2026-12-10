@@ -19,7 +19,8 @@
  * is under the first that holds of the tasks its Agents are bound to (or, for
  * a Workspace, the open tasks with an agent that ran there):
  *
- * 1. Needs answer — one of those tasks has an open escalation;
+ * 1. Needs answer — one of those tasks is 回答待ち (an open escalation, or a
+ *    bug report on it);
  * 2. In progress — one is In progress, or one of its Agents is at work (`working`,
  *    `background`, `waiting` on a prompt, `unknown` while it is read);
  * 3. Waiting — one is Waiting, or one of its Agents needs action with no task

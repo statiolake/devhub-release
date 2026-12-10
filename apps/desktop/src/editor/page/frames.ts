@@ -13,7 +13,12 @@
  */
 
 import type { Mode } from "../core/types";
-import { layoutRects, type Rect } from "../session/layout";
+import {
+  borders,
+  layoutRects,
+  type Border,
+  type Rect,
+} from "../session/layout";
 import {
   bufferName,
   bufferOf,
@@ -30,6 +35,14 @@ export const TAB_STRIP_HEIGHT = 35;
 export const WINDOW_TITLE_HEIGHT = 22;
 export const STATUS_BAR_HEIGHT = 22;
 export const SEPARATOR_WIDTH = 1;
+/** How wide a border between windows is to the pointer (a sash): it straddles the line. */
+export const SASH_WIDTH = 6;
+
+/** A border between windows the pointer drags to resize them (`Border`), and where it takes the pointer. */
+export interface Sash {
+  readonly border: Border;
+  readonly rect: Rect;
+}
 
 export interface WindowFrame {
   readonly window: WindowId;
@@ -49,6 +62,8 @@ export interface PageFrames {
   /** Where the windows are laid (Wave P's file tree takes from the page's left). */
   readonly windowArea: Rect;
   readonly windows: readonly WindowFrame[];
+  /** The borders between the current tab page's windows, outermost first. */
+  readonly sashes: readonly Sash[];
   readonly statusBar: Rect;
 }
 
@@ -116,11 +131,32 @@ export function pageFrames(
       current: window === current,
     };
   });
+  const half = SASH_WIDTH / 2;
+  const sashes = borders(tab.layout, windowArea).map(
+    (border): Sash => ({
+      border,
+      rect:
+        border.axis === "row"
+          ? {
+              x: border.at - half,
+              y: border.from,
+              width: SASH_WIDTH,
+              height: border.to - border.from,
+            }
+          : {
+              x: border.from,
+              y: border.at - half,
+              width: border.to - border.from,
+              height: SASH_WIDTH,
+            },
+    }),
+  );
   return {
     page,
     tabStrip: { x: page.x, y: page.y, width: page.width, height: stripHeight },
     windowArea,
     windows,
+    sashes,
     statusBar: {
       x: page.x,
       y: bottom,
@@ -133,6 +169,8 @@ export function pageFrames(
 /** One tab of the tab strip: a tab page. */
 export interface TabLineItem {
   readonly index: number;
+  /** The tab page's id: the tab's identity while tabs move. */
+  readonly id: number;
   /** Its current window's buffer, as the session names it (`src/a.ts`). */
   readonly label: string;
   /** Windows in the tab page. */
@@ -151,6 +189,7 @@ export function tabLineItems(session: Session): readonly TabLineItem[] {
     const shown = session.buffers.get(windowOf(session, tab.current).buffer);
     return {
       index,
+      id: tab.id,
       container: shown?.on === "toolchain",
       // A container file by its path in the container; marked beside it.
       label:
@@ -182,7 +221,7 @@ export interface StatusLine {
    */
   readonly name: string;
   readonly modified: boolean;
-  /** What else is true of it, in words: `Read-only`, `Conflict`, `Container`. */
+  /** What else is true of it, in words: `読み取り専用`, `競合` (`CONFLICT_FLAG`), `コンテナ`. */
   readonly flags: readonly string[];
   /** The mode's name (`Normal`, `Insert`, `Visual Line`). */
   readonly mode: string;
@@ -191,6 +230,9 @@ export interface StatusLine {
   /** `Ln 4, Col 2`. */
   readonly position: string;
 }
+
+/** The flag of a buffer in conflict with its file, drawn in the warning role. */
+export const CONFLICT_FLAG = "競合";
 
 const MODE_NAMES: Readonly<Record<Mode, string>> = {
   normal: "ノーマル",
@@ -212,8 +254,8 @@ export function statusLine(
   const entry = bufferOf(session, windowOf(session, window).buffer);
   const inContainer = entry.on === "toolchain" && entry.path !== undefined;
   const flags = [
-    ...(entry.readOnly === true ? ["Read-only"] : []),
-    ...(entry.conflict ? ["競合"] : []),
+    ...(entry.readOnly === true ? ["読み取り専用"] : []),
+    ...(entry.conflict ? [CONFLICT_FLAG] : []),
     ...(inContainer ? ["コンテナ"] : []),
   ];
   return {

@@ -41,6 +41,10 @@
  * passes — is due a read now (`due`): the loop reads it on demand as it
  * sweeps the tasks (`readNow`, as an operation does), each at most once a
  * pass, `MAX_LINKED_ITEMS` a pass in all, never two at once for one card.
+ * So is a pull request a task links whose details are not cached (the
+ * passes read open ones' only): its details are kept whatever its state
+ * while a task links it, and ones older than its item in another state
+ * are a miss (`#detailsOf`). "Not read" is only a read in flight.
  * The rate limit holds them until its reset (said, `held`); a read that
  * was tried and failed is what the loop raises, with GitHub's words —
  * never being unread alone.
@@ -217,6 +221,8 @@ export interface PullDetails {
 	readonly draft: boolean;
 	readonly reviewDecision: string | null;
 	readonly unresolved: number;
+	/** The login of each unresolved thread's last comment's author (null: unknown). */
+	readonly lastAuthors: readonly (string | null)[];
 	/** The head commit's rollup: SUCCESS, FAILURE, ERROR, PENDING, EXPECTED. */
 	readonly checks: string | null;
 	/** The head commit's oid, when read. */
@@ -382,7 +388,7 @@ function pullDetails(workflow: boolean): string {
 	const comments = workflow ? "comments(first:1){ nodes{ body } }" : "";
 	return `id state isDraft reviewDecision additions deletions
     ${workflow ? "baseRefName headRefName author{ login }" : ""}
-    reviewThreads(first:100){ pageInfo{ hasNextPage } nodes{ isResolved ${comments} } }
+    reviewThreads(first:100){ pageInfo{ hasNextPage } nodes{ isResolved ${comments} latest: comments(last:1){ nodes{ author{ login } } } } }
     commits(last:1){ nodes{ commit{ oid statusCheckRollup{ state } } } }`;
 }
 
@@ -695,6 +701,12 @@ export function parseDetails(node: Json): PullDetails | undefined {
 	const bodies = unresolved.map((one) =>
 		str(nodes(one["comments"])[0]?.["body"]),
 	);
+	// Who wrote each unresolved thread's last comment (none: unknown, a
+	// deleted account): whether it awaits us is told with the viewer.
+	const lastAuthors = unresolved.map(
+		(one) =>
+			str(record(nodes(one["latest"])[0]?.["author"])?.["login"]) ?? null,
+	);
 	const base = str(node["baseRefName"]);
 	const headBranch = str(node["headRefName"]);
 	const author = str(record(node["author"])?.["login"]);
@@ -704,6 +716,7 @@ export function parseDetails(node: Json): PullDetails | undefined {
 		draft: node["isDraft"] === true,
 		reviewDecision: str(node["reviewDecision"]) ?? null,
 		unresolved: unresolved.length,
+		lastAuthors,
 		checks: str(rollup?.["state"])?.toUpperCase() ?? null,
 		...(str(commit?.["oid"]) === undefined
 			? {}
@@ -1159,6 +1172,12 @@ export class GitHubItemSource {
 	#linkedReadAt = new Map<string, number>();
 	/** When each pull request's details (node id) were last read. */
 	#pullReadAt = new Map<string, number>();
+	/**
+	 * When each item (URL key) was last read, by any path (a search page,
+	 * by URL, on demand, a refresh): what its pull request's details are
+	 * weighed against (`#detailsOf`).
+	 */
+	#itemReadAt = new Map<string, number>();
 	/** Complete passes so far; and each linked key's pass it was last read at, or first missed at. */
 	#passes = 0;
 	#linkedPass = new Map<string, number>();
@@ -1252,6 +1271,7 @@ export class GitHubItemSource {
 		this.#pulls = new Map();
 		this.#linkedReadAt = new Map();
 		this.#pullReadAt = new Map();
+		this.#itemReadAt = new Map();
 		this.#passes = 0;
 		this.#linkedPass = new Map();
 		this.#onDemand = new Map();
@@ -1502,8 +1522,29 @@ export class GitHubItemSource {
 		return [...out.values()];
 	}
 
-	#pullFacts(pull: ItemPull, viewer: string): PullFacts {
+	/**
+	 * A pull request's details as cached, unless they are older than its
+	 * item and say another state: then they are of the pull request as it
+	 * was (open, before a merge), never laid over what was read since —
+	 * absent, a miss read again at once (`due`). Read in the same answer
+	 * (a tie), the details are the live node and stand.
+	 */
+	#detailsOf(pull: ItemPull): PullDetails | undefined {
 		const details = this.#pulls.get(pull.id);
+		if (details === undefined || details.state === pull.state) return details;
+		const itemAt =
+			pull.item.url === undefined
+				? undefined
+				: this.#itemReadAt.get(issueUrlKey(pull.item.url));
+		const detailsAt = this.#pullReadAt.get(pull.id);
+		return itemAt !== undefined &&
+			(detailsAt === undefined || itemAt > detailsAt)
+			? undefined
+			: details;
+	}
+
+	#pullFacts(pull: ItemPull, viewer: string): PullFacts {
+		const details = this.#detailsOf(pull);
 		const state = details?.state ?? pull.state;
 		return {
 			number: pull.item.number,
@@ -1523,6 +1564,10 @@ export class GitHubItemSource {
 				: {
 						review: reviewWord(details.reviewDecision),
 						unresolved: details.unresolved,
+						// The threads waiting on us: the last word not ours.
+						awaiting: details.lastAuthors.filter(
+							(one) => one === null || !same(one, viewer),
+						).length,
 						checks: checksWord(details.checks),
 					}),
 			...(details?.head === undefined ? {} : { head: details.head }),
@@ -1625,6 +1670,31 @@ export class GitHubItemSource {
 		return [...ids];
 	}
 
+	/** An item as last read (`#relevant`'s newest), by URL key, read by any path. */
+	#itemOf(key: string): ReadItem | undefined {
+		return (
+			this.#onDemand.get(key) ??
+			this.#refreshed.get(key) ??
+			this.#linkedItems.get(key) ??
+			(this.#found() ?? []).find((one) => keyOf(one) === key)
+		);
+	}
+
+	/**
+	 * The pull requests the open tasks link, as read, by URL key: their
+	 * details are kept whatever their state (a merged one's included), and
+	 * one with none is a miss (`due`).
+	 */
+	#taskPulls(): Map<string, ItemPull> {
+		const out = new Map<string, ItemPull>();
+		for (const key of this.#linked().keys()) {
+			const item = this.#itemOf(key);
+			const pull = item === undefined ? undefined : pullOf(item);
+			if (pull !== undefined) out.set(key, pull);
+		}
+		return out;
+	}
+
 	/** The ones whose details this pass reads: `MAX_WATCHED_PULLS`, fairly. */
 	#pullsToRead(): string[] {
 		return fairPick(
@@ -1641,6 +1711,10 @@ export class GitHubItemSource {
 	 * `UNREAD_PASSES` passes (stale). The loop reads `read` as it sweeps the
 	 * tasks (`readNow`), and raises only a read that failed. Undefined while
 	 * not polling (idle).
+	 * A pull request a task links whose details are not cached (never read,
+	 * or older than its item: `#detailsOf`) is a miss as its item is,
+	 * searched or not, merged or open: every fact a reader uses is read
+	 * through.
 	 * Before the first complete pass nothing is due while that pass is on its
 	 * way; once GitHub has erred on it, the linked items never read are,
 	 * each read for its own answer.
@@ -1648,7 +1722,7 @@ export class GitHubItemSource {
 	due(): LinkedDue | undefined {
 		if (this.#mode !== "active") return undefined;
 		const known = this.#found() !== undefined;
-		const candidates = known ? this.#uncovered() : this.#linked();
+		const candidates = new Map(known ? this.#uncovered() : this.#linked());
 		const unread: string[] = [];
 		const keys: string[] = [];
 		for (const [key, url] of candidates) {
@@ -1660,6 +1734,14 @@ export class GitHubItemSource {
 				since !== undefined &&
 				this.#passes - since >= UNREAD_PASSES;
 			if (read && !stale) continue;
+			unread.push(url);
+			keys.push(key);
+		}
+		const linked = this.#linked();
+		for (const [key, pull] of this.#taskPulls()) {
+			if (keys.includes(key) || this.#detailsOf(pull) !== undefined) continue;
+			const url = linked.get(key)!;
+			candidates.set(key, url);
 			unread.push(url);
 			keys.push(key);
 		}
@@ -2118,13 +2200,16 @@ export class GitHubItemSource {
 					: `GitHub answered no such Issue or pull request (not found, or not one this token can read): ${url}`;
 			throw gone ? new CardGoneError(url, words) : new Error(words);
 		}
+		// A pull request is read with its details, whatever its state: what
+		// the workflow's facts, the news and the board read of it.
 		const pull = pullOf(item);
-		if (
-			pull !== undefined &&
-			Object.keys(this.ports.settings().workflows ?? {}).length > 0
-		) {
+		if (pull !== undefined) {
 			const detailAnswer = await this.ports.post(
-				githubQuery({ pulls: [pull.id], workflowPulls: true }),
+				githubQuery({
+					pulls: [pull.id],
+					workflowPulls:
+						Object.keys(this.ports.settings().workflows ?? {}).length > 0,
+				}),
 				credentials.token,
 			);
 			const details = parseReading(detailAnswer, {
@@ -2149,6 +2234,9 @@ export class GitHubItemSource {
 		this.#onDemandViewer = reading.viewer;
 		this.#onDemand.set(key, item);
 		this.#linkedReadAt.set(key, readAt);
+		// Read in one go: the item and its details are of the same moment.
+		this.#itemReadAt.set(key, readAt);
+		if (pull !== undefined) this.#pullReadAt.set(pull.id, readAt);
 		if (this.#linkedPass.has(key)) this.#linkedPass.set(key, this.#passes);
 		if (this.#linkedItems.has(key)) this.#linkedItems.set(key, item);
 		this.ports.polled?.();
@@ -2343,6 +2431,7 @@ export class GitHubItemSource {
 				this.#refreshed.set(key, item);
 				this.#onDemand.delete(key);
 				this.#linkedReadAt.set(key, readAt);
+				this.#itemReadAt.set(key, readAt);
 				if (this.#linkedItems.has(key)) this.#linkedItems.set(key, item);
 			}
 			for (const [id, details] of reading.pulls) {
@@ -2460,6 +2549,7 @@ export class GitHubItemSource {
 				this.#refreshed.delete(key);
 				this.#linkedItems.set(key, item);
 				this.#linkedReadAt.set(key, readAt);
+				this.#itemReadAt.set(key, readAt);
 				this.#linkedPass.set(key, this.#passes);
 			}
 			this.#askedLinked = new Set((ask.linked ?? []).map(issueUrlKey));
@@ -2472,6 +2562,8 @@ export class GitHubItemSource {
 		const page = reading.search;
 		if (page !== undefined) {
 			this.#partial.push(...page.items);
+			const pageAt = this.#now();
+			for (const item of page.items) this.#itemReadAt.set(keyOf(item), pageAt);
 			if (page.next !== null) {
 				this.#after = page.next;
 				this.#page += 1;
@@ -2487,11 +2579,16 @@ export class GitHubItemSource {
 				this.#passDone();
 			}
 		} else if (starts) this.#passDone(); // no Project: the pass was its extras
-		const watched = new Set(this.#watchedPulls());
+		// Details are let go once nothing needs them: neither a pull request
+		// the passes watch (open) nor one a task links, whatever its state.
+		const kept = new Set([
+			...this.#watchedPulls(),
+			...[...this.#taskPulls().values()].map((pull) => pull.id),
+		]);
 		for (const id of [...this.#pulls.keys()])
-			if (!watched.has(id)) this.#pulls.delete(id);
+			if (!kept.has(id)) this.#pulls.delete(id);
 		for (const id of [...this.#pullReadAt.keys()])
-			if (!watched.has(id)) this.#pullReadAt.delete(id);
+			if (!kept.has(id)) this.#pullReadAt.delete(id);
 		// Linked items: one linked no more, or found by the search, let go; one
 		// newly uncovered starts counting its passes unread now.
 		if (this.#found() !== undefined) {
@@ -2502,6 +2599,15 @@ export class GitHubItemSource {
 				if (!uncovered.has(key)) this.#linkedPass.delete(key);
 			for (const key of uncovered.keys())
 				if (!this.#linkedPass.has(key)) this.#linkedPass.set(key, this.#passes);
+			const held = new Set([
+				...this.#linked().keys(),
+				...this.#searchedKeys(),
+				...this.#partial.map(keyOf),
+				...this.#onDemand.keys(),
+				...this.#refreshed.keys(),
+			]);
+			for (const key of [...this.#itemReadAt.keys()])
+				if (!held.has(key)) this.#itemReadAt.delete(key);
 		}
 		this.ports.polled?.();
 	}

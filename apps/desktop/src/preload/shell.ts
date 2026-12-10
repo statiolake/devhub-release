@@ -19,7 +19,6 @@ import {
 	on,
 	onCurrent,
 	openModal,
-	openSettings,
 	pageBridge,
 	previewLayout,
 	projectionBridge,
@@ -48,7 +47,6 @@ const api: ShellPageBridge = {
 			string | undefined
 		>,
 	previewLayout,
-	openSettings,
 	reportBellArea: (area: PopoverAnchorWire | null) =>
 		ipcRenderer.invoke(CHANNELS.reportBellArea, area) as Promise<void>,
 };

@@ -13,14 +13,15 @@
 import { electron } from "./electron.js";
 import { letAgentsPageDictate } from "./voice/microphonePermission.js";
 import { installQuitTrace } from "./shell/quitTrace.js";
-import { installMainErrorLog } from "./diagnostics/mainErrors.js";
+import { installMainErrorExit } from "./diagnostics/mainErrors.js";
 
 // Before anything can quit: every way out says who asked (`quitTrace.ts`).
 installQuitTrace(electron.app, process);
 
-// Before anything can throw: an exception nothing caught is written down as
-// well as shown (`diagnostics/mainErrors.ts`). Electron still shows it.
-installMainErrorLog();
+// Before anything can throw: an exception nothing caught is written down,
+// shown in a native box, and the end of the process
+// (`diagnostics/mainErrors.ts`).
+installMainErrorExit();
 
 // Registered here so it runs before `main.ts`'s own `ready` listener: see
 // `voice/microphonePermission.ts`.

@@ -57,6 +57,7 @@ import {
 	type BoundCommandId,
 } from "../../model/commands.js";
 import type { TogglePlace } from "../../model/intents.js";
+import type { BrowserOpener } from "../../model/fileOpeners.js";
 import type { SideTab } from "../../model/sideArea.js";
 import { resolveChord, type ChordEffect } from "./chords.js";
 import {
@@ -143,6 +144,8 @@ export interface ChordHost {
 	browserPickElement(workspaceId: string): void;
 	/** The Workspace's Editor, its Markdown preview opened or closed. */
 	toggleMarkdownPreview(workspaceId: string): void;
+	/** The Workspace's Editor's current file, an HTML one, in a browser (`model/fileOpeners.ts`). */
+	openEditorFileInBrowser(workspaceId: string, where: BrowserOpener): void;
 	/** Put the keyboard on the Sidebar's selected row — the way into the tree. */
 	focusSidebar(): void;
 	/** Show the Sidebar as its icon rail, or give it its width back. */
@@ -350,6 +353,9 @@ function perform(
 			return;
 		case "toggle-markdown-preview":
 			host.toggleMarkdownPreview(effect.workspaceId);
+			return;
+		case "open-editor-file-in-browser":
+			host.openEditorFileInBrowser(effect.workspaceId, effect.where);
 			return;
 		case "focus-sidebar":
 			host.focusSidebar();

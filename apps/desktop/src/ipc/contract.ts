@@ -13,6 +13,8 @@
 
 import type { EditorCommandWire } from "./extensionBroker.js";
 import type { SideTab } from "../model/sideArea.js";
+import type { BrowserOpener } from "../model/fileOpeners.js";
+import type { GroupEntry } from "../model/group.js";
 import type { TaskState, TaskStateKind } from "../model/taskState.js";
 import type { EscalationKind } from "../model/escalations.js";
 import type { EditorTheme } from "../model/themes/monacoTheme.js";
@@ -37,7 +39,6 @@ import type {
 	AppOutcome,
 	AppSnapshot,
 	ConfirmationPurposeWire,
-	NoticeRetiredWire,
 	ReplayWire,
 } from "./appShell.js";
 
@@ -469,48 +470,6 @@ export interface WorkspaceRepositoryWire {
 }
 
 /**
- * A standing fact about DevHub, and whether it still holds.
- *
- * The counterpart of `nativeError` for the things that are not events. A
- * failure is about something the person just asked for and is retired by their
- * next action; a condition — a machine that is not answering — is about
- * nothing they did, so only its own source can say it is over. That is what
- * `summary` being absent means, and it is the *only* thing that takes one off
- * screen besides the person putting it away.
- *
- * `source` is the key: main keeps one entry per source
- * (`main/shell/appConditions.ts`) and sends only a change to it, and the page
- * draws each source's condition as its own toast — so one source retracting
- * its own leaves every other source's standing.
- */
-export interface AppConditionWire {
-	readonly source: string;
-	/** Absent: the source retracts it. */
-	readonly summary?: string;
-	/** What happened, under the summary: a source's own words, a URL. */
-	readonly detail?: string;
-	/**
-	 * What can be done about it, as buttons on the notice. Pressing one sends
-	 * its `action` back to main with the source (`conditionAction`), and main
-	 * — which holds the fact the condition is about — carries it out; the page
-	 * holds nothing but the label.
-	 */
-	readonly actions?: readonly AppConditionActionWire[];
-	/**
-	 * Waiting on the person (a sign-in): not hidden by the notice clock, and
-	 * gone only when the source retracts it or the person puts it away.
-	 */
-	readonly stays?: boolean;
-}
-
-/** One button on a condition's notice. */
-export interface AppConditionActionWire {
-	/** The source's own name for it; main reads it, the page does not. */
-	readonly action: string;
-	readonly label: string;
-}
-
-/**
  * How much of each CLI's rate limits is used, as DevHub's background reader
  * and its GUI Agents last reported them. One entry per CLI with plan limits,
  * always; `windows` absent means nothing has reported one yet — not that
@@ -918,14 +877,11 @@ export interface TaskPullWire {
 	readonly state?: "open" | "draft" | "closed" | "merged";
 	readonly checks?: "passing" | "failing" | "pending";
 	/**
-	 * Its CI news to the member is not said (`eventMutes`): held while a
-	 * `suppress_event` about it waits, or muted by the person's
-	 * 「通知を止めてよい」; the escalation's number.
+	 * Its `ci_failing` is muted (`Task.suppressed`) until read false once:
+	 * by the person's 「通知を止めてよい」 (`!N`) or 「既知: 通知しない」
+	 * (`bug N`), named.
 	 */
-	readonly ciMuted?: {
-		readonly state: "held" | "muted";
-		readonly escalation: number;
-	};
+	readonly ciMuted?: { readonly by: string };
 	readonly additions?: number;
 	readonly deletions?: number;
 }
@@ -953,6 +909,9 @@ export interface TaskIssueWire {
 	/** Its lane on each registered Project it is on (`ほぼ完了`); none: unset. */
 	readonly lanes?: readonly string[];
 }
+
+/** Who receives the master's words about a task: its member, or the leader when it has none. */
+export type WordsRecipient = "member" | "leader";
 
 export interface TaskWire {
 	readonly workflow?: {
@@ -1001,6 +960,13 @@ export interface TaskWire {
 	 */
 	readonly instructionHeld?: true;
 	/**
+	 * Open: who receives the master's instruction about it now
+	 * (`OrchestratorService.#wordsRecipient`, the one decision) — its member
+	 * when one is bound, else the leader, who owns the task. What the
+	 * popover's composer names as its recipient.
+	 */
+	readonly instructTo?: WordsRecipient;
+	/**
 	 * Its member's question waits queued: asked while the mode is off (the
 	 * owner's decision), given to the leader once it is on (待機 (オフ ·
 	 * 保留中の質問あり), or beside 回答待ち for the person's own escalation).
@@ -1026,8 +992,12 @@ export interface TaskWire {
 		readonly text: string;
 		readonly at: number;
 	}[];
-	/** The loop's last nag (`Task.nag`). */
-	readonly nag?: { readonly count: number; readonly at: number };
+	/**
+	 * Its open bug reports (`docs/orchestrator.md`, "Bug reports"), oldest
+	 * first: a blocking one is its error state, a separate one stands on
+	 * its own task. Drawn glowing red. Absent: none.
+	 */
+	readonly bugReports?: readonly BugReportWire[];
 	/**
 	 * Its close or drop held at work left in its worktrees
 	 * (`Task.cleanupHold`): what was decided, why, and what is left.
@@ -1096,6 +1066,22 @@ export interface TaskWire {
 	 * Absent: no start of it waits on trust.
 	 */
 	readonly trustWait?: string;
+}
+
+/** An open bug report, as the board shows it (`model/bugReports.ts`). */
+export interface BugReportWire {
+	readonly id: number;
+	readonly blocking: boolean;
+	readonly origin: "rule" | "agent" | "devhub";
+	readonly title: string;
+	readonly markdown: string;
+	/** A separate report's task of origin. */
+	readonly about?: number;
+	readonly at: number;
+	/** Raised on an event (its kind): 「既知: 通知しない」 can mute it. */
+	readonly event?: string;
+	/** It has something DevHub can try again (`bugRetries`): 「再試行」 is offered. */
+	readonly retry?: true;
 }
 
 /** The Orchestrator's mode, as the board and the commands say it. */
@@ -1468,6 +1454,15 @@ export interface OrchestratorActionsBridge {
 	 * the router's `return` are refused (`OrchestratorService.setTyping`).
 	 */
 	setEscalationDrafts(ids: readonly number[]): Promise<void>;
+	/**
+	 * The person's handling of a bug report (its special actions, done in
+	 * main, nothing sent to an agent; their words go by the task's bar):
+	 * `OrchestratorService.handleBugReport`.
+	 */
+	handleBugReport(
+		id: number,
+		how: "retry" | "close" | "mute" | "separate",
+	): Promise<void>;
 	/**
 	 * A task's stopped agent clicked (再開できる): brought back on its
 	 * conversation, by the path `agent resume <id>` takes, and jumped to.
@@ -2025,11 +2020,14 @@ export interface PageBridge {
 	 * Say that a failure *began on this page*, so main can journal it and
 	 * publish it to the page that draws failures.
 	 *
-	 * This is one half of a rule with exactly two halves. A page raises only
-	 * what originated in it — its root handler's `error` and
-	 * `unhandledrejection`, and the intents it started — and it draws only what
-	 * arrived on `nativeError`. A failure that arrived is never raised again;
-	 * that is what keeps a failure from going round main and the page forever.
+	 * A page raises only what originated in it — its root handler's `error`
+	 * and `unhandledrejection`, and the intents it started. Nothing comes
+	 * back: main draws it on the `toasts` page, which draws only what main's
+	 * notice board holds (`main/shell/noticeBoard.ts`).
+	 * The Settings, Task Manager and Token Manager windows draw what their
+	 * root handler catches themselves, where the person is looking, and raise
+	 * only a crash of the page (`PageBoundary`); what they raise is drawn on
+	 * the shell window's notices like any other page's.
 	 *
 	 * It answers nothing, and it cannot: a call that could reject would raise
 	 * its own rejection through the very root handler that calls this, which is
@@ -2057,12 +2055,19 @@ export interface PageBridge {
  * from the model takes all four, because a page that took fewer would be a
  * page whose picture of the model could be older than main's without anything
  * saying so.
+ *
+ * And one more for when the first of them fails. A page main cannot answer
+ * with its own model, in its own process, is DevHub failing to start: the
+ * page says so (`failedToStart`) and main shows the error and exits
+ * (`main/diagnostics/mainErrors.ts`). No page draws a start failure.
  */
 export interface ProjectionBridge {
 	getSnapshot(): Promise<AppSnapshot>;
 	replay(cursor: number): Promise<ReplayWire>;
 	onSnapshot(listener: (snapshot: AppSnapshot) => void): () => void;
 	dispatch(intent: AppIntent): Promise<AppOutcome>;
+	/** One way: the end of the process does not answer. */
+	failedToStart(error: AppError): void;
 }
 
 /** What the person wrote in `config.toml` about how DevHub should look. */
@@ -2317,7 +2322,6 @@ export interface ShellPageBridge
 	chooseWorkspaceFolder(): Promise<string | undefined>;
 	/** A split drag in progress; `null` ends it. */
 	previewLayout(preview: LayoutPreviewWire): Promise<void>;
-	openSettings(): Promise<void>;
 	/**
 	 * Where the title bar's bell is now, in the window's coordinates, or
 	 * `null` once there is none: said when it moves, so the notification
@@ -2339,7 +2343,7 @@ export interface SidebarBridge
 	/**
 	 * The menu commands whose subject is drawn here, and no others.
 	 *
-	 * `open_workspace_picker`, `focus_sidebar` and `retry_app`. A command about
+	 * `open_workspace_picker` and `focus_sidebar`. A command about
 	 * something drawn on another page is delivered to that page: main addresses
 	 * the view, so there is no longer a "whichever page happened to be
 	 * listening".
@@ -2509,6 +2513,18 @@ export interface DevhubLinksBridge {
 	 * notice saying so that Copy Link shows.
 	 */
 	copyText(text: string): Promise<void>;
+	/**
+	 * A link's menu's 内蔵ブラウザで開く / システムブラウザで開く on an HTML
+	 * file on this Mac (`model/fileOpeners.ts`): `path` (absolute) in the
+	 * browser of the Workspace `target` names (its Agent's; none: the
+	 * Orchestrator row's), on screen, or handed to the system browser. Rejects, with the reason, for a file
+	 * that is gone, not HTML, or not on this Mac.
+	 */
+	openFileInBrowser(
+		path: string,
+		where: BrowserOpener,
+		target: LinkTarget | undefined,
+	): Promise<void>;
 }
 
 /** Every Agent, in one view — `agents.html`. */
@@ -2648,53 +2664,54 @@ export interface PaneBridge
 		AppearanceBridge,
 		TerminalSurfaceBridge {}
 
+/** `general.notice_seconds`: how long a toast stays up; `0` is for ever. */
+export const DEFAULT_NOTICE_SECONDS = 8;
+
 /** `general.notice_seconds`, the one setting the notices page reads. */
 export interface NoticeSettingsWire {
 	/** `0` never hides a toast by itself. */
 	readonly hideAfterSeconds: number;
 }
 
+/**
+ * A toast on screen, as main's notice board says it (`main/shell/noticeBoard.ts`).
+ * The page draws these and holds nothing else: what a button does is a
+ * closure in main, reached by the entry's `id` and the button's index.
+ */
+export interface ToastWire {
+	readonly id: number;
+	readonly summary: string;
+	/** Why, in the cause's own words. */
+	readonly detail?: string;
+	/** `info` is a status (a link copied), drawn quietly; `error` an alert. */
+	readonly level: "error" | "info";
+	/** The buttons' labels, in order; the first is the primary one. */
+	readonly actions: readonly string[];
+	/** Waiting on the person (a sign-in): never hidden by the clock. */
+	readonly stays: boolean;
+}
+
 /** The page DevHub speaks from — `toasts.html`. No model, by design. */
 export interface ToastsBridge extends PageBridge {
-	/** Failures that happen between requests, such as a startup mount. */
-	onNativeError(listener: (error: AppError) => void): () => void;
-	/** Standing facts, raised and retracted by the source that watches them. */
-	onAppCondition(listener: (condition: AppConditionWire) => void): () => void;
-	/** The person started another action; see `actionStarted` in `CHANNELS`. */
-	onActionStarted(listener: () => void): () => void;
-	/** `dismiss_alert`: the notices are here, so the chord is delivered here. */
-	onMenuCommand(listener: (command: MenuCommand) => void): () => void;
+	/**
+	 * The toasts on screen, oldest first, whole, whenever they change — and
+	 * in answer to `reportListening`, so a page that (re)starts draws what
+	 * is up.
+	 */
+	onNotices(listener: (toasts: readonly ToastWire[]) => void): () => void;
 	/** How long a toast stays up; pushed on listening and on every config. */
 	onNoticeSettings(
 		listener: (settings: NoticeSettingsWire) => void,
 	): () => void;
+	/** Button `index` of toast `id` was pressed. One way: main runs it. */
+	act(id: number, index: number): void;
 	/**
-	 * The notification history, opened (`read`: every entry seen) or an
-	 * entry chosen in it (`choose`: its action, if it is still in force).
+	 * Toast `id` left the screen: the person put it away (×, Escape,
+	 * `Cmd+Q D` is main's own), or its time ran out. One way.
 	 */
-	onNoticeHistory(
-		listener: (command: NoticeHistoryCommandWire) => void,
-	): () => void;
-	/**
-	 * Every notice that reached the screen this run, newest first, whenever
-	 * that changes: the notification history main draws from the bell, and
-	 * the bell's count. One way: a fact the page has.
-	 */
-	reportNoticeHistory(entries: readonly NoticeHistoryEntryWire[]): void;
-	/**
-	 * Tell main a notice has left the screen, and by which rule.
-	 *
-	 * Main publishes every app-scoped notice and would otherwise never learn
-	 * that one came down: two of the three rules that retire a notice are
-	 * gestures in the page — the person dismissing it, and the person starting
-	 * another action — and the third is main's own retraction. A log that saw
-	 * only the raises could not tell a notice that stood for a minute from one
-	 * that blinked, which is the whole question a flicker report asks.
-	 *
-	 * It reports and nothing more: nothing in main acts on it, and a page that
-	 * cannot reach main loses a log line rather than a notice.
-	 */
-	reportNoticeRetired(retired: NoticeRetiredWire): Promise<void>;
+	hide(id: number, reason: "person" | "timeout"): void;
+	/** The pointer or the keyboard reached toast `id`: it is read. */
+	seen(id: number): void;
 	/**
 	 * Put a notice's words on the clipboard — Cmd+C on a notice. Main's
 	 * clipboard rather than the page's, which refuses a write from a view
@@ -2720,38 +2737,8 @@ export interface ToastsBridge extends PageBridge {
 		readonly height: number;
 	}): void;
 	/**
-	 * "Try Again", pressed on a notice.
-	 *
-	 * The notices are drawn on a page of their own, and what an app-scoped
-	 * failure's retry means — start the App Shell page's projection over — is
-	 * something only another page can do. So it is routed: this reaches main,
-	 * and main asks the page that owns the projection. Every other way of
-	 * doing it would be a second page reaching into the first.
-	 *
-	 * `identity` is the notice's, and `token` the publication it was drawn
-	 * from (`AppErrorWire.retryToken`): a request that failed into that
-	 * publication (an open) is asked again instead
-	 * (`main/shell/noticeRetries.ts`).
-	 */
-	retryApp(identity: string, token: string | undefined): void;
-	/**
-	 * A condition's own button was pressed (`AppConditionWire.actions`). One
-	 * way: what it does is the source's, and the condition it changes comes
-	 * back as a condition.
-	 */
-	conditionAction(source: string, action: string): void;
-	openSettings(): Promise<void>;
-	/** "Open Microphone Settings" on a refused dictation: System Settings → Privacy & Security → Microphone. */
-	openMicrophoneSettings(): Promise<void>;
-	/**
-	 * The page is listening for notices.
-	 *
-	 * Sent once, after its listeners are in place. What went wrong before any
-	 * page existed is held in main until this: a notice sent a moment earlier
-	 * reaches a page with no listener and is gone. It is this page's to say
-	 * because it is this page that draws them — another page asking for the
-	 * snapshot says nothing about whether this one is ready, and every page
-	 * in the window starts at the same moment.
+	 * The page is listening for notices: sent once its listeners are in
+	 * place, on every (re)load. Main answers with what is on screen.
 	 */
 	reportListening(): void;
 }
@@ -3035,46 +3022,12 @@ export interface SessionPreviewLineWire {
 }
 
 /**
- * The Settings window's failure contract — `settings.html`.
- *
- * Everything Settings *does* is on `window.devhubSettings` (`ipc/settings.ts`).
- * This is the other half every page has: what began here is told to main, and
- * what main tells back is drawn here rather than on the shell window's
- * notices, because a report about the window the person is looking at, drawn
- * on a window they are not, is a report nobody reads. See
- * `main/shell/publishAudience.ts`.
- */
-export interface SettingsPageBridge extends PageBridge {
-	onNativeError(listener: (error: AppError) => void): () => void;
-}
-
-/**
- * The Task Manager window's failure contract — `task-manager.html`.
- *
- * What it *does* is on `window.devhubTaskManager` (`ipc/taskManager.ts`);
- * this is what every page has, with a failure that began there drawn there,
- * as Settings does.
- */
-export interface TaskManagerPageBridge extends PageBridge {
-	onNativeError(listener: (error: AppError) => void): () => void;
-}
-
-/**
- * The Token Manager window's failure contract — `token-manager.html`.
- *
- * What it *does* is on `window.devhubTokenManager` (`ipc/tokenManager.ts`).
- */
-export interface TokenManagerPageBridge extends PageBridge {
-	onNativeError(listener: (error: AppError) => void): () => void;
-}
-
-/**
  * Channel names, for every page there is.
  *
- * Requests are `invoke`/`handle`, except the nine that answer nothing and
- * cannot (`raiseFailure`, `toastsSize`, `retryApp`, `conditionAction`,
- * `showTooltip`, `hideTooltip`, `releaseTooltip`, `tooltipSize`,
- * `tooltipPointer`); the rest
+ * Requests are `invoke`/`handle`, except the ones that answer nothing and
+ * cannot (`raiseFailure`, `toastsSize`, `noticeAct`, `noticeHide`,
+ * `noticeSeen`, `showTooltip`, `hideTooltip`, `releaseTooltip`,
+ * `tooltipSize`, `tooltipPointer`); the rest
  * are pushes. No
  * page reaches all of them — which page may spell which is decided by the
  * preload it was loaded with, and stated by the bridge interfaces above.
@@ -3208,6 +3161,74 @@ export interface SideWire {
 	readonly browser: BrowserChromeWire;
 }
 
+/**
+ * A Workspace's group chat as its グループ tab draws it
+ * (`docs/group-chat.md`): the members, the log, who holds the floor and who
+ * is due, what is held for the person, and the control's budget.
+ */
+export interface GroupWire {
+	readonly workspaceId: string;
+	readonly members: readonly GroupMemberWire[];
+	/** The Workspace's agents not in the group: each joins, or says why not. */
+	readonly others: readonly {
+		readonly agentId: string;
+		readonly name: string;
+		/** Why it cannot join (a terminal, the orchestrator's); absent: it can. */
+		readonly refusal?: string;
+	}[];
+	readonly log: readonly GroupEntry[];
+	/** The turn handed out, by handle. */
+	readonly floor?: {
+		readonly agentId: string;
+		readonly handle: string;
+		/**
+		 * `waiting`: its message waits for it to be at its prompt — `busy`
+		 * at work on its own, `asking` the person something; `answering`:
+		 * its group turn runs.
+		 */
+		readonly state: "waiting" | "busy" | "asking" | "answering";
+		/** Its message is not written yet: the person may skip it. */
+		readonly skippable: boolean;
+	};
+	/** The turns due after it, by handle, in order. */
+	readonly queue: readonly string[];
+	/** 指名 held for the person: `asker → asked`. */
+	readonly held: readonly string[];
+	/** Turns 指名 may still start this round. */
+	readonly left: number;
+	/** The control's value: the budget a round starts with. */
+	readonly budget: number;
+	/** A 発言 came while the tab was not on screen. */
+	readonly unread: boolean;
+}
+
+export interface GroupMemberWire {
+	readonly agentId: string;
+	readonly handle: string;
+	readonly name: string;
+	readonly kind: string;
+	readonly status: string;
+}
+
+/** Something the person did on the グループ tab. */
+export type GroupAction =
+	| { readonly kind: "send"; readonly text: string }
+	| { readonly kind: "join"; readonly agentId: string }
+	| { readonly kind: "leave"; readonly agentId: string }
+	| {
+			readonly kind: "rename";
+			readonly agentId: string;
+			readonly handle: string;
+	  }
+	| { readonly kind: "skip" }
+	| { readonly kind: "continue"; readonly by: number }
+	| { readonly kind: "stop" }
+	| { readonly kind: "budget"; readonly budget: number }
+	/** Show the member's pane (its whole turn). */
+	| { readonly kind: "open-agent"; readonly agentId: string }
+	/** The tab is on screen: what came is read. */
+	| { readonly kind: "read" };
+
 /** An extension's side page's tab, from its manifest. */
 export interface SidePageWire {
 	readonly tab: `page:${string}`;
@@ -3280,6 +3301,10 @@ export type SideAction =
  */
 export interface SideBridge extends PageBridge {
 	getSide(): Promise<SideWire>;
+	/** The Workspace's group chat (the グループ tab). */
+	getGroup(): Promise<GroupWire>;
+	onGroup(listener: (group: GroupWire) => void): () => void;
+	groupAct(action: GroupAction): Promise<void>;
 	onSide(listener: (side: SideWire) => void): () => void;
 	act(action: SideAction): Promise<void>;
 	/** How tall the chrome is over the browser's page, as drawn. */
@@ -3475,8 +3500,17 @@ export type EditorFileReadWire =
 	 * machine): read only once the person says so (`readEditorFile`'s `large`).
 	 */
 	| { readonly kind: "large"; readonly bytes: number }
-	/** Not opened, and why (`binary or not UTF-8, not opened`). */
-	| { readonly kind: "refused"; readonly reason: string };
+	/**
+	 * Not opened, and why (`binary or not UTF-8, not opened`): the file's
+	 * state, which the Editor says as Vim would. `failed` when the read
+	 * itself failed (the machine, the connection): DevHub's failure, which
+	 * the page hands to main's notices instead.
+	 */
+	| {
+			readonly kind: "refused";
+			readonly reason: string;
+			readonly failed?: true;
+	  };
 
 /** `:w`: the text, and the hash the buffer was read at (`null`: the file was not there). */
 export interface EditorFileWriteWire {
@@ -3631,6 +3665,42 @@ export type EditorSearchEventWire =
 			readonly message: string;
 	  };
 
+/**
+ * Something the Editor page tells the person (`docs/editor.md` "The
+ * chrome"): an error or a warning, raised in DevHub's notices as every
+ * other (`main/shell/noticeBoard.ts`). Main keeps it under the page.
+ */
+export interface EditorNoticeWire {
+	/**
+	 * A fact of the page's (a buffer whose file changed on disk), one toast
+	 * while it holds, until `resolveEditorNotice(key)`; absent, an event
+	 * (a search that found nothing).
+	 */
+	readonly key?: string;
+	readonly summary: string;
+	readonly detail?: string;
+	/**
+	 * The buttons' words: pressing one is told back to the page
+	 * (`onEditorNoticeAction`) by the notice's `handle` and the button's
+	 * index, and the page runs it.
+	 */
+	readonly actions?: readonly string[];
+	/** Which notice's buttons these are, to the page: with `actions`. */
+	readonly handle?: string;
+	/**
+	 * It waits on the person (a question, or a fact with its remedies): its
+	 * toast stays until it is answered, resolved or put away, never timing
+	 * out (`Notice.stays`).
+	 */
+	readonly stays?: boolean;
+}
+
+/** A notice's button pressed (`EditorNoticeWire.actions`). */
+export interface EditorNoticeActionWire {
+	readonly handle: string;
+	readonly index: number;
+}
+
 export interface EditorBridge extends PageBridge {
 	/** An extension page's web frames. */
 	readonly frames: WebFramesBridge;
@@ -3645,6 +3715,12 @@ export interface EditorBridge extends PageBridge {
 	/** The system clipboard (`"+`): main's, so a page out of focus can use it. */
 	readClipboard(): Promise<string>;
 	writeClipboard(text: string): Promise<void>;
+	/**
+	 * A right-click's menu in a window (`editor/page/editMenu.ts`), as a
+	 * native menu over the window. Resolves to the id chosen, or
+	 * `undefined`; the page runs it. `at` is in this page's coordinates.
+	 */
+	showContextMenu(request: ContextMenuRequestWire): Promise<string | undefined>;
 	/**
 	 * `:!` and its kin: run each request as `sh -c` on the Workspace's
 	 * machine, in its folder (`main/editorHost/shell.ts`). `id` is the
@@ -3685,6 +3761,14 @@ export interface EditorBridge extends PageBridge {
 	 * breadcrumb; `null` with none attached.
 	 */
 	getEditorContainer(): Promise<string | null>;
+	/** An error or a warning to the person, in DevHub's notices (`EditorNoticeWire`). */
+	reportEditorNotice(notice: EditorNoticeWire): void;
+	/** The fact `key` no longer holds: its notice closes. */
+	resolveEditorNotice(key: string): void;
+	/** A notice's button pressed, to be run by the page. */
+	onEditorNoticeAction(
+		listener: (action: EditorNoticeActionWire) => void,
+	): () => void;
 	/** Write a buffer, checked against the hash it was read at unless `force`. */
 	writeEditorFile(request: EditorFileWriteWire): Promise<EditorFileWrittenWire>;
 	/** Follow exactly these files (the loaded file buffers) for changes on disk. */
@@ -3729,6 +3813,17 @@ export interface EditorBridge extends PageBridge {
 	): void;
 	/** `toggle_markdown_preview`: the Markdown preview's window, opened or closed. */
 	onEditorToggleMarkdownPreview(listener: () => void): void;
+	/**
+	 * `open_in_builtin_browser` / `open_in_system_browser`: the current
+	 * window's file, when it is an HTML file, goes to `openEditorFileInBrowser`.
+	 */
+	onEditorOpenInBrowser(listener: (where: BrowserOpener) => void): void;
+	/**
+	 * The Editor's HTML file `path`, on the Workspace's machine, in this
+	 * Workspace's built-in browser or the system browser. Rejects, with the
+	 * reason, when the machine is not this Mac or the file is not HTML.
+	 */
+	openEditorFileInBrowser(path: string, where: BrowserOpener): Promise<void>;
 	/**
 	 * The Markdown preview's links and pictures: which of `paths`
 	 * (absolute, `~/…`, or relative to `cwd`) name a file on the
@@ -3817,6 +3912,7 @@ export const CHANNELS = {
 	getUsageLimits: "devhub:get-usage-limits",
 	getOrchestratorBoard: "devhub:get-orchestrator-board",
 	answerEscalation: "devhub:answer-escalation",
+	handleBugReport: "devhub:handle-bug-report",
 	setEscalationDrafts: "devhub:set-escalation-drafts",
 	resumeAgent: "devhub:resume-agent",
 	setAgentDirect: "devhub:set-agent-direct",
@@ -3833,6 +3929,7 @@ export const CHANNELS = {
 	focusOrchestratorHalf: "devhub:focus-orchestrator-half",
 	openOrchestratorFile: "devhub:open-orchestrator-file",
 	openLinkedFile: "devhub:open-linked-file",
+	openFileInBrowser: "devhub:open-file-in-browser",
 	devhubSessionAgent: "devhub:devhub-session-agent",
 	resolveEscalationPaths: "devhub:resolve-escalation-paths",
 	readEscalationEmbed: "devhub:read-escalation-embed",
@@ -3855,7 +3952,6 @@ export const CHANNELS = {
 	cancelInjection: "devhub:cancel-injection",
 	agentActions: "devhub:agent-actions",
 	openSettings: "devhub:open-settings",
-	openMicrophoneSettings: "devhub:open-microphone-settings",
 	openLink: "devhub:open-link",
 	writeClipboard: "devhub:write-clipboard",
 	writeClipboardImage: "devhub:write-clipboard-image",
@@ -3890,20 +3986,12 @@ export const CHANNELS = {
 	 * wording in Settings, with nothing on screen to say the row was stale.
 	 */
 	agentActionsChanged: "devhub:agent-actions-changed",
-	nativeError: "devhub:native-error",
-	/** A standing condition going up, or the source taking it down again. */
-	appCondition: "devhub:app-condition",
-	/**
-	 * The person asked DevHub for something.
-	 *
-	 * One of the three things that retire a failure: they have moved on, and a
-	 * report about the last thing is in the way of the next. The page that
-	 * draws notices cannot see a dispatch — it has no model and does not want
-	 * one — so main, which sees every dispatch a page makes, says so.
-	 */
-	actionStarted: "devhub:action-started",
+	/** Main's notice board to the `toasts` page: the toasts on screen, whole. */
+	notices: "devhub:notices",
 	/** A page handing main a failure it has no place to draw. */
 	raiseFailure: "devhub:raise-failure",
+	/** A page could not get its first snapshot: DevHub exits (`ProjectionBridge`). */
+	failedToStart: "devhub:failed-to-start",
 	/** The `toasts` page saying how much room its notices take up. */
 	toastsSize: "devhub:toasts-size",
 	/** Where main laid the Sidebar, so a row can say where it is in the window. */
@@ -3931,6 +4019,12 @@ export const CHANNELS = {
 	sideChanged: "devhub:side:changed",
 	/** Something the person did in a right area's page (`SideAction`). */
 	sideAct: "devhub:side:act",
+	/** A right area's page asks for its Workspace's group chat (`SideBridge.getGroup`). */
+	getGroup: "devhub:side:group:get",
+	/** The group chat a right area's page draws, pushed whenever it moves. */
+	groupChanged: "devhub:side:group:changed",
+	/** Something the person did on the グループ tab (`GroupAction`). */
+	groupAct: "devhub:side:group:act",
 	startSidePages: "devhub:side:start-pages",
 	askSidePage: "devhub:side:ask-page",
 	/** How tall a right area's chrome came out over its browser's page. */
@@ -3950,6 +4044,9 @@ export const CHANNELS = {
 	cancelEditorSearch: "devhub:editor:cancel-search",
 	editorSearchEvent: "devhub:editor:search-event",
 	editorModified: "devhub:editor:modified",
+	editorNotice: "devhub:editor:notice",
+	resolveEditorNotice: "devhub:editor:resolve-notice",
+	editorNoticeAction: "devhub:editor:notice-action",
 	takeEditorOpens: "devhub:editor:take-opens",
 	editorOpen: "devhub:editor:open",
 	editorClosed: "devhub:editor:closed",
@@ -3959,6 +4056,8 @@ export const CHANNELS = {
 	editorShowPage: "devhub:editor:show-page",
 	editorShowExtension: "devhub:editor:show-extension",
 	editorToggleMarkdownPreview: "devhub:editor:toggle-markdown-preview",
+	editorOpenInBrowser: "devhub:editor:open-in-browser",
+	openEditorFileInBrowser: "devhub:editor:open-file-in-browser",
 	resolveEditorPaths: "devhub:editor:resolve-paths",
 	readEditorEmbed: "devhub:editor:read-embed",
 	editorEmbedSignature: "devhub:editor:embed-signature",
@@ -4001,19 +4100,16 @@ export const CHANNELS = {
 	 */
 	getPageZoom: "devhub:get-page-zoom",
 	pageZoomChanged: "devhub:page-zoom-changed",
-	/** "Try Again" on a notice, on its way to the page that owns the boot. */
-	retryApp: "devhub:retry-app",
-	conditionAction: "devhub:condition-action",
-	/** A page telling main that a notice has left the screen, and why. */
-	noticeRetired: "devhub:notice-retired",
+	/** The `toasts` page: a button pressed on toast `id`. */
+	noticeAct: "devhub:notice-act",
+	/** The `toasts` page: toast `id` put away, or its time up. */
+	noticeHide: "devhub:notice-hide",
+	/** The `toasts` page: toast `id` reached by the pointer or the keyboard. */
+	noticeSeen: "devhub:notice-seen",
 	/** The `toasts` page saying its notice listeners are in place. */
 	noticesListening: "devhub:notices-listening",
 	/** `general.notice_seconds`, to the `toasts` page. */
 	noticeSettings: "devhub:notice-settings",
-	/** The `toasts` page's notification history, to main. */
-	reportNoticeHistory: "devhub:report-notice-history",
-	/** Main to the `toasts` page: its history opened, or an entry chosen. */
-	noticeHistory: "devhub:notice-history",
 	workspacePicker: "devhub:workspace-picker",
 	/** A menu command the page has to carry out itself, e.g. open the picker. */
 	menuCommand: "devhub:menu-command",
@@ -4111,39 +4207,6 @@ export interface RecentlyClosedRowWire {
 	/** What came with it, and how long ago: `2 Agents · closed 5 min ago`. */
 	readonly detail: string;
 }
-
-/**
- * One entry of the notification history as the `toasts` page keeps it: a
- * notice that reached the screen this run (`model/noticeCenter.ts`), newest
- * first. The page reports the whole list whenever it changes
- * (`reportNoticeHistory`); main draws it from the bell
- * (`model/notificationHistory.ts`).
- */
-export interface NoticeHistoryEntryWire {
-	/** The entry's key in the page, which choosing it is answered with. */
-	readonly key: number;
-	/** When it reached the screen, in ms since the epoch. */
-	readonly at: number;
-	/** What the toast said, its first line. */
-	readonly summary: string;
-	/** Its second line, when it had one. */
-	readonly detail?: string;
-	/** A failure (`alert`) or a standing condition (`status`). */
-	readonly live: "alert" | "status";
-	/**
-	 * What choosing it does, as the toast's own button said it ("再試行",
-	 * "設定を開く", a condition's own): only while what it reports is still
-	 * in force. Absent, choosing it only closes the history.
-	 */
-	readonly target?: string;
-	/** Hidden by its clock before the person saw it, and not opened since. */
-	readonly unread: boolean;
-}
-
-/** Main to the `toasts` page about its history: seen, or one chosen. */
-export type NoticeHistoryCommandWire =
-	| { readonly kind: "read" }
-	| { readonly kind: "choose"; readonly key: number };
 
 /** One row of the notification history, as the popover draws it. */
 export interface NotificationHistoryRowWire {
@@ -4357,21 +4420,4 @@ export type MenuCommand =
 	 * "put the keyboard in the Agent's pane" is a focus call in main like every
 	 * other one, and there is nothing left for a page to be asked.
 	 */
-	| "focus_sidebar"
-	/**
-	 * Put away whichever failure this page is showing.
-	 *
-	 * The page owns the alert's lifetime (`shell/alertLifetime.ts`), so main can
-	 * only ask; a page with nothing on screen answers with nothing, which is
-	 * what makes one chord right in every window.
-	 */
-	| "dismiss_alert"
-	/**
-	 * Start the projection over — "Try Again" on an app-scoped notice.
-	 *
-	 * The notices are drawn on a page of their own and the projection is this
-	 * page's, so the two ends of one button are in two pages and main is what
-	 * joins them. It is a message for the same reason the two focus commands
-	 * are: what it acts on is here.
-	 */
-	| "retry_app";
+	| "focus_sidebar";

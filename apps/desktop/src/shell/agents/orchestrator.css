@@ -30,10 +30,13 @@
      by default: ideally the person never talks to the orchestrator), at
      least 380px, and all but 320px for the conversation's composer. */
   position: relative;
-  width: clamp(
-    380px,
-    calc(var(--board-share, 0.72) * 100%),
-    calc(100% - 320px)
+  /* Rounded to the whole pixel as main rounds it (`Math.round`): the Terminal
+     and Editor tabs' pages are laid to main's number, flush against this
+     edge, and a board half a pixel wider showed half a pixel of itself
+     between the page and the line (project-items#190). */
+  width: round(
+    clamp(380px, calc(var(--board-share, 0.72) * 100%), calc(100% - 320px)),
+    1px
   );
   min-width: 0;
   height: 100%;
@@ -49,14 +52,18 @@
 
 /* The seam to the conversation: the split divider's look (a hairline that
    turns the accent under the pointer, dragged or focused), on the board's
-   own trailing edge, where the conversation's native view does not reach. */
+   own last pixel, the board's trailing hairline. It is the line alone, as
+   every seam is (`SEAM_LINE`, project-items#190): the conversation's view and
+   the Terminal and Editor tabs' pages are flush against it, and what the
+   hand takes is main's grab layer over it, three pixels either side, which
+   gives this page what it is given (`main/shell/seamGrab.ts`). */
 .orchestrator-board-divider {
   position: absolute;
   z-index: var(--z-chrome);
   top: 0;
   right: 0;
   bottom: 0;
-  width: 6px;
+  width: 1px;
   cursor: col-resize;
 }
 
@@ -1215,12 +1222,13 @@
   overflow-wrap: anywhere;
 }
 
-/* An open question: its body, and its own composer under it. */
-.orchestrator-question {
+/* A raised thing on the task's page, either kind: its body, then its
+   special actions or its own composer under it. */
+.orchestrator-entry.orchestrator-report {
   padding-bottom: var(--space-2);
 }
 
-.orchestrator-question .orchestrator-composer {
+.orchestrator-report .orchestrator-composer {
   margin-top: var(--space-2);
 }
 
@@ -1635,6 +1643,27 @@
   /* Blur only, no spread: a soft light with no edge of its own, never a
      second line around the node. */
   --node-glow: 0 0 14px color-mix(in srgb, var(--node-call) 30%, transparent);
+}
+
+/* An open bug report on the task (`TaskWire.bugReports`): DevHub is wrong
+   about it, so the node glows red, under any of the edges — the danger's
+   colour, never the accent's answer. */
+.orchestrator-node[data-bug] {
+  --node-glow: 0 0 14px color-mix(in srgb, var(--danger) 55%, transparent);
+  --node-edge: var(--danger);
+  --node-edge-width: 1.5px;
+}
+
+/* What is raised on a task, in one format (`ReportCard`): an escalation or
+   a bug report, laid out alike — no edge or row of its own
+   (project-items#191). A bug report is marked by its label and number;
+   its special actions are its composer's quick replies, as an
+   escalation's options are. */
+.orchestrator-report-kind {
+  margin-right: 6px;
+  color: var(--danger);
+  font-size: 11px;
+  font-weight: 600;
 }
 
 /* The node whose popover is open: the bold edge (an inset shadow, so the

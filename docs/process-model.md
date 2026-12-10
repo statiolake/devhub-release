@@ -93,7 +93,7 @@ serves no page (a `send` is not delivered, an `invoke` never answered, a
 channel whose service was let go of meets the same door rather than
 Electron's "No handler registered"); the controller draws nothing (`send`,
 `sendToDisplay`, the window's title, the theme), carries out none of the model's moves (`drain`), and says a
-failure on the log instead of raising a notice (`publishError`). Work that
+failure on the log instead of raising a notice (`report`). Work that
 was in flight fails then _because_ its runtime was let go of, and that is
 said for what it is: only once the `stopped` steps let go of the runtimes
 (`runtimesLetGo()`), or for the sweep its own cancellation, is a terminal
@@ -116,9 +116,19 @@ then reported to a window that no longer existed. `shellWindow()` threw in an
 IPC handler or a failure's publication, the failure root's own publication
 threw again, and Electron showed "A JavaScript error occurred in the main
 process" — and, on Linux, held the exit until the dialog was closed.
-`diagnostics/mainErrors.ts` writes every uncaught exception to the log (and,
-in a test, to `DEVHUB_TEST_MAIN_ERRORS`) without taking Electron's handling
-over, and `test/app/quit-fuzz.mjs` (the `quit` stage) quits the app while it
+`diagnostics/mainErrors.ts` takes every uncaught exception: it is written to
+the log (and, in a test, to `DEVHUB_TEST_MAIN_ERRORS`), shown in a native
+error box, and DevHub exits with status 1, as it does when the launch itself
+fails, when a page cannot get its first snapshot, or when `state.json` is
+one DevHub will not start on (newer than the build, not a private file, or
+one that parses and names something the domain refuses). That refusal is
+shown under its own title with the file and the reason, and comes before
+the run's first write, so the file and its `.bak` are left as they were: a
+start on an empty model beside it would have written that model over both
+within two saves. A file that does not parse is moved aside to the first
+free `state.json.corrupt.<n>` (never over an earlier one) and the run goes
+on from the `.bak` or empty, said on the toast; one that cannot be moved
+aside refuses the start the same way. And `test/app/quit-fuzz.mjs` (the `quit` stage) quits the app while it
 starts Agents, runs the Orchestrator, polls a fake GitHub, bursts a terminal
 or answers `devhub` commands, by every way of quitting.
 

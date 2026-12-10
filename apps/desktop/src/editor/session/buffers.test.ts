@@ -182,20 +182,20 @@ describe("session buffers: :b, :bn, :bp, CTRL-^", () => {
     expect(find("#")).toBe(2);
     expect(find("util")).toBe(2);
     // "main" is in two names: the start does not decide, nor the end; the whole name does not match
-    expect(find("main")).toBe("E93: main に複数の該当がありました");
+    expect(find("main")).toBe("E93: main に当たるバッファが複数あります");
     expect(find("main.ts")).toBe(1);
     expect(find("test")).toBe(5);
     expect(find("src/*test*")).toBe(5);
     expect(find("/work/src/util")).toBe(2);
     // an unlisted buffer only when no listed one matches
     expect(find("README")).toBe(3);
-    expect(find("readme")).toBe("E94: readme に該当するバッファはありません");
+    expect(find("readme")).toBe("E94: readme に当たるバッファはありません");
     expect(find("readme", true)).toBe(3);
     // a buffer without a file has no name to match
-    expect(find("No Name")).toBe("E94: No Name に該当するバッファはありません");
+    expect(find("No Name")).toBe("E94: No Name に当たるバッファはありません");
     const lone = start();
     expect(findBuffer(lone, "#")).toEqual({
-      error: "E23: 副ファイルはありません",
+      error: "E23: 直前のファイルがありません",
     });
   });
 
@@ -228,10 +228,10 @@ describe("session buffers: :b, :bn, :bp, CTRL-^", () => {
       ),
     };
     expect(stepBuffer(none, 1)).toEqual({
-      error: "E85: リスト表示されるバッファがありません",
+      error: "E85: バッファがありません",
     });
     expect(edgeBuffer(none, true)).toEqual({
-      error: "E85: リスト表示されるバッファがありません",
+      error: "E85: バッファがありません",
     });
   });
 
@@ -254,7 +254,9 @@ describe("session buffers: :b, :bn, :bp, CTRL-^", () => {
     // the other window kept its own
     const other = [...s.windows.values()].find((w) => w.id !== top);
     expect(other).toMatchObject({ buffer: 2, alternate: 1 });
-    expect(editAlternate(start()).error).toBe("E23: 副ファイルはありません");
+    expect(editAlternate(start()).error).toBe(
+      "E23: 直前のファイルがありません",
+    );
   });
 
   it(":b of an unlisted buffer lists it again; a window comes back to its cursors in a buffer", () => {
@@ -286,7 +288,7 @@ describe("session buffers: :bd :bw", () => {
     s = must(openPath(s, { path: "b" }));
     s = setModified(s, 1, true);
     expect(deleteBuffers(s, { buffers: [1] }).error).toBe(
-      "E89: バッファ 1 の変更は保存されていません (! で変更を破棄)",
+      "E89: バッファ 1 に保存していない変更があります (! を付けると変更を破棄します)",
     );
     const done = deleteBuffers(s, { buffers: [1], force: true });
     expect(done.effects).toEqual([
@@ -299,7 +301,7 @@ describe("session buffers: :bd :bw", () => {
       modified: false,
     });
     expect(deleteBuffers(s, { buffers: [1] }).error).toBe(
-      "E516: 削除されたバッファはありません",
+      "E516: 削除するバッファがありません",
     );
   });
 

@@ -7,8 +7,25 @@
  */
 
 import type { Question as Asked } from "../core/context";
+import type { CSSProperties } from "react";
 import type { Rect } from "../session/layout";
-import { notificationStyle } from "./MessageOverlay";
+
+/** A question's width at most, and its margin from the windows' edges. */
+const QUESTION_WIDTH = 450;
+const QUESTION_MARGIN = 10;
+
+/** Where a question sits: the bottom right of `area`, its bottom edge `QUESTION_MARGIN` above the area's. */
+function questionStyle(area: Rect): CSSProperties {
+  const width = Math.max(
+    0,
+    Math.min(QUESTION_WIDTH, area.width - 2 * QUESTION_MARGIN),
+  );
+  return {
+    left: area.x + area.width - QUESTION_MARGIN - width,
+    top: area.y + area.height - QUESTION_MARGIN,
+    width,
+  };
+}
 
 /** How a key is written on its chip (`<C-e>` as `Ctrl+E`, `<Esc>` as `Esc`). */
 export function keyLabel(key: string): string {
@@ -46,7 +63,7 @@ export function Question({
       className="devhub-editor-notification devhub-editor-question"
       role="status"
       aria-live="polite"
-      style={notificationStyle(area)}
+      style={questionStyle(area)}
     >
       <span className="devhub-editor-notification-icon">
         <QuestionGlyph />

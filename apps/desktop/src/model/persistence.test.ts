@@ -126,6 +126,9 @@ describe("an Agent whose launch snapshot gives a key as plain text", () => {
     }
   }
 
+  /** The run's acceptance of the file, where only the keys are under test. */
+  const accept = () => undefined;
+
   /** A store of the state file that counts its saves. */
   function counted(store: JsonStateStore) {
     const counter = {
@@ -189,7 +192,7 @@ describe("an Agent whose launch snapshot gives a key as plain text", () => {
     const store = await keyedFiles();
     const keys = new FakeKeys();
     const { state } = await store.loadState();
-    const report = await startState(store, state, keys);
+    const { report } = await startState(store, state, keys, accept);
     const name = `agent-${AG_B}.openai_api_key`;
     expect(report).toEqual({
       moved: [
@@ -222,7 +225,7 @@ describe("an Agent whose launch snapshot gives a key as plain text", () => {
   it("leaves neither the file nor its backup holding the key, and says it without the key", async () => {
     const store = await keyedFiles();
     const { state } = await store.loadState();
-    const report = await startState(store, state, new FakeKeys());
+    const { report } = await startState(store, state, new FakeKeys(), accept);
     expect(await filesHoldingTheKey()).toEqual([]);
     const notice = movedKeysNotice(report.moved, "Keychain")!;
     expect(notice).toContain("env OPENAI_API_KEY");
@@ -235,12 +238,12 @@ describe("an Agent whose launch snapshot gives a key as plain text", () => {
   it("is a no-op the second time: no write to the store, one save", async () => {
     const store = await keyedFiles();
     const first = await store.loadState();
-    await startState(store, first.state, new FakeKeys());
+    await startState(store, first.state, new FakeKeys(), accept);
     const keys = new FakeKeys();
     const saving = counted(store);
     const { state } = await store.loadState();
     const before = JSON.stringify(state.workspaces);
-    expect(await startState(saving, state, keys)).toEqual({
+    expect((await startState(saving, state, keys, accept)).report).toEqual({
       moved: [],
       held: [],
     });
@@ -254,7 +257,7 @@ describe("an Agent whose launch snapshot gives a key as plain text", () => {
     const keys = new FakeKeys();
     keys.refuse = "the Keychain refused to keep it";
     const { state } = await store.loadState();
-    const report = await startState(store, state, keys);
+    const { report } = await startState(store, state, keys, accept);
     expect(report.moved).toEqual([]);
     expect(report.held).toEqual([
       {
@@ -318,7 +321,12 @@ describe("an Agent whose launch snapshot gives a key as plain text", () => {
 
     // A later start whose store takes it moves it and brings it back.
     const later = await store.loadState();
-    const moved = await startState(store, later.state, new FakeKeys());
+    const { report: moved } = await startState(
+      store,
+      later.state,
+      new FakeKeys(),
+      accept,
+    );
     expect(moved.moved.map((agent) => agent.agentId)).toEqual([AG_B]);
     expect(await filesHoldingTheKey()).toEqual([]);
   });
@@ -331,7 +339,7 @@ describe("an Agent whose launch snapshot gives a key as plain text", () => {
     );
     const keys = new FakeKeys();
     const { state } = await store.loadState();
-    const report = await startState(store, state, keys);
+    const { report } = await startState(store, state, keys, accept);
     const name = `agent-${AG_B}.cursor_api_key`;
     expect(report.moved[0]!.names).toEqual([name]);
     expect(report.moved[0]!.unread).toEqual([]);
@@ -360,7 +368,7 @@ describe("an Agent whose launch snapshot gives a key as plain text", () => {
       const store = await keyedFiles(env, [...args], kind);
       const keys = new FakeKeys();
       const { state } = await store.loadState();
-      const report = await startState(store, state, keys);
+      const { report } = await startState(store, state, keys, accept);
       const name = `agent-${AG_B}.arg-${flag}`;
       expect(report.moved[0]!.unread).toEqual([name]);
       expect([...keys.values]).toEqual([[name, KEY]]);
@@ -419,7 +427,14 @@ describe("an Agent whose launch snapshot gives a key as plain text", () => {
     const before = JSON.stringify(state.workspaces);
     const keys = new FakeKeys();
     expect(
-      await startState({ saveState: async () => undefined }, state, keys),
+      (
+        await startState(
+          { saveState: async () => undefined },
+          state,
+          keys,
+          accept,
+        )
+      ).report,
     ).toEqual({ moved: [], held: [] });
     expect(keys.sets).toBe(0);
     expect(JSON.stringify(state.workspaces)).toBe(before);
@@ -430,7 +445,7 @@ describe("an Agent whose launch snapshot gives a key as plain text", () => {
     const keys = new FakeKeys();
     keys.refuse = "no";
     const { state } = await store.loadState();
-    await startState(store, state, keys);
+    await startState(store, state, keys, accept);
     // The person closes the Workspace: the next save has neither.
     const without = applySnapshot(
       state,
@@ -714,6 +729,66 @@ describe("projection", () => {
           ),
         })),
       }),
+    ).toThrow();
+  });
+
+  it("round-trips a bare profile's launch, absent as not bare", () => {
+    const quick = AgentProfile.create(
+      agentProfileId("quick"),
+      "Quick",
+      "claude",
+      "claude",
+      [],
+      new Map(),
+      "gui",
+      undefined,
+      new Map(),
+      true,
+    );
+    const model = populatedModel();
+    model.addAgent(WS_A, AG_B, quick, "gui");
+    const state = stateFromSnapshot(model.snapshot());
+    const record = state.workspaces[0].agents.find(
+      (one) => one.agent_id === AG_B,
+    )!;
+    expect(record.profile_bare).toBe(true);
+    expect(
+      "profile_bare" in
+        state.workspaces[0].agents.find((one) => one.agent_id === AG_A)!,
+    ).toBe(false);
+    const restored = hydrateModel(state, [codex, quick], today());
+    expect(restored.agent(AG_B)?.profile.bare).toBe(true);
+    expect(restored.agent(AG_A)?.profile.bare).toBe(false);
+  });
+
+  it("refuses a bare profile that is not a GUI Claude or Codex one", () => {
+    expect(() =>
+      AgentProfile.create(
+        agentProfileId("o"),
+        "O",
+        "opencode",
+        "opencode",
+        [],
+        new Map(),
+        "gui",
+        undefined,
+        new Map(),
+        true,
+      ),
+    ).toThrow();
+    expect(() =>
+      AgentProfile.create(
+        agentProfileId("t"),
+        "T",
+        "claude",
+        "claude",
+        [],
+        new Map(),
+        "tui",
+        undefined,
+        new Map(),
+        true,
+      ),
     ).toThrow();
   });
 
@@ -1173,8 +1248,32 @@ describe("store", () => {
     const load = await store.loadState();
     expect(load.metadata.origin).toBe("backup");
     expect(load.metadata.recoveryReason).toBe("corrupt_primary");
-    expect(load.metadata.primaryQuarantined).toBe(true);
+    expect(await readFile(`${path}.corrupt.0`, "utf8")).toBe("{ not json");
     expect(load.state).toEqual(good);
+  });
+
+  it("never sets a file aside over one an earlier start set aside", async () => {
+    const store = new JsonStateStore(path);
+    await writeFile(path, "{ first", { mode: 0o600 });
+    await store.loadState();
+    await writeFile(path, "{ second", { mode: 0o600 });
+    await store.loadState();
+    expect(await readFile(`${path}.corrupt.0`, "utf8")).toBe("{ first");
+    expect(await readFile(`${path}.corrupt.1`, "utf8")).toBe("{ second");
+  });
+
+  it("refuses the load, and leaves the file, when it cannot be set aside", async (context) => {
+    skipUnlessHeld(context);
+    await writeFile(path, "{ not json", { mode: 0o600 });
+    await chmod(directory, 0o500);
+    try {
+      await expect(new JsonStateStore(path).loadState()).rejects.toThrow(
+        StateError,
+      );
+    } finally {
+      await chmod(directory, 0o700);
+    }
+    expect(await readFile(path, "utf8")).toBe("{ not json");
   });
 
   it("names the file and the reason when a save cannot be written", async (context) => {
@@ -1553,7 +1652,9 @@ describe("store", () => {
     delete document.workspaces[0]!.agents[0]!["presentation"];
     await writeFile(path, JSON.stringify(document), { mode: 0o600 });
     const load = await new JsonStateStore(path).loadState();
-    expect(load.metadata.primaryQuarantined).toBe(true);
+    expect(await readFile(`${path}.corrupt.0`, "utf8")).toBe(
+      JSON.stringify(document),
+    );
     expect(load.metadata.corruptionDetail).toContain(
       "workspaces[0].agents[0].presentation",
     );
@@ -1784,6 +1885,38 @@ describe("decoding the state file", () => {
  * person's session and blames the file for a bug in the code.
  */
 describe("projecting a state file that will not project", () => {
+  // A file that parses and that the domain refuses used to start an empty
+  // model beside it: the first save wrote that model over it, after copying
+  // it to `.bak`, and the second wrote it over the `.bak`.
+  it("is refused before anything is written: the file stays byte for byte, with no backup", async () => {
+    const directory = makeScratchDir("state-refused");
+    try {
+      const path = join(directory, "state.json");
+      const state = stateFromSnapshot(populatedModel().snapshot());
+      state.workspaces[0].selected_path = "/dev/../..";
+      const text = `${JSON.stringify(state, undefined, 2)}\n`;
+      await writeFile(path, text, { mode: 0o600 });
+      const store = new JsonStateStore(path);
+      const load = await store.loadState();
+      // It parses, so it is not set aside: it is the file DevHub refuses.
+      expect(load.metadata.origin).toBe("primary");
+      const refusal: unknown = await startState(
+        store,
+        load.state,
+        undefined,
+        (moved) => hydrateModel(moved, [], today()),
+      ).catch((error: unknown) => error);
+      expect(refusal).toBeInstanceOf(StateError);
+      expect((refusal as StateError).describe(path)).toContain(
+        state.workspaces[0].workspace_id,
+      );
+      expect(await readFile(path, "utf8")).toBe(text);
+      expect(await readdir(directory)).toEqual(["state.json"]);
+    } finally {
+      removeScratchDir(directory);
+    }
+  });
+
   it("names the record and the reason when the document is at fault", () => {
     const state = stateFromSnapshot(populatedModel().snapshot());
     // Valid as a document — absolute, no NUL — and not a path the domain will
@@ -2531,7 +2664,9 @@ describe("what validation checks and hydration may then assume", () => {
 
     const load = await store.loadState();
     expect(load.metadata.recoveryReason).toBe("corrupt_primary");
-    expect(load.metadata.primaryQuarantined).toBe(true);
+    expect(await readFile(`${path}.corrupt.0`, "utf8")).toBe(
+      JSON.stringify(document),
+    );
     expect(load.metadata.corruptionDetail).toContain(
       "workspaces[0].agents[0].control_state",
     );

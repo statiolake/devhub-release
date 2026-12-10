@@ -240,7 +240,7 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 			const runtime = await this.resolve();
 			const kind = await runtime.stat(path);
 			if (kind === "directory")
-				return { kind: "failed", reason: "is a directory" };
+				return { kind: "failed", reason: "フォルダです" };
 			const now =
 				kind === "absent"
 					? null
@@ -248,7 +248,7 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 			if (!request.force && now?.startsWith("failed:"))
 				return {
 					kind: "failed",
-					reason: now.slice("failed:".length) || "could not be read",
+					reason: now.slice("failed:".length) || "読み込めませんでした",
 				};
 			if (!request.force && now !== request.hash) return { kind: "changed" };
 			const full = (request.bom ? BOM : "") + request.text;
@@ -265,8 +265,8 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 				return {
 					kind: "failed",
 					reason:
-						said.replace(/^(?:\/bin\/)?sh: (?:\d+: )?/u, "") ||
-						"could not be written",
+						plainReason(said.replace(/^(?:\/bin\/)?sh: (?:\d+: )?/u, "")) ||
+						"書き込めませんでした",
 				};
 			}
 			const hash = createHash("sha256").update(bytes).digest("hex");
@@ -278,7 +278,7 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 				created: now === null,
 			};
 		} catch (error: unknown) {
-			return { kind: "failed", reason: failureText(error) };
+			return { kind: "failed", reason: plainReason(failureText(error)) };
 		} finally {
 			this.writing.delete(path);
 		}
@@ -335,13 +335,13 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 			if ((await runtime.stat(path)) !== "absent")
 				return {
 					kind: "failed",
-					reason: `${posix.basename(path)} already exists`,
+					reason: `${posix.basename(path)} はすでにあります`,
 				};
 			await runtime.makeDirectory(directory ? path : posix.dirname(path));
 			if (directory) return { kind: "done" };
 			return await this.shell(['set -C; : > "$1"', path]);
 		} catch (error: unknown) {
-			return { kind: "failed", reason: failureText(error) };
+			return { kind: "failed", reason: plainReason(failureText(error)) };
 		}
 	}
 
@@ -354,18 +354,21 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 		try {
 			const runtime = await this.resolve();
 			if ((await runtime.stat(from)) === "absent")
-				return { kind: "failed", reason: `${posix.basename(from)} is gone` };
+				return {
+					kind: "failed",
+					reason: `${posix.basename(from)} はもうありません`,
+				};
 			if ((await runtime.stat(to)) !== "absent")
 				return {
 					kind: "failed",
-					reason: `${posix.basename(to)} already exists`,
+					reason: `${posix.basename(to)} はすでにあります`,
 				};
 			await runtime.makeDirectory(posix.dirname(to));
 			const done = await this.shell(['mv -- "$1" "$2"', from, to]);
 			if (done.kind === "done") this.forget(from);
 			return done;
 		} catch (error: unknown) {
-			return { kind: "failed", reason: failureText(error) };
+			return { kind: "failed", reason: plainReason(failureText(error)) };
 		}
 	}
 
@@ -378,7 +381,7 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 			await (await this.resolve()).removeTree(path);
 			return { kind: "done" };
 		} catch (error: unknown) {
-			return { kind: "failed", reason: failureText(error) };
+			return { kind: "failed", reason: plainReason(failureText(error)) };
 		}
 	}
 
@@ -421,7 +424,7 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 				})),
 			};
 		} catch (error: unknown) {
-			return { kind: "failed", reason: failureText(error) };
+			return { kind: "failed", reason: plainReason(failureText(error)) };
 		}
 	}
 
@@ -443,7 +446,8 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 		return {
 			kind: "failed",
 			reason:
-				said.replace(/^(?:\/bin\/)?(?:sh|mv): (?:\d+: )?/u, "") || "failed",
+				plainReason(said.replace(/^(?:\/bin\/)?(?:sh|mv): (?:\d+: )?/u, "")) ||
+				"失敗しました",
 		};
 	}
 
@@ -579,7 +583,7 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 				limits: PROBE_LIMITS,
 			});
 		} catch (error: unknown) {
-			return `failed:${failureText(error)}`;
+			return `failed:${plainReason(failureText(error))}`;
 		}
 		const said = result.stdout.toString("utf8").trim().split(/\s+/u)[0] ?? "";
 		if (result.code !== 0)
@@ -625,7 +629,7 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 			const kind = await runtime.stat(path);
 			if (kind === "absent") return { kind: "absent" };
 			if (kind === "directory")
-				return { kind: "refused", reason: "is a directory" };
+				return { kind: "refused", reason: "フォルダです" };
 			for (let tries = 1; ; tries++) {
 				const size = await this.sizeOf(runtime, path);
 				if (size > MAX_FILE_BYTES) return tooLarge();
@@ -639,14 +643,14 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 				if (raw.includes("\0") || raw.includes("�"))
 					return {
 						kind: "refused",
-						reason: "binary or not UTF-8, not opened",
+						reason: "バイナリか UTF-8 ではないため開きません",
 					};
 				if (Buffer.byteLength(raw, "utf8") !== size) {
 					// It changed while it was read: again, with its size now.
 					if (tries < READ_TRIES) continue;
 					return {
 						kind: "refused",
-						reason: "changed while it was read, not opened",
+						reason: "読み込み中に変更されたため開きません",
 					};
 				}
 				const bom = raw.startsWith(BOM);
@@ -658,7 +662,11 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 				};
 			}
 		} catch (error: unknown) {
-			return { kind: "refused", reason: failureText(error) };
+			return {
+				kind: "refused",
+				reason: plainReason(failureText(error)),
+				failed: true,
+			};
 		}
 	}
 
@@ -738,10 +746,33 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 	}
 }
 
+/**
+ * A failure's words as the Editor says them (`docs/editor.md` "Feedback"):
+ * plain Japanese for what a file system answers most (a shell's
+ * `Permission denied`, Node's `EACCES: …`), the cause's own words
+ * otherwise.
+ */
+export function plainReason(said: string): string {
+	const known: readonly [RegExp, string][] = [
+		[
+			/EACCES|EPERM|Permission denied|Operation not permitted/u,
+			"権限がありません",
+		],
+		[/ENOSPC|No space left on device/u, "ディスクに空きがありません"],
+		[/EROFS|Read-only file system/u, "読み取り専用のファイルシステムです"],
+		[/EISDIR|Is a directory/u, "フォルダです"],
+		[/ENOTDIR|Not a directory/u, "途中のパスがフォルダではありません"],
+		[/ENOENT|No such file or directory/u, "ファイルかフォルダがありません"],
+		[/EEXIST|File exists/u, "すでにあります"],
+	];
+	for (const [pattern, words] of known) if (pattern.test(said)) return words;
+	return said;
+}
+
 function tooLarge(): FileRead {
 	return {
 		kind: "refused",
-		reason: `larger than ${String(MAX_FILE_BYTES / 1024 / 1024)} MiB, not opened`,
+		reason: `${String(MAX_FILE_BYTES / 1024 / 1024)} MiB を超えるため開きません`,
 	};
 }
 

@@ -10,7 +10,7 @@ import { defineOption } from "../registry";
 const positive = (n: number) =>
   Number.isInteger(n) && n > 0
     ? undefined
-    : "E487: 引数は正の値でなければなりません";
+    : "E487: 引数には正の数を指定してください";
 
 export const tabstop = defineOption<number>({
   name: "tabstop",

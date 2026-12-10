@@ -46,7 +46,9 @@
 #               the packaged layout (package-nightly.py --layout-only) on an
 #               Xvfb display, which also loads its node-pty and its wasm.  test-app
 #               Then, but against a bundle, a Workspace terminal's scroll
-#               frame by frame on the source build (test/app/).
+#               frame by frame on the source build, and where the keys go
+#               after `devhub FILE` from a focused terminal, typed as X input
+#               (Linux only: xdotool) (test/app/).
 #   quit        quitting the source build while it is busy: five seeds of
 #               test/app/quit-fuzz.mjs (every scenario once, every way of
 #               quitting once), one app at a time on an Xvfb display. Not in
@@ -845,11 +847,19 @@ stage_app() {
 		: >"$build"
 	fi
 	if [ "$OS" = Linux ]; then
-		# Two apps side by side, each on a display of its own: a Workspace
-		# terminal's scroll, frame by frame, on the source build, and the smoke
-		# test of the packaged app's own tree, run by npm's Electron.
-		local scroll="$LOG_DIR/app-scroll.log" started=$SECONDS
-		(cd apps/desktop && ../../scripts/with-xvfb.sh node test/app/terminal-scroll.mjs) >"$scroll" 2>&1 &
+		# Two apps side by side, each on a display of its own: on the source
+		# build a Workspace terminal's scroll, frame by frame, and then where
+		# the keys go after `devhub FILE` (real X input), and the smoke test
+		# of the packaged app's own tree, run by npm's Electron.
+		local scroll="$LOG_DIR/app-scroll.log" focus="$LOG_DIR/app-open-focus.log" started=$SECONDS
+		(
+			cd apps/desktop || exit 1
+			../../scripts/with-xvfb.sh node test/app/terminal-scroll.mjs >"$scroll" 2>&1
+			scrolled=$?
+			../../scripts/with-xvfb.sh node test/app/cli-open-focus.mjs >"$focus" 2>&1
+			focused=$?
+			[ "$scrolled" = 0 ] && [ "$focused" = 0 ]
+		) &
 		local scrolling=$! smoked=0 scrolled=0
 		if scripts/package-nightly.py --layout-only "$layout" >>"$build" 2>&1; then
 			local args=()
@@ -862,8 +872,8 @@ stage_app() {
 			smoked=1
 		fi
 		wait "$scrolling" || scrolled=1
-		cat "$scroll"
-		echo "(terminal scroll: exit $scrolled)"
+		cat "$scroll" "$focus"
+		echo "(terminal scroll and the open's keys: exit $scrolled)"
 		[ "$smoked" = 0 ] && [ "$scrolled" = 0 ]
 	else
 		scripts/smoke_packaged_app.py --source || return 1

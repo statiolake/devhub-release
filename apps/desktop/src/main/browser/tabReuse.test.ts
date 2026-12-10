@@ -82,6 +82,21 @@ describe("the same page", () => {
 		expect(samePageKey("")).toBeUndefined();
 		expect(samePageKey("mailto:a@example.com")).toBeUndefined();
 	});
+
+	it("is a page for a local file DevHub opened, so opening it again brings its tab forward", () => {
+		const report = "file:///w/report.html";
+		expect(samePageKey(report)).toBe(report);
+		expect(samePageKey(`${report}#summary`)).toBe(report);
+		expect(samePageKey("file:///w/other.html")).not.toBe(report);
+		expect(
+			linkTabAction(
+				[{ id: 4, url: report, container: FULL_SESSION }],
+				undefined,
+				report,
+				FULL_SESSION,
+			),
+		).toEqual({ kind: "activate", id: 4 });
+	});
 });
 
 describe("which tab answers a link", () => {
