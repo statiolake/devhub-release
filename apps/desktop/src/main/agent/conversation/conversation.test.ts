@@ -21,6 +21,7 @@ import {
 	requestId,
 	type ConversationEvent,
 	type Transcript,
+	resumeAfterStopMessage,
 } from "../../../model/conversation.js";
 import { errorWire } from "../../../model/wire.js";
 import { CONFIG_SCHEMA_VERSION, ConfigStore } from "../../../model/config.js";
@@ -2283,7 +2284,7 @@ describe("rewinding", () => {
 });
 
 describe("restarting a conversation its CLI stopped", () => {
-	it("starts the CLI again on the same session once it was signed out, and takes input again", async () => {
+	it("starts the CLI again on the same session once it was signed out, goes on with the refused turn, and takes input again", async () => {
 		const { host, conversation } = await turns(["first"]);
 		host.print(
 			JSON.stringify({
@@ -2311,6 +2312,18 @@ describe("restarting a conversation its CLI stopped", () => {
 		expect(host.restarts).toEqual([
 			{ args: ["--resume", "s-1"], mark: [RESTART_MARK] },
 		]);
+		// Nothing is lost: the new CLI is told to go on from where the
+		// provider refused it, as DevHub's words for the person.
+		expect(
+			conversation
+				.reading()
+				.transcript.entries.flatMap((each) =>
+					each.kind === "user" ? [[each.text, each.origin]] : [],
+				),
+		).toEqual([
+			["first", "person"],
+			[resumeAfterStopMessage("sign_in"), "after-stop"],
+		]);
 		expect(conversation.reading().transcript.state).toEqual({
 			phase: "ready",
 			turn: "none",
@@ -2323,7 +2336,126 @@ describe("restarting a conversation its CLI stopped", () => {
 				.transcript.entries.flatMap((each) =>
 					each.kind === "user" ? [each.text] : [],
 				),
-		).toEqual(["first", "again"]);
+		).toEqual(["first", resumeAfterStopMessage("sign_in"), "again"]);
+		await conversation.stop();
+	});
+
+	it("stands stopped again when the CLI started again is still not signed in: the refusal is read afresh", async () => {
+		const { host, conversation } = await turns(["first"]);
+		const refuse = () =>
+			host.print(
+				JSON.stringify({
+					type: "assistant",
+					message: {
+						id: `msg_auth_${String(host.journal.length)}`,
+						role: "assistant",
+						content: [{ type: "text", text: "OAuth token has expired" }],
+					},
+					parent_tool_use_id: null,
+					session_id: "s-1",
+					error: "authentication_failed",
+				}),
+			);
+		refuse();
+		endTurn(host);
+		await settle();
+		const write = host.onWrite;
+		host.onWrite = (line) => {
+			const message = JSON.parse(line) as {
+				type: string;
+				uuid?: string;
+				message?: { content: string };
+			};
+			if (message.type !== "user") return write(line);
+			// The new CLI refuses the turn it is told to go on with.
+			host.print(
+				JSON.stringify({
+					type: "user",
+					message: { role: "user", content: message.message!.content },
+					parent_tool_use_id: null,
+					session_id: "s-1",
+					uuid: "u-again",
+				}),
+			);
+			refuse();
+			endTurn(host);
+		};
+		await conversation.restart();
+		await settle();
+		expect(conversation.reading().transcript.state).toMatchObject({
+			phase: "broken",
+			failure: { code: "not_signed_in" },
+		});
+		await conversation.stop();
+	});
+
+	it("goes on with a turn that failed for any other reason once its CLI is started again", async () => {
+		const { host, conversation } = await turns(["first"]);
+		const write = host.onWrite;
+		let refused = false;
+		host.onWrite = (line) => {
+			const message = JSON.parse(line) as {
+				type: string;
+				message?: { content: string };
+			};
+			if (message.type !== "user" || refused) return write(line);
+			refused = true;
+			// The provider fails the turn: a result that is an error.
+			host.print(
+				JSON.stringify({
+					type: "user",
+					message: { role: "user", content: message.message!.content },
+					parent_tool_use_id: null,
+					session_id: "s-1",
+					uuid: "u-fail",
+				}),
+			);
+			host.print(
+				JSON.stringify({
+					type: "result",
+					num_turns: 1,
+					subtype: "error_during_execution",
+					is_error: true,
+					duration_ms: 100,
+					result: "API Error: 500 Internal server error",
+					session_id: "s-1",
+				}),
+			);
+		};
+		await conversation.submit("second", []);
+		await settle();
+		expect(conversation.reading().transcript.state).toEqual({
+			phase: "ready",
+			turn: "none",
+		});
+		expect(conversation.facts().observation.stop).toMatchObject({
+			kind: "failed",
+		});
+		await conversation.restart();
+		await settle();
+		expect(
+			conversation
+				.reading()
+				.transcript.entries.flatMap((each) =>
+					each.kind === "user" ? [[each.text, each.origin]] : [],
+				)
+				.at(-1),
+		).toEqual([resumeAfterStopMessage("failed"), "after-stop"]);
+		expect(conversation.facts().observation.stop).toBeUndefined();
+		await conversation.stop();
+	});
+
+	it("writes nothing more after a restart of a conversation that was not stopped for want of a sign-in", async () => {
+		const { conversation } = await turns(["first"]);
+		await conversation.restart();
+		await settle();
+		expect(
+			conversation
+				.reading()
+				.transcript.entries.flatMap((each) =>
+					each.kind === "user" ? [each.text] : [],
+				),
+		).toEqual(["first"]);
 		await conversation.stop();
 	});
 

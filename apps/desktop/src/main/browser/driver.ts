@@ -25,6 +25,7 @@
  * to whatever is there now.
  */
 
+import { containerWords } from "../../model/browserContainer.js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -420,6 +421,18 @@ interface TabLog {
  * front does not change), and per tab what the page logged and fetched, and
  * a dialog that is open.
  */
+/** Why the tab's page crashed, while it shows nothing; else nothing. */
+function crashOf(tab: BrowserTab): string | undefined {
+	return tab.problem?.kind === "crashed" ? tab.problem.reason : undefined;
+}
+
+/** What an Agent is told of a verb on a tab whose page crashed. */
+function crashedRefusal(reason: string): Error {
+	return new Error(
+		`the page in this tab crashed (${reason}) and shows nothing: 'reload' brings it back.`,
+	);
+}
+
 export class BrowserDriver {
 	private readonly browser: WorkspaceBrowser;
 	private readonly logs = new Map<number, TabLog>();
@@ -543,6 +556,14 @@ export class BrowserDriver {
 			return tab;
 		}
 		const own = tabs.find((tab) => tab.id === this.current);
+		if (own === undefined && this.current !== undefined) {
+			// Its page closed (a popup closes itself once it is done), or the
+			// person closed it: said, never a command on another tab instead.
+			this.current = undefined;
+			throw new Error(
+				"the tab you were on has closed (a popup closes itself once it is done): 'devhub --tell browser tabs' lists the open ones; --tab N acts on one.",
+			);
+		}
 		const tab = own ?? this.browser.activeTab();
 		if (tab === undefined)
 			throw new Error(
@@ -596,11 +617,15 @@ export class BrowserDriver {
 		let tab: BrowserTab | undefined;
 		try {
 			const run = async (): Promise<DriverAnswer> => {
+				const before = new Set(this.browser.tabs().map((one) => one.id));
 				const answer = await this.dispatch(command, caller, (acted) => {
 					tab = acted;
 					this.browser.setActor(acted, caller.agentName);
 				});
-				return answer;
+				const opened = this.opened(before);
+				return opened === undefined
+					? answer
+					: { ...answer, message: `${answer.message}\n\n${opened}` };
 			};
 			const answer =
 				command.verb === "ask"
@@ -716,10 +741,7 @@ export class BrowserDriver {
 			// No renderer to send a command to: one would wait for ever.
 			// Said, with the one verb that brings it back.
 			const reason = tab.problem.reason;
-			if (command.verb !== "reload")
-				throw new Error(
-					`the page in this tab crashed (${reason}) and shows nothing: 'reload' brings it back.`,
-				);
+			if (command.verb !== "reload") throw crashedRefusal(reason);
 			tab.contents.reload();
 			return {
 				message: `### Result\nReloading the tab's page, which had crashed (${reason}). Take a new snapshot once it has loaded ('wait-for').`,
@@ -960,6 +982,10 @@ export class BrowserDriver {
 				}
 				const deadline = Date.now() + 30_000;
 				for (;;) {
+					// A page that crashed while this waited is said as one,
+					// not waited on: a command to it would never answer.
+					const crashed = crashOf(tab);
+					if (crashed !== undefined) throw crashedRefusal(crashed);
 					const body = (await this.evaluateText(client)) ?? "";
 					const appeared =
 						command.text === undefined || body.includes(command.text);
@@ -1096,6 +1122,7 @@ export class BrowserDriver {
 			}
 			case "close": {
 				const tab = this.target(command.index ?? command.tab);
+				if (tab.id === this.current) this.current = undefined;
 				this.browser.closeTab(tab.id);
 				return this.tabsAnswer("Closed the tab.");
 			}
@@ -1126,7 +1153,7 @@ export class BrowserDriver {
 		acting(tab);
 		return this.answer(
 			tab,
-			`Opened ${tab.incognito ? `a tab in secret container ${String(tab.container)}` : "a tab"} (${String(this.browser.tabs().indexOf(tab))}) at ${url}.`,
+			`Opened ${tab.incognito ? `a tab in ${containerWords(tab)}` : "a tab"} (${String(this.browser.tabs().indexOf(tab))}) at ${url}.`,
 			{ incognito: tab.incognito, container: tab.container },
 		);
 	}
@@ -1141,6 +1168,8 @@ export class BrowserDriver {
 			inFront: tab === active,
 			incognito: tab.incognito,
 			container: tab.container,
+			...(tab.folder === undefined ? {} : { folder: tab.folder }),
+			...this.openedBy(tab),
 		}));
 		return {
 			message: `### Result\n${lead === undefined ? "" : `${lead}\n`}### Open tabs\n${
@@ -1149,12 +1178,45 @@ export class BrowserDriver {
 					: tabs
 							.map(
 								(one) =>
-									`- ${String(one.index)}:${one.current ? " (current)" : ""}${one.inFront ? " (in front)" : ""}${one.incognito ? ` (secret ${String(one.container)})` : ""} [${one.title}] (${one.url})`,
+									`- ${String(one.index)}:${one.current ? " (current)" : ""}${one.inFront ? " (in front)" : ""}${one.incognito ? ` (${containerWords(one)})` : ""}${openedWords(one)} [${one.title}] (${one.url})`,
 							)
 							.join("\n")
 			}`,
 			data: { tabs },
 		};
+	}
+
+	/**
+	 * Who opened a page: a popup with features (a window of its own, which
+	 * keeps its opener, `webviews.ts` rule f) and the tab of its opener, by
+	 * index; a tab a page opened, by its opener's index.
+	 */
+	private openedBy(tab: BrowserTab): {
+		readonly popup?: true;
+		readonly opener?: number;
+	} {
+		const tabs = this.browser.tabs();
+		const opener =
+			tab.openerId === undefined
+				? -1
+				: tabs.findIndex((one) => one.id === tab.openerId);
+		return {
+			...(tab.popupWindow === undefined ? {} : { popup: true as const }),
+			...(opener < 0 ? {} : { opener }),
+		};
+	}
+
+	/** The pages that opened while a verb ran (a popup, a link's new tab), said after its answer. */
+	private opened(before: ReadonlySet<number>): string | undefined {
+		const tabs = this.browser.tabs();
+		const lines = tabs.flatMap((tab, index) =>
+			before.has(tab.id) || tab.openerId === undefined
+				? []
+				: [
+						`- ${String(index)}:${openedWords(this.openedBy(tab))} [${tab.contents.getTitle()}] (${tab.contents.getURL()}) — --tab ${String(index)} acts on it`,
+					],
+		);
+		return lines.length === 0 ? undefined : `### Opened\n${lines.join("\n")}`;
 	}
 
 	private async status(): Promise<DriverAnswer> {
@@ -1337,11 +1399,28 @@ export class BrowserDriver {
 		});
 	}
 
+	/**
+	 * The page's text, or `undefined` while it has none: between a
+	 * navigation's start and its document's first script context, Chromium
+	 * answers that it has no context to evaluate in (measured on a tab's
+	 * first page, sent while its element's own empty page gives way to it).
+	 */
 	private async evaluateText(client: MuxClient): Promise<string | undefined> {
-		const { result } = (await client.send("Runtime.evaluate", {
-			expression: "document.body ? document.body.innerText : ''",
-			returnByValue: true,
-		})) as EvaluateResult;
+		let answer: EvaluateResult;
+		try {
+			answer = (await client.send("Runtime.evaluate", {
+				expression: "document.body ? document.body.innerText : ''",
+				returnByValue: true,
+			})) as EvaluateResult;
+		} catch (error) {
+			if (
+				error instanceof Error &&
+				error.message === "Cannot find default execution context"
+			)
+				return undefined;
+			throw error;
+		}
+		const { result } = answer;
 		return typeof result.value === "string" ? result.value : undefined;
 	}
 
@@ -1429,6 +1508,18 @@ export function pageState(tab: BrowserTab, snapshot?: string): string {
 			? []
 			: ["- Page Snapshot:", "```yaml", snapshot, "```"]),
 	].join("\n");
+}
+
+/** How a listed page was opened, in its line: ` (popup of 0)`, ` (opened by 0)`. */
+function openedWords(one: {
+	readonly popup?: true;
+	readonly opener?: number;
+}): string {
+	if (one.popup === true)
+		return one.opener === undefined
+			? " (popup)"
+			: ` (popup of ${String(one.opener)})`;
+	return one.opener === undefined ? "" : ` (opened by ${String(one.opener)})`;
 }
 
 /** What the log says a verb acted on: an element, a URL, a key. Never typed text. */

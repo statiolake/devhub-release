@@ -34,7 +34,7 @@ import {
   type IssueRepository,
 } from "../conversation/issueLinks";
 import { useAgentsPart } from "./AgentsContext";
-import { devhub } from "./client";
+import { shellBridge } from "../window/bridge";
 import "../conversation/conversation.css";
 
 /**
@@ -121,7 +121,7 @@ function useThreadActions(
   linkTarget: LinkTarget | undefined,
 ): ConversationActions {
   return useMemo(() => {
-    const bridge = devhub();
+    const bridge = shellBridge();
     const none = () =>
       Promise.reject(new Error("an escalation's thread sends nothing"));
     return {
@@ -131,7 +131,7 @@ function useThreadActions(
       saveSlidesPdf: (request) => bridge.saveSlidesPdf(request),
       saveSlideImages: (request) => bridge.saveSlideImages(request),
       showContextMenu: (request) => bridge.showContextMenu(request),
-      openLink: (url) => bridge.openLink(url, linkTarget),
+      openLink: (url, where) => bridge.openLink(url, linkTarget, where),
       send: none,
       startEditingPending: none,
       editPending: none,
@@ -322,7 +322,7 @@ function Attachments({
   const [open, setOpen] = useState<string | undefined>(undefined);
   useEffect(() => {
     let gone = false;
-    const bridge = devhub();
+    const bridge = shellBridge();
     for (const one of attachments) {
       void bridge
         .readEscalationEmbed(one.path)

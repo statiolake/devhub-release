@@ -1,8 +1,8 @@
 /// <reference types="vitest/config" />
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 
 // What `import 'electron'` means to a test: there is no Electron under vitest.
@@ -178,6 +178,50 @@ const sharedPage = fileURLToPath(
 // role left to switch on: which page this is, is which file was loaded.
 const files = testFiles();
 
+/**
+ * A package's `worker` export, where it has one, for the render workers'
+ * bundle. Vite resolves a worker's imports by the document's conditions
+ * (`browser` first), and a `browser` build may use the document: one that did
+ * stopped the worker at its first line ("document is not defined").
+ */
+function workerEntries(): Plugin {
+  return {
+    name: "worker-entries",
+    // Before Vite's own resolving, which would answer by `browser` first.
+    enforce: "pre",
+    async resolveId(source, importer, options) {
+      if (!/^(?:@[^/]+\/)?[^./][^/]*$/u.test(source) || importer === undefined)
+        return null;
+      // The package's own entry, by the document's conditions; its manifest
+      // is in the nearest directory above it that has one.
+      const found = await this.resolve(source, importer, {
+        ...options,
+        skipSelf: true,
+      });
+      if (found === null) return null;
+      let directory = dirname(found.id);
+      while (!existsSync(join(directory, "package.json"))) {
+        const up = dirname(directory);
+        if (up === directory) return null;
+        directory = up;
+      }
+      const manifest = JSON.parse(
+        readFileSync(join(directory, "package.json"), "utf8"),
+      ) as { exports?: unknown };
+      const exports = manifest.exports;
+      const root =
+        typeof exports === "object" && exports !== null && "." in exports
+          ? (exports as Record<string, unknown>)["."]
+          : exports;
+      const entry =
+        typeof root === "object" && root !== null
+          ? (root as Record<string, unknown>)["worker"]
+          : undefined;
+      return typeof entry === "string" ? join(directory, entry) : null;
+    },
+  };
+}
+
 export default defineConfig({
   base: "./",
   plugins: [react()],
@@ -187,22 +231,19 @@ export default defineConfig({
       process.env.DEVHUB_PERF_PROBE === "1",
     ),
   },
+  // The conversation's render workers (`src/shell/conversation/render/`)
+  // load Shiki's grammars on demand: a worker with chunks of its own, which
+  // only an ES module worker can be. A worker has no document, so a package
+  // that ships one build for a document and another for a worker
+  // (`decode-named-character-reference`, `hast-util-from-html-isomorphic`)
+  // is given its worker's (`workerEntry`).
+  worker: { format: "es", plugins: () => [workerEntries()] },
   build: {
     outDir: "dist/shell",
     emptyOutDir: true,
     rollupOptions: {
       input: {
         index: fileURLToPath(new URL("./index.html", import.meta.url)),
-        toasts: fileURLToPath(new URL("./toasts.html", import.meta.url)),
-        picker: fileURLToPath(new URL("./picker.html", import.meta.url)),
-        sidebar: fileURLToPath(new URL("./sidebar.html", import.meta.url)),
-        agents: fileURLToPath(new URL("./agents.html", import.meta.url)),
-        conversations: fileURLToPath(
-          new URL("./conversations.html", import.meta.url),
-        ),
-        pane: fileURLToPath(new URL("./pane.html", import.meta.url)),
-        tooltip: fileURLToPath(new URL("./tooltip.html", import.meta.url)),
-        side: fileURLToPath(new URL("./side.html", import.meta.url)),
         settings: fileURLToPath(new URL("./settings.html", import.meta.url)),
         "task-manager": fileURLToPath(
           new URL("./task-manager.html", import.meta.url),
@@ -210,7 +251,10 @@ export default defineConfig({
         "token-manager": fileURLToPath(
           new URL("./token-manager.html", import.meta.url),
         ),
-        editor: fileURLToPath(new URL("./editor.html", import.meta.url)),
+        // The window's diagrams frame (`src/shell/conversation/mermaid.ts`).
+        "mermaid-frame": fileURLToPath(
+          new URL("./mermaid-frame.html", import.meta.url),
+        ),
         // The phone's page, served by `main/web/webServer.ts`.
         web: fileURLToPath(new URL("./web.html", import.meta.url)),
       },

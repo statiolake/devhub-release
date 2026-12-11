@@ -23,7 +23,8 @@
  *   the runner's renderer crashed and made again; and through the real UI
  *   host, a `ui` part activated by the page's event, and again after the
  *   UI host was made again.
- * - a right area's page (`side.html`, built by `build-side-page.mjs`)
+ * - a right area alone in a page (`page.html`, drawn as the window's
+ *   document draws a side region, built by `build-side-page.mjs`)
  *   with an extension's side tab, its `ui` part in the runner through the
  *   real UI host drawing a side-by-side `diffView` with the Editor's Monaco,
  *   in the Editor's theme, its thread in a view zone in the UI font.
@@ -117,6 +118,27 @@ const { registerShellPageProtocol, SHELL_ORIGIN } = await import(
   new URL("main/shell/shellPageProtocol.js", OUT).href
 );
 const { CHANNELS } = await import(new URL("ipc/contract.js", OUT).href);
+const { RegionInstance } = await import(
+  new URL("main/shell/regionInstances.js", OUT).href
+);
+
+/**
+ * The window's regions, as main keeps them (`RegionInstances`): each
+ * instance the page names is w1's, made once and kept while the page lives.
+ */
+function regionsIn(win) {
+  const made = new Map();
+  return (id, kind) => {
+    const key = `${kind}:${String(id)}`;
+    let one = made.get(key);
+    if (one === undefined) {
+      if (typeof id !== "number") throw new Error(`no instance ${String(id)}`);
+      one = new RegionInstance(id, kind, "w1", () => win.webContents);
+      made.set(key, one);
+    }
+    return one;
+  };
+}
 const { installWebFrames } = await import(
   new URL("main/shell/framesProtocol.js", OUT).href
 );
@@ -1029,12 +1051,6 @@ exports.activate = (ctx) => ctx.log.info(
       fontFamily: "monospace",
       fontSize: 13,
     }));
-    installExtensionHostIpc(
-      hosts,
-      (channel, listener) => ipcMain.on(channel, listener),
-      () => undefined,
-      () => "w1",
-    );
     const win = new BrowserWindow({
       width: 1000,
       height: 700,
@@ -1045,12 +1061,18 @@ exports.activate = (ctx) => ctx.log.info(
         preload: new URL("side-preload.cjs", import.meta.url).pathname,
       },
     });
+    // The area's instance in the window (`RegionInstance`): one, for w1.
+    installExtensionHostIpc(
+      hosts,
+      (channel, listener) => ipcMain.on(channel, listener),
+      regionsIn(win),
+    );
     win.webContents.on("console-message", (event) => {
       if (event.level === "error") failures.push(event.message);
     });
     const page = (js) => win.webContents.executeJavaScript(js);
     try {
-      await win.loadURL(`${SHELL_ORIGIN}/side.html#w1`);
+      await win.loadURL(`${SHELL_ORIGIN}/test/extensionHost/page.html`);
       await until(
         "the diff editor and its thread",
         () =>
@@ -1385,12 +1407,6 @@ window.addEventListener("load", async () => {
       accent: "#3399ff",
       accentInk: "#ffffff",
     }));
-    installExtensionHostIpc(
-      hosts,
-      (channel, listener) => ipcMain.on(channel, listener),
-      () => undefined,
-      () => "w1",
-    );
     // The Workspace's host, as its Editor page would start it.
     const editor = testPage();
     hosts.attachPage("w1", editor);
@@ -1404,6 +1420,12 @@ window.addEventListener("load", async () => {
         preload: new URL("side-preload.cjs", import.meta.url).pathname,
       },
     });
+    // The area's instance in the window (`RegionInstance`): one, for w1.
+    installExtensionHostIpc(
+      hosts,
+      (channel, listener) => ipcMain.on(channel, listener),
+      regionsIn(win),
+    );
     // DevHub's pages' own guard: a frame loads its registered token alone.
     sendLinksToTheBrowser(win.webContents);
     win.webContents.on("console-message", (event) => {
@@ -1457,7 +1479,7 @@ window.addEventListener("load", async () => {
     const lastTyped = async () =>
       (await said()).filter((m) => m.typed !== undefined).at(-1)?.typed ?? [];
     try {
-      await win.loadURL(`${SHELL_ORIGIN}/side.html#w1`);
+      await win.loadURL(`${SHELL_ORIGIN}/test/extensionHost/page.html`);
       const hello = await until(
         "the frame's first message",
         async () => (await said()).find((m) => m.hello),

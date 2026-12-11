@@ -341,8 +341,8 @@ export interface AppAppearanceWire {
 	/**
 	 * The Agent panes' zoom, as a page zoom factor (`1.5` is 150 %): DevHub's
 	 * own state, never the settings file's (`model/terminalZoom.ts`). The
-	 * terminal pages and the conversations apply it to themselves
-	 * (`webFrame.setZoomFactor`); every other page ignores it.
+	 * document applies it as CSS `zoom` to the regions that draw the Agent
+	 * panes (`ShellDocument.tsx`); nothing else is zoomed by it.
 	 */
 	readonly terminalZoom: number;
 	/** `[appearance] terminal_font_thicken`. See `AppearanceConfig`. */
@@ -575,7 +575,14 @@ export type AppErrorCodeWire =
 	 * link, or names nothing open, or an Agent that is gone. The detail says
 	 * which, in one sentence.
 	 */
-	| "link_unavailable";
+	| "link_unavailable"
+	/**
+	 * A file DevHub does not open in a browser
+	 * (`main/shell/fileInBrowser.ts`): not HTML, outside the Workspace's
+	 * folder, in a folder not trusted, or on another machine. The detail says
+	 * which, and what would let it open.
+	 */
+	| "file_not_opened";
 
 /**
  * The sentence each failure is shown as.
@@ -652,6 +659,7 @@ export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
 	closed_not_reopened: "閉じたものを元に戻せませんでした。",
 	container_unavailable: "そのコンテナを使用できませんでした。",
 	link_unavailable: "DevHub リンクを開けませんでした。",
+	file_not_opened: "このファイルはブラウザで開きません。",
 };
 export type AppErrorModuleWire =
 	| "app"
@@ -1508,9 +1516,9 @@ export function sidebarWorkspaces<
 	 * a Workspace the person opened (`pinned`: prefix `f` or `i`, or
 	 * `devhub --tell` from their side) is one; one
 	 * the orchestrator opened by itself is not listed, though it exists and
-	 * works. A managed Workspace holding an agent of the person's own is among them
-	 * too, with those agents (`holdsOwnAgents`): one Workspace drawn in both
-	 * places, each with its own agents.
+	 * works. A Workspace holding an agent of the person's own is among them
+	 * too, with those agents (`holdsOwnAgents`); a managed one is then one
+	 * Workspace drawn in both places, each with its own agents.
 	 */
 	readonly rows: readonly W[];
 } {
@@ -1583,9 +1591,14 @@ export function orchestratorOwns(
 }
 
 /**
- * A managed Workspace with an agent of the person's own in it (one not the
- * orchestrator's, `orchestratorsAgent`): drawn under the Orchestrator row
- * with the orchestrator's agents, and among the person's rows with theirs.
+ * A Workspace with an agent of the person's own in it (one not the
+ * orchestrator's, `orchestratorsAgent`): among the person's rows with
+ * those agents, whoever opened it. A managed one is drawn under the
+ * Orchestrator row too, with the orchestrator's agents. One the
+ * orchestrator let go of with the person's agents in it (the done sweep's
+ * `release`), or one DevHub opened for a session it resumed, is held by
+ * its agents alone (`main/shell/unheldWorkspaces.ts`): it is drawn here
+ * while they are in it, and closed once they have gone.
  */
 export function holdsOwnAgents(workspace: {
 	readonly managed?: boolean | undefined;
@@ -1596,10 +1609,7 @@ export function holdsOwnAgents(workspace: {
 		  }[]
 		| undefined;
 }): boolean {
-	return (
-		workspace.managed === true &&
-		(workspace.agents ?? []).some((agent) => !orchestratorsAgent(agent))
-	);
+	return (workspace.agents ?? []).some((agent) => !orchestratorsAgent(agent));
 }
 
 /**

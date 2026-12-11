@@ -88,6 +88,7 @@ import {
 	withRateLimits,
 	CREDIT_EXHAUSTED_NOTICE,
 	creditRefusal,
+	signInSaid,
 } from "../../../../model/conversation.js";
 import {
 	ProtocolMismatch,
@@ -2485,15 +2486,26 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				),
 			);
 		}
-		if (line.error === SIGNED_OUT) {
+		const refusal =
+			line.error === undefined
+				? ""
+				: line.content
+						.flatMap((block) =>
+							block.kind === "text" ? [block.text.trim()] : [],
+						)
+						.filter((text) => text.length > 0)
+						.join(" ");
+		if (
+			line.error === SIGNED_OUT ||
+			(line.error !== undefined && signInSaid(refusal))
+		) {
 			// The one API error no turn can get past: the CLI has no sign-in to
-			// use. What it said stays in the transcript above, and is the reason
-			// the failure gives; the fix is the CLI's documented sign-in, after
-			// which Restart Session starts it again on the same session.
-			const said = line.content
-				.flatMap((block) => (block.kind === "text" ? [block.text.trim()] : []))
-				.filter((text) => text.length > 0)
-				.join(" ");
+			// use (its own `authentication_failed`, or another API error whose
+			// words say so: `signInSaid`). What it said stays in the transcript
+			// above, and is the reason the failure gives; the fix is the CLI's
+			// documented sign-in, after which Retry starts it again on the same
+			// session and goes on with the turn (`AgentConversation.restart`).
+			const said = refusal;
 			this.emit({
 				type: "state",
 				state: {
@@ -3552,6 +3564,7 @@ const ORIGIN_CODES: Readonly<Record<SentOrigin, string>> = {
 	"auto-compact": "0b",
 	group: "0c",
 	"person-words": "0d",
+	"after-stop": "0e",
 };
 
 /** A uuid for a user message DevHub writes for `origin` (`ORIGIN_UUID_TAG`). */

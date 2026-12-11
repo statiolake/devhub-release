@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # DevHub's browser, end to end, in DevHub's own Electron (not as Node: it
-# needs WebContentsViews, their debugger and a display): the attacks on
+# needs a document's webviews, their debugger and a display): the attacks on
 # DevHub's own UI refused through both roads, a hidden tab driven, the
 # on/off switch, take-over, incognito, and Playwright over the CDP endpoint.
 # On an Xvfb display of its own on Linux when there is none
@@ -17,6 +17,7 @@ if [ ! -x "$ELECTRON" ]; then
 fi
 
 "$APP_DIR/node_modules/.bin/tsgo" -p "$TEST_DIR/tsconfig.json"
+(cd "$APP_DIR" && node "$TEST_DIR/build-page.mjs")
 
 # The test's scratch, its Electron profile in it, is removed here once
 # Electron and its processes have gone. Removed from inside, just before the

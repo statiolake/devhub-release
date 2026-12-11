@@ -1,10 +1,10 @@
 /*
- * The Sidebar's own frame, now that the Sidebar is the whole document.
+ * The Sidebar's own frame: its region of the window's document.
  *
  * `styles/shell.css` describes the column as one pane in a row of them — a
- * fixed share of the window's width, beside a content area. In its own view
- * there is no row: the view *is* the column, main gave it exactly the width
- * the same number decided (`main/shell/windowLayout.ts`, `sidebarColumnWidth`),
+ * fixed share of the window's width, beside a content area. In its region
+ * there is no row: the region *is* the column, laid out at exactly the width
+ * the same number decided (`model/windowLayout.ts`, `sidebarColumnWidth`),
  * and the pane simply fills it. So the width is not set here and must not be:
  * two places deciding how wide this column is, one of them a stylesheet main
  * cannot read, is the disagreement this whole redesign exists to end.
@@ -20,34 +20,14 @@
 }
 
 /*
- * One pane, filling the view. The trailing hairline stays: it is inside this
+ * One pane, filling the region. The trailing hairline stays: it is inside this
  * column's width — every pane is `border-box` — which is why the content area
- * begins at exactly the width the owner gave this view and not one pixel
+ * begins at exactly the width the layout gave this region and not one pixel
  * later.
  */
 .sidebar-page > .sidebar {
   width: 100%;
   flex: 1 1 auto;
-}
-
-/*
- * The resize handle, kept inside the view.
- *
- * It used to straddle the column's trailing edge — five pixels either side of
- * it — because the pane beside it was in this same document and an element
- * could hang over it. It cannot any more: outside this view's bounds the
- * pointer belongs to whatever child is there, which is a workbench, and a grab
- * area that is silently half as wide as it looks is worse than a narrower one
- * that is honest. So the whole handle is inside the column, against its
- * trailing edge, and the hairline it lights up is the edge itself.
- */
-.sidebar-page .sidebar-resize-handle {
-  right: 0;
-  width: 10px;
-}
-
-.sidebar-page .sidebar-resize-handle::after {
-  margin-inline: 9px 0;
 }
 
 /*
@@ -61,13 +41,12 @@
  * and the controls appear as it passes them — and when compact mode is turned
  * off under it, it is already the docked column and stays.
  *
- * Main widened this view to the card and its shadow for as long as it floats
- * (`windowLayout.sidebarRect`); everything in the view that is not the card is
- * transparent and shows the workbench under it.
+ * Its region is widened to the card and its shadow for as long as it floats
+ * (`windowLayout.sidebarRect`); everything in it that is not the card is
+ * transparent and shows the content under it.
  *
- * The card is the Sidebar's own colour, opaque. `--material-float` is for a
- * surface that can blur what passes under it, and a view cannot blur another
- * view: translucent here would be the editor's text showing through the rows.
+ * The card is the Sidebar's own colour, opaque: translucent, the editor's
+ * text would show through the rows.
  *
  * Its shadow is on the trailing side only — the rail is growing, not lifting
  * off the window's edge — and it is held inside `--sidebar-overlay-shadow`,
@@ -104,7 +83,7 @@
 }
 
 /* Retracting: the same edge, back in, quicker. It holds the rail's clip until
-   the page lets the view go, so the frame after is the rail it already is. */
+   its region is narrowed again, so the frame after is the rail it already is. */
 .sidebar-page > .sidebar[data-overlay="closing"] {
   animation: sidebar-overlay-retract var(--motion-exit) var(--ease-exit)
     forwards;
@@ -134,7 +113,7 @@
  * Landing: compact mode was turned off under the card. The card is already
  * where the docked column goes, at its width, so it stays; main has moved the
  * content over once, and the shadow and the corner fade into the column's
- * edge before the view becomes a column (`LAND_MS`).
+ * edge before the region becomes a column (`LAND_MS`).
  */
 .sidebar-page > .sidebar[data-overlay="landing"] {
   animation: sidebar-overlay-land var(--motion-base) var(--ease-standard);

@@ -12,7 +12,7 @@ import {
 } from "../../../model/conversation.js";
 import { HostLinkFailure } from "./hostLink.js";
 import { errorWireAt, NamedFailure, withDetail } from "../../../model/wire.js";
-import { followsAgain, observeConversation } from "./reading.js";
+import { agentStop, followsAgain, observeConversation } from "./reading.js";
 import { portFailure } from "../../terminal/ports.js";
 import { errorFromWire, errorToWire } from "../../agentEngine/protocol.js";
 
@@ -112,6 +112,8 @@ describe("reading a conversation", () => {
 				code: "conversation_failed",
 				detail: "home() did not answer",
 			},
+			// DevHub's own failure, not the provider's: a bug report.
+			stop: { kind: "devhub", detail: "home() did not answer" },
 		});
 	});
 
@@ -139,6 +141,10 @@ describe("reading a conversation", () => {
 				code: "conversation_protocol_mismatch",
 				detail: "assistant.message.content: expected an array",
 			},
+			stop: {
+				kind: "devhub",
+				detail: "assistant.message.content: expected an array",
+			},
 		});
 	});
 
@@ -160,6 +166,83 @@ describe("reading a conversation", () => {
 			detail: `DevHub の設定ファイルを使用できませんでした。${wire.detail ?? ""}`,
 		});
 		expect(observed.failure?.detail).not.toContain("{");
+	});
+});
+
+describe("a conversation stopped by a failure, waiting on someone (agentStop)", () => {
+	const broken = (code: "not_signed_in" | "refused" | "protocol_mismatch") =>
+		applyEvents(EMPTY_TRANSCRIPT, [
+			{
+				type: "state",
+				state: { phase: "broken", failure: { code, detail: `${code} said` } },
+			},
+		]);
+	const ended = (outcome: "failed" | "completed", detail?: string) =>
+		applyEvents(EMPTY_TRANSCRIPT, [
+			{ type: "state", state: { phase: "ready", turn: "none" } },
+			{
+				type: "entry",
+				entry: {
+					kind: "turn-end",
+					id: entryId("end:1"),
+					outcome,
+					detail,
+					usage: undefined,
+					durationMs: undefined,
+					limit: undefined,
+					answers: [],
+				},
+			},
+		]);
+	const read = (
+		transcript: ReturnType<typeof ended>,
+		crashed?: Error,
+		lost?: HostLinkFailure,
+	) => agentStop({ transcript, lost, crashed });
+
+	it("is the person's for what the provider or the CLI did: a sign-in refused, a refusal, a failed turn", () => {
+		expect(read(broken("not_signed_in"))).toEqual({
+			kind: "sign_in",
+			detail: "not_signed_in said",
+		});
+		expect(read(broken("refused"))).toEqual({
+			kind: "failed",
+			detail: "refused said",
+		});
+		expect(read(ended("failed", "API Error: 500 Overloaded"))).toEqual({
+			kind: "failed",
+			detail: "API Error: 500 Overloaded",
+		});
+		expect(
+			observeConversation({
+				transcript: ended("failed", "API Error: 500 Overloaded"),
+				lost: undefined,
+				crashed: undefined,
+			}),
+		).toMatchObject({
+			status: "error",
+			stop: { kind: "failed", detail: "API Error: 500 Overloaded" },
+		});
+	});
+
+	it("is DevHub's for what DevHub failed on: a line it could not read, a conversation it cannot follow again", () => {
+		expect(read(broken("protocol_mismatch"))?.kind).toBe("devhub");
+		expect(read(ended("completed"), new Error("a bug in DevHub"))).toEqual({
+			kind: "devhub",
+			detail: "a bug in DevHub",
+		});
+	});
+
+	it("is none for a turn that ended well, a turn running, or a link DevHub follows again by itself", () => {
+		expect(read(ended("completed"))).toBeUndefined();
+		expect(read(applyEvents(EMPTY_TRANSCRIPT, running))).toBeUndefined();
+		expect(
+			read(
+				broken("refused"),
+				undefined,
+				new HostLinkFailure("stream_lost", "the journal stopped", 120),
+			),
+		).toBeUndefined();
 	});
 });
 

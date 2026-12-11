@@ -370,29 +370,17 @@ export function withContextDefaults(
 	if (context === undefined) return argv;
 	const out = [...argv];
 	const head = `${out[0] ?? ""} ${out[1] ?? ""}`;
-	// The leader's DevHub bug with no --task is a task of its own (DevHub
-	// makes it): neither the caller's task nor the caller as its contact is
-	// put in. A member's is about its own task.
-	const kind = out[out.indexOf("--kind") + 1];
-	const ownRequest =
-		head === "escalation new" &&
-		context.role !== "worker" &&
-		out.includes("--kind") &&
-		kind === "devhub_bug" &&
-		!out.includes("--task");
 	if (
 		TAKES_TASK.has(head) &&
 		context.task !== undefined &&
-		!out.includes("--task") &&
-		!ownRequest
+		!out.includes("--task")
 	)
 		out.push("--task", String(context.task));
 	if (
 		head === "escalation new" &&
 		context.role === "worker" &&
 		self !== undefined &&
-		!out.includes("--agent") &&
-		!ownRequest
+		!out.includes("--agent")
 	)
 		out.push("--agent", self);
 	if (

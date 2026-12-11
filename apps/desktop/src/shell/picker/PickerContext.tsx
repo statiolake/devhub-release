@@ -50,7 +50,7 @@ import type {
   WorkspacePickerEvent,
   WorkspacePlaceWire,
 } from "../../ipc/contract";
-import { devhub } from "./client";
+import { shellBridge } from "../window/bridge";
 import {
   useAgentProfiles,
   useProjection,
@@ -246,7 +246,7 @@ export function usePicker(): PickerValue {
 }
 
 export function PickerProvider({ children }: { children: ReactNode }) {
-  const bridge = useMemo(() => devhub(), []);
+  const bridge = useMemo(() => shellBridge(), []);
   const reportFailure = useRaiseFailure(bridge);
 
   const [pendingConfirmation, setPendingConfirmation] =
@@ -472,7 +472,7 @@ interface WorkspacePickerRun {
  * order is a list whose rows move under the pointer.
  */
 function useWorkspacePickerRun(
-  bridge: ReturnType<typeof devhub>,
+  bridge: ReturnType<typeof shellBridge>,
   reportFailure: (error: unknown) => void,
 ): WorkspacePickerRun {
   const [candidates, setCandidates] = useState<WorkspacePickerCandidate[]>([]);

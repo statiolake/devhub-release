@@ -57,6 +57,7 @@ import {
 	type Transcript,
 	type Usage,
 	TranscriptInvariantError,
+	signInSaid,
 } from "../../../../model/conversation.js";
 import { OPENCODE_FORK_ARG } from "../resume.js";
 import {
@@ -125,6 +126,9 @@ const DEVHUB_COMMANDS: readonly SlashCommand[] = [
 		route: "restart",
 	},
 ];
+
+/** ACP's error code for a request refused for want of authentication (`auth_required`). */
+const ACP_AUTH_REQUIRED = -32000;
 
 /** How to sign Cursor in, in its documented command. */
 const CURSOR_SIGN_IN =
@@ -1101,9 +1105,11 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 		const words = isObject(error)
 			? (text(error, "message") ?? JSON.stringify(error))
 			: JSON.stringify(error);
-		const auth = /auth|sign.?in|log.?in|api key|credential|unauthori/iu.test(
-			words,
-		);
+		// ACP's own signal first (`auth_required`, -32000), else the
+		// provider's words (`signInSaid`).
+		const auth =
+			(isObject(error) && error["code"] === ACP_AUTH_REQUIRED) ||
+			signInSaid(words);
 		switch (method) {
 			case "initialize":
 			case "authenticate":
@@ -1124,7 +1130,21 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 				return;
 			case "session/prompt":
 				this.notice("error", auth ? `${words}. ${this.signIn}` : words, error);
-				return this.endTurn(key, "failed", undefined, words);
+				this.endTurn(key, "failed", undefined, words);
+				// The provider refused the turn for want of a sign-in: the same
+				// stop as one at the session's opening, which Retry gets past
+				// once the person has signed in again.
+				if (auth) {
+					this.broken = true;
+					this.setState({
+						phase: "broken",
+						failure: {
+							code: "not_signed_in",
+							detail: `${this.name} is not signed in: ${words}. ${this.signIn}`,
+						},
+					});
+				}
+				return;
 			case "session/set_config_option":
 			case "session/set_mode":
 				this.cli.asked.delete(key);

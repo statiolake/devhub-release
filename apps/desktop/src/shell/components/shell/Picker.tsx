@@ -86,6 +86,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { useSheetHost } from "./sheetHost";
 import { score } from "../../../model/fuzzy";
 import { isImeComposing } from "../../accessibility/ime";
 import { useInitialFocus } from "../../picker/initialFocus";
@@ -340,6 +341,7 @@ export function Picker({
   aside,
   anchor,
 }: PickerProps) {
+  const host = useSheetHost();
   const [query, setQuery] = useState(initialQuery);
   const [active, setActive] = useState(0);
   const headingId = useId();
@@ -732,6 +734,10 @@ export function Picker({
           <input
             ref={input}
             className="picker-input"
+            // The sheet's home: the keyboard placed on the modal layer lands
+            // here (`window/keyboard.ts`), not on the layer, where Escape and
+            // typing would reach nothing.
+            data-focus-home=""
             type="text"
             aria-label={title}
             placeholder={placeholder}
@@ -865,6 +871,6 @@ export function Picker({
         <span className="picker-popover-arrow" aria-hidden="true" />
       )}
     </div>,
-    document.body,
+    host,
   );
 }

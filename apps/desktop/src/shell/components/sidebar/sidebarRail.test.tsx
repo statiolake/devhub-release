@@ -22,31 +22,26 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppSnapshot } from "../../../ipc/appShell";
-import type {
-  SidebarAreaWire,
-  TooltipRequestWire,
-} from "../../../ipc/contract";
 import { scratchModel } from "../../../model/testWorkspaces";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
 import { SidebarContext } from "../../sidebar/SidebarContext";
 import { Sidebar } from "./Sidebar";
 import { SCRATCH_ID, scratchWorkspace } from "./scratchFixture";
+import {
+  resetTooltipForTests,
+  tooltipRequest,
+} from "../../tooltip/tooltipState";
 
 window.devhub = {
   openModal: vi.fn(() => Promise.resolve("")),
   focusSurface: vi.fn(() => Promise.resolve()),
   onMenuCommand: () => () => undefined,
-  // The Sidebar asks main for its tooltips now rather than drawing them
-  // (`RowTooltip.tsx`), so every render of it reaches these three.
-  onSidebarArea: () => () => undefined,
   onChordArmed: () => () => undefined,
-  showTooltip: () => undefined,
-  hideTooltip: () => undefined,
-  releaseTooltip: () => undefined,
 } as unknown as typeof window.devhub;
 
 afterEach(() => {
   cleanup();
+  resetTooltipForTests();
   vi.clearAllMocks();
 });
 
@@ -443,41 +438,26 @@ describe("what a rail entry does under the pointer", () => {
   });
 
   /**
-   * And the pointer resting on it asks main for that tooltip. The attribute
-   * being in the markup is half the fact; the other half is that the walk from
+   * And the pointer resting on it raises that tooltip. The attribute being
+   * in the markup is half the fact; the other half is that the walk from
    * what the pointer is actually over — the status mark, which is not inside
    * the button — reaches it.
    */
-  it("asks main for it when the pointer rests on a rail Agent", () => {
+  it("raises it when the pointer rests on a rail Agent", () => {
     vi.useFakeTimers();
-    const asked: TooltipRequestWire[] = [];
-    let pushArea: ((area: SidebarAreaWire) => void) | undefined;
-    const devhub = window.devhub;
-    window.devhub = {
-      ...(devhub as unknown as Record<string, unknown>),
-      onSidebarArea: (listener: (area: SidebarAreaWire) => void) => {
-        pushArea = listener;
-        return () => (pushArea = undefined);
-      },
-      showTooltip: (request: TooltipRequestWire) => asked.push(request),
-    } as unknown as typeof window.devhub;
     try {
       mount(true, REPOSITORY);
-      act(() => {
-        if (!pushArea) throw new Error("the page never asked where it is");
-        // The rail with no title bar: the traffic lights' span.
-        pushArea({ x: 0, y: 38, width: 76, height: 862 });
-      });
       const row = document.querySelector(".agent-row");
       const mark = row?.querySelector(".row-glyph");
       if (!row || !mark) throw new Error("the rail draws no Agent");
-      // jsdom lays nothing out, so the row says where it is.
+      // jsdom lays nothing out, so the row says where it is in the window:
+      // on the rail, under the title band.
       row.getBoundingClientRect = () =>
         ({
           left: 0,
           right: 40,
-          top: 60,
-          bottom: 86,
+          top: 38 + 60,
+          bottom: 38 + 86,
           width: 40,
           height: 26,
         }) as DOMRect;
@@ -485,11 +465,10 @@ describe("what a rail entry does under the pointer", () => {
       act(() => {
         vi.advanceTimersByTime(300);
       });
-      expect(asked).toHaveLength(1);
-      expect(asked[0]?.lines).toEqual([
+      expect(tooltipRequest()?.lines).toEqual([
         { icon: "statusUnread", text: "Codex", tone: "idle" },
       ]);
-      expect(asked[0]?.anchor).toEqual({
+      expect(tooltipRequest()?.anchor).toEqual({
         x: 0,
         y: 38 + 60,
         width: 40,
@@ -497,7 +476,6 @@ describe("what a rail entry does under the pointer", () => {
       });
     } finally {
       vi.useRealTimers();
-      window.devhub = devhub;
     }
   });
 });

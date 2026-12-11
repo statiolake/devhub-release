@@ -50,3 +50,43 @@ describe("a frame inside one of DevHub's pages", () => {
 		expect(staysInItsFrame("about:blank")).toBe(true);
 	});
 });
+
+describe("the window's document", () => {
+	it("never navigates and opens no window; a link out goes to the browser", () => {
+		opened.length = 0;
+		const listeners = new Map<string, (...args: unknown[]) => void>();
+		let windowOpen:
+			| ((details: { url: string }) => { action: string })
+			| undefined;
+		const contents = {
+			setWindowOpenHandler: (handler: typeof windowOpen) => {
+				windowOpen = handler;
+			},
+			on: (event: string, listener: (...args: unknown[]) => void) =>
+				listeners.set(event, listener),
+		} as unknown as Electron.WebContents;
+		sendLinksToTheBrowser(contents);
+		const navigate = (url: string) => {
+			const preventDefault = vi.fn();
+			listeners.get("will-navigate")!({ preventDefault }, url);
+			return preventDefault.mock.calls.length > 0;
+		};
+		for (const url of [
+			"devhub-app://shell/index.html?other",
+			"devhub-app://diagrams/mermaid-frame.html",
+			"about:blank",
+			"https://example.com/",
+			"file:///etc/passwd",
+		])
+			expect(navigate(url), url).toBe(true);
+		for (const url of [
+			"about:blank",
+			"devhub-app://shell/index.html",
+			"https://example.com/w",
+		])
+			expect(windowOpen!({ url }).action, url).toBe("deny");
+		// Only the web left the app, to the link opener (here the system's);
+		// a local file is never handed on.
+		expect(opened).toEqual(["https://example.com/", "https://example.com/w"]);
+	});
+});

@@ -1,112 +1,42 @@
 /*
- * The tooltip page's own frame, and the tooltip itself.
- *
- * These rules were `.row-tooltip` in `sidebar/sidebarPage.css`, where the
- * Sidebar drew its own. Nothing about how it *looks* changed in the move; what
- * changed is what it is drawn on. It was a `position: fixed` box inside the
- * Sidebar's document, clamped to the Sidebar's column, and on a rail there was
- * no column to clamp it to. Here the document *is* the tooltip: the page draws
- * one box, measures it, and main makes the view exactly that big.
- *
- * So there is no positioning here at all. Where the box goes in the window is
- * `main/shell/windowLayout.ts`'s `tooltipRect`, because only main can see the
- * window — the same division the notices keep.
- *
- * Everything the box does not cover must be transparent, because what is
- * behind it is the real window: a live workbench, the Sidebar, the title bar.
- * A page background would paint a rectangle around the tooltip and the editor
- * under it would be a grey box. As with the notices, this is safe to state
- * plainly because this page does not import `styles/windowBackground.css`, so
- * no `:root[...]` rule can reach this body and paint the window's canvas over
- * what is behind the layer. See `styles/windowBackground.test.ts`.
+ * The tooltip a Sidebar row raises, drawn over everything in the window's
+ * document (`TooltipApp.tsx`). Where it goes is `tooltipRect`'s
+ * (`model/windowLayout.ts`): `left` and `top` are set on the box, and it is
+ * laid out unseen until it has been measured (`[data-placed]`).
  */
 
 /*
- * The document never scrolls. This view is exactly as big as the box
- * (`tooltipSize.ts` rounds up, main rounds up again), and the box wraps and
- * caps itself to the room main gives it, so nothing in it reaches past the
- * view. `hidden` is the backstop for the fraction of a pixel that rounding is
- * there to absorb, and not what keeps real content in: a document that could
- * scroll is one that shows a scrollbar for a 0.4px overflow.
- *
- * `#root` is a block formatting context and the box is a block in it, so the
- * document is the box's height and not a line box around it — an inline-block
- * box sits on a line that is as tall as the root font's strut wherever the box
- * is shorter than it.
- */
-:root,
-body {
-  overflow: hidden;
-  height: auto;
-  margin: 0;
-  background: transparent;
-}
-
-#root {
-  display: flow-root;
-  margin: 0;
-  background: transparent;
-}
-
-/*
- * One box, sized by its own text, and no shadow under it.
- *
- * The shadow had to go, and dropping it is the fix rather than a taste. This
- * view is exactly the box's rectangle — that is the bargain at the top of this
- * file and in `tooltipSize.ts` — and a shadow is paint *outside* the box: it
- * filled the four triangles the corner radius cuts away, so every tooltip wore
- * a faint translucent square at each corner over whatever was behind it.
- *
- * There were two ways out and only one of them keeps the bargain. Reporting
- * the box's size plus the shadow's extent would have made the rectangle bigger
- * than the box on all four sides, and a `WebContentsView` takes every click
- * inside its bounds whether or not anything is painted there — so the fix for
- * a visual artefact would have been a sixteen-pixel halo of dead pointer
- * around every tooltip, which is the exact failure this page is shaped to
- * avoid. So the shadow goes and the size stays honest.
- *
- * What is left is enough to lift the box, because it was never the shadow
- * doing that work: the border is `--line-strong` rather than a hairline for
- * precisely this reason, and the background is the raised chrome. It also puts
- * the tooltip where the rest of the window already is — nothing else in DevHub
- * casts a shadow at rest.
+ * One box, sized by its own text, with no shadow at rest: the border is
+ * `--line-strong` and the background the raised chrome, which is what lifts
+ * it, as nothing else in DevHub casts a shadow at rest.
  *
  * `width: max-content` with a maximum is what makes the measurement mean
- * anything: an element sized by its content is not constrained by the viewport
- * it is in, so the answer does not depend on the rectangle main last gave this
- * view. Without it the width would be a function of its own last result, and
- * the tooltip would ratchet itself narrower one row at a time — the notices
- * have the same rule, for the same reason (`toasts/stackSize.ts`).
- *
+ * anything: an element sized by its content does not depend on where it was
+ * last placed, so the width is never a function of its own last result.
  * `--tooltip-max-width` is the point at which a fact stops being one line and
- * starts being a paragraph; past it the text wraps rather than running to the
- * window's edge. The lines are elements now rather than newlines in a string,
- * because each one carries a mark: the box no longer needs `pre-line`, and the
- * wrapping it used to do for a `\n` is done by the rows themselves.
+ * starts being a paragraph.
  *
- * The box **takes the pointer**, where it used to refuse it. It had
- * `pointer-events: none`, which was belt-and-braces rather than load-bearing —
- * this view is not in the window's child list unless a tooltip is up, and its
- * bounds are the size of this box, so there was nothing under it to steal a
- * click from. It had to go: the box is now something to point at, because it
- * holds the links to the pages a row's facts name, and a box the pointer
- * cannot enter is a link nobody can click. What keeps it from eating the
- * click aimed at the row it is about is what always did — it is not over the
- * row, and it is not in the window at all when there is nothing to say.
- *
- * That the box stays up while the pointer is in it is not decided here or
- * anywhere in this page: the row is another view, so main arbitrates. See
- * `main/shell/tooltipView.ts`.
+ * The box takes the pointer: it holds the links to the pages a row's facts
+ * name. It is never over the row it is about (`tooltipRect`), and it is not
+ * drawn when there is nothing to say. That it stays up while the pointer is
+ * in it is `tooltipState.ts`'s.
  */
+.tooltip-box[data-placed] {
+  visibility: visible;
+}
+
 .tooltip-box {
   --tooltip-max-width: 480px;
 
+  position: fixed;
+  z-index: var(--z-tooltip);
+  visibility: hidden;
   display: block;
   box-sizing: border-box;
   width: max-content;
   max-width: var(--tooltip-max-width);
   /* A box taller than the window is capped: `TooltipApp` sets `max-height`
-     from the room main sent, and what is past it is cut at the box's edge
+     from the room `tooltipRoom` leaves, and what is past it is cut at the box's edge
      under a fade (`[data-capped]`, below) — said, not hidden, and never a
      scrollbar, which in a tooltip reads as broken. Ordinary content never
      reaches the cap. */
@@ -125,9 +55,9 @@ body {
   overflow-wrap: break-word;
 }
 
-/* Cut short at the room main gave it: the last lines fade out at the box's
+/* Cut short at its room: the last lines fade out at the box's
    edge, so the cut reads as one rather than as a line that ends early. Set
-   by `tooltipSize.ts` when the content is taller than the box. */
+   by `TooltipApp.tsx` when the content is taller than the box. */
 .tooltip-box[data-capped] {
   mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
 }

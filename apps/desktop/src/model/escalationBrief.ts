@@ -6,7 +6,7 @@
  * report that stands on its own — no pointer outside itself (前回, 先ほど,
  * 上記のタスク, as discussed), every `#12`, `PR 1234` or `Issue 56`
  * resolvable to a URL in it, a title that says the matter in words — and a
- * `proceed` its evidence (a picture, a code block, real output, or an
+ * step's approval its evidence (a picture, a code block, real output, or an
  * attachment).
  *
  * Pure: no DOM, no Node.
@@ -177,9 +177,9 @@ export interface ReleaseRequest {
  * The release checks (see the module): what keeps escalation `request`
  * from the board, each with how to fix it; empty when nothing does. Every
  * kind: it stands on its own (no pointer outside it, every number
- * resolvable to a URL in it, a title in words). A `proceed`: evidence (a
+ * resolvable to a URL in it, a title in words). An `approval`: evidence (a
  * picture, a code block, real output, or an attachment). The step a
- * `proceed` is for is the service's to check (it knows the task's
+ * `approval` is for is the service's to check (it knows the task's
  * workflow).
  */
 export function releaseProblems(request: ReleaseRequest): readonly string[] {
@@ -202,9 +202,9 @@ export function releaseProblems(request: ReleaseRequest): readonly string[] {
     problems.push(
       `the body refers to ${bare.join(", ")} by number alone: send it back for the full URLs.`,
     );
-  if (request.kind === "proceed" && !hasEvidence(request))
+  if (request.kind === "approval" && !hasEvidence(request))
     problems.push(
-      "a proceed needs evidence: a picture, a code block, real output (a '## 実行結果' section) or an attachment. Send it back for the member to add it.",
+      "a step's approval needs evidence: a picture, a code block, real output (a '## 実行結果' section) or an attachment. Send it back for the member to add it.",
     );
   return problems;
 }

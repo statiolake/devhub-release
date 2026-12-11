@@ -51,21 +51,21 @@ What the person asked for:
 The tokens in `apps/desktop/src/shell/styles/tokens.css` are the only
 durations and curves:
 
-| what                                                                     | duration                                                                                   | easing                                                        | moves                                                                 |
-| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------- | --------------------------------------------------------------------- |
-| hover, press, focus edge                                                 | `--motion-fast` 120 ms                                                                     | `--ease-standard`                                             | colour, `scale()` on press                                            |
-| something arriving (an entry, a card, a notice, a line)                  | `--motion-base` 180 ms / `--motion-slow` 240 ms                                            | `--ease-enter`                                                | rises `--motion-rise` (6px), grows from `--motion-scale-in`, fades in |
-| a popover                                                                | `--motion-base`                                                                            | `--ease-enter`                                                | from `--motion-scale-popover`, half a rise                            |
-| a small control popping in (Stop, the way back to the end, a check)      | `--motion-slower` 320 ms                                                                   | `--ease-pop`                                                  | from `--motion-scale-pop`                                             |
-| something leaving                                                        | `--motion-exit` 140 ms                                                                     | `--ease-exit`                                                 | fades, half a rise, in place                                          |
-| a change of place (FLIP glide)                                           | 240 ms (`GLIDE_MS`)                                                                        | `--ease-standard`                                             | `translate()` only                                                    |
-| a transcript following an entry that arrived (`followGlide.ts`)          | 167 ms (`FOLLOW_GLIDE_MS`)                                                                 | WinUI's point to point `(0.55, 0.55, 0, 1)`                   | the transcript's `translateY()` only                                  |
-| a disclosure opening or closing                                          | `--motion-slow`                                                                            | `--ease-standard`                                             | its own block size                                                    |
-| a scroll by the wheel in a terminal ("Scrolling")                        | 120 ms (`GLIDE_MS`)                                                                        | ease-out cubic `1 - (1 - t)³` (`glideOn`), taken on at speed  | the content's `translateY()` only                                     |
-| panes as their layout changes (`docs/pane-motion.md`)                    | 167 ms (zoom 250, a key's step 83, a drag 0; a window switch WinUI's slide, 300 ms)        | WinUI's point to point `(0.55, 0.55, 0, 1)` (`paneMotion.ts`) | `translate()` of nested clips and content, `opacity`                  |
-| the グラフ diagram gliding to a node a count or a mark goes to (`revealNode.ts`) | 240–480 ms by distance (`revealMs`)                                                         | `--ease-standard`                                             | the scroll box's real scroll, landing exactly                         |
-| that node's one beat on arrival                                          | 640 ms swell, 1.2 s light                                                                  | `--ease-enter` up, `--ease-standard` back                     | `scale(1.12)` and back; under Reduce Motion the edge and glow alone   |
-| the browser Agent's cursor going to where it acts (`docs/browser.md`, "Seeing the Agent") | 120–300 ms by distance (`glideMs`); the act waits for its arrival                            | `--ease-standard`                                             | the cursor's `translate()` only; under Reduce Motion a jump, and the act at once |
+| what                                                                                      | duration                                                                            | easing                                                        | moves                                                                            |
+| ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| hover, press, focus edge                                                                  | `--motion-fast` 120 ms                                                              | `--ease-standard`                                             | colour, `scale()` on press                                                       |
+| something arriving (an entry, a card, a notice, a line)                                   | `--motion-base` 180 ms / `--motion-slow` 240 ms                                     | `--ease-enter`                                                | rises `--motion-rise` (6px), grows from `--motion-scale-in`, fades in            |
+| a popover                                                                                 | `--motion-base`                                                                     | `--ease-enter`                                                | from `--motion-scale-popover`, half a rise                                       |
+| a small control popping in (Stop, the way back to the end, a check)                       | `--motion-slower` 320 ms                                                            | `--ease-pop`                                                  | from `--motion-scale-pop`                                                        |
+| something leaving                                                                         | `--motion-exit` 140 ms                                                              | `--ease-exit`                                                 | fades, half a rise, in place                                                     |
+| a change of place (FLIP glide)                                                            | 240 ms (`GLIDE_MS`)                                                                 | `--ease-standard`                                             | `translate()` only                                                               |
+| a transcript following an entry that arrived (`followGlide.ts`)                           | 167 ms (`FOLLOW_GLIDE_MS`)                                                          | WinUI's point to point `(0.55, 0.55, 0, 1)`                   | the transcript's `translateY()` only                                             |
+| a disclosure opening or closing                                                           | `--motion-slow`                                                                     | `--ease-standard`                                             | its own block size                                                               |
+| a scroll by the wheel in a terminal ("Scrolling")                                         | 120 ms (`GLIDE_MS`)                                                                 | ease-out cubic `1 - (1 - t)³` (`glideOn`), taken on at speed  | the content's `translateY()` only                                                |
+| panes as their layout changes (`docs/pane-motion.md`)                                     | 167 ms (zoom 250, a key's step 83, a drag 0; a window switch WinUI's slide, 300 ms) | WinUI's point to point `(0.55, 0.55, 0, 1)` (`paneMotion.ts`) | `translate()` of nested clips and content, `opacity`                             |
+| the グラフ diagram gliding to a node a count or a mark goes to (`revealNode.ts`)          | 240–480 ms by distance (`revealMs`)                                                 | `--ease-standard`                                             | the scroll box's real scroll, landing exactly                                    |
+| that node's one beat on arrival                                                           | 640 ms swell, 1.2 s light                                                           | `--ease-enter` up, `--ease-standard` back                     | `scale(1.12)` and back; under Reduce Motion the edge and glow alone              |
+| the browser Agent's cursor going to where it acts (`docs/browser.md`, "Seeing the Agent") | 120–300 ms by distance (`glideMs`); the act waits for its arrival                   | `--ease-standard`                                             | the cursor's `translate()` only; under Reduce Motion a jump, and the act at once |
 
 Repeating motion (the activity dots, a spinner, the ripple of a グラフ node
 awaiting the person's answer) is what something is doing now; it is the
@@ -211,44 +211,28 @@ composer) is placed in the frame the measurement changes in — a
 `ResizeObserver` answer is rendered with `flushSync` — or it trails what it
 stands on by a frame through every resize.
 
-## Views main moves
+## Regions move with their document
 
-The window is several pages, each in its own view, and main lays them out
-(`windowLayout.ts`). A view's picture is its page's last frame, drawn for one
-size. Moved at its size, a view lands exactly, in the same frame as every
-other view; resized where it stands, its old picture stays where it was
-until the page catches up. Moved _and_ resized — every content view when the
-Sidebar collapses or expands, the Agent half entering or leaving a split,
-the Orchestrator's conversation beside its board — the old picture is drawn
-at the new place until the page has drawn again: the conversation showed
-209px off for one to three frames.
+The window is one document (`docs/window-and-pages.md`), and every region
+of it — the Sidebar, the Agents, a conversation, a terminal, the Editor, a
+browser tab's `<webview>` — is laid out by the same style pass and painted in
+the same frame. A change of arrangement (the Sidebar collapsing, a split's
+Agent half coming or going, the Orchestrator's conversation beside its
+board), a divider being dragged and the window being resized move and
+resize every region together, with no picture of an old size drawn at a new
+place. The one exception is a browser tab's page, which its own renderer
+draws again at the new size: until it has, Chromium shows its last frame
+(not measured frame by frame yet).
 
-So a change of arrangement moves such a view in two exact steps
-(`ShellWindow.staged`): it is resized off the window, its page says when it
-has drawn at that size (`settleLayout`, answered by every page's preload),
-and it is then moved to its place at that size. Between the two its place
-is the content area's empty ground for a few frames — never a picture in the
-wrong place — and a page that does not answer within 200 ms is not waited
-for. A divider being dragged and the window being resized are followed
-frame by frame instead: holding a view back at every step would blank it the
-whole way, and a view that fills the content area keeps its origin through a
-window resize, so only a split's Agent half moves there, by its share of
-each step.
-
-A view coming on screen at a size it has never been laid out at waits the
-same way, in any pass: a Workspace's or Scratch's terminal is made the moment
-it is first shown, with the empty rectangle a new view starts with, and placed
-at once its page was laid out from that rectangle to its place in the frames
-after — on the Mac, the content growing out of the window's top-left corner
-(the person: 「スクラッチとかを最初に開いた時、左上一点から右下に伸びるような
-アニメーションになるが、このアニメーションはなくしたい」). Staged, it appears at
-its bounds in one move. A view sized while it was hidden is shown at once.
-
-Measured on Xvfb at deviceScaleFactor 2, 60 fps screen captures: the
-Sidebar toggled over a conversation drew it 104–209px off for 1–3 frames
-each way before; after, no frame shows a view off its place, and the
-content area is empty for 2–4 frames. The same holds over a split and the
-Orchestrator's board.
+It was not always so. The window used to be several pages, each in its own
+view, laid out by main; a view moved and resized at once drew its old
+picture at its new place until its page caught up (209px off for one to
+three frames, measured on Xvfb at deviceScaleFactor 2, 60 fps captures), so
+main moved such a view in two steps and held back a new view until its page
+had drawn at its size (the content growing out of the window's top-left
+corner on the Mac before that: 「スクラッチとかを最初に開いた時、左上一点から右下に伸びるような
+アニメーションになるが、このアニメーションはなくしたい」). Both went with the views
+(`docs/decisions/window.md`).
 
 ## Following new entries
 
@@ -428,11 +412,6 @@ above the end moving after it has landed.
 
 ## Known, not yet fixed
 
-- **A divider being dragged, and a split's Agent half through a window
-  resize,** move a view and resize it at every step, and each step can show
-  the view's previous picture at its new place for a frame — off by that
-  step's distance, a few pixels. Holding the view back at every step would
-  blank it for the whole drag (see "Views main moves").
 - **Quick replies that wrap.** An escalation's composer keeps one row of
   room for its question's options; options that need a second row still
   lift its top edge by that row when they arrive.

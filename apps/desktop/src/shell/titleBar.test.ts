@@ -8,13 +8,10 @@
  * nothing; with `hidden` there is no bar and the Sidebar keeps the lights'
  * band clear itself, with a rail wide enough to hold them.
  *
- * The band the lights sit in belongs to the *window's own page* in both, and
- * that is the one thing the two chromes are not free to differ about: a drag
- * region is collected from the window's own web contents, and whether one
- * declared inside a `WebContentsView` composes into the same handle is not
- * something this codebase can check. So with `shown` the band is the bar and
- * with `hidden` it is `.window-drag-strip`, and the Sidebar's *view* starts
- * under it either way (`main/shell/windowLayout.ts`, `sidebarRect`).
+ * The band the lights sit in belongs to the *window's own document* in both,
+ * and that is the one thing the two chromes are not free to differ about. So
+ * with `shown` the band is the bar and with `hidden` it is
+ * `.window-drag-strip`, and the Sidebar's region starts under it either way.
  *
  * This is the test that the two answers stay two answers, and that neither of
  * them is "the other one with a rule missing".
@@ -190,8 +187,7 @@ describe("the window's two chromes", () => {
    * opt-out for everything in it that does something — a rule the next control
    * added to the Sidebar would have had to remember, and one that also carried
    * "a scrollbar inside a drag rectangle moves the window". Both are gone: the
-   * Sidebar is a `WebContentsView`, a drag region is collected from the
-   * window's own contents, and this document is those contents.
+   * one drag region is the band, and nothing in the Sidebar is in it.
    */
   it("keeps the drag region on the window's own page, in both chromes", () => {
     expect(shell).toContain(

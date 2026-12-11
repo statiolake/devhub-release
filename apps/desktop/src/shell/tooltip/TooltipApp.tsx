@@ -1,53 +1,17 @@
 /**
- * The page a tooltip is drawn on.
+ * The tooltip a Sidebar row raises: one box with a list of facts in it,
+ * drawn in the window's document beside the row.
  *
- * Its own view, its own entry, its own root handler, and less in it than any
- * other page DevHub has: one box with a list of facts in it. No model, no
- * snapshot, no appearance, no notices.
+ * Over everything (`--z-tooltip`), and against the *window*, not the
+ * Sidebar's column, so the sentence runs out over the editor the way a
+ * tooltip is supposed to: where it goes is `tooltipRect`'s
+ * (`model/windowLayout.ts`), given the row's rectangle the row said
+ * (`tooltipState.ts`) and the size the box came out here. The box wraps to
+ * the room `tooltipRoom` leaves and stops at its height rather than growing
+ * past the window.
  *
- * # Why this is a page at all
- *
- * Because the Sidebar could not draw it. A tooltip drawn inside the Sidebar's
- * `WebContentsView` is clipped by that view, and the row that most needs one
- * is the glyph on a collapsed rail — where the view is 44px wide with a title
- * bar and 76px without. `RowTooltip.tsx` measured that and refused to draw
- * anything at all below a readable width, which was the honest answer to the
- * wrong question: the fix is not a narrower sentence, it is a box that is not
- * inside the column. This view is a child of the *window*, so the sentence
- * runs out over the editor the way a tooltip is supposed to.
- *
- * That is the same move the notices made, for the same reason, and it keeps
- * the same bargain: **this view is exactly as big as what it draws.** A
- * `WebContentsView` is a native view whose hit testing is by rectangle — every
- * click inside its bounds is its own whether or not anything is painted there,
- * and Electron 42 gives a view no way to stand aside. So a window-sized
- * transparent tooltip layer would be a window-sized hole in the editor. The
- * page measures; main places.
- *
- * # The whole contract, said once
- *
- * **Arriving from main**
- * - `devhub:tooltip-text` — the facts to draw, or nothing to draw none.
- * - `devhub:theme-changed` — the palette, handled outside React by
- *   `installPalette`, so the box wears the Workbench's colours.
- *
- * **Leaving for main**
- * - `devhub:tooltip-size` — how big the box is. This view is exactly that big.
- * - `devhub:tooltip-pointer` — whether the pointer is in the box. Half of an
- *   answer main assembles: the Sidebar's leave is the other half, and neither
- *   page can see the other's pointer. See `main/shell/tooltipView.ts`.
- * - `devhub:open-link` — a line that names a page on GitHub was
- *   clicked: the repository, the Issue or the pull request of the row.
- * - `devhub:raise-failure` — what began *here*, one way. Drawn nowhere here:
- *   this page has no room for a failure and no business reporting one, so it
- *   goes to the page that draws them like every other page's does.
- *
- * **And nothing else.** In particular *not* the anchor, though it is part of
- * the request the Sidebar sends. It is the owner's: `windowLayout.ts` turns it
- * into a rectangle, and this page never learns where it ended up. Handing it
- * to a renderer that cannot act on it would be one more member on a bridge
- * whose page has no use for it — the shape `onModals` had on four bridges that could never receive it,
- * which is exactly what the per-page contract exists to make unspellable.
+ * The pointer on the box is the row's tooltip held: the row's leave is only
+ * a release (`releaseTooltip`), and arriving here keeps it up.
  */
 
 import {
@@ -55,14 +19,25 @@ import {
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { devhub } from "./client";
+import { shellBridge } from "../window/bridge";
 import { toAppError } from "../failure";
 import { isGitHubPage } from "../githubPage";
-import { useTooltipContent } from "./tooltipText";
-import { useTooltipSize } from "./tooltipSize";
+import {
+  setTooltipSize,
+  tooltipPlacement,
+  tooltipPointerIs,
+  tooltipRequest,
+  watchTooltip,
+} from "./tooltipState";
+import {
+  tooltipRect,
+  tooltipRoom,
+  type LayoutSize,
+} from "../../model/windowLayout";
 import {
   Glyph,
   GLYPH_NAMES,
@@ -77,13 +52,13 @@ import { resetsIn, resetTime } from "../resetTime";
 import { usageLevel } from "../usageLevel";
 
 /**
- * Whether this is a mark this page can draw.
+ * Whether this is a mark the box can draw.
  *
- * The wire carries an identifier and never a drawing, so the two pages share
+ * The wire carries an identifier and never a drawing, so the row and the box share
  * one set of marks (`icons.tsx`) and no SVG crosses the bridge. A name that
  * does not resolve draws no mark rather than throwing: the fact beside it is
  * still the fact, and a tooltip is the last place in DevHub that should be
- * able to take a view down.
+ * able to take the window's document down.
  */
 function glyphName(icon: string | undefined): GlyphName | undefined {
   return icon !== undefined && (GLYPH_NAMES as readonly string[]).includes(icon)
@@ -94,9 +69,9 @@ function glyphName(icon: string | undefined): GlyphName | undefined {
 /**
  * One of the box's links, followed.
  *
- * `preventDefault` because this document is never navigating anywhere: it is
- * one box drawn in a view the size of itself, and replacing it with GitHub's
- * page would put a website inside a tooltip. The URL leaves through main, the
+ * `preventDefault` because the window's document is never navigating
+ * anywhere: following the link in place would replace DevHub with GitHub's
+ * page. The URL leaves through main, the
  * way every link DevHub draws does, and only when it is a GitHub page — the
  * three places a row's facts name — whatever the line arrived carrying.
  */
@@ -107,42 +82,82 @@ function useFollow(): (
   return useCallback((href, event) => {
     event.preventDefault();
     if (!isGitHubPage(href)) return;
-    void devhub()
+    void shellBridge()
       .openLink(href)
-      // What began here is raised and never drawn here: this page has one box
-      // in it and no room for a failure, so it goes to the page that draws
-      // them. A click that quietly did nothing is the failure this catch
+      // What began here is raised and never drawn here: the box has no room
+      // for a failure, so it goes to where the window draws failures. A click that quietly did nothing is the failure this catch
       // exists to prevent.
-      .catch((error: unknown) => devhub().raiseFailure(toAppError(error)));
+      .catch((error: unknown) => shellBridge().raiseFailure(toAppError(error)));
   }, []);
 }
 
-export function TooltipApp() {
-  const content = useTooltipContent(devhub);
-  const measure = useTooltipSize(content);
-  const follow = useFollow();
-  // Where the pointer is, as a fact for main. The box is a view of its own, so
-  // the pointer crossing into it from a row is a leave in the Sidebar and an
-  // enter here, and only main sees both. It is reported on the box rather than
-  // on the document because the view is exactly the box's size: entering the
-  // view *is* entering the box.
-  const pointer = useCallback((inside: boolean) => {
-    devhub().reportTooltipPointer(inside);
+/** The box's size, as it is drawn, for `tooltipRect`; and whether it is cut short. */
+function useMeasure(drawn: unknown): (element: HTMLElement | null) => void {
+  const element = useRef<HTMLElement | null>(null);
+  const measure = useCallback((next: HTMLElement | null) => {
+    element.current = next;
   }, []);
-  // Nothing to say is a size of zero, which is how this view leaves the
-  // window altogether — reported by `useTooltipSize`, which watches the
-  // element going away rather than waiting for an observer that cannot fire
-  // on a detached node.
-  if (content === undefined) return null;
-  const { lines, room } = content;
+  useEffect(() => {
+    const node = element.current;
+    if (!node || drawn === undefined) return;
+    let live = true;
+    const take = () => {
+      if (!live || !node.isConnected) return;
+      const capped = node.scrollHeight > node.clientHeight + 1;
+      if (node.hasAttribute("data-capped") !== capped) {
+        node.toggleAttribute("data-capped", capped);
+      }
+      const box = node.getBoundingClientRect();
+      setTooltipSize({ width: box.width, height: box.height });
+    };
+    const resized = new ResizeObserver(take);
+    resized.observe(node);
+    const changed = new MutationObserver(take);
+    changed.observe(node, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+    });
+    void document.fonts?.ready.then(take);
+    take();
+    return () => {
+      live = false;
+      resized.disconnect();
+      changed.disconnect();
+    };
+  }, [drawn]);
+  return measure;
+}
+
+export function TooltipApp({
+  windowSize,
+  column,
+}: {
+  /** The window's content size. */
+  readonly windowSize: LayoutSize;
+  /** The Sidebar's visible trailing edge (`sidebarTrailingEdge`). */
+  readonly column: number;
+}) {
+  const request = useSyncExternalStore(watchTooltip, tooltipRequest);
+  const placement = useSyncExternalStore(watchTooltip, tooltipPlacement);
+  const measure = useMeasure(request);
+  const follow = useFollow();
+  if (request === undefined) return null;
+  const { lines } = request;
+  const room = tooltipRoom(windowSize);
+  // Laid out where it cannot be seen until it has a size: how a sentence
+  // wraps is the one thing only a laid-out box knows.
+  const rect =
+    placement === undefined
+      ? undefined
+      : tooltipRect(windowSize, placement, column);
   return (
     // Not `role="tooltip"`, and hidden from the accessibility tree outright:
     // the row's own accessible name is these same facts in words
     // (`rowDescription.ts` composes both), so a reader announced them as the
     // row was reached. Exposing them again would read the row twice, once as
-    // itself and once as its own tooltip. It is doubly true now that the two
-    // are in different documents — nothing here is in the Sidebar's tree to be
-    // read at all.
+    // itself and once as its own tooltip.
     <div
       className="tooltip-box"
       // Except where it holds something to act on that the row does not: the
@@ -153,20 +168,18 @@ export function TooltipApp() {
           : "true"
       }
       ref={measure}
-      // The most the box may be, from main: the window less its margins. The
-      // box wraps to this width and stops at this height, so what is measured
-      // is what fits and the view is never cut short of its own box. See
-      // `TooltipContentWire.room`.
-      style={
-        room === undefined
-          ? undefined
-          : {
-              maxWidth: `min(var(--tooltip-max-width), ${room.width}px)`,
-              maxHeight: `${room.height}px`,
-            }
-      }
-      onPointerEnter={() => pointer(true)}
-      onPointerLeave={() => pointer(false)}
+      data-placed={rect === undefined ? undefined : ""}
+      // The most the box may be: the window less its margins. The box wraps
+      // to this width and stops at this height, so what is measured is what
+      // fits (`tooltipRoom`).
+      style={{
+        left: `${rect?.x ?? 0}px`,
+        top: `${rect?.y ?? 0}px`,
+        maxWidth: `min(var(--tooltip-max-width), ${room.width}px)`,
+        maxHeight: `${room.height}px`,
+      }}
+      onPointerEnter={() => tooltipPointerIs(true)}
+      onPointerLeave={() => tooltipPointerIs(false)}
     >
       {lines.map((line, index) =>
         // The lines of one tooltip have no identity of their own: they are a
@@ -229,7 +242,7 @@ function FactLine({
             className="tooltip-line-text tooltip-line-link"
             href={href}
             // Out of the tab order, because the box is out of the
-            // accessibility tree; this view never holds the keyboard anyway.
+            // accessibility tree; the box never holds the keyboard anyway.
             tabIndex={-1}
             onClick={(event) => follow(href, event)}
           >
@@ -315,8 +328,8 @@ function withCopy(
  * own — nothing small in DevHub's tooltips raises one. A click copies through
  * main (`writeClipboard`); once the write lands the mark is a check for
  * `COPIED_MS`, in place. A write that failed is raised, never confirmed. The
- * box stays up while the pointer is in it (`tooltipView.ts`), so this can be
- * reached.
+ * box stays up while the pointer is in it (`tooltipState.ts`), so this can
+ * be reached.
  */
 function CopyPath({ path }: { readonly path: string }) {
   const [copied, setCopied] = useState(false);
@@ -335,11 +348,11 @@ function CopyPath({ path }: { readonly path: string }) {
       data-copied={copied || undefined}
       onClick={(event) => {
         event.preventDefault();
-        void devhub()
+        void shellBridge()
           .writeClipboard(path)
           .then(
             () => setCopied(true),
-            (error: unknown) => devhub().raiseFailure(toAppError(error)),
+            (error: unknown) => shellBridge().raiseFailure(toAppError(error)),
           );
       }}
     >
@@ -485,10 +498,10 @@ function RegisterHow({
           onClick={(event) => {
             event.preventDefault();
             if (!isConsolePage(register.consoleUrl)) return;
-            void devhub()
+            void shellBridge()
               .openLink(register.consoleUrl)
               .catch((error: unknown) =>
-                devhub().raiseFailure(toAppError(error)),
+                shellBridge().raiseFailure(toAppError(error)),
               );
           }}
         >
@@ -505,11 +518,12 @@ function RegisterHow({
           type="button"
           className="tooltip-how-copy"
           onClick={() => {
-            void devhub()
+            void shellBridge()
               .writeClipboard(register.command)
               .then(
                 () => setCopied(true),
-                (error: unknown) => devhub().raiseFailure(toAppError(error)),
+                (error: unknown) =>
+                  shellBridge().raiseFailure(toAppError(error)),
               );
           }}
         >

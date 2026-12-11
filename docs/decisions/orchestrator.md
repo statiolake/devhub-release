@@ -665,7 +665,7 @@ own failures were escalations on tracking tasks.
 | `#recordEvents` skipping a task while off (`leftAlone`) | drop | off stops telling; observing goes on |
 | `#watchRunning`, `withdrawn_moved` | keep | "One escalation per task, and running members" |
 | `#withdrawRunning`'s move to a tracking task | drop | a bug report is no escalation |
-| `standsWhileRunning` | change | `browser_handover`, `suppress_event` |
+| `standsWhileRunning` | drop | derived (#194 follow-up): what stands for a condition (`standsForCondition`) is ruled by it alone, so a run withdraws only an agent's words |
 | `report_withdrawn`, `hour_withdrawn` | keep | the running member (a run the leader did not start), the hour |
 | `#promoteDrafts`' `#wordsDue` events half | drop | `#memberBusy`, the instruction half of `#wordsDue`, `#answerInFlight` and `#promptUnraised` stay (the request shown first) |
 | `devhub_bug` as an escalation kind, its 「リトライ」 | drop | "Bug reports": `TasksFile.bugReports`, `devhub --tell bug` |
@@ -937,3 +937,136 @@ task's one escalation, and the member's live requests (a CLI's prompt, a
 | `bugsAwaitMaster` | change | `forMaster`, `awaitsMaster` |
 | `#watchRunning`, `#withdrawRunning` | rename | `#watchOverridden`, `#withdrawOverridden` (`overrideOf`, `overrideNote`) |
 | — | add | `withdrawn_bug` (the raiser told), `withPrecedence` (on load) |
+
+## A bug report holds an escalation back to its draft: never withdrawn
+
+statiolake/project-items#189's second follow-up, 2026-12-10. Changes "A bug
+report overrides an escalation on its task: never both" above: a report
+raised on a task withdrew the escalation shown there into its past
+(「不具合報告 bug N が立ったので取り下げ」), told its raiser to raise it again
+(`withdrawn_bug`), and a file stored with both was normalised the same way
+on load.
+
+**Settled** (the owner: 「今まで不具合についてエスカレの枠組みの中で扱ってたと
+きは「下書きとして上から...」みたいなこと言ってたじゃん。エスカレ外を明確化しつ
+つこれと同じ扱いをやってほしいってだけ。ちなみに権限プロンプトがあるからエスカ
+レの下書きの構造は維持してね。取り下げ通知をまとめて伝えるも何も、(エスカレ(含
+む権限プロンプト)+不具合)<=1が常に成り立つはずです。もっと良い設計があるなら
+それでもいいけど。」):
+
+- A bug report standing on a task puts the escalation the task shows —
+  any kind, a permission prompt included — back to the task's draft. It
+  is not withdrawn and nobody is told; once the report is handled the
+  draft is shown again by the draft's own promotion.
+- The escalations' draft structure stays.
+- Per task, (escalations shown) + (bug reports standing) ≤ 1 while a
+  report stands.
+
+**What history shows** (looked up for this record): while DevHub's bugs
+were an escalation kind (`devhub_bug`, tasks files 7 and 8,
+`6c66c673`…`5ed2b14f`), no rule put a shown escalation back to a draft.
+A bug took the task's slot as every escalation did: one shown, one draft;
+an agent's `devhub_bug` raised on a task already showing one became the
+task's draft and waited (a second draft refused), DevHub's own went on a
+tracking task, and its member running moved a shown `devhub_bug` onto a
+tracking task (`toTracking`) instead of withdrawing it. Before that
+(file 6, `6c66c673^`) the leader's `devhub_bug` withdrew what was pending
+(「DevHub の不具合が上がったので取り下げ」), which file 7 deleted. The draft
+the ruling remembers is that waiting draft; this record applies it the
+other way round, the report being the stronger.
+
+**Settled by the coordinator:**
+
+- Held is a draft with a mark (`Escalation.draft.held`: the report and
+  when), so every draft rule applies and nothing new decides when it is
+  shown: `#promoteDrafts`. It keeps its screening, its release, its
+  premise and its condition: a member's goes back to the leader's
+  screening, a released one to the board.
+- What a running member withdraws shown it withdraws held (its premise
+  moved all the same); a `browser_handover` held is not kept back by its
+  member's running turn, which is the wait itself, and closes when the
+  ask is over, as shown.
+- The hour runs for none: a draft has none; shown again, its hour starts
+  then.
+- A held DevHub request stands for its condition (`standsFor` reads a
+  draft too), so its rule never raises it twice; a new DevHub raise under
+  a report is still not made, and the leader's `agent forward` still
+  refused, both read again once the report is handled.
+- A held draft is not amended (the person may have read it) and a second
+  raise is refused naming it. Held beside a draft raised behind it before
+  the report, the task holds two drafts for that while: shown one at a
+  time, in number order, by the one promotion — the one-draft rule is a
+  rule of raising, unchanged.
+- Two open reports on one task could both stand. Now the oldest stands
+  and a later one waits, open and kept, until it is handled
+  (`forMaster`), as the later of two escalations waited.
+- Stored files with both are held once on load (`withPrecedence`), a
+  line each; the field is optional, so version 9 stays.
+- Not settled here: without a report, the member's live requests (a
+  CLI's prompt or question) still stand beside the task's one escalation
+  ("Escalations and running members"), so escalations alone may be two;
+  the walk shows it (a proceed and a forwarded question, two questions
+  of one member). Put to the owner.
+
+| Mechanism (where) | Fate | In this spec |
+| --- | --- | --- |
+| the withdrawal by a bug report, `overrideNote`'s 「不具合報告 bug N が立ったので取り下げ」 | change | `TaskStore.hold`, `holdEscalation`: back to the task's draft |
+| `withdrawn_bug` (the raiser told) | drop | — |
+| `#withdrawOverridden` | rename | `#withdrawRunning`, the running member's alone (`RUNNING_NOTE`) |
+| `withPrecedence`'s withdrawal on load | change | held on load, said |
+| the screening not given while a report stands | drop | held, the escalation is not in screening |
+| every open report on a task standing | change | the oldest stands, a later one waits |
+
+## A member's live request takes the task's slot: one thing stands, always
+
+The record before this one left one case open: without a bug report, a
+member's live request (a CLI's permission prompt or question, a usage
+limit, a `browser_handover`, a question the leader forwards) stood
+beside the task's one escalation, so a task could show two. The owner's
+ruling already covers it — 「(エスカレ(含む権限プロンプト)+不具合)<=1が常に
+成り立つはずです」, and 「権限プロンプトがあるからエスカレの下書きの構造は維持
+してね」: the draft is what keeps a task's other escalation while a prompt
+stands. The coordinator asked for it to hold at all times, by the same
+hold.
+
+- **One order, said once** (`PRECEDENCE`, `precedes`, `forMaster` in
+  `model/forMaster.ts`): a bug report, then a member's live request, then
+  any other escalation; of one rank, the older. Why this order: a report
+  says DevHub is wrong about the task, so nothing it would show there is
+  trusted; a live request is the member stopped now, which nothing moves
+  but the person's answer, and which cannot wait as a draft; an ask was
+  raised as a draft and can wait as one. A live request is told apart by
+  its DevHub condition (`isLiveRequest`: `Escalation.condition`), not
+  by kind.
+- **The store keeps it on every write** (`applyPrecedence` in
+  `TaskStore`'s `#settled`, and on load): whatever a write leaves
+  outranked goes back to its task's draft in that write, by the same
+  `holdEscalation`, so nothing reads two between a raise and the next
+  pass. `#watchOverridden` keeps only its member running (withdrawn) and
+  logs what the store held.
+- **Held under a live request** is held as under a report:
+  `draft.held` names what it waits on (`{ bug }` or `{ escalation }`),
+  nobody is told, no hour, not amended, a second raise refused naming
+  it; it comes back by the draft's promotion once nothing stands. A live
+  request raised where an older one stands is held at once and still
+  stands for its condition, so it is not raised twice.
+- **Several drafts**: a held ask and a draft raised behind it, or a held
+  live request and a held ask, may wait on one task together. They are
+  shown one at a time in the same order (`#promoteDrafts` sorts by
+  `precedes`): a held live request before an ask, then by number. The
+  one-draft rule stays a rule of raising.
+- What a running member withdraws is unchanged: a held ask whose member
+  answered its prompt and runs is withdrawn, as it was when it stood
+  beside the prompt (the owner's scenario 7: both withdrawn).
+- Under a bug report DevHub's raise is still not made (read again each
+  pass), the leader's `agent forward` still refused.
+
+| Mechanism (where) | Fate | In this spec |
+| --- | --- | --- |
+| a live request beside the task's escalation (`raiseByDevhub`, "Escalations and running members") | change | it takes the slot; the escalation is held back to its draft |
+| `TaskStore.hold`, the hold applied by `#watchOverridden` each pass | change | `applyPrecedence` on every write of the store |
+| `withPrecedence` (on load) | rename | `applyPrecedence`, which also holds an escalation stored beside a live request |
+| `draft.held = { at, bug }` | change | `{ at, bug }` or `{ at, escalation }` (`HeldUnder`) |
+| `whatStands` passing every escalation through | change | the first (strongest) alone |
+| drafts promoted in number order | change | in `precedes` order |
+| the walk asserting one thing only while a report stands | change | unconditional, in the store and on the wire, every step |

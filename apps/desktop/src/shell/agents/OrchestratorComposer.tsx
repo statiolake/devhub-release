@@ -50,7 +50,7 @@ import { failureWords } from "../failure";
 import { PictureIcon, SendIcon } from "../conversation/icons";
 import { SEND_KEY, useMessageKeys } from "../conversation/messageKeys";
 import { useAgentsPart } from "./AgentsContext";
-import { devhub } from "./client";
+import { shellBridge } from "../window/bridge";
 import { memory } from "./orchestratorMemory";
 import type { SpecialAction } from "./OrchestratorReport";
 import { ThreadActions } from "./orchestratorRichText";
@@ -160,7 +160,7 @@ function ComposerBox({
   readonly onSend: () => void;
 }) {
   const reportFailure = useAgentsPart("reportFailure");
-  const voice = useMemo(() => devhub().voice as VoiceApi | undefined, []);
+  const voice = useMemo(() => shellBridge().voice as VoiceApi | undefined, []);
   const { dictation, language, cycleLanguage, onKey, onFieldFocus } =
     useFieldDictation({ voice, reportFailure, field, text, setText });
   const keys = useMessageKeys(onSend, (event) => {
@@ -334,7 +334,7 @@ export function AnswerComposer({
         if (next === "") memory.drafts.delete(escalation.id);
         else memory.drafts.set(escalation.id, next);
         // Main refuses to answer or close what the person is typing to.
-        void devhub()
+        void shellBridge()
           .setEscalationDrafts([...memory.drafts.keys()])
           .catch(reportFailure);
         return next;
@@ -364,7 +364,7 @@ export function AnswerComposer({
       setFailed(message(error));
       return;
     }
-    void devhub()
+    void shellBridge()
       .answerEscalation(escalation.id, words, choice, uploads)
       .then(
         () => {
@@ -372,7 +372,7 @@ export function AnswerComposer({
           // field is gone by now (the board shows it answered).
           memory.drafts.delete(escalation.id);
           setTextState("");
-          void devhub()
+          void shellBridge()
             .setEscalationDrafts([...memory.drafts.keys()])
             .catch(reportFailure);
           pictures.sent(images);
@@ -543,7 +543,7 @@ export function InstructComposer({
       setFailed(message(error));
       return;
     }
-    void devhub()
+    void shellBridge()
       .sendOrchestratorInstruction(task.id, text.trim(), uploads)
       .then(
         () => {

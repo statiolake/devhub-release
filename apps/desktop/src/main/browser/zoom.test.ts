@@ -1,7 +1,5 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
-	BROWSER_ZOOM_CHANNEL,
 	browserZoomKey,
 	nextBrowserZoom,
 	readKeptZoom,
@@ -76,13 +74,5 @@ describe("a page's zoom in DevHub's browser", () => {
 			}),
 		).toEqual({ wA: { "github.com": 1.25 } });
 		expect(readKeptZoom(undefined)).toEqual({});
-	});
-
-	it("speaks to the preload on the channel the preload spells", () => {
-		const preload = readFileSync(
-			new URL("pagePreload.cts", import.meta.url),
-			"utf8",
-		);
-		expect(preload).toContain(`const CHANNEL = "${BROWSER_ZOOM_CHANNEL}";`);
 	});
 });

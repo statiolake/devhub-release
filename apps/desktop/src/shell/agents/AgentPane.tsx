@@ -16,9 +16,9 @@ import type { AgentPresentationWire, AgentWire } from "../../ipc/appShell";
  * Every running Agent, mounted; the selected one shown.
  *
  * Whether this is the whole content area or the trailing share of a split is
- * not a question this component has any part in: the view it is drawn in *is*
- * the rectangle the owner decided, and the two presentations that used to be a
- * `data-` attribute here are two rectangles in `main/shell/windowLayout.ts`.
+ * not a question this component has any part in: the region it is drawn in
+ * *is* the rectangle the owner decided, and the two presentations that used to be a
+ * `data-` attribute here are two rectangles in `model/windowLayout.ts`.
  *
  * The pool is why switching between two Agents does not restart either of
  * them: a parked surface keeps its attachment and its scrollback, and coming
@@ -36,15 +36,16 @@ export function AgentPane({
   readonly appearance: AppAppearance | undefined;
   /**
    * The Agent on screen, as the projection says. `undefined` is "none of
-   * them", which is every moment this view is not drawn at all.
+   * them", which is every moment this region is not drawn at all.
    */
   readonly activeKey: string | undefined;
   /**
-   * Which Agents this page draws: the terminal Agents (the Agents page) or
-   * the GUI Agents' conversations (the Conversations page). Two pages, in two
-   * renderers, so a transcript being drawn never holds a terminal's keys —
-   * main shows whichever has the Agent on screen
-   * (`main/shell/windowLayout.ts`, `LayoutState.conversation`).
+   * Which Agents this region draws: the terminal Agents (the Agents region)
+   * or the GUI Agents' conversations (the conversations region). The window
+   * shows whichever has the Agent on screen (`model/windowLayout.ts`,
+   * `LayoutState.conversation`); a transcript's drawing is kept off the
+   * keys' way by the render workers and a transition
+   * (`docs/decisions/window.md`).
    */
   readonly presentation: AgentPresentationWire;
   /**
@@ -79,7 +80,7 @@ export function AgentPane({
           data-surface-key={surface.key}
           hidden={surface.key !== activeKey}
         >
-          {/* The one place the two presentations differ on this page: which
+          {/* The one place the two presentations differ in this region: which
               surface the pane is. Everything around it — the pool, the
               failure drawn over it, the Smart Buttons — is the same pane. */}
           {surface.presentation === "gui" ? (

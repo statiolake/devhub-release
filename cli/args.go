@@ -107,6 +107,9 @@ func ParseArguments(argv []string) Command {
 	if len(argv) > 0 && argv[0] == "--tell" {
 		return Command{Kind: KindTell, Args: append([]string{}, argv[1:]...)}
 	}
+	if AsksForHelp(argv) {
+		return Command{Kind: KindUsage}
+	}
 	if len(argv) > 0 && argv[0] == "toolchain" {
 		return parseToolchain(argv[1:])
 	}
@@ -114,13 +117,26 @@ func ParseArguments(argv []string) Command {
 	if len(args) == 0 {
 		return Command{Kind: KindActivate}
 	}
-	if args[0] == "--help" || args[0] == "-h" {
-		return Command{Kind: KindUsage}
-	}
 	if args[0] == "--agent" {
 		return parseAgent(args[1:])
 	}
 	return parseOptions(args)
+}
+
+// AsksForHelp is the one rule for help, as `--tell`'s words read it in the
+// app (apps/desktop/src/main/cli/words.ts): `--help` or `-h` before any `--`
+// is help wherever it stands, never an argument. After `--` the words are
+// the agent's or the toolchain command's.
+func AsksForHelp(argv []string) bool {
+	for _, arg := range argv {
+		if arg == "--" {
+			return false
+		}
+		if arg == "--help" || arg == "-h" {
+			return true
+		}
+	}
+	return false
 }
 
 // `--option=value` is `--option value`.

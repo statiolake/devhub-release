@@ -20,6 +20,7 @@
  * `docs/orchestrator.md`.
  */
 
+import { previewLayout } from "../window/arrangement";
 import {
   createContext,
   memo,
@@ -66,13 +67,12 @@ import {
 } from "./orchestratorTitles";
 import { StatusMark } from "../components/sidebar/StatusMark";
 import { useAgentsPart } from "./AgentsContext";
-import { devhub } from "./client";
+import { shellBridge } from "../window/bridge";
 import { focusIsOurs, useNavStack } from "./navStack";
 import { linkMenuHandlers, urlMenu } from "../conversation/linkMenu";
 import { RichText, type ThreadPlaces } from "./orchestratorRichText";
 import { splitAttachments } from "../../model/escalationAttachments";
 import { whatStands } from "../../model/forMaster";
-import { usePopup } from "../popups";
 import { withinLightbox } from "../conversation/Lightbox";
 import { historyDirectionOfButton } from "../historyButtons";
 import { ModeControl } from "./OrchestratorDelivery";
@@ -178,7 +178,7 @@ const TABS: readonly { readonly tab: BoardTab; readonly label: string }[] = [
   { tab: "editor", label: "エディタ" },
 ];
 
-/** A tab main lays a page of its own over (the terminal's, the Editor's). */
+/** A tab another region is laid over (the terminal's, the Editor's). */
 const laidOver = (tab: BoardTab) => tab === "terminal" || tab === "editor";
 
 export function OrchestratorBoard({
@@ -194,7 +194,7 @@ export function OrchestratorBoard({
   // that are left.
   useEffect(() => {
     if (releaseOrchestratorMemory(board))
-      void devhub()
+      void shellBridge()
         .setEscalationDrafts([...memory.drafts.keys()])
         .catch(reportFailure);
   }, [board, reportFailure]);
@@ -203,7 +203,7 @@ export function OrchestratorBoard({
   const boardShare = dragShare ?? snapshot.boardShare ?? DEFAULT_BOARD_SHARE;
   const previewShare = useCallback((next: number) => {
     setDragShare(next);
-    void devhub().previewLayout({ boardShare: next });
+    previewLayout({ boardShare: next });
   }, []);
   const commitShare = useCallback(
     (next: number) => {
@@ -211,7 +211,7 @@ export function OrchestratorBoard({
       void dispatch({ type: "resize_orchestrator_board", share: next }).finally(
         () => {
           setDragShare(null);
-          void devhub().previewLayout({ boardShare: null });
+          previewLayout({ boardShare: null });
         },
       );
     },
@@ -300,103 +300,109 @@ export function OrchestratorBoard({
   // The mouse's side buttons over the pane are the window's Back and
   // Forward (`historyButtons.ts`), which walk the pane's views too.
   return (
-    <section
-      ref={section}
-      className="orchestrator-board"
-      aria-label="Orchestrator のボード"
-      style={
-        {
-          "--board-share": String(boardShare),
-        } as CSSProperties
-      }
-      // Focusable from script only, so `Cmd+Q O` can put the keys on the
-      // board itself when nothing on it had them.
-      tabIndex={-1}
-      onFocus={(event) => {
-        lastOnBoard.current = event.target;
-      }}
-    >
-      <header className="orchestrator-board-header">
-        <div className="orchestrator-board-title scrollbar-none">
-          <div
-            className="orchestrator-tabs"
-            role="tablist"
-            aria-label="Orchestrator"
-            onKeyDown={onTabKey}
-          >
-            {TABS.map((one, index) => (
-              <button
-                key={one.tab}
-                ref={(element) => {
-                  tabButtons.current[index] = element;
-                }}
-                type="button"
-                role="tab"
-                id={`orchestrator-tab-${one.tab}`}
-                className="orchestrator-tab"
-                aria-selected={tab === one.tab}
-                aria-controls={`orchestrator-panel-${one.tab}`}
-                tabIndex={tab === one.tab ? 0 : -1}
-                onClick={() => {
-                  // The Terminal or Editor tab, even when it is the one
-                  // shown: choosing it is the keys put in it, and the press
-                  // on it (in the header) has just taken them out (main's
-                  // `paneFocused`).
-                  if (tab !== one.tab || laidOver(one.tab)) choose(one.tab);
-                }}
-              >
-                {one.label}
-              </button>
-            ))}
+    <>
+      <section
+        ref={section}
+        className="orchestrator-board"
+        aria-label="Orchestrator のボード"
+        style={
+          {
+            "--board-share": String(boardShare),
+          } as CSSProperties
+        }
+        // Focusable from script only, so `Cmd+Q O` can put the keys on the
+        // board itself when nothing on it had them.
+        tabIndex={-1}
+        onFocus={(event) => {
+          lastOnBoard.current = event.target;
+        }}
+      >
+        <header className="orchestrator-board-header">
+          <div className="orchestrator-board-title scrollbar-none">
+            <div
+              className="orchestrator-tabs"
+              role="tablist"
+              aria-label="Orchestrator"
+              onKeyDown={onTabKey}
+            >
+              {TABS.map((one, index) => (
+                <button
+                  key={one.tab}
+                  ref={(element) => {
+                    tabButtons.current[index] = element;
+                  }}
+                  type="button"
+                  role="tab"
+                  id={`orchestrator-tab-${one.tab}`}
+                  className="orchestrator-tab"
+                  aria-selected={tab === one.tab}
+                  aria-controls={`orchestrator-panel-${one.tab}`}
+                  tabIndex={tab === one.tab ? 0 : -1}
+                  onClick={() => {
+                    // The Terminal or Editor tab, even when it is the one
+                    // shown: choosing it is the keys put in it, and the press
+                    // on it (in the header) has just taken them out (main's
+                    // `paneFocused`).
+                    if (tab !== one.tab || laidOver(one.tab)) choose(one.tab);
+                  }}
+                >
+                  {one.label}
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
-        <div className="orchestrator-board-tools">
-          <RequestButton
-            onSend={(text) => devhub().sendOrchestratorRequest(text)}
-          />
-          {/* Always choosable: the mode is DevHub's, not the agent's, and
+          <div className="orchestrator-board-tools">
+            <RequestButton
+              onSend={(text) => shellBridge().sendOrchestratorRequest(text)}
+            />
+            {/* Always choosable: the mode is DevHub's, not the agent's, and
               Start turns an off one on. */}
-          <ModeControl
-            board={board}
-            onChoose={(mode) => {
-              void devhub().setOrchestratorMode(mode).catch(reportFailure);
-            }}
+            <ModeControl
+              board={board}
+              onChoose={(mode) => {
+                void shellBridge()
+                  .setOrchestratorMode(mode)
+                  .catch(reportFailure);
+              }}
+            />
+            <GitHubPill
+              github={board.github}
+              orchestratorAgentId={board.orchestratorAgentId}
+            />
+          </div>
+        </header>
+        {tab === "terminal" ? (
+          <TerminalPage snapshot={snapshot} />
+        ) : tab === "editor" ? (
+          <EditorPage snapshot={snapshot} />
+        ) : (
+          <StackPage
+            pane={section}
+            snapshot={snapshot}
+            workspaces={snapshot.workspaces}
           />
-          <GitHubPill
-            github={board.github}
-            orchestratorAgentId={board.orchestratorAgentId}
-          />
-        </div>
-      </header>
-      {tab === "terminal" ? (
-        <TerminalPage snapshot={snapshot} />
-      ) : tab === "editor" ? (
-        <EditorPage snapshot={snapshot} />
-      ) : (
-        <StackPage
-          pane={section}
-          snapshot={snapshot}
-          workspaces={snapshot.workspaces}
-        />
-      )}
+        )}
+      </section>
       <BoardDivider
         share={boardShare}
         board={section}
         onPreview={previewShare}
         onCommit={commitShare}
       />
-    </section>
+    </>
   );
 }
 
 /**
  * The seam between the board and the orchestrator's conversation: the
  * split's divider (`SplitDivider`'s look and keys) on the board's trailing
- * edge, its last pixel, which the conversation's native view beside it does
- * not cover. The pointer reaches it through main's grab layer over the line
- * (`main/shell/seamGrab.ts`, project-items#190). Dragged, the conversation follows the pointer (main lays it out
- * from `previewLayout`); let go, the model keeps the share (state.json).
- * ←/→ step it 2%; a double click goes back to the default.
+ * edge, its last pixel, drawn over the conversation's region and the
+ * Terminal and Editor tabs' regions beside it (`--z-chrome`), its grab
+ * reaching `--seam-reach` past the line either side. A sibling of the board
+ * and not inside it, so the board's clip does not cut the grab. Dragged, the
+ * conversation follows the pointer (`previewLayout`); let go, the model
+ * keeps the share (state.json). ←/→ step it 2%; a double click goes back to
+ * the default.
  */
 function BoardDivider({
   share,
@@ -464,11 +470,11 @@ function BoardDivider({
 }
 
 /**
- * The Terminal tab's body: the hole main lays the Orchestrator row's
- * Workspace's terminal page into (`boardTerminalRect` in
- * `main/shell/windowLayout.ts`) — the same page, attached to the same `ws-`
+ * The Terminal tab's body: the hole the Orchestrator row's Workspace's
+ * terminal region is laid into (`boardTerminalRect` in
+ * `model/windowLayout.ts`) — the same page, attached to the same `ws-`
  * tmux session, as that Workspace's editor area, so tmux control mode,
- * copy and links are all its own. What is drawn here is only seen until that view is over it.
+ * copy and links are all its own. What is drawn here is only seen until that region is over it.
  */
 function TerminalPage({ snapshot }: { readonly snapshot: AppSnapshot }) {
   const id = snapshot.orchestratorWorkspaceId;
@@ -479,8 +485,7 @@ function TerminalPage({ snapshot }: { readonly snapshot: AppSnapshot }) {
   return (
     <div
       className="orchestrator-stage orchestrator-terminal"
-      // The Workspace's terminal page is laid over it (`popups.ts`).
-      data-laid-over=""
+      // The Workspace's terminal region is drawn over it.
       role="tabpanel"
       id="orchestrator-panel-terminal"
       aria-labelledby="orchestrator-tab-terminal"
@@ -496,12 +501,12 @@ function TerminalPage({ snapshot }: { readonly snapshot: AppSnapshot }) {
 }
 
 /**
- * The Editor tab's body: the hole main lays the Orchestrator row's
- * Workspace's Editor page into (`boardEditor`, the Terminal tab's rectangle
- * in `main/shell/windowLayout.ts`) — the same page as that Workspace's
+ * The Editor tab's body: the hole the Orchestrator row's Workspace's
+ * Editor region is laid into (`boardEditor`, the Terminal tab's rectangle
+ * in `model/windowLayout.ts`) — the same page as that Workspace's
  * エディタ tab beside an Agent (`docs/editor.md`), so its buffers and windows
  * are one. A file of the orchestrator's folder opens here (`docs/orchestrator.md`).
- * What is drawn here is only seen until that view is over it.
+ * What is drawn here is only seen until that region is over it.
  */
 function EditorPage({ snapshot }: { readonly snapshot: AppSnapshot }) {
   const id = snapshot.orchestratorWorkspaceId;
@@ -512,8 +517,7 @@ function EditorPage({ snapshot }: { readonly snapshot: AppSnapshot }) {
   return (
     <div
       className="orchestrator-stage orchestrator-terminal"
-      // The Workspace's Editor page is laid over it (`popups.ts`).
-      data-laid-over=""
+      // The Workspace's Editor region is drawn over it.
       role="tabpanel"
       id="orchestrator-panel-editor"
       aria-labelledby="orchestrator-tab-editor"
@@ -714,7 +718,7 @@ function runTaskOffer(
   offer: TaskCommandOffer,
   reportFailure: (error: unknown) => void,
 ): void {
-  void devhub()
+  void shellBridge()
     .runTaskCommand(task.id, offer.repository, offer.entry.id)
     .catch(reportFailure);
 }
@@ -1319,7 +1323,7 @@ const PlanGraphView = memo(function PlanGraphView({
     canvas,
     fit,
     (task, anchor, before) => {
-      void devhub()
+      void shellBridge()
         .moveOrchestratorTask(task, anchor, before)
         .catch(reportFailure);
     },
@@ -1534,10 +1538,15 @@ const PlanGraphView = memo(function PlanGraphView({
             </>
           );
           const style = {
+            width: NODE_WIDTH,
             // A task's node is placed by its slot (below), a gate by itself.
             ...(node.taskId === undefined ? { left: node.x, top: node.y } : {}),
             ...(node.state === "answer"
-              ? { "--ripple-delay": rippleDelay(ripples.current, node.ref) }
+              ? {
+                  "--ripple-delay": rippleDelay(ripples.current, node.ref),
+                  // The ripple ends 8px out on every side (orchestrator.css).
+                  "--ripple-x": 1 + 16 / NODE_WIDTH,
+                }
               : {}),
           } as CSSProperties;
           if (node.state !== "answer") ripples.current.delete(node.ref);
@@ -1599,7 +1608,7 @@ const PlanGraphView = memo(function PlanGraphView({
               key={node.ref}
               className="orchestrator-node-slot"
               data-pinned={node.pinned}
-              style={{ left: node.x, top: node.y }}
+              style={{ left: node.x, top: node.y, width: NODE_WIDTH }}
             >
               <button
                 type="button"
@@ -1964,8 +1973,8 @@ function GraphPopover({
   readonly children: ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
-  // Over every view laid over the board while it is open (`popups.ts`).
-  usePopup();
+  // Over every region drawn over the board: `--z-popover` in the one
+  // stacking order, since no region isolates its content.
   // Its scroll — the popover is the one thing in it that scrolls — as the
   // entry left it: Back and Forward put it back.
   useLayoutEffect(() => {
@@ -2405,7 +2414,7 @@ function PinToggle({
       aria-label={words}
       title={`${words}: モード（Off / Saving）や同時実行数の上限にかかわらず開始する。`}
       onClick={() => {
-        void devhub()
+        void shellBridge()
           .setOrchestratorTaskPinned(task.id, !pinned)
           .catch(reportFailure);
       }}
@@ -2834,7 +2843,7 @@ function EndDirectTalk({ agent }: { readonly agent: TaskAgentWire }) {
       title={`${agent.name} と直接対話中: Orchestrator からの配信を保留中。`}
       onClick={() => {
         setEnding(true);
-        devhub()
+        shellBridge()
           .setAgentDirect(agent.agentId, false)
           .catch((error: unknown) => {
             reportFailure(error);
@@ -2895,7 +2904,7 @@ function AgentPill({
         if (!agent.resumable || busy.current) return;
         busy.current = true;
         setResuming(true);
-        devhub()
+        shellBridge()
           .resumeAgent(agent.agentId)
           .then(
             () => {
@@ -3547,7 +3556,7 @@ function ItemRows({
 /** A row's click, Enter and right-click menu: the item in DevHub's browser. */
 function useItemMenus(target?: LinkTarget): (url: string) => ItemRowMenu {
   const reportFailure = useAgentsPart("reportFailure");
-  const bridge = devhub();
+  const bridge = shellBridge();
   return (url) => ({
     open: () => {
       void bridge.openLink(url, target).catch(reportFailure);
@@ -3555,7 +3564,7 @@ function useItemMenus(target?: LinkTarget): (url: string) => ItemRowMenu {
     ...linkMenuHandlers(
       () =>
         urlMenu(url, {
-          openLink: (link) => bridge.openLink(link, target),
+          openLink: (link, where) => bridge.openLink(link, target, where),
           copyText: (text) => bridge.copyText(text),
         }),
       (request) => bridge.showContextMenu(request),
@@ -3579,12 +3588,12 @@ function LinkChip({
   const read = itemTitle(useBoardTitles().item(link));
   if (isDevhubLink(link)) return <DevhubLink href={link} />;
   const label = given ?? read;
-  const bridge = devhub();
-  // The conversation's link menu: Open in Browser, Copy Link (`linkMenu.ts`).
+  const bridge = shellBridge();
+  // The conversation's link menu: the two browsers, Copy Link (`linkMenu.ts`).
   const menu = linkMenuHandlers(
     () =>
       urlMenu(link, {
-        openLink: (url) => bridge.openLink(url, target),
+        openLink: (url, where) => bridge.openLink(url, target, where),
         copyText: (text) => bridge.copyText(text),
       }),
     (request) => bridge.showContextMenu(request),
@@ -3690,7 +3699,7 @@ export function OrchestratorStart({
           disabled={problem !== undefined || starting}
           onClick={() => {
             setStarting(true);
-            void devhub()
+            void shellBridge()
               .startOrchestrator()
               .catch(reportFailure)
               .finally(() => {

@@ -13,14 +13,13 @@
  *   text arrives focuses `null` and never asks again, and nothing about that
  *   failure is visible: the sheet is up, it looks ready, and the keys go
  *   nowhere.
- * - **The page did not have the keyboard.** DOM focus and the keyboard are two
- *   different facts in this application — the modal layer is a
- *   `WebContentsView`, and main decides which of the window's contents the keys
- *   reach (`ShellWindow.placeKeyboardIn`). `focus()` in a page that does not
- *   hold them sets `document.activeElement` and nothing else, so the sheet
- *   looks focused and is not. When the keyboard does arrive, Chromium restores
- *   it to whatever `activeElement` says — which is right unless that is the
- *   body, and it is the body exactly in the case above.
+ * - **The window did not have the keyboard.** DOM focus and the keyboard are
+ *   two different facts while the window is not the focused one, or while a
+ *   browser's page holds the keys: `focus()` then sets
+ *   `document.activeElement` and nothing else, so the sheet looks focused and
+ *   is not. When the keyboard does arrive, Chromium restores it to whatever
+ *   `activeElement` says — which is right unless that is the body, and it is
+ *   the body exactly in the case above.
  *
  * So the rule is stated against the element rather than against the mount: the
  * field is focused as soon as it *exists*, whichever render that is, and the

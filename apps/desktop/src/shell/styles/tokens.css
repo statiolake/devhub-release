@@ -282,13 +282,18 @@
      - toast:   a notification, over a sheet so it is never missed.
      - tooltip: a few words that take no click, over everything.
 
-     The window stacks its views in the same order (`windowLayout` in
-     `main/shell/windowLayout.ts`): a page's popup under the floating
-     Sidebar, both under the picker, the toasts and the tooltip. So a sheet
-     drawn inside a page (a picture opened large) is the top of that page,
-     and the window's picker is the modal over every view. Monaco and
+     The window is one document and these are its one order: no region
+     makes a stacking context but the floating Sidebar (`window/document.css`),
+     so a region's popup is over every region, under the floating Sidebar,
+     and both are under the picker, the toasts and the tooltip
+     (`window/stacking.test.ts`). Monaco and
      the control-mode terminal keep their own scales inside an element that
      isolates them. Gaps of ten leave room for a tier, never for a bump. */
+  /* Under the window's regions (`window/document.css`): a browser's page
+     kept but not shown, under the ground; then the shell region's ground,
+     under a shown page (`behind`, which inside a box that isolates itself
+     is behind that box's content). */
+  --z-page-kept: -2;
   --z-behind: -1;
   --z-raised: 1;
   --z-sticky: 10;
@@ -341,7 +346,7 @@
    * macOS title bar's, measured, and the one number both chromes are measured
    * off; the traffic lights are *placed* from it by main, centred in it, so a
    * second copy here is how the lights and the bar they sit in come apart. So
-   * main says both once (`main/shell/windowLayout.ts`, `chromeVariables`) and
+   * main says both once (`model/windowLayout.ts`, `chromeVariables`) and
    * writes them into every page's `<head>` as the page is served. Everything
    * the bar holds is centred in it, so the name and the sidebar control sit on
    * the same line as the lights; with no bar it is the band the Sidebar leaves
@@ -721,8 +726,8 @@
  * starts its own content. The band itself is the *window's own page's* in both
  * chromes — with `shown` it is the title bar, with `hidden` it is the drag
  * strip — because a drag region is only collected from the window's own web
- * contents. The Sidebar's view begins under it either way; see
- * `windowLayout.ts`, `sidebarRect`.
+ * contents. The Sidebar's region begins under it either way; see
+ * `model/windowLayout.ts`, `sidebarRect`.
  */
 .app-shell[data-title-bar="shown"] {
   /* The bar is drawn, and it is where the lights are. */
@@ -761,9 +766,8 @@
    * title bar — it carries the traffic lights and it is what the window is
    * dragged by (`SidebarHeader`) — and on a `hiddenInset` window those lights
    * span to roughly 70-76 css px from the leading edge. A rail narrower than
-   * that would put the close button on a workbench, which is a native view
-   * painted over everything this page draws, and the lights would be sitting
-   * on somebody else's application.
+   * that would put the close button over the Editor or a browser tab's page,
+   * and the lights would be sitting on somebody else's content.
    *
    * So the lights' own span, and nothing more. It comfortably holds what is
    * left of a row — the leading rail and one glyph, 30px of ink — centred, and

@@ -22,7 +22,6 @@ import { AgentsValueProvider, type AgentsValue } from "./AgentsContext";
 import { clockTime, GITHUB_CARD_LINGER_MS } from "./OrchestratorGitHub";
 import { OrchestratorBoard } from "./OrchestratorScreen";
 import { forgetOrchestratorMemory } from "./orchestratorMemory";
-import { popupOpen } from "../popups";
 
 const openLink = vi.fn(() => Promise.resolve());
 window.devhub = {
@@ -490,31 +489,31 @@ describe("the GitHub pill", () => {
     );
   });
 
-  it("is a popup while it shows, so the board's view goes over the terminal under it", () => {
+  it("is a popup at its tier while it shows, over the terminal region under it (`stacking.test.ts`)", () => {
     vi.useFakeTimers();
     // The mode card has something to say: when the nightly switch next is.
     mount({
       github: { state: "active", boards: [] },
       autoOff: { nextAt: NEXT },
     });
-    expect(popupOpen()).toBe(false);
+    expect(screen.queryByRole("dialog")).toBeNull();
     const mode = screen.getByRole("radio", { name: "Off" });
     fireEvent.mouseEnter(mode.closest(".orchestrator-delivery-wrap")!);
     fireEvent.focus(mode);
     // The mode card, then the GitHub card: each a popup, one at a time.
-    expect(popupOpen()).toBe(true);
+    expect(screen.getByRole("dialog")).toHaveClass("orchestrator-github-card");
     fireEvent.mouseLeave(mode.closest(".orchestrator-delivery-wrap")!);
     fireEvent.blur(mode, { relatedTarget: pill() });
     fireEvent.mouseEnter(pill().parentElement!);
     fireEvent.focus(pill());
-    expect(popupOpen()).toBe(true);
+    expect(screen.getByRole("dialog")).toHaveClass("orchestrator-github-card");
     fireEvent.mouseLeave(pill().parentElement!);
     fireEvent.blur(pill());
     act(() => {
       vi.advanceTimersByTime(GITHUB_CARD_LINGER_MS);
     });
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(popupOpen()).toBe(false);
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("opens from the keyboard too", () => {

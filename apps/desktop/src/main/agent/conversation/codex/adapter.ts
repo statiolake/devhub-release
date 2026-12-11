@@ -106,6 +106,7 @@ import {
 	type Usage,
 	withRateLimits,
 	TranscriptInvariantError,
+	signInSaid,
 } from "../../../../model/conversation.js";
 import {
 	elicitationChoices,
@@ -2172,10 +2173,16 @@ export class CodexAdapter implements ProtocolAdapter {
 				? { resetsAt: usedUpReset(this.usage?.rateLimits) }
 				: undefined,
 		);
-		// The provider refused the sign-in: the thread takes no turn until the
-		// person signs in again, and Restart Session starts app-server afresh
-		// to read the new sign-in. What it said is the reason.
-		if (turn.unauthorized && threadId === this.mainThread) {
+		// The provider refused the sign-in (`unauthorized`, or a failed turn
+		// whose words say so: a refresh token expired or revoked,
+		// `signInSaid`): the thread takes no turn until the person signs in
+		// again, and Retry starts app-server afresh to read the new sign-in
+		// and goes on with the turn. What it said is the reason.
+		if (
+			threadId === this.mainThread &&
+			(turn.unauthorized ||
+				(turn.status === "failed" && signInSaid(turn.error ?? undefined)))
+		) {
 			this.broken = true;
 			this.setState({
 				phase: "broken",

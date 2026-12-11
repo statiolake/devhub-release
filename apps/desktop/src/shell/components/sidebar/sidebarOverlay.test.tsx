@@ -5,9 +5,9 @@
  *
  * While the pointer is on the rail the expanded Sidebar floats over the
  * content — the same rows, drawn expanded — and goes when the pointer leaves,
- * after a grace. What is pinned here is the page's half: *when* it floats, and
- * that it says so to main (`previewLayout({ sidebarOverlay })`), which owns
- * where the view goes (`windowLayout.test.ts`).
+ * after a grace. What is pinned here is *when* it floats, and that it says
+ * so to the window's layout (`previewLayout({ sidebarOverlay })`), which owns
+ * where the region goes (`windowLayout.test.ts`).
  */
 
 import { readFileSync } from "node:fs";
@@ -21,10 +21,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppSnapshot } from "../../../ipc/appShell";
-import type {
-  LayoutPreviewWire,
-  SidebarPointerWire,
-} from "../../../ipc/contract";
+import type { LayoutPreviewChange } from "../../window/arrangement";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
 import { SidebarContext } from "../../sidebar/SidebarContext";
 import { Sidebar } from "./Sidebar";
@@ -35,37 +32,49 @@ import {
   LAND_MS,
   OPEN_MS,
 } from "./useSidebarOverlay";
-import { chromeVariables } from "../../../main/shell/windowLayout";
+import { chromeVariables } from "../../../model/windowLayout";
 
-let previews: LayoutPreviewWire[] = [];
-let tooltips: string[] = [];
-/** What main says about the cursor when the page asks (`sidebarPointer`). */
-let cursor: SidebarPointerWire = { inside: false, active: true };
-let asked = 0;
+/**
+ * What the Sidebar told the window's layout, what it asked about the
+ * pointer, and what it did to the tooltip, as the modules it calls see it.
+ */
+const seen = vi.hoisted(() => ({
+  previews: [] as LayoutPreviewChange[],
+  tooltips: [] as string[],
+  /** What the pointer is doing when the Sidebar asks (`sidebarPointer`). */
+  cursor: { inside: false, active: true },
+  asked: 0,
+}));
+
+vi.mock("../../window/arrangement", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../window/arrangement")>()),
+  previewLayout: (change: LayoutPreviewChange) => {
+    seen.previews.push(change);
+  },
+  sidebarPointer: () => {
+    seen.asked += 1;
+    return seen.cursor;
+  },
+}));
+
+vi.mock("../../tooltip/tooltipState", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../tooltip/tooltipState")>()),
+  showTooltip: () => seen.tooltips.push("show"),
+  hideTooltip: () => seen.tooltips.push("hide"),
+  releaseTooltip: () => seen.tooltips.push("release"),
+}));
 
 beforeEach(() => {
   vi.useFakeTimers();
-  previews = [];
-  tooltips = [];
-  cursor = { inside: false, active: true };
-  asked = 0;
+  seen.previews = [];
+  seen.tooltips = [];
+  seen.cursor = { inside: false, active: true };
+  seen.asked = 0;
   window.devhub = {
-    sidebarPointer: () => {
-      asked += 1;
-      return Promise.resolve(cursor);
-    },
     openModal: vi.fn(() => Promise.resolve("")),
     focusSurface: vi.fn(() => Promise.resolve()),
-    previewLayout: (preview: LayoutPreviewWire) => {
-      previews.push(preview);
-      return Promise.resolve();
-    },
     onMenuCommand: () => () => undefined,
-    onSidebarArea: () => () => undefined,
     onChordArmed: () => () => undefined,
-    showTooltip: () => tooltips.push("show"),
-    hideTooltip: () => tooltips.push("hide"),
-    releaseTooltip: () => tooltips.push("release"),
   } as unknown as typeof window.devhub;
 });
 
@@ -164,7 +173,7 @@ function leave(pane: HTMLElement) {
   fireEvent.pointerLeave(pane);
 }
 
-/** Time passes, and main's answers arrive. */
+/** Time passes. */
 async function wait(ms: number) {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(ms);
@@ -172,7 +181,7 @@ async function wait(ms: number) {
 }
 
 const overlays = () =>
-  previews
+  seen.previews
     .filter((preview) => preview.sidebarOverlay !== undefined)
     .map((preview) => preview.sidebarOverlay);
 
@@ -202,15 +211,15 @@ describe("the floating Sidebar", () => {
     expect(overlays()).toEqual([]);
   });
 
-  it("asks main after the grace, and retracts once the cursor is off it", async () => {
+  it("asks after the grace, and retracts once the cursor is off it", async () => {
     const { pane } = mount(true);
     point(pane());
     leave(pane());
     await wait(CLOSE_GRACE_MS - 1);
-    expect(asked).toBe(0);
+    expect(seen.asked).toBe(0);
     expect(pane()).toHaveAttribute("data-overlay", "open");
     await wait(1);
-    expect(asked).toBe(1);
+    expect(seen.asked).toBe(1);
     expect(pane()).toHaveAttribute("data-overlay", "closing");
     // The view is the card's until it has retracted.
     expect(overlays()).toEqual([true]);
@@ -227,7 +236,7 @@ describe("the floating Sidebar", () => {
     point(pane(), 30, 120);
     await wait(CLOSE_GRACE_MS * 3);
     expect(pane()).toHaveAttribute("data-overlay", "open");
-    expect(asked).toBe(0);
+    expect(seen.asked).toBe(0);
     expect(overlays()).toEqual([true]);
   });
 
@@ -245,18 +254,19 @@ describe("the floating Sidebar", () => {
   });
 
   /**
-   * The tooltip a row raised is a view of its own: the pointer on it has left
-   * this document, and only main can say it is still the overlay's.
+   * The tooltip a row raised is outside the card: the pointer on it has left
+   * the card, and only the window's layout (`sidebarPointer`, which knows
+   * where the box is) can say it is still the overlay's.
    */
   it("is held while the cursor is on the tooltip, and goes once it leaves", async () => {
     const { pane } = mount(true);
     point(pane());
-    cursor = { inside: true, active: true };
+    seen.cursor = { inside: true, active: true };
     leave(pane());
     await wait(CLOSE_GRACE_MS * 5);
-    expect(asked).toBe(5);
+    expect(seen.asked).toBe(5);
     expect(pane()).toHaveAttribute("data-overlay", "open");
-    cursor = { inside: false, active: true };
+    seen.cursor = { inside: false, active: true };
     await wait(CLOSE_GRACE_MS);
     expect(pane()).toHaveAttribute("data-overlay", "closing");
   });
@@ -265,11 +275,11 @@ describe("the floating Sidebar", () => {
     const { pane } = mount(true);
     point(pane());
     fireEvent.blur(window);
-    cursor = { inside: false, active: false };
+    seen.cursor = { inside: false, active: false };
     leave(pane());
     await wait(CLOSE_GRACE_MS * 10);
     expect(pane()).toHaveAttribute("data-overlay", "open");
-    cursor = { inside: false, active: true };
+    seen.cursor = { inside: false, active: true };
     await wait(CLOSE_GRACE_MS);
     expect(pane()).toHaveAttribute("data-overlay", "closing");
   });
@@ -355,8 +365,8 @@ describe("the floating Sidebar", () => {
 
   /**
    * Compact mode turned off under the card: it is already where the docked
-   * column goes, so it stays — docked at once at the same width, while main
-   * keeps the view wide enough for the shadow to fade, and then lets it go.
+   * column goes, so it stays — docked at once at the same width, while the
+   * region stays wide enough for the shadow to fade, and then lets it go.
    */
   it("lands in place when compact mode is turned off under it", async () => {
     const { pane, setCollapsed } = mount(true);
@@ -422,16 +432,16 @@ describe("the floating Sidebar", () => {
   it("takes down whatever tooltip was up as it opens", () => {
     const { pane } = mount(true);
     point(pane());
-    expect(tooltips).toContain("hide");
+    expect(seen.tooltips).toContain("hide");
   });
 });
 
 /**
- * The card's shadow is drawn inside the room main leaves for it past the
+ * The card's shadow is drawn inside the room the layout leaves for it past the
  * card's edge; a layer reaching further is cut off in a straight line.
  */
 describe("the floating Sidebar's shadow", () => {
-  it("fits the room main leaves for it", () => {
+  it("fits the room the layout leaves for it", () => {
     const css = readFileSync("src/shell/sidebar/sidebarPage.css", "utf8");
     const declaration = /--sidebar-overlay-elevation:([^;]+);/.exec(css)?.[1];
     if (declaration === undefined) throw new Error("no overlay elevation");

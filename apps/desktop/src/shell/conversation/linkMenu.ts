@@ -22,6 +22,7 @@ import type { FileRange } from "../../ipc/conversation";
 import { formatDevhubLink } from "../../model/devhubLink";
 import {
   BROWSER_OPENER_LABELS,
+  BROWSER_OPENERS,
   browserOpeners,
   OPEN_IN_EDITOR_LABEL,
   type BrowserOpener,
@@ -143,20 +144,31 @@ function under(element: Element): { x: number; y: number } {
 
 // --- what each kind of link offers --------------------------------------------
 
-/** A URL: Open in Browser, Copy Link. */
+/**
+ * The items that open something in each browser (`model/fileOpeners.ts`):
+ * one definition — the ids, the labels, the order — for a file and for a URL.
+ */
+function browserItems(
+  openers: readonly BrowserOpener[],
+  run: (where: BrowserOpener) => Promise<unknown>,
+): readonly LinkMenuItem[] {
+  return openers.map((where) => ({
+    id: `open-in-${where}-browser`,
+    label: BROWSER_OPENER_LABELS[where],
+    run: () => run(where),
+  }));
+}
+
+/** A URL: 内蔵ブラウザで開く, システムブラウザで開く, Copy Link. */
 export function urlMenu(
   url: string,
   ports: {
-    readonly openLink: (url: string) => Promise<void>;
+    readonly openLink: (url: string, where: BrowserOpener) => Promise<void>;
     readonly copyText: (text: string) => Promise<void>;
   },
 ): readonly LinkMenuItem[] {
   return [
-    {
-      id: "open",
-      label: "ブラウザで開く",
-      run: () => ports.openLink(url),
-    },
+    ...browserItems(BROWSER_OPENERS, (where) => ports.openLink(url, where)),
     {
       id: "copy-link",
       label: "リンクをコピー",
@@ -218,14 +230,10 @@ export function fileOpenItems(
     return [{ id: "open", label: "開く", run: ports.open }];
   return [
     { id: "open", label: OPEN_IN_EDITOR_LABEL, run: ports.open },
-    ...browsers.map((where) => ({
-      id: `open-in-${where}-browser`,
-      label: BROWSER_OPENER_LABELS[where],
-      run: async () => {
-        const file = await find();
-        if (file !== undefined) await openIn(file, where);
-      },
-    })),
+    ...browserItems(browsers, async (where) => {
+      const file = await find();
+      if (file !== undefined) await openIn(file, where);
+    }),
   ];
 }
 

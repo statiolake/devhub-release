@@ -21,7 +21,7 @@ import {
 	MEMBER_SPEAKERS,
 } from "./memberMessages.js";
 import { injected } from "../../model/injectedTexts.js";
-import { kindList } from "../../model/ruleCards.js";
+import { memberSkillKinds } from "../../model/ruleCards.js";
 
 /** Every text DevHub itself puts into a worker's conversation, and who it says speaks. */
 const WORKER_BOUND: Record<string, readonly [string, string]> = {
@@ -156,7 +156,7 @@ describe('a member\'s notification is the fact alone (docs/orchestrator.md, "Who
 	for (const [name, text] of Object.entries(delivered))
 		it(`${name}: no menu, kind catalogue, bug paragraph or second header; the task named once`, () => {
 			expect(text).not.toContain("次のどれかを選んでください");
-			expect(text).not.toContain(kindList("ja"));
+			expect(text).not.toContain(memberSkillKinds());
 			expect(text).not.toContain("devhub_bug");
 			expect(text).not.toContain("バックグラウンドのタスク (開発サーバー");
 			expect(text.match(/システム通知/gu)).toHaveLength(1);

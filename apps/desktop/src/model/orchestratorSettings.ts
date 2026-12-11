@@ -71,7 +71,7 @@ export interface OrchestratorConfig {
    * a long way in a wrong direction. A member started on one of them for a
    * task is told so in its first message (`planFirstProfile`, the injected
    * text `plan_first`): before a large change it raises its plan as a
-   * `proceed` and starts only on the leader's LGTM, which the leader gives
+   * plain escalation and starts only on the leader's LGTM, which the leader gives
    * itself. Every other profile works on by itself. Empty by default.
    */
   readonly plan_first: readonly string[];
@@ -303,6 +303,27 @@ export function planFirstProfile(
   profile: string,
 ): boolean {
   return config.plan_first.includes(profile);
+}
+
+/**
+ * `purposes` as an agent that works picks from: every bare profile
+ * (`[[agent_profiles]] bare = true`, no tools and so no `devhub` CLI) left
+ * out. A member, a gate checker or a reopened agent must use tools and
+ * report, so on a purpose whose profiles are all bare it falls to the
+ * purpose's fallbacks (`PURPOSE_FALLBACK`), as for an unset purpose. Only
+ * DevHub's own quick_text questions run on a bare profile
+ * (`docs/agent-gui.md`, "Bare profiles").
+ */
+export function workingPurposes(
+  purposes: OrchestratorPurposes,
+  bare: (profile: string) => boolean,
+): OrchestratorPurposes {
+  return Object.fromEntries(
+    Object.entries(purposes).map(([purpose, profiles]) => [
+      purpose,
+      (profiles ?? []).filter((profile) => !bare(profile)),
+    ]),
+  );
 }
 
 /** The first profile `purpose`'s chain names, usable or not; undefined: none. */

@@ -1,15 +1,12 @@
 // @vitest-environment jsdom
 
 /**
- * The page a tooltip is drawn on, and the one number it owes main.
+ * The tooltip a Sidebar row raises, drawn in the window's document.
  *
- * This view is exactly as big as the box it draws, because a native view takes
- * every click inside its bounds whether or not anything is painted there. So
- * the two assertions worth having are the two halves of that bargain: a
- * sentence to draw is measured and reported, and nothing to draw is reported
- * as a size of zero — which is what takes the view out of the window. A
- * tooltip that went down and did not say so would be an invisible rectangle
- * over the editor for the rest of the session.
+ * The row says what to show and where (`showTooltip`); this box draws it,
+ * measures itself into `tooltipState` (which `tooltipRect` places from) and
+ * holds the tooltip while the pointer is on it. A box that went down without
+ * its size going with it would be placed from a stale size the next time.
  */
 
 import "@testing-library/jest-dom/vitest";
@@ -17,11 +14,26 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { COPIED_MS, TooltipApp } from "./TooltipApp";
-import { upToDevicePixel } from "./tooltipSize";
-import type { TooltipContentWire } from "../../ipc/contract";
+import {
+  hideTooltip,
+  RELEASE_GRACE_MS,
+  releaseTooltip,
+  resetTooltipForTests,
+  showTooltip,
+  tooltipPlacement,
+  tooltipRequest,
+  watchTooltip,
+} from "./tooltipState";
+import type { TooltipLineWire } from "../../ipc/contract";
+import type { LayoutSize } from "../../model/windowLayout";
+
+/** What a row asks this box to draw. */
+interface Facts {
+  readonly lines: readonly TooltipLineWire[];
+}
 
 /** A row's facts, as `rowDescription.ts` composes them. */
-const FACTS: TooltipContentWire = {
+const FACTS: Facts = {
   lines: [
     { text: "widget", style: "name" },
     { text: "/projects/widget", style: "muted" },
@@ -29,10 +41,14 @@ const FACTS: TooltipContentWire = {
   ],
 };
 
+/** The row the facts are about, in the window's coordinates. */
+const ANCHOR = { x: 8, y: 120, width: 232, height: 28 };
+
+/** The window the box is drawn in. */
+const WINDOW: LayoutSize = { width: 1440, height: 900 };
+
 /** Every link this page asked main to open, in order. */
 let opened: string[] = [];
-/** Every report of where the pointer is, in order. */
-let pointer: boolean[] = [];
 /** Every text this page put on the clipboard, in order. */
 let copied: string[] = [];
 /** What the next `writeClipboard` answers with. */
@@ -44,14 +60,10 @@ let raised: unknown[] = [];
 
 /** Every `ResizeObserver` callback the page made, in order. */
 let resized: (() => void)[] = [];
-/** Every size this page reported, in order. */
-let reported: { width: number; height: number }[] = [];
-/** The listener main's push would reach. */
-let push: ((tooltip: TooltipContentWire | undefined) => void) | undefined;
 
 /**
  * A box of a stated size. jsdom lays nothing out, so the element says how big
- * it came out — which is the one number this page exists to produce.
+ * it came out — which is the one number `tooltipRect` needs from this box.
  */
 function sizeBoxes(width: number, height: number) {
   Object.defineProperty(HTMLElement.prototype, "getBoundingClientRect", {
@@ -68,15 +80,17 @@ function sizeBoxes(width: number, height: number) {
   });
 }
 
+/** The size the box measured itself at, as `tooltipRect` is given it. */
+function measured(): LayoutSize | undefined {
+  return tooltipPlacement()?.size;
+}
+
 beforeEach(() => {
-  reported = [];
   opened = [];
-  pointer = [];
   raised = [];
   opening = Promise.resolve();
   copied = [];
   copying = Promise.resolve();
-  push = undefined;
   sizeBoxes(220, 34);
   // No `ResizeObserver` in jsdom. The page's first measurement is taken
   // directly rather than through the observer; the stub keeps the callbacks
@@ -96,19 +110,6 @@ beforeEach(() => {
     raiseFailure: (error: unknown) => {
       raised.push(error);
     },
-    onTheme: () => () => undefined,
-    onTooltip: (
-      listener: (tooltip: TooltipContentWire | undefined) => void,
-    ) => {
-      push = listener;
-      return () => (push = undefined);
-    },
-    reportTooltipSize: (size: { width: number; height: number }) => {
-      reported.push(size);
-    },
-    reportTooltipPointer: (inside: boolean) => {
-      pointer.push(inside);
-    },
     openLink: (url: string) => {
       opened.push(url);
       return opening;
@@ -122,26 +123,31 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  resetTooltipForTests();
   vi.unstubAllGlobals();
   delete window.devhub;
 });
 
-/** Main says a tooltip is up, or says it is not. */
-function send(tooltip: TooltipContentWire | undefined) {
+/** A row puts its facts up, or the tooltip is taken down. */
+function send(tooltip: Facts | undefined) {
   act(() => {
-    if (!push) throw new Error("the page never subscribed to the tooltip");
-    push(tooltip);
+    if (tooltip === undefined) hideTooltip();
+    else showTooltip({ lines: tooltip.lines, anchor: ANCHOR });
   });
 }
 
+function Tooltip({ windowSize = WINDOW }: { windowSize?: LayoutSize }) {
+  return <TooltipApp windowSize={windowSize} column={248} />;
+}
+
 describe("the tooltip page", () => {
-  it("draws nothing at all until main says there is something to say", () => {
-    render(<TooltipApp />);
+  it("draws nothing at all until a row says there is something to say", () => {
+    render(<Tooltip />);
     expect(document.querySelector(".tooltip-box")).toBeNull();
   });
 
   it("draws one line per fact, in the order it was given them", () => {
-    render(<TooltipApp />);
+    render(<Tooltip />);
     send(FACTS);
     const box = document.querySelector(".tooltip-box");
     expect(box).not.toBeNull();
@@ -159,7 +165,7 @@ describe("the tooltip page", () => {
    * draw one set of drawings.
    */
   it("draws each fact behind the mark the row would have drawn", () => {
-    render(<TooltipApp />);
+    render(<Tooltip />);
     send(FACTS);
     const marks = [...document.querySelectorAll(".tooltip-line")].map(
       (line) => line.querySelector("svg")?.getAttribute("data-glyph") ?? null,
@@ -175,7 +181,7 @@ describe("the tooltip page", () => {
   it("draws a meter line as a labelled bar with its reset, and a reading past its reset faded", () => {
     const now = Date.now();
     const minute = 60_000;
-    render(<TooltipApp />);
+    render(<Tooltip />);
     send({
       lines: [
         { text: "Claude", style: "name" },
@@ -220,7 +226,7 @@ describe("the tooltip page", () => {
 
   /** A mark this page has no drawing for is no mark, and never a failure. */
   it("draws the fact without a mark when the mark is not one it has", () => {
-    render(<TooltipApp />);
+    render(<Tooltip />);
     send({ lines: [{ icon: "not-a-glyph", text: "still a fact" }] });
     expect(screen.getByText("still a fact")).toBeInTheDocument();
     expect(document.querySelector(".tooltip-line svg")).toBeNull();
@@ -228,7 +234,7 @@ describe("the tooltip page", () => {
 
   /** The status colour rides on the line, because the row's mark is coloured. */
   it("carries an Agent's status colour onto the line that says it", () => {
-    render(<TooltipApp />);
+    render(<Tooltip />);
     send({
       lines: [
         { text: "Codex 1", style: "name" },
@@ -247,7 +253,7 @@ describe("the tooltip page", () => {
    * palette in two places and let the row and the box disagree about green.
    */
   it("names each mark on the element that draws it", () => {
-    render(<TooltipApp />);
+    render(<Tooltip />);
     send({
       lines: [
         { icon: "repository", text: "github.com/example/widget" },
@@ -304,22 +310,18 @@ describe("the tooltip page", () => {
   });
 
   /**
-   * No shadow, and it is a fact about the *view* rather than about taste.
-   *
-   * This view is exactly the box's rectangle, and a shadow paints outside the
-   * box: it filled the four triangles the corner radius cuts away, so every
-   * tooltip wore a translucent square at each corner. Giving the view room for
-   * it would have meant a halo of dead pointer around every tooltip, because a
-   * native view takes every click inside its bounds. See `tooltipPage.css`.
+   * No shadow: the box is a flat card on the window's surfaces, like every
+   * popover DevHub draws, and a shadow painted into the four triangles the
+   * corner radius cuts away. See `tooltipPage.css`.
    */
-  it("casts no shadow, so the view's corners are empty", () => {
+  it("casts no shadow, so the box's corners are empty", () => {
     const css = readFileSync("src/shell/tooltip/tooltipPage.css", "utf8");
     expect(css).not.toMatch(/^\s*box-shadow:/mu);
   });
 
   /** The row's accessible name is already this sentence; see `TooltipApp`. */
   it("is not in the accessibility tree, because the row already says this", () => {
-    render(<TooltipApp />);
+    render(<Tooltip />);
     send(FACTS);
     expect(document.querySelector(".tooltip-box")).toHaveAttribute(
       "aria-hidden",
@@ -327,32 +329,51 @@ describe("the tooltip page", () => {
     );
   });
 
-  it("measures the box and tells main how big it came out", () => {
-    render(<TooltipApp />);
+  it("measures the box and gives its size to the placement", () => {
+    render(<Tooltip />);
     send(FACTS);
-    expect(reported).toContainEqual({ width: 220, height: 34 });
+    expect(measured()).toEqual({ width: 220, height: 34 });
+    expect(tooltipPlacement()?.anchor).toEqual(ANCHOR);
+  });
+
+  /** Placed only once measured: how a sentence wraps only a laid-out box knows. */
+  it("is drawn where it cannot be seen until it has a size, then beside the row", () => {
+    sizeBoxes(0, 0);
+    render(<Tooltip />);
+    send(FACTS);
+    const box = document.querySelector<HTMLElement>(".tooltip-box")!;
+    expect(box).not.toHaveAttribute("data-placed");
+    sizeBoxes(220, 34);
+    act(() => {
+      for (const callback of resized) callback();
+    });
+    expect(box).toHaveAttribute("data-placed");
+    // Beside the row, past the Sidebar's trailing edge, not under it.
+    expect(parseFloat(box.style.left)).toBeGreaterThanOrEqual(248);
   });
 
   /**
-   * The half that must not be forgotten: a view that stayed in the window
-   * with nothing in it is a hole in the editor, and zero is how it leaves.
+   * The half that must not be forgotten: the tooltip going takes its size
+   * with it, so the next row's box is not placed from this one's.
    */
-  it("reports a size of zero when the tooltip goes, so the view leaves", () => {
-    render(<TooltipApp />);
+  it("takes the box and its size down when the tooltip goes", () => {
+    render(<Tooltip />);
     send(FACTS);
-    reported = [];
+    expect(measured()).toEqual({ width: 220, height: 34 });
     send(undefined);
-    expect(reported).toEqual([{ width: 0, height: 0 }]);
+    expect(tooltipPlacement()).toBeUndefined();
     expect(document.querySelector(".tooltip-box")).toBeNull();
+    sizeBoxes(0, 0);
+    send(FACTS);
+    expect(tooltipPlacement()).toBeUndefined();
   });
 
   it("re-measures when the sentence changes, because a row is a new size", () => {
-    render(<TooltipApp />);
+    render(<Tooltip />);
     send(FACTS);
-    reported = [];
     sizeBoxes(410, 68);
     send({ lines: [{ text: "a much longer row entirely", style: "name" }] });
-    expect(reported).toContainEqual({ width: 410, height: 68 });
+    expect(measured()).toEqual({ width: 410, height: 68 });
   });
 
   /**
@@ -361,7 +382,7 @@ describe("the tooltip page", () => {
    * marks have no hover of their own and the folder glyph is inert.
    */
   it("draws a fact that names a GitHub page as the link to it", () => {
-    render(<TooltipApp />);
+    render(<Tooltip />);
     send({
       lines: [
         { text: "widget", style: "name" },
@@ -385,7 +406,7 @@ describe("the tooltip page", () => {
    * the same line, subdued, with a copy button of its own.
    */
   it("draws a worktree's path as one line with a copy button for each path", () => {
-    render(<TooltipApp />);
+    render(<Tooltip />);
     send({
       lines: [
         { text: "api", style: "name", qualifier: "· SSH: build.example.com" },
@@ -422,7 +443,7 @@ describe("the tooltip page", () => {
    * second path has its own right after it — inside the bracket.
    */
   it("puts each path's copy button inline, right after the path's last character", () => {
-    render(<TooltipApp />);
+    render(<Tooltip />);
     send({
       lines: [
         {
@@ -465,7 +486,7 @@ describe("the tooltip page", () => {
   });
 
   it("puts the button after the whole qualifier when it does not say where the path is", () => {
-    render(<TooltipApp />);
+    render(<Tooltip />);
     send({
       lines: [
         {
@@ -506,14 +527,13 @@ describe("the tooltip page", () => {
   });
 
   /**
-   * The document never scrolls: the view is the box's size, rounded up, so a
-   * scrollbar could only ever be for the fraction rounding absorbs. And a box
-   * too tall for the window is capped and cut at its edge under a fade,
-   * rather than overflowing its view.
+   * The document never scrolls, and a box too tall for the window is capped
+   * and cut at its edge under a fade, rather than running past it.
    */
   it("never gives the document a scrollbar", () => {
+    const document_ = readFileSync("src/shell/window/document.css", "utf8");
+    expect(document_).toMatch(/html,\nbody,\n#root \{[^}]*overflow: hidden;/u);
     const css = readFileSync("src/shell/tooltip/tooltipPage.css", "utf8");
-    expect(css).toMatch(/:root,\nbody \{[^}]*overflow: hidden;/u);
     const box = css.slice(css.indexOf("\n.tooltip-box {"));
     const rule = box.slice(0, box.indexOf("}"));
     expect(rule).toMatch(/display: block;/u);
@@ -531,8 +551,8 @@ describe("the tooltip page", () => {
       get: () => 200,
     });
     try {
-      render(<TooltipApp />);
-      send({ ...FACTS, room: { width: 300, height: 200 } });
+      render(<Tooltip windowSize={{ width: 308, height: 208 }} />);
+      send(FACTS);
       expect(document.querySelector(".tooltip-box")).toHaveAttribute(
         "data-capped",
       );
@@ -543,49 +563,56 @@ describe("the tooltip page", () => {
   });
 
   it("does not mark a box that fits", () => {
-    render(<TooltipApp />);
+    render(<Tooltip />);
     send(FACTS);
     expect(document.querySelector(".tooltip-box")).not.toHaveAttribute(
       "data-capped",
     );
   });
 
-  it("wraps and caps the box to the room main gives it", () => {
-    render(<TooltipApp />);
-    send({ ...FACTS, room: { width: 300, height: 200 } });
+  /** The room is the window less `tooltipRect`'s margin on each side. */
+  it("wraps and caps the box to the room the window leaves", () => {
+    render(<Tooltip windowSize={{ width: 308, height: 208 }} />);
+    send(FACTS);
     const box = document.querySelector<HTMLElement>(".tooltip-box")!;
     expect(box.style.maxHeight).toBe("200px");
     expect(box.style.maxWidth).toBe("min(var(--tooltip-max-width), 300px)");
   });
 
-  /** Rounded up to a whole device pixel, never to the nearest. */
-  it("rounds the size up in device pixels", () => {
+  /**
+   * Rounded up, never to the nearest: a box placed from a size smaller than
+   * itself would run past the window's margin by the fraction.
+   */
+  it("rounds the size up to whole pixels, whatever the screen's ratio", () => {
     vi.stubGlobal("devicePixelRatio", 2);
     sizeBoxes(100.42, 57.1);
-    render(<TooltipApp />);
+    render(<Tooltip />);
     send(FACTS);
-    expect(reported.at(-1)).toEqual({ width: 100.5, height: 57.5 });
+    expect(measured()).toEqual({ width: 101, height: 58 });
   });
 
-  it("rounds the size up to whole pixels at a ratio of one", () => {
+  it("rounds the size up to whole pixels at a ratio of one, and a whole size stays", () => {
     vi.stubGlobal("devicePixelRatio", 1);
     sizeBoxes(100.42, 57.1);
-    render(<TooltipApp />);
+    render(<Tooltip />);
     send(FACTS);
-    expect(reported.at(-1)).toEqual({ width: 101, height: 58 });
-    expect(upToDevicePixel(220.0000001, 1)).toBe(220);
-    expect(upToDevicePixel(96.6041, 1.5)).toBeCloseTo(96 + 2 / 3);
+    expect(measured()).toEqual({ width: 101, height: 58 });
+    sizeBoxes(220.0000001, 34);
+    act(() => {
+      for (const callback of resized) callback();
+    });
+    expect(measured()).toEqual({ width: 220, height: 34 });
   });
 
   /**
    * The size follows the box, whatever changed it: the copy button turning
    * into its check, and the box resizing under the page (fonts landing, a
-   * wrap moving). The last report is always the box as it is now.
+   * wrap moving). The size held is always the box as it is now.
    */
   it("re-measures after a state change in the box and after it resizes", async () => {
-    render(<TooltipApp />);
+    render(<Tooltip />);
     send({ lines: [{ text: "~/src/widget", copy: "/Users/me/src/widget" }] });
-    expect(reported.at(-1)).toEqual({ width: 220, height: 34 });
+    expect(measured()).toEqual({ width: 220, height: 34 });
     sizeBoxes(232, 34);
     await act(async () => {
       document
@@ -601,19 +628,19 @@ describe("the tooltip page", () => {
       "data-copied",
       "true",
     );
-    expect(reported.at(-1)).toEqual({ width: 232, height: 34 });
+    expect(measured()).toEqual({ width: 232, height: 34 });
     sizeBoxes(232, 51);
     act(() => {
       for (const callback of resized) callback();
     });
-    expect(reported.at(-1)).toEqual({ width: 232, height: 51 });
+    expect(measured()).toEqual({ width: 232, height: 51 });
   });
 
   /** A click copies the absolute path, and the mark is a check for a second. */
   it("copies the absolute path and shows a check for a moment", async () => {
     vi.useFakeTimers();
     try {
-      render(<TooltipApp />);
+      render(<Tooltip />);
       send({
         lines: [
           {
@@ -657,7 +684,7 @@ describe("the tooltip page", () => {
   /** A copy that failed is raised, and never confirmed. */
   it("raises a copy that failed and shows no check", async () => {
     copying = Promise.reject(new Error("no clipboard"));
-    render(<TooltipApp />);
+    render(<Tooltip />);
     send({ lines: [{ text: "~/src/widget", copy: "/Users/me/src/widget" }] });
     const button = document.querySelector("button.tooltip-copy")!;
     await act(async () => {
@@ -671,7 +698,7 @@ describe("the tooltip page", () => {
 
   /** Everything else is words. A fact that is not a place is not a link. */
   it("draws a fact that names no page as plain words", () => {
-    render(<TooltipApp />);
+    render(<Tooltip />);
     send(FACTS);
     expect(document.querySelector("a")).toBeNull();
   });
@@ -689,7 +716,7 @@ describe("the tooltip page", () => {
     "file:///etc/passwd",
     "not a url",
   ])("draws %s as words and never opens it", (href) => {
-    render(<TooltipApp />);
+    render(<Tooltip />);
     send({ lines: [{ text: "#128 Fix it", href }] });
     expect(document.querySelector("a")).toBeNull();
     act(() => {
@@ -709,7 +736,7 @@ describe("the tooltip page", () => {
    * put a website in a tooltip.
    */
   it("sends a clicked link to the browser instead of navigating to it", () => {
-    render(<TooltipApp />);
+    render(<Tooltip />);
     send({
       lines: [
         {
@@ -730,7 +757,7 @@ describe("the tooltip page", () => {
   /** A click that quietly did nothing is the failure the catch prevents. */
   it("raises a link that could not be opened rather than dropping it", async () => {
     opening = Promise.reject(new Error("no browser"));
-    render(<TooltipApp />);
+    render(<Tooltip />);
     send({
       lines: [
         {
@@ -751,29 +778,74 @@ describe("the tooltip page", () => {
   });
 
   /**
-   * Half of an answer main assembles. The row is another view, so the pointer
-   * crossing into the box is a leave there and an enter here, and neither page
-   * can see the other's pointer. This page says only what it knows.
+   * The row's leave is only a release: the pointer may be on its way to the
+   * box, which holds links. Arriving on the box holds the tooltip past the
+   * grace; leaving the box takes it down.
    */
-  it("says when the pointer is in the box, and when it has left", () => {
-    render(<TooltipApp />);
-    send(FACTS);
-    const box = document.querySelector(".tooltip-box")!;
-    act(() => {
-      box.dispatchEvent(new MouseEvent("pointerover", { bubbles: true }));
-    });
-    expect(pointer).toEqual([true]);
-    act(() => {
-      box.dispatchEvent(new MouseEvent("pointerout", { bubbles: true }));
-    });
-    expect(pointer).toEqual([true, false]);
+  it("holds the tooltip while the pointer is in the box, and drops it when it leaves", () => {
+    vi.useFakeTimers();
+    try {
+      render(<Tooltip />);
+      send(FACTS);
+      const box = document.querySelector(".tooltip-box")!;
+      act(() => releaseTooltip());
+      act(() => {
+        box.dispatchEvent(new MouseEvent("pointerover", { bubbles: true }));
+      });
+      act(() => vi.advanceTimersByTime(RELEASE_GRACE_MS * 2));
+      expect(tooltipRequest()).toBeDefined();
+      expect(document.querySelector(".tooltip-box")).not.toBeNull();
+      act(() => {
+        box.dispatchEvent(new MouseEvent("pointerout", { bubbles: true }));
+      });
+      expect(tooltipRequest()).toBeUndefined();
+      expect(document.querySelector(".tooltip-box")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  it("says a size once, not once per render", () => {
-    render(<TooltipApp />);
+  it("goes after the grace when the pointer left the row for somewhere else", () => {
+    vi.useFakeTimers();
+    try {
+      render(<Tooltip />);
+      send(FACTS);
+      act(() => releaseTooltip());
+      act(() => vi.advanceTimersByTime(RELEASE_GRACE_MS - 1));
+      expect(document.querySelector(".tooltip-box")).not.toBeNull();
+      act(() => vi.advanceTimersByTime(1));
+      expect(document.querySelector(".tooltip-box")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the tooltip when another row's facts arrive within the grace", () => {
+    vi.useFakeTimers();
+    try {
+      render(<Tooltip />);
+      send(FACTS);
+      act(() => releaseTooltip());
+      send({ lines: [{ text: "another row", style: "name" }] });
+      act(() => vi.advanceTimersByTime(RELEASE_GRACE_MS * 2));
+      expect(document.querySelector(".tooltip-line-text")?.textContent).toBe(
+        "another row",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("changes the placement once per size, not once per render", () => {
+    render(<Tooltip />);
     send(FACTS);
-    const first = reported.length;
+    let changes = 0;
+    const stop = watchTooltip(() => {
+      changes += 1;
+    });
     send(FACTS);
-    expect(reported.length).toBe(first);
+    stop();
+    // The request changed; the size it came out did not.
+    expect(changes).toBe(1);
   });
 });

@@ -55,7 +55,6 @@ createRoot(document.getElementById("root")!).render(
         keepAwake={awake}
         unreadNotifications={3}
         onDispatch={() => undefined}
-        onBellArea={() => undefined}
       />
     </ShellPageProvider>
   </div>,

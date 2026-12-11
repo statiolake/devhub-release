@@ -1,107 +1,140 @@
 /**
- * Mermaid, drawn on demand.
+ * Mermaid, drawn on demand and never on the window's thread.
  *
- * Nothing of Mermaid is in the page until the first ```mermaid block of a
- * session has closed: the library is its own chunk (and its diagram types
- * chunks of their own), imported here the first time a block asks, and kept.
- * A person who never sees a diagram never loads it, and the page's start is
- * not slowed by it.
+ * Nothing of Mermaid is in the window until the first ```mermaid block of a
+ * session has closed. Then the diagrams frame is made: a page of DevHub's own
+ * at another origin (`devhub-app://diagrams`, so Chromium gives it a
+ * process of its own), hidden, with no IPC of DevHub's (`pageIpc.ts` answers
+ * `devhub-app://shell` only). Mermaid lays a diagram out in a DOM — it
+ * measures text — so it cannot run in a worker; in the frame, a large
+ * diagram's layout is that process's time, not the time of a key the person
+ * typed (`docs/decisions/window.md`). The frame answers with Mermaid's SVG,
+ * and it is prepared here, by the same rule as every picture
+ * (`diagramSvg.ts`): drawn as an image, never as markup.
  *
- * `securityLevel: "strict"`: Mermaid encodes the text it is given, runs its
- * output through DOMPurify and binds no click handlers. Labels are SVG text
- * (`htmlLabels: false`), so the picture needs no HTML to draw. What comes
- * back is drawn as an image (`diagramSvg.ts`), never put in the page as
- * markup.
+ * A document not served by DevHub (the phone's page, vitest's) has no such
+ * frame; there Mermaid runs in place (`mermaidDraw.ts`).
  *
- * Mermaid's configuration is one global, so drawings are made one at a time,
- * each under the theme it asked for. A drawing is kept by its source and its
- * theme: the same block drawn again — the answer settling, the transcript
- * scrolled back — is the same promise.
+ * A drawing is kept by its source and its theme: the same block drawn again
+ * — the answer settling, the transcript scrolled back — is the same promise.
  */
 
-import type { Mermaid, MermaidConfig } from "mermaid";
 import {
   MAX_MERMAID_SOURCE,
   MAX_SVG_OUTPUT,
-  errorLine,
   prepareSvg,
   type SvgResult,
 } from "./diagramSvg";
-import { mixHex, type DiagramTheme } from "./diagramTheme";
+import type { DiagramTheme } from "./diagramTheme";
+import type { MermaidSvg } from "./mermaidDraw";
 
-let library: Promise<Mermaid> | undefined;
+/** The frame's page, at an origin of its own. */
+import {
+  DIAGRAMS_ORIGIN,
+  DIAGRAMS_PAGE,
+  SHELL_ORIGIN,
+} from "../../ipc/origins";
 
-function loadMermaid(): Promise<Mermaid> {
-  if (library === undefined) {
-    library = import("mermaid").then((module) => module.default);
-    // A chunk that would not load is not kept: the next block tries again.
-    library.catch(() => {
-      library = undefined;
-    });
-  }
-  return library;
+export { DIAGRAMS_ORIGIN };
+const FRAME_PAGE = DIAGRAMS_PAGE;
+
+/** What the frame is asked, and what it answers. */
+export interface MermaidAsk {
+  readonly id: number;
+  readonly source: string;
+  readonly theme: DiagramTheme;
+}
+export interface MermaidAnswer {
+  readonly id: number;
+  readonly result: MermaidSvg;
 }
 
-/** Mermaid's `base` theme, in DevHub's colours. */
-export function mermaidConfig(theme: DiagramTheme): MermaidConfig {
-  const node = mixHex(theme.accent, theme.background, 0.14);
-  const nodeBorder = mixHex(theme.accent, theme.background, 0.6);
-  const note = mixHex(theme.waiting, theme.background, 0.14);
-  return {
-    startOnLoad: false,
-    securityLevel: "strict",
-    suppressErrorRendering: true,
-    htmlLabels: false,
-    maxTextSize: MAX_MERMAID_SOURCE,
-    maxEdges: 500,
-    theme: "base",
-    fontFamily: theme.fontFamily,
-    themeVariables: {
-      darkMode: theme.scheme === "dark",
-      background: theme.background,
-      fontFamily: theme.fontFamily,
-      fontSize: "14px",
-      primaryColor: node,
-      primaryTextColor: theme.ink,
-      primaryBorderColor: nodeBorder,
-      secondaryColor: theme.wash,
-      secondaryTextColor: theme.ink,
-      secondaryBorderColor: theme.lineStrong,
-      tertiaryColor: theme.sunken,
-      tertiaryTextColor: theme.ink,
-      tertiaryBorderColor: theme.line,
-      lineColor: theme.secondary,
-      textColor: theme.ink,
-      titleColor: theme.ink,
-      mainBkg: node,
-      nodeBorder,
-      nodeTextColor: theme.ink,
-      clusterBkg: theme.wash,
-      clusterBorder: theme.lineStrong,
-      edgeLabelBackground: theme.background,
-      noteBkgColor: note,
-      noteTextColor: theme.ink,
-      noteBorderColor: mixHex(theme.waiting, theme.background, 0.5),
-      actorBkg: node,
-      actorBorder: nodeBorder,
-      actorTextColor: theme.ink,
-      actorLineColor: theme.lineStrong,
-      signalColor: theme.ink,
-      signalTextColor: theme.ink,
-      labelBoxBkgColor: node,
-      labelBoxBorderColor: nodeBorder,
-      labelTextColor: theme.ink,
-      loopTextColor: theme.ink,
-      activationBkgColor: theme.wash,
-      activationBorderColor: theme.lineStrong,
-      sequenceNumberColor: theme.accentInk,
-    },
+/** Past this, a drawing that has not come back is said to have failed. */
+const FRAME_PATIENCE_MS = 30_000;
+
+type Drawer = (source: string, theme: DiagramTheme) => Promise<MermaidSvg>;
+
+let drawer: Drawer | undefined;
+
+function theDrawer(): Drawer {
+  drawer ??=
+    typeof location !== "undefined" && location.origin === SHELL_ORIGIN
+      ? frameDrawer()
+      : (source, theme) =>
+          import("./mermaidDraw").then(({ drawMermaidSvg }) =>
+            drawMermaidSvg(source, theme),
+          );
+  return drawer;
+}
+
+/** The diagrams frame, made at the first drawing, and its answers by id. */
+function frameDrawer(): Drawer {
+  const waiting = new Map<number, (result: MermaidSvg) => void>();
+  let next = 0;
+  const frame = document.createElement("iframe");
+  frame.src = FRAME_PAGE;
+  frame.className = "diagrams-frame";
+  frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
+  frame.setAttribute("aria-hidden", "true");
+  frame.tabIndex = -1;
+  const ready = new Promise<void>((resolve) => {
+    window.addEventListener("message", (event: MessageEvent) => {
+      const data = fromTheFrame(event, frame.contentWindow);
+      if (data === undefined) return;
+      if ("ready" in data) {
+        resolve();
+        return;
+      }
+      waiting.get(data.id)?.(checked(data.result));
+      waiting.delete(data.id);
+    });
+  });
+  document.body.append(frame);
+  return async (source, theme) => {
+    await ready;
+    const id = ++next;
+    return new Promise<MermaidSvg>((resolve) => {
+      const late = setTimeout(() => {
+        waiting.delete(id);
+        resolve({
+          ok: false,
+          error: `図の描画が ${FRAME_PATIENCE_MS / 1000} 秒以内に終わりませんでした。`,
+        });
+      }, FRAME_PATIENCE_MS);
+      waiting.set(id, (result) => {
+        clearTimeout(late);
+        resolve(result);
+      });
+      const ask: MermaidAsk = { id, source, theme };
+      frame.contentWindow!.postMessage(ask, DIAGRAMS_ORIGIN);
+    });
   };
 }
 
-let queue: Promise<unknown> = Promise.resolve();
-let configured: string | undefined;
-let drawn = 0;
+/**
+ * A message the window heard, as the diagrams frame's: `undefined` when it
+ * is not from that frame's window (another frame's, the page's own), and a
+ * fault when that window speaks from any origin but the diagrams frame's
+ * (it was navigated elsewhere).
+ */
+export function fromTheFrame(
+  event: Pick<MessageEvent, "source" | "origin" | "data">,
+  frame: Window | null,
+): { readonly ready: true } | MermaidAnswer | undefined {
+  if (frame === null || event.source !== frame) return undefined;
+  if (event.origin !== DIAGRAMS_ORIGIN)
+    throw new Error(`the diagrams frame spoke from ${event.origin}`);
+  return event.data as { readonly ready: true } | MermaidAnswer;
+}
+
+/** The frame's answer, as the shape it must have: anything else is a fault. */
+export function checked(result: MermaidSvg): MermaidSvg {
+  if (result.ok === true && typeof result.svg === "string") return result;
+  if (result.ok === false && typeof result.error === "string") return result;
+  throw new Error(
+    "the diagrams frame answered something that is not a drawing",
+  );
+}
 
 const kept = new Map<string, Promise<SvgResult>>();
 /** The same drawings, once they have arrived: what a block drawn again starts from. */
@@ -124,37 +157,6 @@ export function drawnMermaid(
   return arrived.get(keyOf(source, theme));
 }
 
-async function draw(source: string, theme: DiagramTheme): Promise<SvgResult> {
-  if (source.length > MAX_MERMAID_SOURCE) {
-    return {
-      ok: false,
-      error: `図が大きすぎて描画できません（${source.length} 文字）。`,
-    };
-  }
-  const mermaid = await loadMermaid();
-  const config = mermaidConfig(theme);
-  const key = JSON.stringify(config);
-  if (configured !== key) {
-    mermaid.initialize(config);
-    configured = key;
-  }
-  const id = `devhub-mermaid-${++drawn}`;
-  try {
-    const { svg } = await mermaid.render(id, source);
-    return prepareSvg(svg, {
-      fromMermaid: true,
-      color: theme.ink,
-      maxLength: MAX_SVG_OUTPUT,
-    });
-  } catch (error) {
-    return { ok: false, error: errorLine(error) };
-  } finally {
-    // What Mermaid measured in, should it have left it.
-    document.getElementById(id)?.remove();
-    document.getElementById(`d${id}`)?.remove();
-  }
-}
-
 /**
  * `source` drawn under `theme`: the picture, or the line that says
  * why there is none. Never rejects.
@@ -170,14 +172,21 @@ export function renderMermaid(
     kept.set(key, hit);
     return hit;
   }
-  const result = queue.then(
-    () => draw(source, theme),
-    () => draw(source, theme),
-  );
-  const settled = result.catch(
-    (error: unknown): SvgResult => ({ ok: false, error: errorLine(error) }),
-  );
-  queue = settled;
+  const settled: Promise<SvgResult> =
+    source.length > MAX_MERMAID_SOURCE
+      ? Promise.resolve({
+          ok: false,
+          error: `図が大きすぎて描画できません（${source.length} 文字）。`,
+        })
+      : theDrawer()(source, theme).then((made) =>
+          made.ok
+            ? prepareSvg(made.svg, {
+                fromMermaid: true,
+                color: theme.ink,
+                maxLength: MAX_SVG_OUTPUT,
+              })
+            : made,
+        );
   kept.set(key, settled);
   if (kept.size > KEEP) {
     const oldest = kept.keys().next().value!;
@@ -186,7 +195,7 @@ export function renderMermaid(
   }
   void settled.then((outcome) => {
     // A library that would not load is tried again for the next drawing.
-    if (!outcome.ok && library === undefined) {
+    if (!outcome.ok && "unloaded" in outcome) {
       kept.delete(key);
       return;
     }

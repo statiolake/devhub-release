@@ -1,7 +1,7 @@
 /**
  * The extension hosts in Electron (`hosts.ts` is the supervisor): the UI
  * host as a utility process, the mesh's ports as `MessageChannelMain`s, the
- * Editor page's ends and states sent to its web contents, the page's two
+ * Editors' and right areas' ends and states sent to their instances, their
  * requests, and where the host program is on each place.
  */
 
@@ -11,6 +11,7 @@ import { electron } from "../electron.js";
 import { APP_ROOT } from "../shell/appRoot.js";
 import type { ToolchainRuntime } from "../runtime/runtime.js";
 import { CHANNELS } from "../../ipc/contract.js";
+import type { RegionInstance, RegionKind } from "../shell/regionInstances.js";
 import {
 	deliverHostScript,
 	readHostScript,
@@ -63,22 +64,18 @@ export function electronUiHost(): UiHostProcess {
 	};
 }
 
-/** An Editor page's ends, sent to its web contents while it lives. */
-export function pageEndsOf(contents: Electron.WebContents): PageEnds {
+/** An Editor's (or a right area's) ends, sent to its instance while it lives. */
+export function pageEndsOf(instance: RegionInstance): PageEnds {
 	return {
 		deliver: (end, port) => {
-			if (contents.isDestroyed()) {
+			if (instance.isDestroyed()) {
 				port.close();
 				return;
 			}
-			contents.postMessage(CHANNELS.extensionHostPort, end, [
-				port as Electron.MessagePortMain,
-			]);
+			instance.postPort(end, port as Electron.MessagePortMain);
 		},
 		state: (state) => {
-			if (!contents.isDestroyed()) {
-				contents.send(CHANNELS.extensionHostState, state);
-			}
+			instance.send(CHANNELS.extensionHostState, state);
 		},
 	};
 }
@@ -120,58 +117,50 @@ export function hostProgramOn(
 }
 
 /**
- * The Editor page's two requests. `workspaceOf` names the page's
- * Workspace; a page that goes ends its hosts.
+ * The Editor's two requests, and a right area's one, each naming its
+ * instance (`regionInstances.ts`); an instance that ends ends its hosts.
  */
 export function installExtensionHostIpc(
 	hosts: ExtensionHosts,
 	listen: (
 		channel: string,
-		listener: (event: Electron.IpcMainEvent) => void,
+		listener: (event: Electron.IpcMainEvent, instance: unknown) => void,
 	) => void,
-	workspaceOf: (contents: Electron.WebContents) => string | undefined,
-	sideOf: (contents: Electron.WebContents) => string | undefined,
+	instance: (id: unknown, kind: RegionKind) => RegionInstance,
 ): void {
 	// A right area's port to the UI host, for its extension tabs.
 	const sides = new Map<number, PageEnds>();
-	listen(CHANNELS.startSidePages, (event) => {
-		const contents = event.sender;
-		const workspace = sideOf(contents);
-		if (workspace === undefined) return;
-		let ends = sides.get(contents.id);
+	listen(CHANNELS.startSidePages, (_event, id) => {
+		const side = instance(id, "side");
+		let ends = sides.get(side.id);
 		if (ends === undefined) {
-			const made = pageEndsOf(contents);
+			const made = pageEndsOf(side);
 			ends = made;
-			sides.set(contents.id, made);
-			const id = contents.id;
-			contents.once("destroyed", () => {
-				sides.delete(id);
-				hosts.detachSide(workspace, made);
+			sides.set(side.id, made);
+			side.once("destroyed", () => {
+				sides.delete(side.id);
+				hosts.detachSide(side.workspaceId, made);
 			});
 		}
-		hosts.attachSide(workspace, ends);
+		hosts.attachSide(side.workspaceId, ends);
 	});
-	/** Each page's ends, by its web contents' id, while it lives. */
+	/** Each Editor's ends, by its instance, while it lives. */
 	const pages = new Map<number, PageEnds>();
-	listen(CHANNELS.startExtensionHosts, (event) => {
-		const contents = event.sender;
-		const workspace = workspaceOf(contents);
-		if (workspace === undefined) return;
-		let page = pages.get(contents.id);
+	listen(CHANNELS.startExtensionHosts, (_event, id) => {
+		const editor = instance(id, "editor");
+		let page = pages.get(editor.id);
 		if (page === undefined) {
-			const ends = pageEndsOf(contents);
+			const ends = pageEndsOf(editor);
 			page = ends;
-			pages.set(contents.id, ends);
-			const id = contents.id;
-			contents.once("destroyed", () => {
-				pages.delete(id);
-				hosts.detachPage(workspace, ends);
+			pages.set(editor.id, ends);
+			editor.once("destroyed", () => {
+				pages.delete(editor.id);
+				hosts.detachPage(editor.workspaceId, ends);
 			});
 		}
-		hosts.attachPage(workspace, page);
+		hosts.attachPage(editor.workspaceId, page);
 	});
-	listen(CHANNELS.reconnectExtensionHosts, (event) => {
-		const workspace = workspaceOf(event.sender);
-		if (workspace !== undefined) hosts.reconnect(workspace);
+	listen(CHANNELS.reconnectExtensionHosts, (_event, id) => {
+		hosts.reconnect(instance(id, "editor").workspaceId);
 	});
 }

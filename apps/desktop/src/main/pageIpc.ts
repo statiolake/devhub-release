@@ -3,24 +3,22 @@
  * "Worlds"; `docs/window-and-pages.md`).
  *
  * Electron's `ipcMain` is global: a handler registered on it answers every
- * renderer that can call `ipcRenderer`, whichever web contents it is. A tab
- * of DevHub's browser is one — its zoom preload has `ipcRenderer` — and
- * measured on this Electron, code run in that preload's world (an Agent
- * reached it through the debugger before `browser/worlds.ts`) invoked a
- * handler on `ipcMain` by name and was answered. So nothing in DevHub
- * registers on `ipcMain` itself: every handler goes through `pageIpc`, which
- * answers a sender only when it is one of DevHub's pages, and refuses any
- * other before the handler runs. One guard, here, not one per handler; and
- * a test (`pageIpc.test.ts`) fails on any main-process file that reaches
- * `ipcMain` another way.
+ * renderer that can call `ipcRenderer`, whichever web contents it is.
+ * Measured on this Electron, code run in a browser tab's preload world (when
+ * tabs had one) invoked a handler on `ipcMain` by name and was answered. So
+ * nothing in DevHub registers on `ipcMain` itself: every handler goes
+ * through `pageIpc`, which answers a sender only when it is one of DevHub's
+ * pages, and refuses any other before the handler runs. One guard, here, not
+ * one per handler; and a test (`pageIpc.test.ts`) fails on any main-process
+ * file that reaches `ipcMain` another way.
  *
  * A DevHub page is the main frame of a web contents in the default session,
  * showing a document of DevHub's own scheme (`devhub-app://shell`,
- * `shell/shellPageProtocol.ts`). A browser tab is in another session (the
- * browser's profile, or a secret container's) and shows the web; a frame
- * inside a page has no preload and no IPC. A tab's one channel, its zoom, is
- * answered on that tab's own `webContents.ipc` (`browser/workspaceBrowser.ts`),
- * never here.
+ * `shell/shellPageProtocol.ts`). A browser tab is a `<webview>` guest in
+ * another session (the browser's profile, a secret container's, a local
+ * folder's; `browser/webviews.ts` refuses any other) with no preload, and a
+ * frame inside a page (an extension's, the diagrams frame) is not its main
+ * frame: neither is answered.
  *
  * It is also the one place a handler's failure is worded for the page: every
  * throw crosses as a named failure (`model/wire.ts`), titled with the request
@@ -32,6 +30,7 @@ import { namedFailure, type NamedFailure } from "../model/wire.js";
 import { electron } from "./electron.js";
 import { SHELL_ORIGIN } from "./shell/shellPageProtocol.js";
 import { pagesClosed } from "./shell/lifecycle.js";
+import { RegionGone } from "./shell/regionInstances.js";
 
 type IpcMain = Electron.IpcMain;
 type InvokeListener = Parameters<IpcMain["handle"]>[1];
@@ -103,15 +102,50 @@ export class PageWordedFailure extends Error {
  * `listener`, with every throw a named failure (`requestFailure`), or the
  * page's own (`PageWordedFailure`).
  */
-function named(channel: string, listener: InvokeListener): InvokeListener {
+function named(
+	channel: string,
+	listener: InvokeListener,
+	late: (channel: string, gone: RegionGone) => void,
+): InvokeListener {
 	return async (event, ...args) => {
 		try {
 			return (await listener(event, ...args)) as unknown;
 		} catch (error: unknown) {
 			if (error instanceof PageWordedFailure) throw error;
+			// The region that asked is going: nobody is left to answer.
+			if (error instanceof RegionGone) {
+				late(channel, error);
+				return new Promise<never>(() => undefined);
+			}
 			throw requestFailure(error, channel);
 		}
 	};
+}
+
+/**
+ * Where a message's failure goes (`guardIpc`'s `failed`): the person is
+ * told, as a request's failure is told its page. Until main has a place to
+ * tell them (`reportMessageFailures`), the log.
+ */
+let messageFailures: ((failure: NamedFailure) => void) | undefined;
+
+/** Tell the person each failure of a page's message (a `send`), from now on. */
+export function reportMessageFailures(
+	report: (failure: NamedFailure) => void,
+): void {
+	messageFailures = report;
+}
+
+function messageFailed(channel: string, error: unknown): void {
+	const failure = requestFailure(error, channel);
+	console.error(
+		`[devhub] ipc: ${channel} failed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`,
+	);
+	messageFailures?.(failure);
+}
+
+function lateForRegion(channel: string, gone: RegionGone): void {
+	console.log(`[devhub] ipc: ${channel} late: ${gone.message}; not served`);
 }
 
 /**
@@ -119,6 +153,13 @@ function named(channel: string, listener: InvokeListener): InvokeListener {
  * named (`requestFailure`). A refused `invoke`
  * rejects; a refused `send` is dropped, and a refused `sendSync` answers
  * `null`, so the sender is not left waiting.
+ *
+ * A message (a `send`) is answered by nobody, so its listener's throw has
+ * nobody to go to but main itself, where it would be an uncaught exception
+ * that ends DevHub: one bad message never takes DevHub down. It goes to
+ * `failed` instead (logged, and the person told). A request or message of a
+ * region main has ended (`RegionGone`, `regionInstances.ts`) is late, not
+ * wrong: not served, and said on the log (`late`).
  *
  * Once `closed` (DevHub has closed its pages on the way out,
  * `shell/lifecycle.ts`), nothing is served: the handlers behind this door
@@ -136,6 +177,8 @@ export function guardIpc(
 	handlers?: Map<string, InvokeListener>,
 	closed: () => boolean = () => false,
 	closedTo: (channel: string) => void = sayClosed(),
+	failed: (channel: string, error: unknown) => void = messageFailed,
+	late: (channel: string, gone: RegionGone) => void = lateForRegion,
 ): PageIpc {
 	const wrapped = new Map<string, Map<EventListener, EventListener>>();
 	const wrapInvoke =
@@ -166,7 +209,12 @@ export function guardIpc(
 				answerNothing(event);
 				return;
 			}
-			listener(event, ...args);
+			try {
+				listener(event, ...args);
+			} catch (error: unknown) {
+				if (error instanceof RegionGone) late(channel, error);
+				else failed(channel, error);
+			}
 		};
 		let byListener = wrapped.get(channel);
 		if (byListener === undefined) {
@@ -183,7 +231,7 @@ export function guardIpc(
 	};
 	const guard: PageIpc = {
 		handle: (channel, listener) => {
-			const answering = named(channel, listener);
+			const answering = named(channel, listener, late);
 			handlers?.set(channel, answering);
 			ipcMain.handle(channel, wrapInvoke(channel, answering));
 		},

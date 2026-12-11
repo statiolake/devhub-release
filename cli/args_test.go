@@ -98,3 +98,47 @@ func TestOkWith(t *testing.T) {
 		}
 	}
 }
+
+// TestHelpAnywhere: `--help` or `-h` before any `--` is help wherever it
+// stands, for every kind of command line (AsksForHelp), and never an
+// argument: after `--` it is the agent's or the command's. `--tell`'s
+// words are the app's, which reads them by the same rule.
+func TestHelpAnywhere(t *testing.T) {
+	lines := [][]string{
+		{"src"},
+		{"-w", "a.txt"},
+		{"--goto", "src/a.ts:3"},
+		{"-"},
+		{"-v"},
+		{"--metrics"},
+		{"--agent", "claude"},
+		{"--agent", "claude", "--", "--model", "opus"},
+		{"toolchain", "--", "cargo", "test"},
+		{"--no-such-option"},
+	}
+	for _, line := range lines {
+		end := len(line)
+		for at, word := range line {
+			if word == "--" {
+				end = at
+				break
+			}
+		}
+		for _, help := range []string{"--help", "-h"} {
+			for at := 0; at <= len(line); at++ {
+				argv := append(append(append([]string{}, line[:at]...), help), line[at:]...)
+				got := ParseArguments(argv)
+				if at <= end && got.Kind != KindUsage {
+					t.Errorf("ParseArguments(%q) = %+v, want the usage", argv, got)
+				}
+				if at > end && got.Kind == KindUsage {
+					t.Errorf("ParseArguments(%q) = the usage, want %s taken after `--`", argv, help)
+				}
+			}
+		}
+	}
+	tell := ParseArguments([]string{"--tell", "bug", "--help"})
+	if tell.Kind != KindTell || !reflect.DeepEqual(tell.Args, []string{"bug", "--help"}) {
+		t.Errorf("--tell's words go to the app as typed, got %+v", tell)
+	}
+}

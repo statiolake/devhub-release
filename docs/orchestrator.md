@@ -91,7 +91,7 @@ was:
 | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `instruction`                                                            | words for the member: the person's (its popover's composer, with their pictures' paths) and the leader's (`agent send` to the member, its answer to an escalation, an escalation sent back) | when it has been sent into the member's conversation                                                                                                                                                         |
 | `escalation_answer`                                                      | the person's answers to the task's escalations, a list, oldest first: a later one never takes an earlier one's place                                                                        | each when the leader turn that carried it is over (done, dropped stale, or dropped by the person), the next one then                                                                                         |
-| `escalation`                                                             | a member, the leader, `task done` (each a draft first), or DevHub ("Escalations")                                                                                                           | when answered, or withdrawn (its member running, or an hour old: "The hour")                                                                                                                                 |
+| `escalation`                                                             | a member, the leader, `task done` (each a draft first), or DevHub ("Escalations")                                                                                                           | when answered, or withdrawn (its condition read false, its member running, or an hour old: "The hour")                                                                                                       |
 | `nag`                                                                    | the loop's nag (count, the condition's fingerprint)                                                                                                                                         | when the fingerprint changes, something is delivered to the member, the person's answer goes to a leader turn, an escalation is shown, or work starts; never read back after a restart (a restart resets it) |
 | `usageWait` (the CLI, the agent, the turn, the reset if known, since when) | DevHub, when the task's member stood stopped at its CLI's usage limit ("Usage limits") | when the member is resumed after the reset (the words delivered), works again, is reopened (「閉じて開き直す」), or is gone; and with the task done |
 | `cleanupHold` (完了 or 外す, why it was decided, the close's note, what is left in its worktrees, when) | DevHub, when a close's or a drop's cleanup stopped at work left in the task's worktrees ("Completion": the cleanup's hold) | with the task, once the leader's `task cleanup` runs the cleanup through |
@@ -130,6 +130,12 @@ Its end gives the leader the notice `direct_talk`, and tells the member
   limit (`usageWait`) is 待機 (`codex の使用上限、15:00 に再開`) until the
   reset: it holds no `max_running` slot, nothing is nagged, and at the
   reset DevHub resumes its member ("Usage limits").
+- **Stopped member.** A task whose member's conversation stands stopped by
+  a failure (`LiveAgent.stop`: its provider says it is not signed in, or
+  its last turn failed and nothing runs) is 回答待ち on the bug report
+  DevHub raises for the stop, until the stop is over: it holds no
+  `max_running` slot, nothing is nagged and no words are sent to it
+  ("Stopped members").
 - **Cleanup held.** A task whose close or drop stopped at work left in its
   worktrees (`cleanupHold`) is 待機 (`後片付け待ち: 完了したが worktree に作業が残っている`)
   until the leader settles it ("Completion": the cleanup's hold): nothing
@@ -219,7 +225,7 @@ resume`). With no member to resume, the leader is asked to start one
   once more. A member's question is `question` on its task, given the
   same way by a turn of its own (`devhub.member_question`): sent once,
   and when that ends unanswered DevHub raises the question to the
-  person (an `observed` escalation: only the master may know the
+  person (a `question` escalation: only the master may know the
   answer). Its rung is on the ledger, so a restart of DevHub does not
   send it again. **In off it is queued** (the owner's decision: off
   stops the work at a clean boundary — a member that asks has stopped at
@@ -440,7 +446,7 @@ what it is about, who works on it, and the loop's fields.
   its hour ("The hour"), and a deadline passing is the leader's to act on.
 - **`rev`** counts plan changes (title, its pull requests, estimate, scope,
   deadline, edges, a gate met, completion). **`premiseRev`** counts only
-  the task's substance — title, scope, its pull requests — and is what a proceed and the nag's
+  the task's substance — title, scope, its pull requests — and is what an approval and the nag's
   fingerprint read: plan bookkeeping never moves it.
 - **Kept** per profile in `<userData>/devhub/orchestrator-tasks.json`, with
   the escalations, gates and edges, written whole and atomically on every
@@ -488,7 +494,7 @@ owner/repo#n`) or is linked under its Development. The saved pull
 - **Read on demand.** A command that needs a card's facts and finds it
   unread reads that card from GitHub first (`readNow`, one request per card,
   at most 20 s): `task new --issue`, `issue assign`, `task link <pr>`,
-  gates, `task show`, `task done`, and `escalation screen … release` for a `proceed`. A
+  gates, `task show`, `task done`, and `escalation screen … release` for an `approval`. A
   card that cannot be read fails the command with GitHub's reason and
   raises 「DevHub の不具合:」 (one per card and reason). The loop reads the
   cards the passes have not read the same way, as it sweeps the tasks
@@ -623,10 +629,10 @@ every agent DevHub starts reads (`/devhub`, `/devhub-terminal`,
 
 | reader | verbs |
 | --- | --- |
-| leader | `help`, `workspace open`, `workspace close`, `profiles`, `agent new`, `agent read`, `agent send`, `agent answer`, `agent forward`, `agent stop`, `agent resume`, `issue actions`, `issue assign`, `usage`, `focus`, `link`, `status`, `task new`, `task edit`, `task deadline`, `task after`, `task before`, `task deps set`, `task priority`, `task plan`, `task gate new`, `task gate pass`, `task gate wait`, `task gate edit`, `task gate remove`, `sure`, `task link`, `task bind`, `task done`, `task drop`, `task cleanup`, `task show`, `task workflow enter`, `escalation new`, `bug`, `bug separate`, `escalation reraise`, `escalation show`, `escalation list`, `escalation edit`, `escalation screen`, `escalation withdraw`, `decisions search` |
+| leader | `help`, `workspace open`, `workspace close`, `profiles`, `agent new`, `agent read`, `agent send`, `agent answer`, `agent forward`, `agent stop`, `agent resume`, `issue actions`, `issue assign`, `usage`, `focus`, `link`, `status`, `task new`, `task edit`, `task deadline`, `task after`, `task before`, `task deps set`, `task priority`, `task plan`, `task gate new`, `task gate pass`, `task gate wait`, `task gate edit`, `task gate remove`, `sure`, `task link`, `task bind`, `task done`, `task drop`, `task cleanup`, `task show`, `task workflow enter`, `escalation new`, `bug`, `bug separate`, `bug edit`, `escalation reraise`, `escalation show`, `escalation list`, `escalation edit`, `escalation screen`, `escalation withdraw`, `decisions search` |
 | gate | `help`, `agent send`, `task plan`, `task gate pass`, `task gate wait`, `task show` |
-| member | `agents`, `agent new`, `issue assign`, `browser`, `link`, `board`, `task edit`, `task link`, `task done`, `task show`, `task workflow enter`, `escalation new`, `bug`, `bug separate`, `escalation reraise`, `escalation show`, `escalation edit` |
-| anyone | `help`, `skill`, `workspaces`, `workspace status`, `workspace open`, `workspace close`, `profiles`, `agents`, `agent status`, `agent new`, `agent rename`, `agent meta`, `agent read`, `agent send`, `agent interrupt`, `agent requests`, `agent answer`, `agent forward`, `agent wait`, `agent wait --any`, `agent stop`, `agent restart`, `sessions`, `session meta`, `agent resume`, `group ask`, `group show`, `issue actions`, `issue assign`, `browser`, `terminal open`, `terminal status`, `terminal close`, `terminal panes`, `usage`, `usage --by`, `commands`, `run`, `focus`, `notify`, `board`, `status`, `task new`, `task priority`, `task done`, `task drop`, `task show`, `task list`, `bug`, `bug separate`, `escalation show` |
+| member | `agents`, `agent new`, `issue assign`, `browser`, `link`, `board`, `task edit`, `task link`, `task done`, `task show`, `task workflow enter`, `escalation new`, `bug`, `bug separate`, `bug edit`, `escalation reraise`, `escalation show`, `escalation edit` |
+| anyone | `help`, `skill`, `workspaces`, `workspace status`, `workspace open`, `workspace close`, `profiles`, `agents`, `agent status`, `agent new`, `agent rename`, `agent meta`, `agent read`, `agent send`, `agent interrupt`, `agent requests`, `agent answer`, `agent forward`, `agent wait`, `agent wait --any`, `agent stop`, `agent restart`, `sessions`, `session meta`, `agent resume`, `group ask`, `group show`, `issue actions`, `issue assign`, `browser`, `terminal open`, `terminal status`, `terminal close`, `terminal panes`, `usage`, `usage --by`, `commands`, `run`, `focus`, `notify`, `board`, `status`, `task new`, `task priority`, `task done`, `task drop`, `task show`, `task list`, `bug`, `bug separate`, `bug edit`, `escalation show` |
 | person | `settings check`, `workspace manage`, `agent manage`, `secrets set`, `secrets list`, `secrets delete`, `extensions list`, `extensions update`, `extensions forget`, `debug keys`, `debug cpu-profile`, `task unbind`, `decisions show`, `orchestrator start`, `orchestrator status`, `orchestrator stop`, `orchestrator restart`, `orchestrator mode`, `orchestrator pause`, `orchestrator resume`, `orchestrator forks`, `orchestrator forks stop`, `orchestrator forks drop`, `orchestrator events`, `orchestrator emit`, `orchestrator timer list` |
 
 **Who is the main leader**: the caller whose agent id (the last field of
@@ -830,7 +836,7 @@ DevHub closes it. A task has at most one:
   workflows): for a task whose Issue is on no Project with a workflow;
 - else **none**: a task with no Issue, or none configured. **Without a
   workflow, work is free**: nothing gates a state, the member proceeds as
-  it judges (asking with `proceed` before what cannot be undone), and
+  it judges (asking the master before what cannot be undone), and
   `task done` is allowed. There is no built-in workflow.
 
 ### States
@@ -895,32 +901,36 @@ when = [
   none required; `paused` — gated, nobody nudged. Required on every state
   but a `done = "auto"` one, which takes none (nobody works there).
 - **`approval = "<step>"`: the state is entered only with the person's
-  `proceed`** for that step ("Escalations"). The gate is on **entering**,
+  `approval`** for that step ("Escalations"). The gate is on **entering**,
   never on staying (leaving is `exit_approval`'s, below): moving between
   free states (In Progress ↔ Blocked) needs nothing. Read as:
   - the state matches only while the step is **proceeded** for the task
     (`Task.approvals[<step>]`, recorded when the person answers
-    「すすめてよい」 on a `proceed` for that step, its premise unchanged);
-  - once the task has been read in a state of that step, the proceed is
+    「すすめてよい」 on an `approval` for that step, its premise unchanged);
+  - once the task has been read in a state of that step, the approval is
     **in use**; it stays while the task is in a state of that step,
     whatever moves meanwhile (a new head, a change of substance): staying
     is never gated;
   - leaving every state of that step **consumes** it: coming back needs a
-    new `proceed`;
+    new `approval`;
   - entering without it — a member or a person moving the card on GitHub —
     does not match, and the move is said to whoever must fix it ("Guarded
     moves", below), whenever it is seen; DevHub never writes it back.
-    The member asks with `escalation new --kind proceed --step <step>`
-    (`--step` may be left out when the workflow has one step). The `entry`
+    The member asks with `escalation new --step <step>`: naming the step
+    is what makes the escalation an `approval`. `--step` is never
+    implied, even with one step in the workflow: without it the
+    escalation is a plain question (a policy, whether to write to
+    someone, a request for production work), whose answer records
+    nothing (statiolake/project-items#194). The `entry`
     of such a state requires it too. Not on the primary entry point, nor on a
     `drop` state (refused on load).
 - **`exit_approval = "<step>"`: the state is left only with the person's
-  `proceed`** for that step: once the task was read in it, a reading in
+  `approval`** for that step: once the task was read in it, a reading in
   any other state (or in none) while the step is not proceeded is a
   guarded move, said ("Guarded moves"). For a state the work must not
   leave on its own — a review the person holds, a release waiting on them.
-  The proceed is asked and recorded as for `approval` (`escalation new
-  --kind proceed --step <step>`); it is in use while the task is in the
+  The approval is asked and recorded as for `approval` (`escalation new
+  --step <step>`); it is in use while the task is in the
   state and consumed when it leaves. `task workflow enter` out of the
   state is refused without it. Not on a `done = "auto"` or a `drop` state
   (the task does not stay there; refused on load). A state may have both.
@@ -941,7 +951,7 @@ when = [
     { fact = "issue.lane", equals = "In Progress" },
     { fact = "approved", contains = "publish", not = true },
   ]
-  instruction = "実装し、レビュー公開してよいかを proceed で聞く。"
+  instruction = "実装し、レビュー公開してよいかを escalation new --step review で聞く。"
 
   [[orchestrator.github.workflows."statiolake/1"]]
   name = "レビュー公開"
@@ -963,7 +973,7 @@ when = [
   ]
   ```
 
-  Before the proceed only 「実装」 matches; after 「すすめてよい」 only
+  Before the approval only 「実装」 matches; after 「すすめてよい」 only
   「レビュー公開」, and it stays so while the work goes on there (a new head
   does not send it back). Without the `approved` condition both would
   match once proceeded — a choice, not a state.
@@ -1039,9 +1049,17 @@ when = [
 | `pull.exists`, `pull.state`, `pull.base`, `pull.head_branch`, `pull.authored_by_me` | the first explicitly linked PR, as observed                                       |
 | `pull.review`, `pull.checks`                                                        | its review decision and check rollup                                              |
 | `pull.comments`                                                                     | bracketed markers at the start of lines in unresolved review threads (`contains`) |
-| `wait.met`                                                                          | descriptions of gates met for the task (`contains`)                               |
+| `wait.met`                                                                          | descriptions of gates met for the task (`contains`: one whole description, see below) |
 | `cards.all_closed`                                                                  | the controlling Issue and every pull request of the task read closed or merged    |
 | `approved`                                                                          | the task's proceeded steps (`contains`; a step some state's guard names)          |
+
+`wait.met` holds each gate met before the task as its node words it
+(`conditionShort`: an `external:'<what>'` gate as `「<what>」`, cut to its
+first 24 characters; several conditions joined with ` / `), and `contains`
+matches one of them **whole**: `contains = "「レビュー」"` is met by
+`external:'レビュー'`, not by `external:'レビュー (2 人)'`. Words added to a
+gate's condition change what it records, so the state does not match
+(statiolake/project-items#194).
 
 ### Reading and entering
 
@@ -1061,10 +1079,10 @@ when = [
   (changed on GitHub, or after a member's turn): the event
   `workflow_unmatched`, leader first. DevHub writes nothing: the card
   stays where it is until someone moves it. A state gated by `approval`
-  and entered without the proceed is a guarded move, the same event in
+  and entered without the approval is a guarded move, the same event in
   its own words ("Guarded moves").
 - **An open escalation has the state in hand.** While an escalation of the
-  task is open (shown, in screening, or a draft) — typically the `proceed`
+  task is open (shown, in screening, or a draft) — typically the `approval`
   for the very step whose approval keeps the Issue out of it — the task
   waits on the master and nothing is told; `workflow_unmatched` stands
   on the ledger, and is told once the task is quiescent with none open,
@@ -1103,12 +1121,12 @@ nothing to GitHub for it; whoever must fix it is pressed to.
   moved and the state DevHub last read correctly, with its lane and
   assignees (「Issue が承認なしで…前に正しく読んだ工程…」), read on GitHub.
   The leader acts on it as it judges (moves the card back, has the
-  member do so, or asks with `proceed` when the step is needed); still
+  member do so, or asks for the step's `approval` when it is needed); still
   standing when the task is quiescent again, it climbs to a bug report.
-  While an escalation of the task is open (its `proceed` for this very
+  While an escalation of the task is open (its `approval` for this very
   step, say), the task waits on the master and nothing is told.
 - **Not in the step meanwhile.** While the breach stands the reading is no
-  state for what it would do: no proceed is consumed by it, the task is
+  state for what it would do: no approval is consumed by it, the task is
   not entered in the gated state, it is neither closed (`done = "auto"`)
   nor dropped (`drop`) by it, and `Task.placed` keeps the state it left.
 - **Approval later.** A breach is judged on the approvals as they stand
@@ -1119,7 +1137,7 @@ nothing to GitHub for it; whoever must fix it is pressed to.
   person's token, which is also the one its agents' `gh` uses: a move by
   the person and one by an agent read the same, so every move across a
   guard is said alike. The person approves in DevHub (「すすめてよい」 on
-  the `proceed`); to move past a guard without one, they change the
+  the `approval`); to move past a guard without one, they change the
   workflow.
 - **Once per move.** The same move standing is one event (its marks:
   the state left or entered, the guard, the placement); moved back (read
@@ -1195,8 +1213,8 @@ tell which, and the person should not be asked every time (the person:
   then runs **`task cleanup T`** (refused while work is still left, saying
   what, the hold kept with what is left now; refused while anything runs
   for the task). Only when it cannot judge whether discarding loses real
-  work does it ask the person itself — `escalation new --kind proceed
-  --task T`, saying what would be lost ("The leader's own route to the
+  work does it ask the person itself — `escalation new --task T`, a
+  plain question, saying what would be lost ("The leader's own route to the
   person") — and acts on the answer with `task cleanup`;
 - `cleanup_leftovers` does not hold while the task's member works (the
   commit the leader asked for) or while an escalation of the task is
@@ -1216,7 +1234,7 @@ again, the notice stands, its words updated.
   member (its own task) or the leader declares the work done. Allowed in a
   workflow state with `done`, or with no workflow; refused
   elsewhere (a decoy-style answer naming the states that allow it, and the
-  right move: finish the workflow's steps, or ask with `proceed`), and
+  right move: finish the workflow's steps, or ask for a step's `approval`), and
   refused while the state is unread. It raises the task's **`done`
   escalation** straight to the board (no screening: it is rule-based), with
   the member's report as its body — what was done, its evidence, and that
@@ -1230,16 +1248,20 @@ again, the notice stands, its words updated.
   other escalation pending on the task is withdrawn by it.
 - **`task done` leaves nothing behind.** Done means no follow-up: `task
 done T --follow-up …` (or `--then`, `--next`) is a decoy (`done_follow_up`),
-  answered: work that remains is not done — continue it, or ask with
-  `proceed`; a separate piece of work is the leader's to plan (`task new`),
+  answered: work that remains is not done — continue it, or ask the
+  master; a separate piece of work is the leader's to plan (`task new`),
   never a tail of this one.
 - **An ephemeral task, and a tracking task** (neither is the person's work
   item), close at once on `task done`: no escalation. A tracking task also
   closes by itself once its escalation closes ("Tracking tasks").
-- **The person's 「すすめてよい」 on a `proceed`** records the step; it closes
-  nothing, it lets the workflow advance.
-- **Giving work up is not completion: `task drop T`.** The leader drops a
-  task that is not the person's (every card someone else's, all read); the
+- **The person's 「すすめてよい」 on an `approval`** records the step it
+  names (`--step`); it closes nothing, it lets the workflow advance. A
+  plain question records nothing, whatever the answer.
+- **Giving work up is not completion: `task drop T`.** The leader (a
+  fork too) drops a task that holds no card of the person's: no card at
+  all (an investigation before its Issue, "Work with no Issue yet"; a
+  request merged into another task), or every card someone else's, all
+  read (statiolake/project-items#193); the
   **main leader** may drop any task with nothing running (housekeeping:
   consolidating duplicates, merging or splitting tasks). Its escalations
   are withdrawn, the cleanup runs, nothing is said to the person; an Issue
@@ -1271,8 +1293,8 @@ leader's `escalation new` without `--task` — **DevHub creates a tracking
 task for it and puts the escalation on that task**, in the same write.
 So does a **separate bug report** ("Bug reports"): the task of its own
 it is put on names the task it came from. A tracking task is never a
-retreat: DevHub's raise about a task stands on that task, beside what is
-shown there ("One escalation per task").
+retreat: DevHub's raise about a task stands on that task, in the order of
+what stands there ("What stands on a task: one, the strongest").
 
 - **One tracking task per escalation or report**, never one per subject:
   the tracking task lives exactly as long as what it holds.
@@ -1306,7 +1328,7 @@ the leader").
   draft?: { by? },                    # raised by an agent, not shown yet
   screening?: { by },                 # a member's, waiting for the leader's screening
   screened?: { at, by, reason },      # the leader released it to the board
-  step?, premise?: { premiseRev, head? },   # a proceed's
+  step?, premise?: { premiseRev, head? },   # an approval's
   suppress?: { event, subject },            # a suppress_event's (ci_failing, the pull request)
   condition?: { subject, kind, marks },     # DevHub's: what it raised it on
   cause?, answer?, withdrawn? }
@@ -1333,46 +1355,101 @@ manages — get no "Finished" or "Waiting" notification of their turns
 system keeps the notifications; DevHub's notification history is its toasts
 ([window-and-pages.md](window-and-pages.md)).
 
+### The principles
+
+Everything that reaches the master follows from five rules
+(statiolake/project-items#194, #195, #199; the owner: 「シンプルにして。
+アドホックではなく大きな理屈で自然に合流して流れるのがよいロジックです。」).
+Nothing below is an exception to them; each kind and each case is an
+instance.
+
+1. **Level.** What is raised for a condition — by DevHub (a CLI waits on
+   a prompt or asks a question, a usage limit, a browser handover, a
+   member stands stopped) or by an agent about an event (`--event`) —
+   stands while the condition holds and goes the pass it reads false,
+   shown, in screening, a draft or held under something stronger alike:
+   **nothing raised for a condition is ever shown while it reads false**
+   (`#closeGone`, one rule for every such thing, withdrawn
+   「上げたときの条件がもう成り立たないので取り下げ」; a stop's report
+   closed as `over`). Nothing is remembered that the next pass can read
+   again: closed while its condition still holds, it is raised again.
+   What is raised for no condition — an agent's words — goes when its
+   member runs ("Escalations and running members") and at the hour. A
+   report of something that happened — an agent's, a failure of DevHub's
+   own, a ladder that ran out with nobody settling its event
+   (`BugReport.ladder`) — is history, not a condition: it stands until
+   the master handles it.
+2. **An escalation is a question.** Everything asked of the master is
+   one: words and buttons, answered once, the answer going to a leader
+   turn. **What it is about decides the one thing DevHub adds to its
+   first button, by rule** — a step of the workflow (`--step`): its
+   approval is recorded; an event (`--event`): it is muted; the work
+   done (`task done`): the task closes. About nothing more it is a plain
+   question, and its answer records nothing. Nobody names a kind: the
+   kind is read off what the escalation carries (`askedKind`).
+3. **A bug report is something wrong.** Everything DevHub got wrong, or
+   that stops the work from outside it, is one: words and two buttons,
+   **「再試行」** (do again what failed, and let the task go on) and
+   **「閉じる」** (close it; nothing else). Anyone may revise its words.
+4. **One stands on a task**: a bug report, else a member's live request,
+   else any other escalation, of one rank the older (`PRECEDENCE`). What
+   is outranked goes back to its task's draft and comes back by the
+   draft's promotion; nothing is withdrawn by being outranked.
+5. **The person's own words record nothing.** Only a button acts by
+   rule; words go to the leader, who acts on them.
+
 ### The kinds
 
-**The kinds differ by their special buttons** (`KIND_CARDS` in
-`model/escalations.ts`) and, beside them, whether their member running
-withdraws them (`standsWhileRunning`, "Escalations and running
-members"). The hour withdraws every kind ("The hour"; the owner:
-「エスカレの種類に関係ない」), and DevHub's own bugs are no kind: they are
-bug reports ("Bug reports"). A special button is what DevHub does
-by rule on that answer before the answer goes, like every answer, to a
-leader turn. Nobody classifies an escalation afterwards: the leader that
-screens a member's may send it back, answer it, or release it as it is,
-never change its kind.
+**The kinds differ only by what their first button does** (`KIND_CARDS`
+in `model/escalations.ts`, principle 2). Whether their member running
+withdraws them is no attribute: what stands for a condition is ruled by
+it alone (principle 1, `standsForCondition`), the rest — an agent's
+words — goes when its member runs ("Escalations and running members").
+Three are asked by an agent (`ASKED_KINDS`: what it
+carries names it), `done` is `task done`'s, and two are DevHub's own on
+a live condition. The hour withdraws every kind ("The hour"; the owner:
+「エスカレの種類に関係ない」); a member stopped by a failure and DevHub's
+own bugs are no kind: they are bug reports ("Bug reports"). Nobody
+classifies an escalation afterwards: the leader that screens a member's
+may send it back, answer it, or release it as it is, never change what
+it is about.
 
-| kind | raised by | for | the board's buttons | special button: what DevHub does by rule | its member running |
-| --- | --- | --- | --- | --- | --- |
-| `proceed` | a member (`escalation new --kind proceed [--step S]`), the leader | permission to go ahead with a step that is hard to undo: publishing a review, merging, releasing, deleting, writing to someone | 「すすめてよい」 / 「直してほしい」 | 「すすめてよい」: records the step (`Task.approvals`), its premise unchanged, which lets the task enter the state that needs it ("Workflows") | withdrawn |
-| `blocked_by_mechanism` | a member, the leader | something agents cannot do by construction: a login, a credential or secret, an OAuth approval, access | 「済ませた」 / 「できない」 | — | withdrawn |
-| `done` | `task done` (never `escalation new`) | the work is finished, nothing left | 「完了」 / 「直してほしい」 | 「完了」: the task is closed at once, by rule, with the cleanup ("Completion") | withdrawn |
-| `observed` | DevHub; the leader (`agent forward`) | something DevHub sees that only the person can settle: a member's CLI on a permission prompt or a question | — | — | withdrawn |
-| `usage_limit` | DevHub | a member's CLI stopped at its plan's usage limit: which CLI, when the limit resets, the task it stopped | 「上限回復まで待つ」 / 「閉じて開き直す」 | 「上限回復まで待つ」: nothing more: the task already waits on the reset holding no slot (`max_running`), and DevHub resumes its member on its session once the limit resets ("Usage limits"); 「閉じて開き直す」: DevHub closes the agent and starts the task's member afresh in the same Workspace, on the profile of the same purpose usage picks (`[orchestrator.purposes]`, "Usage limits") | withdrawn |
-| `suppress_event` | a member (`escalation new --kind suppress_event --event KIND [--pr URL]`), the leader | muting an event of the task DevHub keeps telling, believed wrong: ci_failing for a CI that fails from a cause outside the work, such as an external service | 「通知を止めてよい」 / 「通知を続ける」 | 「通知を止めてよい」: the event is no longer told (`Task.suppressed`) until its condition is read false once, or the task ends ("What an agent may ask early: `suppress_event`") | stands |
-| `browser_handover` | DevHub (a member's `devhub --tell browser ask`) | a member waits for the person to operate DevHub's browser: a sign-in, 2FA, a captcha | 「できない」 | 「できない」: DevHub declines the agent's `browser ask` with the person's words (any answer does), and the agent goes on at once; handing the browser back in the browser is the other answer: it closes the escalation and the agent resumes ("Handing the browser to the person") | stands |
+| kind | raised by | for | the board's buttons | special button: what DevHub does by rule |
+| --- | --- | --- | --- | --- |
+| `question` | a member or the leader (`escalation new` with neither `--step` nor `--event`); DevHub, for a member's CLI's permission prompt or question (the leader's `agent forward` too) | anything you cannot settle yourself that only the master can: a judgement, a permission, something only they can do: a policy check, writing to someone, asking for production work, merging, releasing, deleting, a login, credential or access only the master has (never the secret itself) | — | — |
+| `approval` | a member or the leader (`escalation new --step S`) | the approval to pass a step of the task's workflow (`--step <step>`): a state's `approval` (entering it) or `exit_approval` (leaving it) | 「すすめてよい」 / 「直してほしい」 | 「すすめてよい」: records the step (`Task.approvals`), its premise unchanged, which lets the task pass the state that needs it once ("Workflows") |
+| `done` | `task done` (never `escalation new`) | the work is finished, nothing left | 「完了」 / 「直してほしい」 | 「完了」: the task is closed at once, by rule, with the cleanup ("Completion") |
+| `usage_limit` | DevHub | a member's CLI stopped at its plan's usage limit: which CLI, when the limit resets, the task it stopped | 「上限回復まで待つ」 / 「閉じて開き直す」 | 「上限回復まで待つ」: nothing more: the task already waits on the reset holding no slot (`max_running`), and DevHub resumes its member on its session once the limit resets ("Usage limits"); 「閉じて開き直す」: DevHub closes the agent and starts the task's member afresh in the same Workspace, on the profile of the same purpose usage picks (`[orchestrator.purposes]`, "Usage limits") |
+| `suppress_event` | a member or the leader (`escalation new --event KIND [--pr URL]`) | muting an event of the task DevHub keeps telling, believed wrong: ci_failing for a CI that fails from a cause outside the work, such as an external service | 「通知を止めてよい」 / 「通知を続ける」 | 「通知を止めてよい」: the event is no longer told (`Task.suppressed`) until its condition is read false once, or the task ends ("What an agent may ask early: `suppress_event`") |
+| `browser_handover` | DevHub (a member's `devhub --tell browser ask`) | a member waits for the person to operate DevHub's browser: a sign-in, 2FA, a captcha | 「できない」 | 「できない」: DevHub declines the agent's `browser ask` with the person's words (any answer does), and the agent goes on at once; handing the browser back in the browser is the other answer: it closes the escalation and the agent resumes ("Handing the browser to the person") |
 
 `escalation list --kind K` filters by kind. A stored kind or origin DevHub
 does not know is refused when the file is read, naming it (the reader is
-strict: a file of an older DevHub is converted once, below).
+strict: a file of an older DevHub is converted once, below). **The kinds
+of before #194's unification are read as what they are now**, in one
+place (`retiredKind` in `model/escalations.ts`, no version): a `proceed`
+naming a step is an `approval`; a `proceed` naming none, a
+`blocked_by_mechanism` and an `observed` are a `question`; a `sign_in` or
+`member_failed` still pending is withdrawn as it is read
+(`retireStopEscalations`, said on the log) — its stop, still read, stands
+as a bug report from the next pass ("Stopped members"). The CLI's old
+spellings are not taken: `escalation new --kind` is refused, saying how
+to ask now.
 
 What DevHub raises, and on what condition:
 
 | kind         | condition (`condition.kind`)                                                                                                 | about                          |
 | ------------ | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
-| `observed`   | `permission`: a task's managed agent's CLI waits on a permission prompt; the CLI's choices are the buttons, deny recommended | the task                       |
-| `observed`   | `question`: a member's CLI question the leader forwarded (`agent forward`), or no leader turn answered                       | the task                       |
-| `observed`   | `question_untasked`: a managed agent on no task asks                                                                         | a tracking task                |
+| `question`   | `permission`: a task's managed agent's CLI waits on a permission prompt; the CLI's choices are the buttons, deny recommended | the task                       |
+| `question`   | `question`: a member's CLI question the leader forwarded (`agent forward`), or no leader turn answered                       | the task                       |
+| `question`   | `question_untasked`: a managed agent on no task asks                                                                         | a tracking task                |
 | `usage_limit` | `usage_limit`: a member's turn failed at its CLI's usage limit, marked by the agent ("Usage limits")                       | the task                       |
 | `browser_handover` | `browser_handover`: a member's `devhub --tell browser ask` waits on the person ("Handing the browser to the person") | the task, even while its member runs |
 
 What DevHub could not settle (an event that climbed the ladder, a turn
-it could not check or interrupt, words its member never took) is no
-escalation but a bug report ("Bug reports"); what DevHub itself failed
+it could not check or interrupt, words its member never took) and a
+member stopped by a failure are no escalation but a bug report ("Bug
+reports", "Stopped members"); what DevHub itself failed
 to do (cards it cannot read, no usable profile, a step that failed) is
 neither, but an アプリ内通知 with 「再試行」 ("DevHub's own failures").
 
@@ -1382,18 +1459,22 @@ member writes it ready for the board — it stands on its own (no pointer
 outside itself: 「前回の件」, 「先ほどの」, 「上記タスクで」), names every
 Issue or pull request by its URL, says what was done and why, the evidence
 (real output, screenshots by `--attach`, the pull request), what is needed
-now, and what the member will do once answered. A `proceed` says what the
-step does and what it reaches; a `blocked_by_mechanism` says what is
-needed, where (which machine, which command) and what goes on once done,
-never the secret itself.
+now, and what the member will do once answered. An `approval` says what
+the step does and what it reaches; a question about what only the master
+has (a sign-in, a credential, access) says what is needed, where (which
+machine, which command) and what goes on once done, never the secret
+itself.
 
 ### Raising one: a draft
 
 ```sh
-devhub --tell escalation new --kind proceed|blocked_by_mechanism|suppress_event --title "…" --body - [--step S] [--event KIND [--pr URL]] [--attach FILE[=CAPTION]]... [--link URL[=LABEL]]...
+devhub --tell escalation new --title "…" --body - [--option O]... [--attach FILE[=CAPTION]]... [--link URL[=LABEL]]...   # a plain question
+devhub --tell escalation new --step S --title "…" --body - [--attach …]                     # the approval of the workflow's step S
+devhub --tell escalation new --event KIND [--pr URL] --title "…" --body -                   # muting an event
 devhub --tell bug "…" [--body -] [--blocking] [--task T]   # DevHub is wrong: a bug report, no draft, no screening
-devhub --tell escalation edit N [--title "…"] [--body -]
-devhub --tell escalation reraise N [--title "…"] [--body -]
+devhub --tell bug edit N [--title "…"] [--body -]           # revise a report's words, anyone
+devhub --tell escalation edit N [--title "…"] [--body -] [--add -]
+devhub --tell escalation reraise N [--title "…"] [--body -] [--add -]
 devhub --tell task done T --body - [--title "…"] [--agent A] [--attach …] [--link …]
 ```
 
@@ -1424,31 +1505,38 @@ turn that writes `task done` and ends before any reading sees it at work
 has its draft shown by the pass that reads the turn over.
 
 The task and the contact come from the agent's context. Raising refuses
-only what cannot be an escalation at all: no kind or another kind, an
-empty body, no task, an attachment that cannot be read, a `--step` that is
-no `approval` of the task's workflow (`proceed` only; with one step it
-may be left out), a `suppress_event` without `--event` and `--pr`, with
-an event that cannot be muted, about a pull request not the task's, or
-about one muted already ("Muting an event: `suppress_event`").
-`--kind done` is refused, pointing at `task done`; `--kind question` is
-a decoy ("Named wrong turns"). `--replaces` is gone
+only what cannot be an escalation at all: an empty body, no task, an
+attachment that cannot be read, a `--step` that is no `approval` or
+`exit_approval` of the task's workflow, `--step` with `--event` (one
+question asks one thing), `--pr` without `--event`, `--option` on an
+approval or a mute (their buttons are their kind's), an event that
+cannot be muted, about a pull request not the task's, or about one muted
+already ("Muting an event: `suppress_event`"). `--kind` is gone (refused,
+saying how to ask: nothing names a kind). `--replaces` is gone
 (refused, saying so): one is amended while a draft, and a shown one is the
 task's until answered or withdrawn.
 
 **`escalation reraise N`** raises again, cheaply, an escalation that was
-**withdrawn**: a new draft with N's kind, step, title, body, links and
-attachments, with `--title` / `--body` replacing only what changed (the
-owner: 「毎回ゼロから書かせるのはトークンの無駄」). The task's member or the
+**withdrawn**: **the same question asked again, complete on its own**
+(#204) — a new draft carrying everything N carried: its kind, step or
+event, title, body, buttons, recommendation, links, attachments and
+contact. Its words change by one rule, the same as `escalation edit`'s
+(`amendedWords`): `--add` appends to the body under 「## 追記」, `--title`
+and `--body` replace that field whole — `--body` is the full new text,
+never only what changed (the owner: 「毎回ゼロから書かせるのはトークンの
+無駄」: what is not given is not written again). The person always reads
+the whole current text. The task's member or the
 leader may. DevHub keeps the last `CLOSED_KEPT` (50) closed escalations
 for this and for `escalation show`.
 
 **DevHub's own raises are shown at once** (`raiseByDevhub`): it is not
 an agent that goes on writing. Nothing is raised while one stands for its
-condition. It is raised on its task, beside whatever escalation stands
-there ("Escalations and running members") — never beside a bug report:
-while one stands on the task, DevHub's raise is held, and its rule raises
-it once the report is handled ("What stands on a task: one, the
-strongest"); one about no task goes on a tracking task made for it. A rule that reads its condition each pass (a
+condition (shown, or held). It is raised on its task and takes it
+from any other escalation, which goes back to its draft; one raised
+where an older live request stands waits held behind it ("What stands
+on a task: one, the strongest"). While a bug report stands on the task,
+DevHub's raise is not made, and its rule raises it once the report is
+handled; one about no task goes on a tracking task made for it. A rule that reads its condition each pass (a
 prompt) raises through the task's judgment: not while the person talks
 with the member, nor while the person's answer about it is on its way to
 the leader, so the same request is never answered twice. Its words are
@@ -1461,56 +1549,115 @@ what holds then.
 two slots, of any kind and any raiser. 「エスカレって自分では何も進められない
 っていうタイミングで出すものでしょう」: while one is shown, the task waits on
 the person; nothing else needs to reach them about it until it is
-answered. A bug report standing on the task takes the slot first ("What
-stands on a task: one, the strongest").
+answered. Something stronger raised on the task — a bug report, a
+member's live request — takes the slot first: what the task showed goes
+back to its draft ("What stands on a task: one, the strongest"), so for
+that while the task may hold more than one draft — the one held and one
+raised behind it before — shown one at a time by the same promotion, in
+the same order (a held live request before an ask, then by number). A
+raise is still refused while the task has any draft.
 
 ### What stands on a task: one, the strongest
 
-**A task never shows an escalation and a bug report both** (the owner:
-「そういえばエスカレと不具合報告両方出てることもあったな。不具合はエスカレより
-強いんでエスカレ踏み潰して出していい。そのへんは今までのルールと同じ。２つ出る
-状況はおかしい。」). One function answers what stands on a task for the
-master (`forMaster`, `model/forMaster.ts`): its open bug reports, when
-there is one, else its escalations. The judgment (`escalated`), the
-task's state (回答待ち: the board's grouping, its header, the Sidebar's
-count, `task plan`), the popover, the task's page, the board's wire and
-`escalation list` read it; the window reads it again on the wire's shapes
-(`whatStands`).
+**At most one thing stands on a task for the master, ever: one
+escalation — a CLI's permission prompt included — or one bug report**
+(the owner: 「そういえばエスカレと不具合報告両方出てることもあったな。不具合は
+エスカレより強いんでエスカレ踏み潰して出していい。そのへんは今までのルールと同
+じ。２つ出る状況はおかしい。」, and 「(エスカレ(含む権限プロンプト)+不具合)<=1
+が常に成り立つはずです。」). One function answers what stands on a task for
+the master (`forMaster`, `model/forMaster.ts`): the strongest of what is
+open there. The judgment (`escalated`), the task's state (回答待ち: the
+board's grouping, its header, the Sidebar's count, `task plan`), the
+popover, the task's page, the board's wire and `escalation list` read
+it; the window reads it again on the wire's shapes (`whatStands`).
 
-**The precedence rule is the one DevHub already had** for something
-stronger than the escalation on its task — its member running ("Escalations
-and running members") — with a bug report as the strongest
-(`overrideOf`, applied in one place, `#watchOverridden`, level, each pass
-and at once when a report is raised):
+**The order** (`PRECEDENCE`, `precedes` in `model/forMaster.ts`, said
+there once):
 
-| | its member running | a bug report open on the task |
+| rank | what | why it outranks what follows |
 | --- | --- | --- |
-| what it overrides | an escalation shown or in screening, but a kind that `standsWhileRunning` | every escalation shown to the master, of any kind and raiser — the member's live requests included |
-| the escalation shown | withdrawn at once into its past: 「メンバーが動き出したので取り下げ」 | withdrawn at once into its past: 「不具合報告 bug N が立ったので取り下げ」 |
-| its raiser | told to raise it again if it still needs the master (`withdrawn_moved`: the member by its task's instruction, the leader by `report_withdrawn`); DevHub's own: nobody, its rule raises it again | the same, in its own words (`withdrawn_bug`) |
-| what is on its way | a draft waits (`#promoteDrafts`) | a draft waits; one in the leader's screening waits too (its screening is not given while the report stands: it is not before the master yet); DevHub's raise is held (`overridingBug`) and raised by its rule once the report is handled; the leader's `agent forward` is refused, naming the report |
-| afterwards | the withdrawn one does not come back: raised again by the normal path if it still holds | the same: 「閉じる」, 「再試行」, 「既知: 通知しない」 and 「別タスクに移す」 bring nothing back; the raiser's `escalation reraise N` (a draft) and DevHub's rule (its condition read again) do |
+| 1 | a bug report (the oldest open one on the task) | DevHub is wrong about the task: nothing it would show there can be trusted until the person has handled it |
+| 2 | a member's live request (`isLiveRequest`: what DevHub raised on a live condition — a CLI's permission prompt or question, a usage limit, a `browser_handover`, a question the leader forwards) | the member is stopped on it now and nothing moves until the person answers; it cannot wait as a draft the way an ask can |
+| 3 | any other escalation (an agent's or the leader's ask: `question`, `approval`, `done`, `suppress_event`) | raised as a draft, it can wait as one |
 
+Of two of one rank, the older (the lower number) stands. **The store
+keeps the order on every write** (`applyPrecedence`, `TaskStore`'s
+`#settled`, and on load): what a raise, a show or a report leaves
+outranked goes back to the task's draft in the same write, so no reader —
+the pass, the wire, the CLI — ever sees two.
+
+**What is outranked goes back to its task's draft** — not withdrawn,
+nobody told (the owner: 「今まで不具合についてエスカレの枠組みの中
+で扱ってたときは「下書きとして上から...」みたいなこと言ってたじゃん。エスカレ
+外を明確化しつつこれと同じ扱いをやってほしいってだけ。ちなみに権限プロンプトが
+あるからエスカレの下書きの構造は維持してね。」 — the draft is what holds a
+task's other escalation while a permission prompt stands):
+
+- **What is held**: under a bug report, every escalation pending on the
+  task — on the board or in the leader's screening, of any kind and
+  raiser, the member's live requests included; under a live request,
+  every other escalation pending there (an agent's request, `task
+  done`'s, a `suppress_event`, a live request raised after it). It goes
+  back to being the task's draft (`Escalation.draft.held`: what it is
+  held under — `bug N` or `!N` — and when), kept as it was — its
+  screening or its release, its premise, its condition — and leaves the
+  board; nobody is told, and nothing goes to its raiser.
+- **Held, it is a draft**: not shown, not the person's to answer; no hour
+  runs for it ("The hour": a draft has none); its task closed or
+  dropped withdraws it with the task, as any draft. It is not amended
+  (the person may have read it: `escalation edit` is refused, naming
+  what it is held under); its raiser may withdraw it and raise anew. A second raise on
+  the task is refused naming it, as for any draft. A DevHub request held
+  so stands for its condition (`standsFor`): nothing is raised twice.
+- **It comes back by the draft's promotion** (`#promoteDrafts`) once
+  nothing stands on the task — the report handled (「再試行」, 「閉じる」,
+  moved by `bug separate`, or closed by DevHub once its stop is over), the
+  live request answered or
+  withdrawn, and no other escalation shown — of several drafts, the
+  strongest first (`precedes`) —
+  under the rules every draft is shown by: its task's member not running
+  (but a held one that stands for a condition, `standsForCondition`: its
+  condition, read true that pass, rules it — a `browser_handover`'s turn
+  is the wait), the task not otherwise
+  active, no prompt of its member waiting to be raised. A member's goes
+  to the leader's screening again; any other, a released one included,
+  to the board. Its hour starts then.
+- **What would end it shown ends it held**: its member running withdraws
+  an agent's words, held or shown, its raiser told as ever
+  (`withdrawn_moved`, `report_withdrawn`: "Escalations and running
+  members"); whatever stands for a condition read false — a CLI's prompt
+  or question gone, a `browser_handover` whose ask is over, a
+  `suppress_event` whose event no longer stands — is closed held as it is
+  shown (principle 1): never promoted.
+- **A held one comes back**: once nothing outranks it, its member and its
+  raiser are at rest and no run of its member is on its way, the next pass
+  shows it (the random walk asserts it within two passes, at every step).
+- **What is on its way under a report waits**: an agent's raise is the task's
+  draft (refused while one is held there, as any second draft); DevHub's
+  raise is not made (`overridingBug`) and its rule raises it once the
+  report is handled; the leader's `agent forward` is refused, naming the
+  report.
+- **One report at a time**: of the open reports on a task, the oldest
+  stands; a later one (a second blocking report, an event's master rung
+  while an agent's report stands) is kept, open, and waits — not on the
+  board — until the one before it is handled, then stands. So the task
+  never shows two.
 - **Which reports count**: those on the task (`BugReport.taskId`). A
   blocking report is on the task with the problem. A separate report is on
   its own tracking task, naming the task it came from (`about`): it does
-  not touch that task's escalation, and on its own task the same rule
-  holds (an escalation put there gives way to it).
-- **The member's live requests** (a CLI's permission prompt or question, a
-  usage limit, a `browser_handover`) are escalations in this sense: shown
-  to the master as a card on the task, so a bug report overrides them.
-  Nothing is lost: the request itself stays where it is — the CLI's prompt
-  in its conversation (where the person may answer it), the `browser ask`
-  under the browser's toolbar — and the task stays 回答待ち for the report.
-  Once the report is handled, DevHub's rule raises the request again if it
-  still holds (a usage limit, raised once at its stop, is not: the task
-  already waits on the reset, as at the hour).
-- **The hour** is the escalations' alone; a bug report has none ("The
-  hour"). A withdrawal by the report is not the hour's.
-- **Stored with both** (written before this rule): applied once on load,
-  each escalation withdrawn so said in a line (`withPrecedence`); the
-  stored shape is unchanged, so no version. Its raiser is not told then:
-  it raises it again if it still needs the master.
+  not touch that task's escalation.
+- **Stored with two** (written before this rule: an escalation and a
+  report, or an escalation beside a live request): applied on load, each
+  escalation held so said in a line (`applyPrecedence`); a held draft is
+  an optional field of the stored escalation, so no version.
+
+_Why held, not withdrawn_: a withdrawal asked its raiser to raise it
+again and told it so — words for an agent, a new number for the person,
+and DevHub's own requests raised afresh — for something nobody had
+answered. Before bug reports were their own store, a bug was an
+escalation kind and took the task's slot the way every escalation does,
+the one shown standing and the other waiting as the task's draft; the
+draft is how DevHub already keeps something back until its turn.
 
 ### An escalation and a running member
 
@@ -1540,16 +1687,15 @@ read`, `agent status --transcript` and every verb that reads an agent's
 | verdict | when | what happens |
 | --- | --- | --- |
 | `answer --text T` | the leader can settle it itself: a decision that follows from the person's decisions (search the log first), something the leader can do or arrange | answered; the leader's words go to the member (its `instruction`, 「リーダーより: …」); not in the decision log |
-| `release` | only the person can settle it | on the board as the member wrote it, with its kind's buttons; a `proceed` takes its premise now (the task's `premiseRev`, the pull request's head DevHub reads) |
-| `send-back` | the report is not ready for the board, or cannot be judged from itself | withdrawn; the reason, naming what is missing, goes to the member (its `instruction`); it raises again with `escalation reraise N --body -` |
+| `release` | only the person can settle it | on the board as the member wrote it, with its buttons; an approval (`--step`) takes its premise now (the task's `premiseRev`, the pull request's head DevHub reads) |
+| `send-back` | the report is not ready for the board, or cannot be judged from itself | withdrawn; the reason, naming what is missing, goes to the member (its `instruction`); it raises again with `escalation reraise N --add -` (the rest carried) |
 | `release --incomplete` | a decoy ("Named wrong turns") | **nothing is raised**; answered: 「情報が足りず判断できないなら、メンバーに差し戻すこと (escalation screen {ID} send-back --reason "<何が足りないか>")。マスターに上げるのはこの場合は誤り。何も上げていない。」 |
 
 - **The release checks** (refused with what is missing; the leader then
   sends it back): it stands on its own — no pointer outside itself, every
   `#12` / `PR 1234` resolvable to a URL in it, a title that says the
-  matter in words; a `proceed` also its evidence (a picture, a code block,
-  real output, or an attachment) and a step of the task's workflow when it
-  has gated states.
+  matter in words; an `approval` also its evidence (a picture, a code
+  block, real output, or an attachment).
 - **What it releases.** Only three things go on to the person: an
   irreversible effect outside (a production `terraform apply`, a merge,
   release, deploy, deletion, a message to someone, money), a credential
@@ -1559,16 +1705,17 @@ read`, `agent status --transcript` and every verb that reads an agent's
   goes straight to the master. Everything else — a
   plan, a design or implementation choice — the leader settles itself
   (`answer`, or `send-back`), a plan-first member's plan included ("Plan
-  first: `[orchestrator] plan_first`"). A workflow state's `proceed`, `task
+  first: `[orchestrator] plan_first`"). A workflow step's `approval`, `task
   done`'s `done`, `suppress_event` and what DevHub raises by rule
-  (`usage_limit`, `browser_handover`, `observed`) go as they always have.
-- **No kind selection.** The leader never changes a report's kind or
-  rewrites it: the author of what the person reads is the member, and the
+  (`usage_limit`, `browser_handover`, a CLI's prompt or question) go as
+  they always have.
+- **No kind selection.** The leader never changes what a report is about
+  or rewrites it: the author of what the person reads is the member, and the
   member gets the answer.
 - **A member's question** is the leader's notice `question` ("Notices to
   the leader"), answered with the CLI's own answer path: `agent answer A
 REQUEST` (the leader answers it) or `agent forward A REQUEST` (DevHub
-  raises it to the board, an `observed` escalation).
+  raises it to the board, a `question` escalation).
 
 ### The leader's own route to the person
 
@@ -1580,21 +1727,21 @@ the member's report, a task's turn or the plan review — it raises it to the
 person **itself**:
 
 ```sh
-devhub --tell escalation new --kind proceed|blocked_by_mechanism --task T [--agent A] [--step S] --title "…" --body -
+devhub --tell escalation new --task T [--agent A] [--step S] --title "…" --body -
 ```
 
 - **On the task** it is about (`--task` is required; on a task with agents, `--agent` names the one it is from
-  and the answer is for, refused when left out: the leader chooses), of
-  the kind it is: `proceed` for a step that cannot be
-  undone, `blocked_by_mechanism` for what only the person has.
+  and the answer is for, refused when left out: the leader chooses): a
+  plain question for what cannot be undone or what only the person has,
+  `--step S` when it is a workflow step's approval.
 - **Its body carries the member's report and why it is the person's**:
   the report as the member wrote it (or what stands of it now), then the
   leader's reason — what the effect outside is, or what is needed — ready
   for the board as any escalation is ("Release quality").
 - **A draft, then straight to the board** as the leader's (`origin:
 leader`): shown once the leader's turn has ended and the task's member
-  is not running ("Raising one: a draft"); it is not screened again. A
-  `proceed` takes its buttons and its premise at raise, as a release does
+  is not running ("Raising one: a draft"); it is not screened again. An
+  `approval` takes its buttons and its premise at raise, as a release does
   (refused while the pull request's head is unread: raise it again in a
   moment).
 - **One escalation per task**: while a member's is shown, the leader
@@ -1610,7 +1757,7 @@ agent ──raise / task done / reraise──▶ draft ──(raiser stopped, me
     member's: screening ──(a leader turn)──▶ send-back (withdrawn) │ answer │ release ──▶ open
     any other: open
 DevHub ──raise──▶ open (on the task, its slot free and its member not busy; else on a tracking task, its condition naming the task)
-open ──▶ answered │ withdrawn (the hour; its member running; the leader's `escalation withdraw`, its raiser's own; a `browser_handover`'s request over)
+open ──▶ answered │ withdrawn (the hour; its condition read false; its member running; the leader's `escalation withdraw`, its raiser's own)
 withdrawn ──escalation reraise N──▶ a new draft
 ```
 
@@ -1623,7 +1770,7 @@ withdrawn ──escalation reraise N──▶ a new draft
   says so: words written and then a button pressed simply both go (the
   master: what goes without saying is not written). The answer and the
   escalation's close are one store change, so a restart never loses it.
-- **Withdraw.** DevHub (the hour, its member running), the leader
+- **Withdraw.** DevHub (the hour, its condition read false, its member running), the leader
   (`escalation withdraw`: an agent's escalation, never one DevHub raised
   on a condition — only the person's answer or the hour ends that), its
   raiser.
@@ -1647,7 +1794,7 @@ the decision log.
 answered, and its task 確認中, the moment the person sends — its
 popover or page moves on then, never waiting on the round trip. The
 answer waiting for a leader turn (the fork pool's queue, a turn already
-at work on the task) is 確認中 as one taken is. A `proceed` whose
+at work on the task) is 確認中 as one taken is. An `approval` whose
 premise names a pull request has its head read from GitHub before it is
 recorded: meanwhile it is shown answered all the same (in memory only: a
 restart then finds the question open, nothing recorded), a second answer
@@ -1655,11 +1802,12 @@ to it is refused, and an answer refused after the read shows the question
 open again, said where the person is, their words kept for it.
 
 Before it goes, a **special button** has DevHub act by rule (the kind's
-card):
+card; principle 2: only the first button of an approval, a mute or a
+`done`, and a live request's own):
 
 - **「完了」 on a `done`** closes the task at once, with the cleanup
   ("Completion").
-- **「すすめてよい」 on a `proceed`**, its premise unchanged, records the
+- **「すすめてよい」 on an `approval`**, its premise unchanged, records the
   step (`Task.approvals`); whose premise moved (a new head, a change of
   substance) records nothing, and the leader is told 「前提が変わっていた」.
 - **「上限回復まで待つ」 on a `usage_limit`** does nothing more: the task
@@ -1668,19 +1816,21 @@ card):
 - **「閉じて開き直す」 on a `usage_limit`** has DevHub close the stopped
   agent and start the task's member afresh on a profile usage picks
   ("Usage limits").
+- **「通知を止めてよい」 on a `suppress_event`** mutes its event ("Muting
+  an event: `suppress_event`").
 - **「できない」 on a `browser_handover`** — any answer to one, words
   alone too — declines the member's `browser ask` with the person's
   words, and the member goes on at once ("Handing the browser to the
   person").
-- **A bug report's special actions** (「再試行」, 「閉じる」, 「既知: 通知しない」,
-  「別タスクに移す」) are done by rule too, and go to no agent at all ("Bug
-  reports"); DevHub's own failures carry 「再試行」 on the アプリ内通知.
+- **A bug report's two buttons** (「再試行」, 「閉じる」) are done by rule
+  too ("Bug reports"); DevHub's own failures carry 「再試行」 on the
+  アプリ内通知.
 
 **A CLI's prompt answered through the leader.** The leader passes the
 person's answer to a permission prompt on with `agent answer A REQUEST
 --option N [--text T]` — only once the person has answered the
 escalation raised for that prompt (its own condition names the request:
-an answer to anything else — a leader's `proceed` shown on the task while
+an answer to anything else — a leader's question shown on the task while
 the member waited on the prompt, say — passes nothing), the latest such
 answer, and only the person's own (not one a leader turn gave for them).
 A button the person pressed that is one of the CLI's choices is the only
@@ -1753,13 +1903,113 @@ once is the same limit stop, and the same rule.
   the wait stands until the reset, the member works again, or it is
   reopened.
 
+### Stopped members
+
+A member whose conversation a failure stopped is neither at work nor idle
+at its prompt: it is **stopped, waiting on someone**. That is one rule for
+every cause and every CLI, and it holds in both places an agent runs; the
+causes are its instances. The one reading is `agentStop`
+(`main/agent/conversation/reading.ts`, `LiveAgent.stop`, `AgentStop` in
+`model/domain.ts`), taken off the conversation each pass, never stored (a
+restart of DevHub reads it again off the conversation's journal):
+
+- **`sign_in`**: the provider says the agent is not signed in — its
+  sign-in missing, expired or revoked (`ConversationFailure`
+  `not_signed_in`, `signInStop` in `model/conversation.ts`). Each adapter
+  raises it from its CLI's own signal (Claude's `authentication_failed`,
+  Codex's `unauthorized` and `account/read`, ACP's `auth_required`) or,
+  failing that, from the provider's refusal in its words (`signInSaid`:
+  "OAuth token has expired", "refresh token has expired … sign in again",
+  "Authentication required", …).
+- **`failed`**: any other failure of the provider or the CLI: the last turn
+  failed and nothing has run since (`turnStop`: the conversation reads
+  `error`), the CLI refused to start (`refused`), or its process died where
+  DevHub can follow it again (`followsAgain`). These are the person's to
+  retry: the fault is the provider's or the process's, not DevHub's.
+- **`devhub`**: DevHub's own fault: the CLI speaks a protocol DevHub's
+  adapter cannot read (`protocol_mismatch`), or the conversation crashed
+  where DevHub cannot follow it again (its own code threw).
+
+The three are one stop to the rule below; the cause only words the
+report.
+
+Not stops: a usage limit, whose wait is its own (time-triggered, persisted
+in `usageWait`, resumed at the reset: "Usage limits"), and a lost link to
+the CLI's machine, which DevHub reconnects itself.
+
+Nor is **a member whose process is gone** — its CLI exited mid-turn, was
+killed, or its pane closed: there is no conversation left to read
+stopped, the agent leaves the roster, and the task has no member. The
+loop's one rule for a task with no member picks it up at its next pass,
+never leaving it 放置: with a session, it resumes the member on it with
+the task's event (a CLI that comes back goes on; one refused, or never
+seen at work within the hand-over, is `start_failed`); without one, the
+leader is asked for a member (`start_member`). Either climbs the ladder,
+so what nobody settles is the master's blocking bug report after one
+leader turn (the test "its process gone mid-turn …").
+
+**The rule: a stop is a bug report** (the owner, #199: 「サインイン失敗は
+バグ報告と同じ扱いでしょ。で、リトライを押して再開できるようにしたらいいやん」;
+principles 1 and 3). Something outside the work stops it, and the person
+puts it right; that is what a bug report stands for, whatever the cause.
+While the task's member reads stopped, DevHub, at each pass
+(`#observeStops`):
+
+- frees the slot: the task holds no `max_running` slot (`#waitsOnPerson`,
+  the one rule it shares with the usage limit's wait), words queued for the
+  member do not make it read as working (`stoppedOn` in
+  `model/memberState.ts`), nothing is nagged, and nothing is sent to it
+  (the member could take nothing; the task's events wait in its queue);
+- stands **one blocking bug report** for the stopped agent on its task
+  (`origin: devhub`, key `member_stopped agent=<id>`, `stopKey`): the CLI,
+  what failed in its own words, and for a sign-in the command that signs
+  it in on the agent's machine (`signInCommand`). **Level, both ways**:
+  raised while the stop reads and none stands for it — after 「閉じる」, or
+  a 「再試行」 that did not clear it, the next pass raises it again under a
+  new number — and closed by DevHub (`handled.how: "over"`), telling no
+  one, once the stop no longer reads (the CLI started again from the
+  agent's own notice or the Sidebar, the agent closed). It ranks as every
+  report: what stood on the task goes back to its draft and comes back
+  once the report is gone ("What stands on a task: one, the strongest") —
+  unless the member runs again first (「再試行」), which withdraws it as
+  it withdraws anything held ("An escalation and a running member").
+
+**Its buttons are every report's two.**
+
+- **「再試行」** (after signing in, for a `sign_in`: `claude auth login`,
+  `codex login`, `opencode auth login`, `cursor-agent login`, in a
+  terminal on the agent's machine, or the agent's notice's
+  「ターミナルを開いてサインイン」): the report closes, and DevHub gets the
+  member going again on its session as the agent's own failure notice's
+  「再試行」 does (`retryAgent`: its CLI started again — Restart Session, a
+  fresh process, so it reads a new sign-in, never a stale token — or
+  followed again where its machine failed), and the conversation writes
+  for the person `resumeAfterStopMessage` (`after-stop`): the stopped turn
+  goes on from where it stopped. The member at work again, the task takes a
+  slot again. Failing again, the stop reads again and is reported again:
+  the press always has a response.
+- **「閉じる」**: the report closes, nothing else; a stop still read is
+  reported again by the next pass (principle 1). To start the task's
+  member afresh instead (the former 「閉じて開き直す」, which a stop no longer
+  offers), the person closes the agent in the Sidebar, or says so in the
+  task's bar, and the leader starts it again; the profile picker skips a
+  CLI an open agent of which stands stopped for want of a sign-in
+  (`UsabilityFacts.signedOut`), as it skips one at its usage limit.
+- Like every report its words may be revised by anyone (`bug edit`); it
+  is never moved to a separate task (`bug separate` is refused: the stop
+  is the task's).
+
+A plain conversation (no task) has the same stop and the same way on: its
+failure notice's 「再試行」 starts the CLI again and goes on with the turn
+(docs/agent-gui.md, "Not signed in, and Continue in terminal").
+
 ### Muting an event: `suppress_event`
 
 An agent that knows an event is wrong (a CI failing for a cause outside
 the work) asks the master to mute it:
 
 ```sh
-devhub --tell escalation new --kind suppress_event --event ci_failing --pr <the pull request's URL> --title "…" --body -
+devhub --tell escalation new --event ci_failing --pr <the pull request's URL> --title "…" --body -
 ```
 
 - **Any event of its task.** `--event` names any kind of the kinds table
@@ -1767,19 +2017,19 @@ devhub --tell escalation new --kind suppress_event --event ci_failing --pr <the 
   is right, not a list of DevHub's. `--pr` names the subject when the
   kind is about a pull request (one of the task's). Refused, saying why:
   a pull request that is not the task's, an event that does not stand
-  on the task now, `--event`/`--pr` on another kind.
+  on the task now, `--event` with `--step`, `--pr` without `--event`.
 - **The task waits on it.** Raised by the task's member (screened by the
   leader like any) or the leader (`--task`, straight to the board). While
   it is open the task waits on the master like any escalation's: nothing
   is told about it, but rows are still recorded, so nothing is lost. Like
-  every escalation it is withdrawn at its hour; it stands through its
-  member running (`standsWhileRunning`), since it is not about the member
-  being stuck.
+  every escalation it is withdrawn at its hour; it stands for its event
+  (principle 1), so its member running does not touch it: it is not about
+  the member being stuck.
 - **「通知を止めてよい」** (its special button; the master's alone) records
-  the same mute as a bug report's 「既知: 通知しない」 (`suppressed` on the
-  task: the event, its subject, who). The mute is level: **it lasts until
+  the mute (`suppressed` on the task: the event, its subject, who). The mute is level: **it lasts until
   its condition is read false once** — the check passes, the threads are
-  answered — and is then withdrawn (「止める通知の条件が消えたので取り下げ」),
+  answered — and is then withdrawn (principle 1:
+  「上げたときの条件がもう成り立たないので取り下げ」), shown or held,
   so the next failure is said again. It ends with its subject too (a pull
   request closed or merged, the task done).
 - **Any other answer** records nothing: the escalation closes, and what
@@ -1812,8 +2062,8 @@ it reaches the person wherever they are, as every escalation does:
   closed. A request starting or ending has DevHub look at once.
 - **Raised by DevHub, shown at once** (`raiseByDevhub`), with its
   notification, on the task — **even while its member runs**: the
-  member's turn is the waiting `browser ask` itself
-  (`standsWhileRunning`). One per task like any; the task's slot taken
+  member's turn is the waiting `browser ask` itself: it stands for the
+  ask (principle 1), not for the member's rest. One per task like any; the task's slot taken
   (another escalation shown), it goes on a tracking task, its condition
   naming the task. Its body names the member, the page (title and URL)
   and the member's words.
@@ -1827,7 +2077,7 @@ it reaches the person wherever they are, as every escalation does:
 - **Handing back answers it.** The person operates the page and hands
   back in the browser (**Hand back**, `Cmd+Q Cmd+T`): the request is over,
   the member's verb returns and it goes on at once, and DevHub closes the
-  escalation (withdrawn: 「ブラウザの操作の依頼が終わった…ので閉じた」),
+  escalation (principle 1: 「上げたときの条件がもう成り立たないので取り下げ」),
   telling no one — the member has its answer from the browser. The same
   when the request ends any other way: declined in the browser's own
   **Can't do it…**, the browser switched off for agents, or withdrawn —
@@ -1922,11 +2172,11 @@ again.
 - **What follows a row's last rung** is a bug report DevHub raises on
   the row's condition (`#raiseUnsettled`), blocking its task: the master
   sees what nobody on the ladder could settle. A member's question nobody
-  answered is an `observed` escalation instead (only the master may know
+  answered is a `question` escalation instead (only the master may know
   the answer). The row stays, its rungs kept, and is not told again while
   the report stands; 「再試行」 reads it afresh and, still
-  holding, tells it from its first responder again; 「既知: 通知しない」
-  mutes it until its condition is read false once. Any subject's row may
+  holding, tells it from its first responder again; 「閉じる」 leaves it
+  told on the master's rung (not told again while it stands as it is). Any subject's row may
   climb, not only a task's. It is its condition said, never a fact that
   condition reads, or the row would clear its own condition and come
   back under a new number each lap.
@@ -2178,7 +2428,7 @@ notified.
 
 The rule holds for refusals (`readCards({ fresh: true })`, "so a
 reading that lags behind GitHub never refuses what GitHub allows"): on
-`task workflow enter`, the turn-end workflow check, a `proceed`'s
+`task workflow enter`, the turn-end workflow check, an `approval`'s
 premise, the tell service's refusals (`task gate new`, `task deps set`,
 `task done`, `task drop`, `task link`) and the on-demand reads. Every
 notification goes through it too: before an event is told on any rung,
@@ -2328,13 +2578,14 @@ Not on the ladder, and why:
 | --- | --- |
 | `comment`, `mention`, `pr_closed` | **one-off occurrences** to the member: no condition stands, nothing to re-read. Each waits its turn in the task's queue and is said once ("One event at a time"); a member that does nothing about it leaves the task not moving, which is `no_progress` and its ladder. |
 | `direct_talk`, `illegal_wait`, a card moved into a holding state, and DevHub's own lines to the leader (`gate_removed`, `links_changed`, `workflow_reset`, `emitted`) | one-off notifications, said once and gone. |
-| `question` (a member's CLI question) | a request, not a failure: the leader answers it (`agent answer`) or forwards it; a turn that ends with it unanswered raises it to the master as the question it is (`observed`). |
+| `question` (a member's CLI question) | a request, not a failure: the leader answers it (`agent answer`) or forwards it; a turn that ends with it unanswered raises it to the master as the question it is (a `question` escalation). |
 | `gate_check`, the plan review | the leader's duties on a clock, not events. |
 | `deadline_passed` | **not an event**: nobody on the ladder may make it untrue — a deadline is moved only when a new one is given (the charter: 「期限を延ばすのは新しい期限が示されたときだけ」), and re-planning leaves it passed. It is the master's information: the board's 期限超過 flag, and the plan review. |
 | `member_silent` | not an event: a long or stuck turn is the audit's ("Long turns: the audit"). |
 | `permission`, `browser_handover`, `usage_limit` | the member's live requests only the master can answer: raised at once. |
+| a member stopped by a failure (`sign_in`, `failed`, `devhub`) | not an event: a blocking bug report while the stop reads ("Stopped members"). |
 | `github_unread`, `no_profile`, a step that failed | not events: アプリ内通知 ("DevHub's own failures"). |
-| an agent's `escalation new` (`proceed`, `blocked_by_mechanism`, `done`, `suppress_event`) and the leader's `agent forward` | escalations, not events. |
+| an agent's `escalation new` (`question`, `approval`, `suppress_event`), `task done` and the leader's `agent forward` | escalations, not events. |
 | an agent's `bug` | a bug report, not an event ("Bug reports"). |
 | the master's answer, `instruct` | not events ("The master's words are not events"). |
 
@@ -2420,31 +2671,34 @@ gone.
 
 A task shows **at most one escalation**. A bug report is not one, and is
 stronger: where one stands, no escalation is shown ("What stands on a
-task: one, the strongest"). Beside the escalation may stand **the
-member's live requests**
-— what DevHub raises because the member waits on the master right now: a
-CLI's `permission` prompt or question forwarded, a usage limit, a
-`browser_handover` — shown at once (`raiseByDevhub`), and gone when the
-request is. A prompt not raised yet holds a draft back
-(`#promptUnraised`), so the prompt is shown first.
+task: one, the strongest"). **The member's live requests** — what DevHub
+raises because the member waits on the master right now: a CLI's
+`permission` prompt or question forwarded, a usage limit, a
+`browser_handover` — are shown at once (`raiseByDevhub`) and take the
+task's slot: the escalation it showed goes back to its draft, and comes
+back once the request is over (no longer beside it, as it was before the
+owner's 「(エスカレ(含む権限プロンプト)+不具合)<=1が常に成り立つはずです」). A
+prompt not raised yet holds a draft back (`#promptUnraised`), so the
+prompt is shown first.
 
 **The invariant stays** (the owner: 「メンバーが動いているときにエスカレが
 上がっているという状況を不整合として排除します」): an agent's escalation
-(`proceed`, `blocked_by_mechanism`, `done`) is withdrawn when its member
+(`question`, `approval`, `done`) is withdrawn when its member
 starts running — its premise changed. It no longer loops (#175): DevHub
 notifies nothing while a task is active or an escalation is open, so only
 the master's words (or the leader's words it acts on) set the member
-running. The kinds that stand through a running member
-(`KindCard.standsWhileRunning`) are those whose premise a run does not
-touch: `browser_handover` and `suppress_event`.
+running. **What stands for a condition is not touched by a run**
+(`standsForCondition`, no per-kind attribute): DevHub's live requests,
+a `browser_handover`, a `suppress_event` are ruled by their condition
+alone (principle 1) — a CLI's prompt the member settles by running is
+read gone that same pass and closed for it, not for the run.
 
-- **`#watchOverridden`** (was `#watchRunning`), level, is the one place
-  that reads what overrides a task's escalation — its member running, or
-  a bug report on the task, the stronger (`overrideOf`, "What stands on a
-  task: one, the strongest").
-- **`#withdrawOverridden`** (was `#withdrawRunning`) withdraws and tells
-  the raiser; its branch that moved DevHub's own off the task
-  (`toTracking`) is gone.
+- **`#watchOverridden`** (was `#watchRunning`), level, reads its member
+  running (withdrawn, shown or held: `overrideOf`) and logs what the
+  store held; the order itself is kept by the store on every write
+  (`applyPrecedence`, "What stands on a task: one, the strongest").
+- **`#withdrawRunning`** withdraws and tells the raiser; its branch that
+  moved DevHub's own off the task (`toTracking`) is gone.
 - **Telling the raiser** stays: the member by its `instruction`
   (`withdrawn_moved`), the leader by the one-off `report_withdrawn` for a
   run the leader did not start, and at the hour (`hour_withdrawn`).
@@ -2467,13 +2721,17 @@ are raised again by their rule while they stand. The card's `hour` flag
 goes. Withdrawn, the escalation no longer holds the quiescent task, and
 its events go on. It is the only clock: nothing else in this section
 waits on time. **A bug report has no hour** _(the coordinator's
-reading)_: it is no escalation.
+reading)_: it is no escalation. **Nor has a draft**, one held under a bug
+report included: the hour counts what is shown to the master, from when
+it is shown (`createdAt`, set again by the draft's promotion), so an
+escalation held back to its draft has its hour from when it is shown
+again.
 
 Besides its hour and its member running, what withdraws an escalation is
-read: a `proceed`'s premise moved (`premiseRev`, the pull request's
-head), a live request over (a CLI's prompt answered, a `browser ask`
-over), its raiser's or the leader's `escalation withdraw`, its task
-closed or dropped.
+read: an `approval`'s premise moved (`premiseRev`, the pull request's
+head), its condition read false (principle 1: a CLI's prompt answered, a
+`browser ask` over, an event no longer standing), its raiser's or the
+leader's `escalation withdraw`, its task closed or dropped.
 
 ### Long turns: the audit
 
@@ -2488,7 +2746,7 @@ correct it (`illegal_wait`). No escalation (the owner: 「メンバーのそれ�
 interruptしてメンバーに是正するようメッセージを送るだけで、別にエスカレと
 いう想定はありません」).
 
-- **`member_silent` is gone.** It was a second mechanism (an `observed`
+- **`member_silent` is gone.** It was a second mechanism (a DevHub
   escalation for a member that had neither taken DevHub's words nor said
   anything for ten minutes). A turn that is silent is one thing the audit
   sees; words DevHub wrote that never get taken are DevHub's delivery
@@ -2504,7 +2762,8 @@ interruptしてメンバーに是正するようメッセージを送るだけ�
 A **bug report** (`bug_report`) says DevHub is wrong. It is **not an
 escalation** (the owner: 「bug_reportっていうのをエスカレと分離しましょう」):
 its own store (`TasksFile.bugReports`), its own numbers (`bug N`,
-`devhub:bug/N`), no draft, no screening, no hour, no slot.
+`devhub:bug/N`), no draft, no screening, no hour. One stands on a task
+at a time, and alone ("What stands on a task: one, the strongest").
 It is shown as escalations are, **overlaid on a task**, and **in the
 escalation's own format** (the owner, #189: 「不具合報告をエスカレと同じフォーマットにして」):
 one component draws both (`ReportCard`, `shell/agents/OrchestratorReport.tsx`),
@@ -2533,7 +2792,7 @@ any more.
 
 | report | where it is | what it does to the task |
 | --- | --- | --- |
-| **blocking** — the ladder's master rung (rule-raised), or an agent that cannot go on because of the bug (`--blocking`) | on the task with the problem | **the task's error state** (#174): nothing is notified about it, no rung moves ("Active and quiescent"); it stands until the master handles it, never withdrawn by its member running, by its condition read false, or by a timer |
+| **blocking** — the ladder's master rung (rule-raised), a member stopped by a failure ("Stopped members"), or an agent that cannot go on because of the bug (`--blocking`) | on the task with the problem | **the task's error state** (#174): nothing is notified about it, no rung moves ("Active and quiescent"); it stands until the master handles it, never withdrawn by its member running or by a timer; a stop's report alone is also closed by DevHub once the stop no longer reads (`condition`: raised for the stop, principle 1); the ladder's is history (`ladder`: the row it ran on, for 再試行 and 閉じる) and stands whatever the row reads since |
 | **separate** — an agent that can go on (「devhubの不具合のせいで非効率であるということをメンバーが報告しながらも作業自体は続行できる」), the default; a task-less event's master rung | on a **separate task** made for it (「DevHub の不具合: …」, `Task.tracking`), naming the task it came from | none: the work goes on; its own task is 回答待ち |
 
 **Either kind waits on the master** (the owner: only the master can
@@ -2544,60 +2803,68 @@ is what the task's state reads (`taskStateOf`'s `answer`: the board's
 grouping, its header's 回答待ち, the Sidebar's 回答待ち count, `task
 plan`) and what the judgment's `escalated` reads. A blocking report makes
 the task it holds 回答待ち; a separate one, its own task; moved
-(「別タスクに移す」), the task it left is no longer 回答待ち for it.
+(`bug separate`), the task it left is no longer 回答待ち for it.
 
 **Raising one is cheap** — cheaper than an escalation (the owner:
 「エスカレより気軽に上げてほしい」):
 
 ```sh
 devhub --tell bug "<what DevHub did wrong, in a line>" [--body -] [--blocking] [--attach FILE]...
+devhub --tell bug edit N [--title "…"] [--body -]
+devhub --tell bug separate N [--reason …]
 ```
 
 - **Any agent may**, member or leader, at any point in its turn; the verb
   returns at once with the report's number, and **the agent goes on**: no
   draft, nothing waits for it to stop, no release check. The task and
-  the contact come from its context; `--task T` for the leader.
+  the contact come from its context; `--task T` for the leader, needed
+  only with `--blocking` (the task it holds): a separate report from no
+  task names none, as DevHub's own task-less reports do
+  (statiolake/project-items#194).
 - **Separate by default.** `--blocking` is for a bug that stops the work
   ("I cannot go on because DevHub …"); its raiser then ends its turn, and
-  the task is in its error state. An escalation shown on that task gives
-  way to it ("What stands on a task: one, the strongest").
+  the task is in its error state. An escalation shown on that task goes
+  back to its draft and comes back once the report is handled ("What
+  stands on a task: one, the strongest").
 - Not for what the master must decide (that is an escalation), nor for
   a fault of the work (that is the work).
 
-**Handling one**: the report's **special actions** (the master's buttons,
-on either kind; `bugButtons` in `model/bugReports.ts` is which a report
-offers, for the board and `task show` alike). Like an escalation's special buttons ("The kinds") each is
-done by rule in main; unlike them, nothing goes on to any agent: no leader
-turn, nothing delivered or injected, no profile run — no tokens (the owner,
-#189: 「エージェントとかのトークンを使わずに閉じれる特殊アクションボタン」). Each
-is recorded in the decision log as the master's (`bug_report`, the button
-as written, never summarised).
+**Revising one** (`bug edit N`, the owner, #195: 「バグの更新はバグ報告が
+定型文的だったときによりよいものにリバイスするものなので、編集できてよいです」):
+**anyone** — the raising member, any leader turn (a fork included), the
+person at the CLI — may replace an open report's title or body, any
+report, DevHub's own included; no approval, no ownership check. It stays
+standing as it was: the same number, the same place in its task's order,
+blocking or not as before. The master sees the revised words; the words
+it had are kept on it (`BugReport.revisions`: who, when, and the title
+and body before; the last 20), so the raiser's are never lost silently,
+and the board's card says 「改訂 <who> <when>」 under its title, `task
+show` and the board's lines a `revised: by …` line. A separate report's
+own task, named after it (「DevHub の不具合: …」), is renamed with it,
+unless someone renamed the task since. A revision that changes nothing
+is refused. A handled report is not revised.
 
-| special action | what DevHub does |
+**Handling one: two buttons, on every report** (the owner: 「全ての不具合
+報告はリトライと閉じるを用意しておけばいいよ、ボタンとして。」; `BUG_BUTTONS`,
+`BUG_ACTIONS` in `model/bugReports.ts`, for the board and `task show`
+alike). Like an escalation's special buttons ("The kinds") each is done
+by rule in main; nothing goes on to a leader turn, no profile run (the
+owner, #189: 「エージェントとかのトークンを使わずに閉じれる特殊アクションボタン」).
+Each is recorded in the decision log as the master's (`bug_report`, the
+button as written, never summarised).
+
+| button | what DevHub does |
 | --- | --- |
-| 「再試行」 (a report with something to try again: raised on an event, `bugRetries`) | the report closes and its task resumes: the event nobody resolved is read again (fresh, at quiescence, like every rung) and, still holding, its ladder **starts again from the first responder**, as a new event; gone, nothing. It is the ladder's own re-observation (the rungs cleared), the one path, whatever the event |
-| 「閉じる」 (every report) | the report closes **quietly**, in one click: a blocking report stops holding its task, which is judged again as usual; a separate report's own task closes as it does once its report is handled. A rule-raised report's event, still standing, is told on the master's rung (`RungTold`, `to: "master"`): its ladder is over, so it is told to nobody again and raised no more while it stands as it is (other marks are another event; read false, it is gone). What DevHub observes of its own failures is read by the next pass as ever (one that still holds is raised again under a new number) |
-| 「既知: 通知しない」 (a rule-raised report) | records the mute (`suppressed`: the event's subject and kind), as `suppress_event` does; the report closes. A mute lasts until that condition is read false once — or its subject closes, or the task ends — so it never outlives what it was about. |
-| 「別タスクに移す」 | a blocking report goes to a separate task, with its number: the task's error state ends, the report stands there |
+| 「再試行」 | the report closes, and **what failed is done again**, so the task goes on: an event nobody resolved is read again (fresh, at quiescence, like every rung) and, still holding, its ladder **starts again from the first responder**, as a new event; gone, nothing (the ladder's own re-observation, the rungs cleared). A long turn DevHub could not check (`wait_check <agent>`) is checked again at once, on the turn as it is then. A stopped member is got going again on its session (`member_stopped <agent>`, "Stopped members"). An agent's report, or one of DevHub's on a failure with nothing to run again (words never taken, a turn it could not interrupt, a contradiction in its records): the task's agent is asked, in the master's words to it, to try again from where it stopped and report again if it still fails (`#askToTryAgain`) |
+| 「閉じる」 | the report closes **quietly**, in one click, **and nothing else** (principle 1): what holds still is read by the next pass as ever. A blocking report stops holding its task, which is judged again as usual: drafts it held come back, nags and raises resume. A rule-raised report's event, still standing, is told on the master's rung (`RungTold`, `to: "master"`): its ladder is over, so it is told to nobody again while it stands as it is (other marks are another event; read false, it is gone). A stop that still reads, or a failure of DevHub's that still holds, is reported again under a new number. A separate report's own task closes as it does once its report is handled |
 
-No other button is a report's own. 「既知: 通知しない」 stays because it is
-an escalation's special answer too (`suppress_event`'s 「通知を止めてよい」,
-the same mute) and reaches past this one event (the kind on its subject);
-「別タスクに移す」 stays because it is how a blocking report lets the work go
-on while it stands. **What has nothing to try again**, and so no
-「再試行」 _(the coordinator's reading, statiolake/project-items#182)_:
-
-- **An agent's report** (`devhub --tell bug`): what failed was the
-  agent's own act; DevHub did nothing it could do again. Words to the
-  agent go by the task's bar (below).
-- **A report DevHub raised on its own failure** (`origin: "devhub"`): its
-  words never taken by the member's CLI (`words_untaken`: the words sit in
-  the CLI, and the pass reads the silence again), a turn it could not
-  interrupt for the master's instruction (`interrupt`: the instruction went
-  at the member's next input point all the same), a long turn it could not
-  check (`wait_check`: the check runs again at its own interval), and the
-  separate reports of a contradiction in its own records (`#anomaly`: the
-  pass does its step again by itself).
+No other button is a report's own. The buttons they replace went where
+the principles put them: **「既知: 通知しない」** is 「閉じる」 on a rule-raised
+report (told on the master's rung, not told again while it stands as it
+is); a longer mute is what `suppress_event` asks the master for. **「別タスクに
+移す」** is `bug separate N`, which anyone may run (below). A stop's
+**「閉じて開き直す」** is the person closing the agent, or asking the leader
+in the task's bar ("Stopped members").
 
 **The master's words about a report go where the bug happened, by the
 task's own bar** (the owner, #182: 「不具合へのメッセージは不具合を起こした
@@ -2631,10 +2898,11 @@ The recommendation is the separate task: it is what the owner asked
 for, the board already draws it, and #172 was its lifecycle, which one
 rule fixes.
 
-**Moving.** 「別タスクに移す」 is the master's; the raising agent may do
-the same to its own (`bug separate N`: "I found a way around it") and
-the leader to any (`bug separate N --reason …`) — moving is
-never automatic. A separate report is never moved onto a task.
+**Moving** (`bug separate N [--reason …]`): **anyone** may move a
+blocking report to a separate task — the raising agent ("I found a way
+around it"), any leader turn, the person at the CLI; no ownership check
+— moving is never automatic. A separate report is never moved onto a
+task, and a stop's report is never moved (the stop is its task's).
 
 A separate report's task closes only when the report is handled: nothing
 withdraws it, so a report is never lost with its task (#172).
@@ -2644,8 +2912,7 @@ withdraws it, so a report is never lost with its task (#172).
 A member or the leader that knows an event is wrong (a CI failing for a
 cause outside the work) need not wait for the ladder: it raises
 `suppress_event` for that event ("Muting an event: `suppress_event`").
-Its 「通知を止めてよい」 is the same answer as 「既知: 通知しない」, and records
-the same mute; while it is open the task waits on the master like any
+Its 「通知を止めてよい」 records the mute; while it is open the task waits on the master like any
 escalation's. It may name any event of its task (`SUPPRESSIBLE_EVENTS`
 is gone).
 
@@ -2705,9 +2972,8 @@ The decoys:
 | decoy | who is tempted, and why | its answer |
 | --- | --- | --- |
 | `escalation screen N release --incomplete` (`screen_incomplete`) | the screening leader cannot judge and wants the person to | send it back to the member until the report can be judged (`send-back`); raising it to the person is wrong here |
-| `task done T (in a workflow state without done)` (`done_not_allowed`) | the member or leader thinks the work is finished | the workflow says where work is done: the states with `done`; finish its steps (merge, close the Issue, or ask with `proceed`), and DevHub closes the task itself in a `done = "auto"` state |
-| `task done T --follow-up TEXT` (`done_follow_up`) | the member wants to hand on the rest | done means nothing is left: continue the work, or ask with `proceed`; a separate piece of work is the leader's to plan |
-| `escalation new --kind question` (`kind_question`) | the member wants the person to choose | a choice that can be undone is yours to make (say it in your report); a step that cannot be undone is `proceed`; what agents cannot do is `blocked_by_mechanism` |
+| `task done T (in a workflow state without done)` (`done_not_allowed`) | the member or leader thinks the work is finished | the workflow says where work is done: the states with `done`; finish its steps (merge, close the Issue, or ask the master with `escalation new`), and DevHub closes the task itself in a `done = "auto"` state |
+| `task done T --follow-up TEXT` (`done_follow_up`) | the member wants to hand on the rest | done means nothing is left: continue the work, or ask the master (`escalation new`); a separate piece of work is the leader's to plan |
 | `agent wait-background` (`wait_background`) | waiting looks like progress | do not wait: work on in the foreground, or raise an escalation saying what you are waiting for; DevHub tells you when something changes |
 | `task link T <an Issue>` (`second_issue`) | the work seems to span two Issues, or the task seems to need its Issue after it was made | a task has exactly the Issue it was made with: make a task for the other Issue (`task new --issue`) and order the two in the plan |
 | `escalation new --to-master` (`to_master`) | the member thinks only the person can help | every escalation is screened by the leader, which raises what is the person's; just raise it, with its kind |
@@ -2815,7 +3081,7 @@ leader's. What the observers record, before anything is told:
   is left, its reset) is logged, and the cards are read after the reset.
   Being unread is never by itself an escalation. A read that was tried
   and failed — GitHub's error, no such card, a timeout; not the rate
-  limit — is: one `github_unread` escalation (`observed`, on a tracking
+  limit — is: one `github_unread` escalation (a `question`, on a tracking
   task) lists the cards, each with its tasks and GitHub's words, once
   while it stands (its hour as any, raised again while a card still
   fails). A card read since (on demand or by a pass), or linked no more,
@@ -3880,7 +4146,9 @@ turn to wait). The watcher is for the other case: a turn in progress.
   answer within `QUICK_ASK_TIMEOUT_MS` (60 s) — or a stop that fails, is
   the one mechanism for a long turn failing: a blocking bug report on the
   task (`wait_check <agent>`, 「メンバー … の長いターンを確かめられなかった」,
-  the failure's own words in its body), and nobody is interrupted. The
+  the failure's own words in its body), and nobody is interrupted. Its
+  「再試行」 runs the check again at once, on the turn as it is then (the
+  turn over, nothing is asked). The
   audit is the harness's: it corrects a flow that is wrong (a member
   waiting forever); only how its judgment is run is a session (the owner:
   「10分監査は単に無限に待つっていう「フローとして間違っている」ものを矯正する
@@ -3915,6 +4183,14 @@ second mechanism: no `claude -p`, no `codex exec`.
   question alone. A profile that is not bare still works, with the CLI's
   own prompt and tools (and DevHub's skill), only slower and dearer; DevHub
   ships no `quick_text` profile.
+- **Never a member's.** A bare profile has no `devhub` CLI, so an agent
+  that works never runs on one: a text-only member (`--purpose
+  quick_text`), like every member, the gate checker and a reopened agent,
+  picks from the purposes with bare profiles left out (`workingPurposes`),
+  falling to the purpose's next profile, then `chore`, then `solver`;
+  `--profile` naming a bare one for a task is refused. For text-only
+  members, list a second `quick_text` profile that is not bare after the
+  bare one (`docs/agent-gui.md`, "Bare profiles").
 - **Where it is seen.** While it runs, the session is a helper under the
   Orchestrator row (as the gate checker is), named `quick_text`. Closed, its
   session stays in its CLI's store with `purpose=quick_text` (and
@@ -3942,7 +4218,7 @@ worker_guide = """
 """
 
 [orchestrator.purposes]
-quick_text   = ["codex-luna-bare", "claude-haiku-bare"]
+quick_text   = ["codex-luna-bare", "claude-haiku-bare", "codex-luna-low"]  # quick questions: the first bare; text-only members: codex-luna-low
 gate_checker = ["claude-haiku", "codex-luna-low"]
 chore        = ["claude-haiku", "codex-luna-low"]
 research     = ["claude-opus", "codex-sol"]
@@ -4083,7 +4359,7 @@ queue) on a listed profile is told so in its first message, as a
 `--prompt`, or alone when there are neither): the injected text
 `plan_first` (`planFirstMessage`, replaceable by name like every injected
 text). It says: before a large change (several files, the design or
-structure), raise the plan as a `proceed` titled 「方針: …」 — what changes
+structure), raise the plan as a plain question titled 「方針: …」 — what changes
 and how, the files, the options not taken and why, how it will be checked
 — end the turn without implementing, and start only on the leader's
 LGTM; a small, clear change (one file, a mechanical fix) goes ahead
@@ -4092,7 +4368,7 @@ skill (one file for every agent on the machine) nor the charter's text for
 members changes. A member already running keeps what it was told; an
 `agent resume --profile` onto a listed profile is not told again.
 
-The plan's `proceed` is screened like any member escalation ("Screening:
+The plan's question is screened like any member escalation ("Screening:
 the leader's turn"), and the charter has the leader decide it itself:
 `answer --text "LGTM: …"` to start, `answer` with what to change, or
 `send-back` when the report cannot be judged from itself — **never
@@ -4584,7 +4860,12 @@ its row and the reason in its tooltip (`board.tidy`), for the person to
 close by hand: an agent in it at work, starting or awaiting an answer
 (「エージェントが動作中」), or the person's own agents in it
 (「人のエージェントあり」) — a mixed Workspace is never closed, and with no
-managed agent left it leaves the orchestrator's side (unmanaged). The
+managed agent left it leaves the orchestrator's side (unmanaged): then its
+agents alone hold it — among the person's rows while one of theirs is in
+it, closed (its folder kept) a minute after the last has gone, unless the
+person opened it themselves (`docs/window-and-pages.md`, "What holds a
+Workspace open"). The sweep is read again at every change of the window's
+projection, not only when the board moves. The
 person's own Workspaces are never closed this way. The orchestrator's own
 `workspace close` is unchanged; one it closes first is simply gone.
 
@@ -5589,17 +5870,18 @@ devhub --tell agent resume %T|AGENT [--prompt -|TEXT] [--model M]   # bring back
 devhub --tell agent answer A REQUEST --option N… [--text T] | agent forward A REQUEST [--note WHY]   # a member's CLI question
 devhub --tell agent manage A | workspace manage W
 devhub --tell --json agent status A | workspace status W
-devhub --tell escalation new --kind proceed|blocked_by_mechanism|suppress_event --title T --body -|TEXT [--step S]
+devhub --tell escalation new --title T --body -|TEXT [--option O]... [--step S | --event KIND [--pr URL]]
                          [--attach FILE[=CAPTION]]... [--link URL[=LABEL]]...   # the task's draft; a member's screened by a leader turn once shown
 devhub --tell bug T [--body -|TEXT] [--blocking] [--task T]   # DevHub is wrong: straight to the master, on a separate task unless --blocking
-devhub --tell bug separate N [--reason WHY]                          # move a blocking report to a separate task
-devhub --tell escalation reraise ID [--title T] [--body -|TEXT]     # raise a withdrawn one again, as a draft
-devhub --tell escalation edit ID [--title T] [--body -|TEXT]        # amend your own draft
+devhub --tell bug separate N [--reason WHY]                          # move a blocking report to a separate task (anyone)
+devhub --tell bug edit N [--title T] [--body -|TEXT]                 # revise a report's words (anyone; the old words kept)
+devhub --tell escalation reraise ID [--title T] [--body -|TEXT] [--add -|TEXT]  # raise a withdrawn one again, as a draft, all of it carried
+devhub --tell escalation edit ID [--title T] [--body -|TEXT] [--add -|TEXT]     # amend your own draft
 devhub --tell escalation show ID [--json] | escalation list [--state draft|screening|open] [--task T] [--kind K] [--cause TYPE] [--json]
 devhub --tell escalation screen ID send-back|release --reason WHY   # the screening leader turn (release --incomplete is a decoy)
 devhub --tell escalation screen ID answer --text T --reason WHY     # the screening leader turn settles it itself
 devhub --tell escalation withdraw ID [--note TEXT]
-devhub --tell escalation show ID --body > e.md; devhub --tell escalation reraise ID --body - < e.md
+devhub --tell escalation reraise ID --add - < missing.md   # sent back: add what is missing, the rest carried
 devhub --tell decisions search WORDS [--task T] [--since 3d] [--kind answer|correction|instruction] | decisions show ID
 devhub --tell link agent A | workspace W | file PATH[:L[:C]] | task T | escalation ID | orchestrator | session S
 devhub --tell orchestrator start --root PATH [--prompt -|TEXT] | orchestrator status [--json] | orchestrator stop | restart
@@ -5613,9 +5895,9 @@ devhub --tell focus orchestrator                     # the only one that changes
 **Refused by name, with what to use instead**: `task status`, `task
 unqueue`, `escalation recheck`, `escalation resolve`, and on `escalation
 new` the flags of the old classifications — `--review`, `--secret`,
-`--option`, `--recommend`, `--reversible`, `--irreversible`, `--about`,
-`--scope`, `--action`, `--branch` (the member picks one of the kinds;
-DevHub reads the head); `--kind done` (`task done`); `escalation release`,
+`--kind`, `--recommend`, `--reversible`, `--irreversible`, `--about`,
+`--scope`, `--action`, `--branch` (nothing names a kind: what the
+escalation carries does — `--step`, `--event`; DevHub reads the head); `escalation release`,
 `escalation return` and `escalation screen … leader|return|release --as`
 (`escalation screen ID send-back|answer|release`); `escalation revise`
 (`escalation reraise`); `escalation answer` (`escalation screen ID
@@ -5670,10 +5952,10 @@ short brief. The `fork` charter says:
    person's past decisions, the easier to undo when nothing says.
    Irreversible, destructive or outward (deleting data or branches,
    force-pushes, merges, releases and deploys that reach others, messages
-   to people, spending, permissions): the member asks with `proceed`, the
+   to people, spending, permissions): the member asks the master (a plain question), the
    person decides.
 7. **Completion is the workflow's.** A state gated by `approval` is
-   entered with the person's `proceed`; the work is declared done with
+   entered with the person's `approval`; the work is declared done with
    `task done` where the workflow allows it (or with no workflow), and the
    person's 「完了」 closes it (or `task done` itself, in a state with
    `done = "self"`); a workflow that reaches a `done = "auto"` state
@@ -5722,7 +6004,7 @@ can add any amount: past tmux's command line and, at 128 KiB, past what
 it in `developerInstructions`. Members get `/devhub`, which tells them how
 to raise escalations (one of the four kinds, chosen by them; a report
 ready for the board as written, with evidence), when to ask with
-`proceed`, when `task done` is theirs, and that nagging stops only when
+an `approval`, when `task done` is theirs, and that nagging stops only when
 they move the work, escalate, or wait behind a gate.
 
 ### Ephemeral tasks: a custom timer's own work
@@ -5791,8 +6073,8 @@ you the settings line.
 Nothing in it is required: a member's report is free text ("Raising
 one"). This is a starting point for the team's skill, for reports that
 ask the person to decide. Escalate
-only what cannot be undone, destroys or reaches others (`proceed`), or
-what agents cannot do (`blocked_by_mechanism`) — what can be corrected
+only what cannot be undone, destroys or reaches others, or what agents
+cannot do (a sign-in, a credential, access) — what can be corrected
 later is decided, not asked (the charter's 6) — after the read-only
 investigation (code, Notion, Slack) is done; when the facts are not enough,
 send an agent to dig further instead. Each is read alone: restate the
@@ -5819,7 +6101,7 @@ a chat answer.
 ```
 
 ```sh
-devhub --tell escalation new --kind proceed \
+devhub --tell escalation new --step merge \
     --title "決済リトライのタイムアウトを 30 秒→60 秒にする修正をマージしてよいか" \
     --body - \
     --link "https://github.com/acme/pay/pull/1234=タイムアウト延長の PR" \

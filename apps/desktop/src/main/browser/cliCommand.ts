@@ -14,6 +14,7 @@
 
 import type { BrowserCommand, FormField, Modifier } from "./driver.js";
 import { SCRIPT_DEFAULT_TIMEOUT_MS, SCRIPT_MAX_TIMEOUT_MS } from "./script.js";
+import { END_OF_OPTIONS, optionShaped } from "../cli/words.js";
 
 /** A command line this vocabulary refuses: said as a usage error. */
 export class BrowserUsage extends Error {}
@@ -86,11 +87,13 @@ function flags(
 	};
 	for (let index = 0; index < words.length; index += 1) {
 		const word = words[index]!;
-		if (word === "--") {
+		if (word === END_OF_OPTIONS) {
 			all.positional.push(...words.slice(index + 1));
 			break;
 		}
-		if (word.startsWith("--") && word.length > 2) {
+		// An option's shape is an option (`../cli/words.ts`): known, taken;
+		// otherwise refused, never text.
+		if (optionShaped(word)) {
 			const equals = word.indexOf("=");
 			const name = equals > 2 ? word.slice(0, equals) : word;
 			if (values.includes(name) || name === "--tab") {
@@ -518,7 +521,7 @@ export function parseBrowserWords(
 			};
 		}
 		case "ask": {
-			const text = rest.join(" ").trim();
+			const text = flags(rest, [], []).positional.join(" ").trim();
 			if (text.length === 0)
 				throw new BrowserUsage(
 					'ask takes what to ask the person: browser ask "Enter the code from your authenticator".',

@@ -65,20 +65,18 @@
  * some hid before they were seen it is lit as Keep awake is when on,
  * with how many beside it — the count main keeps, read from the snapshot,
  * so the bell and the list cannot disagree. The history is a popover that
- * points at the bell whichever way it was opened, so the bar says where the
- * bell is whenever that moves (`onBellArea`): this page is the window's own
- * document, laid from the window's corner, so its box is in window
- * coordinates already. A bell with no box — the bar not drawn, in a window
- * made without it — is no bell.
+ * points at the bell whichever way it was opened: the questions are drawn in
+ * the same document, which reads the bell's box where it is
+ * (`picker/PickerApp.tsx`, `bellAnchor`).
  */
 
 import { displayKeys } from "../../../model/keyNotation";
 import { NOTIFICATION_HISTORY } from "../../../model/notificationHistory";
-import type { PopoverAnchorWire } from "../../../ipc/contract";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useShellPage } from "../../ShellPageContext";
 import type { AppIntent } from "../../../ipc/appShell";
 import { TITLE_SEPARATOR } from "../../../ipc/windowTitles";
+import type { PopoverAnchorWire } from "../../../ipc/contract";
 
 export interface TitleBarProps {
   /** Whether the Sidebar is a rail right now — what the button reports. */
@@ -96,8 +94,6 @@ export interface TitleBarProps {
   /** Notifications in the history not seen yet: the bell's count. */
   readonly unreadNotifications: number;
   readonly onDispatch: (intent: AppIntent) => void;
-  /** Where the bell is now, or `null` once there is none to point at. */
-  readonly onBellArea: (area: PopoverAnchorWire | null) => void;
 }
 
 /**
@@ -170,6 +166,26 @@ function BellMark() {
       <path d="M6.5 13.5a1.5 1.5 0 0 0 3 0" />
     </svg>
   );
+}
+
+/**
+ * Where the title bar's bell is, for the history's popover to point at: the
+ * document draws both, so its box is read where it is drawn. None while the
+ * bar is not drawn: then the history is a sheet.
+ */
+export function bellAnchor(): { anchor?: PopoverAnchorWire } {
+  const bell = document.querySelector(".title-bar-notifications");
+  if (bell === null) return {};
+  const box = bell.getBoundingClientRect();
+  if (box.width === 0 || box.height === 0) return {};
+  return {
+    anchor: {
+      x: Math.round(box.left),
+      y: Math.round(box.top),
+      width: Math.round(box.width),
+      height: Math.round(box.height),
+    },
+  };
 }
 
 /** What the bell's tooltip and name say, with how many are unseen. */
@@ -281,48 +297,8 @@ export function TitleBar({
   keepAwake,
   unreadNotifications,
   onDispatch,
-  onBellArea,
 }: TitleBarProps) {
   const { windowTitle } = useShellPage();
-  const bellRef = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => {
-    const bell = bellRef.current;
-    if (bell === null) return;
-    let said: string | undefined;
-    const measure = () => {
-      const box = bell.getBoundingClientRect();
-      const area =
-        box.width > 0 && box.height > 0
-          ? {
-              x: Math.round(box.left),
-              y: Math.round(box.top),
-              width: Math.round(box.width),
-              height: Math.round(box.height),
-            }
-          : null;
-      const wire = JSON.stringify(area);
-      if (wire === said) return;
-      said = wire;
-      onBellArea(area);
-    };
-    measure();
-    // The bell moves without changing size when what is beside it does
-    // (Keep awake's label, the window's width), so its row and the window
-    // are watched as well as the bell itself.
-    window.addEventListener("resize", measure);
-    const observer =
-      typeof ResizeObserver === "undefined"
-        ? undefined
-        : new ResizeObserver(measure);
-    observer?.observe(bell);
-    if (bell.parentElement !== null) observer?.observe(bell.parentElement);
-    return () => {
-      window.removeEventListener("resize", measure);
-      observer?.disconnect();
-      onBellArea(null);
-    };
-  }, [onBellArea]);
-
   return (
     // A `header`, not a `div`: it is the window's banner, and it is the only
     // thing in this page that is.
@@ -374,7 +350,6 @@ export function TitleBar({
       <TitleName text={windowTitle} />
       <div className="title-bar-trailing">
         <button
-          ref={bellRef}
           type="button"
           className="title-bar-button title-bar-notifications"
           aria-label={notificationsTitle(unreadNotifications)}

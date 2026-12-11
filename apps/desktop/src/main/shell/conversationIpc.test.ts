@@ -13,7 +13,7 @@ import {
 
 const AGENT = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1" as AgentId;
 
-/** The Agents page: what it was sent, and its lifecycle events, never fired. */
+/** The window's document: what it was sent, and its lifecycle events, never fired. */
 function fakePage() {
 	const sent: unknown[][] = [];
 	const page = {
@@ -42,7 +42,6 @@ function harness(defer?: (send: () => void) => void) {
 		},
 	} as unknown as IpcMain;
 	const page = fakePage();
-	const agentsPage = fakePage();
 	/** Each time the page's Retry reached the conversation. */
 	const followedAgain: AgentId[] = [];
 	const conversation = {
@@ -65,8 +64,7 @@ function harness(defer?: (send: () => void) => void) {
 			get: () => "half a thought",
 			set: () => undefined,
 		} as unknown as AgentDrafts,
-		conversationsPage: () => page as unknown as WebContents,
-		agentsPage: () => agentsPage as unknown as WebContents,
+		page: () => page as unknown as WebContents,
 		continueIn: unused,
 		restart: unused,
 		resumeElsewhere: unused,
@@ -86,7 +84,7 @@ function harness(defer?: (send: () => void) => void) {
 		handlers.get(channel)!({ sender: page }, ...args);
 	const invokeFrom = (sender: unknown, channel: string, ...args: unknown[]) =>
 		handlers.get(channel)!({ sender }, ...args);
-	return { page, agentsPage, invoke, invokeFrom, conversations, followedAgain };
+	return { page, invoke, invokeFrom, conversations, followedAgain };
 }
 
 describe("a conversation's events", () => {
@@ -139,26 +137,22 @@ describe("a conversation's events", () => {
 });
 
 describe("which pages reach the conversations", () => {
-	it("draws them on the Conversations page, and answers the Agents page's requests about them", async () => {
-		const { page, agentsPage, invokeFrom } = harness();
-		// The Agents page asks — a terminal Agent's failure carries it on in
-		// the GUI — without drawing a conversation.
+	it("answers the window's document, and refuses anything else", async () => {
+		const { page, invokeFrom } = harness();
 		await expect(
-			invokeFrom(agentsPage, CONVERSATION_CHANNELS.saveDraft, AGENT, "words"),
+			invokeFrom(page, CONVERSATION_CHANNELS.saveDraft, AGENT, "words"),
 		).resolves.toBeUndefined();
 		await expect(
 			invokeFrom({}, CONVERSATION_CHANNELS.saveDraft, AGENT, "words"),
-		).rejects.toThrow(/only the Conversations and Agents pages/);
-		await invokeFrom(page, CONVERSATION_CHANNELS.attach, AGENT);
-		expect(agentsPage.sent).toEqual([]);
+		).rejects.toThrow(/only the window's document/);
 	});
 });
 
 describe("the Agent pane's Retry", () => {
 	it("reaches the conversation it names as following it again", async () => {
-		const { agentsPage, invokeFrom, followedAgain } = harness();
+		const { page, invokeFrom, followedAgain } = harness();
 		await expect(
-			invokeFrom(agentsPage, CONVERSATION_CHANNELS.command, AGENT, {
+			invokeFrom(page, CONVERSATION_CHANNELS.command, AGENT, {
 				kind: "follow-again",
 			}),
 		).resolves.toBeUndefined();

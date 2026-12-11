@@ -18,6 +18,7 @@ const TOKENS = join(SRC, "shell/styles/tokens.css");
 
 /** The tiers, lowest first, as `tokens.css` must declare them. */
 const TIERS = [
+  "page-kept",
   "behind",
   "raised",
   "sticky",

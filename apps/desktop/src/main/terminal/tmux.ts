@@ -855,9 +855,9 @@ export function parsePaneActivity(
 	 * Every Agent terminal (`tm-` session) on the server, by id and the
 	 * Workspace its marker names — what a terminal's pane is closed by when
 	 * its session has ended, and what finds one whose Agent has gone. The
-	 * panes in them are not in `panes`: they are drawn by DevHub's own views,
-	 * not by a workbench's terminal tab, and the Sidebar's terminal mark is
-	 * about the Workspace's own session.
+	 * panes in them are not in `panes`: they are drawn in the Agents region,
+	 * not as a Workspace's terminal, and the Sidebar's terminal mark is about
+	 * the Workspace's own session.
 	 */
 	readonly terminals: TerminalSessionSample[];
 } {

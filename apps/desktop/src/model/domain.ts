@@ -1571,6 +1571,27 @@ export interface AgentLimitStop {
   readonly detail?: string;
 }
 
+/**
+ * A GUI Agent's conversation stopped by a failure, waiting on someone to
+ * get it going again (`agentStop` in `main/agent/conversation/reading.ts`,
+ * the one reading): it is neither at work nor at its prompt. A usage limit
+ * is not one of these: it has its own reading (`AgentLimitStop`), whose
+ * reset ends it.
+ *
+ * - `sign_in`: the provider says the agent is not signed in; the person
+ *   signs in again, then 再試行.
+ * - `failed`: the provider or the CLI's process failed it — a turn that
+ *   failed, a CLI that refused to start, a machine that failed DevHub —
+ *   the person's to try again (再試行).
+ * - `devhub`: DevHub itself failed on what the CLI said (it could not read
+ *   it, or its own code threw): DevHub's fault, a bug report.
+ */
+export interface AgentStop {
+  readonly kind: "sign_in" | "failed" | "devhub";
+  /** What failed, in the provider's, the CLI's or DevHub's own words. */
+  readonly detail: string;
+}
+
 export interface AgentObservation {
   readonly agentId: AgentId;
   readonly status: AgentStatus;
@@ -1611,6 +1632,8 @@ export interface AgentObservation {
   readonly question?: QuestionAsk;
   /** A GUI Agent's conversation stands stopped at a usage limit (`limitStop`). */
   readonly limitStop?: AgentLimitStop;
+  /** A GUI Agent's conversation stands stopped by a failure (`AgentStop`). */
+  readonly stop?: AgentStop;
   /** What DevHub is holding for this Agent, and why it has not gone yet. */
   readonly injection: AgentInjection;
   /**
@@ -1797,6 +1820,7 @@ export class Agent {
   private permissionValue: PermissionAsk | undefined;
   private questionValue: QuestionAsk | undefined;
   private limitStopValue: AgentLimitStop | undefined;
+  private stopValue: AgentStop | undefined;
   private injectionValue: AgentInjection = NO_INJECTION;
   /**
    * The ids of the actions a person ticked as automatic for this Agent: sent
@@ -1936,6 +1960,7 @@ export class Agent {
     copy.permissionValue = this.permissionValue;
     copy.questionValue = this.questionValue;
     copy.limitStopValue = this.limitStopValue;
+    copy.stopValue = this.stopValue;
     copy.injectionValue = this.injectionValue;
     copy.automaticActionsValue = this.automaticActionsValue;
     copy.metaValue = this.metaValue;
@@ -2053,6 +2078,16 @@ export class Agent {
   /** Read by main only (the orchestrator): no revision. */
   setLimitStop(stop: AgentLimitStop | undefined): void {
     this.limitStopValue = stop;
+  }
+
+  /** The failure its conversation stands stopped by (`AgentStop`), if any. */
+  get stop(): AgentStop | undefined {
+    return this.stopValue;
+  }
+
+  /** Read by main only (the orchestrator, the profile picker): no revision. */
+  setStop(stop: AgentStop | undefined): void {
+    this.stopValue = stop;
   }
 
   setContextKey(key: string | undefined): boolean {

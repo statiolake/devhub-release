@@ -1,5 +1,6 @@
 import { planFirstMessage } from "../../orchestrator/memberMessages.js";
 import type { CheckoutAnswer } from "../../shell/git.js";
+import { injected } from "../../../model/injectedTexts.js";
 import { GRANT_HEAD } from "../../../model/orchestratorPermissions.js";
 import type { SettingsProblem } from "../../../model/settingsProblems.js";
 import type { TreeRules } from "../../../model/workspaceSettings.js";
@@ -489,6 +490,8 @@ class FakePorts implements TellPorts {
 		},
 		raiseBugReport: (request) => this.service.raiseBugReport(request),
 		separateBugReport: (id, moved) => this.service.separateBugReport(id, moved),
+		reviseBugReport: (id, change, by) =>
+			this.service.reviseBugReport(id, change, by),
 		editEscalation: (id, change) =>
 			escalationWire(this.service.editEscalation(id, change)),
 		withdraw: (id, note) => escalationWire(this.service.withdraw(id, note)),
@@ -1675,7 +1678,7 @@ describe("devhub --tell, in the app", () => {
 			title: "権限の確認: Claude 1",
 			state: "answered",
 			origin: "devhub",
-			kind: "observed",
+			kind: "question",
 			subject,
 			question: { markdown: "rm -rf build", at: 0, options: ["Allow"] },
 			answer: {
@@ -1739,7 +1742,7 @@ describe("devhub --tell, in the app", () => {
 					title: "公開してよいか",
 					state: "answered",
 					origin: "leader",
-					kind: "proceed",
+					kind: "question",
 					question: {
 						markdown: "公開する",
 						at: 0,
@@ -5643,6 +5646,100 @@ describe("the Orchestrator row from the command line", () => {
 		void ports;
 	});
 
+	// statiolake/project-items#194: the help says `[--task <t>]`; only a
+	// blocking report holds a task, so only it needs one.
+	it("raises a separate bug report from no task without --task; --blocking needs the task it holds", async () => {
+		const { service } = orchestrated();
+		const run = (args: string[]) => viaSocket(service, args, coordinator);
+		const raised = await run(["bug", "DevHub への要望: 案内が分かりにくい"]);
+		expect(raised.message).toMatch(
+			/^Raised bug 1 「DevHub への要望: 案内が分かりにくい」 on %1 \(a task of its own\)\. Go on with your work\.$/u,
+		);
+		expect(raised.data).not.toHaveProperty("about");
+		await expect(run(["bug", "止まる", "--blocking"])).rejects.toThrow(
+			/^--blocking holds the task the bug stops: name it with --task <t>/u,
+		);
+	});
+
+	// statiolake/project-items#195: a report is revised into a better one
+	// by anyone — the member, a leader turn, the person — and moved to a
+	// separate task by anyone; it stands as it was, its words before kept.
+	it("bug edit: anyone revises a report's words; it stands with its number, the words it had kept with who and when; bug separate is anyone's too", async () => {
+		const { service, ports } = orchestrated();
+		const run = (args: string[], caller = coordinator) =>
+			viaSocket(service, args, caller);
+		await run(["task", "new", "--title", "不具合の例"]);
+		ports.service.bindTask(1, ["aaaa1111-0000"]);
+		const worker = callerFromOrigin("local\tscratch\taaaa1111-0000");
+		const raised = await run([
+			"bug",
+			"壊れた",
+			"--body",
+			"動かない",
+			"--blocking",
+			"--task",
+			"1",
+		]);
+		expect(raised.message).toContain("Raised bug 1");
+		// The member revises the leader's report: no ownership check.
+		const byMember = await run(
+			["bug", "edit", "1", "--title", "worktree を作れない"],
+			worker,
+		);
+		expect(byMember.message).toMatch(
+			/^bug 1 「worktree を作れない」 revised: it stands as it was/u,
+		);
+		// The person, at the CLI (no caller), revises its body.
+		await viaSocket(
+			service,
+			["bug", "edit", "1", "--body", "git worktree add が exit 128"],
+			undefined,
+		);
+		const now = ports.service.bugReport(1)!;
+		expect(now).toMatchObject({
+			id: 1,
+			taskId: 1,
+			blocking: true,
+			title: "worktree を作れない",
+			markdown: "git worktree add が exit 128",
+		});
+		expect(now.handled).toBeUndefined();
+		expect(
+			now.revisions?.map((one) => [one.by, one.title, one.markdown]),
+		).toEqual([
+			["aaaa1111-0000", "壊れた", "動かない"],
+			["person", "worktree を作れない", "動かない"],
+		]);
+		// Said where the report is read.
+		const shown = (await run(["task", "show", "1"])).message;
+		expect(shown).toContain("revised: by aaaa1111-0000");
+		expect(shown).toContain("revised: by person");
+		// Nothing to revise: refused, saying so.
+		await expect(
+			run(["bug", "edit", "1", "--title", "worktree を作れない"]),
+		).rejects.toThrow(/says that already/u);
+		expect(parseTellArguments(["bug", "edit", "1"])).toMatchObject({
+			kind: "invalid",
+		});
+		// Moved by the member, which did not raise it.
+		await run(["bug", "separate", "1", "--reason", "回避できた"], worker);
+		expect(ports.service.bugReport(1)?.moved?.by).toBe("aaaa1111-0000");
+		// On a task of its own now, named after it: revised, the task's name
+		// follows (the board's line says the new words too).
+		const own = ports.service.bugReport(1)!.taskId;
+		expect(ports.service.task(own)?.title).toBe(
+			"DevHub の不具合: worktree を作れない",
+		);
+		await run(["bug", "edit", "1", "--title", "git worktree add が失敗する"]);
+		expect(ports.service.task(own)?.title).toBe(
+			"DevHub の不具合: git worktree add が失敗する",
+		);
+		// A name someone gave it is theirs: kept.
+		await run(["task", "edit", String(own), "--title", "worktree の件"]);
+		await run(["bug", "edit", "1", "--title", "worktree を作れない (再)"]);
+		expect(ports.service.task(own)?.title).toBe("worktree の件");
+	});
+
 	// statiolake/project-items#191: a bug report reads as an escalation
 	// does wherever the CLI lists them: on the board the same line in the
 	// same place (`? bug N 「…」 asked …`), in `task show` the same block
@@ -5698,7 +5795,7 @@ describe("the Orchestrator row from the command line", () => {
 			"CI は通っている",
 			"<buttons>",
 		]);
-		expect(bug).toContain('actions: "閉じる", "別タスクに移す"');
+		expect(bug).toContain('actions: "再試行", "閉じる"');
 		expect(bug).not.toMatch(/^bug 1 \(blocking/mu);
 	});
 
@@ -5974,8 +6071,6 @@ describe("the Orchestrator row from the command line", () => {
 				[
 					"escalation",
 					"new",
-					"--kind",
-					"blocked_by_mechanism",
 					"--task",
 					"1",
 					"--title",
@@ -6025,8 +6120,6 @@ describe("the Orchestrator row from the command line", () => {
 			[
 				"escalation",
 				"new",
-				"--kind",
-				"suppress_event",
 				"--event",
 				"ci_failing",
 				"--pr",
@@ -6209,7 +6302,7 @@ describe("the Orchestrator row from the command line", () => {
 		const id = String(raised.id);
 		const list = (await viaSocket(service, ["escalation", "list"], coordinator))
 			.message;
-		expect(list).toContain(`!${id}  open  %${String(on.id)}  observed `);
+		expect(list).toContain(`!${id}  open  %${String(on.id)}  question `);
 		expect(list).not.toContain("undefined");
 		const board = await viaSocket(service, ["board"], coordinator);
 		expect(board.message).toContain(
@@ -6242,8 +6335,6 @@ describe("the Orchestrator row from the command line", () => {
 			parseTellArguments([
 				"escalation",
 				"new",
-				"--kind",
-				"blocked_by_mechanism",
 				"--title",
 				"x",
 				"--body",
@@ -6259,8 +6350,6 @@ describe("the Orchestrator row from the command line", () => {
 			[
 				"escalation",
 				"new",
-				"--kind",
-				"blocked_by_mechanism",
 				"--task",
 				"1",
 				"--title",
@@ -6309,8 +6398,6 @@ describe("the Orchestrator row from the command line", () => {
 			[
 				"escalation",
 				"new",
-				"--kind",
-				"blocked_by_mechanism",
 				"--task",
 				"1",
 				"--title",
@@ -6340,7 +6427,7 @@ describe("the Orchestrator row from the command line", () => {
 			).toMatchObject({
 				kind: "invalid",
 				message: expect.stringMatching(
-					new RegExp(`--kind ${kind} is gone: .* is --kind observed`, "u"),
+					new RegExp(`--kind ${kind} is gone: .* is --kind question`, "u"),
 				),
 			});
 		// What each was raised in, recorded by DevHub: nothing known here (no
@@ -6369,18 +6456,7 @@ describe("the Orchestrator row from the command line", () => {
 		await expect(
 			viaSocket(
 				service,
-				[
-					"escalation",
-					"new",
-					"--kind",
-					"blocked_by_mechanism",
-					"--task",
-					"1",
-					"--title",
-					"x",
-					"--body",
-					BRIEF,
-				],
+				["escalation", "new", "--task", "1", "--title", "x", "--body", BRIEF],
 				undefined,
 			),
 		).rejects.toThrow(/is finished/u);
@@ -6406,8 +6482,6 @@ describe("the Orchestrator row from the command line", () => {
 		const raise = (...attach: string[]) => [
 			"escalation",
 			"new",
-			"--kind",
-			"blocked_by_mechanism",
 			"--task",
 			"1",
 			"--title",
@@ -6489,6 +6563,7 @@ describe("the Orchestrator row from the command line", () => {
 				"raise",
 				"raiseBugReport",
 				"separateBugReport",
+				"reviseBugReport",
 				"decoy",
 				"decoyCounts",
 				"forwardQuestion",
@@ -6754,7 +6829,7 @@ describe("the Orchestrator row from the command line", () => {
 		ports.service.newTask({ title: "仕事" });
 		ports.service.raise({
 			origin: "leader",
-			kind: "proceed",
+			kind: "question",
 			recommendation: { text: "推奨どおり", reversible: true },
 			taskId: 1,
 			title: "one",
@@ -6805,7 +6880,7 @@ describe("the Orchestrator row from the command line", () => {
 		ports.service.newTask({ title: "仕事" });
 		ports.service.raise({
 			origin: "leader",
-			kind: "proceed",
+			kind: "question",
 			recommendation: { text: "推奨どおり", reversible: true },
 			taskId: 1,
 			title: "決めて",
@@ -6985,18 +7060,7 @@ describe("devhub: links from the command line", () => {
 		ports.service.newTask({ title: "t" });
 		await viaSocket(
 			service,
-			[
-				"escalation",
-				"new",
-				"--kind",
-				"blocked_by_mechanism",
-				"--task",
-				"1",
-				"--title",
-				"t",
-				"--body",
-				BRIEF,
-			],
+			["escalation", "new", "--task", "1", "--title", "t", "--body", BRIEF],
 			undefined,
 		);
 		const link = async (...argv: string[]) =>
@@ -7038,8 +7102,6 @@ describe("devhub: links from the command line", () => {
 			[
 				"escalation",
 				"new",
-				"--kind",
-				"blocked_by_mechanism",
 				"--task",
 				"1",
 				"--title",
@@ -7064,8 +7126,6 @@ describe("devhub: links from the command line", () => {
 			[
 				"escalation",
 				"new",
-				"--kind",
-				"blocked_by_mechanism",
 				"--task",
 				"2",
 				"--title",
@@ -7086,8 +7146,6 @@ describe("devhub: links from the command line", () => {
 				[
 					"escalation",
 					"new",
-					"--kind",
-					"blocked_by_mechanism",
 					"--task",
 					"1",
 					"--title",
@@ -7112,8 +7170,6 @@ describe("devhub: links from the command line", () => {
 				[
 					"escalation",
 					"new",
-					"--kind",
-					"blocked_by_mechanism",
 					"--task",
 					"1",
 					"--title",
@@ -7130,8 +7186,6 @@ describe("devhub: links from the command line", () => {
 				[
 					"escalation",
 					"new",
-					"--kind",
-					"blocked_by_mechanism",
 					"--task",
 					"1",
 					"--title",
@@ -7644,7 +7698,7 @@ describe("resuming the agent that did a task's work", () => {
 		ports.service.bindTask(task.id, ["bbbb2222-0000"]);
 		ports.service.raise({
 			origin: "leader",
-			kind: "proceed",
+			kind: "question",
 			recommendation: { text: "r", reversible: true },
 			taskId: task.id,
 			title: "q",
@@ -8460,6 +8514,50 @@ describe("[orchestrator.purposes]: the profile of the orchestrator's starts", ()
 		);
 	});
 
+	it("never starts an agent that works on a bare profile: --profile naming one is refused, the person's own start is not", async () => {
+		const { ports, service } = world("claude");
+		const own = ports.profiles();
+		ports.profiles = () => [
+			...own,
+			{
+				id: "luna-bare",
+				name: "Luna (bare)",
+				kind: "codex",
+				presentation: "gui",
+				presentations: ["gui"],
+				bare: true,
+			},
+		];
+		await expect(
+			viaSocket(service, start("luna-bare"), coordinator),
+		).rejects.toThrow(
+			/luna-bare is a bare profile \(no tools, so no devhub CLI\).*give quick_text a second profile that is not bare/u,
+		);
+		// A purpose that gives one (a port that did not leave it out) is refused too.
+		ports.purposeSetting = { quick_text: "luna-bare" };
+		await expect(
+			viaSocket(service, [...start(), "--purpose", "quick_text"], coordinator),
+		).rejects.toThrow(/luna-bare is a bare profile/u);
+		expect(ports.calls.filter((one) => one.startsWith("create"))).toEqual([]);
+		// The person's own GUI Agent, for no task, may start on one.
+		await service.run(
+			{
+				verb: "agent-new",
+				workspace: "w1",
+				presentation: "gui",
+				profile: "luna-bare",
+				managed: false,
+			},
+			undefined,
+		);
+		expect(
+			ports.calls.some((one) => one.startsWith("create w1 luna-bare gui")),
+		).toBe(true);
+		// `profiles` says which is bare.
+		const listed = await service.run({ verb: "profiles" }, undefined);
+		expect(listed.message).toMatch(/^luna-bare .* bare {2}/mu);
+	});
+
 	it("starts a worker by each worker purpose, on review_light and review_deep too", async () => {
 		const { ports, service } = world("claude");
 		ports.purposeSetting = {
@@ -8927,7 +9025,8 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 	it("tells a member on a plan_first profile, in its first message, to settle a large change's plan with the leader; no one else", async () => {
 		const notice = planFirstMessage();
 		expect(notice).toMatch(/^システム通知: /u);
-		expect(notice).toContain("--kind proceed");
+		expect(notice).toContain('escalation new --title "方針: …"');
+		expect(notice).not.toContain("--kind");
 		expect(notice).toContain("リーダーの LGTM を待ってください");
 		// With an action: after the action's words, in the same message.
 		{
@@ -9425,8 +9524,6 @@ describe("the session context: live first, its defaults, its rules and its recor
 			[
 				"escalation",
 				"new",
-				"--kind",
-				"blocked_by_mechanism",
 				"--task",
 				String(a.id),
 				"--title",
@@ -9438,10 +9535,13 @@ describe("the session context: live first, its defaults, its rules and its recor
 		);
 		expect(made.data).toMatchObject({ taskId: a.id, agentId: "eeee5555-0000" });
 		ports.service.unbindTask(a.id, "eeee5555-0000");
-		// The running handler's reaches the task (refused there: no card).
-		await expect(
-			viaSocket(service, ["task", "drop", String(a.id)], HANDLER),
-		).rejects.toThrow(/カードがない/u);
+		// The running handler's reaches the task: a fork is the leader, and
+		// a task with no card is its to drop (#193).
+		expect(
+			(await viaSocket(service, ["task", "drop", String(a.id)], HANDLER))
+				.message,
+		).toMatch(new RegExp(`^Dropped %${String(a.id)}`, "u"));
+		expect(ports.service.task(a.id)).toBeUndefined();
 	});
 
 	it("a handler's calls resolve to the handler and its delivery's task", () => {
@@ -9467,8 +9567,6 @@ describe("the session context: live first, its defaults, its rules and its recor
 			[
 				"escalation",
 				"new",
-				"--kind",
-				"blocked_by_mechanism",
 				"--task",
 				String(a.id),
 				"--title",
@@ -9493,8 +9591,6 @@ describe("the session context: live first, its defaults, its rules and its recor
 				[
 					"escalation",
 					"new",
-					"--kind",
-					"blocked_by_mechanism",
 					"--task",
 					String(a.id),
 					"--title",
@@ -9510,8 +9606,6 @@ describe("the session context: live first, its defaults, its rules and its recor
 			parseTellArguments([
 				"escalation",
 				"new",
-				"--kind",
-				"blocked_by_mechanism",
 				"--task",
 				String(a.id),
 				"--title",
@@ -9532,8 +9626,6 @@ describe("the session context: live first, its defaults, its rules and its recor
 				[
 					"escalation",
 					"new",
-					"--kind",
-					"blocked_by_mechanism",
 					"--task",
 					String(a.id),
 					"--title",
@@ -9562,8 +9654,6 @@ describe("the session context: live first, its defaults, its rules and its recor
 				[
 					"escalation",
 					"new",
-					"--kind",
-					"blocked_by_mechanism",
 					"--task",
 					String(a.id),
 					"--title",
@@ -9582,8 +9672,6 @@ describe("the session context: live first, its defaults, its rules and its recor
 			[
 				"escalation",
 				"new",
-				"--kind",
-				"blocked_by_mechanism",
 				"--task",
 				String(a.id),
 				"--title",
@@ -9598,23 +9686,14 @@ describe("the session context: live first, its defaults, its rules and its recor
 		expect(own.message).toMatch(/on the person's board until they answer/u);
 		expect(ports.service.escalation(2)).toMatchObject({
 			origin: "leader",
-			kind: "blocked_by_mechanism",
+			kind: "question",
 		});
 		expect(ports.service.escalation(2)?.screening).toBeUndefined();
 		// Never without its task.
 		expect(() =>
 			viaSocket(
 				service,
-				[
-					"escalation",
-					"new",
-					"--kind",
-					"proceed",
-					"--title",
-					"x",
-					"--body",
-					"b",
-				],
+				["escalation", "new", "--title", "x", "--body", "b"],
 				callerFromOrigin("local\tscratch\tbbbb2222-0000"),
 			),
 		).toThrow(/--task is required: an escalation is about a task/u);
@@ -9628,8 +9707,6 @@ describe("the session context: live first, its defaults, its rules and its recor
 			[
 				"escalation",
 				"new",
-				"--kind",
-				"blocked_by_mechanism",
 				"--task",
 				String(a.id),
 				"--title",
@@ -9652,8 +9729,6 @@ describe("the session context: live first, its defaults, its rules and its recor
 			[
 				"escalation",
 				"new",
-				"--kind",
-				"blocked_by_mechanism",
 				"--task",
 				String(a.id),
 				"--title",
@@ -9709,8 +9784,6 @@ describe("the session context: live first, its defaults, its rules and its recor
 			[
 				"escalation",
 				"new",
-				"--kind",
-				"blocked_by_mechanism",
 				"--task",
 				String(a.id),
 				"--title",
@@ -9756,8 +9829,6 @@ describe("the session context: live first, its defaults, its rules and its recor
 			[
 				"escalation",
 				"new",
-				"--kind",
-				"blocked_by_mechanism",
 				"--task",
 				String(a.id),
 				"--title",
@@ -9816,19 +9887,89 @@ describe("the session context: live first, its defaults, its rules and its recor
 		expect(ports.service.escalation(2)?.draft).toBeUndefined();
 	});
 
+	it("sent back, the member is told to add what is missing (--add), and the reraised one carries the whole body with the addition, on the store and as the leader's screening reads it (#204)", async () => {
+		const { service, ports, a } = world();
+		ports.service.bindTask(a.id, ["aaaa1111-0000"]);
+		const router = callerFromOrigin("local\tw1\tbbbb2222-0000");
+		await viaSocket(
+			service,
+			[
+				"escalation",
+				"new",
+				"--task",
+				String(a.id),
+				"--title",
+				"本番反映",
+				"--body",
+				BRIEF,
+				"--option",
+				"反映する",
+				"--option",
+				"待つ",
+				"--agent",
+				"aaaa1111-0000",
+			],
+			WORKER,
+		);
+		withAgent(ports, "aaaa1111-0000", { status: "idle" });
+		ports.service.observe();
+		await viaSocket(
+			service,
+			[
+				"escalation",
+				"screen",
+				"1",
+				"send-back",
+				"--reason",
+				"検証結果を追記してください",
+			],
+			router,
+		);
+		// The words to the member name --add: what it gives is added, not
+		// the whole body.
+		expect(injected("sent_back", { ID: "1", TITLE: "t", WHY: "w" })).toContain(
+			"escalation reraise 1 --add -",
+		);
+		const parsed = tellFromWords(
+			["escalation", "reraise", "1", "--add", "-"],
+			"/",
+			"/home/d",
+			"検証が通りました。",
+		);
+		if (parsed.kind !== "tell") throw new Error("expected a reraise command");
+		await service.run(parsed.command, WORKER);
+		const whole = `${BRIEF}\n\n## 追記\n\n検証が通りました。`;
+		expect(ports.service.escalation(2)).toMatchObject({
+			title: "本番反映",
+			question: { markdown: whole, options: ["反映する", "待つ"] },
+			agentId: "aaaa1111-0000",
+		});
+		// Shown (to the leader's screening, then the board): the whole text.
+		ports.service.observe();
+		withAgent(ports, "bbbb2222-0000", { status: "idle" });
+		ports.service.observe();
+		console.log(
+			"DBG",
+			JSON.stringify(ports.service.escalation(2)),
+			JSON.stringify(ports.service.taskStates().get(a.id)),
+		);
+		expect(ports.service.escalation(2)?.screening).toBeDefined();
+		const shown = await viaSocket(
+			service,
+			["escalation", "show", "2", "--body"],
+			router,
+		);
+		expect(shown.message).toBe(whole);
+	});
+
 	it("--task defaults from a worker's own task", () => {
 		const { service, ports, a } = world();
 		ports.service.bindTask(a.id, ["aaaa1111-0000"]);
 		expect(
-			service.defaults(
-				["escalation", "new", "--kind", "blocked_by_mechanism", "--title", "q"],
-				WORKER,
-			),
+			service.defaults(["escalation", "new", "--title", "q"], WORKER),
 		).toEqual([
 			"escalation",
 			"new",
-			"--kind",
-			"blocked_by_mechanism",
 			"--title",
 			"q",
 			"--task",
@@ -10479,8 +10620,6 @@ describe("a card an operation needs, read from GitHub on demand", () => {
 		await run([
 			"escalation",
 			"new",
-			"--kind",
-			"blocked_by_mechanism",
 			"--task",
 			"1",
 			"--title",
@@ -10735,8 +10874,6 @@ describe("an ephemeral task: a custom timer's own scratch work", () => {
 			[
 				"escalation",
 				"new",
-				"--kind",
-				"blocked_by_mechanism",
 				"--task",
 				String(task.id),
 				"--title",
@@ -10777,7 +10914,7 @@ describe("the main leader's housekeeping: task drop, never a close without the w
 	}
 	const fork = callerFromOrigin("local\tscratch\thandler-0000");
 
-	it("drops as the main leader (its subagents share its origin); a fork needs the cards for a drop; nobody closes without the workflow", async () => {
+	it("drops as the main leader (its subagents share its origin); a fork drops a task with no card of the person's; nobody closes without the workflow", async () => {
 		const { service, ports } = world();
 		ports.service.newTask({ title: "重複 A" });
 		ports.service.newTask({ title: "重複 B" });
@@ -10808,28 +10945,49 @@ describe("the main leader's housekeeping: task drop, never a close without the w
 		expect(
 			(await viaSocket(service, ["task", "drop", "1"], coordinator)).message,
 		).toMatch(/^Dropped %1/u);
-		await expect(
-			viaSocket(service, ["task", "drop", "2"], fork),
-		).rejects.toThrow(/外せない: カードがない/u);
-		// A role claimed in the environment changes nothing: only the live id counts.
-		const claimed = tellCaller(
-			"local\tscratch\thandler-0000",
-			undefined,
-			undefined,
-			"role=router",
-		);
-		await expect(
-			viaSocket(service, ["task", "drop", "2"], claimed),
-		).rejects.toThrow(/外せない: カードがない/u);
+		// A fork is the leader: a task with no card is its to drop (#193).
 		expect(
-			(await viaSocket(service, ["task", "drop", "2"], coordinator)).message,
+			(await viaSocket(service, ["task", "drop", "2"], fork)).message,
 		).toMatch(/^Dropped %2/u);
 		// Its Issue unread: its workflow is not known yet, so task done is
 		// refused, the main leader's too.
 		await expect(
 			viaSocket(service, ["task", "done", "3", "--body", BRIEF], coordinator),
 		).rejects.toThrow(/工程がまだ決まらない/u);
+		// A task with a card of the person's is the main leader's
+		// housekeeping only; a role claimed in the environment changes
+		// nothing: only the live id counts.
+		ports.items = [
+			{
+				item: {
+					repo: "acme/app",
+					number: 5,
+					title: "C",
+					url: "https://github.com/acme/app/issues/5",
+				},
+				kind: "issue",
+				state: "open",
+				assignedToMe: true,
+				projects: [],
+			},
+		];
+		ports.service.observe();
+		const claimed = tellCaller(
+			"local\tscratch\thandler-0000",
+			undefined,
+			undefined,
+			"role=router",
+		);
+		for (const caller of [fork, claimed])
+			await expect(
+				viaSocket(service, ["task", "drop", "3"], caller),
+			).rejects.toThrow(
+				/%3 は外せない: マスターに割り当てられていないと言えないカードがある/u,
+			);
 		expect(ports.service.tasks().map((one) => one.id)).toEqual([3]);
+		expect(
+			(await viaSocket(service, ["task", "drop", "3"], coordinator)).message,
+		).toMatch(/^Dropped %3/u);
 	});
 
 	it("the leader's task done on a task with stopped agents goes through as written, with or without --agent: the refusal never asks for what the parser refuses", async () => {

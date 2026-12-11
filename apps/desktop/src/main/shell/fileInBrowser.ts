@@ -9,12 +9,27 @@
  * Editor) is refused, saying why. The file is looked at here, so a link to
  * a file that has gone since it was drawn is said as gone, not opened as
  * an error page.
+ *
+ * Only a file the person trusts: a page is code, and a local one can read
+ * what is beside it. The file's real path (symlinks and `..` resolved) must
+ * be inside the real path of the folder of the Workspace it is opened from,
+ * and that folder trusted as an Agent's is (`agent/folderTrust.ts`, Settings
+ * ▸ Trust). Anything else is refused with why, which the person reads where
+ * they asked; nothing is trusted here. This is the one grant of a `file:`
+ * load (`browser/localFiles.ts`): the page opens in that folder's own
+ * profile, which serves files inside the folder only.
  */
 
-import { stat } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
-import { fileNotFound } from "../../model/wire.js";
+import {
+	errorWireAt,
+	fileNotFound,
+	NamedFailure,
+	withDetail,
+} from "../../model/wire.js";
+import { isUnder } from "../agent/mcpServers.js";
 import {
 	BROWSER_OPENER_LABELS,
 	isHtmlFile,
@@ -24,11 +39,42 @@ import {
 export interface FileInBrowserPorts {
 	/** Whether `path` on this Mac is a file, a folder, or nothing. */
 	readonly kindOf: (path: string) => Promise<"file" | "directory" | "none">;
-	/** The Workspace's browser on screen, `url` in front in it. */
-	readonly openInBuiltin: (url: string) => Promise<void>;
+	/**
+	 * The folder of the Workspace it is opened from, on this Mac; `undefined`
+	 * when there is none.
+	 */
+	readonly folder: string | undefined;
+	/** Whether the person trusts `folder` (`FolderTrust.trusted`). */
+	readonly trusted: (folder: string) => Promise<boolean>;
+	/** A path's real path; rejects when it is not there. */
+	readonly realpath?: (path: string) => Promise<string>;
+	/**
+	 * The Workspace's browser on screen, `url` in front in it, in the
+	 * profile of the folder at real path `root`.
+	 */
+	readonly openInBuiltin: (url: string, root: string) => Promise<void>;
 	/** `url` handed to the system (`shell.openExternal`). */
 	readonly openExternal: (url: string) => Promise<void>;
 }
+
+/** A file not opened in a browser, named, with why (`detail`). */
+function notOpened(detail: string): NamedFailure {
+	return new NamedFailure(withDetail(errorWireAt("file_not_opened"), detail));
+}
+
+/** Why a file outside the Workspace's folder is not opened in a browser. */
+export function outsideFolder(path: string, folder: string): string {
+	return `${path} は Workspace のフォルダ（${folder}）の外にあるため、ブラウザでは開きません。ブラウザで開けるのは、信頼したフォルダの中のファイルだけです。`;
+}
+
+/** Why a file in a folder not trusted is not opened in a browser. */
+export function folderNotTrusted(folder: string): string {
+	return `${folder} は信頼されていないため、その中のファイルはブラウザで開きません。設定 ▸ 信頼 でフォルダを信頼してから開いてください。`;
+}
+
+/** Why a file of no Workspace's folder is not opened in a browser. */
+export const NO_FOLDER =
+	"このファイルを開く Workspace のフォルダがないため、ブラウザでは開きません。";
 
 /** Why a file on another machine is not opened in a browser. */
 export const NOT_ON_THIS_MACHINE =
@@ -44,11 +90,11 @@ export async function openFileInBrowser(
 	onThisMachine: boolean,
 	ports: FileInBrowserPorts,
 ): Promise<void> {
-	if (!onThisMachine) throw new Error(NOT_ON_THIS_MACHINE);
+	if (!onThisMachine) throw notOpened(NOT_ON_THIS_MACHINE);
 	if (!isAbsolute(path))
 		throw new Error(`${path} is not an absolute path to open in a browser`);
 	if (!isHtmlFile(path))
-		throw new Error(
+		throw notOpened(
 			`${path} は HTML ファイルではありません。${BROWSER_OPENER_LABELS[where]}のは .html / .htm のファイルだけです。`,
 		);
 	const kind = await ports.kindOf(path);
@@ -59,8 +105,21 @@ export async function openFileInBrowser(
 				? `${path} はフォルダです。開けるファイルではありません。`
 				: "このマシンにそのファイルはありません。",
 		);
-	const url = pathToFileURL(path).href;
-	if (where === "builtin") await ports.openInBuiltin(url);
+	const resolve = ports.realpath ?? realpath;
+	if (ports.folder === undefined) throw notOpened(NO_FOLDER);
+	const real = await resolve(path);
+	// What is opened is the real file: a link named `.html` to anything else
+	// (a `.command`, an app) is not an HTML file.
+	if (!isHtmlFile(real))
+		throw notOpened(
+			`${path} は HTML ファイルではないもの（${real}）を指しています。${BROWSER_OPENER_LABELS[where]}のは .html / .htm のファイルだけです。`,
+		);
+	const root = await resolve(ports.folder);
+	if (!isUnder(real, root)) throw notOpened(outsideFolder(path, ports.folder));
+	if (!(await ports.trusted(ports.folder)))
+		throw notOpened(folderNotTrusted(ports.folder));
+	const url = pathToFileURL(real).href;
+	if (where === "builtin") await ports.openInBuiltin(url, root);
 	else await ports.openExternal(url);
 }
 

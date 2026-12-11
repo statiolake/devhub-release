@@ -1,0 +1,93 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+
+/*
+ * One document draws every region, and a region drawn later (the
+ * Conversations region over a GUI orchestrator's pane, the Workspace's
+ * terminal over the board's Terminal tab) paints over an earlier one. A
+ * popup still shows whole over those regions because it sits in the one
+ * stacking order (`tokens.css`) and no region isolates its content: what
+ * main once did by lifting the popup's view over the others.
+ */
+
+function rule(file: string, selector: string): string {
+  const css = readFileSync(file, "utf8");
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  const found = new RegExp(`(?:^|\\n)${escaped}\\s*\\{[^}]*\\}`, "u").exec(css);
+  if (found === null) throw new Error(`${selector} is not in ${file}`);
+  return found[0];
+}
+
+const POPUPS: readonly (readonly [string, string, string])[] = [
+  ["src/shell/agents/orchestrator.css", ".orchestrator-github-card", "popover"],
+  [
+    "src/shell/agents/orchestrator.css",
+    ".orchestrator-graph-popover",
+    "popover",
+  ],
+  [
+    "src/shell/agents/orchestrator.css",
+    ".orchestrator-request-composer",
+    "menu",
+  ],
+  ["src/shell/agents/smartButtons.css", ".smart-buttons-menu", "menu"],
+  [
+    "src/shell/conversation/conversation.css",
+    ".conversation-setting-menu",
+    "menu",
+  ],
+  [
+    "src/shell/conversation/conversation.css",
+    ".conversation-lightbox",
+    "sheet",
+  ],
+];
+
+describe("a popup over the regions drawn over its own", () => {
+  it.each(POPUPS)("%s %s is positioned at its tier", (file, selector, tier) => {
+    const body = rule(file, selector);
+    expect(body).toMatch(/position:\s*(absolute|fixed);/u);
+    expect(body).toContain(`z-index: var(--z-${tier});`);
+  });
+
+  it("is not trapped by its region: a region makes no stacking context", () => {
+    const body = rule("src/shell/window/document.css", ".region");
+    expect(body).not.toMatch(
+      /z-index|isolation|transform|contain|opacity|filter/u,
+    );
+  });
+});
+
+describe("what is over a browser's page", () => {
+  it("is never the shell region's ground: it lies under the pages, and its layout box takes no pointer", () => {
+    expect(rule("src/shell/styles/shell.css", ".surface")).toContain(
+      "z-index: var(--z-behind);",
+    );
+    expect(rule("src/shell/styles/shell.css", ".app-shell-content")).toContain(
+      "pointer-events: none;",
+    );
+    // What it draws for the person takes the pointer back.
+    for (const selector of [".surface", ".split-seam"])
+      expect(rule("src/shell/styles/shell.css", selector)).toContain(
+        "pointer-events: auto;",
+      );
+    const tokens = readFileSync("src/shell/styles/tokens.css", "utf8");
+    const tier = (name: string) =>
+      Number(new RegExp(`--z-${name}: (-?\\d+);`, "u").exec(tokens)?.[1]);
+    // A kept page under the ground, the ground under a shown page (z auto).
+    expect(tier("page-kept")).toBeLessThan(tier("behind"));
+    expect(tier("behind")).toBeLessThan(0);
+    expect(
+      rule(
+        "src/shell/window/document.css",
+        "#webviews > .browser-page[data-hidden]",
+      ),
+    ).toContain("z-index: var(--z-page-kept);");
+  });
+
+  it("is never the window's drag band on macOS: a shown region says no-drag", () => {
+    expect(
+      rule("src/shell/window/document.css", ".region:not([data-hidden])"),
+    ).toContain("-webkit-app-region: no-drag;");
+  });
+});

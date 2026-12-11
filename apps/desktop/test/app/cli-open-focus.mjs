@@ -101,23 +101,30 @@ async function cdp(url) {
   };
 }
 
-/** Every page target whose document answers `test` truthily. */
-async function pagesWhere(test) {
+/**
+ * Whether the window's one document answers `test` truthily: it draws the
+ * Agents, the terminals and the Editor, each in its region
+ * (`[data-region]`).
+ */
+async function inDocument(test) {
   const targets = await (
     await fetch(`http://127.0.0.1:${String(port)}/json/list`)
   ).json();
-  const found = [];
-  for (const target of targets.filter((t) => t.type === "page")) {
-    const session = await cdp(target.webSocketDebuggerUrl).catch(
-      () => undefined,
-    );
-    if (session === undefined) continue;
-    const yes = await session.evaluate(test).catch(() => false);
-    session.close();
-    if (yes) found.push(target.url);
-  }
-  return found;
+  const document = targets.find(
+    (t) => t.type === "page" && t.url.includes("index.html"),
+  );
+  if (document === undefined) return false;
+  const session = await cdp(document.webSocketDebuggerUrl).catch(
+    () => undefined,
+  );
+  if (session === undefined) return false;
+  const yes = await session.evaluate(test).catch(() => false);
+  session.close();
+  return Boolean(yes);
 }
+
+/** A composer is the conversations region's: the Editor's own input is a textarea too. */
+const COMPOSER = "[data-region='conversations'] textarea";
 
 async function until(what, check, timeout = 30_000) {
   const deadline = Date.now() + timeout;
@@ -186,12 +193,10 @@ try {
   const openAndType = async (name, folder, pane, args, file, marker) => {
     await check(name, async () => {
       app.cli(args, folder);
-      await until(`the Editor showing ${file}`, async () =>
-        (
-          await pagesWhere(
-            "[...document.querySelectorAll('.view-lines')].some((el) => el.getBoundingClientRect().width > 0)",
-          )
-        ).some((url) => url.includes("editor")),
+      await until(`the Editor showing ${file}`, () =>
+        inDocument(
+          "[...document.querySelectorAll(\".region[data-region='editor']:not([data-hidden]) .view-lines\")].some((el) => el.getBoundingClientRect().width > 0)",
+        ),
       );
       await sleep(1500);
       type("O");
@@ -218,16 +223,14 @@ try {
   };
 
   // An Agent in a Workspace, the Workspace's terminal in the right area beside
-  // it, and the keys in that terminal: the Editor's page, made for the
-  // open, is not there while the keys are moved to it, and the area's own
-  // page holds them meanwhile (statiolake/project-items#184).
+  // it, and the keys in that terminal: the Editor, made for the open, is
+  // not there while the keys are moved to it, and the area's terminal holds
+  // them meanwhile (statiolake/project-items#184).
   app.cli([paths.workspaceB], paths.workspaceB);
   const paneB = await paneIn(paths.workspaceB);
   app.cli(["--agent", "fake", "--"], paths.workspaceB);
-  await until("the Agent's composer", async () =>
-    (await pagesWhere("!!document.querySelector('textarea')")).some((url) =>
-      url.includes("conversations"),
-    ),
+  await until("the Agent's composer", () =>
+    inDocument(`!!document.querySelector(${JSON.stringify(COMPOSER)})`),
   );
   await sleep(1500);
   // The right area on its terminal (the title bar's button at its right
@@ -271,20 +274,14 @@ try {
   await sleep(1000);
   app.cli([paths.workspaceA], paths.workspaceA);
   const paneA = await paneIn(paths.workspaceA);
-  await until(
-    "the terminal drawn",
-    async () =>
-      (
-        await pagesWhere(
-          "!!document.querySelector('.control-grids .grid-canvas')",
-        )
-      ).length > 0,
+  await until("the terminal drawn", () =>
+    inDocument("!!document.querySelector('.control-grids .grid-canvas')"),
   );
   await sleep(1500);
   await check("the Workspace's terminal has the keys before the open", () =>
     inTerminal(paneA, "ZZPANEA"),
   );
-  // The first open there: the Editor page is made for it.
+  // The first open there: the Editor is made for it.
   await openAndType(
     "devhub FILE from the Workspace's terminal: the keys land in the new Editor",
     paths.workspaceA,
@@ -293,7 +290,7 @@ try {
     "src/core/core0.ts",
     "ZZFIRST",
   );
-  // The page exists now; `-g FILE:LINE` to another file.
+  // The Editor exists now; `-g FILE:LINE` to another file.
   await openAndType(
     "devhub -g FILE:LINE: the keys land in the Editor",
     paths.workspaceA,
@@ -336,25 +333,20 @@ try {
   );
 
   // A third Workspace with an Agent filling the screen, the right area put
-  // away, the keys in the Agent's composer, and no Editor page yet.
+  // away, the keys in the Agent's composer, and no Editor yet.
   const gamma = join(paths.home, "work", "gamma");
   mkdirSync(join(gamma, "src"), { recursive: true });
   writeFileSync(join(gamma, "src", "main.ts"), "export const one = 1;\n");
   app.cli([gamma], gamma);
   await paneIn(gamma);
   app.cli(["--agent", "fake", "--"], gamma);
-  // The conversation's page only: the Editor's own input is a textarea too.
-  const composerHas = async (marker) =>
-    (
-      await pagesWhere(
-        `[...document.querySelectorAll('textarea')].some((el) => el.value.includes(${JSON.stringify(marker)}))`,
-      )
-    ).some((url) => url.includes("conversations"));
+  const composerHas = (marker) =>
+    inDocument(
+      `[...document.querySelectorAll(${JSON.stringify(COMPOSER)})].some((el) => el.value.includes(${JSON.stringify(marker)}))`,
+    );
   await check("the Agent's composer has the keys before the open", async () => {
-    await until("the Agent's composer", async () =>
-      (await pagesWhere("!!document.querySelector('textarea')")).some((url) =>
-        url.includes("conversations"),
-      ),
+    await until("the Agent's composer", () =>
+      inDocument(`!!document.querySelector(${JSON.stringify(COMPOSER)})`),
     );
     await sleep(1500);
     click(x + width * 0.5, y + height - 60);

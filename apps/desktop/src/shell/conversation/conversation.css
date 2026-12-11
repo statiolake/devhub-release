@@ -804,6 +804,14 @@
   overflow-wrap: anywhere;
 }
 
+/* A block whose tree has not come back from its render worker yet: its
+   source, as written, so the text is there from the first frame
+   (`Markdown.tsx`, `render/renderService.ts`). */
+.conversation-markdown-source {
+  white-space: pre-wrap;
+  margin: 0 0 0.75em;
+}
+
 .conversation-markdown > :first-child {
   margin-top: 0;
 }

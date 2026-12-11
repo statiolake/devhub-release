@@ -1,7 +1,7 @@
 /**
  * Containers (`docs/browser.md`): which a new tab goes in, when a secret
- * one is made and unmade, and what an off kind refuses. Chromium's views are
- * stood in for; the real profiles are `test/browser`'s.
+ * one is made and unmade, and what an off kind refuses. The document's
+ * webviews are stood in for; the real profiles are `test/browser`'s.
  */
 
 import { EventEmitter } from "node:events";
@@ -13,8 +13,14 @@ class FakeContents extends EventEmitter {
 		super();
 	}
 	isDestroyed = () => this.destroyed;
+	getType = () => "webview";
+	// Its element's own empty page has loaded: the tab may be sent on.
+	isLoadingMainFrame = () => false;
+	getURL = () => "about:blank";
 	setWindowOpenHandler = () => undefined;
-	loadURL = () => Promise.resolve();
+	loadURL = (_url: string) => Promise.resolve();
+	stop = () => undefined;
+	navigationHistory = { clear: () => undefined };
 	close = () => {
 		this.destroyed = true;
 	};
@@ -22,18 +28,33 @@ class FakeContents extends EventEmitter {
 	ipc = new EventEmitter();
 }
 
-vi.mock("../electron.js", () => ({
-	electron: {
-		WebContentsView: class {
-			webContents: FakeContents;
-			constructor(options: { webPreferences: { session: unknown } }) {
-				this.webContents = new FakeContents(options.webPreferences.session);
-			}
-			setBounds = () => undefined;
-			setVisible = () => undefined;
-		},
-	},
-}));
+vi.mock("../electron.js", () => ({ electron: {} }));
+
+/**
+ * The window's document, stood in for: it makes the guest of every tab
+ * main asks for (`guests`) and says when it is there (`attachGuest`), in the
+ * session of the partition main decided, as `shell/side/webviewLayer.ts`
+ * does.
+ */
+const madeGuests = new WeakMap<object, Set<number>>();
+function attachEveryGuest(
+	impl: InstanceType<typeof WorkspaceBrowserImpl>,
+	sessions: Map<string, unknown>,
+): void {
+	queueMicrotask(() => {
+		// Each element's guest is made once, as the document makes it.
+		const made = madeGuests.get(impl) ?? new Set<number>();
+		madeGuests.set(impl, made);
+		for (const guest of impl.guests()) {
+			if (made.has(guest.tab)) continue;
+			made.add(guest.tab);
+			impl.attachGuest(
+				guest.tab,
+				new FakeContents(sessions.get(guest.partition)) as never,
+			);
+		}
+	});
+}
 
 import {
 	AgentBrowser,
@@ -46,31 +67,43 @@ function browser() {
 	const cleared: unknown[] = [];
 	const full = { name: "full" };
 	const made: number[] = [];
-	const impl = new WorkspaceBrowserImpl({
-		workspaceId: "w1",
-		session: full as unknown as Electron.Session,
-		incognitoSession: (container) => {
-			made.push(container);
-			return {
-				name: `secret-${String(container)}`,
-				clearStorageData: () => {
-					cleared.push(container);
-					return Promise.resolve();
-				},
-				clearCache: () => Promise.resolve(),
-			} as unknown as Electron.Session;
-		},
-		audit: {} as never,
-		agentsOn: false,
-		parkIn: () => undefined,
-		relayout: () => undefined,
-		changed: () => undefined,
-		external: () => undefined,
-		keys: () => undefined,
-		personInput: () => undefined,
-		zoomFor: () => 1,
-		zoomStep: () => undefined,
-	});
+	const sessions = new Map<string, unknown>([["persist:w1", full]]);
+	const impl: InstanceType<typeof WorkspaceBrowserImpl> =
+		new WorkspaceBrowserImpl({
+			workspaceId: "w1",
+			profile: {
+				session: full as unknown as Electron.Session,
+				partition: "persist:w1",
+			},
+			localProfile: () => {
+				throw new Error("no local folder here");
+			},
+			incognitoProfile: (container) => {
+				made.push(container);
+				const session = {
+					name: `secret-${String(container)}`,
+					clearStorageData: () => {
+						cleared.push(container);
+						return Promise.resolve();
+					},
+					clearCache: () => Promise.resolve(),
+				};
+				const partition = `w1-secret-${String(container)}`;
+				sessions.set(partition, session);
+				return { session: session as unknown as Electron.Session, partition };
+			},
+			audit: {} as never,
+			agentsOn: false,
+			changed: () => attachEveryGuest(impl, sessions),
+			onScreen: () => false,
+			overlay: () => undefined,
+			popupParent: () => undefined,
+			external: () => undefined,
+			keys: () => undefined,
+			personInput: () => undefined,
+			zoomFor: () => 1,
+			zoomStep: () => undefined,
+		});
 	return { impl, state, cleared, made };
 }
 
@@ -187,5 +220,209 @@ describe("a right click on a link", () => {
 			"not a url",
 		])
 			expect(linkMenuTemplate(url, () => undefined)).toEqual([]);
+	});
+});
+
+describe("a tab's first page", () => {
+	it("is loaded once its element's own empty page has, never before that commits or while it loads", async () => {
+		const full = { name: "full" };
+		const loads: string[] = [];
+		let guest: FakeContents | undefined;
+		const impl: InstanceType<typeof WorkspaceBrowserImpl> =
+			new WorkspaceBrowserImpl({
+				workspaceId: "w1",
+				profile: {
+					session: full as unknown as Electron.Session,
+					partition: "persist:w1",
+				},
+				localProfile: () => {
+					throw new Error("no local folder here");
+				},
+				incognitoProfile: () => {
+					throw new Error("no secret container here");
+				},
+				audit: {} as never,
+				agentsOn: false,
+				changed: () => {
+					queueMicrotask(() => {
+						const waiting = impl
+							.guests()
+							.find((one) => !impl.tabs().some((tab) => tab.id === one.tab));
+						if (waiting === undefined || guest !== undefined) return;
+						guest = new FakeContents(full);
+						// Attached before its element sends it to `about:blank`
+						// (measured: a load sent now is aborted by that one).
+						guest.getURL = () => "";
+						guest.isLoadingMainFrame = () => false;
+						guest.loadURL = (url: string) => {
+							loads.push(url);
+							return Promise.resolve();
+						};
+						impl.attachGuest(waiting.tab, guest as never);
+					});
+				},
+				onScreen: () => false,
+				overlay: () => undefined,
+				popupParent: () => undefined,
+				external: () => undefined,
+				keys: () => undefined,
+				personInput: () => undefined,
+				zoomFor: () => 1,
+				zoomStep: () => undefined,
+			});
+		let opened = false;
+		const tab = impl.openTab("https://example.com/").then((one) => {
+			opened = true;
+			return one;
+		});
+		await new Promise((done) => setTimeout(done, 10));
+		expect(guest).toBeDefined();
+		// Not a tab yet: in no list, so nothing can touch it.
+		expect(impl.tabs()).toHaveLength(0);
+		expect([opened, loads]).toEqual([false, []]);
+		// Committed, still loading (measured: sent on now, it crashes).
+		guest!.getURL = () => "about:blank";
+		guest!.isLoadingMainFrame = () => true;
+		guest!.emit("did-stop-loading");
+		await new Promise((done) => setTimeout(done, 10));
+		expect([opened, loads]).toEqual([false, []]);
+		expect(impl.tabs()).toHaveLength(0);
+		guest!.isLoadingMainFrame = () => false;
+		guest!.emit("did-stop-loading");
+		await tab;
+		expect(impl.tabs()).toHaveLength(1);
+		expect(loads).toEqual(["https://example.com/"]);
+	});
+
+	/** A browser whose document makes each guest as asked, still on its first empty page. */
+	function settling() {
+		const full = { name: "full" };
+		const made: (FakeContents & { tab: number })[] = [];
+		const impl: InstanceType<typeof WorkspaceBrowserImpl> =
+			new WorkspaceBrowserImpl({
+				workspaceId: "w1",
+				profile: {
+					session: full as unknown as Electron.Session,
+					partition: "persist:w1",
+				},
+				localProfile: () => {
+					throw new Error("no local folder here");
+				},
+				incognitoProfile: () => {
+					throw new Error("no secret container here");
+				},
+				audit: {} as never,
+				agentsOn: false,
+				changed: () => {
+					queueMicrotask(document);
+				},
+				onScreen: () => false,
+				overlay: () => undefined,
+				popupParent: () => undefined,
+				external: () => undefined,
+				keys: () => undefined,
+				personInput: () => undefined,
+				zoomFor: () => 1,
+				zoomStep: () => undefined,
+			});
+		/** The document: a guest for every tab still to be made that has none. */
+		function document() {
+			for (const one of impl.guests()) {
+				if (made.some((guest) => guest.tab === one.tab && !guest.destroyed))
+					continue;
+				if (impl.tabs().some((tab) => tab.id === one.tab)) continue;
+				const guest = Object.assign(new FakeContents(full), { tab: one.tab });
+				guest.getURL = () => "about:blank";
+				guest.isLoadingMainFrame = () => true;
+				made.push(guest);
+				impl.attachGuest(one.tab, guest as never);
+			}
+		}
+		return { impl, made, document };
+	}
+
+	it("is given up by name when its guest's renderer goes before it settles: never a tab", async () => {
+		const { impl, made } = settling();
+		const tab = impl.openTab("https://example.com/");
+		await new Promise((done) => setTimeout(done, 10));
+		expect(made).toHaveLength(1);
+		made[0]!.emit("render-process-gone", {}, { reason: "crashed" });
+		await expect(tab).rejects.toThrow(
+			/page went \(crashed\) before its first page was there/u,
+		);
+		expect([impl.tabs(), impl.guests()]).toEqual([[], []]);
+	});
+
+	it("is waited for again when its guest goes as it settles (the document went), and made then", async () => {
+		const { impl, made, document } = settling();
+		const tab = impl.openTab("https://example.com/");
+		await new Promise((done) => setTimeout(done, 10));
+		made[0]!.destroyed = true;
+		made[0]!.emit("destroyed");
+		// Still to be made: the next document makes its guest again.
+		expect(impl.guests()).toHaveLength(1);
+		document();
+		expect(made).toHaveLength(2);
+		made[1]!.isLoadingMainFrame = () => false;
+		made[1]!.emit("did-stop-loading");
+		await expect(tab).resolves.toMatchObject({ id: 1 });
+		expect(impl.tabs()).toHaveLength(1);
+	});
+
+	it("is handed to no one while its first page loads: a tab once that page has committed", async () => {
+		const { impl, made } = settling();
+		const heard: number[] = [];
+		impl.onTabAdded((one) => heard.push(one.id));
+		const tab = impl.openTab("https://example.com/");
+		await new Promise((done) => setTimeout(done, 10));
+		let finish = () => undefined as void;
+		const loads: string[] = [];
+		made[0]!.loadURL = (url: string) => {
+			loads.push(url);
+			return new Promise<void>((done) => {
+				finish = done;
+			});
+		};
+		made[0]!.isLoadingMainFrame = () => false;
+		made[0]!.emit("did-stop-loading");
+		expect(loads).toEqual(["https://example.com/"]);
+		// Its first load is under way: in no list, told to no one (measured:
+		// a debugger attached now crashes the guest).
+		made[0]!.emit("did-stop-loading");
+		expect([impl.tabs(), heard]).toEqual([[], []]);
+		made[0]!.emit("did-navigate");
+		expect(impl.tabs()).toHaveLength(1);
+		expect(heard).toEqual([1]);
+		let opened = false;
+		void tab.then(() => {
+			opened = true;
+		});
+		await new Promise((done) => setTimeout(done, 10));
+		// Opening still waits for the page to load, as it always has.
+		expect(opened).toBe(false);
+		finish();
+		await expect(tab).resolves.toMatchObject({ id: 1 });
+	});
+
+	it("is a tab with its first page's failure as its problem when that page fails before it commits", async () => {
+		const { impl, made } = settling();
+		const tab = impl.openTab("https://nowhere.invalid/");
+		await new Promise((done) => setTimeout(done, 10));
+		made[0]!.loadURL = () =>
+			Promise.reject(
+				Object.assign(new Error("ERR_NAME_NOT_RESOLVED (-105)"), {
+					errno: -105,
+					code: "ERR_NAME_NOT_RESOLVED",
+				}),
+			);
+		made[0]!.isLoadingMainFrame = () => false;
+		made[0]!.emit("did-stop-loading");
+		const one = await tab;
+		expect(one.problem).toEqual({
+			kind: "failed",
+			url: "https://nowhere.invalid/",
+			code: -105,
+			error: "ERR_NAME_NOT_RESOLVED",
+		});
 	});
 });

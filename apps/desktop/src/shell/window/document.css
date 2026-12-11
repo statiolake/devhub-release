@@ -1,0 +1,148 @@
+/*
+ * The window's one document (`ShellDocument.tsx`, `docs/window-and-pages.md`).
+ *
+ * Paint order, back to front: the shell region's ground (in the flow), the
+ * browsers' pages (`#webviews`, positioned), then every other region
+ * (positioned, after the layer in the document). No region makes a stacking
+ * context — no z-index, isolation, transform, contain, opacity or filter
+ * here — so a popover, a menu or a divider in one region sits in the
+ * document's one stacking order (`tokens.css`, `--z-*`) and is drawn over
+ * every region after it. `window/stacking.test.ts` holds this file to that.
+ *
+ * What may be over a shown page, and take its pointer: only a control the
+ * person can see and means to use (the right area's chrome, a divider's
+ * grab, a menu, a sheet, a toast). Nothing else is over a page, or it takes
+ * no pointer there:
+ * - the shell region's ground is under the pages (`--z-behind`, the
+ *   `.surface` in `shell.css`), though it is positioned and comes later,
+ *   and its layout box (`.app-shell-content`) takes no pointer;
+ * - on macOS, a region shown is never the window's drag band (`no-drag`);
+ * - a right area takes none where its page shows (`.region[data-region=side]`);
+ * - a region kept but not shown is `inert`;
+ * - what is drawn over a page for the person to see (the Agent's cursor,
+ *   the comment pins) takes none (`side.css`, `.browser-overlay`);
+ * - a divider's drag shield (`window/dragShield.ts`) lasts the drag only.
+ * `test/app/browser-clicks.mjs` presses the window and checks the page got it.
+ */
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+.region-shell {
+  height: 100%;
+}
+
+.region {
+  position: absolute;
+  overflow: hidden;
+}
+
+/* What a zoomed region draws (the Agent panes' zoom): the region's own box,
+   in the zoom's pixels. */
+.region-zoomed {
+  position: absolute;
+  inset: 0;
+  zoom: var(--pane-zoom);
+}
+
+/* Kept at its rectangle with everything in it, and skipped: nothing drawn,
+   nothing laid out, no input, no focus. */
+.region[data-hidden] {
+  content-visibility: hidden;
+}
+
+/* The Sidebar's resize handle straddles its trailing edge, over the content
+   beside it (`shell.css`, `.sidebar-resize-handle`), as every divider's grab
+   reaches over both neighbours. */
+.region[data-region="sidebar"] {
+  overflow: visible;
+}
+
+/* A region shown is never the window's drag band (macOS): the band
+   (`.window-drag-strip`, `shell.css`) spans the window's top under every
+   region, and Electron takes its rectangle for the window whatever is drawn
+   over it, unless what is over it says `no-drag`. Over a region, a press
+   is the region's. */
+.region:not([data-hidden]) {
+  -webkit-app-region: no-drag;
+}
+
+/* The floating Sidebar, over the content beside it. The one region that
+   makes a stacking context, and only while it floats: what it opens is
+   then drawn over the content with it, and under a sheet, a toast and a
+   tooltip, which are tiers above `--z-sidebar`. */
+.region[data-lifted] {
+  z-index: var(--z-sidebar);
+}
+
+/* A right area lies over its browser's page: the pointer goes through it
+   where nothing of the area is drawn (its page slot), and reaches the page
+   (`side.css` gives the chrome and the empty states back their input). */
+.region[data-region="side"] {
+  pointer-events: none;
+}
+
+.editor-region {
+  width: 100%;
+  height: 100%;
+}
+
+/* The browsers' pages: each placed over its right area's page slot
+   (`side/webviewLayer.ts`). A page not seen is laid out where it was, under
+   the shell region's ground, taking no input: still drawn, so it goes on
+   painting — its timers, `requestAnimationFrame`, a screenshot — while an
+   Agent drives it. Never `display: none`, nor transparent: a page not drawn
+   stops its frames (measured: `requestAnimationFrame` at a few a second). */
+#webviews {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+#webviews > .browser-page {
+  position: absolute;
+  display: flex;
+  pointer-events: auto;
+  /* A browser's canvas: a page that paints no background of its own is on
+     white, as in any browser, never on DevHub's ground (a guest draws
+     transparent where its page draws nothing). */
+  background: #fff;
+}
+
+#webviews > .browser-page[data-hidden] {
+  z-index: var(--z-page-kept);
+  pointer-events: none;
+}
+
+/* A divider being dragged holds the pointer; a page it passes over takes
+   none of it. From the moment the pointer is on the divider, not from the
+   press: made untouchable at the press, a page still heard the drag's first
+   move over it (every run of the browser suite's divider test); from the
+   hover, never. */
+body:is(.is-resizing-split, .is-resizing-rows, .is-resizing-sidebar)
+  #webviews
+  > .browser-page,
+body:has(.split-divider:hover, .sidebar-resize-handle:hover)
+  #webviews
+  > .browser-page {
+  pointer-events: none;
+}
+
+/* The diagrams frame (`conversation/mermaid.ts`): laid out, so Mermaid can
+   measure its text, and never seen or reached. */
+.diagrams-frame {
+  position: fixed;
+  left: -10000px;
+  top: 0;
+  width: 1200px;
+  height: 800px;
+  border: 0;
+  visibility: hidden;
+  pointer-events: none;
+}

@@ -13,7 +13,6 @@ import { ConversationActionsProvider } from "./ConversationContext";
 import { Markdown } from "./Markdown";
 import { fakeActions } from "./surfaceTestKit";
 import { closeTopLightbox, reportLightboxes } from "./lightboxLayer";
-import { watchPopups } from "../popups";
 import { ImageStrip } from "./EntryParts";
 import { readFileSync } from "node:fs";
 
@@ -51,21 +50,25 @@ describe("a drawing opened large", () => {
     expect(enlarge).toHaveFocus();
   });
 
-  it("is a popup while it is open, so its view goes over any view laid over it", () => {
-    const told: boolean[] = [];
-    const stop = watchPopups((open) => told.push(open));
+  it("is drawn over every region of the window while it is open", () => {
     draw(SVG);
     const enlarge = screen.getByRole("button", { name: "拡大" });
     enlarge.focus();
     fireEvent.click(enlarge);
-    expect(told).toEqual([true]);
+    // Its backdrop is fixed to the window at the sheet tier, and no region
+    // isolates its content (`stacking.test.ts`): so it paints over the
+    // regions drawn over this one, a webview's included.
+    const backdrop = document.querySelector(".conversation-lightbox")!;
+    expect(backdrop).toContainElement(screen.getByRole("dialog"));
+    const rule = /\.conversation-lightbox\s*\{[^}]*\}/u.exec(
+      readFileSync("src/shell/conversation/conversation.css", "utf8"),
+    )![0];
+    expect(rule).toMatch(/position:\s*fixed;/u);
+    expect(rule).toMatch(/z-index:\s*var\(--z-sheet\);/u);
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
-    expect(told).toEqual([true, false]);
+    expect(screen.queryByRole("dialog")).toBeNull();
     // Esc closed it, and the keyboard is back where it was.
     expect(enlarge).toHaveFocus();
-    stop();
-    fireEvent.click(enlarge);
-    expect(told).toEqual([true, false]);
   });
 
   it("opens from the header's button, and closes outside or on Close", () => {

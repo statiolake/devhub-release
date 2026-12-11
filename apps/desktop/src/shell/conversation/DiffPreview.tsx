@@ -13,7 +13,6 @@
 
 import {
   memo,
-  useEffect,
   useMemo,
   useState,
   type CSSProperties,
@@ -22,14 +21,8 @@ import {
 import { useConversationActions } from "./ConversationContext";
 import { CopyButton } from "./CopyButton";
 import { extensionOf } from "./previewKinds";
-import {
-  colouringOf,
-  grammarFor,
-  highlight,
-  type Colouring,
-  type GrammarId,
-  type Token,
-} from "./highlight";
+import { grammarFor, type Token } from "./highlight";
+import { useColouring } from "./render/useRendered";
 import {
   parsePatch,
   patchSides,
@@ -44,27 +37,6 @@ import { ColumnIcon, RowsIcon } from "./icons";
 export const DIFF_MENU = [
   { id: "copy-source", label: "パッチをコピー" },
 ] as const;
-
-/** The colouring of `code`, once it has arrived; `undefined` until then. */
-function useColouring(
-  code: string,
-  grammar: GrammarId | undefined,
-): Colouring | undefined {
-  const [, setArrived] = useState<Colouring | undefined>(undefined);
-  const colouring =
-    grammar === undefined ? undefined : colouringOf(code, grammar);
-  useEffect(() => {
-    if (grammar === undefined || colouring !== undefined) return;
-    let current = true;
-    void highlight(code, grammar).then((made) => {
-      if (current) setArrived(made);
-    });
-    return () => {
-      current = false;
-    };
-  }, [code, grammar, colouring]);
-  return colouring;
-}
 
 function Tokens({
   text,

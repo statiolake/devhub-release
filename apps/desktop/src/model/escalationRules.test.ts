@@ -4,7 +4,7 @@ import {
   escalationState,
   isOpen,
   isPending,
-  PROCEED_OPTIONS,
+  APPROVAL_OPTIONS,
   kindOptions,
   KIND_CARDS,
   type Escalation,
@@ -14,6 +14,8 @@ import {
 } from "./escalations.js";
 import {
   answerInFile,
+  ADDITION_HEADING,
+  amendedWords,
   editDraft,
   premiseProblems,
   promoteDraft,
@@ -54,12 +56,15 @@ function ask(
   taskId: number,
   patch: Partial<NewEscalation> = {},
 ): NewEscalation {
+  // A step's approval unless told otherwise: the kind with a premise.
+  const kind = patch.kind ?? "approval";
   return {
     taskId,
     title: `q on ${String(taskId)}`,
     markdown: "## 実行結果\n```\nok\n```\nレビューを公開してよいか",
     origin: "member",
-    kind: "proceed",
+    kind,
+    ...(kind === "approval" ? { step: "publish" } : {}),
     screeningBy: "w",
     ...patch,
   };
@@ -74,7 +79,7 @@ function leaderAsk(
     taskId,
     title: `本番のキー on ${String(taskId)}`,
     markdown: "本番のキーがない",
-    kind: "blocked_by_mechanism",
+    kind: "question",
     origin: "leader",
     ...patch,
   };
@@ -116,12 +121,12 @@ describe("raising one", () => {
   it("shows it once promoted: a member's held for the leader's screening, the leader's on the board, its hour from then", () => {
     const member = raise(fileWith(1), ask(1), 10).escalation;
     expect(escalationState(member)).toBe("screening");
-    expect(member).toMatchObject({ kind: "proceed", origin: "member" });
+    expect(member).toMatchObject({ kind: "approval", origin: "member" });
     const drafted = raiseEscalation(fileWith(1), leaderAsk(1), 10);
     const own = promoteDraft(drafted.file, 1, 70).escalation;
     expect(escalationState(own)).toBe("open");
     expect(own).toMatchObject({
-      kind: "blocked_by_mechanism",
+      kind: "question",
       origin: "leader",
     });
     expect(own.createdAt).toBe(70);
@@ -129,21 +134,29 @@ describe("raising one", () => {
     expect(() => promoteDraft(drafted.file, 2, 70)).toThrow(/not a draft/u);
   });
 
-  it("releases it as written, with its kind's buttons; only a proceed takes a premise", () => {
-    const raised = raise(fileWith(1), ask(1));
+  it("releases it as written, with its kind's buttons; only an approval takes a premise", () => {
+    const approval = ask(1, { kind: "approval", step: "publish" });
+    const raised = raise(fileWith(1), approval);
     const shown = release(raised.file, 1, { [PULL]: SHA_A });
     const one = shown.escalations[0]!;
     expect(escalationState(one)).toBe("open");
-    expect(one.kind).toBe("proceed");
-    expect(one.question.markdown).toBe(ask(1).markdown);
-    expect(one.question.options).toEqual(PROCEED_OPTIONS);
+    expect(one.kind).toBe("approval");
+    expect(one.question.markdown).toBe(approval.markdown);
+    expect(one.question.options).toEqual(APPROVAL_OPTIONS);
     expect(one.premise).toMatchObject({ branches: { [PULL]: SHA_A } });
     const blocked = release(
-      raise(fileWith(1), ask(1, { kind: "blocked_by_mechanism" })).file,
+      raise(fileWith(1), ask(1, { kind: "question" })).file,
       1,
     ).escalations[0]!;
-    expect(blocked.question.options).toEqual(["済ませた", "できない"]);
+    // A plain question's buttons are the ones it was raised with: none here.
+    expect(blocked.question.options ?? []).toEqual([]);
     expect(blocked).not.toHaveProperty("premise");
+    const chosen = release(
+      raise(fileWith(1), ask(1, { kind: "question", options: ["A案", "B案"] }))
+        .file,
+      1,
+    ).escalations[0]!;
+    expect(chosen.question.options).toEqual(["A案", "B案"]);
   });
 });
 
@@ -156,7 +169,7 @@ describe("one draft per task", () => {
       { by: "w" },
     );
     expect(() => raiseEscalation(first.file, ask(1), 11, { by: "w" })).toThrow(
-      /%1 already has a draft escalation, !1 \(proceed「最初の問い」\).*escalation edit 1/u,
+      /%1 already has a draft escalation, !1 \(approval「最初の問い」\).*escalation edit 1/u,
     );
     // Another task: fine.
     expect(raiseEscalation(first.file, ask(2), 11).escalation.id).toBe(2);
@@ -203,7 +216,7 @@ describe("DevHub's raise beside the task's escalations (no tracking task for a t
     expect(free.raised.escalation).toMatchObject({
       id: 1,
       taskId: 1,
-      kind: "observed",
+      kind: "question",
       origin: "devhub",
       condition: { subject: "task 1", kind: "permission", marks: "agent=a1" },
     });
@@ -257,7 +270,7 @@ describe("raising one again (escalation reraise)", () => {
     const again = reraiseRequest(other.file, 1, { markdown: "変わったこと" });
     expect(again).toMatchObject({
       taskId: 1,
-      kind: "proceed",
+      kind: "approval",
       step: "publish",
       title: "q on 1",
       markdown: "変わったこと",
@@ -268,6 +281,75 @@ describe("raising one again (escalation reraise)", () => {
     expect(() => reraiseRequest(answered, 2, {})).toThrow(
       /answered: a follow-up is a new escalation/u,
     );
+  });
+});
+
+describe("raised again, it is the same question, complete on its own (#204)", () => {
+  const REC = {
+    text: "公開する",
+    option: "公開する",
+    reversible: true,
+    undo: "非公開に戻す",
+  };
+  const withdrawnOne = () => {
+    const first = raise(
+      fileWith(1),
+      ask(1, {
+        kind: "question",
+        step: undefined,
+        options: ["公開する", "待つ"],
+        recommendation: REC,
+        links: [PULL],
+        agentId: "w",
+      }),
+    );
+    return withdrawInFile(first.file, 1, "取り下げ", 20).file;
+  };
+  const BODY = "## 実行結果\n```\nok\n```\nレビューを公開してよいか";
+
+  it("with nothing given, carries every field it was raised with: title, the whole body, buttons, recommendation, links, contact", () => {
+    expect(reraiseRequest(withdrawnOne(), 1, {})).toMatchObject({
+      taskId: 1,
+      kind: "question",
+      title: "q on 1",
+      markdown: BODY,
+      options: ["公開する", "待つ"],
+      recommendation: REC,
+      links: [PULL],
+      agentId: "w",
+    });
+  });
+
+  it("--add appends to the whole body under its heading; --title and --body replace only their own field", () => {
+    const file = withdrawnOne();
+    expect(reraiseRequest(file, 1, { addition: "CI は通った" })).toMatchObject({
+      title: "q on 1",
+      markdown: `${BODY}\n\n${ADDITION_HEADING}\n\nCI は通った`,
+      options: ["公開する", "待つ"],
+      recommendation: REC,
+    });
+    expect(reraiseRequest(file, 1, { title: "新しい題" })).toMatchObject({
+      title: "新しい題",
+      markdown: BODY,
+      recommendation: REC,
+    });
+    expect(
+      reraiseRequest(file, 1, { markdown: "全文を書き直した" }),
+    ).toMatchObject({ title: "q on 1", markdown: "全文を書き直した" });
+  });
+
+  it("an edit of a draft amends by the same rule (amendedWords)", () => {
+    const first = raiseEscalation(
+      fileWith(1),
+      ask(1, { kind: "question", step: undefined }),
+      10,
+      { by: "w" },
+    );
+    const edited = editDraft(first.file, 1, "w", { addition: "追加の根拠" });
+    expect(edited.escalation.question.markdown).toBe(
+      amendedWords(first.escalation, { addition: "追加の根拠" }).markdown,
+    );
+    expect(edited.escalation.question.markdown).toContain(BODY);
   });
 });
 
@@ -379,7 +461,7 @@ describe("what was stored before the kinds, migrated once (version 5 to 6)", () 
       ).toThrow(/origin|kind/u);
   });
 
-  it("reads an approval as a proceed, its 承認 (and older 完了) as すすめてよい", () => {
+  it("reads an approval as a proceed (a stepless one: a question now, its buttons kept), its 承認 (and older 完了) as すすめてよい", () => {
     const one = escalationFrom(
       {
         ...base,
@@ -389,7 +471,7 @@ describe("what was stored before the kinds, migrated once (version 5 to 6)", () 
       },
       "e",
     )!;
-    expect(one.kind).toBe("proceed");
+    expect(one.kind).toBe("question");
     expect(one.question.options).toEqual(["すすめてよい", "直してほしい"]);
     expect(escalationState(one)).toBe("open");
     const older = escalationFrom(
@@ -400,14 +482,14 @@ describe("what was stored before the kinds, migrated once (version 5 to 6)", () 
       },
       "e",
     )!;
-    expect(older.kind).toBe("proceed");
+    expect(older.kind).toBe("question");
     expect(older.question.options![0]).toBe("すすめてよい");
   });
 
-  it("reads a secret as blocked_by_mechanism, a DevHub request as a bug report of the leader's (version 9)", () => {
+  it("reads a secret as blocked_by_mechanism (a question now), a DevHub request as a bug report of the leader's (version 9)", () => {
     expect(
       escalationFrom({ ...base, origin: "member", class: "secret" }, "e")!.kind,
-    ).toBe("blocked_by_mechanism");
+    ).toBe("question");
     for (const stored of [
       { ...base, origin: "leader", class: "devhub_request" },
       { ...base, title: "DevHub への要望: x" },
@@ -515,19 +597,20 @@ describe("what was stored before the kinds, migrated once (version 5 to 6)", () 
       ),
       0,
     ).file;
+    // A stepless proceed then, read as what it is now: a question.
     expect(read.escalations.map((one) => [one.id, one.kind])).toEqual([
-      [2, "proceed"],
+      [2, "question"],
     ]);
   });
 });
 
 describe("the two slots: what a raise does beside what the task holds", () => {
   const ROLES: readonly [EscalationKind, EscalationOrigin][] = [
-    ["proceed", "member"],
-    ["blocked_by_mechanism", "member"],
+    ["approval", "member"],
+    ["question", "member"],
     ["done", "member"],
-    ["proceed", "leader"],
-    ["blocked_by_mechanism", "leader"],
+    ["approval", "leader"],
+    ["question", "leader"],
     ["done", "leader"],
   ];
   const request = (
@@ -539,6 +622,7 @@ describe("the two slots: what a raise does beside what the task holds", () => {
     title: `x${String(n)}`,
     markdown: "body",
     kind,
+    ...(kind === "approval" ? { step: "publish" } : {}),
     origin,
     ...(origin === "member" && kind !== "done" ? { screeningBy: "m" } : {}),
   });
@@ -626,10 +710,9 @@ describe("the two slots: what a raise does beside what the task holds", () => {
       ].join(" "),
     );
     expect(seen).toEqual([
-      "proceed すすめてよい approve すすめてよい・直してほしい",
-      "blocked_by_mechanism - - 済ませた・できない",
+      "question - - -",
+      "approval すすめてよい approve すすめてよい・直してほしい",
       "done 完了 close 完了・直してほしい",
-      "observed - - -",
       "usage_limit 上限回復まで待つ・閉じて開き直す wait_reset・reopen 上限回復まで待つ・閉じて開き直す",
       "suppress_event 通知を止めてよい suppress 通知を止めてよい・通知を続ける",
       "browser_handover できない decline_browser できない",

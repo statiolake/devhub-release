@@ -1,7 +1,8 @@
 /**
- * The Editor page, built by Vite from the app's own `vite.config.ts` (its
- * base, plugins and worker emission), with only the `editor` entry and into
- * the test's own directory, for `editor-under-electron.mjs`.
+ * The Editor's test page (`page.html`: the Editor mounted alone, as an
+ * Editor region mounts it), built by Vite from the app's own
+ * `vite.config.ts` (its base, plugins and worker emission) into the test's
+ * own directory, for `editor-under-electron.mjs`.
  */
 
 import { fileURLToPath } from "node:url";
@@ -19,7 +20,7 @@ await build({
       // The config file's `input` names every page; this test builds one.
       config(config) {
         config.build.rollupOptions.input = {
-          editor: fileURLToPath(new URL("../../editor.html", import.meta.url)),
+          editor: fileURLToPath(new URL("./page.html", import.meta.url)),
         };
         config.build.outDir = fileURLToPath(
           new URL("../../out/test-editor/page", import.meta.url),

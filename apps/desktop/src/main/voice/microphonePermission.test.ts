@@ -1,8 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
-	AGENTS_PAGE_URL,
-	CONVERSATIONS_PAGE_URL,
+	DOCUMENT_URL,
 	allowsAgentsMicrophoneCheck,
 	allowsAgentsMicrophoneRequest,
 	letAgentsPageDictate,
@@ -11,23 +10,16 @@ import {
 const SHELL = "devhub-app://shell";
 
 describe("allowsAgentsMicrophoneRequest", () => {
-	it("allows audio for the Agents page", () => {
+	it("allows audio for the window's document, which draws every composer", () => {
 		expect(
 			allowsAgentsMicrophoneRequest("media", {
-				requestingUrl: AGENTS_PAGE_URL,
+				requestingUrl: DOCUMENT_URL,
 				mediaTypes: ["audio"],
 			}),
 		).toBe(true);
 		expect(
 			allowsAgentsMicrophoneRequest("media", {
-				requestingUrl: `${AGENTS_PAGE_URL}?x=1#y`,
-				mediaTypes: ["audio"],
-			}),
-		).toBe(true);
-		// A GUI Agent's composer, on a page of its own.
-		expect(
-			allowsAgentsMicrophoneRequest("media", {
-				requestingUrl: CONVERSATIONS_PAGE_URL,
+				requestingUrl: `${DOCUMENT_URL}?x=1#y`,
 				mediaTypes: ["audio"],
 			}),
 		).toBe(true);
@@ -35,12 +27,12 @@ describe("allowsAgentsMicrophoneRequest", () => {
 
 	it("refuses video, unnamed media, other permissions and other pages", () => {
 		const cases: [string, string, string[]][] = [
-			["media", AGENTS_PAGE_URL, ["audio", "video"]],
-			["media", AGENTS_PAGE_URL, ["video"]],
-			["media", AGENTS_PAGE_URL, []],
-			["geolocation", AGENTS_PAGE_URL, ["audio"]],
-			["media", `${SHELL}/sidebar.html`, ["audio"]],
-			["media", "vscode-file://vscode-app/x/workbench.html", ["audio"]],
+			["media", DOCUMENT_URL, ["audio", "video"]],
+			["media", DOCUMENT_URL, ["video"]],
+			["media", DOCUMENT_URL, []],
+			["geolocation", DOCUMENT_URL, ["audio"]],
+			["media", `${SHELL}/settings.html`, ["audio"]],
+			["media", "https://example.com/", ["audio"]],
 			["media", "https://evil.example/agents.html", ["audio"]],
 		];
 		for (const [permission, url, mediaTypes] of cases)
@@ -54,9 +46,9 @@ describe("allowsAgentsMicrophoneRequest", () => {
 });
 
 describe("allowsAgentsMicrophoneCheck", () => {
-	it("allows an audio check from the Agents page", () => {
+	it("allows an audio check from the window's document", () => {
 		expect(
-			allowsAgentsMicrophoneCheck("media", AGENTS_PAGE_URL, SHELL, {
+			allowsAgentsMicrophoneCheck("media", DOCUMENT_URL, SHELL, {
 				mediaType: "audio",
 			}),
 		).toBe(true);
@@ -64,22 +56,22 @@ describe("allowsAgentsMicrophoneCheck", () => {
 
 	it("refuses anything else", () => {
 		expect(
-			allowsAgentsMicrophoneCheck("media", AGENTS_PAGE_URL, SHELL, {
+			allowsAgentsMicrophoneCheck("media", DOCUMENT_URL, SHELL, {
 				mediaType: "video",
 			}),
 		).toBe(false);
 		expect(
-			allowsAgentsMicrophoneCheck("media", `${SHELL}/toasts.html`, SHELL, {
+			allowsAgentsMicrophoneCheck("media", `${SHELL}/settings.html`, SHELL, {
 				mediaType: "audio",
 			}),
 		).toBe(false);
 		expect(
-			allowsAgentsMicrophoneCheck("media", AGENTS_PAGE_URL, "https://x", {
+			allowsAgentsMicrophoneCheck("media", DOCUMENT_URL, "https://x", {
 				mediaType: "audio",
 			}),
 		).toBe(false);
 		expect(
-			allowsAgentsMicrophoneCheck("clipboard-read", AGENTS_PAGE_URL, SHELL, {
+			allowsAgentsMicrophoneCheck("clipboard-read", DOCUMENT_URL, SHELL, {
 				mediaType: "audio",
 			}),
 		).toBe(false);
@@ -100,16 +92,16 @@ describe("letAgentsPageDictate", () => {
 		return { session, installed };
 	}
 
-	it("lets the Agents page through a handler that refuses everything (VS Code's)", () => {
+	it("lets the window's document through a handler that refuses everything", () => {
 		const { session, installed } = fakeSession();
 		letAgentsPageDictate(session as never);
-		const vscodeRequest = vi.fn(
+		const otherRequest = vi.fn(
 			(_c: unknown, _p: string, callback: (ok: boolean) => void) =>
 				callback(false),
 		);
-		const vscodeCheck = vi.fn(() => false);
-		session.setPermissionRequestHandler(vscodeRequest as never);
-		session.setPermissionCheckHandler(vscodeCheck as never);
+		const otherCheck = vi.fn(() => false);
+		session.setPermissionRequestHandler(otherRequest as never);
+		session.setPermissionCheckHandler(otherCheck as never);
 
 		const request = installed.request as (
 			c: unknown,
@@ -126,20 +118,20 @@ describe("letAgentsPageDictate", () => {
 
 		const answers: boolean[] = [];
 		request(null, "media", (ok) => answers.push(ok), {
-			requestingUrl: AGENTS_PAGE_URL,
+			requestingUrl: DOCUMENT_URL,
 			mediaTypes: ["audio"],
 		});
 		request(null, "media", (ok) => answers.push(ok), {
-			requestingUrl: AGENTS_PAGE_URL,
+			requestingUrl: DOCUMENT_URL,
 			mediaTypes: ["video"],
 		});
 		expect(answers).toEqual([true, false]);
-		expect(vscodeRequest).toHaveBeenCalledTimes(1);
+		expect(otherRequest).toHaveBeenCalledTimes(1);
 
-		const contents = { getURL: () => AGENTS_PAGE_URL };
+		const contents = { getURL: () => DOCUMENT_URL };
 		expect(check(contents, "media", SHELL, { mediaType: "audio" })).toBe(true);
 		expect(check(contents, "media", SHELL, { mediaType: "video" })).toBe(false);
-		expect(vscodeCheck).toHaveBeenCalledTimes(1);
+		expect(otherCheck).toHaveBeenCalledTimes(1);
 	});
 
 	it("refuses everything else when the handler is cleared", () => {
@@ -156,7 +148,7 @@ describe("letAgentsPageDictate", () => {
 				d: object,
 			) => void
 		)(null, "geolocation", (ok) => answers.push(ok), {
-			requestingUrl: AGENTS_PAGE_URL,
+			requestingUrl: DOCUMENT_URL,
 		});
 		expect(answers).toEqual([false]);
 		expect(

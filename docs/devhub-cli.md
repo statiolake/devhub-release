@@ -65,6 +65,26 @@ second validation of a parse the app now does itself — is deleted. The
 verbs themselves are documented where their feature is: `group ask` and
 `group show`, for instance, in `docs/group-chat.md`.
 
+### Words
+
+One rule reads every word, the command's own and `--tell`'s alike
+(`AsksForHelp` in `cli/args.go`; `apps/desktop/src/main/cli/words.ts`,
+which `--tell`'s parser and the browser's words under it share):
+
+- `--` ends the options: every word after it is text (the agent's
+  arguments, the toolchain command, a message), whatever it looks like.
+- Before it, **`--help` or `-h` is help wherever it stands**, never an
+  argument: `devhub --tell bug --help` prints the usage, it files nothing.
+- Before it, a word shaped as an option (`--name`, `--name=value`, `-x`) is
+  one: a verb takes the options it knows and **refuses any other, in a
+  positional place too** — never as a title, a name or text. Text that
+  starts with a dash goes after `--` (`agent send a1 -- -v を付けて`); `-`
+  alone (stdin), `-3` and a phrase such as "- one item" are text as they
+  are.
+
+The parsers' tests check it for every command line the usage shows, not
+verb by verb (`args_test.go`, `command.test.ts`).
+
 Not in scope: `devhub-terminal`, the asking program of the terminal
 launcher. It answered VS Code's integrated terminal
 (`docs/without-vscode.md`, "What is left to delete"). Its host copy, and so

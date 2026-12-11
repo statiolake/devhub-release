@@ -339,9 +339,8 @@ export function workspaceTerminalSurfaceKey(workspaceId: string): string {
 }
 
 /**
- * What a Workspace's terminal page (`pane.html#ws:<id>`) is called where an
- * Agent's terminal is called by its id: the page's fragment (the editor
- * area). Its surface is `workspaceTerminalSurfaceKey`.
+ * What a Workspace's terminal region (`ws:<id>`) is called where an
+ * Agent's terminal is called by its id (the editor area). Its surface is `workspaceTerminalSurfaceKey`.
  */
 export const WORKSPACE_TERMINAL_PAGE_PREFIX = "ws:";
 
@@ -350,7 +349,7 @@ export function workspaceTerminalPageId(workspaceId: string): string {
 }
 
 /**
- * The terminal page (`pane.html#<id>`) a terminal surface is drawn in, by its
+ * The terminal region a terminal surface is drawn in, by its
  * surface key: an Agent terminal's id, or a Workspace's `ws:<id>`;
  * `undefined` for any other surface.
  */

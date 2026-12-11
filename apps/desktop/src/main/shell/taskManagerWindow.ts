@@ -91,7 +91,7 @@ export function openTaskManagerWindow(): void {
 		show: false,
 		webPreferences: {
 			preload: taskManager.preloadPath,
-			sandbox: false,
+			sandbox: true,
 			contextIsolation: true,
 			nodeIntegration: false,
 		},

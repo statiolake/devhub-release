@@ -1,23 +1,23 @@
 /**
- * The App Shell page has a scheme of its own.
- *
- * `file:` is refused outright by VS Code's protocol service, and `vscode-file:`
- * is served only to frames belonging to a window VS Code knows about — a rule
- * about VS Code's own resources that DevHub's page has no business borrowing.
- * So DevHub serves its page from `devhub-app:`, a scheme it owns, registered as
+ * DevHub's own pages have a scheme of their own: `devhub-app:`, registered as
  * privileged in the bootstrap and answered here out of one directory and
- * nowhere else. The bytes are read directly rather than fetched through
- * `file:`, which VS Code has already intercepted and blocked.
+ * nowhere else, so a page of DevHub's is never a `file:` page that could
+ * reach the rest of the disk.
+ *
+ * The host is an origin, not a directory: `devhub-app://shell` is DevHub's
+ * documents, and `devhub-app://diagrams` the conversations' diagrams frame
+ * (`shell/conversation/mermaid.ts`), served from the same directory as
+ * another site, so Chromium draws it in a process of its own.
  */
 
 import { readFile } from "node:fs/promises";
 import { extname, normalize, sep } from "node:path";
 import { electron } from "../electron.js";
 import { paletteStyleSheet, type ShellPalette } from "../../ipc/palette.js";
-import { chromeVariables } from "./windowLayout.js";
+import { chromeVariables } from "../../model/windowLayout.js";
 
 export const SHELL_SCHEME = "devhub-app";
-export const SHELL_ORIGIN = `${SHELL_SCHEME}://shell`;
+export { SHELL_ORIGIN } from "../../ipc/origins.js";
 
 /** The page is a Vite bundle: HTML, one script, one stylesheet, maybe fonts. */
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
@@ -39,8 +39,8 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
  * runs, because the point of persisting it is that the window never shows a
  * colour it is about to change: a page that asks for its palette has already
  * painted by the time the answer arrives. Every page this scheme serves gets
- * it — the window's own page, the Sidebar, the Agents, the notices, the
- * questions and the Settings window are one bundle with an entry apiece, and
+ * it — the window's document, the Settings, Task Manager and Token Manager
+ * windows and the diagrams frame are one bundle with an entry apiece, and
  * every one of them is DevHub chrome.
  */
 export function registerShellPageProtocol(

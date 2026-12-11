@@ -335,6 +335,20 @@ interface ScrollSlot {
   spare?: HTMLCanvasElement;
 }
 
+/**
+ * Device pixels per CSS pixel of `element`: the screen's, times the zoom the
+ * element is drawn at (`currentCSSZoom`: the Agent panes' zoom is CSS `zoom`
+ * on their region), so a zoomed grid is drawn at its own density rather than
+ * scaled up from the screen's.
+ */
+export function devicePixels(element: Element): number {
+  const zoom = (element as { currentCSSZoom?: number }).currentCSSZoom;
+  return (
+    (window.devicePixelRatio || 1) *
+    (zoom !== undefined && Number.isFinite(zoom) && zoom > 0 ? zoom : 1)
+  );
+}
+
 export class GridPainter {
   private readonly canvases = new Map<number, GridCanvas>();
   /** One stacking element per `GridBox.z`, by z (`PART_Z`). */
@@ -378,16 +392,18 @@ export class GridPainter {
     font: FontSpec,
   ) {
     this.font = font;
-    this.dpr = window.devicePixelRatio || 1;
+    this.dpr = devicePixels(root);
     this.metrics = measureFont(font, this.dpr);
   }
 
   /**
-   * The window moved to a screen of another density: the cell is measured
-   * again and every canvas redrawn at it. Answers whether it had changed.
+   * The window moved to a screen of another density, or the region the grid
+   * is in was zoomed (the Agent panes' zoom, CSS `zoom`): the cell is
+   * measured again and every canvas redrawn at it. Answers whether it had
+   * changed.
    */
   syncDevicePixelRatio(): boolean {
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = devicePixels(this.root);
     if (dpr === this.dpr) return false;
     this.dpr = dpr;
     this.metrics = measureFont(this.font, dpr);

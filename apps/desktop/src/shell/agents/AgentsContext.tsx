@@ -35,7 +35,7 @@ import type {
   RepositoryStatusWire,
 } from "../../ipc/contract";
 import { createPublishedContext } from "../model/publishedValue";
-import { devhub } from "./client";
+import { shellBridge } from "../window/bridge";
 import {
   useAppearance,
   useOrchestratorBoard,
@@ -111,7 +111,7 @@ export function useAgentsPartIfAny<K extends keyof AgentsValue>(
 }
 
 export function AgentsProvider({ children }: { children: ReactNode }) {
-  const bridge = useMemo(() => devhub(), []);
+  const bridge = useMemo(() => shellBridge(), []);
   const reportFailure = useRaiseFailure(bridge);
 
   // This page draws no modals; they stand on the `picker` view. A confirmation

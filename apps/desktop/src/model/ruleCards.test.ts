@@ -13,7 +13,7 @@ import {
   TELL_USAGE,
   type TellVerb,
 } from "../main/cli/tell/command.js";
-import { MEMBER_KINDS } from "./escalations.js";
+import { ASKED_KINDS } from "./escalations.js";
 import { INJECTED_TEXTS } from "./injectedTexts.js";
 import {
   charterKinds,
@@ -21,9 +21,8 @@ import {
   DECOYS,
   decoysTable,
   KIND_CARDS,
-  kindList,
+  askHow,
   kindsTable,
-  MEMBER_KIND_CHOICES,
   memberSkillKinds,
   VERB_CARDS,
   VERDICT_CARDS,
@@ -181,39 +180,35 @@ describe("the verb cards", () => {
 });
 
 describe("the kind cards", () => {
-  it("are every kind, the member's, task done's and DevHub's own (observed, usage_limit, browser_handover)", () => {
+  it("are every kind: the three an agent asks (named by what it carries), task done's and DevHub's own (usage_limit, browser_handover)", () => {
+    expect(ASKED_KINDS).toEqual(["question", "approval", "suppress_event"]);
     expect(Object.keys(KIND_CARDS).sort()).toEqual(
-      [
-        ...MEMBER_KINDS,
-        "done",
-        "observed",
-        "usage_limit",
-        "browser_handover",
-      ].sort(),
+      [...ASKED_KINDS, "done", "usage_limit", "browser_handover"].sort(),
     );
   });
 
   it("are what the charter, the member's skill, --help, the refusal and the nags say of the kinds", () => {
     expect(charterFor("fork")).toContain(charterKinds());
-    // What the rendering must say, written out: proceed's question.
-    expect(charterKinds()).toContain(
-      "proceed (取り返しのつかない工程に進んでよいか",
+    // What the rendering must say, written out: an escalation is anything
+    // asked of the master; the only difference is the one effect DevHub
+    // adds to its first button, chosen by what it is about — never a kind
+    // named (statiolake/project-items#194).
+    expect(charterKinds()).toMatch(
+      /^\*\*エスカレーションは、マスターに問うことすべて。どれも同じ 1 つの問い \(言葉とボタン\) で、答えはすべてリーダーに届く。違いは、何について問うかで決まる、DevHub が答えに規則で添える 1 つの働きだけ\*\*/u,
     );
+    expect(charterKinds()).toContain(askHow("ja"));
+    expect(charterKinds()).toContain("種類を名前で選ぶことはない");
     expect(memberSkillText(CLI)).toContain(memberSkillKinds());
-    expect(memberSkillText(CLI)).toContain(
-      "one of the 3 kinds you choose - proceed, blocked_by_mechanism or suppress_event; done is task done's",
+    expect(memberSkillText(CLI)).toContain(askHow("en"));
+    expect(memberSkillText(CLI)).not.toContain("--kind");
+    // How to ask, in one line each: a plain question, a step's approval.
+    expect(askHow("en")).toMatch(
+      /^escalation new --title T --body - asks the master anything \(a plain question; .*\); add --step S to ask for the approval of your workflow's step S/u,
     );
     const help = TELL_USAGE.replace(/\n {35}/gu, " ");
-    expect(help).toContain(kindList("en"));
-    expect(help).toContain(`escalation new --kind ${MEMBER_KIND_CHOICES} `);
-    for (const name of [
-      "decoy_kind_question",
-      "decoy_wait_background",
-    ] as const)
-      expect({
-        name,
-        has: INJECTED_TEXTS[name].text.includes(kindList("ja")),
-      }).toEqual({ name, has: true });
+    expect(help).toContain(askHow("en"));
+    expect(help).not.toMatch(/escalation new --kind/u);
+    expect(INJECTED_TEXTS.decoy_wait_background.text).toContain(askHow("ja"));
   });
 });
 

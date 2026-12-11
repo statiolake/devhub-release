@@ -29,40 +29,28 @@
  * reference link or a loose list can reach across it.
  */
 
-import {
-  createContext,
-  memo,
-  useContext,
-  useMemo,
-  type ReactNode,
-} from "react";
-import ReactMarkdown, {
-  defaultUrlTransform,
-  type Components,
-  type ExtraProps,
-} from "react-markdown";
-import rehypeKatex from "rehype-katex";
-import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
+import { createContext, memo, useContext, type ReactNode } from "react";
+import type { Root } from "hast";
+import { toJsxRuntime } from "hast-util-to-jsx-runtime";
+import { Fragment, jsx, jsxs } from "react/jsx-runtime";
+import type { Components, ExtraProps } from "react-markdown";
 import "katex/dist/katex.min.css";
-import { normalizeMath } from "./mathDelimiters";
 import { CodeBlock } from "./CodeBlock";
 import { FencePreview } from "./Preview";
 import { FileEmbed, InlineImage, isLocalSource } from "./FileEmbed";
 import { Picture } from "./Picture";
 import { previewKindOfFence } from "./previewKinds";
 import { useConversationActions } from "./ConversationContext";
-import { settledLength } from "./markdownBlocks";
+import { settledBounds } from "./markdownBlocks";
 import { LinkedText } from "./LinkedText";
-import { remarkUrls } from "./remarkUrls";
 import { DevhubLink } from "./DevhubLink";
 import { isDevhubLink } from "../../model/devhubLink";
 import { Table } from "./Table";
-import { linkSpans, pathOfHref } from "./textLinks";
+import { pathOfHref } from "./textLinks";
 import { FileHrefLink } from "./pathLinks";
 import { linkMenuHandlers, urlMenu } from "./linkMenu";
-
-const REMARK_PLUGINS = [remarkGfm, remarkUrls, remarkMath];
+import { LINKS, SIGILS, SOURCE_LINE } from "./render/markdownHast";
+import { useMarkdownTree } from "./render/useRendered";
 
 /** The syntax tree's element, as react-markdown hands it to a component. */
 type Element = NonNullable<ExtraProps["node"]>;
@@ -135,46 +123,6 @@ export function ExternalLink({
   );
 }
 
-/** The element a stretch of prose with a link in it is wrapped in, for `span` to draw. */
-const LINKS = "dataConversationLinks";
-/** Set beside `LINKS` on prose outside inline code: `%12` and `!12` are links there. */
-const SIGILS = "dataConversationSigils";
-
-/**
- * Wrap every text of the document that has a link candidate in it — outside
- * a fenced block and outside a link — in a `span` the component below draws
- * with `LinkedText`. Only the wrapping is done here; which words are links is
- * decided when it is drawn.
- */
-function isOpaque(el: Element): boolean {
-  if (el.tagName === "pre" || el.tagName === "a") return true;
-  const classes = el.properties.className;
-  return Array.isArray(classes) && classes.includes("katex");
-}
-
-function rehypeLinks() {
-  const visit = (parent: { children: ElementContent[] }, code: boolean) => {
-    parent.children = parent.children.map((child): ElementContent => {
-      if (child.type === "element") {
-        if (!isOpaque(child)) visit(child, code || child.tagName === "code");
-        return child;
-      }
-      if (
-        child.type !== "text" ||
-        linkSpans(child.value, { sigils: !code }).length === 0
-      )
-        return child;
-      return {
-        type: "element",
-        tagName: "span",
-        properties: { [LINKS]: "", ...(code ? {} : { [SIGILS]: "" }) },
-        children: [child],
-      };
-    });
-  };
-  return (tree: { children: ElementContent[] }) => visit(tree, false);
-}
-
 /**
  * Pictures from the web are drawn (the conversation's default). A document
  * that is the person's own file (`gui.document`) draws a placeholder for one
@@ -182,47 +130,6 @@ function rehypeLinks() {
  * fetch what it names.
  */
 export const RemoteImagesContext = createContext(true);
-
-/** The blocks `rehypeSourceLines` tags with the source line they start at. */
-const SOURCE_BLOCKS = new Set([
-  "p",
-  "h1",
-  "h2",
-  "h3",
-  "h4",
-  "h5",
-  "h6",
-  "ul",
-  "ol",
-  "li",
-  "blockquote",
-  "pre",
-  "table",
-  "tr",
-  "hr",
-  "div",
-]);
-
-/** The property a tagged block carries: `data-source-line` on the element. */
-const SOURCE_LINE = "dataSourceLine";
-
-/**
- * Tag every block with the source line it starts at (`data-source-line`),
- * for a drawing that is scrolled along with its source (`gui.document`'s
- * preview follows the editor's cursor). Off for a conversation.
- */
-function rehypeSourceLines() {
-  const visit = (parent: { children: ElementContent[] }) => {
-    for (const child of parent.children) {
-      if (child.type !== "element") continue;
-      const line = child.position?.start.line;
-      if (SOURCE_BLOCKS.has(child.tagName) && line !== undefined)
-        child.properties[SOURCE_LINE] = line;
-      visit(child);
-    }
-  };
-  return (tree: { children: ElementContent[] }) => visit(tree);
-}
 
 /** The source line a block was tagged with, as a prop to pass on. */
 function sourceLineOf(node: Element | undefined): {
@@ -268,21 +175,6 @@ function RemotePicture({
     </span>
   );
 }
-
-// Math is typeset first so that `rehypeLinks` can leave it alone. A formula
-// that does not parse (a streamed half of one) is drawn as its source.
-const KATEX = [
-  rehypeKatex,
-  {
-    throwOnError: false,
-    strict: "ignore",
-    output: "html",
-    errorColor: "inherit",
-  },
-] as const;
-const REHYPE_PLUGINS = [KATEX, rehypeLinks] as never;
-const REHYPE_PLUGINS_UNSETTLED = [KATEX] as never;
-const REHYPE_PLUGINS_LINES = [rehypeSourceLines, KATEX, rehypeLinks] as never;
 
 function componentsFor(settled: boolean, depth: number): Components {
   const renderMarkdown = (source: string) => (
@@ -405,14 +297,6 @@ function componentsFor(settled: boolean, depth: number): Components {
   };
 }
 
-/**
- * react-markdown's own URL rule, which empties a scheme it does not know —
- * with `devhub:` kept, for `a` to draw as a chip (`DevhubLink.tsx`).
- */
-function urlTransform(url: string): string {
-  return isDevhubLink(url) ? url : defaultUrlTransform(url);
-}
-
 /** The components of each depth, made once: a new object would redraw every block. */
 const COMPONENTS = new Map<string, Components>();
 
@@ -426,9 +310,27 @@ function componentsAt(settled: boolean, depth: number): Components {
   return components;
 }
 
+/** A tree, drawn with the components of its depth. */
+function drawn(tree: Root, settled: boolean, depth: number): ReactNode {
+  return toJsxRuntime(tree, {
+    Fragment,
+    jsx,
+    jsxs,
+    components: componentsAt(settled, depth),
+    ignoreInvalidStyle: true,
+    passKeys: true,
+    passNode: true,
+  });
+}
+
 /**
  * One Markdown document, drawn. `depth` is how many Markdown previews it is
  * inside: 0 for an answer, 1 for a ```markdown block's preview.
+ *
+ * Its tree is made in a render worker (`render/renderService.ts`); until the
+ * first one arrives its source is drawn as text, on screen and findable from
+ * the first frame, and a document whose source changed stays drawn as it
+ * was until its new tree is there.
  */
 export const MarkdownDocument = memo(function MarkdownDocument({
   source,
@@ -448,28 +350,51 @@ export const MarkdownDocument = memo(function MarkdownDocument({
    */
   readonly sourceLines?: boolean;
 }) {
-  const text = useMemo(
-    () => (sourceLines ? source : normalizeMath(source)),
-    [source, sourceLines],
+  const tree = useMarkdownTree(
+    source,
+    !settled ? "unsettled" : sourceLines ? "lines" : "settled",
+    true,
   );
-  return (
-    <ReactMarkdown
-      remarkPlugins={REMARK_PLUGINS}
-      rehypePlugins={
-        !settled
-          ? REHYPE_PLUGINS_UNSETTLED
-          : sourceLines
-            ? REHYPE_PLUGINS_LINES
-            : REHYPE_PLUGINS
-      }
-      skipHtml
-      urlTransform={urlTransform}
-      components={componentsAt(settled, depth)}
-    >
-      {text}
-    </ReactMarkdown>
-  );
+  if (tree === undefined)
+    return <div className="conversation-markdown-source">{source}</div>;
+  return <>{drawn(tree, settled, depth)}</>;
 });
+
+/**
+ * A streaming answer's source as the blocks it has settled into, each its
+ * own document (so a delta makes one new block's tree, never the whole
+ * prefix's again), and the tail still being written.
+ */
+function Blocks({
+  source,
+  tail,
+}: {
+  readonly source: string;
+  readonly tail: boolean;
+}) {
+  const bounds = settledBounds(source);
+  const blocks: ReactNode[] = [];
+  let start = 0;
+  for (const end of bounds) {
+    blocks.push(
+      <MarkdownDocument
+        key={blocks.length}
+        source={source.slice(start, end)}
+        settled
+      />,
+    );
+    start = end;
+  }
+  if (start < source.length)
+    blocks.push(
+      <MarkdownDocument
+        key={blocks.length}
+        source={source.slice(start)}
+        settled={!tail}
+      />,
+    );
+  return <>{blocks}</>;
+}
 
 export function Markdown({
   source,
@@ -478,20 +403,19 @@ export function Markdown({
   readonly source: string;
   readonly streaming: boolean;
 }) {
-  if (!streaming) {
-    return (
-      <div className="conversation-markdown">
-        <MarkdownDocument source={source} settled />
-      </div>
-    );
+  // Once finished it is drawn as the one document it is — a split can only
+  // ever be a streaming approximation, because a reference link or a loose
+  // list can reach across it. Its blocks stay drawn until that tree is there.
+  const whole = useMarkdownTree(streaming ? undefined : source, "settled");
+  if (!streaming && whole !== undefined) {
+    return <div className="conversation-markdown">{drawn(whole, true, 0)}</div>;
   }
-  const split = settledLength(source);
   return (
-    <div className="conversation-markdown" data-streaming>
-      {split > 0 ? (
-        <MarkdownDocument source={source.slice(0, split)} settled />
-      ) : null}
-      <MarkdownDocument source={source.slice(split)} settled={false} />
+    <div
+      className="conversation-markdown"
+      data-streaming={streaming || undefined}
+    >
+      <Blocks source={source} tail={streaming} />
     </div>
   );
 }

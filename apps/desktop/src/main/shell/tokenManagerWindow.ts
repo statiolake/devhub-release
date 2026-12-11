@@ -76,7 +76,7 @@ export function openTokenManagerWindow(): void {
 		show: false,
 		webPreferences: {
 			preload: tokenManager.preloadPath,
-			sandbox: false,
+			sandbox: true,
 			contextIsolation: true,
 			nodeIntegration: false,
 		},

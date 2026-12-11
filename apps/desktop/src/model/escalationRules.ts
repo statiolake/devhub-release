@@ -8,16 +8,20 @@
  *   not shown, amended by its raiser (`escalation edit`), refused while
  *   one is there — until its raiser's turn stops and the slot is empty
  *   (`promoteDraft`). What DevHub raises is shown at once
- *   (`raiseByDevhub`): on its task, beside whatever escalation stands
- *   there (a member's live request), or, about no task, on a tracking
+ *   (`raiseByDevhub`): on its task (by the precedence below, what is
+ *   outranked there is put back to the draft), or, about no task, on a tracking
  *   task made for it (the store's) — never dropped, never mixed into
  *   another's. One stands per DevHub condition.
- * - **A bug report is stronger than any of them** (`model/forMaster.ts`):
- *   where one stands, nothing else is shown — a draft waits, DevHub's
- *   raise is held.
+ * - **One thing is shown on a task at a time, the strongest**
+ *   (`model/forMaster.ts`): a bug report, then a member's live request
+ *   (DevHub's raise), then any other escalation. What is outranked is put
+ *   back to the task's draft (`applyPrecedence`, on every write of the
+ *   store) — a live request raised where one stands is held at once — and
+ *   comes back by the draft's promotion once nothing stands there. Where a
+ *   bug report stands, DevHub's raise is not made.
  * - **An escalation touches no gate, no edge and no plan**: its task
  *   waits on the master, and nothing else.
- * - **The premise** (a `proceed`'s). Released, it keeps its task's
+ * - **The premise** (an `approval`'s). Released, it keeps its task's
  *   `premiseRev` and the pull request's head DevHub read; 「すすめてよい」 on
  *   a premise that moved records nothing (`stale`), and the leader is told
  *   「前提が変わっていた」 with the answer.
@@ -27,7 +31,6 @@
  */
 
 import {
-  DONE_OPTIONS,
   EscalationError,
   KIND_CARDS,
   answerEscalation,
@@ -36,6 +39,7 @@ import {
   checkTitle,
   createEscalation,
   escalationState,
+  heldUnderRef,
   isOpen,
   isDraft,
   isPending,
@@ -67,7 +71,7 @@ export interface RaiseOptions {
   /** The agent raising it, whose turn's stop shows its draft; absent: an outside caller. */
   readonly by?: string;
   /**
-   * A `proceed` raised straight to the board (the leader's): its pull
+   * An `approval` raised straight to the board (the leader's): its pull
    * request's head DevHub read now, by the pull request's key, for its
    * premise, as at release.
    */
@@ -123,7 +127,7 @@ export function raiseEscalation(
   const draft = draftOn(given, taskId);
   if (draft !== undefined)
     refuse(
-      `%${String(taskId)} already has a draft escalation, !${String(draft.id)} (${draft.kind}「${draft.title}」): one draft per task. ${draft.draft?.by !== undefined && draft.draft.by === options.by ? `It is yours: amend it (escalation edit ${String(draft.id)} --title … --body -); it is shown once your turn ends.` : `It is ${draft.draft?.by === undefined ? "an outside caller's" : `${draft.draft.by}'s`}, shown once its raiser stops: end your turn, and raise yours once that one is answered or withdrawn, if it still needs the person.`}`,
+      `%${String(taskId)} already has a draft escalation, !${String(draft.id)} (${draft.kind}「${draft.title}」): one draft per task. ${draft.draft?.held !== undefined ? `It was shown and is held under ${heldUnderRef(draft.draft.held)} (a task shows one thing at a time, the strongest): it is shown again once that is over. End your turn, and raise yours once that one is answered or withdrawn, if it still needs the person.` : draft.draft?.by !== undefined && draft.draft.by === options.by ? `It is yours: amend it (escalation edit ${String(draft.id)} --title … --body -); it is shown once your turn ends.` : `It is ${draft.draft?.by === undefined ? "an outside caller's" : `${draft.draft.by}'s`}, shown once its raiser stops: end your turn, and raise yours once that one is answered or withdrawn, if it still needs the person.`}`,
     );
   const id = given.nextEscalation;
   const made = onTheBoard(
@@ -149,11 +153,48 @@ export function raiseEscalation(
   };
 }
 
-/** What `escalation edit N` changes of the draft. */
-export interface DraftChanges {
+/**
+ * What its raiser changes of an escalation's words, the one reading for
+ * `escalation edit` (a draft) and `escalation reraise` (a withdrawn one
+ * asked again, `reraiseRequest`): `title` and `markdown` (`--title`,
+ * `--body`) each replace that field whole; `addition` (`--add`) is appended
+ * to the body, the kept one or the one given, under its own heading.
+ * Whatever is not given is carried as it was (`amendedWords`).
+ */
+export interface WordsChanges {
   readonly title?: string;
   readonly markdown?: string;
+  readonly addition?: string;
 }
+
+/** The heading an addition (`--add`) is appended under. */
+export const ADDITION_HEADING = "## 追記";
+
+/**
+ * Escalation `was`'s words with `changes` (`WordsChanges`): the whole
+ * current text, every field the raiser did not replace carried.
+ */
+export function amendedWords(
+  was: Pick<Escalation, "title" | "question">,
+  changes: WordsChanges,
+): { readonly title: string; readonly markdown: string } {
+  const body =
+    changes.markdown === undefined
+      ? was.question.markdown
+      : checkMarkdown(changes.markdown);
+  return {
+    title: changes.title === undefined ? was.title : checkTitle(changes.title),
+    markdown:
+      changes.addition === undefined
+        ? body
+        : checkMarkdown(
+            `${body}\n\n${ADDITION_HEADING}\n\n${checkMarkdown(changes.addition, "the addition")}`,
+          ),
+  };
+}
+
+/** What `escalation edit N` changes of the draft (`WordsChanges`). */
+export type DraftChanges = WordsChanges;
 
 /**
  * The file with draft `id` amended by `by` (`escalation edit`): refused
@@ -171,25 +212,25 @@ export function editDraft(
     refuse(
       `!${String(id)} is ${escalationState(one)}, not a draft: only a draft is amended (it is the person's to answer now; raise what is new as the task's next draft).`,
     );
+  if (one.draft?.held !== undefined)
+    refuse(
+      `!${String(id)} was shown and is held under ${heldUnderRef(one.draft.held)}: it is not amended (the person may have read it), and it is shown again as it was once that is over. Withdraw it (escalation withdraw ${String(id)}) and raise anew if it no longer says what is needed.`,
+    );
   if (one.draft?.by !== by)
     refuse(
       `!${String(id)} is ${one.draft?.by === undefined ? "an outside caller's" : `${one.draft.by}'s`} draft: only its raiser amends it.`,
     );
-  if (changes.title === undefined && changes.markdown === undefined)
-    refuse("escalation edit needs --title or --body.");
+  if (
+    changes.title === undefined &&
+    changes.markdown === undefined &&
+    changes.addition === undefined
+  )
+    refuse("escalation edit needs --title, --body or --add.");
+  const words = amendedWords(one, changes);
   const edited: Escalation = {
     ...one,
-    ...(changes.title === undefined
-      ? {}
-      : { title: checkTitle(changes.title) }),
-    ...(changes.markdown === undefined
-      ? {}
-      : {
-          question: {
-            ...one.question,
-            markdown: checkMarkdown(changes.markdown),
-          },
-        }),
+    title: words.title,
+    question: { ...one.question, markdown: words.markdown },
   };
   return {
     file: {
@@ -289,8 +330,9 @@ export function slotFree(file: TasksFile, taskId: number): boolean {
 /**
  * The file with DevHub's escalation `raise` registered on task `taskId`
  * (see the module): nothing while one stands for its condition; else
- * raised on it, of its kind (`devhubKindOf`), beside whatever escalation
- * stands there (a member's live request). The store picks `taskId` (its
+ * raised on it, of its kind (`devhubKindOf`), pending: the store's
+ * precedence (`applyPrecedence`) then puts back to the draft whichever of
+ * it and what the task showed is outranked. The store picks `taskId` (its
  * task, else a tracking task): one not open, or one where a bug report
  * stands (`overridingBug`: the caller holds the raise), is a DevHub bug,
  * thrown.
@@ -378,13 +420,14 @@ export const USAGE_LIMIT_CONDITION = "usage_limit";
 
 /**
  * The kind of what DevHub raises on `condition`: a member stopped at a
- * usage limit is a `usage_limit`, a `browser ask` a `browser_handover`;
- * anything else an `observed`.
+ * usage limit is a `usage_limit`, a `browser ask` a `browser_handover`
+ * (each a live request whose buttons act on it); anything else — a CLI's
+ * permission prompt or question — a plain `question`.
  */
 export function devhubKindOf(condition: EscalationCondition): EscalationKind {
   if (condition.kind === USAGE_LIMIT_CONDITION) return "usage_limit";
   if (condition.kind === BROWSER_HANDOVER_CONDITION) return "browser_handover";
-  return "observed";
+  return "question";
 }
 
 /** The file with escalation `id` withdrawn (`note`): closed, kept as it was. */
@@ -408,17 +451,14 @@ export function withdrawInFile(
   };
 }
 
-/** What `escalation reraise N` changes of the withdrawn one. */
-export interface ReraiseChanges {
-  readonly title?: string;
-  readonly markdown?: string;
-  /** Another kind (one stored before the kinds was withdrawn with none). */
-  readonly kind?: EscalationKind;
-}
+/** What `escalation reraise N` changes of the withdrawn one (`WordsChanges`). */
+export type ReraiseChanges = WordsChanges;
 
 /**
  * The escalation to raise again for withdrawn `id` (`escalation reraise`):
- * its kind, step, title, body, links and contact, with `changes`; refused
+ * the same question asked again, complete on its own — its kind, step or
+ * event, title, body, buttons, recommendation, links and contact all
+ * carried, its words amended as an edit amends them (`amendedWords`); refused
  * when `id` was not withdrawn (an answered one's follow-up is new).
  * Raising it is `raiseEscalation`'s; its attachments are copied by the
  * caller.
@@ -431,7 +471,7 @@ export function reraiseRequest(
   const old = file.escalations.find((one) => one.id === id);
   if (old === undefined)
     refuse(
-      `!${String(id)} is not kept any more (the store keeps the last ${String(CLOSED_KEPT)} closed): raise a new one (escalation new --kind …).`,
+      `!${String(id)} is not kept any more (the store keeps the last ${String(CLOSED_KEPT)} closed): raise a new one (escalation new).`,
     );
   if (old.condition !== undefined)
     refuse(
@@ -441,33 +481,33 @@ export function reraiseRequest(
   if (state !== "withdrawn")
     refuse(
       state === "answered"
-        ? `!${String(id)} was answered: a follow-up is a new escalation (escalation new --kind …).`
+        ? `!${String(id)} was answered: a follow-up is a new escalation (escalation new).`
         : `!${String(id)} is ${state}: only a withdrawn escalation is raised again.`,
     );
-  const kind = changes.kind ?? old.kind;
+  const kind = old.kind;
   return {
     taskId: old.taskId,
-    title: changes.title === undefined ? old.title : checkTitle(changes.title),
-    markdown:
-      changes.markdown === undefined
-        ? old.question.markdown
-        : checkMarkdown(changes.markdown),
+    ...amendedWords(old, changes),
     ...checkLinks(old.links, old.linkLabels),
+    ...(old.recommendation === undefined
+      ? {}
+      : { recommendation: old.recommendation }),
     kind,
     origin: old.origin,
-    ...(kind === "proceed" && old.step !== undefined ? { step: old.step } : {}),
-    ...(kind === "suppress_event" && old.suppress !== undefined
-      ? { suppress: old.suppress }
-      : {}),
+    ...(old.step === undefined ? {} : { step: old.step }),
+    ...(old.suppress === undefined ? {} : { suppress: old.suppress }),
     ...(old.agentId === undefined ? {} : { agentId: old.agentId }),
-    ...(kind === "done" ? { options: DONE_OPTIONS } : {}),
+    // Its buttons as they were raised: a question's own, a kind's card's.
+    ...(old.question.options === undefined
+      ? {}
+      : { options: old.question.options }),
   };
 }
 
 /**
  * The leader's screening turn releases escalation `id` to the person
  * (`escalation screen … release`): shown now, as the member wrote it, with
- * its kind's buttons; a `proceed`'s premise is taken now. Whether it
+ * its kind's buttons; an `approval`'s premise is taken now. Whether it
  * passes the release checks is the caller's (`releaseProblems`), before.
  */
 export function releaseScreened(
@@ -476,7 +516,7 @@ export function releaseScreened(
   by: string,
   reason: string,
   now: number,
-  /** A `proceed`'s pull request head DevHub read now, by the pull request's key. */
+  /** An `approval`'s pull request head DevHub read now, by the pull request's key. */
   branches: Readonly<Record<string, string>> = {},
 ): { readonly file: TasksFile; readonly escalation: Escalation } {
   const was = file.escalations.find((one) => one.id === id);
@@ -491,9 +531,9 @@ export function releaseScreened(
       ...rest.question,
       ...(options === undefined ? {} : { options }),
     },
-    // A proceed rests on its premise: the task's substance and the pull
+    // An approval rests on its premise: the task's substance and the pull
     // request's head DevHub read now, checked again when 「すすめてよい」 arrives.
-    ...(screened.kind === "proceed"
+    ...(screened.step !== undefined
       ? {
           premise: {
             tasks: revOf(file, screened.taskId),
@@ -517,7 +557,7 @@ export function releaseScreened(
 /**
  * An escalation raised straight to the board (not held for screening: the
  * leader's, DevHub's, `done`) as a release makes it: its kind's buttons
- * unless it brought its own, and a `proceed`'s premise taken now.
+ * unless it brought its own, and an `approval`'s premise taken now.
  */
 function onTheBoard(
   file: TasksFile,
@@ -533,13 +573,13 @@ function onTheBoard(
       ...made.question,
       ...(options === undefined ? {} : { options }),
     },
-    ...(made.kind === "proceed"
+    ...(made.step !== undefined
       ? { premise: { tasks: revOf(file, made.taskId), branches, at: now } }
       : {}),
   };
 }
 
-/** Its task's `premiseRev`, by id: what a proceed rests on. */
+/** Its task's `premiseRev`, by id: what an approval rests on. */
 function revOf(
   file: TasksFile,
   taskId: number | undefined,

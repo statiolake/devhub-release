@@ -1,14 +1,14 @@
 /**
- * One preload bundle per page.
+ * One preload bundle per window.
  *
  * A preload is one CommonJS file with no module resolver behind it (a
  * sandboxed one has none at all) — so each of these is a bundle, not a tsc emit, and each has to be *whole*. That is why
- * this is one build per page rather than one build with an entry each: a multi-entry
+ * this is one build per window rather than one build with an entry each: a multi-entry
  * build hoists what the entries share into a chunk, and a chunk is a `require`
  * a sandboxed preload cannot answer. The pages share `preload/bridge.ts` as
  * source and never as a file.
  *
- * Which preload a page is loaded with is what decides what that page can
+ * Which preload a window is loaded with is what decides what its page can
  * spell — see `ipc/contract.ts` and `main/shell/bootstrapShell.ts`.
  */
 
@@ -16,20 +16,7 @@ import { fileURLToPath } from "node:url";
 import { writeFileSync } from "node:fs";
 import { build } from "vite";
 
-const PAGES = [
-  "shell",
-  "sidebar",
-  "agents",
-  "pane",
-  "toasts",
-  "tooltip",
-  "side",
-  "picker",
-  "settings",
-  "taskManager",
-  "tokenManager",
-  "editor",
-];
+const PAGES = ["shell", "settings", "taskManager", "tokenManager"];
 const root = fileURLToPath(new URL("..", import.meta.url));
 
 for (const [index, page] of PAGES.entries()) {

@@ -68,7 +68,7 @@ import {
 import { NoticeJournal } from "../diagnostics/notices.js";
 import { reconcileRounds } from "../diagnostics/rounds.js";
 import { electron } from "../electron.js";
-import { pageIpc, pageIpcHandler } from "../pageIpc.js";
+import { pageIpc, pageIpcHandler, reportMessageFailures } from "../pageIpc.js";
 import {
 	CHANNELS,
 	type AgentActionWire,
@@ -76,7 +76,6 @@ import {
 	type ChordHelpRowWire,
 	type SidePageWire,
 	type NoticeSettingsWire,
-	type LayoutPreviewWire,
 	type AssignmentBranchWire,
 	type LinkTarget,
 	type IssueAssignment,
@@ -90,12 +89,10 @@ import {
 	EMPTY_BOARD,
 	type OrchestratorFocusHalfWire,
 	type ContextMenuRequestWire,
-	type TooltipRequestWire,
+	type ContentFocusWire,
 	type UsageLimitsWire,
 	type WorkspacePickerEvent,
-	type PopoverAnchorWire,
 } from "../../ipc/contract.js";
-import { popoverAnchorOf } from "./popoverAnchor.js";
 import {
 	type AgentLaunchWire,
 	type AgentProfiles,
@@ -107,7 +104,6 @@ import {
 	type AppSnapshotWire,
 	type CloseDiagnosticWire,
 	type ReplayWire,
-	clampBoardShare,
 	sidebarOrder,
 	sidebarWorkspaces,
 } from "../../ipc/appShell.js";
@@ -240,7 +236,7 @@ import {
 	verifiedAttachment,
 } from "./containers.js";
 import { AutoCloser, type DoneWorkspace } from "../orchestrator/autoClose.js";
-import { terminalZoomFactor } from "../../model/terminalZoom.js";
+import { UnheldCloser, unheldWorkspaces } from "./unheldWorkspaces.js";
 import {
 	agentSubject,
 	portRefusal,
@@ -298,22 +294,19 @@ import { settingsConditionText } from "../../model/settingsProblems.js";
 import {
 	shellWindow,
 	shellWindowIfCreated,
+	shellDocument,
 	type ContentFocus,
-	type ShellWindow,
 } from "./shellWindow.js";
 import { pagesClosed, runtimesLetGo, type ShutdownStep } from "./lifecycle.js";
 import {
-	SIDE_STRIP_HEIGHT,
 	type KeyboardHalf,
-	type PopupPage,
 	type SurfaceArrangement,
-} from "./windowLayout.js";
+} from "../../model/windowLayout.js";
 import {
 	BoardTerminalKeys,
 	orchestratorFocusMove,
 } from "./boardTerminalKeys.js";
 import {
-	clampSideShare,
 	pageSideTab,
 	REVIEW_EXTENSION,
 	sidePageOf,
@@ -335,9 +328,10 @@ import {
 	taskEntryHolds,
 	workspaceOfTaskAgent,
 } from "../../model/taskCommands.js";
-import { BrowserHost, opensInTheBrowser } from "../browser/browserHost.js";
+import { BrowserHost } from "../browser/browserHost.js";
 import { isLinkTarget, routeLink } from "./linkRoute.js";
 import { localKindOf, openFileInBrowser } from "./fileInBrowser.js";
+import { outsideLink } from "./outsideLinks.js";
 import {
 	BROWSER_OPENER_LABELS,
 	isBrowserOpener,
@@ -348,11 +342,6 @@ import { setLinkOpener } from "./externalLinks.js";
 import { followForExtension } from "./openFromUrl.js";
 import { askRequest, EditorHost } from "../editorHost/editorHost.js";
 import { agentSessionName, type MarkedPane } from "../terminal/tmux.js";
-import {
-	chromeAudience,
-	displayAudience,
-	projectionAudience,
-} from "./publishAudience.js";
 import { WindowAttention, platformDock } from "./windowAttention.js";
 import { KeepAwake, platformPowerBlocker } from "./keepAwake.js";
 import { AgentNotifier, type AgentNotification } from "./agentNotifications.js";
@@ -641,7 +630,12 @@ import { AgentReconcilers, type ReconcileHost } from "./agentReconciler.js";
 import { PollCadence } from "./pollCadence.js";
 import { liveEditorPages, touched } from "./editorPages.js";
 import { followPresence } from "./presence.js";
-import { NoticeBoard, type Notice, type NoticeAction } from "./noticeBoard.js";
+import {
+	NoticeBoard,
+	retryAction,
+	type Notice,
+	type NoticeAction,
+} from "./noticeBoard.js";
 import { MachineConditions } from "./machineConditions.js";
 import {
 	disposeRuntime,
@@ -842,6 +836,8 @@ import {
 	pickPurposeProfile,
 	purposeProfile,
 	planFirstProfile,
+	workingPurposes,
+	type OrchestratorPurposes,
 	type Purpose,
 	type PurposePick,
 	type Unusable,
@@ -922,7 +918,6 @@ import {
 	rememberRecentCommand,
 } from "../../model/commandPalette.js";
 import {
-	appCommandDirection,
 	isAppHistorySurface,
 	isDestinationSurface,
 	swipeDirection,
@@ -977,15 +972,6 @@ import type {
 	TaskRevealWire,
 	TaskSnapshotWire,
 } from "../../ipc/taskManager.js";
-
-/** What the Task Manager calls each of the shell window's pages. */
-const PAGE_NAMES: Readonly<Record<string, string>> = {
-	shell: "ウインドウのページ",
-	sidebar: "サイドバーのページ",
-	agents: "エージェントのページ",
-	toasts: "お知らせのページ",
-	picker: "質問のページ",
-};
 
 /**
  * The `devhub` launcher this DevHub writes (`cli/install.ts`): the one the
@@ -1178,7 +1164,7 @@ export class AppController {
 	private readonly themePreview = new ThemePreview({
 		theme: () => shellThemeIfInstalled(),
 		choose: (rows, current) =>
-			shellWindow().picker.choose({ kind: "theme-preview", rows, current }),
+			shellWindow().modals.choose({ kind: "theme-preview", rows, current }),
 		report: (problem) => {
 			this.noteFailure(
 				new NamedFailure(
@@ -1546,14 +1532,6 @@ export class AppController {
 			(view) =>
 				view.kind !== "task" || this.orchestrator?.task(view.id) !== undefined,
 		);
-		// The window's size is the one input to the rectangles that is not
-		// the model's, and a resize is no projection: said only from one,
-		// they stayed where they were until the model next moved, and the
-		// window's page drew its states and the split's seam against the
-		// window's old size.
-		shellWindow().window.on("resize", () => {
-			this.publishAreas(shellWindow());
-		});
 		// A click into one of the content area's views is the person choosing
 		// that pane; the model is told, so the chords start from it.
 		shellWindow().onContentFocused((pane) => {
@@ -1564,7 +1542,18 @@ export class AppController {
 		// area's page's.
 		this.browsers = new BrowserHost({
 			userData: dirname(stateStore.path),
-			shell: () => shellWindowIfCreated(),
+			shell: () => {
+				const shell = shellWindowIfCreated();
+				if (shell === undefined || shell.window.isDestroyed()) return undefined;
+				return {
+					window: shell.window,
+					contents: shell.window.webContents,
+					side: (workspaceId) => shell.regions.of("side", workspaceId),
+					sideInstance: (id) => shell.regions.get(id, "side"),
+					sideWorkspaces: () => shell.sideWorkspaces(),
+					browserOnScreen: (workspaceId) => shell.browserOnScreen(workspaceId),
+				};
+			},
 			sideTab: (workspaceId) => {
 				const tab = this.coordinator.model.sideTab(
 					parseWorkspaceId(workspaceId),
@@ -1602,9 +1591,6 @@ export class AppController {
 					});
 				}
 				this.placeKeyboardOnSurface();
-			},
-			chromeMeasured: (workspaceId, height) => {
-				this.sideChromeMeasured(workspaceId, height);
 			},
 			workspaceExists: (workspaceId) =>
 				this.coordinator.model.workspace(parseWorkspaceId(workspaceId)) !==
@@ -1667,14 +1653,12 @@ export class AppController {
 					),
 				),
 			);
-		shellWindow().setBrowserPages(this.browsers.pages());
+		const browsers = this.browsers;
+		browsers.guard(shellWindow().window.webContents);
+		shellWindow().onDocumentRestarted(() => browsers.documentRestarted());
 		// A link one of DevHub's pages let go of (a `target=_blank`, a
 		// navigation away) opens as a clicked one does.
-		setLinkOpener((url, from) =>
-			this.openLink(url, from, undefined).catch((error: unknown) => {
-				this.report(this.noticeOf(errorWire(error, `${url} を開く処理`)));
-			}),
-		);
+		setLinkOpener((url) => this.openLinkSaid(url));
 		// The right area's エディタ tab (`docs/editor.md`).
 		this.editors = new EditorHost({
 			userData: dirname(stateStore.path),
@@ -1708,9 +1692,11 @@ export class AppController {
 				);
 				return workspace === undefined ? undefined : toolchainFor(workspace);
 			},
-			editorOf: (contents) => shellWindowIfCreated()?.editorOf(contents),
-			editorPages: () => shellWindowIfCreated()?.editorPageContents() ?? [],
-			sidePages: () => shellWindowIfCreated()?.sidePageContents() ?? [],
+			instance: (id) => shellWindow().regions.get(id, "editor"),
+			editorPages: () => shellWindowIfCreated()?.regions.list("editor") ?? [],
+			publishTheme: (wire) => {
+				shellDocument()?.send(CHANNELS.editorThemeChanged, wire);
+			},
 			theme: () => themePublicationIfInstalled()?.current(),
 			font: () => this.editorFont(),
 			readClipboard: () => electron.clipboard.readText(),
@@ -1723,19 +1709,19 @@ export class AppController {
 				}),
 			options: () => this.config.editor.options,
 			ask: (request) =>
-				shellWindowIfCreated()?.picker.ask(request) ?? Promise.resolve(-1),
+				shellWindowIfCreated()?.modals.ask(request) ?? Promise.resolve(-1),
 			openContainerTerminal: (workspaceId) =>
 				this.openContainerTerminal(workspaceId),
 			report: (notice) => this.report(notice),
 			resolve: (key) => {
 				this.resolve(key);
 			},
-			openLink: async (url, workspaceId, sender) => {
+			openLink: async (url, workspaceId) => {
 				// A `devhub:` link is a place inside DevHub, never the
 				// system's to open (`model/devhubLink.ts`).
 				if (isDevhubLink(url))
 					throw new Error(`${url} is not a link to open outside DevHub`);
-				await this.openLink(url, sender, { workspaceId });
+				await this.openLink(url, { workspaceId, page: workspaceId });
 			},
 			openFileInBrowser: (workspaceId, path, where) =>
 				this.openFileInBrowser(path, where, { workspaceId }),
@@ -1955,7 +1941,7 @@ export class AppController {
 				});
 			},
 			ask: (request) =>
-				shellWindowIfCreated()?.picker.ask(request) ?? Promise.resolve(-1),
+				shellWindowIfCreated()?.modals.ask(request) ?? Promise.resolve(-1),
 			agentBeside: (workspaceId) => this.agentBesideIn(workspaceId),
 			workspaceOfAgent: (agentId) => {
 				const id = parseAgentId(agentId);
@@ -2084,18 +2070,6 @@ export class AppController {
 					withDetail(errorWireAt("persistence_degraded"), this.editors.refused),
 				),
 			);
-		// The Sidebar's page started over, so whatever it was floating is
-		// gone with it; the view goes back to its column.
-		shellWindow().onSidebarRestarted(() => {
-			if (!this.sidebarOverlay) return;
-			this.sidebarOverlay = false;
-			this.publishLayoutState();
-		});
-		// The same for a page and the popups it had open.
-		shellWindow().onPopupPageRestarted((page) => {
-			if (!this.popupPages.delete(page)) return;
-			this.publishLayoutState();
-		});
 		// Loaded before any page exists, so a file that would not read is said
 		// with the other startup failures. Pruned to the Agents the model has:
 		// a draft goes when its Agent does.
@@ -2177,7 +2151,7 @@ export class AppController {
 							"DevHub のウインドウが開いていないため、このフォルダを信頼するか確認できません。ウインドウを開いてからエージェントをもう一度開いてください。",
 						);
 					}
-					trustSheet = shell.picker.openWatched(
+					trustSheet = shell.modals.openWatched(
 						{ kind: "trust-review", review },
 						() => {
 							trustSheet = undefined;
@@ -2191,14 +2165,14 @@ export class AppController {
 					if (trustSheet === undefined) {
 						throw new Error("the trust question has no sheet to update");
 					}
-					shellWindow().picker.updateModal(trustSheet, {
+					shellWindow().modals.updateModal(trustSheet, {
 						kind: "trust-review",
 						review,
 					});
 				},
 				close: () => {
 					if (trustSheet !== undefined) {
-						shellWindowIfCreated()?.picker.closeModal(trustSheet);
+						shellWindowIfCreated()?.modals.closeModal(trustSheet);
 					}
 					queueMicrotask(() => this.orchestrator?.publish());
 				},
@@ -2763,7 +2737,7 @@ export class AppController {
 				},
 			},
 			ask: async (consent) =>
-				(await shellWindow().picker.choose({
+				(await shellWindow().modals.choose({
 					kind: "voice-consent",
 					consent,
 				})) === 0,
@@ -2776,10 +2750,7 @@ export class AppController {
 		});
 		registerVoiceIpc({
 			pageIpc: pageIpc(),
-			pages: () => [
-				shellWindow().conversations.contents(),
-				shellWindow().agents.contents(),
-			],
+			pages: () => [shellDocument()],
 			settingsPage: settingsWindowContents,
 			programs,
 			setup: this.voiceSetup,
@@ -2802,8 +2773,7 @@ export class AppController {
 			},
 			drafts: this.drafts,
 			...(engine === undefined ? {} : { pagePorts: enginePagePorts(engine) }),
-			conversationsPage: () => shellWindow().conversations.contents(),
-			agentsPage: () => shellWindow().agents.contents(),
+			page: () => shellDocument(),
 			// A continue of an Agent that is not idle is a question first
 			// (`Coordinator.askAbout`), and the button that asked cannot draw
 			// it: it goes to the one sheet a stop's question goes to.
@@ -2975,6 +2945,7 @@ export class AppController {
 			this.report(
 				this.noticeOf(
 					errorWire(error, "エージェント用スキル /devhub の書き込み"),
+					{ retry: () => this.writeAgentSkill(userDataPath) },
 				),
 			);
 			return undefined;
@@ -3000,6 +2971,7 @@ export class AppController {
 						error,
 						"エージェント用スキル /devhub-orchestrator の書き込み",
 					),
+					{ retry: () => this.writeOrchestratorSkill(userDataPath) },
 				),
 			);
 			return undefined;
@@ -3015,13 +2987,18 @@ export class AppController {
 	private sweepOrchestratorCharters(userDataPath: string): void {
 		const what = "どのセッションも使っていない Orchestrator 憲章を削除する処理";
 		const since = Date.now();
+		// Swept again from the start: a fresh `ps`, and a file removed only
+		// if no program was started with it.
+		const retry = (): void => {
+			this.sweepOrchestratorCharters(userDataPath);
+		};
 		execFile(
 			"/bin/ps",
 			["-ww", "-axo", "args="],
 			{ maxBuffer: 64 * 1024 * 1024, timeout: 10_000 },
 			(error, stdout) => {
 				if (error !== null) {
-					this.report(this.noticeOf(errorWire(error, what)));
+					this.report(this.noticeOf(errorWire(error, what), { retry }));
 					return;
 				}
 				try {
@@ -3032,10 +3009,12 @@ export class AppController {
 					);
 					if (failed.length > 0)
 						this.report(
-							this.noticeOf(errorWire(new Error(failed.join("; ")), what)),
+							this.noticeOf(errorWire(new Error(failed.join("; ")), what), {
+								retry,
+							}),
 						);
 				} catch (failure: unknown) {
-					this.report(this.noticeOf(errorWire(failure, what)));
+					this.report(this.noticeOf(errorWire(failure, what), { retry }));
 				}
 			},
 		);
@@ -3201,6 +3180,7 @@ export class AppController {
 					),
 					`${file}: ${failure}`,
 				),
+				{ retry: () => this.openLog() },
 			),
 		);
 	}
@@ -3230,6 +3210,7 @@ export class AppController {
 						),
 						failureText(error),
 					),
+					{ retry: () => this.installCli() },
 				),
 			);
 			return;
@@ -3251,9 +3232,9 @@ export class AppController {
 	/**
 	 * Open the Web Inspector on whatever the keyboard is in.
 	 *
-	 * One DevHub window holds several web contents over one rectangle — the App
-	 * Shell page, a `WebContentsView` per workbench — and Settings is a window
-	 * of its own. "The page" therefore names nothing on its own, so this asks
+	 * One DevHub window holds its document and the browsers' pages in it, and
+	 * Settings is a window of its own. "The page" therefore names nothing on
+	 * its own, so this asks
 	 * the same question the focus rule asks and gets the same answer: Settings
 	 * when Settings has the keyboard, and otherwise whatever `focusTarget` says
 	 * is on screen. Two rules would drift; there is one, and the Inspector opens
@@ -3270,7 +3251,7 @@ export class AppController {
 				? taskManagerWindowContents()
 				: tokenManagerWindowIsFocused()
 					? tokenManagerWindowContents()
-					: shellWindow().focusTarget();
+					: shellDocument();
 		if (!contents || contents.isDestroyed()) return;
 		contents.openDevTools({ mode: "detach" });
 	}
@@ -3304,9 +3285,13 @@ export class AppController {
 			swapSplitFocus: () => {
 				this.swapSplitFocus();
 			},
-			interacted: (surfaceUrl) => {
-				if (isDestinationSurface(surfaceUrl)) this.noteInteraction();
+			interacted: (surface) => {
+				if (isDestinationSurface(surface)) this.noteInteraction();
 			},
+			surfaceOf: (contents) =>
+				contents === shellDocument()
+					? { region: shellWindow().focusedRegion() }
+					: { url: contents.getURL() },
 			cyclePaneFocus: () => {
 				this.arrive({ type: "cycle_pane_focus", direction: 1 });
 			},
@@ -3317,13 +3302,7 @@ export class AppController {
 				this.switchSideTab(parseWorkspaceId(workspaceId));
 			},
 			showSideTab: (workspaceId, tab) => {
-				this.showWorkspacePage(parseWorkspaceId(workspaceId), tab, {
-					focus: true,
-				}).catch((failure: unknown) => {
-					this.report(
-						this.noticeOf(errorWire(failure, "キーボードのコード操作")),
-					);
-				});
+				this.showWorkspacePageSaid(parseWorkspaceId(workspaceId), tab);
 			},
 			showPage: (workspaceId, repository) => {
 				this.showPage(parseWorkspaceId(workspaceId), repository);
@@ -3350,13 +3329,18 @@ export class AppController {
 					});
 			},
 			openEditorFileInBrowser: (workspaceId, where) => {
-				try {
-					this.editors?.openInBrowser(workspaceId, where);
-				} catch (failure: unknown) {
-					this.report(
-						this.noticeOf(errorWire(failure, BROWSER_OPENER_LABELS[where])),
-					);
-				}
+				const open = (): void => {
+					try {
+						this.editors?.openInBrowser(workspaceId, where);
+					} catch (failure: unknown) {
+						this.report(
+							this.noticeOf(errorWire(failure, BROWSER_OPENER_LABELS[where]), {
+								retry: open,
+							}),
+						);
+					}
+				};
+				open();
 			},
 			browserPickElement: (workspaceId) => {
 				void this.browsers
@@ -3380,21 +3364,21 @@ export class AppController {
 				this.send(CHANNELS.menuCommand, "open_workspace_picker");
 			},
 			openTabPicker: () => {
-				shellWindow().picker.openModal({ kind: "tab-picker" });
+				shellWindow().modals.openModal({ kind: "tab-picker" });
 			},
 			openAgentPicker: (workspaceId) => {
 				// The same door the sidebar's `+` goes through: it asks main to
 				// open this modal, and this *is* main.
-				shellWindow().picker.openModal({ kind: "agent-picker", workspaceId });
+				shellWindow().modals.openModal({ kind: "agent-picker", workspaceId });
 			},
 			openIssuePicker: () => {
-				shellWindow().picker.openModal({ kind: "issue-assignment" });
+				shellWindow().modals.openModal({ kind: "issue-assignment" });
 			},
 			openAgentActions: (agentId) => {
-				shellWindow().picker.openModal({ kind: "agent-actions", agentId });
+				shellWindow().modals.openModal({ kind: "agent-actions", agentId });
 			},
 			renameAgent: (agentId) => {
-				shellWindow().picker.openModal({ kind: "agent-rename", agentId });
+				shellWindow().modals.openModal({ kind: "agent-rename", agentId });
 			},
 			markAgentUnread: (agentId) => {
 				// The same intent the row menu dispatches, through the same
@@ -3438,21 +3422,12 @@ export class AppController {
 				// keys go through main because main is in front of every
 				// surface, and being in front of a modal and acting anyway is
 				// the one thing that would make it a modal in name only.
-				if (shellWindow().picker.openModals().length > 0) return false;
+				if (shellWindow().modals.openModals().length > 0) return false;
 				this.dispatchOwn({ type: "terminal_zoom", direction });
-				// Each page that draws the Agent panes zooms itself
-				// (`webFrame.setZoomFactor`, in its bridge): main's
-				// `webContents.setZoomFactor` is Chromium's zoom per origin,
-				// and every DevHub page is one origin — measured, zooming a
-				// terminal page that way zoomed the Sidebar with it.
-				// Said after every key, an end of the ladder included, so the
-				// page's indicator answers a key that had nowhere to go.
-				const factor = terminalZoomFactor(
-					this.coordinator.model.terminalZoomPercent,
-				);
-				for (const contents of shellWindow().zoomedPages()) {
-					contents.send(CHANNELS.pageZoomChanged, factor);
-				}
+				// The document zooms the regions that draw the Agent panes, and
+				// only those (CSS `zoom` on the conversations and the terminals,
+				// from the appearance's `terminalZoom`): `webContents.setZoomFactor`
+				// would zoom the whole document.
 				// The appearance projection carries the zoom too
 				// (`terminalZoom`), which the model's own revision does not.
 				this.publishAppearance();
@@ -3528,7 +3503,7 @@ export class AppController {
 				this.repositoryStatus.look();
 			},
 			openChordHelp: () => {
-				shellWindow().picker.openModal({
+				shellWindow().modals.openModal({
 					kind: "chord-help",
 					rows: this.chordHelpRows(),
 				});
@@ -3605,9 +3580,6 @@ export class AppController {
 		this.chordHost = chordHost;
 		installKeyboard(inputSource, report, chordHost);
 		setArmingObserver((armed) => {
-			// While a chord is armed the keyboard stays where DevHub's chord
-			// layer sees it; see `ShellWindow.chordArmedChanged`.
-			shellWindowIfCreated()?.chordArmedChanged(armed);
 			this.send(CHANNELS.chordArmedChanged, armed);
 		});
 		this.applyChordLayout();
@@ -3624,45 +3596,28 @@ export class AppController {
 	 * the key is still taken: it was a Back, on a page where Back means this.
 	 */
 	private navigateHistory(direction: NavigationDirection): boolean {
-		if (shellWindow().picker.openModals().length > 0) return false;
+		if (shellWindow().modals.openModals().length > 0) return false;
 		if (this.closeLightboxInstead()) return true;
 		this.arrive({ type: "navigate_history", direction });
 		return true;
 	}
 
 	/**
-	 * The window-level gestures for Back and Forward: Electron's
-	 * `app-command` (the mouse's side buttons on Windows and Linux) and the
-	 * trackpad's `swipe` on macOS.
-	 *
-	 * Neither says which surface it was over, so both are decided by where the
-	 * keyboard is (`focusTarget`), which is the closest thing to "the area the
-	 * person is in" main has. Over a workbench they are left to VS Code, whose
-	 * own Back and Forward are the editor's (`historyKeys.ts`). The pages that
-	 * answer the side buttons in their own DOM (`shell/historyButtons.ts`) are
-	 * left out of `app-command`, so one press is never two moves.
+	 * The trackpad's `swipe` on macOS, Back or Forward through the places the
+	 * window has shown. It does not say which region it was over, so it is
+	 * decided by where the keyboard is (`ShellWindow.focusedRegion`), the
+	 * closest thing to "the area the person is in" main has. The mouse's side
+	 * buttons are the document's own to answer, in its DOM
+	 * (`shell/historyButtons.ts`): Electron's `app-command` for them is left
+	 * alone, so one press is never two moves.
 	 */
 	private installHistoryGestures(): void {
 		const shell = shellWindowIfCreated();
 		if (!shell) return;
-		const ownButtons = [
-			"/agents.html",
-			"/conversations.html",
-			"/sidebar.html",
-			"/pane.html",
-		];
-		shell.window.on("app-command", (_event, command) => {
-			const direction = appCommandDirection(command);
-			if (direction === undefined) return;
-			const url = shell.focusTarget().getURL();
-			if (!isAppHistorySurface(url)) return;
-			if (ownButtons.some((page) => url.includes(page))) return;
-			this.navigateHistory(direction);
-		});
 		shell.window.on("swipe", (_event, swiped) => {
 			const direction = swipeDirection(swiped);
 			if (direction === undefined) return;
-			if (!isAppHistorySurface(shell.focusTarget().getURL())) return;
+			if (!isAppHistorySurface({ region: shell.focusedRegion() })) return;
 			this.navigateHistory(direction);
 		});
 	}
@@ -3970,13 +3925,7 @@ export class AppController {
 					: undefined;
 		const tab: SideTab =
 			shown === undefined || shown === "terminal" ? "browser" : "terminal";
-		this.showWorkspacePage(workspaceId, tab, { focus: true }).catch(
-			(failure: unknown) => {
-				this.report(
-					this.noticeOf(errorWire(failure, "キーボードのコード操作")),
-				);
-			},
-		);
+		this.showWorkspacePageSaid(workspaceId, tab);
 	}
 
 	/**
@@ -4001,7 +3950,59 @@ export class AppController {
 	private showPage(workspaceId: WorkspaceId, repository: string): void {
 		if (this.pointToExtensionSettings(repository)) return;
 		this.pageShown(workspaceId, repository).catch((failure: unknown) => {
-			this.report(this.noticeOf(errorWire(failure, "キーボードのコード操作")));
+			this.report(
+				this.noticeOf(errorWire(failure, "キーボードのコード操作"), {
+					retry: () => {
+						this.showPage(workspaceId, repository);
+					},
+				}),
+			);
+		});
+	}
+
+	/**
+	 * A Workspace's side page shown and focused, from a chord: a failure is
+	 * said with 「再試行」, which shows it again (showing it twice is showing
+	 * it once).
+	 */
+	private showWorkspacePageSaid(workspaceId: WorkspaceId, tab: SideTab): void {
+		this.showWorkspacePage(workspaceId, tab, { focus: true }).catch(
+			(failure: unknown) => {
+				this.report(
+					this.noticeOf(errorWire(failure, "キーボードのコード操作"), {
+						retry: () => {
+							this.showWorkspacePageSaid(workspaceId, tab);
+						},
+					}),
+				);
+			},
+		);
+	}
+
+	/**
+	 * A link one of DevHub's pages let go of, opened as a clicked one is; a
+	 * failure is said with 「再試行」, which opens it again.
+	 */
+	private openLinkSaid(url: string): Promise<void> {
+		return this.openLink(url, undefined).catch((error: unknown) => {
+			this.report(
+				this.noticeOf(errorWire(error, `${url} を開く処理`), {
+					retry: () => this.openLinkSaid(url),
+				}),
+			);
+		});
+	}
+
+	/** The notification history opened; a failure said with 「再試行」. */
+	private openNotificationHistorySaid(): void {
+		void this.openNotificationHistory().catch((error: unknown) => {
+			this.report(
+				this.noticeOf(errorWire(error, "通知履歴の処理"), {
+					retry: () => {
+						this.openNotificationHistorySaid();
+					},
+				}),
+			);
 		});
 	}
 
@@ -4153,31 +4154,45 @@ export class AppController {
 	/**
 	 * A link clicked anywhere in DevHub (`docs/browser.md`): a web page opens
 	 * in a Workspace's own browser, on screen — the Workspace `routeLink`
-	 * reads from where it came from (`target`, the page `sender` is), else
-	 * Scratch. Any other scheme (`mailto:`…) goes to the system's handler.
+	 * reads from where it came from (`target`), else Scratch. Any other
+	 * scheme (`mailto:`…) goes to the system's handler.
 	 */
 	private async openLink(
 		url: string,
-		sender: Electron.WebContents | undefined,
 		target: LinkTarget | undefined,
+		where: BrowserOpener = "builtin",
 	): Promise<void> {
-		const browsers = this.browsers;
-		if (browsers === undefined || !opensInTheBrowser(url)) {
+		// The one rule for a URL opened outside a page (`outsideLinks.ts`).
+		const link = outsideLink(url);
+		if (link.kind === "refused") throw new Error(link.why);
+		// システムブラウザで開く: the web only; mail and another app's
+		// scheme have their own roads below.
+		if (where === "system") {
+			if (link.kind !== "web")
+				throw new Error(
+					`${url} はウェブのページではないため、システムブラウザでは開きません。`,
+				);
 			await electron.shell.openExternal(url);
 			return;
 		}
-		const page =
-			sender === undefined
-				? undefined
-				: shellWindowIfCreated()?.workspaceOfPage(sender);
+		if (link.kind === "mail") {
+			await electron.shell.openExternal(url);
+			return;
+		}
+		const browsers = this.browsers;
+		if (browsers === undefined) {
+			if (link.kind === "ask")
+				throw new Error(
+					`${link.scheme} のリンクは、DevHub のブラウザが起動してから確認して開きます。`,
+				);
+			await electron.shell.openExternal(url);
+			return;
+		}
 		const route = routeLink(
 			this.coordinator.model,
 			this.lastRepositoryStatus.workspaces,
 			url,
-			{
-				...(target === undefined ? {} : { target }),
-				...(page === undefined ? {} : { page }),
-			},
+			target ?? {},
 		);
 		if (route.select !== undefined)
 			await this.dispatchAwaiting({
@@ -4186,7 +4201,9 @@ export class AppController {
 				presentation: "full",
 			});
 		this.showSideArea(route.workspaceId, "browser", { focus: true });
-		await browsers.openLink(route.workspaceId, url);
+		// Another app's link: the person is asked in the browser's pane.
+		if (link.kind === "ask") browsers.askExternal(route.workspaceId, url);
+		else await browsers.openLink(route.workspaceId, url);
 	}
 
 	/**
@@ -4220,14 +4237,25 @@ export class AppController {
 			workspace?.id ??
 			model.orchestratorWorkspaceId ??
 			model.scratchWorkspaceId;
+		// The folder it is opened from: the trust it opens under
+		// (`fileInBrowser.ts`).
+		const from =
+			workspace ??
+			(workspaceId === undefined ? undefined : model.workspace(workspaceId));
 		await openFileInBrowser(
 			path,
 			where,
 			workspace === undefined || runtimeIdFor(workspace.location) === "local",
 			{
 				kindOf: localKindOf,
+				folder:
+					from !== undefined && from.location.kind === "local"
+						? from.location.path
+						: undefined,
+				trusted: (folder) =>
+					this.folderTrust.trusted(localRuntime(), "local", folder),
 				openExternal: (url) => electron.shell.openExternal(url),
-				openInBuiltin: async (url) => {
+				openInBuiltin: async (url, root) => {
 					const browsers = this.browsers;
 					if (browsers === undefined)
 						throw new Error("DevHub's browser is not ready yet.");
@@ -4235,7 +4263,7 @@ export class AppController {
 						focus: true,
 						...(asker === undefined ? {} : { asker }),
 					});
-					await browsers.openFile(workspaceId, url);
+					await browsers.openFile(workspaceId, url, root);
 				},
 			},
 		);
@@ -4531,7 +4559,7 @@ export class AppController {
 							palette: extension.manifest.command?.palette ?? [],
 						})),
 		});
-		const chosen = await shellWindow().picker.choose({
+		const chosen = await shellWindow().modals.choose({
 			kind: "command-palette",
 			rows,
 		});
@@ -4697,7 +4725,7 @@ export class AppController {
 			this.requestCloseWorkspace(workspaceId, "remove");
 			return;
 		}
-		shellWindow().picker.openModal({
+		shellWindow().modals.openModal({
 			kind: "worktree-close",
 			workspaceId,
 			label:
@@ -4725,7 +4753,7 @@ export class AppController {
 		agentId?: string,
 	): AppOutcomeWire {
 		if (outcome.kind === "confirmation_required") {
-			shellWindow().picker.openModal({
+			shellWindow().modals.openModal({
 				kind: "close-confirmation",
 				confirmationId: outcome.confirmationId,
 				purpose: outcome.purpose,
@@ -4976,6 +5004,30 @@ export class AppController {
 	 * grows here; the sweep is the one thing that shortens it, and only for a
 	 * machine it found clean and unused.
 	 */
+	/**
+	 * `saveState` from a change made in passing: a failure is said under
+	 * `STATE_NOT_SAVED` with 「再試行」, which saves the state as it is then
+	 * (a whole file, written again).
+	 */
+	private saveStateSaid(): void {
+		this.saveState().catch((error: unknown) => {
+			this.report(
+				this.noticeOf(
+					withDetail(
+						errorWireAt("persistence_degraded"),
+						this.persistenceReason(error),
+					),
+					{
+						key: STATE_NOT_SAVED,
+						retry: () => {
+							this.saveStateSaid();
+						},
+					},
+				),
+			);
+		});
+	}
+
 	private async saveState(): Promise<void> {
 		const remembered = new Set(this.state.session_machines);
 		for (const machine of this.workspaceMachines()) remembered.add(machine);
@@ -5189,17 +5241,7 @@ export class AppController {
 				const before = this.state.session_names;
 				this.rememberSessionName(kind, session, now.displayName);
 				if (this.state.session_names !== before) {
-					void this.saveState().catch((error: unknown) => {
-						this.report(
-							this.noticeOf(
-								withDetail(
-									errorWireAt("persistence_degraded"),
-									this.persistenceReason(error),
-								),
-								{ key: STATE_NOT_SAVED },
-							),
-						);
-					});
+					this.saveStateSaid();
 				}
 			});
 		}
@@ -5543,17 +5585,7 @@ export class AppController {
 
 	private setRecentlyClosed(stack: ClosedEntryRecord[]): void {
 		this.state.recently_closed = stack;
-		void this.saveState().catch((error: unknown) => {
-			this.report(
-				this.noticeOf(
-					withDetail(
-						errorWireAt("persistence_degraded"),
-						this.persistenceReason(error),
-					),
-					{ key: STATE_NOT_SAVED },
-				),
-			);
-		});
+		this.saveStateSaid();
 	}
 
 	/** `Cmd+Q Shift+T`: the newest entry; pressed again, the one before it. */
@@ -5585,7 +5617,7 @@ export class AppController {
 					detail: `${docker.machineLabel} に実行中のコンテナがありません。コンテナを起動（docker run、docker compose up）してから、もう一度実行してください。`,
 				});
 			}
-			const chosen = await shellWindow().picker.ask({
+			const chosen = await shellWindow().modals.ask({
 				title: "コンテナに接続",
 				question: `${abbreviateHome(location.path, home)} のツールチェーンにするコンテナは？`,
 				rows: choices.map((choice) => ({
@@ -5643,7 +5675,7 @@ export class AppController {
 			const chosen =
 				configs.length === 1
 					? 0
-					: await shellWindow().picker.ask({
+					: await shellWindow().modals.ask({
 							title: "コンテナで開き直す",
 							question: `${folder} のどの定義を使いますか？`,
 							rows: configs.map((config) => ({
@@ -5666,7 +5698,7 @@ export class AppController {
 				}),
 				current: workspace.container,
 				confirmBuild: async (build) => {
-					const answer = await shellWindow().picker.ask({
+					const answer = await shellWindow().modals.ask({
 						title: "コンテナで開き直す",
 						question: `${abbreviateHome(configFile, home)} の Dev Container が ${docker.machineLabel} にありません。ビルドしますか？ プルとビルドに数分かかることがあります。`,
 						rows: [
@@ -5945,13 +5977,6 @@ export class AppController {
 	}
 
 	/**
-	 * Where the title bar's bell is, as the window's own page last said
-	 * (`reportBellArea`); nothing while there is no bar. The notification
-	 * history is a popover pointing at it.
-	 */
-	private bellArea: PopoverAnchorWire | undefined;
-
-	/**
 	 * `Notification History…`, `Cmd+Q M` and the title bar's bell: every
 	 * notice this run, newest first (`noticeBoard.ts`), every one seen as
 	 * the list goes up. Choosing one that still holds presses its first
@@ -5961,11 +5986,12 @@ export class AppController {
 		const entries = this.board.history();
 		const rows = notificationRows(entries, Date.now());
 		this.board.readAll();
-		const anchor = this.bellArea;
-		const chosen = await shellWindow().picker.choose({
+		const chosen = await shellWindow().modals.choose({
 			kind: "notification-history",
 			rows,
-			...(anchor === undefined ? {} : { anchor }),
+			...(shellWindow().layoutState().titleBar === "shown"
+				? { atBell: true as const }
+				: {}),
 		});
 		const entry = entries[chosen];
 		if (entry?.action !== undefined) this.board.act(entry.id, 0);
@@ -5975,7 +6001,7 @@ export class AppController {
 	private async openRecentlyClosed(): Promise<void> {
 		const entries = [...this.state.recently_closed];
 		const now = Date.now();
-		const chosen = await shellWindow().picker.choose({
+		const chosen = await shellWindow().modals.choose({
 			kind: "recently-closed",
 			rows: entries.map((entry) => ({
 				title: closedEntryLabel(entry),
@@ -6328,17 +6354,7 @@ export class AppController {
 			from,
 			to,
 		);
-		void this.saveState().catch((error: unknown) => {
-			this.report(
-				this.noticeOf(
-					withDetail(
-						errorWireAt("persistence_degraded"),
-						this.persistenceReason(error),
-					),
-					{ key: STATE_NOT_SAVED },
-				),
-			);
-		});
+		this.saveStateSaid();
 	}
 
 	//#endregion
@@ -6667,14 +6683,10 @@ export class AppController {
 					};
 				}),
 			pages: () => [
-				...this.chromePages().map((page) => ({
-					pid: page.contents.getOSProcessId(),
-					name: PAGE_NAMES[page.name] ?? page.name,
-				})),
-				...shell.paneTerminalContents().map((contents) => ({
-					pid: contents.getOSProcessId(),
-					name: "エージェントのターミナルページ",
-				})),
+				{
+					pid: shell.window.webContents.getOSProcessId(),
+					name: "ウインドウのページ",
+				},
 				...[
 					{ contents: settingsWindowContents(), name: "設定" },
 					{ contents: taskManagerWindowContents(), name: "Task Manager" },
@@ -7415,12 +7427,6 @@ export class AppController {
 			});
 	}
 
-	/** The page zoom `contents` is drawn at (`CHANNELS.getPageZoom`). */
-	private pageZoomOf(contents: Electron.WebContents): number {
-		if (shellWindowIfCreated()?.isZoomedPage(contents) !== true) return 1;
-		return terminalZoomFactor(this.coordinator.model.terminalZoomPercent);
-	}
-
 	/**
 	 * What the window looks like, and the Agent panes' zoom beside it.
 	 *
@@ -7511,9 +7517,7 @@ export class AppController {
 	private send(channel: string, payload: unknown): void {
 		// No page is drawn on once they are closed (`lifecycle.ts`).
 		if (pagesClosed()) return;
-		for (const contents of projectionAudience(shellWindow())) {
-			contents.send(channel, payload);
-		}
+		shellDocument()?.send(channel, payload);
 		for (const listener of this.webListeners) listener(channel, payload);
 	}
 
@@ -7636,17 +7640,14 @@ export class AppController {
 	}
 
 	/**
-	 * Push to the one page that draws this, and to no other. See
-	 * `publishAudience.ts` for why the toasts have a smaller audience than a
-	 * projection does.
+	 * Push to the window's document, and not to the phone's pages: what
+	 * only the window draws (its notices).
 	 */
 	private sendToDisplay(channel: string, payload: unknown): void {
 		// No page is drawn on once they are closed (`lifecycle.ts`); a failure
 		// is said on the log by `report` instead.
 		if (pagesClosed()) return;
-		for (const contents of displayAudience(shellWindow())) {
-			contents.send(channel, payload);
-		}
+		shellDocument()?.send(channel, payload);
 	}
 
 	/**
@@ -7699,7 +7700,10 @@ export class AppController {
 	 */
 	noticeOf(
 		error: AppErrorWire,
-		more: Pick<Notice, "key" | "actions"> = {},
+		more: Pick<Notice, "key" | "actions"> & {
+			/** The failed operation, run again by 「再試行」 (`retryAction`). */
+			readonly retry?: () => unknown;
+		} = {},
 	): Notice {
 		const offered: NoticeAction[] = error.actions.map((action) =>
 			action === "open_settings"
@@ -7718,7 +7722,11 @@ export class AppController {
 			...(more.key === undefined ? {} : { key: more.key }),
 			summary: error.summary,
 			...(error.detail == null ? {} : { detail: error.detail }),
-			actions: [...(more.actions ?? []), ...offered],
+			actions: [
+				...(more.retry === undefined ? [] : [retryAction(more.retry)]),
+				...(more.actions ?? []),
+				...offered,
+			],
 		};
 	}
 
@@ -7825,6 +7833,10 @@ export class AppController {
 		this.arrivedAtWorkspace();
 		this.syncOrchestratorSoon();
 		this.syncGroupsSoon();
+		// Which Workspaces nothing holds any more, and which of the
+		// orchestrator's are done, are facts about the projection: read again
+		// at every change, never at one close path.
+		this.sweepWorkspacesSoon();
 		// An Agent nobody has read yet is the window asking to be looked at,
 		// and it is a fact about the projection like the menu and the title —
 		// so it is answered here, where everything that follows the projection
@@ -8015,14 +8027,11 @@ export class AppController {
 				? undefined
 				: {
 						workspaceId: visibleSide.workspaceId,
-						share: this.terminalSharePreview ?? model.sideShare,
+						share: model.sideShare,
 						tab: visibleSide.tab,
 						...(sideTerminalKey === undefined
 							? {}
 							: { terminalKey: sideTerminalKey }),
-						chromeHeight:
-							this.sideChromeHeight.get(visibleSide.workspaceId) ??
-							SIDE_STRIP_HEIGHT,
 					};
 		// Every right area shown once has its page, kept like a terminal's
 		// view, so coming back finds its strip and toolbar where they were.
@@ -8033,9 +8042,6 @@ export class AppController {
 				this.sideShown.delete(id);
 			}
 		}
-		for (const id of [...this.sideChromeHeight.keys()])
-			if (model.workspace(parseWorkspaceId(id)) === undefined)
-				this.sideChromeHeight.delete(id);
 		shell.syncSideViews([...this.sideShown]);
 		// The エディタ tabs on screen: the right area's, and the Orchestrator's
 		// Editor tab, its Workspace's page laid over the board's body
@@ -8110,46 +8116,29 @@ export class AppController {
 							this.boardTerminalKeys.inTerminal)
 					? "editor"
 					: "agents";
-		// While a divider is being dragged the views follow the pointer as
-		// they go; anything else is a change of arrangement, and the views it
-		// moves land in one frame each (`ShellWindow.setLayoutState`).
-		const live =
-			this.sidebarWidthPreview !== undefined ||
-			this.splitRatioPreview !== undefined ||
-			this.boardSharePreview !== undefined ||
-			this.terminalSharePreview !== undefined;
-		shell.setLayoutState(
-			{
-				// The window was built with one of the two chromes and the setting
-				// can have moved since; the setting wins, because it is what the
-				// page is drawing. Anything the config does not recognise is the
-				// chrome the window has, which is the one on screen.
-				titleBar: appearance.titleBar === "hidden" ? "hidden" : "shown",
-				density:
-					appearance.sidebarDensity === "comfortable"
-						? "comfortable"
-						: "compact",
-				sidebar: {
-					width: this.sidebarWidthPreview ?? snapshot.sidebar.width,
-					collapsed: snapshot.sidebar.collapsed,
-					...(this.sidebarOverlay ? { overlay: true } : {}),
-				},
-				surface:
-					surface.kind === "split" && this.splitRatioPreview !== undefined
-						? { ...surface, ratio: this.splitRatioPreview }
-						: surface,
-				keyboard,
-				boardShare: this.boardSharePreview ?? snapshot.boardShare,
-				...(layout.kind === "orchestrator" ? { board: true } : {}),
-				...(side === undefined ? {} : { side }),
-				...(conversation === undefined ? {} : { conversation }),
-				...(this.popupPages.size === 0 ? {} : { popups: [...this.popupPages] }),
-				...(onBoardTerminal ? { boardTerminal: boardTerminalKey } : {}),
-				...(onBoardEditor ? { boardEditor } : {}),
+		shell.setLayoutState({
+			// The window was built with one of the two chromes and the setting
+			// can have moved since; the setting wins, because it is what the
+			// page is drawing. Anything the config does not recognise is the
+			// chrome the window has, which is the one on screen.
+			titleBar: appearance.titleBar === "hidden" ? "hidden" : "shown",
+			density:
+				appearance.sidebarDensity === "comfortable" ? "comfortable" : "compact",
+			sidebar: {
+				width: snapshot.sidebar.width,
+				collapsed: snapshot.sidebar.collapsed,
 			},
-			{ live },
-		);
-		this.publishAreas(shell);
+			surface,
+			keyboard,
+			boardShare: snapshot.boardShare,
+			...(side === undefined ? {} : { side }),
+			...(conversation === undefined ? {} : { conversation }),
+			...(onBoardTerminal ? { boardTerminal: boardTerminalKey } : {}),
+			...(onBoardEditor ? { boardEditor } : {}),
+		});
+		// Whether a browser's page is on screen may have moved with it: what
+		// is drawn over the page follows (`BrowserHost.screenChanged`).
+		this.browsers?.screenChanged();
 	}
 
 	/** Whether the keys are the Terminal tab's while it is on screen. */
@@ -8247,20 +8236,6 @@ export class AppController {
 	/** The Workspaces whose right area has been shown: each has its page. */
 	private readonly sideShown = new Set<string>();
 	/**
-	 * How tall each right area's own chrome is over its browser's page, as
-	 * the page measured it (the strip, the toolbar, what it says under it).
-	 */
-	private readonly sideChromeHeight = new Map<string, number>();
-
-	/** A right area's page measured its chrome: lay the browser's page under it. */
-	sideChromeMeasured(workspaceId: string, height: number): void {
-		const rounded = Math.max(SIDE_STRIP_HEIGHT, Math.round(height));
-		if (this.sideChromeHeight.get(workspaceId) === rounded) return;
-		this.sideChromeHeight.set(workspaceId, rounded);
-		this.publishLayoutState();
-	}
-
-	/**
 	 * The Workspace whose editor area the Orchestrator's Terminal tab shows,
 	 * by its editor key, while the tab is on screen: the Orchestrator row's
 	 * own Workspace (`AppModel.orchestratorWorkspaceId`), its `ws-`
@@ -8356,76 +8331,6 @@ export class AppController {
 	}
 
 	/**
-	 * Where the workbench and the Sidebar are laid, to the pages that draw
-	 * against them.
-	 */
-	private publishAreas(shell: ShellWindow): void {
-		// The page draws its own states in the same rectangle the workbench is
-		// laid into, and the split's seam is where that rectangle ends. It is
-		// given the number rather than asked for it, so there is no
-		// arrangement in which the two can disagree about where the seam is.
-		//
-		// To the window's own page and to no other, and only when it moved:
-		// this runs on every projection, which is several times a second while
-		// an Agent works, and the rectangle is the same nearly every time. A
-		// page that has just started asks for it (`getWorkbenchArea`), so
-		// nothing depends on it being said again.
-		const workbench = shell.workbenchArea();
-		const workbenchKey = JSON.stringify(workbench);
-		if (workbenchKey !== this.workbenchAreaSent) {
-			this.workbenchAreaSent = workbenchKey;
-			shell.window.webContents.send(CHANNELS.workbenchAreaChanged, workbench);
-		}
-		// And the Sidebar is told its own, for one reason: a row has to be
-		// able to say where it is *in the window*, so that its tooltip is
-		// placed against the window rather than against the column it is in.
-		// Nothing about the Sidebar's own drawing depends on this — the
-		// column's width is the model's — which is why it is the rectangle and
-		// not just the origin: a row scrolled half out of the column has half
-		// an anchor, and a tooltip pointing at the invisible half points at
-		// nothing. To the Sidebar alone, when it moved, as above.
-		const sidebar = shell.sidebarArea();
-		const sidebarKey = JSON.stringify(sidebar);
-		if (sidebarKey !== this.sidebarAreaSent) {
-			this.sidebarAreaSent = sidebarKey;
-			shell.sidebar.contents()?.send(CHANNELS.sidebarAreaChanged, sidebar);
-		}
-	}
-
-	/** The last workbench and Sidebar rectangles said, as JSON: see `publishAreas`. */
-	private workbenchAreaSent: string | undefined;
-	private sidebarAreaSent: string | undefined;
-
-	/**
-	 * A drag in progress, in the page's own hand.
-	 *
-	 * The sidebar's handle and the split's seam move under the pointer, and the
-	 * model only learns where they stopped — sending an intent per pointer move
-	 * would put a round trip in the middle of the one thing that has to feel
-	 * direct. So the number the person is dragging to is told to main as it
-	 * moves and forgotten when the model has it: what is being reported is a
-	 * pointer, which the page owns, and not a rectangle, which it does not.
-	 */
-	private sidebarWidthPreview: number | undefined;
-	/**
-	 * Whether the Sidebar page is floating the expanded Sidebar over the
-	 * content (compact mode under the pointer). The page's to say, like a drag
-	 * preview, and for the same reason: see `LayoutPreviewWire.sidebarOverlay`.
-	 */
-	private sidebarOverlay = false;
-	/**
-	 * The pages with a popup open on them, whose views go over every other
-	 * view of the content while it is. The pages' to say: see
-	 * `LayoutState.popups` and `shell/popups.ts`.
-	 */
-	private readonly popupPages = new Set<PopupPage>();
-	private splitRatioPreview: number | undefined;
-	/** The Orchestrator board's share while its divider is dragged. */
-	private boardSharePreview: number | undefined;
-	/** The divider between the Agent and the right area, being dragged. */
-	private terminalSharePreview: number | undefined;
-
-	/**
 	 * Every page learns the appearance again: a setting changed, or the
 	 * colour theme's terminal colours did.
 	 */
@@ -8478,26 +8383,14 @@ export class AppController {
 	}
 
 	/**
-	 * Tell every page DevHub draws chrome on what the Workbench now looks like.
-	 *
-	 * All seven of them, and that is the point: a modal must never be a
-	 * different colour from the window it is standing on, and neither must a
-	 * notice or a tooltip. This used to go out on the *projection* audience,
-	 * which was every page that draws from the model — a set that happened to
-	 * coincide until `toasts` arrived with `onTheme` on its bridge and no
-	 * model behind it, and then silently did not.
+	 * Tell the window's document, and the phone's pages, what the Workbench
+	 * now looks like.
 	 */
 	publishTheme(palette: ShellPalette): void {
-		// Every page DevHub draws chrome on, which is not the same set as
-		// every page that draws from the model — `toasts` and `tooltip` have
-		// no model at all and are painted in the Workbench's colours like
-		// everything else. See `chromeAudience` in `publishAudience.ts`.
 		// The system's appearance can change as DevHub quits; nothing is
 		// drawn once the pages are closed (`lifecycle.ts`).
 		if (pagesClosed()) return;
-		for (const contents of chromeAudience(shellWindow())) {
-			contents.send(CHANNELS.themeChanged, palette);
-		}
+		shellDocument()?.send(CHANNELS.themeChanged, palette);
 		for (const listener of this.webListeners)
 			listener(CHANNELS.themeChanged, palette);
 	}
@@ -8845,15 +8738,16 @@ export class AppController {
 					? this.saidAs.get(error)
 					: undefined;
 			if (said !== undefined)
-				this.board.offer(said, {
-					label: "再試行",
-					run: () =>
+				this.board.offer(
+					said,
+					retryAction(() =>
 						this.askedAgain(request).catch((again: unknown) => {
 							const failure = namedFailure(again, "開く操作の再試行");
 							if (failure.wire.reported !== true)
 								this.report(this.noticeOf(failure.wire));
 						}),
-				});
+					),
+				);
 			throw error;
 		}
 	}
@@ -9674,7 +9568,7 @@ export class AppController {
 		// it. That simultaneity is the point: the person reads and edits while
 		// the program boots, and whichever of the two finishes last is what the
 		// send waits on.
-		shellWindow().picker.openModal({
+		shellWindow().modals.openModal({
 			kind: "injection-review",
 			agentId,
 			injectionId,
@@ -11603,58 +11497,6 @@ export class AppController {
 	}
 
 	/**
-	 * DevHub's own pages in the shell window, by name, with whether each is
-	 * drawn: what `--metrics` and the Task Manager name renderers by.
-	 */
-	private chromePages(): readonly {
-		readonly contents: Electron.WebContents;
-		readonly name: string;
-		readonly present: boolean;
-	}[] {
-		const shell = shellWindow();
-		return [
-			{
-				contents: shell.window.webContents,
-				name: "shell",
-				present: true,
-			},
-			{
-				contents: shell.sidebar.contents(),
-				name: "sidebar",
-				present: shell.sidebar.isVisible(),
-			},
-			{
-				contents: shell.agents.contents(),
-				name: "agents",
-				present: shell.agents.isVisible(),
-			},
-			{
-				contents: shell.conversations.contents(),
-				name: "conversations",
-				present: shell.conversations.isVisible(),
-			},
-			{
-				contents: shell.toasts.contents(),
-				name: "toasts",
-				present: shell.toasts.isPresent(),
-			},
-			{
-				contents: shell.picker.contents(),
-				name: "picker",
-				present: shell.picker.isPresent(),
-			},
-		].filter(
-			(
-				page,
-			): page is {
-				contents: Electron.WebContents;
-				name: string;
-				present: boolean;
-			} => page.contents !== undefined,
-		);
-	}
-
-	/**
 	 * `devhub --metrics`.
 	 *
 	 * The reading is taken here because this is the only object that has both
@@ -11668,17 +11510,16 @@ export class AppController {
 	 * take one.
 	 */
 	async metricsFromCli(): Promise<string> {
-		// DevHub's pages, by name. `onScreen` is "drawn": for the two layers that come and go
-		// it is presence in the window's child list, because a notice layer
-		// standing with nothing on it is a rectangle taking clicks for
-		// nothing; for the Sidebar and the Agents it is visibility, because
-		// both are always in the list and only one of them is always drawn.
-		const views = this.chromePages().map((page) => ({
-			pid: page.contents.getOSProcessId(),
-			id: page.contents.id,
-			surfaceKey: `chrome:${page.name}`,
-			onScreen: page.present,
-		}));
+		// The window's one document: every region DevHub draws is in it.
+		const document = shellWindow().window.webContents;
+		const views = [
+			{
+				pid: document.getOSProcessId(),
+				id: document.id,
+				surfaceKey: "chrome:shell",
+				onScreen: true,
+			},
+		];
 		const cpu = process.cpuUsage();
 		// A terminal DevHub cannot reach has no clients to report, which is a
 		// different sentence from "none are attached" only to a reader who has
@@ -11902,9 +11743,9 @@ export class AppController {
 	private publishGroup(workspaceId: string): void {
 		const groups = this.groups;
 		if (groups === undefined) return;
-		const contents = shellWindowIfCreated()?.sideContents(workspaceId);
-		if (contents === undefined || contents.isDestroyed()) return;
-		contents.send(CHANNELS.groupChanged, groups.wire(workspaceId));
+		const side = shellWindowIfCreated()?.regions.of("side", workspaceId);
+		if (side === undefined || side.isDestroyed()) return;
+		side.send(CHANNELS.groupChanged, groups.wire(workspaceId));
 	}
 
 	/**
@@ -12031,6 +11872,54 @@ export class AppController {
 			return { cancel: () => clearTimeout(timer) };
 		},
 	});
+
+	/**
+	 * The Workspaces nothing holds open, closed (`unheldWorkspaces.ts`): one
+	 * DevHub opened only for agents, once they have all gone.
+	 */
+	private readonly unheldCloser = new UnheldCloser({
+		unheld: () =>
+			unheldWorkspaces(this.snapshot()).filter(
+				(workspace) =>
+					this.coordinator.model.workspaces.find(
+						(one) => one.id === workspace.id,
+					)?.close.kind !== "running",
+			),
+		close: async (workspace) => {
+			// Its folder stays: nobody asked for a worktree to go.
+			const closed = await this.closeWorkspaceFromCli(workspace.id, {
+				worktree: "keep",
+				agents: undefined,
+				terminals: "close",
+				discardUnsaved: false,
+			});
+			return closed.kind === "closed"
+				? {}
+				: { problem: closed.questions.map((one) => one.why).join("; ") };
+		},
+		note: (line, failed) => {
+			console.log(line);
+			if (failed)
+				this.sayFailure("ワークスペースを閉じる処理")(new Error(line));
+		},
+		setTimer: (ms, run) => {
+			const timer = setTimeout(run, ms);
+			return { cancel: () => clearTimeout(timer) };
+		},
+	});
+
+	/** After the projection that moved has gone out: see `projectionChanged`. */
+	private sweepWorkspacesSoon(): void {
+		if (this.workspaceSweepDue) return;
+		this.workspaceSweepDue = true;
+		setImmediate(() => {
+			this.workspaceSweepDue = false;
+			this.unheldCloser.observe();
+			this.autoCloser.observe();
+		});
+	}
+
+	private workspaceSweepDue = false;
 
 	/**
 	 * A close or a drop's cleanup (docs/orchestrator.md "Completion"): the
@@ -12952,9 +12841,7 @@ export class AppController {
 					key,
 					summary: failure.summary,
 					...(failure.detail === undefined ? {} : { detail: failure.detail }),
-					...(retry === undefined
-						? {}
-						: { actions: [{ label: "再試行", run: retry }] }),
+					...(retry === undefined ? {} : { actions: [retryAction(retry)] }),
 				});
 			},
 			resolve: (key) => {
@@ -13036,6 +12923,22 @@ export class AppController {
 				await stopAsTheRowDoes(this.cliAgent(agentId), (intent) =>
 					this.dispatchAwaiting(intent),
 				);
+			},
+			// A stopped member's 「再試行」, as the agent's own failure notice
+			// does it (`agentFailureNotice`): followed again where its machine
+			// failed DevHub (`retryable`), else its CLI started again on the
+			// session, going on with the stopped turn (`restart`). Nothing to
+			// ask first: a stopped CLI runs nothing.
+			retryAgent: async (agentId) => {
+				const wiring = this.agentWiring;
+				if (wiring === undefined)
+					throw new Error("the agents are not running yet");
+				const conversation = await wiring.conversations.of(
+					parseAgentId(agentId),
+				);
+				await (conversation.facts().observation.failure?.retryable === true
+					? conversation.followAgain()
+					: conversation.restart());
 			},
 			reopenProfile: (profileId) => {
 				const purposes = this.config.orchestrator.purposes;
@@ -13608,6 +13511,7 @@ export class AppController {
 				...(agent.limitStop === undefined
 					? {}
 					: { limitStop: agent.limitStop }),
+				...(agent.stop === undefined ? {} : { stop: agent.stop }),
 				...(ask === undefined
 					? {}
 					: {
@@ -13819,6 +13723,13 @@ export class AppController {
 		const provider = profile.kind;
 		const now = Date.now();
 		const problem = this.profileUsability.get(profileId);
+		// An open agent of it stopped for want of a sign-in (`signedOut`).
+		const signedOut = this.coordinator.model.workspaces
+			.flatMap((workspace) => workspace.agents)
+			.find(
+				(agent) =>
+					agent.profile.kind === provider && agent.stop?.kind === "sign_in",
+			);
 		const cli = this.usageLimits
 			.wire()
 			.clis.find((one) => one.cli === provider);
@@ -13842,6 +13753,9 @@ export class AppController {
 				// only that model, not every session of the profile.
 				windows: accountWindows(provider, cli?.windows ?? []),
 				limitStops,
+				...(signedOut === undefined
+					? {}
+					: { signedOut: signedOut.displayName }),
 				threshold: this.config.orchestrator.usage_limit_percent,
 				now,
 				// Claude Code goes on past a full window on extra usage, by itself.
@@ -13892,7 +13806,7 @@ export class AppController {
 	 */
 	private pickPurpose(purpose: Purpose): PurposePick {
 		const pick = pickPurposeProfile(
-			this.config.orchestrator.purposes,
+			this.workingPurposes(),
 			purpose,
 			(id, pass) => this.profileUnusable(id, pass),
 		);
@@ -13934,12 +13848,24 @@ export class AppController {
 		});
 	}
 
-	/** An agent's profile for `purpose`: the usable one, else the first named. */
+	/**
+	 * `[orchestrator.purposes]` as an agent that works picks from: no bare
+	 * profile (`workingPurposes`). Only `startQuickSession` reads the
+	 * purposes as configured.
+	 */
+	private workingPurposes(): OrchestratorPurposes {
+		return workingPurposes(
+			this.config.orchestrator.purposes,
+			(id) => this.configuredProfile(id)?.bare === true,
+		);
+	}
+
+	/** An agent's profile for `purpose`: the usable one, else the first named; never bare. */
 	private profileForPurpose(purpose: Purpose): string | undefined {
 		const pick = this.pickPurpose(purpose);
 		return pick.kind === "profile"
 			? pick.profile
-			: purposeProfile(this.config.orchestrator.purposes, purpose);
+			: purposeProfile(this.workingPurposes(), purpose);
 	}
 
 	/** Why the window's Start cannot start one now; undefined when it can. */
@@ -14360,6 +14286,8 @@ export class AppController {
 				raiseBugReport: (request) => orchestrator().raiseBugReport(request),
 				separateBugReport: (id, moved) =>
 					orchestrator().separateBugReport(id, moved),
+				reviseBugReport: (id, change, by) =>
+					orchestrator().reviseBugReport(id, change, by),
 				reraiseEscalation: (id, changes, raisedBy) => {
 					const o = orchestrator();
 					const old = o.escalation(id);
@@ -14381,7 +14309,9 @@ export class AppController {
 								...(changes.title === undefined
 									? {}
 									: { title: changes.title }),
-								...(changes.kind === undefined ? {} : { kind: changes.kind }),
+								...(changes.addition === undefined
+									? {}
+									: { addition: changes.addition }),
 							},
 							raisedBy,
 						),
@@ -14482,6 +14412,7 @@ export class AppController {
 					presentations: [...profile.presentations],
 					...(profile.model === undefined ? {} : { model: profile.model }),
 					...((): {
+						bare?: true;
 						description?: string;
 						hidden?: true;
 						purposes?: string[];
@@ -14495,6 +14426,7 @@ export class AppController {
 							),
 						);
 						return {
+							...(configured?.bare === true ? { bare: true as const } : {}),
 							...(configured?.description === undefined
 								? {}
 								: { description: configured.description }),
@@ -15656,9 +15588,7 @@ export class AppController {
 	private async dispatchFromPage(wire: AppIntentWire): Promise<AppOutcomeWire> {
 		// Not awaited: the sheet stands until the person answers it.
 		if (wire.type === "open_notification_history") {
-			void this.openNotificationHistory().catch((error: unknown) => {
-				this.report(this.noticeOf(errorWire(error, "通知履歴の処理")));
-			});
+			this.openNotificationHistorySaid();
 			return { kind: "noop", snapshot: this.snapshot() };
 		}
 		let intent: UserIntent;
@@ -16107,47 +16037,43 @@ export class AppController {
 		// Every handler's failure crosses to the page as a named one
 		// (`pageIpc`'s `requestFailure`), whoever registered it.
 		const ipc = pageIpc();
+		// A page's message that failed (nobody to answer it): the person is told.
+		reportMessageFailures((failure) => {
+			this.report(this.noticeOf(failure.wire));
+		});
 		const handle = ipc.handle;
 		const receive = ipc.on;
-		this.browsers?.install(handle as never, receive as never);
+		this.browsers?.install(handle as never);
 		this.editors?.install(handle as never, receive as never);
 		if (this.extensionHosts !== undefined) {
 			installExtensionHostIpc(
 				this.extensionHosts,
 				receive as never,
-				(contents) => shellWindowIfCreated()?.editorOf(contents),
-				(contents) => shellWindowIfCreated()?.sideOf(contents),
+				(id, kind) => shellWindow().regions.get(id, kind),
 			);
 		}
 
-		// A right area's グループ tab: its Workspace's group chat.
-		handle(CHANNELS.getGroup, (event) => {
-			const workspaceId = shellWindowIfCreated()?.sideOf(event.sender);
-			if (workspaceId === undefined || this.groups === undefined)
-				throw new Error("this page is not a right area's");
-			return this.groups.wire(workspaceId);
+		// A right area's グループ tab: its Workspace's group chat. The
+		// requests of a right area name its instance (`regionInstances.ts`).
+		const sideOf = (instance: number): string =>
+			shellWindow().regions.get(instance, "side").workspaceId;
+		handle(CHANNELS.getGroup, (_event, instance: number) => {
+			if (this.groups === undefined)
+				throw new Error("DevHub's group chats are not running yet.");
+			return this.groups.wire(sideOf(instance));
 		});
-		handle(CHANNELS.groupAct, (event, action: GroupAction) => {
-			const workspaceId = shellWindowIfCreated()?.sideOf(event.sender);
-			if (workspaceId === undefined)
-				throw new Error("this page is not a right area's");
-			return this.groupAct(workspaceId, action);
-		});
+		handle(CHANNELS.groupAct, (_event, instance: number, action: GroupAction) =>
+			this.groupAct(sideOf(instance), action),
+		);
 		// An extension page in a right area asks the quick pick (a row's menu, `g?`).
-		handle(CHANNELS.askSidePage, (event, request: unknown) => {
-			if (shellWindowIfCreated()?.sideOf(event.sender) === undefined)
-				throw new Error("this page is not a right area's");
-			return shellWindow().picker.ask(askRequest(request));
-		});
+		handle(
+			CHANNELS.askSidePage,
+			(_event, instance: number, request: unknown) => {
+				sideOf(instance);
+				return shellWindow().modals.ask(askRequest(request));
+			},
+		);
 		handle(CHANNELS.getSnapshot, () => this.snapshot());
-		// A page that has just started has none of the pushes yet, and main
-		// says a rectangle only when it moves (`publishLayoutState`). The
-		// window's own page draws nothing at all until it has one —
-		// deliberately, because a guessed rectangle is the page having an
-		// opinion about the layout — so each page asks for its own as it
-		// starts listening (`onWorkbenchArea`, `onSidebarArea`).
-		handle(CHANNELS.getWorkbenchArea, () => shellWindow().workbenchArea());
-		handle(CHANNELS.getSidebarArea, () => shellWindow().sidebarArea());
 		handle(CHANNELS.getAppearance, () => this.appearance());
 		// Read back off the window rather than composed again: this is the
 		// name the OS is showing, which is the only thing the bar may letter.
@@ -16161,8 +16087,13 @@ export class AppController {
 			// An answer to a question — Go to's row, above all — is a move the
 			// person made from the keyboard, and it lands where a chord's does:
 			// in what it chose, not back in the Sidebar the question was asked
-			// from. The sheet going away is what places the keyboard.
-			if (event.sender === shellWindow().picker.contents()) {
+			// from. The sheet going away is what places the keyboard. A modal
+			// holds the document's keyboard while it stands, so what the
+			// document dispatches then is the modal's.
+			if (
+				event.sender === shellDocument() &&
+				shellWindow().modals.openModals().length > 0
+			) {
 				this.keyboardInSidebar = false;
 			}
 			return this.dispatchFromPage(intent);
@@ -16561,15 +16492,9 @@ export class AppController {
 		// The person's handling of a bug report: the window's alone.
 		handle(CHANNELS.handleBugReport, (_event, id: unknown, how: unknown) => {
 			try {
-				if (
-					typeof id !== "number" ||
-					(how !== "retry" &&
-						how !== "close" &&
-						how !== "mute" &&
-						how !== "separate")
-				)
+				if (typeof id !== "number" || (how !== "retry" && how !== "close"))
 					throw new Error(
-						"a bug report's handling names the report and how (retry, close, mute, separate)",
+						"a bug report's handling names the report and how (retry, close)",
 					);
 				this.requireOrchestrator().handleBugReport(id, how);
 			} catch (error: unknown) {
@@ -16925,23 +16850,30 @@ export class AppController {
 		handle(CHANNELS.openSettings, () => {
 			openSettingsWindow();
 		});
-		handle(CHANNELS.openLink, async (event, url: unknown, target: unknown) => {
-			// A `devhub:` link is a place inside DevHub, never the system's to
-			// open (`model/devhubLink.ts`); the page navigates it itself.
-			if (typeof url !== "string" || isDevhubLink(url))
-				throw namedFailure(
-					new Error(`${String(url)} is not a link to open outside DevHub`),
-				);
-			if (target !== undefined && !isLinkTarget(target))
-				throw namedFailure(
-					new Error(`${JSON.stringify(target)} is not a link's Workspace`),
-				);
-			try {
-				await this.openLink(url, event.sender, target);
-			} catch (error: unknown) {
-				throw namedFailure(error);
-			}
-		});
+		handle(
+			CHANNELS.openLink,
+			async (event, url: unknown, target: unknown, where: unknown) => {
+				// A `devhub:` link is a place inside DevHub, never the system's to
+				// open (`model/devhubLink.ts`); the page navigates it itself.
+				if (typeof url !== "string" || isDevhubLink(url))
+					throw namedFailure(
+						new Error(`${String(url)} is not a link to open outside DevHub`),
+					);
+				if (target !== undefined && !isLinkTarget(target))
+					throw namedFailure(
+						new Error(`${JSON.stringify(target)} is not a link's Workspace`),
+					);
+				if (where !== undefined && !isBrowserOpener(where))
+					throw namedFailure(
+						new Error(`${JSON.stringify(where)} is not a browser to open in`),
+					);
+				try {
+					await this.openLink(url, target, where);
+				} catch (error: unknown) {
+					throw namedFailure(error);
+				}
+			},
+		);
 		// A link menu's 内蔵ブラウザで開く / システムブラウザで開く on an HTML
 		// file (`model/fileOpeners.ts`). Reads nothing of its event: the
 		// phone reaches it too (`webCalls.ts`).
@@ -17021,72 +16953,22 @@ export class AppController {
 		handle(CHANNELS.saveSlideImages, (_event, request: unknown) =>
 			saveSlideImages(slideExport, request),
 		);
-		// Where the title bar's bell is: the one geometric fact the window's
-		// own page has that main has not, kept so the notification history
-		// points at the bell however it was opened (`openNotificationHistory`).
-		handle(CHANNELS.reportBellArea, (event, area: unknown) => {
-			if (event.sender !== shellWindow().window.webContents)
-				throw new Error("Only the window's own page draws the bell.");
-			const anchor = popoverAnchorOf(area);
-			this.bellArea = anchor;
-			// The history standing follows the bell: opening it marks every
-			// entry seen, so the bell's count goes and the bell moves under
-			// the popover's arrow.
-			const picker = shellWindow().picker;
-			for (const modal of picker.openModals()) {
-				if (modal.request.kind !== "notification-history") continue;
-				const { anchor: _was, ...rest } = modal.request;
-				picker.updateModal(modal.id, {
-					...rest,
-					...(anchor === undefined ? {} : { anchor }),
-				});
-			}
-		});
-		handle(CHANNELS.popupOpen, (event, open: boolean) => {
-			const page = shellWindow().popupPageOf(event.sender);
-			if (open) this.popupPages.add(page);
-			else this.popupPages.delete(page);
-			this.publishLayoutState();
-		});
 		handle(CHANNELS.lightboxOpen, (event, open: boolean) => {
 			if (open) this.lightboxPages.set(event.sender.id, event.sender);
 			else this.lightboxPages.delete(event.sender.id);
 		});
-		// A drag in progress, which is the one geometric fact the page owns
-		// while it lasts: the pointer is in the page, and the model only learns
-		// where the person stopped. Everything else about the layout is
-		// computed here — see `publishLayoutState`.
-		handle(CHANNELS.previewLayout, (_event, preview: LayoutPreviewWire) => {
-			if (preview.sidebarWidth !== undefined) {
-				this.sidebarWidthPreview = preview.sidebarWidth ?? undefined;
-			}
-			if (preview.sidebarOverlay !== undefined) {
-				this.sidebarOverlay = preview.sidebarOverlay === true;
-			}
-			if (preview.splitRatio !== undefined) {
-				this.splitRatioPreview = preview.splitRatio ?? undefined;
-			}
-			if (preview.boardShare !== undefined) {
-				const share = preview.boardShare;
-				this.boardSharePreview =
-					share === null || typeof share !== "number" || !Number.isFinite(share)
-						? undefined
-						: clampBoardShare(share);
-			}
-			if (preview.terminalShare !== undefined) {
-				const share = preview.terminalShare;
-				this.terminalSharePreview =
-					share === null || typeof share !== "number" || !Number.isFinite(share)
-						? undefined
-						: clampSideShare(share);
-			}
-			this.publishLayoutState();
+		// The document's focus moved to another region: the keys' surface,
+		// and a pane the person put the keyboard in (`ShellWindow.regionFocused`).
+		receive(CHANNELS.contentFocused, (event, focus: ContentFocusWire) => {
+			if (event.sender !== shellDocument()) return;
+			shellWindow().regionFocused(focus);
 		});
-		// Escape in the Sidebar. The page can blur its own row but it cannot
-		// focus a native workbench view, so where the keyboard goes stays main's
-		// one answer and this is only the ask.
-		// The floating Sidebar lost sight of the pointer and asks where it is.
-		handle(CHANNELS.sidebarPointer, () => shellWindow().sidebarPointer());
+		// The document asks what the window holds, as it starts, and where
+		// the keyboard goes (`onWindowArrangement`, `onPlaceKeyboard`).
+		handle(CHANNELS.getWindowArrangement, () => shellWindow().arrangement());
+		handle(CHANNELS.getKeyboardPlacement, () => shellWindow().placement());
+		handle(CHANNELS.getModals, () => shellWindow().modals.openModals());
+
 		handle(CHANNELS.focusSurface, () => {
 			this.placeKeyboardOnSurface();
 		});
@@ -17094,7 +16976,7 @@ export class AppController {
 		// set that is open because the overlay view is a fact about the window,
 		// not about whichever page happened to ask.
 		handle(CHANNELS.openModal, (_event, request: ModalRequest) =>
-			shellWindow().picker.openModal(request),
+			shellWindow().modals.openModal(request),
 		);
 		// A failure that *began* on a page arrives here, and goes out on the
 		// same channel every failure main raises goes out on. One display site,
@@ -17119,57 +17001,12 @@ export class AppController {
 					.join("\n\n"),
 			);
 		});
-		// The `toasts` view is exactly as big as the notices it is drawing,
-		// because a native view takes every click inside its bounds whether or
-		// not anything is painted there. This is the page saying how big that
-		// is; see `toastsView.ts`.
-		receive(
-			CHANNELS.toastsSize,
-			(_event, size: { readonly width: number; readonly height: number }) => {
-				shellWindow().toasts.setSize(size);
-			},
-		);
-		// The `tooltip` view is exactly as big as the box the page drew, for
-		// the same reason the notices are: a native view takes every click
-		// inside its bounds whether or not anything is painted there. See
-		// `tooltipView.ts`.
-		receive(
-			CHANNELS.tooltipSize,
-			(_event, size: { readonly width: number; readonly height: number }) => {
-				shellWindow().tooltip.setSize(size);
-			},
-		);
-		// A content page has drawn at the size its view waits at: the view goes
-		// to its place in one move (`ShellWindow.staged`).
-		receive(CHANNELS.layoutSettled, (_event, token: unknown) => {
-			if (typeof token === "number") shellWindow().layoutSettled(token);
-		});
-		// The zoom a page is drawn at, asked by its bridge as it starts: the
-		// Agent panes' for the pages that draw them, `1` for the rest.
-		handle(CHANNELS.getPageZoom, (event) => this.pageZoomOf(event.sender));
-		// The Sidebar asking for a tooltip over the window, about one of its
-		// own rows. It composes the sentence and knows where the pointer is
-		// resting; main owns where anything in the window goes. The anchor
-		// arrives in window coordinates — see `SidebarAreaWire` for how the
-		// page knows its own origin, which is main's number and not a
-		// measurement.
-		// A row's context menu (or a diagram's, from the Agents page), as a
-		// native menu over the window, so no view's bounds can clip it. The
-		// page's point plus the place main laid that page is where the click
-		// was. The tooltip goes first: it was about
-		// the row the pointer rested on, and the menu is what is being read now.
+		// A row's context menu (or a diagram's), as a native menu over the
+		// window, at the point the document asked, in the window's coordinates.
 		handle(
 			CHANNELS.showContextMenu,
-			(event, request: ContextMenuRequestWire) => {
-				const window = shellWindow();
-				window.tooltip.hide();
-				return popupContextMenu(
-					window.window,
-					request,
-					window.contextMenuOrigin(event.sender),
-					this.pageZoomOf(event.sender),
-				);
-			},
+			(_event, request: ContextMenuRequestWire) =>
+				popupContextMenu(shellWindow().window, request),
 		);
 		// The row menu's Copy Link: written and said here, as the chord's.
 		handle(
@@ -17186,43 +17023,25 @@ export class AppController {
 				throw new Error(`${String(text)} is not text to copy`);
 			this.copyText(text);
 		});
-		receive(CHANNELS.showTooltip, (_event, request: TooltipRequestWire) => {
-			shellWindow().tooltip.show(request);
-		});
-		receive(CHANNELS.hideTooltip, () => {
-			shellWindow().tooltip.hide();
-		});
-		// The pointer left the row — which the Sidebar cannot tell from the
-		// pointer arriving in the tooltip, two pixels away in another view. It
-		// is a request; main holds the box for a grace and the tooltip page's
-		// own report of where the pointer is decides. See `tooltipView.ts`.
-		receive(CHANNELS.releaseTooltip, () => {
-			shellWindow().tooltip.release();
-		});
-		// The other half of that: the `tooltip` page saying whether the pointer
-		// is in the box it drew.
-		receive(CHANNELS.tooltipPointer, (_event, inside: boolean) => {
-			shellWindow().tooltip.pointerIs(inside);
-		});
-		// The toasts page's gestures, by the id of the entry they are on
+		// The notices' gestures, by the id of the entry they are on
 		// (`noticeBoard.ts`): a button pressed — on a toast, or in the
 		// notification history — the toast put away or its time up, the
 		// toast reached by the pointer or the keyboard.
 		receive(CHANNELS.noticeAct, (event, id: unknown, index: unknown) => {
-			if (event.sender !== shellWindow().toasts.contents()) return;
+			if (event.sender !== shellDocument()) return;
 			if (typeof id !== "number" || typeof index !== "number") return;
 			this.board.act(id, index);
 		});
 		receive(CHANNELS.noticeHide, (event, id: unknown, reason: unknown) => {
-			if (event.sender !== shellWindow().toasts.contents()) return;
+			if (event.sender !== shellDocument()) return;
 			if (typeof id !== "number") return;
 			this.board.hide(id, reason === "timeout" ? "timeout" : "person");
 		});
 		receive(CHANNELS.noticeSeen, (event, id: unknown) => {
-			if (event.sender !== shellWindow().toasts.contents()) return;
+			if (event.sender !== shellDocument()) return;
 			if (typeof id === "number") this.board.seen(id);
 		});
-		// The page that draws notices is listening, for the first time or
+		// The document's notices are listening, for the first time or
 		// after a reload: what is on screen, and how long a toast stays up.
 		// A notice raised before there was a page is drawn now.
 		receive(CHANNELS.noticesListening, () => {
@@ -17232,7 +17051,7 @@ export class AppController {
 		handle(
 			CHANNELS.closeModal,
 			(_event, id: string, response: number | string | undefined) => {
-				shellWindow().picker.closeModal(id, response);
+				shellWindow().modals.closeModal(id, response);
 			},
 		);
 	}

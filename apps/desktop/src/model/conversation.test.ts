@@ -27,6 +27,8 @@ import {
   limitStop,
   limitResetAt,
   usageLimitSaid,
+  signInSaid,
+  signInStop,
   CREDIT_EXHAUSTED_NOTICE,
   creditRefusal,
   creditStop,
@@ -2015,5 +2017,56 @@ describe("the messages written, as the fold keeps them", () => {
       { send: "s2", reason: "rewind" },
       { send: "s1", reason: "rewind" },
     ]);
+  });
+});
+
+describe("a provider saying the agent is not signed in", () => {
+  it("is read from each CLI's own words for it", () => {
+    for (const words of [
+      "Invalid API key · Please run /login",
+      "OAuth token has expired. Please obtain a new token or refresh your existing token.",
+      'API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}',
+      "OAuth token revoked · Please run /login",
+      "Your access token could not be refreshed because your refresh token has expired. Please log out and sign in again.",
+      "Your access token could not be refreshed because your refresh token was already used. Please log out and sign in again.",
+      "Authentication required",
+      "Unauthorized",
+      "You are not logged in.",
+    ])
+      expect(signInSaid(words), words).toBe(true);
+  });
+
+  it("is not read from other failures, nor from words merely about authors or authorization flows", () => {
+    for (const words of [
+      undefined,
+      "You've hit your usage limit. … try again at 5:18 AM.",
+      "API Error: 529 Overloaded",
+      "stream disconnected before completion",
+      "The author of this file is unknown",
+      "Rate limit reached for requests",
+    ])
+      expect(signInSaid(words), String(words)).toBe(false);
+  });
+
+  it("stands while the conversation is stopped for it, and only then", () => {
+    expect(
+      signInStop({
+        state: {
+          phase: "broken",
+          failure: { code: "not_signed_in", detail: "sign in" },
+        },
+      }),
+    ).toEqual({ detail: "sign in" });
+    expect(
+      signInStop({
+        state: {
+          phase: "broken",
+          failure: { code: "refused", detail: "no" },
+        },
+      }),
+    ).toBeUndefined();
+    expect(
+      signInStop({ state: { phase: "ready", turn: "none" } }),
+    ).toBeUndefined();
   });
 });

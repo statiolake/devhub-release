@@ -40,7 +40,7 @@ import {
   type SessionSource,
 } from "../components/shell/SessionPicker";
 import { useAgents } from "./AgentsContext";
-import { devhub } from "./client";
+import { shellBridge } from "../window/bridge";
 import { perfProbe } from "../perfProbe";
 
 export function ConversationPane({
@@ -116,7 +116,7 @@ export function ConversationPane({
   // surface (the composer, the header), and what this pane binds is every
   // call the bridge can make for one Agent — the surface takes what it uses.
   const actions = useMemo(() => {
-    const bridge = devhub();
+    const bridge = shellBridge();
     return {
       writeClipboard: (text: string) => bridge.writeClipboard(text),
       copyText: (text: string) => bridge.copyText(text),
@@ -129,7 +129,8 @@ export function ConversationPane({
         bridge.saveSlideImages(request),
       showContextMenu: (request: ContextMenuRequestWire) =>
         bridge.showContextMenu(request),
-      openLink: (url: string) => bridge.openLink(url, { agentId }),
+      openLink: (url: string, where?: BrowserOpener) =>
+        bridge.openLink(url, { agentId }, where),
       send: (text: string, images: readonly ImageRef[]) =>
         bridge.conversation.send(agentId, text, images),
       startEditingPending: (pending: PendingId) =>
@@ -183,7 +184,7 @@ export function ConversationPane({
   const [resuming, setResuming] = useState(false);
   const [managingMcp, setManagingMcp] = useState(false);
   const mcpActions: McpPanelActions = useMemo(() => {
-    const bridge = devhub();
+    const bridge = shellBridge();
     return {
       refresh: () => bridge.conversation.mcp(agentId, { action: "refresh" }),
       act: (action, server) =>
@@ -197,7 +198,7 @@ export function ConversationPane({
     };
   }, [agentId, reportFailure]);
   const sessions: SessionSource = useMemo(() => {
-    const bridge = devhub().conversation;
+    const bridge = shellBridge().conversation;
     return {
       list: (scope) => bridge.listSessions(agentId, scope),
       preview: (session, cwd) => bridge.previewSession(agentId, session, cwd),
@@ -235,7 +236,7 @@ export function ConversationPane({
         <ApiAskBanner
           ask={apiAsk}
           answer={(choice) =>
-            devhub()
+            shellBridge()
               .conversation.answerApiAsk(agentId, choice)
               .catch(reportFailure)
           }
@@ -245,7 +246,7 @@ export function ConversationPane({
         <DirectTalkBanner
           direct={orchestration.direct === true}
           toggle={(on) =>
-            devhub().setAgentDirect(agentId, on).catch(reportFailure)
+            shellBridge().setAgentDirect(agentId, on).catch(reportFailure)
           }
         />
       ) : null}
@@ -280,7 +281,7 @@ export function ConversationPane({
           cli={cli}
           source={sessions}
           onChoose={(session) => {
-            void devhub()
+            void shellBridge()
               .conversation.resumeSession(agentId, session)
               .then(
                 () => setResuming(false),
@@ -293,7 +294,7 @@ export function ConversationPane({
           // Another worktree's session goes on there, in a new Agent; this
           // one is left as it is.
           onChooseElsewhere={(session) => {
-            void devhub()
+            void shellBridge()
               .conversation.resumeSessionElsewhere(agentId, session)
               .then(
                 () => setResuming(false),
@@ -383,7 +384,7 @@ function useConversation(
     if (!hidden) publishRef.current();
   }, [hidden]);
   useEffect(() => {
-    const bridge = devhub();
+    const bridge = shellBridge();
     /**
      * The fold of the attachment and every event since: changed in place
      * between frames, its snapshot what React is handed (`TranscriptFold`).
@@ -395,8 +396,13 @@ function useConversation(
     let drawn: Transcript | undefined;
     const draw = () => {
       if (current === undefined || current.fold.current === drawn) return;
-      drawn = current.fold.snapshot();
-      setTranscript(drawn);
+      const next = current.fold.snapshot();
+      drawn = next;
+      // Drawn as it comes, once a frame: what costs is laid off the
+      // document's thread (the render workers), so a key in between still
+      // reaches the screen in time (`docs/decisions/window.md`, the latency
+      // guard).
+      setTranscript(next);
     };
     const publish = () => {
       if (frame !== undefined || hiddenRef.current) return;

@@ -67,6 +67,7 @@ import {
   pickPurposeProfile,
   purposeProfile,
   planFirstProfile,
+  workingPurposes,
   type Unusable,
 } from "./orchestratorSettings.js";
 import { ORCHESTRATOR_LAUNCH_ID } from "./domain.js";
@@ -234,6 +235,39 @@ describe("[orchestrator] settings", () => {
     expect(AGENT_PURPOSES).toEqual(
       expect.arrayContaining(["solver", "review_light", "review_deep"]),
     );
+  });
+
+  it("never picks a bare profile for an agent that works: it falls to the next one, then the fallbacks", () => {
+    const bare = (profile: string) => profile.endsWith("-bare");
+    const purposes = {
+      quick_text: ["luna-bare", "haiku"],
+      gate_checker: ["haiku-bare"],
+      chore: ["sonnet"],
+      solver: ["opus"],
+    };
+    const working = workingPurposes(purposes, bare);
+    // A text-only member: the purpose's second, non-bare profile.
+    expect(pickPurposeProfile(working, "quick_text")).toEqual({
+      kind: "profile",
+      profile: "haiku",
+      purpose: "quick_text",
+    });
+    // Every profile of the purpose bare: its fallback's, as if unset.
+    expect(pickPurposeProfile(working, "gate_checker")).toMatchObject({
+      profile: "sonnet",
+      purpose: "chore",
+    });
+    expect(
+      pickPurposeProfile(
+        workingPurposes({ quick_text: ["luna-bare"] }, bare),
+        "quick_text",
+      ),
+    ).toEqual({ kind: "unset" });
+    expect(purposeProfile(working, "gate_checker")).toBe("sonnet");
+    // The quick questions themselves read the purpose as configured.
+    expect(
+      pickPurposeProfile(purposes, "quick_text", undefined, ["quick_text"]),
+    ).toMatchObject({ profile: "luna-bare" });
   });
 
   it("resolves each purpose to its own list first, then down its fallbacks", () => {

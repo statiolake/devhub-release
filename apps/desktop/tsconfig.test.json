@@ -9,5 +9,7 @@
   // files reach into both halves, and bundler resolution is the only one that
   // reads a `./x.js` specifier and a `./x` specifier as the same module.
   "extends": "./tsconfig.shell.json",
-  "include": ["test"]
+  // The Editor's ambient declarations (Vite's client types, Monaco's deep
+  // imports) come with it: `test/editor/page.tsx` mounts the Editor.
+  "include": ["test", "src/editor/vite-env.d.ts"]
 }

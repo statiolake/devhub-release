@@ -1,27 +1,22 @@
 // @vitest-environment jsdom
 
 /**
- * The Sidebar decides when a tooltip appears; it no longer decides where.
+ * The Sidebar decides when a tooltip appears; it does not decide where.
  *
- * It drew its own until now, and could not draw the one that mattered: a box
- * in this document is clipped by this view, and the row that most needs a
- * tooltip is the glyph on a collapsed rail — 44px wide with a title bar, 76px
- * without. The page's answer was `MIN_READABLE_WIDTH`: below a readable width,
- * draw nothing. That accepted the premise that the tooltip has to fit inside
- * the column, which is what gave the rail no hover at all and gave an expanded
- * row a sentence wrapped into a ribbon — one complaint, not two.
+ * It drew its own once, and could not draw the one that mattered: a box
+ * inside the Sidebar's column is clipped by the column, and the row that most
+ * needs a tooltip is the glyph on a collapsed rail. The box is drawn over the
+ * whole window now (`tooltip/TooltipApp.tsx`).
  *
- * So what is pinned here is what this page still owns. **When**: at once, for
+ * So what is pinned here is what the row still owns. **When**: at once, for
  * the pointer and the keyboard alike. **One for the whole tree.** **What it
- * says**, with the row's own lines. And the one number it has to get right —
- * the anchor in the *window's* coordinates, which is the row's box plus the
- * rectangle main told this view it occupies, never anything this page
- * measured about where it is.
+ * says**, with the row's own lines. And the anchor in the *window's*
+ * coordinates — the row's client box, every region being one document —
+ * clipped to the Sidebar's region.
  *
  * There is deliberately no assertion here about which side the tooltip lands
  * on, or whether it flips, or whether it is clamped. Those are
- * `windowLayout.ts`'s and are tested there. This file would only be able to
- * restate them.
+ * `windowLayout.ts`'s and are tested there.
  */
 
 import "@testing-library/jest-dom/vitest";
@@ -32,12 +27,77 @@ import {
   render,
   screen,
 } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RowTooltip } from "./RowTooltip";
-import type {
-  SidebarAreaWire,
-  TooltipRequestWire,
-} from "../../../ipc/contract";
+import type { TooltipRequest } from "../../tooltip/tooltipState";
+import type { LayoutRect } from "../../../model/windowLayout";
+
+/**
+ * Everything the Sidebar asked the window's one tooltip for, in order.
+ *
+ * Three things and not two, which is the point of the distinction: a request
+ * for a tooltip, an *order* to take it down, and a *release* — the pointer
+ * left the row, which may be for the box itself (`tooltipState.ts` holds it
+ * for a grace).
+ */
+type Asked = TooltipRequest | "hide" | "release";
+const sent = vi.hoisted(() => [] as unknown[]) as Asked[];
+
+vi.mock("../../tooltip/tooltipState", () => ({
+  showTooltip: (request: unknown) => sent.push(request as TooltipRequest),
+  hideTooltip: () => sent.push("hide"),
+  releaseTooltip: () => sent.push("release"),
+}));
+
+/** The expanded column, as the window lays it out: under the title band. */
+const COLUMN: LayoutRect = { x: 0, y: 38, width: 248, height: 862 };
+/** The collapsed rail with no title bar: the traffic lights' span. */
+const RAIL: LayoutRect = { x: 0, y: 38, width: 76, height: 862 };
+
+/** Where the Sidebar's region is in the window. */
+let area: LayoutRect = COLUMN;
+
+/** jsdom lays nothing out, so a box says where it is. */
+function boxAt(rect: LayoutRect): DOMRect {
+  return {
+    left: rect.x,
+    top: rect.y,
+    right: rect.x + rect.width,
+    bottom: rect.y + rect.height,
+    width: rect.width,
+    height: rect.height,
+    x: rect.x,
+    y: rect.y,
+  } as DOMRect;
+}
+
+/**
+ * Inside the column: a box at a place in the Sidebar region's own pixels,
+ * which the window's client box puts at the region's place plus that.
+ */
+function inColumn(left: number, top: number, width: number, height: number) {
+  return (node: HTMLElement | null) => {
+    if (!node) return;
+    node.getBoundingClientRect = () =>
+      boxAt({ x: area.x + left, y: area.y + top, width, height });
+  };
+}
+
+/** The Sidebar's region of the window's document. */
+function SidebarRegion({ children }: { readonly children: ReactNode }) {
+  return (
+    <div
+      data-region-key="sidebar"
+      ref={(node) => {
+        if (!node) return;
+        node.getBoundingClientRect = () => boxAt(area);
+      }}
+    >
+      {children}
+    </div>
+  );
+}
 
 /** The facts a row carries, as `rowDescription.ts` composes them. */
 const FACTS = [
@@ -46,30 +106,7 @@ const FACTS = [
   { icon: "branch", text: "main", style: "muted" },
 ];
 
-/**
- * Everything this page asked main for, in order.
- *
- * Three things and not two, which is the point of the distinction: a request
- * for a tooltip, an *order* to take it down, and a *release* — the pointer
- * left the row, which the Sidebar cannot tell from the pointer arriving in the
- * tooltip's own view. Only main sees both, so a release is a request main
- * arbitrates; see `main/shell/tooltipView.ts`.
- */
-type Asked = TooltipRequestWire | "hide" | "release";
-let sent: Asked[] = [];
-/** Main's push of where this view is. */
-let pushArea: ((area: SidebarAreaWire) => void) | undefined;
-
-/**
- * The expanded column, as main lays it out: under the title band, 248 wide.
- * Not a number this page could have worked out — that is the point of it
- * arriving on a wire.
- */
-const COLUMN: SidebarAreaWire = { x: 0, y: 38, width: 248, height: 862 };
-/** The collapsed rail with no title bar: the traffic lights' span. */
-const RAIL: SidebarAreaWire = { x: 0, y: 38, width: 76, height: 862 };
-
-/** A row, at a place in this view's own pixels. */
+/** A row, at a place in the column. */
 function Row({
   top,
   height = 24,
@@ -81,19 +118,7 @@ function Row({
     <button
       type="button"
       data-tooltip-lines={JSON.stringify(FACTS)}
-      ref={(node) => {
-        if (!node) return;
-        // jsdom lays nothing out, so the row says where it is.
-        node.getBoundingClientRect = () =>
-          ({
-            left: 8,
-            right: 40,
-            top,
-            bottom: top + height,
-            width: 32,
-            height,
-          }) as DOMRect;
-      }}
+      ref={inColumn(8, top, 32, height)}
     >
       widget
     </button>
@@ -103,19 +128,17 @@ function Row({
 function mount(top: number) {
   return render(
     <>
-      <Row top={top} />
+      <SidebarRegion>
+        <Row top={top} />
+      </SidebarRegion>
       <RowTooltip />
     </>,
   );
 }
 
-/** Main says where this view is. */
-function layOut(area: SidebarAreaWire) {
-  act(() => {
-    if (!pushArea)
-      throw new Error("the page never subscribed to its rectangle");
-    pushArea(area);
-  });
+/** The window lays the Sidebar out here. */
+function layOut(next: LayoutRect) {
+  area = next;
 }
 
 /** The pointer arrives on the row and rests there long enough. */
@@ -127,7 +150,7 @@ function hover(row: HTMLElement) {
 }
 
 /** The last thing asked for, which must be a request rather than a hide. */
-function raised(): TooltipRequestWire {
+function raised(): TooltipRequest {
   const last = sent.at(-1);
   if (last === undefined || typeof last === "string")
     throw new Error("no tooltip was asked for");
@@ -135,33 +158,21 @@ function raised(): TooltipRequestWire {
 }
 
 /** Only the tooltips that were asked for: no hides, no releases. */
-function requests(): TooltipRequestWire[] {
+function requests(): TooltipRequest[] {
   return sent.filter(
-    (entry): entry is TooltipRequestWire => typeof entry !== "string",
+    (entry): entry is TooltipRequest => typeof entry !== "string",
   );
 }
 
 beforeEach(() => {
   vi.useFakeTimers();
-  sent = [];
-  pushArea = undefined;
-  window.devhub = {
-    raiseFailure: () => undefined,
-    onTheme: () => () => undefined,
-    onSidebarArea: (listener: (area: SidebarAreaWire) => void) => {
-      pushArea = listener;
-      return () => (pushArea = undefined);
-    },
-    showTooltip: (request: TooltipRequestWire) => sent.push(request),
-    hideTooltip: () => sent.push("hide"),
-    releaseTooltip: () => sent.push("release"),
-  };
+  sent.length = 0;
+  area = COLUMN;
 });
 
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
-  delete window.devhub;
 });
 
 describe("the Sidebar's tooltips", () => {
@@ -186,7 +197,9 @@ describe("the Sidebar's tooltips", () => {
     let generation = 0;
     render(
       <>
-        <Row top={100} />
+        <SidebarRegion>
+          <Row top={100} />
+        </SidebarRegion>
         <RowTooltip generation={() => generation} />
       </>,
     );
@@ -235,22 +248,13 @@ describe("the Sidebar's tooltips", () => {
   it("carries a control's plain tooltip as a single line", () => {
     render(
       <>
-        <button
-          type="button"
-          data-tooltip="Create agent"
-          ref={(node) => {
-            if (!node) return;
-            node.getBoundingClientRect = () =>
-              ({
-                left: 8,
-                right: 28,
-                top: 100,
-                bottom: 120,
-                width: 20,
-                height: 20,
-              }) as DOMRect;
-          }}
-        />
+        <SidebarRegion>
+          <button
+            type="button"
+            data-tooltip="Create agent"
+            ref={inColumn(8, 100, 20, 20)}
+          />
+        </SidebarRegion>
         <RowTooltip />
       </>,
     );
@@ -260,11 +264,10 @@ describe("the Sidebar's tooltips", () => {
   });
 
   /**
-   * The one number this page has to get right: the row's own box plus the
-   * rectangle main told this view it occupies. Not `window.screenX`, not
-   * anything measured about where this view is.
+   * The one number the row has to get right: its box in the window, which
+   * is its client box — every region is one document.
    */
-  it("gives the anchor in the window's coordinates, not this view's", () => {
+  it("gives the anchor in the window's coordinates", () => {
     mount(100);
     layOut(COLUMN);
     hover(screen.getByRole("button"));
@@ -276,7 +279,7 @@ describe("the Sidebar's tooltips", () => {
     });
   });
 
-  it("moves the anchor when main moves the column", () => {
+  it("moves the anchor when the window moves the column", () => {
     mount(100);
     layOut({ ...COLUMN, y: 0 });
     hover(screen.getByRole("button"));
@@ -284,12 +287,18 @@ describe("the Sidebar's tooltips", () => {
   });
 
   /**
-   * Nothing is asked for before main has said where this view is. A guessed
-   * origin puts the sentence somewhere that is not beside the row, which is
-   * worse than a tooltip that is a moment late.
+   * A row's tooltip is about the Sidebar's rows only: an element carrying
+   * one in another region of the document raises nothing from here.
    */
-  it("asks for nothing at all until it knows where it is", () => {
-    mount(100);
+  it("asks for nothing for an element in another region", () => {
+    render(
+      <>
+        <div data-region-key="conversations">
+          <Row top={100} />
+        </div>
+        <RowTooltip />
+      </>,
+    );
     hover(screen.getByRole("button"));
     expect(requests()).toEqual([]);
   });
@@ -309,7 +318,7 @@ describe("the Sidebar's tooltips", () => {
     hover(screen.getByRole("button"));
     const onTheRail = raised();
     cleanup();
-    sent = [];
+    sent.length = 0;
     mount(100);
     layOut(COLUMN);
     hover(screen.getByRole("button"));
@@ -363,12 +372,12 @@ describe("the Sidebar's tooltips", () => {
   });
 
   /**
-   * Anything that moves the row out from under the tooltip takes it down. It
-   * matters more than it did: the tooltip is another view now and cannot be
-   * scrolled or resized away by the document that raised it.
+   * Anything that moves the row out from under the tooltip takes it down:
+   * the tooltip is drawn at the window's top tier, not inside the region
+   * that raised it, so it is not scrolled or resized away with the row.
    */
   it.each(["scroll", "resize", "blur"] as const)(
-    "takes it down on %s, which the tooltip's own view cannot see",
+    "takes it down on %s, which moves the row from under it",
     (event) => {
       mount(100);
       layOut(COLUMN);
@@ -397,12 +406,7 @@ describe("the Sidebar's tooltips", () => {
    * kept at both ends.
    */
   it("replaces the tooltip that is up when the pointer moves to another row", () => {
-    render(
-      <>
-        <Row top={100} />
-        <RowTooltip />
-      </>,
-    );
+    mount(100);
     layOut(COLUMN);
     const row = screen.getByRole("button");
     hover(row);
@@ -415,45 +419,22 @@ describe("the Sidebar's tooltips", () => {
 
   /**
    * An Issue mark or a stop button is a few pixels inside its row; the box
-   * main puts beside the column is level with the *row*.
+   * the window puts beside the column is level with the *row*.
    */
   it("anchors level with the row the element is in", () => {
     render(
       <>
-        <div
-          className="sidebar-row"
-          ref={(node) => {
-            if (!node) return;
-            node.getBoundingClientRect = () =>
-              ({
-                left: 0,
-                right: 240,
-                top: 100,
-                bottom: 126,
-                width: 240,
-                height: 26,
-              }) as DOMRect;
-          }}
-        >
-          <button
-            type="button"
-            data-tooltip="Issue #128"
-            ref={(node) => {
-              if (!node) return;
-              node.getBoundingClientRect = () =>
-                ({
-                  left: 150,
-                  right: 170,
-                  top: 103,
-                  bottom: 123,
-                  width: 20,
-                  height: 20,
-                }) as DOMRect;
-            }}
-          >
-            mark
-          </button>
-        </div>
+        <SidebarRegion>
+          <div className="sidebar-row" ref={inColumn(0, 100, 240, 26)}>
+            <button
+              type="button"
+              data-tooltip="Issue #128"
+              ref={inColumn(150, 103, 20, 20)}
+            >
+              mark
+            </button>
+          </div>
+        </SidebarRegion>
         <RowTooltip />
       </>,
     );

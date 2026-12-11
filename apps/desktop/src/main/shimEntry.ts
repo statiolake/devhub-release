@@ -12,6 +12,7 @@
 
 import { electron } from "./electron.js";
 import { letAgentsPageDictate } from "./voice/microphonePermission.js";
+import { holdDefaultPermissions } from "./shell/defaultPermissions.js";
 import { installQuitTrace } from "./shell/quitTrace.js";
 import { installMainErrorExit } from "./diagnostics/mainErrors.js";
 
@@ -25,6 +26,8 @@ installMainErrorExit();
 
 // Registered here so it runs before `main.ts`'s own `ready` listener: see
 // `voice/microphonePermission.ts`.
+// Then DevHub's pages are granted nothing else (`shell/defaultPermissions.ts`).
 electron.app.once("ready", () => {
 	letAgentsPageDictate(electron.session.defaultSession);
+	holdDefaultPermissions(electron.session.defaultSession);
 });

@@ -29,6 +29,11 @@
   /* The notice stack is laid over this box rather than inside the Surface, so
      a notice coming and going moves nothing. See `styles/toast.css`. */
   position: relative;
+  /* A box for laying out, over the browsers' pages (positioned, and after
+     them in the document): it takes no pointer, and only what it draws for
+     the person takes it back (the ground's states, the dividers), so a press
+     on a page reaches the page (`window/document.css`). */
+  pointer-events: none;
   display: flex;
   overflow: hidden;
   flex: 1;
@@ -1593,14 +1598,19 @@ body.is-resizing-sidebar {
  * gone. `fixed` and not `absolute`, because the owner's numbers are the
  * window's own and the bar above this is in the flow — measured, an absolute
  * rectangle inside the content box arrived 38 pixels too low, which is the bar
- * counted twice. The Sidebar, the workbenches and the Agents are sibling views over
- * this page now, and what this element draws is the three states in which none
- * of them has anything to show — so it is positioned exactly where the missing
- * child would have been, and the page's own document is simply the ground
+ * counted twice. The Sidebar, the Editor and the Agents are regions of their
+ * own over this one, and what this element draws is the three states in which
+ * none of them has anything to show — so it is positioned exactly where the
+ * missing region would have been, and the shell region is simply the ground
  * under all of them.
  */
 .surface {
   position: fixed;
+  /* The ground: under the browsers' pages, though positioned and after
+     them in the document (`window/document.css`). Over a page it took
+     every press meant for it. */
+  z-index: var(--z-behind);
+  pointer-events: auto;
   display: flex;
   overflow: hidden;
   min-width: 0;
@@ -1616,23 +1626,21 @@ body.is-resizing-sidebar {
 
 /* ----------------------------------------------------------------- panes */
 
-/* The seam: one pixel of the content area no child view covers, and that
-   pixel is its line. The owner reserves exactly that much — `SEAM_LINE` in
-   `main/shell/windowLayout.ts` — so the views either side are flush against
+/* The seam: one pixel of the content area between two regions, and that
+   pixel is its line. The layout reserves exactly that much — `SEAM_LINE` in
+   `model/windowLayout.ts` — so the regions either side are flush against
    the line whatever they draw (project-items#190; the line against the
-   Agent's own view is #178's, and it still is). It used to be six pixels, the
-   line and a strip of ground to grab it by, and beside a page that is not
-   the ground's colour — a white web page in the browser — the strip read as
-   a gap between the divider and its neighbour.
+   Agent's own region is #178's, and it still is).
 
-   What the hand finds is wider than the line all the same: a clear grab layer
-   of main's own lies over the line and three pixels past it either side
-   (`seamGrabs`, `main/shell/seamGrab.ts`), over the neighbours' views where
-   no element here can reach, and gives this page every mouse event it takes
-   — on the line until a press, then at the pointer. The divider below is
-   what hovers, drags and takes the keys, as it always was. */
+   What the hand finds is wider than the line all the same: the divider's
+   grab (`::before`) reaches `--seam-reach` past the line either side, over
+   the neighbours — a conversation, a terminal, a browser's page — because
+   the seam is drawn over every region (`--z-chrome`). A press takes the
+   pointer (`setPointerCapture`), so the drag follows it wherever it goes. */
 .split-seam {
   position: fixed;
+  z-index: var(--z-chrome);
+  pointer-events: auto;
   display: flex;
   width: 1px;
   /* Under the line, which is translucent: the colour it always was. */
@@ -1646,6 +1654,17 @@ body.is-resizing-sidebar {
   height: 100%;
   background: transparent;
   cursor: col-resize;
+}
+
+/* What the hand takes: the line and `--seam-reach` either side of it,
+   painting nothing. */
+.split-divider::before {
+  position: absolute;
+  top: 0;
+  right: calc(-1 * var(--seam-reach));
+  bottom: 0;
+  left: calc(-1 * var(--seam-reach));
+  content: "";
 }
 
 /* The line itself, and the only thing the seam paints: on hover, drag or keyboard focus it takes the accent, the same one
@@ -1679,6 +1698,13 @@ body.is-resizing-sidebar {
 
 .terminal-seam.is-stacked .split-divider {
   cursor: row-resize;
+}
+
+.terminal-seam.is-stacked .split-divider::before {
+  top: calc(-1 * var(--seam-reach));
+  right: 0;
+  bottom: calc(-1 * var(--seam-reach));
+  left: 0;
 }
 
 .terminal-seam.is-stacked .split-divider::after {
@@ -2010,15 +2036,12 @@ body.is-resizing-rows {
  * `shown` it is `.title-bar` above, and with `hidden` it is this strip. A drag
  * region is not a CSS hit test — Electron collects its rectangles from layout
  * and hands them to macOS, which takes the mouse before any page sees it — and
- * it collects them from the *window's own* web contents. This document is that
- * contents; the Sidebar is a `WebContentsView`, and whether a region declared
- * in one composes into the same handle is not something this codebase can
- * check. So it does not depend on it.
+ * it collects them from the window's web contents, this one document.
  *
- * It spans the window, and the owner leaves it uncovered exactly where it is
- * meant to be reachable: over the Sidebar's column, which starts below this
- * band (`windowLayout.ts`, `sidebarRect`). Everywhere else a child view is
- * drawn over it, which is what a strip under every child means.
+ * It spans the window, under every region: it is reachable exactly where no
+ * region is drawn over it, over the Sidebar's column, which starts below this
+ * band (`model/windowLayout.ts`, `sidebarRect`). Everywhere else a region
+ * lies over it.
  *
  * It carries nothing and can carry nothing: a control inside a drag rectangle
  * is a control nobody can press, because the region takes the mouse first. The
@@ -2080,10 +2103,9 @@ body.is-resizing-rows {
 /*
  * The window's "over here" is not drawn here any more.
  *
- * It was: a fixed ring over the whole page, breathing. The page is one child
- * of this window among several now, and a native view paints above it, so the
- * ring was hidden exactly when there was something to say. It is a Dock badge
- * and a critical Dock bounce instead — the window speaking for itself, from
+ * It was: a fixed ring over the whole page, breathing, hidden (while the
+ * workbenches were views painted above it) exactly when there was something
+ * to say. It is a Dock badge instead — the window speaking for itself, from
  * main. See `main/shell/windowAttention.ts`.
  */
 

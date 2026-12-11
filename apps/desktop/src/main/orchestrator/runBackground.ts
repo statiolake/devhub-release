@@ -12,10 +12,10 @@
  *   a restart forgets the accepted runs, and the loop's next pass does again
  *   what is missing.
  * - **The limit counts tasks**: those with an agent at work (`busy`), plus
- *   those with a run started and not finished — never one that waits on a
- *   usage limit's reset (`waits`). A task already counted
- *   starts its next run at once; a pinned task starts past the limit, and
- *   counts.
+ *   those with a run started and not finished — never one that waits on
+ *   someone: a usage limit's reset, a member stopped by a failure
+ *   (`waits`). A task already counted starts its next run at once; a pinned
+ *   task starts past the limit, and counts.
  * - **In the plan order**: the waiting runs start by their task's place
  *   (`order`), then by when they were accepted. A run of a task done or
  *   gone meanwhile never starts.
@@ -48,8 +48,10 @@ export interface MemberRunPorts extends HandoverPorts {
 	/** The open tasks an agent of which is at work now. */
 	readonly busy: () => ReadonlySet<number>;
 	/**
-	 * Whether a task waits on a usage limit's reset (`Task.usageWait`): it
-	 * holds no slot, whatever of it is busy, started or handed over.
+	 * Whether a task waits on someone — a usage limit's reset
+	 * (`Task.usageWait`), or a member stopped by a failure
+	 * (docs/orchestrator.md, "Stopped members"): it holds no slot, whatever
+	 * of it is busy, started or handed over.
 	 */
 	readonly waits: (task: number) => boolean;
 	/** Whether a task is pinned: its runs start past the limit. */
@@ -185,9 +187,10 @@ export class MemberRuns {
 	}
 
 	/**
-	 * The tasks counted against the limit now. A task that waits on a usage
-	 * limit's reset is never one: its member stopped at the limit and holds
-	 * no slot (the one rule, docs/orchestrator.md "Usage limits").
+	 * The tasks counted against the limit now. A task that waits on someone
+	 * (`waits`: a usage limit's reset, a member stopped by a failure) is
+	 * never one: its member stopped and holds no slot (the one rule,
+	 * docs/orchestrator.md "Usage limits", "Stopped members").
 	 */
 	#counted(): Set<number> {
 		const counted = new Set(this.ports.busy());

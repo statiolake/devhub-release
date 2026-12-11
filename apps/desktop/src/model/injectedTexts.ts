@@ -10,7 +10,7 @@
  * team's own skill is where the person adds to them.
  */
 
-import { kindList, MEMBER_KIND_CHOICES } from "./ruleCards.js";
+import { askHow } from "./ruleCards.js";
 
 export interface InjectedText {
   /** What it is, for the skill's list. */
@@ -20,7 +20,7 @@ export interface InjectedText {
   readonly text: string;
 }
 
-const raiseHow = `devhub --tell escalation new --kind ${MEMBER_KIND_CHOICES} --title … --body - (種類は自分で選ぶ: ${kindList("ja")}。本文は手を入れずにそのままマスターに見せられるように書く: 状況・証拠・いま要るもの・答えのあと何をするか。スクリーンショットや出力は --attach、PR や Issue は URL で)`;
+const raiseHow = `devhub --tell escalation new --title … --body - (${askHow("ja")}。本文は手を入れずにそのままマスターに見せられるように書く: 状況・証拠・いま要るもの・答えのあと何をするか。スクリーンショットや出力は --attach、PR や Issue は URL で)`;
 export const INJECTED_TEXTS = {
   illegal_wait: {
     about:
@@ -57,7 +57,7 @@ export const INJECTED_TEXTS = {
     about:
       "to a member started for a task on a profile of [orchestrator] plan_first, with its first message: settle the plan of a large change with the leader before implementing it (the /devhub-member skill has the rest)",
     placeholders: [],
-    text: '大きな変更 (複数ファイル、設計や構造) は、実装の前に escalation new --kind proceed --title "方針: …" で方針を上げ、リーダーの LGTM を待ってください。\n本文: 何をどう変えるか、変えるファイル、選ばなかった案、確かめ方。小さく機械的な変更はそのまま進めてよい。',
+    text: '大きな変更 (複数ファイル、設計や構造) は、実装の前に escalation new --title "方針: …" で方針を上げ、リーダーの LGTM を待ってください。\n本文: 何をどう変えるか、変えるファイル、選ばなかった案、確かめ方。小さく機械的な変更はそのまま進めてよい。',
   },
   decided: {
     about: "to a member: the leader decided its escalation",
@@ -68,19 +68,13 @@ export const INJECTED_TEXTS = {
     about:
       "to a member: the leader's screening turn sent its escalation back (withdrawn, not raised to the master)",
     placeholders: ["ID", "TITLE", "WHY"],
-    text: "!{ID}「{TITLE}」を差し戻します。足りないものを足して escalation reraise {ID} --body - で上げ直してください: {WHY}",
+    text: "!{ID}「{TITLE}」を差し戻します。足りないものを escalation reraise {ID} --add - で足して上げ直してください (本文・選択肢・リンクはそのまま引き継がれ、--add の文が本文の後に付きます): {WHY}",
   },
   withdrawn_moved: {
     about:
       "to an escalation's raiser (its member, or the leader): its task's member started running, so DevHub withdrew it ({ID}, {TITLE})",
     placeholders: ["ID", "TITLE"],
     text: "!{ID}「{TITLE}」を取り下げました (メンバーが動き出したため)。まだ必要なら escalation reraise {ID} で上げ直してください。",
-  },
-  withdrawn_bug: {
-    about:
-      "to an escalation's raiser (its member, or the leader): a bug report was raised on its task, which overrides an escalation there, so DevHub withdrew it ({ID}, {TITLE}; {BUG}: the report)",
-    placeholders: ["ID", "TITLE", "BUG"],
-    text: "!{ID}「{TITLE}」を取り下げました (このタスクに不具合報告 {BUG} が立ったため)。まだ必要なら escalation reraise {ID} で上げ直してください (不具合報告が扱われるまで下書きのまま待ちます)。",
   },
   hour_withdrawn: {
     about:
@@ -200,19 +194,13 @@ export const INJECTED_TEXTS = {
     about:
       "the answer to the decoy `task done T` in a workflow state that does not allow it ({TASK}; {STATE}: its state; {ALLOWED}: the states that allow it)",
     placeholders: ["TASK", "STATE", "ALLOWED"],
-    text: '%{TASK} はいまの工程 ({STATE}) では完了にできない。完了を報告できるのは {ALLOWED} の工程だけ。ワークフローの工程を進める (PR のマージや Issue のクローズ、取り返しのつかない工程は proceed で許可を求める)。工程が done = "auto" の工程に届けば DevHub がタスクを閉じる。何も閉じていない。',
+    text: '%{TASK} はいまの工程 ({STATE}) では完了にできない。完了を報告できるのは {ALLOWED} の工程だけ。ワークフローの工程を進める (PR のマージや Issue のクローズ、取り返しのつかないことはマスターに escalation new で聞く)。工程が done = "auto" の工程に届けば DevHub がタスクを閉じる。何も閉じていない。',
   },
   decoy_done_follow_up: {
     about:
       "the answer to the decoy `task done T --follow-up` (work handed on from a done task)",
     placeholders: ["TASK"],
-    text: "完了は残作業がないときだけ: %{TASK} に続きがあるなら完了ではない。作業を続けるか、取り返しのつかない工程なら proceed で許可を求める。別の作業はリーダーが計画する (task new)。何も閉じていない。",
-  },
-  decoy_kind_question: {
-    about:
-      "the answer to the decoy `escalation new --kind question` (a member wants the master to choose)",
-    placeholders: [],
-    text: `question という種類はない: 取り返しのつく選択は自分で決めて報告に書く。${kindList("ja")}。何も起票していない。`,
+    text: "完了は残作業がないときだけ: %{TASK} に続きがあるなら完了ではない。作業を続けるか、取り返しのつかないことならマスターに escalation new で聞く。別の作業はリーダーが計画する (task new)。何も閉じていない。",
   },
   decoy_wait_background: {
     about:

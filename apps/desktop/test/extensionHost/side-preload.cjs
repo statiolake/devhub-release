@@ -1,10 +1,13 @@
 /**
- * A right area's bridge in the test (`SideBridge`, as `src/preload/side.ts`
- * builds it), with only what the area calls while it draws an extension's
- * side tab, answered by the test's own main
+ * The window's bridge in the test, as much of it as one right area drawn
+ * alone calls (`side(instance)` as `src/preload/shell.ts` builds it, and the
+ * window's members the area reaches), with only what the area calls while it
+ * draws an extension's side tab, answered by the test's own main
  * (`extension-host-under-electron.mjs`): the area's state, its port to the
  * UI host (posted into the page as the real preload does), the Editor's
- * theme. Sandboxed, so plain CommonJS with nothing but `electron`.
+ * theme. Sandboxed, so plain CommonJS with nothing but `electron`. Every
+ * other member of the real bridge is spelled too, as a stub, and nothing
+ * more (`src/preload/standIns.test.ts` holds it to that).
  */
 
 /* global window */
@@ -15,22 +18,18 @@ const { contextBridge, ipcRenderer } = require("electron");
 const { channels, portMessage } = ipcRenderer.sendSync("side-test:channels");
 const none = () => () => undefined;
 
-contextBridge.exposeInMainWorld("devhub", {
-  raiseFailure: (error) => {
-    ipcRenderer.send("side-test:failure", error);
-  },
-  onTheme: none,
+/** The right area's half of the window's bridge (`ShellBridge.side`). */
+const side = {
   getSide: () => ipcRenderer.invoke("side-test:side"),
   onSide: none,
   getGroup: () => ipcRenderer.invoke("side-test:group"),
   onGroup: none,
+  groupAct: () => Promise.resolve(),
   act: () => Promise.resolve(),
-  reportChromeHeight: () => undefined,
   onFocusAddress: none,
-  onReview: none,
   askPage: () => Promise.resolve(-1),
   startSidePages: () => {
-    ipcRenderer.send(channels.startSidePages);
+    ipcRenderer.send(channels.startSidePages, 1);
   },
   onEditorTheme: (listener) => {
     const handler = (_event, theme) => listener(theme);
@@ -57,10 +56,24 @@ contextBridge.exposeInMainWorld("devhub", {
       ipcRenderer.send(channels.frameAnswer, answer);
     },
   },
+};
+
+contextBridge.exposeInMainWorld("devhub", {
+  raiseFailure: (error) => {
+    ipcRenderer.send("side-test:failure", error);
+  },
+  onTheme: none,
+  // What the page slot listens for: nothing is drawn over a page here.
+  onBrowserOverlay: none,
+  showContextMenu: () => Promise.resolve(undefined),
+  // The page draws one right area, instance 1.
+  side: () => side,
 });
 
-ipcRenderer.on(channels.extensionHostPort, (event, end) => {
+// As `src/preload/shell.ts`: main posts the instance and the end as one
+// message, and the document is told both.
+ipcRenderer.on(channels.extensionHostPort, (event, [instance, end]) => {
   const port = event.ports[0];
   if (port === undefined) return;
-  window.postMessage({ type: portMessage, end }, "*", [port]);
+  window.postMessage({ type: portMessage, instance, end }, "*", [port]);
 });

@@ -244,8 +244,8 @@ export function CloseConfirmationSheet({
   /**
    * Every Agent there is, or nothing when this page does not know yet.
    *
-   * The picker page is a page of its own, so its projection is
-   * still in flight while the sheet mounts. "I have not been told" is not "the
+   * The picker's projection can still be in flight while the sheet mounts
+   * (a window's document drawn again after a crash, say). "I have not been told" is not "the
    * Agent is gone", and only the second of those may settle a question.
    */
   const agents =

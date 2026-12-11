@@ -32,22 +32,17 @@ import {
 } from "../../../model/gateConditions.js";
 import {
 	ESCALATION_KINDS,
-	MEMBER_KINDS,
-	isMemberKind,
-	SUPPRESS_NEEDS,
-	SUPPRESS_ONLY,
+	askedKind,
+	KIND_CARDS,
+	STEP_OR_EVENT,
 	suppressRefusal,
+	type AskedKind,
 	type EscalationKind,
-	type MemberKind,
 } from "../../../model/escalations.js";
 import { decoyAnswer } from "../../../model/decoys.js";
-
-/** The kinds the leader raises to the person itself (`escalation new --kind … --task`): the member's. */
-const LEADER_ROUTE_KINDS = MEMBER_KINDS.join("|");
 import {
+	askHow,
 	helpColumn,
-	kindList,
-	MEMBER_KIND_CHOICES,
 	type DecoyName,
 } from "../../../model/ruleCards.js";
 import { parseNodeRef, type NodeRef } from "../../../model/plan.js";
@@ -69,6 +64,7 @@ import {
 	type TokenView,
 } from "../../../ipc/tokenUsage.js";
 import { parseSince, parseUntil, type TokenSince } from "./tokens.js";
+import { asksForHelp, END_OF_OPTIONS, optionShaped } from "../words.js";
 import {
 	DECISION_KINDS,
 	type DecisionKind,
@@ -522,9 +518,10 @@ export type TellCommand =
 			readonly id: number;
 			/** `--agent`: the task's agent to contact. */
 			readonly agent?: string;
-			/** `--title`, `--body`: the raiser's draft amended. */
+			/** `--title`, `--body`, `--add`: the raiser's draft amended (`WordsChanges`). */
 			readonly title?: string;
 			readonly body?: string;
+			readonly addition?: string;
 	  }
 	| {
 			/**
@@ -546,16 +543,27 @@ export type TellCommand =
 			readonly reason?: string;
 	  }
 	| {
+			/** `bug edit N [--title T] [--body -]`: an open report's words revised, by anyone. */
+			readonly verb: "bug-edit";
+			readonly id: number;
+			readonly title?: string;
+			readonly body?: string;
+	  }
+	| {
 			/**
-			 * An escalation (`docs/orchestrator.md`, "Raising one: a draft"): the
-			 * member's kind, a title, a body, attachments and links — the
-			 * leader screens it.
+			 * An escalation (`docs/orchestrator.md`, "Raising one: a draft"): a
+			 * title, a body, buttons, attachments and links — the leader
+			 * screens a member's. What it carries names its kind
+			 * (`askedKind`): `--step` an approval, `--event` a mute, neither a
+			 * plain question.
 			 */
 			readonly verb: "escalation-new";
-			/** What it is: the member's choice (`MEMBER_KINDS`). */
-			readonly kind: MemberKind;
-			/** `--step S`: a proceed's workflow step. */
+			/** What it is, by what it carries (`askedKind`). */
+			readonly kind: AskedKind;
+			/** `--step S`: the workflow step an approval approves. */
 			readonly step?: string;
+			/** `--option TEXT`…: a plain question's buttons. */
+			readonly options?: readonly string[];
 			/** `--event E [--pr URL]`: what a suppress_event mutes. */
 			readonly suppress?: { readonly event: string; readonly pr?: string };
 			readonly task: number;
@@ -603,16 +611,16 @@ export type TellCommand =
 			/** A withdrawn escalation raised again (`escalation reraise`). */
 			readonly verb: "escalation-reraise";
 			readonly id: number;
+			/** `--title`, `--body`, `--add`: what it changes (`WordsChanges`); the rest is carried. */
 			readonly body?: string;
 			readonly title?: string;
-			/** `--kind K`: another of the member's kinds (one withdrawn with none). */
-			readonly kind?: MemberKind;
+			readonly addition?: string;
 	  }
 	| {
 			readonly verb: "escalation-list";
 			readonly state?: "draft" | "screening" | "open";
 			readonly task?: number;
-			/** `--kind proceed`: of that kind. */
+			/** `--kind approval`: of that kind. */
 			readonly kind?: EscalationKind;
 			/** `--cause gate.check`: raised in that kind of delivery (every state). */
 			readonly cause?: string;
@@ -839,6 +847,10 @@ usage: devhub --tell [--json] [--as <name>] <subcommand> [arguments]
                --any', and who answered in 'answered via devhub CLI by
                <name>'. Without it every such caller is one, "external".
                Refused inside DevHub, where the caller is its agent
+  --help, -h   this text, wherever it stands before a --
+  --           every word after it is text, whatever it looks like (a
+               message starting with -); before it an option no command
+               takes is refused, never read as text
 
   skill                            the /devhub skill (SKILL.md) for this
                                    DevHub's devhub command: an agent DevHub
@@ -1481,13 +1493,14 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    in a done = "auto" state). --follow-up is a
                                    decoy (done leaves nothing behind). An
                                    ephemeral or tracking task closes at once
-  task drop <t>                    the leader only: give up a task whose
-                                   every root card is someone else's
+  task drop <t>                    the leader only: give up a task with
+                                   no card of the person's — no card at
+                                   all, or every root card someone else's
                                    (not done, nothing said; its agents
                                    stopped, its worktrees removed; refused
-                                   with no card, a card of the person's or
-                                   unread, or anything running for it; the
-                                   main leader: any card)
+                                   with a card of the person's or unread,
+                                   or anything running for it; the main
+                                   leader: any card)
   task cleanup <t> [--discard]     the leader only: settle a close or drop
                                    whose cleanup stopped at work left in
                                    the task's worktrees (待機: 後片付け待ち,
@@ -1503,15 +1516,17 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    the leader or the person: put the task's
                                    Issue in its workflow's entry state (or
                                    the named one)
-  escalation new --kind ${MEMBER_KIND_CHOICES} --title <t>
-                 --body <text>|- [--step <s>] [--attach <file>[=<caption>]]...
-                 [--link <url>[=<label>]]... [--event <kind> [--pr <url>]]
-${helpColumn(`a member's escalation about its task, of the kind it chooses: ${kindList("en")}. --step: the workflow's approval step a proceed enters, implied when there is one. --event, --pr: a suppress_event's event (any システム通知's kind) and, for one pull request only, that pull request; the event is not told while it waits. Written ready for the master, who reads it as is: what was done and why, evidence (--attach, the PR's URL), what is needed, what follows. It is your task's draft until your turn ends (amend it meanwhile with escalation edit), then a leader turn screens it. One per task: refused while the task has a draft. --kind done is task done's; --kind question and --to-master are decoys`)}
+  escalation new --title <t> --body <text>|- [--option <o>]... [--step <s>]
+                 [--event <kind> [--pr <url>]] [--attach <file>[=<caption>]]...
+                 [--link <url>[=<label>]]...
+${helpColumn(`ask the master about your task: ${askHow("en")}. With neither it records nothing, whatever the answer; every answer goes to the leader. Written ready for the master, who reads it as is: what was done and why, evidence (--attach, the PR's URL), what is needed, what follows. It is your task's draft until your turn ends (amend it meanwhile with escalation edit), then a leader turn screens it. One per task: refused while the task has a draft. The work done is task done's; --to-master is a decoy`)}
   bug <title> [--body <text>|-] [--blocking] [--task <t>]
-${helpColumn("DevHub is wrong (a システム通知 that is not true, a command that should work and does not): a bug report, raised at once, no draft and no screening; go on with your work. Separate by default: a task of its own, naming yours. --blocking: you cannot go on until it is fixed — your task waits for the master. --task: the task it came from (the leader's; a member's is its own)")}
+${helpColumn("DevHub is wrong (a システム通知 that is not true, a command that should work and does not): a bug report, raised at once, no draft and no screening; go on with your work. Separate by default: a task of its own, naming yours. --blocking: you cannot go on until it is fixed — your task waits for the master. --task: the task it came from (the leader's; a member's is its own); needed only with --blocking, the task it holds")}
+  bug edit <n> [--title <t>] [--body <text>|-]
+${helpColumn("revise an open bug report's words into a better one (anyone may: its raiser, another agent, the leader, the person): it stays standing as it was, the same number; the master sees the new words, and the words it had are kept on it with who revised it and when")}
   bug separate <n> [--reason <r>]
-${helpColumn("a blocking bug report moved to a task of its own: the task it held goes on (its raiser found a way around it, or the leader judges the work can go on; --reason says why)")}
-  escalation new --kind ${LEADER_ROUTE_KINDS} --task <t> --body -
+${helpColumn("a blocking bug report moved to a task of its own (anyone may): the task it held goes on (a way around it was found; --reason says why). Not a stopped member's: its task cannot go on")}
+  escalation new --task <t> --title <t> --body - [--step <s>]
                  [--agent <a>]
                                    the leader's own route to the person,
                                    for what a screening wrongly sent back
@@ -1523,8 +1538,8 @@ ${helpColumn("a blocking bug report moved to a task of its own: the task it held
                                    the task's agent it is from and the
                                    answer is for, required on a task with
                                    agents
-  escalation reraise <id> [--body <text>|-] [--title <t>] [--kind <k>]
-${helpColumn("raise a withdrawn escalation again (the hour, the member running, sent back): its kind, title, body, links and attachments kept, only what you give changed. It is the task's draft, shown as a new one once your turn ends; refused while the task has a draft")}
+  escalation reraise <id> [--add <text>|-] [--body <text>|-] [--title <t>]
+${helpColumn("raise a withdrawn escalation again (the hour, the member running, sent back): everything it carried is kept (kind, step or event, title, body, buttons, recommendation, links, attachments, contact); --add appends to its body, --body and --title replace that field whole (--body is the full new text, not what changed). It is the task's draft, shown as a new one once your turn ends; refused while the task has a draft")}
   escalation show <id> [--body]    the question (--body: Markdown only)
   escalation list [--state draft|screening|open] [--task <t>] [--kind <k>]
                 [--cause <kind>]
@@ -1537,20 +1552,20 @@ ${helpColumn(`every pending one of every kind, its state shown (screening: waiti
                                    instructions (DevHub keeps it; search
                                    only)
   decisions show <id>              one decision, whole
-  escalation edit <id> [--title <t>] [--body <text>|-] [--agent <a>]
-${helpColumn("--title, --body: your draft amended (only its raiser, before it is shown); --agent: another of the task's agents to contact, the answer for it")}
+  escalation edit <id> [--title <t>] [--body <text>|-] [--add <text>|-] [--agent <a>]
+${helpColumn("--title, --body, --add: your draft amended as reraise amends (only its raiser, before it is shown); --agent: another of the task's agents to contact, the answer for it")}
   escalation screen <id> release|send-back --reason "<why>"
   escalation screen <id> answer --text <words> --reason "<why>" [--decision <id>]
                                    the leader's screening turn on a
                                    member's escalation, judged from what it
                                    says (no transcript): release it to the
                                    board as written (checked: it stands
-                                   alone; a proceed has evidence; DevHub
+                                   alone; an approval has evidence; DevHub
                                    records the PR's head), send it back
                                    with what is missing (withdrawn; the
                                    member raises it again), or answer it
                                    yourself (--text goes to the member).
-                                   The kind is the member's. release
+                                   What it asks is the member's. release
                                    --incomplete is a decoy: what cannot be
                                    judged is sent back
   escalation withdraw <id> [--note <why>]
@@ -1688,11 +1703,13 @@ function readFlags(args: readonly string[], spec: FlagSpec): Flags {
 	const switches = new Set<string>();
 	for (let index = 0; index < args.length; index += 1) {
 		const arg = args[index]!;
-		if (arg === "--") {
+		if (arg === END_OF_OPTIONS) {
 			positional.push(...args.slice(index + 1));
 			break;
 		}
-		if (arg.startsWith("--")) {
+		// An option's shape is an option (`../words.ts`): known, taken;
+		// otherwise refused, never text.
+		if (optionShaped(arg)) {
 			const equals = arg.indexOf("=");
 			const name = equals > 2 ? arg.slice(0, equals) : arg;
 			if (spec.values.includes(name)) {
@@ -1827,7 +1844,8 @@ function parseSessionMeta(rest: readonly string[]): TellCommand {
 	});
 	if (at < 0)
 		return { verb: "session-meta", session: session!, op: "list", ...where };
-	const [op, key, ...words] = rest.slice(at) as ["set" | "unset", ...string[]];
+	const [op, key, ...words] = readFlags(rest.slice(at), NO_FLAGS)
+		.positional as ["set" | "unset", ...string[]];
 	if (key === undefined) throw new Refusal("missing KEY.");
 	const keyProblem = metaKeyProblem(key);
 	if (keyProblem !== undefined) throw new Refusal(keyProblem);
@@ -1851,6 +1869,9 @@ function parseSessionMeta(rest: readonly string[]): TellCommand {
  * the command for what is piped in when a `-` stands for text.
  */
 export function parseTellArguments(argv: readonly string[]): TellParse {
+	// Help wherever it stands, for every verb (`../words.ts`).
+	if (asksForHelp(argv))
+		return { kind: "tell", command: { verb: "help" }, json: false };
 	let args = [...argv];
 	let json = false;
 	let as: string | undefined;
@@ -2284,7 +2305,7 @@ function parseVerb(args: readonly string[]): TellCommand {
 		case "memo":
 			throw new Refusal("memo is gone: tasks have no memo.");
 		case "notify": {
-			const words = args.slice(1);
+			const words = readFlags(args.slice(1), NO_FLAGS).positional;
 			if (words.length === 0) throw new Refusal("missing <text>.");
 			return { verb: "notify", text: words.join(" ") };
 		}
@@ -2641,11 +2662,12 @@ function attachFlags(flags: Flags): {
 }
 
 /**
- * The flags of the old classifications, gone: the member picks one of the
- * kinds (`docs/orchestrator.md`, "Raising one: a draft"). Refused by name.
+ * The flags of the old classifications, gone: what an escalation asks is
+ * named by what it carries (`docs/orchestrator.md`, "Raising one: a
+ * draft"). Refused by name.
  */
 const RETIRED_RAISE_VALUES = [
-	"--option",
+	"--kind",
 	"--recommend",
 	"--recommend-option",
 	"--undo",
@@ -2669,33 +2691,34 @@ function refuseRetiredRaise(flags: Flags): void {
 	];
 	if (given.length === 0) return;
 	throw new Refusal(
-		`${given.join(", ")}: gone from escalation new. An escalation is its kind (--kind ${MEMBER_KINDS.join("|")}, yours to choose), a title, a body, attachments and links (--attach FILE[=CAPTION], --link URL[=LABEL]), and for a proceed its step (--step)${given.includes("--branch") ? "; DevHub reads the pull request's head itself" : ""}; the board shows the kind's buttons. Say what you need in the body, ready for the master to read as is, and raise it again without ${given.length === 1 ? "it" : "them"}.`,
+		`${given.join(", ")}: gone from escalation new. An escalation is a title, a body, its buttons (--option), attachments and links; nothing names its kind: ${askHow("en")}${given.includes("--branch") ? "; DevHub reads the pull request's head itself" : ""}. Say what you need in the body, ready for the master to read as is, and raise it again without ${given.length === 1 ? "it" : "them"}.`,
 	);
 }
 
-/** `--kind K` on `escalation new`: one of the member's kinds; `done` is `task done`'s, `question` a decoy. */
-function memberKind(value: string | undefined): MemberKind | "question" {
-	if (value === undefined)
-		throw new Refusal(
-			`--kind is required: what the escalation is, your choice — ${kindList("en")}. A choice that can be undone is yours to make.`,
-		);
-	if (value === "question") return value;
-	if (value === "done")
-		throw new Refusal(
-			"--kind done is task done's: declare the work done with task done T --body - (where the workflow allows it).",
-		);
-	if (!isMemberKind(value))
-		throw new Refusal(
-			`--kind takes ${MEMBER_KINDS.join(", ")}, not ${JSON.stringify(value)}.`,
-		);
-	return value;
-}
-
-/** `bug <title> …` and `bug separate <n>` (`docs/orchestrator.md`, "Bug reports"). */
+/** `bug <title> …`, `bug edit <n>` and `bug separate <n>` (`docs/orchestrator.md`, "Bug reports"). */
 function parseBug(
 	sub: string | undefined,
 	rest: readonly string[],
 ): TellCommand {
+	if (sub === "edit") {
+		const flags = readFlags(rest, {
+			values: ["--title", "--body"],
+			switches: [],
+		});
+		const [id] = positionals(flags, ["<n>"]);
+		const n = Number(id);
+		if (!Number.isInteger(n) || n < 1)
+			throw new Refusal(
+				`bug edit takes a report's number, not ${JSON.stringify(id)}.`,
+			);
+		const title = one(flags, "--title");
+		const body = one(flags, "--body");
+		if (title === undefined && body === undefined)
+			throw new Refusal(
+				"bug edit takes --title <t> and/or --body <text>|-: the report's words revised (its number and place kept, the words it had kept with who and when).",
+			);
+		return { verb: "bug-edit", id: n, ...defined({ title, body }) };
+	}
 	if (sub === "separate") {
 		const flags = readFlags(rest, { values: ["--reason"], switches: [] });
 		const [id] = positionals(flags, ["<n>"]);
@@ -2710,18 +2733,21 @@ function parseBug(
 			...defined({ reason: one(flags, "--reason") }),
 		};
 	}
-	if (sub === undefined || sub.trim() === "")
-		throw new Refusal(
-			'bug takes the report\'s title: devhub --tell bug "<what DevHub got wrong>" [--body -] [--blocking].',
-		);
-	const flags = readFlags(rest, {
+	// The title is a word like any other (`readFlags`): an option's shape is
+	// never one.
+	const flags = readFlags([...(sub === undefined ? [] : [sub]), ...rest], {
 		values: ["--body", "--task"],
 		switches: ["--blocking"],
 	});
-	positionals(flags, []);
+	const [title] = flags.positional;
+	if (title === undefined || title.trim() === "")
+		throw new Refusal(
+			'bug takes the report\'s title: devhub --tell bug "<what DevHub got wrong>" [--body -] [--blocking].',
+		);
+	positionals(flags, ["<title>"]);
 	return {
 		verb: "bug-new",
-		title: sub.trim(),
+		title: title.trim(),
 		blocking: flags.switches.has("--blocking"),
 		...defined({ body: one(flags, "--body"), task: taskFlag(flags) }),
 	};
@@ -2735,7 +2761,7 @@ function parseEscalation(
 		case "new": {
 			const flags = readFlags(rest, {
 				values: [
-					"--kind",
+					"--option",
 					"--step",
 					"--event",
 					"--pr",
@@ -2754,8 +2780,6 @@ function parseEscalation(
 			if (flags.switches.has("--to-master"))
 				return { verb: "decoy", name: "to_master" };
 			refuseRetiredRaise(flags);
-			const kind = memberKind(one(flags, "--kind"));
-			if (kind === "question") return { verb: "decoy", name: "kind_question" };
 			const task = taskFlag(flags);
 			const title = one(flags, "--title");
 			const body = one(flags, "--body");
@@ -2765,20 +2789,30 @@ function parseEscalation(
 				throw new Refusal(
 					"--task is required: an escalation is about a task (a member's is its own task). That DevHub is wrong is no escalation: devhub --tell bug <title>.",
 				);
-			if (step !== undefined && kind !== "proceed")
-				throw new Refusal("--step goes with --kind proceed only.");
 			const event = one(flags, "--event");
 			const pr = one(flags, "--pr");
-			if (
-				(event !== undefined || pr !== undefined) &&
-				kind !== "suppress_event"
-			)
-				throw new Refusal(SUPPRESS_ONLY);
-			if (kind === "suppress_event") {
-				if (event === undefined) throw new Refusal(SUPPRESS_NEEDS);
+			if (pr !== undefined && event === undefined)
+				throw new Refusal(
+					"--pr names the pull request an --event is muted about: give --event <its kind> with it.",
+				);
+			const options = flags.values.get("--option") ?? [];
+			// What it carries names it: --step an approval, --event a mute.
+			if (step !== undefined && event !== undefined)
+				throw new Refusal(STEP_OR_EVENT);
+			const kind = askedKind({
+				...defined({ step }),
+				...(event === undefined ? {} : { suppress: event }),
+			});
+			if (event !== undefined) {
 				const why = suppressRefusal(event);
 				if (why !== undefined) throw new Refusal(why);
 			}
+			// A kind with buttons of its own takes no others.
+			const own = KIND_CARDS[kind].options;
+			if (options.length > 0 && own !== undefined)
+				throw new Refusal(
+					`--option gives a plain question its buttons: this one's are ${own.map((one) => `「${one}」`).join("/")}, the first of them acting by rule.`,
+				);
 			if (body === undefined)
 				throw new Refusal("--body is required (Markdown, or - for stdin).");
 			if (flags.values.has("--replaces"))
@@ -2790,6 +2824,7 @@ function parseEscalation(
 				kind,
 				task,
 				...defined({ step }),
+				...(options.length === 0 ? {} : { options }),
 				...(event === undefined
 					? {}
 					: { suppress: { event, ...defined({ pr }) } }),
@@ -2802,21 +2837,27 @@ function parseEscalation(
 		}
 		case "edit": {
 			const flags = readFlags(rest, {
-				values: ["--agent", "--title", "--body"],
+				values: ["--agent", "--title", "--body", "--add"],
 				switches: [],
 			});
 			const [id] = positionals(flags, ["<id>"]);
 			const agent = one(flags, "--agent");
 			const title = one(flags, "--title");
 			const body = one(flags, "--body");
-			if (agent === undefined && title === undefined && body === undefined)
+			const addition = one(flags, "--add");
+			if (
+				agent === undefined &&
+				title === undefined &&
+				body === undefined &&
+				addition === undefined
+			)
 				throw new Refusal(
-					"escalation edit takes --title <t> and/or --body <text>|- (your draft, before it is shown: only its raiser amends it), or --agent <id> (the task's agent the question is from and the answer is for). Once shown, its words are fixed: a different question is raised again (escalation reraise) once it is closed.",
+					"escalation edit takes --title <t> and/or --body <text>|- (your draft, before it is shown: only its raiser amends it; --body is the whole new body) and/or --add <text>|- (appended to the body), or --agent <id> (the task's agent the question is from and the answer is for). Once shown, its words are fixed: a different question is raised again (escalation reraise) once it is closed.",
 				);
 			return {
 				verb: "escalation-edit",
 				id: escalationId(id),
-				...defined({ agent, title, body }),
+				...defined({ agent, title, body, addition }),
 			};
 		}
 		case "show": {
@@ -2830,25 +2871,21 @@ function parseEscalation(
 		}
 		case "revise":
 			throw new Refusal(
-				"escalation revise is gone: a sent-back or withdrawn escalation is raised again with escalation reraise ID [--body -] [--title T] (its kind, title, links and attachments kept).",
+				"escalation revise is gone: a sent-back or withdrawn escalation is raised again with escalation reraise ID [--add -] [--body -] [--title T] (everything it carried kept; --add appends to its body).",
 			);
 		case "reraise": {
 			const flags = readFlags(rest, {
-				values: ["--body", "--title", "--kind"],
+				values: ["--body", "--title", "--add"],
 				switches: [],
 			});
 			const [id] = positionals(flags, ["<id>"]);
-			const kind = one(flags, "--kind");
-			const checked = kind === undefined ? undefined : memberKind(kind);
-			if (checked === "question")
-				return { verb: "decoy", name: "kind_question" };
 			return {
 				verb: "escalation-reraise",
 				id: escalationId(id),
 				...defined({
 					body: one(flags, "--body"),
 					title: one(flags, "--title"),
-					kind: checked,
+					addition: one(flags, "--add"),
 				}),
 			};
 		}
@@ -2875,7 +2912,7 @@ function parseEscalation(
 			const kind = one(flags, "--kind");
 			if (kind === "permission" || kind === "member_question")
 				throw new Refusal(
-					`--kind ${kind} is gone: a CLI's ${kind === "permission" ? "permission prompt" : "question"} DevHub raises to the person is --kind observed.`,
+					`--kind ${kind} is gone: a CLI's ${kind === "permission" ? "permission prompt" : "question"} DevHub raises to the person is --kind question.`,
 				);
 			return {
 				verb: "escalation-list",
@@ -2917,7 +2954,7 @@ function parseEscalation(
 			);
 		case "resolve":
 			throw new Refusal(
-				"escalation resolve is gone: an open question ends by an answer or `escalation withdraw`. A question that still needs the person is a new escalation (escalation new --kind … --task T).",
+				"escalation resolve is gone: an open question ends by an answer or `escalation withdraw`. A question that still needs the person is a new escalation (escalation new --task T).",
 			);
 		case "ask":
 		case "close":
@@ -2926,7 +2963,7 @@ function parseEscalation(
 		case "resume":
 		case "link":
 			throw new Refusal(
-				`escalation ${sub} is gone: an escalation is one question and its answer. A follow-up is a new one on the same task (escalation new --kind … --task T); one that no longer stands is withdrawn (escalation withdraw ID); waiting is the plan's (task after / task gate new) and links are the task's (task link).`,
+				`escalation ${sub} is gone: an escalation is one question and its answer. A follow-up is a new one on the same task (escalation new --task T); one that no longer stands is withdrawn (escalation withdraw ID); waiting is the plan's (task after / task gate new) and links are the task's (task link).`,
 			);
 		default:
 			throw new Refusal(
@@ -3642,7 +3679,7 @@ function parseAgent(
 				const [agent] = positionals(flags, ["<agent>"]);
 				return { verb: "agent-rename", agent: agent! };
 			}
-			// The words are the name, whatever they look like.
+			// The words are the name; one shaped as an option goes after `--`.
 			const [agent, ...words] = flags.positional;
 			if (agent === undefined) throw new Refusal("missing <agent>.");
 			const name = words.join(" ").trim();
@@ -3655,7 +3692,7 @@ function parseAgent(
 		case "meta": {
 			// `agent meta <a> [set KEY VALUE... | unset KEY]`: positional, so a
 			// value may be several words.
-			const [agent, op, key, ...words] = rest;
+			const [agent, op, key, ...words] = readFlags(rest, NO_FLAGS).positional;
 			if (agent === undefined) throw new Refusal("missing <agent>.");
 			if (op === undefined) return { verb: "agent-meta", agent, op: "list" };
 			if (op !== "set" && op !== "unset")
@@ -3703,8 +3740,9 @@ function parseAgent(
 			};
 		}
 		case "send": {
-			// The words are the message, whatever they look like.
-			const [agent, ...words] = rest;
+			// The words are the message; one shaped as an option goes after
+			// `--` (`../words.ts`).
+			const [agent, ...words] = readFlags(rest, NO_FLAGS).positional;
 			if (agent === undefined) throw new Refusal("missing <agent>.");
 			if (words.length === 0)
 				throw new Refusal("missing <text> (or - for stdin).");

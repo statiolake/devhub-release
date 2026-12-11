@@ -39,8 +39,7 @@ import {
   pollTimes,
   projectUrl,
 } from "../../model/orchestratorSettings";
-import { devhub } from "./client";
-import { PopupOpen } from "../popups";
+import { shellBridge } from "../window/bridge";
 
 /** How long the card stays once the pointer has left the pill and it. */
 export const GITHUB_CARD_LINGER_MS = 200;
@@ -169,7 +168,6 @@ export function GitHubPill({
           role="dialog"
           aria-label="GitHub の取得"
         >
-          <PopupOpen />
           <div className="orchestrator-github-line">
             <span className="orchestrator-github-dot" data-health={health} />
             <strong>{HEALTH_LABEL[health]}</strong>
@@ -197,7 +195,7 @@ export function GitHubPill({
                         href={url}
                         onClick={(event) => {
                           event.preventDefault();
-                          void devhub().openLink(url);
+                          void shellBridge().openLink(url);
                         }}
                       >
                         {board.ref}

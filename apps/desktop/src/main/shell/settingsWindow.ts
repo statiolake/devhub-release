@@ -219,7 +219,7 @@ export function openSettingsWindow(section?: SettingsSectionWire): void {
 		show: false,
 		webPreferences: {
 			preload: settings.preloadPath,
-			sandbox: false,
+			sandbox: true,
 			contextIsolation: true,
 			nodeIntegration: false,
 		},

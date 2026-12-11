@@ -552,6 +552,13 @@ export function installProbe(options: ProbeOptions): void {
     treeRoot: (path: string) => {
       options.tree.changeRoot(path);
     },
+    /** Every buffer's path, and whether it is listed and loaded (`:ls`). */
+    bufferPaths: () =>
+      [...c.session.buffers.values()].map((one) => ({
+        path: one.path,
+        listed: one.listed,
+        loaded: one.loaded,
+      })),
     /** The current buffer's path, if it is a file's. */
     bufferPath: () => {
       const s = c.session;

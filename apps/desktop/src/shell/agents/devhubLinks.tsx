@@ -18,7 +18,7 @@ import {
   type DevhubLinks,
 } from "../conversation/DevhubLink";
 import { useAgents } from "./AgentsContext";
-import { devhub } from "./client";
+import { shellBridge } from "../window/bridge";
 
 export { linkPlaces, navigateLink, type LinkNavigationPorts };
 
@@ -34,18 +34,19 @@ export function AgentsDevhubLinks({
     const ports: LinkNavigationPorts = {
       dispatch,
       openLinkedFile: (workspaceId, path, range) =>
-        devhub().openLinkedFile(workspaceId, path, range),
-      sessionAgent: (session) => devhub().devhubSessionAgent(session),
+        shellBridge().openLinkedFile(workspaceId, path, range),
+      sessionAgent: (session) => shellBridge().devhubSessionAgent(session),
     };
     return {
       places: linkPlaces(snapshot, board),
       navigate: (target) => navigateLink(target, ports),
       sessionAgent: ports.sessionAgent,
       reportFailure,
-      copyLink: (link, markdown) => devhub().copyDevhubLink(link, markdown),
-      showContextMenu: (request) => devhub().showContextMenu(request),
+      copyLink: (link, markdown) =>
+        shellBridge().copyDevhubLink(link, markdown),
+      showContextMenu: (request) => shellBridge().showContextMenu(request),
       openFileIn: (path, where, workspaceId) =>
-        devhub().openFileInBrowser(path, where, { workspaceId }),
+        shellBridge().openFileInBrowser(path, where, { workspaceId }),
     };
   }, [snapshot, board, dispatch, reportFailure]);
   return <DevhubLinksProvider value={value}>{children}</DevhubLinksProvider>;

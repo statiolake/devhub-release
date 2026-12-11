@@ -18,24 +18,24 @@ mouse-only; no compatibility shims; every decision has a stated meaning.
 
 ## The decisions, in one table
 
-| Question            | Decision                                                                                                                                                                                                                                                                                                                                                                                          | Why                                                                                                                                               |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Where it lives      | The **right area** beside a full Agent, or the Workspace's own view, on its **ブラウザ** tab beside **ターミナル**                                                                                                                                                                                                                                                                                | One place for what is beside an Agent: its Workspace's terminal and its Workspace's browser, as the Orchestrator screen has グラフ and ターミナル |
-| Whose               | **One browser per Workspace**, shared by its Agents, as its terminal is                                                                                                                                                                                                                                                                                                                           | The Agents of a Workspace work on one thing; the person looks at one browser beside any of them                                                   |
-| Profile             | **One** persistent partition, `persist:devhub-browser`, per DevHub profile                                                                                                                                                                                                                                                                                                                        | "Sign in once" is the requirement; a Workspace is a transient worktree                                                                            |
-| Containers          | A tab lives in a **container**. **Secret containers** 1, 2, 3 … (`Cmd+Shift+N` opens the next free one) are each an in-memory profile of their own, shared by every tab in them and by popups, gone with the container's last tab: sign in as different accounts side by side. The **full-session container** (0) is the kept profile above. New tabs (`Cmd+T`) open in the front tab's container | Several accounts at once; testing a sign-in flow from scratch                                                                                     |
-| Which are on        | One **mode** per Workspace, for Agents only: **Full Access**, **Secret Containers Only** or **OFF** (a dropdown beside the tab row, below). `[browser] mode = "full" \| "secret" \| "off"` (default **off**) is what a new Workspace starts in. The person may always open any container                                                                                                          | The kept profile holds the person's real sign-ins: an Agent gets it only when the person says                                                     |
-| Agents' access      | **Each Workspace starts at `[browser] mode`** (default OFF) whenever DevHub starts, one mode per Workspace, kept nowhere (the dropdown at the right end of the right area's tab row on ブラウザ; and the palette's)                                                                                                                                                                               | Nothing drives the person's signed-in browser until they say so                                                                                   |
-| Off                 | Stops Agents at once and **touches no tab**: pages, sessions, incognito tabs stay as they are; the person goes on using them                                                                                                                                                                                                                                                                      | Off is an emergency brake for Agents, not a shutdown                                                                                              |
-| How Agents drive it | **`devhub --tell browser <verb>`**: Playwright MCP's tools by name and argument, and **a CDP endpoint** for Playwright itself on this Mac                                                                                                                                                                                                                                                         | An Agent that knows Playwright MCP knows the verbs; one that wants Playwright has it                                                              |
-| Scripting           | **`devhub --tell browser run <script.js\|->`**: a subset of Playwright's `page`/`locator` API, run in DevHub in a worker of its own with no Node in reach, through the same gateway                                                                                                                                                                                                               | A flow of many steps in one command, here and from a host, in an API Agents already know                                                          |
-| Waiting             | **None of its own**: a verb does what it says when it is called; `wait-for` is the explicit wait                                                                                                                                                                                                                                                                                                  | The person's words: implicit waits make an action not do what was asked                                                                           |
-| Stability           | **The connection**: one debugger attachment per tab, kept; a hidden tab, a hidden ブラウザ tab and an unselected Workspace are driven the same                                                                                                                                                                                                                                                    | That is what being inside Electron buys                                                                                                           |
-| The OS focus        | **Never taken for an Agent**: driving, a tab opened or brought to the front, a popup, the Agent's cursor leave DevHub where it is among the person's apps; the page still behaves as the focused one                                                                                                                                                                                              | The person's apps are theirs: nothing of the browser raises DevHub (**Never in the person's way**)                                                |
-| CDP exposure        | **Never** `remote-debugging-port`; a browser-level endpoint DevHub synthesises over each tab's debugger, through an allowlist                                                                                                                                                                                                                                                                     | A page's own debugger reaches DevHub's UI and quits the app (below)                                                                               |
-| Remote Agents       | The CLI over the control socket already forwarded; CDP refused                                                                                                                                                                                                                                                                                                                                    | A TCP port on a shared host is anyone's on it                                                                                                     |
-| Comments on a page  | The person **picks elements** of the page in front (Chromium's own picker, `Cmd+Shift+C`), writes a comment on each in a **drawer under the toolbar**, and **Send** delivers them as **one message** to the Workspace's Agent, a picture of each element attached; numbered **pins** over the page mark them. Nothing of it is in the page                                                         | "Make this button's padding tighter", with what finds the button, said once                                                                        |
-| Who acts            | **The person's input wins**: any key or press in the page while an Agent drives is a take-over                                                                                                                                                                                                                                                                                                    | There is no lock to find and break                                                                                                                |
+| Question            | Decision                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | Why                                                                                                                                               |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Where it lives      | The **right area** beside a full Agent, or the Workspace's own view, on its **ブラウザ** tab beside **ターミナル**                                                                                                                                                                                                                                                                                                                                                        | One place for what is beside an Agent: its Workspace's terminal and its Workspace's browser, as the Orchestrator screen has グラフ and ターミナル |
+| Whose               | **One browser per Workspace**, shared by its Agents, as its terminal is                                                                                                                                                                                                                                                                                                                                                                                                   | The Agents of a Workspace work on one thing; the person looks at one browser beside any of them                                                   |
+| Profile             | **One** persistent partition, `persist:devhub-browser`, per DevHub profile                                                                                                                                                                                                                                                                                                                                                                                                | "Sign in once" is the requirement; a Workspace is a transient worktree                                                                            |
+| Containers          | A tab lives in a **container**. **Secret containers** 1, 2, 3 … (`Cmd+Shift+N` opens the next free one) are each an in-memory profile of their own, shared by every tab in them and by popups, gone with the container's last tab: sign in as different accounts side by side. The **full-session container** (0) is the kept profile above. New tabs (`Cmd+T`) open in the front tab's container (the full session beside a folder's local files: **A local HTML file**) | Several accounts at once; testing a sign-in flow from scratch                                                                                     |
+| Which are on        | One **mode** per Workspace, for Agents only: **Full Access**, **Secret Containers Only** or **OFF** (a dropdown beside the tab row, below). `[browser] mode = "full" \| "secret" \| "off"` (default **off**) is what a new Workspace starts in. The person may always open any container                                                                                                                                                                                  | The kept profile holds the person's real sign-ins: an Agent gets it only when the person says                                                     |
+| Agents' access      | **Each Workspace starts at `[browser] mode`** (default OFF) whenever DevHub starts, one mode per Workspace, kept nowhere (the dropdown at the right end of the right area's tab row on ブラウザ; and the palette's)                                                                                                                                                                                                                                                       | Nothing drives the person's signed-in browser until they say so                                                                                   |
+| Off                 | Stops Agents at once and **touches no tab**: pages, sessions, incognito tabs stay as they are; the person goes on using them                                                                                                                                                                                                                                                                                                                                              | Off is an emergency brake for Agents, not a shutdown                                                                                              |
+| How Agents drive it | **`devhub --tell browser <verb>`**: Playwright MCP's tools by name and argument, and **a CDP endpoint** for Playwright itself on this Mac                                                                                                                                                                                                                                                                                                                                 | An Agent that knows Playwright MCP knows the verbs; one that wants Playwright has it                                                              |
+| Scripting           | **`devhub --tell browser run <script.js\|->`**: a subset of Playwright's `page`/`locator` API, run in DevHub in a worker of its own with no Node in reach, through the same gateway                                                                                                                                                                                                                                                                                       | A flow of many steps in one command, here and from a host, in an API Agents already know                                                          |
+| Waiting             | **None of its own**: a verb does what it says when it is called; `wait-for` is the explicit wait                                                                                                                                                                                                                                                                                                                                                                          | The person's words: implicit waits make an action not do what was asked                                                                           |
+| Stability           | **The connection**: one debugger attachment per tab, kept; a hidden tab, a hidden ブラウザ tab and an unselected Workspace are driven the same                                                                                                                                                                                                                                                                                                                            | That is what being inside Electron buys                                                                                                           |
+| The OS focus        | **Never taken for an Agent**: driving, a tab opened or brought to the front, a popup, the Agent's cursor leave DevHub where it is among the person's apps; the page still behaves as the focused one                                                                                                                                                                                                                                                                      | The person's apps are theirs: nothing of the browser raises DevHub (**Never in the person's way**)                                                |
+| CDP exposure        | **Never** `remote-debugging-port`; a browser-level endpoint DevHub synthesises over each tab's debugger, through an allowlist                                                                                                                                                                                                                                                                                                                                             | A page's own debugger reaches DevHub's UI and quits the app (below)                                                                               |
+| Remote Agents       | The CLI over the control socket already forwarded; CDP refused                                                                                                                                                                                                                                                                                                                                                                                                            | A TCP port on a shared host is anyone's on it                                                                                                     |
+| Comments on a page  | The person **picks elements** of the page in front (Chromium's own picker, `Cmd+Shift+C`), writes a comment on each in a **drawer under the toolbar**, and **Send** delivers them as **one message** to the Workspace's Agent, a picture of each element attached; numbered **pins** over the page mark them. Nothing of it is in the page                                                                                                                                | "Make this button's padding tighter", with what finds the button, said once                                                                       |
+| Who acts            | **The person's input wins**: any key or press in the page while an Agent drives is a take-over                                                                                                                                                                                                                                                                                                                                                                            | There is no lock to find and break                                                                                                                |
 
 ## Where it lives: the right area
 
@@ -69,11 +69,50 @@ browser. Its rules:
   its own. Its tab is the Workspace's state, as the Orchestrator's tab is the
   pane's, and is not an entry.
 
-The views: the area's own page (`side.html#<workspace id>`, one per
-Workspace shown once) covers the slot and draws the strip, the browser's tab
-row and toolbar, and the empty states; over it main lays the terminal page
-under the strip, or the browser's tab in front under the chrome the page
-measured (`windowLayout.ts`, `belowChrome`).
+The regions: the area's own (`shell/side/`, one per Workspace shown once)
+covers the slot and draws the strip, the browser's tab row and toolbar, and
+the empty states; under the strip the Workspace's terminal region, or the
+browser's tab in front: its `<webview>`, placed over the page slot the area
+leaves transparent (`webviewLayer.ts`).
+
+**A tab is a webview.** Each tab's page is a `<webview>` of the window's
+document, in a layer of its own under every region (`#webviews`), with
+`webviewTag` on for the window's document alone and a partition per
+container. The rules are in one place (`main/browser/webviews.ts`) and are
+held by `test/browser`:
+
+- (a) a webview is never moved in the document — Chromium destroys the guest
+  when its element leaves — so it is appended once and removed once;
+- (b) never `display: none`, nor transparent: a tab not on screen is laid
+  out at its slot's size under the shell's ground, drawn there unseen and
+  taking no input (measured: a guest not laid out stops painting and its
+  screenshot never comes; one at `opacity: 0` ran its frames at a few a
+  second);
+- (c) `will-attach-webview` gives the guest DevHub's preferences
+  (sandboxed, isolated, no Node, no preload) and refuses any other
+  partition, a `src` of the element's own, Node or a preload;
+- (d) the guest's `before-input-event` feeds the chord router;
+- (e) the tab's session, debugger, `capturePage`, downloads, permissions,
+  find, zoom, devtools, context menu, audio and a crashed page's reload are
+  the guest's;
+- (f) a `window.open` with features opens a small window of DevHub's that
+  keeps its opener; every other open is a new tab, beside its opener,
+  without one.
+
+The document says when a guest is there; main takes it as the tab only if
+it is a webview of the window's document in the tab's partition. A new
+tab is handed to no one — the strip, an Agent's list, the CDP endpoint, the
+CLI — until its first page has committed (`attachGuest`, the one place):
+its element's own `about:blank` commits and stops, then the page it is made
+for is loaded, and once that commits it is a tab. Measured: sent elsewhere
+while that first `about:blank` still loads, the guest's renderer crashed;
+sent before it commits, the load was aborted; a debugger attached while
+the first page loads (Playwright's `newPage`, a client's `createTarget`)
+crashed it (SIGSEGV) every few tabs. A first page that does not commit in
+15 s is stopped, and the tab is there with that as its problem.
+Menus, sheets, toasts and the Agent's cursor are drawn by the document over
+a page as over anything else: a click on them is theirs, every other click
+reaches the page.
 
 The keyboard: `LayoutState.keyboard` names the area's part — its terminal,
 its browser's page, or its own chrome (the address being typed). `Cmd+Q O`
@@ -89,22 +128,23 @@ container (`Cmd+T`), and the chevron beside it opens a menu with **New Full
 Session Tab** (the full-session container, 0, whatever the front tab's is)
 and **New Incognito Tab** (the next free secret container,
 `Cmd+Shift+N`). The menu is a native one, put up by main
-(`main/shell/contextMenu.ts`), because the page is laid right under the row
-and would cover a box drawn in it; the chevron opens it from the keys with
+(`main/shell/contextMenu.ts`), as every context menu of DevHub's is; the chevron opens it from the keys with
 Return, Space or `↓`, and the menu answers the keys as every menu does; `Ctrl+Tab` / `Ctrl+Shift+Tab` walk them, `Cmd+W` closes the one in
 front, a middle click closes one. A tab is moved by a drag along the row (the
 tab in the air goes faint, an accent line marks the gap, as the Sidebar's
 rows) or, with the keys in the row, by `Alt+←` / `Alt+→`; `←` / `→`, `Home`
 and `End` walk the row. When the tab in front closes — the person's `Cmd+W`,
 an Agent's `close`, a popup's own `window.close()` — the next one is laid in
-its place at once (`relayout`), never left parked out of sight. A popup — `window.open`, a
-`target=_blank` link — opens as a tab beside its opener, through
-`createWindow`, so it is the very web contents Chromium made for it and
-keeps `window.opener` (an OAuth popup posts back to it; measured). A link
-opened in a background tab (middle click, `Ctrl`/`Cmd`+click) is another
-road: Chromium gives `createWindow` no web contents for it, and a view made
-there stayed blank — so it is a tab DevHub makes and sends to the link
-itself, beside its opener, in its container, not in front.
+its place at once (`relayout`), never left parked out of sight. A popup with features — `window.open(url, name, "width=…")`, the shape an
+OAuth sign-in takes — opens in a small window of DevHub's own over the main
+one, the very web contents Chromium made for it, so it keeps
+`window.opener` (an OAuth popup posts back to it; measured) and is a tab of
+the strip while it is open (rule f). A guest cannot hand Chromium's own
+web contents to a new `<webview>`, so every other open — a `target=_blank`
+link, `window.open` with no features, a link opened in a background tab
+(middle click, `Ctrl`/`Cmd`+click) — is a tab DevHub makes and sends to the
+link itself, beside its opener, in its container, in front unless opened in
+the background, and without `window.opener`.
 
 A right click on a link puts up a native menu (`linkMenuTemplate`): **リンクを
 システムブラウザで開く** hands an `http` or `https` link to the system
@@ -122,8 +162,8 @@ the toolbar what the Agent asked. Nothing is drawn round the page itself.
 **A page that shows nothing says why.** Electron draws neither case
 itself: a navigation that fails (DNS, refused, a certificate refused, …)
 leaves an empty white document, and a renderer that goes (`render-process-gone`)
-leaves no picture at all. So each is the tab's `problem`: its view is kept out
-of the page's place, and the area's own page says there what happened — the
+leaves no picture at all. So each is the tab's `problem`: its webview is kept
+out of the page's place, and the right area says there what happened — the
 address and Chromium's error (`ERR_NAME_NOT_RESOLVED (-105)`), or the crash's
 reason — with **Reload**, which has the keys. The tab's mark and title take
 the error colour. The next navigation clears it. An Agent's verb on a crashed
@@ -194,19 +234,39 @@ offers; which files are HTML — `.html` / `.htm`, any case — is
 and `open_in_system_browser`, reached from the palette (or a binding the
 person adds): they act on the Editor's current file, which must be HTML.
 
+A URL's right-click menu offers the same two (`urlMenu`, built by the same
+`browserItems`, the same labels): 内蔵ブラウザで開く is what a click does;
+システムブラウザで開く hands an `http` or `https` link to the system through
+`outsideLinks.ts`, and refuses any other scheme.
+
+- **Only a file the person trusts.** A page is code, and a local one can
+  read what is beside it, so either browser opens a file only when its
+  real path (symlinks and `..` resolved) is inside the real path of the
+  folder of the Workspace it is opened from, and that folder is trusted —
+  the same trust an Agent starts under (`agent/folderTrust.ts`, 設定 ▸ 信頼,
+  or the question at an Agent's start). Anything else is refused, with
+  why, where the person asked (the link's failure notice); nothing is
+  trusted on the spot (`main/shell/fileInBrowser.ts`).
 - **内蔵ブラウザで開く** loads the file's `file:` URL in a tab of the
   Workspace's browser — the link's Workspace, as a web link's (an Agent's
   file: its Workspace; the Orchestrator's: the open Workspace that holds
-  it, else the Orchestrator row's) — on the full session, shown where its
-  ブラウザ page is shown (`routePage`). Main loads it
-  (`BrowserHost.openFile`), after checking the path is an HTML file on this
-  Mac (`main/shell/fileInBrowser.ts`); nothing else can: the address does
-  not take `file:`, a page never follows one (`pageNavigable`), an Agent's
-  `navigate` and `page.goto` refuse it. So the report's own links to other
-  local files are not followed from it either, while what it loads
-  relative to itself (its pictures, styles and scripts) is, as Chromium
-  loads a `file:` page's own resources. Opening it again brings its tab
-  forward and reloads it, since the Agent may have written it again
+  it, else the Orchestrator row's) — shown where its ブラウザ page is shown
+  (`routePage`). It opens in a profile of that folder's own
+  (`devhub-local-…`, in memory, never the signed-in one, so it sees no
+  sign-in's cookies), in a container of its own: numbered among the secret
+  containers, so an Agent can name it, but not one of them. The strip and
+  the address bar name it as the folder's local files (a folder glyph and
+  "ローカル <folder>"), and an Agent is told the same, from one definition
+  (`model/browserContainer.ts`). A new tab (`Cmd+T`) beside one goes in the
+  full session, not in the folder's container. **Every other profile
+  refuses `file:`** at its own handling of the scheme
+  (`browser/localFiles.ts`), so no page, frame, redirect, popup or
+  debugger navigation loads a local file anywhere else, and an Agent's
+  `navigate` and `page.goto` refuse it before that. The folder's profile
+  serves `file:` inside the folder only, each load's path resolved first:
+  the report's pictures, styles, scripts and its links to other files of
+  the folder load, and nothing outside it does. Opening it again brings its
+  tab forward and reloads it, since the Agent may have written it again
   (`tabReuse.ts` takes `file:` addresses as pages). A `file:` tab is not
   kept across a restart (`keptTabs`).
 - **システムブラウザで開く** hands the same `file:` URL to the system
@@ -263,16 +323,25 @@ Workspace zoomed the same site in every other (measured on this Electron:
 `webContents.setZoomFactor` and the `zoomFactor` web preference both write
 that map). DevHub never writes it — it stays at 100 % for every host, and
 the Ctrl-and-wheel zoom Electron only reports (`zoom-changed`) is made by
-DevHub. Each tab has one preload (`main/browser/pagePreload.cts`), sandboxed
-in Electron's isolated world, which asks DevHub as each document starts
-(synchronously, before the page's first script, so nothing is drawn at the
-wrong size) for its factor and sets it with the renderer's own zoom of the
-document (`webFrame.setZoomFactor`, the frame's own), and is told the new
-one when the person zooms. It gives the page nothing — no global, no
-`contextBridge` — and DevHub answers its one channel on the tab's own
-`webContents.ipc`, never on `ipcMain`, so no other DevHub channel is heard
-from a page (`main/browser/zoom.ts`). The Agent's cursor scales by the
-zoom DevHub set (below).
+DevHub. A tab's zoom is the window's document's: the CSS `zoom` of the tab's
+`<webview>` (`shell/side/webviewLayer.ts`), which Chromium hands the guest as
+its device scale, so the page is laid out and drawn at it (its
+`devicePixelRatio` is the screen's times the zoom). Main says it with the
+tab's webview (`BrowserGuestsWire`), from the page the tab is made for, as
+each navigation starts and when the person zooms (`main/browser/zoom.ts`).
+A tab therefore has no preload and no DevHub channel at all.
+
+Measured on this Electron, and why not the renderer's own zoom: when every
+tab had a preload that set `webFrame.setZoomFactor` as each document
+started, a new tab's first document reported the factor but was drawn at
+100 % until something else changed its size. The element's zoom is drawn
+from a new tab's first frame. What a document's first _script_ sees is not
+promised: after a navigation in the same renderer, Chromium gave the new
+document the zoom a moment after its first script ran (seen in 2 of 5 runs)
+and before its first frame, which the browser test holds
+(`window.firstZoom`, read in the page's first `requestAnimationFrame`). A
+popup's own window (rule f) has no document of DevHub's around it and is
+drawn at 100 %. The Agent's cursor scales by the zoom (below).
 
 **Keys over the page**, as in any browser: `Cmd+[` / `Cmd+]` (`Alt+←/→` off
 the Mac) are the page's own Back and Forward; DevHub's history stays on
@@ -539,11 +608,12 @@ refused; so are `Page.close`, `Page.crash` and a `Page.navigate` that is not
 http(s). The tests hold the three attacks refused through both roads
 (`test/browser`).
 
-**Worlds: the page's own, never Electron's.** Each tab's preload (its zoom,
-**Zoom**) runs, with Electron's sandbox bundle, in an isolated world of the
-page's frame, "Electron Isolated Context", where `ipcRenderer` is in scope.
+**Worlds: the page's own, never Electron's.** A tab has no preload, but
+Electron's sandbox bundle still runs in an isolated world of the page's
+frame, "Electron Isolated Context", where `ipcRenderer` is in scope.
 `Runtime` and `Debugger` are page domains, and measured on this Electron
-before the rule below, an Agent over the endpoint: was told that world's
+before the rule below, while every tab still had a preload of DevHub's, an
+Agent over the endpoint: was told that world's
 context (`Runtime.executionContextCreated`) and its scripts
 (`Debugger.scriptParsed`: `node:electron/js2c/sandbox_bundle` and the
 preload); evaluated in it by `contextId` and by `uniqueContextId`; resolved
@@ -554,7 +624,7 @@ with `executionContextName`); and — with a breakpoint in the preload
 called `ipcRenderer.send` and `ipcRenderer.invoke`, which reached handlers on
 DevHub's `ipcMain`. (`Page.createIsolatedWorld` named like Electron's world
 makes a new world, not Electron's; and a world's global holds no
-`ipcRenderer`: the preload's own scope does.)
+`ipcRenderer`: the bundle's own scope does.)
 
 So the mux holds every command, on both roads, to the page's worlds
 (`worlds.ts`):
@@ -584,7 +654,7 @@ default or by id), Playwright's own utility world, `Runtime.addBinding`
 with no context, the debugger in the page's own scripts. And behind this,
 DevHub's IPC answers DevHub's own pages only (`main/pageIpc.ts`,
 [`window-and-pages.md`](window-and-pages.md)), so code that did run in a
-tab's preload world would reach no handler but its zoom's. The tests attempt
+tab's isolated world would reach no handler at all. The tests attempt
 each road (`test/browser`, `worlds.test.ts`, `pageIpc.test.ts`).
 
 **One attachment per tab, shared.** Chromium refuses a second `attach` on a
@@ -603,7 +673,7 @@ never forwards `Runtime.disable`, which would take Runtime from the others.
 **The connection is the stable part.** The attachment is kept for the tab's
 life and re-made on the next command if Chromium lets go; nothing depends on
 the window's focus (the attachment turns `Emulation.setFocusEmulationEnabled`
-on each time it is made, below) or on the tab being on screen: views are made with
+on each time it is made, below) or on the tab being on screen: guests are made with
 `backgroundThrottling: false`, so a tab that is not in front, a ブラウザ tab
 that is not shown and a Workspace that is not selected are driven the same
 (timers, `requestAnimationFrame`, screenshots — `test/browser`).
@@ -634,11 +704,9 @@ act could do it, and what stops it:
   (`browser ask` shows ブラウザ without it).
 - **CDP `Page.bringToFront`** — answered by DevHub, never sent to Chromium
   (above).
-- **The Agent's cursor window.** Electron's `showInactive` on a child window
-  is `orderFrontRegardless` on macOS (its source), over every app's windows.
-  So the cursor's window is put on screen only while DevHub's window has the
-  focus, or when it next has it, and is then kept: what comes and goes with
-  the Agent is what it draws, never the window (**Seeing the Agent**).
+- **The Agent's cursor.** It is drawn by the window's document over the
+  page (**Seeing the Agent**): there is no window of its own to show, so
+  nothing about it can order a window to the front.
 - **The page's own `window.focus()`** reaches Electron as "activate
   contents", which on this Electron only hides an auto-hidden menu bar
   (measured on Linux: the other window keeps the focus).
@@ -657,12 +725,20 @@ CDP client that turns no emulation on of its own.
 
 ## Security
 
-- **Only the Workspace's tabs.** The site's views run sandboxed and
-  isolated, and have no DevHub channel but their zoom's: one preload that
-  gives the page nothing and is answered on the tab's own
-  `webContents.ipc` only (**Zoom**, above). Nothing either road
+- **Only the Workspace's tabs.** A site's pages run sandboxed and
+  isolated, with no preload and no DevHub channel (**Zoom**, above), in
+  `<webview>`s held to DevHub's preferences (`main/browser/webviews.ts`,
+  rule c). Nothing either road
   forwards names a target, the browser, or a context that is not the
   page's own or the Agent's (**Worlds**, above).
+- **A local file only as granted** (**A local HTML file**, above): every
+  profile refuses `file:` but a trusted folder's own, which serves that
+  folder only (`main/browser/localFiles.ts`).
+- **The window's document never navigates** and opens no window: its
+  `will-navigate` and `setWindowOpenHandler` refuse everything, a link out
+  going to the link opener (`main/shell/externalLinks.ts`). It runs
+  sandboxed and isolated under a policy with no inline or evaluated script
+  (`index.html`, `shell/window/documentPolicy.test.ts`).
 - **DevHub's IPC answers DevHub's pages only.** Every `ipcMain` handler is
   registered through one guard (`main/pageIpc.ts`) that refuses a sender
   that is not the main frame of a DevHub page (`devhub-app://shell`, the
@@ -718,8 +794,7 @@ focused. The verb still answers once its act
 is done, so a click across the page takes up to 300 ms longer, and a click
 where the cursor already is no longer at all. It waits only while the
 cursor is on the person's screen: a tab not in front, a browser not shown,
-the cursor's window not yet put up (DevHub in the background, **Never in
-the person's way**) wait for nothing. Switched off while the cursor glides,
+wait for nothing. Switched off while the cursor glides,
 the act is refused at once and never reaches the page; the person taking
 over or moving over the page hides the cursor, which ends the wait there,
 and what follows is as for any take-over (the CLI's verb in flight runs
@@ -729,18 +804,18 @@ With reduced motion the glide is a jump — the act waits for nothing — and
 the ripple and frame are still. Which it is, is the overlay's own
 `prefers-reduced-motion`, read at each move.
 
-**Drawn by DevHub, never in the page, never in the way.** The cursor is a
-transparent window of DevHub's own over the tab, which ignores the mouse
-(`setIgnoreMouseEvents`), put on screen only while DevHub's window has the
-focus and then kept, its drawing coming and going rather than the window
-(**Never in the person's way**): a page can neither see it nor break it — the test
-checks nothing is added to the page — and every move and press of the
-person's goes through it to the page. (A view laid in the main window would
-take those presses, and a view cannot let them through; a child window
-can.) Element boxes come from the
-debugger (`DOM.getContentQuads`) in the page's CSS pixels and are scaled by
-the page's zoom, the one DevHub set (**Zoom**); both views are in the window's DIPs, so the screen's pixel
-ratio does not enter. The element followed is measured again every 120 ms
+**Drawn by DevHub, never in the page, never in the way.** The cursor is
+plain DOM of the window's document over the tab's `<webview>`
+(`shell/side/BrowserOverlay.tsx`), with `pointer-events: none`: a page can
+neither see it nor break it — the test checks nothing is added to the page —
+and every move and press of the person's goes through it to the page (the
+test presses through it with a real pointer under Xvfb). Element boxes come
+from the debugger (`DOM.getContentQuads`) in the page's CSS pixels and are
+scaled by the page's zoom, the one DevHub set (**Zoom**), into the
+document's; the screen's pixel ratio does not enter. Chromium sends the
+page a mouse move when content changes under a pointer at rest, at the last
+place it knows, which after an Agent's press is the press: only a move away
+from there is the person's, and takes the cursor away. The element followed is measured again every 120 ms
 while the cursor shows, so it stays on it while the page scrolls.
 
 **When.** Only while Agents are switched on, an Agent is driving (acting, or
@@ -827,8 +902,9 @@ or not delivered.
 
 **Pins.** Each comment on the page in front is a numbered amber mark at its
 element's corner and a thin outline round it, drawn — as the Agent's cursor
-is — in a transparent window of DevHub's over the tab that ignores the mouse
-(`commentPins.ts`): never in the page, never in the person's way. Where each
+is — by the window's document over the tab, taking no input
+(`commentPins.ts`, `BrowserOverlay.tsx`): never in the page, never in the
+person's way. Where each
 element is is measured again every 300 ms while the Workspace has comments
 on that page, so a pin follows a scroll, a resize, a zoom and a reload.
 
@@ -938,13 +1014,13 @@ uploads for host Agents; "proceed anyway" past a certificate error.
 
 ## What to verify on a Mac
 
-- That nothing of an Agent's raises DevHub over another app (**Never in the
-  person's way**): `test/browser` measures it on Linux under Xvfb, where a
-  child window's `showInactive` raises nothing, so the cursor window's
-  `orderFrontRegardless` — and whether the kept cursor window follows its
-  parent when the parent is hidden and shown again — is the Mac's to check.
+- A page's `<webview>` on Retina: its scrolling, its compositing under the
+  document's menus, sheets and toasts, and a zoomed page's sharpness (its
+  zoom is the element's CSS `zoom`, **Zoom**).
+- A popup with features (rule f) opening as a small window of its own over
+  DevHub's, keeping its opener, and closing with it.
 - Driving a tab that is not on screen, with the window in the background and
-  the display asleep: `backgroundThrottling: false` keeps a hidden view's
+  the display asleep: `backgroundThrottling: false` keeps a hidden tab's
   page running on Linux under Xvfb (`test/browser`); macOS occludes windows
   of its own.
 - The traffic lights and the title bar's trailing button in both chromes.

@@ -3619,13 +3619,13 @@ export function interpretConfig(document: unknown): Config {
                     throw new ConfigError({
                       code: "invalid_type",
                       path: at,
-                      hint: 'approval = "<step>" names the step the person lets the task proceed to (a proceed escalation) before it may enter this state: a non-empty string, never on the primary_entry_point or a drop state',
+                      hint: 'approval = "<step>" names the step the person lets the task proceed to (an escalation that names it: --step) before it may enter this state: a non-empty string, never on the primary_entry_point or a drop state',
                     });
                   if (path.endsWith(".exit_approval"))
                     throw new ConfigError({
                       code: "invalid_type",
                       path: at,
-                      hint: 'exit_approval = "<step>" names the step the person lets the task proceed to (a proceed escalation) before it may leave this state; a move out without it is told to the member and the leader, never written back: a non-empty string, never on a done = "auto" or a drop state',
+                      hint: 'exit_approval = "<step>" names the step the person lets the task proceed to (an escalation that names it: --step) before it may leave this state; a move out without it is told to the member and the leader, never written back: a non-empty string, never on a done = "auto" or a drop state',
                     });
                   return fail("invalid_type", at);
                 },

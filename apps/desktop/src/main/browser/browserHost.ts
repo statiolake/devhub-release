@@ -21,6 +21,10 @@ import { basename, join } from "node:path";
 import {
 	CHANNELS,
 	type BrowserChromeWire,
+	type BrowserGuestWire,
+	type BrowserGuestsWire,
+	type BrowserPageClosedWire,
+	type BrowserOverlayWire,
 	type SideAction,
 	type SidePageWire,
 	type SideWire,
@@ -42,12 +46,29 @@ import {
 	type BrowserCommand,
 	type DriverAnswer,
 } from "./driver.js";
-import { browserSession, handlePermissions, originOf } from "./session.js";
+import {
+	BROWSER_PARTITION,
+	browserSession,
+	handlePermissions,
+	originOf,
+} from "./session.js";
 import type { BrowserTab } from "./types.js";
 import { isQuitting } from "../shell/lifecycle.js";
+import type { RegionInstance } from "../shell/regionInstances.js";
+import { guardWebviews } from "./webviews.js";
+import {
+	fileInside,
+	localPartition,
+	refuseFiles,
+	serveFolder,
+} from "./localFiles.js";
+import { outsideLink } from "../shell/outsideLinks.js";
+import { isHtmlFile } from "../../model/fileOpeners.js";
+import { pathToFileURL } from "node:url";
 import {
 	AgentBrowser,
 	FULL_SESSION,
+	type ZoomPlace,
 	WorkspaceBrowserImpl,
 } from "./workspaceBrowser.js";
 import {
@@ -73,8 +94,6 @@ export interface BrowserHostPorts {
 	closePage(workspaceId: string, repository: string): void;
 	/** The keys into the browser's page (`chrome` false) or its toolbar. */
 	keysTo(workspaceId: string, part: "page" | "chrome"): void;
-	/** The right area's chrome measured: lay the page under it. */
-	chromeMeasured(workspaceId: string, height: number): void;
 	workspaceExists(workspaceId: string): boolean;
 	agentName(agentId: string): string;
 	workspaceOfAgent(agentId: string): string | undefined;
@@ -114,13 +133,16 @@ export interface BrowserAskOf {
 /** What the host needs of the window. */
 export interface BrowserHostShell {
 	readonly window: Electron.BrowserWindow;
-	sideContents(workspaceId: string): Electron.WebContents | undefined;
+	/** The window's document: the one renderer whose webviews are tabs. */
+	readonly contents: Electron.WebContents;
+	/** A Workspace's right area in the document, while it has one. */
+	side(workspaceId: string): RegionInstance | undefined;
+	/** The right area instance `id` of the document; throws for any other. */
+	sideInstance(id: number): RegionInstance;
 	/** The Workspaces whose right area has a page, a browser of theirs or not. */
 	sideWorkspaces(): readonly string[];
-	sideOf(contents: Electron.WebContents): string | undefined;
-	browserPageFocused(workspaceId: string): void;
-	/** Lay the window out again: a browser's page in the area's place changed. */
-	layout(): void;
+	/** Whether a Workspace's right area is on screen, on its browser. */
+	browserOnScreen(workspaceId: string): boolean;
 }
 
 interface Prompt {
@@ -352,8 +374,8 @@ export class BrowserHost {
 		if (known !== undefined) return known;
 		const browser = new WorkspaceBrowserImpl({
 			workspaceId,
-			session: this.profile(),
-			incognitoSession: (container) => {
+			profile: { session: this.profile(), partition: BROWSER_PARTITION },
+			incognitoProfile: (container) => {
 				// A partition of its own every time: a number that comes back
 				// (its container went with its last tab) must not meet its old
 				// storage's asynchronous clearing, which would wipe a sign-in
@@ -362,34 +384,36 @@ export class BrowserHost {
 				const name = `devhub-secret-${String(this.nextSecret)}-${workspaceId}-${String(container)}`;
 				const session = electron.session.fromPartition(name);
 				this.configureIncognito(session);
-				return session;
+				return { session, partition: name };
 			},
+			localProfile: (root) => this.localProfile(root),
 			audit: this.audit,
 			agentsOn: this.agentsOn(workspaceId),
-			parkIn: () => this.ports.shell()?.window,
 			changed: () => {
 				this.keep(workspaceId);
 				this.comments.changed(workspaceId);
 				this.publish(workspaceId);
 			},
-			relayout: () => this.ports.shell()?.layout(),
+			onScreen: () => this.ports.shell()?.browserOnScreen(workspaceId) ?? false,
+			overlay: (part) => {
+				const contents = this.ports.shell()?.contents;
+				if (contents === undefined || contents.isDestroyed()) return;
+				const wire: BrowserOverlayWire = { workspaceId, ...part };
+				contents.send(CHANNELS.browserOverlay, wire);
+			},
+			popupParent: () => this.ports.shell()?.window,
 			external: (tab, url) => this.external(workspaceId, tab, url),
 			keys: (tab, event, input) => this.keys(workspaceId, tab, event, input),
 			personInput: () => {
 				browser.control.personInput();
 			},
-			zoomFor: (tab, url) => this.zoomOf(workspaceId, tab, url),
+			zoomFor: (where, url) => this.zoomOf(workspaceId, where, url),
 			zoomStep: (tab, step) => {
 				this.zoom(workspaceId, tab, step);
 			},
 		});
 		this.browsers.set(workspaceId, browser);
-		browser.onTabAdded((tab) => {
-			tab.contents.on("focus", () => {
-				this.ports.shell()?.browserPageFocused(workspaceId);
-			});
-		});
-		this.restore(workspaceId, browser);
+		void this.restore(workspaceId, browser);
 		return browser;
 	}
 
@@ -398,24 +422,29 @@ export class BrowserHost {
 	 * their order, the one in front in front: in this Workspace's browser,
 	 * as it is made. A page that fails is a tab with its problem, as any.
 	 */
-	private restore(workspaceId: string, browser: WorkspaceBrowserImpl): void {
+	private async restore(
+		workspaceId: string,
+		browser: WorkspaceBrowserImpl,
+	): Promise<void> {
 		const kept = this.stored.tabs?.[workspaceId];
 		if (kept === undefined) return;
 		// Not kept again while half made: each tab is kept once it is there.
 		this.restoring.add(workspaceId);
 		try {
-			const opened = kept.urls.map((url) => {
-				void browser
-					.openTab(url, { container: FULL_SESSION, activate: false })
-					.catch(() => undefined);
-				// `openTab` makes the tab before it awaits the load.
-				return browser.tabs().at(-1);
-			});
+			const opened: BrowserTab[] = [];
+			for (const url of kept.urls)
+				opened.push(
+					await browser.openTab(url, {
+						container: FULL_SESSION,
+						activate: false,
+					}),
+				);
 			const front = opened[kept.front];
 			if (front !== undefined) browser.activate(front.id);
 		} finally {
 			this.restoring.delete(workspaceId);
 		}
+		this.keep(workspaceId);
 	}
 
 	private readonly restoring = new Set<string>();
@@ -433,11 +462,14 @@ export class BrowserHost {
 			return;
 		const active = browser.activeTab();
 		const kept = keptTabs(
-			browser.tabs().map((tab) => ({
-				container: tab.container,
-				url: tab.contents.isDestroyed() ? "" : tab.contents.getURL(),
-				front: tab === active,
-			})),
+			browser
+				.tabs()
+				.filter((tab) => tab.popupWindow === undefined)
+				.map((tab) => ({
+					container: tab.container,
+					url: tab.contents.isDestroyed() ? "" : tab.contents.getURL(),
+					front: tab === active,
+				})),
 		);
 		const before = this.stored.tabs?.[workspaceId];
 		if (JSON.stringify(before) === JSON.stringify(kept)) return;
@@ -475,12 +507,12 @@ export class BrowserHost {
 		Map<string, number>
 	>();
 
-	/** The factor a tab's document at `url` is drawn at: its Workspace's (or secret container's) for the site. */
-	private zoomOf(workspaceId: string, tab: BrowserTab, url: string): number {
+	/** The factor a page at `url` in `where` is drawn at: its Workspace's (or secret container's) for the site. */
+	private zoomOf(workspaceId: string, where: ZoomPlace, url: string): number {
 		const site = zoomSite(url);
-		if (site === undefined || tab.contents.isDestroyed()) return 1;
-		if (tab.container !== FULL_SESSION)
-			return this.secretZoom.get(tab.contents.session)?.get(site) ?? 1;
+		if (site === undefined) return 1;
+		if (where.container !== FULL_SESSION)
+			return this.secretZoom.get(where.session)?.get(site) ?? 1;
 		return this.stored.zoom?.[workspaceId]?.[site] ?? 1;
 	}
 
@@ -497,7 +529,11 @@ export class BrowserHost {
 		const site = zoomSite(tab.contents.getURL());
 		if (site === undefined) return;
 		const factor = nextBrowserZoom(
-			this.zoomOf(workspaceId, tab, tab.contents.getURL()),
+			this.zoomOf(
+				workspaceId,
+				{ container: tab.container, session: tab.contents.session },
+				tab.contents.getURL(),
+			),
 			step,
 		);
 		if (tab.container === FULL_SESSION) {
@@ -532,9 +568,8 @@ export class BrowserHost {
 		this.browsers.delete(workspaceId);
 		this.agentViews.delete(workspaceId);
 		this.modeOf.delete(workspaceId);
-		const window = this.ports.shell()?.window;
-		if (window !== undefined) browser.unplace(window);
 		browser.dispose();
+		this.publishGuests(workspaceId);
 	}
 
 	private profile(): Electron.Session {
@@ -554,8 +589,40 @@ export class BrowserHost {
 		return this.session;
 	}
 
-	/** An incognito profile asks and downloads as the kept one does, and remembers nothing. */
+	/** The local folders' profiles made, by partition: each is set up once. */
+	private readonly localProfiles = new Map<string, Electron.Session>();
+	/** Each local profile's folder, by partition. */
+	private readonly localRoots = new Map<string, string>();
+
+	/**
+	 * The profile of the local folder at real path `root` (`localFiles.ts`):
+	 * in memory, as a secret container's, asking as it does, and serving
+	 * `file:` inside the folder only.
+	 */
+	private localProfile(root: string): {
+		readonly session: Electron.Session;
+		readonly partition: string;
+	} {
+		const partition = localPartition(root);
+		let session = this.localProfiles.get(partition);
+		if (session === undefined) {
+			session = electron.session.fromPartition(partition);
+			this.configureProfile(session);
+			serveFolder(session, root);
+			this.localProfiles.set(partition, session);
+			this.localRoots.set(partition, root);
+		}
+		return { session, partition };
+	}
+
+	/** An incognito profile asks and downloads as the kept one does, and remembers nothing; it opens no file. */
 	private configureIncognito(session: Electron.Session): void {
+		this.configureProfile(session);
+		refuseFiles(session);
+	}
+
+	/** What an in-memory profile is: the kept one's agent and fixed answers, nothing remembered. */
+	private configureProfile(session: Electron.Session): void {
 		session.setUserAgent(this.profile().getUserAgent());
 		// The kept profile's fixed answers; nothing remembered, since nothing
 		// of an incognito profile is kept.
@@ -569,29 +636,68 @@ export class BrowserHost {
 
 	// -------------------------------------------------------- the window
 
-	/** What the window lays out: each Workspace's tab in front. */
-	pages(): {
-		place(
-			workspaceId: string,
-			window: Electron.BrowserWindow,
-			rect: Electron.Rectangle,
-			visible: boolean,
-		): void;
-		contents(workspaceId: string): Electron.WebContents | undefined;
-		unplace(workspaceId: string, window: Electron.BrowserWindow): void;
-	} {
+	/**
+	 * The keys' page in a Workspace's right area: the guest of the tab whose
+	 * page is shown — none while the tab in front has a problem, so the keys
+	 * stay in the area's own page, on its reload.
+	 */
+	pageShown(workspaceId: string): Electron.WebContents | undefined {
+		return this.browsers.get(workspaceId)?.pageShown()?.contents;
+	}
+
+	/**
+	 * Whether a Workspace's browser page is on screen changed: what is drawn
+	 * over it follows (`placeOverlay`).
+	 */
+	screenChanged(): void {
+		for (const browser of this.browsers.values()) browser.placeOverlay();
+	}
+
+	/**
+	 * The window's document started over (a reload, its renderer gone): its
+	 * webviews went with it. Every browser makes its tabs again
+	 * (`documentRestarted`), and the new document hears of them.
+	 */
+	documentRestarted(): void {
+		this.publishedGuests.clear();
+		for (const browser of this.browsers.values()) browser.documentRestarted();
+	}
+
+	/** What the document was last told of each browser's webviews. */
+	private readonly publishedGuests = new Map<string, string>();
+
+	/** A browser's webviews as the document is to hold them. */
+	guests(workspaceId: string): BrowserGuestsWire {
+		const browser = this.browsers.get(workspaceId);
+		const shown = browser?.pageShown()?.id;
 		return {
-			place: (workspaceId, window, rect, visible) => {
-				this.browsers.get(workspaceId)?.place(window, rect, visible);
-			},
-			// The page whose keys these are: none while the tab in front has a
-			// problem, so the keys stay in the area's own page, on its reload.
-			contents: (workspaceId) =>
-				this.browsers.get(workspaceId)?.pageShown()?.contents,
-			unplace: (workspaceId, window) => {
-				this.browsers.get(workspaceId)?.unplace(window);
-			},
+			workspaceId,
+			guests: browser?.guests() ?? [],
+			...(shown === undefined ? {} : { shown }),
 		};
+	}
+
+	/** Tell the document a browser's webviews, when they changed. */
+	private publishGuests(workspaceId: string): void {
+		const contents = this.ports.shell()?.contents;
+		if (contents === undefined || contents.isDestroyed()) return;
+		const wire = this.guests(workspaceId);
+		const said = JSON.stringify(wire);
+		if (this.publishedGuests.get(workspaceId) === said) return;
+		this.publishedGuests.set(workspaceId, said);
+		contents.send(CHANNELS.browserGuestsChanged, wire);
+	}
+
+	/**
+	 * Hold the window's document to the webview rules (`webviews.ts`): only a
+	 * partition a browser decided a tab in may attach.
+	 */
+	guard(document: Electron.WebContents): void {
+		guardWebviews(document, (partition) =>
+			[...this.browsers.values()].some((browser) =>
+				browser.ownsPartition(partition),
+			),
+		);
 	}
 
 	/** The right area's pages: what they draw, and what they do. */
@@ -603,27 +709,45 @@ export class BrowserHost {
 				...args: never[]
 			) => unknown,
 		) => void,
-		receive: (
-			channel: string,
-			listener: (event: Electron.IpcMainEvent, ...args: never[]) => void,
-		) => void,
 	): void {
-		handle(CHANNELS.getSide, (event) => {
-			const workspaceId = this.ports.shell()?.sideOf(event.sender);
-			if (workspaceId === undefined)
-				throw new Error("this page is not a right area's");
-			return this.side(workspaceId);
+		const sideOf = (id: number): string => {
+			const shell = this.ports.shell();
+			if (shell === undefined) throw new Error("DevHub has no window.");
+			return shell.sideInstance(id).workspaceId;
+		};
+		handle(CHANNELS.getSide, (_event, instance: number) =>
+			this.side(sideOf(instance)),
+		);
+		handle(
+			CHANNELS.sideAct,
+			async (_event, instance: number, action: SideAction) => {
+				await this.act(sideOf(instance), action);
+			},
+		);
+		handle(CHANNELS.getBrowserGuests, () =>
+			[...this.browsers.keys()].map((workspaceId) => this.guests(workspaceId)),
+		);
+		handle(CHANNELS.browserGuestAttached, (event, guest: BrowserGuestWire) => {
+			const shell = this.ports.shell();
+			if (shell === undefined || event.sender !== shell.contents)
+				throw new Error("Only the window's document holds browser tabs.");
+			const contents = electron.webContents.fromId(guest.webContentsId);
+			if (contents === undefined || contents.hostWebContents !== shell.contents)
+				throw new Error(
+					`The page of tab ${String(guest.tab)} is not a webview of the window's document.`,
+				);
+			const browser = this.browsers.get(guest.workspaceId);
+			if (browser === undefined)
+				throw new Error(`${guest.workspaceId} has no browser.`);
+			browser.attachGuest(guest.tab, contents);
 		});
-		handle(CHANNELS.sideAct, async (event, action: SideAction) => {
-			const workspaceId = this.ports.shell()?.sideOf(event.sender);
-			if (workspaceId === undefined)
-				throw new Error("this page is not a right area's");
-			await this.act(workspaceId, action);
-		});
-		receive(CHANNELS.sideChromeHeight, (event, height: number) => {
-			const workspaceId = this.ports.shell()?.sideOf(event.sender);
-			if (workspaceId === undefined || typeof height !== "number") return;
-			this.ports.chromeMeasured(workspaceId, height);
+		handle(CHANNELS.browserPageClosed, (event, page: BrowserPageClosedWire) => {
+			const shell = this.ports.shell();
+			if (shell === undefined || event.sender !== shell.contents)
+				throw new Error("Only the window's document holds browser tabs.");
+			// Gone already (DevHub closed it, or its browser with its
+			// Workspace) is what the page asked for.
+			this.browsers.get(page.workspaceId)?.closeTab(page.tab);
 		});
 	}
 
@@ -660,8 +784,9 @@ export class BrowserHost {
 			const chrome = this.chrome(workspaceId);
 			for (const listener of this.listeners) listener(workspaceId, chrome);
 		}
-		const contents = this.ports.shell()?.sideContents(workspaceId);
-		if (contents === undefined || contents.isDestroyed()) return;
+		this.publishGuests(workspaceId);
+		const side = this.ports.shell()?.side(workspaceId);
+		if (side === undefined || side.isDestroyed()) return;
 		// The area shows ブラウザ for a Workspace whose browser kept tabs from
 		// the last run: it is made now, so they are there, not "no tabs".
 		if (
@@ -672,7 +797,7 @@ export class BrowserHost {
 		) {
 			this.browser(workspaceId);
 		}
-		contents.send(CHANNELS.sideChanged, this.side(workspaceId));
+		side.send(CHANNELS.sideChanged, this.side(workspaceId));
 	}
 
 	/** What a right area's page draws. */
@@ -728,6 +853,7 @@ export class BrowserHost {
 				loading: !tab.contents.isDestroyed() && tab.contents.isLoading(),
 				incognito: tab.incognito,
 				container: tab.container,
+				...(tab.folder === undefined ? {} : { folder: tab.folder }),
 				...(tab.problem === undefined ? {} : { problem: tab.problem }),
 				...(tab.actor === undefined || !state.driving
 					? {}
@@ -904,16 +1030,20 @@ export class BrowserHost {
 
 	/**
 	 * 内蔵ブラウザで開く on a local HTML file (`docs/browser.md`, "A local
-	 * HTML file"): `fileUrl` (a `file:` URL main made from a path it
-	 * checked) in the full session, its tab brought forward if one shows it.
-	 * Loaded by main, never followed from a page: `pageNavigable` still
-	 * refuses `file:` to every page, an Agent's `navigate` too, and the tab
-	 * is not kept across a restart (`keptTabs`).
+	 * HTML file"): `fileUrl` (a `file:` URL main made from a real path it
+	 * checked is inside `root`, a trusted folder's real path,
+	 * `shell/fileInBrowser.ts`) in that folder's own profile, never the
+	 * signed-in one (`localFiles.ts`), its tab brought forward if one shows
+	 * it. The tab is not kept across a restart (`keptTabs`).
 	 */
-	async openFile(workspaceId: string, fileUrl: string): Promise<void> {
+	async openFile(
+		workspaceId: string,
+		fileUrl: string,
+		root: string,
+	): Promise<void> {
 		if (!fileUrl.startsWith("file:///"))
 			throw new Error(`${fileUrl} is not a local file's address.`);
-		await this.browser(workspaceId).openOrActivate(fileUrl, FULL_SESSION);
+		await this.browser(workspaceId).openLocal(fileUrl, root);
 		this.publish(workspaceId);
 	}
 
@@ -928,14 +1058,34 @@ export class BrowserHost {
 				: tab.contents.getURL();
 		if (url === "" || url.startsWith("about:"))
 			throw new Error("This tab shows no page to open in the system browser.");
-		await electron.shell.openExternal(url);
+		// The web only; a local folder's page goes as the file it is, when it
+		// is still an HTML file inside its folder (`localFiles.ts`).
+		const link = outsideLink(url);
+		if (link.kind === "web") {
+			await electron.shell.openExternal(url);
+			return;
+		}
+		const root = tab === undefined ? undefined : this.localRootOf(tab);
+		const real = root === undefined ? undefined : await fileInside(url, root);
+		if (real === undefined || !isHtmlFile(real))
+			throw new Error(
+				link.kind === "refused"
+					? link.why
+					: `${url} はウェブのページではないため、システムブラウザでは開きません。`,
+			);
+		await electron.shell.openExternal(pathToFileURL(real).href);
+	}
+
+	/** The folder of the local profile `tab` is in, if it is one (`localFiles.ts`). */
+	private localRootOf(tab: BrowserTab): string | undefined {
+		for (const [partition, session] of this.localProfiles)
+			if (session === tab.contents.session)
+				return this.localRoots.get(partition);
+		return undefined;
 	}
 
 	private focusAddress(workspaceId: string): void {
-		this.ports
-			.shell()
-			?.sideContents(workspaceId)
-			?.send(CHANNELS.sideFocusAddress);
+		this.ports.shell()?.side(workspaceId)?.send(CHANNELS.sideFocusAddress);
 	}
 
 	/** A site asks for a permission: the person answers, in the pane of the tab that asked. */
@@ -981,7 +1131,29 @@ export class BrowserHost {
 	private external(workspaceId: string, _tab: BrowserTab, url: string): void {
 		const browser = this.browsers.get(workspaceId);
 		if (browser !== undefined && browser.control.state().driving) return;
+		this.askExternal(workspaceId, url);
+	}
+
+	/**
+	 * Ask the person, in `workspaceId`'s browser pane, whether to open `url`
+	 * in the app its scheme names: a page's link to one, or a link clicked
+	 * in DevHub (`shell/outsideLinks.ts`). One that is never opened outside
+	 * (`file:`, `data:`, DevHub's own) is refused, not asked.
+	 *
+	 * One question for one link (#201): asked again before the answer — a
+	 * second click when nothing seemed to happen, the page asking on its own
+	 * as well, the same link from a conversation — it is the question
+	 * already waiting, so a yes opens the app once and nothing is left
+	 * asking about what is open.
+	 */
+	askExternal(workspaceId: string, url: string): void {
+		const link = outsideLink(url);
+		if (link.kind === "refused") throw new Error(link.why);
 		const queue = this.prompts.get(workspaceId) ?? [];
+		if (queue.some((one) => one.kind === "external" && one.url === url)) {
+			this.publish(workspaceId);
+			return;
+		}
 		queue.push({
 			id: this.nextPrompt++,
 			kind: "external",
@@ -1300,9 +1472,9 @@ function decodeStored(value: unknown): Stored {
 	}
 }
 
-/** Whether a clicked link is a web page, for DevHub's browser to open. */
+/** Whether a clicked link is a web page, for DevHub's browser to open (`outsideLink`). */
 export function opensInTheBrowser(url: string): boolean {
-	return /^https?:\/\//iu.test(url);
+	return outsideLink(url).kind === "web";
 }
 
 /**

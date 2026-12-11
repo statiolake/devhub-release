@@ -1,8 +1,8 @@
 /**
  * Where the chord layer meets Electron.
  *
- * Every `WebContents` DevHub owns — each of DevHub's own pages, each workbench,
- * the Settings window — gets the same handler, because a chord is about the
+ * Every `WebContents` DevHub owns — the window's document, each browser tab's
+ * page, the Settings window — gets the same handler, because a chord is about the
  * application, not about whichever surface happens to be focused. There is one
  * router for the whole process and therefore **one queue**: arming over a
  * terminal and completing over an editor is one chord, and no surface holds a
@@ -11,14 +11,15 @@
  * Moving the keyboard does **not** disarm it, and that is a decision rather
  * than an omission. It used to: every `focus` on every web contents cleared
  * the armed prefix. That was written for a window with two pages in it, where
- * the keyboard moving between contents was rare. DevHub's window is becoming a
- * tree of child views — sidebar, agents, editors, toasts, picker — and a focus
- * move between them is what using the app looks like, so the old rule would
+ * the keyboard moving between contents was rare. A focus move between the
+ * window's regions — the Sidebar, the Agents, the Editor, a browser tab's
+ * page, the picker — is what using the app looks like, so the old rule would
  * have cancelled chords for going on with the work. The prefix belongs to the
  * application for one second; see `KeyRouter.disarm`.
  *
- * `before-input-event` is the only place this can work. A chord typed over a
- * workbench or an xterm has to be caught before that surface sees it, and only
+ * `before-input-event` is the only place this can work. A chord typed in the
+ * Editor, a terminal or a browser tab's page has to be caught before that
+ * surface sees it, and only
  * the main process sits in front of every surface at once. A completed chord
  * is `preventDefault`ed rather than merely acted on, so its keys never reach
  * the surface underneath.
@@ -37,11 +38,9 @@
  * contents, because a menu accelerator would decide it for the whole
  * application and take Select All away from the editor.
  *
- * There is no on-screen hint that the prefix is armed. The App Shell page has
- * no status bar to put one in, and the page is covered by a workbench view for
- * most of a session, so a hint drawn there would be invisible exactly when it
- * was wanted. Somewhere to show it is a real gap; inventing a floating badge
- * for it is not this module's call.
+ * There is no on-screen hint that the prefix is armed. The window has no
+ * status bar to put one in. Somewhere to show it is a real gap; inventing a
+ * floating badge for it is not this module's call.
  */
 
 import { electron } from "../electron.js";
@@ -50,6 +49,7 @@ import { ChordInputSource, type InputSourcePort } from "./chordInputSource.js";
 import { editingCommandFor, type EditingRole } from "./editingCommands.js";
 import { terminalZoomFor } from "./terminalZoom.js";
 import { altArrowDirection, historyDirectionFor } from "./historyKeys.js";
+import type { KeySurface } from "./keySurface.js";
 import type { NavigationDirection } from "../../model/navigationHistory.js";
 import {
 	isPageCommandId,
@@ -99,12 +99,17 @@ export interface ChordHost {
 		reason?: "explicit",
 	): void;
 	/**
-	 * Somebody did something in this web contents — a key the chords and the
+	 * Somebody did something on this surface — a key the chords and the
 	 * history keys did not want (a modifier alone aside), a click, a scroll.
-	 * Main decides whether that page is a place (`isDestinationSurface`), and
-	 * if so the place on screen enters Back and Forward's history.
+	 * Main decides whether that surface is a place (`isDestinationSurface`),
+	 * and if so the place on screen enters Back and Forward's history.
 	 */
-	interacted(surfaceUrl: string): void;
+	interacted(surface: KeySurface): void;
+	/**
+	 * Where input to `contents` lands: the region of the window's document
+	 * that holds its focus, or the page `contents` is (`keySurface.ts`).
+	 */
+	surfaceOf(contents: Electron.WebContents): KeySurface;
 	/** Side by side: move the keyboard between the editor and the Agent. */
 	swapSplitFocus(): void;
 	/** The next pane on screen, the terminal included (`Cmd+Q O`). */
@@ -534,7 +539,7 @@ export function runCommand(
 export function handleInput(
 	host: ChordHost,
 	input: Electron.Input,
-	url: string,
+	surface: KeySurface,
 	take: () => void,
 	editing: (role: EditingRole) => void,
 ): void {
@@ -555,28 +560,29 @@ export function handleInput(
 		// something on one of DevHub's own pages and nothing anywhere else —
 		// and it is asked first because it is the narrower claim: one page,
 		// four chords, none of which the editing keys spell.
-		// Back and Forward, on DevHub's own pages only: over a workbench the
-		// brackets are VS Code's, and so is its own Back and Forward.
-		const direction = historyDirectionFor(url, stroke);
+		// Back and Forward, in the regions whose only history is the app's:
+		// in the Editor the brackets are Monaco's (`historyKeys.ts`).
+		const direction = historyDirectionFor(surface, stroke);
 		if (direction !== undefined && host.navigateHistory(direction)) {
 			take();
 			return;
 		}
 		// Anything else typed here is somebody being here. After the history
 		// keys, so walking Back from a place does not first record it.
-		// Nor does Back typed where the page answers it itself (the Agents
-		// page's `Alt+Left` off the Mac, `historyButtons.ts`).
+		// Nor `Alt+Left`/`Alt+Right` off the Mac: Back and Forward where main
+		// answers them, a terminal's word motion where it does not
+		// (`historyKeys.ts`, `ALT_ARROW_REGIONS`).
 		if (
 			!isModifierKey(stroke.code) &&
 			(process.platform === "darwin" || altArrowDirection(stroke) === undefined)
 		)
-			host.interacted(url);
-		const zoom = terminalZoomFor(url, stroke);
+			host.interacted(surface);
+		const zoom = terminalZoomFor(surface, stroke);
 		if (zoom !== undefined && host.terminalZoom(zoom)) {
 			take();
 			return;
 		}
-		const command = editingCommandFor(url, stroke);
+		const command = editingCommandFor(surface, stroke);
 		if (!command) return;
 		take();
 		editing(command.role);
@@ -616,14 +622,14 @@ function attach(contents: Electron.WebContents, host: ChordHost): void {
 	// field read; only a press or a scroll goes further.
 	contents.on("input-event", (_event, input) => {
 		if (isPointerInteraction(input as { type: string; button?: string })) {
-			host.interacted(contents.getURL());
+			host.interacted(host.surfaceOf(contents));
 		}
 	});
 	contents.on("before-input-event", (event, input) => {
 		handleInput(
 			host,
 			input,
-			contents.getURL(),
+			host.surfaceOf(contents),
 			() => {
 				event.preventDefault();
 			},

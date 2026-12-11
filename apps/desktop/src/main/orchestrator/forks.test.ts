@@ -1287,7 +1287,7 @@ describe("the service with forks", () => {
 		const task = run.service.newTask({ title: "移行" });
 		const one = raiseShown(run.service, {
 			origin: "leader",
-			kind: "proceed",
+			kind: "question",
 			recommendation: { text: "承認する", reversible: true },
 			taskId: task.id,
 			title: "本番DB",
@@ -1415,7 +1415,7 @@ describe("the service with forks", () => {
 		const task = run.service.newTask({ title: "移行" });
 		const one = raiseShown(run.service, {
 			origin: "leader",
-			kind: "proceed",
+			kind: "question",
 			recommendation: { text: "承認する", reversible: true },
 			taskId: task.id,
 			title: "本番DB",
@@ -1464,7 +1464,7 @@ describe("the service with forks", () => {
 		const task = run.service.newTask({ title: "移行" });
 		const one = raiseShown(run.service, {
 			origin: "leader",
-			kind: "proceed",
+			kind: "question",
 			recommendation: { text: "承認する", reversible: true },
 			taskId: task.id,
 			title: "本番DB",
@@ -1512,7 +1512,7 @@ describe("the service with forks", () => {
 		run.service.bindTask(task.id, [WORKER]);
 		const one = raiseShown(run.service, {
 			origin: "leader",
-			kind: "proceed",
+			kind: "question",
 			recommendation: { text: "承認する", reversible: true },
 			taskId: task.id,
 			title: "本番DB",
@@ -1546,7 +1546,7 @@ describe("the service with forks", () => {
 		run.service.bindTask(task.id, [WORKER]);
 		const one = raiseShown(run.service, {
 			origin: "leader",
-			kind: "proceed",
+			kind: "question",
 			recommendation: { text: "承認する", reversible: true },
 			taskId: task.id,
 			title: "本番DB",
@@ -1602,7 +1602,7 @@ describe("the service with forks", () => {
 		await tick();
 		const one = raiseShown(run.service, {
 			origin: "leader",
-			kind: "proceed",
+			kind: "question",
 			recommendation: { text: "承認する", reversible: true },
 			taskId: task.id,
 			title: "本番DB",
@@ -1650,7 +1650,7 @@ describe("the service with forks", () => {
 		const task = run.service.newTask({ title: "移行" });
 		const one = raiseShown(run.service, {
 			origin: "leader",
-			kind: "proceed",
+			kind: "question",
 			recommendation: { text: "承認する", reversible: true },
 			taskId: task.id,
 			title: "本番DB",
@@ -1715,7 +1715,7 @@ describe("the service with forks", () => {
 		) =>
 			run.service.raise({
 				origin: "leader",
-				kind: "proceed",
+				kind: "question",
 				recommendation: { text: "承認する", reversible: true },
 				taskId: task,
 				title: "本番DB",
@@ -1993,7 +1993,7 @@ describe("the service at launch: the router has no session to fork yet", () => {
 		const task = service.newTask({ title: "移行" });
 		const one = raiseShown(service, {
 			origin: "leader",
-			kind: "proceed",
+			kind: "question",
 			recommendation: { text: "承認する", reversible: true },
 			taskId: task.id,
 			title: "本番DB",

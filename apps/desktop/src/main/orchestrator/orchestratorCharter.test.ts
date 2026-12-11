@@ -136,7 +136,7 @@ describe("the charter, by role", () => {
 				"他人への連絡や本番反映",
 				"**通知はひとつの梯子を上る**",
 				"同じ段に 2 度は届かない",
-				"「再試行」(通知から上がったもの: 事実を読み直し、まだ成り立てば最初の受け手から)",
+				"「再試行」(失敗したことをもう一度する: 通知なら事実を読み直して最初の受け手から、止まったメンバーなら同じセッションで起動し直して続けさせる",
 				"**システム通知は DevHub が見ている事実を述べる**",
 				"**そして 1 時間たったとき**",
 				"decisions search <語> (マスターの答え・訂正・指示",
@@ -209,7 +209,7 @@ describe("the charter, by role", () => {
 		);
 		// DevHub's rule-based kinds stay as they are.
 		expect(text).toContain(
-			"DevHub が規則で上げるもの (usage_limit、browser_handover、observed) と suppress_event はこれまでどおり",
+			"DevHub が規則で上げるもの (使用量の上限、ブラウザの引き継ぎ、CLI の権限の確認・質問) とイベントを止める問い (--event)",
 		);
 		expect(text).toContain("**方針の確認はあなたが答える**");
 		expect(text).toContain("[orchestrator] plan_first");
@@ -255,7 +255,7 @@ describe("the charter, by role", () => {
 		const text = charterFor("fork");
 		for (const words of [
 			"**あなた自身がマスターに上げる**",
-			"devhub --tell escalation new --kind proceed|blocked_by_mechanism --task T",
+			"devhub --tell escalation new --task T [--step S] --title",
 			"本文にはメンバーの報告",
 			"なぜマスターのものかを書く",
 			"あなたの番が終わり、そのタスクのメンバーが止まっていれば",
@@ -291,7 +291,7 @@ describe("the charter, by role", () => {
 			"agent new --task T --purpose review_light|review_deep",
 			"**調査・設計・実装に分けるのは、大きいか不確かな仕事だけ**",
 			"メンバー は終わったことを返答で言い、リーダーはそれを見る",
-			"メンバーが証拠 (実行結果・テストや CI の結果・スクリーンショット) つきで escalation new --kind proceed --step <工程> を上げ",
+			"メンバーが証拠 (実行結果・テストや CI の結果・スクリーンショット) つきで escalation new --step <工程> を上げ",
 			'Issue のワークフロー工程が待ち (work = "waiting") の間は作業しない',
 			"カードを合うレーンに動かす",
 		])

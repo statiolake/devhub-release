@@ -23,7 +23,7 @@ import { layOut, layoutCommand, type Painted } from "./layoutPage";
 
 /**
  * The Agent's ground (`.agents-main`), the seam — as wide as main lays it,
- * `SEAM_LINE` in `main/shell/windowLayout.ts` — and the neighbour's.
+ * `SEAM_LINE` in `model/windowLayout.ts` — and the neighbour's.
  */
 const AGENT = 27;
 const SEAM = 1;

@@ -11,6 +11,7 @@
 import {
 	creditStop,
 	limitStop,
+	turnStop,
 	conversationActivity,
 	conversationStatus,
 	contextKey,
@@ -27,6 +28,7 @@ import type {
 	AgentFailure,
 	AgentFailureCode,
 	AgentStatus,
+	AgentStop,
 } from "../../../model/domain.js";
 import { failureText } from "../../../model/wire.js";
 import type { ConversationReading } from "./conversation.js";
@@ -59,6 +61,48 @@ export interface ConversationObservation {
 	};
 	/** The latest turn was refused for want of API credit (`creditStop`). */
 	readonly creditStop?: true;
+	/** Stopped by a failure, waiting on someone (`agentStop`). */
+	readonly stop?: AgentStop;
+}
+
+/**
+ * Whether, and how, a conversation stands stopped by a failure
+ * (`AgentStop`): the one reading of "neither at work nor at its prompt,
+ * waiting on someone", for every CLI. Where the line between the person's
+ * and DevHub's is drawn:
+ *
+ * - the provider or the CLI's process — a sign-in refused (`sign_in`), a
+ *   turn that failed, a CLI that refused to start, a machine that failed
+ *   DevHub (followed again on Retry) — is the person's to try again
+ *   (`failed`);
+ * - DevHub failing on what it read — a line it could not read
+ *   (`protocol_mismatch`), its own code throwing — is DevHub's (`devhub`):
+ *   a bug report, never asked of the person as theirs.
+ *
+ * Not a stop: a usage limit (`limitStop`, its own reading and reset), a
+ * lost link DevHub follows again by itself, an idle CLI it could not put
+ * to sleep (the conversation goes on).
+ */
+export function agentStop(reading: ConversationReading): AgentStop | undefined {
+	const { transcript, lost, crashed } = reading;
+	if (crashed !== undefined)
+		return {
+			kind: followsAgain(crashed) ? "failed" : "devhub",
+			detail: failureText(crashed),
+		};
+	if (lost !== undefined) return undefined;
+	const { state } = transcript;
+	if (state.phase === "broken")
+		return {
+			kind:
+				state.failure.code === "not_signed_in"
+					? "sign_in"
+					: state.failure.code === "refused"
+						? "failed"
+						: "devhub",
+			detail: state.failure.detail,
+		};
+	return turnStop(transcript);
 }
 
 const FAILURE_CODES: Readonly<
@@ -154,6 +198,7 @@ export function observeConversation(
 				detail: failureText(crashed),
 				...(followsAgain(crashed) ? { retryable: true as const } : {}),
 			},
+			stop: agentStop(reading)!,
 		};
 	}
 	// A conversation DevHub cannot follow is not read at all, whatever the last
@@ -207,6 +252,10 @@ export function observeConversation(
 					};
 		})(),
 		...(creditStop(transcript) ? { creditStop: true as const } : {}),
+		...(() => {
+			const stop = agentStop(reading);
+			return stop === undefined ? {} : { stop };
+		})(),
 		promptCache: promptCacheOf(
 			transcript.usage?.promptCache,
 			reading.autoCompactAt,

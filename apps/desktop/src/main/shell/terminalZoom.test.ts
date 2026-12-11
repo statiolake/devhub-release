@@ -1,17 +1,19 @@
 /**
  * Which keystroke is a zoom, and on which surface.
  *
- * Two questions, and the second is half the feature: the same chord means the
- * window's zoom inside a VS Code workbench, so a rule that claimed it anywhere
- * but the Agents page would take it from every editor DevHub hosts.
+ * Two questions, and the second is half the feature: the same chord means
+ * the page's zoom on a browser's page and the Editor's own on the Editor, so
+ * a rule that claimed it anywhere but the Agents, the conversations and the
+ * terminals would take it from them.
  */
 
 import { describe, expect, it } from "vitest";
 import { terminalZoomFor } from "./terminalZoom.js";
 import { SHELL_ORIGIN } from "./shellPageProtocol.js";
 import type { KeyStroke } from "./chords.js";
+import type { KeySurface } from "./keySurface.js";
 
-const AGENTS = `${SHELL_ORIGIN}/agents.html`;
+const AGENTS: KeySurface = { region: "agents" };
 
 function stroke(
 	code: string,
@@ -61,25 +63,27 @@ describe("the Agent panes' zoom keys", () => {
 	 */
 	it("forgets the zoom on plain Cmd+0 too", () => {
 		const zero = stroke("Digit0", "0");
-		const pane = `${SHELL_ORIGIN}/pane.html#ws%3A1`;
 		expect(terminalZoomFor(AGENTS, zero)).toBe("reset");
-		expect(terminalZoomFor(pane, zero)).toBe("reset");
+		expect(terminalZoomFor({ region: "terminal" }, zero)).toBe("reset");
+		expect(terminalZoomFor({ region: "conversations" }, zero)).toBe("reset");
 	});
 
 	/**
-	 * Every other surface in the window, named rather than sampled: the one that
-	 * has its own zoom is the workbench, and the one a question is asked on is
-	 * the picker — which is where the keyboard is while a modal is up.
+	 * Every other surface, named rather than sampled: the ones with a zoom of
+	 * their own are the Editor and a browser's page, and the one a question is
+	 * asked in is the modal — which is where the keyboard is while one is up.
 	 */
 	it("means nothing on any other surface", () => {
-		for (const url of [
-			`${SHELL_ORIGIN}/index.html`,
-			`${SHELL_ORIGIN}/sidebar.html`,
-			`${SHELL_ORIGIN}/picker.html`,
-			`${SHELL_ORIGIN}/toasts.html`,
-			`${SHELL_ORIGIN}/settings.html`,
-			"vscode-file://vscode-app/out/vs/code/x.html",
-		]) {
+		const surfaces: readonly KeySurface[] = [
+			{ region: "shell" },
+			{ region: "sidebar" },
+			{ region: "modal" },
+			{ region: "side" },
+			{ region: "editor" },
+			{ url: `${SHELL_ORIGIN}/settings.html` },
+			{ url: "https://example.com/" },
+		];
+		for (const url of surfaces) {
 			expect(terminalZoomFor(url, US_SHIFT_MINUS)).toBeUndefined();
 			expect(terminalZoomFor(url, US_MINUS)).toBeUndefined();
 			expect(terminalZoomFor(url, SHIFT_ZERO)).toBeUndefined();

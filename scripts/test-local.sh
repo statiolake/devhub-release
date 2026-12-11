@@ -36,7 +36,9 @@
 #   vitest      @devhub/desktop vitest                             test-desktop
 #   pty         @devhub/desktop test:pty (node-pty under Electron) test-desktop
 #               plus DevHub's browser under Electron (test/browser), and the
-#               Editor page under Electron (test/editor).
+#               Editor page under Electron (test/editor), and the latency
+#               guard (test/latency: a key's way to the screen in a terminal
+#               and in Monaco while three conversations stream).
 #               The first two run their real-tmux tests on the bundled tmux
 #               (out/tmux, `build:binaries`), never the machine's own.
 #   scripts     pnpm run test:scripts                              checks
@@ -48,7 +50,8 @@
 #               Then, but against a bundle, a Workspace terminal's scroll
 #               frame by frame on the source build, and where the keys go
 #               after `devhub FILE` from a focused terminal, typed as X input
-#               (Linux only: xdotool) (test/app/).
+#               (Linux only: xdotool), and the window's document crashed with
+#               nothing lost (test/app/).
 #   quit        quitting the source build while it is busy: five seeds of
 #               test/app/quit-fuzz.mjs (every scenario once, every way of
 #               quitting once), one app at a time on an Xvfb display. Not in
@@ -193,6 +196,7 @@ TEST_WRITABLE=(
 	apps/desktop/out/test-title-bar
 	apps/desktop/out/test-shell-focus
 	apps/desktop/out/test-extension-host
+	apps/desktop/out/test-latency
 )
 
 prepare_test_user() {
@@ -668,7 +672,7 @@ stage_vitest() {
 # test which window has the focus, which another suite's windows would take).
 # Xvfb picks the free display itself (scripts/with-xvfb.sh), so they do not
 # race for one.
-PTY_RUNS=(terminal browser editor settings titleBar shellFocus extensionHost)
+PTY_RUNS=(terminal browser editor settings titleBar shellFocus extensionHost latency)
 
 pty_runs() {
 	local log_dir="$1" pids=() run started=$SECONDS status failed=0 i=0
@@ -849,16 +853,27 @@ stage_app() {
 	if [ "$OS" = Linux ]; then
 		# Two apps side by side, each on a display of its own: on the source
 		# build a Workspace terminal's scroll, frame by frame, and then where
-		# the keys go after `devhub FILE` (real X input), and the smoke test
+		# the keys go after `devhub FILE` (real X input), then the window's
+		# document crashed and what it held drawn again, its right areas
+		# answering while its pages and frames load, a press at the window
+		# reaching the browser's page, and the smoke test
 		# of the packaged app's own tree, run by npm's Electron.
-		local scroll="$LOG_DIR/app-scroll.log" focus="$LOG_DIR/app-open-focus.log" started=$SECONDS
+		local scroll="$LOG_DIR/app-scroll.log" focus="$LOG_DIR/app-open-focus.log" crash="$LOG_DIR/app-shell-crash.log" secured="$LOG_DIR/app-shell-security.log" sides="$LOG_DIR/app-side-regions.log" clicks="$LOG_DIR/app-browser-clicks.log" started=$SECONDS
 		(
 			cd apps/desktop || exit 1
 			../../scripts/with-xvfb.sh node test/app/terminal-scroll.mjs >"$scroll" 2>&1
 			scrolled=$?
 			../../scripts/with-xvfb.sh node test/app/cli-open-focus.mjs >"$focus" 2>&1
 			focused=$?
-			[ "$scrolled" = 0 ] && [ "$focused" = 0 ]
+			../../scripts/with-xvfb.sh node test/app/shell-crash.mjs >"$crash" 2>&1
+			crashed=$?
+			../../scripts/with-xvfb.sh node test/app/shell-security.mjs >"$secured" 2>&1
+			secured_=$?
+			../../scripts/with-xvfb.sh node test/app/side-regions.mjs >"$sides" 2>&1
+			sided=$?
+			../../scripts/with-xvfb.sh node test/app/browser-clicks.mjs >"$clicks" 2>&1
+			clicked=$?
+			[ "$scrolled" = 0 ] && [ "$focused" = 0 ] && [ "$crashed" = 0 ] && [ "$secured_" = 0 ] && [ "$sided" = 0 ] && [ "$clicked" = 0 ]
 		) &
 		local scrolling=$! smoked=0 scrolled=0
 		if scripts/package-nightly.py --layout-only "$layout" >>"$build" 2>&1; then
@@ -872,8 +887,8 @@ stage_app() {
 			smoked=1
 		fi
 		wait "$scrolling" || scrolled=1
-		cat "$scroll" "$focus"
-		echo "(terminal scroll and the open's keys: exit $scrolled)"
+		cat "$scroll" "$focus" "$crash" "$secured" "$sides" "$clicks"
+		echo "(terminal scroll, the open's keys, the document's crash, what it may frame and be granted, its right areas while pages load, and a press reaching a page: exit $scrolled)"
 		[ "$smoked" = 0 ] && [ "$scrolled" = 0 ]
 	else
 		scripts/smoke_packaged_app.py --source || return 1
@@ -903,6 +918,20 @@ summarize() {
 	for line in "${RESULTS[@]}"; do echo "  $line"; done
 	echo "  disk: $(df -h "$REPO_ROOT" | awk 'NR==2 {print $4 " free of " $2}'); installed:"
 	du -sh node_modules apps/desktop/node_modules "$(dirname "$(dirname "$(apps/desktop/scripts/electron-path.sh 2>/dev/null)")")" 2>/dev/null | sed 's/^/    /'
+	keep_failed_logs
+}
+
+# A failed run's logs, kept: the next run writes the same names, and an
+# intermittent failure's only evidence went with a green rerun. Kept under
+# failed/<time>/, the last ten runs.
+keep_failed_logs() {
+	[ "$FAILED" = 1 ] || return 0
+	local kept
+	kept="$LOG_DIR/failed/$(date +%Y%m%d-%H%M%S)-$$"
+	mkdir -p "$kept" && cp "$LOG_DIR"/*.log "$kept"/ 2>/dev/null
+	echo "  this run's logs are kept in ${kept#"$REPO_ROOT"/}"
+	# shellcheck disable=SC2012 # names made above: no newlines in them.
+	ls -1d "$LOG_DIR"/failed/*/ 2>/dev/null | sort | head -n -10 | xargs -r rm -rf
 }
 
 stage_function() {

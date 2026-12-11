@@ -1,0 +1,11 @@
+{
+  // The latency guard's own build of the main module it serves the page with
+  // (`devhub-app:`, its content types), compiled as it ships. The page
+  // itself is built by Vite (`build-page.mjs`).
+  "extends": "../../tsconfig.main.json",
+  "compilerOptions": {
+    "outDir": "../../out/test-latency/main-out",
+    "rootDir": "../../src"
+  },
+  "include": ["../../src/main/shell/shellPageProtocol.ts"]
+}

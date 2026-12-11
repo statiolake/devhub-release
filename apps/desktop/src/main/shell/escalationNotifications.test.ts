@@ -35,7 +35,7 @@ function escalation(id: number, state: State, taskId: number): EscalationWire {
 		question: { markdown: "Merge\n  **now**?", at: 0 },
 		links: [],
 		origin: "member",
-		kind: "proceed",
+		kind: "question",
 		createdAt: 0,
 	};
 }

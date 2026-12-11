@@ -100,6 +100,7 @@ import { pressFocusesField } from "./fieldClick";
 import { SEND_KEY, useMessageKeys } from "./messageKeys";
 import { canSendNow as takesHeldMessage } from "./QueuedMessages";
 import { SettingPickers, type SettingPickerHandle } from "./SettingPickers";
+import { mayTakeFocus } from "../window/keyboard";
 
 /**
  * Why the composer takes no input right now, or `undefined` when it does:
@@ -474,7 +475,9 @@ export function Composer({
     setRecalled(undefined);
     const input = inputRef.current;
     if (input) {
-      input.focus();
+      // Words coming back are no reason to take the keys from another
+      // region (`mayTakeFocus`).
+      if (mayTakeFocus(input)) input.focus();
       input.setSelectionRange(words.length, words.length);
     }
   };
@@ -658,6 +661,7 @@ export function Composer({
           <textarea
             ref={inputRef}
             className="conversation-composer-input"
+            data-focus-home=""
             aria-label="エージェントへのメッセージ"
             rows={1}
             value={text}

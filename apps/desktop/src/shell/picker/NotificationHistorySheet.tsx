@@ -4,7 +4,7 @@
  * bell (`model/notificationHistory.ts`).
  *
  * A popover dropped from the bell, its arrow pointing at it, however it was
- * opened: main hands over where the bell is (`anchor`). It is the picker
+ * opened (`anchor`, read off the bell where it is drawn). It is the picker
  * control all the same — the field, the arrows, Return, Escape, a click
  * outside closing it. With no bell (a window made without the title bar)
  * there is nothing to point at, and it is a sheet like every other list.

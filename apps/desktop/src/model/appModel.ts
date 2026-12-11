@@ -26,6 +26,7 @@ import {
   type AgentControlState,
   type AgentFailure,
   type AgentLimitStop,
+  type AgentStop,
   type AgentId,
   type AgentInjection,
   type AgentProfileId,
@@ -508,6 +509,8 @@ export interface RosterAgent {
   readonly question?: QuestionAsk;
   /** The usage limit its conversation stands stopped at; GUI only. */
   readonly limitStop?: AgentLimitStop;
+  /** The failure its conversation stands stopped by (`AgentStop`); GUI only. */
+  readonly stop?: AgentStop;
 }
 
 export class AppModel {
@@ -1119,6 +1122,7 @@ export class AppModel {
         ...(agent.limitStop === undefined
           ? {}
           : { limitStop: agent.limitStop }),
+        ...(agent.stop === undefined ? {} : { stop: agent.stop }),
       }));
     });
   }
@@ -1861,6 +1865,7 @@ export class AppModel {
       this.requireAgent(observation.agentId).setLimitStop(
         observation.limitStop,
       );
+      this.requireAgent(observation.agentId).setStop(observation.stop);
       this.setAgentInjection(observation.agentId, observation.injection);
       this.setAgentRuntimeHealth(
         observation.agentId,

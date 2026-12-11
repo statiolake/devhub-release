@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- The diagrams frame (src/shell/conversation/mermaid.ts): Mermaid, in a
+         process of its own, hidden in the window's document. It fetches
+         nothing and holds no frames; Mermaid injects its <style>. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src data:; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>DevHub diagrams</title>
+  </head>
+  <body>
+    <script
+      type="module"
+      src="/src/shell/conversation/mermaidFrame.ts"
+    ></script>
+  </body>
+</html>

@@ -21,7 +21,7 @@ const asked = () =>
       markdown: "## 決めてほしいこと\n流してよいか\n",
       options: ["承認する", "見送る"],
       origin: "leader",
-      kind: "proceed",
+      kind: "question",
       links: ["https://github.com/acme/app/pull/9"],
       linkLabels: { "https://github.com/acme/app/pull/9": "移行の PR" },
       recommendation: {
@@ -89,7 +89,7 @@ describe("an escalation: one question, one answer", () => {
           title: "t",
           markdown: "b",
           origin: "leader",
-          kind: "blocked_by_mechanism",
+          kind: "question",
           recommendation: { text: "r", reversible: true },
           ...patch,
         },
@@ -114,7 +114,7 @@ describe("an escalation: one question, one answer", () => {
       title: "タスクなし",
       markdown: "x",
       origin: "devhub",
-      kind: "observed",
+      kind: "question",
     } as const;
     for (const taskId of [undefined, 0, 1.5, -1])
       expect(() =>
@@ -189,7 +189,7 @@ describe("what an escalation is: one store for whoever raised it", () => {
     >;
     expect(escalationFrom(stored, "escalation 1")).toMatchObject({
       origin: "leader",
-      kind: "proceed",
+      kind: "question",
     });
     expect(
       escalationFrom({ ...stored, origin: "devhub" }, "escalation 1"),

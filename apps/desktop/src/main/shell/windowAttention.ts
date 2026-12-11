@@ -7,16 +7,14 @@
  * over the whole App Shell page, breathing a thick blue edge into the window's
  * inset. That worked for exactly as long as the page was the window.
  *
- * It is not. A `WebContentsView` paints above the window's own document, so a
- * glow drawn in the page is behind every workbench — hidden precisely when
- * there is an editor on screen, which is most of a session. The obvious repair
- * is a transparent view of its own above all the others, and the owner ruled
- * that out: a permanently present child view is a permanent renderer and,
- * worse, a rectangle that takes clicks (Electron 42 has no per-view
- * `setIgnoreMouseEvents`, measured — see `toastsView.ts`).
+ * It was not, while each workbench was a view of its own painted above the
+ * window's document: a glow drawn in the page was behind every workbench,
+ * hidden precisely when there was an editor on screen. The window is one
+ * document again now (`docs/decisions/window.md`), but the signal stays where
+ * that moved it: it is also seen from outside the app, which no glow was.
  *
- * So the signal moves out of the window's contents and onto the window, as
- * the one standing mark every other application uses:
+ * So the signal is on the window, as the one standing mark every other
+ * application uses:
  *
  * - **A Dock badge** while anything is waiting. It is visible whether or not
  *   DevHub is the front application and whether or not its window is on

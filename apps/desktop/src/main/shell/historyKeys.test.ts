@@ -1,13 +1,12 @@
 /**
  * Which key, button or swipe is Back or Forward, and on which surface.
  *
- * The surface is half the rule: over a workbench every one of these belongs
- * to VS Code, whose own Back and Forward are the editor's.
+ * The surface is half the rule: over a browser's page every one of these
+ * belongs to the page, and over the Editor its keys are its own.
  */
 
 import { describe, expect, it } from "vitest";
 import {
-	appCommandDirection,
 	historyDirectionFor,
 	isAppHistorySurface,
 	isDestinationSurface,
@@ -15,8 +14,12 @@ import {
 } from "./historyKeys.js";
 import { SHELL_ORIGIN } from "./shellPageProtocol.js";
 import type { KeyStroke } from "./chords.js";
+import type { DocumentRegion, KeySurface } from "./keySurface.js";
 
-const WORKBENCH = "vscode-file://vscode-app/out/vs/code/x.html";
+/** A page of somebody else's: a browser tab's. */
+const PAGE: KeySurface = { url: "https://example.com/docs" };
+
+const region = (name: DocumentRegion): KeySurface => ({ region: name });
 
 function stroke(key: string, overrides: Partial<KeyStroke> = {}): KeyStroke {
 	return {
@@ -32,26 +35,32 @@ function stroke(key: string, overrides: Partial<KeyStroke> = {}): KeyStroke {
 }
 
 describe("Back and Forward's keys", () => {
-	it("are Cmd+[ and Cmd+] on the window, the Sidebar and the Agents", () => {
-		for (const page of ["index.html", "sidebar.html", "agents.html"]) {
-			const url = `${SHELL_ORIGIN}/${page}`;
-			expect(historyDirectionFor(url, stroke("["))).toBe("back");
-			expect(historyDirectionFor(url, stroke("]"))).toBe("forward");
+	it("are Cmd+[ and Cmd+] on the window's ground, the Sidebar, the Agents, the conversations and a terminal", () => {
+		for (const name of [
+			"shell",
+			"sidebar",
+			"agents",
+			"conversations",
+			"terminal",
+		] as const) {
+			expect(historyDirectionFor(region(name), stroke("["))).toBe("back");
+			expect(historyDirectionFor(region(name), stroke("]"))).toBe("forward");
 		}
 	});
 
-	it("are nothing in a workbench, where the editor's own history wins", () => {
-		expect(historyDirectionFor(WORKBENCH, stroke("["))).toBeUndefined();
-		expect(isAppHistorySurface(WORKBENCH)).toBe(false);
+	it("are nothing in the Editor or a right area's chrome, whose keys are their own, nor on a page", () => {
+		for (const surface of [region("editor"), region("side"), PAGE]) {
+			expect(historyDirectionFor(surface, stroke("["))).toBeUndefined();
+			expect(isAppHistorySurface(surface)).toBe(false);
+		}
 	});
 
-	it("are nothing on the modals' page, where a question holds the keyboard", () => {
-		const url = `${SHELL_ORIGIN}/picker.html`;
-		expect(historyDirectionFor(url, stroke("["))).toBeUndefined();
+	it("are nothing in a question, which holds the keyboard", () => {
+		expect(historyDirectionFor(region("modal"), stroke("["))).toBeUndefined();
 	});
 
 	it("match the modifiers exactly", () => {
-		const url = `${SHELL_ORIGIN}/agents.html`;
+		const url = region("agents");
 		expect(
 			historyDirectionFor(url, stroke("[", { shift: true })),
 		).toBeUndefined();
@@ -65,12 +74,6 @@ describe("Back and Forward's keys", () => {
 });
 
 describe("Back and Forward's other gestures", () => {
-	it("reads the mouse's side buttons from app-command", () => {
-		expect(appCommandDirection("browser-backward")).toBe("back");
-		expect(appCommandDirection("browser-forward")).toBe("forward");
-		expect(appCommandDirection("media-play-pause")).toBeUndefined();
-	});
-
 	it("reads only a horizontal swipe", () => {
 		expect(swipeDirection("left")).toBe("back");
 		expect(swipeDirection("right")).toBe("forward");
@@ -79,36 +82,32 @@ describe("Back and Forward's other gestures", () => {
 });
 
 describe("where input makes a place for Back and Forward", () => {
-	it("is a workbench, the Agents and a terminal pane", () => {
-		expect(isDestinationSurface(WORKBENCH)).toBe(true);
-		expect(isDestinationSurface(`${SHELL_ORIGIN}/agents.html`)).toBe(true);
-		expect(isDestinationSurface(`${SHELL_ORIGIN}/pane.html#t1`)).toBe(true);
-		expect(isDestinationSurface(`${SHELL_ORIGIN}/pane.html#workspace:w1`)).toBe(
-			true,
-		);
+	it("is a browser's page, the Agents, the conversations and a terminal", () => {
+		expect(isDestinationSurface(PAGE)).toBe(true);
+		for (const name of ["agents", "conversations", "terminal"] as const)
+			expect(isDestinationSurface(region(name))).toBe(true);
 	});
 
-	it("is not the Sidebar (choosing where to go), the window's own page, the modals, the notices or the tooltip", () => {
+	it("is not the Sidebar (choosing where to go), the window's ground, the questions, a right area's chrome, the Editor, or DevHub's other windows", () => {
+		for (const name of ["sidebar", "shell", "modal", "side", "editor"] as const)
+			expect(isDestinationSurface(region(name))).toBe(false);
 		for (const page of [
-			"sidebar.html",
-			"index.html",
-			"picker.html",
-			"toasts.html",
-			"tooltip.html",
 			"settings.html",
 			"task-manager.html",
 			"token-manager.html",
 		]) {
-			expect(isDestinationSurface(`${SHELL_ORIGIN}/${page}`)).toBe(false);
+			expect(isDestinationSurface({ url: `${SHELL_ORIGIN}/${page}` })).toBe(
+				false,
+			);
 		}
 	});
 
 	it("is not a Web Inspector or a blank page", () => {
-		expect(isDestinationSurface("devtools://devtools/bundled/x.html")).toBe(
-			false,
-		);
-		expect(isDestinationSurface("")).toBe(false);
-		expect(isDestinationSurface("about:blank")).toBe(false);
+		expect(
+			isDestinationSurface({ url: "devtools://devtools/bundled/x.html" }),
+		).toBe(false);
+		expect(isDestinationSurface({ url: "" })).toBe(false);
+		expect(isDestinationSurface({ url: "about:blank" })).toBe(false);
 	});
 });
 
@@ -127,9 +126,14 @@ describe("Alt+Left and Alt+Right off the Mac", () => {
 		...overrides,
 	});
 
-	it("are Back and Forward on the pages with no terminal in them", () => {
-		for (const page of ["index.html", "sidebar.html", "conversations.html"]) {
-			const url = `${SHELL_ORIGIN}/${page}`;
+	it("are Back and Forward everywhere in the document but a terminal", () => {
+		for (const name of [
+			"shell",
+			"sidebar",
+			"agents",
+			"conversations",
+		] as const) {
+			const url = region(name);
 			expect(historyDirectionFor(url, alt("ArrowLeft"), "linux")).toBe("back");
 			expect(historyDirectionFor(url, alt("ArrowRight"), "linux")).toBe(
 				"forward",
@@ -137,17 +141,14 @@ describe("Alt+Left and Alt+Right off the Mac", () => {
 		}
 	});
 
-	it("are left to a terminal, and to the Agents page, which answers them itself", () => {
-		for (const page of ["pane.html", "agents.html"]) {
-			const url = `${SHELL_ORIGIN}/${page}`;
-			expect(
-				historyDirectionFor(url, alt("ArrowLeft"), "linux"),
-			).toBeUndefined();
-		}
+	it("are left to a terminal, where they are the shell's word motion", () => {
+		expect(
+			historyDirectionFor(region("terminal"), alt("ArrowLeft"), "linux"),
+		).toBeUndefined();
 	});
 
 	it("are a text motion on the Mac, and only Alt alone is Back", () => {
-		const url = `${SHELL_ORIGIN}/index.html`;
+		const url = region("shell");
 		expect(
 			historyDirectionFor(url, alt("ArrowLeft"), "darwin"),
 		).toBeUndefined();
@@ -158,12 +159,13 @@ describe("Alt+Left and Alt+Right off the Mac", () => {
 			historyDirectionFor(url, alt("ArrowLeft", { control: true }), "linux"),
 		).toBeUndefined();
 		expect(
-			historyDirectionFor(WORKBENCH, alt("ArrowLeft"), "linux"),
+			historyDirectionFor(PAGE, alt("ArrowLeft"), "linux"),
 		).toBeUndefined();
 	});
 
 	it("keep Cmd+[ (Super+[) off the Mac too", () => {
-		const url = `${SHELL_ORIGIN}/sidebar.html`;
-		expect(historyDirectionFor(url, stroke("["), "linux")).toBe("back");
+		expect(historyDirectionFor(region("sidebar"), stroke("["), "linux")).toBe(
+			"back",
+		);
 	});
 });

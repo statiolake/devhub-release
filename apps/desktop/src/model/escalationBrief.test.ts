@@ -29,7 +29,7 @@ describe("the release checks", () => {
   it("refuses words that point outside the report, in its title or body", () => {
     expect(
       releaseProblems({
-        kind: "blocked_by_mechanism",
+        kind: "question",
         title: "前回の件の続き",
         body: "上記タスクで話した案でよいか\n\n`前回` (コードの中は数えない)",
         links: [],
@@ -42,8 +42,8 @@ describe("the release checks", () => {
     ]);
   });
 
-  it("asks nothing more of a blocked_by_mechanism than to stand alone", () => {
-    for (const kind of ["blocked_by_mechanism"] as const)
+  it("asks nothing more of a plain question than to stand alone", () => {
+    for (const kind of ["question"] as const)
       expect(
         releaseProblems({
           kind,
@@ -55,16 +55,16 @@ describe("the release checks", () => {
       ).toEqual([]);
   });
 
-  it("asks a proceed for evidence: an attachment, a code block or results", () => {
+  it("asks a step's approval for evidence: an attachment, a code block or results", () => {
     const base = {
-      kind: "proceed" as const,
+      kind: "approval" as const,
       title: "決済リトライの修正のレビューを公開してよいか",
       body: "直した。",
       links: [],
       attachments: 0,
     };
     expect(releaseProblems(base)).toEqual([
-      expect.stringMatching(/^a proceed needs evidence/u),
+      expect.stringMatching(/^a step's approval needs evidence/u),
     ]);
     expect(releaseProblems({ ...base, attachments: 1 })).toEqual([]);
     expect(

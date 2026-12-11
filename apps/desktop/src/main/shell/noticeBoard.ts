@@ -37,6 +37,19 @@ export interface NoticeAction {
 	readonly run: () => unknown;
 }
 
+/** The one label of an action that runs the failed operation again. */
+export const RETRY_LABEL = "再試行";
+
+/**
+ * A failure's 「再試行」: `run` is the operation that failed, captured where it
+ * failed, run again as it was. Only for an operation safe to run twice (it
+ * reads, writes the same thing, or opens the same thing); one whose second
+ * run could do something else offers none.
+ */
+export function retryAction(run: () => unknown): NoticeAction {
+	return { label: RETRY_LABEL, run };
+}
+
 /** What `report` takes. */
 export interface Notice {
 	/**

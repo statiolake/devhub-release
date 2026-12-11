@@ -1,44 +1,21 @@
 /**
- * The window's own page: what is left of the window when every other part of
- * it is a view of its own.
- *
- * # What this page is
+ * The shell region of the window's document (`window/ShellDocument.tsx`):
+ * the window's ground, in the flow under every other region.
  *
  * The title bar over both columns when `appearance.title_bar` says `shown`,
- * the two states in which there is no child view to draw — starting, and
- * nothing selected — and the seam between the two
- * halves of a split. The Sidebar, the Agents, the notices and the questions
- * are children of the window in their own right and are drawn over this page,
- * not in it.
+ * the two states in which no region is laid over the content — starting, and
+ * nothing selected — and the seam between the two halves of a split. The
+ * Sidebar, the Agents, the right areas and the Editors are regions of their
+ * own, positioned over this one from the window's arrangement.
  *
- * # Its contract with main
- *
- * - **reads**: the snapshot, the appearance, the window's name, and the
- *   palette it was served wearing.
- * - **is pushed**: `snapshotChanged`, `appearanceChanged`, `themeChanged`,
- *   `windowTitleChanged`, `workbenchAreaChanged` (where main laid the
- *   workbench, so this page leaves that hole), `editorPlaceholder`.
- * - **asks**: `dispatch`, `openModal` (a confirmation, which is drawn on the
- *   `picker` view), `closeWorkspace`, `chooseWorkspaceFolder`,
- *   `previewLayout` (the split ratio under the pointer, while a drag lasts).
- * - **draws no failure.** What goes wrong here is handed to main and drawn on
- *   the `toasts` view. A failure that stopped this page from starting at all
- *   is DevHub failing to start: main shows it and exits
- *   (`ProjectionBridge.failedToStart`).
- *
- * # `window.innerWidth` is not the window
- *
- * This document is a `BrowserWindow`'s own page and the others are views, but
- * the same rule holds for all of them: what a page measures is stale for a
- * frame after main moves it, and nothing here reads it. Where anything is, is
- * `main/shell/windowLayout.ts`.
+ * What goes wrong here is handed to main and drawn with the notices. A
+ * failure that stopped the document from starting at all is DevHub failing
+ * to start: main shows it and exits (`ProjectionBridge.failedToStart`).
  */
 
 import { useCallback } from "react";
 import { ShellPageProvider, useShellPage } from "./ShellPageContext";
 import { TitleBar } from "./components/shell/TitleBar";
-import { devhub } from "./client";
-import type { PopoverAnchorWire } from "../ipc/contract";
 import { SurfaceViewport } from "./components/shell/SurfaceViewport";
 import { Waiting } from "./components/shell/SurfaceState";
 
@@ -48,11 +25,6 @@ export function AppShell() {
       <Workbench />
     </ShellPageProvider>
   );
-}
-
-/** Where the bell is, told to main for the history's popover to point at. */
-function reportBellArea(area: PopoverAnchorWire | null): void {
-  void devhub().reportBellArea(area);
 }
 
 function Workbench() {
@@ -88,9 +60,7 @@ function Workbench() {
     >
       {/* Nothing here says "over here". An unread Agent is announced by the
           window itself — a Dock badge, and a critical bounce while DevHub is
-          not in front — because a ring drawn in this document is behind every
-          workbench view, which is to say hidden whenever there is an editor on
-          screen. See `main/shell/windowAttention.ts`. */}
+          not in front. See `main/shell/windowAttention.ts`. */}
       {/* Written once, for both chromes, the way `SidebarHeader` is: which of
           the two windows this page is in is answered in the stylesheet and
           nowhere else, so nothing here has to ask. With `hidden` the bar is
@@ -107,27 +77,17 @@ function Workbench() {
           state.snapshot.selection.presentation !== "beside"
         }
         onDispatch={onDispatch}
-        onBellArea={reportBellArea}
       />
       {/* And the same band in the other chrome, where there is no bar to be
-          it. Drawn here and not in the Sidebar for the reason the bar is: a
-          drag region is collected from the *window's own* web contents, and
-          this document is that contents while every other page is a
-          `WebContentsView`. The owner leaves it uncovered over the Sidebar's
-          column, which starts below it. See `styles/shell.css`. */}
+          it. The Sidebar's region starts below it, so nothing covers it.
+          See `styles/shell.css`. */}
       <div className="window-drag-strip" aria-hidden="true" />
-      {/* No Sidebar here either, and no Agent's pane. Both are children of
-          the window in their own right — `shell/sidebar` and `shell/agents` —
-          which is what lets the owner put an Agent beside an editor, or an
-          editor over a rail, without either page knowing the other exists.
-          What is left of the content area is the two states in which there
-          is no child view to show, and the seam of a split. */}
+      {/* No Sidebar here either, and no Agent's pane: both are regions of
+          their own, laid over this one. What is left of the content area is
+          the two states in which no region is laid over it, and the seam of
+          a split. */}
       <div className="app-shell-content">
         <SurfaceViewport snapshot={state.snapshot} />
-        {/* No notices here. What the application has to say is drawn on the
-            `toasts` view, above every workbench — which is the one placement
-            with neither of the limits this page could offer it. See
-            `toasts/ToastStack.tsx`. */}
       </div>
     </main>
   );

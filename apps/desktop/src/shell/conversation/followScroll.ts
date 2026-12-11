@@ -30,7 +30,12 @@
  * transcript is put back at the end.
  *
  * Growth is followed by watching the transcript's border box, padding
- * included, and the scroller's own box. While following, scroll anchoring is off (`data-following`): the end
+ * included, and the scroller's own box — new output included: the follow is
+ * made when the browser reports the box grown, after its layout and before
+ * it paints, never from React's commit, where reading the end forced a
+ * layout of the whole document for every frame drawn (measured: 12 % of the
+ * document's thread with three conversations streaming,
+ * `docs/decisions/window.md`). While following, scroll anchoring is off (`data-following`): the end
  * is the anchor then, and the browser holding some line still would only pull
  * against it.
  *
@@ -206,6 +211,8 @@ export function useFollowScroll({
   const followingNow = useRef(true);
   const anchor = useRef<Anchor | undefined>(undefined);
   const glide = useRef<FollowGlide | undefined>(undefined);
+  /** The draw just made added an entry: its follow glides. */
+  const glideNext = useRef(false);
 
   const toBottom = useCallback(() => {
     const element = scroller.current;
@@ -253,7 +260,12 @@ export function useFollowScroll({
     };
     const onResize = () => {
       if (element.clientHeight === 0) return;
-      if (followingNow.current) toBottom();
+      const glides = glideNext.current;
+      glideNext.current = false;
+      if (!followingNow.current) return;
+      const before = element.scrollTop;
+      toBottom();
+      if (glides) glide.current?.follow(element.scrollTop - before);
     };
     // A wheel turned down at the end cannot leave it: only up is intent.
     const onWheel = (event: WheelEvent) => {
@@ -324,9 +336,11 @@ export function useFollowScroll({
     };
   }, [scroller, content, toBottom, setFollowingNow]);
 
-  // New output, and being shown again. Either way a following transcript goes
-  // to the end. Otherwise new output is flagged, and a surface coming back
-  // from the pool is put back on the entry it was showing.
+  // New output, and being shown again. A following transcript is taken to
+  // the end when its box is reported grown (above); a draw that added an
+  // entry has that follow glide. Otherwise new output is flagged, and a
+  // surface coming back from the pool is put back on the entry it was
+  // showing. Nothing here reads the layout.
   const seenRevision = useRef(revision);
   const seenArrivals = useRef(arrivals?.current);
   const wasHidden = useRef(hidden);
@@ -349,13 +363,9 @@ export function useFollowScroll({
     const newEntry = counted !== seenArrivals.current;
     seenArrivals.current = counted;
     if (followingNow.current) {
-      const before = element.scrollTop;
-      toBottom();
       // What arrived while the surface was set aside is not news when it is
       // shown again (`useNoReplayOnShow`): only a draw seen arriving glides.
-      if (newEntry && arrived && !shown) {
-        glide.current?.follow(element.scrollTop - before);
-      }
+      glideNext.current = newEntry && arrived && !shown;
       return;
     }
     if (shown && anchor.current) restore(element, inner, anchor.current);

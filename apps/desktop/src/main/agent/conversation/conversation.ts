@@ -156,6 +156,9 @@ import {
 	type PendingMessage,
 	type RewindOutcome,
 	type Transcript,
+	resumeAfterStopMessage,
+	turnStop,
+	type TurnStop,
 } from "../../../model/conversation.js";
 import { randomUUID } from "node:crypto";
 
@@ -1416,10 +1419,21 @@ export class AgentConversation {
 	 * case it is most for: DevHub still reads the journal, and the new CLI's
 	 * start lifts the stop. One whose journal DevHub stopped reading is
 	 * refused — nothing would read what the new CLI said.
+	 *
+	 * A conversation whose turn a failure stopped (`turnStop`: the provider
+	 * said it is not signed in, or the turn failed) loses nothing: once the
+	 * new CLI — a fresh process, reading the sign-in the person made since —
+	 * is ready, DevHub writes `resumeAfterStopMessage` for the person
+	 * (`after-stop`), so the stopped turn is gone on with from where it
+	 * stopped. Failing again (still not signed in, the provider still
+	 * refusing), the conversation stands stopped as before, said again: the
+	 * condition is read afresh, never remembered as cleared.
 	 */
 	async restart(): Promise<void> {
 		await this.#fell?.promise;
+		let stopped: TurnStop | undefined;
 		const restarted = await this.#serial(async () => {
+			stopped = turnStop(this.#transcript);
 			if (this.#crashed !== undefined) throw this.#crashed;
 			if (this.#cancel.isCancelled) {
 				const { state } = this.#transcript;
@@ -1439,6 +1453,34 @@ export class AgentConversation {
 			);
 		});
 		await restarted.over;
+		if (stopped !== undefined) await this.#continueAfterStop(stopped);
+	}
+
+	/**
+	 * In the turnstile: the turn a failure stopped is gone on with on the
+	 * CLI started again (`restart`), if the conversation takes a message
+	 * now. A CLI that stopped again at its start (Codex reads its account
+	 * first) takes none: its stop stands, said as before.
+	 */
+	#continueAfterStop(stopped: TurnStop): Promise<void> {
+		return this.#serial(async () => {
+			const { state } = this.#transcript;
+			if (
+				this.#crashed !== undefined ||
+				this.#cancel.isCancelled ||
+				state.phase !== "ready" ||
+				state.turn !== "none"
+			)
+				return;
+			await this.#write(
+				this.#adapter.encode({
+					kind: "send",
+					text: resumeAfterStopMessage(stopped.kind),
+					images: [],
+					origin: "after-stop",
+				}),
+			);
+		});
 	}
 
 	/**

@@ -3,14 +3,14 @@
 /**
  * Where the application says what is wrong with the application.
  *
- * One place: the toast stack, on a page of its own, drawing what main's
- * notice board holds (`main/shell/noticeBoard.ts`). These tests put the two
+ * One place: the toast stack, at the window's corner over every region,
+ * drawing what main's notice board holds (`main/shell/noticeBoard.ts`). These tests put the two
  * together through a bridge that is only the wire between them, so what is
  * asserted is what the person sees: a failure that keeps failing does not
  * pile up or blink, one that is resolved goes, one the person put away stays
  * away while it stands, and a button does what main said it does.
  *
- * The page has no model, so this mounts no provider and no client.
+ * The stack has no model, so this mounts no provider and no client.
  */
 
 import "@testing-library/jest-dom/vitest";
@@ -33,25 +33,10 @@ import { ToastsApp } from "./ToastsApp";
 
 const GH_MISSING = "`gh` is not on the PATH DevHub was given.";
 
-/**
- * jsdom has no `ResizeObserver`, and the page measures itself with one.
- *
- * Stubbed rather than guarded in the product: a page that quietly stopped
- * measuring would be a notice view that is never sized and never seen, which
- * is the failure this whole arrangement exists to stop.
- */
-class NoLayout {
-  observe(): void {}
-  unobserve(): void {}
-  disconnect(): void {}
-}
-globalThis.ResizeObserver ??= NoLayout as unknown as typeof ResizeObserver;
-
-/** Main's board and the page, joined by the wire `ToastsBridge` is. */
+/** Main's board and the stack, joined by the wire `ShellBridge.notices` is. */
 function mount(
   options: { readonly before?: (board: NoticeBoard) => void } = {},
 ) {
-  const sizes: string[] = [];
   let drawn: (toasts: readonly ToastWire[]) => void = () => undefined;
   let settings: (settings: NoticeSettingsWire) => void = () => undefined;
   const writeClipboard = vi.fn((_text: string) => Promise.resolve());
@@ -65,30 +50,29 @@ function mount(
   options.before?.(board);
 
   window.devhub = {
-    onNotices: (listener: (toasts: readonly ToastWire[]) => void) => {
-      drawn = listener;
-      return () => undefined;
-    },
-    onNoticeSettings: (listener: (next: NoticeSettingsWire) => void) => {
-      settings = listener;
-      return () => undefined;
-    },
-    reportListening: () => {
-      listening += 1;
-      // Main answers with what is on screen.
-      drawn(board.toasts());
-    },
-    act: (id: number, index: number) => {
-      board.act(id, index);
-    },
-    hide: (id: number, reason: "person" | "timeout") => {
-      board.hide(id, reason);
-    },
-    seen: (id: number) => {
-      board.seen(id);
-    },
-    reportToastsSize: (size: { width: number; height: number }) => {
-      sizes.push(`${String(size.width)}x${String(size.height)}`);
+    notices: {
+      onNotices: (listener: (toasts: readonly ToastWire[]) => void) => {
+        drawn = listener;
+        return () => undefined;
+      },
+      onNoticeSettings: (listener: (next: NoticeSettingsWire) => void) => {
+        settings = listener;
+        return () => undefined;
+      },
+      reportListening: () => {
+        listening += 1;
+        // Main answers with what is on screen.
+        drawn(board.toasts());
+      },
+      act: (id: number, index: number) => {
+        board.act(id, index);
+      },
+      hide: (id: number, reason: "person" | "timeout") => {
+        board.hide(id, reason);
+      },
+      seen: (id: number) => {
+        board.seen(id);
+      },
     },
     writeClipboard,
   } as unknown as typeof window.devhub;
@@ -97,7 +81,6 @@ function mount(
 
   return {
     board,
-    sizes,
     writeClipboard,
     listening: () => listening,
     report: (notice: Notice) => act(() => board.report(notice)),
@@ -412,32 +395,22 @@ describe("a toast's time on screen", () => {
 });
 
 /**
- * The size the view is given, and the one report that must never be missed:
- * a stack that empties and does not say so leaves an invisible rectangle over
- * the editor's corner, taking clicks for nothing.
+ * The one state that must never be missed: a stack that empties and leaves
+ * its box behind is an invisible rectangle over the window's corner, taking
+ * clicks for nothing.
  */
-describe("how much room the page says it needs", () => {
-  it("says nothing before anything has been said", () => {
-    const { sizes } = mount();
-    expect(sizes).toEqual([]);
+describe("the room the stack takes", () => {
+  it("is none before anything has been said", () => {
+    mount();
+    expect(document.querySelector(".toast-stack")).toBeNull();
   });
 
-  it("is the stack's size while there is a notice, and nothing again after", () => {
+  it("is the stack while there is a notice, and none again after", () => {
     const page = mount();
-    const measured = Element.prototype.getBoundingClientRect;
-    Element.prototype.getBoundingClientRect = function boxed(this: Element) {
-      return this.classList.contains("toast-stack")
-        ? ({ width: 320, height: 96 } as DOMRect)
-        : ({ width: 0, height: 0 } as DOMRect);
-    };
-    try {
-      page.report({ key: "repository_status", summary: GH_MISSING });
-      expect(page.sizes.at(-1)).toBe("320x96");
-      page.resolve("repository_status");
-      expect(page.sizes.at(-1)).toBe("0x0");
-    } finally {
-      Element.prototype.getBoundingClientRect = measured;
-    }
+    page.report({ key: "repository_status", summary: GH_MISSING });
+    expect(document.querySelector(".toast-stack")).not.toBeNull();
+    page.resolve("repository_status");
+    expect(document.querySelector(".toast-stack")).toBeNull();
   });
 });
 

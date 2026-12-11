@@ -2,13 +2,15 @@
  * The Mac's editing keys reach DevHub's chrome, and nothing else.
  *
  * Two halves, and both matter. A text box in the Settings window has no way to
- * answer Cmd+A on its own, so DevHub has to answer it. A workbench answers it
- * perfectly well, and an answer given there would take Select All away from
- * Monaco — so the same key, one surface over, must come back as nothing.
+ * answer Cmd+A on its own, so DevHub has to answer it. The Editor and a
+ * browser's page answer it perfectly well, and an answer given there would
+ * take Select All away from them — so the same key, one surface over, must
+ * come back as nothing.
  */
 
 import { describe, expect, it, vi } from "vitest";
 import type { KeyStroke } from "./chords.js";
+import type { DocumentRegion, KeySurface } from "./keySurface.js";
 
 // Only for the scheme constant `shellPageProtocol.ts` exports; nothing in this
 // module reaches Electron.
@@ -18,10 +20,9 @@ const { editingCommandFor, EDITING_COMMAND_GROUPS } = await import(
 	"./editingCommands.js"
 );
 
-const SETTINGS = "devhub-app://shell/settings.html";
-const APP_SHELL = "devhub-app://shell/index.html";
-const WORKBENCH =
-	"vscode-file://vscode-app/out/vs/code/electron-sandbox/x.html";
+const SETTINGS: KeySurface = { url: "devhub-app://shell/settings.html" };
+const PAGE: KeySurface = { url: "https://example.com/" };
+const region = (name: DocumentRegion): KeySurface => ({ region: name });
 
 function stroke(key: string, modifiers: Partial<KeyStroke> = {}): KeyStroke {
 	return {
@@ -58,31 +59,39 @@ describe("the editing keys on DevHub's own chrome", () => {
 		).toBe("redo");
 	});
 
-	it("are answered on every page of the chrome bundle", () => {
-		// The App Shell page, the Settings window and the modal overlay are one
-		// bundle under three query strings; a rule that held for only one of
-		// them would leave the picker's search box broken.
-		expect(editingCommandFor(APP_SHELL, stroke("a"))?.role).toBe("selectAll");
-		expect(
-			editingCommandFor(`${APP_SHELL}?window=modal`, stroke("v"))?.role,
-		).toBe("paste");
+	it("are answered in every region of the window's document but the Editor", () => {
+		// A rule that held for only some of them would leave the picker's
+		// search box, or a composer, broken.
+		for (const name of [
+			"shell",
+			"sidebar",
+			"agents",
+			"conversations",
+			"side",
+			"modal",
+		] as const) {
+			expect(editingCommandFor(region(name), stroke("a"))?.role).toBe(
+				"selectAll",
+			);
+			expect(editingCommandFor(region(name), stroke("v"))?.role).toBe("paste");
+		}
 	});
 });
 
 describe("the keys DevHub does not claim", () => {
-	it("leaves the workbench's own Select All alone", () => {
-		expect(editingCommandFor(WORKBENCH, stroke("a"))).toBeUndefined();
-		expect(editingCommandFor(WORKBENCH, stroke("z"))).toBeUndefined();
+	it("leaves a browser's page its own Select All", () => {
+		expect(editingCommandFor(PAGE, stroke("a"))).toBeUndefined();
+		expect(editingCommandFor(PAGE, stroke("z"))).toBeUndefined();
 	});
 
 	it("gives a terminal page DevHub's commands", () => {
-		const PANE = "devhub-app://shell/pane.html#ws%3A1";
+		const PANE = region("terminal");
 		expect(editingCommandFor(PANE, stroke("c"))?.role).toBe("copy");
 		expect(editingCommandFor(PANE, stroke("v"))?.role).toBe("paste");
 	});
 
 	it("leaves the Editor page its keys, all but paste", () => {
-		const EDITOR = "devhub-app://shell/editor.html#ws-1";
+		const EDITOR = region("editor");
 		for (const key of ["a", "c", "x", "z"]) {
 			expect(editingCommandFor(EDITOR, stroke(key))).toBeUndefined();
 		}
@@ -94,10 +103,13 @@ describe("the keys DevHub does not claim", () => {
 
 	it("leaves a surface DevHub did not serve alone", () => {
 		expect(
-			editingCommandFor("devtools://devtools/bundled/x.html", stroke("a")),
+			editingCommandFor(
+				{ url: "devtools://devtools/bundled/x.html" },
+				stroke("a"),
+			),
 		).toBeUndefined();
 		// A web contents that has not loaded anything yet.
-		expect(editingCommandFor("", stroke("a"))).toBeUndefined();
+		expect(editingCommandFor({ url: "" }, stroke("a"))).toBeUndefined();
 	});
 
 	it("matches modifiers exactly", () => {

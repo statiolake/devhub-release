@@ -39,6 +39,7 @@ import {
 	agentRuns,
 	agentStopped,
 	agentWorks,
+	stoppedOn,
 	memberStateOf,
 	SILENT_TURN_MS,
 	type MemberState,
@@ -91,7 +92,7 @@ import {
 	type WorkflowPlacementChange,
 	type WorkflowReading,
 } from "../../model/projectWorkflow.js";
-import type { AgentLimitStop } from "../../model/domain.js";
+import type { AgentLimitStop, AgentStop } from "../../model/domain.js";
 import { RESET_MARGIN_MS as LIMIT_RESET_MARGIN_MS } from "../agent/conversation/limitResume.js";
 import { timed } from "./perfProbe.js";
 import type {
@@ -119,12 +120,14 @@ import {
 	leaderTurnAnswerRefusal,
 	isOpen,
 	kindOptions,
-	PROCEED_YES,
+	APPROVE_YES,
 	DONE_YES,
 	isPending,
 	escalatedOn,
 	standsFor,
 	isDraft,
+	isHeld,
+	standsForCondition,
 	specialOf,
 	LIMIT_WAIT,
 	LIMIT_REOPEN,
@@ -253,18 +256,25 @@ import {
 	BUG_BUTTONS,
 	bugOpen,
 	bugRef,
-	bugRetries,
+	bugKeyRetry,
+	bugTaskTitle,
+	reviseBug,
+	STOP_CONDITION,
+	stopCondition,
+	stopKey,
 	type BugReport,
 	type BugReportHandling,
+	type ReportCondition,
 } from "../../model/bugReports.js";
 import {
 	awaitsMaster,
+	CONDITION_GONE_NOTE,
 	forMaster,
-	overrideNote,
+	RUNNING_NOTE,
 	overrideOf,
 	overridingBug,
+	precedes,
 	standsAny,
-	type Override,
 } from "../../model/forMaster.js";
 import {
 	countDecoy,
@@ -278,6 +288,7 @@ import type {
 	AnswerOutcome,
 	DevhubRaise,
 	DevhubRaised,
+	WordsChanges,
 } from "../../model/escalationRules.js";
 import {
 	USAGE_LIMIT_CONDITION,
@@ -294,6 +305,7 @@ import {
 	type PermissionAsk,
 	type QuestionAsk,
 	limitResetAt,
+	signInCommand,
 } from "../../model/conversation.js";
 import type { TaskStore } from "./taskStore.js";
 import {
@@ -458,6 +470,12 @@ export interface LiveAgent {
 	 * failure's words. Absent: not stopped so (a terminal never says).
 	 */
 	readonly limitStop?: AgentLimitStop;
+	/**
+	 * Its conversation stands stopped by a failure, waiting on someone
+	 * (`AgentStop`, read for every CLI by `agentStop`): neither at work nor
+	 * at its prompt. Absent: not stopped so (a terminal never says).
+	 */
+	readonly stop?: AgentStop;
 	/**
 	 * Its `devhub --tell browser ask` waiting on the person (DevHub's
 	 * browser, `BrowserHost.askOf`): what it asked, since when, and the page
@@ -753,6 +771,14 @@ export interface OrchestratorServicePorts {
 	/** 「閉じて開き直す」: the agent stopped as its row's Stop does. */
 	readonly closeAgent?: (agentId: string) => Promise<void>;
 	/**
+	 * A stopped member's 「再試行」, as the agent's own failure notice does
+	 * it (`agentFailureNotice`): followed again where its machine failed
+	 * DevHub, else its CLI started again on its session, going on with the
+	 * stopped turn (`AgentConversation.restart`). Rejects with why it could
+	 * not.
+	 */
+	readonly retryAgent?: (agentId: string) => Promise<void>;
+	/**
 	 * 「閉じて開き直す」: the profile to start the member afresh on — of the
 	 * purpose `profileId` serves (`[orchestrator.purposes]`; solver when it
 	 * serves none), the first usable by usage (`pickPurposeProfile`).
@@ -846,6 +872,19 @@ export interface OwnFailure {
 	/** 「再試行」, when it has one: DevHub tries the operation again now. */
 	readonly retry?: () => void;
 }
+
+/**
+ * The conditions read off the roster of agents (`#conditionReads`): a
+ * member's CLI prompt, its question (on a task or not), its browser ask,
+ * its stop. Unread until the sessions are read.
+ */
+const ROSTER_CONDITIONS: ReadonlySet<string> = new Set([
+	"permission",
+	"question",
+	"question_untasked",
+	BROWSER_HANDOVER_CONDITION,
+	STOP_CONDITION,
+]);
 
 /** A pair GitHub refused to write: its failure's key (`#failure`). */
 function refusedKey(kind: "add" | "remove", pair: IssuePair): string {
@@ -1365,7 +1404,7 @@ export class OrchestratorService {
 				);
 			},
 			busy: () => this.#busyTasks(),
-			waits: (id) => this.#waitsOnReset(id),
+			waits: (id) => this.#waitsOnPerson(id),
 			pinned: (id) => this.#pinned(id),
 			order: (id) => {
 				const at = this.#store().planOrder.indexOf(id);
@@ -1385,8 +1424,9 @@ export class OrchestratorService {
 			started: (id) => {
 				const task = this.#store().task(id);
 				if (task === undefined) return false;
-				// Came up, and its turn stopped at a usage limit: over.
-				if (this.#waitsOnReset(id)) return true;
+				// Came up, and its turn stopped at a usage limit or for want
+				// of a sign-in: over.
+				if (this.#waitsOnPerson(id)) return true;
 				const member = this.#memberState(
 					task,
 					this.ports.agents(),
@@ -2066,18 +2106,6 @@ export class OrchestratorService {
 		const rows = taskStandings(store.standings(), task.id);
 		const stands = (mute: EventSuppression) =>
 			rows.some((row) => mutes(mute, row));
-		for (const one of store.escalationsOf(task.id)) {
-			if (one.kind !== "suppress_event" || one.suppress === undefined) continue;
-			if (!(isPending(one) || isDraft(one)) || stands(one.suppress)) continue;
-			store.withdraw(
-				one.id,
-				"止める通知の条件が消えたので取り下げ",
-				this.#now(),
-			);
-			this.ports.log?.(
-				`[suppress] !${String(one.id)} (%${String(task.id)}) withdrawn: ${one.suppress.event}${one.suppress.subject === "" ? "" : ` on ${one.suppress.subject}`} stands no more`,
-			);
-		}
 		const ended = (task.suppressed ?? []).filter((one) => !stands(one));
 		if (ended.length === 0) return;
 		const kept = (task.suppressed ?? []).filter((one) => !ended.includes(one));
@@ -2245,7 +2273,7 @@ export class OrchestratorService {
 			origin: "rule",
 			title,
 			markdown,
-			condition: { subject: row.subject, kind: row.kind, marks: row.marks },
+			ladder: { subject: row.subject, kind: row.kind, marks: row.marks },
 		});
 		this.ports.log?.(
 			`[event] %${String(taskId)}: ${row.kind} not settled by the member nor the leader: a bug report raised`,
@@ -2370,15 +2398,15 @@ export class OrchestratorService {
 	 * can answer (a CLI's prompt or question, a usage limit, a `browser
 	 * ask`, a question the leader forwards) — shown at once
 	 * (`raiseByDevhub`): nothing while one stands for its condition; else on
-	 * its task, beside whatever escalation stands there (docs/orchestrator.md,
-	 * "Escalations and running members"); about no task, on a tracking task
+	 * its task, where it outranks any other escalation and waits behind an
+	 * older live request (the store's precedence, `model/forMaster.ts`); about no task, on a tracking task
 	 * made for it. Nothing retreats elsewhere. `level`: a rule that reads its
 	 * condition each pass, raised through the judgment with the member's own
 	 * state set aside (`judge`): not while the person talks with the member
 	 * (#173), nor while the task is otherwise active (the person's answer on
 	 * its way — the same request is never answered twice —, a leader turn
 	 * about it); it raises the pass the task is quiescent if the condition
-	 * still holds then. **Held while a bug report stands on its task**
+	 * still holds then. **Not raised while a bug report stands on its task**
 	 * (`overridingBug`, `model/forMaster.ts`: a bug report is stronger, and
 	 * never shown beside one): undefined, raised by its rule's next reading
 	 * once the report is handled.
@@ -2433,7 +2461,10 @@ export class OrchestratorService {
 			this.#memberRunning(task, agents) ||
 			this.#memberRuns.coming(task.id) ||
 			agentsTaken(task, this.#store().tasks(), agents).some(
-				(one) => one.sending === true && one.silentSince === undefined,
+				(one) =>
+					one.sending === true &&
+					one.silentSince === undefined &&
+					!stoppedOn(one),
 			)
 		);
 	}
@@ -2940,8 +2971,8 @@ export class OrchestratorService {
 					byKey,
 				),
 			};
-			// A state's `approval`: the step proceeded (「すすめてよい」 on its
-			// proceed, its premise checked then). Entering is gated; staying is
+			// A state's `approval`: the step approved (「すすめてよい」 on its
+			// approval, its premise checked then). Entering is gated; staying is
 			// not: what moves after (a new head) never sends it back. Leaving
 			// consumes it (`approvalsAfterReading`, in the pass).
 			const approved = (step: string): boolean =>
@@ -3108,7 +3139,7 @@ export class OrchestratorService {
 			);
 			if (gated !== undefined)
 				throw new PlanError(
-					`%${String(id)} cannot enter "${gated.name}" yet: it needs the person's proceed to the step "${gated.approval!}" (approval = "${gated.approval!}"). Have the member ask for it (escalation new --kind proceed --step ${gated.approval!}, with its evidence); the person's 「${PROCEED_YES}」 lets the task enter it.`,
+					`%${String(id)} cannot enter "${gated.name}" yet: it needs the person's approval of the step "${gated.approval!}" (approval = "${gated.approval!}"). Have the member ask for it (escalation new --step ${gated.approval!}, with its evidence); the person's 「${APPROVE_YES}」 lets the task enter it.`,
 				);
 			// A state with an `exit_approval` is left only once it holds.
 			const held = reading.kind === "matched" ? reading.state : undefined;
@@ -3120,7 +3151,7 @@ export class OrchestratorService {
 				workflow.approved(held.exit_approval) !== true
 			)
 				throw new PlanError(
-					`%${String(id)} cannot leave "${held.name}" yet: it needs the person's proceed to the step "${held.exit_approval}" (exit_approval = "${held.exit_approval}"). Have the member ask for it (escalation new --kind proceed --step ${held.exit_approval}, with its evidence); the person's 「${PROCEED_YES}」 lets the task leave it.`,
+					`%${String(id)} cannot leave "${held.name}" yet: it needs the person's approval of the step "${held.exit_approval}" (exit_approval = "${held.exit_approval}"). Have the member ask for it (escalation new --step ${held.exit_approval}, with its evidence); the person's 「${APPROVE_YES}」 lets the task leave it.`,
 				);
 			if (
 				workflow.onProject &&
@@ -4911,8 +4942,8 @@ export class OrchestratorService {
 	 * An agent's raise (`escalation new`, `task done`): the task's draft,
 	 * shown once its raiser stops, the task's member is not running and the
 	 * task shows no other (`#promoteDrafts`) — a member's then held for the
-	 * leader's screening; refused while the task has a draft. A `proceed`
-	 * names a step of the task's workflow (`#proceedStep`). On a task with
+	 * leader's screening; refused while the task has a draft. An `approval`
+	 * names a step of the task's workflow (`#approvalStep`). On a task with
 	 * agents it names its contact agent, one of them: the agent it is from,
 	 * whose pill it shows, and whom the answer is for.
 	 */
@@ -4924,11 +4955,11 @@ export class OrchestratorService {
 	): Escalation {
 		const { raisedBy, ...given } = request;
 		const taskId = given.taskId;
-		// A proceed names a step of its task's workflow (one: implied).
+		// A step asked about names a step of its task's workflow.
 		const step =
-			given.kind === "proceed"
-				? this.#proceedStep(taskId, given.step)
-				: undefined;
+			given.step === undefined
+				? undefined
+				: this.#approvalStep(taskId, given.step);
 		const { step: _given, suppress: _suppress, ...rest } = given;
 		void _given;
 		void _suppress;
@@ -4945,11 +4976,11 @@ export class OrchestratorService {
 		};
 		const agentId = asked.agentId;
 		this.#checkContact(taskId, agentId);
-		// A proceed not held for screening takes its premise now, as a
+		// An approval not held for screening takes its premise now, as a
 		// release does.
 		const premise =
-			asked.kind === "proceed" && asked.screeningBy === undefined
-				? this.#proceedPremise(taskId)
+			asked.step !== undefined && asked.screeningBy === undefined
+				? this.#approvalPremise(taskId)
 				: undefined;
 		if (premise !== undefined && premise.problems.length > 0)
 			throw new EscalationError(premise.problems.join("\n"));
@@ -5324,20 +5355,15 @@ export class OrchestratorService {
 	 */
 	editEscalation(
 		id: number,
-		change: {
-			readonly agentId?: string;
-			readonly title?: string;
-			readonly markdown?: string;
-		},
+		change: WordsChanges & { readonly agentId?: string },
 		by?: string,
 	): Escalation {
 		const one = this.#store().requireEscalation(id);
 		let edited = one;
-		if (change.title !== undefined || change.markdown !== undefined)
-			edited = this.#store().editDraft(id, by, {
-				...(change.title === undefined ? {} : { title: change.title }),
-				...(change.markdown === undefined ? {} : { markdown: change.markdown }),
-			});
+		const { agentId: _agentId, ...words } = change;
+		void _agentId;
+		if (Object.keys(words).length > 0)
+			edited = this.#store().editDraft(id, by, words);
 		if (change.agentId !== undefined) {
 			if (!isPending(one) && !isDraft(one))
 				throw new EscalationError(
@@ -5405,7 +5431,7 @@ export class OrchestratorService {
 	 * The screening leader turn's verdict on a member's escalation
 	 * (`escalation screen`, `docs/orchestrator.md`, "Screening: the leader's
 	 * turn"): released to the board as written, once it passes the release
-	 * checks (`releaseProblems`; a proceed's premise read); or sent back to
+	 * checks (`releaseProblems`; an approval's premise read); or sent back to
 	 * its member with what is missing (withdrawn; the reason is the task's
 	 * `instruction`). Its `answer` is `answerFor`'s. Logged.
 	 */
@@ -5430,8 +5456,8 @@ export class OrchestratorService {
 		switch (given.verdict) {
 			case "release": {
 				const premise =
-					asked.kind === "proceed"
-						? this.#proceedPremise(asked.taskId)
+					asked.step !== undefined
+						? this.#approvalPremise(asked.taskId)
 						: { problems: [] };
 				const problems = [
 					...releaseProblems({
@@ -5465,43 +5491,41 @@ export class OrchestratorService {
 	}
 
 	/**
-	 * A `proceed`'s step, checked against the task's workflow when it is
-	 * raised: the `approval` of one of its states; with exactly one such
-	 * step it may be left out. With no workflow, or one with no step, a
-	 * `proceed` names none. The step, or the refusal.
+	 * An `approval`'s step, checked against the task's workflow when it is
+	 * raised: the `approval` or `exit_approval` of one of its states, only
+	 * when the escalation names it (`--step`). Never implied: an escalation
+	 * with no step is a plain `question`, whatever the workflow
+	 * (statiolake/project-items#194) — the person's answer to it records
+	 * nothing. The step, or the refusal.
 	 */
-	#proceedStep(taskId: number, step: string | undefined): string | undefined {
+	#approvalStep(taskId: number, step: string | undefined): string {
+		if (step === undefined)
+			throw new EscalationError(
+				"an approval names the step it approves (--step <step>).",
+			);
 		const task = this.#store().task(taskId);
 		if (task === undefined) return step;
 		const name = `%${String(taskId)}`;
-		const states = this.#taskWorkflow(task)?.states ?? [];
-		const steps = workflowSteps(states);
-		if (steps.length === 0) {
-			if (step === undefined) return undefined;
+		const steps = workflowSteps(this.#taskWorkflow(task)?.states ?? []);
+		if (steps.length === 0)
 			throw new EscalationError(
-				`--step ${JSON.stringify(step)}: ${name}'s workflow has no gated state (no approval = "<step>" or exit_approval = "<step>"); leave --step out.`,
+				`--step ${JSON.stringify(step)}: ${name}'s workflow has no gated state (no approval = "<step>" or exit_approval = "<step>"). Leave --step out: a plain question asks the master and records nothing.`,
 			);
-		}
-		const chosen = step ?? (steps.length === 1 ? steps[0] : undefined);
-		if (chosen === undefined)
+		if (!steps.includes(step))
 			throw new EscalationError(
-				`a proceed in ${name}'s workflow names the step it asks to enter: --step ${steps.join(" | ")}.`,
+				`--step ${JSON.stringify(step)} is not a step of ${name}'s workflow (${steps.join(", ")}): a step is a state's approval = "<step>" or exit_approval = "<step>". Name one of them to ask for its approval, or leave --step out for a plain question.`,
 			);
-		if (!steps.includes(chosen))
-			throw new EscalationError(
-				`--step ${JSON.stringify(chosen)} is not a step of ${name}'s workflow (${steps.join(", ")}): a step is a state's approval = "<step>" or exit_approval = "<step>".`,
-			);
-		return chosen;
+		return step;
 	}
 
 	/**
-	 * The premise DevHub records for a `proceed` at release: the task's pull
+	 * The premise DevHub records for an `approval` at release: the task's pull
 	 * request and its head as read from GitHub (docs/orchestrator.md, the
 	 * release checks), kept in the escalation's premise by the pull
 	 * request's key. A head not read yet refuses the release (and is read
 	 * now), never recorded as missing.
 	 */
-	#proceedPremise(taskId: number): {
+	#approvalPremise(taskId: number): {
 		readonly branches?: Readonly<Record<string, string>>;
 		readonly problems: readonly string[];
 	} {
@@ -5559,17 +5583,13 @@ export class OrchestratorService {
 	 */
 	reraiseEscalation(
 		id: number,
-		changes: {
-			readonly title?: string;
-			readonly markdown?: string;
-			readonly kind?: EscalationKind;
-		},
+		changes: WordsChanges,
 		raisedBy?: string,
 	): Escalation {
 		const store = this.#store();
 		const old = store.requireEscalation(id);
 		const taskId = old.taskId;
-		const kind = changes.kind ?? old.kind;
+		const kind = old.kind;
 		const task = store.requireTask(taskId);
 		if (kind === "done") {
 			const refusal = this.#doneRefusal(task);
@@ -5577,7 +5597,7 @@ export class OrchestratorService {
 		}
 		const screened = old.origin === "member" && kind !== "done";
 		const step =
-			kind === "proceed" ? this.#proceedStep(taskId, old.step) : undefined;
+			old.step === undefined ? undefined : this.#approvalStep(taskId, old.step);
 		const raised = store.reraise(id, changes, this.#now(), raisedBy, {
 			...optionalCause(this.#causeOf(raisedBy)),
 			...(screened ? { screeningBy: old.agentId ?? raisedBy ?? "member" } : {}),
@@ -5676,18 +5696,18 @@ export class OrchestratorService {
 		}
 		// 「閉じて開き直す」 on a `usage_limit`: by rule, while the wait it
 		// was raised on stands (answered again, nothing happens twice).
-		if (
-			escalation.agentId !== undefined &&
-			escalation.answer !== undefined &&
-			specialOf(
-				escalation,
-				escalation.answer.option ?? escalation.answer.markdown,
-			) === "reopen"
-		)
+		const special =
+			escalation.answer === undefined
+				? undefined
+				: specialOf(
+						escalation,
+						escalation.answer.option ?? escalation.answer.markdown,
+					);
+		if (escalation.agentId !== undefined && special === "reopen")
 			this.#unattended(
 				escalation.taskId,
 				"「閉じて開き直す」",
-				this.#reopen(escalation.agentId),
+				this.#reopen(escalation.agentId, escalation.taskId),
 			);
 		// Any answer to a `browser_handover` declines the ask it was raised
 		// on, with the person's words: the member goes on at once, never
@@ -6089,6 +6109,15 @@ export class OrchestratorService {
 		);
 		if (outcome.kind === "unchanged")
 			return { escalation: answered, observe: false };
+		// The special button pressed, its premise holding: what DevHub does
+		// by rule on it (`KindCard.specials`); undefined: the answer is words.
+		const effect =
+			outcome.kind === "accepted"
+				? specialOf(
+						answered,
+						answered.answer?.option ?? answered.answer?.markdown ?? markdown,
+					)
+				: undefined;
 		// On a tracking task (not the person's work item: it closes with the
 		// escalation, `#closeTracking`) the answer is the main leader's.
 		const found = this.#store().task(answered.taskId);
@@ -6104,44 +6133,27 @@ export class OrchestratorService {
 		// What DevHub carries out by rule reaches no model: pictures with it
 		// would be read by no one. Refused before anything is kept (the
 		// transaction puts the answer back).
-		if (
-			pictures.length > 0 &&
-			answered.kind === "done" &&
-			outcome.kind === "accepted" &&
-			task !== undefined
-		)
+		if (pictures.length > 0 && effect === "close" && task !== undefined)
 			throw new EscalationError(
 				`!${String(id)} の「完了」は DevHub が規則どおりにタスクを閉じ、メインリーダーには言葉だけが記録として届く: 画像は誰にも読まれないので付けられない。画像を外すか、「直してほしい」や言葉で答える。`,
 			);
 		this.#personActs += 1;
-		// 「すすめてよい」 on a proceed, its premise unchanged: its step is
+		// 「すすめてよい」 on an approval, its premise unchanged: its step is
 		// recorded (`Task.approvals`), which lets the task enter the state
 		// that needs it. The answer still goes to the leader (below), like
 		// 直してほしい, which records nothing; a premise that moved records
 		// nothing either (the leader is told 「前提が変わっていた」).
-		if (
-			answered.kind === "proceed" &&
-			outcome.kind === "accepted" &&
-			task !== undefined
-		)
-			this.#recordProceed(answered, task);
+		if (effect === "approve" && task !== undefined)
+			this.#recordApproval(answered, task);
 		// 「通知を止めてよい」 on a suppress_event: its event is said no more
 		// about its subject (`Task.suppressed`). Any other answer records
 		// nothing: the escalation closed, its hold ends, and a failure
 		// standing now is said again (`eventMutes`, level).
-		if (
-			answered.kind === "suppress_event" &&
-			outcome.kind === "accepted" &&
-			task !== undefined
-		)
+		if (effect === "suppress" && task !== undefined)
 			this.#recordSuppression(answered, task);
 		// 「完了」 on the task's `done`: closed at once, by rule — the leader
 		// is not asked; the main leader is told, and the decision log has it.
-		if (
-			answered.kind === "done" &&
-			outcome.kind === "accepted" &&
-			task !== undefined
-		) {
+		if (effect === "close" && task !== undefined) {
 			// The person's words with 「完了」 are its supplement: kept.
 			const said = answerWords({
 				text: answered.answer?.markdown ?? markdown,
@@ -6292,12 +6304,11 @@ export class OrchestratorService {
 	}
 
 	/**
-	 * 「すすめてよい」 on proceed `answered`: its step recorded on `task`
+	 * 「すすめてよい」 on approval `answered`: its step recorded on `task`
 	 * (`Task.approvals`), with the premise it was released on — the task's
-	 * `premiseRev` and the pull request's head DevHub read then. A proceed
-	 * with no step (no gated state) records nothing. Logged.
+	 * `premiseRev` and the pull request's head DevHub read then. Logged.
 	 */
-	#recordProceed(answered: Escalation, task: Task): void {
+	#recordApproval(answered: Escalation, task: Task): void {
 		const step = answered.step;
 		if (step === undefined) return;
 		const premiseRev =
@@ -7082,6 +7093,9 @@ export class OrchestratorService {
 		this.#watchWaiting(agents, now);
 		this.#forks.observe(agents);
 		this.#reviewHour(now);
+		// What stands for a condition read false is closed before anything
+		// held is shown: never shown while false.
+		this.#closeGone(agents, now);
 		this.#promoteDrafts(agents, now);
 		// An orchestrator restored with DevHub picks up the requests kept.
 		this.#releaseRequests();
@@ -7090,6 +7104,9 @@ export class OrchestratorService {
 		timed("pass", () => {
 			this.#pass(agents);
 		});
+		// And as the pass leaves it: what the pass read false (a usage wait
+		// over, a ledger row settled) is not left shown until the next.
+		this.#closeGone(agents, this.#now());
 		this.#watchBehind(now);
 		this.#announceReview(now);
 		this.#syncCommands();
@@ -7206,81 +7223,199 @@ export class OrchestratorService {
 
 	/**
 	 * The precedence (`model/forMaster.ts`; docs/orchestrator.md, "What
-	 * stands on a task: one, the strongest"): an escalation is shown on a
-	 * task only while nothing stronger stands there. The one place that
-	 * reads it, level, each pass and at once when a bug report is raised:
-	 * - **a bug report** open on the task overrides every kind shown to the
-	 *   master (the owner: 「不具合はエスカレより強いんでエスカレ踏み潰して
-	 *   出していい。…２つ出る状況はおかしい。」), a member's live request
-	 *   included; one in the leader's screening waits (its screening is not
-	 *   given while the report stands);
+	 * stands on a task: one, the strongest"): one thing is shown on a task
+	 * at a time — a bug report, then a member's live request, then any other
+	 * escalation. The store keeps it on every write (`applyPrecedence`):
+	 * what a raise, a show or a report left outranked goes back to the
+	 * task's draft, held as it was, nobody told; the draft's promotion
+	 * shows it again once nothing stands there (`#promoteDrafts`) — the
+	 * owner: 「エスカレ外を明確化しつつこれと同じ扱いをやってほしい」. Here,
+	 * level, each pass and at once when a bug report is raised: what the
+	 * store held is said on the log, and
 	 * - **its member running** (`agentRuns`: a turn of work — not a CLI's
-	 *   prompt) overrides an agent's request (`proceed`,
-	 *   `blocked_by_mechanism`, `done`) and DevHub's live requests (a CLI's
-	 *   prompt, its question, a usage limit: settled in its CLI), not a kind
-	 *   that stands while its member runs (`KindCard.standsWhileRunning`:
-	 *   `browser_handover`, `suppress_event`) — the owner:
+	 *   prompt) overrides what stands for no condition (`standsForCondition`
+	 *   false): an agent's words (`question`, `approval`, `done`), whose
+	 *   premise a run changes. What stands for a condition (DevHub's live
+	 *   requests, a browser handover, an agent's `--event`) is ruled by it
+	 *   alone (`#closeGone`): a CLI's prompt settled is read gone the same
+	 *   pass; a browser ask stands through the turn that is its wait — the owner:
 	 *   「メンバーが動いているときにエスカレが上がっているという状況を不整合
-	 *   として排除します」.
-	 * Overridden, it is withdrawn at once into the past, the person's unsent
-	 * answer notwithstanding, and its raiser told (`#withdrawOverridden`); a
-	 * draft is left alone (it waits: `#promoteDrafts`).
+	 *   として排除します」: withdrawn at once into the past, shown or held,
+	 *   the person's unsent answer notwithstanding, its raiser told
+	 *   (`#withdrawRunning`). A draft an agent raised is left alone (it
+	 *   waits: `#promoteDrafts`).
 	 */
 	#watchOverridden(
 		agents: readonly LiveAgent[] = this.ports.agents(),
 		now: number = this.#now(),
 	): void {
 		const store = this.#store();
+		for (const line of store.takePrecedenceSaid())
+			this.ports.log?.(`[escalation] ${line}`);
 		for (const task of store.tasks()) {
 			if (task.done !== undefined) continue;
-			const shown = store.escalationsOf(task.id).filter(isPending);
+			const shown = store
+				.escalationsOf(task.id)
+				.filter((one) => isPending(one) || isHeld(one));
 			if (shown.length === 0) continue;
 			const on = {
+				escalations: store.escalationsOf(task.id),
 				bugs: store.bugReportsOf(task.id),
 				running: this.#memberRunning(task, agents),
 			};
-			for (const one of shown) {
-				const override = overrideOf(one, on);
-				if (override !== undefined)
-					this.#withdrawOverridden(task, one, override, now);
-			}
+			for (const one of shown)
+				if (overrideOf(one, on)?.by === "running")
+					this.#withdrawRunning(task, one, now);
 		}
 	}
 
 	/**
-	 * Escalation `one` on task `task` withdrawn: `override` stands there
-	 * (`#watchOverridden`), its note saying which. Its raiser is told,
-	 * durably, to raise it again if it still needs the master: a member by
-	 * its task's `instruction` (`#words`, sent by the loop like any), the
-	 * leader by a one-off (`report_withdrawn`); DevHub's own is told to
-	 * nobody — its rule raises it again while its condition holds, once
-	 * nothing stronger stands.
+	 * Escalation `one` on task `task` withdrawn: its member runs
+	 * (`#watchOverridden`). Its raiser is told, durably, to raise it again
+	 * if it still needs the master: a member by its task's `instruction`
+	 * (`#words`, sent by the loop like any), the leader by a one-off
+	 * (`report_withdrawn`); DevHub's own is told to nobody — its rule
+	 * raises it again while its condition holds.
 	 */
-	#withdrawOverridden(
-		task: Task,
-		one: Escalation,
-		override: Override,
-		now: number,
-	): void {
-		this.#store().withdraw(one.id, overrideNote(override), now);
+	#withdrawRunning(task: Task, one: Escalation, now: number): void {
+		this.#store().withdraw(one.id, RUNNING_NOTE, now);
 		this.ports.log?.(
-			`[escalation] !${String(one.id)} (%${String(task.id)}) withdrawn: ${override.by === "bug" ? `${bugRef(override.bug)} stands on its task` : "its member runs"}`,
+			`[escalation] !${String(one.id)} (%${String(task.id)}) withdrawn${isHeld(one) ? " (held)" : ""}: its member runs`,
 		);
 		if (one.origin === "devhub") return;
-		const words =
-			override.by === "bug"
-				? injected("withdrawn_bug", {
-						ID: String(one.id),
-						TITLE: one.title,
-						BUG: bugRef(override.bug),
-					})
-				: injected("withdrawn_moved", {
-						ID: String(one.id),
-						TITLE: one.title,
-					});
+		const words = injected("withdrawn_moved", {
+			ID: String(one.id),
+			TITLE: one.title,
+		});
 		if (one.origin === "leader")
 			this.#recordOnce(task.id, "report_withdrawn", words);
 		else this.#words(task.id, "devhub", words);
+	}
+
+	/**
+	 * Principle 1, "Level" (docs/orchestrator.md, "The principles"), the one
+	 * rule for everything raised for a condition: what stands for one — an
+	 * escalation DevHub raised (`Escalation.condition`: a CLI's prompt or
+	 * question, a usage limit, a browser handover), one an agent asked about
+	 * an event (`Escalation.suppress`), a report DevHub raised for one
+	 * (`BugReport.condition`: a member's stop) — is read again
+	 * (`#stillStands`, `#conditionReads`) and, read false, closed: an escalation withdrawn (`CONDITION_GONE_NOTE`), shown, in
+	 * screening, a draft or held under something stronger alike, so it is
+	 * never shown while false; a report handled `over`. Nobody is told: what
+	 * it was about is over. Run before the drafts are shown and after the
+	 * pass. Logged. A ladder's report (`BugReport.ladder`) is no such
+	 * report: it says the ladder ran out with nobody settling the row —
+	 * history, which stands until the person handles it, whatever the row
+	 * reads since.
+	 */
+	#closeGone(agents: readonly LiveAgent[], now: number): void {
+		const store = this.#store();
+		for (const one of store.escalations()) {
+			if (!isPending(one) && !isDraft(one)) continue;
+			if (this.#stillStands(one, agents) !== false) continue;
+			store.withdraw(one.id, CONDITION_GONE_NOTE, now);
+			this.ports.log?.(
+				`[level] !${String(one.id)} (%${String(one.taskId)}, ${one.kind}) withdrawn: ${one.condition === undefined ? `the event it mutes (${one.suppress?.event ?? "?"}) stands no more` : `${one.condition.kind} ${one.condition.marks} reads false`}`,
+			);
+		}
+		for (const one of store.bugReports()) {
+			if (!bugOpen(one) || one.condition === undefined) continue;
+			if (this.#conditionReads(one.condition, agents)) continue;
+			this.#bugHandled(one.id, "over");
+		}
+	}
+
+	/**
+	 * Whether escalation `one` stands for what it was raised for: its
+	 * condition (DevHub's) or the event it mutes (an agent's `--event`) read
+	 * now; undefined: it stands for no condition (an agent's words), which
+	 * its member running and the hour end instead.
+	 */
+	#stillStands(
+		one: Escalation,
+		agents: readonly LiveAgent[],
+	): boolean | undefined {
+		if (one.condition !== undefined)
+			return this.#conditionReads(one.condition, agents);
+		const mute = one.suppress;
+		if (mute === undefined) return undefined;
+		return taskStandings(this.#store().standings(), one.taskId).some((row) =>
+			mutes(mute, row),
+		);
+	}
+
+	/**
+	 * Whether `condition` reads true now, off its one source: a member's live
+	 * request off the roster (its CLI's prompt, its question, its browser
+	 * ask, its stop), a usage wait off its task, anything else off the
+	 * ledger (`Standing`: a row kept while its source was not read stands).
+	 * An agent gone is a request gone.
+	 */
+	#conditionReads(
+		condition: ReportCondition,
+		agents: readonly LiveAgent[],
+	): boolean {
+		const store = this.#store();
+		const subject = parseSubject(condition.subject);
+		const task = subject?.kind === "task" ? store.task(subject.id) : undefined;
+		const open = task !== undefined && task.done === undefined;
+		const members = open ? agentsTaken(task, store.tasks(), agents) : [];
+		const agentOf = (marks: string) =>
+			agents.find((one) => `agent=${one.id}` === marks);
+		// The roster before the sessions are read (a restart) says nothing
+		// of a member's requests: unread, they stand.
+		const rosterRead = this.ports.sessionsRead?.() ?? true;
+		if (!rosterRead && ROSTER_CONDITIONS.has(condition.kind)) return true;
+		switch (condition.kind) {
+			case "permission":
+				return members.some(
+					(one) =>
+						one.permission !== undefined &&
+						permissionRule(one.id, one.permission.request) === condition.marks,
+				);
+			case "question":
+				return members.some(
+					(one) =>
+						one.question !== undefined &&
+						questionRule(one.id, one.question.request) === condition.marks,
+				);
+			case "question_untasked": {
+				const agent =
+					subject?.kind === "agent"
+						? agents.find((one) => one.id === subject.id)
+						: undefined;
+				return (
+					agent?.question?.request === condition.marks &&
+					store.taskOfAgent(agent.id, agents) === undefined
+				);
+			}
+			case USAGE_LIMIT_CONDITION:
+				return (
+					open &&
+					task.usageWait !== undefined &&
+					`agent=${task.usageWait.agentId}` === condition.marks
+				);
+			case BROWSER_HANDOVER_CONDITION: {
+				const marks = readBrowserHandoverMarks(condition.marks);
+				const agent =
+					marks === undefined
+						? undefined
+						: agents.find((one) => one.id === marks.agentId);
+				return marks !== undefined && agent?.browserAsk?.since === marks.since;
+			}
+			case STOP_CONDITION: {
+				const agent = agentOf(condition.marks);
+				const id = condition.marks.replace(/^agent=/u, "");
+				return (
+					this.#retrying.has(id) ||
+					(open &&
+						agent !== undefined &&
+						this.#stoppedOf(task, agents)?.id === agent.id)
+				);
+			}
+			default:
+				return store.standings().some((row) => sameCondition(row, condition));
+		}
 	}
 
 	/**
@@ -7294,12 +7429,13 @@ export class OrchestratorService {
 	 * takes the slot first), and its raiser stopped (`agentStopped`: idle or gone — a
 	 * CLI's prompt waiting on the person is not stopping; a leader's turn
 	 * ended). A member's goes to the leader's screening, any other to the
-	 * board.
+	 * board. Of a task's drafts, the strongest first (`precedes`: a held
+	 * live request before an ask, then the older): once one is shown, the
+	 * rest wait on it.
 	 */
 	#promoteDrafts(agents: readonly LiveAgent[], now: number): void {
 		const store = this.#store();
-		for (const one of store.escalations()) {
-			if (!isDraft(one)) continue;
+		for (const one of store.escalations().filter(isDraft).sort(precedes)) {
 			const task = store.task(one.taskId);
 			if (task === undefined || task.done !== undefined) continue;
 			// Anything standing on the task — another escalation, a bug report
@@ -7308,7 +7444,14 @@ export class OrchestratorService {
 				standsAny(forMaster(task.id, store.escalations(), store.bugReports()))
 			)
 				continue;
-			if (this.#memberBusy(task, agents)) continue;
+			// A held one that stands for a condition (`standsForCondition`: a
+			// `browser_handover`, whose turn is the wait) does not wait for its
+			// member's run: the condition rules it, read true just now.
+			if (
+				this.#memberBusy(task, agents) &&
+				!(isHeld(one) && standsForCondition(one))
+			)
+				continue;
 			const judged = this.#judge(task, "member", agents);
 			if (judged === "active" || judged === "direct") continue;
 			if (this.#wordsDue(task, agents)) continue;
@@ -7319,7 +7462,7 @@ export class OrchestratorService {
 			if (raiser !== undefined && !agentStopped(raiser)) continue;
 			const shown = store.promote(one.id, now);
 			this.ports.log?.(
-				`[escalation] draft !${String(one.id)} (%${String(task.id)}, ${one.kind}) shown: ${escalationState(shown) === "screening" ? "to the leader's screening" : "on the board"}`,
+				`[escalation] ${isHeld(one) ? "held" : "draft"} !${String(one.id)} (%${String(task.id)}, ${one.kind}) shown: ${escalationState(shown) === "screening" ? "to the leader's screening" : "on the board"}`,
 			);
 		}
 	}
@@ -7339,7 +7482,8 @@ export class OrchestratorService {
 		if (reach !== "live" && reach !== "resumable") return false;
 		return (
 			(task.instruction?.length ?? 0) > 0 &&
-			!this.#memberRuns.fields(task.id).has("instruction")
+			!this.#memberRuns.fields(task.id).has("instruction") &&
+			this.#stoppedOf(task, agents) === undefined
 		);
 	}
 
@@ -7357,10 +7501,8 @@ export class OrchestratorService {
 				.some(
 					(one) =>
 						bugOpen(one) &&
-						one.condition !== undefined &&
-						one.condition.subject === condition.subject &&
-						one.condition.kind === condition.kind &&
-						one.condition.marks === condition.marks,
+						one.ladder !== undefined &&
+						sameCondition(one.ladder, condition),
 				)
 		);
 	}
@@ -7472,6 +7614,13 @@ export class OrchestratorService {
 				...(task.usageWait.resetsAt === undefined
 					? {}
 					: { resetsAt: task.usageWait.resetsAt }),
+			};
+		const stopped = this.#stoppedOf(task, roster);
+		if (stopped?.stop !== undefined)
+			return {
+				kind: "stopped",
+				cli: stopped.kind ?? "?",
+				why: stopped.stop.kind,
 			};
 		if (plan.taskState(task.id) === "waiting") return { kind: "gated" };
 		const cards = this.#loopCards(task);
@@ -7671,6 +7820,154 @@ export class OrchestratorService {
 			wait.resetsAt === undefined ||
 			this.#now() < wait.resetsAt + LIMIT_RESET_MARGIN_MS
 		);
+	}
+
+	/**
+	 * Whether task `id` waits on something only someone else ends — its
+	 * usage limit's reset (`#waitsOnReset`), or a member stopped by a
+	 * failure (`#stoppedOf`: a sign-in refused, a turn or a CLI that
+	 * failed, DevHub's own failure on it) — and so holds no slot
+	 * (`MemberRuns`): the one rule of "a member stopped, waiting on
+	 * someone".
+	 */
+	#waitsOnPerson(id: number): boolean {
+		if (this.#waitsOnReset(id)) return true;
+		const task = this.#store().task(id);
+		return (
+			task !== undefined &&
+			this.#stoppedOf(task, this.ports.agents()) !== undefined
+		);
+	}
+
+	/**
+	 * The agent of task `task` that stands stopped by a failure
+	 * (`LiveAgent.stop`, `agentStop`), read off the roster now — level:
+	 * nothing about it is kept — unless DevHub is getting it going again on
+	 * the person's 「再試行」 (`#retrying`).
+	 */
+	#stoppedOf(task: Task, agents: readonly LiveAgent[]): LiveAgent | undefined {
+		return agentsTaken(task, this.#store().tasks(), agents).find(
+			(one) =>
+				one.stop !== undefined &&
+				!this.#retrying.has(one.id) &&
+				turnReadable(one),
+		);
+	}
+
+	/**
+	 * The agents DevHub is getting going again on a stop's 「再試行」, until
+	 * that settled: an action in flight, never a fact about the agent (the
+	 * stop is read from it again once it settles).
+	 */
+	readonly #retrying = new Set<string>();
+
+	/**
+	 * Each task's member stopped by a failure (`LiveAgent.stop`, one reading
+	 * for every CLI: `agentStop`; docs/orchestrator.md, "Stopped members"):
+	 * a member that cannot run until something outside it is put right — a
+	 * sign-in, its provider or CLI, DevHub — which is what a bug report
+	 * stands for. Level, both ways, one report per stopped agent
+	 * (`stopKey`): raised, blocking its task, while the stop reads and none
+	 * stands for it; closed by DevHub (`over`) once the stop no longer
+	 * reads (the agent got going again, from its own notice or the Sidebar,
+	 * or closed). Its 「再試行」 gets the agent going again on its session
+	 * (`#retryStop`); its 「閉じる」 only closes it, and a stop still read
+	 * then is reported again by the next pass. The task holds no slot
+	 * meanwhile (`#waitsOnPerson`), and nothing is sent to its member
+	 * (`#toMember`).
+	 *
+	 * Nothing of it is stored beyond the report: a restart of DevHub reads
+	 * the stop again off the conversation's journal.
+	 */
+	#observeStops(agents: readonly LiveAgent[]): void {
+		const store = this.#store();
+		for (const task of store.tasks()) {
+			if (task.done !== undefined || task.tracking === true) continue;
+			const agent = this.#stoppedOf(task, agents);
+			const stop = agent?.stop;
+			if (agent === undefined || stop === undefined) continue;
+			const raised = this.#raiseBug(this.#stopReport(task, agent, stop));
+			if (raised !== undefined) {
+				// The words it stopped on are over now (`started`): released
+				// before the next pass reads the member as busy.
+				this.#memberRuns.settle();
+				this.ports.log?.(
+					`[stop] %${String(task.id)}: ${shortId(agent.id)} stopped (${stop.kind}): ${bugRef(raised.id)}; the task holds no slot`,
+				);
+			}
+		}
+	}
+
+	/**
+	 * The bug report of member `agent` of `task` stopped by `stop`: what
+	 * failed in its own words, and what 「再試行」 does — for a sign-in, the
+	 * command that signs the CLI in on the agent's machine (`signInCommand`).
+	 */
+	#stopReport(task: Task, agent: LiveAgent, stop: AgentStop): BugRequest {
+		const cli = agent.kind ?? "?";
+		const said = stop.detail.split("\n")[0] ?? "";
+		const what =
+			stop.kind === "sign_in"
+				? `${cli} のサインインが切れた (プロバイダがサインインしていないと応答した)`
+				: stop.kind === "failed"
+					? `${cli} が失敗した (プロバイダか CLI のプロセスの失敗)`
+					: `DevHub が ${cli} の会話を読めなくなった (DevHub の失敗)`;
+		return {
+			taskId: task.id,
+			blocking: true,
+			origin: "devhub",
+			key: stopKey(agent.id),
+			condition: stopCondition(task.id, agent.id),
+			agentId: agent.id,
+			title:
+				`${stop.kind === "sign_in" ? `${cli} のサインイン切れ` : stop.kind === "failed" ? `${cli} の失敗` : "DevHub の不具合"}: %${String(task.id)} のメンバー ${agent.name} が止まった`.slice(
+					0,
+					TITLE_LIMIT,
+				),
+			markdown: [
+				`**${agent.name}** (%${String(task.id)}) は ${what}ため止まっています。止まったターンは失われていません。`,
+				...(said === "" ? [] : ["", `> ${said}`]),
+				"",
+				stop.kind === "sign_in"
+					? `- 「${BUG_BUTTONS.retry}」: ${cli} にサインインし直してから押す (エージェントのマシンのターミナルで \`${signInCommand(cli)}\`、またはエージェントの通知の「ターミナルを開いてサインイン」)。DevHub が CLI を同じセッションで起動し直し、止まったところから続けさせる。`
+					: `- 「${BUG_BUTTONS.retry}」: DevHub が CLI を同じセッションで起動し直し、止まったところから続けさせる。`,
+				`- 「${BUG_BUTTONS.close}」: この報告を閉じるだけ。まだ止まっていれば、また上がる。別のプロファイルで始め直すなら、エージェントを閉じるか、下のバーでリーダーに頼む。`,
+				"",
+				"DevHub がしたこと: タスクを実行枠から外し、メンバーには何も送っていない (止まっている間の知らせは待っていて、動き出せば届く)。",
+			].join("\n"),
+		};
+	}
+
+	/**
+	 * A stop's 「再試行」: the stopped agent got going again (`retryAgent`:
+	 * followed again where its machine failed DevHub, else its CLI started
+	 * again on its session, going on with the stopped turn). Whatever comes
+	 * of it, the stop is read again afterwards: cleared, the member works;
+	 * still standing, it is reported again, the failure in the log.
+	 */
+	async #retryStop(id: number, agentId: string): Promise<void> {
+		const retry = this.ports.retryAgent;
+		if (retry === undefined) {
+			this.ports.log?.(
+				`[stop] ${bugRef(id)}: 「${BUG_BUTTONS.retry}」: nothing to get going again`,
+			);
+			return;
+		}
+		if (this.#retrying.has(agentId)) return;
+		this.#retrying.add(agentId);
+		this.ports.log?.(
+			`[stop] ${bugRef(id)}: 「${BUG_BUTTONS.retry}」: ${shortId(agentId)} gets going again`,
+		);
+		try {
+			await retry(agentId);
+		} catch (error: unknown) {
+			this.ports.log?.(
+				`[stop] ${bugRef(id)}: ${shortId(agentId)} could not get going again: ${describeFailure(error)}`,
+			);
+		} finally {
+			this.#retrying.delete(agentId);
+			this.observe();
+		}
 	}
 
 	/**
@@ -7876,44 +8173,18 @@ export class OrchestratorService {
 	 * DevHub as one `browser_handover` on the task (docs/orchestrator.md,
 	 * "Handing the browser to the person"): the agent, the page and what it
 	 * asked, with a link that opens the agent beside its browser. Shown on
-	 * the task although its member is in a turn — the turn is the wait
-	 * (`standsWhileRunning`); the hour does not withdraw it. Level, both
-	 * ways: the ask is the one fact, and the escalation reflects it — once
-	 * the ask is gone (the person handed back in the browser, declined
-	 * there, switched the browser off for agents, or the agent went), DevHub
-	 * closes it, telling no one: the agent has its answer from the browser.
+	 * the task although its member is in a turn — the turn is the wait: it
+	 * stands for its ask (`standsForCondition`), not for its member's rest;
+	 * the hour does not withdraw it. Level, both ways: the ask is the one
+	 * fact, and the escalation reflects it — once the ask is gone (the person
+	 * handed back in the browser, declined there, switched the browser off
+	 * for agents, or the agent went), it is closed with every other
+	 * condition read false (`#closeGone`), telling no one: the agent has its
+	 * answer from the browser.
 	 * An agent on no task is left alone: the browser itself shows its ask.
 	 */
 	#observeBrowserAsks(agents: readonly LiveAgent[]): void {
 		const store = this.#store();
-		const now = this.#now();
-		for (const one of store.escalations()) {
-			if (one.kind !== "browser_handover" || !isPending(one)) continue;
-			const marks =
-				one.condition === undefined
-					? undefined
-					: readBrowserHandoverMarks(one.condition.marks);
-			const agent =
-				marks === undefined
-					? undefined
-					: agents.find((each) => each.id === marks.agentId);
-			if (
-				marks !== undefined &&
-				agent?.browserAsk !== undefined &&
-				agent.browserAsk.since === marks.since
-			)
-				continue;
-			store.withdraw(
-				one.id,
-				agent === undefined
-					? "ブラウザの操作を頼んだエージェントがいなくなったので閉じた"
-					: "ブラウザの操作の依頼が終わった (返された・断られた・エージェントの利用がオフにされた) ので閉じた",
-				now,
-			);
-			this.ports.log?.(
-				`[browser] !${String(one.id)} (%${String(one.taskId)}): the browser ask is over: closed`,
-			);
-		}
 		const taken = agentsByTask(store.tasks(), agents);
 		for (const task of store.tasks()) {
 			if (task.done !== undefined || task.tracking === true) continue;
@@ -7990,12 +8261,16 @@ export class OrchestratorService {
 	 * usable profile, or the Workspace gone, the start fails as any does
 	 * (`start_failed`, to the leader). No wait naming the agent: nothing.
 	 */
-	async #reopen(agentId: string): Promise<void> {
+	async #reopen(agentId: string, taskId: number): Promise<void> {
 		const store = this.#store();
 		const task = store
 			.tasks()
 			.find(
-				(one) => one.done === undefined && one.usageWait?.agentId === agentId,
+				(one) =>
+					one.done === undefined &&
+					(one.usageWait?.agentId === agentId ||
+						(one.id === taskId &&
+							this.#stoppedOf(one, this.ports.agents())?.id === agentId)),
 			);
 		if (task === undefined) {
 			this.ports.log?.(
@@ -8278,7 +8553,7 @@ export class OrchestratorService {
 	 * One pass of the loop (`docs/orchestrator.md`, "The loop"): the field
 	 * writers first (a CLI's prompt or question raised, DevHub's observations
 	 * recorded as events), then every open task in the plan order — its
-	 * workflow reading applied (a proceed in use or consumed, an escalation
+	 * workflow reading applied (an approval in use or consumed, an escalation
 	 * raised in another state withdrawn), its notices recorded — through
 	 * `loopStep`, its actions carried out at once. Idempotent: everything it
 	 * starts makes the task `is_working()`, or clears the field it acted on.
@@ -8293,6 +8568,7 @@ export class OrchestratorService {
 		this.#watchQuestions(agents);
 		this.#observeNoProfile();
 		this.#observeLimits(agents);
+		this.#observeStops(agents);
 		this.#observeBrowserAsks(agents);
 		// Before the tasks: a member resumed at its reset is at work for
 		// the loop (never nagged as nobody moving it).
@@ -8335,9 +8611,12 @@ export class OrchestratorService {
 			const member = this.#memberOf(was, escalations, agents);
 			const waitReason = moment.waitReason.get(id);
 			const fingerprint = this.#fingerprint(was, escalations, moment.plan);
+			// Words for a member stopped by a failure wait on the task (it
+			// could take none): they go on the pass it is going again.
 			const instruction =
 				(was.instruction?.length ?? 0) > 0 &&
-				!this.#memberRuns.fields(id).has("instruction");
+				!this.#memberRuns.fields(id).has("instruction") &&
+				this.#stoppedOf(was, agents) === undefined;
 			const memberWorking = (moment.members.get(id)?.working.size ?? 0) > 0;
 			// Its member at work is not the task moving or not: that is read
 			// when its turn ends, so `no_progress` stands meanwhile, its rungs
@@ -8370,12 +8649,9 @@ export class OrchestratorService {
 				),
 				answer: this.#answersDue(task).length > 0,
 				event: event === undefined ? undefined : nextRung(event),
-				// A member's escalation on its way to the master waits while a
-				// bug report stands on the task (`model/forMaster.ts`): its
-				// screening is not given meanwhile.
-				screening:
-					this.#taskDue(task, notices, "screening").length > 0 &&
-					overridingBug({ bugReports: store.bugReports() }, id) === undefined,
+				// One in screening under a bug report is held, back to its
+				// draft (`#watchOverridden`): not screening, so not due.
+				screening: this.#taskDue(task, notices, "screening").length > 0,
 				question: this.#questionDue(task, notices),
 				// The one predicate for an open escalation, screening included,
 				// and a blocking bug report (the task's error state).
@@ -8875,6 +9151,20 @@ export class OrchestratorService {
 			if (!personWords && this.isDirectTalk(agentId))
 				return Promise.resolve(false);
 			if (stale()) return Promise.resolve(false);
+			// A member stopped by a failure takes nothing until it gets going
+			// again (`#observeStops`): the words are not queued where they
+			// would wait for ever, and go on the pass after it does. (The
+			// loop holds an instruction for it before; a run accepted
+			// before the stop meets it here.)
+			if (
+				this.#stoppedOf(this.#store().task(id) ?? task, this.ports.agents())
+					?.id === agentId
+			) {
+				this.ports.log?.(
+					`[loop] %${String(id)}: ${field} to ${shortId(agentId)} held: the member stands stopped`,
+				);
+				return Promise.resolve(false);
+			}
 			// The master's words among them: shown in the member's pane as the
 			// master's, never hidden by the band as DevHub's own (`HIDDEN_BY_BAND`).
 			const outcome = personWords
@@ -10623,7 +10913,7 @@ export class OrchestratorService {
 			this.#now(),
 		);
 		this.ports.log?.(
-			`[bug] ${bugRef(report.id)} raised (agent${request.agentId === undefined ? "" : ` ${request.agentId}`}, ${report.blocking ? `blocking %${String(report.taskId)}` : `separate %${String(report.taskId)}, about %${String(report.about ?? 0)}`}): ${report.title}`,
+			`[bug] ${bugRef(report.id)} raised (agent${request.agentId === undefined ? "" : ` ${request.agentId}`}, ${report.blocking ? `blocking %${String(report.taskId)}` : `separate %${String(report.taskId)}${report.about === undefined ? "" : `, about %${String(report.about)}`}`}): ${report.title}`,
 		);
 		// Stronger than an escalation: what is shown on its task gives way now.
 		this.#watchOverridden();
@@ -10633,7 +10923,7 @@ export class OrchestratorService {
 	}
 
 	/**
-	 * 「別タスクに移す」 / `bug separate N`: blocking report `id` moved to a
+	 * `bug separate N` (anyone's): blocking report `id` moved to a
 	 * task of its own; its task's error state ends and the loop goes on.
 	 */
 	separateBugReport(
@@ -10646,6 +10936,12 @@ export class OrchestratorService {
 			throw new Error(
 				`${bugRef(id)} is separate already (on %${String(was.taskId)}).`,
 			);
+		// A separate report lets the work go on; a stopped member's cannot
+		// (it stands on the task while the stop reads, `#observeStops`).
+		if (bugKeyRetry(was.key)?.kind === "member_stopped")
+			throw new Error(
+				`${bugRef(id)} says the task's member is stopped: moving it to a separate task would not let the work go on. 「${BUG_BUTTONS.retry}」 gets the member going again.`,
+			);
 		const report = this.#store().separateBug(id, moved, this.#now());
 		this.ports.log?.(
 			`[bug] ${bugRef(id)} moved to %${String(report.taskId)} by ${moved.by}${moved.reason === undefined ? "" : `: ${moved.reason}`}`,
@@ -10657,31 +10953,19 @@ export class OrchestratorService {
 
 	/**
 	 * The person's handling of bug report `id` (`docs/orchestrator.md`,
-	 * "Bug reports", the report's special actions): carried out here by
-	 * rule, recorded in the decision log as the master's, never summarised
-	 * (no profile runs). The master's words about it are none of these: they
-	 * go by its task's own bar (`instruct`).
-	 * - `retry` 「再試行」 (a report with something to try again,
-	 *   `bugRetries`): handled; its event, read again and still standing,
-	 *   starts its ladder again from the first responder.
-	 * - `close` 「閉じる」 (any report): handled quietly — no agent turn,
-	 *   nothing delivered; a rule-raised one's event is left told on the
-	 *   master's rung, so it is not told again while it stands as it is.
-	 * - `mute` 「既知: 通知しない」 (a rule-raised report): its event muted on
-	 *   its task until its condition is read false once (`Task.suppressed`).
-	 * - `separate` 「別タスクに移す」: a blocking report to a task of its own.
+	 * "Bug reports"): one of the two buttons every report has, carried out
+	 * here by rule, recorded in the decision log as the master's, never
+	 * summarised (no profile runs). The master's words about it are neither:
+	 * they go by its task's own bar (`instruct`).
+	 * - `retry` 「再試行」: closed, and what it says failed is done again
+	 *   (`#bugHandled`).
+	 * - `close` 「閉じる」: closed, nothing else; the rules it held back take
+	 *   over by themselves.
 	 */
-	handleBugReport(
-		id: number,
-		how: "retry" | "close" | "mute" | "separate",
-	): BugReport {
+	handleBugReport(id: number, how: "retry" | "close"): BugReport {
 		const store = this.#store();
 		const was = store.requireBug(id);
 		if (!bugOpen(was)) throw new Error(`${bugRef(id)} is handled already.`);
-		if (how === "retry" && !bugRetries(was))
-			throw new Error(
-				`${bugRef(id)} was not raised on an event: there is nothing to try again (「${BUG_BUTTONS.close}」 closes it).`,
-			);
 		// The person acting: the plan's review says it (`#reviewChanges`).
 		this.#personActs += 1;
 		this.#decide(
@@ -10693,34 +10977,7 @@ export class OrchestratorService {
 			{ task: this.#bugTask(was) },
 			false,
 		);
-		switch (how) {
-			case "separate":
-				return this.separateBugReport(id, { by: "person" });
-			case "mute": {
-				const condition = was.condition;
-				if (condition === undefined)
-					throw new Error(
-						`${bugRef(id)} was not raised on an event: there is nothing to mute (「${BUG_BUTTONS.close}」 closes it).`,
-					);
-				const taskId = this.#bugTask(was);
-				const subject = condition.marks.split(/[@ ]/u)[0] ?? "";
-				store.setLoopFields(taskId, (now) => ({
-					suppressed: [
-						...(now.suppressed ?? []).filter(
-							(one) => one.event !== condition.kind || one.subject !== subject,
-						),
-						{ event: condition.kind, subject, bug: id, at: this.#now() },
-					],
-				}));
-				this.ports.log?.(
-					`[suppress] %${String(taskId)}: the person muted ${condition.kind}${subject === "" ? "" : ` on ${subject}`} (${bugRef(id)})`,
-				);
-				return this.#bugHandled(id, "mute");
-			}
-			case "retry":
-			case "close":
-				return this.#bugHandled(id, how);
-		}
+		return this.#bugHandled(id, how);
 	}
 
 	/** The task bug report `one`'s event is about: its own, or the one it came from. */
@@ -10729,15 +10986,25 @@ export class OrchestratorService {
 	}
 
 	/**
-	 * Bug report `id` handled `how`: closed; tried again (`retry`), its
-	 * event, if it still stands, starts its ladder again from the first
-	 * responder — a new event (its rungs cleared), read fresh at quiescence
-	 * like every rung; closed quietly (`close`), its event, if it still
-	 * stands, is told on the master's rung (`RungTold`): over, told to
-	 * nobody again until it changes or goes. Nothing is sent to an agent
-	 * here: the pass this schedules judges the task again as usual (a
-	 * blocking report no longer holds it; a separate report's task closes,
-	 * `#closeTracking`). Logged.
+	 * Bug report `id` handled `how`: closed. 「再試行」 (`retry`) also does
+	 * again what it says failed — the one operation the report records:
+	 * - its event (`ladder`, the ladder's master rung): its rungs
+	 *   cleared, so it is read again at quiescence and, still holding, told
+	 *   again from its first responder, as a new event;
+	 * - DevHub's own operation (`bugKeyRetry`): a member's long turn checked
+	 *   again now (`wait_check`), a stopped member got going again on its
+	 *   session (`member_stopped`);
+	 * - an agent's report: the master's words to the task the report is
+	 *   about, asking to try again (`#carryWords`, to whoever receives them);
+	 * - anything else DevHub reads each pass (words never taken, its own
+	 *   records): read again by the next pass by itself.
+	 * 「閉じる」 (`close`) does nothing more: a rule-raised report's event,
+	 * still standing, is left told on the master's rung (`RungTold`) — its
+	 * ladder is over, so it is told to nobody again while it stands as it
+	 * is. `over`: DevHub read what it reported over (a stop that cleared).
+	 * The pass this schedules judges the task again as usual: what the
+	 * report held back (a draft held under it, the nags, DevHub's raises)
+	 * goes on by itself. Logged.
 	 */
 	#bugHandled(id: number, how: BugReportHandling): BugReport {
 		const store = this.#store();
@@ -10745,7 +11012,27 @@ export class OrchestratorService {
 			...one,
 			handled: { at: this.#now(), how },
 		}));
-		const condition = report.condition;
+		const condition = report.ladder;
+		const again = how === "retry" ? bugKeyRetry(report.key) : undefined;
+		// A long turn's look run again now (`#watchWaiting`): due at once.
+		if (again?.kind === "wait_check") {
+			const last = this.#waitChecks.get(again.agentId);
+			this.#waitChecks.set(again.agentId, {
+				...last,
+				// Judged afresh whatever its transcript (an unchanged one is
+				// otherwise not asked about again).
+				excerpt: undefined,
+				at: this.#now() - WAIT_CHECK_MS,
+			});
+		}
+		if (again?.kind === "member_stopped")
+			this.#unattended(
+				report.taskId,
+				`「${BUG_BUTTONS.retry}」`,
+				this.#retryStop(id, again.agentId),
+			);
+		if (how === "retry" && report.origin === "agent")
+			this.#askToTryAgain(report);
 		if (condition !== undefined && how === "retry")
 			store.setStandings(
 				(one) => sameCondition(one, condition),
@@ -10771,11 +11058,15 @@ export class OrchestratorService {
 			);
 		this.ports.log?.(
 			`[bug] ${bugRef(id)} handled (${how})${
-				condition === undefined || how === "mute"
-					? ""
-					: how === "retry"
-						? `: ${condition.kind} starts again from its first responder if it still stands`
-						: `: ${condition.kind} told on the master's rung: not told again while it stands`
+				again !== undefined
+					? `: ${again.kind} of agent=${shortId(again.agentId)} run again now`
+					: how === "retry" && report.origin === "agent"
+						? ": the raiser asked to try again"
+						: condition === undefined || how === "over"
+							? ""
+							: how === "retry"
+								? `: ${condition.kind} starts again from its first responder if it still stands`
+								: `: ${condition.kind} told on the master's rung: not told again while it stands`
 			}`,
 		);
 		this.publish();
@@ -10784,24 +11075,81 @@ export class OrchestratorService {
 	}
 
 	/**
+	 * 「再試行」 on an agent's report: what failed was the agent's own act,
+	 * so the master's words ask for it again — to whoever receives the
+	 * master's words for the task the report is about (its member, else the
+	 * leader), as any instruction (`#carryWords`), which resumes the member.
+	 * The task closed, nobody is asked.
+	 */
+	#askToTryAgain(report: BugReport): void {
+		const task = this.#store().task(this.#bugTask(report));
+		if (task === undefined || task.done !== undefined) return;
+		this.#carryWords(
+			task,
+			this.#wordsRecipient(task),
+			`不具合報告 ${bugRef(report.id)}「${report.title}」にマスターが「${BUG_BUTTONS.retry}」を押した: 直っているかもしれないので、止まったところからもう一度試してください。まだ同じなら、もう一度報告してください (devhub --tell bug)。`,
+			[],
+		);
+	}
+
+	/**
+	 * `bug edit N` (`docs/orchestrator.md`, "Bug reports"): open report `id`
+	 * revised by `by` — anyone, member, leader or the person (the owner,
+	 * #195: a report is revised into a better one). It stays standing as it
+	 * was (its number, its place in the order); the master sees the revised
+	 * words, and the words it had are kept on it (`revisions`), with who and
+	 * when, so the raiser's are never replaced without trace. Logged.
+	 */
+	reviseBugReport(
+		id: number,
+		change: { readonly title?: string; readonly markdown?: string },
+		by: string,
+	): BugReport {
+		const store = this.#store();
+		const was = store.requireBug(id);
+		if (!bugOpen(was))
+			throw new Error(
+				`${bugRef(id)} is handled already: a report is revised while it stands.`,
+			);
+		const now = this.#now();
+		const report = store.setBug(id, (one) => reviseBug(one, change, by, now));
+		// A separate report's own task is named after it: renamed with it,
+		// unless someone named it otherwise since.
+		const own = store.task(report.taskId);
+		if (
+			own?.tracking === true &&
+			own.done === undefined &&
+			own.title === bugTaskTitle(was) &&
+			own.title !== bugTaskTitle(report)
+		)
+			store.edit(own.id, { title: bugTaskTitle(report) }, now);
+		this.ports.log?.(
+			`[bug] ${bugRef(id)} revised by ${by}${change.title === undefined ? "" : ` (title: ${report.title})`}`,
+		);
+		this.publish();
+		return report;
+	}
+
+	/**
 	 * A bug report raised (`TaskStore.raiseBug`): blocking, on its task (the
 	 * task's error state); separate, on a task of its own. One stands per
-	 * event (`condition`) and per DevHub failure (`key`): undefined, when one
-	 * stands already. Shown at once, and on the desktop as an escalation is.
+	 * notice whose ladder ran out (`ladder`), per condition (`condition`)
+	 * and per DevHub failure (`key`): undefined, when one stands already. Shown at once, and on the desktop as an escalation is.
 	 */
 	#raiseBug(request: BugRequest): BugReport | undefined {
 		const store = this.#store();
 		const open = store.bugReports().filter(bugOpen);
-		const condition = request.condition;
+		const same = (
+			a: ReportCondition | undefined,
+			b: ReportCondition | undefined,
+		) => a !== undefined && b !== undefined && sameCondition(a, b);
 		if (
-			(request.key !== undefined &&
-				open.some((one) => one.key === request.key)) ||
-			(condition !== undefined &&
-				open.some(
-					(one) =>
-						one.condition !== undefined &&
-						sameCondition(one.condition, condition),
-				))
+			open.some(
+				(one) =>
+					(request.key !== undefined && one.key === request.key) ||
+					same(one.ladder, request.ladder) ||
+					same(one.condition, request.condition),
+			)
 		)
 			return undefined;
 		const report = store.raiseBug(request, this.#now());
@@ -11002,10 +11350,12 @@ export class OrchestratorService {
 
 	/**
 	 * `task drop T` (docs/orchestrator.md, "Completion"): giving work up, not
-	 * completing it. The leader drops a task that is not the person's —
-	 * root cards, every one someone else's (`not_mine`), all read; the main
-	 * leader (`mainLeader`) any task (its housekeeping: a duplicate, work
-	 * merged or split elsewhere). Either way only with nothing running: no
+	 * completing it. The leader — any of its sessions, a fork included —
+	 * drops a task that holds no card of the person's: no card at all (an
+	 * investigation before its Issue, a request merged into another task),
+	 * or root cards every one someone else's (`not_mine`), all read; the
+	 * main leader (`mainLeader`) any task (its housekeeping: a duplicate,
+	 * work merged or split elsewhere). Either way only with nothing running: no
 	 * agent of it at work, no member's run or start on it. Then the cleanup
 	 * (`#cleanup`: its agents stopped, its worktrees removed — refused while
 	 * one holds work not pushed), and the task leaves with its escalations
@@ -11016,15 +11366,12 @@ export class OrchestratorService {
 		const task = this.#store().requireTask(id);
 		const name = `%${String(id)}`;
 		if (!mainLeader) {
-			const classes = [...this.#cardsOf(task).classes.entries()];
-			if (classes.length === 0)
-				throw new PlanError(
-					`${name} は外せない: カードがない。リーダーの task drop はマスターのものでないカードのタスク用。カードのないタスクはワークフローで完了する (重複などの片付けはメインリーダーの task drop)`,
-				);
-			const kept = classes.filter(([, one]) => one !== "not_mine");
+			const kept = [...this.#cardsOf(task).classes.entries()].filter(
+				([, one]) => one !== "not_mine",
+			);
 			if (kept.length > 0)
 				throw new CardStateRefusal(
-					`${name} は外せない: マスターに割り当てられていないと言えないカードがある (${kept.map(([key, one]) => `${key}: ${one ?? "未読"}`).join("、")})。リーダーの task drop はすべてのルートカードが他の人の担当 (not_mine) のときだけ`,
+					`${name} は外せない: マスターに割り当てられていないと言えないカードがある (${kept.map(([key, one]) => `${key}: ${one ?? "未読"}`).join("、")})。リーダーが外せるのは、カードがないか、すべてのルートカードが他の人の担当 (not_mine) のタスクだけ。マスターのカードのタスクはワークフローで完了する (重複などの片付けはメインリーダーの task drop)`,
 				);
 		}
 		if (
@@ -11040,13 +11387,15 @@ export class OrchestratorService {
 		this.ports.log?.(
 			mainLeader
 				? `[devhub] orchestrator: %${String(id)}「${task.title}」dropped by the main leader`
-				: `[devhub] orchestrator: %${String(id)}「${task.title}」dropped by the leader: every root card is assigned to someone else`,
+				: `[devhub] orchestrator: %${String(id)}「${task.title}」dropped by the leader: ${this.#cardsOf(task).classes.size === 0 ? "it has no card" : "every root card is assigned to someone else"}`,
 		);
 		await this.#drop(
 			task,
 			mainLeader
 				? "タスクを外した (メインリーダーの片付け)"
-				: "タスクを外した (担当が他の人)",
+				: this.#cardsOf(task).classes.size === 0
+					? "タスクを外した (カードなし)"
+					: "タスクを外した (担当が他の人)",
 			false,
 		);
 	}
@@ -11998,8 +12347,8 @@ export class OrchestratorService {
 								},
 				};
 			})(),
-			// What stands on it for the master (`forMaster`): its open bug
-			// reports, else its escalations — never both; its escalations
+			// What stands on it for the master (`forMaster`): its one bug
+			// report, else its escalations — never both; its escalations
 			// closed (its past), never a draft (not the person's yet).
 			...(() => {
 				const open = stands.bugs;
@@ -12014,10 +12363,14 @@ export class OrchestratorService {
 								markdown: one.markdown,
 								...(one.about === undefined ? {} : { about: one.about }),
 								at: one.at,
-								...(one.condition === undefined
+								...(one.revisions === undefined
 									? {}
-									: { event: one.condition.kind }),
-								...(bugRetries(one) ? { retry: true as const } : {}),
+									: {
+											revised: one.revisions.map((each) => ({
+												at: each.at,
+												by: each.by,
+											})),
+										}),
 							})),
 						};
 			})(),
@@ -12416,10 +12769,14 @@ export class OrchestratorService {
 					const accepted = this.#memberRuns.waiting().map((one) => one.task);
 					return {
 						...(checks === undefined ? {} : { checks }),
+						// A task that waits on someone (a usage limit's reset, a
+						// member stopped by a failure) holds no slot: not running
+						// (`MemberRuns`, `#waitsOnPerson`).
 						running: open.filter(
 							(id) =>
 								(moment.loop.members.get(id)?.working.size ?? 0) > 0 &&
-								!accepted.includes(id),
+								!accepted.includes(id) &&
+								!this.#waitsOnPerson(id),
 						),
 						limit: runs.limit,
 						order: open,

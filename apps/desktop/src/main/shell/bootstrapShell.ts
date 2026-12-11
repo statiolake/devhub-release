@@ -144,6 +144,8 @@ export async function bootstrapShell(
 	// see `ipc/contract.ts` for the bridges and `scripts/build-preloads.mjs`
 	// for why they are six bundles rather than one.
 	const preloadDirectory = join(APP_ROOT, "out", "preload");
+	/** The main window's one preload, its bridge (`preload/shell.ts`). */
+	const shellPreload = join(preloadDirectory, "shell.js");
 	registerShellPageProtocol(join(APP_ROOT, "dist", "shell"), () =>
 		shellTheme().palette(),
 	);
@@ -161,7 +163,7 @@ export async function bootstrapShell(
 	// (which is part of starting the runtimes) turned it from unlucky into
 	// normal. Ordering is the fix, not speed.
 	createShellWindow(
-		preloadDirectory,
+		shellPreload,
 		`${SHELL_ORIGIN}/index.html`,
 		palette,
 		titleBar,
@@ -313,7 +315,7 @@ export async function bootstrapShell(
 		// A window rebuilt after its own was closed has the whole app behind it
 		// already, so its page runs at once.
 		createShellWindow(
-			preloadDirectory,
+			shellPreload,
 			`${SHELL_ORIGIN}/index.html`,
 			shellTheme().palette(),
 			titleBar,

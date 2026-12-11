@@ -52,7 +52,6 @@ import {
   type SettingName,
 } from "./ConversationContext";
 import { CheckIcon, ChevronDownIcon } from "./icons";
-import { PopupOpen } from "../popups";
 import { displayKeys } from "../../model/keyNotation";
 
 const SETTING_NAMES = ["model", "effort", "mode"] as const;
@@ -411,7 +410,6 @@ function ChoosableSetting({
       </button>
       {open ? (
         <div className="conversation-setting-menu mac">
-          <PopupOpen />
           <ul
             ref={list}
             id={`${id}-list`}

@@ -9,7 +9,12 @@
  *   `get_usage` and the stream's `rate_limit_event`; Codex's primary and
  *   secondary from `account/rateLimits/updated` and its reader);
  * - an agent of that provider stopped at a usage limit, until the resume
- *   DevHub scheduled for it (`limitResume.ts`).
+ *   DevHub scheduled for it (`limitResume.ts`);
+ * - an agent of that provider stopped because its provider says it is not
+ *   signed in (`AgentStop` `sign_in`), while it stands: a condition of the
+ *   CLI as the limit is, so a member started afresh on it (「閉じて開き直す」)
+ *   would stop the same way. A turn that failed for another reason is that
+ *   turn's, not the CLI's: it makes nothing unusable.
  *
  * Subscriptions come before pay-per-use. `pickPurposeProfile` asks in two
  * passes over the whole chain: first `subscription`, where only the
@@ -44,6 +49,8 @@ export interface UsabilityFacts {
   }[];
   /** When each agent of this provider stopped at a limit resumes. */
   readonly limitStops?: readonly number[];
+  /** An open agent of this provider stopped for want of a sign-in, by name; undefined: none. */
+  readonly signedOut?: string;
   readonly threshold: number;
   readonly now: number;
   /** The provider runs on API billing where its subscription is out (Claude's fallback). */
@@ -103,6 +110,11 @@ export function unusableFrom(
     return { provider, why: "its CLI is not installed" };
   const paid = pass === "paid";
   if (paid && facts.viaApi === true) return undefined;
+  if (facts.signedOut !== undefined)
+    return {
+      provider,
+      why: `not signed in (${facts.signedOut} stands stopped for it)`,
+    };
   for (const window of paid && facts.extraUsageRemains === true
     ? []
     : (facts.windows ?? []))

@@ -41,7 +41,7 @@
  */
 
 import type { KeyStroke } from "./chords.js";
-import { SHELL_ORIGIN } from "./shellPageProtocol.js";
+import { isDevhubPage, regionOf, type KeySurface } from "./keySurface.js";
 
 /**
  * What an editing command is called.
@@ -95,28 +95,6 @@ export const EDITING_COMMAND_GROUPS: readonly (readonly EditingCommand[])[] = [
 ];
 
 /**
- * Is this surface DevHub's own chrome?
- *
- * The App Shell page, the modal overlay and the Settings window are one bundle
- * served under three query strings from the scheme DevHub owns, and they are
- * the only web contents in the process that are DevHub's own HTML. Everything
- * else — a workbench, a Web Inspector — is a whole application with its own
- * keys, and is left alone.
- */
-function isShellChrome(surfaceUrl: string): boolean {
-	return surfaceUrl.startsWith(SHELL_ORIGIN);
-}
-
-/**
- * The Editor page (`editor.html#<workspace id>`, `docs/editor.md` "Keys:
- * what reaches Monaco"): DevHub's own Vim, which takes Cmd+Z, Cmd+C, Cmd+X
- * and Cmd+A as keys (`<D-z>` and friends).
- */
-function isEditorPage(surfaceUrl: string): boolean {
-	return surfaceUrl.startsWith(`${SHELL_ORIGIN}/editor.html`);
-}
-
-/**
  * What this keystroke means on this surface, or nothing.
  *
  * Nothing is the answer for every key on a surface that is not DevHub's own
@@ -125,10 +103,13 @@ function isEditorPage(surfaceUrl: string): boolean {
  * an unclaimed chord must reach the surface rather than be swallowed.
  */
 export function editingCommandFor(
-	surfaceUrl: string,
+	surface: KeySurface,
 	stroke: KeyStroke,
 ): EditingCommand | undefined {
-	if (!isShellChrome(surfaceUrl)) return undefined;
+	// DevHub's own HTML only: the window's document and DevHub's other
+	// windows. Everything else — a browser tab's page, a Web Inspector — is a
+	// whole application with its own keys, and is left alone.
+	if (!isDevhubPage(surface)) return undefined;
 	if (!stroke.command || stroke.option || stroke.control) return undefined;
 	// Case-folded, and with Shift compared separately: Cmd+Z and Cmd+Shift+Z are
 	// two commands, so this is the one place that wants the raw flag rather than
@@ -139,10 +120,10 @@ export function editingCommandFor(
 			one.key.toLowerCase() === stroke.key?.toLowerCase() &&
 			(one.shift ?? false) === stroke.shift,
 	);
-	// The Editor page is a whole editor with its own keys: Cmd+C, Cmd+X,
-	// Cmd+A and Cmd+Z are its Vim's. Paste stays a command: the page takes
-	// the DOM `paste` event.
-	if (command && isEditorPage(surfaceUrl) && command.role !== "paste") {
+	// The Editor is a whole editor with its own keys (`docs/editor.md`
+	// "Keys: what reaches Monaco"): Cmd+C, Cmd+X, Cmd+A and Cmd+Z are its
+	// Vim's. Paste stays a command: the Editor takes the DOM `paste` event.
+	if (command && regionOf(surface) === "editor" && command.role !== "paste") {
 		return undefined;
 	}
 	return command;

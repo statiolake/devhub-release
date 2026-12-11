@@ -2,10 +2,6 @@
  * The lightboxes open on this page, so that Back and Forward close the top
  * one rather than walk the history under it (「戻るとポップアップも消えて
  * 分かりづらい」).
- *
- * A lightbox is a popup like any other, and is lifted over the views it
- * covers by the same rule (`usePopup` in `../popups.ts`); this is only the
- * part that is a lightbox's own.
  */
 
 type Listener = (open: boolean) => void;

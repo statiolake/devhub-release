@@ -25,6 +25,7 @@
  *   come back to it, said.
  */
 
+import { containerWords } from "../../model/browserContainer.js";
 import { randomUUID } from "node:crypto";
 import {
 	mkdirSync,
@@ -44,7 +45,7 @@ import {
 	type BrowserComment,
 	type PickedElement,
 } from "./comments.js";
-import type { DrawnPin } from "./commentPins.js";
+import type { DrawnPin } from "../../ipc/contract.js";
 import {
 	DEVHUB_WORLD,
 	IDENTIFY_SOURCE,
@@ -241,7 +242,7 @@ export class BrowserComments {
 			if (refused !== undefined) throw new Error(refused);
 		} else if (tab.container !== FULL_SESSION) {
 			throw new Error(
-				`The page in front is in a secret container: nothing of it is handed to ${forExtension.title}. Open it outside the container to pick an element there.`,
+				`The page in front is in ${containerWords(tab)}: nothing of it is handed to ${forExtension.title}. Open it outside the container to pick an element there.`,
 			);
 		}
 		this.stopPicking(workspaceId);
@@ -278,7 +279,7 @@ export class BrowserComments {
 			);
 		}
 		this.ports.showChrome(workspaceId);
-		this.ports.publish(workspaceId);
+		this.published(workspaceId);
 	}
 
 	/**
@@ -297,7 +298,7 @@ export class BrowserComments {
 		if (picking === undefined) return undefined;
 		this.picking.delete(workspaceId);
 		picking.stop();
-		this.ports.publish(workspaceId);
+		this.published(workspaceId);
 		return picking;
 	}
 
@@ -356,7 +357,7 @@ export class BrowserComments {
 			});
 			await this.rearm(workspaceId, tab, this.list(workspaceId).length);
 		} finally {
-			this.ports.publish(workspaceId);
+			this.published(workspaceId);
 		}
 	}
 
@@ -510,7 +511,7 @@ export class BrowserComments {
 			),
 		);
 		this.saved();
-		this.ports.publish(workspaceId);
+		this.published(workspaceId);
 	}
 
 	/** One comment taken off the list, its picture with it. */
@@ -525,7 +526,7 @@ export class BrowserComments {
 		removePicture(gone);
 		this.notes.delete(workspaceId);
 		this.saved();
-		this.ports.publish(workspaceId);
+		this.published(workspaceId);
 	}
 
 	/**
@@ -587,7 +588,7 @@ export class BrowserComments {
 					text: `${countWords(list.length)} could not be delivered to ${target.name} (it ended, or the message was cancelled): they are back in the list.`,
 				});
 			}
-			this.ports.publish(workspaceId);
+			this.published(workspaceId);
 		});
 		this.stopPicking(workspaceId);
 		this.sweep();
@@ -598,8 +599,7 @@ export class BrowserComments {
 			text: `${countWords(list.length)} sent to ${target.name}: it reads them at its next prompt.`,
 		});
 		this.saved();
-		this.ports.existing(workspaceId)?.pins.place(undefined, undefined);
-		this.ports.publish(workspaceId);
+		this.published(workspaceId);
 		return target.name;
 	}
 
@@ -641,6 +641,16 @@ export class BrowserComments {
 		this.ports.save(this.lists);
 	}
 
+	/**
+	 * Something of a Workspace's comments changed: what is drawn over its
+	 * page is worked out again from the list as it is now (`commentPins.ts`),
+	 * and the drawer is told.
+	 */
+	private published(workspaceId: string): void {
+		this.ports.existing(workspaceId)?.pins.list(this.list(workspaceId));
+		this.ports.publish(workspaceId);
+	}
+
 	// ------------------------------------------------------------- the pins
 
 	private ensureTimer(): void {
@@ -675,17 +685,17 @@ export class BrowserComments {
 		workspaceId: string,
 		browser: WorkspaceBrowserImpl,
 	): Promise<void> {
+		const list = this.list(workspaceId);
+		// The pins are of the list as it is (a browser made after the list
+		// was read from disk is told here).
+		browser.pins.list(list);
 		const tab = browser.pageShown();
 		if (tab === undefined || tab.contents.isDestroyed()) return;
 		const url = tab.contents.getURL();
-		const list = this.list(workspaceId);
 		const here = list
-			.map((one, index) => ({ one, n: index + 1 }))
+			.map((one) => ({ one }))
 			.filter(({ one }) => onPage(one, url));
-		if (here.length === 0) {
-			browser.pins.draw(tab, []);
-			return;
-		}
+		if (here.length === 0) return;
 		// Not while the document is still coming: every element would read as gone.
 		if (tab.contents.isLoading()) return;
 		let found: readonly Located[];
@@ -706,21 +716,21 @@ export class BrowserComments {
 		}
 		if (tab !== browser.pageShown() || tab.contents.getURL() !== url) return;
 		const zoom = tab.zoom ?? 1;
-		const pins: DrawnPin[] = [];
+		const rects = new Map<string, DrawnPin["rect"]>();
 		const gone = new Set(
 			[...(this.detached.get(workspaceId) ?? [])].filter(
 				(id) => !here.some(({ one }) => one.id === id),
 			),
 		);
-		here.forEach(({ one, n }, index) => {
+		here.forEach(({ one }, index) => {
 			const box = found[index];
 			if (box === null || box === undefined) {
 				gone.add(one.id);
 				return;
 			}
-			pins.push({
-				n,
-				rect: toPane(
+			rects.set(
+				one.id,
+				toPane(
 					[
 						box.x,
 						box.y,
@@ -733,13 +743,13 @@ export class BrowserComments {
 					],
 					zoom,
 				),
-			});
+			);
 		});
-		browser.pins.draw(tab, pins);
+		browser.pins.measure(tab, url, rects);
 		const before = this.detached.get(workspaceId) ?? new Set<string>();
 		if (before.size !== gone.size || [...gone].some((id) => !before.has(id))) {
 			this.detached.set(workspaceId, gone);
-			this.ports.publish(workspaceId);
+			this.published(workspaceId);
 		}
 	}
 

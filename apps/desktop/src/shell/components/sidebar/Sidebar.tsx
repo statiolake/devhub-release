@@ -10,6 +10,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactElement,
 } from "react";
+import { previewLayout } from "../../window/arrangement";
 import {
   type AgentProfile,
   type AgentProfilesAvailabilityWire,
@@ -38,7 +39,8 @@ import {
   type SidebarValue,
 } from "../../sidebar/SidebarContext";
 import { UsageLimits } from "./UsageLimits";
-import { devhub } from "../../sidebar/client";
+import { shellBridge } from "../../window/bridge";
+import { useDragShield } from "../../window/dragShield";
 import { isImeComposing } from "../../accessibility/ime";
 import { Glyph, type GlyphName } from "./icons";
 import { RowTooltip } from "./RowTooltip";
@@ -140,8 +142,8 @@ function setTreeTabStop(
  * other handler has to clear — there is no second path to the same selection,
  * and nothing to time out.
  *
- * Where the keyboard actually lands is not decided here and cannot be: the
- * surface is usually a native `WebContentsView` this document cannot focus.
+ * Where the keyboard actually lands is not decided here: it is main's
+ * (`ShellWindow`, placed in the document by `window/keyboard.ts`).
  * `focusSurface` is a request to main, which clears the one fact that says
  * "the person asked for the Sidebar" and then asks `keyboardChild` again — the
  * same door Escape uses, so the two can never come to disagree. It is sent
@@ -168,7 +170,7 @@ function useSelectRow(): (
           ? { ...intent, reason: "explicit" }
           : intent;
       void dispatch(chosen).then(() => {
-        if (byPointer) void devhub().focusSurface();
+        if (byPointer) void shellBridge().focusSurface();
       });
     },
     [dispatch],
@@ -1147,23 +1149,22 @@ function SidebarResizeHandle({
     onPreview(next);
   };
 
+  const stopResize = useCallback(() => {
+    if (pointerOrigin.current) onCommit(previewWidth.current);
+    pointerOrigin.current = undefined;
+    setDragging(false);
+  }, [onCommit]);
   const endResize = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
-    if (pointerOrigin.current) onCommit(previewWidth.current);
-    pointerOrigin.current = undefined;
-    setDragging(false);
+    stopResize();
   };
 
   const moveByKeyboard = (delta: number) =>
     onCommit(clampSidebarWidth(width + delta));
 
-  useEffect(() => {
-    if (!dragging) return undefined;
-    document.body.classList.add("is-resizing-sidebar");
-    return () => document.body.classList.remove("is-resizing-sidebar");
-  }, [dragging]);
+  useDragShield(dragging ? "sidebar" : undefined, stopResize);
 
   return (
     <div
@@ -1179,6 +1180,7 @@ function SidebarResizeHandle({
       onPointerMove={continueResize}
       onPointerUp={endResize}
       onPointerCancel={endResize}
+      onLostPointerCapture={stopResize}
       onKeyDown={(event) => {
         if (event.key === "ArrowLeft") {
           event.preventDefault();
@@ -1261,7 +1263,7 @@ function OrchestratorRow({
     .flatMap((workspace) => workspace.agents)
     .find((one) => one.id === snapshot.orchestratorAgentId);
   // What waits for the person's answer, each on its task: what stands on
-  // it for the master (`whatStands`): its open bug reports, else its
+  // it for the master (`whatStands`): its one bug report, else its
   // escalations shown — never both.
   const waiting = board.answer.reduce((sum, task) => {
     const stands = whatStands(
@@ -1335,7 +1337,7 @@ function OrchestratorRow({
                     },
                     orchestratorAgentId: agent?.id,
                     restart: (clean) => {
-                      void devhub()
+                      void shellBridge()
                         .restartOrchestrator(clean)
                         .catch((error: unknown) => reportFailure?.(error));
                     },
@@ -1621,13 +1623,13 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
   );
 
   const openPicker = useCallback(() => {
-    void devhub().openModal({ kind: "workspace-picker" });
+    void shellBridge().openModal({ kind: "workspace-picker" });
   }, []);
   // Assigning an Issue is a way of starting work, so it stands beside the way
   // of opening one — same heading, same kind of request to main, and the
   // wizard it opens is drawn on the same layer as every other modal.
   const openIssueAssignment = useCallback(() => {
-    void devhub().openModal({ kind: "issue-assignment" });
+    void shellBridge().openModal({ kind: "issue-assignment" });
   }, []);
   const pickerTriggerRef = useRef<HTMLButtonElement>(null);
   const workspaceTreeRef = useRef<HTMLUListElement>(null);
@@ -1663,7 +1665,7 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
    * writing a second one here is how the two would come to disagree.
    */
   const leaveSidebar = useCallback(() => {
-    void devhub().focusSurface();
+    void shellBridge().focusSurface();
   }, []);
 
   useLayoutEffect(() => {
@@ -1723,7 +1725,7 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
    */
   useEffect(
     () =>
-      devhub().onMenuCommand((command) => {
+      shellBridge().onMenuCommand((command) => {
         // File ▸ Add Workspace… is the same command as the sidebar's +, so it
         // opens the same picker rather than a second way of adding a workspace.
         if (command === "open_workspace_picker") openPicker();
@@ -1742,17 +1744,17 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
   const collapsed = snapshot.sidebar.collapsed;
 
   const openAgentPicker = useCallback((workspaceId: string) => {
-    void devhub().openModal({ kind: "agent-picker", workspaceId });
+    void shellBridge().openModal({ kind: "agent-picker", workspaceId });
   }, []);
 
   const openRename = useCallback((agent: AgentSnapshot) => {
-    void devhub().openModal({ kind: "agent-rename", agentId: agent.id });
+    void shellBridge().openModal({ kind: "agent-rename", agentId: agent.id });
   }, []);
 
   const { continueAgent, attachContainer, reportFailure } = useSidebar();
   const copyRowLink = useCallback(
     (link: string, markdown: boolean) => {
-      void devhub().copyDevhubLink(link, markdown).catch(reportFailure);
+      void shellBridge().copyDevhubLink(link, markdown).catch(reportFailure);
     },
     [reportFailure],
   );
@@ -1821,7 +1823,7 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
         setInProgressWidth(null);
         // The model has the number now, so the preview is over: main goes back
         // to reading the sidebar's width off the projection.
-        void devhub().previewLayout({ sidebarWidth: null });
+        previewLayout({ sidebarWidth: null });
       });
     },
     [dispatch],
@@ -1833,7 +1835,7 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
   // lasts, and never a rectangle, which it does not. See `windowLayout.ts`.
   const previewResize = useCallback((width: number) => {
     setInProgressWidth(width);
-    void devhub().previewLayout({ sidebarWidth: width });
+    previewLayout({ sidebarWidth: width });
   }, []);
 
   /**

@@ -92,6 +92,7 @@ import {
 	type TasksFile,
 } from "../../model/tasks.js";
 import { convertOldFiles, readTasksFile } from "../../model/taskMigration.js";
+import { applyPrecedence } from "../../model/forMaster.js";
 import {
 	bugOpen,
 	bugTaskTitle,
@@ -364,6 +365,19 @@ export function withoutDone(file: TasksFile): TasksFile {
 	);
 }
 
+/**
+ * When a write held what it outranked (`applyPrecedence`): the latest
+ * moment the file records, an escalation's raise or show and a bug
+ * report's included — the write's own, for a hold names no time of its own.
+ */
+function precedenceMoment(file: TasksFile): number {
+	return Math.max(
+		latestMoment(file),
+		...file.escalations.map((one) => one.createdAt),
+		...(file.bugReports ?? []).map((one) => one.at),
+	);
+}
+
 /** The loop's fields of a task (`TaskStore.setLoopFields`). */
 export type LoopField =
 	| "instruction"
@@ -568,7 +582,7 @@ export class TaskStore {
 
 	/**
 	 * `file` with each open bug report on tasks `ids` (about to close) moved
-	 * to a task of its own, as 「別タスクに移す」 does: a report is never
+	 * to a task of its own, as `bug separate` does: a report is never
 	 * withdrawn by its task closing (docs/orchestrator.md, "Bug reports"),
 	 * it stays until the master handles it.
 	 */
@@ -892,8 +906,8 @@ export class TaskStore {
 	}
 
 	/**
-	 * Blocking bug report `id` moved to a task of its own (「別タスクに移す」,
-	 * `bug separate`): its task's error state ends, the report stands there.
+	 * Blocking bug report `id` moved to a task of its own (`bug separate`):
+	 * its task's error state ends, the report stands there.
 	 */
 	separateBug(
 		id: number,
@@ -1020,6 +1034,12 @@ export class TaskStore {
 		// Every escalation is on a task: one on none is DevHub's bug, thrown.
 		for (const one of file.escalations)
 			requireEscalationTask(one.taskId, `!${String(one.id)}`);
+		// One thing stands on a task, the strongest (`model/forMaster.ts`):
+		// what a write left outranked goes back to the task's draft, here,
+		// so no reader ever sees two.
+		const ordered = applyPrecedence(file, precedenceMoment(file));
+		this.#precedenceSaid.push(...ordered.said);
+		file = ordered.file;
 		const next: TasksFile = {
 			...withoutEmptyGates(file, latestMoment(file), this.#file),
 			version: TASKS_FILE_VERSION,
@@ -1575,7 +1595,8 @@ export class TaskStore {
 
 	/**
 	 * DevHub's raise, shown at once (`raiseByDevhub`): on `raise.taskId`,
-	 * beside whatever stands there (a member's live request); about no
+	 * held at once if a stronger one stands there, and what it outranks
+	 * there put back to the draft (`applyPrecedence`, `#settled`); about no
 	 * task, on a tracking task made for it in the same write. Nothing while
 	 * one stands for its condition.
 	 */
@@ -1595,7 +1616,13 @@ export class TaskStore {
 				: this.#tracking(this.#file, raise.title, now);
 		const { file, raised } = raiseByDevhub(on.file, raise, on.id, now);
 		this.#commit(file);
-		return raised;
+		// As the precedence left it: held at once where a stronger one stands.
+		return raised.kind === "raised"
+			? {
+					kind: "raised",
+					escalation: this.requireEscalation(raised.escalation.id),
+				}
+			: raised;
 	}
 
 	/**
@@ -1647,7 +1674,7 @@ export class TaskStore {
 
 	/**
 	 * The leader's screening turn releases a member's escalation to the
-	 * person (`releaseScreened`); `branches`: a `proceed`'s pull request
+	 * person (`releaseScreened`); `branches`: an `approval`'s pull request
 	 * head DevHub read now.
 	 */
 	release(
@@ -1679,6 +1706,19 @@ export class TaskStore {
 			...(by === undefined ? {} : { by }),
 		});
 	}
+
+	/**
+	 * The lines the precedence said since the last call (`applyPrecedence`,
+	 * applied on every write): one per escalation put back to its task's
+	 * draft. For the log.
+	 */
+	takePrecedenceSaid(): readonly string[] {
+		const said = this.#precedenceSaid;
+		this.#precedenceSaid = [];
+		return said;
+	}
+
+	#precedenceSaid: string[] = [];
 
 	/** Escalation `id` withdrawn into the past (`withdrawInFile`). */
 	withdraw(

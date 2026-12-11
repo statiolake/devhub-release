@@ -1,0 +1,68 @@
+/*
+ * An Editor's or a right area's end of the extension hosts' mesh, as main
+ * posts it (`RegionInstance.postPort`: the instance and the end as one
+ * message, the port transferred with it), reaches the document's own world
+ * marked with that instance — which is how each region takes its own port
+ * and leaves every other region's (`SidePages.tsx`, `editor/page/hosts.ts`).
+ */
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { CHANNELS } from "../ipc/contract.js";
+import { EXTENSION_HOST_PORT_MESSAGE } from "../ipc/extensionHost.js";
+import { RegionInstance } from "../main/shell/regionInstances.js";
+
+const listeners = vi.hoisted(
+	() => new Map<string, (event: unknown, ...args: unknown[]) => void>(),
+);
+
+vi.mock("electron", () => ({
+	contextBridge: { exposeInMainWorld: () => undefined },
+	ipcRenderer: {
+		on: (
+			channel: string,
+			listener: (event: unknown, ...args: unknown[]) => void,
+		) => {
+			listeners.set(channel, listener);
+		},
+		removeListener: () => undefined,
+		send: () => undefined,
+		invoke: () => new Promise(() => undefined),
+		sendSync: () => undefined,
+	},
+	webFrame: { getZoomFactor: () => 1, setZoomFactor: () => undefined },
+	webUtils: { getPathForFile: () => "" },
+}));
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+});
+
+describe("an instance's port to the extension hosts", () => {
+	it("reaches the document marked with the instance main posted it for", async () => {
+		const posted: unknown[][] = [];
+		vi.stubGlobal("window", {
+			postMessage: (...args: unknown[]) => posted.push(args),
+		});
+		await import("./shell.js");
+		// What main posts, exactly as `RegionInstance.postPort` posts it.
+		const sent: { channel: string; message: unknown; ports: unknown[] }[] = [];
+		const contents = {
+			isDestroyed: () => false,
+			postMessage: (channel: string, message: unknown, ports: unknown[]) =>
+				sent.push({ channel, message, ports }),
+		} as unknown as Electron.WebContents;
+		const end = { generation: 2, peer: { kind: "ui" } };
+		const port = { close: () => undefined };
+		new RegionInstance(7, "side", "w1", () => contents).postPort(
+			end,
+			port as unknown as Electron.MessagePortMain,
+		);
+		expect(sent).toHaveLength(1);
+		const listener = listeners.get(CHANNELS.extensionHostPort);
+		if (listener === undefined) throw new Error("the preload never listened");
+		listener({ ports: sent[0]!.ports }, sent[0]!.message);
+		expect(posted).toEqual([
+			[{ type: EXTENSION_HOST_PORT_MESSAGE, instance: 7, end }, "*", [port]],
+		]);
+	});
+});

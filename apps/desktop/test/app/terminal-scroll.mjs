@@ -142,7 +142,7 @@ const check = async (name, fn) => {
 };
 
 try {
-  /** The Workspace terminal's page, once its first picture is drawn. */
+  /** The window's document, once the Workspace terminal's first picture is drawn. */
   const findPage = async () => {
     app.cli([paths.workspaceA], paths.workspaceA);
     for (let i = 0; i < 120; i += 1) {
@@ -171,7 +171,8 @@ try {
     const targets = await (
       await fetch(`http://127.0.0.1:${String(port)}/json/list`)
     ).json();
-    const pane = targets.find((t) => t.url.includes("pane.html"));
+    // The window's one document, which draws the terminals.
+    const pane = targets.find((t) => t.url.includes("index.html"));
     const seen =
       pane === undefined
         ? ""

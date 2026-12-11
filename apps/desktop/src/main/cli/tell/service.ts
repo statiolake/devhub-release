@@ -87,7 +87,7 @@ import {
 	permissionRule,
 	type EscalationKind,
 	type EventSuppression,
-	type MemberKind,
+	type AskedKind,
 	type NewEscalation,
 } from "../../../model/escalations.js";
 import type { DecoyCounts } from "../../../model/decoys.js";
@@ -101,7 +101,7 @@ import { waitVerdictWords } from "../../../model/tasks.js";
 import type { StandingKind } from "../../../model/standing.js";
 import {
 	BUG_BUTTONS,
-	bugButtons,
+	BUG_ACTIONS,
 	bugRef,
 	type BugReport,
 } from "../../../model/bugReports.js";
@@ -134,7 +134,10 @@ import type {
 	TokenReportWire,
 } from "../../../ipc/tokenUsage.js";
 import { ORCHESTRATOR_CANNOT_CLOSE } from "./windowActs.js";
-import { CLOSED_KEPT } from "../../../model/escalationRules.js";
+import {
+	CLOSED_KEPT,
+	type WordsChanges,
+} from "../../../model/escalationRules.js";
 import {
 	ISSUE_LINK_KEY,
 	itemLinkKey,
@@ -242,6 +245,11 @@ export interface TellProfile {
 	readonly description?: string;
 	/** `hidden`: not in the person's pickers (still startable here). */
 	readonly hidden?: true;
+	/**
+	 * `bare`: no tools, so no `devhub` CLI (`docs/agent-gui.md`, "Bare
+	 * profiles"): never an agent that works on a task or for the orchestrator.
+	 */
+	readonly bare?: true;
 	/** The purposes (`[orchestrator.purposes]`) that list it. */
 	readonly purposes?: readonly string[];
 }
@@ -938,9 +946,9 @@ export interface TellNewEscalation {
 	readonly raisedBy?: string;
 	readonly title: string;
 	readonly markdown: string;
-	/** What it is: the member's choice (`--kind`). */
-	readonly kind: MemberKind;
-	/** `--step S`: a proceed's workflow step. */
+	/** What it is, named by what it carries (`askedKind`). */
+	readonly kind: AskedKind;
+	/** `--step S`: an approval's workflow step. */
 	readonly step?: string;
 	/** `--event E [--pr URL]`: a suppress_event's event and its subject. */
 	readonly suppress?: EventSuppression;
@@ -1179,7 +1187,8 @@ export interface TellOrchestratorPorts {
 	>;
 	enterWorkflow?(id: number, state?: string, project?: string): Promise<string>;
 	/**
-	 * `task drop`: gives up a task whose every root card is someone else's;
+	 * `task drop`: gives up a task with no card of the person's (none, or
+	 * every root card someone else's);
 	 * `mainLeader`: asked by the main leader, whatever its cards. Nothing
 	 * may be running; its agents are stopped and its worktrees removed.
 	 */
@@ -1206,14 +1215,16 @@ export interface TellOrchestratorPorts {
 		id: number,
 		moved: { readonly by: string; readonly reason?: string },
 	): BugReport;
+	/** `bug edit N`: an open report's words revised, by anyone (`OrchestratorService.reviseBugReport`). */
+	reviseBugReport(
+		id: number,
+		change: { readonly title?: string; readonly markdown?: string },
+		by: string,
+	): BugReport;
 	/** `escalation reraise N`: a withdrawn one raised again (`OrchestratorService.reraiseEscalation`). */
 	reraiseEscalation(
 		id: number,
-		changes: {
-			readonly markdown?: string;
-			readonly title?: string;
-			readonly kind?: MemberKind;
-		},
+		changes: WordsChanges,
 		raisedBy: string | undefined,
 	): EscalationWire;
 	/**
@@ -1222,11 +1233,7 @@ export interface TellOrchestratorPorts {
 	 */
 	editEscalation(
 		id: number,
-		change: {
-			readonly agentId?: string;
-			readonly title?: string;
-			readonly markdown?: string;
-		},
+		change: WordsChanges & { readonly agentId?: string },
 		by: string | undefined,
 	): EscalationWire;
 	withdraw(id: number, note: string | undefined): EscalationWire;
@@ -2284,6 +2291,8 @@ export class TellService {
 				return this.bugNew(command);
 			case "bug-separate":
 				return this.bugSeparate(command);
+			case "bug-edit":
+				return this.bugEdit(command);
 			case "escalation-show":
 				return this.showEscalation(command.id, command.body === true);
 			case "escalation-reraise":
@@ -2299,6 +2308,8 @@ export class TellService {
 				const one = this.escalation(command.id);
 				if (command.body !== undefined && command.body.trim() === "")
 					throw new Error("the body is empty.");
+				if (command.addition !== undefined && command.addition.trim() === "")
+					throw new Error("the addition is empty.");
 				const edited = this.ports.orchestrator.editEscalation(
 					command.id,
 					{
@@ -2309,12 +2320,17 @@ export class TellService {
 								}),
 						...(command.title === undefined ? {} : { title: command.title }),
 						...(command.body === undefined ? {} : { markdown: command.body }),
+						...(command.addition === undefined
+							? {}
+							: { addition: command.addition }),
 					},
 					this.caller?.agentId,
 				);
 				return {
 					message: [
-						...(command.title === undefined && command.body === undefined
+						...(command.title === undefined &&
+						command.body === undefined &&
+						command.addition === undefined
 							? []
 							: [
 									`draft !${String(edited.id)} 「${edited.title}」 amended: shown once your turn ends.`,
@@ -3291,8 +3307,9 @@ export class TellService {
 	}
 
 	/**
-	 * `escalation new` (`docs/orchestrator.md`, "Raising one: a draft"): a member's
-	 * escalation of the kind it chose, refused only for what cannot be an
+	 * `escalation new` (`docs/orchestrator.md`, "Raising one: a draft"): an
+	 * agent's question for the master — an approval when it names a step, a
+	 * mute when it names an event — refused only for what cannot be an
 	 * escalation at all — an empty body, no task, an attachment that cannot
 	 * be read, a step that is not its workflow's. It goes to the leader's
 	 * screening turn; the leader's goes to the board as it is. A DevHub bug
@@ -3335,6 +3352,7 @@ export class TellService {
 			taskId: task.id,
 			kind: command.kind,
 			...(command.step === undefined ? {} : { step: command.step }),
+			...(command.options === undefined ? {} : { options: command.options }),
 			...(command.suppress === undefined
 				? {}
 				: {
@@ -3372,7 +3390,10 @@ export class TellService {
 	 * wrong, raised at once and cheaply — no draft, no screening; the
 	 * caller goes on. Separate by default (a task of its own, naming the
 	 * caller's task); `--blocking`, on the caller's task, its error state.
-	 * The task comes from the caller's context, `--task` for the leader.
+	 * The task comes from the caller's context, `--task` for the leader;
+	 * only a blocking report needs one (it holds that task): a separate
+	 * report with none names no task it came from, as DevHub's own
+	 * task-less reports do (statiolake/project-items#194).
 	 */
 	private bugNew(
 		command: Extract<TellCommand, { verb: "bug-new" }>,
@@ -3389,17 +3410,18 @@ export class TellService {
 								one.agents.some((agent) => agent.agentId === callerId),
 						);
 		const taskId = command.task ?? own?.id;
-		if (taskId === undefined)
+		if (taskId === undefined && command.blocking)
 			throw new Error(
-				"--task is required: a bug report names the task it came from (a member's is its own task).",
+				"--blocking holds the task the bug stops: name it with --task <t> (a member's is its own task). Nothing was raised. A bug that stops no task is raised without --blocking (a separate report).",
 			);
-		const task = this.task(taskId);
-		if (task.state === "done")
+		const task = taskId === undefined ? undefined : this.task(taskId);
+		if (task?.state === "done")
 			throw new Error(
-				`%${String(task.id)} is done: a bug report is about open work.`,
+				`%${String(task.id)} is done: a bug report is about open work. Nothing was raised.`,
 			);
 		const made = this.ports.orchestrator.raiseBugReport({
-			taskId: task.id,
+			// A separate report from no task names none (0, as DevHub's own).
+			taskId: task?.id ?? 0,
 			blocking: command.blocking,
 			title: command.title,
 			markdown: command.body ?? command.title,
@@ -3407,8 +3429,8 @@ export class TellService {
 		});
 		return {
 			message: command.blocking
-				? `Raised bug ${String(made.id)} 「${made.title}」 on %${String(task.id)}, blocking: the task waits for the master (its error state). End your turn.`
-				: `Raised bug ${String(made.id)} 「${made.title}」 on %${String(made.taskId)} (a task of its own, about %${String(task.id)}). Go on with your work.`,
+				? `Raised bug ${String(made.id)} 「${made.title}」 on %${String(made.taskId)}, blocking: the task waits for the master (its error state). End your turn.`
+				: `Raised bug ${String(made.id)} 「${made.title}」 on %${String(made.taskId)} (a task of its own${made.about === undefined ? "" : `, about %${String(made.about)}`}). Go on with your work.`,
 			data: made,
 		};
 	}
@@ -3429,6 +3451,30 @@ export class TellService {
 		return {
 			message: `bug ${String(moved.id)} is on %${String(moved.taskId)} now, a task of its own: %${String(moved.about ?? 0)} goes on.`,
 			data: moved,
+		};
+	}
+
+	/**
+	 * `bug edit N` (`docs/orchestrator.md`, "Bug reports"): an open report's
+	 * words revised into a better one — by anyone (the owner, #195): its
+	 * raiser, another agent, the leader, the person. It stays standing, the
+	 * same number in the same place; the words it had are kept on it.
+	 */
+	private bugEdit(
+		command: Extract<TellCommand, { verb: "bug-edit" }>,
+	): TellAnswer {
+		const by = this.caller?.agentId ?? "person";
+		const revised = this.ports.orchestrator.reviseBugReport(
+			command.id,
+			{
+				...(command.title === undefined ? {} : { title: command.title }),
+				...(command.body === undefined ? {} : { markdown: command.body }),
+			},
+			by,
+		);
+		return {
+			message: `bug ${String(revised.id)} 「${revised.title}」 revised: it stands as it was, the master sees the new words (the words it had are kept, revision ${String(revised.revisions?.length ?? 0)}).`,
+			data: revised,
 		};
 	}
 
@@ -3521,10 +3567,14 @@ export class TellService {
 		command: Extract<TellCommand, { verb: "escalation-reraise" }>,
 	): Promise<TellAnswer> {
 		const context = this.sessionContext();
-		if (command.body !== undefined) {
-			if (command.body.trim() === "") throw new Error("the body is empty.");
-			await this.checkedLinks([], command.body);
-		}
+		for (const [what, text] of [
+			["body", command.body],
+			["addition", command.addition],
+		] as const)
+			if (text !== undefined) {
+				if (text.trim() === "") throw new Error(`the ${what} is empty.`);
+				await this.checkedLinks([], text);
+			}
 		const old = this.ports.orchestrator
 			.escalations()
 			.find((one) => one.id === command.id);
@@ -3542,7 +3592,9 @@ export class TellService {
 			{
 				...(command.body === undefined ? {} : { markdown: command.body }),
 				...(command.title === undefined ? {} : { title: command.title }),
-				...(command.kind === undefined ? {} : { kind: command.kind }),
+				...(command.addition === undefined
+					? {}
+					: { addition: command.addition }),
 			},
 			this.caller?.agentId,
 		);
@@ -4468,6 +4520,7 @@ export class TellService {
 										...(row.purposes === undefined
 											? []
 											: [`purpose ${row.purposes.join("/")}`]),
+										...(row.bare === true ? ["bare"] : []),
 										...(row.hidden === true ? ["hidden"] : []),
 										row.unavailable === null
 											? "available"
@@ -4898,6 +4951,7 @@ export class TellService {
 			missing,
 		);
 		this.requiredMode(profile, command.presentation, missing);
+		this.bareRefused(profile, command.task, missing);
 		this.requiredManaged(
 			command.managed,
 			command.presentation,
@@ -5068,6 +5122,7 @@ export class TellService {
 				missing,
 			);
 			this.requiredMode(profile, command.presentation, missing);
+			this.bareRefused(profile, command.task, missing);
 			this.requiredManaged(
 				command.managed,
 				command.presentation,
@@ -5353,7 +5408,7 @@ export class TellService {
 			const profile = this.ports.orchestratorPurposeProfile?.(purpose);
 			if (profile === undefined)
 				missing.push(
-					`--purpose ${purpose} has no profile: set [orchestrator.purposes] ${purpose} (or the purpose it falls back to) in the settings, or name --profile`,
+					`--purpose ${purpose} has no profile: set [orchestrator.purposes] ${purpose} (or the purpose it falls back to) in the settings to a profile that is not bare (a bare one serves DevHub's quick questions only), or name --profile`,
 				);
 			return profile;
 		}
@@ -5441,6 +5496,28 @@ export class TellService {
 			missing.push(
 				`${profile.id} runs a ${profile.kind} CLI, which has no ${mode.toUpperCase()}: ${flags}`,
 			);
+	}
+
+	/**
+	 * A bare profile (`TellProfile.bare`) has no tools and so no `devhub` CLI:
+	 * an agent started for a task or from the orchestrator's side could never
+	 * report, so it is refused on one. The person's own GUI Agent may start
+	 * on one. A purpose never gives one (`workingPurposes`); this is
+	 * `--profile` naming one.
+	 */
+	private bareRefused(
+		profile: TellProfile | undefined,
+		task: number | undefined,
+		missing: string[],
+	): void {
+		if (
+			profile?.bare !== true ||
+			(task === undefined && !this.startsFromOrchestratorSide())
+		)
+			return;
+		missing.push(
+			`${profile.id} is a bare profile (no tools, so no devhub CLI): an agent that works on a task or for the orchestrator cannot run on it, as it could never report. Name a profile that is not bare (devhub --tell profiles); for text-only members, give quick_text a second profile that is not bare`,
+		);
 	}
 
 	// --- one agent ----------------------------------------------------------
@@ -8628,7 +8705,7 @@ function originWords(one: EscalationWire): string {
 }
 
 /**
- * What stands on a task for the master (`whatStands`: its open bug reports,
+ * What stands on a task for the master (`whatStands`: its one bug report,
  * else its open escalations), one line each, in one form whatever it is
  * (statiolake/project-items#191): `? !N 「…」 asked 3m ago`,
  * `? bug N 「…」 asked 3m ago`.
@@ -8663,12 +8740,14 @@ function bugReportLines(one: BugReportWire): string[] {
 			: one.about === undefined
 				? "separate"
 				: `separate, from %${String(one.about)}`,
-		one.event === undefined ? undefined : `event ${one.event}`,
 	].filter((part) => part !== undefined);
-	const actions = bugButtons(one).map((button) => BUG_BUTTONS[button]);
+	const actions = BUG_ACTIONS.map((button) => BUG_BUTTONS[button]);
 	return [
 		`${bugRef(one.id)} ${one.title}  [open]`,
 		`origin: ${one.origin} (${how.join(", ")})`,
+		...(one.revised ?? []).map(
+			(each) => `revised: by ${each.by}, ${new Date(each.at).toISOString()}`,
+		),
 		`--- the report, ${new Date(one.at).toISOString()}`,
 		one.markdown,
 		`actions: ${actions.map((action) => JSON.stringify(action)).join(", ")}`,
@@ -9151,7 +9230,7 @@ function personActs(verb: string): boolean {
  * shows no other — `screened`, to a leader turn first.
  */
 function draftWords(id: number, screened: boolean): string {
-	return `It is shown once your turn ends (and the task's member is not running, and the task shows no other escalation); until then amend it with escalation edit ${String(id)} --title <t> --body -. ${screened ? "A leader turn then screens it from what it says: it answers it, sends it back with what is missing, or raises it to the person as you wrote it." : "It then goes on the person's board until they answer."} It is withdrawn after an hour on the board (a devhub_bug stays until answered), or as soon as the task's member runs again: raise it again with escalation reraise ${String(id)} if it still needs the person. Go on with other work meanwhile; the answer comes to the leader, which acts on it.`;
+	return `It is shown once your turn ends (and the task's member is not running, and the task shows no other escalation); until then amend it with escalation edit ${String(id)} --title <t> --body -. ${screened ? "A leader turn then screens it from what it says: it answers it, sends it back with what is missing, or raises it to the person as you wrote it." : "It then goes on the person's board until they answer."} It is withdrawn after an hour on the board, or as soon as the task's member runs again: raise it again with escalation reraise ${String(id)} if it still needs the person. Go on with other work meanwhile; the answer comes to the leader, which acts on it.`;
 }
 
 /** The parts given, one paragraph each; undefined when none is. */

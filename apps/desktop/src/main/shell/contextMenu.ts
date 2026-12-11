@@ -6,20 +6,19 @@
  * then runs the item that was chosen, exactly the way its own buttons run it,
  * so the menu holds no act of its own and cannot drift from the row's.
  *
- * Native rather than a DOM menu, because a page is a `WebContentsView` and a
- * box drawn in it is clipped by it: the Sidebar's row menu used to be one, and
- * on a collapsed rail — 44px wide — it was a sliver nobody could read. A
- * native menu is a window of its own, above every view, at the platform's own
- * size and look, and it already answers the keyboard (arrows, type-to-select,
- * Return, Escape) the way every other Mac menu does — the workbench's included,
- * which are native on a Mac too. One kind of context menu in the window.
+ * Native rather than a DOM menu: it is at the platform's own size and look,
+ * above a browser tab's page as well, and it already answers the keyboard
+ * (arrows, type-to-select, Return, Escape) the way every other Mac menu does —
+ * the workbench's included, which are native on a Mac too. One kind of
+ * context menu in the window. (It was first chosen because a page was then a
+ * view of its own, which clipped a box drawn in it: the Sidebar's row menu, on
+ * a 44px rail, was a sliver nobody could read.)
  */
 
 import { electron } from "../electron.js";
 import type {
 	ContextMenuItemWire,
 	ContextMenuRequestWire,
-	SidebarAreaWire,
 } from "../../ipc/contract.js";
 
 /**
@@ -59,20 +58,14 @@ export function contextMenuTemplate(
 }
 
 /**
- * Where the menu goes, in the window: the page's own point plus where main
- * laid the page. Rounded, because `Menu.popup` takes whole points.
+ * Where the menu goes: the point the page asked at, in the window's
+ * coordinates — the document is the whole window — in whole pixels.
  */
-export function contextMenuPoint(
-	at: ContextMenuRequestWire["at"],
-	origin: SidebarAreaWire,
-	zoom = 1,
-): { readonly x: number; readonly y: number } {
-	// A zoomed page's own coordinates are its CSS pixels, `zoom` window
-	// pixels each (the Agent panes' zoom, `model/terminalZoom.ts`).
-	return {
-		x: Math.round(origin.x + at.x * zoom),
-		y: Math.round(origin.y + at.y * zoom),
-	};
+export function contextMenuPoint(at: ContextMenuRequestWire["at"]): {
+	readonly x: number;
+	readonly y: number;
+} {
+	return { x: Math.round(at.x), y: Math.round(at.y) };
 }
 
 /**
@@ -86,8 +79,6 @@ export function contextMenuPoint(
 export function popupContextMenu(
 	window: Electron.BaseWindow,
 	request: ContextMenuRequestWire,
-	origin: SidebarAreaWire,
-	zoom = 1,
 ): Promise<string | undefined> {
 	return new Promise((resolve) => {
 		let settled = false;
@@ -101,7 +92,7 @@ export function popupContextMenu(
 		);
 		menu.popup({
 			window,
-			...contextMenuPoint(request.at, origin, zoom),
+			...contextMenuPoint(request.at),
 			callback: () => {
 				setTimeout(() => {
 					settle(undefined);

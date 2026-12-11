@@ -69,6 +69,10 @@ function graph(
   });
 }
 
+it("draws a node a quarter wider than the 208 it was", () => {
+  expect(NODE_WIDTH).toBeGreaterThanOrEqual(256);
+});
+
 describe("the plan's diagram", () => {
   it("puts the roots in the first column and each node at its longest path from a root, a join right of the deeper of what it waits on", () => {
     const drawn = graph([

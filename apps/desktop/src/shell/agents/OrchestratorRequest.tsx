@@ -10,8 +10,7 @@
  */
 
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { devhub } from "./client";
-import { PopupOpen } from "../popups";
+import { shellBridge } from "../window/bridge";
 import { displayKeys } from "../../model/keyNotation";
 
 export function RequestButton({
@@ -27,7 +26,7 @@ export function RequestButton({
   const field = useRef<HTMLTextAreaElement>(null);
   // `Cmd+Q +` from anywhere: main has shown the screen; the composer opens.
   useEffect(() => {
-    const subscribe = devhub().onOpenOrchestratorRequest;
+    const subscribe = shellBridge().onOpenOrchestratorRequest;
     if (typeof subscribe !== "function") return undefined;
     return subscribe(() => {
       setOpen(true);
@@ -94,7 +93,6 @@ export function RequestButton({
           role="dialog"
           aria-label="新規リクエスト"
         >
-          <PopupOpen />
           <p className="orchestrator-request-hint">
             リーダーへの依頼。送ると同時にタスクとして登録され、ボードに表示されて追跡できます。
           </p>

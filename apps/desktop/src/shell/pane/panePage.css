@@ -1,8 +1,8 @@
 /*
  * One Agent's terminal pane: a terminal that fills it.
  *
- * The view *is* the terminal's rectangle (`main/shell/windowLayout.ts`), so
- * the page simply fills it. The divider left of it is the window's own page's.
+ * The region *is* the terminal's rectangle (`model/windowLayout.ts`), so
+ * the pane simply fills it. The divider left of it is drawn over every region.
  */
 
 .pane-page {

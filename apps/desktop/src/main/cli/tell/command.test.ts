@@ -330,7 +330,13 @@ describe("devhub --tell's arguments", () => {
 		expect(told("agent", "read", "a1", "--last", "5", "--since", "e9")).toEqual(
 			{ verb: "agent-read", agent: "a1", last: 5, since: "e9" },
 		);
-		expect(told("agent", "send", "a1", "please", "--also", "this")).toEqual({
+		// An option's shape is refused in the words, and taken after --.
+		expect(
+			parseTellArguments(["agent", "send", "a1", "please", "--also", "this"]),
+		).toEqual({ kind: "invalid", message: "--also is not an option here." });
+		expect(
+			told("agent", "send", "a1", "--", "please", "--also", "this"),
+		).toEqual({
 			verb: "agent-send",
 			agent: "a1",
 			text: "please --also this",
@@ -624,8 +630,6 @@ describe("devhub --tell link", () => {
 			parseTellArguments([
 				"escalation",
 				"new",
-				"--kind",
-				"blocked_by_mechanism",
 				"--task",
 				"2",
 				"--title",
@@ -648,8 +652,6 @@ describe("devhub --tell link", () => {
 			told(
 				"escalation",
 				"new",
-				"--kind",
-				"blocked_by_mechanism",
 				"--task",
 				"2",
 				"--title",
@@ -661,7 +663,7 @@ describe("devhub --tell link", () => {
 			),
 		).toEqual({
 			verb: "escalation-new",
-			kind: "blocked_by_mechanism",
+			kind: "question",
 			task: 2,
 			title: "t",
 			body: "b",
@@ -732,8 +734,6 @@ describe("devhub --tell task", () => {
 			told(
 				"escalation",
 				"new",
-				"--kind",
-				"blocked_by_mechanism",
 				"--task",
 				"1",
 				"--agent",
@@ -968,21 +968,10 @@ describe("devhub --tell task", () => {
 
 	it("takes a member's report as a title, a body, attachments and links; refuses every classifying flag by name", () => {
 		expect(
-			told(
-				"escalation",
-				"new",
-				"--kind",
-				"blocked_by_mechanism",
-				"--task",
-				"2",
-				"--title",
-				"t",
-				"--body",
-				"b",
-			),
+			told("escalation", "new", "--task", "2", "--title", "t", "--body", "b"),
 		).toEqual({
 			verb: "escalation-new",
-			kind: "blocked_by_mechanism",
+			kind: "question",
 			task: 2,
 			title: "t",
 			body: "b",
@@ -993,7 +982,7 @@ describe("devhub --tell task", () => {
 			["--secret"],
 			["--reversible"],
 			["--irreversible"],
-			["--option", "a"],
+			["--kind", "proceed"],
 			["--recommend", "x"],
 			["--recommend-option", "a"],
 			["--about", "3"],
@@ -1005,8 +994,6 @@ describe("devhub --tell task", () => {
 				refusal(
 					"escalation",
 					"new",
-					"--kind",
-					"blocked_by_mechanism",
 					"--task",
 					"2",
 					"--title",
@@ -1017,15 +1004,16 @@ describe("devhub --tell task", () => {
 				),
 				flags[0],
 			).toMatch(
-				new RegExp(`${flags[0]!}: gone from escalation new.*--kind`, "u"),
+				new RegExp(
+					`${flags[0]!}: gone from escalation new.*nothing names its kind: escalation new --title T`,
+					"u",
+				),
 			);
 		// --to-master is a decoy: answered, not refused as unknown.
 		expect(
 			told(
 				"escalation",
 				"new",
-				"--kind",
-				"blocked_by_mechanism",
 				"--task",
 				"2",
 				"--title",
@@ -1131,109 +1119,74 @@ describe("devhub --tell task", () => {
 			"b",
 			...extra,
 		];
-		expect(
-			told(
-				...raise(
-					"--kind",
-					"suppress_event",
-					"--event",
-					"ci_failing",
-					"--pr",
-					PR,
-				),
-			),
-		).toMatchObject({
+		expect(told(...raise("--event", "ci_failing", "--pr", PR))).toMatchObject({
 			kind: "suppress_event",
 			suppress: { event: "ci_failing", pr: PR },
 		});
 		// Any event of the task: the master judges whether muting it is right.
 		expect(
-			told(
-				...raise(
-					"--kind",
-					"suppress_event",
-					"--event",
-					"review_comments",
-					"--pr",
-					PR,
-				),
-			),
+			told(...raise("--event", "review_comments", "--pr", PR)),
 		).toMatchObject({
 			suppress: { event: "review_comments", pr: PR },
 		});
-		expect(
-			told(...raise("--kind", "suppress_event", "--event", "no_progress")),
-		).toMatchObject({ suppress: { event: "no_progress" } });
-		expect(
-			refusal(...raise("--kind", "suppress_event", "--event", "ci_broken")),
-		).toMatch(/--event "ci_broken" is no event DevHub says/u);
-		expect(refusal(...raise("--kind", "suppress_event", "--pr", PR))).toMatch(
-			/--kind suppress_event needs --event/u,
+		expect(told(...raise("--event", "no_progress"))).toMatchObject({
+			suppress: { event: "no_progress" },
+		});
+		expect(refusal(...raise("--event", "ci_broken"))).toMatch(
+			/--event "ci_broken" is no event DevHub says/u,
+		);
+		expect(refusal(...raise("--pr", PR))).toMatch(
+			/^--pr names the pull request an --event is muted about/u,
 		);
 		expect(
 			refusal(
-				...raise("--kind", "proceed", "--event", "ci_failing", "--pr", PR),
+				...raise("--step", "publish", "--event", "ci_failing", "--pr", PR),
 			),
-		).toMatch(/go with --kind suppress_event only/u);
+		).toMatch(/^--step and --event do not go together/u);
 	});
 
-	it("takes --kind on escalation new: a member's kinds; done is task done's, question a decoy", () => {
+	it("names an escalation's kind by what it carries: nothing a plain question, --step an approval, --event a mute; --kind is gone", () => {
+		const raise = (...extra: string[]) => [
+			"escalation",
+			"new",
+			"--task",
+			"2",
+			"--title",
+			"t",
+			"--body",
+			"b",
+			...extra,
+		];
+		expect(told(...raise())).toEqual({
+			verb: "escalation-new",
+			kind: "question",
+			task: 2,
+			title: "t",
+			body: "b",
+			links: [],
+		});
+		expect(told(...raise("--option", "A案", "--option", "B案"))).toMatchObject({
+			kind: "question",
+			options: ["A案", "B案"],
+		});
+		expect(told(...raise("--step", "publish"))).toMatchObject({
+			kind: "approval",
+			step: "publish",
+		});
+		expect(told(...raise("--event", "no_progress"))).toMatchObject({
+			kind: "suppress_event",
+		});
+		// The first button of an approval or a mute acts by rule: no own buttons.
+		expect(refusal(...raise("--step", "publish", "--option", "a"))).toMatch(
+			/^--option gives a plain question its buttons/u,
+		);
 		expect(
-			told(
-				"escalation",
-				"new",
-				"--kind",
-				"proceed",
-				"--step",
-				"publish",
-				"--task",
-				"2",
-				"--title",
-				"t",
-				"--body",
-				"b",
-			),
-		).toMatchObject({ kind: "proceed", step: "publish" });
-		expect(
-			refusal(
-				"escalation",
-				"new",
-				"--task",
-				"2",
-				"--title",
-				"t",
-				"--body",
-				"b",
-			),
-		).toMatch(/--kind is required/u);
-		expect(
-			refusal(
-				"escalation",
-				"new",
-				"--kind",
-				"done",
-				"--task",
-				"2",
-				"--title",
-				"t",
-				"--body",
-				"b",
-			),
-		).toMatch(/--kind done is task done's/u);
-		expect(
-			told(
-				"escalation",
-				"new",
-				"--kind",
-				"question",
-				"--task",
-				"2",
-				"--title",
-				"t",
-				"--body",
-				"b",
-			),
-		).toEqual({ verb: "decoy", name: "kind_question" });
+			refusal(...raise("--event", "no_progress", "--option", "a")),
+		).toMatch(/^--option gives a plain question its buttons/u);
+		for (const kind of ["proceed", "question", "done", "approval"])
+			expect(refusal(...raise("--kind", kind)), kind).toMatch(
+				/^--kind: gone from escalation new\..*nothing names its kind/u,
+			);
 	});
 
 	it("reads escalation withdraw and list by task", () => {
@@ -1418,6 +1371,53 @@ describe("the help, the parser and the refusals agree", () => {
 		expect(refused).toEqual([]);
 	});
 
+	it("--help or -h is help wherever it stands before a --, for every command; after -- it is text (../words.ts)", () => {
+		const synopses = helpSynopses();
+		const taken: string[] = [];
+		for (const { words } of synopses)
+			for (const help of ["--help", "-h"]) {
+				const line = [...words, "x", "y"];
+				for (let at = 0; at <= line.length; at += 1) {
+					const argv = [...line.slice(0, at), help, ...line.slice(at)];
+					const parsed = parseTellArguments(argv);
+					if (parsed.kind !== "tell" || parsed.command.verb !== "help")
+						taken.push(argv.join(" "));
+				}
+				const after = parseTellArguments([...words, "--", help]);
+				if (after.kind === "tell" && after.command.verb === "help")
+					taken.push(`${words.join(" ")} -- ${help}`);
+			}
+		expect(taken).toEqual([]);
+	});
+
+	it("an option no command knows is refused in a positional place too, never taken as a title, a name or text (../words.ts)", () => {
+		const synopses = helpSynopses();
+		const taken: string[] = [];
+		for (const { words } of synopses)
+			for (const option of ["--no-such-option", "-z"])
+				for (const argv of [
+					[...words, option],
+					[...words, "x", option],
+					[...words, option, "x"],
+				]) {
+					const parsed = parseTellArguments(argv);
+					if (parsed.kind === "tell" && JSON.stringify(parsed).includes(option))
+						taken.push(argv.join(" "));
+				}
+		expect(taken).toEqual([]);
+		// After --, the words are text, whatever they look like.
+		expect(told("bug", "--", "--help")).toMatchObject({
+			verb: "bug-new",
+			title: "--help",
+		});
+		expect(told("agent", "send", "a1", "--", "-v", "を付けて")).toMatchObject({
+			verb: "agent-send",
+			text: "-v を付けて",
+		});
+		// A phrase that only starts with a dash is text.
+		expect(told("notify", "- 一件目")).toMatchObject({ text: "- 一件目" });
+	});
+
 	it("every command whose refusal asks for --agent (a task's contact: the agent it is from and the answer is for) takes it and shows it", () => {
 		const synopsis = (words: string) =>
 			helpSynopses()
@@ -1425,10 +1425,7 @@ describe("the help, the parser and the refusals agree", () => {
 				.map((one) => one.synopsis)
 				.join(" ");
 		const contact: readonly [string, readonly string[]][] = [
-			[
-				"escalation new",
-				["--kind", "proceed", "--task", "3", "--title", "t", "--body", "b"],
-			],
+			["escalation new", ["--task", "3", "--title", "t", "--body", "b"]],
 			["escalation edit", ["4"]],
 			["task done", ["3", "--body", "b"]],
 		];

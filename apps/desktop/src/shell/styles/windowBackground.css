@@ -7,20 +7,11 @@
  * (`data-window-material="none"`) — and then whatever the material was showing
  * has to be painted by CSS instead. That is what this file is.
  *
- * It is imported by the three pages that *are* a window: the window's own
- * page, the Sidebar, and Settings. It is deliberately not reachable from the
- * layer pages — the questions and the notices — because "there is no material
- * to reveal" is a fact about a page that paints the window, and those two
- * never do. Their whole job is to draw a sheet or a stack of notices over a
- * live workbench, and a rule here that could reach their body would paint the
- * canvas over the editor; a `body { background: transparent }` of their own
- * cannot outrank a `:root[...] body` selector, so the answer is that no such
- * selector exists where they can see it.
- *
- * The palette is stamped on every page — main writes `data-window-material`
- * into the HTML it serves and `appearance.ts` sets it again at runtime — so
- * the attribute is present on the layer pages too. Which page obeys it is
- * decided by which pages import this file, and nowhere else.
+ * It is imported by the pages that *are* a window: the window's one document
+ * and Settings. It paints the body and nothing else. Everything drawn over
+ * the ground — the browser's pages, every region, a sheet, a notice, the
+ * tooltip — is drawn above the body in the same document, so no rule here
+ * may reach one of them: it would paint the canvas over it.
  */
 
 @media (prefers-reduced-transparency: reduce) {

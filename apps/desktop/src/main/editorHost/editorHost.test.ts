@@ -10,9 +10,13 @@ import {
 	type EditorHostPorts,
 } from "./editorHost.js";
 
-/** An Editor page's web contents, as far as its notices go. */
+/**
+ * An Editor region of the window's document (`RegionInstance`), as far as
+ * its notices go: what main sends it, and its going.
+ */
 class FakePage {
 	readonly sent: [string, unknown][] = [];
+	readonly workspaceId = "w1";
 	destroyed = false;
 	readonly #gone: (() => void)[] = [];
 	constructor(readonly id: number) {}
@@ -31,7 +35,7 @@ class FakePage {
 	}
 }
 
-function host() {
+function host(...pages: FakePage[]) {
 	const reported: Notice[] = [];
 	const resolved: string[] = [];
 	const ports = {
@@ -41,7 +45,11 @@ function host() {
 			machine: "local",
 			runtime: { cadence: { repositoryPollMs: 1000 } },
 		}),
-		editorOf: () => "w1",
+		instance: (id: unknown) => {
+			const page = pages.find((one) => one.id === id);
+			if (page === undefined) throw new Error(`no Editor ${String(id)}`);
+			return page;
+		},
 		report: (notice: Notice) => {
 			reported.push(notice);
 			return reported.length;
@@ -63,18 +71,19 @@ function host() {
 			);
 		},
 	);
+	// The window's document says it, naming the Editor it is about.
 	const say = (page: FakePage, channel: string, value: unknown) => {
 		const listener = listeners.get(channel);
 		if (listener === undefined) throw new Error(`no listener on ${channel}`);
-		listener({ sender: page }, value);
+		listener({ sender: {} }, page.id, value);
 	};
 	return { reported, resolved, say };
 }
 
 describe("the Editor page's notices in main", () => {
 	it("raises a page's fact under a key of its own, runs a button back in the page, resolves it", () => {
-		const { reported, resolved, say } = host();
 		const page = new FakePage(7);
+		const { reported, resolved, say } = host(page);
 		say(page, CHANNELS.editorNotice, {
 			key: "conflict:1",
 			summary: "a.txt がディスク上で変更されました",
@@ -99,8 +108,8 @@ describe("the Editor page's notices in main", () => {
 	});
 
 	it("an event has no key; a page that goes takes its facts with it", () => {
-		const { reported, resolved, say } = host();
 		const page = new FakePage(8);
+		const { reported, resolved, say } = host(page);
 		say(page, CHANNELS.editorNotice, { summary: "b.txt はありません" });
 		expect(reported[0]).toEqual({ summary: "b.txt はありません" });
 		expect(reported[0]?.stays).toBeUndefined();

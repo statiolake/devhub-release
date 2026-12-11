@@ -2,10 +2,12 @@
  * A Workspace's right area beside a full Agent (`model/sideArea.ts`,
  * `docs/browser.md`).
  *
- * This page is the area's own chrome, and main lays the rest over it: on
- * Terminal the Workspace's terminal page under the strip, on Browser the
- * tab in front under the strip and the toolbar. So everything here is the
- * top of the area — and, where nothing is laid over it, the empty states.
+ * This region is the area's own chrome, and the rest is laid with it: on
+ * Terminal the Workspace's terminal region under the strip, on Editor the
+ * Editor's, on Browser the tab in front's webview under the strip and the
+ * toolbar, seen through this region's page slot (`PageSlot`). So everything
+ * here is the top of the area — and, where nothing is laid over it, the
+ * empty states.
  *
  * - **The グループ tab** (`GroupPage`): the Workspace's group chat, drawn here
  *   whole; its tab carries a dot while a member answers or a 発言 is unread.
@@ -21,8 +23,8 @@
  *   front (main answers those over the page); with the keys in the row,
  *   `←` / `→` walk them and `Alt+←` / `Alt+→` move the tab, as a drag does.
  * - **A page that shows nothing**: its navigation failed or its renderer
- *   went. Main keeps the tab's view out of the page's place, and this page
- *   says what happened there, with Reload (`PageProblem`).
+ *   went. Its webview is not shown, and this region says what happened in
+ *   its place, with Reload (`PageProblem`).
  * - **The toolbar**: Back, Forward, Reload (Stop while loading), the address
  *   (`Cmd+L`). While an
  *   Agent drives, the toolbar takes the accent and names it, with Take over
@@ -34,15 +36,19 @@
  *   page, and Send delivers them all to the Workspace's Agent. Esc stops
  *   picking.
  *
- * The chrome's height is measured and said to main, which lays the
- * browser's page under it to the pixel (`reportChromeHeight`).
+ * The page slot is whatever the chrome leaves, so the page is under it to
+ * the pixel whatever its height.
  */
 
+import {
+  containerLabel,
+  containerOf,
+  type ContainerFacts,
+} from "../../model/browserContainer";
 import { BROWSER_MODES } from "./browserModes";
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
@@ -62,8 +68,10 @@ import type {
 import type { SideTab } from "../../model/sideArea";
 import { dropIndex, gapOver, stepIndex } from "./tabOrder";
 import { toAppError } from "../failure";
-import { devhub } from "./client";
+import { shellBridge } from "../window/bridge";
+import { BrowserOverlay } from "./BrowserOverlay";
 import { SidePage, useBadge, useSidePages } from "./SidePages";
+import { SideRegionProvider, useSideRegion } from "./sideBridge";
 import { displayKeys } from "../../model/keyNotation";
 import { GroupPage } from "./GroupPage";
 
@@ -74,56 +82,81 @@ const TABS = [
   { tab: "group", label: "グループ" },
 ] as const;
 
-export function SideApp() {
+/** One Workspace's right area, bound to its instance. */
+export function SideApp({
+  instance,
+  slot,
+}: {
+  readonly instance: number;
+  /** Where the browser's page is seen (`webviewLayer.ts`). */
+  readonly slot: (element: HTMLElement | null) => void;
+}) {
+  return (
+    <SideRegionProvider instance={instance} slot={slot}>
+      <BoundSide />
+    </SideRegionProvider>
+  );
+}
+
+function BoundSide() {
+  const { bridge } = useSideRegion();
   const [side, setSide] = useState<SideWire | undefined>(undefined);
   useEffect(() => {
     let live = true;
-    const off = devhub().onSide((next) => {
+    const off = bridge.onSide((next) => {
       if (live) setSide(next);
     });
-    void devhub()
+    void bridge
       .getSide()
       .then((first) => {
         if (live) setSide((now) => now ?? first);
       })
-      .catch((error: unknown) => devhub().raiseFailure(toAppError(error)));
+      .catch((error: unknown) => shellBridge().raiseFailure(toAppError(error)));
     return () => {
       live = false;
       off();
     };
-  }, []);
+  }, [bridge]);
   const [group, setGroup] = useState<GroupWire | undefined>(undefined);
   useEffect(() => {
     let live = true;
-    const off = devhub().onGroup((next) => {
+    const off = bridge.onGroup((next) => {
       if (live) setGroup(next);
     });
-    void devhub()
+    void bridge
       .getGroup()
       .then((first) => {
         if (live) setGroup((now) => now ?? first);
       })
-      .catch((error: unknown) => devhub().raiseFailure(toAppError(error)));
+      .catch((error: unknown) => shellBridge().raiseFailure(toAppError(error)));
     return () => {
       live = false;
       off();
     };
-  }, []);
+  }, [bridge]);
+  const groupAct = useCallback(
+    (action: GroupAction) => {
+      void bridge
+        .groupAct(action)
+        .catch((error: unknown) =>
+          shellBridge().raiseFailure(toAppError(error)),
+        );
+    },
+    [bridge],
+  );
+  const act = useCallback(
+    (action: SideAction) => {
+      void bridge
+        .act(action)
+        .catch((error: unknown) =>
+          shellBridge().raiseFailure(toAppError(error)),
+        );
+    },
+    [bridge],
+  );
   useSidePages(side?.pages ?? [], side?.tab);
   if (side === undefined) return null;
   return <SideArea side={side} act={act} group={group} groupAct={groupAct} />;
-}
-
-function groupAct(action: GroupAction): void {
-  void devhub()
-    .groupAct(action)
-    .catch((error: unknown) => devhub().raiseFailure(toAppError(error)));
-}
-
-function act(action: SideAction): void {
-  void devhub()
-    .act(action)
-    .catch((error: unknown) => devhub().raiseFailure(toAppError(error)));
 }
 
 /** The area as drawn, apart from the bridge: what the harness and tests draw. */
@@ -132,26 +165,13 @@ export function SideArea({
   act,
   group,
   groupAct = () => {},
-  onChromeHeight,
 }: {
   readonly side: SideWire;
   readonly act: (action: SideAction) => void;
   /** The Workspace's group chat; undefined until it is read. */
   readonly group?: GroupWire;
   readonly groupAct?: (action: GroupAction) => void;
-  readonly onChromeHeight?: (height: number) => void;
 }) {
-  const chrome = useRef<HTMLDivElement>(null);
-  const report = onChromeHeight ?? reportHeight;
-  useLayoutEffect(() => {
-    const element = chrome.current;
-    if (!element) return;
-    const say = () => report(element.getBoundingClientRect().height);
-    say();
-    const observer = new ResizeObserver(say);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [report]);
   const browser = side.browser;
   const state = browserState(browser);
   const problem = browser.tabs.find(
@@ -164,7 +184,7 @@ export function SideArea({
   }, [unreadShown, groupAct]);
   return (
     <div className="side" data-tab={side.tab} data-state={state}>
-      <div className="side-chrome" ref={chrome}>
+      <div className="side-chrome">
         <Strip side={side} act={act} state={state} group={group} />
         {side.tab === "browser" ? (
           <>
@@ -181,11 +201,16 @@ export function SideArea({
           </>
         ) : null}
       </div>
-      {side.tab === "browser" && browser.tabs.length === 0 ? (
-        <Empty act={act} />
-      ) : null}
-      {side.tab === "browser" && problem !== undefined ? (
-        <PageProblem problem={problem} act={act} />
+      {side.tab === "browser" ? (
+        <PageSlot>
+          {browser.tabs.length === 0 ? <Empty act={act} /> : null}
+          {problem !== undefined ? (
+            <PageProblem problem={problem} act={act} />
+          ) : null}
+          {browser.tabs.length > 0 && problem === undefined ? (
+            <BrowserOverlay workspaceId={side.workspaceId} />
+          ) : null}
+        </PageSlot>
       ) : null}
       {side.tab === "group" ? <GroupPage group={group} act={groupAct} /> : null}
       {side.pages.map((page) =>
@@ -209,6 +234,21 @@ export function SideArea({
   );
 }
 
+/**
+ * Where the browser's tab in front is seen: transparent, over the tab's
+ * webview, which is laid to this element's rectangle (`webviewLayer.ts`).
+ * What it holds instead of a page (no tab, a page that shows nothing) is
+ * drawn on the area's ground, over the webview.
+ */
+function PageSlot({ children }: { readonly children: ReactNode }) {
+  const { slot } = useSideRegion();
+  return (
+    <div className="side-page-slot" data-side-page="" ref={slot}>
+      {children}
+    </div>
+  );
+}
+
 /** A side page's badge on its tab, as its part set it. */
 function PageTabBadge({ page }: { readonly page: SidePageWire }) {
   const badge = useBadge(page.repository);
@@ -221,10 +261,6 @@ function PageTabBadge({ page }: { readonly page: SidePageWire }) {
       {badge}
     </span>
   );
-}
-
-function reportHeight(height: number): void {
-  devhub().reportChromeHeight(height);
 }
 
 type BrowserState = "off" | "idle" | "driving" | "person" | "asked";
@@ -526,15 +562,14 @@ export const NEW_TAB_MENU = [
  * New tab at the row's end, as one split button: [+] opens a tab in the
  * front tab's container (`Cmd+T`), and the chevron beside it puts up the
  * other kinds (`NEW_TAB_MENU`). The menu is a native one, put up by main
- * (`main/shell/contextMenu.ts`): the browser's page is laid right under
- * this row, and a box drawn here would be under it. Native, it answers the
+ * (`main/shell/contextMenu.ts`), as every menu of DevHub's is: it answers the
  * keyboard as every menu does; the chevron opens it from the keys with
  * Return, Space, or `↓` / `Alt+↓` as a dropdown does.
  */
 function NewTabSplit({ act }: { readonly act: (action: SideAction) => void }) {
   const open = (button: HTMLElement) => {
     const box = button.getBoundingClientRect();
-    void devhub()
+    void shellBridge()
       .showContextMenu({
         items: NEW_TAB_MENU.map((item) => ({
           id: item.id,
@@ -547,7 +582,7 @@ function NewTabSplit({ act }: { readonly act: (action: SideAction) => void }) {
         const item = NEW_TAB_MENU.find((one) => one.id === chosen);
         if (item !== undefined) act(item.action);
       })
-      .catch((error: unknown) => devhub().raiseFailure(toAppError(error)));
+      .catch((error: unknown) => shellBridge().raiseFailure(toAppError(error)));
   };
   return (
     <span className="browser-new-split">
@@ -625,7 +660,7 @@ function BrowserTab({
       data-drop-after={dropAfter ? "" : undefined}
       draggable
       tabIndex={active ? 0 : -1}
-      title={`${String(index)} · ${title}${tab.incognito ? `（Secret container ${String(tab.container)}）` : ""}${tab.problem === undefined ? "" : ` — ${problemWords(tab.problem)}`}${tab.actor === undefined ? "" : ` — ${tab.actor} が操作中`}（Alt+← / Alt+→ で移動）`}
+      title={`${String(index)} · ${title}${tab.incognito ? `（${containerLabel(tab).full}）` : ""}${tab.problem === undefined ? "" : ` — ${problemWords(tab.problem)}`}${tab.actor === undefined ? "" : ` — ${tab.actor} が操作中`}（Alt+← / Alt+→ で移動）`}
       onClick={() => act({ kind: "select-tab", id: tab.id })}
       onAuxClick={(event) => {
         if (event.button === 1) act({ kind: "close-tab", id: tab.id });
@@ -640,8 +675,12 @@ function BrowserTab({
     >
       {tab.incognito ? (
         <>
-          <Mask />
-          <span className="browser-tab-container">{tab.container}</span>
+          <ContainerGlyph tab={tab} />
+          <span className="browser-tab-container">
+            {containerOf(tab).kind === "local"
+              ? containerLabel(tab).short
+              : tab.container}
+          </span>
         </>
       ) : (
         <span
@@ -679,15 +718,16 @@ function Toolbar({
   readonly act: (action: SideAction) => void;
   readonly state: BrowserState;
 }) {
+  const { bridge } = useSideRegion();
   const [draft, setDraft] = useState<string | undefined>(undefined);
   const address = useRef<HTMLInputElement>(null);
   useEffect(
     () =>
-      devhub().onFocusAddress(() => {
+      bridge.onFocusAddress(() => {
         address.current?.focus();
         address.current?.select();
       }),
-    [],
+    [bridge],
   );
   const active = browser.tabs.find((tab) => tab.id === browser.activeTab);
   const go = useCallback(() => {
@@ -750,10 +790,10 @@ function Toolbar({
         {active?.incognito ? (
           <span
             className="browser-incognito"
-            title="Secret container: このタブの内容は何も残らない"
+            title={containerLabel(active).full}
           >
-            <Mask />
-            シークレット {active.container}
+            <ContainerGlyph tab={active} />
+            {containerLabel(active).short}
           </span>
         ) : null}
         <span className="visually-hidden">アドレス (Cmd+L)</span>
@@ -1378,6 +1418,16 @@ const Mask = () => (
     <path d="M2.5 6.5c1.8-.6 3.6-.9 5.5-.9s3.7.3 5.5.9c0 2.4-1 4-2.6 4-1.2 0-1.6-1.1-2.9-1.1S6.3 10.5 5.1 10.5c-1.6 0-2.6-1.6-2.6-4Z" />
   </Svg>
 );
+/** A folder's local files' container: the folder, not a mask. */
+const Folder = () => (
+  <Svg>
+    <path d="M2.5 4.5a1 1 0 0 1 1-1h2.8l1.4 1.5h4.8a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1Z" />
+  </Svg>
+);
+/** The glyph of a tab's container that is not the full session. */
+function ContainerGlyph({ tab }: { readonly tab: ContainerFacts }) {
+  return containerOf(tab).kind === "local" ? <Folder /> : <Mask />;
+}
 const Hand = () => (
   <Svg>
     <path d="M5 8V3.8a1 1 0 0 1 2 0V7m0-3.7a1 1 0 0 1 2 0V7m0-2.8a1 1 0 0 1 2 0V8m0-2a1 1 0 0 1 2 0v4a4.5 4.5 0 0 1-8.2 2.6L3 9.8a1 1 0 0 1 1.6-1.2L5 9" />

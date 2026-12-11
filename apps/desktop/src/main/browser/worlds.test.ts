@@ -3,6 +3,16 @@ import { DebuggerMux } from "./debuggerMux.js";
 import { PolicyRefusal } from "./policy.js";
 import { DEVHUB_WORLD } from "./elementIdentity.js";
 import { ELECTRON_WORLD, PageWorlds } from "./worlds.js";
+import type { GuestPage } from "./guestCommands.js";
+
+/** A page's own, for a mux whose test sends nothing that goes to it. */
+const unusedPage = new Proxy({} as GuestPage, {
+	get: (_target, name) => () => {
+		throw new Error(
+			`the test sent nothing for the page's own, yet ${String(name)} was asked`,
+		);
+	},
+});
 
 const FRAME = "F1";
 const main = {
@@ -197,7 +207,7 @@ describe("the worlds an Agent may reach", () => {
 		const worlds = heard();
 		const preload = {
 			scriptId: "9",
-			url: "/app/pagePreload.cjs",
+			url: "electron/js2c/sandbox_bundle",
 			executionContextId: 2,
 			executionContextAuxData: electronWorld.auxData,
 		};
@@ -218,7 +228,7 @@ describe("the worlds an Agent may reach", () => {
 			],
 			[
 				"Debugger.setBreakpointByUrl",
-				{ url: "/app/pagePreload.cjs", lineNumber: 1 },
+				{ url: "electron/js2c/sandbox_bundle", lineNumber: 1 },
 			],
 		] as const) {
 			expect(worlds.refuse(method, params, ""), method).toMatch(/not offered/u);
@@ -279,38 +289,41 @@ describe("the mux, held to the page's worlds", () => {
 		let raise: (method: string, params: Record<string, unknown>) => void = () =>
 			undefined;
 		const sent: Array<[string, unknown]> = [];
-		const mux = new DebuggerMux({
-			debugger: {
-				attach: () => undefined,
-				detach: () => undefined,
-				isAttached: () => true,
-				sendCommand: async (method: string, params?: unknown) => {
-					sent.push([method, params]);
-					if (method === "Runtime.enable") {
-						// Chromium tells the contexts before it answers.
-						raise("Runtime.executionContextCreated", { context: main });
-						raise("Runtime.executionContextCreated", {
-							context: electronWorld,
-						});
-					}
-					return {};
+		const mux = new DebuggerMux(
+			{
+				debugger: {
+					attach: () => undefined,
+					detach: () => undefined,
+					isAttached: () => true,
+					sendCommand: async (method: string, params?: unknown) => {
+						sent.push([method, params]);
+						if (method === "Runtime.enable") {
+							// Chromium tells the contexts before it answers.
+							raise("Runtime.executionContextCreated", { context: main });
+							raise("Runtime.executionContextCreated", {
+								context: electronWorld,
+							});
+						}
+						return {};
+					},
+					on: (event: string, listener: unknown) => {
+						if (event === "message") {
+							raise = (method, params) =>
+								(
+									listener as (
+										e: unknown,
+										m: string,
+										p: Record<string, unknown>,
+										s: string,
+									) => void
+								)(undefined, method, params, "");
+						}
+					},
 				},
-				on: (event: string, listener: unknown) => {
-					if (event === "message") {
-						raise = (method, params) =>
-							(
-								listener as (
-									e: unknown,
-									m: string,
-									p: Record<string, unknown>,
-									s: string,
-								) => void
-							)(undefined, method, params, "");
-					}
-				},
+				isDestroyed: () => false,
 			},
-			isDestroyed: () => false,
-		});
+			unusedPage,
+		);
 		return {
 			mux,
 			sent,

@@ -3303,6 +3303,63 @@ describe("restarting the session", () => {
 		expect(shape(harness)).toEqual(shape(fresh));
 	});
 
+	it("stops a thread whose turn failed for an expired refresh token, said only in words, as not signed in", () => {
+		const harness = running();
+		harness.receive({
+			method: "turn/completed",
+			params: {
+				threadId: MAIN,
+				turn: {
+					id: "t-1",
+					items: [],
+					itemsView: "notLoaded",
+					status: "failed",
+					error: {
+						message:
+							"Your access token could not be refreshed because your refresh token has expired. Please log out and sign in again.",
+						codexErrorInfo: "other",
+						additionalDetails: null,
+					},
+					startedAt: null,
+					completedAt: null,
+					durationMs: null,
+				},
+			},
+		});
+		expect(harness.transcript.state).toMatchObject({
+			phase: "broken",
+			failure: {
+				code: "not_signed_in",
+				detail: expect.stringContaining("codex login") as string,
+			},
+		});
+	});
+
+	it("leaves a turn that failed for another reason a failed turn, not a sign-in stop", () => {
+		const harness = running();
+		harness.receive({
+			method: "turn/completed",
+			params: {
+				threadId: MAIN,
+				turn: {
+					id: "t-1",
+					items: [],
+					itemsView: "notLoaded",
+					status: "failed",
+					error: {
+						message: "stream disconnected before completion",
+						codexErrorInfo: "other",
+						additionalDetails: null,
+					},
+					startedAt: null,
+					completedAt: null,
+					durationMs: null,
+				},
+			},
+		});
+		expect(harness.transcript.state.phase).toBe("ready");
+	});
+
 	it("stops a thread whose turn the provider refused as unauthorized, and a restart goes on from it", () => {
 		const harness = running();
 		harness.receive({

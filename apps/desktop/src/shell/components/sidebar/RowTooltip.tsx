@@ -1,70 +1,37 @@
 /**
- * The Sidebar's tooltips — decided here, drawn somewhere else.
+ * The Sidebar's tooltips — decided here, drawn by the window's tooltip
+ * (`tooltip/TooltipApp.tsx`).
  *
- * # Why this page stopped drawing them
- *
- * They were sixteen `title` attributes first. A `title` is Chromium's own
- * tooltip widget: a native popup the page does not own, positioned by the
- * browser, and — this is the part that mattered — raised inside a
- * `WebContentsView`. Whether such a popup may paint outside the view's bounds
- * is not something this codebase gets to decide, and not something it can rely
- * on either: it is Chromium's, per platform, and it changes.
- *
- * So this file replaced them with a `<div>` in the Sidebar's own document,
- * which made the clipping decidable. And the answer was that it is clipped.
- * The row that most needs a tooltip is the glyph on a collapsed rail, and that
- * view is 44px wide with a title bar and 76px without — the first cut drew a
- * three-line description into it as a 42px-wide column 809px tall that ran off
- * the top of the view. The same failure `title` was replaced to avoid, drawn
- * by DevHub instead of by Chromium.
- *
- * `MIN_READABLE_WIDTH` was the answer to that: below a readable width, draw
- * nothing. It was honest, and it was the wrong shape — it accepted the
- * premise that the tooltip has to fit inside the column. The rail then had no
- * hover at all, and an expanded row's sentence wrapped into a narrow ribbon,
- * which are one complaint and not two.
- *
- * # What it is now
- *
- * A sender. The tooltip is a child of the *window* whose rectangle is its own
- * content (`main/shell/tooltipView.ts`), exactly as the notices are, so it may
- * run out over the editor and there is no width at which it stops being
- * readable. This page keeps the three things only it can know:
+ * They were `title` attributes first: Chromium's own widget, positioned by
+ * the browser. Then a `<div>` inside the Sidebar's column, which clipped the
+ * rail's glyph tooltip to a 42px ribbon. The box is now drawn over the whole
+ * window, beside the row (`tooltipRect`), so it may run out over the editor
+ * and there is no width at which it stops being readable. This component
+ * keeps the three things only the row can know:
  *
  * - **When.** As soon as the pointer is on a row (`HOVER_DELAY_MS`, which is
  *   nothing now), and as soon as the keyboard reaches one. A pointer that
  *   passes over a row inside one event turn still raises nothing.
- * - **One tooltip for the whole tree**, not one per row. Saying so here is
- *   what makes it true rather than hoping every row hides its own when another
- *   shows — and main cannot hold two either, so the rule is kept twice.
+ * - **One tooltip for the whole tree**, not one per row (`tooltipState.ts`
+ *   holds one).
  * - **What it says.** The row's description (`rowDescription.ts`), which is
  *   also its accessible name: one composition, two readers, so they cannot
- *   drift. Drawn one line per line, because the description's newlines are the
- *   lines the expanded row would have drawn.
+ *   drift.
  *
- * # The anchor is in the window's coordinates
- *
- * Which is the one thing this component has to get right, and it is one
- * addition: the row's box, plus the rectangle main told this view it occupies
- * (`onSidebarArea`). Not `window.screenX`, which is the screen's and needs the
- * window's own origin taken back off; not `documentElement`'s box, which is
- * this view's and is stale for a while after main moves it. Where anything is,
- * is `main/shell/windowLayout.ts`, and a page that needs a number from it is
- * told the number.
- *
- * The anchor is clipped to the Sidebar's rectangle, because a row scrolled
- * half out of the column has half a row on screen and a tooltip pointing at
- * the invisible half points at nothing.
- *
- * Nothing here decides *where* the tooltip goes, and there is no longer a
- * side to prefer: a tooltip is beside its row, in the rail and in the expanded
- * column alike. The owner turns the anchor into a rectangle, flipping and
- * clamping against a window this page cannot see.
+ * The anchor is the row's box in the window (every region is one document,
+ * so a client rectangle is the window's), clipped to the Sidebar's region,
+ * because a row scrolled half out of the column has half a row on screen.
+ * Nothing here decides *where* the box goes: `tooltipRect` flips and clamps
+ * it against the window.
  */
 
 import { useCallback, useEffect, useRef } from "react";
-import { devhub } from "../../sidebar/client";
-import type { SidebarAreaWire, TooltipLineWire } from "../../../ipc/contract";
+import type { TooltipLineWire } from "../../../ipc/contract";
+import {
+  hideTooltip,
+  releaseTooltip,
+  showTooltip,
+} from "../../tooltip/tooltipState";
 import type { PromptCacheWire } from "../../../ipc/appShell";
 import { promptCacheFacts } from "./promptCacheFacts";
 import { tooltipLines } from "./rowDescription";
@@ -84,8 +51,8 @@ const LIVE_TICK_MS = 1000;
  * rather than a call, so that a row left inside the same turn of the event
  * loop — an `over` and an `out` in one dispatch — raises nothing, and so that
  * the floating Sidebar has opened before the row is asked (see `generation`).
- * The flicker it used to guard is guarded where it is decided now: main holds
- * a tooltip being left for `RELEASE_GRACE_MS` (`tooltipView.ts`).
+ * The flicker it used to guard is guarded where it is decided now: a tooltip
+ * being left is held for `RELEASE_GRACE_MS` (`tooltip/tooltipState.ts`).
  */
 const HOVER_DELAY_MS = 0;
 
@@ -150,36 +117,33 @@ export interface RowTooltipProps {
   readonly generation?: () => number;
 }
 
-export function RowTooltip({ generation }: RowTooltipProps = {}) {
-  /**
-   * Where main has laid this view, which is the whole of what this page
-   * knows about where it is. Undefined until the first push, and a tooltip
-   * is simply not raised until then: a guessed origin would put the sentence
-   * somewhere that is not beside the row, which is worse than a tooltip that
-   * is a moment late.
-   */
-  const area = useRef<SidebarAreaWire | undefined>(undefined);
-  useEffect(() => devhub().onSidebarArea((next) => (area.current = next)), []);
+/**
+ * Whether `target` is the Sidebar's: in its region of the window's document,
+ * or (a test drawing the Sidebar alone) in no region at all. Every region is
+ * one document, and a row's tooltip is about the Sidebar's rows only.
+ */
+function inSidebar(target: Element): boolean {
+  const region = target.closest<HTMLElement>("[data-region-key]");
+  return region === null || region.dataset["regionKey"] === "sidebar";
+}
 
+export function RowTooltip({ generation }: RowTooltipProps = {}) {
   const hide = useCallback(() => {
-    devhub().hideTooltip();
+    hideTooltip();
   }, []);
 
   /**
-   * The pointer left the row, which is not the same as the tooltip being over.
-   *
-   * The box is a different view and may be what the pointer left *for* — it
-   * holds the links to the pages the row's facts name — and a `pointerout` in
-   * this document looks exactly the same either way. So this is a request:
-   * main holds the tooltip for a grace and the tooltip page says whether the
-   * pointer arrived there. See `TooltipView.release`.
+   * The pointer left the row, which is not the same as the tooltip being over:
+   * the box holds the links to the pages the row's facts name and may be what
+   * the pointer left *for*. So this is a release: the tooltip is held for a
+   * grace and stays if the pointer arrives on the box (`tooltipState.ts`).
    *
    * Everything else here still hides at once, through `hide`. A scroll, a
    * resize and the window losing focus are not questions about the pointer,
    * and neither is the keyboard leaving a row.
    */
   const release = useCallback(() => {
-    devhub().releaseTooltip();
+    releaseTooltip();
   }, []);
 
   /** What the tooltip up now says, and about which element. */
@@ -191,42 +155,34 @@ export function RowTooltip({ generation }: RowTooltipProps = {}) {
     const lines = tooltipFor(element);
     if (lines === undefined) return;
     shown.current = { element, text: JSON.stringify(lines) };
-    const sidebar = area.current;
-    if (!sidebar) return;
     const own = element.getBoundingClientRect();
     // Level with the *row*, whatever in it the pointer is on: an Issue mark
     // or a stop button is a few pixels inside its row, and the box beside the
     // column is about the row it stands level with. Across, it is the
-    // element's own box — main puts the tooltip past the Sidebar's edge
-    // whatever it is (`windowLayout.tooltipRect`).
+    // element's own box — the tooltip goes past the Sidebar's edge whatever
+    // it is (`windowLayout.tooltipRect`).
     const row = element.closest<HTMLElement>(".sidebar-row");
     const level = row === null ? own : row.getBoundingClientRect();
-    const box = {
-      left: own.left,
-      width: own.width,
-      top: level.top,
-      height: level.height,
-    };
-    // This view's own pixels plus this view's origin in the window. The
-    // row's box is relative to the view; main's rectangle says where the
-    // view is; the sum is where the row is on the window.
-    const x = sidebar.x + box.left;
-    const y = sidebar.y + box.top;
-    // Clipped to the column, because a row scrolled half out of it has
-    // half a row on screen. `top` and `bottom` are clipped independently
-    // so that a row leaving by either edge shrinks rather than moves.
-    const top = Math.max(sidebar.y, Math.min(y, sidebar.y + sidebar.height));
+    // Clipped to the column, because a row scrolled half out of it has half
+    // a row on screen. `top` and `bottom` are clipped independently so that
+    // a row leaving by either edge shrinks rather than moves.
+    const column =
+      element
+        .closest<HTMLElement>("[data-region-key]")
+        ?.getBoundingClientRect() ??
+      new DOMRect(0, 0, window.innerWidth, window.innerHeight);
+    const top = Math.max(column.top, Math.min(level.top, column.bottom));
     const bottom = Math.max(
-      sidebar.y,
-      Math.min(y + box.height, sidebar.y + sidebar.height),
+      column.top,
+      Math.min(level.top + level.height, column.bottom),
     );
     if (bottom <= top) return;
-    devhub().showTooltip({
+    showTooltip({
       lines,
       anchor: {
-        x,
+        x: own.left,
         y: top,
-        width: Math.min(box.width, sidebar.width),
+        width: Math.min(own.width, column.width),
         height: bottom - top,
       },
     });
@@ -248,6 +204,7 @@ export function RowTooltip({ generation }: RowTooltipProps = {}) {
         "[data-tooltip], [data-tooltip-lines]",
       );
       if (!element || element === anchor.current) return undefined;
+      if (!inSidebar(element)) return undefined;
       return element;
     };
     // On the next turn, not this one. See `HOVER_DELAY_MS`.
@@ -280,12 +237,11 @@ export function RowTooltip({ generation }: RowTooltipProps = {}) {
       anchor.current = null;
       return true;
     };
-    // The pointer may have left for the tooltip. Main decides; see `release`.
+    // The pointer may have left for the tooltip; see `release`.
     const pointerLeave = (event: Event) => {
       if (left(event)) release();
     };
-    // The keyboard cannot be in two views at once, so there is nothing to
-    // arbitrate: a row that lost focus is a row nobody is on.
+    // A row that lost the keyboard is a row nobody is on.
     const keyboardLeave = (event: Event) => {
       if (left(event)) hide();
     };
@@ -296,10 +252,13 @@ export function RowTooltip({ generation }: RowTooltipProps = {}) {
     document.addEventListener("focusin", keyboardEnter);
     document.addEventListener("focusout", keyboardLeave);
     // Anything that can move the row out from under the tooltip takes it
-    // down rather than leaving it pointing at nothing. It matters more now
-    // than it did: the tooltip is a separate view and cannot be scrolled
-    // or resized away by the document that raised it.
-    window.addEventListener("scroll", hide, true);
+    // down rather than leaving it pointing at nothing: a scroll in the
+    // Sidebar, not one in a conversation streaming beside it.
+    const scrolled = (event: Event) => {
+      const target = event.target;
+      if (target instanceof Element ? inSidebar(target) : true) hide();
+    };
+    window.addEventListener("scroll", scrolled, true);
     window.addEventListener("resize", hide);
     window.addEventListener("blur", hide);
     // A countdown in a tooltip that is up is drawn again as it changes.
@@ -318,16 +277,14 @@ export function RowTooltip({ generation }: RowTooltipProps = {}) {
     return () => {
       clearInterval(tick);
       cancelRest();
-      // A tooltip outlives this component otherwise. It is drawn by
-      // another view, so unmounting takes nothing off the screen —
-      // which is the one new way this could leave a sentence standing
-      // over the editor with nothing under it.
+      // A tooltip outlives this component otherwise: it is drawn by the
+      // window's tooltip, not here.
       hide();
       document.removeEventListener("pointerover", pointerEnter);
       document.removeEventListener("pointerout", pointerLeave);
       document.removeEventListener("focusin", keyboardEnter);
       document.removeEventListener("focusout", keyboardLeave);
-      window.removeEventListener("scroll", hide, true);
+      window.removeEventListener("scroll", scrolled, true);
       window.removeEventListener("resize", hide);
       window.removeEventListener("blur", hide);
     };

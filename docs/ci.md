@@ -23,12 +23,12 @@ Test: desktop unit tests (macOS) ───────────────�
 Build: DevHub.app test build (macOS) ──> Test: app (macOS) ┘
 ```
 
-| Job            | Runner        | What it runs                                                                                                                                                                                                                                                                                                                                    |
-| -------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `checks`       | ubuntu-latest | `pnpm run fmt`, `pnpm run lint`, `pnpm run typecheck`, `pnpm run test:scripts`                                                                                                                                                                                                                                                                  |
-| `test-desktop` | macos-15      | `@devhub/desktop` tests: vitest, and node-pty under DevHub's own Electron; the real-tmux tests run the bundled tmux (`build:binaries`)                                                                                                                                                                                                          |
-| `build-app`    | macos-15      | `scripts/build-app.sh --without-whisper --no-zip`; hands `DevHub.app` on as a tar                                                                                                                                                                                                                                                               |
-| `test-app`     | macos-15      | the app-level tests against that bundle: today `scripts/smoke_packaged_app.py`, which makes the app answer on its control socket and open a folder (a Workspace, its terminal's tmux session started by the tmux inside the bundle), runs that tmux, and checks that the app's tmux server is the bundled tmux and that a pane's `tmux` runs it |
+| Job            | Runner        | What it runs                                                                                                                                                                                                                                                                                                                                                                                 |
+| -------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `checks`       | ubuntu-latest | `pnpm run fmt`, `pnpm run lint`, `pnpm run typecheck`, `pnpm run test:scripts`                                                                                                                                                                                                                                                                                                               |
+| `test-desktop` | macos-15      | `@devhub/desktop` tests: vitest, and the Electron suites under DevHub's own Electron (`test:pty`: node-pty, the browser's webviews, the Editor, Settings, the title bar, the window's focus, the extension host, and the latency guard: a key's way to the screen while three conversations stream, `docs/decisions/window.md`); the real-tmux tests run the bundled tmux (`build:binaries`) |
+| `build-app`    | macos-15      | `scripts/build-app.sh --without-whisper --no-zip`; hands `DevHub.app` on as a tar                                                                                                                                                                                                                                                                                                            |
+| `test-app`     | macos-15      | the app-level tests against that bundle: today `scripts/smoke_packaged_app.py`, which makes the app answer on its control socket and open a folder (a Workspace, its terminal's tmux session started by the tmux inside the bundle), runs that tmux, and checks that the app's tmux server is the bundled tmux and that a pane's `tmux` runs it                                              |
 
 Together the jobs run everything `pnpm run check` runs, plus a test build and
 the tests that start it.
@@ -56,7 +56,10 @@ app), not a substitute for the full run.
   `devhub FILE` from a terminal that had them, or with them in an Agent's
   composer and the right area put away (`test/app/cli-open-focus.mjs`:
   typed as X input with `xdotool`, so they go where the window and Chromium
-  put the focus; statiolake/project-items#184). The local `quit` stage runs after the suites, on
+  put the focus; statiolake/project-items#184), and then the window's
+  document's renderer killed with an Agent's answer, an unsaved Editor change
+  and a terminal in it (`test/app/shell-crash.mjs`: the document is drawn
+  again with all three, the terminal taking keys). The local `quit` stage runs after the suites, on
   its own: quitting DevHub while it is busy (`test/app/quit-fuzz.mjs`, five
   seeds: Agents starting, the Orchestrator and a fake GitHub, a terminal
   burst, `devhub` commands in flight, each quit by a signal, twice, after

@@ -1,7 +1,7 @@
 {
   // The browser test's own build: the modules under test, compiled as they
   // ship, for the test that runs them in DevHub's own Electron (a real
-  // WebContentsView, a real debugger, real Playwright).
+  // window's webviews, a real debugger, real Playwright).
   "extends": "../../tsconfig.main.json",
   "compilerOptions": {
     "outDir": "../../out/test-browser",
@@ -14,7 +14,6 @@
     "../../src/main/browser/cliCommand.ts",
     "../../src/main/browser/session.ts",
     "../../src/main/browser/browserHost.ts",
-    "../../src/main/browser/pagePreload.cts",
     "../../src/main/pageIpc.ts"
   ]
 }

@@ -1,51 +1,37 @@
 /**
- * Every terminal Agent, in one view; every GUI Agent in another.
+ * Every terminal Agent, in one region of the window's document; every GUI
+ * Agent in another (`ConversationsApp`, laid exactly where this one is). The
+ * region with the Agent on screen is shown and has the keys; an Agent's pane
+ * is in one or the other by its presentation, its failure and its buttons
+ * with it.
  *
- * # Why two views
+ * A streaming conversation once took this thread from the terminal Agents
+ * (over ten seconds for a key to echo), which is why they were two pages.
+ * In one document they share a thread, and what made a conversation heavy —
+ * its Markdown, colouring and diagrams — is drawn off it (`conversation/render`,
+ * `docs/process-model.md`).
  *
- * A GUI Agent's conversation is React drawing a transcript, and a long one
- * streaming is a renderer's whole thread — seconds a frame. In one page with
- * the terminal Agents, that was the thread their keys and their output waited
- * on: switching from a streaming conversation to a terminal Agent and typing
- * took over ten seconds to echo (docs/process-model.md). So the GUI
- * Agents' panes are a page of their own (`ConversationsApp`, in the
- * Conversations view main lays exactly where this one is) and this page draws
- * the terminal Agents and the Orchestrator's board. Main shows the view with
- * the Agent on screen and gives it the keys; an Agent's pane is in one page
- * or the other by its presentation, its failure and its buttons with it.
- *
- * # Why one view and not one per Agent
+ * # Why one region and not one per Agent
  *
  * An Agent's pane is a terminal surface attached to a tmux session that
- * lives on its machine. The terminal is cheap and the session is not drawn at all
- * while it is hidden, so there is nothing to win by giving each Agent a
- * renderer of its own and a great deal to lose: a new view per Agent is a new
- * process per Agent, a new page load between selecting one and seeing it, and
- * a scrollback that has to be re-attached every time somebody switches back.
- * So every running Agent is mounted here, all the time, and the selection
- * decides which of them is not `hidden`. Coming back to an Agent is unhiding a
- * pane.
+ * lives on its machine. The terminal is cheap and the session is not drawn at
+ * all while it is hidden, so every running Agent is mounted here, all the
+ * time, and the selection decides which of them is not `hidden`. Coming back
+ * to an Agent is unhiding a pane, with its scrollback.
  *
  * The frames already arrive per surface — `channelId` is the routing key in
- * `preload/terminal.ts`, and the demux is per page — so hosting every Agent in
- * one page costs the transport nothing.
+ * `preload/terminal.ts` — so hosting every Agent here costs the transport
+ * nothing.
  *
- * # Where this view is
+ * # Where this region is
  *
- * Wherever the owner puts it: over the whole content area when an Agent is
- * what is selected, and the trailing share of it when one is open beside its
- * editor. This page does not lay out a split and has no idea it is in one.
- * That used to be a flexbox in the window's own document with a native view
- * laid into a hole in it; it is two rectangles the owner computes now
- * (`main/shell/windowLayout.ts`, `agentsRect`).
+ * Over the whole content area when an Agent is what is selected, and the
+ * trailing share of it when one is open beside its editor: a rectangle the
+ * layout computes (`model/windowLayout.ts`, `agentsRect`). This region does
+ * not lay out a split and has no idea it is in one. Nothing here reads
+ * `window.innerWidth`: the window is the document's, and the region's own
+ * box is its element's.
  *
- *
- * # `window.innerWidth` is not the window
- *
- * This page is a `WebContentsView`, and what it measures is its own box — one
- * frame stale after main calls `setBounds` on it. Nothing here reads it, and
- * nothing here should: where anything is, is `main/shell/windowLayout.ts`, and
- * a page that needs a number from it is told the number.
  * # Its contract with main
  *
  * - **reads**: the snapshot (the running Agents, the selection, each Agent's
@@ -73,7 +59,7 @@ import { AgentsDevhubLinks } from "./devhubLinks";
 import { OrchestratorBoard, OrchestratorStart } from "./OrchestratorScreen";
 import { onConversationsPage, useOrchestratorFocus } from "./orchestratorFocus";
 import { ForkGroup, ForkPaneHeader } from "./OrchestratorForks";
-import { devhub } from "./client";
+import { shellBridge } from "../window/bridge";
 import "./orchestrator.css";
 
 export function AgentsApp() {
@@ -145,20 +131,9 @@ function Panes({
   // The Orchestrator row: the board on the left, the orchestrator agent's own
   // pane (from the same pool) on the right. The pane stays the second child
   // either way, so selecting the row moves no pane out of the pool. The board
-  // is this page's; a GUI orchestrator agent's pane is the Conversations
-  // page's, which main lays right of the board.
+  // is this region's; a GUI orchestrator agent's pane is the Conversations
+  // region's, laid right of the board.
   const orchestrator = layout.kind === "orchestrator" && presentation === "tui";
-  // A GUI orchestrator's conversation is the Conversations page's view, laid
-  // over this page's pane: a place this page draws nothing while one of its
-  // popups lifts its view over that one (`popups.ts`).
-  const conversationOver =
-    orchestrator &&
-    state.snapshot.workspaces.some((workspace) =>
-      workspace.agents.some(
-        (agent) =>
-          `agent:${agent.id}` === activeKey && agent.presentation === "gui",
-      ),
-    );
   // The Conversations page's half of the Orchestrator row: the orchestrator's
   // conversation, and its forks under its composer.
   const forkPane =
@@ -177,10 +152,7 @@ function Panes({
       data-orchestrator={orchestrator ? "true" : undefined}
     >
       {orchestrator ? <OrchestratorBoard snapshot={state.snapshot} /> : null}
-      <div
-        className="agents-main"
-        data-laid-over={conversationOver ? "" : undefined}
-      >
+      <div className="agents-main">
         {forkPane === undefined ? null : (
           <ForkPaneHeader
             fork={forks.find((one) => one.agentId === forkPane)}
@@ -200,10 +172,14 @@ function Panes({
                 forks={forks}
                 openFork={setOpenFork}
                 routeFork={(key) => {
-                  void devhub().routeOrchestratorFork(key).catch(reportFailure);
+                  void shellBridge()
+                    .routeOrchestratorFork(key)
+                    .catch(reportFailure);
                 }}
                 dropFork={(key) => {
-                  void devhub().dropOrchestratorFork(key).catch(reportFailure);
+                  void shellBridge()
+                    .dropOrchestratorFork(key)
+                    .catch(reportFailure);
                 }}
               />
             ) : undefined

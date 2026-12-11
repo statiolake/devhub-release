@@ -626,24 +626,15 @@ export function createWebBridge(options: {
       ]);
     },
 
-    // A phone has no window menus, tooltips, pointer or popups over views:
-    // what the window's pages tell main about themselves the phone keeps.
+    // A phone has no window menus: what the window's document tells main
+    // about itself the phone keeps.
     onMenuCommand: never,
-    onSidebarArea: never,
     onChordArmed: never,
     onCloseLightbox: never,
-    showTooltip: () => undefined,
-    hideTooltip: () => undefined,
-    releaseTooltip: () => undefined,
-    popupOpen: () => Promise.resolve(),
     lightboxOpen: () => Promise.resolve(),
-    previewLayout: () => Promise.resolve(),
     focusSurface: () => Promise.resolve(),
     // A row's menu, drawn on the page (a long press opens it: `longPress.ts`).
     showContextMenu: (request) => ui.menu(request),
-    // The floating Sidebar's pointer is the window's; the phone's Sidebar
-    // does not float.
-    sidebarPointer: () => Promise.reject(notOnThePhone("ポインター操作")),
 
     // Sheets and dialogs are the window's: shown on the desktop.
     openModal: (request) =>

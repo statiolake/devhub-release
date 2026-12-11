@@ -27,6 +27,20 @@ export interface MemberAgent {
    * reader's clock reads it now; absent: none waits so.
    */
   readonly quietFor?: number;
+  /** Its conversation stands stopped by a failure (`AgentStop`). */
+  readonly stop?: unknown;
+  /** Its conversation stands stopped at a usage limit (`AgentLimitStop`). */
+  readonly limitStop?: unknown;
+}
+
+/**
+ * Its conversation stands stopped, waiting on someone: by a failure
+ * (`AgentStop`) or at a usage limit. Neither at work nor at its prompt:
+ * words queued for it go nowhere until it gets going again, so they are
+ * not work (`agentWorks`), and its task holds no slot.
+ */
+export function stoppedOn(agent: MemberAgent): boolean {
+  return agent.stop !== undefined || agent.limitStop !== undefined;
 }
 
 /**
@@ -127,6 +141,7 @@ export function waitsOnPerson(agent: MemberAgent): boolean {
  */
 export function agentWorks(agent: MemberAgent): boolean {
   return (
+    !stoppedOn(agent) &&
     (agent.status === "working" || agent.sending === true) &&
     !agent.stopping &&
     agent.maintenance !== true &&

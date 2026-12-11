@@ -58,79 +58,80 @@ VS Code の日本語表示と同じく、**名前として働く語は英語の�
 
 ## 用語
 
-| 英語                          | 日本語                                  | 備考                                            |
-| ----------------------------- | --------------------------------------- | ----------------------------------------------- |
-| Agent                         | エージェント                            |                                                 |
-| Agent profile / profile       | エージェントプロファイル / プロファイル |                                                 |
-| API key                       | API キー                                |                                                 |
-| Approve / Allow               | 許可                                    | 拡張機能・権限                                  |
-| Accept                        | 承認                                    | 計画・入力要求                                  |
-| Back                          | 戻る                                    |                                                 |
-| Browser                       | ブラウザ                                |                                                 |
-| Built-in browser              | 内蔵ブラウザ                            | 右エリアのブラウザ。「内蔵ブラウザで開く」      |
-| Bug report                    | 不具合報告                              | Orchestrator。エスカレーションとは別。見た目はエスカレーションと同じ（ボタンは入力欄の上） |
-| Cancel                        | キャンセル                              |                                                 |
-| Card                          | カード                                  |                                                 |
-| Charter                       | 憲章                                    | Orchestrator。指示文と揃える                    |
-| Close                         | 閉じる                                  |                                                 |
-| Command palette               | コマンドパレット                        |                                                 |
-| Container / Dev Container     | コンテナ / Dev Container                |                                                 |
-| Continue / Stop (held ask)    | 続ける (+N) / 打ち切る                  | 保留中の指名                                    |
-| Conversation                  | 会話                                    |                                                 |
-| Decline / Deny                | 拒否                                    |                                                 |
-| Default                       | 既定 / デフォルト                       | ピッカーでは「既定」、設定値では「デフォルト」  |
-| Delete                        | 削除                                    |                                                 |
-| Desktop notification          | デスクトップ通知                        | OS の通知                                       |
-| Dictation / Voice input       | 音声入力                                |                                                 |
-| Dismiss                       | 閉じる                                  | 不具合報告の特別なボタンにも（何も送らずに閉じる） |
-| Done                          | 完了                                    |                                                 |
-| Editor                        | エディタ                                |                                                 |
-| Escalation                    | エスカレーション                        |                                                 |
-| Extensions                    | 拡張機能                                |                                                 |
-| Fork (delivery leader)        | リーダー（配信リーダー）                | 配信ごとのフォーク                              |
-| Group ask                     | 指名                                    | 次の発言者を指すこと                            |
-| Group chat / group            | グループ                                | GUI エージェントと人の会話                      |
-| Group message                 | 発言                                    | グループ。ターンの最終テキスト                  |
-| Handle                        | ハンドル                                | グループでの呼び名（@ で宛てる）                |
-| Main leader                   | メインリーダー                          |                                                 |
-| Member / worker               | メンバー                                |                                                 |
-| Gate                          | ゲート                                  |                                                 |
-| Idle                          | 待機                                    |                                                 |
-| Install                       | インストール                            |                                                 |
-| Leader                        | リーダー                                |                                                 |
-| Master                        | マスター                                |                                                 |
-| Notice                        | お知らせ                                | 右下のアプリ内通知。設計文書ではアプリ内通知    |
-| Off / On                      | オフ / オン                             | 一般のトグル。Orchestrator のモードは英語の Off |
-| Open                          | 開く                                    |                                                 |
-| Pane                          | ペイン                                  |                                                 |
-| Phone                         | スマートフォン                          |                                                 |
-| Pull request                  | プルリクエスト                          |                                                 |
-| Recently Closed               | 最近閉じた項目                          |                                                 |
-| Reload                        | 再読み込み                              |                                                 |
-| Retry                         | 再試行                                  | 不具合報告にも（イベントから上がったもの）      |
-| Reviewing / confirming        | 確認中                                  |                                                 |
-| Right area                    | 右エリア                                |                                                 |
-| Round                         | ラウンド                                | グループ。人の 1 通から                         |
-| Round budget                  | 議論の枠                                | グループ。指名で増える上限                      |
-| Settings                      | 設定                                    |                                                 |
-| Sign in / Sign out            | サインイン / サインアウト               |                                                 |
-| Skip                          | 飛ばす                                  | グループの番                                    |
-| Subagent                      | サブエージェント                        |                                                 |
-| Subscription                  | サブスクリプション                      |                                                 |
-| System browser                | システムブラウザ                        | OS の既定のブラウザ。「システムブラウザで開く」 |
-| Tab page                      | タブページ                              | エディタ                                        |
-| Task                          | タスク                                  |                                                 |
-| Terminal                      | ターミナル                              |                                                 |
-| Trust                         | 信頼                                    |                                                 |
-| Turn                          | ターン                                  |                                                 |
-| Update                        | 更新                                    |                                                 |
-| Waiting (agent status)        | 応答待ち                                | サイドバーの状態表示                            |
-| Waiting (task) / queued       | 待機 / 待機中                           |                                                 |
-| Window                        | ウインドウ                              |                                                 |
-| Working                       | 処理中                                  |                                                 |
-| Workspace                     | ワークスペース                          |                                                 |
-| Worktree                      | ワークツリー                            |                                                 |
-| 5-hour window / weekly window | 5 時間枠 / 週間枠                       |                                                 |
+| 英語                          | 日本語                                  | 備考                                                                                                  |
+| ----------------------------- | --------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Agent                         | エージェント                            |                                                                                                       |
+| Agent profile / profile       | エージェントプロファイル / プロファイル |                                                                                                       |
+| API key                       | API キー                                |                                                                                                       |
+| Approve / Allow               | 許可                                    | 拡張機能・権限                                                                                        |
+| Accept                        | 承認                                    | 計画・入力要求                                                                                        |
+| Back                          | 戻る                                    |                                                                                                       |
+| Browser                       | ブラウザ                                |                                                                                                       |
+| Built-in browser              | 内蔵ブラウザ                            | 右エリアのブラウザ。「内蔵ブラウザで開く」                                                            |
+| Bug report                    | 不具合報告                              | Orchestrator。エスカレーションとは別。見た目はエスカレーションと同じ（ボタンは入力欄の上）            |
+| Cancel                        | キャンセル                              |                                                                                                       |
+| Card                          | カード                                  |                                                                                                       |
+| Charter                       | 憲章                                    | Orchestrator。指示文と揃える                                                                          |
+| Close                         | 閉じる                                  |                                                                                                       |
+| Command palette               | コマンドパレット                        |                                                                                                       |
+| Container / Dev Container     | コンテナ / Dev Container                |                                                                                                       |
+| Continue / Stop (held ask)    | 続ける (+N) / 打ち切る                  | 保留中の指名                                                                                          |
+| Conversation                  | 会話                                    |                                                                                                       |
+| Decline / Deny                | 拒否                                    |                                                                                                       |
+| Default                       | 既定 / デフォルト                       | ピッカーでは「既定」、設定値では「デフォルト」                                                        |
+| Delete                        | 削除                                    |                                                                                                       |
+| Desktop notification          | デスクトップ通知                        | OS の通知                                                                                             |
+| Dictation / Voice input       | 音声入力                                |                                                                                                       |
+| Dismiss                       | 閉じる                                  | 不具合報告の特別なボタンにも（何も送らずに閉じる）                                                    |
+| Done                          | 完了                                    |                                                                                                       |
+| Editor                        | エディタ                                |                                                                                                       |
+| Escalation                    | エスカレーション                        |                                                                                                       |
+| Extensions                    | 拡張機能                                |                                                                                                       |
+| Fork (delivery leader)        | リーダー（配信リーダー）                | 配信ごとのフォーク                                                                                    |
+| Group ask                     | 指名                                    | 次の発言者を指すこと                                                                                  |
+| Group chat / group            | グループ                                | GUI エージェントと人の会話                                                                            |
+| Group message                 | 発言                                    | グループ。ターンの最終テキスト                                                                        |
+| Handle                        | ハンドル                                | グループでの呼び名（@ で宛てる）                                                                      |
+| Main leader                   | メインリーダー                          |                                                                                                       |
+| Member / worker               | メンバー                                |                                                                                                       |
+| Gate                          | ゲート                                  |                                                                                                       |
+| Idle                          | 待機                                    |                                                                                                       |
+| Install                       | インストール                            |                                                                                                       |
+| Leader                        | リーダー                                |                                                                                                       |
+| Master                        | マスター                                |                                                                                                       |
+| Notice                        | お知らせ                                | 右下のアプリ内通知。設計文書ではアプリ内通知                                                          |
+| Off / On                      | オフ / オン                             | 一般のトグル。Orchestrator のモードは英語の Off                                                       |
+| Open                          | 開く                                    |                                                                                                       |
+| Pane                          | ペイン                                  |                                                                                                       |
+| Phone                         | スマートフォン                          |                                                                                                       |
+| Pull request                  | プルリクエスト                          |                                                                                                       |
+| Recently Closed               | 最近閉じた項目                          |                                                                                                       |
+| Reload                        | 再読み込み                              |                                                                                                       |
+| Retry                         | 再試行                                  | 不具合報告にも（イベント、繰り返せる操作）                                                            |
+| Reviewing / confirming        | 確認中                                  |                                                                                                       |
+| Right area                    | 右エリア                                |                                                                                                       |
+| Round                         | ラウンド                                | グループ。人の 1 通から                                                                               |
+| Round budget                  | 議論の枠                                | グループ。指名で増える上限                                                                            |
+| Settings                      | 設定                                    |                                                                                                       |
+| Sign in / Sign out            | サインイン / サインアウト               |                                                                                                       |
+| Skip                          | 飛ばす                                  | グループの番                                                                                          |
+| Subagent                      | サブエージェント                        |                                                                                                       |
+| Subscription                  | サブスクリプション                      |                                                                                                       |
+| System browser                | システムブラウザ                        | OS の既定のブラウザ。「システムブラウザで開く」                                                       |
+| Tab page                      | タブページ                              | エディタ                                                                                              |
+| Task                          | タスク                                  |                                                                                                       |
+| Terminal                      | ターミナル                              |                                                                                                       |
+| Trust                         | 信頼                                    |                                                                                                       |
+| Turn                          | ターン                                  |                                                                                                       |
+| Update                        | 更新                                    |                                                                                                       |
+| Waiting (agent status)        | 応答待ち                                | サイドバーの状態表示                                                                                  |
+| Waiting (task) / queued       | 待機 / 待機中                           |                                                                                                       |
+| Window                        | ウインドウ                              |                                                                                                       |
+| Window's page                 | ウインドウのページ                      | Task Manager の行。ウインドウ全体を描く一つのページ（サイドバー・エージェント・お知らせ・質問も含む） |
+| Working                       | 処理中                                  |                                                                                                       |
+| Workspace                     | ワークスペース                          |                                                                                                       |
+| Worktree                      | ワークツリー                            |                                                                                                       |
+| 5-hour window / weekly window | 5 時間枠 / 週間枠                       |                                                                                                       |
 
 ## エディタ（Vim）
 

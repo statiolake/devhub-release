@@ -3,9 +3,8 @@
  *
  * The affordance is unchanged and the rule behind it is unchanged; what moved
  * is where it is drawn. It used to be a breathing ring in the App Shell page's
- * DOM, and a `WebContentsView` paints above that document — so the signal was
- * hidden for as long as there was an editor on screen, which is most of a
- * session. It is the window that says it now — a badge, and only a badge —
+ * DOM, hidden (while workbenches were views above it) whenever an editor was
+ * on screen. It is the window that says it now — a badge, and only a badge —
  * and the rule retracts.
  */
 

@@ -680,6 +680,38 @@ describe("what only an account shows, read from the ACP specification", () => {
 		expect(state.failure.detail).toContain("opencode auth login");
 	});
 
+	it("stops the conversation as not signed in when the provider refuses a turn for want of a sign-in, and a restart lifts it", () => {
+		for (const error of [
+			{ code: -32000, message: "Authentication required" },
+			{ code: -32603, message: "Unauthorized: invalid API key" },
+		]) {
+			const target = ready();
+			const [prompt] = target.encode({
+				kind: "send",
+				text: "hi",
+				images: [],
+				origin: "person",
+			});
+			target.sent(prompt!);
+			const id = (JSON.parse(prompt!) as { id: number }).id;
+			target.received(JSON.stringify({ jsonrpc: "2.0", id, error }));
+			const { state } = target.transcript;
+			expect(state).toMatchObject({
+				phase: "broken",
+				failure: {
+					code: "not_signed_in",
+					detail: expect.stringContaining("opencode auth login") as string,
+				},
+			});
+			// The refused turn is over: nothing reads as running.
+			expect(target.transcript.entries.at(-1)).toMatchObject({
+				kind: "turn-end",
+				outcome: "failed",
+			});
+			expect(target.restart().kind).toBe("restart");
+		}
+	});
+
 	it("ends a turn the provider refused as failed, with its words", () => {
 		const target = ready();
 		const [prompt] = target.encode({

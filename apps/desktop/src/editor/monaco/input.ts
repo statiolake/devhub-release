@@ -3,14 +3,14 @@
  * (`docs/editor.md` "Keys: what reaches Monaco", "Paste and the mouse",
  * "IME and Japanese input"): the page's listeners in front of Monaco.
  *
- * - **keydown**, on `window` in the capture phase, before Monaco's own
+ * - **keydown**, on the Editor's element in the capture phase, before Monaco's own
  *   listeners: a key of an IME composition or a dead key (`keys.ts`'
  *   `compose`) is let through to Monaco's textarea, which is writable only
  *   in insert and replace mode. Every other key is `preventDefault`ed and
  *   stopped first, whether the engine uses it or not, and then given to the
  *   engine, so no key ever reaches Monaco's keybindings, not even one the
  *   engine throws on (the throw goes on up: the page reports it).
- * - **paste, copy, cut**, on `window` in the capture phase: never Monaco's.
+ * - **paste, copy, cut**, on the Editor's element in the capture phase: never Monaco's.
  *   They are the GUI clipboard keys for the current mode, `<D-v>`, `<D-c>`
  *   and `<D-x>` (G1 binds them); a paste first hands its text to the page
  *   (`onPasteText`), which keeps the clipboard copy the engine reads, and a
@@ -20,7 +20,7 @@
  *   text is typed through the view's `type` and given to the engine as a
  *   commit, as an IME commit is.
  * - **compositions**: Monaco types them; the engine hears each commit once
- *   (`ime.ts`), in the bubble phase on `window`, after Monaco's own handler
+ *   (`ime.ts`), in the bubble phase on the Editor's element, after Monaco's own handler
  *   on the textarea has applied it.
  */
 
@@ -40,7 +40,11 @@ export interface InputTarget {
 }
 
 export interface InputOptions {
-  readonly window: Window;
+  /**
+   * The Editor's own element: what it hears is what happens in it, and a
+   * key in another region of the window's document is not its.
+   */
+  readonly root: HTMLElement;
   readonly target: InputTarget;
   /** The view's insert primitives (a drop types through them). */
   readonly insert: InsertPrimitives;
@@ -72,7 +76,7 @@ const inserting = (mode: Mode) => mode === "insert" || mode === "replace";
 
 /** Install the listeners; the result removes them. */
 export function listenInput(options: InputOptions): { dispose(): void } {
-  const { window: win, target } = options;
+  const { root: win, target } = options;
   const layout = new BaseKeys();
   let ime: ImeState = IME_IDLE;
 
@@ -105,6 +109,8 @@ export function listenInput(options: InputOptions): { dispose(): void } {
 
   const onDrop = (event: DragEvent) => {
     if (options.passThrough?.(event)) return;
+    // Files from the OS are opened, not typed: the page's (`page/drops.ts`).
+    if (event.dataTransfer?.types.includes("Files") === true) return;
     event.preventDefault();
     event.stopPropagation();
     if (!inserting(target.mode) || target.awaitsChar) return;
@@ -131,6 +137,7 @@ export function listenInput(options: InputOptions): { dispose(): void } {
       isComposing: e.isComposing,
     });
   };
+  // The focus left the Editor, or the window went to the back.
   const onBlur = () => step({ type: "reset" });
 
   const capture: [string, EventListener][] = [
@@ -144,7 +151,7 @@ export function listenInput(options: InputOptions): { dispose(): void } {
     ["compositionstart", onCompositionStart],
     ["compositionend", onCompositionEnd as EventListener],
     ["input", onInput],
-    ["blur", onBlur],
+    ["focusout", onBlur],
   ];
   for (const [type, listener] of capture) {
     win.addEventListener(type, listener, true);

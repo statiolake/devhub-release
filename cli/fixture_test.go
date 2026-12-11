@@ -47,7 +47,7 @@ func TestRequestFixture(t *testing.T) {
 	report := "what I saw\n"
 	bug.Stdin = &report
 	add(bug)
-	attach, _ := RequestFor(Command{Kind: KindTell, Args: []string{"escalation", "new", "--kind", "blocked_by_mechanism", "--task", "1", "--title", "t", "--body", "b", "--attach", "shot.png"}}, "/srv/app", "/home/u", "", caller)
+	attach, _ := RequestFor(Command{Kind: KindTell, Args: []string{"escalation", "new", "--task", "1", "--title", "t", "--body", "b", "--attach", "shot.png"}}, "/srv/app", "/home/u", "", caller)
 	attach.Files = map[string]string{"/srv/app/shot.png": "iVBORw0KGgo="}
 	add(attach)
 	resume, _ := RequestFor(Command{Kind: KindTell, Args: []string{"agent", "resume", "%T", "--profile", "claude-fast"}}, "/srv/app", "/home/u", "", caller)

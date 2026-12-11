@@ -30,6 +30,11 @@
  * first, so it is judged against contexts it has heard of, never a guess.
  */
 
+import {
+	deliverToGuest,
+	type GuestPage,
+	GUEST_METHODS,
+} from "./guestCommands.js";
 import { agentNavigable, pageMethodAllowed, PolicyRefusal } from "./policy.js";
 import { PageWorlds } from "./worlds.js";
 
@@ -137,8 +142,17 @@ export class DebuggerMux {
 	>();
 	/** Which worlds an Agent may reach (`worlds.ts`). */
 	private readonly worlds = new PageWorlds();
+	/** The commands sent and not yet answered, by how each is refused. */
+	private readonly inFlight = new Set<(error: Error) => void>();
 
-	constructor(target: DebuggerTarget) {
+	/**
+	 * `page` is the page's own `webContents`: what its debugger does not
+	 * keep to the page goes there instead (`guestCommands.ts`).
+	 */
+	constructor(
+		target: DebuggerTarget,
+		private readonly page: GuestPage,
+	) {
 		this.target = target;
 	}
 
@@ -187,7 +201,7 @@ export class DebuggerMux {
 					// Chromium would: Playwright files a context under its
 					// frame, and learns its frames from `Page.getFrameTree`,
 					// sent just before.
-					await this.target.debugger.sendCommand(method, params, sessionId);
+					await this.command(method, params, sessionId);
 					for (const context of this.contexts.get(key)?.values() ?? []) {
 						listener("Runtime.executionContextCreated", { context }, sessionId);
 					}
@@ -213,21 +227,17 @@ export class DebuggerMux {
 				const input = method.startsWith("Input.");
 				if (input) this.inputInFlight += 1;
 				try {
-					const answer = await this.target.debugger.sendCommand(
-						method,
-						params,
-						sessionId,
-					);
+					if (GUEST_METHODS.has(method))
+						return await deliverToGuest(this.page, method, params);
+					const answer = await this.command(method, params, sessionId);
 					if (method === "Runtime.enable") this.runtimeEnabled.add(key);
 					const refused = this.worlds.refuseAnswer(method, answer, key);
 					if (refused !== undefined) {
-						await this.target.debugger
-							.sendCommand(
-								"Runtime.releaseObject",
-								{ objectId: refused.objectId },
-								sessionId,
-							)
-							.catch(() => undefined);
+						await this.command(
+							"Runtime.releaseObject",
+							{ objectId: refused.objectId },
+							sessionId,
+						).catch(() => undefined);
 						throw new PolicyRefusal(method, refused.why);
 					}
 					return answer;
@@ -270,7 +280,7 @@ export class DebuggerMux {
 		params: Readonly<Record<string, unknown>> = {},
 	): Promise<unknown> {
 		this.ensureAttached();
-		return this.target.debugger.sendCommand(method, params);
+		return this.command(method, params);
 	}
 
 	/**
@@ -287,7 +297,7 @@ export class DebuggerMux {
 	): Promise<unknown> {
 		if (this.target.isDestroyed()) throw new Error("the tab is closed");
 		this.ensureAttached();
-		return this.target.debugger.sendCommand(method, params);
+		return this.command(method, params);
 	}
 
 	/** Hear the page's events as a client does, without sending as one: DevHub's own. */
@@ -297,8 +307,23 @@ export class DebuggerMux {
 		return () => this.listeners.delete(listener);
 	}
 
-	/** End every client: the tab closed. */
+	/**
+	 * The page's renderer went (`render-process-gone`): every command in
+	 * flight is refused. Chromium does not answer them, nor let go of the
+	 * guest's debugger (measured: an Agent's `evaluate` in flight when its
+	 * tab crashed never settled).
+	 */
+	pageGone(reason: string): void {
+		this.abandon(reason);
+	}
+
+	/**
+	 * End every client: the tab closed (a popup closes itself once it is
+	 * done). A command in flight is refused, not left waiting on a page that
+	 * will never answer it.
+	 */
 	dispose(): void {
+		this.abandon("closed");
 		this.listeners.clear();
 		this.commandListeners.clear();
 		this.detach();
@@ -316,15 +341,15 @@ export class DebuggerMux {
 			// otherwise act as a page in the background. Sent on every
 			// attachment, a new one after Chromium let go included, and by no
 			// road's client — a raw CDP client gets it as Playwright would.
-			void this.target.debugger
-				.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true })
-				.catch((error: unknown) => {
-					// Only a page that went as it was attached: said, not hidden.
-					console.warn(
-						"[devhub] browser: focus emulation was not turned on:",
-						error,
-					);
-				});
+			void this.command("Emulation.setFocusEmulationEnabled", {
+				enabled: true,
+			}).catch((error: unknown) => {
+				// Only a page that went as it was attached: said, not hidden.
+				console.warn(
+					"[devhub] browser: focus emulation was not turned on:",
+					error,
+				);
+			});
 		}
 		if (this.wired) return;
 		this.wired = true;
@@ -333,13 +358,11 @@ export class DebuggerMux {
 			if (verdict === "resume") {
 				// A pause in a world that is not the Agent's (the preload's,
 				// Electron's bundle): nobody may act in it, so nobody hears it.
-				void this.target.debugger
-					.sendCommand(
-						"Debugger.resume",
-						{},
-						sessionId.length === 0 ? undefined : sessionId,
-					)
-					.catch(() => undefined);
+				void this.command(
+					"Debugger.resume",
+					{},
+					sessionId.length === 0 ? undefined : sessionId,
+				).catch(() => undefined);
 				return;
 			}
 			if (verdict === "keep") return;
@@ -398,8 +421,43 @@ export class DebuggerMux {
 		sessionId: string | undefined,
 	): Promise<void> {
 		if (this.runtimeEnabled.has(key)) return;
-		await this.target.debugger.sendCommand("Runtime.enable", {}, sessionId);
+		await this.command("Runtime.enable", {}, sessionId);
 		this.runtimeEnabled.add(key);
+	}
+
+	/**
+	 * A command to the debugger, kept until it answers: one in flight when
+	 * the page's renderer goes never answers, and an Agent waiting on it
+	 * would wait for ever. So it is refused then (`pageGone`). One whose page
+	 * closed as it was handled is refused the same way, by that name, as
+	 * Electron answers it ("target closed while handling command").
+	 */
+	private command(
+		method: string,
+		params?: unknown,
+		sessionId?: string,
+	): Promise<unknown> {
+		return new Promise((resolve, reject) => {
+			this.inFlight.add(reject);
+			this.target.debugger
+				.sendCommand(method, params, sessionId)
+				.then(resolve, (error: unknown) => {
+					reject(
+						error instanceof Error &&
+							error.message === "target closed while handling command"
+							? went("closed")
+							: error,
+					);
+				})
+				.finally(() => this.inFlight.delete(reject));
+		});
+	}
+
+	/** Every command in flight refused: the page went without answering. */
+	private abandon(reason: string): void {
+		const error = went(reason);
+		for (const refuse of [...this.inFlight]) refuse(error);
+		this.inFlight.clear();
 	}
 
 	private detach(): void {
@@ -412,4 +470,9 @@ export class DebuggerMux {
 			}
 		}
 	}
+}
+
+/** A command refused because its page went: why, by name. */
+function went(reason: string): Error {
+	return new Error(`the tab's page went (${reason}) before it answered`);
 }

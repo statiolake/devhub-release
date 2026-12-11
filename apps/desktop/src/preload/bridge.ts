@@ -7,21 +7,21 @@
  * forwards one request and lets the failure through. A rejected call surfaces
  * in the page's error area rather than being turned into a quiet default here.
  *
- * What a page's bridge *is* is decided in `preload/<page>.ts`, which names the
- * fragments it takes and spells the members only it has. That file is the
- * enforcement: a member a page does not own is absent from the object the
- * context bridge exposes, so the page cannot spell it at all.
+ * What a window's bridge *is* is decided in `preload/<window>.ts` (the main
+ * window's `shell.ts`, Settings', the Task Manager's, the Token Manager's),
+ * which names the fragments it takes and spells the members only it has.
+ * That file is the enforcement: a member a window does not own is absent
+ * from the object the context bridge exposes, so its page cannot spell it.
  *
- * VS Code calls `app.enableSandbox()`, so every renderer — DevHub's pages
- * included — is sandboxed, and a sandboxed preload is a single CommonJS file
- * with no module resolver behind it. Each page's preload is bundled on its
- * own, which is why this module is shared as source and never as a chunk.
+ * Every DevHub renderer is sandboxed, and a sandboxed preload is a single
+ * CommonJS file with no module resolver behind it. Each window's preload is
+ * bundled on its own, which is why this module is shared as source and never
+ * as a chunk.
  */
 
-import { ipcRenderer, webFrame } from "electron";
+import { ipcRenderer } from "electron";
 import {
 	CHANNELS,
-	LAYOUT_SETTLE_TIMEOUT_MS,
 	type AgentActionWire,
 	type AgentActionsBridge,
 	type AgentProfilesBridge,
@@ -34,12 +34,10 @@ import {
 	type IssueAssignment,
 	type IssueFolderRequest,
 	type IssueRepository,
-	type LayoutPreviewWire,
 	type ModalRequest,
 	type PageBridge,
 	type ProjectionBridge,
 	type RepositoryStatusBridge,
-	type SettleLayoutWire,
 	type OrchestratorBoardBridge,
 	type UsageLimitsBridge,
 	type SshHostWire,
@@ -59,6 +57,7 @@ import type {
 	ReplayWire,
 } from "../ipc/appShell.js";
 import type { WebFrameReadWire, WebFramesBridge } from "../ipc/contract.js";
+import type { BrowserOpener } from "../model/fileOpeners.js";
 import type {
 	OrchestratorBoardWire,
 	RepositoryStatusWire,
@@ -101,92 +100,7 @@ export function onCurrent<T>(
 	};
 }
 
-/**
- * Main holding this page's view off the window at a new size until the page
- * has drawn at it (`ShellWindow.staged`): answered from here, for every page,
- * so no page can forget it. Not a member of any bridge — nothing in a page
- * asks or answers it.
- *
- * Drawn is: the viewport has the size asked for, nothing on the page says
- * it is still drawing at it (`[data-devhub-drawing]`), and two more frames have begun since — the one laid out at that
- * size has been handed to the compositor by then, so the view moved into
- * place shows it, and not the picture from before. A page that never
- * reaches the size (it was resized again) says nothing, and main stops
- * waiting by itself (`LAYOUT_SETTLE_TIMEOUT_MS`).
- *
- * While it waits off the window the page is marked `data-devhub-staged`:
- * nothing it draws then is seen (the visual-stability suite leaves those
- * frames out).
- */
-function answerSettleLayout(): void {
-	on<SettleLayoutWire>(CHANNELS.settleLayout, (ask) => {
-		const started = performance.now();
-		const root = document.documentElement;
-		root.dataset["devhubStaged"] = String(ask.token);
-		const unstage = () => {
-			if (root.dataset["devhubStaged"] === String(ask.token))
-				delete root.dataset["devhubStaged"];
-		};
-		// Main puts the view in its place by then, answered or not.
-		setTimeout(unstage, LAYOUT_SETTLE_TIMEOUT_MS);
-		const waiting = () =>
-			performance.now() - started < LAYOUT_SETTLE_TIMEOUT_MS;
-		const settled = (frames: number) => {
-			if (frames === 0) {
-				ipcRenderer.send(CHANNELS.layoutSettled, ask.token);
-				unstage();
-				return;
-			}
-			requestAnimationFrame(() => settled(frames - 1));
-		};
-		const drawn = () => {
-			if (document.querySelector("[data-devhub-drawing]") && waiting())
-				requestAnimationFrame(drawn);
-			else settled(2);
-		};
-		const sized = () => {
-			// In window pixels: a zoomed page's viewport is its CSS pixels,
-			// `zoom` window pixels each, rounded (`followPageZoom`).
-			const zoom = webFrame.getZoomFactor();
-			if (
-				Math.abs(window.innerWidth * zoom - ask.width) <= zoom / 2 + 0.01 &&
-				Math.abs(window.innerHeight * zoom - ask.height) <= zoom / 2 + 0.01
-			) {
-				drawn();
-			} else if (performance.now() - started < 1000) {
-				requestAnimationFrame(sized);
-			}
-		};
-		requestAnimationFrame(sized);
-	});
-}
-
-/**
- * The page zoom main says this page is drawn at (`CHANNELS.getPageZoom`):
- * the Agent panes' zoom on a terminal page or the conversations, `1` on every
- * other. Applied with `webFrame`, which zooms this page alone — main's
- * `webContents.setZoomFactor` is Chromium's zoom per origin and would zoom
- * every DevHub page with it — and asked again on every load, since a reload
- * does not keep it. Not a member of any bridge: nothing in a page asks or
- * answers it, so the whole page is scaled (glyphs, cells, paddings, borders,
- * canvases at the zoomed device pixel ratio) and nothing in it is a length
- * worked out at another size (`model/terminalZoom.ts`).
- */
-function followPageZoom(): void {
-	onCurrent<number>(
-		CHANNELS.getPageZoom,
-		CHANNELS.pageZoomChanged,
-		(factor) => {
-			if (!Number.isFinite(factor) || factor <= 0) return;
-			if (Math.abs(webFrame.getZoomFactor() - factor) < 1e-6) return;
-			webFrame.setZoomFactor(factor);
-		},
-	);
-}
-
 export function pageBridge(): PageBridge {
-	answerSettleLayout();
-	followPageZoom();
 	return {
 		// One way, and it has to be: see `raiseFailure` in `ipc/contract.ts`.
 		raiseFailure: (error: AppError) => {
@@ -424,12 +338,17 @@ export function attachContainer(workspaceId: string): Promise<void> {
 	) as Promise<void>;
 }
 
-export function openLink(url: string, target?: LinkTarget): Promise<void> {
-	return ipcRenderer.invoke(CHANNELS.openLink, url, target) as Promise<void>;
-}
-
-export function previewLayout(preview: LayoutPreviewWire): Promise<void> {
-	return ipcRenderer.invoke(CHANNELS.previewLayout, preview) as Promise<void>;
+export function openLink(
+	url: string,
+	target?: LinkTarget,
+	where?: BrowserOpener,
+): Promise<void> {
+	return ipcRenderer.invoke(
+		CHANNELS.openLink,
+		url,
+		target,
+		where,
+	) as Promise<void>;
 }
 
 /** Hand the keyboard back to whatever is on screen — Escape in the chrome. */

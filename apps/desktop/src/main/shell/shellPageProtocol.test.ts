@@ -1,7 +1,7 @@
 /**
  * Every page is served already knowing the window's chrome geometry.
  *
- * The title bar's height and the lights' span are main's (`windowLayout.ts`),
+ * The title bar's height and the lights' span are main.s (`model/windowLayout.ts`),
  * and the page's stylesheets read them without declaring them — so a page
  * served without them is a page with a bar of no height. That is why the
  * geometry is written whether or not there is a palette, and why a page this
@@ -14,7 +14,7 @@ import type { ShellPalette } from "../../ipc/palette.js";
 vi.mock("../electron.js", () => ({ electron: {} }));
 
 const { served, chromeStyleSheet } = await import("./shellPageProtocol.js");
-const { chromeVariables } = await import("./windowLayout.js");
+const { chromeVariables } = await import("../../model/windowLayout.js");
 
 const PAGE = `<!doctype html>
 <html lang="en">

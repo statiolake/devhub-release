@@ -167,7 +167,7 @@ describe("the Orchestrator row", () => {
       id: 40,
       taskId: 30,
       origin: "devhub",
-      kind: "observed",
+      kind: "question",
     });
     mount(snapshot(true), {
       ...EMPTY_BOARD,

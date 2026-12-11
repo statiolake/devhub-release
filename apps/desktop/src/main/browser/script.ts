@@ -21,6 +21,7 @@
  * says `domcontentloaded` or `commit` — as their own contract, as Playwright's do.
  */
 
+import { containerWords } from "../../model/browserContainer.js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { Worker } from "node:worker_threads";
@@ -574,9 +575,7 @@ class ScriptHost implements ScriptPort {
 					tab: tab.id,
 					url,
 					action: "newTab",
-					...(tab.incognito
-						? { detail: `secret container ${String(tab.container)}` }
-						: {}),
+					...(tab.incognito ? { detail: containerWords(tab) } : {}),
 					outcome: "ok",
 				});
 				return {

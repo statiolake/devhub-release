@@ -1,65 +1,85 @@
 /**
- * The window's own page, and its entry point.
+ * The window's page, and its entry point: one document drawing every region
+ * of the window (`window/ShellDocument.tsx`, `docs/window-and-pages.md`).
  *
- * `index.html` is this page and nothing else. It used to be three surfaces
- * behind a `?window=` role — the App Shell, the modal overlay and the Settings
- * window — which meant each of them loaded the other two's code and took the
- * other two's subscriptions. Every one of them is its own entry now, Settings
- * last, and there is no role left to switch on: which page this is, is which
- * file main loaded.
- *
- * What is drawn here is what is left when the Sidebar, the Agents, the notices
- * and the questions are all views of their own: the title bar, the states in
- * which there is no child view to show, and the seam of a split.
- *
- * `installFocusHome` used to be here. It is gone with the file: it existed
- * because the Sidebar's DOM and an Agent's DOM were in one document, so a
- * click on a row left the keyboard on that row while the Agent was what was on
- * screen. Two views cannot have that problem, and where the keyboard goes is
- * the window's one answer (`main/shell/windowLayout.ts`, `keyboardChild`).
+ * What the document needs once, whatever it draws, is installed here,
+ * outside React, so no remount can drop any of it: the failure handler, the
+ * selection guard, the palette and the monospace family (kept current when
+ * the settings change), the mouse's side buttons, the lightboxes main is
+ * told of, the zoom's badge, the keyboard's layer (`window/keyboard.ts`)
+ * and the pointer's watch (`window/arrangement.tsx`).
  */
 
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { AppShell } from "./AppShell";
 import { installMonoFont, installPalette } from "./appearance";
-import { installRootFailureHandler } from "./failure";
-import { PageBoundary } from "./PageBoundary";
+import { installRootFailureHandler, subscribeToUnhandled } from "./failure";
+import { raiseUnlessReported } from "./model/pageModel";
 import { installSelectionGuard } from "./selection";
+import { installHistoryButtons } from "./historyButtons";
+import { reportLightboxes } from "./conversation/lightboxLayer";
+import { installZoomIndicator } from "./zoomIndicator";
 import { WINDOW_TITLES } from "../ipc/windowTitles";
+import { shellBridge } from "./window/bridge";
+import { installKeyboard } from "./window/keyboard";
+import {
+  installPointerWatch,
+  WindowLayoutProvider,
+} from "./window/arrangement";
+import { ShellDocument } from "./window/ShellDocument";
+import { ignoreMonacoCancellations } from "../editor/monaco/load";
 import "./styles/tokens.css";
 import "./styles/windowBackground.css";
 import "./styles/shell.css";
 import "./styles/macos.css";
 import "./styles/reorder.css";
+import "./styles/toast.css";
+import "./sidebar/sidebarPage.css";
+import "./agents/agentsPage.css";
+import "./pane/panePage.css";
+import "./picker/picker.css";
+import "./side/side.css";
+import "./tooltip/tooltipPage.css";
 
 const container = document.getElementById("root");
 if (!container) {
-  throw new Error("the App Shell page has no #root element");
+  throw new Error("the window's page has no #root element");
 }
 
-// Installed outside React so no remount can drop any of them. The palette is
-// one of these: the page was served wearing it, and this is only what keeps it
-// current when a workbench changes theme. The monospace family is another:
-// the terminal's, kept current when the settings change.
+// The Editors' Monaco leaves some of its own cancellations unhandled,
+// which are not failures: dropped before the root handler hears them.
+ignoreMonacoCancellations(window);
 installRootFailureHandler();
+// What no one caught, raised once for the whole document.
+subscribeToUnhandled((error) => {
+  raiseUnlessReported(shellBridge(), error);
+});
 installSelectionGuard(document);
 installPalette(document);
 installMonoFont(document);
+// The mouse's side buttons walk the app's history (`historyButtons.ts`);
+// the keys for it are main's (`main/shell/historyKeys.ts`).
+installHistoryButtons(document, (direction) => {
+  void shellBridge().dispatch({ type: "navigate_history", direction });
+});
+// A lightbox open is closed by Back and Forward, not walked under: main is
+// told while one is (`lightboxLayer.ts`).
+reportLightboxes(shellBridge());
+// The Agent panes' zoom, said for a moment when it changes.
+installZoomIndicator(document);
+installKeyboard(shellBridge());
+installPointerWatch();
 
-// Set, and then ignored: this window's name depends on what is on screen,
-// which only main knows, so main refuses the page's title and names the window
-// itself. See `ipc/windowTitles.ts`.
+// Set, and then ignored: the window's name depends on what is on screen,
+// which only main knows (`ipc/windowTitles.ts`).
 document.title = WINDOW_TITLES.shell;
 
-// One boundary per page, and this is where this one begins. It is the
-// only catch React can reach — a component that throws while rendering takes
-// the tree with it, and the window handler that would report it has nothing
-// left to report into. See `PageBoundary.tsx`.
+// The boundaries are per region (`ShellDocument.tsx`, `PageBoundary.tsx`):
+// one region that throws while rendering takes only itself.
 createRoot(container).render(
   <StrictMode>
-    <PageBoundary>
-      <AppShell />
-    </PageBoundary>
+    <WindowLayoutProvider>
+      <ShellDocument />
+    </WindowLayoutProvider>
   </StrictMode>,
 );

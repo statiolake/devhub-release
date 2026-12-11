@@ -193,7 +193,7 @@ export interface Task {
   /**
    * The steps the person let it proceed to (docs/orchestrator.md,
    * "Workflows": `approval = "<step>"`), by step: recorded on 「すすめてよい」
-   * on a `proceed` whose premise held. It lets the task enter a state of
+   * on an `approval` whose premise held. It lets the task enter a state of
    * the step; once entered (`entered`) it holds while the task stays in a
    * state of the step, and leaving consumes it.
    */
@@ -292,7 +292,7 @@ export interface TaskPlacement {
 
 /** One proceeded step (`Task.approvals`). */
 export interface TaskApproval {
-  /** The `proceed` the person answered 「すすめてよい」. */
+  /** The `approval` the person answered 「すすめてよい」. */
   readonly escalation: number;
   readonly at: number;
   /** The task's `premiseRev` when it was released. */
@@ -300,7 +300,7 @@ export interface TaskApproval {
   /** The pull request's head DevHub read at release; absent: no pull request. */
   readonly head?: string;
   /**
-   * The task was read in a state of the step since: the proceed is in
+   * The task was read in a state of the step since: the approval is in
    * use, and leaving every state of the step consumes it.
    */
   readonly entered?: true;

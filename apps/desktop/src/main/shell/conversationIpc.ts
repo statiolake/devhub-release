@@ -1,5 +1,5 @@
 /**
- * The Agents page's side of the GUI Agents' conversations, in main.
+ * The window document's side of the GUI Agents' conversations, in main.
  *
  * Only that page may attach, and it is sent the events of exactly the
  * conversations it attached. A person's words arrive here as the person's:
@@ -44,16 +44,10 @@ export interface ConversationIpcOptions {
 	/** Each GUI Agent's unsent draft, handed out with the attachment and kept as the page reports it. */
 	readonly drafts: AgentDrafts;
 	/**
-	 * The Conversations page, the one page that draws conversations, once it
+	 * The window's document, the one page that draws conversations, once it
 	 * exists: what attaches, and is sent their events and words.
 	 */
-	readonly conversationsPage: () => WebContents | undefined;
-	/**
-	 * The Agents page, which asks about GUI Agents too without drawing them —
-	 * a terminal Agent carried on in the GUI, a file an Orchestrator's
-	 * escalation links to.
-	 */
-	readonly agentsPage: () => WebContents | undefined;
+	readonly page: () => WebContents | undefined;
 	/** Ask the model to carry an Agent on in the other presentation, resuming this session. */
 	readonly continueIn: (
 		agentId: AgentId,
@@ -183,7 +177,7 @@ export function registerConversationIpc(
 	const flush = () => {
 		const batch = queued;
 		queued = [];
-		const page = options.conversationsPage();
+		const page = options.page();
 		// A page that went away took its attachments with it; the one that
 		// replaces it attaches afresh.
 		if (page === undefined || page.isDestroyed()) {
@@ -200,13 +194,13 @@ export function registerConversationIpc(
 
 	// A new engine replayed every conversation: the page attaches afresh.
 	options.pagePorts?.onReplaced(() => {
-		const page = options.conversationsPage();
+		const page = options.page();
 		if (page === undefined || page.isDestroyed()) return;
 		page.send(CONVERSATION_CHANNELS.restarted);
 	});
 
 	/**
-	 * Every request: from the Conversations or the Agents page, about an
+	 * Every request: from the window's document, about an
 	 * Agent. Its failures are named where every IPC failure is (`pageIpc`),
 	 * and for the phone, which reaches `works` without IPC, by the same
 	 * `requestFailure`.
@@ -230,12 +224,9 @@ export function registerConversationIpc(
 				...rest: unknown[]
 			) => {
 				const from = event.sender;
-				if (
-					from !== options.conversationsPage() &&
-					from !== options.agentsPage()
-				) {
+				if (from !== options.page()) {
 					throw new Error(
-						"only the Conversations and Agents pages reach the GUI Agents' conversations",
+						"only the window's document reaches the GUI Agents' conversations",
 					);
 				}
 				if (typeof agentId !== "string")
@@ -248,9 +239,9 @@ export function registerConversationIpc(
 	handle(
 		CONVERSATION_CHANNELS.attach,
 		async (agentId): Promise<ConversationAttachReply> => {
-			const page = options.conversationsPage();
+			const page = options.page();
 			if (page === undefined)
-				throw new Error("the Conversations page went away while it attached");
+				throw new Error("the window's document went away while it attached");
 			watch(page);
 			const conversation = await options.conversations.of(agentId);
 			// Subscribed before the snapshot is taken, so no event can fall between

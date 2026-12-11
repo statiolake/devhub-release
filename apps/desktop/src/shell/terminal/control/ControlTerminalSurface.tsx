@@ -11,8 +11,10 @@ import "./menu.css";
 import "./chooser.css";
 import { useColorScheme } from "../../appearance";
 import { Failure, Waiting } from "../../components/shell/SurfaceState";
+import { mayTakeFocus } from "../../window/keyboard";
 import {
   GridPainter,
+  devicePixels,
   cssColor,
   fontOf,
   mixColors,
@@ -366,6 +368,7 @@ export function ControlTerminalSurface({
     preedit.hidden = true;
     const input = document.createElement("textarea");
     input.className = "control-input";
+    input.dataset["focusHome"] = "";
     input.setAttribute("aria-label", `${surfaceLabel} terminal input`);
     input.autocapitalize = "off";
     input.spellcheck = false;
@@ -608,7 +611,7 @@ export function ControlTerminalSurface({
       // ground takes, to the hairline: a coloured row (a TUI's bar, a
       // prompt's band) meets the line, not a strip of the default ground.
       {
-        const dpr = window.devicePixelRatio || 1;
+        const dpr = devicePixels(host);
         painter.setGridReach(
           new Map(
             view.panes.map((p) => {
@@ -635,7 +638,7 @@ export function ControlTerminalSurface({
       // border cell beside it, so panes split across and down line up, and
       // the boundary is a hairline on the shared edge. tmux's border cells
       // are not drawn. All on whole device pixels.
-      const dpr = window.devicePixelRatio || 1;
+      const dpr = devicePixels(host);
       const snap = (v: number) => Math.round(v * dpr) / dpr;
       const totalWidth = view.cols * width;
       const totalHeight = view.rows * height;
@@ -922,9 +925,9 @@ export function ControlTerminalSurface({
     /** The panes' places in the last frame drawn. */
     const placesOf = (before: Shown, now: number): Map<number, Place> => {
       if (motion !== undefined) {
-        return motion.transition.at(now, window.devicePixelRatio || 1);
+        return motion.transition.at(now, devicePixels(host));
       }
-      const dpr = window.devicePixelRatio || 1;
+      const dpr = devicePixels(host);
       return new Map(
         before.panes.map((p) => [
           p.pane,
@@ -959,7 +962,7 @@ export function ControlTerminalSurface({
         return;
       }
       const shown = placesOf(before, now);
-      const dpr = window.devicePixelRatio || 1;
+      const dpr = devicePixels(host);
       const next = view.panes
         .filter((p) => view.state.grids.has(gridOf(p.pane)))
         .map((p) => ({
@@ -1049,7 +1052,7 @@ export function ControlTerminalSurface({
         motion.transition,
         motion.moving,
         stamp,
-        window.devicePixelRatio || 1,
+        devicePixels(host),
         cell(),
         motion.size,
         cssColor(view.state.defaults.background),
@@ -1384,16 +1387,11 @@ export function ControlTerminalSurface({
       }, NOTICE_MS);
     };
 
+    // A terminal coming on screen takes the keys only where the window's
+    // rules let it: never from another region (`mayTakeFocus`).
     const focusIfUnclaimed = () => {
       if (live.current.hidden) return;
-      const active = document.activeElement;
-      if (
-        active === null ||
-        active === document.body ||
-        (shell?.contains(active) ?? false)
-      ) {
-        input.focus();
-      }
+      if (mayTakeFocus(input)) input.focus();
     };
 
     const onMessage = (attachSerial: number) => (value: unknown) => {
@@ -2556,8 +2554,8 @@ export function ControlTerminalSurface({
     host.addEventListener("contextmenu", noContextMenu);
 
     /**
-     * A density that moved — another screen, or the Agent panes' zoom, which
-     * is this page's own zoom and so its device pixel ratio
+     * A density that moved — another screen, or the Agent panes' zoom, CSS
+     * `zoom` on their region and so part of their device pixels
      * (`model/terminalZoom.ts`): the cell measured again on the new device
      * pixels, every pane drawn again in it. Asked before every fit as well
      * as on the change, so a fit never counts cells of the old density.
@@ -2656,7 +2654,7 @@ export function ControlTerminalSurface({
     };
 
     void attach();
-    if (!live.current.hidden) input.focus();
+    focusIfUnclaimed();
     // "Restart Terminals", from here or anywhere: a surface without a
     // client attaches again (one with a client was told its host ended).
     // With a key, only that surface: its machine connected after its attach

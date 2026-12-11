@@ -171,7 +171,10 @@ export type InjectedOrigin = (typeof INJECTED_ORIGINS)[number];
  * Whom DevHub wrote a user message for: the person (at the composer), one
  * of the queued senders (`INJECTED_ORIGINS`), or the person again, by
  * DevHub on their behalf, once a usage limit that stopped the Agent had
- * reset (`after-limit`, see `LimitResume`), or DevHub compacting an idle
+ * reset (`after-limit`, see `LimitResume`) or once its CLI was started
+ * again after a failure stopped its turn (`after-stop`,
+ * `resumeAfterStopMessage`), or
+ * DevHub compacting an idle
  * conversation before its prompt cache went cold (`auto-compact`). Written
  * into the line itself, so a replay says the same.
  */
@@ -180,6 +183,7 @@ export const SENT_ORIGINS = [
   ...INJECTED_ORIGINS,
   "after-limit",
   "auto-compact",
+  "after-stop",
 ] as const;
 export type SentOrigin = (typeof SENT_ORIGINS)[number];
 
@@ -2338,6 +2342,121 @@ export function usageLimitSaid(
 }
 
 /**
+ * Whether a provider's refusal, in its own words, says the agent is not
+ * signed in: its sign-in is missing, expired or revoked, and only the
+ * person signing in again gets past it. The one place it is read from
+ * text, beside the structured signals the adapters read first (Claude's
+ * `authentication_failed`, Codex's `unauthorized` and `account/read`):
+ * each adapter reads a refusal of the provider's (never a tool's output)
+ * through it, so a sign-in stop is the same condition
+ * (`ConversationFailure` `not_signed_in`) whichever CLI said it, and in
+ * whichever words:
+ *
+ * - Claude Code: "Invalid API key · Please run /login", "OAuth token has
+ *   expired. Please obtain a new token or refresh your existing token.",
+ *   "API Error: 401 … authentication_error";
+ * - Codex: "Your access token could not be refreshed because your refresh
+ *   token has expired. Please log out and sign in again.";
+ * - OpenCode, Cursor (ACP): "Authentication required", "Unauthorized".
+ */
+export function signInSaid(text: string | undefined): boolean {
+  if (text === undefined) return false;
+  return (
+    /\b(?:unauthori[sz]ed|unauthenticated|authentication(?:_| )(?:required|failed|error))\b/iu.test(
+      text,
+    ) ||
+    /\bnot (?:signed|logged) in\b/iu.test(text) ||
+    /\bplease (?:run \/login|log ?in|sign ?in)\b/iu.test(text) ||
+    /\b(?:sign|log) ?in again\b/iu.test(text) ||
+    /\binvalid (?:api key|x-api-key|bearer token|access token|credentials?)\b/iu.test(
+      text,
+    ) ||
+    /\b(?:oauth|access|refresh|auth) token (?:has |was |is )?(?:expired|revoked|been revoked|invalid)\b/iu.test(
+      text,
+    ) ||
+    /\brefresh token\b.*\b(?:expired|revoked|already used|invalid)\b/iu.test(
+      text,
+    )
+  );
+}
+
+/**
+ * The documented command that signs CLI `kind` (a profile's kind) in, in a
+ * terminal on the agent's machine: what DevHub tells the person when the
+ * provider says the agent is not signed in. DevHub never signs in itself.
+ */
+export function signInCommand(kind: string): string {
+  switch (kind) {
+    case "claude":
+      return "claude auth login";
+    case "codex":
+      return "codex login";
+    case "opencode":
+      return "opencode auth login";
+    case "cursor":
+      return "cursor-agent login";
+    default:
+      return `${kind} のサインイン`;
+  }
+}
+
+/**
+ * The words DevHub writes, for the person, into a conversation a failure
+ * stopped (`turnStop`), once its CLI is started again on the same session
+ * (`AgentConversation.restart`): the turn the failure stopped is gone on
+ * with from where it stopped (`after-stop`).
+ */
+export function resumeAfterStopMessage(kind: TurnStop["kind"]): string {
+  return kind === "sign_in"
+    ? "サインインが切れて止まっていました。サインインし直したので、止まったところから作業を続けてください。"
+    : "失敗して止まっていました。起動し直したので、止まったところから作業を続けてください。";
+}
+
+/**
+ * A turn a failure stopped, that a CLI started again can go on with: the
+ * provider said the agent is not signed in (`sign_in`, `signInStop`), or
+ * the last turn failed for any other reason and nothing has happened since
+ * (`failed`: the conversation reads `error`, `conversationStatus`) — but not
+ * at a usage limit, whose resume is its own (`limitStop`), and not a CLI
+ * that refused to start or that DevHub could not read, which stopped no turn.
+ */
+export interface TurnStop {
+  readonly kind: "sign_in" | "failed";
+  /** What the provider or the CLI said of it. */
+  readonly detail: string;
+}
+
+/** The turn a failure stopped, if one stands (`TurnStop`). */
+export function turnStop(transcript: Transcript): TurnStop | undefined {
+  const signedOut = signInStop(transcript);
+  if (signedOut !== undefined) return { kind: "sign_in", ...signedOut };
+  if (transcript.state.phase !== "ready") return undefined;
+  if (conversationStatus(transcript) !== "error") return undefined;
+  if (limitStop(transcript) !== undefined) return undefined;
+  for (let index = transcript.entries.length - 1; index >= 0; index -= 1) {
+    const entry = transcript.entries[index]!;
+    if (entry.kind === "turn-end")
+      return { kind: "failed", detail: entry.detail ?? "" };
+  }
+  return undefined;
+}
+
+/**
+ * Whether the conversation stands stopped because its provider says the
+ * agent is not signed in (`ConversationFailure` `not_signed_in`, whichever
+ * adapter read it): the one reading of the condition, until a CLI started
+ * again on the session lifts it. Its words, when so.
+ */
+export function signInStop(
+  transcript: Pick<Transcript, "state">,
+): { readonly detail: string } | undefined {
+  const { state } = transcript;
+  return state.phase === "broken" && state.failure.code === "not_signed_in"
+    ? { detail: state.failure.detail }
+    : undefined;
+}
+
+/**
  * When the usage limit a conversation stands stopped at (`limitStop`)
  * lifts, from the best reading there is: the CLI's own on the turn's end;
  * else a window of the same CLI's readout used up (`usedUpReset`, the
@@ -2731,7 +2850,9 @@ export function rewindTargets(transcript: Transcript): ReadonlySet<EntryId> {
     entries.flatMap((entry) =>
       entry.kind === "user" &&
       entry.parent === null &&
-      (entry.origin === "person" || entry.origin === "after-limit") &&
+      (entry.origin === "person" ||
+        entry.origin === "after-limit" ||
+        entry.origin === "after-stop") &&
       entry.rewindable
         ? [entry.id]
         : [],

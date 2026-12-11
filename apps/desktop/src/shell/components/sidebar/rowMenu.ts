@@ -20,7 +20,7 @@ import type {
 } from "../../../ipc/appShell";
 import { formatDevhubLink, type DevhubLink } from "../../../model/devhubLink";
 import { agentContinuation, agentRestart } from "../../../model/domain";
-import { devhub } from "../../sidebar/client";
+import { shellBridge } from "../../window/bridge";
 
 /**
  * Put a `devhub:` link to a row on the clipboard: canonical, or as
@@ -70,7 +70,7 @@ export function openRowMenu(
   items: readonly RowMenuItem[],
   at: { readonly x: number; readonly y: number },
 ): void {
-  void devhub()
+  void shellBridge()
     .showContextMenu({
       items: items.map(({ id, label, separated }) => ({
         id,

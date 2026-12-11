@@ -1,13 +1,13 @@
 /*
  * Which pages may have a window background.
  *
- * `styles/windowBackground.css` is the only place that paints a page's body,
- * and it is reachable from exactly three entries. The layer pages — the
- * questions, the notices and the tooltip — are drawn over a live workbench, so
- * a body with a ground of their own is the picker painted grey over the
- * editor. Their own
- * `background: transparent` cannot outrank a `:root[...] body` rule, so the
- * rule simply must not be in their stylesheet graph: that is what this asserts.
+ * `styles/windowBackground.css` is the only place that paints a page's body.
+ * The window's one document and Settings are each a window, and paint one
+ * when there is no material to reveal. What is drawn over the ground — the
+ * browser's pages, every region, a sheet, a notice, the tooltip — is drawn
+ * above the body in the same document, so the one rule paints the body and
+ * nothing else: a rule that reached an element drawn over a page would paint
+ * the canvas over it.
  */
 
 import { readFileSync } from "node:fs";
@@ -26,15 +26,8 @@ const stylesheetsOf = (entry: string): readonly string[] =>
   );
 
 const WINDOW_PAGES = [
-  ["the window's own page", "../main.tsx"],
-  ["the Sidebar", "../sidebar/main.tsx"],
+  ["the window's document", "../main.tsx"],
   ["Settings", "../../settings/SettingsApp.tsx"],
-] as const;
-
-const LAYER_PAGES = [
-  ["the questions", "../picker/main.tsx"],
-  ["the notices", "../toasts/main.tsx"],
-  ["the tooltip", "../tooltip/main.tsx"],
 ] as const;
 
 describe("the window background", () => {
@@ -59,7 +52,12 @@ describe("the window background", () => {
     expect(stylesheetsOf(entry)).toContain(STYLESHEET);
   });
 
-  it.each(LAYER_PAGES)("is out of reach of %s", (_name, entry) => {
-    expect(stylesheetsOf(entry)).not.toContain(STYLESHEET);
+  /** Every rule in it is the body's: nothing drawn over it is painted by it. */
+  it("paints the body and nothing drawn over it", () => {
+    const selectors = [...read(STYLESHEET).matchAll(/^\s*([^@/*\s][^{]*)\{/gm)]
+      .map(([, selector]) => selector!.trim())
+      .filter((selector) => selector !== "");
+    expect(selectors.length).toBeGreaterThan(0);
+    for (const selector of selectors) expect(selector).toMatch(/(^|\s)body$/u);
   });
 });

@@ -9,15 +9,15 @@
  * silent, which is the worst way for it to be wrong — the row's Stop button
  * did exactly that for a busy Agent, and the tmux session simply stayed up.
  *
- * So the rule is stated here for every page that can dispatch, in one file
- * rather than four near-copies: **a question is put where it can be seen, and
- * a failure is handed to main.** Three pages draw no modals, so their
- * confirmation goes to main, which puts it on the `picker` view; the `picker`
- * page is the one place in DevHub where a question can be both seen and
- * answered, so it holds its own.
+ * So the rule is stated here for every part of the window's document that
+ * can dispatch, in one file rather than four near-copies: **a question is
+ * put where it can be seen, and a failure is handed to main.** Three parts
+ * draw no modals, so their confirmation goes to main, which opens it in the
+ * document's modal layer; the questions' own context is the one place a
+ * question can be both seen and answered, so it holds its own.
  *
- * A page that is added to DevHub and forgets this is a page whose buttons
- * quietly do nothing. The list below is the list of pages that can dispatch.
+ * A part that is added and forgets this is a part whose buttons quietly do
+ * nothing. The list below is the list of parts that can dispatch.
  */
 
 import "@testing-library/jest-dom/vitest";
@@ -26,7 +26,9 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import type { AppIntent, AppOutcome, AppSnapshot } from "../../ipc/appShell";
-import { reportUnhandled } from "../failure";
+import { reportUnhandled, subscribeToUnhandled } from "../failure";
+import { raiseUnlessReported } from "./pageModel";
+import { shellBridge } from "../window/bridge";
 import { ShellPageProvider, useShellPage } from "../ShellPageContext";
 import { SidebarProvider, useSidebar } from "../sidebar/SidebarContext";
 import { AgentsProvider, useAgents } from "../agents/AgentsContext";
@@ -285,26 +287,37 @@ describe("an unawaited request refused with a failure main already drew", () => 
       }),
     );
 
-  for (const page of PAGES) {
-    it(`is not raised again by ${page.name}`, async () => {
-      const raiseFailure = vi.fn();
-      window.devhub = {
-        ...bridge(async () => CONFIRMATION_REQUIRED),
-        openModal: async () => "modal-1",
-        raiseFailure,
-      } as never;
-      const { Provider } = page;
-      render(<Provider>{null}</Provider>);
-      // The page's root handler is listening once an undrawn one gets through.
-      // The picker's own calls to main are not dispatches, and a rejection of
-      // one nobody awaited arrives here instead.
-      await waitFor(() => {
-        reportUnhandled(drawn(false));
-        expect(raiseFailure).toHaveBeenCalled();
-      });
+  /**
+   * The document listens once (`shell/main.tsx`), however many of its parts
+   * can dispatch: one failure nobody awaited is one notice, and one main
+   * already drew is none.
+   */
+  it("is raised once by the document, and not again when main drew it", () => {
+    const raiseFailure = vi.fn();
+    window.devhub = {
+      ...bridge(async () => CONFIRMATION_REQUIRED),
+      openModal: async () => "modal-1",
+      raiseFailure,
+    } as never;
+    const stop = subscribeToUnhandled((error) => {
+      raiseUnlessReported(shellBridge(), error);
+    });
+    try {
+      // Every part that can dispatch, drawn as the document draws them.
+      render(
+        <>
+          {PAGES.map(({ name, Provider }) => (
+            <Provider key={name}>{null}</Provider>
+          ))}
+        </>,
+      );
+      reportUnhandled(drawn(false));
+      expect(raiseFailure).toHaveBeenCalledTimes(1);
       raiseFailure.mockClear();
       reportUnhandled(drawn(true));
       expect(raiseFailure).not.toHaveBeenCalled();
-    });
-  }
+    } finally {
+      stop();
+    }
+  });
 });

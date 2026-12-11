@@ -6,6 +6,7 @@
 //
 //   node launch.mjs <root> [--port 9333] [--size 1400x900] [--scale 1]
 //     [--settings-tail FILE] [--env NAME=VALUE]... [--puppet]
+//     [--trust alpha|beta|home|PATH]...
 //
 // `root` is a scratch directory; delete it when done. `--settings-tail`
 // appends a TOML file to the profile's settings.toml (agent profiles,
@@ -15,7 +16,9 @@
 // points the harness's own `fake` profile at `puppet-claude.mjs`: it is the
 // first Claude profile, so the Orchestrator's sessions (which run the first
 // Claude profile's command, `orchestratorLaunchProfile`) are puppets too,
-// as is every `--profile fake` start. Writes <root>/state.json for cdp.mjs
+// as is every `--profile fake` start. `--trust` grants a folder and all
+// below it, as Settings ▸ Trust would (`workspaceA`, `workspaceB` or the
+// scratch HOME by name, or a path). Writes <root>/state.json for cdp.mjs
 // and x.sh. Stop it with SIGTERM to this node process (the app and its tmux
 // server), or SIGHUP for a restart (the app only); never by a pattern that
 // also matches xvfb-run or flock, which leaves Xvfb holding the lock.
@@ -25,7 +28,8 @@
 // this writes that launcher as <root>/bin/devhub (the built CLI on this
 // app's control socket) and puts <root>/bin first on the app's PATH, which
 // its terminals and Agents inherit.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { appendFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -43,6 +47,10 @@ const opt = (name) => {
   return at < 0 ? undefined : args[at + 1];
 };
 const env = {};
+const trusted = [];
+args.forEach((a, i) => {
+  if (a === "--trust") trusted.push(args[i + 1]);
+});
 args.forEach((a, i) => {
   if (a !== "--env") return;
   const [k, ...v] = args[i + 1].split("=");
@@ -99,6 +107,33 @@ const app = await startApp(paths, {
   scale: Number(opt("--scale") ?? 1),
   logPath,
   env,
+  seed: (userData) => {
+    if (trusted.length === 0) return;
+    const named = {
+      alpha: paths.workspaceA,
+      beta: paths.workspaceB,
+      home: paths.home,
+    };
+    const dir = join(userData, "devhub");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "folder-trust.json"),
+      JSON.stringify({
+        version: 3,
+        salt: randomBytes(32).toString("hex"),
+        units: trusted.map((name) => ({
+          unit: {
+            kind: "parent",
+            machine: "local",
+            path: realpathSync(named[name] ?? name),
+          },
+          grantedAt: new Date().toISOString(),
+        })),
+        servers: [],
+        legacyConfigs: [],
+      }),
+    );
+  },
 }).catch((error) => {
   // The control socket lives deep in the scratch HOME (the user data
   // directory), and a Unix socket path has at most 107 bytes: under a long

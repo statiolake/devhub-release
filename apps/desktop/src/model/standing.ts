@@ -352,8 +352,16 @@ export function conditionOf(row: Standing): Condition {
 
 /** The same condition: one subject, kind and marks. */
 export function sameCondition(
-  a: Pick<Standing, "subject" | "kind" | "marks">,
-  b: Pick<Standing, "subject" | "kind" | "marks">,
+  a: {
+    readonly subject: string;
+    readonly kind: string;
+    readonly marks: string;
+  },
+  b: {
+    readonly subject: string;
+    readonly kind: string;
+    readonly marks: string;
+  },
 ): boolean {
   return a.subject === b.subject && a.kind === b.kind && a.marks === b.marks;
 }

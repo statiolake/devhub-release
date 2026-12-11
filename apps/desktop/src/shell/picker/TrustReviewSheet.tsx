@@ -25,6 +25,7 @@
 
 import { useCallback, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { useSheetHost } from "../components/shell/sheetHost";
 import type {
   TrustAnswerWire,
   TrustItemWire,
@@ -149,6 +150,7 @@ export function TrustReviewSheet({
   onTrust,
   onCancel,
 }: TrustReviewSheetProps) {
+  const host = useSheetHost();
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
   /** A repository or folder row's chosen parent, when not the row alone. */
   const [scopes, setScopes] = useState<ReadonlyMap<string, string>>(new Map());
@@ -405,7 +407,7 @@ export function TrustReviewSheet({
         </footer>
       </section>
     </div>,
-    document.body,
+    host,
   );
 }
 

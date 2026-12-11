@@ -21,7 +21,6 @@ import { AgentsValueProvider, type AgentsValue } from "./AgentsContext";
 import { OrchestratorBoard } from "./OrchestratorScreen";
 import { forgetOrchestratorMemory } from "./orchestratorMemory";
 import { taskWire } from "./taskFixture";
-import { popupOpen } from "../popups";
 
 // jsdom lays nothing out, so there is nothing for a node's popover to watch
 // its pane's size by.
@@ -93,13 +92,15 @@ describe("the header's +", () => {
     const plus = screen.getByRole("button", {
       name: "Orchestrator への新規リクエスト",
     });
-    expect(popupOpen()).toBe(false);
+    expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.click(plus);
     const field = screen.getByRole("textbox", { name: "リクエスト" });
     expect(field).toHaveFocus();
-    // A popup over the board's body: the board's view goes over the
-    // Terminal tab's terminal while it is open (`popups.ts`).
-    expect(popupOpen()).toBe(true);
+    // A popup at its tier, over the Terminal tab's terminal region while it
+    // is open (`stacking.test.ts`).
+    expect(screen.getByRole("dialog")).toHaveClass(
+      "orchestrator-request-composer",
+    );
     fireEvent.change(field, { target: { value: "  CSV を直して  " } });
     await act(async () => {
       fireEvent.keyDown(field, { key: "Enter", metaKey: true });
@@ -113,7 +114,7 @@ describe("the header's +", () => {
     });
     expect(screen.queryByRole("dialog", { name: "新規リクエスト" })).toBeNull();
     expect(plus).toHaveFocus();
-    expect(popupOpen()).toBe(false);
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("opens from the keyboard command too, and sends nothing empty", () => {

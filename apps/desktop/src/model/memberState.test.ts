@@ -37,6 +37,16 @@ describe("one agent at work (agentWorks)", () => {
       false,
     ],
     ["asking its question", { ...working, question: {} }, false],
+    [
+      "stopped by a failure, words queued for it that it cannot take",
+      { status: "error", stopping: false, sending: true, stop: {} },
+      false,
+    ],
+    [
+      "stopped at a usage limit, words queued for it",
+      { ...idle, sending: true, limitStop: {} },
+      false,
+    ],
   ] as const)("%s: %s", (_, agent, expected) => {
     expect(agentWorks(agent)).toBe(expected);
   });

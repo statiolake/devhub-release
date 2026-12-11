@@ -3,8 +3,10 @@
  * F7 of `docs/editor-tasks.md`): what vitest cannot hold, because it needs
  * Monaco's real DOM, a real worker, real keys, the mouse and an IME.
  *
- * - The page is the Vite build of `editor.html`, served from `devhub-app:` by
- *   main's own `shellPageProtocol.ts`, under the page's CSP. Nothing is
+ * - The page is the Vite build of `page.html` (the Editor mounted alone, as
+ *   an Editor region of the window's document mounts it), served from
+ *   `devhub-app:` by main's own `shellPageProtocol.ts`, under the window's
+ *   document's CSP. Nothing is
  *   refused and nothing is logged as an error. The editor worker answers.
  *   No frame is drawn in Monaco's default theme.
  * - The input is `textarea.inputarea`, readonly outside insert mode.
@@ -821,7 +823,7 @@ async function main() {
   const reached = () => page("window.reached");
   const RESET = `Object.keys(window.reached).forEach((k) => { window.reached[k] = 0; })`;
 
-  await win.loadURL(`${SHELL_ORIGIN}/editor.html`);
+  await win.loadURL(`${SHELL_ORIGIN}/test/editor/page.html`);
   // A page that never mounts says why: what it raised, logged or failed to load.
   await until("the editor", () =>
     page(
@@ -853,6 +855,12 @@ async function main() {
       csp,
       /^default-src 'none'; script-src 'self'; worker-src 'self';/u,
     );
+    // The window's document's own policy, word for word: the Editor runs
+    // under that one in the app.
+    const shellPolicy = /http-equiv="Content-Security-Policy"\s+content="([^"]*)"/u.exec(
+      readFileSync(new URL("../../index.html", import.meta.url), "utf8"),
+    )?.[1];
+    assert.equal(csp, shellPolicy);
     assert.deepEqual(await probe("cspViolations()"), []);
     assert.deepEqual(logged, []);
     assert.deepEqual(failures, []);
@@ -5748,6 +5756,173 @@ async function main() {
     assert.deepEqual(notices.slice(noticedBefore), []);
     await type(":q");
     await key("Enter");
+  });
+
+  // ---- files dropped from the OS (Chromium's own drag path, through CDP) ------
+
+  await test("files dropped from the OS open in the window they were dropped on, a folder is said in place, the tab strip takes a new tab page", async () => {
+    // A probe that says what the page threw, in place of Electron's
+    // "Script failed to execute".
+    const probe = async (call) => {
+      const got = await page(`(() => {
+        try { return { value: window.devhubEditorProbe.${call} }; }
+        catch (error) { return { thrown: String(error?.stack ?? error) }; }
+      })()`);
+      if ("thrown" in got) throw new Error(`${call} threw: ${got.thrown}`);
+      return got.value;
+    };
+    const failedBefore = failures.length;
+    const noticedBefore = notices.length;
+    await key("Escape");
+    while (
+      (await probe("session()")).tabs > 1 ||
+      (await probe("session()")).windows > 1
+    )
+      await probe("close()");
+    await probe("layout(1000, 700)");
+    // Files on this machine's disk, outside the Workspace folder (/work),
+    // as Finder hands them: `webUtils.getPathForFile` reads their paths.
+    const dropped = join(scratch, "dropped");
+    mkdirSync(join(dropped, "lib"), { recursive: true });
+    writeFileSync(join(dropped, "c.ts"), "const c = 1;\n");
+    writeFileSync(join(dropped, "d.ts"), "const d = 2;\n");
+    writeFileSync(join(dropped, "e.md"), "# e\n");
+    await probe(`split("left")`);
+    const [left, right] = await probe("windows()");
+    assert.equal(left.current, true);
+    const leftBuffer = left.status?.name ?? null;
+    const centreOf = (frame) => ({
+      x: Math.round(frame.editor.x + frame.editor.width / 2),
+      y: Math.round(frame.editor.y + frame.editor.height / 2),
+    });
+    const debug = win.webContents.debugger;
+    debug.attach("1.3");
+    const drag = (type, at, files) =>
+      debug.sendCommand("Input.dispatchDragEvent", {
+        type,
+        x: at.x,
+        y: at.y,
+        data: { items: [], files, dragOperationsMask: 1 },
+      });
+    // What the page heard of the drags, for a wait that times out.
+    await page(`window.heardDrags = [];
+      for (const type of ["dragenter", "dragover", "dragleave", "drop"])
+        addEventListener(type, (e) => {
+          heardDrags.push([type, e.clientX, e.clientY]);
+        }, true);`);
+    const outline = () =>
+      page(`(() => {
+        const el = document.querySelector(".devhub-editor-drop");
+        if (!el || el.hidden) return { heard: heardDrags.slice(-6) };
+        const r = el.getBoundingClientRect();
+        return { place: el.dataset.place, x: r.x, width: r.width, heard: heardDrags.slice(-6) };
+      })()`);
+    // A wait that, on timing out, says what the page showed.
+    const showing = (what, check, shown) =>
+      until(what, check).catch(async (error) => {
+        throw new Error(
+          `${error.message}: ${JSON.stringify(await shown())}`,
+        );
+      });
+    const files = [
+      join(dropped, "c.ts"),
+      join(dropped, "lib"),
+      join(dropped, "d.ts"),
+    ];
+    // Over the left window: it is outlined. A drag through CDP is one
+    // dragover per event, and a second at another place in the same drag
+    // was not seen to reach the page, so each window is its own drag here
+    // (a drag from Finder sends dragover as the pointer moves).
+    await drag("dragEnter", centreOf(left), files);
+    await drag("dragOver", centreOf(left), files);
+    await showing("the left window outlined", async () => {
+      const box = await outline();
+      return box?.place === "window" && Math.abs(box.x - left.editor.x) <= 1;
+    }, outline);
+    await drag("dragCancel", centreOf(left), files);
+    // Over the right window: it is outlined, the left one no longer is.
+    await drag("dragEnter", centreOf(right), files);
+    await drag("dragOver", centreOf(right), files);
+    await showing("the right window outlined", async () => {
+      const box = await outline();
+      return (
+        box?.place === "window" &&
+        Math.abs(box.x - right.editor.x) <= 1 &&
+        Math.abs(box.width - right.editor.width) <= 1
+      );
+    }, outline);
+    // Let go over the right window: it takes the first file and the keys;
+    // the left window shows what it showed.
+    await drag("drop", centreOf(right), files);
+    await showing(
+      "c.ts in the right window",
+      async () => {
+        const [l, r] = await probe("windows()");
+        // The final line end is the file's 'eol', not the model's text.
+        return r.current && r.value === "const c = 1;" && !l.current;
+      },
+      async () => ({
+        windows: await probe("windows()"),
+        buffers: await probe("bufferPaths()"),
+      }),
+    );
+    assert.equal((await probe("windows()"))[0].status?.name ?? null, leftBuffer);
+    assert.equal(await probe("bufferPath()"), join(dropped, "c.ts"));
+    assert.equal((await outline()).place, undefined);
+    // The rest: a listed buffer, read when shown; the folder is not one.
+    const buffers = await probe("bufferPaths()");
+    assert.deepEqual(
+      buffers.find((one) => one.path === join(dropped, "d.ts")),
+      { path: join(dropped, "d.ts"), listed: true, loaded: false },
+    );
+    assert.equal(
+      buffers.some((one) => one.path === join(dropped, "lib")),
+      false,
+    );
+    // The folder, said where it was dropped (at the cursor), not a notice.
+    await showing(
+      "the folder said in place",
+      async () =>
+        ((await probe("float()"))?.text ?? "").includes(
+          "フォルダは開けません: lib",
+        ),
+      () => probe("float()"),
+    );
+    assert.equal(await probe("currentFocused()"), true);
+    // The tab strip (shown with two tab pages) takes a new tab page.
+    // The strip as 'showtabline' draws it by default: with two tab pages.
+    await probe(`ex("set showtabline=1")`);
+    await key("Escape");
+    await probe(`ex("tabnew")`);
+    assert.equal((await probe("session()")).tabs, 2);
+    const strip = await page(`(() => {
+      const r = document.querySelector(".devhub-editor-tabs")?.getBoundingClientRect();
+      return r && { x: Math.round(r.right - 40), y: Math.round(r.y + r.height / 2) };
+    })()`);
+    assert.ok(strip, "the tab strip is drawn with two tab pages");
+    const md = [join(dropped, "e.md")];
+    await drag("dragEnter", strip, md);
+    await drag("dragOver", strip, md);
+    await showing(
+      "the strip outlined",
+      async () => (await outline())?.place === "tabStrip",
+      outline,
+    );
+    await drag("drop", strip, md);
+    await showing("e.md in a new tab page", async () => {
+      const session = await probe("session()");
+      return (
+        session.tabs === 3 &&
+        session.currentTab === 2 &&
+        (await probe("bufferPath()")) === join(dropped, "e.md")
+      );
+    }, async () => ({
+      session: await probe("session()"),
+      path: await probe("bufferPath()"),
+    }));
+    debug.detach();
+    assert.deepEqual(failures.slice(failedBefore), []);
+    assert.deepEqual(notices.slice(noticedBefore), []);
   });
 
   if (SHOTS) {

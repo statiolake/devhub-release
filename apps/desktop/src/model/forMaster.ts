@@ -1,34 +1,50 @@
 /**
  * What stands on a task for the master (`docs/orchestrator.md`, "What
- * stands on a task: one, the strongest"): **never an escalation and a bug
- * report both** (the owner: 「不具合はエスカレより強いんでエスカレ踏み潰して
- * 出していい。そのへんは今までのルールと同じ。２つ出る状況はおかしい。」).
+ * stands on a task: one, the strongest"): **at most one thing, ever** —
+ * one escalation (a CLI's permission prompt included) or one bug report,
+ * never two (the owner: 「(エスカレ(含む権限プロンプト)+不具合)<=1が常に成り
+ * 立つはずです」), and the draft kept for what waits (「権限プロンプトがある
+ * からエスカレの下書きの構造は維持してね」).
  *
- * **The precedence rule** is the one DevHub already applied when something
- * stronger stands on a task than its escalation — its member running
- * (「メンバーが動いているときにエスカレが上がっているという状況を不整合と
- * して排除します」) — with a bug report as the strongest:
+ * **The order** (`PRECEDENCE`, `precedes`), the one place it is said:
  *
- * - **What is shown gives way**: an escalation shown on a task where
- *   something stronger stands is withdrawn into the past, its note saying
- *   why (`overrideNote`), its raiser told to raise it again if it still
- *   needs the master; DevHub's own is told to nobody — its rule raises it
- *   again while its condition holds. Closed, it never comes back by
- *   itself.
- * - **What is on its way meanwhile waits**: an agent's raise is the
- *   task's draft, not shown while the stronger thing stands; DevHub's is
- *   not raised (its condition is read again each pass, and raised once
- *   nothing stronger stands).
- * - **Running** overrides the kinds whose premise a run changes (not
- *   `KindCard.standsWhileRunning`), shown or in the leader's screening.
- *   **An open bug report on the task** overrides every kind shown to the
- *   master — the member's live requests included, which stay where they
- *   are (the CLI's prompt in its conversation, the `browser ask` in the
- *   browser) and are raised again by their rule once the report is
- *   handled; a member's escalation in the leader's screening is not
- *   before the master yet: it waits, its screening not given while the
- *   report stands (a report about that very screening is tried again by
- *   its 「再試行」).
+ * 1. **A bug report** (「不具合はエスカレより強いんでエスカレ踏み潰して出して
+ *    いい」): DevHub is wrong about the task, and nothing it would show
+ *    there can be trusted until the person has handled it.
+ * 2. **A member's live request** (`isLiveRequest`: what DevHub raised on a
+ *    live condition of the member's — a CLI's permission prompt or
+ *    question, a usage limit, a `browser ask`, a question the leader
+ *    forwards): the member is stopped on it now, and nothing moves until
+ *    the person answers; it cannot wait as a draft the way an ask can.
+ * 3. **Any other escalation** (an agent's or the leader's ask: a question,
+ *    a step's `approval`, `done`, `suppress_event`): it was raised as a
+ *    draft and can wait as one.
+ *
+ * Of two of one rank, **the older** (the lower number) stands. Everything
+ * else on the task waits:
+ *
+ * - **What is shown and outranked is held** (`applyPrecedence`, every
+ *   write of the store and on load): pending on the board or in the
+ *   leader's screening, any kind and raiser, it goes back to the task's
+ *   draft (`holdEscalation`), kept as it was, told to nobody — the way bugs
+ *   displaced one when they were handled inside the escalations (the
+ *   owner: 「今まで不具合についてエスカレの枠組みの中で扱ってたときは「下書き
+ *   として…」みたいなこと言ってたじゃん。エスカレ外を明確化しつつこれと同じ
+ *   扱いをやってほしいってだけ。」). A live request raised where one already
+ *   stands is held at once, the same way. The hour does not run for a
+ *   draft.
+ * - **It comes back by the draft's promotion** once nothing stands on the
+ *   task, if a draft may be shown then by the rules every draft is shown
+ *   by (`#promoteDrafts`) — of several drafts, in this same order: a
+ *   member's to the leader's screening again, any other to the board, its
+ *   hour from then.
+ * - **Its member running** still overrides it as it did while shown: what
+ *   stands for no condition it can read (an agent's words: not
+ *   `standsForCondition`) is withdrawn, shown or held, its raiser told as
+ *   ever; what stands for a condition goes when that reads false.
+ * - **Under a bug report, what is on its way waits too**: an agent's raise
+ *   is the task's draft; DevHub's is not raised (its condition read again
+ *   each pass).
  *
  * A report counts on the task it is on (`BugReport.taskId`): a blocking
  * one on the task with the problem; a separate one on its own task, never
@@ -42,42 +58,84 @@
  * Pure.
  */
 
-import { bugOpen, bugRef, type BugReport } from "./bugReports.js";
+import { bugOpen, type BugReport } from "./bugReports.js";
 import {
-  KIND_CARDS,
-  isDraft,
+  heldUnderRef,
+  holdEscalation,
+  isHeld,
   isOpen,
   isPending,
-  withdrawEscalation,
+  standsForCondition,
   type Escalation,
+  type HeldUnder,
 } from "./escalations.js";
 import type { TasksFile } from "./tasks.js";
 
-/** What stands on a task for the master: its open bug reports, or else its escalations. */
+/** What stands on a task for the master: one bug report, or else one escalation. */
 export interface Stands<E, B> {
-  /** Its open bug reports: when there is one, they alone stand. */
+  /** The bug report that stands, alone: at most one (the oldest open). */
   readonly bugs: readonly B[];
-  /** Its escalations shown (or in screening): none while a bug report stands. */
+  /** The escalation shown (or in screening): at most one, none while a bug report stands. */
   readonly escalations: readonly E[];
 }
 
 /**
+ * The ranks of what may stand on a task, the stronger first (see the
+ * module): a bug report, a member's live request, any other escalation.
+ */
+export const PRECEDENCE = ["bug", "live", "ask"] as const;
+
+/** A rank of `PRECEDENCE`. */
+export type Rank = (typeof PRECEDENCE)[number];
+
+/**
+ * Whether `one` is a member's live request: DevHub raised it on a live
+ * condition (`Escalation.condition`: a CLI's prompt or question, a usage
+ * limit, a `browser ask`, a question the leader forwards).
+ */
+export function isLiveRequest(one: Pick<Escalation, "condition">): boolean {
+  return one.condition !== undefined;
+}
+
+/** The rank of escalation `one` (`PRECEDENCE`). */
+export function rankOf(one: Pick<Escalation, "condition">): Rank {
+  return isLiveRequest(one) ? "live" : "ask";
+}
+
+/**
+ * The order on a task's escalations, the stronger first: by rank
+ * (`PRECEDENCE`), then the older (the lower number). A comparator.
+ */
+export function precedes(
+  a: Pick<Escalation, "id" | "condition">,
+  b: Pick<Escalation, "id" | "condition">,
+): number {
+  return (
+    PRECEDENCE.indexOf(rankOf(a)) - PRECEDENCE.indexOf(rankOf(b)) || a.id - b.id
+  );
+}
+
+/**
  * The precedence, on any shapes (the store's records, the wire's): of a
- * task's open `escalations` and open `bugs`, the bug reports alone when
- * there is one, else the escalations — never both.
+ * task's pending `escalations` (the stronger first) and open `bugs`
+ * (oldest first), the first bug report alone when there is one, else the
+ * first escalation — never both, never two.
  */
 export function whatStands<E, B>(
   escalations: readonly E[],
   bugs: readonly B[],
 ): Stands<E, B> {
-  return bugs.length > 0 ? { bugs, escalations: [] } : { bugs, escalations };
+  return bugs.length > 0
+    ? { bugs: bugs.slice(0, 1), escalations: [] }
+    : { bugs, escalations: escalations.slice(0, 1) };
 }
 
 /**
  * What stands on task `taskId` for the master, of `escalations` and
- * `reports` (anyone's: those on the task are read): its open bug reports
- * (`bugOpen`), else its pending escalations (`isPending`: on the board, or
- * in the leader's screening — never a draft, never closed).
+ * `reports` (anyone's: those on the task are read): its oldest open bug
+ * report (`bugOpen`), else the strongest of its pending escalations
+ * (`isPending`: on the board, or in the leader's screening — never a
+ * draft, never closed; `precedes`).
  */
 export function forMaster(
   taskId: number,
@@ -85,8 +143,12 @@ export function forMaster(
   reports: readonly BugReport[],
 ): Stands<Escalation, BugReport> {
   return whatStands(
-    escalations.filter((one) => one.taskId === taskId && isPending(one)),
-    reports.filter((one) => one.taskId === taskId && bugOpen(one)),
+    escalations
+      .filter((one) => one.taskId === taskId && isPending(one))
+      .sort(precedes),
+    reports
+      .filter((one) => one.taskId === taskId && bugOpen(one))
+      .sort((a, b) => a.id - b.id),
   );
 }
 
@@ -107,41 +169,68 @@ export function standsAny(stands: Stands<unknown, unknown>): boolean {
 
 /** What overrides an escalation on its task (the precedence rule, above). */
 export type Override =
-  /** An open bug report on the task: the strongest, every kind. */
-  | { readonly by: "bug"; readonly bug: number }
-  /** Its member running: the kinds whose premise a run changes. */
+  /** Something stronger stands on the task: a pending one is held, back to its draft. */
+  | { readonly by: "held"; readonly under: HeldUnder }
+  /** Its member running: the kinds whose premise a run changes, withdrawn. */
   | { readonly by: "running" };
 
+/** The note on an escalation its member running withdrew (its past, `escalation show`). */
+export const RUNNING_NOTE = "メンバーが動き出したので取り下げ";
+
 /**
- * What overrides pending escalation `one` on its task now, given what
- * stands there (`bugs`: the task's reports, any) and whether its member
- * runs; undefined: it stands (or, in screening under a bug report, waits).
+ * The note on what stood for a condition withdrawn once the condition read
+ * false (principle 1, "Level": its past, `escalation show`).
+ */
+export const CONDITION_GONE_NOTE =
+  "上げたときの条件がもう成り立たないので取り下げ";
+
+/**
+ * What stands on task `taskId` of `on` that outranks pending escalation
+ * `one` there (`forMaster`): the bug report, or the stronger escalation;
+ * undefined when `one` is what stands.
+ */
+function outranking(
+  one: Escalation,
+  on: {
+    readonly escalations: readonly Escalation[];
+    readonly bugs: readonly BugReport[];
+  },
+): HeldUnder | undefined {
+  const stands = forMaster(one.taskId, on.escalations, on.bugs);
+  const bug = stands.bugs[0];
+  if (bug !== undefined) return { bug: bug.id };
+  const first = stands.escalations[0];
+  return first === undefined || first.id === one.id
+    ? undefined
+    : { escalation: first.id };
+}
+
+/**
+ * What overrides escalation `one` on its task now — pending, or held
+ * (`isHeld`) — given the task's escalations and reports (any: those on
+ * its task are read) and whether its member runs; undefined: it stands
+ * (or, held, waits). Running first: what a run withdraws shown it
+ * withdraws held.
  */
 export function overrideOf(
   one: Escalation,
-  on: { readonly bugs: readonly BugReport[]; readonly running: boolean },
+  on: {
+    readonly escalations: readonly Escalation[];
+    readonly bugs: readonly BugReport[];
+    readonly running: boolean;
+  },
 ): Override | undefined {
+  if (!isPending(one) && !isHeld(one)) return undefined;
+  if (on.running && !standsForCondition(one)) return { by: "running" };
   if (!isPending(one)) return undefined;
-  const bug = on.bugs.find(
-    (each) => each.taskId === one.taskId && bugOpen(each),
-  );
-  if (bug !== undefined && isOpen(one)) return { by: "bug", bug: bug.id };
-  if (on.running && KIND_CARDS[one.kind].standsWhileRunning !== true)
-    return { by: "running" };
-  return undefined;
-}
-
-/** The note an escalation withdrawn by `override` carries (its past, `escalation show`). */
-export function overrideNote(override: Override): string {
-  return override.by === "bug"
-    ? `不具合報告 ${bugRef(override.bug)} が立ったので取り下げ`
-    : "メンバーが動き出したので取り下げ";
+  const under = outranking(one, on);
+  return under === undefined ? undefined : { by: "held", under };
 }
 
 /**
- * The open bug report that keeps anything else from being raised on task
- * `taskId` of `file` (DevHub's raise is not made; an agent's draft is not
- * shown), if any.
+ * The open bug report that stands on task `taskId` of `file` and keeps
+ * anything else from being shown there (DevHub's raise is not made; an
+ * escalation is held, a draft not shown), if any.
  */
 export function overridingBug(
   file: Pick<TasksFile, "bugReports">,
@@ -151,29 +240,27 @@ export function overridingBug(
 }
 
 /**
- * `file` with the precedence applied once, on load: each escalation
- * shown on a task where a bug report stands withdrawn (`overrideNote`),
- * each said. Its raiser is not told from here: it raises it again if it
- * still needs the master; DevHub's own rule raises its own again once the
- * report is handled. A draft, or one in the leader's screening, is left
- * as it is: it waits.
+ * `file` with the precedence applied: each escalation pending on a task
+ * where something stronger stands (`overrideOf`, its member set aside)
+ * put back to the task's draft (`holdEscalation`), each said; nobody is
+ * told. Applied by the store on every write (`TaskStore`'s `#settled`)
+ * and on load, so the store never holds two things standing on a task.
+ * It is shown again by the draft's promotion once nothing stands there.
  */
-export function withPrecedence(
+export function applyPrecedence(
   file: TasksFile,
   now: number,
 ): { readonly file: TasksFile; readonly said: readonly string[] } {
   const said: string[] = [];
+  const on = { escalations: file.escalations, bugs: file.bugReports ?? [] };
   const escalations = file.escalations.map((one) => {
-    if (isDraft(one)) return one;
-    const override = overrideOf(one, {
-      bugs: file.bugReports ?? [],
-      running: false,
-    });
-    if (override?.by !== "bug") return one;
+    if (!isPending(one)) return one;
+    const under = outranking(one, on);
+    if (under === undefined) return one;
     said.push(
-      `!${String(one.id)}「${one.title}」 on %${String(one.taskId)} was withdrawn: ${bugRef(override.bug)} stands on that task, and a bug report overrides an escalation there (never both); its raiser raises it again if it still needs the master.`,
+      `!${String(one.id)}「${one.title}」 (${one.kind}) on %${String(one.taskId)} was put back to its task's draft: ${heldUnderRef(under)} stands on that task, and a task shows one thing at a time; it is shown again once that is over.`,
     );
-    return withdrawEscalation(one, overrideNote(override), now);
+    return holdEscalation(one, under, now);
   });
   return said.length === 0
     ? { file, said }

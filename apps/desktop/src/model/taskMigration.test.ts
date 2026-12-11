@@ -770,7 +770,8 @@ describe("version 5 to 6: the answers are facts, the reader reads only what is k
     );
     expect(file.escalations[0]).toMatchObject({
       origin: "member",
-      kind: "proceed",
+      // A stepless proceed then: a question now (#194), its buttons kept.
+      kind: "question",
       agentId: "w1",
       question: { options: ["すすめてよい"] },
     });

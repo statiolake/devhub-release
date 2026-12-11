@@ -34,7 +34,7 @@ import type {
   RepositoryStatusWire,
   UsageLimitsWire,
 } from "../../ipc/contract";
-import { devhub } from "./client";
+import { shellBridge } from "../window/bridge";
 import {
   useAgentProfiles,
   useAppearance,
@@ -69,7 +69,7 @@ export interface SidebarValue {
 
 /** Whether the chord prefix is armed, as main last said. False until it does. */
 export function useChordArmed(): boolean {
-  const bridge = useMemo(() => devhub(), []);
+  const bridge = useMemo(() => shellBridge(), []);
   const [armed, setArmed] = useState(false);
   useEffect(() => bridge.onChordArmed(setArmed), [bridge]);
   return armed;
@@ -130,7 +130,7 @@ export function useSidebarDispatch(): (intent: AppIntent) => void {
 }
 
 export function SidebarProvider({ children }: { children: ReactNode }) {
-  const bridge = useMemo(() => devhub(), []);
+  const bridge = useMemo(() => shellBridge(), []);
   const reportFailure = useRaiseFailure(bridge);
 
   // This page draws no modals; they stand on the `picker` view, one layer

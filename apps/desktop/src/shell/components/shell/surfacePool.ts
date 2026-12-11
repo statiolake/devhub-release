@@ -23,9 +23,9 @@ export interface PooledSurface {
  * running, or whose Workspace is closing, drops out of this map and so out of
  * the pool, which releases what it held instead of parking it.
  *
- * Neither the workbench nor a terminal is here. The workbench is a native
- * `WebContentsView` main lays over the page's hole, and a terminal is inside
- * that workbench now — so an Agent's pane is the only Surface this page draws.
+ * Neither the Editor nor a terminal pane is here: each is a region of the
+ * window's document of its own (`window/ShellDocument.tsx`), so an Agent's
+ * pane is the only Surface this pool keeps.
  */
 export function runningAgentSurfaces(
   snapshot: AppSnapshot,

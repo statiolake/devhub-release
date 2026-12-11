@@ -56,7 +56,7 @@ export function questionWire(
     title: "どちらの方法で直すか",
     state: "open",
     origin: "member",
-    kind: "proceed",
+    kind: "question",
     recommendation: { text: "案 A で直す", option: "案 A", reversible: true },
     question: {
       markdown:

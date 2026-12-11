@@ -9,7 +9,13 @@
  * said on the toast now.
  */
 
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -138,5 +144,166 @@ describe("a DevHub page reloaded because its renderer died or hung", () => {
 			"agents: it did not respond for 30s; reloaded",
 		]);
 		vi.restoreAllMocks();
+	});
+});
+
+/**
+ * A failure DevHub can run again as it was is said with 「再試行」, and the
+ * action runs the operation that failed: the closure taken where it failed,
+ * not a button of its own (`retryAction`, `noticeOf`'s `retry`).
+ */
+describe("a failure said with the operation that retries it", () => {
+	/** The one 「再試行」 on `notice`, run. */
+	const retried = (notice: Notice | undefined): unknown => {
+		const actions = (notice?.actions ?? []).filter(
+			(action) => action.label === "再試行",
+		);
+		expect(actions).toHaveLength(1);
+		return actions[0]?.run();
+	};
+
+	it("an agent skill not written is written by 「再試行」 once its folder can be made", () => {
+		const dir = mkdtempSync(join(tmpdir(), "skill-"));
+		try {
+			const userData = join(dir, "user-data");
+			writeFileSync(userData, "not a folder");
+			const noted: Notice[] = [];
+			vi.spyOn(console, "error").mockImplementation(() => undefined);
+			const app = controller({
+				report: (notice: Notice) => noted.push(notice),
+			}) as unknown as {
+				writeAgentSkill(path: string): unknown;
+				writeOrchestratorSkill(path: string): unknown;
+			};
+			app.writeAgentSkill(userData);
+			app.writeOrchestratorSkill(userData);
+			expect(noted).toHaveLength(2);
+			rmSync(userData);
+			mkdirSync(userData);
+			retried(noted[0]);
+			retried(noted[1]);
+			expect(noted).toHaveLength(2);
+			expect(
+				existsSync(
+					join(
+						userData,
+						"devhub",
+						"agent-skill",
+						".claude",
+						"skills",
+						"devhub",
+						"SKILL.md",
+					),
+				),
+			).toBe(true);
+			expect(existsSync(join(userData, "devhub", "orchestrator-skill"))).toBe(
+				true,
+			);
+		} finally {
+			vi.restoreAllMocks();
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("the state file not saved is saved again by 「再試行」", async () => {
+		const noted: Notice[] = [];
+		const saveState = vi
+			.fn<() => Promise<void>>()
+			.mockRejectedValueOnce(new Error("EACCES"))
+			.mockResolvedValue(undefined);
+		const app = controller({
+			saveState,
+			stateStore: { path: "/state.json" },
+			report: (notice: Notice) => noted.push(notice),
+		}) as unknown as { saveStateSaid(): void };
+		app.saveStateSaid();
+		await settle();
+		expect(noted.map((one) => one.key)).toEqual(["state_not_saved"]);
+		retried(noted[0]);
+		await settle();
+		expect(saveState).toHaveBeenCalledTimes(2);
+		expect(noted).toHaveLength(1);
+	});
+
+	it("a side page a chord could not show is shown again by 「再試行」", async () => {
+		const noted: Notice[] = [];
+		const showWorkspacePage = vi
+			.fn<() => Promise<void>>()
+			.mockRejectedValueOnce(new Error("no such page"))
+			.mockResolvedValue(undefined);
+		const app = controller({
+			showWorkspacePage,
+			report: (notice: Notice) => noted.push(notice),
+		}) as unknown as { showWorkspacePageSaid(id: string, tab: string): void };
+		app.showWorkspacePageSaid("w1", "browser");
+		await settle();
+		retried(noted[0]);
+		await settle();
+		expect(showWorkspacePage.mock.calls).toEqual([
+			["w1", "browser", { focus: true }],
+			["w1", "browser", { focus: true }],
+		]);
+		expect(noted).toHaveLength(1);
+	});
+
+	it("an extension page a chord could not show is shown again by 「再試行」", async () => {
+		const noted: Notice[] = [];
+		const pageShown = vi
+			.fn<() => Promise<void>>()
+			.mockRejectedValueOnce(new Error("its frame did not load"))
+			.mockResolvedValue(undefined);
+		const app = controller({
+			pageShown,
+			pointToExtensionSettings: () => false,
+			report: (notice: Notice) => noted.push(notice),
+		}) as unknown as { showPage(id: string, repository: string): void };
+		app.showPage("w1", "acme/charts");
+		await settle();
+		retried(noted[0]);
+		await settle();
+		expect(pageShown.mock.calls).toEqual([
+			["w1", "acme/charts"],
+			["w1", "acme/charts"],
+		]);
+		expect(noted).toHaveLength(1);
+	});
+
+	it("a link the document let go of that did not open is opened again by 「再試行」", async () => {
+		const noted: Notice[] = [];
+		const openLink = vi
+			.fn<() => Promise<void>>()
+			.mockRejectedValueOnce(new Error("no browser"))
+			.mockResolvedValue(undefined);
+		const app = controller({
+			openLink,
+			report: (notice: Notice) => noted.push(notice),
+		}) as unknown as {
+			openLinkSaid(url: string): Promise<void>;
+		};
+		await app.openLinkSaid("https://example.com/");
+		await retried(noted[0]);
+		expect(openLink.mock.calls).toEqual([
+			["https://example.com/", undefined],
+			["https://example.com/", undefined],
+		]);
+		expect(noted).toHaveLength(1);
+	});
+
+	it("the notification history that did not open is opened again by 「再試行」", async () => {
+		const noted: Notice[] = [];
+		const openNotificationHistory = vi
+			.fn<() => Promise<void>>()
+			.mockRejectedValueOnce(new Error("no window"))
+			.mockResolvedValue(undefined);
+		const app = controller({
+			openNotificationHistory,
+			report: (notice: Notice) => noted.push(notice),
+		}) as unknown as { openNotificationHistorySaid(): void };
+		app.openNotificationHistorySaid();
+		await settle();
+		retried(noted[0]);
+		await settle();
+		expect(openNotificationHistory).toHaveBeenCalledTimes(2);
+		expect(noted).toHaveLength(1);
 	});
 });

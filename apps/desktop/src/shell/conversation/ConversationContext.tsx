@@ -26,6 +26,7 @@ import type {
 } from "../../ipc/contract";
 import type { EmbedFileWire, FileRange } from "../../ipc/conversation";
 import type { VoiceApi } from "../../ipc/voice";
+import type { BrowserOpener } from "../../model/fileOpeners";
 import type { OpenFileIn } from "./linkMenu";
 import type {
   EntryId,
@@ -61,7 +62,8 @@ export interface ConversationActions {
   readonly showContextMenu: (
     request: ContextMenuRequestWire,
   ) => Promise<string | undefined>;
-  readonly openLink: (url: string) => Promise<void>;
+  /** `where` as `bridge.openLink`: none is 内蔵ブラウザで開く (a click). */
+  readonly openLink: (url: string, where?: BrowserOpener) => Promise<void>;
   /**
    * A link's menu's Copy Link or Copy Path (`linkMenu.ts`): `text` on the
    * clipboard, through main, which says so in a short notice.

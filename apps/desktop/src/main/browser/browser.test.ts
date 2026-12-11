@@ -9,10 +9,28 @@
  * tab driven, Playwright over the endpoint — is `test/browser`.
  */
 
-import { readFileSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	readFileSync,
+	realpathSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-vi.mock("../electron.js", () => ({ electron: {} }));
+/** What was handed to the system (`shell.openExternal`), in order. */
+const handedOut = vi.hoisted((): string[] => []);
+vi.mock("../electron.js", () => ({
+	electron: {
+		shell: {
+			openExternal: (url: string) => {
+				handedOut.push(url);
+				return Promise.resolve();
+			},
+		},
+	},
+}));
 import {
 	GLIDE_MAX_MS,
 	GLIDE_MIN_MS,
@@ -41,6 +59,17 @@ import { agentNavigable, pageMethodAllowed, PolicyRefusal } from "./policy.js";
 import { chromiumUserAgent, pageNavigable, uniquePath } from "./session.js";
 import { acceptKey, decodeFrame, encodeFrame } from "./websocket.js";
 import { makeTempDir } from "../../model/testTemp.js";
+import type { RegionInstance } from "../shell/regionInstances.js";
+import type { GuestPage } from "./guestCommands.js";
+
+/** A page's own, for a mux whose test sends nothing that goes to it. */
+const unusedPage = new Proxy({} as GuestPage, {
+	get: (_target, name) => () => {
+		throw new Error(
+			`the test sent nothing for the page's own, yet ${String(name)} was asked`,
+		);
+	},
+});
 
 describe("what an Agent may send a page", () => {
 	it("refuses everything that reaches past the page: the three attacks measured on DevHub's own UI", () => {
@@ -110,19 +139,22 @@ describe("what an Agent may send a page", () => {
 
 	it("refuses through the one client every road uses, before Chromium hears of it", async () => {
 		const sent: string[] = [];
-		const mux = new DebuggerMux({
-			debugger: {
-				attach: () => undefined,
-				detach: () => undefined,
-				isAttached: () => true,
-				sendCommand: async (method: string) => {
-					sent.push(method);
-					return {};
+		const mux = new DebuggerMux(
+			{
+				debugger: {
+					attach: () => undefined,
+					detach: () => undefined,
+					isAttached: () => true,
+					sendCommand: async (method: string) => {
+						sent.push(method);
+						return {};
+					},
+					on: () => undefined,
 				},
-				on: () => undefined,
+				isDestroyed: () => false,
 			},
-			isDestroyed: () => false,
-		});
+			unusedPage,
+		);
 		const client = mux.open(() => undefined);
 		await expect(
 			client.send("Target.attachToTarget", { targetId: "x" }),
@@ -147,19 +179,22 @@ describe("what an Agent may send a page", () => {
 
 	it("holds an Agent's command until the cursor has arrived, and stops it if switched off meanwhile", async () => {
 		const sent: string[] = [];
-		const mux = new DebuggerMux({
-			debugger: {
-				attach: () => undefined,
-				detach: () => undefined,
-				isAttached: () => true,
-				sendCommand: async (method: string) => {
-					sent.push(method);
-					return {};
+		const mux = new DebuggerMux(
+			{
+				debugger: {
+					attach: () => undefined,
+					detach: () => undefined,
+					isAttached: () => true,
+					sendCommand: async (method: string) => {
+						sent.push(method);
+						return {};
+					},
+					on: () => undefined,
 				},
-				on: () => undefined,
+				isDestroyed: () => false,
 			},
-			isDestroyed: () => false,
-		});
+			unusedPage,
+		);
 		let arrive: () => void = () => undefined;
 		const heard: string[] = [];
 		mux.onAgentCommand((method) => {
@@ -204,23 +239,26 @@ describe("what an Agent may send a page", () => {
 	it("turns focus emulation on with every attachment, whichever road attached it", async () => {
 		const sent: { method: string; params: unknown }[] = [];
 		let attached = false;
-		const mux = new DebuggerMux({
-			debugger: {
-				attach: () => {
-					attached = true;
+		const mux = new DebuggerMux(
+			{
+				debugger: {
+					attach: () => {
+						attached = true;
+					},
+					detach: () => {
+						attached = false;
+					},
+					isAttached: () => attached,
+					sendCommand: async (method: string, params?: unknown) => {
+						sent.push({ method, params });
+						return {};
+					},
+					on: () => undefined,
 				},
-				detach: () => {
-					attached = false;
-				},
-				isAttached: () => attached,
-				sendCommand: async (method: string, params?: unknown) => {
-					sent.push({ method, params });
-					return {};
-				},
-				on: () => undefined,
+				isDestroyed: () => false,
 			},
-			isDestroyed: () => false,
-		});
+			unusedPage,
+		);
 		const client = mux.open(() => undefined);
 		await client.send("Runtime.evaluate", { expression: "1" });
 		expect(sent[0]).toEqual({
@@ -237,42 +275,69 @@ describe("what an Agent may send a page", () => {
 		]);
 	});
 
+	it("refuses a command whose page closed as it was handled by one name, however Electron said it", async () => {
+		const mux = new DebuggerMux(
+			{
+				debugger: {
+					attach: () => undefined,
+					detach: () => undefined,
+					isAttached: () => true,
+					sendCommand: async (method: string) => {
+						if (method === "Runtime.evaluate")
+							throw new Error("target closed while handling command");
+						return {};
+					},
+					on: () => undefined,
+				},
+				isDestroyed: () => false,
+			},
+			unusedPage,
+		);
+		const client = mux.open(() => undefined);
+		await expect(
+			client.send("Runtime.evaluate", { expression: "1" }),
+		).rejects.toThrow("the tab's page went (closed) before it answered");
+	});
+
 	it("tells a client that enables Runtime late the contexts the first one heard, and keeps Runtime on for the others", async () => {
 		let raise: (method: string, params: Record<string, unknown>) => void = () =>
 			undefined;
 		const sent: string[] = [];
-		const mux = new DebuggerMux({
-			debugger: {
-				attach: () => undefined,
-				detach: () => undefined,
-				isAttached: () => true,
-				sendCommand: async (method: string) => {
-					sent.push(method);
-					if (method === "Runtime.enable" && sent.length === 1) {
-						raise("Runtime.executionContextCreated", { context: { id: 1 } });
-						raise("Runtime.executionContextCreated", { context: { id: 2 } });
-						raise("Runtime.executionContextDestroyed", {
-							executionContextId: 2,
-						});
-					}
-					return {};
+		const mux = new DebuggerMux(
+			{
+				debugger: {
+					attach: () => undefined,
+					detach: () => undefined,
+					isAttached: () => true,
+					sendCommand: async (method: string) => {
+						sent.push(method);
+						if (method === "Runtime.enable" && sent.length === 1) {
+							raise("Runtime.executionContextCreated", { context: { id: 1 } });
+							raise("Runtime.executionContextCreated", { context: { id: 2 } });
+							raise("Runtime.executionContextDestroyed", {
+								executionContextId: 2,
+							});
+						}
+						return {};
+					},
+					on: (event: string, listener: unknown) => {
+						if (event === "message") {
+							raise = (method, params) =>
+								(
+									listener as (
+										e: unknown,
+										m: string,
+										p: Record<string, unknown>,
+										s: string,
+									) => void
+								)(undefined, method, params, "");
+						}
+					},
 				},
-				on: (event: string, listener: unknown) => {
-					if (event === "message") {
-						raise = (method, params) =>
-							(
-								listener as (
-									e: unknown,
-									m: string,
-									p: Record<string, unknown>,
-									s: string,
-								) => void
-							)(undefined, method, params, "");
-					}
-				},
+				isDestroyed: () => false,
 			},
-			isDestroyed: () => false,
-		});
+			unusedPage,
+		);
 		const first: unknown[] = [];
 		const cli = mux.open((method, params) => first.push([method, params]));
 		await cli.send("Runtime.enable");
@@ -870,19 +935,26 @@ function hostFor(
 		userData,
 		shell: () => ({
 			window: {} as Electron.BrowserWindow,
-			sideContents: (id: string) =>
-				pages.get(id) as unknown as Electron.WebContents | undefined,
+			// The document: told its webviews and what is over a page, which
+			// these tests do not read.
+			contents: {
+				isDestroyed: () => false,
+				send: () => undefined,
+			} as unknown as Electron.WebContents,
+			// A right area's instance: what is sent to it, by its Workspace.
+			side: (id: string) =>
+				pages.get(id) as unknown as RegionInstance | undefined,
+			sideInstance: () => {
+				throw new Error("not in this test");
+			},
 			sideWorkspaces: () => [...pages.keys()],
-			sideOf: () => "w1",
-			browserPageFocused: () => undefined,
-			layout: () => undefined,
+			browserOnScreen: () => false,
 		}),
 		sideTab: () => "terminal",
 		sidePages: () => [],
 		showSide: () => undefined,
 		closePage: () => undefined,
 		keysTo: () => undefined,
-		chromeMeasured: () => undefined,
 		workspaceExists: (id) => pages.has(id),
 		agentName: () => "claude 1",
 		workspaceOfAgent: (agentId) => agents[agentId],
@@ -903,6 +975,8 @@ function fakeBrowser(host: BrowserHost, workspaceId: string): BrowserControl {
 			control,
 			tabs: () => [],
 			activeTab: () => undefined,
+			pageShown: () => undefined,
+			guests: () => [],
 			downloads: () => [],
 			onTabClosed: () => () => undefined,
 			setActor: () => undefined,
@@ -1138,6 +1212,101 @@ describe("a link clicked in DevHub", () => {
 		await expect(host.openLink("w1", "mailto:x@example.com")).rejects.toThrow(
 			/not a web page/u,
 		);
+	});
+});
+
+describe("a URL handed outside DevHub", () => {
+	type Prompts = { prompts: Map<string, { kind: string; url?: string }[]> };
+
+	it("asks the person for another app's scheme, and refuses a local file, a document made of text and DevHub's own", () => {
+		const host = hostFor(makeTempDir("devhub-outside-"));
+		vi.spyOn(host as never, "publish").mockImplementation(() => undefined);
+		host.askExternal("w1", "zoommtg://zoom.us/join?confno=1");
+		const asked = (host as unknown as Prompts).prompts.get("w1") ?? [];
+		expect(asked.map((one) => [one.kind, one.url])).toEqual([
+			["external", "zoommtg://zoom.us/join?confno=1"],
+		]);
+		for (const url of [
+			"file:///etc/passwd",
+			"data:text/html,<p>x</p>",
+			"javascript:alert(1)",
+			"devhub-app://shell/index.html",
+		])
+			expect(() => host.askExternal("w1", url), url).toThrow();
+		expect((host as unknown as Prompts).prompts.get("w1")).toHaveLength(1);
+		expect(handedOut).toEqual([]);
+	});
+
+	describe("システムブラウザで開く on a tab", () => {
+		const session = {} as Electron.Session;
+		const tabShowing = (url: string, inSession = {} as Electron.Session) => ({
+			contents: {
+				isDestroyed: () => false,
+				getURL: () => url,
+				session: inSession,
+			},
+		});
+		/** A host whose local profile for `root` is `session`. */
+		const withLocalProfile = (root: string): BrowserHost => {
+			const host = hostFor(makeTempDir("devhub-system-"));
+			const own = host as unknown as {
+				localProfiles: Map<string, Electron.Session>;
+				localRoots: Map<string, string>;
+			};
+			own.localProfiles.set("devhub-local-x", session);
+			own.localRoots.set("devhub-local-x", root);
+			return host;
+		};
+		const toSystemBrowser = (host: BrowserHost, tab: unknown) =>
+			(
+				host as unknown as {
+					toSystemBrowser: (tab: unknown) => Promise<void>;
+				}
+			).toSystemBrowser(tab);
+
+		it("hands over a web page, and a local folder's HTML file inside it as its real file", async () => {
+			handedOut.length = 0;
+			const root = realpathSync(makeTempDir("devhub-site-"));
+			mkdirSync(join(root, "pages"));
+			writeFileSync(join(root, "pages", "a.html"), "<p>a</p>");
+			symlinkSync(join(root, "pages"), join(root, "inner"));
+			const host = withLocalProfile(root);
+			await toSystemBrowser(host, tabShowing("https://example.com/"));
+			await toSystemBrowser(
+				host,
+				tabShowing(pathToFileURL(join(root, "inner", "a.html")).href, session),
+			);
+			expect(handedOut).toEqual([
+				"https://example.com/",
+				pathToFileURL(join(root, "pages", "a.html")).href,
+			]);
+		});
+
+		it("refuses a local file outside the folder, one not HTML, one in no local profile, and what is never handed out", async () => {
+			handedOut.length = 0;
+			const base = realpathSync(makeTempDir("devhub-site-"));
+			const root = join(base, "site");
+			mkdirSync(root);
+			writeFileSync(join(root, "run.command"), "#!/bin/sh");
+			writeFileSync(join(root, "a.html"), "<p>a</p>");
+			writeFileSync(join(base, "out.html"), "<p>out</p>");
+			symlinkSync(join(base, "out.html"), join(root, "link.html"));
+			const host = withLocalProfile(root);
+			for (const tab of [
+				tabShowing(pathToFileURL(join(root, "link.html")).href, session),
+				tabShowing(pathToFileURL(join(base, "out.html")).href, session),
+				tabShowing(pathToFileURL(join(root, "run.command")).href, session),
+				tabShowing(pathToFileURL(join(root, "a.html")).href),
+				tabShowing("data:text/html,<p>x</p>"),
+				tabShowing("devhub-app://shell/index.html"),
+				tabShowing("zoommtg://zoom.us/join"),
+			])
+				await expect(
+					toSystemBrowser(host, tab),
+					tab.contents.getURL(),
+				).rejects.toThrow();
+			expect(handedOut).toEqual([]);
+		});
 	});
 });
 

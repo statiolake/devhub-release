@@ -371,7 +371,7 @@ describe("what a task holds", () => {
         recommendation: { text: "r", reversible: true },
         agentId: "a1",
         origin: "member",
-        kind: "proceed",
+        kind: "question",
       },
       4,
     );
@@ -517,7 +517,7 @@ describe("the one agent a task names (pickTaskAgent)", () => {
         title: `q${String(id)}`,
         markdown: "b",
         origin: "member",
-        kind: "proceed",
+        kind: "question",
         recommendation: { text: "r", reversible: true },
         agentId,
       },

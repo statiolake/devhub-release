@@ -1,51 +1,21 @@
 /**
- * The `picker` page: everything DevHub stops to ask, on a sheet of glass over
- * the whole window.
+ * The modal layer: everything DevHub stops to ask, over every region of
+ * the window's document (`--z-sheet`), on one dim.
  *
- * DevHub's App Shell page cannot draw over a workbench — a native
- * `WebContentsView` always paints above the window's own document — so
- * everything modal is drawn here instead, on a view main puts on top for
- * exactly as long as something is being asked. Nothing else lives on this
- * page: no sidebar, no titlebar, no surfaces.
- *
- *
- * # `window.innerWidth` is not the window
- *
- * This page is a `WebContentsView`, and what it measures is its own box — one
- * frame stale after main calls `setBounds` on it. Nothing here reads it, and
- * nothing here should: where anything is, is `main/shell/windowLayout.ts`, and
- * a page that needs a number from it is told the number.
- * # The contract, said once
- *
- * **Arriving from main**
- * - `devhub:modals-changed` — the set that is open. This is the *only* page
- *   main sends it to, and it is now the only page that subscribes to it:
- *   `onModals` was on the bridge for every page while one `index.html` served
- *   three surfaces, so a page that took the subscription simply never heard
- *   anything. A page per view is what makes that trap unspellable.
- * - the projections the sheets read: `snapshotChanged`, `workspacePicker`,
- *   `agentProfilesChanged`, `agentActionsChanged`, `themeChanged`. A modal is
- *   drawn from the same model the sidebar lists, which is why it is told
- *   rather than asking. `appearanceChanged` too, for the monospace family
- *   alone (`installMonoFont`); not the repository status, which no sheet
- *   reads and this page's bridge cannot spell.
- *
- * **Leaving for main**
- * - `devhub:close-modal`, and the sheets' own invokes: the workspace picker,
- *   the project and Issue flows, the SSH hosts, the agent actions, the
- *   worktree close, the injection review.
- * - `devhub:raise-failure` — what began *here*. This page draws no failure: it
- *   is not told any, because the page that draws them is the `toasts` view.
- *   See `main/shell/publishAudience.ts`.
- *
- * Main owns the set that is open and pushes it here; this page draws it and
- * says when each one is done.
+ * Main owns the set that is open (`onModals`, `main/shell/modals.ts`); the
+ * document draws it and says when each one is done (`closeModal`, and the
+ * sheets' own invokes: the workspace picker, the project and Issue flows,
+ * the SSH hosts, the agent actions, the worktree close, the injection
+ * review). Each sheet is drawn from the same projections the regions read.
+ * While one is open, main puts the keyboard on this layer
+ * (`keyboardChild`), and nothing under it takes a click: the dim is a
+ * fixed layer over the whole window, a page's webview included.
  */
 
-import { useSyncExternalStore } from "react";
 import { PickerProvider } from "./PickerContext";
-import { devhub } from "./client";
+import { shellBridge } from "../window/bridge";
 import type { OpenModal } from "../../ipc/contract";
+import { bellAnchor } from "../components/shell/TitleBar";
 import { WorkspacePicker } from "../components/shell/WorkspacePicker";
 import { AgentPickerSheet } from "./AgentPickerSheet";
 import { IssueAssignmentSheet } from "./IssueAssignmentSheet";
@@ -66,32 +36,7 @@ import { TrustReviewSheet } from "./TrustReviewSheet";
 
 /** Take one modal off screen, with the answer if it asked for one. */
 function close(id: string, response?: number | string): void {
-  void devhub().closeModal(id, response);
-}
-
-/**
- * The set that is open, subscribed to as this module is evaluated.
- *
- * Not when the layer mounts. Main publishes the set from the page's
- * `did-finish-load`, which is after this module's script has run and before
- * any React effect has: a subscription taken in an effect is taken too late,
- * and the first modal of a session was pushed to nobody at all. The layer went
- * up with nothing drawn on it — reproduced by opening any modal as the first
- * one after launch.
- */
-let openModals: readonly OpenModal[] = [];
-const subscribers = new Set<() => void>();
-
-devhub().onModals((modals) => {
-  openModals = modals;
-  for (const notify of subscribers) notify();
-});
-
-function subscribeToModals(notify: () => void): () => void {
-  subscribers.add(notify);
-  return () => {
-    subscribers.delete(notify);
-  };
+  void shellBridge().closeModal(id, response);
 }
 
 function Modal({ modal }: { readonly modal: OpenModal }) {
@@ -235,7 +180,7 @@ function Modal({ modal }: { readonly modal: OpenModal }) {
       return (
         <NotificationHistorySheet
           rows={request.rows}
-          {...(request.anchor === undefined ? {} : { anchor: request.anchor })}
+          {...(request.atBell === true ? bellAnchor() : {})}
           onDismiss={(chosen) => {
             close(id, chosen);
           }}
@@ -247,7 +192,7 @@ function Modal({ modal }: { readonly modal: OpenModal }) {
           review={request.review}
           onTrust={(checked) => {
             // Main closes the sheet once it has the answer.
-            void devhub().answerTrust(request.review.batchId, checked);
+            void shellBridge().answerTrust(request.review.batchId, checked);
           }}
           onCancel={() => {
             close(id);
@@ -266,8 +211,7 @@ function Modal({ modal }: { readonly modal: OpenModal }) {
   }
 }
 
-function ModalLayer() {
-  const modals = useSyncExternalStore(subscribeToModals, () => openModals);
+function ModalLayer({ modals }: { readonly modals: readonly OpenModal[] }) {
   return (
     <>
       {modals.map((modal) => (
@@ -277,13 +221,15 @@ function ModalLayer() {
   );
 }
 
-export function PickerApp() {
+/** Every modal open, newest last, over every region (`--z-sheet`). */
+export function PickerApp({
+  modals,
+}: {
+  readonly modals: readonly OpenModal[];
+}) {
   return (
-    // This page draws no alerts, and does not have to say so: every page
-    // raises what began in it to main, and main draws every notice on the
-    // `toasts` page. Nothing arrives here, so nothing is drawn here.
     <PickerProvider>
-      <ModalLayer />
+      <ModalLayer modals={modals} />
     </PickerProvider>
   );
 }

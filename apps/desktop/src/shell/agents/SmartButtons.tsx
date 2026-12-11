@@ -88,7 +88,6 @@ import { useAgents } from "./AgentsContext";
 import { useSnapGlide } from "./snapGlide";
 import { withinLightbox } from "../conversation/Lightbox";
 import "./smartButtons.css";
-import { PopupOpen } from "../popups";
 
 /**
  * The actions to draw as buttons, in trigger order and then each trigger's
@@ -669,7 +668,6 @@ function AutomaticMenu({
                 }
           }
         >
-          <PopupOpen />
           <div className="smart-buttons-menu-intro" role="none">
             ボタンが出るのと同時に {agent.displayName} に自動で送信
           </div>

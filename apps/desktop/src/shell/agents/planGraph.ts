@@ -109,7 +109,7 @@ export interface PlanGraph {
   readonly height: number;
 }
 
-export const NODE_WIDTH = 208;
+export const NODE_WIDTH = 260;
 export const NODE_HEIGHT = 60;
 /** Between two nodes of a column. */
 const GAP_Y = 14;

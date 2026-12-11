@@ -13,7 +13,7 @@
 import { useCallback, useMemo } from "react";
 import { Picker, type PickerItem } from "../components/shell/Picker";
 import type { ThemePreviewRowWire } from "../../ipc/contract";
-import { devhub } from "./client";
+import { shellBridge } from "../window/bridge";
 
 export interface ThemePreviewSheetProps {
   readonly rows: readonly ThemePreviewRowWire[];
@@ -41,7 +41,7 @@ export function ThemePreviewSheet({
   const onActiveChange = useCallback(
     (item: PickerItem | undefined) => {
       const row = item ? rows[Number(item.id)] : undefined;
-      if (row) void devhub().previewColorTheme(row.name);
+      if (row) void shellBridge().previewColorTheme(row.name);
     },
     [rows],
   );

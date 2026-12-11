@@ -1,17 +1,17 @@
 /**
- * One terminal pane: a terminal surface on a tmux session, filling the view.
- * No header, no close button, no focus mark. Either an Agent's terminal
- * (`pane.html#<terminal id>`, its `tm-` session), or a Workspace's terminal
- * (`pane.html#ws:<workspace id>`, its `ws-` session), which is attached again
- * by itself when its session ends: a Workspace's terminal is a place.
+ * One terminal pane: a terminal surface on a tmux session, filling its
+ * region. No header, no close button, no focus mark. Either an Agent's
+ * terminal (its `tm-` session), or a Workspace's terminal (its `ws-`
+ * session), which is attached again by itself when its session ends: a
+ * Workspace's terminal is a place.
  *
- * # Where this view is
+ * # Where this region is
  *
- * Right of whatever the selection shows, when its Agent is the view's and the
- * pane is open (`model/agentTerminal.ts`, laid out by
- * `main/shell/windowLayout.ts`). The divider left of it is not here: it is the
- * one pixel no view covers, drawn on the window's own page, and the pointer
- * meets it through main's grab layer over it (`main/shell/seamGrab.ts`).
+ * Right of whatever the selection shows, when its Agent is the region's and
+ * the pane is open (`model/agentTerminal.ts`, laid out by
+ * `model/windowLayout.ts`). The divider left of it is not here: it is the
+ * document's (`components/shell/SurfaceViewport.tsx`), its grab over both
+ * neighbours.
  *
  * # Its contract with main
  *
@@ -28,7 +28,7 @@
 
 import { startupMark } from "../startupMarks";
 import { useMemo } from "react";
-import { devhub } from "./client";
+import { shellBridge } from "../window/bridge";
 import {
   useAppearance,
   useProjection,
@@ -42,7 +42,7 @@ import {
 } from "../../ipc/terminal";
 
 export function PaneApp({ terminalId }: { readonly terminalId: string }) {
-  const bridge = useMemo(() => devhub(), []);
+  const bridge = useMemo(() => shellBridge(), []);
   const reportFailure = useRaiseFailure(bridge);
   // This page asks no questions; a confirmation, should one ever come back
   // from a dispatch here, is the picker's to draw.

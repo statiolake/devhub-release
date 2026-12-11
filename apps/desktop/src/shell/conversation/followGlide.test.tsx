@@ -12,7 +12,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FOLLOW_GLIDE_EASING, FOLLOW_GLIDE_MS } from "./followGlide";
-import { draw, installResizeObserver } from "./surfaceTestKit";
+import { draw, fakeResizeObserver } from "./surfaceTestKit";
 import { assistant, put, transcriptOf, user } from "./transcriptFixtures";
 
 interface Recorded {
@@ -29,8 +29,9 @@ let reduced = false;
 const originalAnimate = HTMLElement.prototype.animate;
 const originalMatchMedia = window.matchMedia;
 
+let observers: ReturnType<typeof fakeResizeObserver>;
 beforeEach(() => {
-  installResizeObserver();
+  observers = fakeResizeObserver();
   glides = [];
   drawnAt = "none";
   reduced = false;
@@ -82,10 +83,18 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  observers.restore();
   vi.restoreAllMocks();
   HTMLElement.prototype.animate = originalAnimate;
   window.matchMedia = originalMatchMedia;
 });
+
+/** The browser laid out what was drawn: the transcript's box has grown. */
+function laidOut() {
+  observers.resized(
+    document.querySelector<HTMLElement>(".conversation-transcript")!,
+  );
+}
 
 function scroller(): HTMLElement {
   return document.querySelector<HTMLElement>(".conversation-scroll")!;
@@ -134,6 +143,7 @@ describe("following an entry that arrives", () => {
     const box = geometry(scroller());
     box.grow(64);
     view.redraw(transcriptOf([...HISTORY, put(user("u2", "two"))]));
+    laidOut();
     // The real scroll position is the end already...
     expect(box.top).toBe(box.bottom());
     // ...and the transcript is shown 64px down, where it was, gliding to none.
@@ -156,10 +166,12 @@ describe("following an entry that arrives", () => {
     box.grow(64);
     const two = [...HISTORY, put(user("u2", "two"))];
     view.redraw(transcriptOf(two));
+    laidOut();
     // A frame or two in, the first glide has the transcript 40px down.
     drawnAt = "matrix(1, 0, 0, 1, 0, 40)";
     box.grow(30);
     view.redraw(transcriptOf([...two, put(assistant("a2", "ok"))]));
+    laidOut();
     expect(glides).toHaveLength(2);
     expect(glides[0]!.cancelled).toBe(true);
     // Where it was drawn (40) plus how far the scroll moved now (30).
@@ -180,9 +192,11 @@ describe("following an entry that arrives", () => {
     const box = geometry(scroller());
     box.grow(40);
     view.redraw(streaming("The"));
+    laidOut();
     expect(glides).toHaveLength(1);
     box.grow(120);
     view.redraw(streaming("The answer, growing over several lines"));
+    laidOut();
     // No new glide: the follow is the scroll, and the entry is not new.
     expect(glides).toHaveLength(1);
     expect(box.top).toBe(box.bottom());
@@ -198,6 +212,7 @@ describe("following an entry that arrives", () => {
       const held = box.top;
       box.grow(64);
       view.redraw(transcriptOf([...HISTORY, put(user("u2", "two"))]));
+      laidOut();
       expect(box.top).toBe(held);
       expect(glides).toEqual([]);
     } finally {
@@ -211,6 +226,7 @@ describe("following an entry that arrives", () => {
     const box = geometry(scroller());
     box.grow(64);
     view.redraw(transcriptOf([...HISTORY, put(user("u2", "two"))]));
+    laidOut();
     expect(box.top).toBe(box.bottom());
     expect(glides).toEqual([]);
   });

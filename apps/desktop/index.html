@@ -2,10 +2,32 @@
 <html lang="ja">
   <head>
     <meta charset="UTF-8" />
+    <!-- The window's one document (docs/window-and-pages.md). Its scripts and
+         workers are its own (Monaco's editor worker, the conversation's
+         Markdown workers); Monaco injects <style> elements, hence
+         'unsafe-inline' for styles only. Pictures may come from anywhere an
+         Agent's answer names (an <img> runs nothing). Frames: which document
+         a frame may hold is main's rule (externalLinks.ts,
+         `will-frame-navigate`: an extension's registered devhub-frame://
+         token, its own srcdoc, or the diagrams frame's page), which refuses
+         every other load, a frame's first one included (measured: a web
+         page put in a frame is never fetched, test/app/shell-security.mjs),
+         and leaves the frame on its page. frame-src names the schemes a navigation is
+         handed to main for: one it refused itself replaces the frame with
+         an error page (measured, XT14: an extension frame's own script
+         navigating to the network killed the frame). Agents' HTML previews
+         are srcdoc frames, which inherit this policy and add their own.
+         devhub-app://diagrams is the diagrams frame (Mermaid, in a process
+         of its own: src/shell/conversation/mermaid.ts). -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self'; frame-src devhub-frame: devhub-app://diagrams http: https:; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>DevHub</title>
   </head>
   <body>
+    <div id="webviews"></div>
     <div id="root"></div>
     <script type="module" src="/src/shell/main.tsx"></script>
   </body>

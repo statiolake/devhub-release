@@ -77,7 +77,7 @@ export interface WorkflowState {
    * The step the person must let the task proceed to before it enters this
    * state (docs/orchestrator.md, "Workflows"): the state matches only while
    * the step is proceeded (`Approved`) — recorded by 「すすめてよい」 on the
-   * member's `proceed` for it, kept while the task stays in a state of the
+   * member's escalation for it (`--step`, an `approval`), kept while the task stays in a state of the
    * step, consumed when it leaves. The gate is on entering, never on
    * staying.
    */

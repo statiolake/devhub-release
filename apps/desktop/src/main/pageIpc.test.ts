@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import { NamedFailure, namedFailureAt } from "../model/wire.js";
+import { RegionGone } from "./shell/regionInstances.js";
 
 vi.mock("./electron.js", () => ({
 	electron: { session: { defaultSession: "default-session" } },
@@ -125,6 +126,77 @@ describe("the guard every handler is registered through", () => {
 		).toThrow(refusedSenderMessage("devhub:dispatch"));
 		expect(ran).toEqual(["a"]);
 		expect(refused).toEqual(["devhub:dispatch"]);
+	});
+
+	it("never lets a message's failure out of the door: it is the person's to hear, and a late region's is only logged", () => {
+		const fake = fakeIpc();
+		const failed: [string, unknown][] = [];
+		const late: [string, string][] = [];
+		const guard = guardIpc(
+			fake.ipc as never,
+			trusted as never,
+			() => undefined,
+			undefined,
+			() => false,
+			() => undefined,
+			(channel, error) => failed.push([channel, error]),
+			(channel, gone) => late.push([channel, gone.message]),
+		);
+		const bug = new Error("there is no side region 17 in the window");
+		guard.on("devhub:side:start-pages", () => {
+			throw bug;
+		});
+		guard.on("devhub:editor:start-hosts", () => {
+			throw new RegionGone("editor", 4);
+		});
+		const send = (channel: string) =>
+			fake.listeners.get(channel)![0]!(
+				event("devhub-app://shell/index.html"),
+				17,
+			);
+		expect(() => send("devhub:side:start-pages")).not.toThrow();
+		expect(() => send("devhub:editor:start-hosts")).not.toThrow();
+		expect(failed).toEqual([["devhub:side:start-pages", bug]]);
+		expect(late).toEqual([
+			[
+				"devhub:editor:start-hosts",
+				"the editor region 4 has gone from the window",
+			],
+		]);
+	});
+
+	it("leaves a late region's request unanswered, and names any other failure", async () => {
+		const quiet = vi
+			.spyOn(console, "error")
+			.mockImplementation(() => undefined);
+		const fake = fakeIpc();
+		const late: string[] = [];
+		const guard = guardIpc(
+			fake.ipc as never,
+			trusted as never,
+			() => undefined,
+			undefined,
+			() => false,
+			() => undefined,
+			() => undefined,
+			(channel) => late.push(channel),
+		);
+		guard.handle("devhub:side:get", (_event, id) => {
+			if (id === 3) throw new RegionGone("side", 3);
+			throw new Error(`there is no side region ${String(id)} in the window`);
+		});
+		const handler = fake.handlers.get("devhub:side:get")!;
+		const answered = vi.fn();
+		void (
+			handler(event("devhub-app://shell/index.html"), 3) as Promise<unknown>
+		).then(answered, answered);
+		await expect(
+			handler(event("devhub-app://shell/index.html"), 99) as Promise<unknown>,
+		).rejects.toThrow(/there is no side region 99/u);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(answered).not.toHaveBeenCalled();
+		expect(late).toEqual(["devhub:side:get"]);
+		quiet.mockRestore();
 	});
 
 	it("names every failure of a handler, titled with its request and carrying its cause", async () => {
@@ -412,13 +484,13 @@ describe("no handler outside the guard", () => {
 		expect(raw.map(({ path }) => path)).toEqual([]);
 	});
 
-	it("answers a web contents' own IPC only for a browser tab's zoom", () => {
+	// A browser tab's zoom was the one web contents' own IPC; it is now its
+	// element's CSS zoom in the document, and a tab has no preload to ask.
+	it("answers no web contents' own IPC: every handler is behind the guard", () => {
 		const scoped = files.filter(({ text }) =>
 			/\.ipc\s*\.\s*(on|once|handle|handleOnce)\s*\(/u.test(text),
 		);
-		expect(scoped.map(({ path }) => path)).toEqual([
-			"browser/workspaceBrowser.ts",
-		]);
+		expect(scoped.map(({ path }) => path)).toEqual([]);
 	});
 
 	it("finds the handlers it guards (the scan reads the registrations)", () => {

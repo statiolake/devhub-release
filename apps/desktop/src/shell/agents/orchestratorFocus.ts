@@ -14,7 +14,7 @@
 
 import { useEffect } from "react";
 import type { OrchestratorFocusHalfWire } from "../../ipc/contract";
-import { devhub } from "./client";
+import { shellBridge } from "../window/bridge";
 
 /** What takes the keys in an Agent's pane: its terminal, or its composer. */
 const PANE_INPUT =
@@ -64,7 +64,7 @@ export function useOrchestratorFocus(
 ): void {
   useEffect(() => {
     if (listener === undefined) return undefined;
-    const subscribe = devhub().onFocusOrchestratorHalf;
+    const subscribe = shellBridge().onFocusOrchestratorHalf;
     if (typeof subscribe !== "function") return undefined;
     return subscribe(listener);
   }, [listener]);

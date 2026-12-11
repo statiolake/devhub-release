@@ -16,15 +16,9 @@ const SRC = fileURLToPath(new URL("../../", import.meta.url));
 const read = (relative: string): string =>
   readFileSync(join(SRC, relative), "utf8");
 
-/** Every page's entry: each is a document of its own. */
+/** Every page's entry: the window's one document, and each other window's. */
 const PAGES = [
   "shell/main.tsx",
-  "shell/sidebar/main.tsx",
-  "shell/agents/main.tsx",
-  "shell/picker/main.tsx",
-  "shell/toasts/main.tsx",
-  "shell/tooltip/main.tsx",
-  "shell/pane/main.tsx",
   "settings/SettingsApp.tsx",
   "taskManager/TaskManagerApp.tsx",
   "tokenManager/TokenManagerApp.tsx",

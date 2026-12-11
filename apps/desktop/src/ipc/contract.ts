@@ -13,6 +13,11 @@
 
 import type { EditorCommandWire } from "./extensionBroker.js";
 import type { SideTab } from "../model/sideArea.js";
+import type {
+	ChildIdentity,
+	LayoutRect,
+	LayoutState,
+} from "../model/windowLayout.js";
 import type { BrowserOpener } from "../model/fileOpeners.js";
 import type { GroupEntry } from "../model/group.js";
 import type { TaskState, TaskStateKind } from "../model/taskState.js";
@@ -706,13 +711,14 @@ export interface EscalationWire {
 	/** Who raised it: a task's member, the leader (or an outside caller), DevHub. */
 	readonly origin: "member" | "leader" | "devhub";
 	/**
-	 * What it is (`model/escalations.ts`, `KIND_CARDS`): `proceed`,
-	 * `blocked_by_mechanism`, `done`, `devhub_bug`, `observed`.
+	 * What DevHub does by rule on its answer (`model/escalations.ts`,
+	 * `KIND_CARDS`): `question` (nothing), `approval`, `done`,
+	 * `suppress_event`, `usage_limit`, `browser_handover`.
 	 */
 	readonly kind: EscalationKind;
 	/** What DevHub raised it on (its condition's kind and marks), when DevHub did. */
 	readonly subject?: string;
-	/** A `proceed`'s workflow step. */
+	/** An `approval`'s workflow step. */
 	readonly step?: string;
 	/** A `suppress_event`'s event and the pull request it is about (its card key). */
 	readonly suppress?: { readonly event: string; readonly subject: string };
@@ -829,14 +835,16 @@ export interface GateWire {
 
 /**
  * Where a link came from, as its page knows it (`openLink`): the Workspace
- * it is about (a task's, a row's, a terminal's), the Agent it came from, or
- * both — at least one. Main resolves its Workspace from this (`linkWorkspace`
- * in `main/shell/linkRoute.ts`, `docs/browser.md`); the Agent is shown
- * beside it when it is open there.
+ * it is about (a task's, a row's, a terminal's), the Agent it came from, the
+ * Workspace whose region (its right area, its terminal, its Editor) it was
+ * clicked in — at least one. Main resolves its Workspace from this
+ * (`linkWorkspace` in `main/shell/linkRoute.ts`, `docs/browser.md`); the
+ * Agent is shown beside it when it is open there.
  */
 export interface LinkTarget {
 	readonly workspaceId?: string;
 	readonly agentId?: string;
+	readonly page?: string;
 }
 
 /** An agent bound to a task, as the board names it. */
@@ -878,8 +886,8 @@ export interface TaskPullWire {
 	readonly checks?: "passing" | "failing" | "pending";
 	/**
 	 * Its `ci_failing` is muted (`Task.suppressed`) until read false once:
-	 * by the person's 「通知を止めてよい」 (`!N`) or 「既知: 通知しない」
-	 * (`bug N`), named.
+	 * by the person's 「通知を止めてよい」 (`!N`), or a mute stored by a bug
+	 * report's former 「既知: 通知しない」 (`bug N`), named.
 	 */
 	readonly ciMuted?: { readonly by: string };
 	readonly additions?: number;
@@ -1078,10 +1086,11 @@ export interface BugReportWire {
 	/** A separate report's task of origin. */
 	readonly about?: number;
 	readonly at: number;
-	/** Raised on an event (its kind): 「既知: 通知しない」 can mute it. */
-	readonly event?: string;
-	/** It has something DevHub can try again (`bugRetries`): 「再試行」 is offered. */
-	readonly retry?: true;
+	/**
+	 * Its words were revised (`bug edit`): by whom and when, the latest
+	 * last; the words it had are kept on the report (`BugReport.revisions`).
+	 */
+	readonly revised?: readonly { readonly at: number; readonly by: string }[];
 }
 
 /** The Orchestrator's mode, as the board and the commands say it. */
@@ -1455,14 +1464,11 @@ export interface OrchestratorActionsBridge {
 	 */
 	setEscalationDrafts(ids: readonly number[]): Promise<void>;
 	/**
-	 * The person's handling of a bug report (its special actions, done in
-	 * main, nothing sent to an agent; their words go by the task's bar):
-	 * `OrchestratorService.handleBugReport`.
+	 * The person's handling of a bug report (one of its two buttons,
+	 * 「再試行」 or 「閉じる」, done in main; their words go by the task's
+	 * bar): `OrchestratorService.handleBugReport`.
 	 */
-	handleBugReport(
-		id: number,
-		how: "retry" | "close" | "mute" | "separate",
-	): Promise<void>;
+	handleBugReport(id: number, how: "retry" | "close"): Promise<void>;
 	/**
 	 * A task's stopped agent clicked (再開できる): brought back on its
 	 * conversation, by the path `agent resume <id>` takes, and jumped to.
@@ -1555,143 +1561,165 @@ export interface OrchestratorActionsBridge {
  * the answer to both questions is the same for all of them.
  */
 /**
- * A drag in progress, as the page's own hand reports it.
+ * A Workspace's region whose page main keeps state for — its right area
+ * (`side`) or its Editor — as one mount of it in the window's document.
  *
- * The sidebar's handle and the split's seam move under the pointer, and the
- * model only learns where they stopped: an intent per pointer move would put a
- * round trip in the middle of the one interaction that has to feel direct. So
- * while a drag lasts, the number being dragged to is told to main, which is
- * where the layout is computed.
- *
- * What is reported is a *pointer*, which the page owns. It is deliberately not
- * a rectangle: the page used to measure the hole it leaves for a workbench and
- * report that, and main's idea of the layout was then a page's idea of the
- * layout, one frame late. `null` ends a drag — the model has the number now.
+ * `instance` is the key every request and push of that region carries, in
+ * place of the page that asked (`event.sender`), which is the window's one
+ * document for all of them now. Main makes one when it decides the region
+ * exists and ends it when it decides it goes, or when the document starts
+ * over (`main/shell/regionInstances.ts`): a request that names an instance
+ * main has ended is refused, so a region that went cannot be mistaken for
+ * the one made in its place.
  */
-export interface LayoutPreviewWire {
-	readonly sidebarWidth?: number | null;
-	readonly splitRatio?: number | null;
-	/** The Orchestrator board's share, while its divider is dragged. */
-	readonly boardShare?: number | null;
-	/**
-	 * The divider between the Agent and its terminal, as the terminal's share
-	 * of the seam's `extent` — whichever way it runs (`TerminalSeamWire`).
-	 */
-	readonly terminalShare?: number | null;
-	/**
-	 * Compact mode's floating Sidebar is up (or landing as compact mode is
-	 * turned off): the one other geometric fact the page owns while it lasts,
-	 * because the pointer it follows is in the page. `false` or `null` ends
-	 * it. See `windowLayout.sidebarRect` and `useSidebarOverlay.ts`.
-	 */
-	readonly sidebarOverlay?: boolean | null;
-}
-
-/**
- * The divider between the Agent and its terminal, as main laid it out — the
- * strip the window's own page draws it in, because it is the one place no
- * child view covers. `extent` is what a drag's share is a share *of*: the
- * whole content area for the upright divider left of a full Agent's terminal,
- * or the split's right half for the level one under its Agent (`stacked`).
- * See `model/agentTerminal.ts`.
- */
-export interface TerminalSeamWire {
-	readonly x: number;
-	readonly y: number;
-	readonly width: number;
-	readonly height: number;
-	/** The Workspace whose right area is on the other side of it. */
+export interface RegionInstanceWire {
 	readonly workspaceId: string;
-	/** The right area's share of `extent` now: its width, or its height. */
-	readonly share: number;
-	/** Under the Agent — a split's right half — rather than right of it. */
-	readonly stacked: boolean;
-	readonly extent: {
-		readonly x: number;
-		readonly y: number;
-		readonly width: number;
-		readonly height: number;
-	};
+	readonly instance: number;
 }
 
 /**
- * The rectangle a workbench is laid into, as main computed it.
- *
- * Pushed to the page so it can leave exactly that hole. This is the direction
- * the old `setContentRect` ran in, reversed: whoever owns the layout says
- * where the seam is, and the page draws to it.
+ * What the window holds, as main says it (`windowArrangementChanged`): the
+ * arrangement (`LayoutState`) and the regions it is made of. The document
+ * lays each region out itself from these and its own size
+ * (`model/windowLayout.ts`, `windowRegions`); main lays nothing out.
  */
-export interface WorkbenchAreaWire {
+export interface WindowArrangementWire {
+	readonly state: LayoutState;
+	/** Each Workspace terminal kept in the window, by its editor key. */
+	readonly workspaceTerminals: readonly {
+		readonly editorKey: string;
+		readonly workspaceId: string;
+	}[];
+	readonly sides: readonly RegionInstanceWire[];
+	readonly editors: readonly RegionInstanceWire[];
+}
+
+/**
+ * Where main put the keyboard (`placeKeyboard`): the region `keyboardChild`
+ * answers, for the document to put its focus in. `onBoard` is the
+ * Orchestrator's board rather than its GUI Agent's conversation beside it.
+ */
+export interface KeyboardPlacementWire {
+	readonly identity: ChildIdentity;
+	readonly onBoard: boolean;
+}
+
+/**
+ * The region of the document that holds its focus (`contentFocused`).
+ * `agents` with `terminal` is an Agent's own terminal in the Agents region;
+ * `workspaceTerminal` a Workspace's terminal (its editor area, the board's
+ * Terminal tab, a right area's ターミナル); `side` a right area's own
+ * chrome (`chrome`) or what is in its page's place (`page`: the browser's
+ * page, or what the area says instead of it); `editor` a Workspace's Editor.
+ */
+export type FocusedRegionWire =
+	| { readonly kind: "shell" | "sidebar" | "conversations" | "modal" }
+	| {
+			readonly kind: "agents";
+			readonly onBoard: boolean;
+			readonly terminal: boolean;
+	  }
+	| { readonly kind: "workspaceTerminal" }
+	| {
+			readonly kind: "side";
+			readonly workspaceId: string;
+			readonly part: "chrome" | "page";
+	  }
+	| { readonly kind: "editor"; readonly workspaceId: string };
+
+/**
+ * Where the document's focus went (`contentFocused`), each time it moves
+ * from one region to another: main reads the keys' surface from it
+ * (`main/shell/keySurface.ts`). One the person moved it to — a click, a
+ * Tab — is also where they put the keyboard, and the model learns which
+ * pane `Cmd+Q X` and `Cmd+Q O` start from; one the document made, placing
+ * the keyboard where main said (`placed`), is not: told after main's answer
+ * had moved on, it would take the keyboard back to where it was.
+ */
+export interface ContentFocusWire {
+	readonly region: FocusedRegionWire;
+	readonly placed: boolean;
+}
+
+/**
+ * A `<webview>` the document made for a browser tab has its guest
+ * (`browserGuestAttached`): main takes the guest as the tab's page.
+ */
+export interface BrowserGuestWire {
+	readonly workspaceId: string;
+	readonly tab: number;
+	readonly webContentsId: number;
+}
+
+/**
+ * A browser tab's page closed itself (`window.close()`, its `<webview>`'s
+ * `close`): main closes the tab (`browserPageClosed`). Keyed by the
+ * Workspace, as the webview is: the right area need not be on screen.
+ */
+export interface BrowserPageClosedWire {
+	readonly workspaceId: string;
+	readonly tab: number;
+}
+
+/** A box over a browser tab's page, in CSS pixels from its webview's corner. */
+export interface PaneRect {
 	readonly x: number;
 	readonly y: number;
 	readonly width: number;
 	readonly height: number;
-	/**
-	 * How wide the whole content area is — the workbench, the seam and the
-	 * Agent beside it — from `x` to the window's trailing edge.
-	 *
-	 * Said by main rather than measured, and `width` is not enough to work it
-	 * out: in a split `width` is the leading share only. The page needs the
-	 * whole of it because the split ratio is a ratio *of* it, and the
-	 * alternative was `window.innerWidth - x`. A view's `innerWidth` is its
-	 * own, and is one frame stale after main moves it either way, so a pointer
-	 * landing in the first frame after a resize computed a ratio against the
-	 * width the window used to be.
-	 */
-	readonly contentWidth: number;
-	/**
-	 * The divider left of the Agent's terminal, when one is shown. Absent is
-	 * the content alone.
-	 */
-	readonly terminalSeam?: TerminalSeamWire;
+}
+
+/** The Agent's cursor over a page, as it is now (`main/browser/agentCursor.ts`). */
+export interface CursorState {
+	readonly shown: boolean;
+	readonly cursor?: { readonly x: number; readonly y: number };
+	readonly box?: PaneRect & { readonly label: string };
+	/** Counts up: each press is one ripple. */
+	readonly presses: number;
+	readonly typing: boolean;
+	/** Counts up: each read is one frame round the page. */
+	readonly looks: number;
+}
+
+/** One comment's pin as drawn: its number in the list, and where its element is. */
+export interface DrawnPin {
+	readonly n: number;
+	readonly rect: PaneRect;
 }
 
 /**
- * The rectangle the Sidebar's view is laid into, as main computed it.
- *
- * Pushed for one reason: the Sidebar has to be able to say where one of its
- * rows is *in the window*, and a page cannot work that out. `window.screenX`
- * is the screen's and needs the window's own origin subtracted back off;
- * `documentElement`'s box is the view's own and is one frame stale after main
- * moves it — measured, the collapsed Sidebar went on answering 249 for seconds
- * after being narrowed to 76. So the origin is the owner's number, told to the
- * page, exactly as the workbench area is.
- *
- * It is the whole rectangle rather than just the origin because the page has
- * to clip its anchor to it: a row scrolled half out of the column has half a
- * rectangle, and a tooltip pointing at the invisible half points at nothing.
+ * What the document draws over a Workspace's browser page in front, from
+ * main (`browserOverlay`): the Agent's cursor, gliding to where it is for
+ * `glideMs`, or the person's comment pins (`main/browser/agentCursor.ts`,
+ * `commentPins.ts`). Plain DOM over the page, taking no input.
  */
-/**
- * How long a content view waits off the window for its page to draw at its
- * new size before main puts it in its place anyway (`ShellWindow.staged`):
- * a page that is busy, or not there, is not waited on for longer than a
- * glance. The page knows it too, so it knows when it is on screen again.
- */
-export const LAYOUT_SETTLE_TIMEOUT_MS = 200;
-
-/** What `settleLayout` asks: answer `token` once drawn at this size. */
-export interface SettleLayoutWire {
-	readonly token: number;
-	readonly width: number;
-	readonly height: number;
-}
-
-export interface SidebarAreaWire {
-	readonly x: number;
-	readonly y: number;
-	readonly width: number;
-	readonly height: number;
-}
+export type BrowserOverlayWire =
+	| {
+			readonly workspaceId: string;
+			readonly cursor: CursorState;
+			readonly glideMs: number;
+	  }
+	| { readonly workspaceId: string; readonly pins: readonly DrawnPin[] };
 
 /**
- * Where the cursor is, as the floating Sidebar's page asks main once the
- * pointer has left its document (`useSidebarOverlay.ts`): whether it is still
- * on the card or on the tooltip a row raised, and whether the window is in
- * front. See `windowLayout.sidebarOverlayHolds`.
+ * The `<webview>`s the document is to hold for one Workspace's browser
+ * (`browserGuests`): one per tab, made or still to be made, in the
+ * partition main decided (`main/browser/webviews.ts`), and the tab whose
+ * page is shown in the right area's place, if any.
  */
-export interface SidebarPointerWire {
-	readonly inside: boolean;
-	readonly active: boolean;
+export interface BrowserGuestsWire {
+	readonly workspaceId: string;
+	readonly guests: readonly {
+		readonly tab: number;
+		readonly partition: string;
+		/**
+		 * The page's zoom (`main/browser/zoom.ts`): the CSS `zoom` of its
+		 * `<webview>`, which Chromium passes to the guest as its device
+		 * scale, so the page is laid out and drawn at it.
+		 */
+		readonly zoom: number;
+	}[];
+	readonly shown?: number;
 }
 
 /**
@@ -1718,9 +1746,8 @@ export interface ContextMenuItemWire {
 }
 
 /**
- * A context menu, and where the click that opened it was — in the **page's**
- * own coordinates. Main adds where it laid the page; the page is never asked
- * for a number main already has.
+ * A context menu, and where the click that opened it was, in the window's
+ * document — the window's own coordinates.
  */
 export interface ContextMenuRequestWire {
 	readonly items: readonly ContextMenuItemWire[];
@@ -1728,22 +1755,14 @@ export interface ContextMenuRequestWire {
 }
 
 /**
- * A tooltip the Sidebar is asking for, in the window's own coordinates.
- *
- * The Sidebar composes the sentence and knows which row the pointer is
- * resting on; main owns where anything in the window goes. So the page sends
- * the two facts only it has — what to say and which rectangle it is about —
- * and never learns where it ended up. Which side of that rectangle the box
- * goes on is not one of them: it is beside the row, always, and that is
- * `tooltipRect`'s to know.
- *
- * `anchor` is in **window** coordinates, converted by the page from its own
- * box plus the rectangle main told it it occupies (`SidebarAreaWire`). That
- * conversion is the one thing the page must get right, and it is one addition.
+ * A tooltip a Sidebar row asks for: what to say, and the row's rectangle in
+ * the window's document. Where the box goes beside it is `tooltipRect`'s to
+ * decide (`model/windowLayout.ts`); the tooltip is drawn in the same document
+ * (`shell/tooltip`).
  */
 export interface TooltipRequestWire {
 	readonly lines: readonly TooltipLineWire[];
-	readonly anchor: SidebarAreaWire;
+	readonly anchor: LayoutRect;
 }
 
 /**
@@ -1867,19 +1886,6 @@ export interface TooltipMeterLineWire {
  * than throwing, because a missing icon beside a fact still says the fact.
  */
 export type GlyphNameWire = string;
-
-/** What the tooltip page is given to draw: the facts, and nothing else. */
-export interface TooltipContentWire {
-	readonly lines: readonly TooltipLineWire[];
-	/**
-	 * The most room the box may take, in the page's own CSS pixels: the
-	 * window's content area less the margin `tooltipRect` keeps, divided by the
-	 * page's zoom. The box wraps to this width and stops at this height rather
-	 * than growing past the window and being cut off by its own view. Absent:
-	 * no limit beyond the stylesheet's own.
-	 */
-	readonly room?: { readonly width: number; readonly height: number };
-}
 
 /**
  * A machine `~/.ssh/config` names, as the picker is told it.
@@ -2294,12 +2300,6 @@ export interface ShellPageBridge
 	getWindowTitle(): Promise<string>;
 	onWindowTitle(listener: (title: string) => void): () => void;
 	/**
-	 * Where main has laid the workbench, so the page leaves that hole: the
-	 * rectangle as it is now, asked of main as the page starts listening, and
-	 * then each time it moves. Main says it only when it moves.
-	 */
-	onWorkbenchArea(listener: (area: WorkbenchAreaWire) => void): () => void;
-	/**
 	 * Put a modal on screen. Resolves to the id that closes it again.
 	 *
 	 * A page never draws a modal itself: main owns the set that is open, and
@@ -2320,15 +2320,6 @@ export interface ShellPageBridge
 	closeWorkspace(workspaceId: string): Promise<void>;
 	/** Opens the native folder picker; resolves to the pick, or nothing. */
 	chooseWorkspaceFolder(): Promise<string | undefined>;
-	/** A split drag in progress; `null` ends it. */
-	previewLayout(preview: LayoutPreviewWire): Promise<void>;
-	/**
-	 * Where the title bar's bell is now, in the window's coordinates, or
-	 * `null` once there is none: said when it moves, so the notification
-	 * history main puts up — from the bell, the chord or the palette — points
-	 * at it (`PopoverAnchorWire`).
-	 */
-	reportBellArea(area: PopoverAnchorWire | null): Promise<void>;
 }
 
 /** The Sidebar — `sidebar.html`. Its header states the whole of this. */
@@ -2369,30 +2360,23 @@ export interface SidebarBridge
 	 * A link clicked: a web page in a Workspace's own browser — `target`'s,
 	 * else the page's, else the selected one's — and anything else, or with
 	 * no Workspace to show it, in the system's handler (`docs/browser.md`).
+	 * `where` is `"system"` for システムブラウザで開く (the web only, as
+	 * `outsideLinks.ts` says); none is 内蔵ブラウザで開く, what a click does.
 	 */
-	openLink(url: string, target?: LinkTarget): Promise<void>;
-	/** The sidebar's width under the pointer while a drag lasts; `null` ends it. */
-	previewLayout(preview: LayoutPreviewWire): Promise<void>;
+	openLink(
+		url: string,
+		target?: LinkTarget,
+		where?: BrowserOpener,
+	): Promise<void>;
 	/**
 	 * Hand the keyboard back to whatever is on screen.
 	 *
 	 * Escape in the Sidebar. It is a request to main rather than a `blur()`
-	 * here, because the surface is usually a native `WebContentsView` that this
-	 * document cannot focus — where the keyboard goes is the window's single
-	 * answer, and asking it is the only way not to write a second one.
+	 * here, because where the keyboard goes is the window's single answer
+	 * (`ShellWindow.focusSurface`), and asking it is the only way not to write
+	 * a second one.
 	 */
 	focusSurface(): Promise<void>;
-	/**
-	 * Where main has laid this view, so a row can say where it is in the
-	 * window. See `SidebarAreaWire` — the origin is the owner's number. As
-	 * `onWorkbenchArea`: the rectangle as it is now, then each move.
-	 */
-	onSidebarArea(listener: (area: SidebarAreaWire) => void): () => void;
-	/**
-	 * Where the cursor is, for the floating Sidebar: on the card or its
-	 * tooltip, and whether the window is in front. See `SidebarPointerWire`.
-	 */
-	sidebarPointer(): Promise<SidebarPointerWire>;
 	/**
 	 * Whether the chord prefix (`Cmd+Q`) is armed. While it is, each row wears
 	 * the digit that selects it in place of its folder mark.
@@ -2421,42 +2405,6 @@ export interface SidebarBridge
 	 * writes it and names the place, as `Cmd+Q Y` does for the selection.
 	 */
 	copyDevhubLink(link: string, markdown: boolean): Promise<void>;
-	/**
-	 * Raise a tooltip over the window, about a row in this column.
-	 *
-	 * The Sidebar used to draw its own, which is why the rail had none: a box
-	 * in this document is clipped by this view, and this view is 44px wide on
-	 * a collapsed rail. It asks now, and the tooltip is a child of the window
-	 * (`main/shell/tooltipView.ts`), so the sentence may run out over the
-	 * editor.
-	 *
-	 * One way, like `raiseFailure` and for the same reason: what is being sent
-	 * is a fact about the pointer, not a request waiting on an answer, and a
-	 * tooltip that had to await a round trip would arrive after the pointer
-	 * had moved on. The page still owns *when* — at once, now — and the one
-	 * tooltip for the whole tree — because only it can see the pointer in this
-	 * view. It no longer owns the leave: see `releaseTooltip`.
-	 */
-	showTooltip(request: TooltipRequestWire): void;
-	/**
-	 * Take the tooltip down at once. Something moved out from under it.
-	 *
-	 * A scroll, a resize, the window losing focus, the keyboard leaving the
-	 * row: in every one of these the row the sentence is about is gone or
-	 * unreachable, and there is nothing to wait to find out.
-	 */
-	hideTooltip(): void;
-	/**
-	 * The pointer left the row. **A request, not an order.**
-	 *
-	 * The tooltip is a different view from this one, so a pointer travelling
-	 * from the row into the box leaves this view — and this page cannot tell
-	 * that from a pointer leaving for the editor. Only main sees both views, so
-	 * only main can decide: it holds the tooltip for a short grace and takes it
-	 * down unless the tooltip page says the pointer arrived there. See
-	 * `main/shell/tooltipView.ts`.
-	 */
-	releaseTooltip(): void;
 }
 
 /** Text and its HTML rendering, for `writeClipboardRich`. */
@@ -2542,14 +2490,6 @@ export interface AgentsBridge
 	/** Put a modal on screen — an injection to review. */
 	openModal(request: ModalRequest): Promise<string>;
 	/**
-	 * Whether a popup is open on this page: while one is, main stacks this
-	 * page's view over every other view of the content, under the layers
-	 * (`LayoutState.popups`, `shell/popups.ts`).
-	 */
-	popupOpen(open: boolean): Promise<void>;
-	/** The board's divider dragged: its share, while the drag lasts. */
-	previewLayout(preview: LayoutPreviewWire): Promise<void>;
-	/**
 	 * Whether a lightbox is open on this page: while one is, Back and
 	 * Forward close it (`onCloseLightbox`) rather than walk the history under
 	 * it (the person: 「戻るとポップアップも消えて分かりづらい」).
@@ -2561,8 +2501,14 @@ export interface AgentsBridge
 	 * A link clicked: a web page in a Workspace's own browser — `target`'s,
 	 * else the page's, else the selected one's — and anything else, or with
 	 * no Workspace to show it, in the system's handler (`docs/browser.md`).
+	 * `where` is `"system"` for システムブラウザで開く (the web only, as
+	 * `outsideLinks.ts` says); none is 内蔵ブラウザで開く, what a click does.
 	 */
-	openLink(url: string, target?: LinkTarget): Promise<void>;
+	openLink(
+		url: string,
+		target?: LinkTarget,
+		where?: BrowserOpener,
+	): Promise<void>;
 	/**
 	 * Put text on the Mac's clipboard.
 	 *
@@ -2642,18 +2588,24 @@ export interface TerminalSurfaceBridge {
 	 * A link clicked: a web page in a Workspace's own browser — `target`'s,
 	 * else the page's, else the selected one's — and anything else, or with
 	 * no Workspace to show it, in the system's handler (`docs/browser.md`).
+	 * `where` is `"system"` for システムブラウザで開く (the web only, as
+	 * `outsideLinks.ts` says); none is 内蔵ブラウザで開く, what a click does.
 	 */
-	openLink(url: string, target?: LinkTarget): Promise<void>;
+	openLink(
+		url: string,
+		target?: LinkTarget,
+		where?: BrowserOpener,
+	): Promise<void>;
 	writeClipboard(text: string): Promise<void>;
 	readonly terminal: DevhubTerminalApi;
 }
 
 /**
- * One terminal pane — `pane.html`, one view per Agent terminal, the
- * terminal named by the page's fragment (`pane.html#<id>`), and one per
- * Workspace's terminal (`pane.html#ws:<workspace id>`, its `ws-` session).
+ * One terminal pane — a region of the window's document per Agent terminal
+ * (named by its id) and per Workspace's terminal (`ws:<workspace id>`, its
+ * `ws-` session).
  *
- * The page is a terminal surface on that session and nothing else: no header,
+ * The region is a terminal surface on that session and nothing else: no header,
  * no buttons. It reads the projection for its name and the appearance
  * for its font, like the Agents page, and asks nothing of its own; closing is
  * main's (`Cmd+Q X`, the shell exiting, `--tell terminal close`).
@@ -2691,8 +2643,12 @@ export interface ToastWire {
 	readonly stays: boolean;
 }
 
-/** The page DevHub speaks from — `toasts.html`. No model, by design. */
-export interface ToastsBridge extends PageBridge {
+/**
+ * The notices' half of the window's bridge (`ShellBridge.notices`): the
+ * toasts main's notice board holds, and the gestures on them. No model, by
+ * design.
+ */
+export interface NoticesBridge {
 	/**
 	 * The toasts on screen, oldest first, whole, whenever they change — and
 	 * in answer to `reportListening`, so a page that (re)starts draws what
@@ -2713,107 +2669,10 @@ export interface ToastsBridge extends PageBridge {
 	/** The pointer or the keyboard reached toast `id`: it is read. */
 	seen(id: number): void;
 	/**
-	 * Put a notice's words on the clipboard — Cmd+C on a notice. Main's
-	 * clipboard rather than the page's, which refuses a write from a view
-	 * that does not have the focus.
-	 */
-	writeClipboard(text: string): Promise<void>;
-	/**
-	 * How much room the notices this page is drawing take up.
-	 *
-	 * This page's whole geometry protocol with the window, and it exists
-	 * because a `WebContentsView` is a native view whose hit testing is by
-	 * rectangle: every click inside its bounds is its own, whether or not
-	 * anything is painted there, and Electron has no per-view way to stand
-	 * aside. So the view is exactly as big as the notices, and this is the page
-	 * saying how big that is. Nothing to say is a size of zero, which takes the
-	 * view out of the window entirely.
-	 *
-	 * One way, like `raiseFailure` and for a weaker version of the same reason:
-	 * a measurement is a fact the page has, not a request it is waiting on.
-	 */
-	reportToastsSize(size: {
-		readonly width: number;
-		readonly height: number;
-	}): void;
-	/**
 	 * The page is listening for notices: sent once its listeners are in
 	 * place, on every (re)load. Main answers with what is on screen.
 	 */
 	reportListening(): void;
-}
-
-/**
- * The one box a tooltip is drawn in — `tooltip.html`.
- *
- * The smallest bridge DevHub has, smaller than the notices': a tooltip is a
- * sentence somebody else composed, and this page only draws it and says how
- * big it came out.
- *
- * **What is deliberately not here is the anchor.** The Sidebar sends it
- * (`TooltipRequestWire`) and main keeps it: it is the input to
- * `windowLayout.ts`, which turns it into a rectangle this page never sees.
- * Putting it on this bridge would be a member whose page has no use for it —
- * the shape `onModals` had on four bridges that could never receive it, and
- * the exact thing the per-page contract exists to make unspellable.
- */
-export interface TooltipBridge extends PageBridge {
-	/** The sentence to draw, or nothing at all to draw none. */
-	onTooltip(
-		listener: (tooltip: TooltipContentWire | undefined) => void,
-	): () => void;
-	/**
-	 * How big the box came out.
-	 *
-	 * This page's whole geometry protocol with the window, and it exists
-	 * because a `WebContentsView` is a native view whose hit testing is by
-	 * rectangle: every click inside its bounds is its own, whether or not
-	 * anything is painted there. So the view is exactly as big as the tooltip,
-	 * and this is the page saying how big that is. Nothing to say is a size of
-	 * zero, which takes the view out of the window entirely.
-	 *
-	 * One way, like `reportToastsSize`: a measurement is a fact the page has,
-	 * not a request it is waiting on.
-	 */
-	reportTooltipSize(size: {
-		readonly width: number;
-		readonly height: number;
-	}): void;
-	/**
-	 * Whether the pointer is in the box right now.
-	 *
-	 * The other half of the arbitration the Sidebar's `releaseTooltip` begins.
-	 * The row and the box are different views, so the pointer crossing from one
-	 * to the other is a leave in one document and an enter in the other, with
-	 * nothing in either page able to join them. Main joins them: it holds a
-	 * released tooltip for a grace, `true` within that grace keeps it up, and
-	 * `false` takes it down at once.
-	 *
-	 * One way, like the measurement beside it: where the pointer is, is a fact
-	 * this page has, not a request it is waiting on.
-	 */
-	reportTooltipPointer(inside: boolean): void;
-	/**
-	 * Follow one of the box's links.
-	 *
-	 * A tooltip line that names a page on GitHub (`TooltipFactLineWire.href`)
-	 * is drawn as a link, and a click on it goes to the person's browser. It is
-	 * not left to the navigation backstop in `externalLinks.ts`: that one
-	 * catches what a page did not mean to do, and a refusal disappearing into
-	 * it is a click that reports nothing.
-	 */
-	/**
-	 * A link clicked: a web page in a Workspace's own browser — `target`'s,
-	 * else the page's, else the selected one's — and anything else, or with
-	 * no Workspace to show it, in the system's handler (`docs/browser.md`).
-	 */
-	openLink(url: string, target?: LinkTarget): Promise<void>;
-	/**
-	 * Put a path on the clipboard: the box's copy buttons, beside a row's
-	 * folder and the checkout a worktree was cut from. Through main, the way
-	 * every copy DevHub makes is, since this view never holds focus.
-	 */
-	writeClipboard(text: string): Promise<void>;
 }
 
 /** Everything DevHub stops to ask — `picker.html`. */
@@ -2935,6 +2794,56 @@ export interface PickerBridge
 	resumeSessionElsewhere(request: ResumeElsewhereWire): Promise<AppOutcome>;
 }
 
+/**
+ * The window's one bridge — `index.html`, the window's one document
+ * (`docs/window-and-pages.md`).
+ *
+ * Every region of the window is drawn in this document, so what each of
+ * them may ask is one object: the members every region shares are flat
+ * (the projection, the appearance, the modals, the links, the clipboard),
+ * and the regions main keeps state for per Workspace are reached through
+ * an instance (`side`, `editor`, `RegionInstanceWire`), which every request
+ * of theirs carries in place of the page that asked.
+ */
+export interface ShellBridge
+	extends ShellPageBridge,
+		SidebarBridge,
+		AgentsBridge,
+		PaneBridge,
+		PickerBridge {
+	/** The notices (`NoticesBridge`). */
+	readonly notices: NoticesBridge;
+	/** One right area's requests and pushes, bound to its instance. */
+	side(instance: number): SideBridge;
+	/** One Editor's requests and pushes, bound to its instance. */
+	editor(instance: number): EditorBridge;
+	/**
+	 * What the window holds (`WindowArrangementWire`): as it is when the
+	 * document starts listening, then each change.
+	 */
+	onWindowArrangement(
+		listener: (arrangement: WindowArrangementWire) => void,
+	): () => void;
+	/**
+	 * Main placed the keyboard (`KeyboardPlacementWire`): the document puts
+	 * its focus in that region. As it is when the document starts listening,
+	 * then each placement.
+	 */
+	onPlaceKeyboard(
+		listener: (placement: KeyboardPlacementWire) => void,
+	): () => void;
+	/** The document's focus moved to another region. One way. */
+	contentFocused(focus: ContentFocusWire): void;
+	/** A browser tab's `<webview>` has its guest (`BrowserGuestWire`). */
+	browserGuestAttached(guest: BrowserGuestWire): Promise<void>;
+	/** A browser tab's page closed itself (`BrowserPageClosedWire`). */
+	browserPageClosed(page: BrowserPageClosedWire): Promise<void>;
+	/** What to draw over a browser's page in front (`BrowserOverlayWire`). */
+	onBrowserOverlay(listener: (overlay: BrowserOverlayWire) => void): () => void;
+	/** Every Workspace's browser's webviews, as they are now, then as they change. */
+	onBrowserGuests(listener: (guests: BrowserGuestsWire) => void): () => void;
+}
+
 /** An earlier session to go on with in the worktree it ran in. */
 export interface ResumeElsewhereWire {
 	/** The folder the list was read for, on its machine: the repository, and the machine. */
@@ -3045,6 +2954,12 @@ export interface BrowserTabWire {
 	readonly incognito: boolean;
 	/** Its container: 0 the full session, 1, 2, 3 … a secret container. */
 	readonly container: number;
+	/**
+	 * The trusted folder whose local files its container serves, by real
+	 * path: that container is the folder's, not a secret one
+	 * (`model/browserContainer.ts`).
+	 */
+	readonly folder?: string;
 	/** The Agent acting on it now, by name: the strip says so on the tab. */
 	readonly actor?: string;
 	/** Why its page shows nothing: the pane draws this, with a reload, in the page's place. */
@@ -3299,7 +3214,12 @@ export type SideAction =
  * terminal's empty state. Everything it draws is main's; everything it does
  * is an `act`.
  */
-export interface SideBridge extends PageBridge {
+/**
+ * A right area's half of the window's bridge, bound to one instance of it
+ * (`ShellBridge.side`): its tab strip, its browser's chrome and what the
+ * browser says.
+ */
+export interface SideBridge {
 	getSide(): Promise<SideWire>;
 	/** The Workspace's group chat (the グループ tab). */
 	getGroup(): Promise<GroupWire>;
@@ -3307,17 +3227,8 @@ export interface SideBridge extends PageBridge {
 	groupAct(action: GroupAction): Promise<void>;
 	onSide(listener: (side: SideWire) => void): () => void;
 	act(action: SideAction): Promise<void>;
-	/** How tall the chrome is over the browser's page, as drawn. */
-	reportChromeHeight(height: number): void;
 	/** `Cmd+L` from the page: put the keys in the address. */
 	onFocusAddress(listener: () => void): () => void;
-	/**
-	 * Put a menu up over the window, as a native menu — the new-tab split
-	 * button's, which would be under the browser's page if drawn here.
-	 * Resolves to the id chosen, or `undefined`; the page runs it. `at` is
-	 * in this page's coordinates.
-	 */
-	showContextMenu(request: ContextMenuRequestWire): Promise<string | undefined>;
 	/**
 	 * The area (re)started and wants its port to the UI host, for its
 	 * extension tabs: it arrives as a window message
@@ -3336,7 +3247,7 @@ export interface SideBridge extends PageBridge {
 	 * told again on every change.
 	 */
 	onEditorTheme(listener: (theme: EditorThemeWire) => void): () => void;
-	/** A view's `<D-c>`: main's clipboard, as the Editor page's. */
+	/** A view's `<D-c>`: main's clipboard, as the Editor's. */
 	writeClipboard(text: string): Promise<void>;
 	/** An extension page's web frames. */
 	readonly frames: WebFramesBridge;
@@ -3378,6 +3289,12 @@ export interface EditorStartWire {
 	readonly root: string;
 	/** The Workspace machine's home directory (`~` in file names). */
 	readonly home: string;
+	/**
+	 * The Workspace's machine when it is not this Mac (an SSH or Tailscale
+	 * host), as a sentence names it: a file dropped from this Mac's Finder
+	 * cannot be opened there (`editor/page/drops.ts`). Absent: this Mac.
+	 */
+	readonly remote?: string;
 	readonly session?: string;
 	/** `[editor.options]`: the options to start with, by name (the page checks them). */
 	readonly options: Readonly<Record<string, boolean | number | string>>;
@@ -3701,7 +3618,11 @@ export interface EditorNoticeActionWire {
 	readonly index: number;
 }
 
-export interface EditorBridge extends PageBridge {
+/**
+ * An Editor's half of the window's bridge, bound to one instance of it
+ * (`ShellBridge.editor`, `docs/editor.md` "The page").
+ */
+export interface EditorBridge {
 	/** An extension page's web frames. */
 	readonly frames: WebFramesBridge;
 	getEditorStart(): Promise<EditorStartWire>;
@@ -3721,6 +3642,12 @@ export interface EditorBridge extends PageBridge {
 	 * `undefined`; the page runs it. `at` is in this page's coordinates.
 	 */
 	showContextMenu(request: ContextMenuRequestWire): Promise<string | undefined>;
+	/**
+	 * The path on this Mac of a file dropped onto the page from the OS
+	 * (`editor/page/drops.ts`): Electron's `webUtils.getPathForFile`, which
+	 * only a preload can call; `""` for a `File` not backed by one on disk.
+	 */
+	pathForFile(file: File): string;
 	/**
 	 * `:!` and its kin: run each request as `sh -c` on the Workspace's
 	 * machine, in its folder (`main/editorHost/shell.ts`). `id` is the
@@ -3883,10 +3810,6 @@ export const CHANNELS = {
 	getSnapshot: "devhub:get-snapshot",
 	getAppearance: "devhub:get-appearance",
 	getWindowTitle: "devhub:get-window-title",
-	/** The workbench's rectangle as it is now: what `workbenchAreaChanged` last said. */
-	getWorkbenchArea: "devhub:get-workbench-area",
-	/** The Sidebar's rectangle as it is now: what `sidebarAreaChanged` last said. */
-	getSidebarArea: "devhub:get-sidebar-area",
 	getAgentProfiles: "devhub:get-agent-profiles",
 	dispatch: "devhub:dispatch",
 	replay: "devhub:replay",
@@ -3958,20 +3881,30 @@ export const CHANNELS = {
 	writeClipboardRich: "devhub:write-clipboard-rich",
 	saveSlidesPdf: "devhub:save-slides-pdf",
 	saveSlideImages: "devhub:save-slide-images",
-	previewLayout: "devhub:preview-layout",
-	/** The window's own page says where the title bar's bell is. */
-	reportBellArea: "devhub:report-bell-area",
-	/** A page says a popup is open on it, or none is (`reportPopups`). */
-	popupOpen: "devhub:popup-open",
 	/** A page says a lightbox is open on it, or none is (`reportLightboxes`). */
 	lightboxOpen: "devhub:lightbox-open",
 	/** Main asks a page to close its top lightbox: a Back or a Forward. */
 	closeLightbox: "devhub:close-lightbox",
 	focusSurface: "devhub:focus-surface",
+	/** What the window holds (`WindowArrangementWire`): asked, then pushed. */
+	getWindowArrangement: "devhub:get-window-arrangement",
+	windowArrangementChanged: "devhub:window-arrangement-changed",
+	/** Where main put the keyboard (`KeyboardPlacementWire`): asked, then pushed. */
+	getKeyboardPlacement: "devhub:get-keyboard-placement",
+	placeKeyboard: "devhub:place-keyboard",
+	/** The person put the keyboard in a region (`ContentFocusWire`). */
+	contentFocused: "devhub:content-focused",
+	/** A browser tab's `<webview>` has its guest (`BrowserGuestWire`). */
+	browserGuestAttached: "devhub:browser-guest-attached",
+	/** A browser tab's page closed itself (`BrowserPageClosedWire`). */
+	browserPageClosed: "devhub:browser-page-closed",
+	/** What to draw over a browser's page in front (`BrowserOverlayWire`). */
+	browserOverlay: "devhub:browser-overlay",
+	/** The webviews of the browsers (`BrowserGuestsWire`): asked, then pushed per Workspace. */
+	getBrowserGuests: "devhub:get-browser-guests",
+	browserGuestsChanged: "devhub:browser-guests-changed",
 
 	snapshotChanged: "devhub:snapshot-changed",
-	/** Where main has put the workbench, so the page leaves that hole. */
-	workbenchAreaChanged: "devhub:workbench-area-changed",
 	appearanceChanged: "devhub:appearance-changed",
 	/** The Workbench changed colour theme, so DevHub's chrome changes with it. */
 	themeChanged: "devhub:theme-changed",
@@ -3992,11 +3925,6 @@ export const CHANNELS = {
 	raiseFailure: "devhub:raise-failure",
 	/** A page could not get its first snapshot: DevHub exits (`ProjectionBridge`). */
 	failedToStart: "devhub:failed-to-start",
-	/** The `toasts` page saying how much room its notices take up. */
-	toastsSize: "devhub:toasts-size",
-	/** Where main laid the Sidebar, so a row can say where it is in the window. */
-	sidebarAreaChanged: "devhub:sidebar-area-changed",
-	sidebarPointer: "devhub:sidebar-pointer",
 	/** The chord prefix was armed or disarmed: the Sidebar numbers its rows. */
 	chordArmedChanged: "devhub:chord-armed-changed",
 	/** A row's context menu, put up by main as a native menu. */
@@ -4005,14 +3933,6 @@ export const CHANNELS = {
 	/** The Orchestrator row's 再起動 / クリーン再起動 (`orchestrator/restart.ts`). */
 	restartOrchestrator: "devhub:restart-orchestrator",
 	copyText: "devhub:copy-text",
-	/** The Sidebar asking for a tooltip over the window, about one of its rows. */
-	showTooltip: "devhub:show-tooltip",
-	/** The Sidebar taking it down again, at once. */
-	hideTooltip: "devhub:hide-tooltip",
-	/** The pointer left the row: main decides, after a grace. */
-	releaseTooltip: "devhub:release-tooltip",
-	/** The `tooltip` page saying whether the pointer is in the box. */
-	tooltipPointer: "devhub:tooltip-pointer",
 	/** A right area's page asks what it draws (`SideBridge.getSide`). */
 	getSide: "devhub:side:get",
 	/** What a right area's page draws, pushed whenever it moves. */
@@ -4027,8 +3947,6 @@ export const CHANNELS = {
 	groupAct: "devhub:side:group:act",
 	startSidePages: "devhub:side:start-pages",
 	askSidePage: "devhub:side:ask-page",
-	/** How tall a right area's chrome came out over its browser's page. */
-	sideChromeHeight: "devhub:side:chrome-height",
 	/** `Cmd+L`: put the keys in the browser's address. */
 	sideFocusAddress: "devhub:side:focus-address",
 	getEditorStart: "devhub:editor:get-start",
@@ -4079,27 +3997,6 @@ export const CHANNELS = {
 	cancelShell: "devhub:editor:cancel-shell",
 	openContainerTerminal: "devhub:editor:open-container-terminal",
 	openEditorLink: "devhub:editor:open-link",
-	/** The sentence the `tooltip` page is to draw, or nothing to draw none. */
-	tooltipText: "devhub:tooltip-text",
-	/** The `tooltip` page saying how big the box it drew came out. */
-	tooltipSize: "devhub:tooltip-size",
-	/**
-	 * Main asking a content page to say when it has drawn at the size its
-	 * view is about to have (`SettleLayoutWire`); the view waits off the
-	 * window until it has (`ShellWindow.staged`).
-	 */
-	settleLayout: "devhub:settle-layout",
-	/** A page saying it has drawn at the size `settleLayout` named. */
-	layoutSettled: "devhub:layout-settled",
-	/**
-	 * The page zoom main says this page is drawn at (`webFrame.setZoomFactor`):
-	 * the Agent panes' zoom for a terminal page or the conversations, `1` for
-	 * every other page. Asked once by every page's bridge as it starts, and
-	 * pushed on `pageZoomChanged` to the pages it moves; answered from the
-	 * bridge itself, so no page can forget it (`model/terminalZoom.ts`).
-	 */
-	getPageZoom: "devhub:get-page-zoom",
-	pageZoomChanged: "devhub:page-zoom-changed",
 	/** The `toasts` page: a button pressed on toast `id`. */
 	noticeAct: "devhub:notice-act",
 	/** The `toasts` page: toast `id` put away, or its time up. */
@@ -4118,6 +4015,8 @@ export const CHANNELS = {
 	/** Take a modal off screen, with the answer if it asked for one. */
 	closeModal: "devhub:close-modal",
 	/** The set of open modals, pushed to the `picker` page whenever it moves. */
+	/** The modals that are open now: what `modalsChanged` last said. */
+	getModals: "devhub:get-modals",
 	modalsChanged: "devhub:modals-changed",
 	/** A workbench died unasked and is being built again in the same slot. */
 	/** The branch, Issue and pull request each workspace is working on. */
@@ -4131,12 +4030,8 @@ export const CHANNELS = {
 /**
  * A modal DevHub is showing.
  *
- * Every one of them is drawn by the overlay view — a transparent
- * `WebContentsView` that main puts on top of the window for exactly as long as
- * this list is non-empty. Native views always paint above the App Shell page's
- * DOM, so a modal drawn *by that page* can only be seen if the workbench is
- * taken off screen first; drawing them one layer up instead makes the stacking
- * true rather than reconstructed, and the workbench stays visible underneath.
+ * Every one of them is drawn in the window's document, over every region
+ * and every browser's page (`--z-sheet`, `tokens.css`).
  *
  * The set lives in main because two different things open modals — the App
  * Shell page, and a workbench asking its own question through Electron — and
@@ -4236,9 +4131,7 @@ export interface PopoverAnchorWire {
  * click outside it closes it as one outside a sheet does.
  */
 export function isPopover(request: ModalRequest): boolean {
-	return (
-		request.kind === "notification-history" && request.anchor !== undefined
-	);
+	return request.kind === "notification-history" && request.atBell === true;
 }
 
 export type ModalRequest =
@@ -4331,16 +4224,19 @@ export type ModalRequest =
 	 * with the chosen row's index; the `toasts` page does what that toast
 	 * offered, if it still can.
 	 *
-	 * `anchor` is the title bar's bell, where the page last said it is
-	 * (`reportBellArea`): the history is then a popover pointing at it,
+	 * `atBell`: the history is a popover pointing at the title bar's bell,
 	 * whether the bell or the chord opened it, and the layer is not dimmed
-	 * under it. Without one — the window was made with no title bar, so
-	 * there is no bell — it is a sheet like every other list.
+	 * under it. Without it — the window was made with no title bar, so there
+	 * is no bell — it is a sheet like every other list.
 	 */
 	| {
 			readonly kind: "notification-history";
 			readonly rows: readonly NotificationHistoryRowWire[];
-			readonly anchor?: PopoverAnchorWire;
+			/**
+			 * A popover pointing at the title bar's bell, where the document
+			 * draws it; absent while there is no bar: a sheet.
+			 */
+			readonly atBell?: true;
 	  }
 	/**
 	 * Theme: Preview… — every theme that can be worn. The row under the

@@ -5,12 +5,12 @@
 //   node cdp.mjs <root> <step.mjs>
 //
 // The step default-exports `async ({ page, pageOf, ctx, shot, tell, cli,
-// sleep, state, root }) => {}`. `page` is the window's shell
-// (`index.html`); every other view of the window is a page of its own
-// (`agents.html` the board, `sidebar.html`, `conversations.html`, the
-// tooltip and toast layers, ...): `pageOf("agents")` finds one by its file,
-// and `ctx.pages()` has them all. `shot(name)` saves <root>/<name>.png
-// (`shot(name, pageOf("agents"))` for one view);
+// sleep, state, root }) => {}`. `page` is the window's one document
+// (`index.html`), which draws everything in the window; each browser tab's
+// page is a page of its own (a `<webview>` guest, found by its URL in
+// `ctx.pages()`), as are the Settings and other windows (`pageOf("settings")`
+// by file). `shot(name)` saves <root>/<name>.png (`shot(name, other)` for
+// another page);
 // `tell(args)` / `cli(args)` run `devhub --tell ...` / `devhub ...` as the
 // person would, from the scratch HOME, and return the output. Console errors
 // and page errors are printed at the end. A step reads state; to act as a

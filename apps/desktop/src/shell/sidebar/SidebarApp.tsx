@@ -31,19 +31,17 @@
  *
  * # `window.innerWidth` is not the window
  *
- * This page is a `WebContentsView`, and what it measures is its own box — one
- * frame stale after main calls `setBounds` on it. Nothing here reads it, and
- * nothing here should: where anything is, is `main/shell/windowLayout.ts`, and
- * a page that needs a number from it is told the number.
+ * This is one region of the window's document, and the window is the
+ * document's, not this region's. Nothing here reads it: where a region is,
+ * is `model/windowLayout.ts`, and the region's own box is its element's.
  * # Why the title bar is not here
  *
  * With `title_bar = shown` the bar spans the whole window above both columns,
  * so it is not this column's to draw; with `hidden` there is no bar at all and
  * this column carries the traffic lights itself, which is a rectangle the
  * *owner* reserves (`windowLayout.sidebarColumnWidth`) rather than anything
- * this page does. Either way the bar is the window's own page's, which is also
- * where the window's drag region can be declared without asking whether a
- * region declared inside a child view composes into one handle.
+ * this column does. Either way the bar is the shell region's, which is also
+ * where the window's drag region is declared, once.
  */
 
 import { SidebarProvider, useSidebar, useSidebarState } from "./SidebarContext";
@@ -60,10 +58,10 @@ export function SidebarApp() {
 /**
  * The column itself, once there is a projection to draw.
  *
- * Before there is one this page draws nothing at all — not a spinner, not an
- * empty list. A Sidebar with a placeholder in it is a Sidebar that appears to
- * have content and then replaces it; the window's own page is what is behind
- * this view, and it is already the window's colour, so drawing nothing is
+ * Before there is one this region draws nothing at all — not a spinner, not
+ * an empty list. A Sidebar with a placeholder in it is a Sidebar that appears
+ * to have content and then replaces it; the shell region is what is behind
+ * this one, and it is already the window's colour, so drawing nothing is
  * drawing the chrome.
  */
 function Column() {
@@ -73,14 +71,14 @@ function Column() {
   return (
     // `app-shell` because that is the selector `tokens.css` hangs the two
     // chromes' numbers off; `sidebar-page` because this column is the whole of
-    // this document rather than one pane in a row of them.
+    // its region rather than one pane in a row of them.
     //
-    // The two attributes are the same two the window's own page carries, and
+    // The two attributes are the same two the shell region carries, and
     // they say the same things: which chrome is up decides the band this
     // column keeps clear at its top for the traffic lights, and the density
     // decides how wide the rail is. Both are also the owner's numbers — see
     // `windowLayout.ts` — which is what keeps the column the owner sized and
-    // the column this page draws the same column.
+    // the column this region draws the same column.
     <div
       className="app-shell sidebar-page"
       data-readiness={state.snapshot.readiness}

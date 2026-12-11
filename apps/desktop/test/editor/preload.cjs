@@ -1,21 +1,21 @@
 /**
- * The Editor page's bridge in the test (`EditorBridge`, as
- * `src/preload/editor.ts` builds it), answered by the test's own main
- * (`editor-under-electron.mjs`) on the same channels. Sandboxed, so plain
- * CommonJS with nothing but `electron`.
+ * The window's bridge in the test, as much of it as the Editor alone calls
+ * (`ShellBridge.raiseFailure`, and `editor(instance)` as
+ * `src/preload/shell.ts` builds it), answered by the test's own main
+ * (`editor-under-electron.mjs`) on the same channels, without the instance
+ * (the page has one Editor). Sandboxed, so plain
+ * CommonJS with nothing but `electron`. It spells every member the real
+ * bridge has, no more (`src/preload/standIns.test.ts` holds it to that).
  */
 
 // A sandboxed preload is CommonJS: `require` is all it has.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { contextBridge, ipcRenderer } = require("electron");
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 const channels = ipcRenderer.sendSync("editor-test:channels");
 
-contextBridge.exposeInMainWorld("devhub", {
-  raiseFailure: (error) => {
-    ipcRenderer.send("editor-test:failure", error);
-  },
-  onTheme: () => () => undefined,
+/** The Editor's half of the window's bridge (`ShellBridge.editor`). */
+const editor = {
   getEditorStart: () => ipcRenderer.invoke(channels.getEditorStart),
   saveEditorSession: (session) => {
     ipcRenderer.send(channels.saveEditorSession, session);
@@ -29,6 +29,8 @@ contextBridge.exposeInMainWorld("devhub", {
     return () =>
       ipcRenderer.removeListener(channels.editorThemeChanged, handler);
   },
+  // A dropped file's path, as the real bridge reads it.
+  pathForFile: (file) => webUtils.getPathForFile(file),
   readClipboard: () => ipcRenderer.invoke(channels.readClipboard),
   writeClipboard: (text) => ipcRenderer.invoke(channels.writeClipboard, text),
   showContextMenu: (request) =>
@@ -108,6 +110,9 @@ contextBridge.exposeInMainWorld("devhub", {
   openEditorFileInBrowser: (path, where) =>
     ipcRenderer.invoke(channels.openEditorFileInBrowser, path, where),
   openEditorLink: (url) => ipcRenderer.invoke(channels.openEditorLink, url),
+  // No container here (`getEditorContainer` answers none).
+  openContainerTerminal: () =>
+    Promise.reject(new Error("no container terminal in this test")),
   resolveEditorPaths: (cwd, paths) =>
     ipcRenderer.invoke(channels.resolveEditorPaths, cwd, paths),
   readEditorEmbed: (path) => ipcRenderer.invoke(channels.readEditorEmbed, path),
@@ -164,14 +169,26 @@ contextBridge.exposeInMainWorld("devhub", {
     return () =>
       ipcRenderer.removeListener(channels.extensionHostState, handler);
   },
+};
+
+contextBridge.exposeInMainWorld("devhub", {
+  raiseFailure: (error) => {
+    ipcRenderer.send("editor-test:failure", error);
+  },
+  onTheme: () => () => undefined,
+  // The page mounts one Editor, instance 1.
+  editor: () => editor,
 });
 
-// The page's ends of the extension hosts, posted into its world as
-// `src/preload/editor.ts` posts them (`EXTENSION_HOST_PORT_MESSAGE`).
+// The Editor's ends of the extension hosts, posted into its world as
+// `src/preload/shell.ts` posts them (`EXTENSION_HOST_PORT_MESSAGE`), marked
+// with the Editor's instance (the test page mounts instance 1).
 ipcRenderer.on(channels.extensionHostPort, (event, end) => {
   const port = event.ports[0];
   if (port === undefined) return;
-  globalThis.postMessage({ type: "devhub:extension-host-port", end }, "*", [
-    port,
-  ]);
+  globalThis.postMessage(
+    { type: "devhub:extension-host-port", instance: 1, end },
+    "*",
+    [port],
+  );
 });

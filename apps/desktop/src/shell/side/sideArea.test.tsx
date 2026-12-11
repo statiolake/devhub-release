@@ -11,29 +11,49 @@ import "@testing-library/jest-dom/vitest";
 import {
   cleanup,
   fireEvent,
-  render,
+  render as renderInDocument,
   screen,
   waitFor,
 } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import type {
   BrowserChromeWire,
   ContextMenuRequestWire,
   SideAction,
+  SideBridge,
   SideWire,
 } from "../../ipc/contract";
 import { SideArea } from "./SideApp";
+import { SideRegionProvider } from "./sideBridge";
 
 /** The native menus the page asked for, and what the person chooses next. */
 const menus: ContextMenuRequestWire[] = [];
 let choose: string | undefined;
 
+/** The area's half of the window's bridge: the toolbar listens for Cmd+L on it. */
+const BRIDGE = {
+  onFocusAddress: () => () => undefined,
+} as unknown as SideBridge;
+
+function InArea({ children }: { readonly children: ReactNode }) {
+  return (
+    <SideRegionProvider instance={1} bridge={BRIDGE}>
+      {children}
+    </SideRegionProvider>
+  );
+}
+
+/** Drawn in its area, as the window's document draws it. */
+function render(ui: ReactNode) {
+  return renderInDocument(ui, { wrapper: InArea });
+}
+
 beforeAll(() => {
-  // The toolbar listens for Cmd+L on the page's bridge, the tab row for
-  // the review's count; the new-tab split button puts a native menu up.
+  // The page slot listens for what an Agent draws over the page on the
+  // window's bridge; the new-tab split button puts a native menu up on it.
   (window as unknown as { devhub: unknown }).devhub = {
-    onFocusAddress: () => () => undefined,
-    onReview: () => () => undefined,
+    onBrowserOverlay: () => () => undefined,
     showContextMenu: (request: ContextMenuRequestWire) => {
       menus.push(request);
       return Promise.resolve(choose);
@@ -84,13 +104,7 @@ describe("what Agents may do: the mode dropdown", () => {
   const wire = (mode: "full" | "secret" | "off"): SideWire =>
     side("browser", { ...browser(1), mode });
   const draw = (w: SideWire, acts: SideAction[] = []) =>
-    render(
-      <SideArea
-        side={w}
-        act={(action) => acts.push(action)}
-        onChromeHeight={() => undefined}
-      />,
-    );
+    render(<SideArea side={w} act={(action) => acts.push(action)} />);
 
   it("is the one control for Agents: no on/off switch beside it", () => {
     draw(wire("secret"));
@@ -151,7 +165,6 @@ describe("the new-tab split button", () => {
       <SideArea
         side={side("browser", browser(1))}
         act={(action) => acts.push(action)}
-        onChromeHeight={() => undefined}
       />,
     );
 
@@ -202,7 +215,6 @@ describe("the browser's tab row: walked, moved and dragged", () => {
       <SideArea
         side={side("browser", wire)}
         act={(action) => acts.push(action)}
-        onChromeHeight={() => undefined}
       />,
     );
   const tab = (name: string) =>
@@ -237,7 +249,6 @@ describe("the browser's tab row: walked, moved and dragged", () => {
           tabs: [moved.tabs[1]!, moved.tabs[0]!, moved.tabs[2]!],
         })}
         act={(action) => acts.push(action)}
-        onChromeHeight={() => undefined}
       />,
     );
     expect(document.activeElement).toBe(tab("Tab 0"));
@@ -313,7 +324,6 @@ describe("a page that shows nothing", () => {
       <SideArea
         side={side("browser", wire)}
         act={(action) => acts.push(action)}
-        onChromeHeight={() => undefined}
       />,
     );
   const failing = (
@@ -372,7 +382,6 @@ describe("comments on the page", () => {
       <SideArea
         side={side("browser", wire)}
         act={(action) => acts.push(action)}
-        onChromeHeight={() => undefined}
       />,
     );
   const item = (
@@ -412,7 +421,6 @@ describe("comments on the page", () => {
       <SideArea
         side={side("browser", picking)}
         act={(action) => acts.push(action)}
-        onChromeHeight={() => undefined}
       />,
     );
     const button = screen.getByLabelText(/選択をやめる/u);

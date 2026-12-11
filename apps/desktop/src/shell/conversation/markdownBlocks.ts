@@ -45,22 +45,33 @@ function closes(line: string, open: Fence): boolean {
 
 /** The length of the prefix of `markdown` whose blocks are final. */
 export function settledLength(markdown: string): number {
-  let settled = 0;
+  return settledBounds(markdown).at(-1) ?? 0;
+}
+
+/**
+ * Where each of `markdown`'s final blocks ends, in order: the prefix
+ * `settledLength` measures, cut at every point a block was proved ended.
+ */
+export function settledBounds(markdown: string): number[] {
+  const bounds: number[] = [];
+  const settle = (end: number) => {
+    if (bounds.at(-1) !== end) bounds.push(end);
+  };
   let open: Fence | undefined;
   let start = 0;
   for (;;) {
     const newline = markdown.indexOf("\n", start);
     // An unterminated last line is still being written.
-    if (newline < 0) return settled;
+    if (newline < 0) return bounds;
     const line = markdown.slice(start, newline);
     const end = newline + 1;
     if (open) {
       if (closes(line, open)) {
         open = undefined;
-        settled = end;
+        settle(end);
       }
     } else if (line.trim() === "") {
-      settled = end;
+      settle(end);
     } else {
       open = fenceOpening(line);
     }

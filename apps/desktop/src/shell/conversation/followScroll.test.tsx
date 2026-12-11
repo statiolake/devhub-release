@@ -14,44 +14,12 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { markScrollIntent } from "./followScroll";
-import { draw } from "./surfaceTestKit";
+import { draw, fakeResizeObserver } from "./surfaceTestKit";
 import { assistant, put, transcriptOf, user } from "./transcriptFixtures";
 
-/** Each observer made, with what it watches, so a test can say "resized". */
-const observers: {
-  readonly callback: () => void;
-  readonly watched: { target: Element; box: string | undefined }[];
-}[] = [];
-
-class FakeResizeObserver {
-  private readonly entry: (typeof observers)[number];
-  constructor(callback: () => void) {
-    this.entry = { callback, watched: [] };
-    observers.push(this.entry);
-  }
-  observe(target: Element, options?: ResizeObserverOptions) {
-    this.entry.watched.push({ target, box: options?.box });
-  }
-  unobserve() {}
-  disconnect() {
-    this.entry.watched.length = 0;
-  }
-}
-
-/** Every observer watching `target` is told it resized. */
-function resized(target: Element) {
-  for (const each of observers) {
-    if (each.watched.some((watched) => watched.target === target)) {
-      each.callback();
-    }
-  }
-}
-
-const original = globalThis.ResizeObserver;
+let observers: ReturnType<typeof fakeResizeObserver>;
 beforeEach(() => {
-  observers.length = 0;
-  globalThis.ResizeObserver =
-    FakeResizeObserver as unknown as typeof ResizeObserver;
+  observers = fakeResizeObserver();
   // The person's wheel, keys and presses count for a moment after: the clock
   // is the test's, so that moment passes only when a test says so.
   vi.useFakeTimers({ toFake: ["performance"] });
@@ -59,8 +27,13 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
-  globalThis.ResizeObserver = original;
+  observers.restore();
 });
+
+/** The browser laid out what was drawn: the transcript's box has grown. */
+function laidOut() {
+  observers.resized(transcriptBox());
+}
 
 /** Long enough for the person's last input to be over. */
 function later() {
@@ -148,6 +121,7 @@ describe("following the end", () => {
     expect(scroller()).toHaveAttribute("data-following");
     box.grow(300);
     redraw(transcriptOf(second));
+    laidOut();
     expect(box.top).toBe(box.bottom());
     expect(wayDown()).toBeNull();
   });
@@ -187,21 +161,14 @@ describe("following the end", () => {
   it("follows the transcript growing without a new entry, padding included", () => {
     draw(transcriptOf(first));
     const box = geometry(scroller());
-    expect(
-      observers.some((each) =>
-        each.watched.some(
-          (watched) =>
-            watched.target === transcriptBox() && watched.box === "border-box",
-        ),
-      ),
-    ).toBe(true);
+    expect(observers.watches(transcriptBox(), "border-box")).toBe(true);
     // A diagram drawn, a picture loaded, a cut message's Show all.
     box.grow(250);
-    resized(transcriptBox());
+    laidOut();
     expect(box.top).toBe(box.bottom());
     // The view resized (the composer grew).
     box.widenView(-60);
-    resized(scroller());
+    observers.resized(scroller());
     expect(box.top).toBe(box.bottom());
   });
 
@@ -215,6 +182,7 @@ describe("following the end", () => {
     // Away from the end, nothing moves it: not output, not a shrink.
     box.grow(300);
     redraw(transcriptOf(second));
+    laidOut();
     expect(box.top).toBe(box.bottom() - 340);
     expect(wayDown()).toHaveAccessibleName("新しい出力");
     // A scroll down that is theirs is held where they put it.
@@ -289,6 +257,7 @@ describe("following the end", () => {
     expect(wayDown()).toBeNull();
     box.grow(300);
     redraw(transcriptOf(second));
+    laidOut();
     expect(box.top).toBe(box.bottom());
   });
 
@@ -299,12 +268,14 @@ describe("following the end", () => {
     later();
     box.grow(300);
     redraw(transcriptOf(second));
+    laidOut();
     expect(wayDown()).toHaveAccessibleName("新しい出力");
     fireEvent.click(wayDown()!);
     expect(box.top).toBe(box.bottom());
     expect(wayDown()).toBeNull();
     box.grow(300);
     redraw(transcriptOf(third));
+    laidOut();
     expect(box.top).toBe(box.bottom());
   });
 
@@ -315,12 +286,14 @@ describe("following the end", () => {
     later();
     box.grow(300);
     redraw(transcriptOf(second));
+    laidOut();
     expect(wayDown()).toHaveAccessibleName("新しい出力");
     box.wheelTo(box.bottom());
     expect(wayDown()).toBeNull();
     later();
     box.grow(300);
     redraw(transcriptOf(third));
+    laidOut();
     expect(box.top).toBe(box.bottom());
     // Scrolled away again with nothing new since: the plain label.
     box.wheelTo(0);

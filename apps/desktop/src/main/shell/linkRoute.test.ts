@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { AgentId, WorkspaceId } from "../../model/domain.js";
-import type { WorkspaceRepositoryWire } from "../../ipc/contract.js";
+import type {
+	LinkTarget,
+	WorkspaceRepositoryWire,
+} from "../../ipc/contract.js";
 import {
 	isLinkTarget,
-	type LinkOrigin,
 	type LinkRouteModel,
 	linkWorkspace,
 	routeLink,
@@ -49,11 +51,11 @@ function model(
 /** `routeLink` for a link that is no GitHub page, with no repositories read. */
 function route(
 	m: LinkRouteModel,
-	target: LinkOrigin["target"],
+	target: Omit<LinkTarget, "page"> | undefined,
 	page: string | undefined,
 ) {
 	return routeLink(m, [], PAGE, {
-		...(target === undefined ? {} : { target }),
+		...target,
 		...(page === undefined ? {} : { page }),
 	});
 }
@@ -163,10 +165,12 @@ describe("a link's route", () => {
 		).toEqual({ workspaceId: WS_B });
 	});
 
-	it("takes from a page only a Workspace, an Agent, or both", () => {
+	it("takes from a page only a Workspace, an Agent, the region it was in, or those together", () => {
 		expect(isLinkTarget({ workspaceId: "w" })).toBe(true);
 		expect(isLinkTarget({ workspaceId: "w", agentId: "a" })).toBe(true);
 		expect(isLinkTarget({ agentId: "a" })).toBe(true);
+		expect(isLinkTarget({ page: "side:w" })).toBe(true);
+		expect(isLinkTarget({ page: 3 })).toBe(false);
 		expect(isLinkTarget({})).toBe(false);
 		expect(isLinkTarget({ workspaceId: "w", url: "x" })).toBe(false);
 		expect(isLinkTarget("w")).toBe(false);
@@ -194,7 +198,7 @@ describe("a link's Workspace", () => {
 			},
 		},
 	];
-	const of = (url: string, origin: LinkOrigin = {}) =>
+	const of = (url: string, origin: LinkTarget = {}) =>
 		linkWorkspace(model({ shown: AG_B }), repositories, url, origin);
 
 	it("is the checkout of the GitHub Issue or pull request it is", () => {
@@ -232,21 +236,22 @@ describe("a link's Workspace", () => {
 	});
 
 	it("is the Agent's own over the GitHub page it names", () => {
-		expect(
-			of("https://github.com/acme/other/pull/40", {
-				target: { agentId: AG_A },
-			}),
-		).toBe(WS_A);
+		expect(of("https://github.com/acme/other/pull/40", { agentId: AG_A })).toBe(
+			WS_A,
+		);
 	});
 
 	it("is, for the Orchestrator's links, the checkout they name, else the Orchestrator's Workspace", () => {
 		const m = model({ agents: { [AG_A]: WS_A, [AG_B]: WS_B, [ORCH]: WS_O } });
 		const target = { agentId: ORCH };
 		expect(
-			linkWorkspace(m, repositories, "https://github.com/acme/other/pull/40", {
+			linkWorkspace(
+				m,
+				repositories,
+				"https://github.com/acme/other/pull/40",
 				target,
-			}),
+			),
 		).toBe(WS_B);
-		expect(linkWorkspace(m, repositories, PAGE, { target })).toBe(WS_O);
+		expect(linkWorkspace(m, repositories, PAGE, target)).toBe(WS_O);
 	});
 });

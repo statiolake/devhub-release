@@ -314,7 +314,7 @@ describe("the /devhub-orchestrator skill", () => {
 			"取り消せる判断",
 			"マスターの決定に沿って決める",
 			// A step that cannot be undone is the workflow's proceed: completion is the workflow's.
-			'approval = "<工程>" の付いた工程には、マスターの proceed (「すすめてよい」) がなければ入れない',
+			'approval = "<工程>" の付いた工程には、マスターの承認 (「すすめてよい」) がなければ入れない',
 			"直してほしい",
 			"**完了はワークフローのもの**",
 			"task new --ephemeral",
@@ -506,7 +506,7 @@ describe("planning every task: a DAG, real dependencies over dates", () => {
 			"状態は計画と依頼から決まり、手で付けない",
 		);
 		expect(ORCHESTRATOR_CHARTER).toContain(
-			"proceed (取り返しのつかない工程に進んでよいか",
+			"question (自分では決められず、マスターにしかできない判断・許し・作業",
 		);
 	});
 });

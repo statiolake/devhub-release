@@ -31,6 +31,7 @@ import { installHistoryButtons } from "../historyButtons";
 import { AgentsValueProvider, type AgentsValue } from "./AgentsContext";
 import { forgetOrchestratorMemory } from "./orchestratorMemory";
 import { forgetEntryStates } from "./orchestratorHistory";
+import { NODE_WIDTH } from "./planGraph";
 import { askingTask, questionWire, taskWire } from "./taskFixture";
 import {
   itemIdentity,
@@ -41,7 +42,6 @@ import {
   span,
   taskLinkTarget,
 } from "./OrchestratorScreen";
-import { popupOpen } from "../popups";
 import { LAYOUT_DIR, layOut, layoutCommand } from "../styles/layoutPage";
 
 /** A task's cards from URLs, as the wire carries them: its Issue and pull requests. */
@@ -323,7 +323,6 @@ describe("the Orchestrator board", () => {
       origin: "rule" as const,
       markdown: "誰も解消できなかった",
       at: NOW - 60_000,
-      retry: true as const,
     };
     mount({
       ...BOARD,
@@ -334,7 +333,6 @@ describe("the Orchestrator board", () => {
               ...report,
               id: 1,
               title: "誰も解消できなかった: ci_failing",
-              event: "ci_failing",
             },
           ],
         }),
@@ -346,7 +344,6 @@ describe("the Orchestrator board", () => {
               ...report,
               id: 2,
               title: "誰も解消できなかった: no_progress",
-              event: "no_progress",
             },
           ],
         }),
@@ -384,7 +381,7 @@ describe("the Orchestrator board", () => {
     }
   });
 
-  it("gives a bug report no words of its own: the master's words go by the task's bar, which carries its special actions as quick replies — 「再試行」 where there is something to try — the popover and the task page alike", async () => {
+  it("gives a bug report no words of its own: the master's words go by the task's bar, which carries its two buttons as quick replies — 「再試行」 and 「閉じる」, every report alike — the popover and the task page alike", async () => {
     motion(true);
     const handleBugReport = vi.fn(() => Promise.resolve());
     (window.devhub as { handleBugReport?: unknown }).handleBugReport =
@@ -407,14 +404,13 @@ describe("the Orchestrator board", () => {
               id: 2,
               origin: "rule",
               title: "誰も解消できなかった: no_progress",
-              event: "no_progress",
-              retry: true,
             },
             {
               ...base,
               id: 3,
               origin: "agent",
               title: "devhub が読めない",
+              revised: [{ at: NOW - 30_000, by: "leader" }],
             },
           ],
         }),
@@ -442,12 +438,7 @@ describe("the Orchestrator board", () => {
       "%7 (bug 2)",
     );
     const foot = popover.querySelector(".orchestrator-popover-foot")!;
-    expect(options(foot)).toEqual([
-      "再試行",
-      "閉じる",
-      "既知: 通知しない",
-      "別タスクに移す",
-    ]);
+    expect(options(foot)).toEqual(["再試行", "閉じる"]);
     expect(bars(popover)).toEqual(["%7 についての指示"]);
     expect(popover).not.toHaveTextContent("リーダーへの言葉");
     fireEvent.click(
@@ -468,9 +459,12 @@ describe("the Orchestrator board", () => {
         `.orchestrator-reading .orchestrator-bug[data-bug-id="${String(id)}"]`,
       )!;
     expect({ rule: options(card(2)), agent: options(card(3)) }).toEqual({
-      rule: ["再試行", "閉じる", "既知: 通知しない", "別タスクに移す"],
-      agent: ["閉じる", "別タスクに移す"],
+      rule: ["再試行", "閉じる"],
+      agent: ["再試行", "閉じる"],
     });
+    // A revised report says who revised it, and when.
+    expect(card(3)).toHaveTextContent("改訂 leader");
+    expect(card(2)).not.toHaveTextContent("改訂");
     expect([...bars(card(2)), ...bars(card(3))]).toEqual([
       "%7 についての指示",
       "%7 についての指示",
@@ -641,7 +635,7 @@ describe("the Orchestrator board", () => {
             questionWire({
               id: 12,
               taskId: 12,
-              kind: "proceed",
+              kind: "question",
               origin: "leader",
               title: "マージしてよいか",
               recommendation: undefined,
@@ -657,9 +651,7 @@ describe("the Orchestrator board", () => {
         taskWire({
           id: 14,
           state: "answer",
-          bugReports: [
-            bug(4, { origin: "rule", event: "ci_failing", retry: true }),
-          ],
+          bugReports: [bug(4, { origin: "rule" })],
         }),
         taskWire({
           id: 15,
@@ -1061,7 +1053,7 @@ describe("DevHub's escalation on its tracking task, answered", () => {
       id: 40,
       taskId: 40,
       origin: "devhub",
-      kind: "observed",
+      kind: "question",
       title: "タスクがリンクする 1 枚のカードを GitHub から読めていない",
       question: { markdown: "- 理由: 上限", at: NOW },
     });
@@ -1928,7 +1920,8 @@ describe("a question, drawn as the conversation draws a message", () => {
     });
     expect(showContextMenu.mock.calls[0]![0]).toMatchObject({
       items: [
-        { id: "open", label: "ブラウザで開く" },
+        { id: "open-in-builtin-browser", label: "内蔵ブラウザで開く" },
+        { id: "open-in-system-browser", label: "システムブラウザで開く" },
         { id: "copy-link", label: "リンクをコピー" },
       ],
     });
@@ -2583,7 +2576,7 @@ describe("the answer composer", () => {
           title: "ログイン修正のレビュー公開",
           escalations: [
             questionWire({
-              kind: "proceed",
+              kind: "question",
               recommendation: {
                 text: "レビューに公開する",
                 option: "すすめてよい",
@@ -3388,7 +3381,7 @@ describe("the グラフ tab", () => {
             this.classList.contains("orchestrator-node") &&
             this.getAttribute("data-state") === "answer"
           )
-            return box(96, 1000 - graph().scrollTop, 208, 60);
+            return box(96, 1000 - graph().scrollTop, NODE_WIDTH, 60);
           return box(0, 0, 0, 0);
         }),
     );
@@ -3719,8 +3712,11 @@ describe("the グラフ tab", () => {
       drawn: true,
     });
     const popover = screen.getByRole("dialog", { name: /%2 リトライ方針/u });
-    // A popup: the board's view goes over every view laid over it.
-    expect(popupOpen()).toBe(true);
+    // A popup at its tier, over every region drawn over the board
+    // (`stacking.test.ts`).
+    expect(screen.getByRole("dialog")).toHaveClass(
+      "orchestrator-graph-popover",
+    );
     // Its state is the head's, said once.
     expect(
       popover.querySelector(
@@ -3757,7 +3753,7 @@ describe("the グラフ tab", () => {
       type: "leave_orchestrator_view",
       drawn: true,
     });
-    expect(popupOpen()).toBe(false);
+    expect(screen.queryByRole("dialog")).toBeNull();
     // Keyboard-reachable: each task node is a button in the tab order.
     expect(node.tabIndex).toBe(0);
   });
@@ -4395,7 +4391,7 @@ describe("the グラフ tab", () => {
           escalations: asking.escalations.map((one) => ({
             ...one,
             origin: "devhub" as const,
-            kind: "observed" as const,
+            kind: "question" as const,
             subject: "devhub_bug card_read acme/app#5 not-found",
           })),
         },
@@ -5361,6 +5357,18 @@ describe("the グラフ tab", () => {
     expect(
       document.querySelector(".orchestrator-reading-title"),
     ).not.toHaveTextContent(/Queued/u);
+  });
+
+  it("draws every node at the one width the layout plans with", () => {
+    mount(PLAN);
+    toGraph();
+    const nodes = [
+      ...document.querySelectorAll<HTMLElement>(
+        ".orchestrator-node, .orchestrator-node-slot",
+      ),
+    ];
+    expect(nodes.length).toBeGreaterThan(0);
+    for (const node of nodes) expect(node.style.width).toBe(`${NODE_WIDTH}px`);
   });
 
   it("stacks the roots top to bottom in the plan order", () => {

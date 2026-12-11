@@ -1,11 +1,14 @@
 {
   // The shell window's own build: the window and its children, compiled as
-  // they ship, for the test that runs them in DevHub's own Electron (real
-  // WebContentsViews, real focus).
+  // they ship, for the test that runs them in DevHub's own Electron (a real
+  // window, real focus).
   "extends": "../../tsconfig.main.json",
   "compilerOptions": {
     "outDir": "../../out/test-shell-focus",
     "rootDir": "../../src"
   },
-  "include": ["../../src/main/shell/shellWindow.ts"]
+  "include": [
+    "../../src/main/shell/shellWindow.ts",
+    "../../src/ipc/contract.ts"
+  ]
 }

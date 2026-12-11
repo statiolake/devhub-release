@@ -1,0 +1,204 @@
+import { describe, expect, it } from "vitest";
+import { sidebarWorkspaces } from "../../ipc/appShell.js";
+import {
+	AgentProfile,
+	agentId,
+	agentProfileId,
+	workspaceId,
+} from "../../model/domain.js";
+import { localWorkspace, scratchModel } from "../../model/testWorkspaces.js";
+import {
+	type HeldWorkspace,
+	UnheldCloser,
+	unheldWorkspaces,
+} from "./unheldWorkspaces.js";
+
+const fake = AgentProfile.create(
+	agentProfileId("codex"),
+	"Codex",
+	"codex",
+	"codex",
+);
+const TREE = workspaceId("550e8400-e29b-41d4-a716-4466554400b2");
+const MEMBER = agentId("550e8400-e29b-41d4-a716-4466554400c1");
+const MINE = agentId("550e8400-e29b-41d4-a716-4466554400c2");
+
+/**
+ * The orchestrator's worktree (opened from its side: managed, not the
+ * person's), with its member and an agent the person started there.
+ */
+function orchestratorsWorktree() {
+	const model = scratchModel();
+	const tree = localWorkspace("/src/app_12", TREE);
+	tree.setPinned(false);
+	tree.setManaged(true);
+	model.addWorkspace(tree);
+	model.addAgent(TREE, MEMBER, fake, "gui");
+	model.setAgentManaged(MEMBER, true);
+	model.addAgent(TREE, MINE, fake, "gui");
+	return model;
+}
+
+const unheldIds = (model: ReturnType<typeof scratchModel>) =>
+	unheldWorkspaces(model.snapshot()).map((one) => one.id);
+
+describe("what holds a Workspace open", () => {
+	const ws = (overrides: Partial<HeldWorkspace>): HeldWorkspace => ({
+		id: "w",
+		label: "w",
+		agents: [],
+		...overrides,
+	});
+
+	it("is Scratch, the Orchestrator's, the person, the orchestrator or an agent; nothing else", () => {
+		const snapshot = {
+			scratchWorkspaceId: "scratch",
+			orchestratorWorkspaceId: "orch",
+			workspaces: [
+				ws({ id: "scratch" }),
+				ws({ id: "orch" }),
+				ws({ id: "pinned", pinned: true }),
+				ws({ id: "managed", managed: true }),
+				ws({ id: "agent", agents: [{}] }),
+				ws({ id: "nobody" }),
+			],
+		};
+		expect(unheldWorkspaces(snapshot).map((one) => one.id)).toEqual(["nobody"]);
+	});
+
+	it("a Workspace the done sweep let go of with the person's agent in it is theirs while it is there, and held by nothing once it has gone", () => {
+		const model = orchestratorsWorktree();
+		// The member closes: only the person's agent is left, and the done
+		// sweep takes it off the orchestrator's side (`release`).
+		model.agentExited(MEMBER);
+		model.setWorkspaceManaged(TREE, false);
+		const rows = () =>
+			sidebarWorkspaces(model.snapshot()).rows.map((one) => one.id);
+		// Drawn among the person's rows with their agent, not nowhere.
+		expect(rows()).toContain(TREE);
+		expect(unheldIds(model)).toEqual([]);
+		// The person closes their agent: nothing holds it any more.
+		model.agentExited(MINE);
+		expect(rows()).not.toContain(TREE);
+		expect(unheldIds(model)).toEqual([TREE]);
+	});
+
+	it("a Workspace the person opened, or the orchestrator holds, stays when its last agent goes", () => {
+		const model = orchestratorsWorktree();
+		model.agentExited(MEMBER);
+		model.agentExited(MINE);
+		// Still the orchestrator's: its done sweep decides (autoClose.ts).
+		expect(unheldIds(model)).toEqual([]);
+		model.pinWorkspace(TREE);
+		model.setWorkspaceManaged(TREE, false);
+		expect(unheldIds(model)).toEqual([]);
+	});
+});
+
+function harness(initial: string[]) {
+	let unheld = initial;
+	const timers: { ms: number; run: () => void; cancelled: boolean }[] = [];
+	const closed: string[] = [];
+	const notes: { line: string; failed: boolean }[] = [];
+	let refuse: string | undefined;
+	const closer = new UnheldCloser({
+		unheld: () => unheld.map((id) => ({ id, label: `ws-${id}` })),
+		close: (workspace) => {
+			if (refuse !== undefined) return Promise.resolve({ problem: refuse });
+			closed.push(workspace.id);
+			unheld = unheld.filter((id) => id !== workspace.id);
+			return Promise.resolve({});
+		},
+		note: (line, failed) => notes.push({ line, failed }),
+		setTimer: (ms, run) => {
+			const timer = { ms, run, cancelled: false };
+			timers.push(timer);
+			return {
+				cancel: () => {
+					timer.cancelled = true;
+				},
+			};
+		},
+	});
+	return {
+		closer,
+		set: (next: string[]) => {
+			unheld = next;
+		},
+		refuse: (why: string | undefined) => {
+			refuse = why;
+		},
+		fire: async () => {
+			for (const timer of timers.splice(0)) if (!timer.cancelled) timer.run();
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		},
+		timers,
+		closed,
+		notes,
+	};
+}
+
+describe("a Workspace nothing holds", () => {
+	it("is closed once it has stayed so for the delay, and said", async () => {
+		const h = harness(["a"]);
+		h.closer.observe();
+		expect(h.timers.map((one) => one.ms)).toEqual([60_000]);
+		expect(h.closed).toEqual([]);
+		await h.fire();
+		expect(h.closed).toEqual(["a"]);
+		expect(h.notes).toEqual([
+			{
+				line: "[workspace.unheld_closed] ws-a: エージェントがいなくなって 60 秒、どこからも保持されていないので閉じた",
+				failed: false,
+			},
+		]);
+	});
+
+	it("is read again at the end of the delay: held again (an agent started in it), it stays", async () => {
+		const h = harness(["a"]);
+		h.closer.observe();
+		h.set([]);
+		await h.fire();
+		expect(h.closed).toEqual([]);
+	});
+
+	it("is disarmed when it is held again before the delay, and armed afresh after", async () => {
+		const h = harness(["a"]);
+		h.closer.observe();
+		h.set([]);
+		h.closer.observe();
+		expect(h.timers[0]?.cancelled).toBe(true);
+		h.set(["a"]);
+		h.closer.observe();
+		await h.fire();
+		expect(h.closed).toEqual(["a"]);
+	});
+
+	it("is observed once however often the projection moves", () => {
+		const h = harness(["a"]);
+		h.closer.observe();
+		h.closer.observe();
+		h.closer.observe();
+		expect(h.timers).toHaveLength(1);
+	});
+
+	it("a refused close (unsaved buffers) is said and not tried again while it stays unheld", async () => {
+		const h = harness(["a"]);
+		h.refuse("unsaved editors: a.ts");
+		h.closer.observe();
+		await h.fire();
+		expect(h.closed).toEqual([]);
+		expect(h.notes.map((one) => one.failed)).toEqual([true]);
+		expect(h.notes[0]?.line).toContain("unsaved editors: a.ts");
+		h.closer.observe();
+		expect(h.timers).toHaveLength(0);
+		// Held again and let go again: tried again.
+		h.set([]);
+		h.closer.observe();
+		h.set(["a"]);
+		h.refuse(undefined);
+		h.closer.observe();
+		await h.fire();
+		expect(h.closed).toEqual(["a"]);
+	});
+});

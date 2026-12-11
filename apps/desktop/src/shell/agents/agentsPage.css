@@ -1,13 +1,13 @@
 /*
- * The Agents' own frame, now that the panes are the whole document.
+ * The Agents' own frame: the region's whole box.
  *
  * `styles/shell.css` describes an Agent's pane as one pane in a row: `flex: 1`
  * beside the workbench's hole, and `position: absolute; inset: 0` over it when
  * an Agent covers the area instead of sitting beside it. Neither is true here.
- * The view *is* the rectangle the owner decided — the whole content area, or
+ * The region *is* the rectangle the owner decided — the whole content area, or
  * the trailing share of a split — so the pane simply fills it, and the two
  * presentations that used to be a class on this element are two rectangles in
- * `main/shell/windowLayout.ts`.
+ * `model/windowLayout.ts`.
  */
 
 .agents-page {
@@ -26,29 +26,12 @@
   min-width: 0;
   height: 100%;
   flex: 1 1 auto;
-  /* The terminal's own ground. The window's own page is behind this view and
+  /* The terminal's own ground. The shell region is behind this one and
      is the chrome's colour, which is not the editor's, and a pane that let it
      through would be a terminal with the wrong surface behind its cells for
      as long as the emulator took to paint. On the pane rather than the page,
      so that the board beside it is the one thing under the board. */
   background: var(--surface);
-}
-
-/*
- * Where another view is laid over this page: the Orchestrator's Terminal
- * tab's body (the Workspace's terminal page) and a GUI orchestrator's pane
- * (the Conversations page's view). Under that view, what is drawn here is
- * never seen — until a popup is open on this page and main lifts this view
- * over every other (`shell/popups.ts`). Then this page draws nothing there,
- * ground included, so the view it is lifted over is still seen where the
- * popup is not.
- */
-:root[data-popup-open] [data-laid-over] {
-  visibility: hidden;
-}
-
-:root[data-popup-open] .orchestrator-board:has(> [data-laid-over]) {
-  background: transparent;
 }
 
 .agents-main > .agent-pane {

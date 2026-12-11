@@ -1,40 +1,35 @@
 /**
- * Chromium's half of the microphone: the Agents and Conversations pages may
- * open it, for audio only, and nothing else changes.
+ * Chromium's half of the microphone: the window's document (which draws the
+ * Orchestrator's composer and every GUI Agent's) may open it, for audio
+ * only, and nothing else changes.
  *
- * macOS granting DevHub the microphone (`voiceIpc.ts`) is not enough. VS Code's
- * `CodeApplication` installs a permission request handler and a permission
- * check handler on the default session, and they answer only for VS Code's own
- * origins (`vscode-file:` windows and `vscode-webview:` frames) — anything else,
- * DevHub's `devhub-app:` pages included, is refused. So `getUserMedia` on the
- * Agents page failed with Chromium's bare "Permission denied" even after the
- * system prompt had been answered with Allow.
- *
- * Electron keeps one handler of each kind per session, with no way to read the
- * one in place, so DevHub cannot ask VS Code's after the fact. Instead the two
- * setters on the default session are wrapped the moment the app is ready —
- * before VS Code's own `ready` listener runs, since this one is registered
- * from `shimEntry.ts`, first — and every handler set after that, VS Code's
- * included, answers through `allowsAgentsMicrophone` first and its own logic
- * for everything else.
+ * macOS granting DevHub the microphone (`voiceIpc.ts`) is not enough: a
+ * permission handler on the default session answers for every page in it,
+ * and without one that says yes, `getUserMedia` fails with Chromium's bare
+ * "Permission denied" even after the system prompt was answered with Allow.
+ * Electron keeps one handler of each kind per session, with no way to read
+ * the one in place, so the two setters on the default session are wrapped
+ * the moment the app is ready, and every handler set after that answers
+ * through `allowsAgentsMicrophone` first and its own logic for everything
+ * else. A browser's pages are in partitions of their own
+ * (`main/browser/webviews.ts`), whose handlers are not these.
  */
 
 import type { Session, WebContents } from "electron";
 
 import { SHELL_ORIGIN } from "../shell/shellPageProtocol.js";
 
-/** The pages that dictate: the Orchestrator's composer, and a GUI Agent's. */
-export const AGENTS_PAGE_URL = `${SHELL_ORIGIN}/agents.html`;
-export const CONVERSATIONS_PAGE_URL = `${SHELL_ORIGIN}/conversations.html`;
+/** The page that dictates: the window's document. */
+export const DOCUMENT_URL = `${SHELL_ORIGIN}/index.html`;
 
 function isAgentsPage(url: string | undefined): boolean {
 	if (url === undefined) return false;
-	const bare = url.split(/[?#]/, 1)[0];
-	return bare === AGENTS_PAGE_URL || bare === CONVERSATIONS_PAGE_URL;
+	return url.split(/[?#]/, 1)[0] === DOCUMENT_URL;
 }
 
 /**
- * Whether a permission request is the Agents page asking for the microphone.
+ * Whether a permission request is a window's document (where the Agents
+ * dictate) asking for the microphone.
  *
  * Only `media`, only audio — a request that also wants the camera, or names
  * no media type at all, is not this, and goes to whatever handler would have

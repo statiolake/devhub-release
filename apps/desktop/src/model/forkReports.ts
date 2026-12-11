@@ -84,6 +84,7 @@ export const HIDDEN_BY_BAND: Readonly<Record<UserOrigin, boolean>> = {
   event: true,
   orchestrator: true,
   "after-limit": true,
+  "after-stop": true,
   "auto-compact": true,
   person: false,
   "person-words": false,

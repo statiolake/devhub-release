@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- The window's document's own policy (`index.html`), the same words:
+         the Editor runs under it there. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self'; frame-src devhub-frame: devhub-app://diagrams http: https:; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DevHub</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./page.tsx"></script>
+  </body>
+</html>

@@ -10,12 +10,12 @@
  *
  *     effective = layout at `terminal_font_size` × percent / 100
  *
- * It is applied as the page's own zoom (`webFrame.setZoomFactor`, see
+ * It is applied as CSS `zoom` on the regions that draw the Agent panes (see
  * `docs/window-and-pages.md`, "Four keys that are not chords"), so a zoomed
- * page is the unzoomed page made bigger, and nothing inside it is a length
- * worked out at another size: the cell is measured once, at the page's
- * device pixels (the screen's density times the zoom), and rounded once
- * there. A zoom that grew the font alone grew the text inside rows, badges
+ * pane is the unzoomed pane made bigger, and nothing inside it is a length
+ * worked out at another size: the cell is measured once, at the region's
+ * device pixels (the screen's density times the zoom, `grid/painter.ts`
+ * `devicePixels`), and rounded once there. A zoom that grew the font alone grew the text inside rows, badges
  * and frames that kept their pixel sizes, which is what made a zoomed Neovim
  * look cramped.
  *
@@ -63,7 +63,7 @@ export function isTerminalZoomPercent(value: number): boolean {
   return TERMINAL_ZOOM_STEPS.includes(value);
 }
 
-/** The page zoom factor a percentage is (`webFrame.setZoomFactor`). */
+/** The zoom factor a percentage is (CSS `zoom`). */
 export function terminalZoomFactor(percent: number): number {
   return isTerminalZoomPercent(percent) ? percent / 100 : 1;
 }

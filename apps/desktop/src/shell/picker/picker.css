@@ -1,46 +1,27 @@
 /*
- * The picker page's own frame.
- *
- * Everything it does not draw must be transparent, because what is behind it
- * is the real window: the sidebar, the titlebar and a live workbench. A page
- * background here would paint over all of them, which is the exact failure
- * this layer exists to stop.
- *
- * The transparency here is unconditional, and it is safe to state it plainly:
- * this page does not import `styles/windowBackground.css`, so no rule with a
- * `:root[...]`'s specificity can reach this body and paint the window's canvas
- * over what is behind the layer. That import list is the whole guard — see
- * `styles/windowBackground.test.ts`.
+ * The modal layer (`PickerApp.tsx`): one dim over the whole window while a
+ * question is open, under the sheets, over every region and every page's
+ * webview. The sheets' own scrims lay them out and take the clicks around
+ * them, and are clear, or the dim would be laid once per open modal. A
+ * popover (the notification history at the bell) dims nothing.
  */
-
-:root,
-body,
-#root {
-  background: transparent;
-  height: 100%;
-  margin: 0;
-  overflow: hidden;
-}
-
-/*
- * The layer takes no click of its own. A modal's scrim is what swallows
- * clicks, and it covers this page whenever one is up; without this rule the
- * gaps between modals would still be a surface, and the workbench under a
- * workbench-scoped question would be unreachable for no visible reason.
- */
-#root {
+.modal-layer {
   position: fixed;
+  z-index: var(--z-sheet);
   inset: 0;
+  background: light-dark(rgba(0, 0, 0, 0.16), rgba(0, 0, 0, 0.42));
 }
 
-/*
- * The dim behind a question is not drawn here. It is this view's own
- * background, set by main (`scrimColor` in `ipc/palette.ts`), because this
- * page paints a frame or two after main resizes the view, and a dim drawn by
- * the page left an undimmed strip along the window's edges as it grew. The
- * scrims stay — they lay the sheets out and take the clicks around them — and
- * are clear, or the dim would be laid twice.
- */
-#root .mac-scrim {
+.modal-layer[data-popover] {
+  background: transparent;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .modal-layer {
+    background: light-dark(rgba(0, 0, 0, 0.35), rgba(0, 0, 0, 0.6));
+  }
+}
+
+.modal-layer .mac-scrim {
   background: transparent;
 }

@@ -18,8 +18,7 @@
  *
  * - tsgo still emits the module tree into `out/main`, `out/model` and
  *   `out/ipc` (`build:main`), and it ships: the scripts started by path
- *   (`profilePaths.js`, the Claude SDK bridge) run from it, and the files
- *   the code finds beside itself (`browser/pagePreload.cjs`) are in it.
+ *   (`profilePaths.js`, the Claude SDK bridge) run from it.
  * - A module's `import.meta.url` is still its own: each one is rewritten to
  *   the URL of that module's file in the tree, relative to the bundle, so
  *   `new URL("x", import.meta.url)` and `APP_ROOT` (`shell/appRoot.ts`) find

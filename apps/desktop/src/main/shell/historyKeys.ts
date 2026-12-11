@@ -4,15 +4,14 @@
  *
  * DevHub has two Back buttons' worth of history and they must not be
  * confused. The app's (`model/navigationHistory.ts`) is the places the window
- * has shown: a Workspace, an Agent, a split. A VS Code workbench has its own,
- * `workbench.action.navigateBack`/`navigateForward`, over cursor positions
- * and editors inside that one window. **Over an editor, the editor's history
- * wins**: that is the history the person was making while they typed there,
- * and a key that threw them out to another Agent instead would lose their
- * place in the file. So everything here is decided **per web contents**, the
- * same shape of answer as `terminalZoom.ts` and `editingCommands.ts`, and for
- * the same reason: only the layer in front of every surface (`keyboard.ts`)
- * knows which surface the key landed on.
+ * has shown: a Workspace, an Agent, a split. The Editor has its own, over
+ * cursor positions and files. **In the Editor, the Editor's keys win**: that
+ * is where the person was typing, and a key that threw them out to another
+ * Agent instead would lose their place in the file. So everything here is
+ * decided **per region** of the window's document (and per web contents for
+ * what is not the document), the same shape of answer as `terminalZoom.ts`
+ * and `editingCommands.ts`, and for the same reason: only the layer in front
+ * of every surface (`keyboard.ts`) knows which surface the key landed on.
  *
  * # The keys: `Cmd+[` and `Cmd+]`, and `Alt+Left`/`Alt+Right` off the Mac
  *
@@ -26,18 +25,16 @@
  * behind the `Cmd+Q` prefix, nothing in the menu has an accelerator
  * (`menu.ts`), and a text box on macOS gives these keys no meaning.
  *
- * They are claimed **only on DevHub's own pages** — the window's page with the
- * title bar, the Sidebar and the Agents — and left alone everywhere else. In a
- * workbench `Cmd+[`/`Cmd+]` are VS Code's Outdent and Indent Line, which no
- * one should lose to an app-level binding, and VS Code's own Back and Forward
- * there are `Ctrl+-` and `Ctrl+Shift+-`, which this layer never touches. That
- * is the editor-first rule for the keyboard: DevHub takes no key in an editor
- * at all, so the editor's bindings are the editor's.
+ * They are claimed **only in the regions below** (`APP_HISTORY_REGIONS`) and
+ * left alone everywhere else. In the Editor `Cmd+[`/`Cmd+]` are Monaco's
+ * Outdent and Indent Line, which no one should lose to an app-level binding.
+ * That is the editor-first rule for the keyboard: DevHub takes no key in an
+ * editor at all, so the editor's bindings are the editor's.
  *
- * `Ctrl+-` was the other candidate, and it was turned down for the shell
- * pages because the Agents page hosts terminals, where `Ctrl+-` is a control
- * character (readline's undo) that a TUI Agent is entitled to receive. The
- * modals' page is left out on purpose: a question that is up holds the
+ * `Ctrl+-` was the other candidate, and it was turned down because the
+ * Agents region holds terminals, where `Ctrl+-` is a control character
+ * (readline's undo) that a TUI Agent is entitled to receive. The modals'
+ * region is left out on purpose: a question that is up holds the
  * keyboard, and leaving the place it was asked about from under it would be
  * answering it by walking away.
  *
@@ -48,52 +45,59 @@
 
 import type { KeyStroke } from "./chords.js";
 import { SHELL_ORIGIN } from "./shellPageProtocol.js";
+import {
+	regionOf,
+	type DocumentRegion,
+	type KeySurface,
+} from "./keySurface.js";
 import type { NavigationDirection } from "../../model/navigationHistory.js";
 
 /**
- * The pages where the app's history is the only one there is.
- *
- * Every page DevHub draws in the main window except the modals' and the
- * passive layers (notices, the tooltip), which never hold the keyboard.
+ * The regions where the app's history is the only one there is: every region
+ * of the window's document but the modals (a question that is up holds the
+ * keyboard) and the Editor and the right area's chrome, whose keys are their
+ * own.
  */
-const APP_HISTORY_PAGES = [
-	"index.html",
-	"sidebar.html",
-	"agents.html",
-	"conversations.html",
-	"pane.html",
-].map((page) => `${SHELL_ORIGIN}/${page}`);
+const APP_HISTORY_REGIONS: readonly DocumentRegion[] = [
+	"shell",
+	"sidebar",
+	"agents",
+	"conversations",
+	"terminal",
+];
 
 /**
- * Whether input in this web contents is somebody doing something *in the
- * place on screen*, which is what enters it into the app's history
- * (`AppModel.noteInteraction`): a workbench (and anything it hosts), the
- * Agents, a terminal pane. Not the Sidebar — a click there is choosing where
- * to go, not being somewhere — nor the window's own page (the title bar's
- * Back and Forward live there), the modals, the notices, the tooltip, the
- * Settings window, or a Web Inspector.
+ * Whether input on this surface is somebody doing something *in the place on
+ * screen*, which is what enters it into the app's history
+ * (`AppModel.noteInteraction`): the Agents, the conversations, a terminal, and
+ * any page that is not DevHub's own (a browser tab's). Not the Sidebar — a
+ * click there is choosing where to go, not being somewhere — nor the title
+ * bar (the Back and Forward live there), the modals, the right area's chrome,
+ * the Editor, the Settings window, or a Web Inspector.
  */
-export function isDestinationSurface(surfaceUrl: string): boolean {
-	if (surfaceUrl.startsWith(`${SHELL_ORIGIN}/`)) {
-		return DESTINATION_PAGES.some((page) => surfaceUrl.startsWith(page));
-	}
+export function isDestinationSurface(surface: KeySurface): boolean {
+	const region = regionOf(surface);
+	if (region !== undefined) return DESTINATION_REGIONS.includes(region);
+	const url = "url" in surface ? surface.url : "";
+	if (url.startsWith(`${SHELL_ORIGIN}/`)) return false;
 	return (
-		surfaceUrl !== "" &&
-		!surfaceUrl.startsWith("devtools:") &&
-		!surfaceUrl.startsWith("chrome:") &&
-		surfaceUrl !== "about:blank"
+		url !== "" &&
+		!url.startsWith("devtools:") &&
+		!url.startsWith("chrome:") &&
+		url !== "about:blank"
 	);
 }
 
-const DESTINATION_PAGES = [
-	"agents.html",
-	"conversations.html",
-	"pane.html",
-].map((page) => `${SHELL_ORIGIN}/${page}`);
+const DESTINATION_REGIONS: readonly DocumentRegion[] = [
+	"agents",
+	"conversations",
+	"terminal",
+];
 
-/** Whether this web contents is one of DevHub's own pages that walk app history. */
-export function isAppHistorySurface(surfaceUrl: string): boolean {
-	return APP_HISTORY_PAGES.some((page) => surfaceUrl.startsWith(page));
+/** Whether this surface is one of DevHub's own that walk app history. */
+export function isAppHistorySurface(surface: KeySurface): boolean {
+	const region = regionOf(surface);
+	return region !== undefined && APP_HISTORY_REGIONS.includes(region);
 }
 
 /**
@@ -104,17 +108,19 @@ export function isAppHistorySurface(surfaceUrl: string): boolean {
  * chord, and an unclaimed chord must travel on untouched.
  */
 export function historyDirectionFor(
-	surfaceUrl: string,
+	surface: KeySurface,
 	stroke: KeyStroke,
 	platform: NodeJS.Platform = process.platform,
 ): NavigationDirection | undefined {
-	if (!isAppHistorySurface(surfaceUrl)) return undefined;
+	if (!isAppHistorySurface(surface)) return undefined;
 	if (platform !== "darwin") {
 		const alt = altArrowDirection(stroke);
-		if (alt !== undefined)
-			return ALT_ARROW_PAGES.some((page) => surfaceUrl.startsWith(page))
+		if (alt !== undefined) {
+			const region = regionOf(surface);
+			return region !== undefined && ALT_ARROW_REGIONS.includes(region)
 				? alt
 				: undefined;
+		}
 	}
 	if (!stroke.command || stroke.option || stroke.control || stroke.shift) {
 		return undefined;
@@ -139,35 +145,18 @@ export function altArrowDirection(
 }
 
 /**
- * Where main answers `Alt+Left`/`Alt+Right` off macOS: the pages with no
+ * Where main answers `Alt+Left`/`Alt+Right` off macOS: the regions with no
  * terminal in them. In a terminal they are the shell's word motion
- * (`ESC [1;3D`), which a TUI or readline is owed, so the terminal pane is
- * left out, and the Agents page — terminals beside the board — answers them
- * itself, only where the keyboard is not in a terminal
- * (`shell/historyButtons.ts`, `installHistoryKeys`).
+ * (`ESC [1;3D`), which a TUI or readline is owed, so a terminal is left out
+ * — the document says a terminal holding its focus is the `terminal` region,
+ * whichever region draws it.
  */
-const ALT_ARROW_PAGES = [
-	"index.html",
-	"sidebar.html",
-	"conversations.html",
-].map((page) => `${SHELL_ORIGIN}/${page}`);
-
-/**
- * What an Electron `app-command` means, or nothing.
- *
- * Windows and Linux raise `browser-backward`/`browser-forward` for the
- * mouse's side buttons on the window; macOS raises nothing (the buttons
- * arrive in the page as `MouseEvent.button` 3 and 4 instead, which the Agents
- * page answers itself). Kept anyway so that the rule is complete, and so that
- * the same "which surface has the keyboard" question decides it.
- */
-export function appCommandDirection(
-	command: string,
-): NavigationDirection | undefined {
-	if (command === "browser-backward") return "back";
-	if (command === "browser-forward") return "forward";
-	return undefined;
-}
+const ALT_ARROW_REGIONS: readonly DocumentRegion[] = [
+	"shell",
+	"sidebar",
+	"agents",
+	"conversations",
+];
 
 /**
  * What a macOS `swipe` on the window means, or nothing.

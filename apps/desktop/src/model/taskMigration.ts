@@ -34,11 +34,15 @@
 import { join } from "node:path";
 import {
   checkLinks,
-  ESCALATION_KINDS,
   isRecord,
   latestAgentOf,
-  PROCEED_YES,
+  RETIRED_STOP_CONDITIONS,
+  RETIRED_STOP_NOTE,
+  isDraft,
+  isPending,
+  withdrawEscalation,
   type Escalation,
+  type EscalationKind,
   checkOptions,
   escalationFrom,
   TASK_CLOSED_NOTE,
@@ -77,7 +81,7 @@ import {
   type PlanEdge,
 } from "./plan.js";
 import { withOneIssuePerTask } from "./oneIssuePerTask.js";
-import { withPrecedence } from "./forMaster.js";
+import { applyPrecedence } from "./forMaster.js";
 
 /**
  * A task as version 1 kept it: a stored status, and a 待機 one's wait —
@@ -221,6 +225,14 @@ function workAgent(value: unknown): TaskAgent | undefined {
   } as TaskAgent;
 }
 
+/**
+ * The kind an orchestrator's question had when these files were written:
+ * the file is written at its version then and converted on from there,
+ * so it carries that version's kind (read as what it is now on load,
+ * `retiredKind`: a stepless `question`).
+ */
+const OLD_ASK = "proceed" as unknown as EscalationKind;
+
 /** The new file, from whichever of the old ones there were. */
 export function migrateOldFiles(
   old: OldFiles,
@@ -341,7 +353,7 @@ export function migrateOldFiles(
         createdAt: one.at,
         // The orchestrator asked them, before members raised reports.
         origin: "leader" as const,
-        kind: "proceed" as const,
+        kind: OLD_ASK,
         ...(reply !== undefined && reply.markdown.trim() !== ""
           ? {
               answer: {
@@ -370,7 +382,7 @@ export function migrateOldFiles(
       ...linked,
       createdAt,
       origin: "leader" as const,
-      kind: "proceed" as const,
+      kind: OLD_ASK,
       ...(answer !== undefined && answer.markdown.trim() !== ""
         ? {
             answer: {
@@ -1155,7 +1167,7 @@ function devhubRaised(
     one["origin"] === "devhub" ||
     ((one["origin"] === "member" || one["origin"] === "leader") &&
       typeof one["kind"] === "string" &&
-      !(ESCALATION_KINDS as readonly string[]).includes(kind))
+      !OLD_ESCALATION_KINDS.includes(kind))
   ) {
     if (
       (kind === "permission" || kind === "member_question") &&
@@ -1221,7 +1233,7 @@ function oldClassOf(value: Record<string, unknown>): string | undefined {
 
 /** An old approval's 承認 (and its 完了 before that), as 「すすめてよい」 now. */
 function proceedOption(option: unknown): unknown {
-  return option === "承認" || option === "完了" ? PROCEED_YES : option;
+  return option === "承認" || option === "完了" ? "すすめてよい" : option;
 }
 
 /**
@@ -1969,10 +1981,20 @@ export function readTasksFile(
 ): TasksFileRead {
   if (!isRecord(parsed)) return { file: tasksFromJson(parsed), said: [] };
   const leftovers = withoutLeftovers(parsed);
-  const converted = convertedToCurrent(leftovers.value, path, now);
-  // A task holding an escalation and a bug report both (stored before the
-  // owner's ruling, `model/forMaster.ts`): the precedence applied once.
-  const precedence = withPrecedence(converted.file, now);
+  const read = convertedToCurrent(leftovers.value, path, now);
+  // A member's stop raised as an escalation before a stop was a bug report
+  // (`RETIRED_STOP_CONDITIONS`): withdrawn, said; the pass raises the stop
+  // as a bug report if it still reads.
+  const stops = retireStopEscalations(read.file, now);
+  const converted = {
+    ...read,
+    file: stops.file,
+    said: [...read.said, ...stops.said],
+  };
+  // A task holding two things standing (an escalation and a bug report,
+  // or two escalations: stored before the owner's ruling,
+  // `model/forMaster.ts`): the precedence applied, said once.
+  const precedence = applyPrecedence(converted.file, now);
   const file =
     leftovers.notices.length === 0
       ? precedence.file
@@ -1995,6 +2017,50 @@ export function readTasksFile(
       : undefined);
   return { file, ...(aside === undefined ? {} : { aside }), said };
 }
+
+/**
+ * `file` with each escalation DevHub raised on a member's stop before a
+ * stop was a bug report (`RETIRED_STOP_CONDITIONS`: its kind read as a
+ * `question`, `retiredKind`) withdrawn while open, each said: a stop is a
+ * bug report now, raised by the pass while it still reads (`stopKey`).
+ */
+function retireStopEscalations(
+  file: TasksFile,
+  now: number,
+): { readonly file: TasksFile; readonly said: readonly string[] } {
+  const said: string[] = [];
+  const escalations = file.escalations.map((one) => {
+    if (
+      one.condition === undefined ||
+      !RETIRED_STOP_CONDITIONS.includes(one.condition.kind) ||
+      !(isPending(one) || isDraft(one))
+    )
+      return one;
+    said.push(
+      `!${String(one.id)}「${one.title}」 on %${String(one.taskId)} (a member's stop, ${one.condition.kind}) was withdrawn: a member's stop is a bug report now, raised again by the pass while the stop still reads.`,
+    );
+    return withdrawEscalation(one, RETIRED_STOP_NOTE, now);
+  });
+  return said.length === 0
+    ? { file, said }
+    : { file: { ...file, escalations }, said };
+}
+
+/**
+ * The escalation kinds the older conversions below knew (frozen: what a
+ * stored kind outside them was then read as is theirs to say).
+ */
+const OLD_ESCALATION_KINDS: readonly string[] = [
+  "proceed",
+  "blocked_by_mechanism",
+  "suppress_event",
+  "done",
+  "observed",
+  "usage_limit",
+  "sign_in",
+  "member_failed",
+  "browser_handover",
+];
 
 /** The file's version, converted to the current one (`readTasksFile`). */
 function convertedToCurrent(

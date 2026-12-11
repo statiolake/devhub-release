@@ -39,7 +39,6 @@ const ITEMS = [
 	{ id: "rename", label: "Rename…" },
 	{ id: "stop", label: "Stop Agent" },
 ];
-const SIDEBAR = { x: 0, y: 28, width: 44, height: 600 };
 const window = {} as Electron.BaseWindow;
 
 beforeEach(() => {
@@ -106,8 +105,8 @@ describe("a page menu's items", () => {
 });
 
 describe("where it goes", () => {
-	it("is the page's point plus where main laid the page, in whole points", () => {
-		expect(contextMenuPoint({ x: 10.6, y: 4.2 }, SIDEBAR)).toEqual({
+	it("is the point the document asked at, which is the window's, in whole points", () => {
+		expect(contextMenuPoint({ x: 10.6, y: 32.2 })).toEqual({
 			x: 11,
 			y: 32,
 		});
@@ -116,11 +115,10 @@ describe("where it goes", () => {
 
 describe("the popup", () => {
 	it("answers with the item chosen, even when the close is said first", async () => {
-		const answer = popupContextMenu(
-			window,
-			{ items: ITEMS, at: { x: 1, y: 2 } },
-			SIDEBAR,
-		);
+		const answer = popupContextMenu(window, {
+			items: ITEMS,
+			at: { x: 1, y: 30 },
+		});
 		expect(popped).toMatchObject({ x: 1, y: 30 });
 		popped?.callback?.();
 		(built[0]?.click as () => void)();
@@ -128,11 +126,10 @@ describe("the popup", () => {
 	});
 
 	it("answers nothing when it is dismissed", async () => {
-		const answer = popupContextMenu(
-			window,
-			{ items: ITEMS, at: { x: 1, y: 2 } },
-			SIDEBAR,
-		);
+		const answer = popupContextMenu(window, {
+			items: ITEMS,
+			at: { x: 1, y: 2 },
+		});
 		popped?.callback?.();
 		await expect(answer).resolves.toBeUndefined();
 	});

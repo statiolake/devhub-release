@@ -70,6 +70,7 @@ import {
 } from "./ConversationContext";
 import { DiffView, JsonView } from "./EntryParts";
 import { ExternalLink, Markdown } from "./Markdown";
+import { urlTransform } from "./render/markdownHast";
 import { SEND_KEY, useMessageKeys, type MessageKeys } from "./messageKeys";
 import { knownToolRequest } from "./toolRequest";
 import { toolInputDiff } from "../../model/toolInputDiff";
@@ -215,7 +216,13 @@ function Subject({ request }: { readonly request: PendingRequest }) {
           <p className="conversation-request-reason">{subject.message}</p>
           {subject.url === undefined ? null : (
             <p className="conversation-request-url">
-              <ExternalLink href={subject.url}>{subject.url}</ExternalLink>
+              {/* An MCP server's address: held to the schemes an Agent's
+                  Markdown may link (`urlTransform`); any other is its text. */}
+              {urlTransform(subject.url) === "" ? (
+                subject.url
+              ) : (
+                <ExternalLink href={subject.url}>{subject.url}</ExternalLink>
+              )}
             </p>
           )}
         </>

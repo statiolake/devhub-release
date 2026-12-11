@@ -22,6 +22,7 @@
 
 import { useCallback, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useSheetHost } from "../components/shell/sheetHost";
 import { agentAtPrompt } from "../../model/domain";
 import { isImeComposing } from "../accessibility/ime";
 import { spokenFailure } from "../failure";
@@ -43,6 +44,7 @@ export function InjectionReviewSheet({
   text,
   onDismiss,
 }: InjectionReviewSheetProps) {
+  const host = useSheetHost();
   const { state, confirmInjection, cancelInjection } = usePicker();
   const [value, setValue] = useState(text);
   const [busy, setBusy] = useState(false);
@@ -62,8 +64,7 @@ export function InjectionReviewSheet({
    * Every agent there is, or nothing while this page is still being told.
    *
    * The same distinction the rename sheet draws, and for the same reason: the
-   * picker page is a page of its own, so its projection is in
-   * flight while this mounts. "I have not been told" is not "the agent is
+   * picker's projection can still be in flight while this mounts. "I have not been told" is not "the agent is
    * gone", and reading them as one thing would put a failure on screen for
    * every message DevHub ever queues.
    */
@@ -234,6 +235,6 @@ export function InjectionReviewSheet({
         </footer>
       </section>
     </div>,
-    document.body,
+    host,
   );
 }

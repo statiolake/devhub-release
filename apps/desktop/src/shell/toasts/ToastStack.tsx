@@ -12,21 +12,9 @@
  *
  * # Where it is drawn
  *
- * In a view of its own, above every workbench — which is the answer
- * `styles/toast.css` named for itself and could not have while this was part
- * of the App Shell page. A native `WebContentsView` paints over everything in
- * that document, so a toast over the workbench was a toast nobody saw. The
- * stack answered that first by taking room, below the panes, with the
- * workbench hole giving up the height — and every appearance and disappearance
- * then reflowed the window, so one host that would not answer made the whole
- * workbench shake once a second. It answered it next by floating over the
- * Sidebar's column, the one column no native view was laid over — which worked
- * until the Sidebar was collapsed to its rail or dragged under the stack's
- * readable floor, and both of those are written down in the stylesheet as
- * limits this placement would remove.
- *
- * It removes them. A notice can be drawn anywhere in the window now, because
- * the window is what it is drawn in.
+ * In the window's document, over every region and every browser's page
+ * (`--z-toast`, `tokens.css`): the window is what it is drawn in, so a notice
+ * can be anywhere in it and takes no room from anything under it.
  *
  * What is on it is main's (`main/shell/noticeBoard.ts`): a failure that
  * stands is one toast while it stands, so the stack cannot flap, and what a
@@ -190,14 +178,6 @@ export interface ToastStackProps {
   readonly onAct: (id: number, index: number) => void;
   /** Put a notice's words on the clipboard (Cmd+C on a notice). */
   readonly onCopy: (text: string) => Promise<void>;
-  /**
-   * Where the measurement is taken.
-   *
-   * The view is exactly as big as this element, so whoever measures it needs
-   * to hold it. See `stackSize.ts` for why the size is the page's to report
-   * and the placement is main's to decide.
-   */
-  readonly ref?: (element: HTMLElement | null) => void;
 }
 
 export function ToastStack({
@@ -208,16 +188,13 @@ export function ToastStack({
   onSeen,
   onAct,
   onCopy,
-  ref,
 }: ToastStackProps) {
-  // Nothing is returned when there is nothing to say, and the size that goes
-  // with that is reported by the effect rather than by an observer: an
-  // observer on an element that is no longer in the document sees nothing, and
-  // "the stack is empty" is precisely the report that must not be missed.
+  // Nothing at all when there is nothing to say: no box over the window's
+  // corner to take a click for nothing.
   if (toasts.length === 0) return null;
 
   return (
-    <div className="toast-stack" ref={ref}>
+    <div className="toast-stack">
       {toasts.map((toast) => (
         <Toast
           // The entry's id: a fact standing is one entry, its words updated

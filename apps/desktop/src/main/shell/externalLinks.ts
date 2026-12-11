@@ -10,9 +10,10 @@
  * DevHub's title, and drops a stranger's page into it — which is exactly the
  * small broken DevHub window a terminal hyperlink used to produce.
  *
- * So the rule is stated once, for every contents DevHub itself owns: a
- * navigation or a window request whose URL is not the shell's own scheme
- * goes to the one link opener (`setLinkOpener`), and no window is ever minted.
+ * So the rule is stated once, for every contents DevHub itself owns: it
+ * never navigates and no window is ever minted; a navigation or a window
+ * request whose URL is not the shell's own scheme goes to the one link
+ * opener (`setLinkOpener`).
  * It is deliberately not per-caller — a page choosing its own policy is how
  * one path ends up opening links correctly and another one silently does not.
  *
@@ -25,6 +26,7 @@
 import { isFrameOf } from "./framesProtocol.js";
 import { electron } from "../electron.js";
 import { SHELL_SCHEME } from "./shellPageProtocol.js";
+import { DIAGRAMS_PAGE } from "../../ipc/origins.js";
 
 /**
  * Whether this URL is something to hand to the browser.
@@ -62,20 +64,33 @@ function leave(url: string, from: Electron.WebContents): void {
 }
 
 function leavesTheApp(url: string): boolean {
-	return !url.startsWith(`${SHELL_SCHEME}:`) && !url.startsWith("about:");
+	// A local file is opened only from 内蔵ブラウザで開く / システムブラウザで開く,
+	// in a trusted folder (`fileInBrowser.ts`): never handed on from here.
+	return (
+		!url.startsWith(`${SHELL_SCHEME}:`) &&
+		!url.startsWith("about:") &&
+		!/^file:/iu.test(url)
+	);
 }
 
-/** Whether a frame inside a page may load this: only its own document. */
+/**
+ * Whether a frame inside a page may load this: only its own document, or
+ * the diagrams frame's page (`ipc/origins.ts`), DevHub's own. The address
+ * as given, with no query or fragment: nothing else at that origin is
+ * framed.
+ */
 export function staysInItsFrame(url: string): boolean {
-	return url === "about:srcdoc" || url === "about:blank";
+	return (
+		url === "about:srcdoc" || url === "about:blank" || url === DIAGRAMS_PAGE
+	);
 }
 
 /**
  * Make one of DevHub's own web contents send links to the browser.
  *
- * Called for the App Shell page and for the modal overlay — the two contents
- * whose documents DevHub wrote. Workbench views are VS Code's and keep VS
- * Code's own handling.
+ * Called for the window's one document (`shellWindow.ts`): it never
+ * navigates and opens no window; a link out goes to the link opener. A
+ * browser tab is a guest with rules of its own (`browser/webviews.ts`).
  */
 export function sendLinksToTheBrowser(contents: Electron.WebContents): void {
 	contents.setWindowOpenHandler(({ url }) => {
@@ -101,10 +116,11 @@ export function sendLinksToTheBrowser(contents: Electron.WebContents): void {
 		}
 	});
 	contents.on("will-navigate", (event, url) => {
-		if (!leavesTheApp(url)) return;
-		// The page replacing itself with a stranger's document would take the
-		// sidebar, the surfaces and every live attachment with it.
+		// The page replacing itself with any other document — a stranger's,
+		// a blank one, another of DevHub's own pages — would take the
+		// sidebar, the surfaces and every live attachment with it. It never
+		// navigates: a reload is not a navigation it hears.
 		event.preventDefault();
-		leave(url, contents);
+		if (leavesTheApp(url)) leave(url, contents);
 	});
 }

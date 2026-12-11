@@ -18,7 +18,6 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   ApiUsageLineWire,
-  TooltipContentWire,
   TooltipLineWire,
   UsageLimitsWire,
 } from "../../../ipc/contract";
@@ -28,6 +27,7 @@ import {
   type ApiLineFacts,
 } from "../../../main/agent/apiUsageLine";
 import { TooltipApp } from "../../tooltip/TooltipApp";
+import { resetTooltipForTests, showTooltip } from "../../tooltip/tooltipState";
 import { apiMeter, apiSupplement, apiUsedPercent } from "./apiUsage";
 import { UsageLimits } from "./UsageLimits";
 
@@ -74,7 +74,6 @@ function popupLines(api: ApiUsageLineWire | undefined): TooltipLineWire[] {
   return lines;
 }
 
-let push: ((tooltip: TooltipContentWire | undefined) => void) | undefined;
 let copied: string[] = [];
 let opened: string[] = [];
 
@@ -90,13 +89,6 @@ beforeEach(() => {
   );
   window.devhub = {
     raiseFailure: () => undefined,
-    onTheme: () => () => undefined,
-    onTooltip: (listener: (t: TooltipContentWire | undefined) => void) => {
-      push = listener;
-      return () => (push = undefined);
-    },
-    reportTooltipSize: () => undefined,
-    reportTooltipPointer: () => undefined,
     openLink: (url: string) => {
       opened.push(url);
       return Promise.resolve();
@@ -110,14 +102,19 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  resetTooltipForTests();
   vi.unstubAllGlobals();
   delete window.devhub;
 });
 
-/** Draw the popup with these lines, on the real tooltip page. */
+/** Draw the popup with these lines, in the real tooltip box. */
 function popup(lines: readonly TooltipLineWire[]) {
-  const view = render(<TooltipApp />);
-  act(() => push?.({ lines }));
+  const view = render(
+    <TooltipApp windowSize={{ width: 1440, height: 900 }} column={248} />,
+  );
+  act(() =>
+    showTooltip({ lines, anchor: { x: 8, y: 40, width: 232, height: 28 } }),
+  );
   return view;
 }
 

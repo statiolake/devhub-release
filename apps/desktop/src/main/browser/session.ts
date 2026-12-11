@@ -19,6 +19,7 @@
 import { existsSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 import { electron } from "../electron.js";
+import { refuseFiles } from "./localFiles.js";
 
 export const BROWSER_PARTITION = "persist:devhub-browser";
 
@@ -110,6 +111,8 @@ export function browserSession(hooks: BrowserSessionHooks): Electron.Session {
 	const session = electron.session.fromPartition(BROWSER_PARTITION);
 	configured = session;
 	session.setUserAgent(chromiumUserAgent(session.getUserAgent()));
+	// The signed-in profile opens no local file (`localFiles.ts`).
+	refuseFiles(session);
 	handlePermissions(
 		session,
 		(contents, permission, origin) =>

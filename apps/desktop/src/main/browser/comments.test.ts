@@ -11,6 +11,7 @@ import { makeTempDir } from "../../model/testTemp.js";
 vi.mock("../electron.js", () => ({ electron: {} }));
 
 import { BrowserComments, type CommentsPorts } from "./browserComments.js";
+import { CommentPins } from "./commentPins.js";
 import {
 	addRefusal,
 	commentsMessage,
@@ -155,13 +156,13 @@ function fakeBrowser(url: string, found: () => Located[]) {
 			listen: () => () => undefined,
 		},
 	};
+	// The real pins, over this tab on screen: what they say is what is drawn.
+	const pins = new CommentPins((said) => drawn.push(said));
+	pins.place(tab as never, true);
 	const browser = {
 		pageShown: () => tab,
 		activeTab: () => tab,
-		pins: {
-			draw: (_tab: unknown, pins: unknown) => drawn.push(pins),
-			place: () => undefined,
-		},
+		pins,
 	} as unknown as WorkspaceBrowserImpl;
 	return { browser, drawn };
 }
@@ -198,6 +199,29 @@ function host(
 }
 
 describe("the comments of a Workspace", () => {
+	it("draws the list as it is: a deleted comment's outline goes at once, the last one's too (#200)", async () => {
+		const { browser, drawn } = fakeBrowser(
+			"https://app.example.test/settings",
+			() => [
+				{ x: 5, y: 6, width: 10, height: 10 },
+				{ x: 1, y: 2, width: 3, height: 4 },
+			],
+		);
+		const { comments } = host(browser, { w1: [comment("a"), comment("b")] });
+		await comments.locate("w1", browser);
+		expect(drawn.at(-1)).toEqual([
+			{ n: 1, rect: { x: 5, y: 6, width: 10, height: 10 } },
+			{ n: 2, rect: { x: 1, y: 2, width: 3, height: 4 } },
+		]);
+		comments.remove("w1", "a");
+		// Numbered as the list now is, with no measurement in between.
+		expect(drawn.at(-1)).toEqual([
+			{ n: 1, rect: { x: 1, y: 2, width: 3, height: 4 } },
+		]);
+		comments.remove("w1", "b");
+		expect(drawn.at(-1)).toEqual([]);
+	});
+
 	it("an element the page no longer has is detached: listed, sent, said — never dropped", async () => {
 		let found: Located[] = [{ x: 5, y: 6, width: 10, height: 10 }, null];
 		const { browser, drawn } = fakeBrowser(
@@ -367,7 +391,7 @@ function pickableBrowser(options: { readonly container?: number } = {}) {
 	const browser = {
 		pageShown: () => tab,
 		activeTab: () => tab,
-		pins: { draw: () => undefined, place: () => undefined },
+		pins: new CommentPins(),
 	} as unknown as WorkspaceBrowserImpl;
 	const emit = (method: string, params: Record<string, unknown> = {}) =>
 		listener?.(method, params);
@@ -434,7 +458,7 @@ describe("picking an element for an extension (browser.pickElement)", () => {
 		const secret = pickableBrowser({ container: 2 });
 		const one = host(secret.browser, {});
 		await expect(one.comments.pickFor("w1", "Review Relay")).rejects.toThrow(
-			/secret container: nothing of it is handed to Review Relay/u,
+			/in secret container 2: nothing of it is handed to Review Relay/u,
 		);
 		expect(one.comments.isPicking("w1")).toBe(false);
 		const { browser, emit } = pickableBrowser();

@@ -68,6 +68,7 @@ export default tseslint.config(
       "test/settings/**/*.mjs",
       "test/titleBar/**/*.mjs",
       "test/shellFocus/**/*.mjs",
+      "test/latency/**/*.mjs",
     ],
     languageOptions: { globals: { ...globals.node, ...globals.browser } },
   },

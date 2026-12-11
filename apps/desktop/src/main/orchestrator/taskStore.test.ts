@@ -370,7 +370,7 @@ describe("the task store on disk", () => {
 		expect(by.get(10)).toMatchObject({
 			taskId: 1,
 			origin: "member",
-			kind: "proceed",
+			kind: "question",
 		});
 		expect(by.get(10)).not.toHaveProperty("condition");
 		expect(
@@ -540,7 +540,7 @@ describe("the task store on disk", () => {
 				title: "q",
 				markdown: "b",
 				origin: "leader",
-				kind: "proceed",
+				kind: "question",
 				recommendation: { text: "r", reversible: true },
 			},
 			2,
@@ -912,7 +912,7 @@ describe("version 6 to 7: one store of escalations (the simulated-use fixture's 
 		expect(by.get(1)).not.toHaveProperty("workflowState");
 		expect(by.get(4)).toMatchObject({
 			origin: "devhub",
-			kind: "observed",
+			kind: "question",
 			condition: {
 				subject: "task 1",
 				kind: "permission",
@@ -941,7 +941,7 @@ describe("version 6 to 7: one store of escalations (the simulated-use fixture's 
 				taskId: 2,
 				blocking: true,
 				origin: "rule",
-				condition: { subject: "task 2", kind: "start_member", marks: "none" },
+				ladder: { subject: "task 2", kind: "start_member", marks: "none" },
 			}),
 		]);
 		expect(store.standings()).toEqual([
@@ -1070,7 +1070,7 @@ describe('every escalation is on a task (docs/orchestrator.md, "Tracking tasks")
 				title: "q",
 				markdown: "b",
 				origin: "leader",
-				kind: "proceed",
+				kind: "question",
 				recommendation: { text: "r", reversible: true },
 			},
 			2,
@@ -1108,7 +1108,7 @@ describe('every escalation is on a task (docs/orchestrator.md, "Tracking tasks")
 			links: [],
 			createdAt: 0,
 			origin: "devhub",
-			kind: "observed",
+			kind: "question",
 		};
 		expect(() =>
 			TaskStore.inMemory({
@@ -1131,7 +1131,7 @@ describe('every escalation is on a task (docs/orchestrator.md, "Tracking tasks")
 				title: "q",
 				markdown: "b",
 				origin: "leader",
-				kind: "proceed",
+				kind: "question",
 				recommendation: { text: "r", reversible: true },
 			},
 			2,
@@ -1232,7 +1232,7 @@ describe('every escalation is on a task (docs/orchestrator.md, "Tracking tasks")
 				title: "q",
 				markdown: "b",
 				origin: "leader",
-				kind: "proceed",
+				kind: "question",
 				recommendation: { text: "r", reversible: true },
 			},
 			2,
@@ -1248,7 +1248,8 @@ describe('every escalation is on a task (docs/orchestrator.md, "Tracking tasks")
 		file["version"] = 8;
 		file["nextEscalation"] = 4;
 		file["escalations"] = [
-			{ ...base, draft: undefined },
+			// Stored under the kind it had then: read as what it is now.
+			{ ...base, kind: "proceed", draft: undefined },
 			{
 				...base,
 				id: 2,
@@ -1305,7 +1306,7 @@ describe('every escalation is on a task (docs/orchestrator.md, "Tracking tasks")
 				rungs: [{ to: "member", at: 3, text: "CI が落ちている" }],
 			},
 		]);
-		expect(now.escalation(1)?.kind).toBe("proceed");
+		expect(now.escalation(1)?.kind).toBe("question");
 		expect(now.escalation(2)).toBeUndefined();
 		expect(now.escalation(3)).toBeUndefined();
 		expect(now.bugReports()).toEqual([

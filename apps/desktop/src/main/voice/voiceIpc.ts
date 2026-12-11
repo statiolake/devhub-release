@@ -1,6 +1,6 @@
 /**
  * Main's half of dictation (`ipc/voice.ts`): the microphone permission and the
- * recogniser, answered to the Agents page and to no other.
+ * recogniser, answered to the window's document and to no other page.
  *
  * A dictation is a session: `begin` opens one, the page streams its audio
  * into it (`audio`, one way), main sends back what it has heard so far
@@ -104,9 +104,9 @@ export function chunkRefusal(pcm: unknown): string | undefined {
 export function registerVoiceIpc(options: {
 	readonly pageIpc: Pick<PageIpc, "handle" | "on">;
 	/**
-	 * The pages that dictate: the Conversations page (a GUI Agent's composer)
-	 * and the Agents page (the Orchestrator's). A dictation's words go back
-	 * to the page that began it.
+	 * The pages that dictate: each window's document (a GUI Agent's composer,
+	 * the Orchestrator's). A dictation's words go back to the document that
+	 * began it.
 	 */
 	readonly pages: () => readonly (WebContents | undefined)[];
 	/** The Settings window's page, when it is open: it manages voice input. */

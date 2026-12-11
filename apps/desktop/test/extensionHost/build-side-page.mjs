@@ -1,7 +1,7 @@
 /**
- * A right area's page (`side.html`), built by Vite from the app's own
- * `vite.config.ts` with only the `side` entry, into the test's own
- * directory, for `extension-host-under-electron.mjs` (an extension's
+ * A right area alone in a page (`page.html`: drawn as the window's document
+ * draws a side region), built by Vite from the app's own `vite.config.ts`
+ * with only that entry, into the test's own directory, for `extension-host-under-electron.mjs` (an extension's
  * side tab drawing a `diffView` with the Editor's Monaco).
  */
 
@@ -20,7 +20,7 @@ await build({
       // The config file's `input` names every page; this test builds one.
       config(config) {
         config.build.rollupOptions.input = {
-          side: fileURLToPath(new URL("../../side.html", import.meta.url)),
+          side: fileURLToPath(new URL("./page.html", import.meta.url)),
         };
         config.build.outDir = fileURLToPath(
           new URL("../../out/test-extension-host/side-page", import.meta.url),

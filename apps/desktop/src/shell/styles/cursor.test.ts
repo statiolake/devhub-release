@@ -166,10 +166,9 @@ describe("the pointer on the Editor page", () => {
     }
   });
 
+  /** The Editor is drawn in the window's document, which wears tokens.css. */
   it("wears tokens.css, and sets no hand or arrow of its own", () => {
-    expect(read("editor/page/main.tsx")).toContain(
-      'import "../../shell/styles/tokens.css";',
-    );
+    expect(read("shell/main.tsx")).toContain('import "./styles/tokens.css";');
     const own = rules(read(EDITOR_CSS)).filter((rule) => {
       const cursor = cursorOf(rule.body);
       return cursor === "pointer" || cursor === "default";

@@ -19,6 +19,8 @@ vi.mock("../electron.js", () => ({
 const { handleInput, isPointerInteraction, resetChordRouterForTests } =
 	await import("./keyboard.js");
 const { SHELL_ORIGIN } = await import("./shellPageProtocol.js");
+type KeySurface = import("./keySurface.js").KeySurface;
+type DocumentRegion = import("./keySurface.js").DocumentRegion;
 
 type ChordHost = Parameters<typeof handleInput>[0];
 
@@ -45,7 +47,9 @@ function input(
 }
 
 const PREFIX = input("KeyQ", "q", { meta: true });
-const WORKBENCH = "vscode-file://vscode-app/out/vs/code/x.html";
+/** A page of somebody else's: a browser tab's, whose keys are its own. */
+const PAGE: KeySurface = { url: "https://example.com/" };
+const region = (name: DocumentRegion): KeySurface => ({ region: name });
 
 const SNAPSHOT = {
 	schemaVersion: 1,
@@ -109,7 +113,7 @@ const SNAPSHOT = {
 function host(zoomActs = true) {
 	const calls: string[] = [];
 	/** Where `interacted` was said, apart from `calls`: almost every key is one. */
-	const interactions: string[] = [];
+	const interactions: KeySurface[] = [];
 	const record =
 		(name: string) =>
 		(...args: unknown[]) => {
@@ -124,9 +128,10 @@ function host(zoomActs = true) {
 		swapOrchestratorFocus: record("swapOrchestratorFocus"),
 		toggleOrchestratorTerminal: record("toggleOrchestratorTerminal"),
 		openOrchestratorRequest: record("openOrchestratorRequest"),
-		interacted: (url) => {
-			interactions.push(url);
+		interacted: (surface) => {
+			interactions.push(surface);
 		},
+		surfaceOf: () => PAGE,
 		swapSplitFocus: record("swapSplitFocus"),
 		manageWorkspace: record("manageWorkspace"),
 		manageAgent: record("manageAgent"),
@@ -191,7 +196,7 @@ function host(zoomActs = true) {
 function type(
 	chordHost: ChordHost,
 	events: readonly Electron.Input[],
-	url = WORKBENCH,
+	url: KeySurface = PAGE,
 ): readonly boolean[] {
 	const taken: boolean[] = [];
 	for (const event of events) {
@@ -264,38 +269,37 @@ describe("a chord, as Electron delivers it", () => {
 	});
 
 	/**
-	 * One queue for the application, not one per view.
+	 * One queue for the application, not one per surface.
 	 *
-	 * The window is a tree of child views, and the keyboard moving between two
-	 * of them is what using DevHub looks like. The prefix is armed over a
-	 * workbench here and completed over one of DevHub's own pages — a
-	 * different `WebContents`, which is all a focus move is to this layer —
-	 * and it is the same chord.
+	 * The keyboard moving between a browser's page (a web contents of its
+	 * own) and the window's document is what using DevHub looks like. The
+	 * prefix is armed over a page here and completed in the document — a
+	 * different surface, which is all a focus move is to this layer — and it
+	 * is the same chord.
 	 */
-	it("completes in one view what was armed in another", () => {
+	it("completes on one surface what was armed on another", () => {
 		const { calls, chordHost } = host();
-		expect(type(chordHost, [PREFIX], WORKBENCH)).toEqual([true]);
-		expect(type(chordHost, [input("KeyF", "f")], SHELL_ORIGIN)).toEqual([true]);
+		expect(type(chordHost, [PREFIX], PAGE)).toEqual([true]);
+		expect(type(chordHost, [input("KeyF", "f")], region("shell"))).toEqual([
+			true,
+		]);
 		expect(calls).toEqual(["openWorkspacePicker"]);
 	});
 
 	/**
-	 * And between DevHub's own pages, which is the move that became routine.
-	 *
-	 * Clicking a Sidebar row and then typing into an Agent used to be one
-	 * document; it is two `WebContents` now, and so is arming a chord over one
-	 * of them and finishing it over the other. Every pair is asserted rather
-	 * than one of them, because the thing being asserted is that this layer
-	 * does not know which page it is on.
+	 * And between the document's regions, which is the move that is routine:
+	 * clicking a Sidebar row and then typing into an Agent. Every pair is
+	 * asserted rather than one of them, because the thing being asserted is
+	 * that this layer does not care which region it is in.
 	 */
-	it("completes a chord across any two of DevHub's own pages", () => {
+	it("completes a chord across any two regions, or a page", () => {
 		const pages = [
-			`${SHELL_ORIGIN}/index.html`,
-			`${SHELL_ORIGIN}/sidebar.html`,
-			`${SHELL_ORIGIN}/agents.html`,
-			`${SHELL_ORIGIN}/toasts.html`,
-			`${SHELL_ORIGIN}/picker.html`,
-			WORKBENCH,
+			region("shell"),
+			region("sidebar"),
+			region("agents"),
+			region("conversations"),
+			region("modal"),
+			PAGE,
 		];
 		for (const armed of pages) {
 			for (const finished of pages) {
@@ -473,17 +477,17 @@ describe("a chord, as Electron delivers it", () => {
 		handleInput(
 			chordHost,
 			input("KeyA", "a", { meta: true }),
-			`${SHELL_ORIGIN}/settings.html`,
+			{ url: `${SHELL_ORIGIN}/settings.html` },
 			() => undefined,
 			(role) => roles.push(role),
 		);
 		expect(roles).toEqual(["selectAll"]);
-		// And not on a workbench, which answers its own.
+		// And not on a browser's page, which answers its own.
 		roles.length = 0;
 		handleInput(
 			chordHost,
 			input("KeyA", "a", { meta: true }),
-			WORKBENCH,
+			PAGE,
 			() => undefined,
 			(role) => roles.push(role),
 		);
@@ -507,7 +511,7 @@ describe("a chord, as Electron delivers it", () => {
 				input("Minus", "-", { meta: true }),
 				input("Digit0", ")", { meta: true, shift: true }),
 			],
-			`${SHELL_ORIGIN}/agents.html`,
+			region("agents"),
 		);
 		expect(taken).toEqual([true, true, true]);
 		expect(calls).toEqual([
@@ -524,7 +528,7 @@ describe("a chord, as Electron delivers it", () => {
 		const taken = type(
 			chordHost,
 			[input("Minus", "-", { meta: true })],
-			`${SHELL_ORIGIN}/agents.html`,
+			region("agents"),
 		);
 		expect(taken).toEqual([false]);
 		expect(calls).toEqual(["terminalZoom out"]);
@@ -539,18 +543,14 @@ describe("a chord, as Electron delivers it", () => {
 				input("F3", "F3"),
 				input("F3", "F3", { shift: true }),
 			],
-			`${SHELL_ORIGIN}/agents.html`,
+			region("agents"),
 		);
 		expect(taken).toEqual([false, false, false]);
 		expect(calls).toEqual([]);
 	});
 
 	it("does not zoom from any other surface", () => {
-		for (const url of [
-			`${SHELL_ORIGIN}/picker.html`,
-			`${SHELL_ORIGIN}/sidebar.html`,
-			WORKBENCH,
-		]) {
+		for (const url of [region("modal"), region("sidebar"), PAGE]) {
 			const { calls, chordHost } = host();
 			const taken = type(
 				chordHost,
@@ -563,11 +563,10 @@ describe("a chord, as Electron delivers it", () => {
 	});
 
 	/**
-	 * Back and Forward: taken on DevHub's own pages, never over an editor,
-	 * where the brackets are VS Code's Outdent and Indent and its own Back and
-	 * Forward are on keys this layer never touches.
+	 * Back and Forward: taken in the document's own regions, never over the
+	 * Editor or a browser's page, whose brackets are their own.
 	 */
-	it("walks the app's history on Cmd+[ and Cmd+] over DevHub's own pages", () => {
+	it("walks the app's history on Cmd+[ and Cmd+] in the document's regions", () => {
 		const { calls, chordHost } = host();
 		const taken = type(
 			chordHost,
@@ -575,7 +574,7 @@ describe("a chord, as Electron delivers it", () => {
 				input("BracketLeft", "[", { meta: true }),
 				input("BracketRight", "]", { meta: true }),
 			],
-			`${SHELL_ORIGIN}/sidebar.html`,
+			region("sidebar"),
 		);
 		expect(taken).toEqual([true, true]);
 		expect(calls).toEqual(["navigateHistory back", "navigateHistory forward"]);
@@ -584,7 +583,7 @@ describe("a chord, as Electron delivers it", () => {
 	it("says a key typed into a surface is somebody being there, but not a chord or a history key", () => {
 		const { chordHost, interactions } = host();
 		type(chordHost, [input("KeyF", "f")]);
-		expect(interactions).toEqual([WORKBENCH]);
+		expect(interactions).toEqual([PAGE]);
 		// A modifier alone is nobody doing anything yet.
 		type(chordHost, [input("ShiftLeft", "Shift", { shift: true })]);
 		expect(interactions).toHaveLength(1);
@@ -595,18 +594,25 @@ describe("a chord, as Electron delivers it", () => {
 		type(
 			chordHost,
 			[input("BracketLeft", "[", { meta: true })],
-			`${SHELL_ORIGIN}/agents.html`,
+			region("agents"),
 		);
 		expect(interactions).toHaveLength(1);
 	});
 
-	it("leaves Cmd+[ and Cmd+] to the editor in a workbench", () => {
+	it("leaves Cmd+[ and Cmd+] to a browser's page, and the Editor", () => {
 		const { calls, chordHost } = host();
 		const taken = type(chordHost, [
 			input("BracketLeft", "[", { meta: true }),
 			input("Minus", "-", { control: true }),
 		]);
 		expect(taken).toEqual([false, false]);
+		expect(calls).toEqual([]);
+		const editor = type(
+			chordHost,
+			[input("BracketLeft", "[", { meta: true })],
+			region("editor"),
+		);
+		expect(editor).toEqual([false]);
 		expect(calls).toEqual([]);
 	});
 });

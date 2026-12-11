@@ -3,15 +3,15 @@
  * and worlds it made itself — never Electron's (`docs/browser.md`,
  * "Worlds").
  *
- * Every tab has a preload (`pagePreload.cts`, its zoom), and Electron runs
- * it, with its own sandbox bundle, in an isolated world of the page's frame
- * ("Electron Isolated Context") where `ipcRenderer` is in scope. Measured on
- * this Electron, before this module: an Agent over the CDP endpoint saw that
+ * A tab has no preload, but Electron still runs its own sandbox bundle in
+ * an isolated world of the page's frame ("Electron Isolated Context") where
+ * `ipcRenderer` is in scope. Measured on this Electron, before this module,
+ * when every tab had a preload of DevHub's: an Agent over the CDP endpoint saw that
  * world in `Runtime.executionContextCreated`, evaluated in it by `contextId`
  * and by `uniqueContextId`, resolved a node into it (`DOM.resolveNode` with
  * `executionContextId`) and called functions there, named a binding into it
  * (`Runtime.addBinding` with `executionContextName`) — and, with a
- * breakpoint in the preload (`Debugger.setBreakpointByUrl`),
+ * breakpoint in that world's script (`Debugger.setBreakpointByUrl`),
  * `Debugger.evaluateOnCallFrame` ran `ipcRenderer.send` and
  * `ipcRenderer.invoke`, which reached handlers on DevHub's `ipcMain`.
  *

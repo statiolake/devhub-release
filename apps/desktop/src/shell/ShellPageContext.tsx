@@ -26,7 +26,7 @@ import type {
   AppLoadState,
   AppOutcome,
 } from "../ipc/appShell";
-import { devhub } from "./client";
+import { shellBridge } from "./window/bridge";
 import {
   useAppearance,
   useProjection,
@@ -67,7 +67,7 @@ export function useShellPage(): ShellPageValue {
 }
 
 export function ShellPageProvider({ children }: { children: ReactNode }) {
-  const bridge = useMemo(() => devhub(), []);
+  const bridge = useMemo(() => shellBridge(), []);
   const reportFailure = useRaiseFailure(bridge);
 
   // This page draws no modals; they stand on the `picker` view, one layer

@@ -76,6 +76,16 @@ export type WaitReason =
       readonly cli: string;
       readonly resetsAt?: number;
     }
+  /**
+   * Its member stands stopped by a failure (`LiveAgent.stop`): a sign-in
+   * refused, a failure of its provider or its CLI, or DevHub's own. The
+   * task waits, holding no slot, until its member gets going again.
+   */
+  | {
+      readonly kind: "stopped";
+      readonly cli: string;
+      readonly why: "sign_in" | "failed" | "devhub";
+    }
   | { readonly kind: "cards"; readonly cards: CardsHold }
   /**
    * Its close or drop was decided and its cleanup stopped at work left in
@@ -182,6 +192,12 @@ export function waitReasonWords(why: WaitReason): string {
       return cardsHoldWords(why.cards);
     case "cleanup":
       return `後片付け待ち: ${why.what === "完了" ? "完了した" : "外した"}が worktree に作業が残っている`;
+    case "stopped":
+      return why.why === "sign_in"
+        ? `${why.cli} のサインイン切れ`
+        : why.why === "failed"
+          ? `${why.cli} の失敗で停止`
+          : "DevHub の不具合で停止";
     case "usage":
       return why.resetsAt === undefined
         ? `${why.cli} の使用上限`

@@ -8,16 +8,18 @@
  * Workspace's (measured on this Electron: `setZoomFactor` and the
  * `zoomFactor` web preference both write that map). So DevHub never writes
  * it: the map stays at 100 % for every host, and a tab is drawn at its
- * Workspace's factor for the site by the renderer's own zoom of the
- * document (`webFrame.setZoomFactor`, a zoom of that frame alone), which
- * the tab's preload sets as each document starts (`pagePreload.cts`) and
- * when the person zooms.
+ * Workspace's factor for the site by the window's document: the CSS `zoom`
+ * of the tab's `<webview>` (`shell/side/webviewLayer.ts`), which Chromium
+ * hands the guest as its device scale, so the page is laid out and drawn at
+ * it from its first frame. It is said as the tab is made for a page, as
+ * each navigation starts, and when the person zooms (`workspaceBrowser.ts`).
+ * The renderer's own zoom (`webFrame.setZoomFactor`, from a preload) was
+ * measured to leave a new guest's first document at 100 % until something
+ * else changed its size, and it needed a preload in every page. A popup's
+ * own window has no document of DevHub's around it and is drawn at 100 %.
  *
- * Pure: the host and the preload's channel are the only users.
+ * Pure: the host is the only user.
  */
-
-/** The preload asks it (`sendSync`) and is told on it. Spelled out in `pagePreload.cts` too. */
-export const BROWSER_ZOOM_CHANNEL = "devhub:browser-page-zoom";
 
 /** Chrome's ladder: a step in or out is the next one; 1 is the site's own size. */
 export const BROWSER_ZOOM_STEPS: readonly number[] = [

@@ -160,6 +160,7 @@ const ORIGIN_NOTES: Readonly<Record<SentOrigin, string | undefined>> = {
   "fork-summary": "DevHub から送信: 配信リーダーの要約",
   "browser-comments": "ブラウザから送信: ページへのコメント",
   "after-limit": "上限のリセット後に自動送信",
+  "after-stop": "停止から再開したときに自動送信",
   "auto-compact": "Prompt cache が切れる前に Compact のため自動送信",
   group: "グループから送信",
   "person-words": "DevHub から送信: マスターの言葉",

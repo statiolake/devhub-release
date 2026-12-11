@@ -1,54 +1,646 @@
 /**
- * The window's own page's bridge — `index.html`.
+ * The window's one bridge — `index.html`, the window's one document
+ * (`docs/window-and-pages.md`). See `ShellBridge`.
  *
- * What is left of the window when the Sidebar, the Agents, the notices and the
- * questions are views of their own: the title bar, the states in which there
- * is no child view to show, and the seam of a split. See `ShellPageBridge`.
+ * Every region of the window is drawn in one document, so this is the one
+ * preload a DevHub window has: the members every region shares, flat, and
+ * the right areas' and the Editors' reached through their instance
+ * (`RegionInstanceWire`). A request of theirs carries the instance; a push
+ * main makes to one of them carries it first, and is handed only to the
+ * listeners of that instance.
  */
 
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 import {
 	CHANNELS,
-	type PopoverAnchorWire,
-	type ShellPageBridge,
-	type WorkbenchAreaWire,
+	type AgentsBridge,
+	type ContentFocusWire,
+	type EditorBridge,
+	type EditorDirectoryChangeWire,
+	type EditorFileChangeWire,
+	type EditorListingWire,
+	type EditorNoticeActionWire,
+	type EditorFileReadWire,
+	type EditorFileWrittenWire,
+	type EditorOpenWire,
+	type EditorOpensWire,
+	type EditorPathDoneWire,
+	type EditorSearchEventWire,
+	type EditorShowExtensionWire,
+	type EditorShowPageWire,
+	type EditorStartWire,
+	type EditorThemeWire,
+	type GroupAction,
+	type GroupWire,
+	type KeyboardPlacementWire,
+	type BrowserGuestsWire,
+	type BrowserOverlayWire,
+	type MenuCommand,
+	type NoticeSettingsWire,
+	type OpenModal,
+	type OpenTerminalOutcomeWire,
+	type PastSessionWire,
+	type PictureUpload,
+	type SessionPreviewLineWire,
+	type ShellBridge,
+	type ShellOutcomeWire,
+	type SideAction,
+	type SideBridge,
+	type SideWire,
+	type ToastWire,
+	type WindowArrangementWire,
 } from "../ipc/contract.js";
+import type { AppOutcome } from "../ipc/appShell.js";
+import type { EmbedFileWire } from "../ipc/conversation.js";
+import type { TrustAnswerWire } from "../ipc/trust.js";
+import type { BrowserOpener } from "../model/fileOpeners.js";
 import {
+	EXTENSION_HOST_PORT_MESSAGE,
+	type ExtensionHostEndWire,
+	type ExtensionHostStateWire,
+} from "../ipc/extensionHost.js";
+import {
+	agentActionsBridge,
+	agentProfilesBridge,
 	appearanceBridge,
+	attachContainer,
 	closeWorkspace,
+	continueAgent,
+	focusSurface,
 	on,
 	onCurrent,
+	openLink,
 	openModal,
+	orchestratorBoardBridge,
 	pageBridge,
-	previewLayout,
 	projectionBridge,
+	repositoryStatusBridge,
+	usageLimitsBridge,
+	webFramesBridge,
+	workspaceOpeningBridge,
+	writeClipboard,
+	writeClipboardImage,
 } from "./bridge.js";
+import { conversationApi } from "./conversation.js";
+import { terminalApi } from "./terminal.js";
+import { voiceApi } from "./voice.js";
 
-const api: ShellPageBridge = {
+/** A push main makes to one instance: its instance first, then the payload. */
+function onFor<T>(
+	instance: number,
+	channel: string,
+	listener: (payload: T) => void,
+): () => void {
+	const handler = (
+		_event: Electron.IpcRendererEvent,
+		to: number,
+		payload: T,
+	) => {
+		if (to === instance) listener(payload);
+	};
+	ipcRenderer.on(channel, handler);
+	return () => {
+		ipcRenderer.removeListener(channel, handler);
+	};
+}
+
+/** A request of one instance's: its instance first, then the arguments. */
+function invokeFor<T>(
+	instance: number,
+	channel: string,
+	...args: unknown[]
+): Promise<T> {
+	return ipcRenderer.invoke(channel, instance, ...args) as Promise<T>;
+}
+
+function sendFor(instance: number, channel: string, ...args: unknown[]): void {
+	ipcRenderer.send(channel, instance, ...args);
+}
+
+/** The Editor's theme: none before main's first publication. */
+function onEditorTheme(listener: (theme: EditorThemeWire) => void) {
+	return onCurrent<EditorThemeWire | null>(
+		CHANNELS.getEditorTheme,
+		CHANNELS.editorThemeChanged,
+		(theme) => {
+			if (theme !== null) listener(theme);
+		},
+	);
+}
+
+const showContextMenu: ShellBridge["showContextMenu"] = (request) =>
+	ipcRenderer.invoke(CHANNELS.showContextMenu, request) as Promise<
+		string | undefined
+	>;
+
+const frames = webFramesBridge();
+
+function sideBridge(instance: number): SideBridge {
+	return {
+		getSide: () => invokeFor<SideWire>(instance, CHANNELS.getSide),
+		onSide: (listener) =>
+			onFor<SideWire>(instance, CHANNELS.sideChanged, listener),
+		getGroup: () => invokeFor<GroupWire>(instance, CHANNELS.getGroup),
+		onGroup: (listener) =>
+			onFor<GroupWire>(instance, CHANNELS.groupChanged, listener),
+		groupAct: (action: GroupAction) =>
+			invokeFor<void>(instance, CHANNELS.groupAct, action),
+		act: (action: SideAction) =>
+			invokeFor<void>(instance, CHANNELS.sideAct, action),
+		onFocusAddress: (listener) =>
+			onFor<undefined>(instance, CHANNELS.sideFocusAddress, () => listener()),
+		askPage: (request) =>
+			invokeFor<number | string>(instance, CHANNELS.askSidePage, request),
+		startSidePages: () => {
+			sendFor(instance, CHANNELS.startSidePages);
+		},
+		onEditorTheme,
+		writeClipboard,
+		frames,
+	};
+}
+
+function editorBridge(instance: number): EditorBridge {
+	return {
+		frames,
+		getEditorStart: () =>
+			invokeFor<EditorStartWire>(instance, CHANNELS.getEditorStart),
+		saveEditorSession: (session) => {
+			sendFor(instance, CHANNELS.saveEditorSession, session);
+		},
+		onEditorTheme,
+		readClipboard: () =>
+			ipcRenderer.invoke(CHANNELS.readClipboard) as Promise<string>,
+		writeClipboard,
+		showContextMenu,
+		pathForFile: (file) => webUtils.getPathForFile(file),
+		runShell: (id, requests) =>
+			invokeFor<ShellOutcomeWire>(instance, CHANNELS.runShell, id, requests),
+		cancelShell: (id) => {
+			sendFor(instance, CHANNELS.cancelShell, id);
+		},
+		openEditorLink: (url) =>
+			invokeFor<void>(instance, CHANNELS.openEditorLink, url),
+		openContainerTerminal: () =>
+			invokeFor<OpenTerminalOutcomeWire>(
+				instance,
+				CHANNELS.openContainerTerminal,
+			),
+		readEditorFile: (file, large, atMost) =>
+			invokeFor<EditorFileReadWire>(
+				instance,
+				CHANNELS.readEditorFile,
+				file,
+				large === true,
+				atMost,
+			),
+		getEditorContainer: () =>
+			invokeFor<string | null>(instance, CHANNELS.getEditorContainer),
+		writeEditorFile: (request) =>
+			invokeFor<EditorFileWrittenWire>(
+				instance,
+				CHANNELS.writeEditorFile,
+				request,
+			),
+		watchEditorFiles: (files) => {
+			sendFor(instance, CHANNELS.watchEditorFiles, files);
+		},
+		onEditorFileChanged: (listener) =>
+			onFor<EditorFileChangeWire>(
+				instance,
+				CHANNELS.editorFileChanged,
+				listener,
+			),
+		searchEditorFiles: (request) => {
+			sendFor(instance, CHANNELS.searchEditorFiles, request);
+		},
+		cancelEditorSearch: (id) => {
+			sendFor(instance, CHANNELS.cancelEditorSearch, id);
+		},
+		onEditorSearch: (listener) =>
+			onFor<EditorSearchEventWire>(
+				instance,
+				CHANNELS.editorSearchEvent,
+				listener,
+			),
+		reportEditorNotice: (notice) => {
+			sendFor(instance, CHANNELS.editorNotice, notice);
+		},
+		resolveEditorNotice: (key) => {
+			sendFor(instance, CHANNELS.resolveEditorNotice, key);
+		},
+		onEditorNoticeAction: (listener) =>
+			onFor<EditorNoticeActionWire>(
+				instance,
+				CHANNELS.editorNoticeAction,
+				listener,
+			),
+		tellEditorModified: (names) => {
+			sendFor(instance, CHANNELS.editorModified, names);
+		},
+		// Heard before the held opens are taken: main sends to an instance
+		// only once it has taken them, so none falls between.
+		onEditorOpen: async (listener) => {
+			onFor<EditorOpenWire>(instance, CHANNELS.editorOpen, listener);
+			const taken = await invokeFor<EditorOpensWire>(
+				instance,
+				CHANNELS.takeEditorOpens,
+			);
+			for (const open of taken.opens) listener(open);
+			return taken.waited;
+		},
+		tellEditorClosed: (path) => {
+			sendFor(instance, CHANNELS.editorClosed, path);
+		},
+		backupEditorBuffer: (backup) => {
+			sendFor(instance, CHANNELS.backupEditorBuffer, backup);
+		},
+		discardEditorBackup: (number) => {
+			sendFor(instance, CHANNELS.discardEditorBackup, number);
+		},
+		onEditorFlush: (listener) =>
+			onFor<undefined>(instance, CHANNELS.flushEditor, () => listener()),
+		onEditorShowPage: (listener) => {
+			onFor<EditorShowPageWire>(instance, CHANNELS.editorShowPage, listener);
+		},
+		onEditorShowExtension: (listener) => {
+			onFor<EditorShowExtensionWire>(
+				instance,
+				CHANNELS.editorShowExtension,
+				listener,
+			);
+		},
+		onEditorToggleMarkdownPreview: (listener) => {
+			onFor<undefined>(instance, CHANNELS.editorToggleMarkdownPreview, () =>
+				listener(),
+			);
+		},
+		onEditorOpenInBrowser: (listener) => {
+			onFor<BrowserOpener>(instance, CHANNELS.editorOpenInBrowser, listener);
+		},
+		openEditorFileInBrowser: (path, where) =>
+			invokeFor<void>(instance, CHANNELS.openEditorFileInBrowser, path, where),
+		resolveEditorPaths: (cwd, paths) =>
+			invokeFor<readonly (string | null)[]>(
+				instance,
+				CHANNELS.resolveEditorPaths,
+				cwd,
+				paths,
+			),
+		readEditorEmbed: (path) =>
+			invokeFor<EmbedFileWire | null>(instance, CHANNELS.readEditorEmbed, path),
+		editorEmbedSignature: (path) =>
+			invokeFor<string | null>(instance, CHANNELS.editorEmbedSignature, path),
+		editorFlushed: (views) => {
+			sendFor(instance, CHANNELS.editorFlushed, views);
+		},
+		listEditorDirectory: (path) =>
+			invokeFor<EditorListingWire>(
+				instance,
+				CHANNELS.listEditorDirectory,
+				path,
+			),
+		createEditorPath: (path, directory) =>
+			invokeFor<EditorPathDoneWire>(
+				instance,
+				CHANNELS.createEditorPath,
+				path,
+				directory,
+			),
+		renameEditorPath: (from, to) =>
+			invokeFor<EditorPathDoneWire>(
+				instance,
+				CHANNELS.renameEditorPath,
+				from,
+				to,
+			),
+		deleteEditorPath: (path) =>
+			invokeFor<EditorPathDoneWire>(instance, CHANNELS.deleteEditorPath, path),
+		watchEditorDirectories: (paths) => {
+			sendFor(instance, CHANNELS.watchEditorDirectories, paths);
+		},
+		onEditorDirectoryChanged: (listener) =>
+			onFor<EditorDirectoryChangeWire>(
+				instance,
+				CHANNELS.editorDirectoryChanged,
+				listener,
+			),
+		askEditor: (request) =>
+			invokeFor<number | string>(instance, CHANNELS.askEditor, request),
+		saveEditorTree: (tree) => {
+			sendFor(instance, CHANNELS.saveEditorTree, tree);
+		},
+		startExtensionHosts: () => {
+			sendFor(instance, CHANNELS.startExtensionHosts);
+		},
+		reconnectExtensionHosts: () => {
+			sendFor(instance, CHANNELS.reconnectExtensionHosts);
+		},
+		onExtensionHostState: (listener) =>
+			onFor<ExtensionHostStateWire>(
+				instance,
+				CHANNELS.extensionHostState,
+				listener,
+			),
+	};
+}
+
+const api: ShellBridge = {
 	...pageBridge(),
 	...projectionBridge(),
 	...appearanceBridge(),
+	...repositoryStatusBridge(),
+	...orchestratorBoardBridge(),
+	...usageLimitsBridge(),
+	...agentProfilesBridge(),
+	...agentActionsBridge(),
+	...workspaceOpeningBridge(),
 
+	// The window.
 	getWindowTitle: () =>
 		ipcRenderer.invoke(CHANNELS.getWindowTitle) as Promise<string>,
 	onWindowTitle: (listener) =>
 		on<string>(CHANNELS.windowTitleChanged, listener),
-	onWorkbenchArea: (listener) =>
-		onCurrent<WorkbenchAreaWire>(
-			CHANNELS.getWorkbenchArea,
-			CHANNELS.workbenchAreaChanged,
+	onWindowArrangement: (listener) =>
+		onCurrent<WindowArrangementWire>(
+			CHANNELS.getWindowArrangement,
+			CHANNELS.windowArrangementChanged,
 			listener,
 		),
+	onPlaceKeyboard: (listener) =>
+		onCurrent<KeyboardPlacementWire>(
+			CHANNELS.getKeyboardPlacement,
+			CHANNELS.placeKeyboard,
+			listener,
+		),
+	contentFocused: (focus: ContentFocusWire) => {
+		ipcRenderer.send(CHANNELS.contentFocused, focus);
+	},
+	onMenuCommand: (listener) => on<MenuCommand>(CHANNELS.menuCommand, listener),
+	onChordArmed: (listener) => on<boolean>(CHANNELS.chordArmedChanged, listener),
+	focusSurface,
 
+	// The shared requests.
 	openModal,
 	closeWorkspace,
-	chooseWorkspaceFolder: () =>
-		ipcRenderer.invoke(CHANNELS.chooseWorkspaceFolder) as Promise<
+	continueAgent,
+	attachContainer,
+	openLink,
+	writeClipboard,
+	writeClipboardImage,
+	showContextMenu,
+	writeClipboardRich: (content) =>
+		ipcRenderer.invoke(CHANNELS.writeClipboardRich, content) as Promise<void>,
+	copyDevhubLink: (link, markdown) =>
+		ipcRenderer.invoke(
+			CHANNELS.copyDevhubLink,
+			link,
+			markdown,
+		) as Promise<void>,
+	copyText: (text) =>
+		ipcRenderer.invoke(CHANNELS.copyText, text) as Promise<void>,
+	restartOrchestrator: (clean: boolean) =>
+		ipcRenderer.invoke(CHANNELS.restartOrchestrator, clean) as Promise<void>,
+
+	// The Agents and the conversations.
+	lightboxOpen: (open: boolean) =>
+		ipcRenderer.invoke(CHANNELS.lightboxOpen, open) as Promise<void>,
+	onCloseLightbox: (listener) =>
+		on<void>(CHANNELS.closeLightbox, () => {
+			listener();
+		}),
+	answerEscalation: (
+		id: number,
+		markdown: string,
+		choice?: string,
+		pictures?: readonly PictureUpload[],
+	) =>
+		ipcRenderer.invoke(
+			CHANNELS.answerEscalation,
+			id,
+			markdown,
+			choice,
+			pictures,
+		) as Promise<void>,
+	handleBugReport: (id, how) =>
+		ipcRenderer.invoke(CHANNELS.handleBugReport, id, how) as Promise<void>,
+	setEscalationDrafts: (ids) =>
+		ipcRenderer.invoke(CHANNELS.setEscalationDrafts, ids) as Promise<void>,
+	setAgentDirect: (agentId, direct) =>
+		ipcRenderer.invoke(
+			CHANNELS.setAgentDirect,
+			agentId,
+			direct,
+		) as Promise<void>,
+	resumeAgent: (agentId) =>
+		ipcRenderer.invoke(CHANNELS.resumeAgent, agentId) as Promise<string>,
+	startOrchestrator: () =>
+		ipcRenderer.invoke(CHANNELS.startOrchestrator) as Promise<void>,
+	setOrchestratorMode: (mode) =>
+		ipcRenderer.invoke(CHANNELS.setOrchestratorMode, mode) as Promise<void>,
+	routeOrchestratorFork: (key) =>
+		ipcRenderer.invoke(CHANNELS.routeOrchestratorFork, key) as Promise<void>,
+	dropOrchestratorFork: (key) =>
+		ipcRenderer.invoke(CHANNELS.dropOrchestratorFork, key) as Promise<void>,
+	moveOrchestratorTask: (task, anchor, before) =>
+		ipcRenderer.invoke(
+			CHANNELS.moveOrchestratorTask,
+			task,
+			anchor,
+			before,
+		) as Promise<void>,
+	setOrchestratorTaskPinned: (task, pinned) =>
+		ipcRenderer.invoke(
+			CHANNELS.setOrchestratorTaskPinned,
+			task,
+			pinned,
+		) as Promise<void>,
+	runTaskCommand: (task, repository, id) =>
+		ipcRenderer.invoke(
+			CHANNELS.runTaskCommand,
+			task,
+			repository,
+			id,
+		) as Promise<void>,
+	sendOrchestratorRequest: (text) =>
+		ipcRenderer.invoke(CHANNELS.sendOrchestratorRequest, text) as Promise<void>,
+	sendOrchestratorInstruction: (task, text, pictures) =>
+		ipcRenderer.invoke(
+			CHANNELS.sendOrchestratorInstruction,
+			task,
+			text,
+			pictures,
+		) as Promise<void>,
+	onOpenOrchestratorRequest: (listener) =>
+		on<void>(CHANNELS.openOrchestratorRequest, () => {
+			listener();
+		}),
+	onFocusOrchestratorHalf: (listener) =>
+		on(CHANNELS.focusOrchestratorHalf, listener),
+	openOrchestratorFile: (path, range) =>
+		ipcRenderer.invoke(
+			CHANNELS.openOrchestratorFile,
+			path,
+			range,
+		) as Promise<void>,
+	openLinkedFile: (workspaceId, path, range) =>
+		ipcRenderer.invoke(
+			CHANNELS.openLinkedFile,
+			workspaceId,
+			path,
+			range,
+		) as Promise<void>,
+	devhubSessionAgent: (session) =>
+		ipcRenderer.invoke(CHANNELS.devhubSessionAgent, session) as Promise<
+			string | null
+		>,
+	openFileInBrowser: (path, where, target) =>
+		ipcRenderer.invoke(
+			CHANNELS.openFileInBrowser,
+			path,
+			where,
+			target,
+		) as Promise<void>,
+	resolveEscalationPaths: (cwd, paths) =>
+		ipcRenderer.invoke(CHANNELS.resolveEscalationPaths, cwd, paths) as Promise<
+			readonly (string | null)[]
+		>,
+	readEscalationEmbed: (path) =>
+		ipcRenderer.invoke(CHANNELS.readEscalationEmbed, path) as ReturnType<
+			AgentsBridge["readEscalationEmbed"]
+		>,
+	escalationEmbedSignature: (path) =>
+		ipcRenderer.invoke(CHANNELS.escalationEmbedSignature, path) as Promise<
+			string | null
+		>,
+	saveSlidesPdf: (request) =>
+		ipcRenderer.invoke(CHANNELS.saveSlidesPdf, request) as Promise<
 			string | undefined
 		>,
-	previewLayout,
-	reportBellArea: (area: PopoverAnchorWire | null) =>
-		ipcRenderer.invoke(CHANNELS.reportBellArea, area) as Promise<void>,
+	saveSlideImages: (request) =>
+		ipcRenderer.invoke(CHANNELS.saveSlideImages, request) as Promise<
+			readonly string[]
+		>,
+	terminal: terminalApi,
+	conversation: conversationApi,
+	voice: voiceApi,
+
+	// The questions.
+	onModals: (listener) =>
+		onCurrent<readonly OpenModal[]>(
+			CHANNELS.getModals,
+			CHANNELS.modalsChanged,
+			listener,
+		),
+	closeModal: (id: string, response?: number | string) =>
+		ipcRenderer.invoke(CHANNELS.closeModal, id, response) as Promise<void>,
+	confirmInjection: (agentId: string, injectionId: string, text: string) =>
+		ipcRenderer.invoke(
+			CHANNELS.confirmInjection,
+			agentId,
+			injectionId,
+			text,
+		) as Promise<AppOutcome>,
+	cancelInjection: (agentId: string, injectionId: string) =>
+		ipcRenderer.invoke(
+			CHANNELS.cancelInjection,
+			agentId,
+			injectionId,
+		) as Promise<AppOutcome>,
+	answerWorktreeClose: (workspaceId: string, answer: "close" | "delete") =>
+		ipcRenderer.invoke(
+			CHANNELS.answerWorktreeClose,
+			workspaceId,
+			answer,
+		) as Promise<AppOutcome>,
+	answerTrust: (batchId: string, checked: readonly TrustAnswerWire[]) =>
+		ipcRenderer.invoke(CHANNELS.answerTrust, batchId, checked) as Promise<void>,
+	cancelPickerLookup: () =>
+		ipcRenderer.invoke(CHANNELS.cancelPickerLookup) as Promise<void>,
+	previewColorTheme: (name: string) =>
+		ipcRenderer.invoke(CHANNELS.previewColorTheme, name) as Promise<void>,
+	listAgentSessions: (place, profileId) =>
+		ipcRenderer.invoke(CHANNELS.listAgentSessions, place, profileId) as Promise<
+			readonly PastSessionWire[]
+		>,
+	previewAgentSession: (place, profileId, session, cwd) =>
+		ipcRenderer.invoke(
+			CHANNELS.previewAgentSession,
+			place,
+			profileId,
+			session,
+			cwd,
+		) as Promise<readonly SessionPreviewLineWire[]>,
+	resumeSessionElsewhere: (request) =>
+		ipcRenderer.invoke(
+			CHANNELS.resumeSessionElsewhere,
+			request,
+		) as Promise<AppOutcome>,
+
+	// The notices.
+	notices: {
+		onNotices: (listener) =>
+			on<readonly ToastWire[]>(CHANNELS.notices, listener),
+		onNoticeSettings: (listener) =>
+			on<NoticeSettingsWire>(CHANNELS.noticeSettings, listener),
+		act: (id, index) => {
+			ipcRenderer.send(CHANNELS.noticeAct, id, index);
+		},
+		hide: (id, reason) => {
+			ipcRenderer.send(CHANNELS.noticeHide, id, reason);
+		},
+		seen: (id) => {
+			ipcRenderer.send(CHANNELS.noticeSeen, id);
+		},
+		reportListening: () => {
+			ipcRenderer.send(CHANNELS.noticesListening);
+		},
+	},
+
+	// The browsers.
+	browserGuestAttached: (guest) =>
+		ipcRenderer.invoke(CHANNELS.browserGuestAttached, guest) as Promise<void>,
+	browserPageClosed: (page) =>
+		ipcRenderer.invoke(CHANNELS.browserPageClosed, page) as Promise<void>,
+	onBrowserOverlay: (listener) =>
+		on<BrowserOverlayWire>(CHANNELS.browserOverlay, listener),
+	onBrowserGuests: (listener) => {
+		// Every browser's webviews as they are now, then each as it changes.
+		let listening = true;
+		const stop = on<BrowserGuestsWire>(CHANNELS.browserGuestsChanged, listener);
+		void (
+			ipcRenderer.invoke(CHANNELS.getBrowserGuests) as Promise<
+				BrowserGuestsWire[]
+			>
+		).then((all) => {
+			if (listening) for (const one of all) listener(one);
+		});
+		return () => {
+			listening = false;
+			stop();
+		};
+	},
+
+	// The regions main keeps state for, by instance.
+	side: sideBridge,
+	editor: editorBridge,
 };
+
+// A port cannot cross the context bridge: an instance's end of the
+// extension hosts' mesh (an Editor's, a right area's) is posted into the
+// document's own world as it comes, with its instance. Main posts the two as
+// one message (`RegionInstance.postPort`): a posted message is one value.
+ipcRenderer.on(
+	CHANNELS.extensionHostPort,
+	(event, [instance, end]: readonly [number, ExtensionHostEndWire]) => {
+		const port = event.ports[0];
+		if (port === undefined) return;
+		window.postMessage(
+			{ type: EXTENSION_HOST_PORT_MESSAGE, instance, end },
+			"*",
+			[port],
+		);
+	},
+);
 
 contextBridge.exposeInMainWorld("devhub", api);

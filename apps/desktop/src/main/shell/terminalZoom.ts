@@ -47,19 +47,22 @@
  */
 
 import type { KeyStroke } from "./chords.js";
-import { SHELL_ORIGIN } from "./shellPageProtocol.js";
+import {
+	regionOf,
+	type DocumentRegion,
+	type KeySurface,
+} from "./keySurface.js";
 import type { TerminalZoomDirection } from "../../model/terminalZoom.js";
 
 /**
- * The pages these keys mean anything on: the Agents, the GUI Agents'
- * conversations, and every terminal pane (`pane.html#<id>`) — the pages whose
- * text is drawn at the one terminal size the zoom moves (a conversation's is
- * that size, scaled).
+ * The regions these keys mean anything on: the Agents, the GUI Agents'
+ * conversations, and every terminal — the regions whose text is drawn at the
+ * one terminal size the zoom moves (a conversation's is that size, scaled).
  */
-const TERMINAL_PAGES = [
-	`${SHELL_ORIGIN}/agents.html`,
-	`${SHELL_ORIGIN}/conversations.html`,
-	`${SHELL_ORIGIN}/pane.html`,
+const TERMINAL_REGIONS: readonly DocumentRegion[] = [
+	"agents",
+	"conversations",
+	"terminal",
 ];
 
 /**
@@ -71,10 +74,11 @@ const TERMINAL_PAGES = [
  * the terminal rather than be swallowed on the way.
  */
 export function terminalZoomFor(
-	surfaceUrl: string,
+	surface: KeySurface,
 	stroke: KeyStroke,
 ): TerminalZoomDirection | undefined {
-	if (!TERMINAL_PAGES.some((page) => surfaceUrl.startsWith(page))) {
+	const region = regionOf(surface);
+	if (region === undefined || !TERMINAL_REGIONS.includes(region)) {
 		return undefined;
 	}
 	if (!stroke.command || stroke.option || stroke.control) return undefined;

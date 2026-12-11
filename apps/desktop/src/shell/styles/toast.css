@@ -7,37 +7,22 @@
  * the 13/11 pair the rows use — because a notice is part of the workbench and
  * not a visitor to it.
  *
- * # Where it is, and why there is nothing here that says so
+ * # Where it is
  *
- * There used to be a paragraph here weighing two bad placements against each
- * other. A notice in the flow took room, so every arrival and departure
- * reflowed the workbench and the window shook once a second while a host was
- * unreachable. A notice floating over the Sidebar's column did not — the
- * Sidebar was the one column no native view was laid over — but it overhung
- * the Surface whenever the Sidebar was collapsed to its rail or dragged under
- * the stack's readable floor, and the workbench then painted over the part
- * that overhung. This file already named the only placement with neither
- * limit: the overlay `WebContentsView` the modals use.
- *
- * That is where the stack is. It is a page in a view of its own, above every
- * workbench, so there is nothing left for this sheet to negotiate: no anchor,
- * no floor, no column to stay inside. The stack is simply laid out at the
- * origin of its own page, and where that page goes in the window is decided in
- * `main/shell/toastsView.ts`, which is the only place that can see the window.
- *
- * It is out of the flow and sized by its content on purpose, and the reason is
- * the measurement rather than the layout: main sizes this view to what the
- * page reports, so a stack measured *inside* the rectangle it caused would be
- * a function of its own last answer. Out of the flow with `max-content`, it is
- * a function of the notices.
+ * Over every region of the window's document and every page's webview
+ * (`--z-toast`, over a sheet so a notice is never missed), at the window's
+ * trailing bottom corner: fixed to the window, so a notice arriving or
+ * leaving moves nothing else, and sized by what it says (`max-content` with
+ * a readable maximum), never by a column it would have to stay inside.
  *
  * See `toasts/ToastStack.tsx`.
  */
 
 .toast-stack {
-  position: absolute;
-  top: 0;
-  left: 0;
+  position: fixed;
+  z-index: var(--z-toast);
+  right: 12px;
+  bottom: 12px;
   display: flex;
   width: max-content;
   /* A notice narrower than its sentence is not a notice; one wider than a
@@ -50,7 +35,7 @@
 /* One notice. */
 /* A notice arrives as everything that arrives does (docs/motion.md): in its
    final place, rising the shared distance and fading in — transform and
-   opacity only, so the view main sized for it is not moved by it. Under
+   opacity only, so nothing laid out around it moves. Under
    Reduce Motion the distance is nothing and it only fades. */
 @keyframes toast-in {
   from {

@@ -12,7 +12,6 @@ import type {
   OrchestratorModeWire,
 } from "../../ipc/contract";
 import { clockTime, useHoverCard } from "./OrchestratorGitHub";
-import { PopupOpen } from "../popups";
 import { usageWindowWords } from "../components/sidebar/usageRow";
 
 /** The three modes, in the control's order, with what each one does. */
@@ -165,7 +164,6 @@ export function ModeControl({
           role="dialog"
           aria-label="Orchestrator のモード"
         >
-          <PopupOpen />
           {auto === undefined ? null : (
             <div className="orchestrator-github-line">{auto}</div>
           )}

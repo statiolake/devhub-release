@@ -1,9 +1,10 @@
 /**
- * Main's half of the Editor page (`editor.html#<workspace id>`,
- * `docs/editor.md` "The page"): where it starts (the Workspace's folder and
- * its kept session, `session.ts`), its theme (`model/themes/monacoTheme.ts`,
- * told again on every change), and the system clipboard. Each request is
- * answered for the page that asks, by its Workspace.
+ * Main's half of an Editor (`docs/editor.md` "The page"), one region of the
+ * window's document per Workspace, each an instance (`regionInstances.ts`):
+ * where it starts (the Workspace's folder and its kept session,
+ * `session.ts`), its theme (`model/themes/monacoTheme.ts`, told again on
+ * every change), and the system clipboard. Each request names its Editor and
+ * is answered for it, by its Workspace.
  *
  * Its files (`files.ts`): read, written and followed on the Workspace's
  * `Runtime`, one `EditorFiles` per page, closed with it; and its container
@@ -66,6 +67,7 @@ import {
 } from "../agent/conversation/embedFiles.js";
 import { isQuitting } from "../shell/lifecycle.js";
 import type { Notice } from "../shell/noticeBoard.js";
+import type { RegionInstance } from "../shell/regionInstances.js";
 
 export interface EditorWorkspace {
 	readonly root: string;
@@ -92,12 +94,15 @@ export interface EditorHostPorts {
 	 * there.
 	 */
 	toolchain(workspaceId: string): Promise<ToolchainRuntime> | undefined;
-	/** Which Workspace's Editor page this is, if it is one. */
-	editorOf(contents: Electron.WebContents): string | undefined;
-	/** Every Editor page there is, to tell the theme. */
-	editorPages(): readonly Electron.WebContents[];
-	/** Every right area's page (`side.html`): their extension pages' views wear the Editor's theme. */
-	sidePages(): readonly Electron.WebContents[];
+	/** The Editor a request named (`regionInstances.ts`); an ended one is refused. */
+	instance(id: unknown): EditorPage;
+	/** Every Editor there is in the window. */
+	editorPages(): readonly EditorPage[];
+	/**
+	 * Tell the window's document the Editor's theme: every Editor, and every
+	 * right area (an extension page's views wear the Editor's).
+	 */
+	publishTheme(wire: EditorThemeWire): void;
 	theme(): PublishedTheme | undefined;
 	/** DevHub's monospace font (`[appearance] terminal_font_*`). */
 	font(): { readonly family: string; readonly size: number };
@@ -121,11 +126,7 @@ export interface EditorHostPorts {
 	 * A web page a server asked the Editor of `workspaceId` to show: the one
 	 * link opener's (`AppController.openLink`), as a link clicked there.
 	 */
-	openLink(
-		url: string,
-		workspaceId: string,
-		sender: Electron.WebContents,
-	): Promise<void>;
+	openLink(url: string, workspaceId: string): Promise<void>;
 	/**
 	 * The Editor's HTML file `path` in `workspaceId`'s built-in browser or
 	 * the system browser (`AppController.openFileInBrowser`), refused for a
@@ -155,16 +156,27 @@ export function themeOfPublished(published: PublishedTheme): Theme {
 	};
 }
 
+/** One Editor in the window (`RegionInstance`), as this host keeps it. */
+export type EditorPage = Pick<
+	RegionInstance,
+	"id" | "workspaceId" | "send" | "isDestroyed" | "once"
+>;
+
+/** A request of one Editor's: the Editor that asked. */
+interface EditorRequest {
+	readonly sender: EditorPage;
+}
+
 export class EditorHost {
 	private readonly sessions: EditorSessions;
 	private readonly shells = new ShellJobs();
 	private readonly watched = new Set<number>();
 	/**
-	 * Each Editor page's files, by its web contents' id: the machine's, and
+	 * Each Editor's files, by its instance: the machine's, and
 	 * its container files, read through the toolchain.
 	 */
 	private readonly files = new Map<number, PageFiles>();
-	/** Each Editor page's search (`search.ts`), by its web contents' id. */
+	/** Each Editor's search (`search.ts`), by its instance. */
 	private readonly searches = new Map<number, EditorSearch>();
 	/** Each Workspace's modified buffers, as its page last told them. */
 	private readonly modified = new Map<string, readonly string[]>();
@@ -177,13 +189,13 @@ export class EditorHost {
 	private readonly hotExit: EditorHotExit;
 	/** Each Workspace's session key, as its page started: a closed Workspace is no longer in the model. */
 	private readonly keys = new Map<string, string>();
-	/** The pages asked to flush (`flushPages`, `retire`), by their web contents' id: who waits. */
+	/** The pages asked to flush (`flushPages`, `retire`), by their instance: who waits. */
 	private readonly flushing = new Map<number, (() => void)[]>();
 	/** Pages flushed to be discarded (`retire`): their going is not their Workspace's. */
 	private readonly retired = new Set<number>();
-	/** Each window's view as a page last flushed, by its web contents' id. */
+	/** Each window's view as a page last flushed, by its instance. */
 	private readonly flushedViews = new Map<number, readonly EditorViewWire[]>();
-	/** Each page's open notices (`noticeKey`), by its web contents' id: resolved when it goes. */
+	/** Each page's open notices (`noticeKey`), by its instance: resolved when it goes. */
 	private readonly notices = new Map<number, Set<string>>();
 	/** Each window's view as a discarded page went, by session key, for the page made again. */
 	private readonly views = new Map<string, readonly EditorViewWire[]>();
@@ -202,18 +214,35 @@ export class EditorHost {
 	}
 
 	install(
-		handle: (
+		handleAny: (
 			channel: string,
-			listener: (
-				event: Electron.IpcMainInvokeEvent,
-				...args: never[]
-			) => unknown,
+			listener: (event: unknown, ...args: never[]) => unknown,
 		) => void,
-		listen: (
+		listenAny: (
 			channel: string,
-			listener: (event: Electron.IpcMainEvent, ...args: never[]) => void,
+			listener: (event: unknown, ...args: never[]) => void,
 		) => void,
 	): void {
+		// Every request but the two every region shares names its Editor
+		// first (`regionInstances.ts`): what was the asking page is it.
+		const handle = (
+			channel: string,
+			listener: (event: EditorRequest, ...args: never[]) => unknown,
+		): void => {
+			handleAny(channel, (_event, id: unknown, ...args: never[]) =>
+				listener({ sender: this.ports.instance(id) }, ...args),
+			);
+		};
+		const listen = (
+			channel: string,
+			listener: (event: EditorRequest, ...args: never[]) => void,
+		): void => {
+			listenAny(channel, (_event, id: unknown, ...args: never[]) => {
+				listener({ sender: this.ports.instance(id) }, ...args);
+			});
+		};
+		handleAny(CHANNELS.getEditorTheme, () => this.themeWire() ?? null);
+		handleAny(CHANNELS.readClipboard, () => this.ports.readClipboard());
 		handle(CHANNELS.getEditorStart, async (event): Promise<EditorStartWire> => {
 			const workspace = this.workspaceOf(event.sender);
 			const key = this.keyOf(event.sender);
@@ -225,6 +254,9 @@ export class EditorHost {
 			return {
 				root: workspace.root,
 				home: await workspace.runtime.home(),
+				...(workspace.machine === "local"
+					? {}
+					: { remote: workspace.runtime.where.replace(/^ on /u, "") }),
 				options: this.ports.options(),
 				commands: this.ports.extensionCommands(),
 				...(session === undefined ? {} : { session }),
@@ -233,8 +265,6 @@ export class EditorHost {
 				...(views === undefined ? {} : { views }),
 			};
 		});
-		handle(CHANNELS.getEditorTheme, () => this.themeWire() ?? null);
-		handle(CHANNELS.readClipboard, () => this.ports.readClipboard());
 		handle(
 			CHANNELS.runShell,
 			async (
@@ -266,18 +296,12 @@ export class EditorHost {
 						throw new Error("the Editor's shell request is malformed");
 				}
 				const workspace = this.workspaceOf(event.sender);
-				const workspaceId = this.ports.editorOf(event.sender);
-				const machine =
-					workspaceId === undefined
-						? undefined
-						: this.ports.runtime(workspaceId);
-				const toolchain =
-					workspaceId === undefined
-						? undefined
-						: () =>
-								this.ports.toolchain(workspaceId) ??
-								Promise.reject(new Error("the Workspace is gone"));
-				if (machine === undefined || toolchain === undefined)
+				const workspaceId = event.sender.workspaceId;
+				const machine = this.ports.runtime(workspaceId);
+				const toolchain = () =>
+					this.ports.toolchain(workspaceId) ??
+					Promise.reject(new Error("the Workspace is gone"));
+				if (machine === undefined)
 					return { error: "E: the Workspace's machine is not available" };
 				const page = event.sender.id;
 				if (!this.watched.has(page)) {
@@ -299,9 +323,7 @@ export class EditorHost {
 		handle(
 			CHANNELS.openContainerTerminal,
 			async (event): Promise<OpenTerminalOutcomeWire> => {
-				const workspaceId = this.ports.editorOf(event.sender);
-				if (workspaceId === undefined)
-					return { error: "the Workspace is gone" };
+				const workspaceId = event.sender.workspaceId;
 				try {
 					await this.ports.openContainerTerminal(workspaceId);
 					return { opened: true };
@@ -320,9 +342,8 @@ export class EditorHost {
 		handle(CHANNELS.openEditorLink, async (event, url: unknown) => {
 			if (typeof url !== "string")
 				throw new Error("the Editor's link is not text");
-			const workspaceId = this.ports.editorOf(event.sender);
-			if (workspaceId === undefined) throw new Error("the Workspace is gone");
-			await this.ports.openLink(url, workspaceId, event.sender);
+			const workspaceId = event.sender.workspaceId;
+			await this.ports.openLink(url, workspaceId);
 		});
 		// `open_in_builtin_browser` / `open_in_system_browser`: the page's
 		// current file, which it found to be HTML.
@@ -333,8 +354,7 @@ export class EditorHost {
 					throw new Error(
 						`${JSON.stringify([path, where])} is not a file and a browser to open it in`,
 					);
-				const workspaceId = this.ports.editorOf(event.sender);
-				if (workspaceId === undefined) throw new Error("the Workspace is gone");
+				const workspaceId = event.sender.workspaceId;
 				await this.ports.openFileInBrowser(workspaceId, path, where);
 			},
 		);
@@ -508,24 +528,18 @@ export class EditorHost {
 				names.some((name) => typeof name !== "string")
 			)
 				throw new Error("the Editor's modified buffers are not names");
-			const workspaceId = this.ports.editorOf(event.sender);
-			if (workspaceId === undefined)
-				throw new Error("this page is not an Editor page");
+			const workspaceId = event.sender.workspaceId;
 			this.followPage(event.sender);
 			if (names.length === 0) this.modified.delete(workspaceId);
 			else this.modified.set(workspaceId, names as string[]);
 		});
 		handle(CHANNELS.takeEditorOpens, (event): EditorOpensWire => {
-			const workspaceId = this.ports.editorOf(event.sender);
-			if (workspaceId === undefined)
-				throw new Error("this page is not an Editor page");
+			const workspaceId = event.sender.workspaceId;
 			this.followPage(event.sender);
 			return this.opens.take(workspaceId);
 		});
 		listen(CHANNELS.editorClosed, (event, path: unknown) => {
-			const workspaceId = this.ports.editorOf(event.sender);
-			if (workspaceId === undefined)
-				throw new Error("this page is not an Editor page");
+			const workspaceId = event.sender.workspaceId;
 			this.removeMarkers(this.opens.closed(workspaceId, absolute(path)));
 		});
 	}
@@ -550,7 +564,7 @@ export class EditorHost {
 		if (!this.opens.open(workspaceId, open, waitMarkerPath)) return;
 		for (const contents of this.ports.editorPages()) {
 			if (contents.isDestroyed()) continue;
-			if (this.ports.editorOf(contents) !== workspaceId) continue;
+			if (contents.workspaceId !== workspaceId) continue;
 			contents.send(CHANNELS.editorOpen, open);
 		}
 	}
@@ -564,7 +578,7 @@ export class EditorHost {
 		let sent = false;
 		for (const contents of this.ports.editorPages()) {
 			if (contents.isDestroyed()) continue;
-			if (this.ports.editorOf(contents) !== workspaceId) continue;
+			if (contents.workspaceId !== workspaceId) continue;
 			contents.send(CHANNELS.editorShowPage, { extension, title });
 			sent = true;
 		}
@@ -587,7 +601,7 @@ export class EditorHost {
 		let sent = false;
 		for (const contents of this.ports.editorPages()) {
 			if (contents.isDestroyed()) continue;
-			if (this.ports.editorOf(contents) !== workspaceId) continue;
+			if (contents.workspaceId !== workspaceId) continue;
 			contents.send(CHANNELS.editorShowExtension, { extension, what });
 			sent = true;
 		}
@@ -606,7 +620,7 @@ export class EditorHost {
 		let sent = false;
 		for (const contents of this.ports.editorPages()) {
 			if (contents.isDestroyed()) continue;
-			if (this.ports.editorOf(contents) !== workspaceId) continue;
+			if (contents.workspaceId !== workspaceId) continue;
 			contents.send(CHANNELS.editorToggleMarkdownPreview);
 			sent = true;
 		}
@@ -626,7 +640,7 @@ export class EditorHost {
 		let sent = false;
 		for (const contents of this.ports.editorPages()) {
 			if (contents.isDestroyed()) continue;
-			if (this.ports.editorOf(contents) !== workspaceId) continue;
+			if (contents.workspaceId !== workspaceId) continue;
 			contents.send(CHANNELS.editorOpenInBrowser, where);
 			sent = true;
 		}
@@ -657,13 +671,7 @@ export class EditorHost {
 	publishTheme(): void {
 		const wire = this.themeWire();
 		if (wire === undefined) return;
-		for (const contents of [
-			...this.ports.editorPages(),
-			...this.ports.sidePages(),
-		]) {
-			if (!contents.isDestroyed())
-				contents.send(CHANNELS.editorThemeChanged, wire);
-		}
+		this.ports.publishTheme(wire);
 	}
 
 	/**
@@ -688,10 +696,7 @@ export class EditorHost {
 	}
 
 	/** Ask one page to send what it has not: whether it said it did within `ms`. */
-	private flushPage(
-		contents: Electron.WebContents,
-		ms: number,
-	): Promise<boolean> {
+	private flushPage(contents: EditorPage, ms: number): Promise<boolean> {
 		return new Promise<boolean>((resolve) => {
 			const done = (): void => {
 				clearTimeout(timer);
@@ -723,9 +728,7 @@ export class EditorHost {
 	async retire(workspaceId: string, ms = RETIRE_FLUSH_MS): Promise<boolean> {
 		const contents = this.ports
 			.editorPages()
-			.find(
-				(one) => !one.isDestroyed() && this.ports.editorOf(one) === workspaceId,
-			);
+			.find((one) => !one.isDestroyed() && one.workspaceId === workspaceId);
 		if (contents === undefined) return true;
 		if (this.shells.busy(contents.id)) return false;
 		if (!(await this.flushPage(contents, ms))) {
@@ -743,8 +746,7 @@ export class EditorHost {
 	 */
 	discarding(workspaceId: string): void {
 		for (const one of this.ports.editorPages()) {
-			if (one.isDestroyed() || this.ports.editorOf(one) !== workspaceId)
-				continue;
+			if (one.isDestroyed() || one.workspaceId !== workspaceId) continue;
 			this.retired.add(one.id);
 			const views = this.flushedViews.get(one.id);
 			if (views !== undefined) this.views.set(this.keyOf(one), views);
@@ -776,11 +778,11 @@ export class EditorHost {
 	}
 
 	/** The asking page's Workspace's session key, kept for `workspaceClosed`. */
-	private keyOf(contents: Electron.WebContents): string {
-		const workspaceId = this.ports.editorOf(contents);
+	private keyOf(contents: EditorPage): string {
+		const workspaceId = contents.workspaceId;
 		const workspace = this.workspaceOf(contents);
 		const key = sessionKey(workspace.machine, workspace.root);
-		if (workspaceId !== undefined) this.keys.set(workspaceId, key);
+		this.keys.set(workspaceId, key);
 		return key;
 	}
 
@@ -797,7 +799,7 @@ export class EditorHost {
 
 	/** The side of the page's files `file` is on. */
 	private sideOf(
-		contents: Electron.WebContents,
+		contents: EditorPage,
 		file: FileRef,
 	): EditorFiles<FilesRuntime> {
 		const page = this.filesOf(contents);
@@ -809,11 +811,11 @@ export class EditorHost {
 	 * container files are read, written and polled through the Workspace's
 	 * toolchain (`containerFiles`).
 	 */
-	private filesOf(contents: Electron.WebContents): PageFiles {
+	private filesOf(contents: EditorPage): PageFiles {
 		const kept = this.files.get(contents.id);
 		if (kept !== undefined) return kept;
 		const workspace = this.workspaceOf(contents);
-		const workspaceId = this.ports.editorOf(contents);
+		const workspaceId = contents.workspaceId;
 		this.followPage(contents);
 		const changed = (on: FileRef["on"]) => (change: FileChange) => {
 			if (!contents.isDestroyed())
@@ -844,7 +846,7 @@ export class EditorHost {
 	}
 
 	/** The page's search, made at its first ask and closed when it goes. */
-	private searchOf(contents: Electron.WebContents): EditorSearch {
+	private searchOf(contents: EditorPage): EditorSearch {
 		const kept = this.searches.get(contents.id);
 		if (kept !== undefined) return kept;
 		const workspace = this.workspaceOf(contents);
@@ -866,10 +868,10 @@ export class EditorHost {
 	 * are closed and its modified buffers forgotten: once, for whichever ask
 	 * came first.
 	 */
-	private followPage(contents: Electron.WebContents): void {
+	private followPage(contents: EditorPage): void {
 		if (this.followed.has(contents.id)) return;
 		this.followed.add(contents.id);
-		const workspaceId = this.ports.editorOf(contents);
+		const workspaceId = contents.workspaceId;
 		const id = contents.id;
 		contents.once("destroyed", () => {
 			this.followed.delete(id);
@@ -884,7 +886,6 @@ export class EditorHost {
 			for (const key of this.notices.get(id) ?? [])
 				this.ports.resolve(noticeKey(id, key));
 			this.notices.delete(id);
-			if (workspaceId === undefined) return;
 			// Discarded to be made again (`discarding`): its modified buffers
 			// are still its Workspace's (hot exit keeps them, a close asks
 			// about them), and its waits go on.
@@ -894,10 +895,8 @@ export class EditorHost {
 		});
 	}
 
-	private workspaceOf(contents: Electron.WebContents): EditorWorkspace {
-		const workspaceId = this.ports.editorOf(contents);
-		if (workspaceId === undefined)
-			throw new Error("this page is not an Editor page");
+	private workspaceOf(contents: EditorPage): EditorWorkspace {
+		const workspaceId = contents.workspaceId;
 		const workspace = this.ports.workspace(workspaceId);
 		if (workspace === undefined)
 			throw new Error(`the workspace ${workspaceId} is no longer open`);

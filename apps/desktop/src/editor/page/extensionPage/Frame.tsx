@@ -91,10 +91,13 @@ export function FrameView({
     if (token === undefined) return;
     const waiting: Json[] = [];
     let ready = false;
+    // Only to the frame's own document: if it ever held another, that
+    // document hears nothing meant for the extension.
+    const origin = `${FRAME_SCHEME}://${token}`;
     const send = (message: Json): void => {
       iframe.current?.contentWindow?.postMessage(
         { devhubFrame: { kind: "message", message } },
-        "*",
+        origin,
       );
     };
     const detach = page.attachFrame(region, {

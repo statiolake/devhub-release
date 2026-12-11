@@ -42,11 +42,7 @@ import type { AgentProfile } from "../../model/domain.js";
 import { NUMBER_NOTATION } from "../../model/numberNotation.js";
 import { CONFIG_SKILL_NAME, configSkillText } from "./configSkill.js";
 import { GUI_AGENT_INSTRUCTIONS } from "./conversation/linkInstructions.js";
-import {
-	memberSkillKinds,
-	memberSkillKindsClause,
-	MEMBER_KIND_CHOICES,
-} from "../../model/ruleCards.js";
+import { askHow, memberSkillKinds } from "../../model/ruleCards.js";
 
 export interface DevhubSkill {
 	/** The directory handed to Claude's `--add-dir`. */
@@ -509,18 +505,21 @@ draft, no screening, it reaches the master at once; never change DevHub
 yourself. It goes on a task of its own (naming yours), so your work goes
 on; \`--blocking\` puts it on your task instead and stops the task until
 the master handles it — only when you cannot go on. A bug report is
-stronger than an escalation: an escalation shown on that task is
-withdrawn, and one raised meanwhile waits as a draft until the report is
-handled. Found a way around a
+stronger than an escalation: an escalation shown on that task goes back
+to being the task's draft (nobody is told, nothing to raise again) and is
+shown again once the report is handled; one raised meanwhile waits as a
+draft too. Found a way around a
 blocking one: \`bug separate N --reason …\`. A report stays until the
-master handles it.
+master handles it (「再試行」 or 「閉じる」, every report's two buttons).
+Anyone may revise a standing report's words into a better one (\`bug edit
+N --title … --body -\`): it stays as it was, the words it had kept.
 `;
 }
 
 export function memberSkillText(cli: string): string {
 	return `---
 name: devhub-member
-description: For a DevHub member (メンバー, an agent the leader started on a task; DEVHUB_CONTEXT says role=worker) - who is who, when and how to raise an escalation (${memberSkillKindsClause()} - written ready for the master), never waiting, linking your PR or Issue to your task. Use when you work on a DevHub task, before raising an escalation or declaring it done.
+description: For a DevHub member (メンバー, an agent the leader started on a task; DEVHUB_CONTEXT says role=worker) - who is who, when and how to raise an escalation (a plain question, or with --step a step's approval - written ready for the master), never waiting, linking your PR or Issue to your task. Use when you work on a DevHub task, before raising an escalation or declaring it done.
 ---
 
 # /devhub-member - a member's work in DevHub
@@ -533,13 +532,12 @@ escalations; メンバー (you) does a task's work. Each message DevHub
 delivers starts with who speaks (\`マスターより: \`, \`リーダーより: \`,
 \`システム通知: \`); the master's word wins. Call everyone by these names.
 
-**Raise an escalation only for what you cannot settle yourself, and pick
-its kind yourself** — one of three, nobody changes it:
+**Raise an escalation only for what you cannot settle yourself.** An
+escalation is one question to the master; nothing names its kind: ${askHow("en")}.
 
 ${memberSkillKinds()}
 
 A choice that can be undone is yours: make it and say so in your report.
-There is no \`question\` kind (\`--kind question\` is answered with this).
 
 **Write it ready for the master**: a released escalation is shown to the
 master **as you wrote it, without edits**. The leader screens it first,
@@ -563,24 +561,29 @@ is not seen until your turn ends: keep working, and amend it meanwhile
 (\`escalation edit 12 --title T --body - < escalation.md\`). A second raise
 is refused while the draft is there. Once your turn ends it goes to the
 leader's screening, then to the board — one per task: it waits while the
-task shows another.
+task shows another. Something stronger raised on the task — a bug
+report, or a live request of a member's (a CLI prompt, its plan's limit
+reached, a browser ask) — puts a shown one back to being the task's draft: not
+withdrawn, nothing to raise again; it is shown again once that is over.
 
 **A shown escalation lasts only while you are stopped.** As soon as you work
 again — DevHub delivers you something (CI, a review, a comment, an
 instruction), the master writes to you, anything — DevHub withdraws it and
 tells you. It is also withdrawn once it is an hour old, but a DevHub bug
 (the person has most often settled it outside DevHub by then: look again).
-If it still needs the person, raise it again cheaply — its kind, title,
-body, links and attachments are kept, only what you give changes, and it
-is your draft again:
+If it still needs the person, raise it again: it is the same question
+asked again, so everything it carried is kept (its step or event, title,
+body, buttons, recommendation, links, attachments); \`--add\` appends to
+its body, \`--body\` and \`--title\` replace that field whole (\`--body\`
+is the full new text, never only what changed), and it is your draft
+again:
 
-    devhub --tell escalation reraise 12 [--body - < escalation.md]
+    devhub --tell escalation reraise 12 [--add - < what-changed.md]
 
-The same when the leader sends it back: export the body, add what is
-missing, and reraise it:
+The same when the leader sends it back: add what is missing, and reraise
+it:
 
-    devhub --tell escalation show 12 --body > escalation.md
-    devhub --tell escalation reraise 12 --body - < escalation.md
+    devhub --tell escalation reraise 12 --add - < missing.md
 
 **Finishing your task.** When the work is finished and nothing is left,
 declare it done where the workflow allows it (a state with \`done\`,
@@ -605,7 +608,7 @@ saying it is not your task's turn yet: if you only wait for the task
 before, no escalation is needed.
 
 \`--to-master\` does not exist: every escalation is screened by the leader,
-which raises what is the master's — just raise it, with its kind.
+which raises what is the master's — just raise it.
 
 **システム通知は DevHub が見ている事実を述べる。** その事実を成り立たなくする
 (GitHub を自分で編集することも含む) か、マスターに上げる (エスカレーション) /
@@ -618,20 +621,20 @@ which raises what is the master's — just raise it, with its kind.
 既定では別タスクに置かれ、作業は止まらないので続ける。DevHub が見ている事実が
 誤っている (通知の事実が実際と違う) ときは、通知の内容と実際に確かめた状態を添える。
 不具合のせいで作業を進められないときだけ \`--blocking\`: タスクはマスターが扱うまで止まる
-(不具合報告はエスカレーションより強い: タスクに出ているエスカレーションは取り下げられ、
-その間に上げたものは下書きのまま待つ)。
+(不具合報告はエスカレーションより強い: タスクに出ているエスカレーションは下書きに戻り
+(取り下げではない。上げ直さなくてよい)、報告が扱われたらまた出る。その間に上げたものも下書きのまま待つ)。
 回避の道が見つかったら \`devhub --tell bug separate N --reason …\` で別タスクに移す。
 
 **A move on GitHub is never approval.** When your task's Issue was
 moved into (or out of) a state that needs approval without the master's
 「すすめてよい」, move it back on GitHub to the state it names (reopen a closed Issue first), or ask for the
-step with \`escalation new --kind proceed --step S\`; once approved, the
+step with \`escalation new --step S\`; once approved, the
 move stands.
 
 **Plan first (plan_first)**: when your first message tells you to raise
 the plan first (\`方針: …\`), before a large change (several files, design
-or structure) raise the plan as \`escalation new --kind proceed --title
-"方針: …" --body -\` — what changes and how, the files, the options you did
+or structure) raise the plan as \`escalation new --title "方針: …"
+--body -\` — what changes and how, the files, the options you did
 not take and why, how you will verify it — and end your turn without
 implementing (reading on is fine). The leader screens it and answers; it
 does not go to the master. On 「LGTM」 implement it; when it returns points,
@@ -648,10 +651,13 @@ conflicts, mentions, a pull request closed). When nobody moves your task,
 no escalation is pending and no gate holds it, DevHub tells you so once
 (止まっています): a システム通知 like any other.
 
-    devhub --tell escalation new --kind ${MEMBER_KIND_CHOICES} --title T --body - [--step S] [--event KIND [--pr URL]] [--attach FILE=CAPTION]... [--link URL=LABEL]...
+    devhub --tell escalation new --title T --body - [--option O]... [--attach FILE=CAPTION]... [--link URL=LABEL]...   # a plain question
+    devhub --tell escalation new --step S --title T --body - [--attach …]   # the approval of your workflow's step S
+    devhub --tell escalation new --event KIND [--pr URL] --title T --body -   # muting an event of your task
     devhub --tell escalation edit 12 --title T --body -   # 12: your draft; amend it before your turn ends
     devhub --tell task done 12 --body -        # the work is done (where the workflow allows it)
     devhub --tell bug "…" --body - [--blocking] # DevHub is wrong: a bug report (separate unless --blocking)
+    devhub --tell bug edit 3 --body -          # revise bug 3's words (anyone may; the old words are kept)
     devhub --tell task link 12 <PR URL>        # attach your PR to your task now (12: your task); only a PR GitHub relates to the task's Issue
     devhub --tell task show 12                 # your task, read-only: its workflow state, what it needs
 

@@ -135,6 +135,43 @@ the model and effort are the profile's own (its `args`, else
 only: `presentation = "tui"` with it is refused on load, and so is a launch
 of it as a terminal. (`main/agent/conversation/bare.ts` holds what follows.)
 
+**A bare profile never runs an agent that works.** With no tools it has no
+`devhub` CLI, so a member could never report, a gate checker never read a
+gate. Purposes are picked accordingly (`workingPurposes`,
+`model/orchestratorSettings.ts`): a member (`--purpose`, or the default
+`solver`), the gate checker and a reopened member pick from
+`[orchestrator.purposes]` with every bare profile left out — the next
+profile of the purpose, then its fallbacks (`quick_text` → `chore` →
+`solver`), as for a purpose that is unset; with nothing left, a member's start is
+refused, saying so (`--purpose … has no profile: … a profile that is not
+bare`). `--profile` naming a bare profile for a task or from the
+orchestrator's side is refused (`devhub --tell profiles` marks it `bare`).
+Only DevHub's own quick questions read the `quick_text` list as written
+(its first usable profile, bare or not). The person's own GUI Agent may
+start on a bare profile. So to have both:
+
+```toml
+[orchestrator.purposes]
+quick_text = ["quick-bare", "claude-haiku"]  # quick questions: quick-bare; text-only members: claude-haiku
+
+[[agent_profiles]]
+id = "quick-bare"
+display_name = "Quick (bare)"
+kind = "claude"                              # or codex: ["-m", "<small model>", "-c", "model_reasoning_effort=low"]
+args = ["--model", "haiku", "--effort", "low"]
+bare = true
+hidden = true
+```
+
+The model and effort are honoured on a bare launch on both CLIs: Claude's
+bare flags come after the profile's own arguments (`claudeStructuredCommand`,
+so `--model` / `--effort` stand, and the Agent SDK backend reads them as
+`model` / `effort`, `sdkOptions.ts`); Codex's profile arguments go before
+`app-server` (`appServerArgs`), and a bare `thread/start` names no model and
+no `model_reasoning_effort` override, so the server's `-m` / `-c` apply.
+With `--setting-sources ""` a Claude effort set only in the person's
+`settings.json` is not read: put it in the profile's `args`.
+
 Every launch of a bare profile leaves out **DevHub's own additions**: the
 `/devhub` skill (`--add-dir`, Codex's developer instructions), the
 orchestrator's charter, the link instructions (`GUI_AGENT_INSTRUCTIONS`),
@@ -1355,13 +1392,14 @@ ideally the person never talks to the orchestrator and its conversation is
 secondary — at least 380px, and always leaves the conversation 320px for
 its composer (`orchestratorBoardWidth`, `BOARD_*_SHARE`). The hairline
 between them is a divider, as the split's is: drag it (the conversation's
-view follows the pointer through `previewLayout`), ←/→ on it to step 2%,
+region follows the pointer), ←/→ on it to step 2%,
 a double click for the default. The share is the model's (`resize_orchestrator_board`)
 and kept in `state.json` (`split.board_share`, written only when moved),
-across launches. On the Terminal and Editor tabs the page stops at the
-hairline, the board's last pixel, flush against it; the divider is taken
-through main's grab layer over it, as every seam is
-(`main/shell/seamGrab.ts`, project-items#190).
+across launches. On the Terminal and Editor tabs the region stops at the
+hairline, the board's last pixel, flush against it; the divider's grab
+area overlaps both sides of the line and holds the pointer while it is
+dragged, as every divider's does (`docs/window-and-pages.md`,
+project-items#190).
 
 It follows the light and dark themes through the same design tokens as the
 conversation, and every card and task node is a button in the tab order.
@@ -1419,7 +1457,7 @@ menus are), here and in the Orchestrator's task view alike:
 | ------------------------------- | ------------------------------------------------------ | ---------------- |
 | a `devhub:` chip                | Open, Copy Link, Copy Markdown Link                    | Copy Link        |
 | a file path, a link to a file   | Open, Copy Path, Copy Link (`devhub:file/…:L`)         | Copy Path        |
-| a URL, an Issue or PR reference | Open in Browser, Copy Link                             | Copy Link        |
+| a URL, an Issue or PR reference | 内蔵ブラウザで開く, システムブラウザで開く, Copy Link     | Copy Link        |
 | an image's thumbnail            | Open (large, in the lightbox), Copy Image, Save Image… | Copy Image       |
 
 A copy goes through main, which writes the clipboard and says so in the same
@@ -1934,16 +1972,35 @@ When the CLI is not signed in, or its sign-in is refused, the conversation
 stops (_Authentication failed_):
 
 - Claude reports it on an answer: an assistant message whose `error` is
-  `authentication_failed` (`SDKAssistantMessageError`). What the message
-  says ("Invalid API key · Please run /login", an expired token) is the
-  reason the failure gives.
+  `authentication_failed` (`SDKAssistantMessageError`), or another API
+  error whose words say so ("OAuth token has expired", "OAuth token
+  revoked"). What the message says ("Invalid API key · Please run /login",
+  an expired token) is the reason the failure gives.
 - Codex reports it at `account/read` (no account, `requiresOpenaiAuth`), or
-  as a turn that failed with `codexErrorInfo` `unauthorized`, with its message.
+  as a turn that failed with `codexErrorInfo` `unauthorized`, or whose
+  words say so (a refresh token expired, revoked or already used), with its
+  message.
+- OpenCode and Cursor (ACP) report it as a refusal (`auth_required`, or
+  words such as "Authentication required") of the session's opening or of
+  a turn.
+
+The words are read in one place (`signInSaid`), so the stop is the same
+condition whichever CLI said it (`signInStop`), in a plain conversation and
+for an orchestrator member alike (docs/orchestrator.md, "Stopped members").
 
 The fix is the CLI's own sign-in, in a terminal on the Agent's machine:
-`claude auth login` (or `/login` inside claude), or `codex login`. DevHub
-never signs in on your behalf. Then **再試行** restarts the Agent's CLI on
-the same session ([Restart Session](#restarting-the-session)).
+`claude auth login` (or `/login` inside claude), `codex login`,
+`opencode auth login` or `cursor-agent login`. DevHub never signs in on
+your behalf. Then **再試行** restarts the Agent's CLI on the same session
+([Restart Session](#restarting-the-session)) — a fresh process, so it reads
+the new sign-in — and nothing is lost: once it is ready DevHub writes, for
+you, 「サインインが切れて止まっていました。…止まったところから作業を続けてください。」
+(marked _停止から再開したときに自動送信_), so the refused turn goes on from
+where it stopped. Still not signed in, the new CLI is refused again and the
+failure is said again. A turn that failed for any other reason goes on the
+same way once the CLI is started again on its session: DevHub writes
+「失敗して止まっていました。起動し直したので、止まったところから作業を続けてください。」
+(`resumeAfterStopMessage`, `after-stop`).
 
 ### How a failure is shown
 
@@ -2169,12 +2226,12 @@ With two OpenCode terminals in one folder, the one written to last is taken.
   repository (`not a git repository`) lists its own sessions only. Any
   other failure of git there (no git on the machine, a refusal, a timeout)
   refuses the listing with git's reason, in the sheet's note, in `devhub
-  --tell sessions` and on the log (`[sessions]`), rather than listing this
+--tell sessions` and on the log (`[sessions]`), rather than listing this
   folder's sessions alone as if there were no other worktrees.
 - **Another worktree's session** says which, after its time: `topic
-  (worktree widget_topic)`, or `old (worktree widget_old, removed — made
-  again)`. A session is its checkout's work, on that checkout's branch, so
-  taking one goes on with it *there*, never in the Workspace the list was
+(worktree widget_topic)`, or `old (worktree widget_old, removed — made
+again)`. A session is its checkout's work, on that checkout's branch, so
+  taking one goes on with it _there_, never in the Workspace the list was
   asked for (`sessionWorktree.ts`): that worktree's Workspace is opened (or
   focused) and a new Agent of the profile starts on the session in it. A
   removed worktree is made again on the branch the session was on (local,
@@ -2591,22 +2648,22 @@ restart of its CLI), the same for every kind of Agent, about two things:
     not vouch for what nobody committed to it, so a dotfiles repository at
     `~` that is trusted does not cover `~/Downloads/something`;
   - DevHub cannot run git on that machine (it asks about less, never more).
-  The question names which of these it is, with the exact path and machine.
-  Telling the repository needs git 2.31 or newer on that machine
-  (`--path-format=absolute`); an older one fails the start, saying so, rather
-  than being guessed around. Trusting it is what covers the project's hooks
-  and the rest of its CLI configuration (`.claude/settings.json`, the
-  non-MCP parts of `.codex/config.toml` and `opencode.json`).
+    The question names which of these it is, with the exact path and machine.
+    Telling the repository needs git 2.31 or newer on that machine
+    (`--path-format=absolute`); an older one fails the start, saying so, rather
+    than being guessed around. Trusting it is what covers the project's hooks
+    and the rest of its CLI configuration (`.claude/settings.json`, the
+    non-MCP parts of `.codex/config.toml` and `opencode.json`).
 - **Each MCP server** the Agent's CLI would connect from the project's own
   files, one row per server (`main/agent/mcpServers.ts`). Each CLI looks in
   its own places, checked on the CLI where it could be run:
 
-  | CLI      | Where its project servers come from                                                                                                                                         |
-  | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | CLI      | Where its project servers come from                                                                                                                                               |
+  | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
   | Claude   | `.mcp.json` in the folder and in every folder above it, up to `/`, past the repository's top (Claude Code 2.1.332: a `.mcp.json` above a repository is connected from inside it). |
-  | Codex    | `.codex/config.toml` in each folder from the repository's top down to the folder (Codex 0.172.0, `codex mcp list`); outside a repository, the folder's own.                  |
-  | opencode | `opencode.json(c)` and `.opencode/opencode.json(c)` from the folder up to the repository's top (its documented lookup).                                                       |
-  | Cursor   | The folder's `.cursor/mcp.json`.                                                                                                                                             |
+  | Codex    | `.codex/config.toml` in each folder from the repository's top down to the folder (Codex 0.172.0, `codex mcp list`); outside a repository, the folder's own.                       |
+  | opencode | `opencode.json(c)` and `.opencode/opencode.json(c)` from the folder up to the repository's top (its documented lookup).                                                           |
+  | Cursor   | The folder's `.cursor/mcp.json`.                                                                                                                                                  |
 
   A server is trusted by its **identity** (`main/agent/mcpIdentity.ts`),
   never by its name or the file it is in, so one trusted once is trusted

@@ -258,4 +258,18 @@ describe("a URL elicitation", () => {
     );
     expect(screen.getByRole("button", { name: "承認" })).toBeEnabled();
   });
+
+  it("draws an address of any scheme an Agent's Markdown may not link as its text, never a link", () => {
+    for (const url of [
+      "file:///Users/me/.ssh/id_ed25519",
+      "javascript:alert(1)",
+      "data:text/html,<p>x</p>",
+    ]) {
+      const { actions } = draw(elicitation([], url));
+      expect(screen.queryByRole("link", { name: url })).toBeNull();
+      expect(card()).toHaveTextContent(url);
+      expect(actions.openLink).not.toHaveBeenCalled();
+      cleanup();
+    }
+  });
 });

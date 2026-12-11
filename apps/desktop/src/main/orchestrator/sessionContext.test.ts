@@ -166,18 +166,12 @@ describe("defaults from the context", () => {
 			"--agent",
 			"a1",
 		]);
-		// A leader's devhub_bug with no --task is a task of its own: nothing put in.
-		const request = [
-			"escalation",
-			"new",
-			"--kind",
-			"devhub_bug",
-			"--title",
-			"x",
-		];
+		// A leader's on its subject task: that task, and no contact put in
+		// (the leader names it: --agent).
+		const request = ["escalation", "new", "--title", "x"];
 		expect(
 			withContextDefaults(request, { ...ctx, role: "handler" }, "a1"),
-		).toEqual(request);
+		).toEqual([...request, "--task", "12"]);
 		// A member's is about its own task.
 		expect(withContextDefaults(request, ctx, "a1")).toEqual([
 			...request,

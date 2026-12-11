@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Where the keyboard is after a press in the Sidebar, measured in DevHub's
-# own Electron with the real ShellWindow (focus needs real views).
+# own Electron with the real ShellWindow and the document's real keyboard
+# rules (focus needs a real window).
 # On an Xvfb display of its own on Linux when there is none
 # (scripts/with-xvfb.sh).
 set -euo pipefail
@@ -15,6 +16,7 @@ if [ ! -x "$ELECTRON" ]; then
 fi
 
 "$APP_DIR/node_modules/.bin/tsgo" -p "$TEST_DIR/tsconfig.json"
+(cd "$APP_DIR" && node "$TEST_DIR/build-page.mjs")
 
 args=()
 # Chromium refuses to run as root with its sandbox on.

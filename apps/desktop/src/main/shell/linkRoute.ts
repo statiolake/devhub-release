@@ -35,17 +35,6 @@ export type LinkRouteModel = PageRouteModel &
 	Pick<AppModel, "workspace" | "scratchWorkspaceId">;
 
 /**
- * Where a link came from, as far as anybody knows: what the page that
- * opened it said (`target`: the Workspace it is about, the Agent it came
- * from), and the Workspace whose page (its right area's, its terminal) it
- * was clicked in (`page`).
- */
-export interface LinkOrigin {
-	readonly target?: LinkTarget;
-	readonly page?: string;
-}
-
-/**
  * Open in `workspaceId`'s browser after selecting `select` (nothing: that
  * Workspace's pages are the ones on screen already).
  */
@@ -62,13 +51,11 @@ export function routeLink(
 	model: LinkRouteModel,
 	repositories: readonly WorkspaceRepositoryWire[],
 	url: string,
-	origin: LinkOrigin,
+	origin: LinkTarget,
 ): LinkRoute {
 	const workspaceId = linkWorkspace(model, repositories, url, origin);
 	const asker =
-		origin.target?.agentId === undefined
-			? undefined
-			: parseAgentId(origin.target.agentId);
+		origin.agentId === undefined ? undefined : parseAgentId(origin.agentId);
 	const select = routePage(model, workspaceId, asker);
 	return select === undefined ? { workspaceId } : { workspaceId, select };
 }
@@ -76,9 +63,9 @@ export function routeLink(
 /**
  * The one answer to which Workspace a link belongs to, first that is open:
  *
- * 1. the Workspace it is about (`target.workspaceId`: a task's, a row's);
+ * 1. the Workspace it is about (`workspaceId`: a task's, a row's);
  * 2. the Workspace whose page it was clicked in (`page`);
- * 3. the Workspace of the Agent it came from (`target.agentId`) — but the
+ * 3. the Workspace of the Agent it came from (`agentId`) — but the
  *    Orchestrator's, whose links are about the tasks it runs, comes after 4
  *    and 5;
  * 4. for a GitHub Issue or pull request, the one Workspace whose checkout
@@ -95,7 +82,7 @@ export function linkWorkspace(
 	model: LinkRouteModel,
 	repositories: readonly WorkspaceRepositoryWire[],
 	url: string,
-	origin: LinkOrigin,
+	origin: LinkTarget,
 ): WorkspaceId {
 	const open = (id: string | undefined): WorkspaceId | undefined => {
 		if (id === undefined) return undefined;
@@ -103,15 +90,13 @@ export function linkWorkspace(
 		return model.workspace(parsed) === undefined ? undefined : parsed;
 	};
 	const agent =
-		origin.target?.agentId === undefined
-			? undefined
-			: parseAgentId(origin.target.agentId);
+		origin.agentId === undefined ? undefined : parseAgentId(origin.agentId);
 	const agentWorkspace = (id: AgentId | undefined) =>
 		id === undefined ? undefined : open(model.agent(id)?.workspaceId);
 	const orchestrator =
 		agent !== undefined && agent === model.orchestratorAgentId;
 	return (
-		open(origin.target?.workspaceId) ??
+		open(origin.workspaceId) ??
 		open(origin.page) ??
 		(orchestrator ? undefined : agentWorkspace(agent)) ??
 		checkoutOf(url, repositories, open) ??
@@ -164,11 +149,17 @@ function checkoutOf(
  */
 export function isLinkTarget(value: unknown): value is LinkTarget {
 	if (typeof value !== "object" || value === null) return false;
-	const { workspaceId, agentId, ...rest } = value as Record<string, unknown>;
+	const { workspaceId, agentId, page, ...rest } = value as Record<
+		string,
+		unknown
+	>;
 	return (
 		(workspaceId === undefined || typeof workspaceId === "string") &&
 		(agentId === undefined || typeof agentId === "string") &&
-		(workspaceId !== undefined || agentId !== undefined) &&
+		(page === undefined || typeof page === "string") &&
+		(workspaceId !== undefined ||
+			agentId !== undefined ||
+			page !== undefined) &&
 		Object.keys(rest).length === 0
 	);
 }

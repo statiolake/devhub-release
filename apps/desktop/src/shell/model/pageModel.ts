@@ -44,7 +44,7 @@ import type {
   UsageLimitsWire,
 } from "../../ipc/contract";
 import { EMPTY_BOARD } from "../../ipc/contract";
-import { subscribeToUnhandled, toAppError } from "../failure";
+import { toAppError } from "../failure";
 
 /**
  * What a dispatch came back asking to have confirmed.
@@ -64,33 +64,31 @@ export interface PendingConfirmation {
 /**
  * Hand a failure to main rather than explaining it locally.
  *
- * Every page raises the same way and none of them decides where the failure is
- * drawn: main journals it and publishes it to the page that draws failures,
- * which is almost never this one. The other half of the rule is that what
- * arrived is never raised again — see `main/shell/publishAudience.ts`.
- *
- * The root handler is wired here too, because "a failure began on this page"
- * and "this page has a root handler" are the same statement: there is one
- * place a page says it, and this is it.
+ * Every region raises the same way and none of them decides where the
+ * failure is drawn: main journals it and publishes it to where failures are
+ * drawn. What arrived is never raised again (`raiseUnlessReported`). What no
+ * one caught is raised once for the document, from its entry (`main.tsx`).
  */
 export function useRaiseFailure(bridge: PageBridge): (error: unknown) => void {
-  const raise = useCallback(
-    (error: AppError) => {
-      // A failure main already drew — a refused request, handed back marked
-      // `reported` so that it is answered in the same words — did not begin
-      // on this page, and raising it would draw it a second time.
-      if (error.reported === true) return;
-      bridge.raiseFailure(error);
+  return useCallback(
+    (error: unknown) => {
+      raiseUnlessReported(bridge, toAppError(error));
     },
     [bridge],
   );
-  useEffect(() => subscribeToUnhandled(raise), [raise]);
-  return useCallback(
-    (error: unknown) => {
-      raise(toAppError(error));
-    },
-    [raise],
-  );
+}
+
+/**
+ * Raise a failure to main, unless main already drew it: a refused request,
+ * handed back marked `reported` so that it is answered in the same words, did
+ * not begin here, and raising it would draw it a second time.
+ */
+export function raiseUnlessReported(
+  bridge: Pick<PageBridge, "raiseFailure">,
+  error: AppError,
+): void {
+  if (error.reported === true) return;
+  bridge.raiseFailure(error);
 }
 
 export interface Projection {

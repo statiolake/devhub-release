@@ -15,30 +15,55 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import type { ReactNode } from "react";
 import type {
   QuickPickRequestWire,
   SideAction,
+  SideBridge,
   SideWire,
 } from "../../ipc/contract";
 import { SideArea } from "./SideApp";
 import { sideSurface, useSidePages } from "./SidePages";
+import { SideRegionProvider, type SideRegion } from "./sideBridge";
 
 let started = 0;
 
+/** The area's half of the window's bridge. */
+const BRIDGE = {
+  onFocusAddress: () => () => undefined,
+  onEditorTheme: () => () => undefined,
+  startSidePages: () => {
+    started += 1;
+  },
+  askPage: () => Promise.resolve(-1),
+  writeClipboard: () => Promise.resolve(),
+  frames: {
+    register: () => Promise.resolve(),
+    unregister: () => undefined,
+    onRead: () => () => undefined,
+    answer: () => undefined,
+  },
+} as unknown as SideBridge;
+
+/** The right area these tests draw in. */
+const AREA: SideRegion = { instance: 1, bridge: BRIDGE, slot: () => undefined };
+
+function InArea({ children }: { readonly children: ReactNode }) {
+  return (
+    <SideRegionProvider instance={AREA.instance} bridge={BRIDGE}>
+      {children}
+    </SideRegionProvider>
+  );
+}
+
+/** Drawn in the area, as the window's document draws it. */
+function draw(ui: ReactNode) {
+  return render(ui, { wrapper: InArea });
+}
+
 beforeAll(() => {
   (window as unknown as { devhub: unknown }).devhub = {
-    onFocusAddress: () => () => undefined,
-    onReview: () => () => undefined,
-    onEditorTheme: () => () => undefined,
-    startSidePages: () => {
-      started += 1;
-    },
-    frames: {
-      register: () => Promise.resolve(),
-      unregister: () => undefined,
-      onRead: () => () => undefined,
-      answer: () => undefined,
-    },
+    onBrowserOverlay: () => () => undefined,
   };
   globalThis.ResizeObserver ??= class {
     observe(): void {}
@@ -96,29 +121,23 @@ describe("an extension's side tab", () => {
       useSidePages(pages, front);
       return null;
     }
-    const drawn = render(<Area front="terminal" />);
-    expect(sideSurface().pages.has("me/lazy")).toBe(false);
-    expect(sideSurface().pages.has("me/other")).toBe(false);
+    const drawn = draw(<Area front="terminal" />);
+    expect(sideSurface(AREA).pages.has("me/lazy")).toBe(false);
+    expect(sideSurface(AREA).pages.has("me/other")).toBe(false);
     drawn.rerender(<Area front="page:me/lazy" />);
-    expect(sideSurface().pages.has("me/lazy")).toBe(true);
-    expect(sideSurface().pages.has("me/other")).toBe(false);
+    expect(sideSurface(AREA).pages.has("me/lazy")).toBe(true);
+    expect(sideSurface(AREA).pages.has("me/other")).toBe(false);
     // Back on the terminal: it stays open, its badge on the strip.
     drawn.rerender(<Area front="terminal" />);
-    expect(sideSurface().pages.has("me/lazy")).toBe(true);
+    expect(sideSurface(AREA).pages.has("me/lazy")).toBe(true);
     drawn.unmount();
   });
 
   it("is on the strip with its title and its badge", () => {
-    const page = sideSurface().open("me/pager", "me/pager");
+    const page = sideSurface(AREA).open("me/pager", "me/pager");
     expect(started).toBe(1);
     const acts: SideAction[] = [];
-    render(
-      <SideArea
-        side={side("terminal")}
-        act={(a) => acts.push(a)}
-        onChromeHeight={() => undefined}
-      />,
-    );
+    draw(<SideArea side={side("terminal")} act={(a) => acts.push(a)} />);
     const tab = screen.getByRole("tab", { name: "Pager" });
     expect(tab).toHaveAttribute("title", "Pager");
     expect(tab).toHaveAttribute("aria-selected", "false");
@@ -133,13 +152,7 @@ describe("an extension's side tab", () => {
   it("has a close only when on_demand, which closes the page", () => {
     const acts: SideAction[] = [];
     const always = side("terminal");
-    const drawn = render(
-      <SideArea
-        side={always}
-        act={(a) => acts.push(a)}
-        onChromeHeight={() => undefined}
-      />,
-    );
+    const drawn = draw(<SideArea side={always} act={(a) => acts.push(a)} />);
     expect(screen.queryByRole("button", { name: "Pager を閉じる" })).toBeNull();
     drawn.rerender(
       <SideArea
@@ -148,7 +161,6 @@ describe("an extension's side tab", () => {
           pages: always.pages.map((page) => ({ ...page, closable: true })),
         }}
         act={(a) => acts.push(a)}
-        onChromeHeight={() => undefined}
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: "Pager を閉じる" }));
@@ -156,14 +168,8 @@ describe("an extension's side tab", () => {
   });
 
   it("in front: drawn, shown, and its keys the page's", () => {
-    const page = sideSurface().open("me/pager", "me/pager");
-    render(
-      <SideArea
-        side={side("page:me/pager")}
-        act={() => undefined}
-        onChromeHeight={() => undefined}
-      />,
-    );
+    const page = sideSurface(AREA).open("me/pager", "me/pager");
+    draw(<SideArea side={side("page:me/pager")} act={() => undefined} />);
     expect(page.shown).toBe(true);
     expect(screen.getByRole("status")).toHaveTextContent("Pager を起動中…");
     react(() => {
@@ -191,20 +197,14 @@ describe("an extension's side tab", () => {
 
   it("draws sections, a toolbar and a row's menu in the quick pick", async () => {
     // A page of its own: the others' state (the focus) is not carried in.
-    sideSurface().close("me/pager");
-    const page = sideSurface().open("me/pager", "me/pager");
+    sideSurface(AREA).close("me/pager");
+    const page = sideSurface(AREA).open("me/pager", "me/pager");
     const asked: QuickPickRequestWire[] = [];
-    sideSurface().ask = (request) => {
+    sideSurface(AREA).ask = (request: QuickPickRequestWire) => {
       asked.push(request);
       return Promise.resolve(-1);
     };
-    render(
-      <SideArea
-        side={side("page:me/pager")}
-        act={() => undefined}
-        onChromeHeight={() => undefined}
-      />,
-    );
+    draw(<SideArea side={side("page:me/pager")} act={() => undefined} />);
     react(() => {
       page.rendered([
         {
@@ -255,20 +255,14 @@ describe("an extension's side tab", () => {
   });
 
   it("draws a form, a table, markdown and a progress bar; a field takes its own keys", () => {
-    sideSurface().close("me/pager");
-    const page = sideSurface().open("me/pager", "me/pager");
+    sideSurface(AREA).close("me/pager");
+    const page = sideSurface(AREA).open("me/pager", "me/pager");
     const events: unknown[] = [];
-    const surface = sideSurface() as unknown as {
+    const surface = sideSurface(AREA) as unknown as {
       event: (page: unknown, event: unknown) => void;
     };
     surface.event = (_page, event) => events.push(event);
-    render(
-      <SideArea
-        side={side("page:me/pager")}
-        act={() => undefined}
-        onChromeHeight={() => undefined}
-      />,
-    );
+    draw(<SideArea side={side("page:me/pager")} act={() => undefined} />);
     react(() => {
       page.rendered([
         {
@@ -321,11 +315,10 @@ describe("an extension's side tab", () => {
   });
 
   it("says so when its extension is gone", () => {
-    render(
+    draw(
       <SideArea
         side={{ ...side("page:me/gone"), pages: [] }}
         act={() => undefined}
-        onChromeHeight={() => undefined}
       />,
     );
     expect(

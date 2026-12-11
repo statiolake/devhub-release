@@ -89,14 +89,10 @@ describe("the monospace family", () => {
   });
 
   it("is installed on every page that draws monospace text from the appearance", () => {
-    for (const page of [
-      "src/shell/main.tsx",
-      "src/shell/sidebar/main.tsx",
-      "src/shell/agents/main.tsx",
-      "src/shell/picker/main.tsx",
-    ]) {
-      expect(read(page), page).toMatch(/^installMonoFont\(document\);$/m);
-    }
+    // One document draws every part of the window that does.
+    expect(read("src/shell/main.tsx")).toMatch(
+      /^installMonoFont\(document\);$/m,
+    );
     // Settings is its own window with its own config: it applies the family
     // DevHub is on from its snapshot (see `settings/fontField.test.tsx`).
     expect(read("src/settings/SettingsApp.tsx")).toContain(

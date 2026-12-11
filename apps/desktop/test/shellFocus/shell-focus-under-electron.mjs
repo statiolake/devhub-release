@@ -1,38 +1,28 @@
 /**
- * Where the keyboard is after a press in the Sidebar, with real
- * WebContentsViews and real focus (statiolake/project-items#160).
+ * Where the keyboard is after a press in the Sidebar, in a real window with
+ * real focus (statiolake/project-items#160).
  *
- * The window is DevHub's own `ShellWindow`, built as it ships; its pages are
- * stand-ins (a Sidebar with a row and empty space under it, an Agents page
- * with a text box), because what is under test is which view holds the keys,
- * which is main's.
+ * The window is DevHub's own `ShellWindow`, built as it ships; its document
+ * is a stand-in (a Sidebar with a row and empty space under it, an Agent with
+ * a composer) running the document's real keyboard rules
+ * (`shell/window/keyboard.ts`, `test/shellFocus/page.ts`), because what is
+ * under test is where the keys go: main's placement, and the document's
+ * following of it.
  *
- * A press on a view gives that view the keyboard before its page has seen the
- * press — Chromium's platform view does it, which a synthetic press does not
- * reach, so the test does that half by hand (`focus()` on the Sidebar's
- * contents) and then sends the press and release as input events, which is
- * what main hears. Before the fix only a row's own click asked for the keys
- * back; a press beside a row left them in the Sidebar.
+ * The presses are input events sent to the window's contents, which is what
+ * a person's press is to Chromium. Before the fix only a row's own click
+ * asked for the keys back; a press beside a row left them in the Sidebar.
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { app } = require("electron");
+const { app, ipcMain } = require("electron");
 
-const OUT = new URL("../../out/test-shell-focus/main/shell/", import.meta.url);
-
-const SIDEBAR_PAGE = `<!doctype html><meta charset="utf-8">
-<body style="margin:0;height:100vh">
-<button id="row" style="display:block;width:100%;height:30px">widget</button>
-<div id="empty" style="height:400px"></div>
-</body>`;
-const AGENTS_PAGE = `<!doctype html><meta charset="utf-8">
-<body style="margin:0"><textarea id="composer" autofocus></textarea></body>`;
+const OUT = new URL("../../out/test-shell-focus/", import.meta.url);
+const PRELOAD = fileURLToPath(new URL("preload.cjs", import.meta.url));
 
 const BASE = {
   titleBar: "hidden",
@@ -53,9 +43,6 @@ async function until(what, check, timeout = 5000) {
   }
 }
 
-const load = (contents, html) =>
-  contents.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
-
 /** A press and a release at (x, y) in `contents`, as main hears them. */
 function press(contents, x, y) {
   const at = { x, y, button: "left", clickCount: 1 };
@@ -63,33 +50,43 @@ function press(contents, x, y) {
   contents.sendInputEvent({ type: "mouseUp", ...at });
 }
 
-/** Which of the two views holds the keyboard, as each page sees it. */
-async function holder(shell) {
-  const sidebar = shell.sidebar.contents();
-  const agents = shell.agents.contents();
-  const [inSidebar, inAgents] = await Promise.all([
-    sidebar.executeJavaScript("document.hasFocus()"),
-    agents.executeJavaScript("document.hasFocus()"),
-  ]);
-  if (inSidebar && !inAgents) return "sidebar";
-  if (inAgents && !inSidebar) return "agents";
-  return `sidebar ${String(inSidebar)}, agents ${String(inAgents)}`;
-}
+/** Which region holds the keyboard, as the document sees it. */
+const holder = (shell) =>
+  shell.window.webContents.executeJavaScript(`(() => {
+    const a = document.activeElement;
+    if (a?.id === "composer") return "agents";
+    if (a?.closest("[data-region-key]")?.dataset.regionKey === "sidebar")
+      return "sidebar";
+    return a?.id || a?.tagName || "nothing";
+  })()`);
 
 async function main() {
-  const { ShellWindow } = await import(new URL("shellWindow.js", OUT).href);
+  const { ShellWindow } = await import(
+    new URL("main/shell/shellWindow.js", OUT).href
+  );
+  const { CHANNELS } = await import(new URL("ipc/contract.js", OUT).href);
+  // The stand-in preload names the contract's channels.
+  assert.equal(CHANNELS.placeKeyboard, "devhub:place-keyboard");
+  assert.equal(CHANNELS.getKeyboardPlacement, "devhub:get-keyboard-placement");
+  assert.equal(CHANNELS.contentFocused, "devhub:content-focused");
   const shell = new ShellWindow(
-    mkdtempSync(join(tmpdir(), "devhub-shell-focus-")),
-    "data:text/html,",
+    PRELOAD,
+    pathToFileURL(fileURLToPath(new URL("page.html", OUT))).href,
     undefined,
     "hidden",
   );
+  // What the app controller wires for the document (`appController.ts`).
+  ipcMain.handle(CHANNELS.getKeyboardPlacement, () => shell.placement());
+  ipcMain.on(CHANNELS.contentFocused, (_event, focus) => {
+    shell.regionFocused(focus);
+  });
   let failed = false;
   try {
-    await Promise.all([
-      load(shell.sidebar.contents(), SIDEBAR_PAGE),
-      load(shell.agents.contents(), AGENTS_PAGE),
-    ]);
+    const loaded = new Promise((resolve) =>
+      shell.window.webContents.once("did-finish-load", resolve),
+    );
+    shell.openPage();
+    await loaded;
     shell.window.setSize(1200, 700);
     shell.window.show();
     shell.window.focus();
@@ -105,19 +102,32 @@ async function main() {
     console.log("ok - the Agent on screen has the keyboard");
 
     // A press on the empty column under the rows.
-    const sidebar = shell.sidebar.contents();
-    sidebar.focus();
+    const contents = shell.window.webContents;
+    await contents.executeJavaScript(`window.held = []; window.released = 0;
+      document.addEventListener("focusin", (event) => {
+        held.push(event.target.closest("[data-region-key]")?.dataset.regionKey);
+      }, true);
+      document.addEventListener("mouseup", () => { released += 1; }, true); 0`);
+    press(contents, 60, 200);
+    // The Agent held the keys before the press too, so the keys on the
+    // Agent say nothing until the press has arrived: the input events and
+    // this script reach the document by separate ways, and a check made
+    // before the press was handled passed on the state before it.
     await until(
-      "the press put the keys in the Sidebar",
-      async () => (await holder(shell)) === "sidebar",
+      "the press reached the document",
+      async () => (await contents.executeJavaScript("released")) === 1,
     );
-    press(sidebar, 60, 200);
     await until(
       "the keys back on the Agent once the press is released",
       async () => (await holder(shell)) === "agents",
     ).catch(async (error) => {
       throw new Error(`${error.message}: ${await holder(shell)}`);
     });
+    // The press itself did put the keys in the Sidebar, as Chromium does.
+    assert.deepEqual(await contents.executeJavaScript("held"), [
+      "sidebar",
+      "agents",
+    ]);
     console.log(
       "ok - a press beside the rows hands the keyboard back to the Agent",
     );
@@ -128,7 +138,12 @@ async function main() {
       "the Sidebar has the keys",
       async () => (await holder(shell)) === "sidebar",
     );
-    press(sidebar, 60, 15);
+    press(contents, 60, 15);
+    // Once the press has arrived, time for a hand-back if there were one.
+    await until(
+      "the press reached the document",
+      async () => (await contents.executeJavaScript("released")) === 2,
+    );
     await sleep(300);
     assert.equal(await holder(shell), "sidebar");
     console.log("ok - a press while the Sidebar was asked for keeps it there");

@@ -1,10 +1,8 @@
 /**
  * A task's open bug reports (`docs/orchestrator.md`, "Bug reports"), each in
- * the format every raised thing has (`ReportCard`, kind `bug`). Its special
- * actions — each done in main by rule, nothing sent to an agent
- * (`handleBugReport`): 「再試行」 (one with something to try again),
- * 「閉じる」 (any: closed quietly), 「既知: 通知しない」 (one raised on an
- * event), 「別タスクに移す」 (a blocking one) — are its quick replies, where
+ * the format every raised thing has (`ReportCard`, kind `bug`). Its two
+ * buttons, every report's — 「再試行」 and 「閉じる」, each done in main by
+ * rule (`handleBugReport`) — are its quick replies, where
  * an escalation's 「完了」 / 「直してほしい」 are: the row over the composer
  * under it (statiolake/project-items#191). The master's words about a report
  * have no field of their own: that composer's field is the task's bar, as
@@ -13,8 +11,8 @@
 
 import type { ReactNode } from "react";
 import type { BugReportWire } from "../../ipc/contract";
-import { BUG_BUTTONS, bugButtons } from "../../model/bugReports";
-import { devhub } from "./client";
+import { BUG_ACTIONS, BUG_BUTTONS } from "../../model/bugReports";
+import { shellBridge } from "../window/bridge";
 import { ReportCard, type SpecialAction } from "./OrchestratorReport";
 
 /** Who raised it, as an escalation's 起票者 says it. */
@@ -35,7 +33,10 @@ export function BugCause({ report }: { readonly report: BugReportWire }) {
           : `別タスク (%${String(report.about)} から)`}
       {" · "}
       {BUG_RAISERS[report.origin]}
-      {report.event === undefined ? "" : ` · ${report.event}`}
+      {(report.revised ?? []).map(
+        (one) =>
+          ` · 改訂 ${one.by === "person" ? "マスター" : one.by} ${new Date(one.at).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}`,
+      )}
     </p>
   );
 }
@@ -77,10 +78,10 @@ export function BugReports({
   );
 }
 
-/** Report `report`'s special actions, where each has something to do (`bugButtons`). */
+/** Report `report`'s two buttons (`BUG_ACTIONS`): 「再試行」, 「閉じる」. */
 export function bugActions(report: BugReportWire): readonly SpecialAction[] {
-  return bugButtons(report).map((how) => ({
+  return BUG_ACTIONS.map((how) => ({
     label: BUG_BUTTONS[how],
-    run: () => devhub().handleBugReport(report.id, how),
+    run: () => shellBridge().handleBugReport(report.id, how),
   }));
 }

@@ -10,13 +10,17 @@ import { describe, expect, it, vi } from "vitest";
 
 class FakeContents extends EventEmitter {
 	destroyed = false;
-	url = "";
+	// Its element's own empty page, until a load commits.
+	url = "about:blank";
 	loads: string[] = [];
 	reloads = 0;
 	constructor(readonly session: unknown) {
 		super();
 	}
 	isDestroyed = () => this.destroyed;
+	getType = () => "webview";
+	// Its element's own empty page has loaded: the tab may be sent on.
+	isLoadingMainFrame = () => false;
 	setWindowOpenHandler = () => undefined;
 	getURL = () => this.url;
 	loadURL = (url: string) => {
@@ -33,18 +37,28 @@ class FakeContents extends EventEmitter {
 	ipc = new EventEmitter();
 }
 
-vi.mock("../electron.js", () => ({
-	electron: {
-		WebContentsView: class {
-			webContents: FakeContents;
-			constructor(options: { webPreferences: { session: unknown } }) {
-				this.webContents = new FakeContents(options.webPreferences.session);
-			}
-			setBounds = () => undefined;
-			setVisible = () => undefined;
-		},
-	},
-}));
+vi.mock("../electron.js", () => ({ electron: {} }));
+
+/**
+ * The window's document, stood in for: it makes the guest of every tab
+ * main asks for (`guests`) and says when it is there (`attachGuest`), in the
+ * session of the partition main decided, as `shell/side/webviewLayer.ts`
+ * does.
+ */
+function attachEveryGuest(
+	impl: InstanceType<typeof WorkspaceBrowserImpl>,
+	sessions: Map<string, unknown>,
+): void {
+	queueMicrotask(() => {
+		for (const guest of impl.guests()) {
+			if (impl.tabs().some((tab) => tab.id === guest.tab)) continue;
+			impl.attachGuest(
+				guest.tab,
+				new FakeContents(sessions.get(guest.partition)) as never,
+			);
+		}
+	});
+}
 
 import { linkTabAction, samePageKey } from "./tabReuse.js";
 import { FULL_SESSION, WorkspaceBrowserImpl } from "./workspaceBrowser.js";
@@ -148,25 +162,39 @@ describe("which tab answers a link", () => {
 });
 
 function browser() {
-	return new WorkspaceBrowserImpl({
-		workspaceId: "w1",
-		session: { name: "full" } as unknown as Electron.Session,
-		incognitoSession: () =>
-			({
-				clearStorageData: () => Promise.resolve(),
-				clearCache: () => Promise.resolve(),
-			}) as unknown as Electron.Session,
-		audit: {} as never,
-		agentsOn: false,
-		parkIn: () => undefined,
-		relayout: () => undefined,
-		changed: () => undefined,
-		external: () => undefined,
-		keys: () => undefined,
-		personInput: () => undefined,
-		zoomFor: () => 1,
-		zoomStep: () => undefined,
-	});
+	const sessions = new Map<string, unknown>([["persist:w1", { name: "full" }]]);
+	const impl: InstanceType<typeof WorkspaceBrowserImpl> =
+		new WorkspaceBrowserImpl({
+			workspaceId: "w1",
+			profile: {
+				session: sessions.get("persist:w1") as Electron.Session,
+				partition: "persist:w1",
+			},
+			localProfile: () => {
+				throw new Error("no local folder here");
+			},
+			incognitoProfile: (container) => {
+				const partition = `w1-secret-${String(container)}`;
+				const session = {
+					clearStorageData: () => Promise.resolve(),
+					clearCache: () => Promise.resolve(),
+				};
+				sessions.set(partition, session);
+				return { session: session as unknown as Electron.Session, partition };
+			},
+			audit: {} as never,
+			agentsOn: false,
+			changed: () => attachEveryGuest(impl, sessions),
+			onScreen: () => false,
+			overlay: () => undefined,
+			popupParent: () => undefined,
+			external: () => undefined,
+			keys: () => undefined,
+			personInput: () => undefined,
+			zoomFor: () => 1,
+			zoomStep: () => undefined,
+		});
+	return impl;
 }
 
 const contentsOf = (tab: { contents: unknown }) => tab.contents as FakeContents;
@@ -187,7 +215,7 @@ describe("a link in the Workspace's browser", () => {
 	it("finds the tab a click just opened, before Chromium names its page", async () => {
 		const impl = browser();
 		const first = await impl.openOrActivate(PR, FULL_SESSION);
-		expect(contentsOf(first).getURL()).toBe("");
+		expect(contentsOf(first).getURL()).toBe("about:blank");
 		expect(await impl.openOrActivate(PR, FULL_SESSION)).toBe(first);
 		expect(impl.tabs()).toHaveLength(1);
 	});

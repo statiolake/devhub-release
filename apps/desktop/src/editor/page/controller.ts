@@ -1439,6 +1439,28 @@ export class EditorController {
     }
   }
 
+  /**
+   * Settled once buffer `buffer`'s file is read (or refused, or the buffer
+   * unloaded): at once for a buffer with no read under way. Something said
+   * at a window's cursor waits for it (`drops.ts`): the text arriving would
+   * close a float opened before.
+   */
+  whenRead(buffer: BufferNumber): Promise<void> {
+    const loaded = this.models.get(buffer);
+    if (loaded === undefined || loaded.file?.status !== "loading")
+      return Promise.resolve();
+    return new Promise((settle) => {
+      const waiting = this.reads.get(buffer) ?? [];
+      waiting.push({
+        resolve: settle,
+        reject: () => {
+          settle();
+        },
+      });
+      this.reads.set(buffer, waiting);
+    });
+  }
+
   /** Apply a step from outside a command (a click into another window, the probe). */
   apply(step: Step): void {
     this.store.apply(step);
@@ -3287,12 +3309,20 @@ export class EditorController {
 
   /** The page's frames: 'showtabline' decides whether the tab strip takes its row. */
   private frames(s: Session): PageFrames {
-    // A global option: any buffer will do, the current window's (maybe not mounted yet).
-    const number = currentWindowOf(s)?.buffer;
-    if (number === undefined) throw new Error("editor page: no current window");
-    const loaded = this.models.get(number);
-    if (!loaded) {
-      throw new Error(`editor page: buffer ${String(number)} is not loaded`);
+    // A global option: any buffer will do, the current window's (maybe not
+    // mounted yet), else any loaded one. A command that made a new buffer
+    // current (`:tabnew`) is laid out before its effects load it when
+    // something tells the page of a change meanwhile (a float closed by
+    // the command, `checkFloat`).
+    const current = currentWindowOf(s)?.buffer;
+    if (current === undefined)
+      throw new Error("editor page: no current window");
+    const number = this.models.has(current)
+      ? current
+      : this.models.keys().next().value;
+    const loaded = number === undefined ? undefined : this.models.get(number);
+    if (number === undefined || !loaded) {
+      throw new Error(`editor page: buffer ${String(current)} is not loaded`);
     }
     const shown = this.shared.options.get(
       "showtabline",

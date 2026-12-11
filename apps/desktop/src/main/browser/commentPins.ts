@@ -4,185 +4,122 @@
  * and a thin outline round it, where the element is now.
  *
  * **Never in the page.** As the Agent's cursor is (`agentCursor.ts`), the
- * pins are a transparent window of DevHub's own over the tab, ignoring the
- * mouse, so every press reaches the page and the page can neither see nor
- * break them. Where each element is comes from DevHub's isolated world
- * (`browserComments.ts`), in the page's CSS pixels, scaled here by the zoom
- * DevHub set. The window is put on screen only while DevHub's window has the
- * focus, and is then kept: what comes and goes is what it draws.
+ * pins are drawn by the window's document over the tab's `<webview>`, taking
+ * no input (`shell/side/BrowserOverlay.tsx`), so every press reaches the page
+ * and the page can neither see nor break them. Where each element is comes
+ * from DevHub's isolated world (`browserComments.ts`), in the page's CSS
+ * pixels, scaled there by the zoom DevHub set.
+ *
+ * **Derived, never kept.** What is drawn is worked out afresh on every
+ * change of what it is made of — the Workspace's comments as they are now,
+ * the tab on screen and the page it shows, and the last measurement of
+ * that tab at that page — and said (`output`) when it differs. Nothing
+ * drawn has a life of its own: a comment deleted, the last one included,
+ * takes its pin with it at once; another page or another tab shows none
+ * until it is measured.
  */
 
-import { electron } from "../electron.js";
-import type { PaneRect } from "./agentCursor.js";
+import type { DrawnPin } from "../../ipc/contract.js";
+import { onPage, type BrowserComment } from "./comments.js";
+import { samePageKey } from "./tabReuse.js";
 import type { BrowserTab } from "./types.js";
 
-/** One pin as drawn: its number in the list, and where its element is in the view. */
-export interface DrawnPin {
-	readonly n: number;
-	readonly rect: PaneRect;
-}
-
 export class CommentPins {
-	private view: Electron.BrowserWindow | undefined;
-	private parentMoved: (() => void) | undefined;
 	private tab: BrowserTab | undefined;
-	private placed:
-		| { window: Electron.BaseWindow; rect: Electron.Rectangle }
+	private onScreen = false;
+	private comments: readonly BrowserComment[] = [];
+	/** Where each commented element was, by comment id, when `tab` showed `url`. */
+	private measured:
+		| {
+				readonly tab: BrowserTab;
+				readonly url: string;
+				readonly rects: ReadonlyMap<string, DrawnPin["rect"]>;
+		  }
 		| undefined;
-	private pins: readonly DrawnPin[] = [];
+	private drawn: readonly DrawnPin[] = [];
+	private said: string | undefined = "[]";
 
-	/** The tab in front, laid at `rect` in `window`, or none on screen. */
-	place(
-		tab: BrowserTab | undefined,
-		placed:
-			| { window: Electron.BaseWindow; rect: Electron.Rectangle }
-			| undefined,
-	): void {
-		if (tab !== this.tab) this.pins = [];
+	/** `output`: what the document is to draw over the tab in front now. */
+	constructor(
+		private readonly output: (pins: readonly DrawnPin[]) => void = () =>
+			undefined,
+	) {}
+
+	/** The tab in front, and whether its page is on screen (also called as its page changes). */
+	place(tab: BrowserTab | undefined, onScreen: boolean): void {
 		this.tab = tab;
-		this.placed = placed;
+		this.onScreen = onScreen;
+		this.sync();
+	}
+
+	/** The Workspace's comments as they are now, numbered by their place. */
+	list(comments: readonly BrowserComment[]): void {
+		this.comments = comments;
+		this.sync();
+	}
+
+	/** Where the commented elements of `tab`'s page at `url` are now, by comment id. */
+	measure(
+		tab: BrowserTab,
+		url: string,
+		rects: ReadonlyMap<string, DrawnPin["rect"]>,
+	): void {
+		this.measured = { tab, url, rects };
 		this.sync();
 	}
 
 	/** The tab the pins are over, when it is on screen. */
 	shownTab(): BrowserTab | undefined {
-		return this.placed === undefined ? undefined : this.tab;
+		return this.onScreen ? this.tab : undefined;
 	}
 
 	/** What is drawn now: for tests. */
 	current(): readonly DrawnPin[] {
-		return this.pins;
+		return this.drawn;
 	}
 
-	/** The window, for tests. */
-	window(): Electron.BrowserWindow | undefined {
-		return this.view;
-	}
-
-	/** Draw these pins over `tab`, if it is the tab on screen. */
-	draw(tab: BrowserTab, pins: readonly DrawnPin[]): void {
-		if (tab !== this.tab) return;
-		if (JSON.stringify(pins) === JSON.stringify(this.pins)) return;
-		this.pins = pins;
+	/** The document started over with nothing drawn: said again. */
+	redraw(): void {
+		this.said = undefined;
 		this.sync();
 	}
 
 	forget(tab: BrowserTab): void {
-		if (tab === this.tab) this.place(undefined, undefined);
+		if (this.measured?.tab === tab) this.measured = undefined;
+		if (tab === this.tab) this.tab = undefined;
+		this.sync();
 	}
 
 	dispose(): void {
-		this.parentMoved?.();
-		if (this.view !== undefined && !this.view.isDestroyed())
-			this.view.destroy();
-		this.view = undefined;
+		this.tab = undefined;
+		this.measured = undefined;
+		this.sync();
 	}
 
-	private sync(): void {
-		const shown =
-			this.tab !== undefined &&
-			this.placed !== undefined &&
-			this.pins.length > 0;
-		if (!shown) {
-			this.render([]);
-			return;
-		}
-		const { window } = this.placed!;
-		const view = this.ensureView(window);
-		this.position();
-		this.reveal(view, window);
-		this.render(this.pins);
+	/** Work out what is drawn from what it is made of, and say it if it changed. */
+	sync(): void {
+		this.drawn = this.derive();
+		const wire = JSON.stringify(this.drawn);
+		if (wire === this.said) return;
+		this.said = wire;
+		this.output(this.drawn);
 	}
 
-	private reveal(
-		view: Electron.BrowserWindow,
-		parent: Electron.BaseWindow,
-	): void {
-		if (view.isDestroyed() || view.isVisible()) return;
-		if (!parent.isFocused()) return;
-		view.showInactive();
-	}
-
-	private position(): void {
-		const view = this.view;
-		const placed = this.placed;
-		if (view === undefined || view.isDestroyed() || placed === undefined)
-			return;
-		const content = placed.window.getContentBounds();
-		view.setBounds({
-			x: content.x + placed.rect.x,
-			y: content.y + placed.rect.y,
-			width: placed.rect.width,
-			height: placed.rect.height,
-		});
-	}
-
-	private ensureView(parent: Electron.BaseWindow): Electron.BrowserWindow {
-		if (this.view !== undefined && !this.view.isDestroyed()) return this.view;
-		const view = new electron.BrowserWindow({
-			parent,
-			show: false,
-			frame: false,
-			transparent: true,
-			backgroundColor: "#00000000",
-			hasShadow: false,
-			focusable: false,
-			resizable: false,
-			movable: false,
-			skipTaskbar: true,
-			webPreferences: {
-				sandbox: true,
-				contextIsolation: true,
-				nodeIntegration: false,
-				spellcheck: false,
-			},
-		});
-		view.setIgnoreMouseEvents(true);
-		void view.webContents.loadURL(
-			`data:text/html;charset=utf-8,${encodeURIComponent(PINS_HTML)}`,
-		);
-		view.webContents.on("did-finish-load", () => this.render(this.pins));
-		const follow = () => this.position();
-		const focused = () => {
-			if (this.pins.length > 0 && this.placed !== undefined)
-				this.reveal(view, parent);
-		};
-		parent.on("move", follow);
-		parent.on("resize", follow);
-		parent.on("focus", focused);
-		this.parentMoved = () => {
-			parent.off("move", follow);
-			parent.off("resize", follow);
-			parent.off("focus", focused);
-		};
-		this.view = view;
-		return view;
-	}
-
-	private render(pins: readonly DrawnPin[]): void {
-		const contents = this.view?.webContents;
+	private derive(): readonly DrawnPin[] {
+		const tab = this.tab;
+		const measured = this.measured;
+		if (tab === undefined || !this.onScreen || tab.contents.isDestroyed())
+			return [];
+		const url = tab.contents.getURL();
 		if (
-			contents === undefined ||
-			contents.isDestroyed() ||
-			contents.isLoading()
+			measured === undefined ||
+			measured.tab !== tab ||
+			samePageKey(measured.url) !== samePageKey(url)
 		)
-			return;
-		void contents
-			.executeJavaScript(`window.draw && window.draw(${JSON.stringify(pins)})`)
-			.catch(() => undefined);
+			return [];
+		return this.comments.flatMap((one, index) => {
+			const rect = onPage(one, url) ? measured.rects.get(one.id) : undefined;
+			return rect === undefined ? [] : [{ n: index + 1, rect }];
+		});
 	}
 }
-
-/**
- * The pins' page: nothing of a site's. An amber mark ringed in white and a
- * thin amber outline hold on a light page and a dark one alike, and are not
- * the Agent's blue.
- */
-const PINS_HTML = `<!doctype html><meta charset=utf-8><style>
-html,body{margin:0;height:100%;overflow:hidden;background:transparent;font:700 11px/1 system-ui,-apple-system,sans-serif}
-.o{position:fixed;border-radius:4px;box-shadow:0 0 0 1.5px rgb(217 119 6/85%);pointer-events:none}
-.p{position:fixed;min-width:18px;height:18px;margin:-9px 0 0 -9px;padding:0 4px;box-sizing:border-box;border-radius:9px;background:#d97706;color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 1.5px #fff,0 1px 3px rgb(0 0 0/35%);pointer-events:none}
-</style><body></body>
-<script>
-window.draw=(pins)=>{document.body.textContent="";for(const p of pins){const o=document.createElement("div");o.className="o";o.style.left=(p.rect.x-2)+"px";o.style.top=(p.rect.y-2)+"px";o.style.width=(p.rect.width+4)+"px";o.style.height=(p.rect.height+4)+"px";const m=document.createElement("div");m.className="p";m.textContent=String(p.n);m.style.left=Math.max(9,p.rect.x)+"px";m.style.top=Math.max(9,p.rect.y)+"px";document.body.append(o,m);}};
-</script>`;

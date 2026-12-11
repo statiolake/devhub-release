@@ -57,6 +57,26 @@ describe("whether a purpose's profile is usable now", () => {
     ).toMatch(/not installed/u);
   });
 
+  it("skips a provider an open agent of which stands stopped for want of a sign-in, while it does, past the API key only", () => {
+    expect(unusableFrom({ ...base, signedOut: "worker" })).toEqual({
+      provider: "claude",
+      why: "not signed in (worker stands stopped for it)",
+    });
+    expect(
+      unusableFrom({ ...base, signedOut: "worker", viaApi: true }),
+    ).toBeUndefined();
+    // What 「閉じて開き直す」 picks: the next profile, never the signed-out CLI's.
+    const pick = pickPurposeProfile(
+      { solver: ["sonnet", "luna"] },
+      "solver",
+      (id) =>
+        id === "sonnet"
+          ? unusableFrom({ ...base, signedOut: "worker" })
+          : unusableFrom({ ...base, provider: "codex" }),
+    );
+    expect(pick).toMatchObject({ kind: "profile", profile: "luna" });
+  });
+
   it("skips one not installed, or whose profile cannot start here", () => {
     expect(unusableFrom({ ...base, cliNotFound: true })?.why).toMatch(
       /not installed/u,

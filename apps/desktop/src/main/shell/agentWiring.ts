@@ -108,6 +108,7 @@ import type {
 	AgentFailure,
 	AgentInjection,
 	AgentLimitStop,
+	AgentStop,
 	AgentProfile,
 	AgentPresentation,
 	AgentReconciliation,
@@ -1519,6 +1520,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 					readonly permission?: PermissionAsk;
 					readonly question?: QuestionAsk;
 					readonly limitStop?: AgentLimitStop;
+					readonly stop?: AgentStop;
 					readonly failure: AgentFailure | undefined;
 				};
 				let send: (due: DueInjection) => Promise<Delivered>;
@@ -1632,6 +1634,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 					...(reading.limitStop === undefined
 						? {}
 						: { limitStop: reading.limitStop }),
+					...(reading.stop === undefined ? {} : { stop: reading.stop }),
 					runtimeHealth: health,
 					injection: injections.state(id, status, conversationNow),
 					failure: reading.failure,

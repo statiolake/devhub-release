@@ -1652,6 +1652,40 @@ describe("a CLI that cannot work", () => {
 		});
 	});
 
+	it("is not signed in when another API error says, in its words, that the OAuth token expired or was revoked", () => {
+		for (const words of [
+			'API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"OAuth token has expired. Please obtain a new token or refresh your existing token."}} · Please run /login',
+			"OAuth token revoked · Please run /login",
+		]) {
+			const adapter = inTurn();
+			adapter.received(
+				assistantLine("m", [{ type: "text", text: words }], null, {
+					error: "unknown",
+				}),
+			);
+			expect(adapter.transcript.state).toMatchObject({
+				phase: "broken",
+				failure: {
+					code: "not_signed_in",
+					detail: expect.stringContaining("claude auth login") as string,
+				},
+			});
+		}
+	});
+
+	it("leaves an API error that says nothing of a sign-in a notice on a running turn", () => {
+		const adapter = inTurn();
+		adapter.received(
+			assistantLine(
+				"m",
+				[{ type: "text", text: "API Error: 529 Overloaded" }],
+				null,
+				{ error: "server_error" },
+			),
+		);
+		expect(adapter.transcript.state.phase).toBe("ready");
+	});
+
 	it("goes on after a restart once signed out: the new CLI's start lifts the stop and is greeted afresh", () => {
 		const adapter = inTurn();
 		adapter.received(

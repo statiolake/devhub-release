@@ -2,50 +2,72 @@
  * Bug reports (`docs/orchestrator.md`, "Bug reports"): **a report that
  * DevHub is wrong** — not an escalation. Their own store
  * (`TasksFile.bugReports`), their own numbers (`bug N`, `devhub:bug/N`),
- * no draft, no screening, no hour, no slot: a task may hold any number of
- * them. **Stronger than an escalation** (`model/forMaster.ts`): never
- * beside one — raised on a task, it overrides what is shown there
- * (withdrawn, as its member running would), and nothing else is shown
- * on the task while it stands.
+ * no draft, no screening, no hour. A task may hold several, but one
+ * stands at a time (the oldest; `model/forMaster.ts`). **Stronger than an
+ * escalation**: never beside one — raised on a task, what is shown there
+ * goes back to the task's draft (held, never withdrawn), and nothing else
+ * is shown on the task while it stands.
  *
  * - **Blocking** (`blocking`): on the task with the problem, its error
  *   state — nothing is told about the task and no rung moves while it
  *   stands (`judge`). The ladder's master rung raises one by rule
- *   (`origin: "rule"`, its `condition` the event's); an agent that cannot
+ *   (`origin: "rule"`, its `ladder` the event's row); an agent that cannot
  *   go on raises one with `--blocking`; DevHub raises one when it could not
  *   correct a member (an interrupt or a wait check that failed, words its
- *   CLI never took).
+ *   CLI never took), and while a member stands stopped (`stopKey`: not
+ *   signed in, its provider or CLI failed, DevHub could not read it).
  * - **Separate**: on a task of its own (`Task.tracking`), naming the task
  *   it came from (`about`): the work goes on. An agent's report is
  *   separate by default; a task-less event's master rung is one too.
- * - **It ends only by the person** (`handled`): never by its member
- *   running, by its condition read false, or by a timer. A separate
- *   report's task closes when the report is handled, never before (#172).
+ * - **It ends by the person** (`handled`: 「再試行」 or 「閉じる」, the two
+ *   buttons of every report), never by its member running or a timer; and
+ *   one raised for a condition (`condition`: a member's stop) also by its
+ *   reading (`over`): the pass it reads false. A rule-raised one reports
+ *   that a ladder ran out (`ladder`), which happened: it stands until
+ *   handled. A separate report's task closes when the report is handled,
+ *   never before (#172).
+ * - **Anyone may revise its words** (`bug edit`, `reviseBug`): the words
+ *   it had are kept (`revisions`).
  *
  * Pure: no clock (every operation is handed `now`), no I/O.
  */
 
-import type { Condition } from "./standing.js";
+import { taskSubject } from "./subject.js";
 
 /** Who raised it: the ladder's master rung, an agent (`devhub --tell bug`), or DevHub on a failure it saw. */
 export type BugReportOrigin = "rule" | "agent" | "devhub";
 
 /**
- * How the person handled it: the report's special actions, each carried out
- * in main by rule, as an escalation's special buttons are (`KIND_CARDS`).
- * The master's words about a report are none of these: they go by its
- * task's own bar, to whoever receives the master's words for that task, as
- * any instruction does.
- * - `retry` 「再試行」 (a report with something to try again,
- *   `bugRetries`): the event nobody resolved is read again and, still
- *   holding, told again from its first responder, as a new event.
- * - `close` 「閉じる」 (every report): closed quietly — no agent turn, nothing
- *   sent to anyone. A rule-raised report's event is left told on the
- *   master's rung (`RungTold`): not told again while it stands as it is.
- * - `mute` 「既知: 通知しない」: the event's subject and kind are muted until
- *   its condition is read false once (`Task.suppressed`).
+ * How the person handled it: one of the two buttons every report has
+ * (`BUG_ACTIONS`), each carried out in main by rule. The master's words
+ * about a report are neither: they go by its task's own bar, to whoever
+ * receives the master's words for that task, as any instruction does.
+ * - `retry` 「再試行」: the report closes and what it says failed is done
+ *   again (`bugRetry`): its event read again and, still holding, told
+ *   again from its first responder; DevHub's failed operation run again (a
+ *   wait check, a stopped member got going on its session); an agent's
+ *   report, the raiser asked by the master's words to try again. Failing
+ *   again, it is reported again.
+ * - `close` 「閉じる」: the report closes, and nothing else is done by
+ *   rule: the rules it held back take over by themselves (what is held
+ *   under it shown, the nags and DevHub's raises again, a member that can
+ *   run runs), and what DevHub reads each pass and still holds is
+ *   reported again.
+ * - `over` (DevHub's, not a button): the condition it stands for
+ *   (`BugReport.condition`) read false — a member's stop that no longer
+ *   reads.
  */
-export type BugReportHandling = "retry" | "close" | "mute";
+export type BugReportHandling = "retry" | "close" | "over";
+
+/** A report's text as it stood before a revision (`bug edit`), and who revised it, when. */
+export interface BugRevision {
+  readonly at: number;
+  /** Who revised it: an agent's id, `leader`, or `person`. */
+  readonly by: string;
+  /** The title and body before this revision. */
+  readonly title: string;
+  readonly markdown: string;
+}
 
 export interface BugReport {
   /** Its number (`bug N`): a count of its own, apart from the escalations. */
@@ -60,15 +82,30 @@ export interface BugReport {
   readonly agentId?: string;
   readonly title: string;
   readonly markdown: string;
-  /** A rule-raised report's event: the ledger row's condition. */
-  readonly condition?: Pick<Condition, "subject" | "kind" | "marks">;
+  /**
+   * The condition it stands for, read each pass (principle 1, "Level"): a
+   * member's stop (`stopCondition`). Closed by DevHub (`over`) the pass it
+   * reads false. Absent: a report of something that happened, standing
+   * until the person handles it.
+   */
+  readonly condition?: ReportCondition;
+  /**
+   * A rule-raised report's notice whose ladder ran out (`origin: "rule"`):
+   * the ledger row neither the member nor the leader settled. What it
+   * reports happened — nobody settled it, which may be DevHub misreading —
+   * so it is no condition it stands for: it stands until the person
+   * handles it, the row gone or not, its task closed or not (never
+   * swallowed). The row names what 「再試行」 starts again and 「閉じる」
+   * leaves told on the master's rung.
+   */
+  readonly ladder?: ReportCondition;
   /**
    * A report DevHub raised on a failure it saw (`origin: "devhub"`): what
    * failed and about what — one stands per key.
    */
   readonly key?: string;
   readonly at: number;
-  /** Moved to a separate task (「別タスクに移す」, `bug separate`): by whom, why. */
+  /** Moved to a separate task (`bug separate`, by anyone): by whom, why. */
   readonly moved?: {
     readonly at: number;
     readonly by: string;
@@ -78,6 +115,12 @@ export interface BugReport {
     readonly at: number;
     readonly how: BugReportHandling;
   };
+  /**
+   * Its revisions, oldest first (`bug edit`): anyone may revise a report's
+   * words into a better one, and the words it had are kept here, with who
+   * and when, so the raiser's are never replaced without trace.
+   */
+  readonly revisions?: readonly BugRevision[];
 }
 
 /** Whether `one` still stands: not handled. */
@@ -85,16 +128,99 @@ export function bugOpen(one: BugReport): boolean {
   return one.handled === undefined;
 }
 
+/** What a report stands for (`BugReport.condition`): subject, kind and marks, as the ledger keys a row. */
+export interface ReportCondition {
+  readonly subject: string;
+  readonly kind: string;
+  readonly marks: string;
+}
+
+/** The condition kind of a member's stop (`stopCondition`). */
+export const STOP_CONDITION = "member_stopped";
+
 /**
- * Whether `one` has something DevHub can try again (「再試行」): it was raised
- * on an event (`condition`, the ladder's master rung) — the event is read
- * again and told from its first responder. An agent's report has none (what
- * failed was the agent's own act: the master's words go by the task's bar),
- * nor one DevHub raised on its own failure (`key`: what it observes is read
- * again by every pass, or the step was a one-off that has gone its way).
+ * What the report DevHub raises while task `taskId`'s member `agentId`
+ * stands stopped stands for: the stop, read each pass (`LiveAgent.stop`).
  */
-export function bugRetries(one: Pick<BugReport, "condition">): boolean {
-  return one.condition !== undefined;
+export function stopCondition(
+  taskId: number,
+  agentId: string,
+): ReportCondition {
+  return {
+    subject: taskSubject(taskId),
+    kind: STOP_CONDITION,
+    marks: `agent=${agentId}`,
+  };
+}
+
+/**
+ * The key of the report DevHub raises while a task's member stands
+ * stopped (`AgentStop`: not signed in, its provider or CLI failed, DevHub
+ * could not read it): one per stopped agent, standing while the stop reads.
+ */
+export function stopKey(agentId: string): string {
+  return `member_stopped agent=${agentId}`;
+}
+
+/**
+ * The operation a report DevHub raised on its own reading (`key`)
+ * records, which 「再試行」 runs again:
+ * - `wait_check <agent>`: the look at a member's long turn, run again now
+ *   on the turn as it is then (a judgment read fresh);
+ * - `member_stopped agent=<agent>` (`stopKey`): the stopped member got
+ *   going again on its session, going on from where it stopped.
+ * Others (words its member never took, an anomaly in DevHub's records, an
+ * interrupt that failed) are read again by the next pass by themselves:
+ * nothing to run here.
+ */
+export function bugKeyRetry(
+  key: string | undefined,
+):
+  | { readonly kind: "wait_check" | "member_stopped"; readonly agentId: string }
+  | undefined {
+  const check = /^wait_check (\S+)$/u.exec(key ?? "");
+  if (check !== null) return { kind: "wait_check", agentId: check[1]! };
+  const stop = /^member_stopped agent=(\S+)$/u.exec(key ?? "");
+  if (stop !== null) return { kind: "member_stopped", agentId: stop[1]! };
+  return undefined;
+}
+
+/** The most revisions a report keeps (`BugReport.revisions`), the oldest going first. */
+export const REVISIONS_KEPT = 20;
+
+/**
+ * Report `one` revised by `by` (`bug edit`): its title and body replaced
+ * where given, the words it had kept as a revision. Anyone may: a report
+ * is revised into a better one (the owner, #195). It stays as it was
+ * otherwise — open, its number, its place in the order.
+ */
+export function reviseBug(
+  one: BugReport,
+  change: { readonly title?: string; readonly markdown?: string },
+  by: string,
+  now: number,
+): BugReport {
+  const title = change.title?.trim();
+  const markdown = change.markdown?.replace(/\s+$/u, "");
+  if (title === undefined && markdown === undefined)
+    throw new Error("bug edit needs --title or --body.");
+  if (title === "") throw new Error("a bug report's title is empty.");
+  if (markdown !== undefined && markdown.trim() === "")
+    throw new Error("a bug report's body is empty.");
+  if (
+    (title ?? one.title) === one.title &&
+    (markdown ?? one.markdown) === one.markdown
+  )
+    throw new Error(`${bugRef(one.id)} says that already: nothing to revise.`);
+  return {
+    ...one,
+    title: title ?? one.title,
+    markdown: markdown ?? one.markdown,
+    revisions: [
+      ...(one.revisions ?? []),
+      { at: now, by, title: one.title, markdown: one.markdown },
+    ].slice(-REVISIONS_KEPT),
+  };
 }
 
 /** The handled reports the store keeps, newest last (the open ones are all kept). */
@@ -124,29 +250,17 @@ export function bugRef(id: number): string {
 export const BUG_BUTTONS = {
   retry: "再試行",
   close: "閉じる",
-  mute: "既知: 通知しない",
-  separate: "別タスクに移す",
 } as const;
 
 /**
- * The buttons a report offers, in their order, each where it has something
- * to do: 「再試行」 when there is something to try again, 「閉じる」 always,
- * 「既知: 通知しない」 for one raised on an event, 「別タスクに移す」 for a
- * blocking one. The one list the board's quick replies and `task show`'s
- * `actions:` line are both made from.
+ * The buttons every report offers, in their order (the owner:
+ * 「全ての不具合報告はリトライと閉じるを用意しておけばいいよ」): the board's
+ * quick replies and `task show`'s `actions:` line.
  */
-export function bugButtons(report: {
-  readonly retry?: true;
-  readonly event?: string;
-  readonly blocking: boolean;
-}): readonly (keyof typeof BUG_BUTTONS)[] {
-  return [
-    ...(report.retry === true ? (["retry"] as const) : []),
-    "close",
-    ...(report.event === undefined ? [] : (["mute"] as const)),
-    ...(report.blocking ? (["separate"] as const) : []),
-  ];
-}
+export const BUG_ACTIONS: readonly (keyof typeof BUG_BUTTONS)[] = [
+  "retry",
+  "close",
+];
 
 /** The title of a separate report's own task. */
 export function bugTaskTitle(report: Pick<BugReport, "title">): string {
@@ -175,22 +289,48 @@ export function bugReportFrom(value: unknown): BugReport | undefined {
       ? (field as Record<string, unknown>)
       : undefined;
   };
-  const condition = record("condition");
+  // A rule-raised report kept its ladder's row as `condition` before a
+  // report raised for a condition was level (a member's stop): the same
+  // row, read as its `ladder`.
+  const stored = record("condition");
+  const ladder = record("ladder") ?? (origin === "rule" ? stored : undefined);
+  const condition = origin === "rule" ? undefined : stored;
   const moved = record("moved");
   const handled = record("handled");
   // Words for the leader and 「直した・読み直して」 were ways of handling it
   // that are gone (`readTasksFile` converts them, said); a handling that
   // does not read would read the report as open again. Neither is read past.
+  // 「既知: 通知しない」 (`mute`) was a button before every report had the
+  // two (#195): its mute is the task's (`Task.suppressed`), and the report
+  // it handled reads as closed.
+  const how = handled?.["how"] === "mute" ? "close" : handled?.["how"];
   if (
     "answer" in one ||
     (one["handled"] !== undefined &&
       (handled === undefined ||
         typeof handled["at"] !== "number" ||
-        (handled["how"] !== "retry" &&
-          handled["how"] !== "close" &&
-          handled["how"] !== "mute")))
+        (how !== "retry" && how !== "close" && how !== "over")))
   )
     return undefined;
+  const revisions = Array.isArray(one["revisions"])
+    ? one["revisions"].flatMap((each: unknown): BugRevision[] => {
+        if (typeof each !== "object" || each === null) return [];
+        const r = each as Record<string, unknown>;
+        return typeof r["at"] === "number" &&
+          typeof r["by"] === "string" &&
+          typeof r["title"] === "string" &&
+          typeof r["markdown"] === "string"
+          ? [
+              {
+                at: r["at"],
+                by: r["by"],
+                title: r["title"],
+                markdown: r["markdown"],
+              },
+            ]
+          : [];
+      })
+    : [];
   return {
     id,
     taskId,
@@ -207,8 +347,27 @@ export function bugReportFrom(value: unknown): BugReport | undefined {
       ? {
           condition: {
             subject: condition["subject"],
-            kind: condition["kind"] as Condition["kind"],
+            kind: condition["kind"],
             marks: condition["marks"],
+          },
+        }
+      : // A stop's report stored before it carried its condition: the
+        // same stop, read as it is now.
+        typeof one["key"] === "string" &&
+          bugKeyRetry(one["key"])?.kind === "member_stopped"
+        ? {
+            condition: stopCondition(taskId, bugKeyRetry(one["key"])!.agentId),
+          }
+        : {}),
+    ...(ladder !== undefined &&
+    typeof ladder["subject"] === "string" &&
+    typeof ladder["kind"] === "string" &&
+    typeof ladder["marks"] === "string"
+      ? {
+          ladder: {
+            subject: ladder["subject"],
+            kind: ladder["kind"],
+            marks: ladder["marks"],
           },
         }
       : {}),
@@ -232,8 +391,9 @@ export function bugReportFrom(value: unknown): BugReport | undefined {
       : {
           handled: {
             at: handled["at"] as number,
-            how: handled["how"] as BugReportHandling,
+            how: how as BugReportHandling,
           },
         }),
+    ...(revisions.length === 0 ? {} : { revisions }),
   };
 }

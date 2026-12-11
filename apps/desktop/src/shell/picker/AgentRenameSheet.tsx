@@ -45,8 +45,8 @@ export function AgentRenameSheet({
   /**
    * Every Agent there is, or nothing while this page is still being told.
    *
-   * The picker page is a page of its own, so its projection is
-   * in flight while the sheet mounts. "I have not been told" is not "the Agent
+   * The picker's projection can still be in flight while the sheet
+   * mounts. "I have not been told" is not "the Agent
    * is gone" — reading them as the same thing closes the sheet on the frame it
    * opens and leaves the layer up with nothing on it.
    */

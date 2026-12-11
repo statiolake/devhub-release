@@ -4,6 +4,38 @@
  * lifecycle, whoever raises it (a task's member, the leader, `task done`,
  * DevHub) and whatever it is about.
  *
+ * **The principles** ("The principles"; statiolake/project-items#194,
+ * #195, #199) — every kind and case below is an instance, none an
+ * exception:
+ *
+ * 1. **Level.** What is raised for a condition — DevHub's
+ *    (`Escalation.condition`: a CLI's prompt or question, a usage limit, a
+ *    browser handover; a member's stop, `BugReport.condition`) or an
+ *    agent's event (`Escalation.suppress`) — stands while it holds and
+ *    goes the pass it reads false: shown, in screening, a draft or held
+ *    alike, so it is never shown while false (`standsForCondition`;
+ *    `#closeGone` in the service, the one rule). Closed while it still
+ *    holds, the next pass raises it again. What is raised for no condition
+ *    — an agent's words — goes when its member runs, and at the hour; a
+ *    report of what happened (an agent's report, DevHub's own failure, a
+ *    ladder run out, `BugReport.ladder`) is history and stands until the
+ *    person handles it.
+ * 2. **An escalation is a question**: words and buttons, every answer to
+ *    the leader. What it is about decides the one thing DevHub adds to its
+ *    first button (`KindCard.special`): a step (`--step`) records the
+ *    approval, an event (`--event`) mutes it, the work done (`task done`)
+ *    closes the task. About nothing more it is a plain question that
+ *    records nothing. No agent names a kind: `askedKind` reads it off what
+ *    is carried.
+ * 3. **A bug report is something wrong** (`model/bugReports.ts`), a member
+ *    stopped by a failure included: two buttons, 「再試行」 (do again what
+ *    failed) and 「閉じる」 (close; nothing more), its words anyone's to
+ *    revise.
+ * 4. **One stands on a task**, the strongest (`model/forMaster.ts`); the
+ *    outranked is held as a draft and comes back by promotion.
+ * 5. **The person's own words record nothing**: only a button acts by
+ *    rule.
+ *
  * - **Every answer goes to the leader** (a leader turn about its task, or
  *   the main leader for one on a tracking task): the leader digests the
  *   person's words and decides — tells the member, acts itself, records
@@ -14,20 +46,26 @@
  *   about no task, or that cannot be shown on its own, is put on a tracking
  *   task made for it (`Task.tracking`), which closes with it. Constructing
  *   one with no task is a DevHub bug (`createEscalation` throws).
- * - **It ends by an answer, at the hour, with its member running, or with
- *   its task** — nothing else takes it off the board: no premise, no
- *   condition read false. Its member running withdraws what its task
- *   shows (but a kind that `standsWhileRunning`); its task closed or
- *   dropped withdraws it. At the hour every kind is withdrawn
+ * - **It ends by an answer, its condition read false, at the hour, with
+ *   its member running, or with its task** — nothing else takes it off the
+ *   board. What stands for a condition is ruled by it alone (principle 1);
+ *   its member running withdraws the rest, an agent's words, which a run
+ *   changes; its task closed or dropped withdraws it (a held draft too:
+ *   what ends it shown ends it held). At the hour every
+ *   shown kind is withdrawn (a draft, held or not, has no hour)
  *   (`THE_HOUR_MS`); whatever still needs the person is raised again by
  *   whoever raised it (an agent judging again, DevHub's rule reading its
  *   condition again).
  * - **Two slots per task**: one shown, one draft. What an agent raises is
  *   the task's draft (a second is refused, naming it), shown once its
- *   raiser stops and the slot is free; what DevHub raises is shown at
- *   once, on the task when its slot is free, else on a tracking task of
- *   its own (its condition still naming the task), never dropped. One
- *   stands per DevHub condition (`Escalation.condition`).
+ *   raiser stops and the slot is free; what DevHub raises (a member's live
+ *   request) is shown at once on its task, about no task on a tracking
+ *   task of its own, never dropped. One stands per DevHub condition
+ *   (`Escalation.condition`). **One thing is shown on a task at a time**,
+ *   the strongest (`model/forMaster.ts`): a bug report, then a member's
+ *   live request, then any other escalation — what is outranked is put
+ *   back to the task's draft (`held`), shown again by the same promotion
+ *   once nothing stands there.
  *
  * A member's is held for a leader turn that screens it (`screening`):
  * sent back (withdrawn), answered by the leader, or released to the board
@@ -54,34 +92,53 @@ import {
 export type EscalationOrigin = "member" | "leader" | "devhub";
 
 /**
- * The kinds a member chooses from (`escalation new --kind`): permission to
- * go ahead with a step that is hard to undo, something agents cannot do by
- * construction (a credential, a secret, access), muting an event of its
- * task DevHub keeps saying, believed wrong (`suppress_event`). A DevHub bug
- * is no escalation: it is a bug report (`model/bugReports.ts`).
- * `done` is `task done`'s, never `escalation new`'s; `observed` is DevHub's.
+ * What an agent asks (`escalation new`), named by what it carries — never
+ * chosen by name: a plain question (`question`, neither `--step` nor
+ * `--event`), the approval of a step of its task's workflow (`approval`,
+ * `--step`), or muting an event of its task DevHub keeps saying, believed
+ * wrong (`suppress_event`, `--event`). A DevHub bug is no escalation: it is
+ * a bug report (`model/bugReports.ts`).
  */
-export const MEMBER_KINDS = [
-  "proceed",
-  "blocked_by_mechanism",
-  "suppress_event",
-] as const;
+export const ASKED_KINDS = ["question", "approval", "suppress_event"] as const;
 
-export type MemberKind = (typeof MEMBER_KINDS)[number];
+export type AskedKind = (typeof ASKED_KINDS)[number];
 
-/** Every kind of escalation (`KIND_CARDS`). */
+/**
+ * Every kind of escalation (`KIND_CARDS`): **what DevHub does by rule on its
+ * answer**, and nothing else. `question` is the base case — nothing — and
+ * every other kind is a question whose first button has DevHub do one
+ * thing besides delivering the answer: `approval` records its step,
+ * `done` (`task done`'s) closes the task, `suppress_event` mutes its event,
+ * `usage_limit` (DevHub's) waits on the reset or starts the member afresh,
+ * `browser_handover` (DevHub's) declines the member's `browser ask`.
+ */
 export const ESCALATION_KINDS = [
-  ...MEMBER_KINDS,
+  ...ASKED_KINDS,
   "done",
-  "observed",
   "usage_limit",
   "browser_handover",
 ] as const;
 
 export type EscalationKind = (typeof ESCALATION_KINDS)[number];
 
-export function isMemberKind(kind: string): kind is MemberKind {
-  return (MEMBER_KINDS as readonly string[]).includes(kind);
+/** Refused: both `--step` and `--event`. */
+export const STEP_OR_EVENT =
+  "--step and --event do not go together: an escalation asks one thing (a step's approval, or muting an event).";
+
+/**
+ * The kind of what an agent asks: an `approval` when it names a step
+ * (`--step`), a `suppress_event` when it names an event (`--event`), else
+ * a plain `question`; both is refused.
+ */
+export function askedKind(request: {
+  readonly step?: string;
+  readonly suppress?: unknown;
+}): AskedKind {
+  if (request.step !== undefined && request.suppress !== undefined)
+    refuse(STEP_OR_EVENT);
+  if (request.step !== undefined) return "approval";
+  if (request.suppress !== undefined) return "suppress_event";
+  return "question";
 }
 
 export function isEscalationKind(kind: string): kind is EscalationKind {
@@ -131,18 +188,14 @@ export interface KindCard {
   readonly examples?: Words;
   /** Who raises it, in words (the spec's table; nothing branches on it). */
   readonly raisedBy: string;
-  /**
-   * Stands while its task's member runs (docs/orchestrator.md, "An
-   * escalation and a running member"): not withdrawn when the member moves
-   * on, since it is not about the member being stuck. Absent: withdrawn.
-   */
-  readonly standsWhileRunning?: true;
   /** The board's buttons as raised; absent: the raiser's own, or none. */
   readonly options?: readonly string[];
   /** Its special buttons and what DevHub does on each by rule, first. */
   readonly specials?: readonly SpecialButton[];
   /** What a member is told besides, raising it (the member's skill). */
   readonly memberNote?: string;
+  /** How the member's skill names it, for a kind an agent asks. */
+  readonly asked?: string;
 }
 
 /** A `usage_limit`'s 「上限回復まで待つ」: the task waits on the reset. */
@@ -171,17 +224,16 @@ export function suppressRefusal(event: string): string | undefined {
   return `--event ${JSON.stringify(event)} is no event DevHub says: name the event as its notification did (ci_failing, review_comments, no_progress, …).`;
 }
 
-/** Refused: `--event` or `--pr` on another kind than `suppress_event`. */
+/** Refused: an event to mute on another kind than `suppress_event`. */
 export const SUPPRESS_ONLY =
-  "--event and --pr go with --kind suppress_event only.";
+  "an event to mute (--event, --pr) makes the escalation a mute of that event: it goes with nothing else (no --step).";
 
-/** Refused: a `suppress_event` without its event — the command line's and the store's one wording. */
+/** Refused: a `suppress_event` without its event. */
 export const SUPPRESS_NEEDS =
-  "--kind suppress_event needs --event <the event's kind> (and --pr <URL> to mute it about one pull request only): which event of your task to mute.";
+  "muting an event needs --event <the event's kind> (and --pr <URL> to mute it about one pull request only): which event of your task to mute.";
 
 /**
- * What a `suppress_event` asks to mute (`Escalation.suppress`), and what
- 「既知: 通知しない」 mutes: an event of the task by its kind, and its
+ * What a `suppress_event` asks to mute (`Escalation.suppress`): an event of the task by its kind, and its
  * subject — a card of the task by its key (`https://github.com/o/r/pull/12`),
  * or empty for every row of that kind on the task.
  */
@@ -192,8 +244,9 @@ export interface EventSuppression {
 
 /**
  * An event muted on a task (`Task.suppressed`): the person's
- * 「通知を止めてよい」 on `suppress_event` `escalation`, or 「既知: 通知しない」
- * on a bug report (`bug`). It lasts until its condition is read false once
+ * 「通知を止めてよい」 on `suppress_event` `escalation`, or (stored before
+ * every report had the same two buttons) a bug report's former
+ * 「既知: 通知しない」 (`bug`). It lasts until its condition is read false once
  * (no row of it stands), or the task ends.
  */
 export interface SuppressedEvent extends EventSuppression {
@@ -218,43 +271,44 @@ export function mutes(
 
 /** Every kind's card: the one table. */
 export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
-  proceed: {
-    kind: "proceed",
+  question: {
+    kind: "question",
     means: {
-      ja: "取り返しのつかない工程に進んでよいか",
-      en: "permission to go ahead with a step that is hard to undo",
+      ja: "自分では決められず、マスターにしかできない判断・許し・作業",
+      en: "anything you cannot settle yourself that only the master can: a judgement, a permission, something only they can do",
     },
     examples: {
-      ja: "レビューの公開・マージ・リリース・削除・他人への連絡",
-      en: "publishing a review, merging, releasing, deleting, writing to someone",
+      ja: "方針の確認・他人への連絡・本番作業の依頼・マージ・リリース・削除・マスターにしかない認証情報やアクセス (秘密そのものは書かない)",
+      en: "a policy check, writing to someone, asking for production work, merging, releasing, deleting, a login, credential or access only the master has (never the secret itself)",
     },
+    asked: "A plain question",
     raisedBy:
-      "a member (`escalation new --kind proceed [--step S]`), the leader",
+      "a member or the leader (`escalation new` with neither `--step` nor `--event`); DevHub, for a member's CLI's permission prompt or question (the leader's `agent forward` too)",
+    memberNote:
+      'The base case, for anything you ask the master: `escalation new --title "顧客に連絡してよいか" --body -`. Its buttons are yours (`--option TEXT`, repeated, at most 8; none: the master answers in words); no answer records anything, and every answer goes to the leader. Say what is needed, where (which machine, which command) and what goes on once answered; never a secret itself. Show the evidence (real output, test or CI results, screenshots, the pull request).',
+  },
+  approval: {
+    kind: "approval",
+    means: {
+      ja: "ワークフローの工程を通る許し (--step <工程>)",
+      en: "the approval to pass a step of the task's workflow (`--step <step>`)",
+    },
+    examples: {
+      ja: "状態の approval (入るとき) か exit_approval (出るとき) の工程",
+      en: "a state's `approval` (entering it) or `exit_approval` (leaving it)",
+    },
+    asked: "A step's approval (`--step S`)",
+    raisedBy: "a member or the leader (`escalation new --step S`)",
     options: ["すすめてよい", "直してほしい"],
     specials: [
       {
         button: "すすめてよい",
         effect: "approve",
-        does: 'records the step (`Task.approvals`), its premise unchanged, which lets the task enter the state that needs it ("Workflows")',
+        does: 'records the step (`Task.approvals`), its premise unchanged, which lets the task pass the state that needs it once ("Workflows")',
       },
     ],
     memberNote:
-      'With a workflow, a state marked `approval = "<step>"` (`task show` says which) is entered only with the master\'s 「すすめてよい」 on a `proceed` for that step: `--step <step>` (left out when there is one). Show the evidence (real output, test or CI results, screenshots, the pull request).',
-  },
-  blocked_by_mechanism: {
-    kind: "blocked_by_mechanism",
-    means: {
-      ja: "エージェントには仕組み上できないこと",
-      en: "something agents cannot do by construction",
-    },
-    examples: {
-      ja: "認証情報・秘密・アクセス",
-      en: "a login, a credential or secret, an OAuth approval, access",
-    },
-    raisedBy: "a member, the leader",
-    options: ["済ませた", "できない"],
-    memberNote:
-      "Say what is needed, where (which machine, which command) and what goes on once done; never the secret itself.",
+      "A question that names a step of your task's workflow (`--step <step>`: a state's `approval` = entering it, or `exit_approval` = leaving it; `task show` says which); a step the workflow does not have is refused. The master's 「すすめてよい」 records the approval, which lets the task pass that step once: it is used up when the task leaves the step, and nothing is recorded if the task or its pull request's head changed after it was shown. Show the evidence (real output, test or CI results, screenshots, the pull request).",
   },
   done: {
     kind: "done",
@@ -271,18 +325,6 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
         does: 'the task is closed at once, by rule, with the cleanup ("Completion")',
       },
     ],
-  },
-  observed: {
-    kind: "observed",
-    means: {
-      ja: "DevHub が見ていて、マスターにしか決められないこと",
-      en: "something DevHub sees that only the person can settle",
-    },
-    examples: {
-      ja: "メンバーの CLI の権限の確認・質問",
-      en: "a member's CLI on a permission prompt or a question",
-    },
-    raisedBy: "DevHub; the leader (`agent forward`)",
   },
   usage_limit: {
     kind: "usage_limit",
@@ -319,11 +361,9 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
       ja: "作業の外の原因 (外部サービスの障害など) で落ち続ける CI の ci_failing",
       en: "ci_failing for a CI that fails from a cause outside the work, such as an external service",
     },
+    asked: "Muting an event (`--event KIND [--pr URL]`)",
     raisedBy:
-      "a member (`escalation new --kind suppress_event --event KIND [--pr URL]`), the leader",
-    // Not about the member being stuck: its member working on (other
-    // work, other news) leaves it standing.
-    standsWhileRunning: true,
+      "a member or the leader (`escalation new --event KIND [--pr URL]`)",
     options: [SUPPRESS_YES, SUPPRESS_NO],
     specials: [
       {
@@ -346,9 +386,6 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
       en: "a sign-in, 2FA, a captcha",
     },
     raisedBy: "DevHub (a member's `devhub --tell browser ask`)",
-    // Its member is in a turn the whole time (the waiting `browser ask`):
-    // that is the wait itself, not the member moving on.
-    standsWhileRunning: true,
     options: [BROWSER_DECLINE],
     specials: [
       {
@@ -370,14 +407,12 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
  */
 export const THE_HOUR_MS = 60 * 60_000;
 
-/** The board's buttons of a `proceed`: go ahead, or redo. */
-export const PROCEED_OPTIONS = KIND_CARDS.proceed.options!;
-/** The board's buttons of a `blocked_by_mechanism`. */
-export const BLOCKED_OPTIONS = KIND_CARDS.blocked_by_mechanism.options!;
+/** The board's buttons of an `approval`: go ahead, or redo. */
+export const APPROVAL_OPTIONS = KIND_CARDS.approval.options!;
 /** The board's buttons of a `done`: close it, or redo. */
 export const DONE_OPTIONS = KIND_CARDS.done.options!;
-/** A `proceed`'s go-ahead. */
-export const PROCEED_YES = KIND_CARDS.proceed.specials![0]!.button;
+/** An `approval`'s go-ahead: records the step. */
+export const APPROVE_YES = KIND_CARDS.approval.specials![0]!.button;
 /** A `done`'s 「完了」: the task closed at once. */
 export const DONE_YES = KIND_CARDS.done.specials![0]!.button;
 
@@ -477,7 +512,7 @@ export interface Escalation {
   /** What "yes" means: the raiser's recommendation. */
   readonly recommendation?: Recommendation;
   /**
-   * A `proceed`'s premise, taken at release: read when 「すすめてよい」
+   * An `approval`'s premise, taken at release: read when 「すすめてよい」
    * arrives, which records the step only if it holds. It ends nothing.
    */
   readonly premise?: EscalationPremise;
@@ -491,14 +526,19 @@ export interface Escalation {
    * (`escalation edit`). The first pass that finds its raiser stopped (`by`
    * idle or gone; none: an outside caller, at once) and the task's
    * escalation slot empty makes it the task's escalation (`promoteDraft`).
+   * `held`: one that was shown (or in screening), put back to the task's
+   * draft because something stronger stands on its task — a bug report, or
+   * a member's live request (`holdEscalation`, `model/forMaster.ts`) — kept
+   * as it was, not amended, shown again by the same promotion once nothing
+   * stands on the task.
    */
-  readonly draft?: { readonly by?: string };
+  readonly draft?: EscalationDraft;
   /**
    * Raised by a member and not yet on the person's board: a leader turn
    * screens it (`escalation screen`). `by`: the agent that raised it.
    */
   readonly screening?: { readonly by: string };
-  /** A `proceed`'s workflow step (`--step`): a state's `approval`. */
+  /** An `approval`'s workflow step (`--step`): a state's `approval` or `exit_approval`; set exactly on that kind. */
   readonly step?: string;
   /** A `suppress_event`'s event and subject (`--event`, `--pr`). */
   readonly suppress?: EventSuppression;
@@ -527,6 +567,29 @@ export interface Escalation {
  * condition — subject, kind and marks, as the ledger keys one (a live
  * request of a member's: its prompt, its question, its usage limit).
  */
+/** `Escalation.draft`: whose it is, and whether it was shown before (`held`). */
+export interface EscalationDraft {
+  readonly by?: string;
+  /** Put back from the board (or screening) at `at`, under what stood (`HeldUnder`). */
+  readonly held?: { readonly at: number } & HeldUnder;
+}
+
+/**
+ * What a held escalation was put back under (`model/forMaster.ts`): the
+ * bug report `bug` on its task, or the member's live request `escalation`
+ * shown there.
+ */
+export type HeldUnder =
+  | { readonly bug: number; readonly escalation?: undefined }
+  | { readonly escalation: number; readonly bug?: undefined };
+
+/** What a held escalation is held under, as the CLI and the log name it: `bug N` or `!N`. */
+export function heldUnderRef(under: HeldUnder): string {
+  return under.bug !== undefined
+    ? `bug ${String(under.bug)}`
+    : `!${String(under.escalation)}`;
+}
+
 export interface EscalationCondition {
   readonly subject: string;
   readonly kind: string;
@@ -541,6 +604,21 @@ export interface EscalationCondition {
  */
 export function permissionRule(agentId: string, request: string): string {
   return `agent=${agentId} request=${request}`;
+}
+
+/**
+ * Whether `one` stands for a condition it reads (principle 1, "Level"):
+ * DevHub's, raised on a condition (`condition`), or an agent's asking to
+ * mute an event (`suppress`). Such a one stands while what it is about
+ * reads true and goes when it reads false, whatever its member does; one
+ * that stands for no condition — an agent's words, which nothing can read
+ * again — goes when its member runs (the agent moved on: what it asked may
+ * no longer be what it needs) and at the hour.
+ */
+export function standsForCondition(
+  one: Pick<Escalation, "condition" | "suppress">,
+): boolean {
+  return one.condition !== undefined || one.suppress !== undefined;
 }
 
 /** The same condition: one subject, kind and marks. */
@@ -562,12 +640,17 @@ export function raisedOn(
   );
 }
 
-/** Whether pending `one` stands for `condition`: DevHub raised it on it. */
+/**
+ * Whether `one` stands for `condition`: DevHub raised it on it, and it is
+ * pending — or a draft, held under something stronger on its task
+ * (`isHeld`): the same request, shown again once that is over, never
+ * raised twice.
+ */
 export function standsFor(
   one: Escalation,
   condition: EscalationCondition,
 ): boolean {
-  return isPending(one) && raisedOn(one, condition);
+  return (isPending(one) || isDraft(one)) && raisedOn(one, condition);
 }
 
 /**
@@ -684,6 +767,14 @@ export function escalatedOn(escalations: readonly Escalation[]): boolean {
 /** The task's draft (`Escalation.draft`): not shown, not closed. */
 export function isDraft(escalation: Escalation): boolean {
   return escalationState(escalation) === "draft";
+}
+
+/**
+ * A draft that was shown before, put back under something stronger on its
+ * task (`EscalationDraft.held`).
+ */
+export function isHeld(escalation: Escalation): boolean {
+  return isDraft(escalation) && escalation.draft?.held !== undefined;
 }
 
 export function isOpen(escalation: Escalation): boolean {
@@ -825,7 +916,7 @@ export interface NewEscalation {
   /** Who raised it: always said, never guessed. */
   readonly origin: EscalationOrigin;
   readonly kind: EscalationKind;
-  /** A `proceed`'s step (a state's `approval`). */
+  /** An `approval`'s step (a state's `approval`): required on that kind, refused on any other. */
   readonly step?: string;
   /** A `suppress_event`'s event and subject. */
   readonly suppress?: EventSuppression;
@@ -920,6 +1011,27 @@ export function checkSuppression(
   };
 }
 
+/**
+ * An `approval`'s step: required on that kind (it is what the approval
+ * records), refused on any other — a question with no step records
+ * nothing, so it carries none.
+ */
+export function checkStep(
+  kind: EscalationKind,
+  step: string | undefined,
+): { step?: string } {
+  if (kind !== "approval") {
+    if (step !== undefined)
+      refuse(
+        `a step goes with an approval only (this is a ${kind}): an escalation that names a step is the approval of that step.`,
+      );
+    return {};
+  }
+  if (step === undefined || step.trim() === "")
+    refuse("an approval names the step it approves (--step <step>).");
+  return { step: step.trim() };
+}
+
 /** Make an escalation, held for screening if a member raised it. */
 export function createEscalation(
   id: number,
@@ -945,7 +1057,7 @@ export function createEscalation(
     ...(recommendation === undefined ? {} : { recommendation }),
     origin: request.origin,
     kind: request.kind,
-    ...(request.step === undefined ? {} : { step: request.step }),
+    ...checkStep(request.kind, request.step),
     ...checkSuppression(request.kind, request.suppress),
     ...(request.agentId === undefined ? {} : { agentId: request.agentId }),
     ...(request.cause === undefined ? {} : { cause: request.cause }),
@@ -961,7 +1073,7 @@ export function createEscalation(
 
 /**
  * The leader's screening turn passes a report to the person: it is open
- * now. The caller (`releaseScreened` in the rules) gives a `proceed` its
+ * now. The caller (`releaseScreened` in the rules) gives an `approval` its
  * premise.
  */
 export function screenEscalation(
@@ -1042,6 +1154,34 @@ export function escalationQuickReplies(escalation: {
     escalation.recommendation.option === undefined
     ? [YES_REPLY, ...options]
     : options;
+}
+
+/**
+ * Pending `escalation` put back to its task's draft (`EscalationDraft.held`):
+ * something stronger stands on its task (`under`: a bug report, or a
+ * member's live request), and a task shows one thing at a time
+ * (`model/forMaster.ts`). Kept as it was — its screening, its release, its
+ * premise, its condition — and told to nobody: shown again by the draft's
+ * promotion once nothing stands on the task.
+ */
+export function holdEscalation(
+  escalation: Escalation,
+  under: HeldUnder,
+  now: number,
+): Escalation {
+  if (!isPending(escalation))
+    refuse(
+      `!${String(escalation.id)} is ${escalationState(escalation)}: only a pending one is put back to its draft.`,
+    );
+  return {
+    ...escalation,
+    draft: {
+      held:
+        under.bug !== undefined
+          ? { at: now, bug: under.bug }
+          : { at: now, escalation: under.escalation },
+    },
+  };
 }
 
 /** The note on an escalation withdrawn with its task (closed or dropped). */
@@ -1196,6 +1336,10 @@ export function escalationFrom(value: unknown, where: string): Escalation {
     ...ruleFieldsFrom(value),
     origin: read.origin,
     kind: read.kind,
+    // A step is an approval's alone (`checkStep`).
+    ...(read.kind === "approval" && typeof value["step"] === "string"
+      ? { step: value["step"] }
+      : {}),
     ...conditionFieldsFrom(value, where),
   };
 }
@@ -1239,10 +1383,51 @@ interface ReadKind {
 }
 
 /**
- * A stored escalation's origin and kind, both as this DevHub knows them;
- * refused otherwise. What the board held apart before version 7 (the
- * ledger's rows to the person) became escalations with it
- * (`migrateTasksV6`).
+ * The kinds DevHub kept before an escalation's kind became what its answer
+ * does by rule (statiolake/project-items#194), and what each is now —
+ * the one place they are read (`kindOf`, on load): a `proceed` that named a
+ * step is that step's `approval`; one that named none, a
+ * `blocked_by_mechanism`, an `observed`, and DevHub's `sign_in` and
+ * `member_failed` (a member's stop, a bug report now: `RETIRED_STOP_CONDITIONS`)
+ * are plain `question`s, their buttons kept as they were raised.
+ */
+export function retiredKind(
+  kind: string,
+  step: unknown,
+): EscalationKind | undefined {
+  switch (kind) {
+    case "proceed":
+      return typeof step === "string" && step !== "" ? "approval" : "question";
+    case "blocked_by_mechanism":
+    case "observed":
+    case "sign_in":
+    case "member_failed":
+      return "question";
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * The conditions DevHub raised a member's stop on as an escalation before
+ * a stop was a bug report (`sign_in`, `member_failed`): one still open on
+ * load is withdrawn (`retireStopEscalations`), and the pass raises the
+ * stop as a bug report if it still reads.
+ */
+export const RETIRED_STOP_CONDITIONS: readonly string[] = [
+  "sign_in",
+  "member_failed",
+];
+
+/** The note on a member's stop escalation withdrawn on load. */
+export const RETIRED_STOP_NOTE =
+  "メンバーの停止は不具合報告で上がるようになったので取り下げ (止まったままなら不具合報告として上がる)";
+
+/**
+ * A stored escalation's origin and kind, both as this DevHub knows them —
+ * a retired kind read as what it is now (`retiredKind`); refused otherwise.
+ * What the board held apart before version 7 (the ledger's rows to the
+ * person) became escalations with it (`migrateTasksV6`).
  */
 function kindOf(value: Record<string, unknown>, where: string): ReadKind {
   const origin = value["origin"];
@@ -1251,12 +1436,27 @@ function kindOf(value: Record<string, unknown>, where: string): ReadKind {
       `${where}'s origin ${JSON.stringify(origin)} is not one (member, leader, devhub).`,
     );
   const kind = value["kind"];
-  if (
-    typeof kind !== "string" ||
-    !(ESCALATION_KINDS as readonly string[]).includes(kind)
-  )
+  if (typeof kind !== "string")
     refuse(`${where}'s kind ${JSON.stringify(kind)} is not one.`);
-  return { origin, kind: kind as EscalationKind };
+  const now = isEscalationKind(kind) ? kind : retiredKind(kind, value["step"]);
+  if (now === undefined)
+    refuse(`${where}'s kind ${JSON.stringify(kind)} is not one.`);
+  return { origin, kind: now };
+}
+
+/** A stored `Escalation.draft`, read back. */
+function draftFrom(value: Record<string, unknown>): EscalationDraft {
+  const held = value["held"];
+  return {
+    ...(typeof value["by"] === "string" ? { by: value["by"] } : {}),
+    ...(!isRecord(held) || typeof held["at"] !== "number"
+      ? {}
+      : typeof held["bug"] === "number"
+        ? { held: { at: held["at"], bug: held["bug"] } }
+        : typeof held["escalation"] === "number"
+          ? { held: { at: held["at"], escalation: held["escalation"] } }
+          : {}),
+  };
 }
 
 /** The recommendation, premise and the rule's fields, read back. */
@@ -1272,7 +1472,6 @@ function ruleFieldsFrom(
     | "screening"
     | "draft"
     | "screened"
-    | "step"
     | "suppress"
   >
 > {
@@ -1319,17 +1518,7 @@ function ruleFieldsFrom(
     typeof value["screening"]["by"] === "string"
       ? { screening: { by: value["screening"]["by"] } }
       : {}),
-    ...(isRecord(value["draft"])
-      ? {
-          draft:
-            typeof value["draft"]["by"] === "string"
-              ? { by: value["draft"]["by"] }
-              : {},
-        }
-      : {}),
-    ...(typeof value["step"] === "string" && value["step"] !== ""
-      ? { step: value["step"] }
-      : {}),
+    ...(isRecord(value["draft"]) ? { draft: draftFrom(value["draft"]) } : {}),
     ...suppressFrom(value["suppress"]),
     ...(isRecord(value["screened"]) &&
     typeof value["screened"]["at"] === "number" &&
@@ -1418,7 +1607,7 @@ export function kindOptions(
 
 /**
  * The special button `escalation`'s answer `markdown` presses
- * (`KindCard.specials`): 「すすめてよい」 on a `proceed`, 「完了」 on a
+ * (`KindCard.specials`): 「すすめてよい」 on an `approval`, 「完了」 on a
  * `done`, 「上限回復まで待つ」 or 「閉じて開き直す」 on a `usage_limit`,
  * 「通知を止めてよい」 on a `suppress_event`; undefined: none — the
  * answer is words (and a quick reply) for the leader.

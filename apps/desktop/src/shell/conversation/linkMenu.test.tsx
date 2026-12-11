@@ -3,7 +3,7 @@
 /**
  * A link's right-click menu, wherever the conversation's renderer draws one:
  * a `devhub:` chip (Open, Copy Link, Copy Markdown Link), a file path (Open,
- * Copy Path, Copy Link), a URL (Open in Browser, Copy Link), a picture
+ * Copy Path, Copy Link), a URL (the two browsers, Copy Link), a picture
  * (Open, Copy Image, Save Image…) — and the same from the keyboard:
  * Shift+F10 or the menu key on the focused link, ⌘C for its link. A
  * link to an HTML file on this Mac also offers the two browsers
@@ -128,21 +128,37 @@ describe("a link's menu", () => {
     });
   });
 
-  it("on a URL: Open in Browser, Copy Link", async () => {
+  it("on a URL: the two browsers, Copy Link", async () => {
     const { actions } = drawn(
       "[PR](https://github.com/acme/app/pull/1)",
-      "open",
+      "open-in-builtin-browser",
     );
     fireEvent.contextMenu(screen.getByText("PR"), { clientX: 1, clientY: 1 });
     await waitFor(() => {
       expect(actions.openLink).toHaveBeenCalledWith(
         "https://github.com/acme/app/pull/1",
+        "builtin",
       );
     });
     expect(labels(actions.showContextMenu)).toEqual([
-      "ブラウザで開く",
+      "内蔵ブラウザで開く",
+      "システムブラウザで開く",
       "リンクをコピー",
     ]);
+  });
+
+  it("on a URL: システムブラウザで開く hands it to the system browser", async () => {
+    const { actions } = drawn(
+      "[PR](https://github.com/acme/app/pull/1)",
+      "open-in-system-browser",
+    );
+    fireEvent.contextMenu(screen.getByText("PR"), { clientX: 1, clientY: 1 });
+    await waitFor(() => {
+      expect(actions.openLink).toHaveBeenCalledWith(
+        "https://github.com/acme/app/pull/1",
+        "system",
+      );
+    });
   });
 
   it("leaves a right-click on selected text to the page", () => {

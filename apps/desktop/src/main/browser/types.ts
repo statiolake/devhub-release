@@ -9,7 +9,7 @@ import type { AuditLog } from "./audit.js";
 import type { BrowserControl } from "./control.js";
 import type { DebuggerMux } from "./debuggerMux.js";
 
-/** One tab: a page in DevHub's profile (or an incognito one), in its own view. */
+/** One tab: a page in DevHub's profile (or a secret one): a `<webview>` guest of the window's document, or a popup's own window. */
 export interface BrowserTab {
 	/** DevHub's id for it, stable while it is open (the strip's order is not). */
 	readonly id: number;
@@ -17,6 +17,13 @@ export interface BrowserTab {
 	readonly mux: DebuggerMux;
 	/** The tab that opened it, for a popup. */
 	readonly openerId?: number;
+	/**
+	 * A popup with features (`webviews.ts`, rule f): its page is in a small
+	 * window of its own over DevHub's, not a webview of the document. It is
+	 * a tab for Agents and scripts (they drive it, and see its opener), never
+	 * in the page's place, and never kept across a restart.
+	 */
+	readonly popupWindow?: Electron.BrowserWindow;
 	/**
 	 * Its session is not kept: an in-memory profile of its own (with its
 	 * popups), gone when it closes.
@@ -27,11 +34,19 @@ export interface BrowserTab {
 	 * secret container, shared by every tab in it.
 	 */
 	readonly container: number;
+	/**
+	 * The trusted folder whose local files its container serves
+	 * (`localFiles.ts`), by real path: none for the full session and a
+	 * secret container. What the container is, by name, is
+	 * `model/browserContainer.ts`.
+	 */
+	readonly folder?: string;
 	/** The Agent acting on it last, while it does: the strip names it. */
 	actor?: string;
 	/**
-	 * The zoom its document is drawn at, DevHub's (`zoom.ts`): set as each
-	 * document starts and when the person zooms. 1 until a document asked.
+	 * The zoom its page is drawn at, DevHub's (`zoom.ts`): its site's, said
+	 * as each navigation starts and when the person zooms; the document's
+	 * CSS `zoom` of its `<webview>`. A popup's window has none (100 %).
 	 */
 	zoom?: number;
 	/** Chromium's id for the tab, once asked (`targetIdOf`). */

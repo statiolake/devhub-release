@@ -354,7 +354,7 @@ async function main() {
   const fresh = async () => {
     win?.destroy();
     win = newWindow();
-    await win.loadURL(`${SHELL_ORIGIN}/editor.html`);
+    await win.loadURL(`${SHELL_ORIGIN}/test/editor/page.html`);
     await until("the editor", () =>
       win.webContents.executeJavaScript(
         `!!window.devhubEditorProbe && !!document.querySelector(".monaco-editor")`,

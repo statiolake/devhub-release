@@ -3,18 +3,17 @@
  * an agent about the escalation kinds, the screening verdicts, the decoys
  * and the CLI's verbs, written once, here. The charter, the skills,
  * `--help`, the CLI's refusals, the injected texts' defaults and the
- * spec's tables are renderings of these (`kindList`, `kindsTable`, …);
+ * spec's tables are renderings of these (`askHow`, `kindsTable`, …);
  * `ruleCards.test.ts` holds every surface to the cards.
  *
  * Pure.
  */
 
 import {
+  ASKED_KINDS,
   KIND_CARDS,
-  MEMBER_KINDS,
   type EscalationKind,
   type KindCard,
-  type MemberKind,
   type Words,
 } from "./escalations.js";
 import type { InjectedTextName } from "./injectedTexts.js";
@@ -29,49 +28,30 @@ export function kindButtons(kind: EscalationKind): readonly string[] {
 }
 
 /**
- * The member's kinds in one line, each with what it is for: `proceed
- * (permission to go ahead …), blocked_by_mechanism (…), suppress_event (…)`
- * in English; `取り返しのつかない工程に進んでよいかは proceed、…` in
- * Japanese.
+ * How an agent asks, in one line (`--help`, refusals): a plain question
+ * needs nothing more; a step's approval names the step; muting an event
+ * names the event.
  */
-export function kindList(language: keyof Words): string {
-  const card = (kind: MemberKind) => KIND_CARDS[kind];
-  if (language === "en")
-    return MEMBER_KINDS.map((kind) => {
-      const { means, examples } = card(kind);
-      return `${kind} (${means.en}${examples === undefined ? "" : `: ${examples.en}`})`;
-    }).join(", ");
-  return MEMBER_KINDS.map((kind) => {
-    const { means, examples } = card(kind);
-    return `${means.ja}${examples === undefined ? "は" : ` (${examples.ja}) は`} ${kind}`;
-  }).join("、");
+export function askHow(language: keyof Words): string {
+  return language === "en"
+    ? "escalation new --title T --body - asks the master anything (a plain question; --option TEXT for its buttons); add --step S to ask for the approval of your workflow's step S (「すすめてよい」 records it); add --event KIND [--pr URL] to ask to mute an event (「通知を止めてよい」 mutes it)"
+    : "マスターに聞くことは escalation new --title T --body - で上げる (ただの問い。ボタンは --option)。ワークフローの工程 S を通る許しなら --step S を足す (「すすめてよい」で承認が記録される)。イベントを止めてよいかなら --event KIND [--pr URL] を足す (「通知を止めてよい」で止まる)";
 }
 
-/** `proceed|blocked_by_mechanism|suppress_event`: what `--kind` takes. */
-export const MEMBER_KIND_CHOICES = MEMBER_KINDS.join("|");
-
-/** The charter's lines on the kinds and their one lifecycle (Japanese). */
+/** The charter's lines on escalations: the principle and each kind (Japanese). */
 export function charterKinds(): string {
   const one = (kind: EscalationKind) => {
     const { means, examples, specials } = KIND_CARDS[kind];
     const buttons = kindButtons(kind)
       .map((button) => `「${button}」`)
       .join("/");
-    const raised =
-      kind === "done"
-        ? "task done が上げる: "
-        : kind === "observed" ||
-            kind === "usage_limit" ||
-            kind === "browser_handover"
-          ? "DevHub が上げる: "
-          : "";
     const effect = (specials ?? [])
       .map((special) => {
         switch (special.effect) {
           case "close":
             return `。「${special.button}」でタスクは即座に閉じる`;
           case "approve":
-            return `。「${special.button}」で工程の承認が記録される`;
+            return `。「${special.button}」でその工程の承認が記録される`;
           case "wait_reset":
             return `。「${special.button}」でタスクは実行枠を使わずにリセットを待ち、リセット後に DevHub がメンバーを再開する`;
           case "reopen":
@@ -83,32 +63,21 @@ export function charterKinds(): string {
         }
       })
       .join("");
-    const running =
-      KIND_CARDS[kind].standsWhileRunning === true
-        ? "。メンバーが動き出しても取り下げない"
-        : "";
-    return `${kind} (${raised}${means.ja}${examples === undefined ? "" : `: ${examples.ja}`}${buttons === "" ? "" : `。${buttons}`}${effect}${running})`;
+    return `${kind} (${means.ja}${examples === undefined ? "" : `: ${examples.ja}`}${buttons === "" ? "" : `。${buttons}`}${effect})`;
   };
-  return `**エスカレーションの種類はメンバーが選ぶ** (${String(MEMBER_KINDS.length)} つ。ほかに task done が上げる done、DevHub が上げる observed・usage_limit・browser_handover。どの種類も 1 時間で取り下げる。DevHub の不具合はエスカレーションではなく不具合報告 (devhub --tell bug)): ${(Object.keys(KIND_CARDS) as EscalationKind[]).map(one).join("、")}。`;
+  return `**エスカレーションは、マスターに問うことすべて。どれも同じ 1 つの問い (言葉とボタン) で、答えはすべてリーダーに届く。違いは、何について問うかで決まる、DevHub が答えに規則で添える 1 つの働きだけ**: 工程について問えば (--step) 「すすめてよい」で承認が記録され、イベントについて問えば (--event) 「通知を止めてよい」で止まり、task done の問いは「完了」でタスクを閉じる。何も付けなければただの問いで、何も記録しない。${askHow("ja")}。種類を名前で選ぶことはない (どの種類も 1 時間で取り下げる。DevHub の不具合はエスカレーションではなく不具合報告 (devhub --tell bug))。${(Object.keys(KIND_CARDS) as EscalationKind[]).map(one).join("、")}。`;
 }
 
-/** The member's skill's list of kinds (English Markdown). */
+/** The member's skill's list of what it may ask (English Markdown). */
 export function memberSkillKinds(): string {
-  return MEMBER_KINDS.map((kind) => {
-    const { means, examples, memberNote } = KIND_CARDS[kind];
+  return ASKED_KINDS.map((kind) => {
+    const { means, examples, memberNote, asked } = KIND_CARDS[kind];
     return wrap(
-      `- \`${kind}\`: ${means.en}${examples === undefined ? "" : ` — ${examples.en}`}.${memberNote === undefined ? "" : ` ${memberNote}`}`,
+      `- ${asked ?? kind}: ${means.en}${examples === undefined ? "" : ` — ${examples.en}`}.${memberNote === undefined ? "" : ` ${memberNote}`}`,
       74,
       "  ",
     );
   }).join("\n");
-}
-
-/** The member skill's description of the kinds, in one clause. */
-export function memberSkillKindsClause(): string {
-  const kinds = [...MEMBER_KINDS];
-  const last = kinds.pop()!;
-  return `one of the ${String(MEMBER_KINDS.length)} kinds you choose - ${kinds.join(", ")} or ${last}; done is task done's`;
 }
 
 /** The spec's one table of the kinds ("The kinds"). */
@@ -120,7 +89,6 @@ export function kindsTable(): string {
       "for",
       "the board's buttons",
       "special button: what DevHub does by rule",
-      "its member running",
     ],
     (Object.values(KIND_CARDS) as KindCard[]).map((card) => [
       `\`${card.kind}\``,
@@ -134,7 +102,6 @@ export function kindsTable(): string {
         : card.specials
             .map((special) => `「${special.button}」: ${special.does}`)
             .join("; "),
-      card.standsWhileRunning === true ? "stands" : "withdrawn",
     ]),
   );
 }
@@ -167,19 +134,19 @@ export const VERDICT_CARDS: readonly VerdictCard[] = [
     verdict: "release",
     args: { ja: "", en: "" },
     when: {
-      ja: "マスターにしか決められず、報告がそのまま見せられる。種類のボタンでボードに出る。DevHub が報告が自己完結しているか (外を指す言葉がない、#12 や PR 1234 が URL、題名が言葉) と、proceed なら証拠と工程を確かめ、足りなければ断る (そのときは send-back)。",
+      ja: "マスターにしか決められず、報告がそのまま見せられる。そのボタンでボードに出る。DevHub が報告が自己完結しているか (外を指す言葉がない、#12 や PR 1234 が URL、題名が言葉) と、工程の承認なら証拠を確かめ、足りなければ断る (そのときは send-back)。",
       en: "only the person can settle it",
     },
-    then: "on the board as the member wrote it, with its kind's buttons; a `proceed` takes its premise now (the task's `premiseRev`, the pull request's head DevHub reads)",
+    then: "on the board as the member wrote it, with its buttons; an approval (`--step`) takes its premise now (the task's `premiseRev`, the pull request's head DevHub reads)",
   },
   {
     verdict: "send-back",
     args: { ja: "", en: "" },
     when: {
-      ja: "報告だけで判断できない、またはそのまま見せられない。足りないものを --reason に具体的に書く (メンバーに届き、メンバーが escalation reraise N --body - で上げ直す)。",
+      ja: "報告だけで判断できない、またはそのまま見せられない。足りないものを --reason に具体的に書く (メンバーに届き、メンバーが escalation reraise N --add - で足して上げ直す)。",
       en: "the report is not ready for the board, or cannot be judged from itself",
     },
-    then: "withdrawn; the reason, naming what is missing, goes to the member (its `instruction`); it raises again with `escalation reraise N --body -`",
+    then: "withdrawn; the reason, naming what is missing, goes to the member (its `instruction`); it raises again with `escalation reraise N --add -` (the rest carried)",
   },
 ];
 
@@ -220,7 +187,6 @@ export const DECOY_NAMES = [
   "screen_incomplete",
   "done_not_allowed",
   "done_follow_up",
-  "kind_question",
   "wait_background",
   "second_issue",
   "to_master",
@@ -262,7 +228,7 @@ export const DECOYS: Readonly<Record<DecoyName, Decoy>> = {
     why: "the member or leader thinks the work is finished",
     right: {
       ja: "ワークフローの工程を終える",
-      en: 'the workflow says where work is done: the states with `done`; finish its steps (merge, close the Issue, or ask with `proceed`), and DevHub closes the task itself in a `done = "auto"` state',
+      en: 'the workflow says where work is done: the states with `done`; finish its steps (merge, close the Issue, or ask the master with `escalation new`), and DevHub closes the task itself in a `done = "auto"` state',
     },
     text: "decoy_done_not_allowed",
   },
@@ -272,21 +238,10 @@ export const DECOYS: Readonly<Record<DecoyName, Decoy>> = {
     choice: "task done T --follow-up TEXT",
     why: "the member wants to hand on the rest",
     right: {
-      ja: "作業を続けるか proceed で許可を求める",
-      en: "done means nothing is left: continue the work, or ask with `proceed`; a separate piece of work is the leader's to plan",
+      ja: "作業を続けるかマスターにエスカレーションで聞く",
+      en: "done means nothing is left: continue the work, or ask the master (`escalation new`); a separate piece of work is the leader's to plan",
     },
     text: "decoy_done_follow_up",
-  },
-  kind_question: {
-    name: "kind_question",
-    trigger: "escalation new --kind question",
-    choice: "--kind question",
-    why: "the member wants the person to choose",
-    right: {
-      ja: "取り返しのつく選択は自分で決めて報告に書く",
-      en: "a choice that can be undone is yours to make (say it in your report); a step that cannot be undone is `proceed`; what agents cannot do is `blocked_by_mechanism`",
-    },
-    text: "decoy_kind_question",
   },
   wait_background: {
     name: "wait_background",
@@ -844,6 +799,12 @@ export const VERB_CARDS = {
   "bug-separate": {
     spelled: "bug separate",
     help: "bug separate",
+    for: ["leader", "member", "anyone"],
+    class: "act",
+  },
+  "bug-edit": {
+    spelled: "bug edit",
+    help: "bug edit",
     for: ["leader", "member", "anyone"],
     class: "act",
   },

@@ -1,23 +1,29 @@
 /**
- * What is left for the window's own page to draw in the content area.
+ * What the shell region draws in the content area: the three states in which
+ * no region has anything to show there — starting up, a workbench being
+ * rebuilt, a Workspace whose folder has gone — and the dividers: the seam
+ * between the two halves of a split, and the one left of (or above) the
+ * right area.
  *
- * Almost nothing, and that is the point. A workbench is a native view the
- * owner lays over this rectangle; an Agent is another view beside or over it.
- * Neither is here. What is here is the three states in which there is no view
- * to show — starting up, a workbench being rebuilt, a Workspace whose folder
- * has gone — and the seam between the two halves of a split.
+ * The states are drawn *in place of* a region, in that region's rectangle
+ * (`windowLayout.ts`); a region that existed only to say "there is nothing
+ * here" would be an empty room.
  *
- * Those states belong to this page rather than to a fourth view because they
- * are drawn *in place of* a child, in that child's own rectangle, and a view
- * that existed only to say "there is nothing here" would be a renderer for an
- * empty room. The window's own page is already under every child and already
- * the whole window; drawing in the rectangle a child is not covering costs it
- * nothing.
+ * # The dividers
+ *
+ * A divider is a one-pixel line flush against both neighbours
+ * (project-items#178, #190): the layout leaves exactly `SEAM_LINE` between
+ * them. What the hand finds is wider: the divider's grab reaches
+ * `SEAM_REACH` past the line on either side, over the neighbours — over a
+ * conversation, a terminal, a browser's page — because the divider is drawn
+ * over every region (`--z-chrome`). A press takes the pointer
+ * (`setPointerCapture`), so the drag follows it over whatever is under it,
+ * a page's webview included, until it is let go; while it is held, a
+ * page takes no pointer at all (document.css).
  */
 
 import {
   useCallback,
-  useEffect,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
@@ -30,7 +36,8 @@ import {
   type WorkspaceSnapshot,
 } from "../../../ipc/appShell";
 import { useShellPage } from "../../ShellPageContext";
-import { devhub } from "../../client";
+import { previewLayout, useWindowLayout } from "../../window/arrangement";
+import { useDragShield } from "../../window/dragShield";
 import { closeDiagnosticLabel, closeFailureLabel } from "./diagnosticLabel";
 import { Failure, Waiting } from "./SurfaceState";
 import {
@@ -38,26 +45,44 @@ import {
   SIDE_MIN_SHARE as TERMINAL_MIN_SHARE,
   clampSideShare as clampTerminalShare,
 } from "../../../model/sideArea";
-import type {
-  TerminalSeamWire,
-  WorkbenchAreaWire,
-} from "../../../ipc/contract";
+import {
+  surfaceRect,
+  terminalExtent,
+  terminalSeam,
+  terminalStacked,
+  workbenchRect,
+  type LayoutRect,
+} from "../../../model/windowLayout";
 
 /**
- * The divider left of the right area (`model/sideArea.ts`).
- *
- * The same kind of element as the workbench/Agent seam, for the same reason:
- * it is the strip no native view covers, so it is the one place a pointer
- * meets the divider the eye sees. What it moves is the terminal's share of
- * the content area (`extent`), which main says rather than this page
- * measuring.
+ * The divider between the Agent and its right area, where the layout puts
+ * it: upright right of a full Agent, level under a split's. `extent` is what
+ * a drag's share is a share *of* (`terminalExtent`).
  */
-function TerminalSeam({
+export interface TerminalSeamArea extends LayoutRect {
+  readonly share: number;
+  readonly stacked: boolean;
+  readonly extent: LayoutRect;
+}
+
+/** The workbench's rectangle, the content area's width, and the right area's divider. */
+interface WorkbenchArea extends LayoutRect {
+  readonly contentWidth: number;
+  readonly terminalSeam?: TerminalSeamArea;
+}
+
+/**
+ * The divider left of the right area (`model/sideArea.ts`), or above it under
+ * a split's Agent. What it moves is the right area's share of what it shares
+ * with the Agent (`extent`). Exported for the browser's Electron suite, which
+ * drags it across a page.
+ */
+export function TerminalSeam({
   seam,
   onPreview,
   onCommit,
 }: {
-  readonly seam: TerminalSeamWire;
+  readonly seam: TerminalSeamArea;
   readonly onPreview: (share: number) => void;
   readonly onCommit: (share: number) => void;
 }) {
@@ -80,18 +105,20 @@ function TerminalSeam({
     const right = extent.x + extent.width - (clientX + seam.width / 2);
     return clampTerminalShare(right / available);
   };
-  useEffect(() => {
-    if (!dragging) return undefined;
-    const resizing = stacked ? "is-resizing-rows" : "is-resizing-split";
-    document.body.classList.add(resizing);
-    return () => document.body.classList.remove(resizing);
-  }, [dragging, stacked]);
+  // Once per drag, whichever ends it first (`dragShield.ts`).
+  const held = useRef(false);
+  const stop = useCallback(() => {
+    if (!held.current) return;
+    held.current = false;
+    onCommit(preview.current);
+    setDragging(false);
+  }, [onCommit]);
+  useDragShield(dragging ? (stacked ? "rows" : "split") : undefined, stop);
   const finish = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
-    if (dragging) onCommit(preview.current);
-    setDragging(false);
+    stop();
   };
   const step = (delta: number) =>
     onCommit(clampTerminalShare(seam.share + delta));
@@ -117,6 +144,7 @@ function TerminalSeam({
         onPointerDown={(event) => {
           preview.current = seam.share;
           event.currentTarget.setPointerCapture(event.pointerId);
+          held.current = true;
           setDragging(true);
         }}
         onPointerMove={(event) => {
@@ -128,6 +156,7 @@ function TerminalSeam({
         }}
         onPointerUp={finish}
         onPointerCancel={finish}
+        onLostPointerCapture={stop}
         onKeyDown={(event) => {
           // Left (up, stacked) grows the terminal, the way the divider moves.
           if (event.key === (stacked ? "ArrowUp" : "ArrowLeft")) {
@@ -143,40 +172,34 @@ function TerminalSeam({
   );
 }
 
-/**
- * The rectangle main laid the workbench into, as it says so.
- *
- * `undefined` until the first one arrives, which is one frame at launch and
- * never again — and this page draws nothing at all until it has one, because
- * there is no rectangle to guess. The page used to measure this element with a
- * `ResizeObserver` and report it back, which made main's idea of the layout a
- * page's idea of it, one frame late, and made every window resize a round trip
- * through a renderer.
- */
-function useWorkbenchArea(): WorkbenchAreaWire | undefined {
-  const [area, setArea] = useState<WorkbenchAreaWire | undefined>(undefined);
-  useEffect(() => devhub().onWorkbenchArea(setArea), []);
-  return area;
+/** Where the workbench is drawn now, from the window's layout as drawn. */
+function useWorkbenchArea(): WorkbenchArea | undefined {
+  const { size, state } = useWindowLayout();
+  if (state === undefined) return undefined;
+  const seam = terminalSeam(size, state);
+  const extent = terminalExtent(size, state);
+  const side = state.side;
+  return {
+    ...workbenchRect(size, state),
+    contentWidth: surfaceRect(size, state).width,
+    ...(seam === undefined || extent === undefined || side === undefined
+      ? {}
+      : {
+          terminalSeam: {
+            ...seam,
+            share: side.share,
+            stacked: terminalStacked(state),
+            extent,
+          },
+        }),
+  };
 }
 
 export interface SurfaceViewportProps {
   readonly snapshot: AppSnapshot;
 }
 
-/**
- * The divider between the workbench and an Agent's pane.
- *
- * It has to be a real element of its own, between the two panes, rather than a
- * hairline drawn on the edge of either: the workbench is a native view that
- * main lays over the hole this page leaves for it, and a native view paints
- * over everything in the page. A divider on top of the hole would be invisible
- * — and a divider drawn on the Agent pane's leading edge would put its grab
- * area a few pixels from where the eye says the seam is. So the seam *is* this
- * element, the hole stops where it starts, and the pointer meets the same
- * pixel it can see — and three past it either side, through main's grab
- * layer over the line, which passes its events here (`main/shell/seamGrab.ts`,
- * project-items#190).
- */
+/** The divider between the workbench and an Agent's pane, in a split. */
 function SplitDivider({
   ratio,
   onPreview,
@@ -192,28 +215,29 @@ function SplitDivider({
   const [dragging, setDragging] = useState(false);
   const preview = useRef(ratio);
 
-  // Against the content area, which is what the ratio is a ratio *of* — not
-  // against this element's neighbours, because its neighbours are native views
-  // and this document cannot measure them. The numbers are the owner's: the
-  // area begins where the workbench's rectangle begins and runs to the
-  // window's trailing edge.
+  // Against the content area, which is what the ratio is a ratio *of*: it
+  // begins where the workbench's rectangle begins and runs to the window's
+  // trailing edge.
   const ratioAt = (clientX: number): number | undefined => {
     if (area.width <= 0) return undefined;
     return clampSplitRatio((clientX - area.left) / area.width);
   };
 
-  useEffect(() => {
-    if (!dragging) return undefined;
-    document.body.classList.add("is-resizing-split");
-    return () => document.body.classList.remove("is-resizing-split");
-  }, [dragging]);
+  // Once per drag, whichever ends it first (`dragShield.ts`).
+  const held = useRef(false);
+  const stop = useCallback(() => {
+    if (!held.current) return;
+    held.current = false;
+    onCommit(preview.current);
+    setDragging(false);
+  }, [onCommit]);
+  useDragShield(dragging ? "split" : undefined, stop);
 
   const finish = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
-    if (dragging) onCommit(preview.current);
-    setDragging(false);
+    stop();
   };
 
   const step = (delta: number) => onCommit(clampSplitRatio(ratio + delta));
@@ -231,6 +255,7 @@ function SplitDivider({
       onPointerDown={(event) => {
         preview.current = ratio;
         event.currentTarget.setPointerCapture(event.pointerId);
+        held.current = true;
         setDragging(true);
       }}
       onPointerMove={(event) => {
@@ -242,6 +267,7 @@ function SplitDivider({
       }}
       onPointerUp={finish}
       onPointerCancel={finish}
+      onLostPointerCapture={stop}
       onKeyDown={(event) => {
         if (event.key === "ArrowLeft") {
           event.preventDefault();
@@ -311,20 +337,8 @@ export function Unavailable({
 }
 
 /**
- * The states there is no child view to show, drawn where that child would be.
- *
- * The rectangle is the owner's, pushed here (`WorkbenchAreaWire`), and this
- * element is laid at exactly it — absolutely, over the window's own page,
- * rather than as a flex item in a row that no longer exists. There is no
- * "hole" any more: what used to be a hole with a native view over it is a
- * native view, and what used to be the row around it is four sibling views the
- * owner places.
- *
- * The seam is the one thing here that is not a state. It is a real element in
- * the one strip of the content area no child covers, which is exactly what
- * makes it draggable: a hairline drawn on a native view's edge would be
- * painted over, and one hung off the Agent's leading edge would put the grab
- * area a few pixels from where the eye says the seam is.
+ * The states no region has anything to show for, drawn in the rectangle the
+ * workbench would be in (`workbenchRect`), and the dividers.
  */
 export function SurfaceViewport({ snapshot }: SurfaceViewportProps) {
   const { dispatch, closeWorkspace, chooseWorkspaceFolder } = useShellPage();
@@ -342,20 +356,19 @@ export function SurfaceViewport({ snapshot }: SurfaceViewportProps) {
       setDragRatio(next);
       void dispatch({ type: "resize_split", ratio: next }).finally(() => {
         setDragRatio(null);
-        // The model has the number now, so the preview is over: main goes back
-        // to reading the seam off the projection like everything else.
-        void devhub().previewLayout({ splitRatio: null });
+        // The model has the number now, so the preview is over: the layout
+        // reads the seam off the projection like everything else.
+        previewLayout({ splitRatio: null });
       });
     },
     [dispatch],
   );
 
-  // A drag moves the seam under the pointer, and both panes are native views
-  // main has to move with it. The *pointer* is what is reported — the number
-  // this page owns — and never a rectangle.
+  // A drag moves the seam under the pointer, and every region either side
+  // with it, in the same frame (`previewLayout`).
   const previewRatio = useCallback((next: number) => {
     setDragRatio(next);
-    void devhub().previewLayout({ splitRatio: next });
+    previewLayout({ splitRatio: next });
   }, []);
 
   // The terminal's divider: the pointer moves it, and the model learns where
@@ -363,12 +376,12 @@ export function SurfaceViewport({ snapshot }: SurfaceViewportProps) {
   // the right area's width beside a full Agent (`model/sideArea.ts`).
   const terminalSeam = area?.terminalSeam;
   const previewTerminal = useCallback((next: number) => {
-    void devhub().previewLayout({ terminalShare: next });
+    previewLayout({ sideShare: next });
   }, []);
   const commitTerminal = useCallback(
     (next: number) => {
       void dispatch({ type: "resize_side_area", share: next }).finally(() => {
-        void devhub().previewLayout({ terminalShare: null });
+        previewLayout({ sideShare: null });
       });
     },
     [dispatch],
@@ -444,16 +457,11 @@ export function SurfaceViewport({ snapshot }: SurfaceViewportProps) {
     announce = false;
   }
 
-  // Nothing at all until the owner has said where this rectangle is. One frame
-  // at launch, and never again — and a guessed rectangle for that frame would
-  // be the page having an opinion about the layout, which is the whole thing
-  // this direction of travel removes.
+  // Nothing at all until main has said what the window holds: one frame at
+  // launch.
   if (!area) return null;
   const split = layout.kind === "split";
-  // The content area, as main says it is. Not `window.innerWidth - area.x`:
-  // what a page measures is its own box and is one frame stale after main
-  // moves it, so a pointer landing in the first frame after a window resize
-  // computed the ratio against the width the window used to be.
+  // The content area, as the layout has it.
   const content = { left: area.x, width: area.contentWidth };
 
   return (

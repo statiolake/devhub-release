@@ -24,14 +24,14 @@
   --nav-duration: 220ms;
   display: flex;
   overflow: hidden;
-  /* Main lays a GUI Orchestrator's conversation right of this, in a view of
-     its own: `orchestratorBoardWidth` in `main/shell/windowLayout.ts` says
+  /* A GUI Orchestrator's conversation is laid right of this, in its own
+     region: `orchestratorBoardWidth` in `model/windowLayout.ts` says
      the same width — the board's share (`--board-share`, the model's, 72%
      by default: ideally the person never talks to the orchestrator), at
      least 380px, and all but 320px for the conversation's composer. */
   position: relative;
-  /* Rounded to the whole pixel as main rounds it (`Math.round`): the Terminal
-     and Editor tabs' pages are laid to main's number, flush against this
+  /* Rounded to the whole pixel as the layout rounds it (`Math.round`): the
+     Terminal and Editor tabs' regions are laid to its number, flush against this
      edge, and a board half a pixel wider showed half a pixel of itself
      between the page and the line (project-items#190). */
   width: round(
@@ -53,25 +53,33 @@
 /* The seam to the conversation: the split divider's look (a hairline that
    turns the accent under the pointer, dragged or focused), on the board's
    own last pixel, the board's trailing hairline. It is the line alone, as
-   every seam is (`SEAM_LINE`, project-items#190): the conversation's view and
-   the Terminal and Editor tabs' pages are flush against it, and what the
-   hand takes is main's grab layer over it, three pixels either side, which
-   gives this page what it is given (`main/shell/seamGrab.ts`). */
+   every seam is (`SEAM_LINE`, project-items#190): the conversation's region
+   and the Terminal and Editor tabs' regions are flush against it. A
+   zero-width sibling after the board, so it takes no room and the board's
+   clip does not cut it; drawn over the regions beside it (`--z-chrome`), and
+   what the hand takes reaches `--seam-reach` past the line either side. */
 .orchestrator-board-divider {
-  position: absolute;
+  position: relative;
   z-index: var(--z-chrome);
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: 1px;
+  width: 0;
+  flex: none;
   cursor: col-resize;
+}
+
+.orchestrator-board-divider::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(-1px - var(--seam-reach));
+  width: calc(1px + 2 * var(--seam-reach));
+  content: "";
 }
 
 .orchestrator-board-divider::after {
   position: absolute;
   top: 0;
-  right: 0;
   bottom: 0;
+  left: -1px;
   width: 1px;
   /* The board's trailing hairline is this line (the board has no border of
      its own on that side), so the seam is where it looks. */
@@ -86,7 +94,7 @@
   background: var(--accent);
 }
 
-.orchestrator-board .orchestrator-board-divider:focus-visible {
+.orchestrator-board-divider:focus-visible {
   outline: none;
   box-shadow: none;
 }
@@ -103,14 +111,13 @@
   box-sizing: border-box;
   padding: 0 var(--board-pad);
   border-bottom: 1px solid var(--line);
-  /* Its own ground as well as the board's: while a popup lifts this page
-     over the Terminal tab's terminal, the board under that terminal draws
-     nothing (`agentsPage.css`), and the tabs stay drawn. */
+  /* Its own ground as well as the board's: the tabs are drawn whatever
+     the stage under them is. */
   background: var(--chrome);
 }
 
 /* The tabs give way to the tools in a narrow pane: the header keeps its
-   38px (main lays the Terminal tab's view under it), so rather than wrap or
+   38px (the Terminal tab's region is laid under it), so rather than wrap or
    run under Full · Saving · Off, the tabs scroll sideways in their room. */
 .orchestrator-board-title {
   display: flex;
@@ -605,9 +612,9 @@
 
 /* ---------------------------------------------------------- terminal */
 
-/* The Terminal tab's body: main lays the Orchestrator row's Workspace's
-   terminal page over exactly this (`boardTerminalRect` in
-   `main/shell/windowLayout.ts`, under the header's 38px), so what is drawn
+/* The Terminal tab's body: the document lays the Orchestrator row's
+   Workspace's terminal region over exactly this (`boardTerminalRect` in
+   `model/windowLayout.ts`, under the header's 38px), so what is drawn
    here is only the wait before it is. */
 .orchestrator-terminal {
   display: flex;
@@ -1439,7 +1446,6 @@
   --node-glow: 0 0 0 0 transparent;
   position: absolute;
   display: flex;
-  width: 208px;
   height: 60px;
   box-sizing: border-box;
   flex-direction: column;
@@ -1590,7 +1596,6 @@
    button does. */
 .orchestrator-node-slot {
   position: absolute;
-  width: 208px;
   height: 60px;
 }
 
@@ -1690,7 +1695,8 @@
   animation-delay: var(--ripple-delay, 0ms);
 }
 
-/* 8px out on every side: 208 + 16 across, 60 + 16 down. */
+/* 8px out on every side: the width + 16 across (`--ripple-x`, from
+   `NODE_WIDTH`), 60 + 16 down. */
 @keyframes orchestrator-node-ripple {
   0% {
     opacity: 0.5;
@@ -1700,7 +1706,7 @@
   70%,
   100% {
     opacity: 0;
-    transform: scale(1.0769, 1.2667);
+    transform: scale(var(--ripple-x), 1.2667);
   }
 }
 
@@ -1715,7 +1721,7 @@
    1.12 and back in 640ms — rising on `--ease-enter`, settling on
    `--ease-standard` — well past the ripple's 8px, and its edge goes to the
    accent with a brighter glow that holds, then fades back over 1.2s. The
-   swell ends 12.5px out at most (104 x 0.12), inside the diagram's 16px
+   swell ends 15.6px out at most (130 x 0.12), inside the diagram's 16px
    padding and its 48px columns, so the scroll box never grows for it; it
    is drawn over its neighbours and their lines while it lasts. The light's
    end takes `data-beat` off. Under Reduce Motion it does not swell: the

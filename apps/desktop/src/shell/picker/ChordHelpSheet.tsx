@@ -14,6 +14,7 @@
  */
 
 import { createPortal } from "react-dom";
+import { useSheetHost } from "../components/shell/sheetHost";
 import { useInitialFocus } from "./initialFocus";
 import type { ChordHelpRowWire } from "../../ipc/contract";
 import { displayKeys } from "../../model/keyNotation";
@@ -24,6 +25,7 @@ export interface ChordHelpSheetProps {
 }
 
 export function ChordHelpSheet({ rows, onDismiss }: ChordHelpSheetProps) {
+  const host = useSheetHost();
   // The sheet takes the keyboard so that Escape reaches it. Nothing else on
   // this layer is focusable while it stands, so there is nowhere for a key to
   // go that is not here.
@@ -74,6 +76,6 @@ export function ChordHelpSheet({ rows, onDismiss }: ChordHelpSheetProps) {
         </div>
       </div>
     </div>,
-    document.body,
+    host,
   );
 }

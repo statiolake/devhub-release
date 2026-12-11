@@ -13,8 +13,10 @@ function command(argv: string[], cwd = "/work", stdin?: string) {
 }
 
 describe("devhub --tell's words, as the app reads them", () => {
-	it("parses them as typed, --json and free text that looks like an option included", () => {
-		expect(command(["--json", "agent", "send", "a1", "--force=yes"])).toEqual({
+	it("parses them as typed, --json and free text that looks like an option included (after --)", () => {
+		expect(
+			command(["--json", "agent", "send", "a1", "--", "--force=yes"]),
+		).toEqual({
 			kind: "tell",
 			json: true,
 			command: { verb: "agent-send", agent: "a1", text: "--force=yes" },
@@ -158,8 +160,6 @@ describe("devhub --tell's words, as the app reads them", () => {
 		const argv = [
 			"escalation",
 			"new",
-			"--kind",
-			"blocked_by_mechanism",
 			"--task",
 			"1",
 			"--title",
