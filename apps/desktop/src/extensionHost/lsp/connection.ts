@@ -15,6 +15,9 @@
  *   request without params is not handed a cancellation token instead).
  * - **Cancellation** is the library's: a request's `CancellationToken`
  *   sends `$/cancelRequest` when it is cancelled.
+ * - **The one recording point** of the LSP trace (`trace.ts`): each
+ *   message as it is read from stdout or written to stdin, whatever sent
+ *   or answers it (DevHub, the library, a part).
  */
 
 import type { Readable, Writable } from "node:stream";
@@ -28,8 +31,13 @@ import {
   StreamMessageReader,
   StreamMessageWriter,
   type CancellationToken,
+  type DataCallback,
+  type Disposable,
+  type Message,
   type MessageConnection,
 } from "vscode-jsonrpc/node";
+
+import type { TraceSink } from "./trace.js";
 
 export { CancellationTokenSource, ResponseError };
 export type { CancellationToken };
@@ -52,6 +60,40 @@ export interface LspConnectionOptions {
   readonly unhandled: (method: string) => void;
   /** Its stdout cannot be read as LSP: the server is ended. */
   readonly notLsp: (why: string) => void;
+  /** Where each message is recorded as it is read or written (`trace.ts`). */
+  readonly trace?: TraceSink;
+}
+
+/** The server's stdout, each message recorded as it is read. */
+class TracedReader extends StreamMessageReader {
+  readonly #trace: TraceSink;
+
+  constructor(input: Readable, trace: TraceSink) {
+    super(input);
+    this.#trace = trace;
+  }
+
+  override listen(callback: DataCallback): Disposable {
+    return super.listen((message) => {
+      this.#trace.message("in", message);
+      callback(message);
+    });
+  }
+}
+
+/** The server's stdin, each message recorded as it is written. */
+class TracedWriter extends StreamMessageWriter {
+  readonly #trace: TraceSink;
+
+  constructor(output: Writable, trace: TraceSink) {
+    super(output);
+    this.#trace = trace;
+  }
+
+  override write(message: Message): Promise<void> {
+    this.#trace.message("out", message);
+    return super.write(message);
+  }
 }
 
 /** The arguments `vscode-jsonrpc` sends `params` with, exactly as given. */
@@ -79,8 +121,15 @@ export class LspConnection {
 
   constructor(options: LspConnectionOptions) {
     this.#options = options;
-    const reader = new StreamMessageReader(options.input);
-    const writer = new StreamMessageWriter(options.output);
+    const trace = options.trace;
+    const reader =
+      trace === undefined
+        ? new StreamMessageReader(options.input)
+        : new TracedReader(options.input, trace);
+    const writer =
+      trace === undefined
+        ? new StreamMessageWriter(options.output)
+        : new TracedWriter(options.output, trace);
     reader.onError((error) => {
       if (!this.#over) options.notLsp(error.message);
     });

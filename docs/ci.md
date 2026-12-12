@@ -59,7 +59,10 @@ app), not a substitute for the full run.
   put the focus; statiolake/project-items#184), and then the window's
   document's renderer killed with an Agent's answer, an unsaved Editor change
   and a terminal in it (`test/app/shell-crash.mjs`: the document is drawn
-  again with all three, the terminal taking keys). The local `quit` stage runs after the suites, on
+  again with all three, the terminal taking keys), and a launch that
+  restores an Agent with a notice to say before the runtimes are up
+  (`test/app/restored-agents-start.mjs`: it comes up and stays up, no
+  reconcile round asked before the Agent adapter is wired). The local `quit` stage runs after the suites, on
   its own: quitting DevHub while it is busy (`test/app/quit-fuzz.mjs`, five
   seeds: Agents starting, the Orchestrator and a fake GitHub, a terminal
   burst, `devhub` commands in flight, each quit by a signal, twice, after

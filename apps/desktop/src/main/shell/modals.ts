@@ -117,7 +117,6 @@ export class Modals {
 			ModalRequest,
 			{
 				kind:
-					| "command-palette"
 					| "recently-closed"
 					| "notification-history"
 					| "theme-preview"
@@ -129,6 +128,21 @@ export class Modals {
 		return new Promise<number>((resolve) => {
 			this.pending.set(id, (response) => {
 				resolve(typeof response === "number" ? response : -1);
+			});
+		});
+	}
+
+	/**
+	 * Put up the command line and wait for the line to run: its text, or
+	 * `undefined` when it was closed without running (`<C-c>`, replaced).
+	 */
+	async line(
+		request: Extract<ModalRequest, { kind: "command-line" }>,
+	): Promise<string | undefined> {
+		const id = this.openModal(request);
+		return new Promise<string | undefined>((resolve) => {
+			this.pending.set(id, (response) => {
+				resolve(typeof response === "string" ? response : undefined);
 			});
 		});
 	}

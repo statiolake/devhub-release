@@ -44,6 +44,7 @@
  *   charged to them).
  */
 
+import type { FileValues } from "../../model/settingLayers.js";
 import {
 	channelOfPort,
 	HOST_LINK_PORTS,
@@ -217,6 +218,22 @@ export interface ExtensionHostsPorts {
 		readonly settings: SettingsTree;
 		readonly problems: readonly SettingsProblem[];
 	}>;
+	/**
+	 * The settings' run-time layer (`:setglobal`, `:setlanguage`): told the
+	 * broker with its configuration, so a part's settings are its effective
+	 * values. Absent: none.
+	 */
+	runSettings?(): FileValues;
+	/**
+	 * A part's `settings.set` of its own setting (`broker/setSetting`): the
+	 * run-time value (`null`: dropped), global or that language's, as
+	 * `:setglobal` and `:setlanguage` set it; throws why not.
+	 */
+	setRunSetting?(
+		key: string,
+		value: boolean | number | string | null,
+		language: string | null,
+	): void;
 	/** DevHub's version: a server's `${devhub.version}` (`SERVER_OPTION_VARIABLES`). */
 	readonly devhubVersion: string;
 	now(): number;
@@ -777,6 +794,7 @@ export class ExtensionHosts {
 		extension: string,
 		id: string,
 		context?: TaskCommandContextWire,
+		args: readonly string[] = [],
 	): Promise<void> {
 		const control = this.#ui?.control;
 		if (control === undefined) {
@@ -789,10 +807,28 @@ export class ExtensionHosts {
 				workspace,
 				extension,
 				id,
+				...(args.length === 0 ? {} : { args }),
 				...(context === undefined ? {} : { context }),
 			},
 			10 * 60_000,
 		);
+	}
+
+	/** The ids `extension`'s part registers for `workspace` (`command/list`). */
+	async listCommands(
+		workspace: string,
+		extension: string,
+	): Promise<readonly string[]> {
+		const control = this.#ui?.control;
+		if (control === undefined) {
+			throw new Error("the UI host is not running");
+		}
+		const { candidates } = await control.request(
+			"command/list",
+			{ workspace, extension },
+			60_000,
+		);
+		return candidates;
 	}
 
 	/**
@@ -1175,6 +1211,16 @@ export class ExtensionHosts {
 			config = { extensions: [] };
 		}
 		control.notify("broker/configure", config);
+		control.notify("broker/runSettings", {
+			run: this.#ports.runSettings?.() ?? { global: {}, languages: {} },
+		});
+	}
+
+	/** The settings' run-time layer changed: the broker's parts follow. */
+	runSettingsChanged(run: FileValues): void {
+		const control = this.#ui?.control;
+		if (control === undefined || control.closed) return;
+		control.notify("broker/runSettings", { run });
 	}
 
 	/** What the broker asks main: deliveries, `ui` parts, settings trees. */
@@ -1197,6 +1243,13 @@ export class ExtensionHosts {
 				workspace ?? "the UI host",
 				read,
 			);
+		});
+		control.handle("broker/setSetting", ({ key, value, language }) => {
+			const set = this.#ports.setRunSetting;
+			if (set === undefined)
+				throw new Error("settings are not set for this run here");
+			set(key, value, language);
+			return null;
 		});
 		control.handle("part/runUi", async ({ repository }) => {
 			const ui = this.#ui;

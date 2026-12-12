@@ -53,7 +53,7 @@ describe(". repeats operators with their motions", () => {
   });
 
   it("> repeats on the lines it shifted", () => {
-    const options = { expandtab: true, shiftwidth: 2 };
+    const options = { "editor.insert_spaces": true, "editor.indent_width": 2 };
     vim("|a\nb\nc\nd", { options }).keys(">j.").is("|    a\n    b\nc\nd");
     vim("|a\nb", { options }).keys(">>j.").is("  a\n|  b");
   });

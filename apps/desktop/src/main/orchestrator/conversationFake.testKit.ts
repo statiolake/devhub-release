@@ -23,6 +23,7 @@
  */
 
 import type { DropReason } from "../../model/conversation.js";
+import { toldLine, type TurnWords } from "../../model/turns.js";
 
 /** Statuses at which a turn runs (`agentAtWork`'s, without `waiting`). */
 const RUNNING = new Set(["working", "background"]);
@@ -31,6 +32,8 @@ export interface FakeTurnEnd {
 	readonly id: string;
 	readonly answers: readonly string[];
 	readonly outcome: "completed" | "interrupted" | "failed";
+	/** Its last words (`say`); absent: it said nothing. */
+	readonly said?: string;
 }
 
 export class ConversationFake {
@@ -46,6 +49,8 @@ export class ConversationFake {
 	/** A turn runs; `maintenance`: one that takes nothing. */
 	running: "none" | "work" | "maintenance" = "none";
 	#next = 0;
+	/** What the turn running said last (`say`). */
+	#saying: string | undefined;
 
 	constructor(readonly agentId: string) {}
 
@@ -74,14 +79,38 @@ export class ConversationFake {
 		else if (status === "error") this.end("failed");
 	}
 
+	/** The turn running says `text`: its last words, unless it says more. */
+	say(text: string): void {
+		this.#saying = text;
+	}
+
 	/** The turn running ends: it answers what it took. */
 	end(outcome: FakeTurnEnd["outcome"]): void {
 		this.ends.push({
 			id: `${this.agentId}:turn:${String(this.ends.length + 1)}`,
 			answers: this.taken.splice(0),
 			outcome,
+			...(this.#saying === undefined ? {} : { said: this.#saying }),
 		});
+		this.#saying = undefined;
 		this.running = "none";
+	}
+
+	/**
+	 * The turn that took words `told` (`wordsAfterTold`, as the app reads
+	 * a transcript): the last send that carries their first line
+	 * (`toldLine`), and the turn that answered it.
+	 */
+	wordsAfter(told: string): TurnWords | undefined {
+		const line = toldLine(told);
+		const send = [...this.written]
+			.reverse()
+			.find((one) => line !== "" && one.text.includes(line));
+		if (send === undefined) return undefined;
+		const end = this.ends.find((one) => one.answers.includes(send.id));
+		return end === undefined
+			? { over: false, text: undefined }
+			: { over: true, text: end.said };
 	}
 
 	/** The CLI was started again, or its words taken back: what it had goes. */

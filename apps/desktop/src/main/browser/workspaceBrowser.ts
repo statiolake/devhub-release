@@ -45,6 +45,7 @@
  * script hears it as its opener's popup.
  */
 
+import { applyHolds } from "./agentHold.js";
 import { AuditLog } from "./audit.js";
 import { AgentCursor } from "./agentCursor.js";
 import { CommentPins } from "./commentPins.js";
@@ -784,6 +785,12 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 
 	private wire(tab: Tab): void {
 		const contents = tab.contents;
+		// A page an Agent works on is a page in front (`agentHold.ts`); a
+		// popup comes in held when its opener is.
+		tab.mux.onClients(() => {
+			applyHolds(this.tabList);
+		});
+		applyHolds(this.tabList);
 		contents.setWindowOpenHandler((details) => {
 			const { url } = details;
 			const where = pageNavigable(url);
@@ -1062,6 +1069,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		this.cursor.forget(tab);
 		this.pins.forget(tab);
 		tab.mux.dispose();
+		applyHolds(this.tabList, [tab]);
 		const wasActive = this.active === tab;
 		if (wasActive) {
 			// The tab beside it: the next one, else the one before (a popup's

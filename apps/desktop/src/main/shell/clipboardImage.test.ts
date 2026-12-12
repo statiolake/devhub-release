@@ -12,9 +12,13 @@ vi.mock("../electron.js", () => ({
 			}),
 		},
 		clipboard: {
-			writeImage: (image: unknown) => {
-				written.push(image);
+			write: (items: unknown[]) => {
+				written.push(...items);
+				return Promise.resolve();
 			},
+		},
+		ClipboardItem: class {
+			constructor(readonly items: Record<string, unknown>) {}
 		},
 	},
 }));
@@ -32,10 +36,14 @@ beforeEach(() => {
 });
 
 describe("a picture put on the clipboard", () => {
-	it("writes a PNG as an image", () => {
-		writeClipboardImage(PNG);
+	it("writes a PNG as an image", async () => {
+		await writeClipboardImage(PNG);
 		expect(written).toHaveLength(1);
-		expect([...(written[0] as { buffer: Buffer }).buffer]).toEqual([...PNG]);
+		const { items } = written[0] as { items: Record<string, unknown> };
+		expect(Object.keys(items)).toEqual(["image/png"]);
+		const blob = items["image/png"] as Blob;
+		expect(blob.type).toBe("image/png");
+		expect([...new Uint8Array(await blob.arrayBuffer())]).toEqual([...PNG]);
 	});
 
 	it("refuses what is not PNG bytes, and writes nothing", () => {
@@ -50,9 +58,9 @@ describe("a picture put on the clipboard", () => {
 		expect(written).toEqual([]);
 	});
 
-	it("refuses a PNG that does not decode", () => {
+	it("refuses a PNG that does not decode", async () => {
 		decodes = false;
-		expect(() => writeClipboardImage(PNG)).toThrow(/could not be read/);
+		await expect(writeClipboardImage(PNG)).rejects.toThrow(/could not be read/);
 		expect(written).toEqual([]);
 	});
 });

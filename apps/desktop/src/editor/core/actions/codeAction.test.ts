@@ -23,7 +23,7 @@ function setup(
   const edits = new FakeWorkspaceEdits("/w/a.rs");
   const v = vim(notation, {
     language: { languages: fakeLanguages, features, prompts, edits },
-    options: { filetype: "rust" },
+    options: { "editor.language": "rust" },
   });
   return { v, features, prompts, edits };
 }

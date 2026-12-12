@@ -3,12 +3,12 @@
  * (`docs/editor-extensions.md` "Language facts"): the folding rules
  * `viewFolding.ts` computes regions with, and the comment strings of
  * `CommandContext.language` (`core/languageFeatures.ts`), and the model's
- * language as `'filetype'` (`OptionStore.bind`).
+ * language as `editor.language` (`OptionStore.bind`).
  *
  * Every Monarch language (`load.ts`) loads its configuration lazily: the
  * first time a model of it exists, an `import()` of its module and then
  * `setLanguageConfiguration`. Until that has run its facts are its id
- * alone, so right after `:set ft=rust` (or a macro's `:set ft=rust | normal
+ * alone, so right after `:set editor.language rust` (or a macro's `:set editor.language rust | normal
  * gqq`) `gq` takes Vim's default leaders. Monaco's own `comments` are
  * normalised here: `lineComment` may be a string or `{ comment, noIndent }`.
  */
@@ -66,7 +66,7 @@ export function languageFacts(id: string): Language {
 export const monacoLanguages: Languages = { facts: languageFacts };
 
 /**
- * The language a `:set ft=` value names: an id, or an alias of one (any
+ * The language a `:set editor.language` value names: an id, or an alias of one (any
  * case: `sh`, `Rust`); an empty value is plain text; `undefined` for a
  * name Monaco does not know.
  */
@@ -83,7 +83,7 @@ export function resolveLanguage(name: string): string | undefined {
 }
 
 /**
- * `'filetype'` bound to a buffer's text model (`OptionStore.bind`):
+ * `editor.language` bound to a buffer's text model (`OptionStore.bind`):
  * `model` finds it by the buffer, or `undefined` for one with no model,
  * which reads as plain text and refuses a set.
  */
@@ -97,7 +97,7 @@ export function filetypeBinding(
     set: (buffer, value: OptionValue) => {
       const id = resolveLanguage(String(value));
       if (id === undefined)
-        return `E474: 引数が正しくありません: filetype=${String(value)} (その言語はありません)`;
+        return `E474: 引数が正しくありません: editor.language ${String(value)} (その言語はありません)`;
       const m = model(buffer);
       if (!m) return "E: このバッファにはまだテキストがありません";
       monaco.editor.setModelLanguage(m, id);

@@ -6,7 +6,7 @@
  * - `<C-x><C-o>` (omni completion) opens it; `<C-n>` `<C-p>` open it, or
  *   move its selection while it is open. Without a server for the buffer
  *   they say so. `<C-y>` accepts and `<C-e>` cancels (`insert/keys.ts`).
- * - `'autocomplete'` (`options/ls10.ts`): a character typed opens it, as
+ * - `editor.completion.auto` (`options/ls10.ts`): a character typed opens it, as
  *   VS Code's quick suggestions do: a word character when it is closed, a
  *   server's trigger character (`.`) always, which the server is told.
  *   Only what a person typed: a macro, `:normal` and `.` open nothing.
@@ -23,10 +23,25 @@
 import type { HookContext, InsertContext } from "../context";
 import type { AcceptedItem } from "../languageFeatures";
 import { noLanguageServer } from "../languageFeatures";
-import { autocomplete } from "../options/ls10";
+import {
+  autocomplete,
+  completionDocumentation,
+  preselect,
+} from "../options/ls10";
 import { defineHook, defineInsertAction } from "../registry";
 import type { InsertLogItem } from "../repeat";
 import { charClassAt, graphemes, ScriptClass } from "../text";
+
+/** How the menu opens: the settings `editor.completion.documentation` and `editor.completion.preselect`. */
+function shown(ctx: HookContext | InsertContext): {
+  readonly popup: boolean;
+  readonly preselect: boolean;
+} {
+  return {
+    popup: ctx.option(completionDocumentation),
+    preselect: ctx.option(preselect),
+  };
+}
 
 /** Open the menu, or say there is no server for it. */
 function open(ctx: InsertContext): void {
@@ -34,7 +49,7 @@ function open(ctx: InsertContext): void {
     ctx.error(noLanguageServer(ctx.language.id, "completion"));
     return;
   }
-  ctx.menu.open();
+  ctx.menu.open(shown(ctx));
   ctx.logAs([]);
 }
 
@@ -69,6 +84,47 @@ export const completePrevious = defineInsertAction({
   modes: ["insert"],
   run: (ctx) => {
     openOrMove(ctx, -1);
+  },
+});
+
+/**
+ * Accept the selected item, logged as the text it typed; false when none
+ * is (nothing is typed, nothing logged).
+ */
+export function acceptSelected(ctx: InsertContext): boolean {
+  const item = ctx.menu.accept();
+  ctx.logAs(item ? acceptedLog(item) : []);
+  return item !== undefined;
+}
+
+/**
+ * The menu's: accept its selected item, or its first when none is selected
+ * (blink.cmp's `select_and_accept`). Bound by no key of DevHub's: a person
+ * binds it in `completion` (insert mode while the menu shows), where the
+ * same key without the menu keeps what `insert` binds it to.
+ */
+export const acceptCompletion = defineInsertAction({
+  id: "acceptCompletion",
+  keys: [],
+  modes: ["insert"],
+  run(ctx) {
+    if (ctx.menu.visible() && !ctx.menu.hasSelection()) ctx.menu.move(1);
+    if (!acceptSelected(ctx)) ctx.fail();
+  },
+});
+
+/** The menu's: close it, typing nothing (`<C-e>` does too, `insert/keys.ts`). */
+export const cancelCompletion = defineInsertAction({
+  id: "cancelCompletion",
+  keys: [],
+  modes: ["insert"],
+  run(ctx) {
+    if (!ctx.menu.visible()) {
+      ctx.fail();
+      return;
+    }
+    ctx.menu.cancel();
+    ctx.logAs([]);
   },
 });
 
@@ -119,7 +175,7 @@ export const autocompleteTyped = defineHook({
     if (!ctx.option(autocomplete)) return;
     if (!ctx.features.provides("completion")) return;
     const how = opensOn(ctx, event.typed);
-    if (how) ctx.menu.open({ auto: true, ...how });
+    if (how) ctx.menu.open({ ...shown(ctx), auto: true, ...how });
   },
 });
 

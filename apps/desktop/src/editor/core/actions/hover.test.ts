@@ -16,7 +16,7 @@ function setup(notation: string, provided: Feature[]) {
   const floats = new FakeFloats();
   const v = vim(notation, {
     language: { languages: fakeLanguages, features, floats },
-    options: { filetype: "rust" },
+    options: { "editor.language": "rust" },
   });
   return { v, features, floats };
 }

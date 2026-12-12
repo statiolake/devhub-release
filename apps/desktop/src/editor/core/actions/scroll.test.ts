@@ -63,7 +63,7 @@ describe("CTRL-D CTRL-U", () => {
   it("take the first non-blank with 'startofline'", () => {
     harness("|a\n  b\n  c\n  d", {
       view: { height: 2 },
-      options: { startofline: true },
+      options: { "editor.start_of_line": true },
     })
       .keys("<C-d>")
       .is("a\n  |b\n  c\n  d");

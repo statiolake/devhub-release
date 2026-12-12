@@ -79,13 +79,16 @@ describe("a file's language", () => {
     ["/w/main.nim", "nim"],
     ["/w/config.nims", "nim"],
     ["/w/pkg.nimble", "nim"],
+    ["/w/.git/COMMIT_EDITMSG", "gitcommit"],
+    ["/w/.git/MERGE_MSG", "gitcommit"],
+    ["/w/.git/TAG_EDITMSG", "gitcommit"],
     ["/w/notes.txt", "plaintext"],
     ["/w/LICENSE", "plaintext"],
   ])("%s is %s", (path, id) => {
     expect(languageForPath(path)).toBe(id);
   });
 
-  it("a name is matched in any case, and :set ft takes the new ids and their aliases", () => {
+  it("a name is matched in any case, and editor.language takes the new ids and their aliases", () => {
     expect(languageForPath("/w/MAIN.NIM")).toBe("nim");
     expect(resolveLanguage("Nim")).toBe("nim");
     expect(resolveLanguage("tf")).toBe("terraform");
@@ -97,6 +100,7 @@ describe("DevHub's own grammars", () => {
   it.each([
     ["nim", { id: "nim", lineComment: "#", blockComment: ["#[", "]#"] }],
     ["toml", { id: "toml", lineComment: "#" }],
+    ["gitcommit", { id: "gitcommit", lineComment: "#" }],
     ["json", { id: "json" }],
     ["jsonc", { id: "jsonc", lineComment: "//", blockComment: ["/*", "*/"] }],
     [
@@ -157,6 +161,17 @@ describe("DevHub's own grammars", () => {
         "number.nim:3.5e2",
         "comment.nim:#[ nested #[ c ]# ]#",
       ],
+    ]);
+  });
+
+  it("tokenises a commit message: the lines Git leaves out are comments", () => {
+    expect(
+      tokens("Fix it\n\nThe # here is text.\n# Please enter", "gitcommit"),
+    ).toEqual([
+      [":Fix it"],
+      [],
+      [":The # here is text."],
+      ["comment.gitcommit:# Please enter"],
     ]);
   });
 

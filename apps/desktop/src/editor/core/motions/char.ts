@@ -3,7 +3,7 @@
  * `h` `l` `<Left>` `<Right>` `<BS>` `<Space>` by graphemes, `j` `k`
  * `<Down>` `<Up>` by lines.
  *
- * Left and right wrap to the neighbouring line where 'whichwrap' says so
+ * Left and right wrap to the neighbouring line where `editor.which_wrap` says so
  * (`options/m1.ts`: `<BS>` `b`, `<Space>` `s`, `h`, `l`, `<Left>` `<`,
  * `<Right>` `>`). A step that moves nowhere fails, but the count only has to
  * move once: `5l` three characters from the end goes there.
@@ -37,7 +37,7 @@ function columnAfter(text: string, column: number): number | undefined {
   return next < text.length ? next + 1 : undefined;
 }
 
-/** Whether 'whichwrap' holds the flag. */
+/** Whether `editor.which_wrap` holds the flag. */
 function wraps(ctx: MotionContext, flag: string): boolean {
   return ctx.option(whichwrap).includes(flag);
 }
@@ -207,7 +207,7 @@ export const backspace = defineMotion({
 
 export const space = defineMotion({
   id: "space",
-  keys: [" "],
+  keys: ["<Space>"],
   type: "exclusive",
   run: (ctx, cursor, count) => stepRight(ctx, cursor, count, wraps(ctx, "s")),
 });

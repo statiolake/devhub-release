@@ -166,8 +166,8 @@ function isTable(value: unknown): value is Record<string, TomlValue> {
  *
  * An empty table used to be written `key = {}`, on the grounds that it read
  * better than a heading with nothing under it. It does, right up until somebody
- * wants to put something under it: adding `[keybindings.chords]` beneath a
- * document that already says `chords = {}` defines the same key twice, which is
+ * wants to put something under it: adding `[extensions."o/r".hosts]` beneath a
+ * document that already says `hosts = {}` defines the same key twice, which is
  * not TOML at all, and DevHub answers with `config: parse` on a file the person
  * edited exactly as the documentation describes. A heading with nothing under
  * it is not merely acceptable there — it is the thing that says where the lines

@@ -39,12 +39,15 @@ const SHARED = [
   "ipc/frames.ts",
   "ipc/extensionBroker.ts",
   "ipc/extensionManifest.ts",
-  "model/chordKeys.ts",
   "model/keyNotation.ts",
   // The Workspace's settings tree, and the shape of what it
   // could not take: no import but each other.
   "model/workspaceSettings.ts",
   "model/settingsProblems.ts",
+  // The one schema language an extension's settings are typed in: pure.
+  "model/schema.ts",
+  // The settings' scopes, declarations and language sections: the schema's type only.
+  "model/settingLayers.ts",
 ].map((file) => join(SRC, file));
 /**
  * `@devhub/api` (`packages/extension-api/`): its types, and the std modules
@@ -176,7 +179,7 @@ describe("the extension host's purity", () => {
       ]);
       for (const module of modules) {
         expect(module).toMatch(
-          /^src\/(?:extensionHost\/|ipc\/(?:extensionHost|frames|extensionBroker|extensionManifest)\.ts$|model\/(?:chordKeys|keyNotation|workspaceSettings|settingsProblems)\.ts$|main\/runtime\/pathMap\.ts$)/u,
+          /^src\/(?:extensionHost\/|ipc\/(?:extensionHost|frames|extensionBroker|extensionManifest)\.ts$|model\/(?:keyNotation|workspaceSettings|settingsProblems|settingLayers)\.ts$|main\/runtime\/pathMap\.ts$)/u,
         );
       }
     } finally {

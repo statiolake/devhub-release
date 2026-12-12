@@ -1,15 +1,15 @@
 /**
- * Search highlights (`docs/editor.md` "Search"): 'hlsearch' draws every
- * match of the last search, 'incsearch' previews the match of the pattern
+ * Search highlights (`docs/editor.md` "Search"): `editor.highlight_search` draws every
+ * match of the last search, `editor.incremental_search` previews the match of the pattern
  * being typed, `CTRL-L` and `:nohlsearch` (`:noh`) switch the drawing off
  * until the next search. Monaco only draws: the ranges go to
  * `WindowView.setHighlights` as the `"search"` and `"incsearch"` kinds.
  *
  * What is here: the ranges (`searchHighlights`, `incsearchPreview`), the
  * drawing (`refreshHighlights`, `showIncsearch`, `endIncsearch`), `CTRL-L`
- * and `:noh`, and the hook that draws 'hlsearch' after every input the
+ * and `:noh`, and the hook that draws `editor.highlight_search` after every input the
  * engine handled (`inputDone`: after `/foo<CR>`, `n`, an edit, a mode
- * change, `:set hls`), only when what it would draw changed (the buffer's
+ * change, `:set editor.highlight_search true`), only when what it would draw changed (the buffer's
  * version, the pattern, the case, on or off, the rows on screen).
  *
  * The matches drawn are those on screen and one window's height above and
@@ -127,7 +127,7 @@ function rangeOf(match: Match): Range {
 }
 
 /**
- * The ranges 'hlsearch' draws: every match of the last search on `lines`
+ * The ranges `editor.highlight_search` draws: every match of the last search on `lines`
  * (the lines shown, `shownLines`, by default), or none when the option is
  * off, there is no last search, it does not compile, or `:noh` switched it
  * off.
@@ -158,7 +158,7 @@ const drawn = defineState<
   init: () => undefined,
 });
 
-/** What 'hlsearch' would draw depends on, as one key (the lines aside). */
+/** What `editor.highlight_search` would draw depends on, as one key (the lines aside). */
 function drawnFor(host: HighlightHost): string {
   const last = host.get(lastSearch);
   const on =
@@ -174,14 +174,14 @@ function drawnFor(host: HighlightHost): string {
   ]);
 }
 
-/** Draw 'hlsearch' (the hook does after every input; the command line's end calls it too). */
+/** Draw `editor.highlight_search` (the hook does after every input; the command line's end calls it too). */
 export function refreshHighlights(host: HighlightHost): void {
   host.view.setHighlights("search", searchHighlights(host));
   host.set?.(drawn, undefined);
 }
 
 /**
- * Draw 'hlsearch' when what it shows changed: the key, or the lines on
+ * Draw `editor.highlight_search` when what it shows changed: the key, or the lines on
  * screen are no longer all among the lines drawn.
  */
 function drawIfChanged(host: HighlightHost): void {
@@ -197,7 +197,7 @@ function drawIfChanged(host: HighlightHost): void {
   host.set?.(drawn, { key, lines });
 }
 
-/** After every input the engine handled: draw 'hlsearch' when what it shows changed. */
+/** After every input the engine handled: draw `editor.highlight_search` when what it shows changed. */
 export const drawHighlights = defineHook({
   id: "drawHighlights",
   on: "inputDone",
@@ -206,15 +206,15 @@ export const drawHighlights = defineHook({
   },
 });
 
-/** The window scrolled (the wheel, a click): draw 'hlsearch' for the lines now on screen, if they were not drawn. */
+/** The window scrolled (the wheel, a click): draw `editor.highlight_search` for the lines now on screen, if they were not drawn. */
 export function followScroll(host: HighlightHost): void {
   drawIfChanged(host);
 }
 
 /**
- * What 'incsearch' shows for the command line `text` typed after `/`
+ * What `editor.incremental_search` shows for the command line `text` typed after `/`
  * (`delimiter` "/") or `?`, with the cursor at `from`: the match the search
- * would go to, and all matches (for 'hlsearch'). Nothing for an empty or
+ * would go to, and all matches (for `editor.highlight_search`). Nothing for an empty or
  * invalid pattern, or when no match is there (a half-typed pattern is not
  * an error; `<CR>` reports it).
  */
@@ -308,8 +308,8 @@ export function searchCount(
 
 /**
  * The command line's text changed: preview it. The match to go to is the
- * `"incsearch"` highlight; with 'hlsearch' on, the other matches of the
- * typed pattern are the `"search"` ones. Does nothing without 'incsearch'.
+ * `"incsearch"` highlight; with `editor.highlight_search` on, the other matches of the
+ * typed pattern are the `"search"` ones. Does nothing without `editor.incremental_search`.
  * Returns the start of the match, to scroll to (`WindowView.reveal`), or
  * `undefined`.
  */
@@ -334,7 +334,7 @@ export function showIncsearch(
     : undefined;
 }
 
-/** The command line ended (`<CR>` or `<Esc>`): drop the preview and draw 'hlsearch' for the last search. */
+/** The command line ended (`<CR>` or `<Esc>`): drop the preview and draw `editor.highlight_search` for the last search. */
 export function endIncsearch(host: HighlightHost): void {
   host.view.setHighlights("incsearch", []);
   refreshHighlights(host);

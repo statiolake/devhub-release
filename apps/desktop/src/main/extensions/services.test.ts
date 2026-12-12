@@ -89,8 +89,11 @@ function make(
 		nameOf: () => "Sample",
 		notify: (_r, _n, kind, text) => said.push(`${kind}:${text}`),
 		ask: () => Promise.resolve(1),
-		writeClipboard: (t) => said.push(`clip:${t}`),
-		readClipboard: () => "pasted",
+		writeClipboard: (t) => {
+			said.push(`clip:${t}`);
+			return Promise.resolve();
+		},
+		readClipboard: () => Promise.resolve("pasted"),
 		openExternal: (url) => {
 			opened.push(url);
 			return Promise.resolve();

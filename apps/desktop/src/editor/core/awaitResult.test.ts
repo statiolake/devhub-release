@@ -1,9 +1,10 @@
 /**
  * Async results in the engine (`docs/editor-extensions.md` "Async
  * results"): `ChangeContext.awaitResult` and `MotionResult.defer`, through
- * stand-ins for the entries the LSP tasks write (`=` with a formatter, `gd`
- * with a definition provider, `:lsp format`), each waiting for a
- * `FakePending` the test answers.
+ * stand-ins for the entries the LSP tasks write (`=` with a formatter,
+ * `:lsp format`, and a deferred motion: `gd` with a definition provider,
+ * as it was before it became Neovim's text search only), each waiting for
+ * a `FakePending` the test answers.
  */
 
 import { describe, expect, it } from "vitest";
@@ -427,6 +428,25 @@ describe("repeating and replaying", () => {
     expect(v.engine.waiting).toBe(true);
     await server.last<string>().answer("-");
     v.is("-a!\n|-\nc");
+  });
+});
+
+describe("keys fed without the person's bindings (a keys binding's)", () => {
+  it("keep going without them after a wait among them", async () => {
+    const server = new Server();
+    const v = vim("|ab\ncd\nef", {
+      entries: [format(server)],
+      bindings: [
+        // The person's x deletes a line; Q's keys are DevHub's own (noremap).
+        { keys: "x", in: "normal", command: "keys", args: ["dd"] },
+        { keys: "Q", in: "normal", command: "keys", args: ["=jx"] },
+      ],
+    });
+    v.keys("Q");
+    expect(v.engine.waiting).toBe(true);
+    await server.last<string>().answer("");
+    // DevHub's x after the answer: one character, not the person's dd.
+    expect(v.engine.buffer.getLineCount()).toBe(3);
   });
 });
 

@@ -73,12 +73,7 @@ describe("the built-in keymap", () => {
   });
 
   it("tells an option's two values from a real clash", () => {
-    const opt = defineOption<boolean>({
-      name: "o",
-      type: "boolean",
-      default: false,
-      scope: "global",
-    });
+    const opt = defineOption<boolean>({ setting: "editor.ignore_case" });
     const base = { table: "normal", keys: ["~"] };
     const on = { option: opt, is: true };
     const off = { option: opt, is: false };
@@ -183,9 +178,7 @@ describe("the registry checks what it is given", () => {
 
   it("a key not in the canonical form", () => {
     expect(() => new Registry([motion("a", ["<C-W>"])])).toThrow(/canonical/u);
-    expect(() => new Registry([motion("a", ["<Space>"])])).toThrow(
-      /canonical/u,
-    );
+    expect(() => new Registry([motion("a", [" "])])).toThrow(/canonical/u);
     expect(() => new Registry([motion("a", [""])])).toThrow(/canonical/u);
   });
 
@@ -223,31 +216,18 @@ describe("the registry checks what it is given", () => {
     ).toThrow(/plain characters are <Char>'s/u);
   });
 
-  it("two entries with one id, or one option name twice", () => {
+  it("two entries with one id, or one setting twice", () => {
     expect(
       () => new Registry([motion("a", ["q"]), motion("a", ["Q"])]),
     ).toThrow(/two motion entries named "a"/u);
-    const opt = (name: string, short?: string) =>
-      defineOption<boolean>({
-        name,
-        short,
-        type: "boolean",
-        default: false,
-        scope: "global",
-      });
-    expect(() => new Registry([opt("one", "o"), opt("other", "o")])).toThrow(
-      /two options named "o"/u,
+    const opt = () => defineOption<boolean>({ setting: "editor.wrap" });
+    expect(() => new Registry([opt(), opt()])).toThrow(
+      /two option entries named "editor.wrap"/u,
     );
   });
 
   it("lets two entries share a key while an option is on and off", () => {
-    const tildeop = defineOption<boolean>({
-      name: "tildeop",
-      short: "top",
-      type: "boolean",
-      default: false,
-      scope: "global",
-    });
+    const tildeop = defineOption<boolean>({ setting: "editor.tilde_operator" });
     const registry = new Registry([
       tildeop,
       defineAction({
@@ -444,14 +424,18 @@ describe("the samples", () => {
   });
 
   it("the indent options are the buffer's", () => {
-    const v = vim("|a", { options: { shiftwidth: 2, expandtab: false } });
+    const v = vim("|a", {
+      options: { "editor.indent_width": 2, "editor.insert_spaces": false },
+    });
     expect(v.buffer.getOptions()).toMatchObject({
       tabSize: 4,
       indentSize: 2,
       insertSpaces: false,
     });
-    expect(v.option("ts")).toBe(4);
-    expect(() => vim("|a", { options: { ts: 0 } })).toThrow(/E487/u);
+    expect(v.option("editor.tab_width")).toBe(4);
+    expect(() => vim("|a", { options: { "editor.tab_width": 0 } })).toThrow(
+      /less than 1/u,
+    );
   });
 });
 

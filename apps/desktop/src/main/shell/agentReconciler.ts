@@ -216,9 +216,11 @@ export class AgentReconcilers {
 		}
 	}
 
-	/** Ask every live loop for its next round now. */
-	wake(): void {
-		for (const loop of this.#loops.values()) loop.wake();
+	/** Ask every live loop, or `machine`'s alone, for its next round now. */
+	wake(machine?: RuntimeId): void {
+		for (const [id, loop] of this.#loops) {
+			if (machine === undefined || id === machine) loop.wake();
+		}
 	}
 
 	stop(): void {

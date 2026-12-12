@@ -14,7 +14,8 @@ import {
 	parseManifest,
 	partPlace,
 	partsForEvent,
-	extensionSettingsFrom,
+	extensionPartSettings,
+	extensionSettingDeclarations,
 	extensionTreeRules,
 	validateManifest,
 } from "./extensionManifest.js";
@@ -109,7 +110,12 @@ describe("validateManifest", () => {
 		expect(manifest.parts.ui?.servers).toEqual([]);
 		expect(manifest.settings.interval).toEqual({
 			scope: "workspace",
-			type: "integer",
+			scopes: ["global"],
+			schema: {
+				type: "number",
+				integer: true,
+				description: "Poll while shown, ms",
+			},
 			default: 5000,
 			description: "Poll while shown, ms",
 		});
@@ -472,6 +478,48 @@ describe("validateManifest", () => {
 			},
 			"parts.ui.host.net[0]: must be an origin",
 		],
+		[
+			"a setting's scopes without global",
+			(m) => {
+				m.settings.interval.scopes = ["language"];
+			},
+			"settings.interval.scopes: must include global",
+		],
+		[
+			"a setting's window scope",
+			(m) => {
+				m.settings.interval.scopes = ["global", "window"];
+			},
+			'settings.interval.scopes: "window" is not a scope (global, language, buffer)',
+		],
+		[
+			"a server's gate that is no setting of its own",
+			(m) => {
+				m.parts.ui.servers = [
+					{
+						id: "s",
+						command: ["s"],
+						languages: ["*"],
+						enabledBy: "nope",
+					},
+				];
+			},
+			'parts.ui.servers[0].enabledBy: names "nope", which is not one of this extension\'s settings',
+		],
+		[
+			"a server's gate that is not a boolean",
+			(m) => {
+				m.parts.ui.servers = [
+					{
+						id: "s",
+						command: ["s"],
+						languages: ["*"],
+						enabledBy: "interval",
+					},
+				];
+			},
+			"parts.ui.servers[0].enabledBy: names interval, which is not a boolean",
+		],
 	])("refuses %s", (_what, change, expected) => {
 		expect(refusals(change).join("\n")).toContain(expected);
 	});
@@ -520,23 +568,102 @@ describe("an extension's settings in the settings tree", () => {
 		expect(extensionTreeRules([manifest()])).toEqual({
 			personOnly: ["docker.proxy", "http", "github-enterprise"],
 			declared: [
-				{ key: "docker.interval", type: "integer" },
-				{ key: "docker.proxy", type: "string" },
+				{
+					key: "docker.interval",
+					schema: {
+						type: "number",
+						integer: true,
+						description: "Poll while shown, ms",
+					},
+					language: false,
+				},
+				{
+					key: "docker.proxy",
+					schema: { type: "string", description: "a proxy" },
+					language: false,
+				},
 			],
 		});
 	});
 
 	it("reads a part's settings under the extension's name, else the default", () => {
+		const none = { global: {}, languages: {} };
 		expect(
-			extensionSettingsFrom(manifest(), {
-				docker: { interval: 250 },
-				other: { proxy: "x" },
-			}),
-		).toEqual({ interval: 250, proxy: "" });
-		expect(extensionSettingsFrom(manifest(), {})).toEqual({
-			interval: 5000,
-			proxy: "",
+			extensionPartSettings(
+				manifest(),
+				{ docker: { interval: 250 }, other: { proxy: "x" } },
+				none,
+			),
+		).toEqual({ global: { interval: 250, proxy: "" }, languages: {} });
+		expect(extensionPartSettings(manifest(), {}, none)).toEqual({
+			global: { interval: 5000, proxy: "" },
+			languages: {},
 		});
+	});
+	it("reads a language's values, this run's over the files', for a setting that admits the language scope", () => {
+		const draft = structuredClone(docker()) as Draft;
+		draft.settings.enabled = {
+			scope: "person",
+			scopes: ["global", "language", "buffer"],
+			type: "boolean",
+			default: true,
+			description: "on",
+		};
+		const declared = valid(draft);
+		expect(
+			extensionPartSettings(
+				declared,
+				{
+					docker: { enabled: false, interval: 9 },
+					language: {
+						typescript: { docker: { enabled: true, interval: 1 } },
+						markdown: { docker: { enabled: true } },
+					},
+				},
+				{
+					global: {},
+					languages: { markdown: { "docker.enabled": false } },
+				},
+			),
+		).toEqual({
+			global: { interval: 9, enabled: false },
+			// `interval` admits no language scope: its language value is not read.
+			languages: {
+				typescript: { enabled: true },
+				markdown: { enabled: false },
+			},
+		});
+	});
+
+	it("declares each setting as DevHub's are, keyed by the extension's name, with its scopes", () => {
+		const draft = structuredClone(docker()) as Draft;
+		draft.settings.enabled = {
+			scope: "person",
+			scopes: ["global", "language", "buffer"],
+			type: "boolean",
+			default: true,
+			description: "on",
+		};
+		expect(extensionSettingDeclarations([valid(draft)])).toEqual([
+			{
+				key: "docker.interval",
+				schema: {
+					type: "number",
+					integer: true,
+					description: "Poll while shown, ms",
+				},
+				default: 5000,
+				scopes: ["global"],
+				description: "Poll while shown, ms",
+			},
+			{
+				key: "docker.enabled",
+				schema: { type: "boolean", description: "on" },
+				default: true,
+				scopes: ["global", "language", "buffer"],
+				description: "on",
+			},
+		]);
 	});
 });
 
@@ -774,7 +901,7 @@ describe("no when on the extension side", () => {
 		]);
 	});
 
-	it("takes command.task entries beside the palette's, in their order", () => {
+	it("takes command.task entries beside the command line's, in their order", () => {
 		const draft = docker() as Draft;
 		draft.command.task = [
 			{
@@ -798,7 +925,7 @@ describe("no when on the extension side", () => {
 		]);
 	});
 
-	it("refuses a task entry's reserved or repeated key, an id the palette has, and another when", () => {
+	it("refuses a task entry's reserved or repeated key, an id the command line has, and another when", () => {
 		expect(
 			refusals((m) => {
 				m.command.task = [

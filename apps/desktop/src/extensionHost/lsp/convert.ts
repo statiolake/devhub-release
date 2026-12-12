@@ -180,6 +180,7 @@ const PROVIDERS: Readonly<Record<Exclude<LspFeature, "diagnostics">, string>> =
     formatting: "documentFormattingProvider",
     documentSymbol: "documentSymbolProvider",
     completion: "completionProvider",
+    completionResolve: "completionProvider",
     inlineCompletion: "inlineCompletionProvider",
     semanticTokens: "semanticTokensProvider",
     semanticTokensRange: "semanticTokensProvider",
@@ -219,6 +220,11 @@ export function featuresOf(capabilities: Json): Set<LspFeature> {
     if (value === undefined || value === null || value === false) continue;
     if (feature === "prepareRename") {
       if (isObject(value) && value["prepareProvider"] === true)
+        features.add(feature);
+      continue;
+    }
+    if (feature === "completionResolve") {
+      if (isObject(value) && value["resolveProvider"] === true)
         features.add(feature);
       continue;
     }
@@ -321,14 +327,22 @@ export function featuresOfRegistration(
     options["prepareProvider"] === true
   )
     return [...features, "prepareRename"];
+  if (
+    method === "textDocument/completion" &&
+    isObject(options) &&
+    options["resolveProvider"] === true
+  )
+    return [...features, "completionResolve"];
   return features;
 }
 
 // ---- the client's capabilities ----------------------------------------------------
 
 /**
- * What this client tells a server it does: `utf-16` alone, no
- * snippets (`docs/editor-extensions.md`, "What the client does").
+ * What this client tells a server it does: `utf-16` alone, no snippets
+ * (a snippet sent anyway is its plain text, `snippetText`), a completion
+ * item's documentation, detail and additional edits resolved when it is
+ * focused (`docs/editor-extensions.md`, "What the client does").
  */
 export const CLIENT_CAPABILITIES: ClientCapabilities = {
   general: { positionEncodings: ["utf-16"] },
@@ -362,6 +376,9 @@ export const CLIENT_CAPABILITIES: ClientCapabilities = {
         documentationFormat: ["markdown", "plaintext"],
         insertReplaceSupport: false,
         deprecatedSupport: true,
+        resolveSupport: {
+          properties: ["documentation", "detail", "additionalTextEdits"],
+        },
       },
       contextSupport: true,
     },
@@ -434,7 +451,7 @@ const CLIENT_FEATURES: Readonly<
   Partial<Record<LspClientFeature, readonly LspFeature[]>>
 > = {
   codeAction: ["codeAction"],
-  completion: ["completion"],
+  completion: ["completion", "completionResolve"],
   declaration: ["declaration"],
   definition: ["definition"],
   documentSymbol: ["documentSymbol"],
@@ -544,6 +561,13 @@ export function requestParams(
             ? { triggerKind: 1 }
             : { triggerKind: 2, triggerCharacter: trigger },
       };
+    case "completionResolve": {
+      // The item as the server sent it (`CompletionItem.source`).
+      const item = record["item"];
+      if (!isObject(item))
+        throw new AnswerError("completionResolve was asked without an item");
+      return item;
+    }
     case "rename":
       if (typeof record["newName"] !== "string")
         throw new AnswerError("rename was asked without a new name");
@@ -663,6 +687,8 @@ export function answerOf(
       return documentSymbolsOf(result);
     case "completion":
       return completionOf(result);
+    case "completionResolve":
+      return completionItemOf(result);
     case "semanticTokens":
       // Kept per document, with its edits (`SemanticTokenStore`).
       throw new Error(
@@ -679,8 +705,8 @@ export function answerOf(
  * `textDocument/inlineCompletion`'s answer (a list or an array) as the
  * core's `InlineCompletions`: each item's text, range and command, and
  * the item itself as the server sent it (`source`), which its events
- * carry back (`LSP_INLINE_EVENTS`). A snippet's text is refused: DevHub
- * asks for none.
+ * carry back (`LSP_INLINE_EVENTS`). A snippet (`StringValue`), which
+ * DevHub asks for none of, is its plain text (`snippetText`).
  */
 function inlineCompletionsOf(result: Json): Json {
   const items = Array.isArray(result)
@@ -694,10 +720,18 @@ function inlineCompletionsOf(result: Json): Json {
         throw new AnswerError(
           `an inline completion item that is not LSP's: ${show(item)}`,
         );
-      const text = item["insertText"];
-      if (typeof text !== "string")
+      const given = item["insertText"];
+      const text =
+        typeof given === "string"
+          ? given
+          : isObject(given) &&
+              given["kind"] === "snippet" &&
+              typeof given["value"] === "string"
+            ? snippetText(given["value"])
+            : undefined;
+      if (text === undefined)
         throw new AnswerError(
-          `an inline completion whose text is not a string (DevHub asks for no snippets): ${show(text)}`,
+          `an inline completion whose text is neither a string nor a snippet: ${show(given)}`,
         );
       const command = item["command"];
       return {
@@ -1168,45 +1202,171 @@ function completionOf(result: Json): Json {
       ? list(result["items"], "completion items")
       : [];
   const incomplete = isObject(result) && result["isIncomplete"] === true;
+  return { incomplete, items: items.map(completionItemOf) };
+}
+
+/**
+ * One completion item as the core's `CompletionItem`, the item as the
+ * server sent it kept (`source`: `completionItem/resolve` sends it back).
+ * Its text is the text edit's, else `insertText`, else the label; in
+ * `InsertTextFormat.Snippet` (2), which DevHub does not ask for, its
+ * plain text (`snippetText`).
+ */
+function completionItemOf(item: Json): Json {
+  if (!isObject(item) || typeof item["label"] !== "string")
+    throw new AnswerError(`a completion item that is not LSP's: ${show(item)}`);
+  const edit = isObject(item["textEdit"]) ? item["textEdit"] : undefined;
+  const editRange =
+    edit === undefined ? undefined : (edit["range"] ?? edit["insert"]);
+  const kind = kindName(COMPLETION_KINDS, item["kind"]);
+  const documentation = documentationOf(item["documentation"]);
+  const additional = item["additionalTextEdits"];
+  const text =
+    edit !== undefined && typeof edit["newText"] === "string"
+      ? edit["newText"]
+      : typeof item["insertText"] === "string"
+        ? item["insertText"]
+        : item["label"];
   return {
-    incomplete,
-    items: items.map((item) => {
-      if (!isObject(item) || typeof item["label"] !== "string")
-        throw new AnswerError(
-          `a completion item that is not LSP's: ${show(item)}`,
-        );
-      const edit = isObject(item["textEdit"]) ? item["textEdit"] : undefined;
-      const editRange =
-        edit === undefined ? undefined : (edit["range"] ?? edit["insert"]);
-      const kind = kindName(COMPLETION_KINDS, item["kind"]);
-      const documentation = documentationOf(item["documentation"]);
-      const additional = item["additionalTextEdits"];
-      return {
-        label: item["label"],
-        ...(kind === undefined ? {} : { kind }),
-        ...(typeof item["detail"] === "string"
-          ? { detail: item["detail"] }
-          : {}),
-        ...(documentation === undefined ? {} : { documentation }),
-        insertText:
-          edit !== undefined && typeof edit["newText"] === "string"
-            ? edit["newText"]
-            : typeof item["insertText"] === "string"
-              ? item["insertText"]
-              : item["label"],
-        ...(editRange === undefined ? {} : { range: fromLspRange(editRange) }),
-        ...(Array.isArray(additional) && additional.length > 0
-          ? { additionalTextEdits: textEditsOf(additional) }
-          : {}),
-        ...(typeof item["filterText"] === "string"
-          ? { filterText: item["filterText"] }
-          : {}),
-        ...(typeof item["sortText"] === "string"
-          ? { sortText: item["sortText"] }
-          : {}),
-      };
-    }),
+    label: item["label"],
+    ...(kind === undefined ? {} : { kind }),
+    ...(typeof item["detail"] === "string" ? { detail: item["detail"] } : {}),
+    ...(documentation === undefined ? {} : { documentation }),
+    insertText: item["insertTextFormat"] === 2 ? snippetText(text) : text,
+    ...(editRange === undefined ? {} : { range: fromLspRange(editRange) }),
+    ...(Array.isArray(additional) && additional.length > 0
+      ? { additionalTextEdits: textEditsOf(additional) }
+      : {}),
+    ...(typeof item["filterText"] === "string"
+      ? { filterText: item["filterText"] }
+      : {}),
+    ...(typeof item["sortText"] === "string"
+      ? { sortText: item["sortText"] }
+      : {}),
+    source: item,
   };
+}
+
+/**
+ * A snippet (LSP's snippet syntax) as the plain text it stands for, with
+ * the cursor after it: a tabstop (`$1`, `${1}`, `$0`) is nothing, a
+ * placeholder (`${1:text}`) its text, a choice (`${1|a,b|}`) its first
+ * option, a variable (`$NAME`, `${NAME:default}`) its default, else its
+ * name (LSP's rule for a variable the client does not know; DevHub knows
+ * none), a transform dropped; `\$` `\}` `\\` (and `\,` `\|` in a
+ * choice) are the character. What is not the syntax is text as it is
+ * (an unclosed `${` stays `${`). DevHub tells servers it takes no
+ * snippets (`snippetSupport: false`), so this is for a server that sends
+ * one anyway.
+ */
+export function snippetText(snippet: string): string {
+  let at = 0;
+  const peek = (n = 0) => snippet[at + n];
+  const int = (): string | undefined => {
+    const match = /^[0-9]+/u.exec(snippet.slice(at));
+    if (!match) return undefined;
+    at += match[0].length;
+    return match[0];
+  };
+  const name = (): string | undefined => {
+    const match = /^[_a-zA-Z][_a-zA-Z0-9]*/u.exec(snippet.slice(at));
+    if (!match) return undefined;
+    at += match[0].length;
+    return match[0];
+  };
+  // Text up to one of `stops`, escapes taken: `\x` is `x` when x is `$`, `}`, `\` or a stop.
+  const text = (stops: string): string => {
+    let out = "";
+    while (at < snippet.length) {
+      const ch = snippet[at]!;
+      if (ch === "\\" && at + 1 < snippet.length) {
+        const next = snippet[at + 1]!;
+        if (`$}\\${stops}`.includes(next)) {
+          out += next;
+          at += 2;
+          continue;
+        }
+      }
+      if (stops.includes(ch)) break;
+      if (ch === "$") {
+        const start = at;
+        const one = element(stops);
+        if (one !== undefined) {
+          out += one;
+          continue;
+        }
+        at = start + 1;
+        out += "$";
+        continue;
+      }
+      out += ch;
+      at++;
+    }
+    return out;
+  };
+  // A transform's `/regex/format/options}`: skipped, escapes and all.
+  const transform = (): boolean => {
+    for (let slashes = 0; slashes < 3; ) {
+      const ch = peek();
+      if (ch === undefined) return false;
+      if (ch === "\\") at += 2;
+      else {
+        if (ch === "/") slashes++;
+        at++;
+      }
+    }
+    while (/[a-z]/u.test(peek() ?? "")) at++;
+    return true;
+  };
+  // At a `$`: the element's text, or `undefined` (at moved) when it is no element.
+  const element = (stops: string): string | undefined => {
+    at++;
+    const bare = int() ?? name();
+    if (bare !== undefined) return /^[0-9]/u.test(bare) ? "" : bare;
+    if (peek() !== "{") return undefined;
+    at++;
+    const id = int();
+    const variable = id === undefined ? name() : undefined;
+    if (id === undefined && variable === undefined) return undefined;
+    if (peek() === "}") {
+      at++;
+      return variable ?? "";
+    }
+    if (peek() === ":") {
+      at++;
+      const inner = text(`}${stops}`);
+      if (peek() !== "}") return undefined;
+      at++;
+      return inner;
+    }
+    if (peek() === "|" && id !== undefined) {
+      at++;
+      const options = [text(",|")];
+      while (peek() === ",") {
+        at++;
+        options.push(text(",|"));
+      }
+      if (peek() !== "|" || peek(1) !== "}") return undefined;
+      at += 2;
+      return options[0];
+    }
+    if (peek() === "/") {
+      if (!transform() || peek() !== "}") return undefined;
+      at++;
+      return variable ?? "";
+    }
+    return undefined;
+  };
+  let out = "";
+  while (at < snippet.length) {
+    out += text("");
+    // An unmatched `}` at the top is text.
+    if (at < snippet.length) {
+      out += snippet[at];
+      at++;
+    }
+  }
+  return out;
 }
 
 // ---- diagnostics -------------------------------------------------------------------

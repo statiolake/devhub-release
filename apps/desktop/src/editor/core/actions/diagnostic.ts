@@ -7,22 +7,17 @@
  */
 
 import type { Diagnostic } from "../languageFeatures";
-import { noLanguageServer } from "../languageFeatures";
+import {
+  diagnosticWho,
+  noLanguageServer,
+  SEVERITY_WORDS,
+} from "../languageFeatures";
 import { defineAction } from "../registry";
-
-const SEVERITY: Readonly<Record<Diagnostic["severity"], string>> = {
-  error: "エラー",
-  warning: "警告",
-  info: "情報",
-  hint: "ヒント",
-};
 
 /** One diagnostic as Markdown: its severity and who said it, then its message. */
 export function diagnosticMarkdown(d: Diagnostic): string {
-  const who = [d.source, d.code === undefined ? undefined : `(${d.code})`]
-    .filter((one) => one !== undefined)
-    .join("");
-  return `**${SEVERITY[d.severity]}**${who === "" ? "" : ` · ${who}`}\n\n${d.message}`;
+  const who = diagnosticWho(d);
+  return `**${SEVERITY_WORDS[d.severity]}**${who === "" ? "" : ` · ${who}`}\n\n${d.message}`;
 }
 
 export const diagnosticFloat = defineAction({

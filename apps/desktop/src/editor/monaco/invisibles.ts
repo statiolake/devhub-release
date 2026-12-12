@@ -16,7 +16,7 @@ export type InvisibleKind =
   | "nbsp"
   /** U+2000-U+200A, U+202F, U+205F: spaces of another width. */
   | "space"
-  /** U+3000: legitimate in Japanese prose, marked only under 'list', faintly. */
+  /** U+3000: legitimate in Japanese prose, marked only under `editor.show_whitespace`, faintly. */
   | "ideographic"
   /** Takes no width: a box with its code point is shown in its place. */
   | "zerowidth"
@@ -32,7 +32,7 @@ export interface InvisibleMark {
   readonly codePoint: number;
 }
 
-/** How much is marked: `off`, the default set, or 'list' (also U+3000). */
+/** How much is marked: `off`, the default set, or `editor.show_whitespace` (also U+3000). */
 export type InvisibleMode = "off" | "on" | "list";
 
 const SPACES = new Set<number>([

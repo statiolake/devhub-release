@@ -75,6 +75,7 @@ const CHANNEL_CALLS: Readonly<Record<string, string>> = {
 	openLinkedFile: CHANNELS.openLinkedFile,
 	openFileInBrowser: CHANNELS.openFileInBrowser,
 	devhubSessionAgent: CHANNELS.devhubSessionAgent,
+	devhubClosed: CHANNELS.devhubClosed,
 	saveSlidesPdf: CHANNELS.saveSlidesPdf,
 	saveSlideImages: CHANNELS.saveSlideImages,
 	resolveEscalationPaths: CHANNELS.resolveEscalationPaths,

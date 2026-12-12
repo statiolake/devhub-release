@@ -13,7 +13,7 @@
  * - `CTRL-R {reg}` puts the register's text in literally (as `CTRL-R CTRL-R`:
  *   no auto-indent), one value per cursor as a put spreads them.
  * - `CTRL-T` / `CTRL-D` move the line's indent to the next / previous
- *   multiple of 'shiftwidth', the cursor staying on its text. (`0 CTRL-D`
+ *   multiple of `editor.indent_width`, the cursor staying on its text. (`0 CTRL-D`
  *   and `^ CTRL-D` are not done.)
  * - `CTRL-E` / `CTRL-Y` copy the character below / above, at the cursor's
  *   screen column. They fail, with nothing changed, when a cursor has none.
@@ -28,7 +28,7 @@
 
 import type { InsertContext, Pos, Range } from "../context";
 import { mapPos } from "../cursors";
-import { acceptedLog } from "./completion";
+import { acceptSelected } from "./completion";
 import { expandtab, shiftwidth, tabstop } from "../options/indent";
 import { defineHook, defineInsertAction, defineState } from "../registry";
 import { valueText } from "../registers";
@@ -360,9 +360,7 @@ export const copyFromAbove = defineInsertAction({
       copyChar(ctx, -1);
       return;
     }
-    const item = ctx.menu.accept();
     // `.` types what it typed (`insert/completion.ts`).
-    ctx.logAs(item ? acceptedLog(item) : []);
-    if (!item) ctx.fail();
+    if (!acceptSelected(ctx)) ctx.fail();
   },
 });

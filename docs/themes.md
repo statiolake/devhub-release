@@ -21,7 +21,7 @@ once (a notice) and DevHub's own theme is worn for that half. The default is
 `light:DevHub Light,dark:DevHub Dark`.
 
 A change to the file applies at once: the window, the terminals and the
-Editor are recoloured live. **Theme: Preview…** (the command palette, or
+Editor are recoloured live. **Theme: Preview…** (the command line, or
 Settings ▸ General ▸ Appearance ▸ Preview Themes…) lists every theme and wears
 the one under the cursor while the list is open; Return keeps it for the
 session and Escape goes back. It writes nothing: `settings.toml` stays the

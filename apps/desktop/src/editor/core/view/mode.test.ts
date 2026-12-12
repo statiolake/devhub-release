@@ -196,7 +196,7 @@ describe("a page's actions", () => {
       "tab",
       "twice",
     ]);
-    expect(check.bound.at(-1)).toMatchObject({ name: "loose", key: " " });
+    expect(check.bound.at(-1)).toMatchObject({ name: "loose", key: "<Space>" });
   });
 
   it("takes decision 12's map whole, and Vim's keys around it still work", () => {

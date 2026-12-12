@@ -35,6 +35,7 @@
  * Pure.
  */
 
+import { formatDevhubLink } from "./devhubLink.js";
 import { taskSubject } from "./subject.js";
 
 export const STANDING_KINDS_LIST = [
@@ -254,7 +255,25 @@ export interface RungTold {
    * the event is told on this rung again.
    */
   readonly failed?: true;
+  /**
+   * The agent that took it (statiolake/project-items#205): the member's,
+   * or the leader turn's — its fork, or the router that carried it. What
+   * that agent said back is quoted when the ladder runs out
+   * (`lastWordsSection`). Absent: a rung told before it was recorded, or
+   * the master's.
+   */
+  readonly agentId?: string;
+  /**
+   * The last words of the turn that took it, read when that turn was over
+   * (a leader's fork, whose conversation closes with it; cut at
+   * `SAID_KEPT_CHARS`); "" when it ended saying nothing. Absent: not read
+   * then — read from the agent's conversation when needed.
+   */
+  readonly said?: string;
 }
+
+/** The most of a told agent's last words a rung keeps (`RungTold.said`). */
+export const SAID_KEPT_CHARS = 20_000;
 
 /** Whether `row` was told at all. */
 export function told(row: Pick<Standing, "rungs">): boolean {
@@ -285,14 +304,30 @@ export function withRung(
   at: number,
   text: string,
   failed = false,
+  by?: RungTaker,
 ): Standing {
   return {
     ...row,
     rungs: [
       ...(row.rungs ?? []),
-      { to, at, text, ...(failed ? { failed: true as const } : {}) },
+      {
+        to,
+        at,
+        text,
+        ...(failed ? { failed: true as const } : {}),
+        ...(by === undefined ? {} : { agentId: by.agentId }),
+        ...(by?.said === undefined
+          ? {}
+          : { said: by.said.slice(0, SAID_KEPT_CHARS) }),
+      },
     ],
   };
+}
+
+/** Who took a rung, and what its turn said if that is known already (`RungTold`). */
+export interface RungTaker {
+  readonly agentId: string;
+  readonly said?: string;
 }
 
 /** `row` without the rungs a failed leader turn recorded (`RungTold.failed`): told on that rung again. */
@@ -478,10 +513,12 @@ export function standingsTold(
   text: (row: Standing) => string = (row) => row.text,
   /** The turn that carried them failed (`RungTold.failed`). */
   failed = false,
+  /** Who took them (`RungTold.agentId`, `said`). */
+  by?: RungTaker,
 ): readonly Standing[] {
   return rows.map((one) =>
     given.some((each) => sameCondition(each, one))
-      ? withRung(one, to, at, text(one), failed)
+      ? withRung(one, to, at, text(one), failed, by)
       : one,
   );
 }
@@ -541,6 +578,12 @@ function standingFrom(one: unknown): Standing | undefined {
                 at: rung["at"],
                 text: rung["text"],
                 ...(rung["failed"] === true ? { failed: true as const } : {}),
+                ...(typeof rung["agentId"] === "string"
+                  ? { agentId: rung["agentId"] }
+                  : {}),
+                ...(typeof rung["said"] === "string"
+                  ? { said: rung["said"] }
+                  : {}),
               },
             ]
           : [];
@@ -579,11 +622,14 @@ export function taskStandings(
  * untrue (the master's rung): titled 「誰も解消できなかった: …」, with the
  * event, every rung told and when, and the facts DevHub believes (`facts`:
  * each with where and when it was read) — so the master can spot the wrong
- * one.
+ * one — and what each agent told on its ladder said back (`words`,
+ * statiolake/project-items#205).
  */
 export function unsettledEvent(
   row: Standing,
   facts: readonly string[],
+  /** What each rung's agent said back (`lastWordsSection`); absent: not quoted. */
+  words?: readonly (ToldWords | undefined)[],
 ): { readonly title: string; readonly markdown: string } {
   const rule = STANDING_KINDS[row.kind];
   const about = row.subject.startsWith("task ")
@@ -608,6 +654,97 @@ export function unsettledEvent(
         (one) =>
           `- ${RUNG_WORDS[one.to]} (${iso(one.at)}): ${one.text.split("\n")[0] ?? ""}`,
       ),
+      ...(words === undefined
+        ? []
+        : ["", lastWordsSection(row.rungs ?? [], words)]),
     ].join("\n"),
   };
+}
+
+/**
+ * What an agent told on a rung said back (`lastWordsSection`): the last
+ * words of the turn that took it ("" — it ended that turn saying nothing);
+ * or why there are none — no turn on it has ended (`no_turn`: not taken
+ * yet, or still at it), its conversation carries no such message
+ * (`not_found`), there is no conversation to read any more (`gone`), or it
+ * could not be read (`unread`).
+ */
+export type ToldWords =
+  | { readonly kind: "said"; readonly text: string }
+  | { readonly kind: "no_turn" }
+  | { readonly kind: "not_found" }
+  | { readonly kind: "gone" }
+  | { readonly kind: "unread"; readonly why: string };
+
+/** The most of one agent's last words quoted where its rung is (the rest at the report's end). */
+export const QUOTED_WORDS_CHARS = 2_000;
+
+/**
+ * The section a report raised when the ladder ran out carries
+ * (statiolake/project-items#205): for each rung told to an agent — the
+ * member's, the leader's — the last words of the turn in which it had the
+ * chance, quoted as its own; or why there are none. A quote past
+ * `QUOTED_WORDS_CHARS` is cut there, its whole (as kept) under 「全文」 at
+ * the end. `words` is each rung's, in `rungs`' order (undefined: the rung
+ * names no agent — told before DevHub recorded whom).
+ */
+export function lastWordsSection(
+  rungs: readonly RungTold[],
+  words: readonly (ToldWords | undefined)[],
+): string {
+  const iso = (at: number) => new Date(at).toISOString();
+  const whole: string[] = [];
+  const quote = (text: string) =>
+    text
+      .split("\n")
+      .map((line) => (line === "" ? ">" : `> ${line}`))
+      .join("\n");
+  const parts = rungs.flatMap((rung, index) => {
+    if (rung.to === "master") return [];
+    const who = RUNG_WORDS[rung.to];
+    const agent =
+      rung.agentId === undefined
+        ? ""
+        : ` [${rung.agentId.slice(0, 8)}](${formatDevhubLink({ kind: "agent", agent: rung.agentId })})`;
+    const head = `### ${who}${agent} (${iso(rung.at)} に伝えた)`;
+    const said = words[index];
+    const body = ((): string => {
+      if (rung.failed === true)
+        return "(そのターンは失敗した: 伝えた語は誰にも読まれていない)";
+      if (said === undefined) return "(誰に伝えたか記録がない: 言葉を読めない)";
+      switch (said.kind) {
+        case "said": {
+          if (said.text.trim() === "") return "(何も言わずにターンを終えた)";
+          if (said.text.length <= QUOTED_WORDS_CHARS) return quote(said.text);
+          whole.push(`### ${who}${agent}\n\n${quote(said.text)}`);
+          return `${quote(said.text.slice(0, QUOTED_WORDS_CHARS))}\n\n(ここまで ${String(QUOTED_WORDS_CHARS)} 字。全 ${String(said.text.length)} 字は末尾の「全文」に)`;
+        }
+        case "no_turn":
+          return "(伝えた語を受けたターンが終わっていない: 取っていないか、まだ動いている)";
+        case "not_found":
+          return "(伝えた語がその会話に見つからない: 届いていないか、会話が読み直された)";
+        case "gone":
+          return "(その会話はもうない: エージェントが閉じられた)";
+        case "unread":
+          return `(会話を読めなかった: ${said.why})`;
+      }
+    })();
+    return [head, "", body, ""];
+  });
+  return [
+    "## 最後のセリフ",
+    "伝えた相手が、それを受けたターンの最後に言ったこと (本人の言葉のまま)。",
+    "",
+    ...parts,
+    ...(whole.length === 0 ? [] : ["## 全文", "", ...whole]),
+  ]
+    .join("\n")
+    .trimEnd();
+}
+
+/** One key per condition (subject, kind, marks): what `sameCondition` compares. */
+export function conditionKey(
+  row: Pick<Condition, "subject" | "kind" | "marks">,
+): string {
+  return `${row.subject}\t${row.kind}\t${row.marks}`;
 }

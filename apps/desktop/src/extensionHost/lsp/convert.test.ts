@@ -18,6 +18,8 @@ import {
   pathsOf,
   pathToUri,
   requestParams,
+  snippetText,
+  CLIENT_CAPABILITIES,
   type SemanticLegend,
 } from "./convert.js";
 import { DocText } from "./docText.js";
@@ -186,20 +188,19 @@ describe("answers", () => {
     expect(answer("hover", null)).toBeNull();
   });
 
-  it("are completions from a list or a bare array, the text edit's text inserted", () => {
+  it("are completions from a list or a bare array, the text edit's text inserted, the item as sent kept", () => {
+    const push = {
+      label: "push",
+      kind: 2,
+      detail: "fn",
+      documentation: { kind: "markdown", value: "Adds" },
+      textEdit: { range: R, newText: "push()" },
+      sortText: "a",
+    };
     expect(
       answer("completion", {
         isIncomplete: true,
-        items: [
-          {
-            label: "push",
-            kind: 2,
-            detail: "fn",
-            documentation: { kind: "markdown", value: "Adds" },
-            textEdit: { range: R, newText: "push()" },
-            sortText: "a",
-          },
-        ],
+        items: [push],
       }),
     ).toEqual({
       incomplete: true,
@@ -212,12 +213,109 @@ describe("answers", () => {
           insertText: "push()",
           range: DR,
           sortText: "a",
+          source: push,
         },
       ],
     });
     expect(answer("completion", [{ label: "x", insertText: "xx" }])).toEqual({
       incomplete: false,
-      items: [{ label: "x", insertText: "xx" }],
+      items: [
+        {
+          label: "x",
+          insertText: "xx",
+          source: { label: "x", insertText: "xx" },
+        },
+      ],
+    });
+  });
+
+  it("takes a snippet a server sends anyway as its plain text", () => {
+    const [item] = (
+      answer("completion", [
+        {
+          label: "push",
+          insertTextFormat: 2,
+          textEdit: { range: R, newText: "push(${1:value})$0" },
+        },
+        // Plain text keeps its dollars.
+        { label: "$x", insertText: "$x" },
+      ]) as { items: { insertText: string }[] }
+    ).items;
+    expect(item.insertText).toBe("push(value)");
+    expect(
+      (
+        answer("completion", [{ label: "$x", insertText: "$x" }]) as {
+          items: { insertText: string }[];
+        }
+      ).items[0].insertText,
+    ).toBe("$x");
+  });
+
+  it("resolves an item: asked with the item as sent, answered as one item", () => {
+    const sent = { label: "Vec", data: { id: 7 } };
+    expect(
+      requestParams(
+        "completionResolve",
+        "file:///a",
+        { server: "ra", item: sent },
+        [],
+      ),
+    ).toEqual(sent);
+    expect(() =>
+      requestParams("completionResolve", "file:///a", { server: "ra" }, []),
+    ).toThrow("completionResolve was asked without an item");
+    const resolved = {
+      ...sent,
+      documentation: "A vector",
+      additionalTextEdits: [
+        {
+          range: {
+            start: { line: 0, character: 0 },
+            end: { line: 0, character: 0 },
+          },
+          newText: "use std::vec::Vec;\n",
+        },
+      ],
+    };
+    expect(answer("completionResolve", resolved)).toEqual({
+      label: "Vec",
+      documentation: "A vector",
+      insertText: "Vec",
+      additionalTextEdits: [
+        {
+          range: {
+            startLineNumber: 1,
+            startColumn: 1,
+            endLineNumber: 1,
+            endColumn: 1,
+          },
+          text: "use std::vec::Vec;\n",
+        },
+      ],
+      source: resolved,
+    });
+    expect([
+      ...featuresOf({ completionProvider: { resolveProvider: true } }),
+    ]).toEqual(expect.arrayContaining(["completion", "completionResolve"]));
+    expect([...featuresOf({ completionProvider: {} })]).not.toContain(
+      "completionResolve",
+    );
+    expect(
+      featuresOfRegistration("textDocument/completion", {
+        resolveProvider: true,
+      }),
+    ).toEqual(["completion", "completionResolve"]);
+    expect(featuresOfRegistration("textDocument/completion", {})).toEqual([
+      "completion",
+    ]);
+    // What may come only with the resolve, and no snippets asked for.
+    expect(
+      CLIENT_CAPABILITIES.textDocument?.completion?.completionItem,
+    ).toMatchObject({
+      snippetSupport: false,
+      resolveSupport: {
+        properties: ["documentation", "detail", "additionalTextEdits"],
+      },
     });
   });
 
@@ -558,11 +656,38 @@ describe("inline completions (CP1)", () => {
       items: [{ insertText: "x", source: { insertText: "x" } }],
     });
     expect(answer("inlineCompletion", null)).toEqual({ items: [] });
-    expect(() =>
+    // A snippet, which DevHub asks for none of, is its plain text.
+    expect(
       answer("inlineCompletion", [
-        { insertText: { kind: "snippet", value: "$1" } },
+        { insertText: { kind: "snippet", value: "f(${1:x})$0" } },
       ]),
-    ).toThrow("DevHub asks for no snippets");
+    ).toMatchObject({ items: [{ insertText: "f(x)" }] });
+    expect(() =>
+      answer("inlineCompletion", [{ insertText: { kind: "other" } }]),
+    ).toThrow("neither a string nor a snippet");
+  });
+});
+
+describe("snippetText", () => {
+  it.each([
+    ["plain", "plain"],
+    ["$1", ""],
+    ["${1}x$0", "x"],
+    ["f(${1:a}, ${2:b})$0", "f(a, b)"],
+    ["${1:outer ${2:inner}}", "outer inner"],
+    ["${1|one,two|}", "one"],
+    ["${1|a\\,b,c|}", "a,b"],
+    ["$TM_FILENAME", "TM_FILENAME"],
+    ["${TM_FILENAME:file}", "file"],
+    ["${TM_FILENAME/(.*)/$1/g}", "TM_FILENAME"],
+    ["\\$1 \\} \\\\", "$1 } \\"],
+    ["a $ b", "a $ b"],
+    ["${unclosed", "${unclosed"],
+    ["${1:x", "${1:x"],
+    ["}", "}"],
+    ["line\n\t${1:x}", "line\n\tx"],
+  ])("%j is %j", (snippet, text) => {
+    expect(snippetText(snippet)).toBe(text);
   });
 });
 

@@ -442,9 +442,13 @@ describe("the LSP client", () => {
         restarts: 0,
       },
     ]);
-    expect((await page.request("lsp/log", { server: "fake" })).text).toContain(
-      "started:",
-    );
+    // Its process, in its trace whatever the level.
+    const { streams } = await page.request("lsp/trace/read", null);
+    expect(
+      streams
+        .find((one) => one.server === "fake")
+        ?.entries.some((one) => one.text?.startsWith("started:") === true),
+    ).toBe(true);
   });
 
   it("cancels a request the page let go of", async () => {
@@ -925,9 +929,6 @@ describe("the LSP client", () => {
     });
     expect((await page.request("lsp/info", null)).instances).toEqual([]);
     await expect(page.request("lsp/stop", { server: "nope" })).rejects.toThrow(
-      "no server is named nope here",
-    );
-    await expect(page.request("lsp/log", { server: "nope" })).rejects.toThrow(
       "no server is named nope here",
     );
   });
@@ -2356,5 +2357,104 @@ describe("the settings tree (decisions 23 and 24)", () => {
       .toBe(
         "fake: its extension's part did not resolve its launch: no venv here",
       );
+  });
+});
+
+describe("a server's gate (enabledBy): the documents withheld from it", () => {
+  it("is never given a document withheld at its open, is given it once freed, and closes it when withheld again", async () => {
+    const { dir, file, record } = project();
+    const { page, heard } = setup({
+      folder: dir,
+      servers: [fakeConfig(record, { enabledBy: "fake.enabled" })],
+      mounts: null,
+      workspaceSettings: {},
+    });
+    expect((await page.request("lsp/servers", null)).servers).toEqual([
+      {
+        name: "fake",
+        languages: ["rust"],
+        enabledBy: "fake.enabled",
+        state: "idle",
+      },
+    ]);
+    page.notify("doc/open", {
+      doc: 1,
+      file: { on: "machine", path: file },
+      language: "rust",
+      version: 1,
+      text: "fn main() {}\n",
+      eol: "\n",
+      withheld: ["fake"],
+    });
+    const hover = () =>
+      page.request("lsp/request", {
+        doc: 1,
+        server: "fake",
+        feature: "hover",
+        at: { pos: { lineNumber: 1, column: 4 } },
+        token: 1,
+      });
+    // Withheld: not started for it, asked nothing.
+    await expect(hover()).rejects.toThrow(/fake does not serve/u);
+    expect(recorded(record)).toEqual([]);
+    expect((await page.request("lsp/servers", null)).servers[0]?.state).toBe(
+      "idle",
+    );
+
+    // Freed: started, given it, and it provides.
+    page.notify("doc/withheld", { doc: 1, withheld: [] });
+    await expect
+      .poll(
+        () =>
+          (
+            heard.filter((h) => h.method === "lsp/provides").at(-1)?.params as
+              | { servers: { name: string }[] }
+              | undefined
+          )?.servers.map((one) => one.name),
+        SLOW,
+      )
+      .toEqual(["fake"]);
+    expect(await hover()).toEqual({ markdown: "hover at 0:3" });
+
+    // Withheld again: didClose, its features gone, asked nothing more.
+    page.notify("doc/withheld", { doc: 1, withheld: ["fake"] });
+    await expect
+      .poll(
+        () =>
+          recorded(record)
+            .map((m) => m.method)
+            .filter((m) => m?.startsWith("textDocument/did") === true),
+        SLOW,
+      )
+      .toEqual(["textDocument/didOpen", "textDocument/didClose"]);
+    await expect
+      .poll(
+        () => heard.filter((h) => h.method === "lsp/provides").at(-1)?.params,
+        SLOW,
+      )
+      .toEqual({ doc: 1, servers: [] });
+    await expect(hover()).rejects.toThrow(/fake does not serve/u);
+    page.notify("doc/change", {
+      doc: 1,
+      version: 2,
+      changes: [{ text: "fn other() {}\n" }],
+    });
+    // Freed once more: opened at the text it has now.
+    page.notify("doc/withheld", { doc: 1, withheld: [] });
+    await expect
+      .poll(
+        () =>
+          recorded(record).filter((m) => m.method === "textDocument/didOpen")
+            .length,
+        SLOW,
+      )
+      .toBe(2);
+    const reopened = recorded(record)
+      .filter((m) => m.method === "textDocument/didOpen")
+      .at(-1)!.params.textDocument;
+    expect(reopened).toMatchObject({ version: 2, text: "fn other() {}\n" });
+    expect(
+      recorded(record).some((m) => m.method === "textDocument/didChange"),
+    ).toBe(false);
   });
 });

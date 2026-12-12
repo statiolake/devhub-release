@@ -12,7 +12,7 @@
  * - `gm` goes half a screen width (`View.textAreaWidth`) right of the row's
  *   start, or to the row's last character when it is shorter (Vim's).
  * - `H` `M` `L` are positions in the window: the cursors collapse to the
- *   primary's, as `G` does, and keep curswant unless 'startofline' is on.
+ *   primary's, as `G` does, and keep curswant unless `editor.start_of_line` is on.
  *   They are linewise, and jumps.
  */
 

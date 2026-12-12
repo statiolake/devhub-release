@@ -216,9 +216,9 @@ orchestrator's done sweep is read the same way.
 ## What was closed comes back: `Cmd+Q Shift+T`
 
 `Cmd+Q Shift+T` (`reopen_closed`, "Reopen Closed Agent or Workspace" in the
-command palette) is the browser's Reopen Closed Tab: it brings back the most
+command line) is the browser's Reopen Closed Tab: it brings back the most
 recently closed Agent or Workspace, and pressed again it goes further back.
-`Recently Closed…` (palette only, `open_recently_closed`) is the same list as
+`Recently Closed…` (command line only, `open_recently_closed`) is the same list as
 a picker, for the one that is not on top. The rules are in
 `model/recentlyClosed.ts`; main keeps the stack (`AppController`, region
 "recently closed").
@@ -385,7 +385,7 @@ the history.
 
 It drops from the title bar's bell as a popover on the questions page
 (`notification-history`): from the bell, and from `Cmd+Q M`
-(`open_notification_history`, 通知履歴… in the palette) all the same — the
+(`open_notification_history`, 通知履歴… on the command line) all the same — the
 popover points at the bell however it was opened. Opening it marks every
 entry seen, so the bell's count goes. The window's own page says where the bell is whenever it moves
 (`reportBellArea`, a rectangle in window coordinates, or `null` while the bar
@@ -402,7 +402,7 @@ there the history is a sheet like every other list. The phone's page
 (`docs/web-ui.md`) has no title bar and does not list the history.
 
 It is named once (`NOTIFICATION_HISTORY` in `model/notificationHistory.ts`):
-the palette's command, the bell's tooltip and the popover's title all read
+the command line's command, the bell's tooltip and the popover's title all read
 it.
 
 The bell is the one count outside the list: the snapshot carries how many
@@ -445,7 +445,7 @@ theme for that half is worn instead.
 
 ### Theme: Preview…
 
-The command palette's **Theme: Preview…** (`preview_color_theme`, palette
+The command line's **Theme: Preview…** (`preview_color_theme`, command line
 only) and Settings' Preview Themes… open a picker of every theme that can be
 worn (`themePreview.ts`), the one worn now first. The row under the cursor is
 worn at once — `ShellTheme.wearTemporarily(name, "preview")`, which is the
@@ -601,7 +601,7 @@ over**: somebody clicked a row — expanded or on the rail — and what they wan
 next is the thing they clicked, so the Sidebar asks for the surface and
 `keyboardChild` answers with the editor or with the Agent's terminal. **A
 keyboard selection stays**: somebody is standing in the Sidebar after
-`focus_sidebar` (the command palette; it was `Cmd+Q S`, which is unbound now),
+`focus_sidebar` (the command line; it was `Cmd+Q S`, which is unbound now),
 and Return there
 chooses a row without leaving the list, because the
 next ↓ has to still be a ↓. It is read off the activation — a click raised by a
@@ -655,6 +655,10 @@ Workspace's own first Agents whenever the partner was further down; before
 that it stepped from nowhere, which is Scratch's first Agent.
 
 ## Chords are answered in main
+
+A chord is a binding of the one key table (`keybindings.md`) whose keys
+are a sequence: `Cmd+Q` is no prefix setting but the first key of the
+`<D-q>…` bindings, and changing or removing one is changing a binding.
 
 `keyboard.ts` installs `before-input-event` on every WebContents DevHub owns,
 through `app.on("web-contents-created")`. That is the only place a chord can
@@ -764,7 +768,7 @@ if it is hidden (where `routePage` says, so in an Agent-less Workspace's
 own view too); in the Workspace's view or a split, `Cmd+Q V` shows the
 pages on the tab they were left on, as there is nothing to hide; the strip's arrows do the same inside it. Each tab has a
 command that shows the area if it is hidden and switches to the tab, and
-never hides: `show_terminal`, `show_browser` (palette only, bindable),
+never hides: `show_terminal`, `show_browser` (command line only, bindable),
 `show_editor` (`Cmd+Q Cmd+E`, and `Cmd+Q E`,
 `focus_editor`, the same), and an
 extension's page `show_page:<owner/repo>`. Hiding is the one toggle of the
@@ -798,65 +802,57 @@ never closed for an Agent. The browser's verbs are in
 
 ## Every command, by name: `Cmd+Q :`
 
-The command palette is the command registry (`model/commands.ts`) drawn as a
-picker. Every command there has an id, a label, a category (`Navigate`, `View`,
-`Workspace`, `Agent`, `DevHub`) and what it `needs`; the palette lists each as
-`Category: Label` with the chords actually in effect at its right end, so a
-rebound key reads as the person's own. A command may be palette only — no
-default key — when it already has a gesture elsewhere or is rare:
+`Cmd+Q :` opens the command line (`open_command_line`), described with its
+grammar in [keybindings.md](keybindings.md) "The command line". It names the
+command registry (`model/commands.ts`): every command there has an id, a
+label, a category (`Navigate`, `View`, `Workspace`, `Agent`, `DevHub`) and
+what it `needs`, and the line's completion shows each by its id with
+`Category: Label` and the keys actually in effect, so a rebound key reads as
+the person's own. A command may be command line only — no default key — when
+it already has a gesture elsewhere or is rare:
 `focus_sidebar`, `open_log`, `open_recently_closed`, `attach_container`, `detach_container`, `open_container_terminal`, `preview_color_theme`,
 `open_task_manager`, `open_token_manager` and `install_cli` (**DevHub: Install 'devhub' command in
 PATH**, the launcher from `main/cli/install.ts`, whichever editor the Workspace
-has) are today (`PALETTE_ONLY_COMMANDS`).
+has) are today (`LINE_ONLY_COMMANDS`).
 `navigate_back` and `navigate_forward` are `Cmd+Q H` / `Cmd+Q L` (Vim's left and
 right): `Cmd+[` / `Cmd+]` still work unprefixed on DevHub's own pages, and as
 chords they already belong to the Agent cycle.
 
 The stroke is the character `:`, not a physical key, so it is Shift+; on a US
-layout and the unshifted key beside L on a JIS one (`chordKeys.ts`).
+layout and the unshifted key beside L on a JIS one (`model/vimKeys.ts`).
 
-Main builds the rows (`model/commandPalette.ts`) when it opens the sheet:
-`forward_prefix` and the palette itself are left out, and a command is listed
-only if `resolveChord` would give it something to do against the current
-snapshot — an Agent's commands are not offered with a workspace selected, Back
-is not offered with nowhere to go back to. Commands run from the palette are
-remembered in memory (eight, most recent first) and lead the list.
+Main builds the entries (`model/commandLineEntries.ts`) when it opens the
+sheet: `forward_prefix` and the line itself are left out, and a command is
+named only if `resolveChord` would give it something to do against the
+current snapshot — an Agent's commands are not offered with a workspace
+selected, Back is not offered with nowhere to go back to. The lines run are
+kept in memory (fifty) and are the lines above the one typed.
 
-It is the ordinary picker on the modal layer, so it draws over the window as
-every other sheet does: typing filters with the shared scorer
-(`model/fuzzy.ts`, matching the title and the id), the arrows and Ctrl-N /
-Ctrl-P move, Return runs and Escape closes. The sheet closes with the chosen
-row's index as its response (`PickerView.choose`), and main then runs the
-command through `runCommand` in `keyboard.ts` — the same path a completed chord
-takes — so the palette and the keys cannot disagree about what a command does.
+The sheet is on the modal layer, so it draws over the window as every other
+sheet does, and closes with the line as its response; main reads it with
+the interpreter (`readLine`) and runs the command through `runCommand` in
+`keyboard.ts` — the same path a completed chord takes — so the line and the
+keys cannot disagree about what a command does.
 
-## Four keys that are not chords
+## The terminal zoom keys
 
 `Cmd+-`, `Cmd+Shift+-` and `Cmd+Shift+0` (and `Cmd+0`, below) zoom the Agent
 panes: one step smaller, one step larger, and back to the size the settings
-name. They are
-answered in the same place chords are and for the same reason — main is in
-front of every surface — but they are not chords, so they are not in the chord
-table and not in the Chord Help sheet, which lists what `Cmd+Q` leads to.
+name. They are bindings of the one table (`keybindings.md`) like any other:
+`terminal_zoom_out`, `terminal_zoom_in` and `terminal_zoom_reset`, bound in
+the regions that draw the Agent panes (`agents`, `conversations`,
+`terminal`) and nowhere else, so they take nothing from any other surface.
 
-They are decided **per web contents**, the way the Mac's editing keys are
-(`main/shell/editingCommands.ts`, and `main/shell/terminalZoom.ts` beside it).
-Claiming these keys for the application would take them from the terminal
-and the programs in it. The rule is one line: they mean a zoom **only on the Agents page**, and
-everywhere else they are not touched. A modal is not an exception to that, it
-is an instance of it — a question that is up holds the keyboard, so the
-keystroke arrives from the picker's region and matches nothing. Main asks its own
-picker once more before acting, because whether a question is up is main's fact
-and not one to infer from a URL, and a key it declines is left alone rather
-than swallowed.
+A modal is not an exception to that, it is an instance of it — a question
+that is up holds the keyboard, so the keystroke arrives from the picker's
+region and matches nothing. Main asks its own picker once more before
+acting, because whether a question is up is main's fact and not one to
+infer from a URL, and a key it declines is left alone rather than swallowed.
 
-**Matched by the physical key**, which is the opposite of the rule for a
-chord's second stroke, and both rules have the same cause. `model/chordKeys.ts`
-matches the character because `code` names positions by the US layout and a JIS
-keyboard moves the bracket and quote keys. `Minus` and `Digit0` do not move —
-and the character does: Shift and the key printed `-` is `_` on a US keyboard
-and `=` on a JIS one. What the person means is the key they are looking at, so
-the key is what is matched.
+**Matched by the character**, as every binding is. Shift and the key
+printed `-` is `_` on a US keyboard and `=` on a JIS one, so "larger" is
+bound on `<D-_>`, `<D-=>` and `<D-+>`, and "back" on `<D-0>` and `<D-)>`:
+the key the person is looking at, on either layout.
 
 Plain `Cmd+0` is a reset too. It was left unbound because an unbound chord
 over a terminal is one the terminal gets — but a tmux pane sends nothing for
@@ -954,7 +950,7 @@ there** — not when the selection only passes over it:
 
 | What happened                                                                                                                                                                                                                                                                                                                                                                              | Recorded?                                                |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------- |
-| going there on purpose: a click on a `devhub:` link's chip (in a conversation, an escalation's thread, the board), a click on a Sidebar row, `Cmd+Q F`'s picker, the Go to picker (`Cmd+Q G`), `Cmd+Q 0`–`9`, a command chosen in the palette, `Cmd+Q Shift+J` and `Cmd+Q Shift+O` (both ways), a new Agent, `devhub --tell focus`, Enter or a click on a not-running editor's placeholder | yes, at once                                             |
+| going there on purpose: a click on a `devhub:` link's chip (in a conversation, an escalation's thread, the board), a click on a Sidebar row, `Cmd+Q F`'s picker, the Go to picker (`Cmd+Q G`), `Cmd+Q 0`–`9`, a command chosen in the command line, `Cmd+Q Shift+J` and `Cmd+Q Shift+O` (both ways), a new Agent, `devhub --tell focus`, Enter or a click on a not-running editor's placeholder | yes, at once                                             |
 | on the Orchestrator pane: an escalation opened (a card clicked, Enter on the board, a `devhub:escalation` link), a file sent to the Terminal tab (a path in a task or an escalation, a `devhub:file` link, `devhub <file>` in the orchestrator's folder)                                                                                                                                   | yes, at once                                             |
 | a key typed into the place (not a chord's strokes, not a modifier alone, not Back or Forward's own keys), a press or a scroll in it                                                                                                                                                                                                                                                        | yes, at the first one                                    |
 | `Cmd+Q N`/`P` (stepping past places), the Sidebar walked from the keyboard (its Return included), a selection repaired after a close or an exit, a command line that does not take focus, an Agent finishing                                                                                                                                                                               | no                                                       |
@@ -980,7 +976,7 @@ through them again. A digit names its place, as a link does, so it is in.
 Going there on purpose is said by the move itself, never inferred: a
 selection or a folder open that carries `reason: "explicit"`
 (`NavigationReason` in `model/intents.ts`). The Sidebar tells a click from
-Return by the click's `detail` (`useSelectRow`); the palette runs its command
+Return by the click's `detail` (`useSelectRow`); the command line runs its command
 with the reason (`runCommand(…, "explicit")`), so the same command from its
 chord is still stepping.
 
@@ -1202,7 +1198,7 @@ own theme's colours whatever DevHub's appearance is (a white bar over a Dark
 window; `nativeTheme.themeSource` does not reach it). So the main, Settings
 and Task Manager windows hide it until Alt is pressed (`autoHideMenuBar`,
 `main/shell/menuBar.ts`): the keyboard still reaches every menu, and every
-command in it is in the command palette as well. macOS has no bar in the
+command in it is in the command line as well. macOS has no bar in the
 window, and nothing is set there.
 
 ## What it costs

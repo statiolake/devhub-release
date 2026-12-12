@@ -1,51 +1,82 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { parseChordKey, strokeKey } from "../../model/chordKeys.js";
-import { defaultChordLayout, KeyRouter, type KeyStroke } from "./keyRouter.js";
+import { KeyRouter, type RoutedKey } from "./keyRouter.js";
 import type { ArmingListener } from "./chordInputSource.js";
-import { checkKeybindings, resolveBindings } from "../../model/commands.js";
+import {
+	checkKeybindings,
+	MainKeymap,
+	type KeybindingSpec,
+	type Region,
+} from "../../model/keybindings.js";
+import { isModifierEvent, readKey } from "../../model/vimKeys.js";
 
 /**
- * A stroke, from the character and the physical key Electron reports.
- *
- * Built through the same function `keyboard.ts` builds one with, so a test
- * cannot pass on a pairing the real path would never produce.
+ * A key as main's layer reads it, from the character and the physical key
+ * Electron reports: through the reader `keyboard.ts` reads one with, so a
+ * test cannot pass on a key the real path would never produce.
  */
 function press(
 	key: string,
 	code: string,
-	modifiers: Partial<Omit<KeyStroke, "key" | "code">> = {},
-): KeyStroke {
-	const flags = {
-		command: false,
-		shift: false,
-		option: false,
-		control: false,
-		isAutoRepeat: false,
-		...modifiers,
+	modifiers: {
+		readonly command?: boolean;
+		readonly shift?: boolean;
+		readonly option?: boolean;
+		readonly control?: boolean;
+		readonly isAutoRepeat?: boolean;
+	} = {},
+	region: Region | undefined = "shell",
+): RoutedKey {
+	const read = readKey(
+		{
+			key,
+			code,
+			ctrlKey: modifiers.control ?? false,
+			altKey: modifiers.option ?? false,
+			metaKey: modifiers.command ?? false,
+			shiftKey: modifiers.shift ?? false,
+		},
+		false,
+		{ base: () => undefined },
+	);
+	return {
+		key: read.kind === "key" ? read.key : undefined,
+		modifier: isModifierEvent({ key, code }),
+		isAutoRepeat: modifiers.isAutoRepeat ?? false,
+		region,
 	};
-	return { key: strokeKey(key), code, ...flags };
 }
 
 /** A key whose character is its own lower-case letter or digit. */
-function stroke(code: string, overrides: Partial<KeyStroke> = {}): KeyStroke {
+function stroke(
+	code: string,
+	modifiers: Parameters<typeof press>[2] = {},
+): RoutedKey {
 	const character = /^Key([A-Z])$/u.exec(code)?.[1].toLowerCase();
 	const digit = /^Digit([0-9])$/u.exec(code)?.[1];
-	return press(character ?? digit ?? code, code, overrides);
+	return press(character ?? digit ?? code, code, modifiers);
 }
 
 const commandQ = stroke("KeyQ", { command: true });
 
-/** For the cases that are not about what the router says of its arming. */
 const IGNORED: ArmingListener = {
 	armed: () => undefined,
 	disarmed: () => undefined,
 };
 
-describe("the Command-Q chord", () => {
+const defaults = () => new MainKeymap([], "mac");
+
+/** What a decision ran, as the command's id. */
+function ran(decision: ReturnType<KeyRouter["route"]>) {
+	return decision.kind === "run"
+		? { kind: "run", command: decision.binding.command }
+		: decision;
+}
+
+describe("the Command-Q sequences", () => {
 	let router: KeyRouter;
 
 	beforeEach(() => {
-		router = new KeyRouter(defaultChordLayout(), IGNORED);
+		router = new KeyRouter(defaults(), IGNORED);
 	});
 
 	it("swallows the first Command-Q and arms instead of quitting", () => {
@@ -61,9 +92,9 @@ describe("the Command-Q chord", () => {
 	it("stays armed however long it waits for the next key", () => {
 		router.route(commandQ);
 		expect(router.isArmed()).toBe(true);
-		expect(router.route(stroke("KeyF"))).toEqual({
+		expect(ran(router.route(stroke("KeyF")))).toEqual({
 			kind: "run",
-			commandId: "add_workspace",
+			command: "add_workspace",
 		});
 	});
 
@@ -74,20 +105,20 @@ describe("the Command-Q chord", () => {
 			stroke("Digit1", { command: true }),
 			stroke("KeyK", { control: true }),
 			stroke("KeyA"),
-			// The chord keys themselves: without the prefix they are ordinary.
+			// The sequences' second keys: without the prefix they are ordinary.
 			stroke("KeyZ"),
 			stroke("Digit3"),
-			stroke("KeyP", { shift: true }),
+			press("P", "KeyP", { shift: true }),
 		]) {
-			expect(router.route(key), key.code).toEqual({ kind: "pass" });
+			expect(router.route(key), key.key).toEqual({ kind: "pass" });
 		}
 	});
 
-	it("runs a bound second stroke and swallows an unbound one", () => {
+	it("runs a bound second key and swallows an unbound one", () => {
 		router.route(commandQ);
-		expect(router.route(stroke("KeyF"))).toEqual({
+		expect(ran(router.route(stroke("KeyF")))).toEqual({
 			kind: "run",
-			commandId: "add_workspace",
+			command: "add_workspace",
 		});
 		router.route(commandQ);
 		expect(router.route(stroke("KeyK"))).toEqual({ kind: "cancelled" });
@@ -100,37 +131,30 @@ describe("the Command-Q chord", () => {
 		expect(router.isArmed()).toBe(false);
 	});
 
-	it("takes its layout as data, so an override is another table", () => {
-		const overridden = new KeyRouter(
-			{
-				prefix: parseChordKey("Ctrl+q"),
-				table: [{ key: parseChordKey("s"), commandId: "open_settings" }],
-			},
-			IGNORED,
-		);
-		expect(overridden.route(commandQ)).toEqual({ kind: "pass" });
+	it("takes the person's table as data: their prefix is just the first key of their sequences", () => {
+		const specs: KeybindingSpec[] = [
+			{ keys: "<C-q>s", in: ["global"], command: "open_settings", args: [] },
+		];
+		const overridden = new KeyRouter(new MainKeymap(specs, "mac"), IGNORED);
 		overridden.route(stroke("KeyQ", { control: true }));
-		expect(overridden.route(stroke("KeyS"))).toEqual({
+		expect(ran(overridden.route(stroke("KeyS")))).toEqual({
 			kind: "run",
-			commandId: "open_settings",
+			command: "open_settings",
 		});
 	});
 
-	it("drops an armed prefix when the table changes underneath it", () => {
+	it("drops an armed sequence when the table changes underneath it", () => {
 		router.route(commandQ);
-		router.setLayout(defaultChordLayout());
+		router.setKeymap(defaults());
 		expect(router.route(stroke("KeyF"))).toEqual({ kind: "pass" });
 	});
 
 	/**
-	 * The table changing is the *only* thing that drops an armed prefix.
-	 *
-	 * The router has no other way to be told to forget one, and that is the
-	 * whole of the "no disarm on focus change" rule: there is one queue for the
-	 * application, so nothing about which child view holds the keyboard can
-	 * reach it.
+	 * The table changing and DevHub being left are the only things besides
+	 * a key that drop an armed sequence: nothing about which child view holds
+	 * the keyboard can reach the one queue.
 	 */
-	it("has no way to be disarmed by anything but its own table", () => {
+	it("has no way to be disarmed by a focus change", () => {
 		const reachable = new Set<string>();
 		for (
 			let level: object | null = router;
@@ -141,74 +165,80 @@ describe("the Command-Q chord", () => {
 		}
 		expect([...reachable].filter((name) => /focus/iu.test(name))).toEqual([]);
 	});
+
+	it("completes a sequence begun in one region in another", () => {
+		router.route({ ...commandQ, region: "sidebar" });
+		expect(ran(router.route({ ...stroke("KeyF"), region: "editor" }))).toEqual({
+			kind: "run",
+			command: "add_workspace",
+		});
+	});
 });
 
 /**
- * The bug: every shifted chord fell through, and every unshifted one worked.
- *
- * Chromium delivers a `keyDown` for Shift itself before it delivers the shifted
- * key. That arrived as a second stroke, completed no chord, and abandoned the
- * chord — so the key the person actually meant then reached the terminal as a
- * literal `P`. These are the sequences the reporter typed.
+ * Chromium delivers a `keyDown` for Shift itself before the shifted key. It
+ * must neither complete nor cancel a sequence.
  */
 describe("a modifier pressed after the prefix", () => {
 	let router: KeyRouter;
 
 	beforeEach(() => {
-		router = new KeyRouter(defaultChordLayout(), IGNORED);
+		router = new KeyRouter(defaults(), IGNORED);
 	});
 
-	function chord(modifierCode: string, second: KeyStroke) {
+	function sequence(modifierCode: string, second: RoutedKey) {
 		router.route(commandQ);
-		// The modifier goes down first. It must neither complete nor cancel.
 		const held = router.route(press("Shift", modifierCode, { shift: true }));
-		return { held, then: router.route(second) };
+		return { held, then: ran(router.route(second)) };
 	}
 
-	it("keeps the chord armed for Shift+P and Shift+N", () => {
-		expect(chord("ShiftLeft", press("P", "KeyP", { shift: true }))).toEqual({
+	it("keeps the sequence armed for Shift+P and Shift+N", () => {
+		expect(sequence("ShiftLeft", press("P", "KeyP", { shift: true }))).toEqual({
 			held: { kind: "pass" },
-			then: { kind: "run", commandId: "previous_workspace" },
+			then: { kind: "run", command: "previous_workspace" },
 		});
-		expect(chord("ShiftRight", press("N", "KeyN", { shift: true }))).toEqual({
-			held: { kind: "pass" },
-			then: { kind: "run", commandId: "next_workspace" },
-		});
+		expect(sequence("ShiftRight", press("N", "KeyN", { shift: true }))).toEqual(
+			{
+				held: { kind: "pass" },
+				then: { kind: "run", command: "next_workspace" },
+			},
+		);
 	});
 
 	it("keeps it armed for Shift+, which is Settings", () => {
-		expect(chord("ShiftLeft", press("<", "Comma", { shift: true }))).toEqual({
-			held: { kind: "pass" },
-			then: { kind: "run", commandId: "open_settings" },
-		});
+		expect(sequence("ShiftLeft", press("<", "Comma", { shift: true }))).toEqual(
+			{
+				held: { kind: "pass" },
+				then: { kind: "run", command: "open_settings" },
+			},
+		);
 	});
 
-	it("keeps it armed for the Command chords", () => {
-		expect(chord("MetaLeft", press("n", "KeyN", { command: true }))).toEqual({
-			held: { kind: "pass" },
-			then: { kind: "run", commandId: "next_tab" },
-		});
-		expect(chord("MetaLeft", press("j", "KeyJ", { command: true }))).toEqual({
-			held: { kind: "pass" },
-			then: { kind: "run", commandId: "toggle_workspace_agent" },
-		});
+	it("keeps it armed for the Command sequences", () => {
+		expect(sequence("MetaLeft", press("n", "KeyN", { command: true }))).toEqual(
+			{
+				held: { kind: "pass" },
+				then: { kind: "run", command: "next_tab" },
+			},
+		);
+		expect(sequence("MetaLeft", press("j", "KeyJ", { command: true }))).toEqual(
+			{
+				held: { kind: "pass" },
+				then: { kind: "run", command: "toggle_workspace_agent" },
+			},
+		);
 	});
 
-	it("still works for the unshifted chords that never broke", () => {
+	it("still works for the unshifted ones", () => {
 		router.route(commandQ);
-		expect(router.route(stroke("KeyF"))).toEqual({
+		expect(ran(router.route(press(",", "Comma")))).toEqual({
 			kind: "run",
-			commandId: "add_workspace",
+			command: "rename_agent",
 		});
 		router.route(commandQ);
-		expect(router.route(press(",", "Comma"))).toEqual({
+		expect(ran(router.route(stroke("Digit1")))).toEqual({
 			kind: "run",
-			commandId: "rename_agent",
-		});
-		router.route(commandQ);
-		expect(router.route(stroke("Digit1"))).toEqual({
-			kind: "run",
-			commandId: "select_entry_1",
+			command: "select_entry_1",
 		});
 	});
 
@@ -220,25 +250,21 @@ describe("a modifier pressed after the prefix", () => {
 });
 
 /**
- * The same chord on two keyboards.
- *
- * A JIS keyboard does not put punctuation where a US one does: the key printed
- * `[` is `BracketRight` there, the one printed `]` is `Backslash`, and
- * `BracketLeft` is where `@` lives. Matching the physical key selected the key
- * one to the left of the one the person was looking at. The character does not
- * move, so one binding is right on both.
+ * The same sequence on two keyboards: the key printed `[` is `BracketRight`
+ * on a JIS keyboard, the one printed `]` is `Backslash`, and `BracketLeft`
+ * is `@`. A key is read by its character, so one binding is right on both.
  */
-describe("a chord on a US and a JIS keyboard", () => {
+describe("a sequence on a US and a JIS keyboard", () => {
 	let router: KeyRouter;
 
 	beforeEach(() => {
-		router = new KeyRouter(defaultChordLayout(), IGNORED);
+		router = new KeyRouter(defaults(), IGNORED);
 	});
 
 	function second(key: string, code: string, shift = true) {
 		router.route(commandQ);
 		router.route(press("Shift", "ShiftLeft", { shift }));
-		return router.route(press(key, code, { shift }));
+		return ran(router.route(press(key, code, { shift })));
 	}
 
 	const layouts: readonly {
@@ -264,9 +290,7 @@ describe("a chord on a US and a JIS keyboard", () => {
 				["]", "Backslash", "next_agent", false],
 				["{", "BracketRight", "previous_unread_agent"],
 				["}", "Backslash", "next_unread_agent"],
-				// The key a US keyboard reads as `{` is `@` here, and `@` is not a
-				// chord: it cancels rather than firing the wrong command, which is
-				// exactly what the physical-key model got wrong.
+				// `@` is no binding: it cancels rather than firing the wrong one.
 				["@", "BracketLeft", undefined],
 				["<", "Comma", "open_settings"],
 				["?", "Slash", "show_chord_help"],
@@ -276,12 +300,12 @@ describe("a chord on a US and a JIS keyboard", () => {
 	];
 
 	for (const layout of layouts) {
-		for (const [key, code, commandId, shift = true] of layout.rows) {
-			it(`${layout.name}: ${key} (${code}) → ${commandId ?? "nothing"}`, () => {
+		for (const [key, code, command, shift = true] of layout.rows) {
+			it(`${layout.name}: ${key} (${code}) → ${command ?? "nothing"}`, () => {
 				expect(second(key, code, shift)).toEqual(
-					commandId === undefined
+					command === undefined
 						? { kind: "cancelled" }
-						: { kind: "run", commandId },
+						: { kind: "run", command },
 				);
 			});
 		}
@@ -289,10 +313,8 @@ describe("a chord on a US and a JIS keyboard", () => {
 });
 
 /**
- * What the router says about its arming, which the input source follows.
- *
- * Every way a chord ends is a `disarmed`, whatever ended it, so the input
- * source put in place for the chord is given back on each of them.
+ * What the router says about its arming, which the input source follows:
+ * every way a sequence ends is a `disarmed`.
  */
 describe("the arming, as the router reports it", () => {
 	let heard: string[];
@@ -300,7 +322,7 @@ describe("the arming, as the router reports it", () => {
 
 	beforeEach(() => {
 		heard = [];
-		router = new KeyRouter(defaultChordLayout(), {
+		router = new KeyRouter(defaults(), {
 			armed: () => heard.push("armed"),
 			disarmed: () => heard.push("disarmed"),
 		});
@@ -312,16 +334,16 @@ describe("the arming, as the router reports it", () => {
 	});
 
 	it.each([
-		["a chord that runs", stroke("KeyF")],
+		["a sequence that runs", stroke("KeyF")],
 		["a key that completes nothing", stroke("KeyY")],
 		["the prefix again, which is passed on", commandQ],
-	])("reports the end of the chord on %s", (_name, second) => {
+	])("reports the end of the sequence on %s", (_name, next) => {
 		router.route(commandQ);
-		router.route(second);
+		router.route(next);
 		expect(heard).toEqual(["armed", "disarmed"]);
 	});
 
-	it("does not end the chord on a bare modifier", () => {
+	it("does not end the sequence on a bare modifier", () => {
 		router.route(commandQ);
 		router.route(press("Shift", "ShiftLeft", { shift: true }));
 		expect(heard).toEqual(["armed"]);
@@ -329,11 +351,11 @@ describe("the arming, as the router reports it", () => {
 
 	it("reports the end when the table changes", () => {
 		router.route(commandQ);
-		router.setLayout(defaultChordLayout());
+		router.setKeymap(defaults());
 		expect(heard).toEqual(["armed", "disarmed"]);
 	});
 
-	it("reports the end when DevHub is left, and ends the chord", () => {
+	it("reports the end when DevHub is left, and ends the sequence", () => {
 		router.route(commandQ);
 		router.leave();
 		expect(heard).toEqual(["armed", "disarmed"]);
@@ -342,7 +364,7 @@ describe("the arming, as the router reports it", () => {
 
 	it("says nothing when nothing was armed", () => {
 		router.leave();
-		router.setLayout(defaultChordLayout());
+		router.setKeymap(defaults());
 		router.route(stroke("KeyF"));
 		expect(heard).toEqual([]);
 	});
@@ -354,30 +376,63 @@ describe("the arming, as the router reports it", () => {
 	});
 });
 
-describe("an extension's page as a bound command (decision 13)", () => {
-	it("runs show_page:<owner/repo> from the person's [keybindings.chords]", () => {
-		const { prefix, bindings } = resolveBindings({
-			prefix: "Cmd+q",
-			chords: { "Cmd+y": "show_page:me/pager" },
-		});
-		const router = new KeyRouter({ prefix, table: bindings }, IGNORED);
+describe("an extension's page and command as bound commands (decision 13)", () => {
+	it("runs show_page:<owner/repo> and ext:<owner/repo>:<id> from the person's [[keybindings]]", () => {
+		const router = new KeyRouter(
+			new MainKeymap(
+				[
+					{
+						keys: "<D-q><D-y>",
+						in: ["global"],
+						command: "show_page:me/pager",
+						args: [],
+					},
+					{
+						keys: "<D-q>Y",
+						in: ["global"],
+						command: "ext:me/pager:open",
+						args: ["now"],
+					},
+				],
+				"mac",
+			),
+			IGNORED,
+		);
 		router.route(commandQ);
-		expect(router.route(stroke("KeyY", { command: true }))).toEqual({
+		expect(ran(router.route(stroke("KeyY", { command: true })))).toEqual({
 			kind: "run",
-			commandId: "show_page:me/pager",
+			command: "show_page:me/pager",
 		});
+		router.route(commandQ);
+		const decision = router.route(press("Y", "KeyY", { shift: true }));
+		expect(decision.kind === "run" && decision.binding.args).toEqual(["now"]);
 	});
 
 	it("is checked as any binding is: a bad id or a repeated key is a problem", () => {
 		expect(
-			checkKeybindings({
-				prefix: "Cmd+q",
-				chords: {
-					"Cmd+y": "show_page:me/pager",
-					"Shift+Cmd+y": "show_page:pager",
-					"cmd+Y": "show_page:me/other",
-				},
-			}).map((problem) => problem.code),
+			checkKeybindings(
+				[
+					{
+						keys: "<D-q><D-y>",
+						in: ["global"],
+						command: "show_page:me/pager",
+						args: [],
+					},
+					{
+						keys: "<D-q><D-u>",
+						in: ["global"],
+						command: "show_page:pager",
+						args: [],
+					},
+					{
+						keys: "<D-q><D-y>",
+						in: ["global"],
+						command: "show_page:me/other",
+						args: [],
+					},
+				],
+				"mac",
+			).map((problem) => problem.code),
 		).toEqual(["unknown_command", "duplicate_key"]);
 	});
 });

@@ -105,6 +105,8 @@ function pool(
 		enabled?: boolean;
 		problem?: string;
 		startFails?: boolean;
+		/** Each start settles when the test says (`heldStarts`). */
+		startHeld?: boolean;
 		/** The router has no session until `state.session` is set. */
 		sessionless?: boolean;
 		stale?: (events: readonly OrchestratorEvent[], queuedAt: number) => boolean;
@@ -119,6 +121,13 @@ function pool(
 	} = {},
 ) {
 	const inits: string[] = [];
+	/** The starts waiting to settle (`startHeld`). */
+	const heldStarts: {
+		resolve: (id: string) => void;
+		reject: (why: Error) => void;
+	}[] = [];
+	/** Each fork that failed, by why (`failed`). */
+	const forkFailures: string[] = [];
 	const personDropped: OrchestratorEvent[] = [];
 	const dropped: OrchestratorEvent[] = [];
 	/** What waited when the orchestrator went (`release`): not consumed. */
@@ -157,6 +166,10 @@ function pool(
 		start: (request) => {
 			if (options.startFails === true)
 				return Promise.reject(new Error("no session yet"));
+			if (options.startHeld === true)
+				return new Promise<string>((resolve, reject) => {
+					heldStarts.push({ resolve, reject });
+				});
 			if (!state.session)
 				return Promise.reject(
 					new NoRouterSession("the orchestrator has no session yet"),
@@ -186,6 +199,7 @@ function pool(
 			return options.routerSend?.() ?? {};
 		},
 		routerFailed: (kind) => failed.push(kind),
+		failed: (failure) => forkFailures.push(failure.reason),
 		...(options.stale === undefined ? {} : { stale: options.stale }),
 		// One port for every end (`TurnEnd`): stale, dropped by the person
 		// (or the reviewer), done — each kept as the tests read it.
@@ -238,9 +252,37 @@ function pool(
 		failedOvers,
 		failed,
 		inits,
+		heldStarts,
+		forkFailures,
 		personDropped,
 	};
 }
+
+describe("a quit", () => {
+	it("a fork whose start fails once the pool is gone is no failure: nothing reported, routed or held", async () => {
+		const run = pool({ startHeld: true });
+		expect(run.forks.offer(ORCH, delivery(answered(1, 1, "x")))).toBe("fork");
+		await tick();
+		expect(run.heldStarts).toHaveLength(1);
+		run.forks.dispose();
+		run.heldStarts[0]!.reject(new Error("DevHub is quitting"));
+		await tick();
+		expect(run.forkFailures).toEqual([]);
+		expect(run.routed).toEqual([]);
+		expect(run.timers.filter((one) => one.live)).toEqual([]);
+	});
+
+	it("the control: before the quit the same failure is reported", async () => {
+		const run = pool({ startHeld: true });
+		run.forks.offer(ORCH, delivery(answered(1, 1, "x")));
+		await tick();
+		run.heldStarts[0]!.reject(new Error("DevHub is quitting"));
+		await tick();
+		expect(run.forkFailures).toEqual([
+			expect.stringContaining("DevHub is quitting"),
+		]);
+	});
+});
 
 describe("the fork's arguments", () => {
 	it("fork the session, never resume it in place", async () => {

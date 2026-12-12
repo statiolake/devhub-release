@@ -34,7 +34,6 @@
  * - `everyTab` — every row of the tree in order, of both kinds.
  */
 
-import { chordKeyId, type ChordKey } from "../../model/chordKeys.js";
 import { pairedAgentId } from "../../model/appModel.js";
 import type { TogglePlace } from "../../model/intents.js";
 import type { BrowserOpener } from "../../model/fileOpeners.js";
@@ -43,11 +42,10 @@ import type { BuiltinSideTab, SideTab } from "../../model/sideArea.js";
 import { formatDevhubLink } from "../../model/devhubLink.js";
 import {
 	commandById,
-	defaultBindings,
 	isSelectEntryCommand,
 	type CommandId,
-	type KeyBinding,
 } from "../../model/commands.js";
+import type { TerminalZoomDirection } from "../../model/terminalZoom.js";
 import type {
 	AgentWire,
 	AppSnapshotWire,
@@ -62,20 +60,6 @@ import {
 	tabOrder,
 	tabPosition,
 } from "../../ipc/appShell.js";
-
-/**
- * One row of the effective table: the key that completes the chord, and the
- * command it raises.
- *
- * Modifiers are matched exactly — an absent flag means the modifier must be
- * *up* — which is `chordKeys.ts`'s rule and not a second one.
- */
-export type ChordBinding = KeyBinding;
-
-/** The table DevHub ships, before any configuration is read. */
-export function defaultChordTable(): readonly ChordBinding[] {
-	return defaultBindings();
-}
 
 /**
  * One keystroke as the main process sees it.
@@ -94,31 +78,6 @@ export interface KeyStroke {
 	readonly option: boolean;
 	readonly shift: boolean;
 	readonly isAutoRepeat: boolean;
-}
-
-/** The stroke as a binding would spell it, when it has a key to spell. */
-export function strokeAs(stroke: KeyStroke): ChordKey | undefined {
-	if (stroke.key === undefined) return undefined;
-	return {
-		key: stroke.key,
-		command: stroke.command,
-		control: stroke.control,
-		option: stroke.option,
-		// Shift is in the character already, unless there is no character to be
-		// in — which is `chordKeys.ts`'s rule and not a second one.
-		shift: stroke.key.length > 1 ? stroke.shift : false,
-	};
-}
-
-/** The binding this stroke completes, if any. */
-export function matchChord(
-	table: readonly ChordBinding[],
-	stroke: KeyStroke,
-): ChordBinding | undefined {
-	const spelled = strokeAs(stroke);
-	if (spelled === undefined) return undefined;
-	const wanted = chordKeyId(spelled);
-	return table.find((binding) => chordKeyId(binding.key) === wanted);
 }
 
 /**
@@ -294,8 +253,13 @@ export type ChordEffect =
 	/** The Orchestrator row's 再起動 / クリーン再起動 (`orchestrator/restart.ts`). */
 	| { readonly kind: "orchestrator-restart"; readonly clean: boolean }
 	/** Every command, by name: the registry as a picker. */
-	| { readonly kind: "open-command-palette" }
+	| { readonly kind: "open-command-line" }
 	/** Back or Forward through the places the window has shown. */
+	| {
+			/** The Agent panes' zoom (`model/terminalZoom.ts`). */
+			readonly kind: "terminal-zoom";
+			readonly direction: TerminalZoomDirection;
+	  }
 	| {
 			readonly kind: "navigate-history";
 			readonly direction: "back" | "forward";
@@ -696,8 +660,8 @@ export function resolveChord(
 		case "show_chord_help":
 			return { kind: "open-chord-help" };
 
-		case "open_command_palette":
-			return { kind: "open-command-palette" };
+		case "open_command_line":
+			return { kind: "open-command-line" };
 
 		case "copy_link":
 		case "copy_markdown_link": {
@@ -710,6 +674,13 @@ export function resolveChord(
 						markdown: commandId === "copy_markdown_link",
 					};
 		}
+
+		case "terminal_zoom_in":
+			return { kind: "terminal-zoom", direction: "in" };
+		case "terminal_zoom_out":
+			return { kind: "terminal-zoom", direction: "out" };
+		case "terminal_zoom_reset":
+			return { kind: "terminal-zoom", direction: "reset" };
 
 		case "navigate_back":
 		case "navigate_forward": {

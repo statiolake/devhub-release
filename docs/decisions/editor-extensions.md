@@ -48,9 +48,11 @@ work ledger (`editor-tasks.md`) name it.
    library](#the-standard-library)); third-party libraries through npm,
    pinned by the extension. `docker-container.devhub` is archived. The API
    types come from this repository at a tag, not from npm.
-7. **`'autocomplete'` is on by default** (VS Code's habit, editor.md decision 9),
-   with `<C-e>` to close it and `[editor.options] autocomplete = false`
-   for Vim's.
+7. **The Editor's defaults follow stock Neovim**: `editor.autocomplete`
+   (Neovim's `'autocomplete'`) is off by default, as Neovim's is; a
+   person who wants the menu as they type sets `[editor] autocomplete =
+true` (editor.md "Settings"). Earlier this decision had it on by
+   default, as VS Code's habit.
 8. **Every role may read the `ui` side**, unlike VS Code: the active
    editor, buffer and selection, the theme, notifications, the quick
    pick, open files, the Workspace's facts. The trade-off is designed: a
@@ -98,7 +100,7 @@ work ledger (`editor-tasks.md`) name it.
     recording, since a page holds no text: it is the page's own key like
     any other. **No default keys**: an extension declares no chord; each
     page is a command (`show_page:<owner/repo>`) the person binds in
-    `[keybindings]` if they want one, checked against the other bindings
+    `[[keybindings]]` if they want one, checked against the other bindings
     as any binding is. **Placement**: a page is in the right area. Only
     an Editor extension — one whose page works on the Editor's own
     buffers and windows — may use the `editor` placement, and there the
@@ -358,7 +360,7 @@ Recorded here directly, from 2026-12-06.
       `when: { taskHas }` stays: it says which task an action applies to,
       as a context menu's entry does, and reads no file.
     - **A page's presence is the person's setting**, `[extensions."o/r"]
-      page = "always" | "on_demand"` (absent: `always`, so no tab
+page = "always" | "on_demand"` (absent: `always`, so no tab
       vanishes). `always`: the tab is always in the right area, the
       extension still starting at the first open. `on_demand`: no tab
       until `show_page:<owner/repo>` opens it, then a tab with a close

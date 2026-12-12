@@ -1,0 +1,172 @@
+/**
+ * What `<D-q>:`'s command line names (`docs/keybindings.md` "The command
+ * line"): every command DevHub could run now, by the name a binding gives
+ * it, as declarations the line's interpreter reads (`model/commandLine.ts`).
+ *
+ * The line is not a second table of things DevHub can do: it is `COMMANDS`
+ * (`model/commands.ts`), the enabled extensions' pages and commands, the
+ * person's own commands and the task entries on the task in view, each
+ * named as a key binds it (`show_page:<owner/repo>`, `ext:<owner/repo>:<id>`,
+ * `user:<id>`), with the keys in effect in its title. What a line names runs
+ * through the same path a key does (`runCommand`), so the line and the keys
+ * cannot disagree about what a command does.
+ *
+ * Pure, so what is offered and how it reads are tested without a window.
+ */
+
+import type { CommandLineEntryWire } from "../ipc/contract.js";
+import type { CommandDeclaration, CommandTable } from "./commandLine.js";
+import {
+  CATEGORY_LABELS,
+  COMMANDS,
+  type CommandId,
+  extensionRowId,
+  pageCommandId,
+} from "./commands.js";
+import {
+  extensionCommandId,
+  keysForCommand,
+  USER_COMMANDS_REPOSITORY,
+  type Binding,
+} from "./keybindings.js";
+
+/**
+ * Commands the line never names.
+ *
+ * `forward_prefix` is a *key* — the real Command-Q passed to the surface —
+ * and from a line there is no keystroke to forward. The line itself is left
+ * out because naming it would only open what is already open.
+ */
+const NOT_ON_THE_LINE: ReadonlySet<CommandId> = new Set<CommandId>([
+  "forward_prefix",
+  "open_command_line",
+]);
+
+/**
+ * The line's entries, in the order its completion lists them when nothing
+ * is typed.
+ *
+ * Only the commands that would do something now are named: `available` is
+ * asked about each, and the caller answers it with the chord resolver
+ * itself, so an entry is offered exactly when its key would not be a no-op.
+ */
+export function commandLineEntries(input: {
+  /** The table main's layer takes (`MainKeymap.bindings`): each entry's keys. */
+  readonly bindings: readonly Binding[];
+  readonly available: (commandId: CommandId) => boolean;
+  /**
+   * The enabled extensions' pages, each a `show_page` entry, and a
+   * `close_page` entry for an `on_demand` one open in the Workspace in view.
+   */
+  readonly pages?: readonly {
+    readonly repository: string;
+    readonly title: string;
+    readonly closable?: boolean;
+  }[];
+  /**
+   * The enabled extensions' commands: each `palette` entry of its manifest
+   * is an `ext:` entry titled as the manifest says (`Review: Open Current
+   * File`), and each extension has an info and a log entry.
+   */
+  readonly extensions?: readonly {
+    readonly repository: string;
+    readonly title: string;
+    readonly palette: readonly {
+      readonly id: string;
+      readonly title: string;
+    }[];
+  }[];
+  /** The ids the person's `commands.ts` registers: each a `user:` entry. */
+  readonly user?: readonly string[];
+  /** The task entries offered on the task in view (`taskCommandOffers`). */
+  readonly task?: {
+    readonly id: number;
+    readonly offers: readonly {
+      readonly repository: string;
+      readonly entry: { readonly id: string; readonly title: string };
+    }[];
+  };
+}): readonly CommandLineEntryWire[] {
+  const entries: CommandLineEntryWire[] = [];
+  const add = (name: string, title: string, words = false) => {
+    entries.push({
+      name,
+      title,
+      keys: keysForCommand(input.bindings, name),
+      words,
+    });
+  };
+  for (const command of COMMANDS) {
+    if (NOT_ON_THE_LINE.has(command.id) || !input.available(command.id))
+      continue;
+    add(command.id, `${CATEGORY_LABELS[command.category]}: ${command.label}`);
+  }
+  for (const page of input.pages ?? []) {
+    add(pageCommandId(page.repository), `ページ: ${page.title}`);
+    if (page.closable === true)
+      add(
+        pageCommandId(page.repository, "close"),
+        `ページ: ${page.title} を閉じる`,
+      );
+  }
+  for (const offer of input.task?.offers ?? []) {
+    add(
+      extensionRowId(offer.repository, { kind: "task", id: offer.entry.id }),
+      `${offer.entry.title} (#${String(input.task?.id)})`,
+    );
+  }
+  for (const extension of input.extensions ?? []) {
+    for (const entry of extension.palette) {
+      add(
+        extensionCommandId(extension.repository, entry.id),
+        entry.title,
+        true,
+      );
+    }
+    add(
+      extensionRowId(extension.repository, { kind: "info" }),
+      `拡張機能: ${extension.title} の情報を表示`,
+    );
+    add(
+      extensionRowId(extension.repository, { kind: "log" }),
+      `拡張機能: ${extension.title} のログを表示`,
+    );
+  }
+  for (const id of input.user ?? []) {
+    add(
+      extensionCommandId(USER_COMMANDS_REPOSITORY, id),
+      `commands.ts: ${id}`,
+      true,
+    );
+  }
+  return entries;
+}
+
+/**
+ * The entries as the interpreter's table. A command of an extension or of
+ * the person's takes the words after its name as they are typed (its own
+ * line, as a binding's `args`); every other takes nothing. The keys in
+ * effect follow the title, so completion and `--help` say them.
+ */
+export function commandLineTable(
+  entries: readonly CommandLineEntryWire[],
+): CommandTable {
+  const declarations = entries.map(
+    (entry): CommandDeclaration => ({
+      name: entry.name,
+      title:
+        entry.keys.length === 0
+          ? entry.title
+          : `${entry.title} (${entry.keys.join(", ")})`,
+      needs: "nothing",
+      ...(entry.words ? { ownLine: true } : {}),
+    }),
+  );
+  return { all: () => declarations };
+}
+
+/** The words an `ownLine` entry is given: the line after its name, split at blanks. */
+export function lineWords(text: string): readonly string[] {
+  const trimmed = text.trim();
+  return trimmed === "" ? [] : trimmed.split(/\s+/u);
+}

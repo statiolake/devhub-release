@@ -9,21 +9,18 @@
  *   word searches from its start, as Vim does.
  * - `*` `#` match a whole word, as `\<word\>` does: the word does not
  *   continue on either side in its own character class, so it ends where
- *   the script changes. `g*` `g#` do not. The case is 'ignorecase''s alone
- *   (no 'smartcase'). The pattern becomes the last search, for `n` `N`.
+ *   the script changes. `g*` `g#` do not. The case is `editor.ignore_case`'s alone
+ *   (no `editor.smart_case`). The pattern becomes the last search, for `n` `N`.
  * - In visual mode `*` `#` search for the selected text instead
  *   (`actions/visualMisc.ts`, Neovim's v_star); `g*` `g#` stay this word's.
  * - `gD` goes to the first match in the file, `gd` to the first from the
  *   start of the current function (`[[`, or the empty line above it).
- * - With a language server providing the declaration (`gD`) or the
- *   definition (`gd`) for the buffer, in normal mode and after no operator,
- *   they ask it instead: a deferred jump to the first answer, a server's
- *   error the motion's error (no fallback to the search). After an operator
- *   or in visual mode they search text still (`dgd`).
+ * - They search text with a language server too, as Neovim's do: its
+ *   `CTRL-]` (`tagfunc`) is the server's definition, and the declaration is
+ *   the `declarationJump` action (`actions/definition.ts`).
  */
 
 import type { CommandContext, MotionContext, MotionResult } from "../context";
-import { firstLocation } from "../locations";
 import { ignorecase, wrapscan } from "../options/s1";
 import { defineMotion } from "../registry";
 import { findMatch, lastSearch, pushHistory, searchHistory } from "../search";
@@ -117,8 +114,8 @@ function startFor(ctx: MotionContext, head: Pos, word: Word): Pos {
 }
 
 /**
- * The `count`th match of `pattern` from `from`, as `n` finds it ('wrapscan',
- * 'ignorecase'; the messages of a wrap or a miss); `undefined` (with the
+ * The `count`th match of `pattern` from `from`, as `n` finds it (`editor.wrap_scan`,
+ * `editor.ignore_case`; the messages of a wrap or a miss); `undefined` (with the
  * error) when there is none.
  */
 export function searchCount(
@@ -255,24 +252,6 @@ function defineDeclaration(id: string, keys: string, local: boolean) {
     type: "exclusive",
     jump: true,
     run(ctx, cursor): MotionResult | undefined {
-      // With a server that answers: a deferred jump (not after an operator
-      // or in visual mode, where the text search is the answer, as `dgd`).
-      const feature = local ? "definition" : "declaration";
-      if (
-        ctx.operator === undefined &&
-        ctx.mode === "normal" &&
-        ctx.features.provides(feature)
-      ) {
-        const head = ctx.cursors.cursors[ctx.cursors.primary].head;
-        return {
-          pos: cursor.head,
-          type: "exclusive",
-          defer: firstLocation(
-            ctx.features.request(feature, { pos: head }),
-            `${feature} が見つかりません`,
-          ),
-        };
-      }
       const word = wordUnder(
         ctx,
         ctx.cursors.cursors[ctx.cursors.primary].head,

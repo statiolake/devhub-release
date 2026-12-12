@@ -13,7 +13,7 @@ import (
 
 const (
 	LaunchCommandVariable = "DEVHUB_LAUNCH_COMMAND"
-	InstallCommandHint    = "\"DevHub: Install 'devhub' command in PATH\" from DevHub's command palette (Cmd+Q :)"
+	InstallCommandHint    = "\"DevHub: Install 'devhub' command in PATH\" from DevHub's command line (Cmd+Q :)"
 	LaunchTimeout         = 30 * time.Second
 	// How often the socket is looked at while DevHub starts. A socket file
 	// that is not there yet is a failed connect, which costs nothing, so the

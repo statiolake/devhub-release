@@ -73,6 +73,43 @@ describe("c with motions and counts", () => {
     vim("a\n|b").keys("cc").isMode("insert");
   });
 
+  it("S keeps the first line's indent (autoindent)", () => {
+    vim("a\n  |bc\nd").keys("SX<Esc>").is("a\n  |X\nd");
+    vim("  |bc").keys("S").is("  |");
+    vim("  |bc").keys("S").isMode("insert");
+  });
+
+  it("cc, counts, cj and visual lines share the indent rule", () => {
+    vim("  |a\n    b\nc").keys("ccX<Esc>").is("  |X\n    b\nc");
+    vim("  |a\n    b\nc").keys("2ccX<Esc>").is("  |X\nc");
+    vim("|\tab\n  cd\ne").keys("3ccX<Esc>").is("\t|X");
+    vim("  |a\n    b\nc").keys("cjX<Esc>").is("  |X\nc");
+    vim("  |a\n    b\nc").keys("VjcX<Esc>").is("  |X\nc");
+    vim("a\n  |b\nd").keys("VcX<Esc>").is("a\n  |X\nd");
+  });
+
+  it("visual R and several cursors keep each line's indent", () => {
+    vim("  |a\n    b\nc").keys("VjRX<Esc>").is("  |X\nc");
+    vim("  |a\nb\n    ‖c").keys("SX<Esc>").is("  |X\nb\n    ‖X");
+  });
+
+  it("ci{ over whole lines is charwise: no indent kept", () => {
+    vim("if {\n  a;\n  |b;\n}").keys("ci{Z<Esc>").is("if {\n|Z\n}");
+  });
+
+  it("indent edge cases: empty, blank-only, tabs", () => {
+    vim("a\n|\nb").keys("SX<Esc>").is("a\n|X\nb");
+    vim("a\n   |\nb").keys("SX<Esc>").is("a\n   |X\nb");
+    vim("\t |x").keys("SY<Esc>").is("\t |Y");
+  });
+
+  it("the register holds the whole line with its indent; undo is one step; . repeats", () => {
+    const v = vim("  |a b\n  c").keys("S<Esc>");
+    expect(v.register("1")).toEqual(line(["  a b"]));
+    vim("  |a b\n  c").keys("SX<Esc>u").is("  |a b\n  c");
+    vim("  |a\n    b").keys("SX<Esc>j.").is("  X\n    |X");
+  });
+
   it("cj is linewise", () => {
     vim("|a\nb\nc").keys("cjX<Esc>").is("|X\nc");
   });

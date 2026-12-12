@@ -1,5 +1,5 @@
 /**
- * `'scrollanimation'`: whether a scroll animates (`docs/editor.md` "The
+ * `editor.scroll_animation`: whether a scroll animates (`docs/editor.md` "The
  * view: Monaco"). A DevHub option, not Vim's (Vim's
  * 'smoothscroll' is about wrapped lines): on, the scroll keys, `zt zz zb`,
  * the jumps that reveal the cursor and the mouse wheel scroll smoothly, as
@@ -12,8 +12,5 @@
 import { defineOption } from "../registry";
 
 export const scrollanimation = defineOption<boolean>({
-  name: "scrollanimation",
-  type: "boolean",
-  default: true,
-  scope: "global",
+  setting: "editor.scroll_animation",
 });

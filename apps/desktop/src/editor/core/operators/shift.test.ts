@@ -26,13 +26,13 @@ const vim = (
 ) => harness(text, { entries: [down], options, mode });
 
 describe("> and <", () => {
-  it("shifts by 'shiftwidth', the text moving under the cursor", () => {
-    vim("|a\nb", { expandtab: false }).keys(">>").is("|\ta\nb");
-    vim("|a\nb", { expandtab: false }).keys(">j").is("|\ta\n\tb");
-    vim("\t|a", { expandtab: false }).keys("<lt><lt>").is("|a");
+  it("shifts by editor.indent_width, the text moving under the cursor", () => {
+    vim("|a\nb", { "editor.insert_spaces": false }).keys(">>").is("|\ta\nb");
+    vim("|a\nb", { "editor.insert_spaces": false }).keys(">j").is("|\ta\n\tb");
+    vim("\t|a", { "editor.insert_spaces": false }).keys("<lt><lt>").is("|a");
     vim("    |a").keys("<lt><lt>").is("|a");
     vim("|a").keys(">>").is("|    a");
-    vim("|a", { shiftwidth: 2 }).keys(">>").is("|  a");
+    vim("|a", { "editor.indent_width": 2 }).keys(">>").is("|  a");
   });
 
   it("a count shifts that many lines; empty lines stay", () => {
@@ -40,15 +40,19 @@ describe("> and <", () => {
     vim("a\n|b").keys("5>>").is("a\n|    b");
   });
 
-  it("noexpandtab makes tabs and spaces from 'tabstop'", () => {
-    vim("|a", { expandtab: false, tabstop: 4, shiftwidth: 6 })
+  it("noexpandtab makes tabs and spaces from editor.tab_width", () => {
+    vim("|a", {
+      "editor.insert_spaces": false,
+      "editor.tab_width": 4,
+      "editor.indent_width": 6,
+    })
       .keys(">>")
       .is("|\t  a");
   });
 
   it("<< never goes below zero and partial indents drop to it", () => {
-    vim("  |a", { shiftwidth: 4 }).keys("<lt><lt>").is("|a");
-    vim("      |a", { shiftwidth: 4 }).keys("<lt><lt>").is("  |a");
+    vim("  |a", { "editor.indent_width": 4 }).keys("<lt><lt>").is("|a");
+    vim("      |a", { "editor.indent_width": 4 }).keys("<lt><lt>").is("  |a");
   });
 
   it("a failing motion fails the command", () => {

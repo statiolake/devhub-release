@@ -108,6 +108,7 @@ const DROP_ACTIONS = new Set([
   "codeAction",
   "definitionJump",
   "definitionSplit",
+  "declarationJump",
   "typeDefinition",
   "implementation",
   "diagnosticFloat",

@@ -1,8 +1,8 @@
 /**
  * Case operators (`:help case`): `gu` `gU` `g~` `g?` with their doubled
  * forms (`guu`, `gUU`, `g~~`, `g??`, and `gugu` etc., which the grammar
- * makes of an operator's own keys), `~` (`:help ~`), and 'tildeop'. Two
- * entries share `~`: the action while 'tildeop' is off, the operator while
+ * makes of an operator's own keys), `~` (`:help ~`), and `editor.tilde_operator`. Two
+ * entries share `~`: the action while `editor.tilde_operator` is off, the operator while
  * it is on. In visual mode `~` is `g~` either way.
  */
 
@@ -105,13 +105,13 @@ export const toggleCaseOperator = caseOperator(
 );
 export const rot13Operator = caseOperator("rot13", ["g?"], rot13);
 
-/** `~` with 'tildeop' on: `g~` under its other key (`~~` is the line). */
+/** `~` with `editor.tilde_operator` on: `g~` under its other key (`~~` is the line). */
 export const tildeOperator = caseOperator("tildeOperator", ["~"], toggleCase, {
   when: { option: tildeop, is: true },
   modes: ["normal"],
 });
 
-/** `~` with 'tildeop' off: switch the case of `count` characters and move past them. */
+/** `~` with `editor.tilde_operator` off: switch the case of `count` characters and move past them. */
 export const tildeAction = defineAction({
   id: "tilde",
   keys: ["~"],
@@ -154,7 +154,7 @@ export const tildeAction = defineAction({
   },
 });
 
-/** `~` in visual mode: `g~` on the selection, whatever 'tildeop' says. */
+/** `~` in visual mode: `g~` on the selection, whatever `editor.tilde_operator` says. */
 export const tildeVisual = defineAlias({
   id: "tildeVisual",
   keys: ["~"],

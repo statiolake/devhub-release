@@ -100,9 +100,15 @@ describe(":s", () => {
     sub("aa\naa", "%s/a/b/", "ba\nba");
     sub("aa\naa", "%s/a/b/g", "bb\nbb");
     sub("Aa", "s/a/x/gi", "xx");
-    sub("Aa", "s/a/x/gI", "Ax", { ignorecase: true });
-    sub("Aa", "s/a/x/g", "xx", { ignorecase: true, smartcase: true });
-    sub("Aa", "s/A/x/g", "xa", { ignorecase: true, smartcase: true });
+    sub("Aa", "s/a/x/gI", "Ax", { "editor.ignore_case": true });
+    sub("Aa", "s/a/x/g", "xx", {
+      "editor.ignore_case": true,
+      "editor.smart_case": true,
+    });
+    sub("Aa", "s/A/x/g", "xa", {
+      "editor.ignore_case": true,
+      "editor.smart_case": true,
+    });
     sub("foo foobar", "s/\\bfoo\\b/X/g", "X foobar");
   });
 
@@ -201,7 +207,7 @@ describe(":& :&& :~ & g&", () => {
   });
 });
 
-describe("'inccommand' preview", () => {
+describe("editor.incremental_command preview", () => {
   it("draws the matches of the typed :s, nothing for a half-typed one", () => {
     const v = vim("|ab ab\nab");
     const host = {

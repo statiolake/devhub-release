@@ -73,7 +73,7 @@ VS Code の日本語表示と同じく、**名前として働く語は英語の�
 | Card                          | カード                                  |                                                                                                       |
 | Charter                       | 憲章                                    | Orchestrator。指示文と揃える                                                                          |
 | Close                         | 閉じる                                  |                                                                                                       |
-| Command palette               | コマンドパレット                        |                                                                                                       |
+| Command line                  | コマンドライン                          |                                                                                                       |
 | Container / Dev Container     | コンテナ / Dev Container                |                                                                                                       |
 | Continue / Stop (held ask)    | 続ける (+N) / 打ち切る                  | 保留中の指名                                                                                          |
 | Conversation                  | 会話                                    |                                                                                                       |

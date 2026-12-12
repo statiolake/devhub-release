@@ -10,8 +10,8 @@
  *
  * 1. **Level.** What is raised for a condition — DevHub's
  *    (`Escalation.condition`: a CLI's prompt or question, a usage limit, a
- *    browser handover; a member's stop, `BugReport.condition`) or an
- *    agent's event (`Escalation.suppress`) — stands while it holds and
+ *    browser handover; a member's stop or a close held at a worktree's
+ *    leftovers, `BugReport.condition`) or an agent's event (`Escalation.suppress`) — stands while it holds and
  *    goes the pass it reads false: shown, in screening, a draft or held
  *    alike, so it is never shown while false (`standsForCondition`;
  *    `#closeGone` in the service, the one rule). Closed while it still

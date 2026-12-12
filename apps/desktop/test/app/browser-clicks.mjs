@@ -141,13 +141,27 @@ try {
   /**
    * A press and release at the window's (x, y), as the mouse gives it: the
    * pointer comes there first, and the press waits for what that move drew
-   * (two frames), as a person presses what they see.
+   * to be on the screen, as a person presses what they see. On the screen:
+   * a mark added after the move has been presented (Element Timing's
+   * `renderTime`), not two `requestAnimationFrame`s, which can pass before
+   * the frame is (`test/browser`, `presented`).
    */
   const press = async (x, y) => {
     await doc.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
-    await doc.evaluate(
-      "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))",
-    );
+    await doc.evaluate(`new Promise((done) => {
+      const mark = document.createElement("div");
+      mark.textContent = "·";
+      mark.style.cssText = "position:fixed;left:0;bottom:0;font-size:8px;line-height:8px;pointer-events:none";
+      mark.setAttribute("elementtiming", "presented");
+      const seen = new PerformanceObserver((list) => {
+        if (!list.getEntries().some((one) => one.element === mark && one.renderTime > 0)) return;
+        seen.disconnect();
+        mark.remove();
+        done(true);
+      });
+      seen.observe({ type: "element" });
+      document.body.append(mark);
+    })`);
     for (const type of ["mousePressed", "mouseReleased"])
       await doc.send("Input.dispatchMouseEvent", {
         type,

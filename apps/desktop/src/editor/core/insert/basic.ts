@@ -7,24 +7,50 @@
  */
 
 import { defineInsertAction } from "../registry";
+import { acceptSelected } from "./completion";
 import { acceptInline } from "./inline";
+import { formatSettings } from "../options/formatoptions";
+import { autoWrap, continueLeaders, leadersAt } from "./wrap";
 
-/** A plain character, typed (`<Char>` gets every one no other entry claims). */
+/**
+ * A plain character, typed (`<Char>` gets every one no other entry claims),
+ * and the line wrapped when it went past `editor.text_width` (`insert/wrap.ts`).
+ */
 export const typeChar = defineInsertAction({
   id: "typeChar",
   keys: ["<Char>"],
   modes: ["insert"],
   run(ctx) {
     ctx.insert.type(ctx.chars[0]);
+    autoWrap(ctx, ctx.chars[0]);
   },
 });
 
+/**
+ * `<CR>` breaks the line; in a line comment with
+ * `editor.comment_leader_on_enter`, the new line starts with its leader.
+ * With an item of the completion menu selected it accepts that item
+ * instead, as Vim's (`:help popupmenu-keys`). With none selected
+ * (`editor.completion.preselect` off, nothing chosen) it is a line break:
+ * an item nobody chose is never typed.
+ */
 export const newline = defineInsertAction({
   id: "newline",
   keys: ["<CR>"],
   modes: ["insert"],
   run(ctx) {
+    if (ctx.menu.visible() && ctx.menu.hasSelection()) {
+      if (!acceptSelected(ctx)) ctx.fail();
+      return;
+    }
+    const leaders = formatSettings(ctx).leaderOnEnter
+      ? leadersAt(
+          ctx,
+          ctx.insert.cursors().cursors.map((c) => c.head),
+        )
+      : [];
     ctx.insert.newline();
+    continueLeaders(ctx, leaders);
   },
 });
 

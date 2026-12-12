@@ -7,6 +7,7 @@
  */
 
 import {
+	appendFileSync,
 	existsSync,
 	mkdtempSync,
 	readFileSync,
@@ -35,6 +36,9 @@ function store() {
 		read: (path) => readFileSync(path, "utf8"),
 		write: (path, text) => {
 			writeFileSync(path, text);
+		},
+		append: (path, text) => {
+			appendFileSync(path, text);
 		},
 		moveAside: renameSync,
 		later: (write) => later.push(write),

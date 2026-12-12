@@ -1,13 +1,13 @@
 # The Task Manager
 
-`DevHub: Task Manager` in the command palette (`Cmd+Q :`, `open_task_manager`)
+`DevHub: Task Manager` in the command line (`Cmd+Q :`, `open_task_manager`)
 opens a window that says what each Workspace and Agent costs this
 Mac, now: memory, CPU and how many processes, in the shape the Sidebar has
 rather than as a flat process list. The same command closes it while it is the
-window in front, as `Cmd+Q Shift+,` does Settings. It is palette only
-(`PALETTE_ONLY_COMMANDS`): it is for the moment the Mac is slow, not for every
+window in front, as `Cmd+Q Shift+,` does Settings. It is command line only
+(`LINE_ONLY_COMMANDS`): it is for the moment the Mac is slow, not for every
 day, and no key is spent on it; a person who wants one binds it in
-`[keybindings]`.
+`[[keybindings]]` (`keybindings.md`).
 
 It exists to answer "why is my Mac slow" with facts, and to act on the answer:
 stop an Agent, end a runaway process. The other question a person running many

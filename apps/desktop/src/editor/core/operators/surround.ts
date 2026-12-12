@@ -179,7 +179,7 @@ function indentOf(ctx: ChangeContext): Indent {
 }
 
 /**
- * s:fixindent: `padding` (a tab is a 'shiftwidth') before every non-empty
+ * s:fixindent: `padding` (a tab is a `editor.indent_width`) before every non-empty
  * line, the indent in the buffer's style. Only the indent is converted.
  */
 function fixIndent(text: string, padding: string, o: Indent): string {
@@ -200,7 +200,7 @@ function fixIndent(text: string, padding: string, o: Indent): string {
 /**
  * `text` (a register's: `line` without its last line break) with the pair
  * around it. `special` (`yS` `cS` `gS`, a linewise `S`): the pair on lines
- * of its own, the text indented a 'shiftwidth'. `initspaces`: the indent
+ * of its own, the text indented a `editor.indent_width`. `initspaces`: the indent
  * of the text's first line. A `line` result replaces the text's lines.
  */
 function wrap(

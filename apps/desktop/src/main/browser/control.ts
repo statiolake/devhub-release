@@ -12,7 +12,7 @@
  * Switched off is apart from both: Agents' access to DevHub's browser is
  * off (the default — each Workspace has its own switch, off when DevHub
  * starts and for a new Workspace, kept nowhere — and the person's switch in
- * the right area's tab row and the palette),
+ * the right area's tab row and the command line),
  * so no Agent may act at all — a command in flight stops at its next step,
  * a held CDP command is refused, an `ask` is answered. Nothing else changes:
  * the tabs, their pages and their sessions stay exactly as they are, and the

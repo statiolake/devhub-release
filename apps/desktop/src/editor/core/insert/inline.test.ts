@@ -16,7 +16,7 @@ function setup(
   const inline = new FakeInline();
   const features = new FakeLanguageFeatures(new Set(provided));
   const v = vim(notation, {
-    options: { filetype: "rust", expandtab: false },
+    options: { "editor.language": "rust", "editor.insert_spaces": false },
     language: { inline, features },
   });
   inline.typing = v.view.insert;

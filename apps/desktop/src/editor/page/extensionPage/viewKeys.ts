@@ -31,6 +31,7 @@ import type {
 } from "../../../../../../packages/extension-api/devhub";
 import { builtinRegistry } from "../../core/builtins";
 import { createEngine } from "../../core/execute";
+import { personKeymap } from "../personKeymap";
 import type { Engine, Message } from "../../core/engine";
 import type { LineKind } from "../../core/parser";
 import type { ContentChange, Disposable } from "../../core/buffer";
@@ -161,6 +162,8 @@ export class ViewKeys implements PageView {
         buffer,
         view,
         registry,
+        keymap: personKeymap(registry),
+        commands: this.options.page.commands,
         readOnly: true,
         cursors: before
           ? {
@@ -292,7 +295,6 @@ export class ViewKeys implements PageView {
       name === COMPOSE
         ? "コメントを書く"
         : ((node.actions ?? []).find((a) => a.name === name)?.label ?? name);
-    const shown = (key: string) => (key === " " ? "<Space>" : key);
     const out: Choice[] = [];
     const composeKeys = check.bound
       .filter((a) => a.name === COMPOSE)
@@ -304,8 +306,8 @@ export class ViewKeys implements PageView {
         label: label(action.name),
         detail:
           overrides.length > 0
-            ? `${shown(action.key)} (Vim の ${overrides.join(" ")} を上書き)`
-            : shown(action.key),
+            ? `${action.key} (Vim の ${overrides.join(" ")} を上書き)`
+            : action.key,
         effect: {
           type: "action",
           name: action.name,

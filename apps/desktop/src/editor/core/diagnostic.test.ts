@@ -37,7 +37,7 @@ function setup(notation: string, list: Diagnostic[] | undefined) {
   const floats = new FakeFloats();
   const v = vim(notation, {
     language: { languages: fakeLanguages, features, floats },
-    options: { filetype: "rust" },
+    options: { "editor.language": "rust" },
   });
   return { v, floats };
 }

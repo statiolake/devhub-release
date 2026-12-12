@@ -6,10 +6,10 @@
  * unloaded is closed; one in a window of the current tab page is shown
  * (`onDidShow`), the rest hidden.
  *
- * The palette's `Extension: Show Info of …` and `Show Log of …` rows
+ * The command line's `Extension: Show Info of …` and `Show Log of …` rows
  * come here as `EditorController.showExtension`: the info as
  * a table of the extension's parts and where they run (from the broker), the
- * log as a list buffer in a split below, like `:lsp log`.
+ * log as a list buffer in a split below.
  *
  * An Editor extension (`"editor": true`) may add an ex command
  * (`command.ex`): one `defineEx` made from the manifests main gave the

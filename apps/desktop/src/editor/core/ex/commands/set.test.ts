@@ -1,154 +1,269 @@
 /**
- * `:set` over every option: the forms, the errors, the model's indent
- * options, `|`, N cursors. Ported from devhubVim's `:set` cases
- * (`vimEngine.test.ts`, `vimCmdline.test.ts`).
+ * `:set`, `:setglobal`, `:setwindow`, `:setbuffer` in the Editor: the
+ * command line's grammar over the settings' signatures, the scopes and the
+ * one resolver, `--unset`, `|`, N cursors, the buffer's indentation, and
+ * the global layers main gives (`OptionStore.setLayers`).
  */
 
 import { describe, expect, it } from "vitest";
+import { flush } from "../../testing/pending";
 import { vim } from "../../testing/vim";
 
 const said = (v: ReturnType<typeof vim>) => v.engine.message?.text;
 
-describe(":set forms", () => {
-  it("booleans: on, no, inv, !, ?, &", () => {
+describe(":set", () => {
+  it("sets at the narrowest scope the setting admits, and says which", () => {
     const v = vim("|a");
-    v.keys(":set ic?<CR>");
-    expect(said(v)).toBe("noignorecase");
-    v.keys(":se ic<CR>:set ic?<CR>");
-    expect(said(v)).toBe("ignorecase");
-    v.keys(":set noic<CR>");
-    expect(v.option("ignorecase")).toBe(false);
-    v.keys(":set invic<CR>");
-    expect(v.option("ignorecase")).toBe(true);
-    v.keys(":set ic!<CR>");
-    expect(v.option("ignorecase")).toBe(false);
-    v.keys(":set ws&<CR>:set nows<CR>:set wrapscan&<CR>");
-    expect(v.option("wrapscan")).toBe(true);
+    v.keys(":set editor.text_width 20<CR>");
+    expect(said(v)).toBe("editor.text_width = 20 (this buffer)");
+    v.keys(":set editor.wrap false<CR>");
+    expect(said(v)).toBe("editor.wrap = false (this window)");
+    v.keys(":set editor.ignore_case true<CR>");
+    expect(said(v)).toBe("editor.ignore_case = true (set for this run)");
+    expect(v.option("editor.ignore_case")).toBe(true);
   });
 
-  it("numbers and strings: =, :, += -= ^=, and a value shown", () => {
+  it("says the value in effect and where it comes from", () => {
     const v = vim("|a");
-    v.keys(":set noic tw=20<CR>:set tw?<CR>");
-    expect(said(v)).toBe("textwidth=20");
-    v.keys(":set tw:30<CR>:set tw<CR>");
-    expect(said(v)).toBe("textwidth=30");
-    v.keys(":set tw+=5<CR>");
-    expect(v.option("textwidth")).toBe(35);
-    v.keys(":set tw-=10<CR>");
-    expect(v.option("textwidth")).toBe(25);
-    v.keys(":set tw^=2<CR>");
-    expect(v.option("textwidth")).toBe(50);
-    v.keys(":set tw&<CR>");
-    expect(v.option("textwidth")).toBe(0);
+    v.keys(":set editor.text_width<CR>");
+    expect(said(v)).toBe("editor.text_width = 0 (the default)");
+    v.services!.options.setLayers({
+      file: { global: { "editor.text_width": 72 }, languages: {} },
+      run: { global: {}, languages: {} },
+    });
+    v.keys(":se editor.text_width<CR>");
+    expect(said(v)).toBe("editor.text_width = 72 (settings.toml)");
+    v.keys(":setglobal editor.text_width 60<CR>:set editor.text_width<CR>");
+    expect(said(v)).toBe("editor.text_width = 60 (set for this run)");
+    v.keys(":setbuffer editor.text_width 50<CR>:set editor.text_width<CR>");
+    expect(said(v)).toBe("editor.text_width = 50 (this buffer)");
   });
 
-  it("comma lists: += adds once, ^= prepends, -= removes an item", () => {
+  it("drops a narrower value with --unset, so the wider one shows through", () => {
     const v = vim("|a");
-    v.keys(":set nf+=alpha<CR>");
-    expect(v.option("nrformats")).toBe("bin,hex,alpha");
-    v.keys(":set nf+=hex<CR>");
-    expect(v.option("nrformats")).toBe("bin,hex,alpha");
-    v.keys(":set nf-=hex<CR>");
-    expect(v.option("nrformats")).toBe("bin,alpha");
-    v.keys(":set nf^=hex<CR>");
-    expect(v.option("nrformats")).toBe("hex,bin,alpha");
-    v.keys(":set nrformats=<CR>");
-    expect(v.option("nrformats")).toBe("");
+    v.keys(":setglobal editor.text_width 60<CR>:set editor.text_width 9<CR>");
+    expect(v.option("editor.text_width")).toBe(9);
+    v.keys(":setbuffer editor.text_width --unset<CR>");
+    expect(said(v)).toBe("editor.text_width = 60 (set for this run)");
+    v.keys(":setglobal editor.text_width --unset<CR>");
+    expect(v.option("editor.text_width")).toBe(0);
   });
 
-  it("names and short names, several to a line, `|` after it", () => {
-    const v = vim("|a\nb\nc");
-    v.keys(":set ic scs ts=2|set tw=7<CR>");
-    expect(v.option("ignorecase")).toBe(true);
-    expect(v.option("smartcase")).toBe(true);
-    expect(v.option("tabstop")).toBe(2);
-    expect(v.option("textwidth")).toBe(7);
-  });
-
-  it("a backslash keeps a blank or a backslash in a string value", () => {
+  it("refuses a scope the setting does not admit, naming the ones it does", () => {
     const v = vim("|a");
-    v.keys(":set qe=a\\ b<CR>");
-    expect(v.option("quoteescape")).toBe("a b");
-    v.keys(":set qe=\\\\<CR>");
-    expect(v.option("quoteescape")).toBe("\\");
+    v.keys(":setwindow editor.ignore_case true<CR>");
+    expect(said(v)).toMatch(/^E: key: editor\.ignore_case is not /u);
+    v.keys(":setbuffer editor.line_ending dos<CR>");
+    expect(said(v)).toBe(
+      "E: editor.line_ending is the file's own, kept as it was read: it is shown, not set",
+    );
   });
 
-  it("a query of several options joins them", () => {
+  it("checks a value by the setting's schema and its own check", () => {
     const v = vim("|a");
-    v.keys(":set sw? ts et?<CR>");
-    expect(said(v)).toBe("shiftwidth=4  tabstop=4  expandtab");
+    v.keys(":set editor.tab_width 0<CR>");
+    expect(said(v)).toBe("E: value: 0 is not a whole number from 1");
+    v.keys(":set editor.ignore_case yes<CR>");
+    expect(said(v)).toBe("E: value: yes is not true or false");
+    v.keys(":set editor.number_formats foo<CR>");
+    expect(said(v)).toBe(
+      "E: E474: 引数が正しくありません: editor.number_formats foo",
+    );
+    v.keys(":set nonsense 1<CR>");
+    expect(said(v)).toMatch(/^E: key: nonsense is not "editor\./u);
   });
 
-  it(":set lists what is not default; :set all lists all; :set all& resets", () => {
+  it("has none of Vim's option forms", () => {
+    const v = vim("|a");
+    for (const line of [
+      ":set ts=4",
+      ":set noic",
+      ":set ic?",
+      ":setlocal tw=3",
+      // A setting has its declared key alone: no short name, no alias.
+      ":set lsptrace true",
+      ":set ts 4",
+    ]) {
+      v.keys(`${line}<CR>`);
+      expect(said(v)).toMatch(/^E/u);
+    }
+    expect(v.option("editor.ignore_case")).toBe(false);
+  });
+
+  it("lists the settings not at their default, with where each comes from", () => {
     const v = vim("|a");
     v.keys(":set<CR>");
-    expect(said(v)).toBe("--- オプション ---");
-    v.keys(":set ic tw=3<CR>:set<CR>");
-    expect(said(v)).toBe("--- オプション ---\n  ignorecase\n  textwidth=3");
-    v.keys(":set all<CR>");
-    expect(said(v)).toContain("\n  incsearch");
-    expect(said(v)).toContain("  textwidth=3");
-    v.keys(":set<CR>");
+    expect(said(v)).toBe("すべて既定値です");
+    v.keys(
+      ":set editor.ignore_case true | set editor.text_width 3<CR>:set<CR>",
+    );
     expect(v.engine.message?.table?.rows).toEqual([
-      { cells: ["ignorecase", "on", { text: "set", dim: true }] },
       {
         cells: [
-          "textwidth",
-          { text: "3", mono: false },
-          { text: "set", dim: true },
+          { text: "editor.text_width", mono: true },
+          { text: "3", mono: true },
+          { text: "this buffer", dim: true },
+        ],
+      },
+      {
+        cells: [
+          { text: "editor.ignore_case", mono: true },
+          { text: "true", mono: true },
+          { text: "set for this run", dim: true },
         ],
       },
     ]);
-    v.keys(":set ts?<CR>");
-    expect(v.engine.message?.table).toBeUndefined();
-    v.keys(":set all&<CR>");
-    expect(v.option("ignorecase")).toBe(false);
-    expect(v.option("textwidth")).toBe(0);
-  });
-});
-
-describe(":set errors", () => {
-  it("E518 for an unknown option; the arguments before it applied", () => {
-    const v = vim("|a");
-    v.keys(":set ic nonsense tw=9<CR>");
-    expect(said(v)).toBe("E518: そのオプションはありません: nonsense");
-    expect(v.option("ignorecase")).toBe(true);
-    expect(v.option("textwidth")).toBe(0);
-  });
-
-  it("E474 for a boolean given a value, no/inv of a non-boolean, and a refused value", () => {
-    const v = vim("|a");
-    v.keys(":set ic=1<CR>");
-    expect(said(v)).toBe("E474: 引数が正しくありません: ic=1");
-    v.keys(":set notw<CR>");
-    expect(said(v)).toBe("E474: 引数が正しくありません: notw");
-    v.keys(":set tw!<CR>");
-    expect(said(v)).toBe("E474: 引数が正しくありません: tw!");
-    v.keys(":set nf=foo<CR>");
-    expect(said(v)).toBe("E474: 引数が正しくありません: nrformats=foo");
-    expect(v.option("nrformats")).toBe("bin,hex");
-  });
-
-  it("E521 for a number that is none, E487 for one refused", () => {
-    const v = vim("|a");
-    v.keys(":set ts=x<CR>");
-    expect(said(v)).toBe("E521: = の後には数を指定してください: ts=x");
-    v.keys(":set ts=0<CR>");
-    expect(said(v)).toBe("E487: 引数には正の数を指定してください");
-    expect(v.option("tabstop")).toBe(4);
   });
 
   it("a failing :set fails the line: a `|` after it does not run", () => {
-    const v = vim("|a\nb");
-    v.keys(":set nonsense|set ic<CR>");
-    expect(v.option("ignorecase")).toBe(false);
+    const v = vim("|a");
+    v.keys(":set nonsense 1 | set editor.ignore_case true<CR>");
+    expect(v.option("editor.ignore_case")).toBe(false);
+  });
+
+  it("--persist without a settings file is refused, never dropped", async () => {
+    const v = vim("|a");
+    v.keys(":set editor.text_width 5 --persist<CR>");
+    await flush();
+    expect(said(v)).toMatch(/there is no settings file here/u);
+    v.keys(":setbuffer editor.text_width 5 --persist<CR>");
+    expect(said(v)).toMatch(/^E: .*has no flag --persist/u);
+  });
+
+  it("help lists the signatures", () => {
+    const v = vim("|a");
+    v.keys(":setwindow --help<CR>");
+    expect(said(v)).toContain(
+      ":setwindow editor.wrap [<value: true or false>] [--unset]",
+    );
   });
 });
 
-describe(":set indentation", () => {
-  it("ts= sw= et set the buffer's indentation; >> follows", () => {
+describe(":setlanguage and the language scope", () => {
+  const layers = (
+    file: Record<string, Record<string, number>>,
+    global: Record<string, number> = {},
+  ) => ({
+    file: { global, languages: file },
+    run: { global: {}, languages: {} },
+  });
+
+  it("resolves the narrowest scope holding a value: buffer, window, the buffer's language, global; in a file-held scope this run's over the file's", () => {
+    const v = vim("|a", { options: { "editor.language": "go" } });
+    v.services!.options.setLayers(
+      layers({ go: { "editor.tab_width": 8 } }, { "editor.tab_width": 2 }),
+    );
+    v.keys(":set editor.tab_width<CR>");
+    expect(said(v)).toBe("editor.tab_width = 8 (go, settings.toml)");
+    expect(v.buffer.getOptions().tabSize).toBe(8);
+    // A global value for this run does not reach over the language's.
+    v.keys(":setglobal editor.tab_width 3<CR>:set editor.tab_width<CR>");
+    expect(said(v)).toBe("editor.tab_width = 8 (go, settings.toml)");
+    v.keys(":setlanguage editor.tab_width 6<CR>");
+    expect(said(v)).toBe("editor.tab_width = 6 (go, set for this run)");
+    expect(v.buffer.getOptions().tabSize).toBe(6);
+    v.keys(":setbuffer editor.tab_width 5<CR>:set editor.tab_width<CR>");
+    expect(said(v)).toBe("editor.tab_width = 5 (this buffer)");
+    v.keys(":setbuffer editor.tab_width --unset<CR>");
+    expect(said(v)).toBe("editor.tab_width = 6 (go, set for this run)");
+    v.keys(":setla editor.tab_width --unset<CR>");
+    expect(said(v)).toBe("editor.tab_width = 8 (go, settings.toml)");
+  });
+
+  it("follows the buffer's language when it changes", () => {
+    const v = vim("|a", { options: { "editor.language": "go" } });
+    v.services!.options.setLayers(
+      layers({
+        go: { "editor.tab_width": 8 },
+        markdown: { "editor.text_width": 80 },
+      }),
+    );
+    v.keys(":setglobal editor.tab_width 3<CR>");
+    expect(v.buffer.getOptions().tabSize).toBe(8);
+    v.keys(":set editor.language markdown<CR>");
+    expect(v.buffer.getOptions().tabSize).toBe(3);
+    expect(v.option("editor.text_width")).toBe(80);
+    v.keys(":set editor.tab_width<CR>");
+    expect(said(v)).toBe("editor.tab_width = 3 (set for this run)");
+    v.keys(":set editor.language go<CR>");
+    expect(v.buffer.getOptions().tabSize).toBe(8);
+  });
+
+  it("a new language with no values of its own leaves the buffer's indent as it is", () => {
+    const v = vim("|a", { options: { "editor.language": "go" } });
+    v.services!.options.setLayers(layers({ go: { "editor.tab_width": 8 } }));
+    expect(v.buffer.getOptions().tabSize).toBe(8);
+    // As Monaco's own detection, or the page, would set it.
+    v.buffer.updateOptions({ tabSize: 2 });
+    v.keys(":set editor.language markdown<CR>");
+    expect(v.buffer.getOptions().tabSize).toBe(4);
+    v.buffer.updateOptions({ tabSize: 2 });
+    v.keys(":set editor.language plaintext<CR>");
+    expect(v.buffer.getOptions().tabSize).toBe(2);
+    v.keys(":set editor.language go<CR>");
+    expect(v.buffer.getOptions().tabSize).toBe(8);
+  });
+
+  it("sets the current buffer's language only, and tells main the run's value by language", () => {
+    const run: [string, unknown, string | undefined][] = [];
+    const v = vim("|a", {
+      options: { "editor.language": "go" },
+      settings: {
+        setRun: (name, value, language) => run.push([name, value, language]),
+        persist: () => Promise.resolve(),
+      },
+    });
+    v.keys(":setlanguage editor.text_width 72<CR>");
+    expect(run).toEqual([["editor.text_width", 72, "go"]]);
+    v.keys(":set editor.language markdown<CR>");
+    expect(v.option("editor.text_width")).toBe(0);
+  });
+
+  it("refuses a setting that admits no language scope", () => {
     const v = vim("|a");
-    v.keys(":set ts=2 sw=3 et<CR>");
+    v.keys(":setlanguage editor.ignore_case true<CR>");
+    expect(said(v)).toMatch(/^E: key: editor\.ignore_case is not /u);
+    v.keys(":setlanguage editor.wrap false<CR>");
+    expect(said(v)).toMatch(/^E: key: editor\.wrap is not /u);
+  });
+
+  it("--persist writes the language's value, and the global one without a language", async () => {
+    const written: [string, unknown, string | undefined][] = [];
+    const v = vim("|a", {
+      options: { "editor.language": "gitcommit" },
+      settings: {
+        setRun: () => undefined,
+        persist: (name, value, language) => {
+          written.push([name, value, language]);
+          return Promise.resolve();
+        },
+      },
+    });
+    v.keys(":setlanguage editor.text_width 72 --persist<CR>");
+    v.keys(":setglobal editor.text_width 100 --persist<CR>");
+    await flush();
+    expect(written).toEqual([
+      ["editor.text_width", 72, "gitcommit"],
+      ["editor.text_width", 100, undefined],
+    ]);
+  });
+
+  it("help and completion know :setlanguage's signatures", () => {
+    const v = vim("|a");
+    v.keys(":setlanguage --help<CR>");
+    expect(said(v)).toContain(
+      ":setlanguage editor.tab_width [<value: a whole number from 1>] [--unset] [--persist]",
+    );
+    expect(said(v)).not.toContain("editor.ignore_case");
+  });
+});
+
+describe("the buffer's indentation", () => {
+  it("follows its settings; >> uses them", () => {
+    const v = vim("|a");
+    v.keys(
+      ":set editor.tab_width 2 | set editor.indent_width 3 | set editor.insert_spaces true<CR>",
+    );
     expect(v.buffer.getOptions()).toEqual({
       tabSize: 2,
       indentSize: 3,
@@ -156,52 +271,51 @@ describe(":set indentation", () => {
     });
     v.keys(">>");
     expect(v.buffer.getValue()).toBe("   a");
-    v.keys(":set noet<CR>:set et?<CR>");
-    expect(said(v)).toBe("noexpandtab");
-    v.keys(":set et=1<CR>");
-    expect(said(v)).toContain("E474");
-    v.keys(":set ts& et!<CR>");
+    v.keys(":set editor.tab_width --unset<CR>");
     expect(v.buffer.getOptions().tabSize).toBe(4);
-    expect(v.buffer.getOptions().insertSpaces).toBe(true);
+  });
+
+  it("a buffer with no value of its own follows the global layers", () => {
+    const v = vim("|a");
+    const store = v.services!.options;
+    const refused = store.setLayers({
+      file: {
+        global: {
+          "editor.tab_width": 2,
+          "editor.ignore_case": true,
+          "editor.nonsense": 1,
+          "editor.wrap_scan": "yes",
+        },
+        languages: {},
+      },
+      run: { global: { "editor.indent_width": 0 }, languages: {} },
+    });
+    expect(refused).toEqual([
+      "settings.toml: no setting editor.nonsense",
+      'settings.toml: editor.wrap_scan: "yes" is not true or false',
+      ":setglobal: editor.indent_width: 0 is not a whole number from 1: less than 1",
+    ]);
+    expect(v.buffer.getOptions().tabSize).toBe(2);
+    expect(v.option("editor.ignore_case")).toBe(true);
   });
 });
 
 describe(":set with N cursors", () => {
-  it("sets the option once and leaves every cursor where it was", () => {
+  it("sets the setting once and leaves every cursor where it was", () => {
     const v = vim("|a\n|b\n|c");
-    v.keys(":set ic tw=5<CR>");
-    expect(v.option("ignorecase")).toBe(true);
-    expect(v.option("textwidth")).toBe(5);
+    v.keys(":set editor.text_width 5<CR>");
+    expect(v.option("editor.text_width")).toBe(5);
     v.is("|a\n|b\n|c");
-    v.keys(":set tw?<CR>");
-    expect(said(v)).toBe("textwidth=5");
   });
 });
 
-describe("[editor.options] at startup (OptionStore.startup)", () => {
-  it("sets global and buffer options, applies the indent ones to a buffer, says what it refuses", () => {
+describe("the buffers' and windows' values over a page made anew", () => {
+  it("are given back by locals and restoreLocals", () => {
     const v = vim("|a");
-    const store = v.services!.options;
-    const refused = store.startup({
-      ts: 2,
-      ignorecase: true,
-      textwidth: 30,
-      nonsense: 1,
-      wrapscan: "yes",
-      shiftwidth: 0,
-    });
-    expect(refused).toEqual([
-      "E518: そのオプションはありません: nonsense",
-      "E474: 引数が正しくありません: wrapscan=yes (boolean のオプション)",
-      "E487: 引数には正の数を指定してください",
-    ]);
-    expect(v.option("ignorecase")).toBe(true);
-    // A buffer option is what a buffer starts with.
-    expect(v.option("textwidth")).toBe(30);
-    store.applyStartup(v.buffer);
-    expect(v.option("tabstop")).toBe(2);
-    // `:set` over it, and `&` back to the option's own default.
-    v.keys(":set tw=5<CR>:set tw&<CR>");
-    expect(v.option("textwidth")).toBe(0);
+    v.keys(":set editor.text_width 7 | set editor.wrap false<CR>");
+    const kept = v.services!.options.locals();
+    const w = vim("|a");
+    expect(w.services!.options.restoreLocals(kept)).toEqual([]);
+    expect(w.option("editor.text_width")).toBe(7);
   });
 });

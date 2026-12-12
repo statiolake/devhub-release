@@ -49,6 +49,15 @@ export class ExtensionDiagnostics {
     this.changed();
   }
 
+  /** Every file the extensions have diagnostics for, with them (unsorted). */
+  files(): ReadonlyMap<string, readonly Diagnostic[]> {
+    const all = new Map<string, Diagnostic[]>();
+    for (const files of this.#by.values())
+      for (const [file, items] of files)
+        all.set(file, [...(all.get(file) ?? []), ...items]);
+    return all;
+  }
+
   /** The language servers' diagnostics of a buffer and the extensions' of its file, sorted. */
   join(
     servers: readonly Diagnostic[],

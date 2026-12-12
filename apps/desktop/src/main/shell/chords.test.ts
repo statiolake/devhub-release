@@ -1,12 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { strokeKey } from "../../model/chordKeys.js";
 import type { CommandId } from "../../model/commands.js";
-import {
-	defaultChordTable,
-	matchChord,
-	resolveChord,
-	type KeyStroke,
-} from "./chords.js";
+import { MainKeymap } from "../../model/keybindings.js";
+import { readKey } from "../../model/vimKeys.js";
+import { resolveChord, type KeyStroke } from "./chords.js";
 import { scratchModel } from "../../model/testWorkspaces.js";
 import {
 	AgentProfile,
@@ -850,7 +846,7 @@ describe("the commands that act on what is selected", () => {
 	});
 });
 
-describe("Attach Container and Detach Container, from the palette", () => {
+describe("Attach Container and Detach Container, from the command line", () => {
 	const onTwo = snapshotOf({
 		workspaces: [one, two],
 		context: { kind: "workspace", workspaceId: "two" },
@@ -915,7 +911,7 @@ describe("Attach Container and Detach Container, from the palette", () => {
 	});
 });
 
-describe("Manage with Orchestrator, by the keyboard and the palette", () => {
+describe("Manage with Orchestrator, by the keyboard and the command line", () => {
 	it("hands the selected Agent to the Orchestrator, does nothing on a managed one, and never the Orchestrator itself", () => {
 		const onB1 = snapshotOf({
 			workspaces: [one, two],
@@ -1012,11 +1008,11 @@ describe("the commands that need nothing at all", () => {
 		expect(run("show_chord_help", nothing)).toEqual({
 			kind: "open-chord-help",
 		});
-		expect(run("open_command_palette", nothing)).toEqual({
-			kind: "open-command-palette",
+		expect(run("open_command_line", nothing)).toEqual({
+			kind: "open-command-line",
 		});
 		// Back and Forward are offered only where the history has somewhere
-		// to go — which is what hides them from the palette otherwise.
+		// to go — which is what hides them from the command line otherwise.
 		const history = {
 			...nothing,
 			history: { canGoBack: true, canGoForward: false },
@@ -1050,6 +1046,28 @@ describe("the commands that need nothing at all", () => {
 	});
 });
 
+/**
+ * What a key pressed after the prefix (`<D-q>`) runs in DevHub's default
+ * table, read as main's layer reads it (`keyboard.ts` `routedKeyOf`).
+ */
+function afterPrefix(stroke: KeyStroke): string | undefined {
+	const read = readKey(
+		{
+			key: stroke.key ?? "",
+			code: stroke.code,
+			ctrlKey: stroke.control,
+			altKey: stroke.option,
+			metaKey: stroke.command,
+			shiftKey: stroke.shift,
+		},
+		false,
+		{ base: () => undefined },
+	);
+	if (read.kind !== "key") return undefined;
+	const found = new MainKeymap([], "mac").lookup(["<D-q>", read.key], "shell");
+	return found.kind === "binding" ? found.binding.command : undefined;
+}
+
 describe("the default table", () => {
 	function press(
 		key: string,
@@ -1064,11 +1082,7 @@ describe("the default table", () => {
 			isAutoRepeat: false,
 			...modifiers,
 		};
-		return matchChord(defaultChordTable(), {
-			key: strokeKey(key),
-			code,
-			...flags,
-		})?.commandId;
+		return afterPrefix({ key, code, ...flags });
 	}
 
 	it("reaches the picker by the finder key", () => {
@@ -1077,7 +1091,7 @@ describe("the default table", () => {
 
 	it("gives the three new commands the free unshifted letters", () => {
 		// `S` was `focus_sidebar`'s; it is unbound now (the Sidebar is reached
-		// from the palette), and `V` is the Agent's terminal.
+		// from the command line), and `V` is the Agent's terminal.
 		expect(press("s", "KeyS")).toBeUndefined();
 		expect(press("v", "KeyV")).toBe("toggle_side_area");
 		expect(press("v", "KeyV", { command: true })).toBe("switch_side_tab");
@@ -1358,15 +1372,15 @@ describe("moving the row that is selected", () => {
 		// layout for the two to differ under: a US and a JIS keyboard both report
 		// `ArrowUp`.
 		const press = (key: string) =>
-			matchChord(defaultChordTable(), {
-				key: strokeKey(key),
+			afterPrefix({
+				key,
 				code: key,
 				command: false,
 				shift: false,
 				option: true,
 				control: false,
 				isAutoRepeat: false,
-			})?.commandId;
+			});
 		expect(press("ArrowUp")).toBe("move_entry_up");
 		expect(press("ArrowDown")).toBe("move_entry_down");
 	});
@@ -1510,7 +1524,7 @@ describe("the right area beside an Agent", () => {
 		});
 	});
 
-	it("takes over the browser, and switches Agents' access from the palette", () => {
+	it("takes over the browser, and switches Agents' access from the command line", () => {
 		expect(
 			run(
 				"browser_take_over",
@@ -1540,7 +1554,7 @@ describe("the right area beside an Agent", () => {
 		).toEqual({ kind: "browser-pick-element", workspaceId: "one" });
 	});
 
-	it("still focuses the sidebar from the palette", () => {
+	it("still focuses the sidebar from the command line", () => {
 		expect(run("focus_sidebar", snapshotOf())).toEqual({
 			kind: "focus-sidebar",
 		});
@@ -1570,7 +1584,7 @@ describe("reopening what was closed", () => {
 
 	it("is Cmd+Q Shift+T", () => {
 		const stroke: KeyStroke = {
-			key: strokeKey("T"),
+			key: "T",
 			code: "KeyT",
 			command: false,
 			control: false,
@@ -1578,9 +1592,7 @@ describe("reopening what was closed", () => {
 			shift: true,
 			isAutoRepeat: false,
 		};
-		expect(matchChord(defaultChordTable(), stroke)?.commandId).toBe(
-			"reopen_closed",
-		);
+		expect(afterPrefix(stroke)).toBe("reopen_closed");
 	});
 });
 
@@ -1731,7 +1743,7 @@ describe("Cmd+Q Y: a link to what is selected", () => {
 	});
 });
 
-describe("the orchestrator's restarts from the palette", () => {
+describe("the orchestrator's restarts from the command line", () => {
 	it("restart and clean restart while one runs, nothing while none does", () => {
 		const running = { ...snapshotOf(), orchestratorAgentId: "orch" };
 		expect(run("orchestrator_restart", running)).toEqual({

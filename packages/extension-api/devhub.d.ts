@@ -159,6 +159,18 @@ export interface ActiveEditor {
   /** Every cursor's selection, the primary first; an empty range is a cursor. */
   readonly selections: readonly Range[];
   readonly mode: "normal" | "insert" | "visual" | "replace" | "cmdline";
+  /**
+   * This extension's settings in effect for this document, by name: the
+   * value and where it comes from in `:set`'s words (`this buffer`,
+   * `markdown, editor-settings.toml`, `set for this run`, `the default`).
+   * `ui.onDidChangeActive` tells a change of them too.
+   */
+  readonly settings: {
+    readonly [name: string]: {
+      readonly value: boolean | number | string;
+      readonly from: string;
+    };
+  };
 }
 
 /**
@@ -233,10 +245,13 @@ export interface ExtensionContext {
     fn: (...args: Json[]) => Json | void | Promise<Json | void>,
   ): Disposable;
   /**
-   * The extension's settings: each declared one's value under the
-   * extension's name in the settings tree (`[<name>] <setting> = …` in
-   * `editor-settings.toml` or the Workspace's files; a `ui` part reads the
-   * person's), else the manifest's default.
+   * The extension's settings, declared in its manifest as DevHub's own
+   * settings are (`<name>.<setting>` to `:set`): each one's value in
+   * effect, this run's (`:setglobal`, `:setlanguage`, `settings.set`) over
+   * the settings tree's (`[<name>] <setting> = …` and
+   * `[language.<id>.<name>] <setting> = …` in `editor-settings.toml` or the
+   * Workspace's files; a `ui` part reads the person's), else the
+   * manifest's default.
    */
   readonly settings: Settings;
   /** The extension's own storage, DevHub-wide, kept by DevHub on this Mac. */
@@ -281,11 +296,30 @@ export interface PartHandle {
 
 export interface Settings {
   /**
-   * A setting's value. Synchronous: the host holds the extension's settings,
-   * given at activation and on each change, so this is not a round trip.
-   * Throws for a name the manifest does not declare.
+   * A setting's value in effect: the global one, or (`at`) for the buffers
+   * of a language, which is that language's value when one is set (a
+   * setting whose manifest declares the `language` scope) and the global
+   * one otherwise. A buffer's own value (`:setbuffer`) is the Editor
+   * page's: `ui.active()` says the values in effect for its document.
+   * Synchronous: the host holds the extension's settings, given at
+   * activation and on each change, so this is not a round trip. Throws for
+   * a name the manifest does not declare.
    */
-  get<T extends Json>(name: string): T;
+  get<T extends Json>(name: string, at?: { readonly languageId: string }): T;
+  /**
+   * Set a setting for this run, as `:setglobal` (or, `at`, `:setlanguage`
+   * for that language) does: DevHub's one run-time layer, which every
+   * Editor and `:set` show; `undefined` drops it, so the files' value
+   * shows through. Gone when DevHub quits. Rejects for a name the manifest
+   * does not declare, a value its type refuses, or a language scope it
+   * does not admit.
+   */
+  set(
+    name: string,
+    value: boolean | number | string | undefined,
+    at?: { readonly languageId: string },
+  ): Promise<void>;
+  /** A value `get` gives changed (a file, this run's, a manifest). */
   onDidChange(fn: () => void): Disposable;
 }
 
@@ -559,7 +593,10 @@ export interface Languages {
    * (`copilot: Not signed in`), until it is set again or the part ends;
    * `undefined` clears it. `serving: false` withholds the server while the
    * status holds: DevHub asks it for no feature, as if it provided none
-   * (a sign-in it lacks), rather than have each key fail.
+   * (a sign-in it lacks), rather than have each key fail. It is the
+   * server's whole state; per document, a manifest's `enabledBy` names the
+   * boolean setting that gates serving, and a document is served while
+   * both hold (`docs/editor-extensions.md` "Serving per document").
    */
   setStatus(server: string, status: ServerStatus | undefined): void;
   /**

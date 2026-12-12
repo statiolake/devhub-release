@@ -3,12 +3,13 @@
 Status: built. DevHub's quick pick, and tmux's choosers in the quick
 pick's look.
 
-Every simple "which one?" in DevHub is DevHub's quick pick — the command
-palette's control, `Picker` (`shell/components/shell/Picker.tsx`, "the
-rule": every question that takes a choice among options, or one line of
-typing, is this control). tmux's `choose-tree`/`choose-window`/
+Every simple "which one?" in DevHub is DevHub's quick pick,
+`Picker` (`shell/components/shell/Picker.tsx`, "the rule": every question
+that takes a choice among options, or one line of typing, is this
+control; the command line, `docs/keybindings.md`, is the one line where
+commands are typed, and is the Editor's component). tmux's `choose-tree`/`choose-window`/
 `choose-session`/`find-window` in control mode, and DevHub's own questions
-(workspaces, commands, themes, Agents, confirmations), use it. So do a
+(workspaces, themes, Agents, confirmations), use it. So do a
 page's questions (`QuickPickRequestWire`, `PickerView.ask`,
 `QuickPickSheet`): rows to choose from, answered with the index, or a line
 to type, answered with the text, -1 when cancelled; the Editor's file tree

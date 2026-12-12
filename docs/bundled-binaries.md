@@ -25,7 +25,7 @@ default that would fall back to the PATH's ssh.
 
 | binary | here (this Mac) | on an SSH host |
 | --- | --- | --- |
-| Electron 43.7.7 (its Node, 24.21.0, runs main and every utility process: process host, pty host, conversation engine; and the login-environment printer and `Runtime.nodeProgram()` here as `ELECTRON_RUN_AS_NODE=1`) | the app | — |
+| Electron 44.12.2 (its Node, 24.23.0, runs main and every utility process: process host, pty host, conversation engine; and the login-environment printer and `Runtime.nodeProgram()` here as `ELECTRON_RUN_AS_NODE=1`) | the app | — |
 | Node 24.22.3 (the extension host on a host or in a container, `Runtime.nodeProgram()`) | — (Electron's, above) | delivered from `out/host-tools`, `~/.devhub-server/node/<v>[-glibc-217\|-musl]/bin/node`: the build the host's C library runs (`-glibc-217` on every x64 glibc host), chosen there (see [Node on a host](#node-on-a-host)) |
 | bash 5.3.20 | `out/bash`: DevHub's tools release (`scripts/build_bash.py`); macOS links libSystem only, signed by packaging | delivered from `out/host-tools`, `~/.devhub-server/bash/<v>` (static, musl) |
 | tmux 3.7c | `out/tmux`: DevHub's tools release (`scripts/build_tmux.py`); macOS links libSystem only, signed by packaging. `runtimes.tmux` is retired | delivered from `out/host-tools`, `~/.devhub-server/tmux/<v>` (static, musl) |

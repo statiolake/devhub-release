@@ -40,24 +40,21 @@ import type {
   SettingsAgentActionWire,
   SettingsWorkspaceSourceWire,
 } from "../ipc/settings";
+import { displayKeys, hostKeyPlatform } from "../model/keyNotation";
 import {
-  chordKeyId,
-  describeChordKey,
-  formatChordKey,
-  isModifierKey,
-  parseChordKey,
-  strokeKey,
-  type ChordKey,
-} from "../model/chordKeys";
-import { displayKeys } from "../model/keyNotation";
-import {
-  checkKeybindings,
   COMMANDS,
-  keysForCommand,
-  resolveBindings,
   type CommandDefinition,
   type CommandNeeds,
 } from "../model/commands";
+import {
+  checkKeybindings,
+  defaultBindings,
+  describeKeys,
+  MainKeymap,
+  type Binding,
+  type KeybindingSpec,
+} from "../model/keybindings";
+import { parseKeys, printKeys, readKey, type Key } from "../model/vimKeys";
 import { FONT_FAMILY_RULE, isValidFontFamily } from "../model/fontFamily";
 import { scratchDailyProblem } from "../model/scratchDay";
 import {
@@ -134,6 +131,18 @@ import {
 import { ExtensionsGroup } from "./ExtensionsGroup";
 import type { ExtensionsSettingsApi } from "../ipc/extensions";
 import {
+  FILE_SETTINGS,
+  LANGUAGE_FILE_SETTINGS,
+  fileName,
+} from "../model/editorSettings";
+import {
+  checkValue,
+  describeSchema,
+  isStructured,
+  shown,
+} from "../model/schema";
+import { LANGUAGE_ID, type SettingDeclaration } from "../model/settingLayers";
+import {
   argumentProblem,
   choiceOf,
   displayNameProblem,
@@ -153,23 +162,6 @@ import {
 } from "./rules";
 
 type Update = (next: SettingsConfig) => void;
-
-/**
- * The rule a chord key has to satisfy, in the words the field states.
- *
- * The same sentence the save's refusal uses (`settings/errorMessage.ts`), so a
- * rule is never described one way while you type and another way afterwards.
- */
-const CHORD_KEY_RULE =
-  "修飾キーと、そのキーが入力する文字: `N`、`{`、`Cmd+j`。`Shift+n` も受け付け、`N` として保存する。";
-
-/** What each keyboard problem means, for the list that shows them. */
-const KEYBINDING_PROBLEMS: Readonly<Record<string, string>> = {
-  invalid_key: CHORD_KEY_RULE,
-  unknown_command: "DevHub にないコマンドです。",
-  duplicate_key:
-    "同じキーが 2 通りに書かれています。1 つのキーに割り当てられるのは 1 つだけです。",
-};
 
 // ----------------------------------------------------------------- general
 
@@ -2520,78 +2512,112 @@ function listed(names: readonly string[]): string {
 // ---------------------------------------------------------------- keyboard
 
 /**
- * What each command is bound to now, and what it ships bound to.
- *
- * Read from the registry and the same resolver the chord layer runs on
- * (`model/commands.ts`), so this window cannot describe a keyboard DevHub does
- * not have. Nothing here is a second table.
+ * What each DevHub command is bound to now at main's layer, and what it
+ * ships bound to: read from the registry and the very table main's layer
+ * resolves (`model/keybindings.ts`), so this window cannot describe a
+ * keyboard DevHub does not have.
  */
 function keyboardRows(keybindings: SettingsKeybindingsWire) {
-  const { bindings } = resolveBindings(keybindings);
+  const platform = hostKeyPlatform();
+  const keymap = new MainKeymap(keybindings, platform);
+  const defaults = defaultBindings(platform);
   return COMMANDS.map((command) => ({
     command,
-    keys: keysForCommand(bindings, command.id),
-    defaults: command.defaultKeys.map(parseChordKey),
+    bindings: keymap.bindings.filter((b) => b.command === command.id),
+    defaults: defaults.filter((b) => b.command === command.id),
   }));
 }
 
+const bindingId = (b: { keys: readonly Key[]; place: string }) =>
+  `${b.place}\u0000${printKeys(b.keys)}`;
+
 /** Whether this command is bound to exactly what DevHub ships it bound to. */
 function isDefaultBinding(
-  keys: readonly ChordKey[],
-  defaults: readonly ChordKey[],
+  bindings: readonly Binding[],
+  defaults: readonly Binding[],
 ): boolean {
-  const written = keys.map(chordKeyId).sort();
-  const shipped = defaults.map(chordKeyId).sort();
+  const now = bindings.map(bindingId).sort();
+  const shipped = defaults.map(bindingId).sort();
   return (
-    written.length === shipped.length &&
-    written.every((key, index) => key === shipped[index])
+    now.length === shipped.length &&
+    now.every((one, index) => one === shipped[index])
   );
 }
 
-/**
- * The override table, with one command's keys replaced by one new key.
- *
- * Three edits, in one place, because they are one intention. Whatever the
- * command was reachable by stops reaching it — a shipped key is written as an
- * unbind because silence means "the default", and an override is simply
- * removed. Then the new key is written.
- */
-function rebind(
-  keybindings: SettingsKeybindingsWire,
-  command: CommandDefinition,
-  keys: readonly ChordKey[],
-  next: ChordKey | undefined,
-): SettingsKeybindingsWire {
-  const chords: Record<string, string> = { ...keybindings.chords };
-  for (const key of keys) {
-    const written = formatChordKey(key);
-    if (command.defaultKeys.includes(written)) {
-      chords[written] = "";
-    } else {
-      delete chords[written];
-    }
-  }
-  if (next) chords[formatChordKey(next)] = command.id;
-  return { ...keybindings, chords };
+/** The person's entries with `place` taken out of entry `index` (gone when it had no other). */
+function withoutPlace(
+  specs: readonly KeybindingSpec[],
+  index: number,
+  place: string,
+): KeybindingSpec[] {
+  return specs.flatMap((spec, at) => {
+    if (at !== index) return [spec];
+    const left = spec.in.filter((p) => p !== place);
+    return left.length === 0 ? [] : [{ ...spec, in: left }];
+  });
 }
 
 /**
- * The override table with everything this command said taken out of it.
+ * The person's entries with one command's keys replaced by new keys in
+ * `global` (or by none).
  *
- * Both directions: the keys it was given, and the unbinds that took its shipped
- * keys away. What is left is silence, and silence is the default.
+ * One intention, one edit: every binding that reached the command stops —
+ * a default by an entry that removes it (`command = ""`), the person's own
+ * by taking it out — and then the new keys are written.
+ */
+function rebind(
+  keybindings: SettingsKeybindingsWire,
+  bindings: readonly Binding[],
+  command: CommandDefinition,
+  next: readonly Key[] | undefined,
+): SettingsKeybindingsWire {
+  let specs = [...keybindings];
+  // Back to front, so an index still names its entry.
+  const own = bindings
+    .filter((b) => b.source !== "default")
+    .map((b) => ({ b, index: Number(/\[(\d+)\]/u.exec(b.source)?.[1]) }))
+    .sort((x, y) => y.index - x.index);
+  for (const { b, index } of own) specs = withoutPlace(specs, index, b.place);
+  for (const b of bindings.filter((one) => one.source === "default"))
+    specs.push({
+      keys: printKeys(b.keys),
+      in: [b.place],
+      command: "",
+      args: [],
+    });
+  if (next !== undefined)
+    specs.push({
+      keys: printKeys(next),
+      in: ["global"],
+      command: command.id,
+      args: [],
+    });
+  return specs;
+}
+
+/**
+ * The person's entries with everything about this command taken out: the
+ * keys they gave it, and the entries that removed its defaults. What is
+ * left is silence, and silence is the default.
  */
 function resetBinding(
   keybindings: SettingsKeybindingsWire,
   command: CommandDefinition,
+  defaults: readonly Binding[],
 ): SettingsKeybindingsWire {
-  const chords: Record<string, string> = {};
-  for (const [key, id] of Object.entries(keybindings.chords)) {
-    if (id === command.id) continue;
-    if (id === "" && command.defaultKeys.includes(key)) continue;
-    chords[key] = id;
-  }
-  return { ...keybindings, chords };
+  const shipped = new Set(defaults.map(bindingId));
+  return keybindings.flatMap((spec) => {
+    if (spec.command === command.id) return [];
+    if (spec.command !== "") return [spec];
+    const left = spec.in.filter((place) => {
+      try {
+        return !shipped.has(`${place}\u0000${printKeys(parseKeys(spec.keys))}`);
+      } catch {
+        return true;
+      }
+    });
+    return left.length === 0 ? [] : [{ ...spec, in: left }];
+  });
 }
 
 const NEEDS_NOTE: Readonly<Record<CommandNeeds, string>> = {
@@ -2601,17 +2627,23 @@ const NEEDS_NOTE: Readonly<Record<CommandNeeds, string>> = {
   split: "エディタとエージェントを並べて表示している必要がある。",
 };
 
+/** A binding as the row says it: its keys, and where unless that is everywhere. */
+function bindingText(b: Binding): string {
+  const keys = displayKeys(describeKeys(b.keys));
+  return b.place === "global" ? keys : `${keys} (${b.place})`;
+}
+
 /**
  * One row: the command, its keys, and the three things that can be done to it.
  *
- * Recording is a keypress, not typing: the field takes the next key down and
- * reads its *physical* identity, which is the only thing a binding can be
- * written in (see `model/chordKeys.ts`). A modifier on its own is ignored while
- * recording, for the same reason it does not complete a chord.
+ * Recording is keypresses, not typing: each key down is read by the same
+ * reader main's layer and the Editor use (`model/vimKeys.ts`' `readKey`),
+ * so what is recorded is what will match; Return ends the sequence and
+ * Escape abandons it. A modifier on its own is no key.
  */
 function KeyboardRow({
   command,
-  keys,
+  bindings,
   defaults,
   takenBy,
   onRebind,
@@ -2619,17 +2651,20 @@ function KeyboardRow({
   onReset,
 }: {
   readonly command: CommandDefinition;
-  readonly keys: readonly ChordKey[];
-  readonly defaults: readonly ChordKey[];
-  /** The command a recorded key would be taken from, if it is already used. */
-  readonly takenBy: (key: ChordKey) => CommandDefinition | undefined;
-  readonly onRebind: (key: ChordKey) => void;
+  readonly bindings: readonly Binding[];
+  readonly defaults: readonly Binding[];
+  /** The command recorded keys would be taken from, if they are already used in `global`. */
+  readonly takenBy: (keys: readonly Key[]) => CommandDefinition | undefined;
+  readonly onRebind: (keys: readonly Key[]) => void;
   readonly onUnbind: () => void;
   readonly onReset: () => void;
 }) {
-  const [recording, setRecording] = useState(false);
+  const [recorded, setRecorded] = useState<readonly Key[] | undefined>(
+    undefined,
+  );
   const [conflict, setConflict] = useState<string | undefined>(undefined);
-  const atDefault = isDefaultBinding(keys, defaults);
+  const atDefault = isDefaultBinding(bindings, defaults);
+  const recording = recorded !== undefined;
 
   return (
     <Row label={command.label} help={NEEDS_NOTE[command.needs] || undefined}>
@@ -2638,64 +2673,55 @@ function KeyboardRow({
           type="button"
           className={`mac-button keyboard-record${recording ? " is-recording" : ""}`}
           aria-label={`${command.label} のキーを変更`}
+          title={bindings.map(bindingText).join("  ·  ") || undefined}
           onClick={() => {
             setConflict(undefined);
-            setRecording(true);
+            setRecorded([]);
           }}
           onBlur={() => {
-            setRecording(false);
+            setRecorded(undefined);
           }}
           onKeyDown={(event) => {
-            if (!recording) return;
+            if (recorded === undefined) return;
             event.preventDefault();
             if (event.code === "Escape") {
-              setRecording(false);
+              setRecorded(undefined);
               return;
             }
-            // A modifier on its own is not a stroke — the same rule the chord
-            // layer follows, and the reason a shifted chord used to fall
-            // through.
-            if (isModifierKey(event.code)) return;
-            // The character the key produced, worked out by exactly the
-            // function the chord layer uses, so what is recorded here is what
-            // will match there. A key that produced no character at all — a
-            // dead key part-way through an accent — is not a stroke to record.
-            const character = strokeKey(event.key);
-            if (character === undefined) return;
-            const key: ChordKey = {
-              key: character,
-              command: event.metaKey,
-              control: event.ctrlKey,
-              option: event.altKey,
-              // Shift is in the character unless there is no character for it
-              // to be in. One rule, and it lives in `chordKeys.ts`.
-              shift: character.length > 1 ? event.shiftKey : false,
-            };
-            const owner = takenBy(key);
-            // Said before the save, not after it: taking a key from another
-            // command is a real thing to want, and it is also the mistake this
-            // control makes easiest.
-            setConflict(
-              owner && owner.id !== command.id
-                ? `${displayKeys(describeChordKey(key))} は「${owner.label}」に割り当てられていました。これからはこちらに割り当てます。`
-                : undefined,
-            );
-            setRecording(false);
-            onRebind(key);
+            if (event.key === "Enter" && !event.metaKey && !event.ctrlKey) {
+              setRecorded(undefined);
+              if (recorded.length === 0) return;
+              const owner = takenBy(recorded);
+              // Said before the save, not after it: taking keys from another
+              // command is a real thing to want, and also the mistake this
+              // control makes easiest.
+              setConflict(
+                owner && owner.id !== command.id
+                  ? `${displayKeys(describeKeys(recorded))} は「${owner.label}」に割り当てられていました。これからはこちらに割り当てます。`
+                  : undefined,
+              );
+              onRebind(recorded);
+              return;
+            }
+            const read = readKey(event, false, { base: () => undefined });
+            if (read.kind !== "key") return;
+            setRecorded([...recorded, read.key]);
           }}
         >
-          {recording
-            ? "キーを押してください…"
-            : keys.length === 0
-              ? "未割り当て"
-              : keys
-                  .map((key) => displayKeys(describeChordKey(key)))
-                  .join("  ·  ")}
+          <span className="keyboard-keys">
+            {recording
+              ? recorded.length === 0
+                ? "キーを押して Return…"
+                : `${displayKeys(describeKeys(recorded))}… (Return で確定)`
+              : bindings.length === 0
+                ? "未割り当て"
+                : bindings.map(bindingText).join("  ·  ")}
+          </span>
         </button>
         <button
           type="button"
           className="mac-button"
-          disabled={keys.length === 0}
+          disabled={bindings.length === 0}
           onClick={onUnbind}
         >
           割り当て解除
@@ -2704,7 +2730,7 @@ function KeyboardRow({
           type="button"
           className="mac-button"
           disabled={atDefault}
-          title={`デフォルト: ${defaults.map((key) => displayKeys(describeChordKey(key))).join(", ")}`}
+          title={`デフォルト: ${defaults.map(bindingText).join(", ")}`}
           onClick={onReset}
         >
           リセット
@@ -2719,17 +2745,14 @@ function KeyboardRow({
 }
 
 /**
- * The Keyboard screen.
- *
- * Every DevHub command is a two-stroke chord: the prefix, then one key. So
- * there is one field for the prefix and one row per command, and the rows are
- * the registry — a command added to DevHub appears here without anybody
- * remembering to add it, and a command that is not in the registry cannot be
- * bound at all.
+ * The Keyboard screen: DevHub's commands as main's layer binds them
+ * (`docs/keybindings.md`). The rows are the registry — a command added to
+ * DevHub appears here without anybody remembering to add it. Keys recorded
+ * here are bound in `global`; the Editor's modes, the extensions' and the
+ * person's own commands are bound in `settings.toml` (`[[keybindings]]`).
  *
  * What is saved is *overrides*, never the whole table: a file that stated
- * everything would delete whatever DevHub adds next, which is the bug
- * `agent_actions` had to be reshaped to fix.
+ * everything would delete whatever DevHub adds next.
  */
 export function KeyboardSection({
   config,
@@ -2743,11 +2766,13 @@ export function KeyboardSection({
   const keybindings = config.keybindings;
   const rows = keyboardRows(keybindings);
   const owners = new Map(
-    rows.flatMap(({ command, keys }) =>
-      keys.map((key) => [chordKeyId(key), command] as const),
+    rows.flatMap(({ command, bindings }) =>
+      bindings
+        .filter((b) => b.place === "global")
+        .map((b) => [printKeys(b.keys), command] as const),
     ),
   );
-  const problems = checkKeybindings(keybindings);
+  const problems = checkKeybindings(keybindings, hostKeyPlatform());
   const set = (next: SettingsKeybindingsWire) => {
     update({ ...config, keybindings: next });
   };
@@ -2756,36 +2781,13 @@ export function KeyboardSection({
     <Form
       reset={<ResetLink what="キーボードショートカット" onReset={onReset} />}
     >
-      <Group heading="プレフィックス">
-        <Row
-          label="プレフィックス"
-          help="修飾キーと、そのキーが入力する文字: `Cmd+q`、`Ctrl+q`。"
-        >
-          <TextField
-            label="コードのプレフィックス"
-            value={keybindings.prefix}
-            onCommit={(prefix) => {
-              set({ ...keybindings, prefix });
-            }}
-            validate={(value) => {
-              try {
-                parseChordKey(value);
-                return undefined;
-              } catch {
-                return CHORD_KEY_RULE;
-              }
-            }}
-          />
-        </Row>
-      </Group>
-
       {problems.length > 0 ? (
         <Group heading="問題">
           <WideRow>
             <ul className="keyboard-problems">
               {problems.map((problem) => (
-                <li key={`${problem.code}:${problem.path}`}>
-                  {problem.path} — {KEYBINDING_PROBLEMS[problem.code]}
+                <li key={`${problem.code}:${problem.path}:${problem.detail}`}>
+                  {problem.path} — {problem.detail}
                 </li>
               ))}
             </ul>
@@ -2795,23 +2797,23 @@ export function KeyboardSection({
 
       <Group
         heading="コマンド"
-        note="キーは入力される文字で書く（`Shift+[` ではなく `{`）。"
+        note="キーは Vim の書き方の列（`<D-q>N` は ⌘Q のあと N）。ここで記録したキーはどこでも（global）効く。エディタのモード、拡張機能や自分のコマンドの割り当ては settings.toml の [[keybindings]] に書く。"
       >
-        {rows.map(({ command, keys, defaults }) => (
+        {rows.map(({ command, bindings, defaults }) => (
           <KeyboardRow
             key={command.id}
             command={command}
-            keys={keys}
+            bindings={bindings}
             defaults={defaults}
-            takenBy={(key) => owners.get(chordKeyId(key))}
-            onRebind={(key) => {
-              set(rebind(keybindings, command, keys, key));
+            takenBy={(keys) => owners.get(printKeys(keys))}
+            onRebind={(keys) => {
+              set(rebind(keybindings, bindings, command, keys));
             }}
             onUnbind={() => {
-              set(rebind(keybindings, command, keys, undefined));
+              set(rebind(keybindings, bindings, command, undefined));
             }}
             onReset={() => {
-              set(resetBinding(keybindings, command));
+              set(resetBinding(keybindings, command, defaults));
             }}
           />
         ))}
@@ -2943,14 +2945,128 @@ function CliStartRows({
  */
 export function EditorSection({
   config,
+  update,
   onReset,
 }: {
   readonly config: SettingsConfig;
+  readonly update: Update;
   readonly onReset?: () => void;
 }) {
   const servers = Object.entries(config.editor.languageServers);
+  const values = config.editor.settings;
+  const set = (key: string, value: boolean | number | string) => {
+    const declared = FILE_SETTINGS.find((one) => one.key === key);
+    const next = { ...values };
+    // The default is no value: the key leaves the file.
+    if (value === declared?.default) delete next[key];
+    else next[key] = value;
+    update({ ...config, editor: { ...config.editor, settings: next } });
+  };
+  const languages = config.editor.languages;
+  const [adding, setAdding] = useState(false);
+  // A language's value equal to the global one is no value: the key
+  // leaves its section, and the global one shows through.
+  const setFor = (
+    language: string,
+    key: string,
+    value: boolean | number | string,
+  ) => {
+    const declared = FILE_SETTINGS.find((one) => one.key === key);
+    const own = { ...(languages[language] ?? {}) };
+    if (value === (values[key] ?? declared?.default)) delete own[key];
+    else own[key] = value;
+    update({
+      ...config,
+      editor: {
+        ...config.editor,
+        languages: { ...languages, [language]: own },
+      },
+    });
+  };
   return (
     <Form reset={<ResetLink what="エディタの設定" onReset={onReset} />}>
+      <Group
+        heading="設定"
+        note="settings.toml の [editor]。エディタの :set で変えられるのはこの実行のあいだだけで、:set --persist はここと同じ書き込みをする。"
+      >
+        {FILE_SETTINGS.map((setting) => (
+          <EditorSettingRow
+            key={setting.key}
+            setting={setting}
+            value={values[setting.key]}
+            onChange={(value) => {
+              set(setting.key, value);
+            }}
+          />
+        ))}
+      </Group>
+      {Object.entries(languages).map(([language, own]) => (
+        <Group
+          key={language}
+          heading={`言語: ${language}`}
+          note={`settings.toml の [language.${language}.editor]。${language} のバッファでは、ここにある値が [editor] の値より優先される（:setlanguage --persist はここに書く）。`}
+        >
+          {LANGUAGE_FILE_SETTINGS.map((setting) => (
+            <EditorSettingRow
+              key={setting.key}
+              setting={setting}
+              value={own[setting.key]}
+              fallback={values[setting.key]}
+              onChange={(value) => {
+                setFor(language, setting.key, value);
+              }}
+            />
+          ))}
+        </Group>
+      ))}
+      <Group
+        heading="言語ごとの設定"
+        note="言語 ID（Monaco の editor.language、例: go, markdown, gitcommit）ごとに、上の設定の一部を変える。"
+      >
+        {adding ? (
+          <Row label="言語 ID">
+            <TextField
+              label="言語 ID"
+              value=""
+              placeholder="go"
+              mono
+              autoFocus
+              validate={(next) =>
+                !LANGUAGE_ID.test(next.trim())
+                  ? "言語 ID は英数字と _ + - だけ"
+                  : Object.hasOwn(languages, next.trim())
+                    ? `${next.trim()} はもうある`
+                    : undefined
+              }
+              onCommit={(next) => {
+                setAdding(false);
+                update({
+                  ...config,
+                  editor: {
+                    ...config.editor,
+                    languages: { ...languages, [next.trim()]: {} },
+                  },
+                });
+              }}
+              onAbandon={() => {
+                setAdding(false);
+              }}
+            />
+          </Row>
+        ) : (
+          <Row label="言語を追加">
+            <button
+              type="button"
+              className="mac-button"
+              onClick={() => {
+                setAdding(true);
+              }}
+            >
+              追加…
+            </button>
+          </Row>
+        )}
+      </Group>
       <Group
         heading="言語サーバー"
         note="settings.toml の [editor.language_servers.<name>] で設定する。次のホスト起動時に反映。"
@@ -2998,6 +3114,86 @@ export function EditorSection({
         )}
       </Group>
     </Form>
+  );
+}
+
+/**
+ * One Editor setting's control, from its declaration's schema: a switch for
+ * a boolean, a popup for an enumeration, a field for a number or a string.
+ * A list or an object is shown as its JSON and set in the file (or by
+ * `:set --persist`), not by a form.
+ */
+function EditorSettingRow({
+  setting,
+  value,
+  fallback,
+  onChange,
+}: {
+  readonly setting: SettingDeclaration;
+  readonly value: boolean | number | string | undefined;
+  /** What shows without a value: the global one, for a language's row. */
+  readonly fallback?: boolean | number | string;
+  readonly onChange: (next: boolean | number | string) => void;
+}) {
+  const label = fileName(setting.key);
+  const help = setting.description;
+  const current = value ?? fallback ?? setting.default;
+  const schema = setting.schema;
+  if (schema.type === "boolean")
+    return (
+      <SwitchRow
+        label={label}
+        help={help}
+        checked={current === true}
+        onChange={onChange}
+      />
+    );
+  if (schema.type === "enum")
+    return (
+      <Row label={label} help={help}>
+        <Popup
+          label={label}
+          value={String(current)}
+          options={schema.values.map(
+            (one) => [one, one === "" ? "（なし）" : one] as const,
+          )}
+          onChange={onChange}
+        />
+      </Row>
+    );
+  if (schema.type === "number" || schema.type === "string")
+    return (
+      <Row label={label} help={help}>
+        <TextField
+          label={label}
+          value={String(current)}
+          mono
+          narrow={schema.type === "number"}
+          validate={(next) => {
+            if (schema.type === "number" && next.trim() === "")
+              return `${label}: ${describeSchema(schema)}`;
+            const checked = checkValue(
+              schema,
+              schema.type === "number" ? Number(next.trim()) : next,
+            );
+            return "error" in checked
+              ? `${label}: ${checked.error}`
+              : undefined;
+          }}
+          onCommit={(next) => {
+            onChange(schema.type === "number" ? Number(next.trim()) : next);
+          }}
+        />
+      </Row>
+    );
+  // A literal, a list or an object: shown as the file has it.
+  return (
+    <Row
+      label={label}
+      help={`${help}${isStructured(schema) ? " settings.toml で設定する。" : ""}`}
+    >
+      <code className="sf-command">{shown(current)}</code>
+    </Row>
   );
 }
 

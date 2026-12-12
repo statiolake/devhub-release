@@ -4,7 +4,7 @@
  * layout owner inside the page is this function and `layoutRects`.
  *
  * Laid as VS Code lays its editor area: the tab strip on top (one tab per
- * tab page; drawn by 'showtabline', `tabLineShown`), the current tab page's windows as `layoutRects` lays
+ * tab page; drawn by `editor.show_tab_line`, `tabLineShown`), the current tab page's windows as `layoutRects` lays
  * them, and the status bar along the bottom. With two or more windows in
  * the tab page each has a slim title above it (its file, as a breadcrumb)
  * and a one-pixel separator on its right unless it is at the area's right

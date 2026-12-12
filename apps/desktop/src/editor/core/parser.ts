@@ -36,6 +36,8 @@ export type KeymapMode =
   | "operatorPending"
   | "textObject"
   | "insert"
+  /** Insert mode while the completion menu shows: looked up before `insert`. */
+  | "completion"
   | "replace";
 
 /** A command that takes a line typed on the command line: `:` and the searches. */
@@ -84,7 +86,30 @@ export type Binding =
       readonly chars: CharsNeeded;
     }
   /** The keys stand for other keys (`x` is `dl`): they are parsed in their place. */
-  | { readonly kind: "alias"; readonly keys: readonly Key[] };
+  | { readonly kind: "alias"; readonly keys: readonly Key[] }
+  /**
+   * A binding of the person's (`model/keybindings.ts`): keys typed as if
+   * typed, commands of DevHub's run (`FeedPart`), by the engine.
+   */
+  | { readonly kind: "feed"; readonly parts: readonly FeedPart[] };
+
+/**
+ * What a `feed` binding does, in order: keys typed (`noremap`: looked up
+ * in DevHub's defaults alone, not through the person's bindings, Vim's
+ * `noremap`), or a command of DevHub's, an extension's or the person's
+ * run (`CreateEngine.commands`), the next part waiting for it.
+ */
+export type FeedPart =
+  | {
+      readonly kind: "keys";
+      readonly keys: readonly Key[];
+      readonly noremap: boolean;
+    }
+  | {
+      readonly kind: "command";
+      readonly command: string;
+      readonly args: readonly string[];
+    };
 
 export type Lookup =
   | { readonly kind: "none" }
@@ -96,7 +121,14 @@ export interface LookupContext {
   /** The waiting operator's id, in `operatorPending` and `textObject` lookups. */
   readonly operator?: string;
   readonly recording: boolean;
-  /** An option's value, for entries bound only while an option is on (`'tildeop'`). */
+  /**
+   * Look up DevHub's defaults alone, not the person's bindings: keys a
+   * binding of theirs feeds (Vim's `noremap`), an alias's, `.`'s replay.
+   */
+  readonly noremap?: boolean;
+  /** The completion menu shows (in insert mode, the `completion` table is looked up first). */
+  readonly menu?: boolean;
+  /** An option's value, for entries bound only while an option is on (`editor.tilde_operator`). */
   option(name: string): unknown;
 }
 
@@ -130,6 +162,7 @@ export const RESERVED: Readonly<Record<KeymapMode, readonly Key[]>> = {
   ],
   textObject: [],
   insert: [],
+  completion: [],
   replace: [],
 };
 
@@ -211,6 +244,8 @@ export type Command = CommandBase &
         readonly id: string;
         readonly chars: readonly string[];
       }
+    /** A binding of the person's: what it does, in order (`FeedPart`). */
+    | { readonly kind: "feed"; readonly parts: readonly FeedPart[] }
   );
 
 interface PendingOperator {
@@ -348,8 +383,8 @@ function withChars(
     }
     return { ...command, target: { ...command.target, chars } };
   }
-  if (command.kind === "textObject") {
-    throw new Error("parser: characters for a text object");
+  if (command.kind === "textObject" || command.kind === "feed") {
+    throw new Error(`parser: characters for a ${command.kind}`);
   }
   return { ...command, chars };
 }
@@ -476,6 +511,12 @@ function feed(
     if (found.kind === "none") return CANCELLED;
     if (found.kind === "prefix") return { state: { ...state, keys } };
     const binding = found.binding;
+    if (binding.kind === "feed") {
+      return {
+        state: INITIAL,
+        command: { kind: "feed", parts: binding.parts, keys: state.typed },
+      };
+    }
     if (binding.kind !== "insert") {
       throw new Error(`parser: a ${binding.kind} in ${mode} mode`);
     }
@@ -538,7 +579,15 @@ function feed(
             `parser: the alias ${keys.join("")} → ${binding.keys.join("")} completes before its last key`,
           );
         }
-        next = feed(next.state, k, mode, keymap, context, depth + 1);
+        // An alias stands for DevHub's own keys, whatever the person bound.
+        next = feed(
+          next.state,
+          k,
+          mode,
+          keymap,
+          { ...context, noremap: true },
+          depth + 1,
+        );
       }
       return next;
     }
@@ -656,6 +705,21 @@ function feed(
         count: operator ? multiply(operator.count, state.count) : state.count,
       };
       return needs(state, command, binding.chars, binding.line, "command");
+    }
+    case "feed": {
+      // What was typed before it (a count, a register, an operator waiting
+      // for its target) goes on into its keys, looked up as typed (Vim's
+      // typeahead); a command takes none of it.
+      const before = state.typed.slice(0, state.typed.length - keys.length);
+      const [first] = binding.parts;
+      const parts: readonly FeedPart[] =
+        before.length > 0 && first.kind === "keys"
+          ? [{ kind: "keys", keys: before, noremap: false }, ...binding.parts]
+          : binding.parts;
+      return {
+        state: INITIAL,
+        command: { kind: "feed", parts, keys: state.typed },
+      };
     }
     case "insert":
       throw new Error(`parser: an insert-mode entry in ${table} mode`);

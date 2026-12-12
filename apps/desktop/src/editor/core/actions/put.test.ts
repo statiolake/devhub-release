@@ -95,7 +95,10 @@ describe("gp and gP", () => {
 
 describe("]p [p ]P [P", () => {
   it("take the indent of the cursor's line", () => {
-    const board = { clipboard: "y\n", options: { expandtab: false } };
+    const board = {
+      clipboard: "y\n",
+      options: { "editor.insert_spaces": false },
+    };
     vim("\t|x", board).keys('"+]p').is("\tx\n\t|y");
     vim("\t|x", board).keys('"+[p').is("\t|y\n\tx");
     vim("\t|x", board).keys('"+]P').is("\t|y\n\tx");
@@ -113,7 +116,10 @@ describe("]p [p ]P [P", () => {
   it("act as p on a characterwise text, and use tabs without expandtab", () => {
     vim("|ab").keys("yl]p").is("a|ab");
     vim("|ab").keys("yl[p").is("|aab");
-    harness("\t\t|b", { clipboard: "a\n", options: { expandtab: false } })
+    harness("\t\t|b", {
+      clipboard: "a\n",
+      options: { "editor.insert_spaces": false },
+    })
       .keys('"+[p')
       .is("\t\t|a\n\t\tb");
   });

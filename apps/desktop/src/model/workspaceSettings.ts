@@ -25,6 +25,8 @@
  * reads them), so the page, the hosts and main share it.
  */
 
+import { checkValue, type Schema } from "./schema.js";
+import { LANGUAGE_ID, LANGUAGE_SECTION } from "./settingLayers.js";
 import type { SettingsProblem } from "./settingsProblems.js";
 
 export type SettingValue =
@@ -464,7 +466,13 @@ export function inAnyFolder(value: string): boolean {
 /** A setting an extension declares, by its key in the tree, and the type its value must be. */
 export interface DeclaredSetting {
   readonly key: string;
-  readonly type: "string" | "integer" | "number" | "boolean";
+  /** Its type in the one schema language (`model/schema.ts`). */
+  readonly schema: Schema;
+  /**
+   * It admits the language scope: a file's `[language.<id>]` section may
+   * hold it (`model/settingLayers.ts`).
+   */
+  readonly language?: boolean;
 }
 
 /**
@@ -493,20 +501,6 @@ export interface TreeRules {
    * no folder to judge it in).
    */
   readonly programCovered?: (key: string, value: string) => string | undefined;
-}
-
-/** `value` is one of `type`. */
-function fits(value: SettingValue, type: DeclaredSetting["type"]): boolean {
-  switch (type) {
-    case "string":
-      return typeof value === "string";
-    case "boolean":
-      return typeof value === "boolean";
-    case "integer":
-      return typeof value === "number" && Number.isInteger(value);
-    case "number":
-      return typeof value === "number" && Number.isFinite(value);
-  }
 }
 
 /** `path` is given in `tree`, as a value or a table (an explicit `null` too). */
@@ -567,6 +561,81 @@ export function personOnlyText(
   return `${JSON.stringify(key)} is set only in ${USER_SETTINGS}, or in a Workspace's own files when its folder is trusted (Settings ▸ Trust), since with it a repository chooses what runs or where it connects; ${why}, so it is left out`;
 }
 
+/** `keys` as each language section of `tree` would hold them: `language.<id>.<key>`. */
+function sectionKeys(tree: SettingsTree, keys: readonly string[]): string[] {
+  const sections = tree[LANGUAGE_SECTION];
+  if (!isTree(sections)) return [];
+  return Object.keys(sections).flatMap((id) =>
+    keys.map((key) => `${LANGUAGE_SECTION}.${id}.${key}`),
+  );
+}
+
+/**
+ * A layer's `[language.<id>]` sections as DevHub takes them: each holds
+ * only the declared settings that admit the language scope, by their
+ * keys; anything else under `language` (a value that is no table, an id
+ * that is not one, a key that names no such setting) is left out and
+ * said. The section is DevHub's: no server's setting is read there.
+ */
+function languageSections(
+  tree: SettingsTree,
+  declared: readonly DeclaredSetting[],
+  problems: SettingsProblem[],
+  file: string,
+): SettingsTree {
+  const sections = tree[LANGUAGE_SECTION];
+  if (sections === undefined) return tree;
+  const said = (message: string) => {
+    problems.push({ file, kind: "key", message });
+  };
+  const taken = new Set(
+    declared.filter((one) => one.language === true).map((one) => one.key),
+  );
+  const rest: Record<string, SettingValue> = { ...tree };
+  delete rest[LANGUAGE_SECTION];
+  if (!isTree(sections)) {
+    said(
+      `${LANGUAGE_SECTION} is not a table of languages ([${LANGUAGE_SECTION}.<id>]); it is left out`,
+    );
+    return rest;
+  }
+  const out: Record<string, SettingValue> = {};
+  for (const [id, section] of Object.entries(sections)) {
+    if (!LANGUAGE_ID.test(id) || !isTree(section)) {
+      said(
+        `${LANGUAGE_SECTION}.${id} is not a language's section (a language id, then a table); it is left out`,
+      );
+      continue;
+    }
+    let kept: SettingsTree = {};
+    for (const [key, value] of leaves(section, [])) {
+      if (!taken.has(key)) {
+        said(
+          `${LANGUAGE_SECTION}.${id}.${key} names no setting that takes a language (an extension's setting declaring the language scope); it is left out`,
+        );
+        continue;
+      }
+      kept = mergeSettings(kept, settingAt(key, value));
+    }
+    if (Object.keys(kept).length > 0) out[id] = kept;
+  }
+  return Object.keys(out).length === 0
+    ? rest
+    : { ...rest, [LANGUAGE_SECTION]: out };
+}
+
+/** Each leaf of `tree` by its dotted key (a table is walked, any other value is a leaf). */
+function leaves(
+  tree: SettingsTree,
+  at: readonly string[],
+): [string, SettingValue][] {
+  return Object.entries(tree).flatMap(([key, value]) =>
+    isTree(value)
+      ? leaves(value, [...at, key])
+      : [[[...at, key].join("."), value] as [string, SettingValue]],
+  );
+}
+
 /**
  * The tree from its layers' files, each as its file gave it (parsed by the
  * caller, which holds the TOML parser and knows what to put in for one
@@ -592,9 +661,19 @@ export function workspaceSettings(
   for (const layer of FILE_LAYERS) {
     const flat = layers[layer.id];
     if (flat === undefined) continue;
-    let own = settingsTree(flat, problems, layer);
+    let own = languageSections(
+      settingsTree(flat, problems, layer),
+      rules.declared,
+      problems,
+      layer.fileName,
+    );
+    // A person-only setting's value for a language is as much the person's.
+    const personOnly = [
+      ...rules.personOnly,
+      ...sectionKeys(own, rules.personOnly),
+    ];
     if (layer.owner === "repository")
-      for (const key of personOnlyIn(own, rules.personOnly)) {
+      for (const key of personOnlyIn(own, personOnly)) {
         if (rules.trusted === true) {
           takenByTrust?.push(key);
           continue;
@@ -626,18 +705,20 @@ export function workspaceSettings(
           message: programCoveredText(key, covered, why ?? ""),
         });
       }
-    for (const { key, type } of rules.declared) {
-      const path = key.split(".");
-      if (!reaches(own, path)) continue;
-      const value = settingsSection(own, key);
-      if (fits(value, type)) continue;
-      own = without(own, path);
-      problems.push({
-        file: layer.fileName,
-        kind: "key",
-        message: `${key} is ${type === "integer" ? "an integer" : `a ${type}`}, not ${JSON.stringify(value)}; it is left out`,
-      });
-    }
+    for (const { key: declared, schema } of rules.declared)
+      for (const key of [declared, ...sectionKeys(own, [declared])]) {
+        const path = key.split(".");
+        if (!reaches(own, path)) continue;
+        const value = settingsSection(own, key);
+        const checked = checkValue(schema, value);
+        if (!("error" in checked)) continue;
+        own = without(own, path);
+        problems.push({
+          file: layer.fileName,
+          kind: "key",
+          message: `${key}: ${checked.error}; it is left out`,
+        });
+      }
     tree = mergeSettings(tree, own);
   }
   return tree;

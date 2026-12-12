@@ -1,7 +1,7 @@
 /**
  * Motions within a line (`:help left-right-motions`): `0` `<Home>`, `^`,
  * `$` `<End>`, `g_`, `|` and `gM`. Columns are screen cells (tabs to
- * 'tabstop', wide characters two), as Vim's, so `|` and `gM` agree with the
+ * `editor.tab_width`, wide characters two), as Vim's, so `|` and `gM` agree with the
  * display in a monospace font.
  */
 

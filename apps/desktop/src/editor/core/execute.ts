@@ -91,7 +91,14 @@ import {
 import { RegisterStore, type ClipboardPort } from "./registers";
 import type { Table } from "./table";
 import type { InsertLogItem } from "./repeat";
-import type { Command, Forced, ObjectKind, Target } from "./parser";
+import type {
+  Command,
+  FeedPart,
+  Forced,
+  Keymap,
+  ObjectKind,
+  Target,
+} from "./parser";
 import type { MotionEntry, Registry } from "./registry";
 import {
   afterGrapheme,
@@ -205,8 +212,38 @@ export class EditorHub {
 }
 
 /** What the executor works with besides the engine's state. */
+/**
+ * DevHub's commands, an extension's and the person's own, as a binding of
+ * theirs runs them in the Editor (`model/keybindings.ts`): the page sends
+ * them to main (`EditorBridge.runBoundCommand`). `settled` rejects with
+ * what went wrong (an unknown command, one that threw), said as the
+ * command's error.
+ */
+export interface BoundCommands {
+  run(command: string, args: readonly string[]): Pending<void>;
+}
+
+/**
+ * The global layers of the settings, main's (`OptionStore.setLayers`): a
+ * run-time value set here is told to main, which gives it to every page;
+ * `persist` writes `settings.toml` as the Settings window does.
+ */
+export interface GlobalSettings {
+  /** The run-time value, global or (`language`) that language's. */
+  setRun(name: string, value: OptionValue | undefined, language?: string): void;
+  persist(
+    name: string,
+    value: OptionValue | undefined,
+    language?: string,
+  ): Promise<void>;
+}
+
 export interface Services {
   readonly registry: Registry;
+  /** DevHub's commands, when the engine is in DevHub's page. */
+  readonly commands?: BoundCommands;
+  /** Main's global settings layers, when the engine is in DevHub's page. */
+  readonly settings?: GlobalSettings;
   readonly registers: RegisterStore;
   readonly options: OptionStore;
   readonly state: StateStore;
@@ -315,7 +352,7 @@ class Run
       command.kind === "operator" &&
       command.target.kind === "motion";
     this.chars =
-      command.kind === "textObject"
+      command.kind === "textObject" || command.kind === "feed"
         ? []
         : ofTarget && command.target.kind === "motion"
           ? command.target.chars
@@ -357,23 +394,46 @@ class Run
     ) as T;
   }
   get options(): OptionsPort {
-    const { registry, options, window } = this.services;
+    const { options, window, settings } = this.services;
     const buffer = this.core.buffer;
     const known = (name: string) => {
-      const entry = registry.option(name);
-      if (!entry) throw new Error(`options: no option ${JSON.stringify(name)}`);
+      const entry = options.find(name);
+      if (!entry)
+        throw new Error(`options: no setting ${JSON.stringify(name)}`);
       return entry;
     };
     return {
-      find: (name) => registry.option(name),
-      list: () => registry.options(),
-      get: (name) => options.get(known(name).name, buffer, window),
-      isDefault: (name) => {
-        const entry = known(name);
-        return options.get(entry.name, buffer, window) === entry.default;
+      find: (name) => options.find(name),
+      list: () => options.list(),
+      resolve: (name) => options.resolve(known(name).name, buffer, window),
+      set: (name, value, scope) => {
+        const refused = options.set(
+          known(name).name,
+          value,
+          scope,
+          buffer,
+          window,
+        );
+        if (refused === undefined && scope === "global")
+          settings?.setRun(name, value);
+        if (refused === undefined && scope === "language")
+          settings?.setRun(name, value, options.languageOf(buffer));
+        return refused;
       },
-      set: (name, value) =>
-        options.set(known(name).name, value, buffer, window),
+      persist: (name, value, scope) => {
+        if (settings === undefined)
+          return Promise.reject(
+            new Error("there is no settings file here: nothing to write"),
+          );
+        const why =
+          value === undefined ? undefined : options.refusal(name, value, scope);
+        if (why !== undefined) return Promise.reject(new Error(why));
+        return settings.persist(
+          known(name).name,
+          value,
+          scope === "language" ? options.languageOf(buffer) : undefined,
+        );
+      },
     };
   }
   get<T>(ref: StateRef<T>): T {
@@ -401,8 +461,14 @@ class Run
   // ---- the buffer's language ----
   get language(): Language {
     const { options, language } = this.services;
-    const id = options.has("filetype")
-      ? String(options.get("filetype", this.core.buffer, this.services.window))
+    const id = options.has("editor.language")
+      ? String(
+          options.get(
+            "editor.language",
+            this.core.buffer,
+            this.services.window,
+          ),
+        )
       : "plaintext";
     return language?.languages?.facts(id) ?? { id };
   }
@@ -740,7 +806,7 @@ class Run
   }
   feedKeys(
     keys: readonly Key[],
-    options?: { readonly oneUndoStep?: boolean },
+    options?: { readonly oneUndoStep?: boolean; readonly noremap?: boolean },
   ): boolean {
     finish(this, this.core);
     return !this.core.feedKeys(keys, options).failed;
@@ -1467,6 +1533,57 @@ export function execute(
       return runAction(command, core, services);
     case "insert":
       return runInsert(command, core, services);
+    case "feed":
+      return runFeed(command, core, services);
+  }
+}
+
+/**
+ * A binding of the person's (`model/keybindings.ts`): its keys fed, its
+ * commands run by DevHub (`Services.commands`), each part after the one
+ * before is done; a command waits as a choice of the person's does (no
+ * deadline: a command of theirs may ask them something).
+ */
+function runFeed(
+  command: Extract<Command, { kind: "feed" }>,
+  core: EngineCore,
+  services: Services,
+): Outcome {
+  const run = new Run(core, services, { command });
+  feedParts(run, command.parts, services);
+  finish(run, core);
+  return { failed: run.failed };
+}
+
+function feedParts(
+  ctx: ChangeContext,
+  parts: readonly FeedPart[],
+  services: Services,
+): void {
+  for (const [index, part] of parts.entries()) {
+    if (part.kind === "keys") {
+      if (!ctx.feedKeys(part.keys, { noremap: part.noremap })) {
+        ctx.fail();
+        return;
+      }
+      continue;
+    }
+    const commands = services.commands;
+    if (commands === undefined) {
+      ctx.error(
+        `E: ${part.command} は DevHub のコマンドです。ここでは実行できません`,
+      );
+      return;
+    }
+    const rest = parts.slice(index + 1);
+    ctx.awaitResult(
+      commands.run(part.command, part.args),
+      (next) => {
+        feedParts(next, rest, services);
+      },
+      { deadlineMs: "person", ignoreChanges: true },
+    );
+    return;
   }
 }
 
@@ -1493,6 +1610,15 @@ export interface CreateEngine {
   readonly buffer: TextBuffer;
   readonly view: WindowView;
   readonly registry: Registry;
+  /**
+   * The keymap: the registry's with the person's bindings
+   * (`Registry.withBindings`, `PersonKeymap`); default: the registry's.
+   */
+  readonly keymap?: Keymap;
+  /** DevHub's commands, for the person's bindings (`Services.commands`); without them one fails. */
+  readonly commands?: BoundCommands;
+  /** Main's global settings layers (`Services.settings`); without them a global value is this engine's alone and `--persist` fails. */
+  readonly settings?: GlobalSettings;
   /**
    * The buffer is never changed, session or not: a page's `codeView` or
    * `diffView` (`core/view/mode.ts`). Every change is refused with
@@ -1567,6 +1693,8 @@ export function createEngine(init: CreateEngine): {
   const wired: { core?: EngineCore } = {};
   const services: Services = {
     registry: init.registry,
+    commands: init.commands,
+    settings: init.settings,
     ...(init.shared ?? {
       hub: new EditorHub(),
       registers: new RegisterStore(init.clipboard, {
@@ -1598,13 +1726,14 @@ export function createEngine(init: CreateEngine): {
   const engine = new Engine({
     buffer: init.buffer,
     view: init.view,
-    keymap: init.registry.keymap,
+    keymap: init.keymap ?? init.registry.keymap,
     execute: (command, c) =>
       services.hub.during(c, () => execute(command, c, services)),
     option: (name) =>
       services.options.has(name)
         ? services.options.get(name, init.buffer, services.window)
         : undefined,
+    menuShown: () => services.language?.menu?.visible() ?? false,
     cursors: init.cursors,
     mode: init.mode,
     listener: hear,

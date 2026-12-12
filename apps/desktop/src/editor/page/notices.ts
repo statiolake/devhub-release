@@ -29,6 +29,8 @@ export interface EditorNoticeAction {
 /** What `report` takes. */
 export interface EditorNotice {
   readonly key?: string;
+  /** The fact is the document's, said alike by every Editor (`EditorNoticeWire.shared`). */
+  readonly shared?: boolean;
   readonly summary: string;
   readonly detail?: string;
   readonly actions?: readonly EditorNoticeAction[];
@@ -67,6 +69,7 @@ export class EditorNotices {
     }
     this.port.report({
       ...(notice.key === undefined ? {} : { key: notice.key }),
+      ...(notice.shared === true ? { shared: true } : {}),
       summary: notice.summary,
       ...(notice.detail === undefined ? {} : { detail: notice.detail }),
       ...(actions.length === 0 || handle === undefined

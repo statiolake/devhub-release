@@ -11,10 +11,10 @@
  *
  * The bindings are modelled on the person's existing multiplexer environment
  * (`prefix = ctrl+q` there, `Command-Q` here) so the muscle memory carries
- * over unchanged. A stroke is written as the character it produces — `{`, `N`,
- * `<` — and the `Shift+[` spelling that multiplexer uses is accepted as an
- * alias for it. See `model/chordKeys.ts` for why the character is the identity
- * and the physical key is not.
+ * over unchanged. Keys are written in Vim notation, as every binding is
+ * (`model/keybindings.ts`, `model/vimKeys.ts`): `<D-q>N` is Command-Q,
+ * then Shift-N; a stroke is the character it produces (`{`, `N`, `<lt>`),
+ * never the physical key. The table below says them as the help does.
  *
  * # Why a registry, and not a table of key→behaviour
  *
@@ -57,13 +57,13 @@
  * | `Cmd+Q Cmd+V`               | `switch_side_tab`         |
  * | (unbound)                   | `show_terminal` / `show_browser` |
  * | `Cmd+Q Cmd+E`               | `show_editor`             |
- * | (palette only)              | `toggle_markdown_preview` |
- * | (palette only)              | `open_in_builtin_browser` / `open_in_system_browser` |
+ * | (command line only)         | `toggle_markdown_preview` |
+ * | (command line only)         | `open_in_builtin_browser` / `open_in_system_browser` |
  * | `Cmd+Q Cmd+T`               | `browser_take_over`       |
- * | (palette only)              | `toggle_browser_agents`   |
- * | (palette only)              | `browser_pick_element`    |
+ * | (command line only)         | `toggle_browser_agents`   |
+ * | (command line only)         | `browser_pick_element`    |
  * | `Cmd+Q E`                   | `focus_editor`            |
- * | (palette only)              | `focus_sidebar`           |
+ * | (command line only)         | `focus_sidebar`           |
  * | `Cmd+Q B`                   | `toggle_sidebar`          |
  * | `Cmd+Q F`                   | `add_workspace`           |
  * | `Cmd+Q C`                   | `add_agent`               |
@@ -75,22 +75,22 @@
  * | `Cmd+Q Shift+W`             | `close_workspace`         |
  * | `Cmd+Q Shift+M`             | `toggle_workspace_managed` |
  * | `Cmd+Q Shift+T`             | `reopen_closed`           |
- * | (palette only)              | `open_recently_closed`    |
+ * | (command line only)         | `open_recently_closed`    |
  * | `Cmd+Q R`                   | `refresh_repositories`    |
  * | `Cmd+Q U`                   | `mark_agent_unread`       |
  * | `Cmd+Q D`                   | `dismiss_alert`           |
  * | `Cmd+Q M`                   | `open_notification_history` |
  * | `Cmd+Q Shift+,`             | `open_settings`           |
- * | (palette only)              | `open_log`                |
- * | (palette only)              | `preview_color_theme`     |
- * | (palette only)              | `open_task_manager`       |
- * | (palette only)              | `open_token_manager`      |
- * | (palette only)              | `install_cli`             |
- * | (palette only)              | `restart_terminals`       |
- * | (palette only)              | `orchestrator_full` / `orchestrator_saving` / `orchestrator_off` |
- * | (palette only)              | `orchestrator_restart` / `orchestrator_clean_restart` |
+ * | (command line only)         | `open_log`                |
+ * | (command line only)         | `preview_color_theme`     |
+ * | (command line only)         | `open_task_manager`       |
+ * | (command line only)         | `open_token_manager`      |
+ * | (command line only)         | `install_cli`             |
+ * | (command line only)         | `restart_terminals`       |
+ * | (command line only)         | `orchestrator_full` / `orchestrator_saving` / `orchestrator_off` |
+ * | (command line only)         | `orchestrator_restart` / `orchestrator_clean_restart` |
  * | `Cmd+Q ?`                   | `show_chord_help`         |
- * | `Cmd+Q :`                   | `open_command_palette`    |
+ * | `Cmd+Q :`                   | `open_command_line`       |
  * | `Cmd+Q H` / `L`              | `navigate_back` / `navigate_forward` |
  * | `Cmd+Q Y` / `Shift+Y`       | `copy_link` / `copy_markdown_link` |
  *
@@ -251,7 +251,7 @@
  * is a no-op, like every chord with nothing to act on. The rules — what an
  * entry remembers, what cannot come back and what is said then — are
  * `model/recentlyClosed.ts`'s. `open_recently_closed` is the same stack as a
- * picker, for the one that is not on top; palette only, because it is the
+ * picker, for the one that is not on top; command line only, because it is the
  * rarer of the two and the chord is the habit.
  *
  * **Closing a worktree deletes it.** A worktree is a folder git made so that
@@ -286,9 +286,9 @@
  * that puts the keyboard on the selected row, and from there the tree's own
  * keyboard is live. Escape hands the keyboard back to whatever is on screen,
  * which is the same one answer `ShellWindow.focusSurface` gives everybody
- * else. It was `Cmd+Q S`; the command is *palette only* now (`Cmd+Q :`,
+ * else. It was `Cmd+Q S`; the command is *command line only* now (`Cmd+Q :`,
  * "Focus the sidebar") — a click on a row reaches the Sidebar as well, and a
- * person who wants a key for it can bind one in `[keybindings]`. `S` itself
+ * person who wants a key for it can bind one in `[[keybindings]]`. `S` itself
  * is unbound: it was a terminal split below for a while, which went when
  * DevHub stopped tiling terminals.
  *
@@ -311,7 +311,7 @@
  *
  * **`Cmd+Q Shift+,` closes Settings when Settings is in front.** One chord, one
  * command: the key that opens the window is the key that puts it away, the way
- * a palette toggles. There is no second command for closing it, because there
+ * the command line toggles. There is no second command for closing it, because there
  * is no state in which both would be offered.
  *
  * **Gone, and why.** `Cmd+Q T` and `Cmd+Q Ctrl+J` toggled the workbench's
@@ -346,13 +346,13 @@
  * browser (`main/shell/openFromUrl.ts`).
  *
  * **`Cmd+Q :` is every command, by name.** The help overlay is a list you
- * read; the command palette is the same list you choose from, the way VS
+ * read; the command line is the same list you choose from, the way VS
  * Code's `Command-Shift-P` is. It is drawn from this registry, so a command
- * cannot be on a key and missing from the palette. A command may also be
- * *palette only* — no default key — when it already has a gesture somewhere
+ * cannot be on a key and missing from the command line. A command may also be
+ * *command line only* — no default key — when it already has a gesture somewhere
  * else and a chord for it would take a key some other command wants — or is
  * rare enough not to be worth a key. Eleven are today, and
- * `PALETTE_ONLY_COMMANDS` names them so that a command cannot lose its key by
+ * `LINE_ONLY_COMMANDS` names them so that a command cannot lose its key by
  * accident: `focus_sidebar`, whose `S` was taken for a while and is left
  * unbound now (a click on a row is its other gesture), `open_log`, which
  * is for the moment something went wrong, `open_recently_closed`, the
@@ -362,7 +362,7 @@
  * tokens, `install_cli`, which is run once per install,
  * `restart_terminals`, which is for terminals that have stopped, and the
  * Orchestrator's three modes, which the board header also sets. (Back and Forward were
- * once palette only too; they are `Cmd+Q H` / `L` now, see below.)
+ * once command line only too; they are `Cmd+Q H` / `L` now, see below.)
  * `:` is matched as the
  * character, so it is Shift+; on a US layout and the unshifted key beside L on
  * a JIS one, and both are the same stroke here.
@@ -394,23 +394,32 @@
  *   completes wherever its second stroke lands (`KeyRouter.disarm`).
  */
 
-import {
-  ChordKeyError,
-  chordKeyId,
-  parseChordKey,
-  type ChordKey,
-} from "./chordKeys.js";
+import type { DefaultKeys, Region } from "./keybindings.js";
 import { NOTIFICATION_HISTORY } from "./notificationHistory.js";
-import { REVIEW_EXTENSION } from "./sideArea.js";
 
-/**
- * The prefix DevHub arms on, as the config's `keybindings.prefix` default.
- *
- * A key string like any other, read by the same parser, so the one setting that
- * decides what arms a chord cannot be spelled in a way the second strokes are
- * not.
- */
-export const DEFAULT_CHORD_PREFIX = "Cmd+q";
+/** Where `Cmd+[` and `Cmd+]` walk the app's history: the regions whose only history it is. */
+export const APP_HISTORY_REGIONS: readonly Region[] = [
+  "shell",
+  "sidebar",
+  "agents",
+  "conversations",
+  "terminal",
+];
+
+/** Where `Alt+Left`/`Alt+Right` do, off the Mac: those with no terminal in them. */
+const ALT_ARROW_HISTORY_REGIONS: readonly Region[] = [
+  "shell",
+  "sidebar",
+  "agents",
+  "conversations",
+];
+
+/** Where the terminal zoom keys are the Agent panes' (`model/terminalZoom.ts`). */
+const TERMINAL_ZOOM_REGIONS: readonly Region[] = [
+  "agents",
+  "conversations",
+  "terminal",
+];
 
 /** The ten sidebar rows a digit can name. Scratch is 0, the workspaces 1–9. */
 export type SelectEntryDigit = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
@@ -483,14 +492,17 @@ export type CommandId =
   | "orchestrator_restart"
   | "orchestrator_clean_restart"
   | "show_chord_help"
-  | "open_command_palette"
+  | "open_command_line"
   | "navigate_back"
   | "navigate_forward"
+  | "terminal_zoom_in"
+  | "terminal_zoom_out"
+  | "terminal_zoom_reset"
   | "copy_link"
   | "copy_markdown_link";
 
 /**
- * Which heading a command sits under in the command palette — the prefix of
+ * Which heading a command sits under in the command line — the prefix of
  * its row, `Agent: Rename this Agent…`, the way VS Code writes its own.
  */
 export type CommandCategory =
@@ -502,7 +514,7 @@ export type CommandCategory =
   | "Orchestrator"
   | "DevHub";
 
-/** How a category is named where a person reads it (the palette's titles). */
+/** How a category is named where a person reads it (the command line's titles). */
 export const CATEGORY_LABELS: Readonly<Record<CommandCategory, string>> = {
   Navigate: "移動",
   View: "表示",
@@ -528,10 +540,13 @@ export interface CommandDefinition {
   /** What it is called, in the help overlay and in Settings. */
   readonly label: string;
   readonly needs: CommandNeeds;
-  /** Its heading in the command palette. */
+  /** Its heading in the command line. */
   readonly category: CommandCategory;
-  /** The second strokes DevHub ships, as key strings. */
-  readonly defaultKeys: readonly string[];
+  /**
+   * The keys DevHub binds it to (`model/keybindings.ts`): a sequence in
+   * Vim notation in `global`, or keys in the places named.
+   */
+  readonly defaultKeys: readonly DefaultKeys[];
   /** Which sidebar row it selects, for the digit commands only. */
   readonly ordinal?: SelectEntryDigit;
 }
@@ -554,7 +569,7 @@ const SELECT_ENTRY_COMMANDS: readonly CommandDefinition[] = Array.from(
           : `ワークスペース ${String(ordinal)} を選択`,
       needs: "nothing",
       category: "Navigate",
-      defaultKeys: [String(ordinal)],
+      defaultKeys: [`<D-q>${String(ordinal)}`],
       ordinal,
     };
   },
@@ -574,7 +589,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     label: "表示中の画面に本来の Command-Q を送る",
     needs: "nothing",
     category: "DevHub",
-    defaultKeys: [DEFAULT_CHORD_PREFIX],
+    defaultKeys: ["<D-q><D-q>"],
   },
 
   {
@@ -582,28 +597,28 @@ export const COMMANDS: readonly CommandDefinition[] = [
     label: "次のワークスペース",
     needs: "nothing",
     category: "Navigate",
-    defaultKeys: ["N"],
+    defaultKeys: ["<D-q>N"],
   },
   {
     id: "previous_workspace",
     label: "前のワークスペース",
     needs: "nothing",
     category: "Navigate",
-    defaultKeys: ["P"],
+    defaultKeys: ["<D-q>P"],
   },
   {
     id: "next_agent",
     label: "次のエージェント",
     needs: "nothing",
     category: "Navigate",
-    defaultKeys: ["]", "Cmd+]"],
+    defaultKeys: ["<D-q>]", "<D-q><D-]>"],
   },
   {
     id: "previous_agent",
     label: "前のエージェント",
     needs: "nothing",
     category: "Navigate",
-    defaultKeys: ["[", "Cmd+["],
+    defaultKeys: ["<D-q>[", "<D-q><D-[>"],
   },
   {
     // The same ring as `next_agent`, stopping only where there is something to
@@ -612,28 +627,28 @@ export const COMMANDS: readonly CommandDefinition[] = [
     label: "次の未読エージェント",
     needs: "nothing",
     category: "Navigate",
-    defaultKeys: ["}"],
+    defaultKeys: ["<D-q>}"],
   },
   {
     id: "previous_unread_agent",
     label: "前の未読エージェント",
     needs: "nothing",
     category: "Navigate",
-    defaultKeys: ["{"],
+    defaultKeys: ["<D-q>{"],
   },
   {
     id: "next_tab",
     label: "サイドバーの次の行",
     needs: "nothing",
     category: "Navigate",
-    defaultKeys: ["Cmd+n", "n"],
+    defaultKeys: ["<D-q><D-n>", "<D-q>n"],
   },
   {
     id: "previous_tab",
     label: "サイドバーの前の行",
     needs: "nothing",
     category: "Navigate",
-    defaultKeys: ["Cmd+p", "p"],
+    defaultKeys: ["<D-q><D-p>", "<D-q>p"],
   },
   {
     // Not a way of getting somewhere, like everything above it, but the one
@@ -647,21 +662,21 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // there is no character for Shift to fold into, so the name is the
     // identity and it is compared without regard to case. `Alt+ArrowUp` in a
     // configuration file is the same stroke and parses to this.
-    defaultKeys: ["Alt+arrowup"],
+    defaultKeys: ["<D-q><M-Up>"],
   },
   {
     id: "move_entry_down",
     label: "この行を下に移動",
     needs: "nothing",
     category: "View",
-    defaultKeys: ["Alt+arrowdown"],
+    defaultKeys: ["<D-q><M-Down>"],
   },
   {
     id: "open_tab_picker",
     label: "ワークスペースまたはエージェントに移動…",
     needs: "nothing",
     category: "Navigate",
-    defaultKeys: ["g"],
+    defaultKeys: ["<D-q>g"],
   },
   ...SELECT_ENTRY_COMMANDS,
 
@@ -670,14 +685,14 @@ export const COMMANDS: readonly CommandDefinition[] = [
     label: "ワークスペースとそのエージェントを切り替える",
     needs: "workspace",
     category: "View",
-    defaultKeys: ["Cmd+j"],
+    defaultKeys: ["<D-q><D-j>"],
   },
   {
     id: "toggle_split",
     label: "エージェントをエディタの横に表示、または単独で表示",
     needs: "workspace",
     category: "View",
-    defaultKeys: ["z"],
+    defaultKeys: ["<D-q>z"],
   },
   {
     // The jump out and the jump back, under one key. The selection it comes
@@ -686,7 +701,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     label: "Scratch と直前の場所を切り替える",
     needs: "nothing",
     category: "Navigate",
-    defaultKeys: ["J"],
+    defaultKeys: ["<D-q>J"],
   },
   {
     // The same toggle as `toggle_scratch`, to the Orchestrator row's screen
@@ -698,7 +713,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     label: "Orchestrator",
     needs: "nothing",
     category: "Navigate",
-    defaultKeys: ["O"],
+    defaultKeys: ["<D-q>O"],
   },
   {
     // Every pane on screen, left to right: the editor and the Agent of a
@@ -709,7 +724,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     label: "次のペインにフォーカス（Orchestrator では会話とボード）",
     needs: "nothing",
     category: "View",
-    defaultKeys: ["o"],
+    defaultKeys: ["<D-q>o"],
   },
   {
     // Vim's `:vsplit`, read as where the pane goes: the right area beside
@@ -719,7 +734,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     label: "右エリア（ターミナルとブラウザ）の表示切替",
     needs: "workspace",
     category: "Terminal",
-    defaultKeys: ["v"],
+    defaultKeys: ["<D-q>v"],
   },
   {
     // The right area's other tab, ブラウザ and ターミナル in turn: `V` with
@@ -729,12 +744,12 @@ export const COMMANDS: readonly CommandDefinition[] = [
     label: "右エリアのブラウザとターミナルを切り替える",
     needs: "workspace",
     category: "Terminal",
-    defaultKeys: ["Cmd+v"],
+    defaultKeys: ["<D-q><D-v>"],
   },
   {
     // The right area's ターミナル and ブラウザ tabs: shown if the area is
     // hidden, never hides it (`toggle_side_area` does). Unbound, the way
-    // an extension's `show_page:` is until the person binds it (palette only).
+    // an extension's `show_page:` is until the person binds it (command line only).
     id: "show_terminal",
     label: "右エリアのターミナルタブを表示",
     needs: "workspace",
@@ -756,12 +771,12 @@ export const COMMANDS: readonly CommandDefinition[] = [
     label: "右エリアのエディタタブを表示",
     needs: "workspace",
     category: "Terminal",
-    defaultKeys: ["Cmd+e"],
+    defaultKeys: ["<D-q><D-e>"],
   },
   {
     // The Editor's Markdown preview beside its Markdown buffer, or closed
-    // (`docs/editor.md` "Markdown preview"). Palette only: the free
-    // letters are kept for DevHub-wide moves; bind one in `[keybindings]`.
+    // (`docs/editor.md` "Markdown preview"). Command line only: the free
+    // letters are kept for DevHub-wide moves; bind one in `[[keybindings]]`.
     id: "toggle_markdown_preview",
     label: "エディタの Markdown プレビューを切り替える",
     needs: "workspace",
@@ -771,7 +786,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
   {
     // The Editor's current file, an HTML one, in the Workspace's built-in
     // browser or the system browser (`model/fileOpeners.ts`, the same two a
-    // link to one offers on its menu). Palette only, as the preview.
+    // link to one offers on its menu). Command line only, as the preview.
     id: "open_in_builtin_browser",
     label: "エディタの HTML ファイルを内蔵ブラウザで開く",
     needs: "workspace",
@@ -792,11 +807,11 @@ export const COMMANDS: readonly CommandDefinition[] = [
     label: "ブラウザをエージェントから引き継ぐ、または返す",
     needs: "workspace",
     category: "Terminal",
-    defaultKeys: ["Cmd+t"],
+    defaultKeys: ["<D-q><D-t>"],
   },
   {
     // The on/off switch for every Agent's access to DevHub's browser: off
-    // stops them at once and leaves every tab as it is. Palette only, and
+    // stops them at once and leaves every tab as it is. Command line only, and
     // the switch at the right end of the right area's tab row.
     id: "toggle_browser_agents",
     label: "エージェントのブラウザ操作のオン/オフを切り替える",
@@ -806,7 +821,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
   },
   {
     // Comments on a page (docs/browser.md): pick an element of the page
-    // in front, or stop. Palette only; over the page and the browser's
+    // in front, or stop. Command line only; over the page and the browser's
     // toolbar it is `Cmd+Shift+C`, as a browser's element picker.
     id: "browser_pick_element",
     label: "ブラウザのページの要素にコメント（要素を選択）",
@@ -819,13 +834,13 @@ export const COMMANDS: readonly CommandDefinition[] = [
     label: "エディタを表示",
     needs: "nothing",
     category: "View",
-    defaultKeys: ["e"],
+    defaultKeys: ["<D-q>e"],
   },
 
   {
     // The one command that hands the keyboard to DevHub's own chrome. Every
     // other chord acts on the model and leaves focus where the surface is.
-    // Palette only: see `PALETTE_ONLY_COMMANDS`. `S` is left unbound.
+    // Command line only: see `LINE_ONLY_COMMANDS`. `S` is left unbound.
     id: "focus_sidebar",
     label: "サイドバーにフォーカス",
     needs: "nothing",
@@ -837,7 +852,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     label: "サイドバーをレールに折りたたむ、または展開する",
     needs: "nothing",
     category: "View",
-    defaultKeys: ["b"],
+    defaultKeys: ["<D-q>b"],
   },
 
   {
@@ -845,35 +860,35 @@ export const COMMANDS: readonly CommandDefinition[] = [
     label: "ワークスペースを追加…",
     needs: "nothing",
     category: "Workspace",
-    defaultKeys: ["f"],
+    defaultKeys: ["<D-q>f"],
   },
   {
     id: "add_agent",
     label: "このワークスペースに新規エージェント",
     needs: "workspace",
     category: "Agent",
-    defaultKeys: ["c"],
+    defaultKeys: ["<D-q>c"],
   },
   {
     id: "open_issue_picker",
     label: "Issue をアサイン…",
     needs: "nothing",
     category: "Workspace",
-    defaultKeys: ["i"],
+    defaultKeys: ["<D-q>i"],
   },
   {
     id: "send_agent_action",
     label: "Agent Action を送る…",
     needs: "agent",
     category: "Agent",
-    defaultKeys: ["a"],
+    defaultKeys: ["<D-q>a"],
   },
   {
     id: "rename_agent",
     label: "このエージェントの名前を変更…",
     needs: "agent",
     category: "Agent",
-    defaultKeys: [","],
+    defaultKeys: ["<D-q>,"],
   },
   {
     // The one row-menu item that is not also a control on the row, and so the
@@ -882,14 +897,14 @@ export const COMMANDS: readonly CommandDefinition[] = [
     label: "このエージェントを未読にする",
     needs: "agent",
     category: "Agent",
-    defaultKeys: ["u"],
+    defaultKeys: ["<D-q>u"],
   },
   {
     id: "close_selection",
     label: "選択中のものを閉じる",
     needs: "nothing",
     category: "Workspace",
-    defaultKeys: ["x"],
+    defaultKeys: ["<D-q>x"],
   },
   {
     // Beside Stop (`close_selection`): the other act that stops the Agent's
@@ -898,14 +913,14 @@ export const COMMANDS: readonly CommandDefinition[] = [
     label: "このエージェントのセッションを再起動",
     needs: "agent",
     category: "Agent",
-    defaultKeys: ["R"],
+    defaultKeys: ["<D-q>R"],
   },
   {
     id: "close_workspace",
     label: "このワークスペースを閉じる",
     needs: "workspace",
     category: "Workspace",
-    defaultKeys: ["W"],
+    defaultKeys: ["<D-q>W"],
   },
   {
     // The row menu's Manage with Orchestrator: the managed flag, set — the
@@ -919,7 +934,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     label: "選択中のエージェントまたはワークスペースを Orchestrator で管理",
     needs: "workspace",
     category: "Workspace",
-    defaultKeys: ["M"],
+    defaultKeys: ["<D-q>M"],
   },
   {
     // The browser's Cmd+Shift+T: the newest entry of what was closed, and the
@@ -928,11 +943,11 @@ export const COMMANDS: readonly CommandDefinition[] = [
     label: "閉じたエージェントまたはワークスペースを開き直す",
     needs: "nothing",
     category: "Workspace",
-    defaultKeys: ["T"],
+    defaultKeys: ["<D-q>T"],
   },
   {
-    // The same stack as a list to choose from. Palette only: see
-    // `PALETTE_ONLY_COMMANDS`.
+    // The same stack as a list to choose from. Command line only: see
+    // `LINE_ONLY_COMMANDS`.
     id: "open_recently_closed",
     label: "最近閉じた項目…",
     needs: "nothing",
@@ -945,7 +960,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     label: "ブランチ、プルリクエスト、Issue の情報を更新",
     needs: "nothing",
     category: "Workspace",
-    defaultKeys: ["r"],
+    defaultKeys: ["<D-q>r"],
   },
 
   {
@@ -957,7 +972,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     label: "アラートを閉じる",
     needs: "nothing",
     category: "DevHub",
-    defaultKeys: ["d"],
+    defaultKeys: ["<D-q>d"],
   },
   {
     // The toasts this run, newest first, so one that hid before it was read
@@ -967,7 +982,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     label: `${NOTIFICATION_HISTORY}…`,
     needs: "nothing",
     category: "DevHub",
-    defaultKeys: ["m"],
+    defaultKeys: ["<D-q>m"],
   },
 
   {
@@ -975,11 +990,11 @@ export const COMMANDS: readonly CommandDefinition[] = [
     label: "DevHub の設定…",
     needs: "nothing",
     category: "DevHub",
-    defaultKeys: ["<"],
+    defaultKeys: ["<D-q><lt>"],
   },
   {
     // `devhub-main.log`, main's console (`main/diagnostics/mainLog.ts`), in
-    // the Mac's own viewer for it. Palette only: see `PALETTE_ONLY_COMMANDS`.
+    // the Mac's own viewer for it. Command line only: see `LINE_ONLY_COMMANDS`.
     id: "open_log",
     label: "ログを開く",
     needs: "nothing",
@@ -989,8 +1004,8 @@ export const COMMANDS: readonly CommandDefinition[] = [
   {
     // The Workspace's toolchain in a running container on its machine
     // (`docs/container-workspaces.md`): the containers that mount its
-    // folder, to choose from. The row menu's Attach Container…. Palette
-    // only: see `PALETTE_ONLY_COMMANDS`.
+    // folder, to choose from. The row menu's Attach Container…. Command
+    // line only: see `LINE_ONLY_COMMANDS`.
     id: "attach_container",
     label: "コンテナをアタッチ…",
     needs: "workspace",
@@ -999,7 +1014,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
   },
   {
     // The row menu's Detach Container: the toolchain is the machine again.
-    // Offered only on a Workspace that has one. Palette only.
+    // Offered only on a Workspace that has one. Command line only.
     id: "detach_container",
     label: "コンテナをデタッチ",
     needs: "workspace",
@@ -1009,7 +1024,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
   {
     // The Workspace's dev container from its `devcontainer.json`
     // (`docs/container-workspaces.md`, "Attaching and creating"): found by
-    // its labels and started, or built after asking. Palette only: the row
+    // its labels and started, or built after asking. Command line only: the row
     // cannot tell whether the folder has a definition.
     id: "reopen_in_container",
     label: "コンテナで開き直す",
@@ -1020,7 +1035,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
   {
     // A window in the Workspace's terminal running the attached
     // container's shell (`docs/container-workspaces.md`, "Both shells").
-    // Offered only on a Workspace that has a container. Palette only.
+    // Offered only on a Workspace that has a container. Command line only.
     id: "open_container_terminal",
     label: "コンテナのターミナルを開く",
     needs: "workspace",
@@ -1029,7 +1044,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
   },
   {
     // Every colour theme, worn while the cursor is on it; the one chosen is
-    // kept for the session only. Palette only: see `PALETTE_ONLY_COMMANDS`.
+    // kept for the session only. Command line only: see `LINE_ONLY_COMMANDS`.
     id: "preview_color_theme",
     label: "テーマ: プレビュー…",
     needs: "nothing",
@@ -1038,8 +1053,8 @@ export const COMMANDS: readonly CommandDefinition[] = [
   },
   {
     // What each Workspace, workbench and Agent costs, in a window of its
-    // own (`docs/task-manager.md`). Palette only: see
-    // `PALETTE_ONLY_COMMANDS`.
+    // own (`docs/task-manager.md`). Command line only: see
+    // `LINE_ONLY_COMMANDS`.
     id: "open_task_manager",
     label: "Task Manager",
     needs: "nothing",
@@ -1048,7 +1063,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
   },
   {
     // Who used how many tokens, in a window of its own
-    // (`docs/token-manager.md`). Palette only: see `PALETTE_ONLY_COMMANDS`.
+    // (`docs/token-manager.md`). Command line only: see `LINE_ONLY_COMMANDS`.
     id: "open_token_manager",
     label: "Token Manager",
     needs: "nothing",
@@ -1059,7 +1074,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // Puts the `devhub` launcher on the PATH (`main/cli/install.ts`), the
     // way VS Code's "Shell Command: Install 'code' command in PATH" does.
     // DevHub's and not a workbench's, so it is there whichever editor a
-    // Workspace has. Palette only: see `PALETTE_ONLY_COMMANDS`.
+    // Workspace has. Command line only: see `LINE_ONLY_COMMANDS`.
     id: "install_cli",
     label: "'devhub' コマンドを PATH にインストール",
     needs: "nothing",
@@ -1070,8 +1085,8 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // The pty host started afresh and every terminal attached again
     // (`TerminalService.restart`); the tmux sessions are untouched. For
     // terminals that stopped (the host kept ending and was given up on),
-    // where it is also the failure's own action. Palette only: see
-    // `PALETTE_ONLY_COMMANDS`.
+    // where it is also the failure's own action. Command line only: see
+    // `LINE_ONLY_COMMANDS`.
     id: "restart_terminals",
     label: "ターミナルを再起動",
     needs: "nothing",
@@ -1086,12 +1101,12 @@ export const COMMANDS: readonly CommandDefinition[] = [
     label: "新規リクエスト…",
     needs: "nothing",
     category: "Orchestrator",
-    defaultKeys: ["+"],
+    defaultKeys: ["<D-q>+"],
   },
   {
     // The Orchestrator's mode (`main/orchestrator/mode.ts`), the board
-    // header's three-way control by name. Palette only: see
-    // `PALETTE_ONLY_COMMANDS`.
+    // header's three-way control by name. Command line only: see
+    // `LINE_ONLY_COMMANDS`.
     id: "orchestrator_full",
     label: "Full",
     needs: "nothing",
@@ -1114,7 +1129,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
   },
   {
     // The Orchestrator row menu's two restarts (`main/orchestrator/restart.ts`).
-    // Palette only: see `PALETTE_ONLY_COMMANDS`.
+    // Command line only: see `LINE_ONLY_COMMANDS`.
     id: "orchestrator_restart",
     label: "Orchestrator を再起動",
     needs: "nothing",
@@ -1134,34 +1149,78 @@ export const COMMANDS: readonly CommandDefinition[] = [
     needs: "nothing",
     category: "DevHub",
     // `?` is Shift and the slash key, which is what the physical name says.
-    defaultKeys: ["?"],
+    defaultKeys: ["<D-q>?"],
   },
   {
-    // The registry as a list to choose from. Matched as the character `:`,
-    // so US (Shift+;) and JIS (the key beside L) both reach it.
-    id: "open_command_palette",
-    label: "すべてのコマンドを表示…",
+    // The command line (`docs/keybindings.md` "The command line"). Matched
+    // as the character `:`, so US (Shift+;) and JIS (the key beside L) both
+    // reach it.
+    id: "open_command_line",
+    label: "コマンドライン…",
     needs: "nothing",
     category: "DevHub",
-    defaultKeys: [":"],
+    defaultKeys: ["<D-q>:"],
   },
   {
     // `H` / `L` are Vim's left and right, the way Vimium's H / L walk the
-    // history. On DevHub's own pages Back is also `Cmd+[` unprefixed
-    // (`main/shell/historyKeys.ts`), but over a workbench the brackets are
-    // VS Code's, so the chord is the way to reach it from there.
+    // history. In the regions whose only history is the app's, Back is also
+    // `Cmd+[` unprefixed (and `Alt+Left` off the Mac, as browsers and file
+    // managers there spell it; not in a terminal, where it is the shell's
+    // word motion): in the Editor the brackets are its own, so the chord is
+    // the way to reach it from there.
     id: "navigate_back",
     label: "戻る",
     needs: "nothing",
     category: "Navigate",
-    defaultKeys: ["h"],
+    defaultKeys: [
+      "<D-q>h",
+      { keys: "<D-[>", in: APP_HISTORY_REGIONS },
+      { keys: "<M-Left>", in: ALT_ARROW_HISTORY_REGIONS, on: "other" },
+    ],
   },
   {
     id: "navigate_forward",
     label: "進む",
     needs: "nothing",
     category: "Navigate",
-    defaultKeys: ["l"],
+    defaultKeys: [
+      "<D-q>l",
+      { keys: "<D-]>", in: APP_HISTORY_REGIONS },
+      { keys: "<M-Right>", in: ALT_ARROW_HISTORY_REGIONS, on: "other" },
+    ],
+  },
+  {
+    // The Agent panes' zoom: the one terminal size their text is drawn at
+    // (a conversation's is that size, scaled). Cmd+- smaller; Cmd+Shift+-
+    // (`_` on a US keyboard, `=` on a JIS one) and Cmd+= larger; Cmd+0
+    // (or Cmd+Shift+0) back. The keys are the characters typed, as every
+    // binding's are.
+    id: "terminal_zoom_in",
+    label: "ターミナルの文字を大きく",
+    needs: "nothing",
+    category: "Terminal",
+    defaultKeys: [
+      { keys: "<D-_>", in: TERMINAL_ZOOM_REGIONS },
+      { keys: "<D-=>", in: TERMINAL_ZOOM_REGIONS },
+      { keys: "<D-+>", in: TERMINAL_ZOOM_REGIONS },
+    ],
+  },
+  {
+    id: "terminal_zoom_out",
+    label: "ターミナルの文字を小さく",
+    needs: "nothing",
+    category: "Terminal",
+    defaultKeys: [{ keys: "<D-->", in: TERMINAL_ZOOM_REGIONS }],
+  },
+  {
+    id: "terminal_zoom_reset",
+    label: "ターミナルの文字を元の大きさに",
+    needs: "nothing",
+    category: "Terminal",
+    defaultKeys: [
+      { keys: "<D-0>", in: TERMINAL_ZOOM_REGIONS },
+      { keys: "<D-)>", in: TERMINAL_ZOOM_REGIONS },
+    ],
   },
   {
     // Vim's yank: the selection's `devhub:` link, on the clipboard. What it
@@ -1170,27 +1229,27 @@ export const COMMANDS: readonly CommandDefinition[] = [
     label: "リンクをコピー",
     needs: "nothing",
     category: "Navigate",
-    defaultKeys: ["y"],
+    defaultKeys: ["<D-q>y"],
   },
   {
     id: "copy_markdown_link",
     label: "Markdown リンクをコピー",
     needs: "nothing",
     category: "Navigate",
-    defaultKeys: ["Y"],
+    defaultKeys: ["<D-q>Y"],
   },
 ];
 
 /**
  * The commands DevHub ships with no key at all, reached from the command
- * palette (`Cmd+Q :`) or a binding the person adds.
+ * command line (`Cmd+Q :`) or a binding the person adds.
  *
  * Named rather than inferred from an empty `defaultKeys`, so that a command
  * losing its key is a decision somebody wrote down here and not an edit that
  * slipped through: `commands.test.ts` holds every other command to at least
  * one key.
  */
-export const PALETTE_ONLY_COMMANDS: ReadonlySet<CommandId> = new Set([
+export const LINE_ONLY_COMMANDS: ReadonlySet<CommandId> = new Set([
   "focus_sidebar",
   "show_terminal",
   "show_browser",
@@ -1235,7 +1294,7 @@ export function isCommandId(id: string): id is CommandId {
  * An extension's page as a command: `show_page:` and the
  * extension's `owner/repo`, and for an `on_demand` page `close_page:`. Not
  * in `COMMANDS` (a person's installs make them), so a chord is bound to one
- * in `[keybindings.chords]` by its text: the table can say it before the
+ * in `[[keybindings]]` by its text: the table can say it before the
  * extension is there, and a chord whose extension has no such page does
  * nothing and says so when it is pressed.
  */
@@ -1269,27 +1328,35 @@ export function pageCommand(id: PageCommandId): {
 }
 
 /**
- * An extension's palette row: one of its commands, or its
- * management (`info`, `log`). Not a command a chord can be bound to: only
- * the palette lists them, each as `ext:<owner/repo>:<what>`.
+ * What the command line offers of an extension beside its commands (which
+ * are `ext:<owner/repo>:<id>`, as a binding names them): its info and log,
+ * and a `command.task` entry on the task in view. Not a command a key can be
+ * bound to: only the command line names them, as `extension_info:<owner/repo>`,
+ * `extension_log:<owner/repo>` and `task:<owner/repo>:<id>`.
  */
-export type ExtensionRowId = `ext:${string}`;
+export type ExtensionRowId =
+  | `extension_info:${string}`
+  | `extension_log:${string}`
+  | `task:${string}`;
 
 export type ExtensionRowAction =
-  | { readonly kind: "run"; readonly id: string }
-  /** A `command.task` entry, on the task the palette was opened on. */
+  /** A `command.task` entry, on the task the command line was opened on. */
   | { readonly kind: "task"; readonly id: string }
   | { readonly kind: "info" }
   | { readonly kind: "log" };
 
-const EXTENSION_ROW =
-  /^ext:([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+):(info|log|(run|task):(.+))$/;
+const REPOSITORY = "[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+";
+const EXTENSION_ROW = new RegExp(
+  `^(?:extension_(info|log):(${REPOSITORY})|task:(${REPOSITORY}):([A-Za-z0-9_.-]+))$`,
+);
 
 export function extensionRowId(
   repository: string,
   action: ExtensionRowAction,
 ): ExtensionRowId {
-  return `ext:${repository}:${action.kind === "run" || action.kind === "task" ? `${action.kind}:${action.id}` : action.kind}`;
+  return action.kind === "task"
+    ? `task:${repository}:${action.id}`
+    : `extension_${action.kind}:${repository}`;
 }
 
 export function isExtensionRowId(id: string): id is ExtensionRowId {
@@ -1302,18 +1369,14 @@ export function parseExtensionRowId(id: ExtensionRowId): {
 } {
   const match = EXTENSION_ROW.exec(id);
   if (match === null) throw new Error(`${id} is not an extension's row`);
-  const [, repository, what, kind, subcommand] = match;
-  return {
-    repository,
-    action:
-      subcommand !== undefined
-        ? { kind: kind as "run" | "task", id: subcommand }
-        : { kind: what as "info" | "log" },
-  };
+  const [, what, managed, tasked, entry] = match;
+  return what !== undefined
+    ? { repository: managed, action: { kind: what as "info" | "log" } }
+    : { repository: tasked, action: { kind: "task", id: entry } };
 }
 
-/** What the palette lists: what a chord can reach, and the extensions' rows. */
-export type PaletteCommandId = BoundCommandId | ExtensionRowId;
+/** What the command line names: what a key can reach, and the extensions' rows. */
+export type LineCommandId = BoundCommandId | ExtensionRowId;
 
 /** What a chord can reach: DevHub's commands and the extensions' pages. */
 export type BoundCommandId = CommandId | PageCommandId;
@@ -1334,188 +1397,4 @@ export function isSelectEntryCommand(
   id: CommandId,
 ): id is SelectEntryCommandId {
   return BY_ID.get(id)?.ordinal !== undefined;
-}
-
-/** One binding, flattened: a key, and the command it reaches. */
-export interface KeyBinding {
-  readonly key: ChordKey;
-  readonly commandId: BoundCommandId;
-}
-
-/**
- * The shipped table, parsed.
- *
- * Parsed rather than written as structures, so the strings in `COMMANDS` are
- * the same strings the configuration file writes and the Settings window shows.
- * A default that does not parse throws here — `commands.test.ts` is the thing
- * that catches DevHub's own typo before anybody runs the app.
- */
-export function defaultBindings(): readonly KeyBinding[] {
-  return COMMANDS.flatMap((command) =>
-    command.defaultKeys.map((text) => ({
-      key: parseChordKey(text),
-      commandId: command.id,
-    })),
-  );
-}
-
-/**
- * What `[keybindings]` says, before it means anything.
- *
- * `chords` is the file's own table: the second stroke as a key string, and the
- * command id it should reach. An entry whose value is the empty string unbinds
- * that key — which is the only way to take a shipped chord away, because a
- * table states what somebody wrote and silence has to keep meaning "the
- * default", or a file written today would delete every command DevHub adds
- * tomorrow.
- */
-export interface KeybindingsSpec {
-  readonly prefix: string;
-  readonly chords: Readonly<Record<string, string>>;
-}
-
-export function defaultKeybindings(): KeybindingsSpec {
-  return { prefix: DEFAULT_CHORD_PREFIX, chords: {} };
-}
-
-/** What is wrong with one entry of `[keybindings]`, and where. */
-export interface KeybindingProblem {
-  readonly code: "invalid_key" | "unknown_command" | "duplicate_key";
-  /** The config path, so the diagnostic names the line to go and fix. */
-  readonly path: string;
-  /** For a command DevHub no longer has: what to bind instead. */
-  readonly hint?: string;
-}
-
-/**
- * Commands DevHub no longer has, and what took their place: a binding of
- * one is refused naming it (no alias).
- */
-const RETIRED_COMMANDS: Readonly<Record<string, string>> = {
-  show_review: `show_review went with DevHub's own レビュー tab: the Review extension's page is ${pageCommandId(REVIEW_EXTENSION)} (bind that instead, e.g. "Cmd+r" = "${pageCommandId(REVIEW_EXTENSION)}")`,
-};
-
-/**
- * Everything wrong with a `[keybindings]` table, rather than the first thing.
- *
- * All of them, because a person who mistyped two keys should be told about two
- * keys — and because the Settings window shows conflicts before a save, which
- * means asking this question about a table nobody has written yet.
- *
- * Silence is not an option for any of these. An unknown command id and an
- * unparsable key both produce a binding that does nothing, and a chord that
- * does nothing is indistinguishable from a chord layer that is broken.
- */
-export function checkKeybindings(
-  spec: KeybindingsSpec,
-): readonly KeybindingProblem[] {
-  const problems: KeybindingProblem[] = [];
-  try {
-    parseChordKey(spec.prefix);
-  } catch (error) {
-    if (!(error instanceof ChordKeyError)) throw error;
-    problems.push({ code: "invalid_key", path: "keybindings.prefix" });
-  }
-  const seen = new Map<string, string>();
-  for (const [text, commandId] of Object.entries(spec.chords)) {
-    const path = `keybindings.chords.${text}`;
-    let key: ChordKey;
-    try {
-      key = parseChordKey(text);
-    } catch (error) {
-      if (!(error instanceof ChordKeyError)) throw error;
-      problems.push({ code: "invalid_key", path });
-      continue;
-    }
-    const id = chordKeyId(key);
-    const previous = seen.get(id);
-    if (previous !== undefined) {
-      // Two spellings of one stroke — `Shift+n` and `shift+N` — are one key,
-      // and a key can only ever reach one command. Last-one-wins would make
-      // which of the two lines matters depend on TOML key order, which TOML
-      // does not promise.
-      problems.push({
-        code: "duplicate_key",
-        path: `${path} (also ${previous})`,
-      });
-      continue;
-    }
-    seen.set(id, path);
-    // The empty string is how a key is taken away, so it is not an id and is
-    // not checked against the registry.
-    if (commandId.length === 0) continue;
-    if (!isBoundCommandId(commandId)) {
-      const hint = RETIRED_COMMANDS[commandId];
-      problems.push({
-        code: "unknown_command",
-        path,
-        ...(hint === undefined ? {} : { hint }),
-      });
-    }
-  }
-  return problems;
-}
-
-/**
- * The table actually in effect: what DevHub ships, with the file's word over it.
- *
- * Keyed by the stroke, because that is what a keypress is looked up by and
- * because it is what makes "one key, one command" true rather than hoped for.
- * A key the file names replaces whatever default stood on it; a key set to the
- * empty string is removed; every key the file does not mention keeps the
- * command DevHub gave it — including one added in a later version, which is why
- * the file holds overrides and not the whole table.
- *
- * Entries `checkKeybindings` would refuse are skipped here rather than throwing:
- * the caller has already turned them into diagnostics the person can see, and a
- * chord layer that refused to exist because one line was mistyped would take
- * every other chord away with it.
- */
-export function resolveBindings(spec: KeybindingsSpec): {
-  readonly prefix: ChordKey;
-  readonly bindings: readonly KeyBinding[];
-} {
-  const table = new Map<string, KeyBinding>(
-    defaultBindings().map((binding) => [chordKeyId(binding.key), binding]),
-  );
-  for (const [text, commandId] of Object.entries(spec.chords)) {
-    let key: ChordKey;
-    try {
-      key = parseChordKey(text);
-    } catch (error) {
-      if (!(error instanceof ChordKeyError)) throw error;
-      continue;
-    }
-    const id = chordKeyId(key);
-    if (commandId.length === 0) {
-      table.delete(id);
-      continue;
-    }
-    if (!isBoundCommandId(commandId)) continue;
-    table.set(id, { key, commandId });
-  }
-  let prefix: ChordKey;
-  try {
-    prefix = parseChordKey(spec.prefix);
-  } catch (error) {
-    if (!(error instanceof ChordKeyError)) throw error;
-    prefix = parseChordKey(DEFAULT_CHORD_PREFIX);
-  }
-  return { prefix, bindings: [...table.values()] };
-}
-
-/**
- * Every key that reaches one command under a given table, written out.
- *
- * What the help overlay and the Settings window both list, so neither of them
- * has to walk the table itself and come to a different answer about which keys
- * a command has.
- */
-export function keysForCommand(
-  bindings: readonly KeyBinding[],
-  commandId: BoundCommandId,
-): readonly ChordKey[] {
-  return bindings
-    .filter((binding) => binding.commandId === commandId)
-    .map((binding) => binding.key);
 }

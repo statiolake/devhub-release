@@ -347,7 +347,7 @@ tmux's and are untouched. Each surface that had a client there is told
 host. A host that ends three times within a minute is not started again
 (`PtyHostClient`, `MAX_RESTARTS`): the surfaces say "DevHub's terminals have
 stopped", calmly, with the reason folded under it and one action, **Restart
-Terminals**, which is also the palette's `restart_terminals` ("Restart
+Terminals**, which is also the command line's `restart_terminals` ("Restart
 Terminals"). It forgets those ends, ends whatever host there is (its exit
 then is not counted), and tells every page (`TERMINAL_CHANNELS.revived`):
 each surface without a client attaches again, in a new host, to the same
@@ -786,7 +786,7 @@ at the cursor: the active pane's, or in copy mode the copy cursor's — move
 it there with copy mode's keys. Copy mode's rows are read with
 `capture-pane -M`, which drops the links, so there tmux is asked
 (`#{copy_cursor_hyperlink}`); a plain URL at the cursor is the fallback.
-(A palette command would need the window's command registry to reach the
+(A command-line command would need the window's command registry to reach the
 terminal page; the chord is the surface's own.) Links under the pointer are
 not underlined in copy mode, for the same reason.
 

@@ -421,8 +421,7 @@ class FakePorts implements TellPorts {
 		board: () => this.service.wire(),
 		tasks: () => this.service.taskWires(),
 		gateMetHow: (id) => this.service.gateMetHow(id),
-		escalationClosed: (id) => this.service.escalationClosed(id),
-		taskFinished: (id) => this.service.taskFinished(id),
+		closed: (kind, id) => this.service.closed(kind, id),
 		newTask: (request, madeIn) =>
 			this.service.taskWire(this.service.newTask(request, madeIn)),
 		routerContext: () => this.service.routerContext(),
@@ -1923,7 +1922,7 @@ describe("devhub --tell, in the app", () => {
 		expect(done.data).toMatchObject({ reached: true, status: "idle" });
 	});
 
-	it("lists and runs palette commands, refusing unknown ones", async () => {
+	it("lists and runs command-line commands, refusing unknown ones", async () => {
 		const { service, ports } = setup();
 		expect(
 			(await service.run({ verb: "commands" }, undefined)).message,
@@ -3949,7 +3948,7 @@ describe("no command line answers a permission prompt", () => {
 		expect(body).toContain('one.state === "answered"');
 	});
 
-	it("has no palette command that answers a request", () => {
+	it("has no command-line command that answers a request", () => {
 		expect(
 			COMMANDS.filter((command) =>
 				/answer|approv|allow|permission|deny|accept|grant/iu.test(
@@ -3992,7 +3991,7 @@ function assignTo(task: number): string[] {
 }
 
 describe("no --tell call opens a picker", () => {
-	it("refuses a palette command that would put a picker or a question up, naming the command to use", async () => {
+	it("refuses a command-line command that would put a picker or a question up, naming the command to use", async () => {
 		const { service, ports } = setup();
 		const commands = ports.commands.bind(ports);
 		ports.commands = () => [
@@ -4031,7 +4030,7 @@ describe("no --tell call opens a picker", () => {
 		expect(ports.calls).toContain("run refresh_repositories");
 	});
 
-	it("knows every palette command that asks in the window", () => {
+	it("knows every command-line command that asks in the window", () => {
 		// The commands whose chord opens a sheet or a confirmation: a new one
 		// of those has to be added to the refusals, or `run` would open it.
 		const asking = [
@@ -4051,7 +4050,7 @@ describe("no --tell call opens a picker", () => {
 			"open_container_terminal",
 			"preview_color_theme",
 			"show_chord_help",
-			"open_command_palette",
+			"open_command_line",
 		];
 		const ids = COMMANDS.map((command) => command.id as string);
 		for (const id of asking) expect(ids).toContain(id);
@@ -5051,13 +5050,18 @@ describe("callers DevHub did not start", () => {
 			// Held to what the extensions declare, as a read is.
 			ports.rules = {
 				personOnly: ["copilot.proxy"],
-				declared: [{ key: "docker.interval", type: "integer" }],
+				declared: [
+					{
+						key: "docker.interval",
+						schema: { type: "number", integer: true },
+					},
+				],
 			};
 			writeFileSync(editor, '[docker]\ninterval = "x"\n');
 			await expect(
 				viaSocket(service, ["settings", "check"], outside),
 			).rejects.toThrow(
-				`${editor}: docker.interval is an integer, not "x"; it is left out`,
+				`${editor}: docker.interval: "x" is not a whole number; it is left out`,
 			);
 			writeFileSync(editor, '[copilot]\nproxy = "http://mine"\n');
 			await expect(
@@ -5534,6 +5538,31 @@ describe("a request of several questions, answered in one call", () => {
 });
 
 describe("the Orchestrator row from the command line", () => {
+	it("shows a task that closed as what it was, from the archive, and refuses a write naming it: read only, nothing changed (statiolake/project-items#207)", async () => {
+		const { service, ports } = orchestrated();
+		const run = (args: string[]) => viaSocket(service, args, coordinator);
+		await run(["task", "new", "--title", "移行の作業"]);
+		await run(["task", "drop", "1"]);
+		for (let i = 0; i < 5; i += 1) await Promise.resolve();
+		ports.service.observe();
+		await new Promise((done) => setTimeout(done, 0));
+		expect(ports.service.task(1)).toBeUndefined();
+		const shown = await run(["task", "show", "1"]);
+		expect(shown.message).toMatch(
+			/^%1 「移行の作業」 closed: 外す at \S+ \(タスクを外した \(メインリーダーの片付け\)\)\nread only \(in the archive\): its record: 'devhub --tell task show 1'; its log: 'devhub --tell decisions search %1'\n\nas stored when it closed:\n\{/u,
+		);
+		expect(shown.data).toMatchObject({ kind: "task", id: 1, how: "外す" });
+		await expect(
+			run(["task", "edit", "1", "--title", "別の名前"]),
+		).rejects.toThrow(
+			/^%1 「移行の作業」 closed: 外す at \S+ \(タスクを外した \(メインリーダーの片付け\)\)\. What is closed is read only: nothing changed \(its record: 'devhub --tell task show 1'; its log: 'devhub --tell decisions search %1'\)\. Work that goes on is a new task: 'devhub --tell task new'\.$/u,
+		);
+		// One that never was is still none; the next number is new.
+		await expect(run(["task", "show", "9"])).rejects.toThrow(/there is no %9/u);
+		const next = await run(["task", "new", "--title", "次"]);
+		expect(next.message).toContain("%2");
+	});
+
 	it("plans tasks as a DAG: --after, gates with their satisfier, deadlines, and task plan as text", async () => {
 		const { service, ports } = orchestrated();
 		const run = (args: string[]) => viaSocket(service, args, coordinator);
@@ -6270,9 +6299,10 @@ describe("the Orchestrator row from the command line", () => {
 		expect(() =>
 			viaSocket(service, ["task", "list", "--all"], coordinator),
 		).toThrow(/task list --all is gone/u);
-		await expect(
-			viaSocket(service, ["task", "show", "1"], coordinator),
-		).rejects.toThrow(/%1 is finished/u);
+		// Closed is not gone (#207): shown as what it was, from the archive.
+		expect(
+			(await viaSocket(service, ["task", "show", "1"], coordinator)).message,
+		).toMatch(/^%1 「[^」]+」 closed: 完了 at \S+/u);
 		// No status is set by a command: it is the plan's.
 		expect(
 			parseTellArguments(["task", "status", "1", "waiting"]),
@@ -6459,7 +6489,9 @@ describe("the Orchestrator row from the command line", () => {
 				["escalation", "new", "--task", "1", "--title", "x", "--body", BRIEF],
 				undefined,
 			),
-		).rejects.toThrow(/is finished/u);
+		).rejects.toThrow(
+			/%1 「[^」]+」 closed: 完了 at \S+.* What is closed is read only: nothing changed/u,
+		);
 	});
 
 	it("attaches the pictures the command sent, and refuses what is not one", async () => {
@@ -6595,8 +6627,7 @@ describe("the Orchestrator row from the command line", () => {
 				"waitGate",
 				"withdraw",
 				"gateMetHow",
-				"escalationClosed",
-				"taskFinished",
+				"closed",
 			].sort(),
 		);
 		// Nothing a tell command can carry reaches an answer.
@@ -10988,6 +11019,29 @@ describe("the main leader's housekeeping: task drop, never a close without the w
 		expect(
 			(await viaSocket(service, ["task", "drop", "3"], coordinator)).message,
 		).toMatch(/^Dropped %3/u);
+	});
+
+	it("task cleanup — the one command that discards a held cleanup's leftovers — is the leader's or the person's (no agent), never a member's", async () => {
+		const { service, ports } = world();
+		const task = ports.service.newTask({ title: "移行" });
+		const member = callerFromOrigin("local\tscratch\tdddd4444-0000");
+		await expect(
+			viaSocket(
+				service,
+				["task", "cleanup", String(task.id), "--discard"],
+				member,
+			),
+		).rejects.toThrow(/task cleanup is the leader's or the person's/u);
+		// The person's own terminal and the leader reach the orchestrator,
+		// which refuses a task whose cleanup holds nothing.
+		for (const caller of [undefined, coordinator, fork])
+			await expect(
+				viaSocket(
+					service,
+					["task", "cleanup", String(task.id), "--discard"],
+					caller,
+				),
+			).rejects.toThrow(/後片付けは止まっていない/u);
 	});
 
 	it("the leader's task done on a task with stopped agents goes through as written, with or without --agent: the refusal never asks for what the parser refuses", async () => {

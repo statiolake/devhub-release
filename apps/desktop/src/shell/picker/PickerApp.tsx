@@ -26,7 +26,7 @@ import { WorktreeCloseSheet } from "./WorktreeCloseSheet";
 import { TabPickerSheet } from "./TabPickerSheet";
 import { AgentActionsSheet } from "./AgentActionsSheet";
 import { ChordHelpSheet } from "./ChordHelpSheet";
-import { CommandPaletteSheet } from "./CommandPaletteSheet";
+import { CommandLineSheet } from "./CommandLineSheet";
 import { QuickPickSheet } from "./QuickPickSheet";
 import { RecentlyClosedSheet } from "./RecentlyClosedSheet";
 import { NotificationHistorySheet } from "./NotificationHistorySheet";
@@ -127,12 +127,15 @@ function Modal({ modal }: { readonly modal: OpenModal }) {
           }}
         />
       );
-    case "command-palette":
+    case "command-line":
       return (
-        <CommandPaletteSheet
-          rows={request.rows}
-          onDismiss={(chosen) => {
-            close(id, chosen);
+        <CommandLineSheet
+          entries={request.entries}
+          history={request.history}
+          start={request.start}
+          note={request.note}
+          onDismiss={(line) => {
+            close(id, line);
           }}
         />
       );

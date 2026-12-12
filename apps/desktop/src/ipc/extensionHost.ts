@@ -673,6 +673,7 @@ export type LspFeature =
 	| "formatting"
 	| "documentSymbol"
 	| "completion"
+	| "completionResolve"
 	| "diagnostics"
 	| "inlineCompletion"
 	| "semanticTokens"
@@ -699,6 +700,7 @@ export const LSP_FEATURE_METHODS: Readonly<Record<LspRequestFeature, string>> =
 		formatting: "textDocument/formatting",
 		documentSymbol: "textDocument/documentSymbol",
 		completion: "textDocument/completion",
+		completionResolve: "completionItem/resolve",
 		inlineCompletion: "textDocument/inlineCompletion",
 		semanticTokens: "textDocument/semanticTokens/full",
 		semanticTokensRange: "textDocument/semanticTokens/range",
@@ -787,11 +789,27 @@ export const SEMANTIC_TOKEN_MODIFIERS: readonly string[] = [
 export interface DocOpen {
 	readonly doc: number;
 	readonly file: DocFile;
-	/** Monaco's language id (`'filetype'`). */
+	/** Monaco's language id (`editor.language`). */
 	readonly language: string;
 	readonly version: number;
 	readonly text: string;
 	readonly eol: "\n" | "\r\n";
+	/**
+	 * The servers (by name) whose `enabledBy` setting is `false` for this
+	 * document now: the host does not give it to them. Absent: none.
+	 */
+	readonly withheld?: readonly string[];
+}
+
+/**
+ * `doc/withheld`: which servers the document is withheld from now, the
+ * whole list. The host closes it on a server newly in the list
+ * (`didClose`, and asks it nothing more for it) and opens it on one no
+ * longer in it.
+ */
+export interface DocWithheld {
+	readonly doc: number;
+	readonly withheld: readonly string[];
 }
 
 /**
@@ -831,6 +849,12 @@ export interface LspServerInfo {
 	readonly message?: string;
 	/** What its part says of it (`languages.setStatus`), while it says it. */
 	readonly status?: LspServerStatus;
+	/**
+	 * The boolean setting that gates its serving per document, by its full
+	 * key (`<extension>.<setting>`, the manifest's `enabledBy`): a document
+	 * whose effective value is `false` is not given to it.
+	 */
+	readonly enabledBy?: string;
 }
 
 /**
@@ -880,6 +904,18 @@ export interface LspDiagnostic {
 	readonly code?: string;
 }
 
+/**
+ * `lsp/allDiagnostics`: each server's diagnostics of each file it has
+ * published them for, as the page names the file.
+ */
+export interface LspAllDiagnostics {
+	readonly files: readonly {
+		readonly file: DocFile;
+		readonly server: string;
+		readonly diagnostics: readonly LspDiagnostic[];
+	}[];
+}
+
 /** `lsp/diagnostics`: one server's diagnostics of one document, all of them. */
 export interface LspDiagnostics {
 	readonly doc: number;
@@ -922,6 +958,8 @@ export interface RpcNotifications {
 	/** Written (`didSave`). */
 	"doc/save": DocRef;
 	"doc/close": DocRef;
+	/** The servers withheld from the document changed (`enabledBy`). */
+	"doc/withheld": DocWithheld;
 	"lsp/cancel": LspCancel;
 	/** A host to the page: its servers changed (one started, failed, ...). */
 	"lsp/serversChanged": LspServers;
@@ -1003,6 +1041,15 @@ export interface LspServerConfigWire {
 	 * `resolveLaunch` put them.
 	 */
 	readonly extensionWords?: readonly string[];
+	/**
+	 * A part's server: the boolean setting that gates its serving, by its
+	 * full key (`<extension>.<setting>`, from the manifest's `enabledBy`).
+	 * The page resolves it for each document (global, the document's
+	 * language, the buffer) and withholds the documents where it is
+	 * `false` (`doc/open`'s `withheld`, `doc/withheld`); the host serves a
+	 * document only to the servers not withheld from it.
+	 */
+	readonly enabledBy?: string;
 	/**
 	 * The words of `command` that named `${root}` (a part's), by index:
 	 * each is judged as a program would be, at the start too.
@@ -1130,13 +1177,71 @@ export interface LspActed {
 	readonly servers: readonly string[];
 }
 
-/** `lsp/log`: one server's stderr and log messages, the last 2 MiB. */
-export interface LspLogRequest {
-	readonly server: string;
+/**
+ * One line of a server's LSP trace (`docs/editor-extensions.md`, "The LSP
+ * trace"): a JSON-RPC message as it crossed the server's pipes, or what
+ * happened around it (`system`). Recorded by the host
+ * (`extensionHost/lsp/trace.ts`), its secrets already replaced and its
+ * large values already cut, so nothing here needs hiding.
+ */
+export interface LspTraceEntry {
+	/** Its place in its server's record: one count per (name, root), from 1. */
+	readonly seq: number;
+	/** The host's clock, in milliseconds since the epoch. */
+	readonly at: number;
+	readonly kind:
+		| "request"
+		| "response"
+		| "error"
+		| "notification"
+		| "malformed"
+		| "system";
+	/** `out`: DevHub to the server; `in`: the server to DevHub. None for `system`. */
+	readonly dir?: "out" | "in";
+	/** A response's is its request's. */
+	readonly method?: string;
+	readonly id?: string | number | null;
+	/** One line of what it says: `42 items, incomplete`, `main.go:12:5`. */
+	readonly summary: string;
+	/** `params`, `result` or `error`, redacted and cut (`cut`). */
+	readonly payload?: JsonValue;
+	/** The payload's JSON length before it was cut, in characters. */
+	readonly size?: number;
+	/** Something of the payload was left out: said where, in the payload. */
+	readonly cut?: boolean;
+	/** The document it is about (`textDocument.uri`, or a response's request's). */
+	readonly doc?: string;
+	/** A response: its request's `seq`, and how long it took. */
+	readonly answers?: number;
+	readonly elapsedMs?: number;
+	/** `$/cancelRequest`: the `seq` of the request it cancels. */
+	readonly cancels?: number;
+	/** What is wrong with it: a response to no request in the record, a message that is not JSON-RPC. */
+	readonly anomaly?: string;
+	/** `system`: where the line came from, and the line. */
+	readonly source?: "stderr" | "devhub" | "anomaly";
+	readonly text?: string;
 }
 
-export interface LspLog {
-	readonly text: string;
+/** The most lines one server's trace keeps: the host's record, and the page's copy of it. */
+export const LSP_TRACE_ENTRIES = 20_000;
+
+/** One server's record (`lsp/trace/read`, `lsp/trace/entries`). */
+export interface LspTraceStream {
+	readonly server: string;
+	readonly root: string;
+	readonly entries: readonly LspTraceEntry[];
+}
+
+/**
+ * `lsp/trace/level`: whether this page wants the conversations recorded
+ * (the view is open, or `editor.lsp_trace`), and the methods it wants
+ * whole. A host records while any of its pages does.
+ */
+export interface LspTraceLevel {
+	readonly on: boolean;
+	/** Methods whose payloads are kept whole, never cut (still redacted). */
+	readonly full: readonly string[];
 }
 
 /** `window/showMessage`, to the page. */
@@ -1234,8 +1339,19 @@ export interface RpcMethods {
 	"lsp/restart": { readonly params: LspServerRef; readonly result: LspActed };
 	/** The page to a host: `:lsp stop [name]`. */
 	"lsp/stop": { readonly params: LspServerRef; readonly result: LspActed };
-	/** The page to a host: `:lsp log {name}`. */
-	"lsp/log": { readonly params: LspLogRequest; readonly result: LspLog };
+	/** The page to a host: every server's LSP trace as it is now. */
+	"lsp/trace/read": {
+		readonly params: null;
+		readonly result: { readonly streams: readonly LspTraceStream[] };
+	};
+	/**
+	 * The page to a host: every file's diagnostics its servers hold for the
+	 * page (`:diagnostics`), open in the Editor or not.
+	 */
+	"lsp/allDiagnostics": {
+		readonly params: null;
+		readonly result: LspAllDiagnostics;
+	};
 	/** A host to the page: `window/showMessageRequest`. */
 	"lsp/ask": { readonly params: LspAsk; readonly result: LspAskAnswer };
 	/** A host to the page: `window/showDocument`; the result is whether it was shown. */
@@ -1253,6 +1369,12 @@ export interface RpcMethods {
 export interface RpcNotifications {
 	/** The page to a host: an inline completion item was shown or partly accepted. */
 	"lsp/inline": LspInlineEvent;
+	/** The page to a host: whether it wants the LSP trace recorded (sent first on each end). */
+	"lsp/trace/level": LspTraceLevel;
+	/** The page to a host: forget every server's trace. */
+	"lsp/trace/clear": null;
+	/** A host to a page that wants the trace: what was recorded since the last, every 100 ms. */
+	"lsp/trace/entries": { readonly streams: readonly LspTraceStream[] };
 	/**
 	 * Main to the UI host: its servers, the `ui` parts', again,
 	 * after an install, a change of the extensions or an approval. The UI

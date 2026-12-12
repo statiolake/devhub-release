@@ -285,7 +285,7 @@ export class MonacoView implements WindowView {
    * more row below the position than it needs (room for a horizontal
    * scrollbar this window has not got), so `L`, `j` onto the last row or a
    * `CTRL-D` that ends there scrolled a row. Here the window scrolls only
-   * when the position's row is not on it with 'scrolloff' rows
+   * when the position's row is not on it with `editor.scroll_off` rows
    * (`cursorSurroundingLines`) on each side, by as little as that takes,
    * from where it is going (`visibleViewLines`); and sideways only when
    * lines do not wrap.

@@ -7,14 +7,52 @@
 
 import { describe, expect, it } from "vitest";
 import {
-	historyDirectionFor,
 	isAppHistorySurface,
 	isDestinationSurface,
 	swipeDirection,
 } from "./historyKeys.js";
 import { SHELL_ORIGIN } from "./shellPageProtocol.js";
 import type { KeyStroke } from "./chords.js";
-import type { DocumentRegion, KeySurface } from "./keySurface.js";
+import {
+	regionOf,
+	type DocumentRegion,
+	type KeySurface,
+} from "./keySurface.js";
+import { MainKeymap } from "../../model/keybindings.js";
+import { readKey } from "../../model/vimKeys.js";
+import type { NavigationDirection } from "../../model/navigationHistory.js";
+
+/**
+ * What a keystroke on `surface` does to the app's history in DevHub's
+ * default table, read as main's layer reads it (`keyboard.ts`).
+ */
+function historyDirectionFor(
+	surface: KeySurface,
+	stroke: KeyStroke,
+	platform: NodeJS.Platform = "darwin",
+): NavigationDirection | undefined {
+	const read = readKey(
+		{
+			key: stroke.key ?? "",
+			code: stroke.code,
+			ctrlKey: stroke.control,
+			altKey: stroke.option,
+			metaKey: stroke.command,
+			shiftKey: stroke.shift,
+		},
+		false,
+		{ base: () => undefined },
+	);
+	if (read.kind !== "key") return undefined;
+	const found = new MainKeymap(
+		[],
+		platform === "darwin" ? "mac" : "other",
+	).lookup([read.key], regionOf(surface));
+	if (found.kind !== "binding") return undefined;
+	if (found.binding.command === "navigate_back") return "back";
+	if (found.binding.command === "navigate_forward") return "forward";
+	return undefined;
+}
 
 /** A page of somebody else's: a browser tab's. */
 const PAGE: KeySurface = { url: "https://example.com/docs" };
@@ -61,11 +99,16 @@ describe("Back and Forward's keys", () => {
 
 	it("match the modifiers exactly", () => {
 		const url = region("agents");
+		// Shift with the bracket key is the brace, as Electron reports it.
 		expect(
-			historyDirectionFor(url, stroke("[", { shift: true })),
+			historyDirectionFor(url, stroke("{", { shift: true })),
 		).toBeUndefined();
+		// Option with it types its own character on a Mac (“), as Electron reports it.
 		expect(
-			historyDirectionFor(url, stroke("[", { option: true })),
+			historyDirectionFor(
+				url,
+				stroke("\u201c", { option: true, code: "BracketLeft" }),
+			),
 		).toBeUndefined();
 		expect(
 			historyDirectionFor(url, stroke("[", { command: false })),

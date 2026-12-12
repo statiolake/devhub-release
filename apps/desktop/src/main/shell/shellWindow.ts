@@ -91,10 +91,9 @@ export function shellWindowOptions(
 			contextIsolation: true,
 			nodeIntegration: false,
 			webviewTag: true,
-			// The document is never in the background as far as its own timers
-			// go: a terminal still drains, a conversation still streams, while
-			// another app is in front.
-			backgroundThrottling: false,
+			// Throttled in the background as the platform does it: a stream
+			// or a terminal's output that came while hidden is drawn when the
+			// window is seen (`test/app/background-drawing.mjs`).
 			spellcheck: false,
 		},
 	};
@@ -262,7 +261,16 @@ export class ShellWindow {
 		});
 
 		this.pageUrl = pageUrl;
-		this.window.once("ready-to-show", () => this.window.show());
+		// The window appears with its document's first paint, unless it has
+		// appeared already: a request (`devhub <folder>`) raises it sooner,
+		// and a person's close after that is not undone by the paint.
+		let appeared = false;
+		this.window.once("show", () => {
+			appeared = true;
+		});
+		this.window.once("ready-to-show", () => {
+			if (!appeared) this.window.show();
+		});
 		// Where the keyboard goes depends on the window's size (a right area
 		// too narrow to be drawn has no keys), so it is asked again as the
 		// window moves. Nothing is laid out here: the document lays itself out.
@@ -562,9 +570,10 @@ export class ShellWindow {
 	 *
 	 * Raising is a person's decision, never the app's, so this is called from
 	 * the paths that carry one and from nowhere else: a `devhub` command line
-	 * (`AppController.activateFromCli`, `openFromCli`, `addAgentFromCli`), and
-	 * the Dock or Cmd-Tab activating DevHub itself while its window is put
-	 * away (`raiseFromAppActivation`). Everything else places the keyboard
+	 * (`AppController.activateFromCli`, `openFromCli`, `addAgentFromCli`), the
+	 * command line opened by a key pressed in another of DevHub's windows
+	 * (`AppController.openCommandLine`), and the Dock or Cmd-Tab activating
+	 * DevHub itself while its window is put away (`raiseFromAppActivation`). Everything else places the keyboard
 	 * through `placeKeyboardIn` and leaves the front alone.
 	 *
 	 * The keyboard is not placed here. The window's own `focus` event does

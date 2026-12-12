@@ -48,6 +48,7 @@ import {
 	watchForDevhubUrls,
 } from "./shell/openFromUrl.js";
 import { bootstrapShell } from "./shell/bootstrapShell.js";
+import { keepAppAwakeWith } from "./browser/agentHold.js";
 import { appController } from "./shell/appController.js";
 import { shellWindowIfCreated } from "./shell/shellWindow.js";
 import { FRAME_SCHEME_PRIVILEGES } from "./shell/framesProtocol.js";
@@ -71,6 +72,15 @@ migrateUserDataDirectory(userDataPath);
 // Main's console goes to <userData>/logs/devhub-main.log as well, from here
 // on — a packaged app's stdout is nobody's (diagnostics/mainLog.ts).
 installMainLog(mainLogPath(userDataPath));
+// A page an Agent works on is a page in front (`browser/agentHold.ts`): on
+// macOS, App Nap would slow a hidden app's timers whatever Chromium does, so
+// the app is kept from being suspended while some page is held, and only
+// then. Everything else follows the platform's power saving.
+if (process.platform === "darwin")
+	keepAppAwakeWith({
+		start: () => electron.powerSaveBlocker.start("prevent-app-suspension"),
+		stop: (id) => electron.powerSaveBlocker.stop(id),
+	});
 // A line in that log whenever main's event loop was held up, and by what.
 startEventLoopLagMonitor();
 

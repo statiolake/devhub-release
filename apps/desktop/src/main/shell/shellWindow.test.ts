@@ -84,26 +84,42 @@ class FakeWindow {
 		loaded.push(url);
 		return Promise.resolve();
 	}
-	once(): void {}
 	/**
 	 * Recorded rather than dropped, so a test can fire what Electron fires.
 	 * The window's own `focus` and `blur` are how DevHub learns it has come
 	 * forward or gone away.
 	 */
-	readonly listeners = new Map<string, (() => void)[]>();
-	on(event: string, listener: () => void): void {
+	readonly listeners = new Map<string, Listener[]>();
+	readonly onceListeners = new Map<string, Listener[]>();
+	on(event: string, listener: Listener): void {
 		this.listeners.set(event, [...(this.listeners.get(event) ?? []), listener]);
 	}
-	emit(event: string): void {
-		for (const listener of this.listeners.get(event) ?? []) listener();
+	once(event: string, listener: Listener): void {
+		this.onceListeners.set(event, [
+			...(this.onceListeners.get(event) ?? []),
+			listener,
+		]);
+	}
+	emit(event: string, ...args: unknown[]): void {
+		const once = this.onceListeners.get(event) ?? [];
+		this.onceListeners.delete(event);
+		for (const listener of [...(this.listeners.get(event) ?? []), ...once])
+			listener(...args);
 	}
 	/**
 	 * Everything that brings this window to the front, in order. The question
 	 * every test below asks of a raise is whether it happened at all.
 	 */
 	show(): void {
+		const was = this.visible;
 		this.visible = true;
 		raised.push("show");
+		if (!was) this.emit("show");
+	}
+	hide(): void {
+		const was = this.visible;
+		this.visible = false;
+		if (was) this.emit("hide");
 	}
 	focus(): void {
 		raised.push("focus");
@@ -666,6 +682,44 @@ describe("when the shell window may come to the front", () => {
 		focused = undefined;
 		shell.modals.openModal({ kind: "workspace-picker" });
 		expect(focused).toBeUndefined();
+	});
+});
+
+describe("the window's first appearance", () => {
+	/** A person's close, as Electron gives it: an event the window may prevent. */
+	const close = (window: FakeWindow) => {
+		window.emit("close", { preventDefault: () => undefined });
+	};
+
+	it("appears with its document's first paint", () => {
+		raised.length = 0;
+		const window = fake(newShell());
+		window.visible = false;
+		window.emit("ready-to-show");
+		expect(window.visible).toBe(true);
+		expect(raised).toEqual(["show"]);
+	});
+
+	it("a close hides it", () => {
+		const window = fake(newShell());
+		window.visible = false;
+		window.emit("ready-to-show");
+		close(window);
+		expect(window.visible).toBe(false);
+	});
+
+	it("raised before its first paint and closed, the paint does not show it again", () => {
+		// `devhub <folder>` answered while the document is still loading, a
+		// person closing the window, then the first paint.
+		const shell = newShell();
+		const window = fake(shell);
+		window.visible = false;
+		shell.raise();
+		close(window);
+		raised.length = 0;
+		window.emit("ready-to-show");
+		expect(window.visible).toBe(false);
+		expect(raised).toEqual([]);
 	});
 });
 

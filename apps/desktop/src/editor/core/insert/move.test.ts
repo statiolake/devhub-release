@@ -13,14 +13,18 @@ describe("i_<Left> i_<Right>", () => {
     vim("ab|c").keys("i<Right>X<Esc>").is("abc|X");
   });
 
-  it("do not leave the line ('whichwrap' has no [ ])", () => {
+  it("do not leave the line (editor.which_wrap has no [ ])", () => {
     vim("ab\n|cd").keys("i<Left>X<Esc>").is("ab\n|Xcd");
     vim("a|b\ncd").keys("a<Right>X<Esc>").is("ab|X\ncd");
   });
 
-  it("leave it with 'whichwrap' [ and ]", () => {
-    vim("ab\n|cd").keys(":set ww=[,]<CR>i<Left>X<Esc>").is("ab|X\ncd");
-    vim("a|b\ncd").keys(":set ww=[,]<CR>a<Right>X<Esc>").is("ab\n|Xcd");
+  it("leave it with editor.which_wrap [ and ]", () => {
+    vim("ab\n|cd")
+      .keys(":set editor.which_wrap '[,]'<CR>i<Left>X<Esc>")
+      .is("ab|X\ncd");
+    vim("a|b\ncd")
+      .keys(":set editor.which_wrap '[,]'<CR>a<Right>X<Esc>")
+      .is("ab\n|Xcd");
   });
 
   it("N cursors: each moves", () => {

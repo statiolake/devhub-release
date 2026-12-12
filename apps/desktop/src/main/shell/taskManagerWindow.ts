@@ -192,7 +192,7 @@ function registerIpc(): void {
 	);
 	handle(TASK_MANAGER_CHANNELS.copy, async () => {
 		const snapshot = last ?? (await requireHost().snapshot());
-		electron.clipboard.writeText(taskSnapshotText(snapshot));
+		await electron.clipboard.writeText(taskSnapshotText(snapshot));
 	});
 	handle(TASK_MANAGER_CHANNELS.close, () => {
 		window?.close();

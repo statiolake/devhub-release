@@ -1,7 +1,12 @@
 /** The page's side of the LSP client: `:lsp info`'s rows, and a server's edit given to the applier. */
 
 import { describe, expect, it } from "vitest";
-import { pageServerPorts, serverRows } from "./languageServers";
+import type { Diagnostic } from "../core/languageFeatures";
+import {
+  joinFileDiagnostics,
+  pageServerPorts,
+  serverRows,
+} from "./languageServers";
 
 describe("the page's side of the LSP client", () => {
   it("lists one row per (name, root), and a server with none idle", () => {
@@ -57,6 +62,7 @@ describe("the page's side of the LSP client", () => {
         throw new Error("not read");
       },
       apply: () => undefined,
+      extensionDiagnostics: () => new Map(),
       say: (text) => said.push(text),
       report: (notice) => failed.push(notice.summary),
       ask: () => Promise.resolve(-1),
@@ -116,6 +122,7 @@ describe("the page's side of the LSP client", () => {
         throw new Error("not read");
       },
       apply: () => undefined,
+      extensionDiagnostics: () => new Map(),
       say: (text) => said.push(text),
       report: (notice) => failed.push(notice.summary),
       ask: () => Promise.resolve(-1),
@@ -128,5 +135,60 @@ describe("the page's side of the LSP client", () => {
     ports.message({ server: "ra", severity: "info", text: "indexing" });
     expect(failed).toEqual(["ra: crashed", "ra: no Cargo.toml"]);
     expect(said).toEqual(["ra: indexing"]);
+  });
+});
+
+describe("joinFileDiagnostics", () => {
+  const d = (
+    line: number,
+    severity: Diagnostic["severity"],
+    message: string,
+  ): Diagnostic => ({
+    range: {
+      startLineNumber: line,
+      startColumn: 1,
+      endLineNumber: line,
+      endColumn: 2,
+    },
+    severity,
+    message,
+  });
+
+  it("joins the servers' and the extensions' by file, each file's sorted, the files by place and path", () => {
+    expect(
+      joinFileDiagnostics(
+        [
+          {
+            file: { on: "toolchain", path: "/usr/lib/x.rs" },
+            diagnostics: [d(1, "error", "x")],
+          },
+          {
+            file: { on: "machine", path: "/w/b.rs" },
+            diagnostics: [d(3, "warning", "late"), d(1, "hint", "early")],
+          },
+        ],
+        new Map([
+          ["/w/b.rs", [d(2, "error", "from an extension")]],
+          ["/w/a.rs", [d(1, "info", "a")]],
+        ]),
+      ),
+    ).toEqual([
+      {
+        file: { on: "machine", path: "/w/a.rs" },
+        diagnostics: [d(1, "info", "a")],
+      },
+      {
+        file: { on: "machine", path: "/w/b.rs" },
+        diagnostics: [
+          d(1, "hint", "early"),
+          d(2, "error", "from an extension"),
+          d(3, "warning", "late"),
+        ],
+      },
+      {
+        file: { on: "toolchain", path: "/usr/lib/x.rs" },
+        diagnostics: [d(1, "error", "x")],
+      },
+    ]);
   });
 });

@@ -95,6 +95,8 @@ class FakeHost {
   readonly cancelled: number[] = [];
   /** The inline completion events it was told. */
   readonly inline: unknown[] = [];
+  /** What the page told it of the LSP trace (`lsp/trace/level`), in order. */
+  readonly traceLevels: unknown[] = [];
   answer: (request: LspRequest) => JsonValue | Promise<JsonValue> = () => null;
 
   constructor(
@@ -113,6 +115,7 @@ class FakeHost {
       return this.answer(request);
     });
     this.rpc.on("lsp/cancel", ({ token }) => this.cancelled.push(token));
+    this.rpc.on("lsp/trace/level", (level) => this.traceLevels.push(level));
     this.rpc.on("lsp/inline", (event) => this.inline.push(event));
     this.rpc.on("doc/open", (open) => {
       expect(this.docs.has(open.doc)).toBe(false);
@@ -129,6 +132,9 @@ class FakeHost {
       doc.version = change.version;
     });
     this.rpc.on("doc/save", ({ doc }) => this.log.push(`save ${String(doc)}`));
+    this.rpc.on("doc/withheld", ({ doc, withheld }) =>
+      this.log.push(`withheld ${String(doc)} [${withheld.join(",")}]`),
+    );
     this.rpc.on("doc/close", ({ doc }) => {
       expect(this.docs.delete(doc)).toBe(true);
       this.log.push(`close ${String(doc)}`);
@@ -367,7 +373,7 @@ describe("documents", () => {
     edit(reread, [[1, 1, 1, 1, "x"]]);
     await settle();
     expect(host.text("/w/1.rs")).toBe("xb\nc\n");
-    // `:set ft=python`, then `:file` elsewhere.
+    // `:setbuffer editor.language python`, then `:file` elsewhere.
     monaco.editor.setModelLanguage(reread, "python");
     hosts.documents([doc(1, reread)]);
     hosts.documents([doc(1, reread, "/w/other.py")]);
@@ -573,6 +579,44 @@ describe("features", () => {
     ).toThrow("gone does not serve");
   });
 
+  it("marks the items of a server that resolves them, and resolves an item with that server only", async () => {
+    const { hosts, toolchain, ui } = await two();
+    toolchain.provide("/w/1.rs", "rust-analyzer", [
+      "completion",
+      "completionResolve",
+    ]);
+    ui.provide("/w/1.rs", "copilot", ["completion"]);
+    await settle();
+    toolchain.answer = () => ({
+      incomplete: false,
+      items: [{ label: "foo", insertText: "foo", source: { label: "foo" } }],
+    });
+    ui.answer = () => ({
+      incomplete: false,
+      items: [{ label: "bar", insertText: "bar", source: { label: "bar" } }],
+    });
+    const list = await hosts.request(1, "completion", {
+      pos: { lineNumber: 1, column: 2 },
+    }).settled;
+    expect(list.items.map((one) => [one.label, one.resolveBy])).toEqual([
+      ["foo", "rust-analyzer"],
+      ["bar", undefined],
+    ]);
+    toolchain.answer = () => ({
+      label: "foo",
+      insertText: "foo",
+      documentation: "The foo.",
+      source: { label: "foo" },
+    });
+    const resolved = hosts.request(1, "completionResolve", {
+      server: "rust-analyzer",
+      item: { label: "foo" },
+    });
+    expect(resolved.server).toBe("rust-analyzer");
+    expect((await resolved.settled).documentation).toBe("The foo.");
+    expect(ui.requests.map((one) => one.feature)).toEqual(["completion"]);
+  });
+
   it("joins every server's ghost text, each item naming its server, and tells an item's events to its host (CP1)", async () => {
     const { hosts, toolchain, ui } = await two();
     toolchain.provide("/w/1.rs", "rust-analyzer", ["inlineCompletion"]);
@@ -716,6 +760,66 @@ describe("features", () => {
   });
 });
 
+describe("a server's gate (enabledBy)", () => {
+  it("withholds a document from a server whose gate is off for it, at the open and whenever the gate turns, and says so in the status", async () => {
+    const { hosts, attach } = setup();
+    const copilot: LspServerInfo = {
+      name: "copilot",
+      languages: ["*"],
+      enabledBy: "copilot.enabled",
+      state: "running",
+    };
+    const ui = attach("ui", [copilot]);
+    const machine = attach(["machine", "toolchain"], [rust()]);
+    await settle();
+    const model = createModel("fn x() {}\n", { language: "rust" } as never);
+    monaco.editor.setModelLanguage(model, "rust");
+    // Where the gate is off for the buffer, as the page's resolver says it.
+    let off: string | undefined = "rust, editor-settings.toml";
+    const asked: string[] = [];
+    const gated = (): HostDocument => ({
+      ...doc(1, model),
+      offBy: (key) => {
+        asked.push(key);
+        return off;
+      },
+    });
+    hosts.documents([gated()]);
+    await settle();
+    expect(ui.docs.get(ui.id("/w/1.rs"))?.open.withheld).toEqual(["copilot"]);
+    // A server with no gate is never withheld, nor is its gate asked.
+    expect(machine.docs.get(machine.id("/w/1.rs"))?.open.withheld).toBe(
+      undefined,
+    );
+    expect(new Set(asked)).toEqual(new Set(["copilot.enabled"]));
+    const status = hosts.status("rust", 1);
+    expect(status.servers?.label).toBe("rust-analyzer, copilot: オフ");
+    expect(status.servers?.detail).toContain(
+      "copilot（オフ: rust, editor-settings.toml、UI ホスト）",
+    );
+    // Unchanged: nothing sent again.
+    hosts.documents([gated()]);
+    await settle();
+    expect(ui.log).toEqual(["open 1 rust v1"]);
+    // On (`:setbuffer copilot.enabled true`): freed; off again: withheld.
+    off = undefined;
+    hosts.documents([gated()]);
+    await settle();
+    expect(hosts.status("rust", 1).servers?.label).toBe(
+      "rust-analyzer, copilot",
+    );
+    off = "this buffer";
+    hosts.documents([gated()]);
+    await settle();
+    expect(ui.log).toEqual([
+      "open 1 rust v1",
+      "withheld 1 []",
+      "withheld 1 [copilot]",
+    ]);
+    expect(machine.log).toEqual(["open 1 rust v1"]);
+  });
+});
+
 describe("messages that cross a close", () => {
   it("drops a server's last diagnostics after the close, and a late provides of an earlier open", async () => {
     const { hosts, attach, said } = setup();
@@ -729,7 +833,7 @@ describe("messages that cross a close", () => {
     hosts.documents([doc(1, model)]);
     await settle();
     const first = host.id("/w/1.rs");
-    // `:set ft=python`: closed and opened again, in one tick.
+    // `:setbuffer editor.language python`: closed and opened again, in one tick.
     monaco.editor.setModelLanguage(model, "python");
     hosts.documents([doc(1, model)]);
     // The old open's answers, sent before the host saw the close.
@@ -790,7 +894,6 @@ describe("a server's messages and :lsp (LS1)", () => {
     host.rpc.handle("lsp/stop", ({ server }) => ({
       servers: server === null ? ["rust-analyzer"] : [server],
     }));
-    host.rpc.handle("lsp/log", ({ server }) => ({ text: `log of ${server}` }));
     await settle();
     host.rpc.notify("lsp/message", {
       server: "rust-analyzer",
@@ -832,9 +935,27 @@ describe("a server's messages and :lsp (LS1)", () => {
       },
     ]);
     expect(await hosts.act("lsp/stop", null)).toEqual(["rust-analyzer"]);
-    expect(await hosts.log("rust-analyzer")).toBe("log of rust-analyzer");
+    hosts.knowsServer("rust-analyzer");
+    expect(hosts.serverNames()).toEqual(["rust-analyzer"]);
+    expect(() => {
+      hosts.knowsServer("nope");
+    }).toThrow("no language server is named nope here");
     await expect(hosts.act("lsp/stop", "nope")).rejects.toThrow(
       "no language server is named nope here",
     );
+  });
+
+  it("reads each host's trace; one that cannot answer is said, the others' shown", async () => {
+    const { hosts, attach } = setup();
+    const machine = attach(["machine", "toolchain"], [rust()]);
+    attach(["ui"], []);
+    const stream = { server: "rust-analyzer", root: "/w", entries: [] };
+    machine.rpc.handle("lsp/trace/read", () => ({ streams: [stream] }));
+    await settle();
+    const failed: unknown[] = [];
+    expect(
+      await hosts.traceRead(undefined, (failure) => failed.push(failure)),
+    ).toEqual([{ host: "machine+toolchain", streams: [stream] }]);
+    expect(failed).toHaveLength(1);
   });
 });

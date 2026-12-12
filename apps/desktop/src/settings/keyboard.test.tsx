@@ -8,9 +8,10 @@
  * table, so a command added to DevHub appears here and one that is not in the
  * registry cannot be bound at all.
  *
- * And that a save writes overrides. A file that stated the whole table would
- * delete whatever DevHub adds next — the bug `agent_actions` had to be reshaped
- * to fix — so an unbind is written as an empty string rather than as an absence.
+ * And that a save writes the person's entries over the defaults. A file that
+ * stated the whole table would delete whatever DevHub adds next — the bug
+ * `agent_actions` had to be reshaped to fix — so an unbind is an entry with
+ * `command = ""` rather than an absence.
  */
 
 import { displayKeys } from "../model/keyNotation";
@@ -24,15 +25,19 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { COMMANDS } from "../model/commands";
+import type { KeybindingSpec } from "../model/keybindings";
 import { SettingsApp } from "./SettingsApp";
 import { testClient, testConfig, TEST_SAVE_DELAY_MS } from "./testHarness";
 
 afterEach(cleanup);
 
-async function open(chords: Record<string, string> = {}) {
-  const harness = testClient(
-    testConfig({ keybindings: { prefix: "Cmd+q", chords } }),
-  );
+/** One of the person's entries in `global`. */
+function bind(keys: string, command: string): KeybindingSpec {
+  return { keys, in: ["global"], command, args: [] };
+}
+
+async function open(keybindings: readonly KeybindingSpec[] = []) {
+  const harness = testClient(testConfig({ keybindings }));
   render(
     <SettingsApp client={harness.client} saveDelayMs={TEST_SAVE_DELAY_MS} />,
   );
@@ -79,7 +84,7 @@ describe("the keyboard screen", () => {
 
   it("shows the keys that are actually in effect, not the shipped ones", async () => {
     // `g` moved to `next_tab`, so the tab picker has nothing left and says so.
-    await open({ g: "next_tab" });
+    await open([bind("<D-q>g", "next_tab")]);
     await screen.findByText("サイドバーの次の行");
     expect(recorder("サイドバーの次の行")).toHaveTextContent(displayKeys("⌘N"));
     expect(recorder("サイドバーの次の行")).toHaveTextContent("g");
@@ -99,57 +104,97 @@ describe("the keyboard screen", () => {
     expect(recorder("キーボードショートカット")).toHaveTextContent("?");
   });
 
+  /** The entry the last save gave `command` in `global`, by its keys. */
+  function savedFor(
+    harness: Awaited<ReturnType<typeof open>>,
+    keys: string,
+  ): string | undefined {
+    return harness.saves
+      .at(-1)
+      ?.keybindings.find(
+        (one) => one.keys === keys && one.in.includes("global"),
+      )?.command;
+  }
+
+  /** Record `<D-q>` then `key` on a recorder, and confirm with Return. */
+  function recordAfterPrefix(
+    button: HTMLElement,
+    key: {
+      readonly key: string;
+      readonly code: string;
+      readonly shiftKey?: boolean;
+    },
+  ) {
+    fireEvent.click(button);
+    fireEvent.keyDown(button, { key: "q", code: "KeyQ", metaKey: true });
+    fireEvent.keyDown(button, key);
+    fireEvent.keyDown(button, { key: "Enter", code: "Enter" });
+  }
+
   // The same character from the two keys that make it: `}` is Shift and
   // `BracketRight` on a US keyboard and Shift and `Backslash` on a JIS one.
-  // Both record the same binding, which is the whole point. A case each: one
-  // case that rendered the screen twice took twice a case's time, and the
-  // `cleanup()` between its two renders, run late by a case that had timed
-  // out, emptied the next case's screen under it.
+  // Both record the same binding, which is the whole point. A case each.
   it.each(["BracketRight", "Backslash"])(
     "records the character a keypress produced, not where the key sits (%s)",
     async (code) => {
       const harness = await open();
       await screen.findByText("サイドバーの次の行");
-      const button = recorder("サイドバーの次の行");
-      fireEvent.click(button);
-      fireEvent.keyDown(button, { key: "}", code, shiftKey: true });
-      await waitFor(() => {
-        expect(harness.saves.at(-1)?.keybindings.chords["}"], code).toBe(
-          "next_tab",
-        );
+      recordAfterPrefix(recorder("サイドバーの次の行"), {
+        key: "}",
+        code,
+        shiftKey: true,
       });
+      await waitFor(() => {
+        expect(savedFor(harness, "<D-q>}"), code).toBe("next_tab");
+      });
+      // Its shipped keys are taken away by entries, not by absence.
+      expect(savedFor(harness, "<D-q><D-n>")).toBe("");
     },
   );
 
   it("says which command a recorded key is being taken from", async () => {
     const harness = await open();
     await screen.findByText("サイドバーの次の行");
-    const button = recorder("サイドバーの次の行");
-    fireEvent.click(button);
     // `f` is the workspace picker's. Taking it is allowed; being told is the
     // point, and being told *before* the save is what makes it useful.
-    fireEvent.keyDown(button, { key: "f", code: "KeyF" });
+    recordAfterPrefix(recorder("サイドバーの次の行"), {
+      key: "f",
+      code: "KeyF",
+    });
     expect(
       await screen.findByText(/に割り当てられていました/u),
     ).toHaveTextContent("ワークスペースを追加…");
     await waitFor(() => {
-      expect(harness.saves.at(-1)?.keybindings.chords["f"]).toBe("next_tab");
+      expect(savedFor(harness, "<D-q>f")).toBe("next_tab");
     });
   });
 
   it("ignores a modifier pressed on its own while recording", async () => {
-    // The same rule the chord layer follows, and the reason a shifted chord
-    // used to fall through: `Shift` is not a stroke.
+    // The same rule main's layer follows: `Shift` is not a key.
     const harness = await open();
     await screen.findByText("サイドバーの次の行");
     const button = recorder("サイドバーの次の行");
     fireEvent.click(button);
-    fireEvent.keyDown(button, { code: "ShiftLeft", shiftKey: true });
+    fireEvent.keyDown(button, {
+      key: "Shift",
+      code: "ShiftLeft",
+      shiftKey: true,
+    });
     expect(harness.saves).toHaveLength(0);
-    expect(button).toHaveTextContent("キーを押してください…");
+    expect(button).toHaveTextContent("キーを押して Return…");
   });
 
-  it("unbinds a shipped key by writing it as empty, never as an absence", async () => {
+  it("abandons a recording on Escape, saving nothing", async () => {
+    const harness = await open();
+    await screen.findByText("サイドバーの次の行");
+    const button = recorder("サイドバーの次の行");
+    fireEvent.click(button);
+    fireEvent.keyDown(button, { key: "x", code: "KeyX" });
+    fireEvent.keyDown(button, { key: "Escape", code: "Escape" });
+    expect(harness.saves).toHaveLength(0);
+  });
+
+  it("unbinds a shipped key by an entry that removes it, never as an absence", async () => {
     const harness = await open();
     await screen.findByText("ワークスペースを追加…");
     fireEvent.click(
@@ -158,12 +203,15 @@ describe("the keyboard screen", () => {
       ],
     );
     await waitFor(() => {
-      expect(harness.saves.at(-1)?.keybindings.chords["f"]).toBe("");
+      expect(savedFor(harness, "<D-q>f")).toBe("");
     });
   });
 
   it("puts a row back by taking everything it said out of the table", async () => {
-    const harness = await open({ f: "", g: "add_workspace" });
+    const harness = await open([
+      bind("<D-q>f", ""),
+      bind("<D-q>g", "add_workspace"),
+    ]);
     await screen.findByText("ワークスペースを追加…");
     expect(recorder("ワークスペースを追加…")).toHaveTextContent("g");
     fireEvent.click(
@@ -174,16 +222,15 @@ describe("the keyboard screen", () => {
     await waitFor(() => {
       expect(harness.saves.length).toBeGreaterThan(0);
     });
-    const chords = harness.saves.at(-1)?.keybindings.chords ?? {};
-    expect(chords["f"]).toBeUndefined();
-    expect(chords["g"]).toBeUndefined();
+    expect(savedFor(harness, "<D-q>f")).toBeUndefined();
+    expect(savedFor(harness, "<D-q>g")).toBeUndefined();
   });
 
   it("shows a table's problems rather than leaving a key silently dead", async () => {
-    await open({ "Hyper+g": "next_tab", h: "teleport" });
+    await open([bind("<D-q><Ecs>", "next_tab"), bind("<D-q>h", "teleport")]);
     expect(
-      await screen.findByText(/keybindings.chords.Hyper\+g/u),
+      await screen.findByText(/keybindings\[0\]\.keys/u),
     ).toBeInTheDocument();
-    expect(screen.getByText(/keybindings.chords.h/u)).toBeInTheDocument();
+    expect(screen.getByText(/keybindings\[1\]\.command/u)).toBeInTheDocument();
   });
 });

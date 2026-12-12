@@ -1,7 +1,7 @@
 /**
  * The board header's +: a task from the person, in their words
  * (`docs/orchestrator.md`, "Requests: the board's +"). A click on +, or
- * `Cmd+Q +` ("Orchestrator: New Request…" in the palette), opens a small
+ * `Cmd+Q +` ("Orchestrator: New Request…" in the command line), opens a small
  * composer under the header — the conversation composer's box — that sends
  * with ⌘Return (or its button) and closes with Esc, giving the keyboard back
  * to the +. Sent, it is a 待機 task on the board at once (its title the

@@ -1720,7 +1720,7 @@ tooltips: a toggle between the picture and its source (_Show source_ /
 _Show diagram_), and a copy. On the picture the copy puts it on the
 clipboard as a PNG with a transparent ground — rasterised at twice its size
 (or the screen's pixel ratio, if higher) with a margin, and written by main
-(`writeClipboardImage`, `clipboard.writeImage`), since the page's own
+(`writeClipboardImage`, `clipboard.write` with an `image/png` item), since the page's own
 clipboard needs the focus; on the source it copies the code. A right-click
 on the picture opens a native menu (the Sidebar's mechanism,
 `main/shell/contextMenu.ts`): _Copy Image (Transparent)_, _Copy Image (White

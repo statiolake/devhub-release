@@ -528,6 +528,14 @@
   background: transparent;
 }
 
+/* The `:` line: one line of the Editor's own component (`lineEditor.ts`),
+   as high as one of its lines. */
+.devhub-editor-cmdline-line {
+  flex: 1;
+  min-width: 0;
+  margin: 3px 0;
+}
+
 /* `CTRL-R` waits for a register name. */
 .devhub-editor-cmdline-register {
   font-family: var(--devhub-editor-font);
@@ -557,6 +565,8 @@
   font-size: 12px;
   line-height: 17px;
   overflow-wrap: anywhere;
+  /* A command's help is lines (`helpText`). */
+  white-space: pre-wrap;
   color: var(--devhub-editor-foreground);
   background: var(--devhub-editor-widget);
   border: 1px solid var(--devhub-editor-error);
@@ -1499,6 +1509,284 @@
   margin-top: 0;
 }
 
+/* The LSP trace (`lspTrace/TraceView.tsx`): a chat, DevHub on the right, the
+   server on the left, what happened around it in the middle. */
+.lsp-trace-window,
+.lsp-trace {
+  position: absolute;
+  inset: 0;
+}
+
+.lsp-trace-window {
+  z-index: var(--z-raised);
+}
+
+.lsp-trace {
+  display: flex;
+  flex-direction: column;
+  background: var(--devhub-editor-background);
+  color: var(--devhub-editor-foreground);
+  font-family: var(--font-ui, system-ui, sans-serif);
+  font-size: 12px;
+}
+
+.lsp-trace-toolbar {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--devhub-editor-border);
+}
+
+.lsp-trace-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.lsp-trace-bar button {
+  font: inherit;
+  padding: 1px 8px;
+  border: 1px solid var(--devhub-editor-border);
+  border-radius: 4px;
+  background: var(--devhub-editor-widget);
+  color: inherit;
+}
+
+.lsp-trace-bar button:disabled {
+  opacity: 0.5;
+}
+
+.lsp-trace-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.lsp-trace-field,
+.lsp-trace-seconds {
+  font: inherit;
+  padding: 2px 6px;
+  border: 1px solid var(--devhub-editor-border);
+  border-radius: 4px;
+  background: var(--devhub-editor-background);
+  color: inherit;
+}
+
+.lsp-trace-field {
+  flex: 1 1 180px;
+  min-width: 120px;
+}
+
+.lsp-trace-seconds {
+  width: 3em;
+  margin: 0 4px;
+}
+
+.lsp-trace-dim {
+  color: var(--devhub-editor-dim);
+}
+
+.lsp-trace-recording {
+  color: var(--devhub-editor-dim);
+  white-space: nowrap;
+}
+
+.lsp-trace-recording.lsp-trace-on {
+  color: var(--devhub-editor-error);
+}
+
+.lsp-trace-scroller {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  position: relative;
+}
+
+.lsp-trace-space {
+  position: relative;
+}
+
+.lsp-trace-row {
+  display: flex;
+  padding: 3px 12px;
+}
+
+.lsp-trace-out {
+  justify-content: flex-end;
+}
+
+.lsp-trace-bubble {
+  max-width: min(78%, 900px);
+  min-width: 0;
+  padding: 4px 9px 5px;
+  border: 1px solid var(--devhub-editor-border);
+  border-radius: 10px;
+  background: var(--devhub-editor-widget);
+  user-select: text;
+}
+
+.lsp-trace-out .lsp-trace-bubble {
+  border-bottom-right-radius: 3px;
+  background: color-mix(
+    in srgb,
+    var(--devhub-editor-accent) 14%,
+    var(--devhub-editor-background)
+  );
+}
+
+.lsp-trace-in .lsp-trace-bubble {
+  border-bottom-left-radius: 3px;
+}
+
+.lsp-trace-response .lsp-trace-method,
+.lsp-trace-error .lsp-trace-method {
+  opacity: 0.8;
+}
+
+.lsp-trace-bubble.lsp-trace-bad {
+  border-color: var(--devhub-editor-error);
+}
+
+.lsp-trace-bubble.lsp-trace-lit {
+  outline: 2px solid var(--devhub-editor-accent);
+  outline-offset: -2px;
+}
+
+.lsp-trace-selected.lsp-trace-bubble,
+.lsp-trace-system.lsp-trace-selected {
+  box-shadow: inset 0 0 0 999px
+    color-mix(in srgb, var(--devhub-editor-accent) 18%, transparent);
+}
+
+.lsp-trace-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+
+.lsp-trace-who {
+  color: var(--devhub-editor-dim);
+  font-size: 11px;
+}
+
+.lsp-trace-method {
+  font-family: var(--devhub-editor-font);
+  font-weight: 600;
+}
+
+.lsp-trace-id,
+.lsp-trace-kind,
+.lsp-trace-time {
+  color: var(--devhub-editor-dim);
+  font-size: 11px;
+}
+
+.lsp-trace-elapsed {
+  font-variant-numeric: tabular-nums;
+}
+
+.lsp-trace-badge {
+  padding: 0 6px;
+  border-radius: 8px;
+  border: 1px solid var(--devhub-editor-border);
+  font-size: 11px;
+}
+
+.lsp-trace-badge-warn {
+  border-color: var(--devhub-editor-warn);
+  color: var(--devhub-editor-warn);
+}
+
+.lsp-trace-badge-error {
+  border-color: var(--devhub-editor-error);
+  color: var(--devhub-editor-error);
+}
+
+.lsp-trace-expand {
+  font: inherit;
+  font-family: var(--devhub-editor-font);
+  font-size: 11px;
+  padding: 0 4px;
+  border: 1px solid var(--devhub-editor-border);
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+}
+
+.lsp-trace-summary {
+  margin-top: 1px;
+  font-family: var(--devhub-editor-font);
+  overflow-wrap: anywhere;
+}
+
+.lsp-trace-note {
+  color: var(--devhub-editor-warn);
+}
+
+.lsp-trace-anomaly {
+  color: var(--devhub-editor-error);
+}
+
+.lsp-trace-payload {
+  margin: 4px 0 0;
+  padding: 6px;
+  max-height: 420px;
+  overflow: auto;
+  border-radius: 6px;
+  background: var(--devhub-editor-background);
+  font-family: var(--devhub-editor-font);
+  font-size: 11px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.lsp-trace-system {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  padding: 2px 40px;
+  color: var(--devhub-editor-dim);
+  font-size: 11px;
+  user-select: text;
+}
+
+.lsp-trace-system-text {
+  font-family: var(--devhub-editor-font);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.lsp-trace-system-stderr .lsp-trace-system-text {
+  color: var(--devhub-editor-foreground);
+}
+
+.lsp-trace-system-anomaly .lsp-trace-system-text,
+.lsp-trace-system-anomaly .lsp-trace-source {
+  color: var(--devhub-editor-error);
+}
+
+.lsp-trace-source {
+  font-weight: 600;
+}
+
+.lsp-trace-unseen {
+  position: absolute;
+  right: 18px;
+  bottom: 14px;
+  font: inherit;
+  padding: 3px 10px;
+  border: 1px solid var(--devhub-editor-accent);
+  border-radius: 12px;
+  background: var(--devhub-editor-widget);
+  color: inherit;
+}
+
 /* An extension's decorations (`editor.decorations`, XT15): the range's ink in
    its role, `after` text in the UI font after it. */
 .devhub-role-error {
@@ -1530,6 +1818,27 @@
   background: color-mix(in srgb, var(--devhub-role) 16%, transparent);
   text-decoration: underline var(--devhub-role);
   text-underline-offset: 3px;
+}
+
+/* A diagnostic's sign (`'diagnosticopt'` `signs`, `page/markers.ts`):
+   Neovim's default sign text, in its severity's role. */
+.devhub-sign {
+  color: var(--devhub-role);
+  font-family: var(--font-ui);
+  font-weight: 600;
+  text-align: center;
+}
+.devhub-sign-error::before {
+  content: "E";
+}
+.devhub-sign-warning::before {
+  content: "W";
+}
+.devhub-sign-info::before {
+  content: "I";
+}
+.devhub-sign-hint::before {
+  content: "H";
 }
 
 .devhub-role-after {

@@ -1,5 +1,5 @@
 /**
- * The search options (`:help 'ignorecase'`, `'smartcase'`, `'wrapscan'`),
+ * The search options (`:help 'ignorecase'`, `editor.smart_case`, `editor.wrap_scan`),
  * read by `core/search.ts`'s callers: `/ ? n N` (`motions/search.ts`) and
  * the searches built on them.
  */
@@ -7,25 +7,13 @@
 import { defineOption } from "../registry";
 
 export const ignorecase = defineOption<boolean>({
-  name: "ignorecase",
-  short: "ic",
-  type: "boolean",
-  default: false,
-  scope: "global",
+  setting: "editor.ignore_case",
 });
 
 export const smartcase = defineOption<boolean>({
-  name: "smartcase",
-  short: "scs",
-  type: "boolean",
-  default: false,
-  scope: "global",
+  setting: "editor.smart_case",
 });
 
 export const wrapscan = defineOption<boolean>({
-  name: "wrapscan",
-  short: "ws",
-  type: "boolean",
-  default: true,
-  scope: "global",
+  setting: "editor.wrap_scan",
 });

@@ -305,7 +305,7 @@ describe("session buffers: :bd :bw", () => {
     );
   });
 
-  it(":bd closes the other windows on the buffer, in every tab page; the current window shows its alternate", () => {
+  it(":bd closes every window on the buffer, the current one included, in every tab page", () => {
     let s = start();
     s = must(openPath(s, { path: "a" })); // 1
     s = must(openPath(s, { path: "b" })); // 2, alternate 1
@@ -322,12 +322,34 @@ describe("session buffers: :bd :bw", () => {
     const step = deleteBuffers(s, { buffers: [2] });
     s = must(step);
     expect(step.effects).toEqual([
+      { type: "closeWindow", window: 1 },
       { type: "closeWindow", window: 3 },
       { type: "unloadBuffer", buffer: 2, discard: false },
     ]);
     expect(s.tabPages).toHaveLength(2);
-    expect(currentWindow(s)).toMatchObject({ id: 1, buffer: 1, alternate: 2 });
-    expect([...s.windows.keys()].sort()).toEqual([1, 2, 4]);
+    expect(currentWindow(s)).toMatchObject({ id: 2, buffer: 1 });
+    expect([...s.windows.keys()].sort()).toEqual([2, 4]);
+  });
+
+  it(":bd in a split closes the split; in the last window it shows another buffer", () => {
+    let s = start();
+    s = must(openPath(s, { path: "a" })); // 1
+    s = must(splitWindow(s, { side: "above", buffer: 1 })); // window 2 on a
+    s = must(openPath(s, { path: "b" })); // window 2 on b (2)
+    let step = deleteBuffers(s, { buffers: [2] });
+    s = must(step);
+    expect(step.effects).toEqual([
+      { type: "closeWindow", window: 2 },
+      { type: "unloadBuffer", buffer: 2, discard: false },
+    ]);
+    expect([...s.windows.keys()]).toEqual([1]);
+    expect(currentWindow(s)).toMatchObject({ id: 1, buffer: 1 });
+    // The last window stays, on another buffer.
+    s = must(openPath(s, { path: "c" })); // 3, alternate 1
+    step = deleteBuffers(s, { buffers: [3] });
+    s = must(step);
+    expect([...s.windows.keys()]).toEqual([1]);
+    expect(currentWindow(s)).toMatchObject({ id: 1, buffer: 1 });
   });
 
   it(":bd of the last buffer leaves the last window on a new empty buffer; :bw forgets the number", () => {

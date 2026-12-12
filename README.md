@@ -163,12 +163,12 @@ immediately.
 
 Main's console — every `[devhub] …` line — is also appended to
 `<userData>/logs/devhub-main.log` (timestamped; past 5 MB it becomes
-`devhub-main.log.1`, one kept). `DevHub: Open Log` in the command palette
+`devhub-main.log.1`, one kept). `DevHub: Open Log` in the command line
 (`Cmd+Q :`) opens it in the app macOS uses for `.log` files (Console).
 
 ## The `devhub` command
 
-**DevHub: Install 'devhub' command in PATH**, in DevHub's command palette
+**DevHub: Install 'devhub' command in PATH**, in DevHub's command line
 (`Cmd+Q :`, `install_cli`) whichever editor the Workspace has, writes a
 launcher that talks to the
 running app over a unix socket in its user-data directory: `/usr/local/bin/devhub`,
@@ -249,7 +249,7 @@ devhub --tell agent stop A | agent restart A          # Stop Agent, Restart Sess
 devhub --tell sessions [--workspace W | --folder PATH | --all] [--profile P] [--limit N] [--meta K=V]...   # earlier sessions, as the agent picker lists them, with their meta, folder and whether it is open (--all: every folder's, newest first)
 devhub --tell session meta SESSION [set KEY VALUE | unset KEY]   # a stopped session's own key/value pairs
 devhub --tell agent resume SESSION [--workspace W | --folder PATH] [--profile P] [--name N]   # one of them, in a new GUI agent (its meta and name given back), in its own folder: opened unfocused if closed, a gone worktree checked out again
-devhub --tell commands | run <command-id>             # the command palette
+devhub --tell commands | run <command-id>             # the command line
 devhub --tell focus A|W | notify TEXT
 devhub --tell usage [--json]                          # each CLI's plan limits as the Sidebar shows them: per window % and reset, or no plan limits; last read and why not since (never reads itself)
 devhub --tell usage --by agent|task|workspace|role|model [--since window|today|week|7d|12h|DATE] [--until DATE] [--cache raw|weighted] [--json]   # who used how many tokens, from the transcripts: raw, or weighted by list price with the hit rate and an estimated cost
@@ -326,12 +326,12 @@ what is shown, where the keyboard is, or brings DevHub to the front: what
 `workspace open`, `agent new`, `issue assign` or `agent resume` make appears in
 the Sidebar unselected
 (`open_folder` / `create_agent` with `focus: "none"`). `run` runs
-only the palette commands that move nothing (`refresh_repositories`,
+only the commands of the command line that move nothing (`refresh_repositories`,
 `mark_agent_unread`). A person is doing something else.
 
 **No `--tell` command puts a picker or a sheet up in the window.** Where the
-window would ask, the command takes the answer as an argument; a palette
-command that would open a picker or ask (`run add_agent`,
+window would ask, the command takes the answer as an argument; a command of the command
+line that would open a picker or ask (`run add_agent`,
 `run close_workspace`) is refused naming the `--tell` command to use. In the
 window GUI or TUI has one default: the profile's `presentation`, else
 `[agents] default_presentation` — what the agent picker's row shows for New
@@ -359,7 +359,7 @@ and Workspaces alike. A Workspace is managed when the orchestrator (or an
 agent it manages) opens it with `workspace open` or `issue assign`, when an
 agent in it is put under management (`--managed`, `agent manage`), or by
 `workspace manage` / the row's **Manage with Orchestrator** (`Cmd+Q
-Shift+M`, also in the palette); only DevHub takes one out, when its work
+Shift+M`, also in the command line); only DevHub takes one out, when its work
 is done and only your agents are left in it. A managed Workspace is drawn under the
 Orchestrator row with its helpers, grouped by the status of their tasks —
 回答待ち, 処理中, 待機, 完了, with △ on what needs action — rather than among

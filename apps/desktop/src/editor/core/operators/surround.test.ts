@@ -12,7 +12,7 @@ import { vim as harness } from "../testing/vim";
 /** The notation of a text whose `[ ] \\` are characters, `|` its cursors. */
 const n = (text: string) => text.replace(/[[\]\\]/gu, (c) => `\\${c}`);
 const vim = (text: string) =>
-  harness(n(text), { options: { expandtab: false } });
+  harness(n(text), { options: { "editor.insert_spaces": false } });
 const check = (text: string, keys: string, expected: string) =>
   vim(text).keys(keys).is(n(expected));
 
@@ -208,7 +208,11 @@ describe("ys yS yss ySS", () => {
     check("  foo |bar", "ySiwtp>", "  foo |<p>\n\t  bar\n  </p>");
     // the indent is the buffer's: a 'shiftwidth' of spaces with 'expandtab'
     harness("  foo |bar", {
-      options: { tabstop: 4, shiftwidth: 2, expandtab: true },
+      options: {
+        "editor.tab_width": 4,
+        "editor.indent_width": 2,
+        "editor.insert_spaces": true,
+      },
     })
       .keys("ySS{")
       .is("|  {\n    foo bar\n  }");

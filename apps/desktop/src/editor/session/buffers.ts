@@ -491,10 +491,11 @@ export function edgeBuffer(session: Session, last: boolean): Found {
 /**
  * `:bd[!] N…` (`wipe`: `:bw[!]`), one buffer after another, stopping at the
  * first that fails (the ones before it stay deleted). A modified buffer
- * needs `force`, which drops its changes (E89). The windows that show it
- * close (the current window and the session's last window stay, and show
- * another buffer: their alternate when it is listed, else the next listed
- * buffer, else the one before, else a new empty one). `:bd` unloads and
+ * needs `force`, which drops its changes (E89). Every window that shows it
+ * closes, the current one included (`:help :bdelete`: "Any windows for
+ * this buffer are closed"); the session's last window stays and shows
+ * another buffer: its alternate when it is listed, else the next listed
+ * buffer, else the one before, else a new empty one. `:bd` unloads and
  * unlists the buffer and keeps its number and last cursor; `:bw` forgets it.
  * E516 when the buffer is already deleted (`:bd` of an unlisted, unloaded
  * buffer).
@@ -535,11 +536,15 @@ function deleteOne(
       `E89: バッファ ${String(buffer)} に保存していない変更があります (! を付けると変更を破棄します)`,
     );
   }
+  // Every window that shows it closes, the current one first, as Neovim's
+  // `do_buffer()` closes them; the session's last window stays.
   const current = currentWindowId(session);
+  const showing = windowsShowing(session, buffer);
   let step = ok(session);
-  // close the windows that show it, but the current one and the last one
-  for (const window of windowsShowing(session, buffer)) {
-    if (window === current) continue;
+  for (const window of [
+    ...showing.filter((w) => w === current),
+    ...showing.filter((w) => w !== current),
+  ]) {
     step = andThen(step, (s) =>
       s.windows.size > 1 ? closeWindow(s, { window }) : ok(s),
     );

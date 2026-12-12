@@ -29,6 +29,8 @@ import {
 	type EditorShowExtensionWire,
 	type EditorShowPageWire,
 	type EditorStartWire,
+	type EditorKeybindingsWire,
+	type EditorSettingsWire,
 	type EditorThemeWire,
 	type GroupAction,
 	type GroupWire,
@@ -49,6 +51,7 @@ import {
 	type SideWire,
 	type ToastWire,
 	type WindowArrangementWire,
+	type ClosedLinkWire,
 } from "../ipc/contract.js";
 import type { AppOutcome } from "../ipc/appShell.js";
 import type { EmbedFileWire } from "../ipc/conversation.js";
@@ -165,6 +168,25 @@ function editorBridge(instance: number): EditorBridge {
 		frames,
 		getEditorStart: () =>
 			invokeFor<EditorStartWire>(instance, CHANNELS.getEditorStart),
+		runBoundCommand: (command, args) =>
+			invokeFor<void>(instance, CHANNELS.runBoundCommand, command, args),
+		onEditorSettings: (listener) =>
+			onCurrent<EditorSettingsWire>(
+				CHANNELS.getEditorSettings,
+				CHANNELS.editorSettingsChanged,
+				listener,
+			),
+		setEditorSetting: (key, value, language) => {
+			sendFor(instance, CHANNELS.setEditorSetting, key, value, language);
+		},
+		persistEditorSetting: (key, value, language) =>
+			invokeFor<void>(
+				instance,
+				CHANNELS.persistEditorSetting,
+				key,
+				value,
+				language,
+			),
 		saveEditorSession: (session) => {
 			sendFor(instance, CHANNELS.saveEditorSession, session);
 		},
@@ -291,8 +313,8 @@ function editorBridge(instance: number): EditorBridge {
 			invokeFor<EmbedFileWire | null>(instance, CHANNELS.readEditorEmbed, path),
 		editorEmbedSignature: (path) =>
 			invokeFor<string | null>(instance, CHANNELS.editorEmbedSignature, path),
-		editorFlushed: (views) => {
-			sendFor(instance, CHANNELS.editorFlushed, views);
+		editorFlushed: (views, settings) => {
+			sendFor(instance, CHANNELS.editorFlushed, views, settings);
 		},
 		listEditorDirectory: (path) =>
 			invokeFor<EditorListingWire>(
@@ -494,6 +516,12 @@ const api: ShellBridge = {
 		ipcRenderer.invoke(CHANNELS.devhubSessionAgent, session) as Promise<
 			string | null
 		>,
+	devhubClosed: (kind, id) =>
+		ipcRenderer.invoke(
+			CHANNELS.devhubClosed,
+			kind,
+			id,
+		) as Promise<ClosedLinkWire | null>,
 	openFileInBrowser: (path, where, target) =>
 		ipcRenderer.invoke(
 			CHANNELS.openFileInBrowser,
@@ -624,6 +652,18 @@ const api: ShellBridge = {
 	// The regions main keeps state for, by instance.
 	side: sideBridge,
 	editor: editorBridge,
+	runBoundCommand: (command, args) =>
+		ipcRenderer.invoke(
+			CHANNELS.runDocumentBoundCommand,
+			command,
+			args,
+		) as Promise<void>,
+	onEditorKeybindings: (listener) =>
+		onCurrent<EditorKeybindingsWire>(
+			CHANNELS.getEditorKeybindings,
+			CHANNELS.editorKeybindingsChanged,
+			listener,
+		),
 };
 
 // A port cannot cross the context bridge: an instance's end of the

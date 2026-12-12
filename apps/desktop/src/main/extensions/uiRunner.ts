@@ -233,7 +233,10 @@ export function electronRunnerPage(directory: string): RunnerPage {
 			webSecurity: true,
 			session: sessionFor(directory),
 			preload: join(directory, "preload.js"),
-			// Its timers find a hung Worker: never throttled for being unseen.
+			// Its timers find a hung Worker, and it is never shown: throttled
+			// as a hidden page is, its 1 s watch read a Worker that answers
+			// at once as hung and killed it (the pty stage's XT4, measured
+			// 2026-12). So never throttled for being unseen.
 			backgroundThrottling: false,
 		},
 	});

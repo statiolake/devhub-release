@@ -20,7 +20,7 @@ import type { NotificationHistoryRowWire } from "../ipc/contract.js";
 import { closedAgo } from "./recentlyClosed.js";
 
 /**
- * What the history is called, everywhere it is named: the palette's command
+ * What the history is called, everywhere it is named: the command line's command
  * (with its ellipsis), the title bar bell's tooltip, the popover's title.
  */
 export const NOTIFICATION_HISTORY = "通知履歴";

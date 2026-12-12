@@ -28,7 +28,8 @@ function sample(): Session {
   s = noteCursors(s, 2, { cursors: [{ head: at, anchor: at }], primary: 0 });
   s = must(openPath(s, { path: "c", tab: true }));
   s = must(openPath(s, { path: "d" }));
-  s = must(deleteBuffers(s, { buffers: [4] })); // unlisted, kept; window 3 back on c
+  s = must(openPath(s, { path: "c" })); // window 3 back on c
+  s = must(deleteBuffers(s, { buffers: [4] })); // unlisted, kept
   s = setModified(s, 3, true);
   return s;
 }

@@ -52,7 +52,7 @@ export type InlineEvent =
 export interface InlineOptions {
   /** The language servers of the buffer `model` is (none: it offers nothing). */
   features(model: monaco.editor.ITextModel): LanguageFeatures | undefined;
-  /** The buffer's 'shiftwidth' and 'expandtab', for the server's formatting options. */
+  /** The buffer's `editor.indent_width` and `editor.insert_spaces`, for the server's formatting options. */
   indent(model: monaco.editor.ITextModel): {
     readonly tabSize: number;
     readonly insertSpaces: boolean;

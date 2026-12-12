@@ -437,9 +437,12 @@ prepare_binaries() {
 # (out/tmux).
 # fonts-noto-cjk: the UI is in Japanese (docs/ui-glossary.md), and without a
 # CJK font Chromium draws its text as boxes.
+# xterm: the person's other window, focused over DevHub's
+# (test/app/background-drawing.mjs, which minimizes DevHub's through libX11:
+# test/app/x-minimize.py).
 # Debian/Ubuntu package names; only installed when missing.
 LINUX_PACKAGES=(
-	xvfb xauth xdotool fonts-dejavu-core fonts-noto-cjk openssh-client openssh-server lsof git curl ca-certificates build-essential python3
+	xvfb xauth xdotool xterm fonts-dejavu-core fonts-noto-cjk openssh-client openssh-server lsof git curl ca-certificates build-essential python3
 	libgtk-3-0t64 libnss3 libasound2t64 libgbm1 libxss1 libxtst6 libxkbfile1 libsecret-1-0
 	libdrm2 libxdamage1 libxrandr2 libxcomposite1 libatk-bridge2.0-0t64 libcups2t64 libkrb5-3 libgssapi-krb5-2
 )
@@ -856,9 +859,11 @@ stage_app() {
 		# the keys go after `devhub FILE` (real X input), then the window's
 		# document crashed and what it held drawn again, its right areas
 		# answering while its pages and frames load, a press at the window
-		# reaching the browser's page, and the smoke test
+		# reaching the browser's page, what it draws and keeps doing while
+		# minimized, a launch that restores an Agent with a notice to say
+		# before its runtimes are up, and the smoke test
 		# of the packaged app's own tree, run by npm's Electron.
-		local scroll="$LOG_DIR/app-scroll.log" focus="$LOG_DIR/app-open-focus.log" crash="$LOG_DIR/app-shell-crash.log" secured="$LOG_DIR/app-shell-security.log" sides="$LOG_DIR/app-side-regions.log" clicks="$LOG_DIR/app-browser-clicks.log" started=$SECONDS
+		local scroll="$LOG_DIR/app-scroll.log" focus="$LOG_DIR/app-open-focus.log" crash="$LOG_DIR/app-shell-crash.log" secured="$LOG_DIR/app-shell-security.log" sides="$LOG_DIR/app-side-regions.log" clicks="$LOG_DIR/app-browser-clicks.log" behind="$LOG_DIR/app-background-drawing.log" restored="$LOG_DIR/app-restored-agents.log" line="$LOG_DIR/app-command-line.log" started=$SECONDS
 		(
 			cd apps/desktop || exit 1
 			../../scripts/with-xvfb.sh node test/app/terminal-scroll.mjs >"$scroll" 2>&1
@@ -873,7 +878,13 @@ stage_app() {
 			sided=$?
 			../../scripts/with-xvfb.sh node test/app/browser-clicks.mjs >"$clicks" 2>&1
 			clicked=$?
-			[ "$scrolled" = 0 ] && [ "$focused" = 0 ] && [ "$crashed" = 0 ] && [ "$secured_" = 0 ] && [ "$sided" = 0 ] && [ "$clicked" = 0 ]
+			../../scripts/with-xvfb.sh node test/app/background-drawing.mjs >"$behind" 2>&1
+			drawn=$?
+			../../scripts/with-xvfb.sh node test/app/restored-agents-start.mjs >"$restored" 2>&1
+			restarted=$?
+			../../scripts/with-xvfb.sh node test/app/command-line.mjs >"$line" 2>&1
+			lined=$?
+			[ "$scrolled" = 0 ] && [ "$focused" = 0 ] && [ "$crashed" = 0 ] && [ "$secured_" = 0 ] && [ "$sided" = 0 ] && [ "$clicked" = 0 ] && [ "$drawn" = 0 ] && [ "$restarted" = 0 ] && [ "$lined" = 0 ]
 		) &
 		local scrolling=$! smoked=0 scrolled=0
 		if scripts/package-nightly.py --layout-only "$layout" >>"$build" 2>&1; then
@@ -887,8 +898,8 @@ stage_app() {
 			smoked=1
 		fi
 		wait "$scrolling" || scrolled=1
-		cat "$scroll" "$focus" "$crash" "$secured" "$sides" "$clicks"
-		echo "(terminal scroll, the open's keys, the document's crash, what it may frame and be granted, its right areas while pages load, and a press reaching a page: exit $scrolled)"
+		cat "$scroll" "$focus" "$crash" "$secured" "$sides" "$clicks" "$behind" "$restored" "$line"
+		echo "(terminal scroll, the open's keys, the document's crash, what it may frame and be granted, its right areas while pages load, a press reaching a page, what it does while minimized, a launch restoring an Agent, and the command line: exit $scrolled)"
 		[ "$smoked" = 0 ] && [ "$scrolled" = 0 ]
 	else
 		scripts/smoke_packaged_app.py --source || return 1

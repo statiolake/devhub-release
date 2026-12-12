@@ -189,7 +189,7 @@ describe("the editor's core and session are pure", () => {
     expect(badImport(file, "../../shell/neovim/keys")).toBeDefined();
     expect(badImport(file, "./types")).toBeUndefined();
     expect(badImport(file, "../session/layout")).toBeUndefined();
-    expect(badImport(file, "../../model/chordKeys")).toBeUndefined();
+    expect(badImport(file, "../../model/vimKeys")).toBeUndefined();
     expect(badImport(join(PURE[0], "x.test.ts"), "vitest")).toBeUndefined();
     expect(
       unknownGlobals(

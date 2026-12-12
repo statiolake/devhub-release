@@ -1,7 +1,7 @@
 /**
  * Motions to a line (`:help G`, `gg`, `+`, `-`, `_`, `<CR>`). All are
  * linewise. `G` and `gg` are positions in the file: they run at the primary
- * cursor and the cursors collapse to it. With 'startofline' off they keep
+ * cursor and the cursors collapse to it. With `editor.start_of_line` off they keep
  * the column (curswant), as `j` does; `+ - _ <CR>` always go to the first
  * non-blank. `+` on the last line (`-` on the first) fails the command; a
  * count past the last line is `G`'s last line, and `+ - _ <CR>`'s goes as

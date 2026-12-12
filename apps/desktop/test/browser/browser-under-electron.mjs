@@ -77,6 +77,9 @@ const { BrowserComments } = await import(
 );
 const { guardIpc } = await import(new URL("../pageIpc.js", OUT).href);
 const { guardWebviews } = await import(new URL("webviews.js", OUT).href);
+const { heldTabs, heldPageCount } = await import(
+  new URL("agentHold.js", OUT).href
+);
 const { CHANNELS } = await import(new URL("../../ipc/contract.js", OUT).href);
 const DOCUMENT = pathToFileURL(
   fileURLToPath(new URL("../../../test-browser/page/page.html", OUT)),
@@ -134,6 +137,12 @@ process.on("uncaughtException", abort);
 app.commandLine.appendSwitch("use-fake-device-for-media-stream");
 
 let failed = 0;
+/**
+ * The tests to run, when not all (`DEVHUB_BROWSER_TESTS`): parts of their
+ * names, separated by `|`. For running one test, or one after another,
+ * many times; the run's order is kept.
+ */
+const ONLY = process.env.DEVHUB_BROWSER_TESTS?.split("|").filter(Boolean);
 /** What the test in progress last waited for: said when it times out. */
 let waitedFor = "nothing yet";
 /**
@@ -161,6 +170,7 @@ async function stuck() {
   return `the document ${answered} (renderer ${String(pid)} at ${String(Math.round(metric?.cpu.percentCPUUsage ?? -1))}% CPU; busy: ${busy.join(" ") || "none"})`;
 }
 async function test(name, run) {
+  if (ONLY !== undefined && !ONLY.some((part) => name.includes(part))) return;
   let timer;
   waitedFor = "nothing yet";
   try {
@@ -498,6 +508,37 @@ app
 /** DevHub's window: its document holds every browser's pages. */
 let ui;
 
+/**
+ * Until the document's frame with `selector`'s element in it is on the
+ * screen: what a person sees before they press it, and what Chromium routes
+ * a press by (it hit-tests the frame it has drawn, `docs/decisions/window.md`).
+ * Without a selector, a mark added now: every change made before it is then
+ * on the screen too. The time is Chromium's own for an element's first paint
+ * (Element Timing, `renderTime`: when its frame was presented), so the
+ * element has text and is made with an `elementtiming` attribute. Two `requestAnimationFrame`s are not this: measured,
+ * a menu's frame was presented after them in about half the runs, by up to
+ * 20 ms.
+ */
+const presented = (selector) =>
+  ui.webContents.executeJavaScript(`new Promise((done) => {
+    let element = ${selector === undefined ? "null" : `document.querySelector(${JSON.stringify(selector)})`};
+    const mark = element === null;
+    if (mark) {
+      element = document.createElement("div");
+      element.textContent = "·";
+      element.style.cssText = "position:fixed;left:0;bottom:0;font-size:8px;line-height:8px;pointer-events:none";
+      element.setAttribute("elementtiming", "presented");
+    }
+    const seen = new PerformanceObserver((list) => {
+      if (!list.getEntries().some((one) => one.element === element && one.renderTime > 0)) return;
+      seen.disconnect();
+      if (mark) element.remove();
+      done(true);
+    });
+    seen.observe({ type: "element", buffered: true });
+    if (mark) document.body.append(element);
+  })`);
+
 async function main() {
   const base = await site();
   const auditPath = join(scratch, "browser-audit.jsonl");
@@ -569,6 +610,316 @@ async function main() {
   const driver = new BrowserDriver(browser, () =>
     browser.control.isOff() ? OFF_MESSAGE : undefined,
   );
+
+  // A page an Agent works on is a page in front (`agentHold.ts`); the rest
+  // follows the platform's power saving. First in the run: while any page
+  // in DevHub's window is held, Chromium draws the whole window (Electron's
+  // `backgroundThrottling`), so a page let go is measured with none held. Measured with another window
+  // focused, DevHub's window minimized (Xvfb has no window manager: nothing
+  // happens) and hidden (what a window manager does to a minimized one).
+  const DRAWN = `(() => {
+    if (!window.__drawn) {
+      window.__drawn = { frames: 0, ticks: 0, told: [] };
+      (function frame() { window.__drawn.frames++; requestAnimationFrame(frame); })();
+      setInterval(() => window.__drawn.ticks++, 10);
+      document.addEventListener("visibilitychange", () => window.__drawn.told.push(document.visibilityState));
+    }
+    return { ...window.__drawn, told: window.__drawn.told.join(","), state: document.visibilityState, focus: document.hasFocus() };
+  })()`;
+  /** Each surface's frames and timer ticks over a second, and what it was told meanwhile. */
+  const rates = async (surfaces) => {
+    const before = {};
+    for (const [name, contents] of Object.entries(surfaces))
+      before[name] = await contents.executeJavaScript(DRAWN);
+    const started = Date.now();
+    await sleep(1000);
+    const seconds = (Date.now() - started) / 1000;
+    const rate = {};
+    for (const [name, contents] of Object.entries(surfaces)) {
+      const after = await contents.executeJavaScript(DRAWN);
+      rate[name] = {
+        frames: Math.round((after.frames - before[name].frames) / seconds),
+        ticks: Math.round((after.ticks - before[name].ticks) / seconds),
+        state: after.state,
+        told: after.told,
+        focus: after.focus,
+      };
+    }
+    return rate;
+  };
+  /**
+   * DevHub's window put in the background, and with it `popups`, the windows
+   * of popups opened over it (each its child window, which macOS minimizes
+   * and hides with it; Linux's window managers do too, Xvfb has none).
+   */
+  const BACKGROUND = [
+    [
+      "another window focused",
+      async (other) => {
+        other.focus();
+        await waitFor("the other window has the focus", () =>
+          other.isFocused(),
+        );
+      },
+    ],
+    [
+      "minimized",
+      async (_other, popups = []) => {
+        for (const window of [ui, ...popups]) window.minimize();
+        await sleep(300);
+      },
+    ],
+    [
+      "hidden",
+      async (_other, popups = []) => {
+        for (const window of [ui, ...popups]) window.hide();
+        await waitFor(
+          "DevHub's window and its popups hidden",
+          () => ![ui, ...popups].some((window) => window.isVisible()),
+        );
+        await sleep(300);
+      },
+    ],
+  ];
+
+  await test("a page an Agent works on is a page in front, whatever DevHub's window: shown or kept or its popup, its frames and timers at their rate, told it is visible and focused, a script waiting on them done, the Agent's screenshot and click answered; let go in a hidden window, throttled and told hidden at once", async () => {
+    assert.equal(heldPageCount(), 0, "no page held before this test");
+    const own = workspaceBrowser(audit);
+    const agent = new BrowserDriver(own, () => undefined);
+    await showPage(own.workspaceId, { x: 0, y: 0, width: 800, height: 600 });
+    const shown = await own.openTab(`${base}/cursor`);
+    const kept = await own.openTab(`${base}/frames`, { activate: false });
+    assert.equal(own.activeTab(), shown);
+    const surfaces = {
+      "the shown tab": shown.contents,
+      "the kept tab": kept.contents,
+    };
+    for (const contents of Object.values(surfaces))
+      await contents.executeJavaScript(DRAWN);
+    // The Agent takes both pages: a verb on each.
+    for (const tab of [shown, kept])
+      await run(agent, [
+        "evaluate",
+        "--tab",
+        String(own.tabs().indexOf(tab)),
+        "--function",
+        "() => 1",
+      ]);
+    assert.equal(heldTabs(own.tabs()).size, 2, "both pages held");
+    // A popup with features from the shown page (an OAuth sign-in's shape):
+    // its own window over DevHub's, held with its opener.
+    await run(agent, [
+      "evaluate",
+      "--tab",
+      String(own.tabs().indexOf(shown)),
+      "--function",
+      "() => { window.open('/frames', 'pop', 'width=400,height=300'); return 1; }",
+    ]);
+    await waitFor("the popup's tab", () =>
+      own.tabs().some((tab) => tab.popupWindow !== undefined),
+    );
+    const popup = own.tabs().find((tab) => tab.popupWindow !== undefined);
+    await waitFor(
+      "the popup's page loaded",
+      () =>
+        popup.contents.getURL().endsWith("/frames") &&
+        !popup.contents.isLoading(),
+    );
+    surfaces["the popup"] = popup.contents;
+    await popup.contents.executeJavaScript(DRAWN);
+    assert.equal(heldTabs(own.tabs()).size, 3, "the popup held with its opener");
+    // And the Agent takes it, as it signs in through one: its focus is the
+    // attachment's (`DebuggerMux`), which a popup held only through its
+    // opener does not have yet.
+    await run(agent, [
+      "evaluate",
+      "--tab",
+      String(own.tabs().indexOf(popup)),
+      "--function",
+      "() => 1",
+    ]);
+    const popups = [popup.popupWindow];
+    const other = new BrowserWindow({ width: 300, height: 300, x: 0, y: 0 });
+    try {
+      await other.loadURL("data:text/html,<title>Another app</title>");
+      for (const [state, enter] of BACKGROUND) {
+        await enter(other, popups);
+        const rate = await rates(surfaces);
+        console.log(`# held, ${state}: ${JSON.stringify(rate)}`);
+        for (const [name, one] of Object.entries(rate)) {
+          // At 60 Hz ~60 frames a second, timers every 10 ms ~100; a
+          // throttled page draws none and ticks once.
+          assert.ok(
+            one.frames >= 20,
+            `${state}, ${name}: ${String(one.frames)} frames a second`,
+          );
+          assert.ok(
+            one.ticks >= 20,
+            `${state}, ${name}: ${String(one.ticks)} timer ticks a second`,
+          );
+          assert.equal(
+            one.state,
+            "visible",
+            `${state}, ${name}: told it is visible`,
+          );
+          assert.equal(
+            one.told,
+            "",
+            `${state}, ${name}: never told it is hidden`,
+          );
+          assert.equal(
+            one.focus,
+            true,
+            `${state}, ${name}: told it has the focus`,
+          );
+        }
+        // A page script that waits on a frame, a timer and its visibility:
+        // done at once, as in front.
+        for (const [name, tab] of [
+          ["the shown tab", shown],
+          ["the kept tab", kept],
+        ]) {
+          const started = Date.now();
+          const answer = await run(agent, [
+            "evaluate",
+            "--tab",
+            String(own.tabs().indexOf(tab)),
+            "--function",
+            "() => new Promise((done) => requestAnimationFrame(() => setTimeout(() => requestAnimationFrame(() => done(document.visibilityState)), 50)))",
+          ]);
+          assert.equal(
+            answer.data.result,
+            "visible",
+            `${state}, ${name}: the script`,
+          );
+          const took = Date.now() - started;
+          assert.ok(
+            took < 2000,
+            `${state}, ${name}: the script took ${String(took)} ms`,
+          );
+        }
+        // The Agent's screenshot of the kept page and click on the shown one.
+        const started = Date.now();
+        const shot = await run(agent, [
+          "take-screenshot",
+          "--tab",
+          String(own.tabs().indexOf(kept)),
+          "--filename",
+          join(scratch, `held-${state.replace(/\W+/gu, "-")}.png`),
+        ]);
+        assert.ok(existsSync(shot.data.path), `${state}: the screenshot`);
+        await run(agent, ["tabs", "select", String(own.tabs().indexOf(shown))]);
+        const snap = (await run(agent, ["snapshot"])).message;
+        const pressed = await shown.contents.executeJavaScript(
+          "window.pressed ?? 0",
+        );
+        await run(agent, ["click", "--ref", refOf(snap, "button", "Go")]);
+        await waitFor(
+          `${state}: the click reached the page`,
+          async () =>
+            (await shown.contents.executeJavaScript("window.pressed ?? 0")) ===
+            pressed + 1,
+        );
+        const took = Date.now() - started;
+        assert.ok(
+          took < 5000,
+          `${state}: the screenshot and the click took ${String(took)} ms`,
+        );
+      }
+
+      // The Agent's hold ends (the Agent went: its driver lets go), in the
+      // hidden window: at once, each page is as the platform has it there,
+      // told it is hidden and drawing nothing, its timers throttled.
+      agent.dispose();
+      assert.equal(heldTabs(own.tabs()).size, 0, "no page held");
+      await sleep(300);
+      const after = await rates(surfaces);
+      console.log(
+        `# let go, hidden (${String(heldPageCount())} pages held app-wide): ${JSON.stringify(after)}`,
+      );
+      for (const [name, one] of Object.entries(after)) {
+        assert.equal(
+          one.state,
+          "hidden",
+          `${name}: told the truth once let go`,
+        );
+        assert.match(
+          one.told,
+          /hidden$/u,
+          `${name}: told by a visibilitychange`,
+        );
+        assert.ok(
+          one.frames <= 2,
+          `${name}: ${String(one.frames)} frames a second, throttled`,
+        );
+        assert.ok(
+          one.ticks <= 5,
+          `${name}: ${String(one.ticks)} timer ticks a second, throttled`,
+        );
+      }
+    } finally {
+      ui.restore();
+      ui.show();
+      other.destroy();
+      agent.dispose();
+      if (!popup.popupWindow.isDestroyed()) popup.popupWindow.destroy();
+      await hidePage(own.workspaceId);
+      own.dispose();
+    }
+  });
+
+  await test("what no Agent works on saves power in the background: the person's own tab and DevHub's document, throttled in a hidden window, and drawn again at once when shown", async () => {
+    const own = workspaceBrowser(audit);
+    await showPage(own.workspaceId, { x: 0, y: 0, width: 800, height: 600 });
+    const tab = await own.openTab(`${base}/frames`);
+    const surfaces = {
+      "the person's tab": tab.contents,
+      document: ui.webContents,
+    };
+    for (const contents of Object.values(surfaces))
+      await contents.executeJavaScript(DRAWN);
+    const front = await rates(surfaces);
+    console.log(`# own, in front: ${JSON.stringify(front)}`);
+    for (const [name, one] of Object.entries(front))
+      assert.ok(
+        one.frames >= 20 && one.ticks >= 20,
+        `${name} in front: ${JSON.stringify(one)}`,
+      );
+    const other = new BrowserWindow({ width: 300, height: 300, x: 0, y: 0 });
+    try {
+      await other.loadURL("data:text/html,<title>Another app</title>");
+      for (const [, enter] of BACKGROUND) await enter(other);
+      const hidden = await rates(surfaces);
+      console.log(`# own, hidden: ${JSON.stringify(hidden)}`);
+      for (const [name, one] of Object.entries(hidden)) {
+        assert.equal(one.state, "hidden", `${name}: hidden`);
+        assert.ok(
+          one.frames <= 2,
+          `${name}: ${String(one.frames)} frames a second`,
+        );
+        assert.ok(
+          one.ticks <= 5,
+          `${name}: ${String(one.ticks)} timer ticks a second`,
+        );
+      }
+      ui.restore();
+      ui.show();
+      // Drawn again at once: ten frames and a timer's ticks inside a second.
+      for (const [name, contents] of Object.entries(surfaces)) {
+        const before = await contents.executeJavaScript(DRAWN);
+        await waitFor(`${name} drawing again`, async () => {
+          const now = await contents.executeJavaScript(DRAWN);
+          return now.frames >= before.frames + 10 && now.state === "visible";
+        });
+      }
+    } finally {
+      ui.restore();
+      ui.show();
+      other.destroy();
+      await hidePage(own.workspaceId);
+      own.dispose();
+    }
+  });
 
   await test("signs in through the CLI's verbs, Playwright MCP's, with stable refs and no waiting of its own", async () => {
     await run(driver, ["navigate", `${base}/login`]);
@@ -1131,7 +1482,8 @@ async function main() {
   await test("a tab touched the moment it is made, again and again, by every road: none crashes, each answers", async () => {
     // A guest's debugger attached while its first page is still loading
     // crashes its renderer (SIGSEGV, every few tabs, measured on Electron
-    // 43). A tab is handed to no one until that page has committed
+    // 43; on 44.12.2, 7 of 40 guests attached while their element's
+    // `about:blank` loaded, then loaded). A tab is handed to no one until that page has committed
     // (`attachGuest`), so each road may touch it the moment it hears of it:
     // Playwright's newPage (about:blank), a raw client's createTarget to a
     // page (the endpoint auto-attaches Playwright's connection as it
@@ -3470,17 +3822,23 @@ async function main() {
           "document.hasFocus()",
         );
         assert.equal(await evaluate("document.visibilityState"), "visible");
-        const before = Number(
-          await evaluate("document.getElementById('n').textContent"),
-        );
-        await sleep(500);
-        const after = Number(
-          await evaluate("document.getElementById('n').textContent"),
-        );
-        assert.ok(
-          after > before + 5,
-          `requestAnimationFrame runs (${String(before)} → ${String(after)})`,
-        );
+        // Running, not a rate: a page held back stops its frames outright
+        // (a hidden page draws none, and Chromium's background throttling
+        // none either), while a page starved of CPU (a loaded machine, a
+        // software compositor) draws slowly but draws. So: ten frames, given
+        // the time a loaded machine takes, never a count in a half second.
+        const frame = async () =>
+          Number(await evaluate("document.getElementById('n').textContent"));
+        const before = await frame();
+        let after = before;
+        await waitFor("ten frames drawn", async () => {
+          after = await frame();
+          return after >= before + 10;
+        }).catch((error) => {
+          throw new Error(
+            `${error.message}: requestAnimationFrame ran ${String(before)} → ${String(after)}`,
+          );
+        });
         await still("reading the page");
       } finally {
         client.close();
@@ -3666,6 +4024,8 @@ async function main() {
       const menu = document.createElement("div");
       menu.id = "over-the-page";
       menu.style.cssText = "position:fixed;left:100px;top:160px;width:140px;height:40px;z-index:1000;background:#fff";
+      menu.setAttribute("elementtiming", "menu");
+      menu.textContent = "A menu";
       window.menuClicks = 0;
       menu.addEventListener("click", () => window.menuClicks++);
       document.body.append(menu);
@@ -3673,9 +4033,7 @@ async function main() {
     // On screen before the person clicks it, as anything they click is: a
     // click before its frame is the page's (Chromium hit-tests the frame
     // drawn).
-    await ui.webContents.executeJavaScript(
-      "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(1))))",
-    );
+    await presented("#over-the-page");
     // A real pointer, through X, where there is one: an input sent to the
     // window's own contents is not hit-tested into a guest (measured).
     const { execFileSync } = require("node:child_process");
@@ -3784,18 +4142,26 @@ async function main() {
       addEventListener("pointerup", () => window.pointer.up++, true);
     })()`);
     await ui.webContents.executeJavaScript(
-      `window.testSeam(${JSON.stringify(seam)}); new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(1))))`,
+      `window.testSeam(${JSON.stringify(seam)}); 1`,
     );
+    await presented();
+    /** The pointer on the divider, and the divider lit under it on the screen. */
+    const onDivider = async () => {
+      to(seam.x);
+      await waitFor("the divider under the pointer", () =>
+        ui.webContents.executeJavaScript(
+          `document.querySelector(".split-divider").matches(":hover")`,
+        ),
+      );
+      await presented();
+    };
     const shareAt = (x) =>
       (seam.extent.x + seam.extent.width - (x + seam.width / 2)) /
       (seam.extent.width - seam.width);
     try {
-      to(seam.x);
       // On the divider, drawn under the pointer, before the press: a person
       // presses what they see lit (and a page is out of reach from then on).
-      await ui.webContents.executeJavaScript(
-        "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(1))))",
-      );
+      await onDivider();
       execFileSync("xdotool", ["mousedown", "1"]);
       // Over the page, deep into it, and back over the conversation.
       const path = [340, 400, 500, 600, 500, 300, 220, 150];
@@ -3846,10 +4212,10 @@ async function main() {
         const before = await ui.webContents.executeJavaScript(
           "window.seamMoves.commits.length",
         );
-        to(seam.x);
         await ui.webContents.executeJavaScript(
-          `document.addEventListener("pointerdown", () => ${hold}(() => { const until = performance.now() + 500; while (performance.now() < until); }), { once: true, capture: true }); new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(1))))`,
+          `document.addEventListener("pointerdown", () => ${hold}(() => { const until = performance.now() + 500; while (performance.now() < until); }), { once: true, capture: true }); 1`,
         );
+        await onDivider();
         execFileSync("xdotool", ["mousedown", "1"]);
         for (const x of path) to(x);
         execFileSync("xdotool", ["mouseup", "1"]);

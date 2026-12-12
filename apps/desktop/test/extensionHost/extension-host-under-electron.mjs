@@ -701,7 +701,7 @@ exports.activate = (ctx) => ctx.log.info(
     }
   });
 
-  await test("LS14: a ui part's server in the real UI host, on Electron as Node by ${node}, fed by two Workspaces' pages", async () => {
+  await test("LS14: a ui part's server in the real UI host, on Electron as Node by ${node}, fed by two Workspaces' pages; the page that wants its trace hears it, redacted", async () => {
     await buildExtensionHost(HOST_DIRECTORY);
     const local = new LocalRuntime();
     const record = join(scratch, "ghost.jsonl");
@@ -735,7 +735,11 @@ exports.activate = (ctx) => ctx.log.info(
                         id: "ghost",
                         command: ["${node}", fake, record],
                         languages: ["*"],
-                        initializationOptions: {},
+                        // Secrets the trace must not keep (its redaction rule).
+                        initializationOptions: {
+                          apiKey: "s3cret-api-key",
+                          proxy: "https://me:pw-in-url@proxy:8080",
+                        },
                         settings: {},
                       },
                     ],
@@ -791,7 +795,7 @@ exports.activate = (ctx) => ctx.log.info(
       log: (line) => console.log(`# ${line}`),
     });
     /** A page that hears what its UI host end says, and complains of nothing. */
-    const ghostPage = () => {
+    const ghostPage = (trace = false) => {
       const page = testPage();
       page.heard = [];
       page.deliver = (end, port) => {
@@ -800,10 +804,13 @@ exports.activate = (ctx) => ctx.log.info(
           name: "ui",
           anomaly: () => undefined,
         });
+        // The trace's level first, as `PageHosts.connect` sends it.
+        if (trace) rpc.notify("lsp/trace/level", { on: true, full: [] });
         for (const method of [
           "lsp/serversChanged",
           "lsp/provides",
           "lsp/message",
+          "lsp/trace/entries",
         ])
           rpc.on(method, (params) => page.heard.push({ method, params }));
         page.peers.set("ui", { generation: end.generation, rpc });
@@ -817,7 +824,7 @@ exports.activate = (ctx) => ctx.log.info(
         .map((line) => JSON.parse(line));
     try {
       hosts.sync(["w1", "w2"], new Set(["w1", "w2"]));
-      const one = ghostPage();
+      const one = ghostPage(true);
       const two = ghostPage();
       hosts.attachPage("w1", one);
       hosts.attachPage("w2", two);
@@ -875,6 +882,60 @@ exports.activate = (ctx) => ctx.log.info(
         .rpc.request("lsp/info", null, 30_000);
       assert.equal(instances.length, 1);
       assert.equal(instances[0].command[0], process.execPath);
+      // The trace: the page that wants it hears the conversation from the
+      // server's start, paired and summarized, with its secrets redacted;
+      // the page that does not hears nothing of it.
+      const traced = () =>
+        one.heard
+          .filter((h) => h.method === "lsp/trace/entries")
+          .flatMap((h) => h.params.streams)
+          .filter((stream) => stream.server === "ghost")
+          .flatMap((stream) => stream.entries);
+      await until(
+        "both didOpens in the trace",
+        () =>
+          traced().filter((e) => e.method === "textDocument/didOpen")
+            .length === 2,
+      );
+      const entries = traced();
+      const asked = entries.find(
+        (e) => e.kind === "request" && e.method === "initialize",
+      );
+      assert.equal(asked.dir, "out");
+      const answer = entries.find((e) => e.answers === asked.seq);
+      assert.equal(answer.kind, "response");
+      assert.equal(answer.dir, "in");
+      assert.equal(typeof answer.elapsedMs, "number");
+      assert.deepEqual(asked.payload.initializationOptions, {
+        apiKey: "‹redacted›",
+        proxy: "https://‹redacted›@proxy:8080",
+      });
+      assert.match(
+        entries.find((e) => e.method === "textDocument/didOpen").summary,
+        /^a\.py v1 python, 6 chars, fnv1a [0-9a-f]+$/u,
+      );
+      const said = JSON.stringify(entries);
+      assert.doesNotMatch(said, /s3cret-api-key|pw-in-url/u);
+      assert.ok(
+        entries.some(
+          (e) => e.kind === "system" && e.source === "devhub" && /started/u.test(e.text ?? ""),
+        ),
+        "the process's start is in the trace",
+      );
+      assert.equal(
+        two.heard.filter((h) => h.method === "lsp/trace/entries").length,
+        0,
+      );
+      // What the record holds is what a page reads, the same redacted.
+      const { streams: kept } = await two.peers
+        .get("ui")
+        .rpc.request("lsp/trace/read", null, 30_000);
+      assert.doesNotMatch(JSON.stringify(kept), /s3cret-api-key|pw-in-url/u);
+      assert.ok(
+        kept
+          .find((stream) => stream.server === "ghost")
+          .entries.some((e) => e.seq === asked.seq),
+      );
       // Its spawn was judged, as the UI host runs it, with no folder.
       assert.deepEqual(
         judged.filter((one) => one.targets[0] === process.execPath),

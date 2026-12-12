@@ -135,7 +135,7 @@ export function editorOptions(
     renderLineHighlight: "none",
     // Sticky scroll is not loaded, but its option, on by default, still has
     // every reveal keep its five lines above the cursor (`ViewLines`'
-    // padding for them): 'scrolloff' 5 at the top, and a `CTRL-D` that
+    // padding for them): `editor.scroll_off` 5 at the top, and a `CTRL-D` that
     // scrolled 12 rows of 17 once the cursor was revealed.
     stickyScroll: { enabled: false },
     // Geometry: wrap points measured in the DOM, so a proportional font wraps
@@ -205,7 +205,7 @@ export function windowOptions(
       scrollByPage: true,
     },
     lineNumbers: o.relativenumber ? "relative" : o.number ? "on" : "off",
-    // Without 'list', VS Code's look: the whitespace of a selection.
+    // Without `editor.show_whitespace`, VS Code's look: the whitespace of a selection.
     renderWhitespace: o.list ? "all" : "selection",
     renderLineHighlight: o.cursorline ? "line" : "none",
     cursorSurroundingLines: o.scrolloff,

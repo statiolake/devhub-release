@@ -899,9 +899,9 @@ describe("the profile and the address", () => {
 	it("says Chromium, not Electron, and never overwrites a download", () => {
 		expect(
 			chromiumUserAgent(
-				"Mozilla/5.0 (Macintosh) Chrome/150.0 Electron/43.7.7 Safari/537.36",
+				"Mozilla/5.0 (Macintosh) Chrome/152.0 Electron/44.12.2 Safari/537.36",
 			),
-		).toBe("Mozilla/5.0 (Macintosh) Chrome/150.0 Safari/537.36");
+		).toBe("Mozilla/5.0 (Macintosh) Chrome/152.0 Safari/537.36");
 		const directory = makeTempDir("dl-");
 		writeFileSync(join(directory, "report.pdf"), "");
 		expect(uniquePath(directory, "report.pdf")).toBe(

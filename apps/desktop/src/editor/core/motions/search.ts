@@ -12,7 +12,7 @@
  *   does not stay on the same match.
  * - An empty pattern is the last one (`//e`); a line with nothing at all
  *   also keeps the last offset. No last pattern is `E35`.
- * - 'wrapscan' on: a search that goes past the end continues at the start
+ * - `editor.wrap_scan` on: a search that goes past the end continues at the start
  *   (a message says so); off: it stops there (`E385`, `E384`) and fails.
  *   A pattern with no match at all is `E486`; one that does not compile as
  *   a JavaScript regular expression is `E383`.

@@ -117,7 +117,7 @@ function registerIpc(): void {
 		TOKEN_USAGE_CHANNELS.copy,
 		async (_event, query: unknown, view: unknown) => {
 			const report = await requireHost().tokens(tokenQuery(query));
-			electron.clipboard.writeText(
+			await electron.clipboard.writeText(
 				tokensText(
 					report,
 					view === "weighted" ? "weighted" : "raw",

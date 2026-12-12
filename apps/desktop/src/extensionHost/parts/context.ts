@@ -36,7 +36,11 @@ import {
   RpcError,
   type JsonValue,
 } from "../../ipc/extensionHost.js";
-import { BROKER_MESSAGES, isCapability } from "../../ipc/extensionManifest.js";
+import {
+  BROKER_MESSAGES,
+  isCapability,
+  type PartSettingsWire,
+} from "../../ipc/extensionManifest.js";
 import { PermissionError } from "./api.js";
 
 /** How a part's context reaches the broker. */
@@ -138,7 +142,7 @@ export class PartContext {
     (...args: Json[]) => Json | void | Promise<Json | void>
   >();
   readonly #subscriptions = new Map<string, Map<string, Callback>>();
-  #settings: Record<string, JsonValue>;
+  #settings: PartSettingsWire;
   #next = 1;
   /** `frames.serve` per directory: serving again answers the first. */
   readonly #served = new Map<string, Promise<never>>();
@@ -152,7 +156,7 @@ export class PartContext {
   ) {
     this.#transport = transport;
     this.#readServed = readServed;
-    this.#settings = { ...init.settings };
+    this.#settings = init.settings;
     this.ctx = this.#build(init);
   }
 
@@ -183,7 +187,7 @@ export class PartContext {
       );
     }
     if (message === "settings.didChange") {
-      this.#settings = { ...(args[0] as Record<string, JsonValue>) };
+      this.#settings = args[0] as unknown as PartSettingsWire;
     }
     const result = await (listener as (...a: unknown[]) => unknown)(
       ...this.#eventArgs(message, args),
@@ -434,13 +438,32 @@ export class PartContext {
         };
       },
       settings: {
-        get: <T extends Json>(name: string): T => {
-          if (!(name in this.#settings)) {
+        // The language's value when it has one, else the global one: the
+        // one resolver's order, its buffer scope the page's alone.
+        get: <T extends Json>(
+          name: string,
+          at?: { readonly languageId: string },
+        ): T => {
+          const { global, languages } = this.#settings;
+          if (!Object.hasOwn(global, name)) {
             throw new Error(
-              `"${name}" is not a setting of ${init.extension.name}: its manifest declares ${Object.keys(this.#settings).join(", ") || "none"}`,
+              `"${name}" is not a setting of ${init.extension.name}: its manifest declares ${Object.keys(global).join(", ") || "none"}`,
             );
           }
-          return this.#settings[name] as T;
+          const language =
+            at === undefined ? undefined : languages[at.languageId];
+          return (
+            language !== undefined && Object.hasOwn(language, name)
+              ? language[name]
+              : global[name]
+          ) as T;
+        },
+        set: async (name, value, at) => {
+          await this.#call("settings.set", [
+            name,
+            value ?? null,
+            at === undefined ? null : { languageId: at.languageId },
+          ]);
         },
         onDidChange: (fn) => this.#subscribe("settings.onDidChange", [], fn),
       },

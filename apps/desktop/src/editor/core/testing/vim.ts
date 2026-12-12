@@ -33,10 +33,13 @@ import { Engine, type Executor } from "../engine";
 import {
   cmdlineEnv,
   createEngine,
+  type BoundCommands,
+  type GlobalSettings,
   type LanguagePorts,
   type Services,
 } from "../execute";
 import type { Entry, Registry } from "../registry";
+import type { EditorMode } from "../../../model/keybindings";
 import { parseKeys } from "../keys";
 import {
   cmdlineKey,
@@ -84,6 +87,26 @@ export interface VimOptions {
   readonly execute?: Executor;
   /** The buffer is never changed (`CreateEngine.readOnly`: a page's view). */
   readonly readOnly?: boolean;
+  /**
+   * The person's `[[keybindings]]` in the Editor's modes, as the page
+   * resolves them (`Registry.withBindings`); `vim.keybindingProblems` is
+   * what it refused.
+   */
+  readonly bindings?: readonly {
+    readonly keys: string;
+    readonly in: EditorMode;
+    readonly command: string;
+    readonly args?: readonly string[];
+  }[];
+  /** Keys main's layer takes first (`TakenKeys`), as `{ keys, command }`. */
+  readonly taken?: readonly {
+    readonly keys: string;
+    readonly command: string;
+  }[];
+  /** What runs DevHub's, an extension's or the person's command from a binding. */
+  readonly commands?: BoundCommands;
+  /** Main's global settings layers (`createEngine`'s `settings`): `--persist` and the run's values. */
+  readonly settings?: GlobalSettings;
 }
 
 export class Vim {
@@ -98,6 +121,8 @@ export class Vim {
   readonly clock = new FakeClock();
   /** The command line being typed, while the engine waits for one. */
   private line: CmdlineState | undefined;
+  /** What `Registry.withBindings` refused of `VimOptions.bindings`. */
+  readonly keybindingProblems: readonly string[] = [];
 
   constructor(notation: string, options: VimOptions = {}) {
     const parsed = parse(notation);
@@ -125,10 +150,30 @@ export class Vim {
     const registry = (options.registry ?? builtinRegistry()).with(
       options.entries ?? [],
     );
+    const person =
+      options.bindings || options.taken
+        ? registry.withBindings(
+            (options.bindings ?? []).map((b, i) => ({
+              keys: parseKeys(b.keys),
+              place: b.in,
+              command: b.command,
+              args: b.args ?? [],
+              source: `keybindings[${String(i)}]`,
+            })),
+            (options.taken ?? []).map((t) => ({
+              keys: parseKeys(t.keys),
+              command: t.command,
+              source: "default",
+            })),
+          )
+        : undefined;
+    this.keybindingProblems = person?.problems ?? [];
     const made = createEngine({
       buffer: this.buffer,
       view: this.view,
       registry,
+      keymap: person?.keymap,
+      commands: options.commands,
       cursors: parsed.cursors,
       mode,
       clipboard: {
@@ -142,11 +187,21 @@ export class Vim {
       clock: this.clock,
       language: options.language,
       readOnly: options.readOnly,
+      settings: options.settings,
     });
     this.engine = made.engine;
     this.services = made.services;
+    made.services.options.attach(this.buffer);
     for (const [name, value] of Object.entries(options.options ?? {})) {
-      const refused = made.services.options.set(name, value, this.buffer);
+      const entry = made.services.registry.option(name);
+      if (entry === undefined) throw new Error(`vim(…): no setting ${name}`);
+      // At the narrowest scope it admits, as `:set` sets it.
+      const refused = made.services.options.set(
+        name,
+        value,
+        entry.scopes[entry.scopes.length - 1],
+        this.buffer,
+      );
       if (refused !== undefined)
         throw new Error(`vim(…): ${name}=${String(value)}: ${refused}`);
     }
@@ -220,10 +275,12 @@ export class Vim {
     return this;
   }
 
-  /** An option's value, by name. */
+  /** A setting's value, by key. */
   option(name: string): OptionValue {
     if (!this.services)
       throw new Error("vim(…): no options with a keymap of the test's own");
+    if (!this.services.options.has(name))
+      throw new Error(`vim(…): no setting ${name}`);
     return this.services.options.get(name, this.buffer);
   }
 

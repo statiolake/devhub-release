@@ -36,11 +36,15 @@ export function clipboardPng(value: unknown): Buffer {
 	return Buffer.from(value.buffer, value.byteOffset, value.byteLength);
 }
 
-/** Write the PNG `value` to the clipboard as an image, or throw why not. */
-export function writeClipboardImage(value: unknown): void {
-	const image = electron.nativeImage.createFromBuffer(clipboardPng(value));
-	if (image.isEmpty()) {
+/** Write the PNG `value` to the clipboard as an image, or reject why not. */
+export async function writeClipboardImage(value: unknown): Promise<void> {
+	const png = clipboardPng(value);
+	if (electron.nativeImage.createFromBuffer(png).isEmpty()) {
 		throw new Error("The image to copy could not be read.");
 	}
-	electron.clipboard.writeImage(image);
+	await electron.clipboard.write([
+		new electron.ClipboardItem({
+			"image/png": new Blob([Uint8Array.from(png)], { type: "image/png" }),
+		}),
+	]);
 }

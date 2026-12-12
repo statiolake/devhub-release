@@ -1080,12 +1080,27 @@ describe("UI services (XT10)", () => {
       version: 3,
       selections: [],
       mode: "normal",
+      settings: {
+        "sample.interval": { value: 9, from: "rust, editor-settings.toml" },
+        "other.interval": { value: 1, from: "the default" },
+      },
     };
     editor.notify("ui/active", { active } as never);
     await delivered(20);
     await expect(call("ui.active")).resolves.toEqual({ mapped: true });
+    // Its own settings, by name; another extension's are not its to read.
     expect(forwarded).toEqual([
-      expect.objectContaining({ member: "ui.active", args: [active] }),
+      expect.objectContaining({
+        member: "ui.active",
+        args: [
+          {
+            ...active,
+            settings: {
+              interval: { value: 9, from: "rust, editor-settings.toml" },
+            },
+          },
+        ],
+      }),
     ]);
   });
 
@@ -1903,11 +1918,11 @@ describe("a part's settings, from its Workspace's settings tree", () => {
     });
     const given: JsonValue[] = [];
     rpc.handle("part/start", ({ init }) => {
-      given.push(init.settings);
+      given.push(init.settings as unknown as JsonValue);
       return null;
     });
     await world.page("w1").request("ext/activate", { event: "command" });
-    expect(given).toEqual([{ interval: 9 }]);
+    expect(given).toEqual([{ global: { interval: 9 }, languages: {} }]);
     expect(asked).toEqual(["w1"]);
 
     const events: unknown[] = [];
@@ -1940,7 +1955,7 @@ describe("a part's settings, from its Workspace's settings tree", () => {
       .toEqual([
         expect.objectContaining({
           subscription: "s1",
-          args: [{ interval: 5 }],
+          args: [{ global: { interval: 5 }, languages: {} }],
         }),
       ]);
   });

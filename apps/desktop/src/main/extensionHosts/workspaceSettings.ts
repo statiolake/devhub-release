@@ -123,6 +123,11 @@ export interface WorkspaceSettingsPorts {
 	 */
 	user?(): Promise<string | undefined>;
 	/**
+	 * Write `editor-settings.toml` on this Mac (`--persist` and the Settings
+	 * window, for an extension's setting). Absent: it is not written.
+	 */
+	writeUser?(text: string): Promise<void>;
+	/**
 	 * The folder at `place` is trusted (`main/agent/folderTrust.ts`), as
 	 * granted now; nothing is asked. Its own files may then set the
 	 * person-only keys (`TreeRules`). Asked of the place the files are read
@@ -371,6 +376,9 @@ export class WorkspaceSettings {
 	readonly #told = new Map<string, string>();
 	readonly #listeners = new Set<SettingsListener>();
 	readonly #personListeners = new Set<(settings: SettingsTree) => void>();
+	readonly #readListeners = new Set<
+		(workspace: string | null, settings: SettingsTree) => void
+	>();
 	/** The person's tree as `personState` last told it; `undefined`: never asked. */
 	#personTold: string | undefined;
 	/** One write at a time per Workspace. */
@@ -418,6 +426,18 @@ export class WorkspaceSettings {
 	onDidChange(listener: SettingsListener): () => void {
 		this.#listeners.add(listener);
 		return () => this.#listeners.delete(listener);
+	}
+
+	/**
+	 * Every read's tree, told or not (`null`: what has no Workspace's):
+	 * what the Editor pages are given of the extensions' settings follows
+	 * each, a first read too.
+	 */
+	onDidRead(
+		listener: (workspace: string | null, settings: SettingsTree) => void,
+	): () => void {
+		this.#readListeners.add(listener);
+		return () => this.#readListeners.delete(listener);
 	}
 
 	/** The tree of what has no Workspace (`personState`) changed. */
@@ -932,6 +952,7 @@ export class WorkspaceSettings {
 			problems.filter((one) => !personScope(one)),
 		);
 		this.#sayWorkspace(workspace);
+		for (const listener of this.#readListeners) listener(workspace, settings);
 		const json = JSON.stringify(settings);
 		const told = this.#told.get(workspace);
 		this.#told.set(workspace, json);
@@ -1058,6 +1079,7 @@ export class WorkspaceSettings {
 		// A program left out of the servers of every Workspace is in the
 		// log only: no Workspace of the person's is at fault.
 		this.#say(null, problems.filter(personScope));
+		for (const listener of this.#readListeners) listener(null, settings);
 		const json = JSON.stringify(settings);
 		const told = this.#personTold;
 		this.#personTold = json;
@@ -1159,4 +1181,48 @@ export class WorkspaceSettings {
 		// `read` tells the listeners, since it differs from what was read first.
 		return this.read(workspace);
 	}
+
+	/**
+	 * Set `key` (dotted) in the person's `editor-settings.toml` to `value`,
+	 * or remove it when `undefined`, edited in place (comments and layout
+	 * kept); then every tree is read again (`checkUser`), as when the file
+	 * is edited by hand.
+	 */
+	setPerson(key: string, value: SettingValue | undefined): Promise<void> {
+		const before = this.#writing.get(PERSON_WRITE) ?? Promise.resolve();
+		const done = before
+			.catch(() => undefined)
+			.then(() => this.#setPerson(key, value));
+		this.#writing.set(PERSON_WRITE, done);
+		return done;
+	}
+
+	async #setPerson(
+		key: string,
+		value: SettingValue | undefined,
+	): Promise<void> {
+		const file = USER_SETTINGS;
+		const { user, writeUser } = this.#ports;
+		if (user === undefined || writeUser === undefined)
+			throw new Error(`${file} is not written here, so ${key} was not`);
+		const source = (await user()) ?? "";
+		let raw: Record<string, unknown>;
+		try {
+			raw = parseTomlValue(source);
+		} catch (failure: unknown) {
+			throw new Error(
+				`${file} is not TOML, so ${key} was not written: ${failure instanceof Error ? failure.message : String(failure)}`,
+			);
+		}
+		const desired = withSetting(
+			raw,
+			key,
+			value === undefined ? undefined : tomlValue(value, key),
+		);
+		await writeUser(updateTomlDocument(source, desired));
+		await this.checkUser();
+	}
 }
+
+/** The person's file's writes, one at a time, by this key of `#writing`. */
+const PERSON_WRITE = "\u0000person";

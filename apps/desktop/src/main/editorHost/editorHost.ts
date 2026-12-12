@@ -32,6 +32,9 @@ import type {
 	EditorTreeWire,
 	QuickPickRequestWire,
 	EditorStartWire,
+	EditorKeybindingsWire,
+	EditorLocalSettingsWire,
+	EditorSettingsWire,
 	EditorThemeWire,
 	EditorViewWire,
 	OpenTerminalOutcomeWire,
@@ -106,9 +109,37 @@ export interface EditorHostPorts {
 	theme(): PublishedTheme | undefined;
 	/** DevHub's monospace font (`[appearance] terminal_font_*`). */
 	font(): { readonly family: string; readonly size: number };
-	readClipboard(): string;
-	/** `[editor.options]`, as the settings have it now. */
-	options(): Readonly<Record<string, boolean | number | string>>;
+	readClipboard(): Promise<string>;
+	/** The key-binding table's part the Editor resolves, as the settings have it now. */
+	keybindings(): EditorKeybindingsWire;
+	/** Tell every Editor the table changed. */
+	publishKeybindings(wire: EditorKeybindingsWire): void;
+	/** Tell every Editor its settings' global layers changed. */
+	publishSettings(wire: EditorSettingsWire): void;
+	/**
+	 * Run a command a key bound in an Editor names (`keyboard.ts`'
+	 * `runCommand`, an extension's through the broker), for the Workspace
+	 * whose Editor it is; rejects in its own words.
+	 */
+	runBoundCommand(
+		workspaceId: string,
+		command: string,
+		args: readonly string[],
+	): Promise<void>;
+	/** The settings' layers main keeps: the extensions' declarations, the files' values and the run-time ones. */
+	settings(): EditorSettingsWire;
+	/** `:setglobal`, `:setlanguage` in a page: a run-time value (`null`: dropped), global or that language's, for every page. */
+	setRunSetting(
+		key: string,
+		value: boolean | number | string | null,
+		language: string | null,
+	): void;
+	/** `--persist`: written to the setting's file as the Settings window writes it (its language's section for a language). */
+	persistSetting(
+		key: string,
+		value: boolean | number | string | null,
+		language: string | null,
+	): Promise<void>;
 	/** The enabled Editor extensions' ex commands: a page defines one `:Name` each. */
 	extensionCommands(): readonly EditorCommandWire[];
 	/** A question in DevHub's quick pick (the file tree's): the row's index, the text, or -1. */
@@ -194,11 +225,16 @@ export class EditorHost {
 	/** Pages flushed to be discarded (`retire`): their going is not their Workspace's. */
 	private readonly retired = new Set<number>();
 	/** Each window's view as a page last flushed, by its instance. */
-	private readonly flushedViews = new Map<number, readonly EditorViewWire[]>();
-	/** Each page's open notices (`noticeKey`), by its instance: resolved when it goes. */
-	private readonly notices = new Map<number, Set<string>>();
+	private readonly flushedViews = new Map<number, Kept>();
+	/**
+	 * Each open notice the pages said, by its key on the board (`noticeKey`):
+	 * what each page that holds it said, by its instance. A page's own fact
+	 * has one holder; a shared one, every page that says it. It is resolved
+	 * when its last holder resolves it or goes.
+	 */
+	private readonly notices = new Map<string, Map<number, Notice>>();
 	/** Each window's view as a discarded page went, by session key, for the page made again. */
-	private readonly views = new Map<string, readonly EditorViewWire[]>();
+	private readonly views = new Map<string, Kept>();
 
 	constructor(private readonly ports: EditorHostPorts) {
 		this.sessions = new EditorSessions(ports.userData);
@@ -242,6 +278,43 @@ export class EditorHost {
 			});
 		};
 		handleAny(CHANNELS.getEditorTheme, () => this.themeWire() ?? null);
+		handleAny(CHANNELS.getEditorKeybindings, () => this.ports.keybindings());
+		handleAny(CHANNELS.getEditorSettings, () => this.ports.settings());
+		listen(
+			CHANNELS.setEditorSetting,
+			(_event, key: unknown, value: unknown, language: unknown) => {
+				this.ports.setRunSetting(
+					settingKey(key),
+					settingValue(value),
+					settingLanguage(language),
+				);
+			},
+		);
+		handle(
+			CHANNELS.persistEditorSetting,
+			(_event, key: unknown, value: unknown, language: unknown) =>
+				this.ports.persistSetting(
+					settingKey(key),
+					settingValue(value),
+					settingLanguage(language),
+				),
+		);
+		handle(
+			CHANNELS.runBoundCommand,
+			async (event, command: unknown, args: unknown) => {
+				if (
+					typeof command !== "string" ||
+					!Array.isArray(args) ||
+					!args.every((a) => typeof a === "string")
+				)
+					throw new Error("the Editor's command request is malformed");
+				await this.ports.runBoundCommand(
+					event.sender.workspaceId,
+					command,
+					args as string[],
+				);
+			},
+		);
 		handleAny(CHANNELS.readClipboard, () => this.ports.readClipboard());
 		handle(CHANNELS.getEditorStart, async (event): Promise<EditorStartWire> => {
 			const workspace = this.workspaceOf(event.sender);
@@ -249,20 +322,22 @@ export class EditorHost {
 			const session = this.sessions.get(key);
 			const hotExit = this.hotExit.get(key);
 			const tree = this.sessions.tree(key);
-			const views = this.views.get(key);
+			const kept = this.views.get(key);
 			this.views.delete(key);
 			return {
+				workspace: event.sender.workspaceId,
 				root: workspace.root,
 				home: await workspace.runtime.home(),
 				...(workspace.machine === "local"
 					? {}
 					: { remote: workspace.runtime.where.replace(/^ on /u, "") }),
-				options: this.ports.options(),
 				commands: this.ports.extensionCommands(),
 				...(session === undefined ? {} : { session }),
 				...(hotExit.length === 0 ? {} : { hotExit }),
 				...(tree === undefined ? {} : { tree }),
-				...(views === undefined ? {} : { views }),
+				...(kept === undefined
+					? {}
+					: { views: kept.views, settings: kept.settings }),
 			};
 		});
 		handle(
@@ -397,14 +472,27 @@ export class EditorHost {
 				throw new Error("the Editor's buffer to discard is not a number");
 			this.hotExit.discard(this.keyOf(event.sender), number);
 		});
-		listen(CHANNELS.editorFlushed, (event, views: unknown) => {
-			if (!Array.isArray(views))
-				throw new Error("the Editor's views are not a list");
-			this.flushedViews.set(event.sender.id, views as EditorViewWire[]);
-			const waiting = this.flushing.get(event.sender.id) ?? [];
-			this.flushing.delete(event.sender.id);
-			for (const done of waiting) done();
-		});
+		listen(
+			CHANNELS.editorFlushed,
+			(event, views: unknown, settings: unknown) => {
+				if (!Array.isArray(views))
+					throw new Error("the Editor's views are not a list");
+				if (
+					typeof settings !== "object" ||
+					settings === null ||
+					!Array.isArray((settings as { buffers?: unknown }).buffers) ||
+					!Array.isArray((settings as { windows?: unknown }).windows)
+				)
+					throw new Error("the Editor's settings are not buffers and windows");
+				this.flushedViews.set(event.sender.id, {
+					views: views as EditorViewWire[],
+					settings: settings as EditorLocalSettingsWire,
+				});
+				const waiting = this.flushing.get(event.sender.id) ?? [];
+				this.flushing.delete(event.sender.id);
+				for (const done of waiting) done();
+			},
+		);
 		handle(
 			CHANNELS.readEditorFile,
 			(event, file: unknown, large: unknown, atMost: unknown) => {
@@ -481,21 +569,16 @@ export class EditorHost {
 				this.searches.get(event.sender.id)?.cancel(id);
 		});
 		// The page's errors and warnings: DevHub's notices, its facts under
-		// keys of its own (`noticeKey`), their buttons run back in the page.
+		// keys of its own and the document's under one key for every page
+		// (`noticeKey`), their buttons run back in a page that said them.
 		listen(CHANNELS.editorNotice, (event, notice: unknown) => {
 			const said = editorNotice(notice);
 			const contents = event.sender;
 			this.workspaceOf(contents);
 			this.followPage(contents);
 			const key = said.key;
-			if (key !== undefined) {
-				const open = this.notices.get(contents.id) ?? new Set<string>();
-				this.notices.set(contents.id, open);
-				open.add(key);
-			}
 			const handle = said.handle;
-			this.ports.report({
-				...(key === undefined ? {} : { key: noticeKey(contents.id, key) }),
+			const told: Notice = {
 				summary: said.summary,
 				...(said.detail === undefined ? {} : { detail: said.detail }),
 				...(said.stays === true ? { stays: true } : {}),
@@ -514,13 +597,23 @@ export class EditorHost {
 								},
 							})),
 						}),
-			});
+			};
+			if (key === undefined) {
+				this.ports.report(told);
+				return;
+			}
+			const onBoard = noticeKey(contents.id, key, said.shared === true);
+			const holders = this.notices.get(onBoard) ?? new Map<number, Notice>();
+			this.notices.set(onBoard, holders);
+			holders.set(contents.id, { key: onBoard, ...told });
+			this.ports.report({ key: onBoard, ...told });
 		});
 		listen(CHANNELS.resolveEditorNotice, (event, key: unknown) => {
 			if (typeof key !== "string")
 				throw new Error("the Editor's resolved notice has no key");
-			if (this.notices.get(event.sender.id)?.delete(key) !== true) return;
-			this.ports.resolve(noticeKey(event.sender.id, key));
+			const page = event.sender.id;
+			for (const shared of [false, true])
+				this.letGo(page, noticeKey(page, key, shared));
 		});
 		listen(CHANNELS.editorModified, (event, names: unknown) => {
 			if (
@@ -590,7 +683,7 @@ export class EditorHost {
 	}
 
 	/**
-	 * An extension's info or log (the palette) in `workspaceId`'s
+	 * An extension's info or log (the command line) in `workspaceId`'s
 	 * Editor pages, once ready.
 	 */
 	showExtension(
@@ -668,6 +761,16 @@ export class EditorHost {
 	 * The theme or the font changed: tell every Editor page, and every right
 	 * area (an extension page's views wear the Editor's).
 	 */
+	/** The key-binding table changed: every Editor is told. */
+	publishKeybindings(): void {
+		this.ports.publishKeybindings(this.ports.keybindings());
+	}
+
+	/** The settings' global layers changed (the file, a `:setglobal`): every Editor is told. */
+	publishSettings(): void {
+		this.ports.publishSettings(this.ports.settings());
+	}
+
 	publishTheme(): void {
 		const wire = this.themeWire();
 		if (wire === undefined) return;
@@ -868,6 +971,23 @@ export class EditorHost {
 	 * are closed and its modified buffers forgotten: once, for whichever ask
 	 * came first.
 	 */
+	/**
+	 * `page` no longer holds the notice `onBoard`: resolved once no page
+	 * does; otherwise said again as a page that still holds it says it, so
+	 * its buttons run in a page that is there.
+	 */
+	private letGo(page: number, onBoard: string): void {
+		const holders = this.notices.get(onBoard);
+		if (holders?.delete(page) !== true) return;
+		const still = [...holders.values()].at(-1);
+		if (still !== undefined) {
+			this.ports.report(still);
+			return;
+		}
+		this.notices.delete(onBoard);
+		this.ports.resolve(onBoard);
+	}
+
 	private followPage(contents: EditorPage): void {
 		if (this.followed.has(contents.id)) return;
 		this.followed.add(contents.id);
@@ -883,9 +1003,7 @@ export class EditorHost {
 			this.searches.get(id)?.close();
 			this.searches.delete(id);
 			// Its facts went with it; a page made again says again what holds.
-			for (const key of this.notices.get(id) ?? [])
-				this.ports.resolve(noticeKey(id, key));
-			this.notices.delete(id);
+			for (const key of [...this.notices.keys()]) this.letGo(id, key);
 			// Discarded to be made again (`discarding`): its modified buffers
 			// are still its Workspace's (hot exit keeps them, a close asks
 			// about them), and its waits go on.
@@ -1046,9 +1164,12 @@ function treeOf(tree: unknown): EditorTreeWire {
 	return { open: t.open, width: Math.round(t.width) };
 }
 
-/** A page's notice key as the board keeps it: its own, under the page. */
-function noticeKey(page: number, key: string): string {
-	return `editor:${String(page)}:${key}`;
+/**
+ * A notice key as the board keeps it: a page's own fact under the page, a
+ * shared one (`EditorNoticeWire.shared`) under the Editor alone.
+ */
+function noticeKey(page: number, key: string, shared: boolean): string {
+	return shared ? `editor:${key}` : `editor:${String(page)}:${key}`;
 }
 
 /** What the page sent as a notice, checked. */
@@ -1059,6 +1180,8 @@ export function editorNotice(value: unknown): EditorNoticeWire {
 		v === null ||
 		typeof v.summary !== "string" ||
 		(v.key !== undefined && typeof v.key !== "string") ||
+		(v.shared !== undefined &&
+			(typeof v.shared !== "boolean" || v.key === undefined)) ||
 		(v.detail !== undefined && typeof v.detail !== "string") ||
 		(v.handle !== undefined && typeof v.handle !== "string") ||
 		(v.stays !== undefined && typeof v.stays !== "boolean") ||
@@ -1072,6 +1195,7 @@ export function editorNotice(value: unknown): EditorNoticeWire {
 	return {
 		summary: v.summary,
 		...(v.key === undefined ? {} : { key: v.key }),
+		...(v.shared === true ? { shared: true } : {}),
 		...(v.detail === undefined ? {} : { detail: v.detail }),
 		...(v.actions === undefined
 			? {}
@@ -1079,4 +1203,35 @@ export function editorNotice(value: unknown): EditorNoticeWire {
 		...(v.handle === undefined ? {} : { handle: v.handle }),
 		...(v.stays === true ? { stays: true } : {}),
 	};
+}
+
+/** What a discarded page keeps for the page made again: each window's view, the buffers' and windows' settings. */
+interface Kept {
+	readonly views: readonly EditorViewWire[];
+	readonly settings: EditorLocalSettingsWire;
+}
+
+function settingKey(key: unknown): string {
+	if (typeof key !== "string")
+		throw new Error("a setting's key is not a string");
+	return key;
+}
+
+function settingLanguage(language: unknown): string | null {
+	if (language !== null && typeof language !== "string")
+		throw new Error("a setting's language is not a string");
+	return language;
+}
+
+function settingValue(value: unknown): boolean | number | string | null {
+	if (
+		value === null ||
+		typeof value === "boolean" ||
+		typeof value === "number" ||
+		typeof value === "string"
+	)
+		return value;
+	throw new Error(
+		`a setting's value is not a scalar: ${JSON.stringify(value)}`,
+	);
 }

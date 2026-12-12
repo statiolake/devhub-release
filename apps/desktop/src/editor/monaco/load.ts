@@ -140,6 +140,7 @@ import * as hclGrammar from "monaco-editor/languages/definitions/hcl/hcl.js";
 import * as nimGrammar from "./grammars/nim";
 import * as jsonGrammar from "./grammars/json";
 import * as tomlGrammar from "./grammars/toml";
+import * as gitcommitGrammar from "./grammars/gitcommit";
 
 /** A grammar module's two exports, as Monaco's `languages/definitions/*` have them. */
 interface Grammar {
@@ -230,6 +231,20 @@ registerLanguage(
 );
 registerLanguage(
   {
+    id: "gitcommit",
+    filenames: [
+      "COMMIT_EDITMSG",
+      "MERGE_MSG",
+      "TAG_EDITMSG",
+      "NOTES_EDITMSG",
+      "EDIT_DESCRIPTION",
+    ],
+    aliases: ["Git Commit Message", "gitcommit"],
+  },
+  gitcommitGrammar,
+);
+registerLanguage(
+  {
     id: "nim",
     extensions: [".nim", ".nims", ".nimble"],
     aliases: ["Nim", "nim"],
@@ -270,7 +285,10 @@ export { monaco };
 
 /** One of the suggest widget's items, as its controller holds it. */
 export interface SuggestItem {
-  readonly completion: { readonly insertText: string };
+  /** The provider's item (the same object), which a resolve fills in. */
+  readonly completion: monaco.languages.CompletionItem;
+  /** Its `resolveCompletionItem` has answered. */
+  readonly isResolved: boolean;
 }
 /** The focused row: its item and its index in the list. */
 export interface FocusedSuggestion {
@@ -286,12 +304,24 @@ interface SuggestControllerInternals {
       readonly auto: boolean;
       readonly triggerCharacter?: string;
     }): void;
+    _refilterCompletionItems(): void;
+    _onCursorChange(event: unknown): void;
+    _currentSelection: monaco.Selection | null;
   };
   readonly widget: {
     readonly isInitialized: boolean;
     readonly value: {
       readonly _state: number;
+      readonly onDidFocus: monaco.IEvent<unknown>;
       getFocusedItem(): FocusedSuggestion | undefined;
+      _setDetailsVisible(visible: boolean): void;
+      showSuggestions(
+        completionModel: unknown,
+        selectionIndex: number,
+        isFrozen: boolean,
+        isAuto: boolean,
+        noFocus: boolean,
+      ): void;
     };
   };
   getOverwriteInfo(
@@ -324,11 +354,40 @@ export interface SuggestInternals {
     readonly before: number;
     readonly after: number;
   };
-  /** `acceptSelectedSuggestion` without its undo stops (one insert, one undo step). */
-  insert(focused: FocusedSuggestion): void;
+  /**
+   * `acceptSelectedSuggestion` without its undo stops (one insert, one
+   * undo step), the item's `additionalTextEdits` with it. An item not
+   * resolved yet that has none so far is inserted without them, and
+   * Monaco is kept from adding them itself once it is (it would, outside
+   * every engine): `"late"`, the page's to follow (`page/completion.ts`).
+   */
+  insert(focused: FocusedSuggestion): "whole" | "late";
+  /**
+   * Whether the focused item's documentation is shown beside the widget
+   * (Monaco's details pane; one setting for every editor).
+   */
+  details(visible: boolean): void;
   /** Hide it and drop its request (`hideSuggestWidget`, which a request on the way would not reach). */
   cancel(): void;
+  /**
+   * Whether the items show with the first focused, each time they show
+   * (refiltered as typing goes on too), however the menu was opened:
+   * Monaco's own `suggest.selectionMode` applies to typed openings alone.
+   */
+  preselect(on: boolean): void;
+  /**
+   * Put the focused item's text where it would go, in place of the text it
+   * replaces, with the menu left as it is: its items (not filtered again by
+   * the text put) and the focus. Vim's wildmenu inserting a match. The
+   * text it replaced, or `undefined` with none focused.
+   */
+  put(): string | undefined;
+  /** `listener` after each change of the focused item (a move, or the first focused as the items show). */
+  onFocus(listener: () => void): monaco.IDisposable;
 }
+
+/** Each editor's `SuggestInternals.preselect`, read by its widget's `showSuggestions`. */
+const preselecting = new WeakMap<object, { on: boolean }>();
 
 export function suggestInternals(
   editor: monaco.editor.ICodeEditor,
@@ -355,10 +414,73 @@ export function suggestInternals(
       return { before: info.overwriteBefore, after: info.overwriteAfter };
     },
     insert: (focused) => {
+      const { item } = focused;
+      const late =
+        !item.isResolved && item.completion.additionalTextEdits === undefined;
+      // An array, even empty, is applied at once: Monaco then waits for no resolve.
+      if (late) item.completion.additionalTextEdits = [];
       controller._insertSuggestion(focused, NO_UNDO_STOPS);
+      return late ? "late" : "whole";
+    },
+    details: (visible) => {
+      widget.value._setDetailsVisible(visible);
     },
     cancel: () => {
       controller.cancelSuggestWidget();
+    },
+    put: () => {
+      const focused = widget.isInitialized
+        ? widget.value.getFocusedItem()
+        : undefined;
+      const model = editor.getModel();
+      const at = editor.getPosition();
+      if (!focused || !model || !at) return undefined;
+      const info = controller.getOverwriteInfo(focused.item, false);
+      const range = new monaco.Range(
+        at.lineNumber,
+        at.column - info.overwriteBefore,
+        at.lineNumber,
+        at.column + info.overwriteAfter,
+      );
+      const replaced = model.getValueInRange(range);
+      const text = focused.item.completion.insertText;
+      // The model hears no change: it would filter its items again by the
+      // text put, or close on a cursor moved by an edit.
+      const suggestModel = controller.model;
+      const refilter = suggestModel._refilterCompletionItems;
+      const onCursor = suggestModel._onCursorChange;
+      suggestModel._refilterCompletionItems = () => undefined;
+      suggestModel._onCursorChange = () => undefined;
+      try {
+        editor.executeEdits("devhub.put", [{ range, text }]);
+        editor.setPosition({
+          lineNumber: at.lineNumber,
+          column: range.startColumn + text.length,
+        });
+      } finally {
+        suggestModel._refilterCompletionItems = refilter;
+        suggestModel._onCursorChange = onCursor;
+        suggestModel._currentSelection = editor.getSelection();
+      }
+      return replaced;
+    },
+    onFocus: (listener) =>
+      widget.value.onDidFocus(() => {
+        listener();
+      }),
+    preselect: (on) => {
+      const shown = widget.value;
+      let flag = preselecting.get(shown);
+      if (flag === undefined) {
+        flag = { on };
+        preselecting.set(shown, flag);
+        const show = shown.showSuggestions.bind(shown);
+        const state = flag;
+        shown.showSuggestions = (model, index, frozen, auto, noFocus) => {
+          show(model, index, frozen, auto, noFocus || !state.on);
+        };
+      }
+      flag.on = on;
     },
   };
 }

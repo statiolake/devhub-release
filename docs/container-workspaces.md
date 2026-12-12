@@ -410,7 +410,7 @@ it; a project's `CLAUDE.md` can name it too.
 ## Attaching and creating
 
 **Attach to a running container** comes first (CW3). `DevHub: Attach
-Container…` on a Workspace (its row's menu, the palette):
+Container…` on a Workspace (its row's menu, the command line):
 
 - lists `docker ps` on the Workspace's machine in the quick pick;
 - keeps those containers that bind-mount the Workspace's folder or an
@@ -429,11 +429,11 @@ As built (CW3): the list is the running containers (`docker ps`);
 (`verifiedAttachment`), shared by the quick pick and `attachContainerRef`
 (the `workspace.attachContainer` of extensions). Compose labels name the ref
 only when the container is the sole one of its service (`ps --all`), since
-`locateContainer` refuses two; otherwise its name. Both commands are palette
-only (`DevHub: Attach Container…`, `DevHub: Detach Container`) and in the
+`locateContainer` refuses two; otherwise its name. Both commands are command
+line only (`DevHub: Attach Container…`, `DevHub: Detach Container`) and in the
 row menu; detaching is the intent `set_workspace_container` with no container.
 
-As built (CW4): `DevHub: Open Container Terminal` (palette only, offered on
+As built (CW4): `DevHub: Open Container Terminal` (command line only, offered on
 a Workspace that has a container) and the Editor's `:terminal` (no argument:
 Vim's `:terminal {cmd}` is E488) are one path, `AppController.openContainerTerminal`.
 It finds the container through `toolchainFor` (started when stopped, so a
@@ -478,8 +478,8 @@ Container` on a Workspace with a `devcontainer.json`:
 As built (CW7), `main/runtime/devcontainer.ts`, `worktreeMount.ts` and
 `buildLog.ts`:
 
-- `DevHub: Reopen in Container` (command `reopen_in_container`, palette
-  only: the row cannot tell whether the folder has a definition) lists the
+- `DevHub: Reopen in Container` (command `reopen_in_container`, command
+  line only: the row cannot tell whether the folder has a definition) lists the
   folder's definitions on its machine (`devContainerConfigsIn`:
   `.devcontainer/devcontainer.json`, `.devcontainer.json`, then
   `.devcontainer/<name>/devcontainer.json` by name), asks which in the quick

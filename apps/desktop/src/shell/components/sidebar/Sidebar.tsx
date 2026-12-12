@@ -130,7 +130,7 @@ function setTreeTabStop(
  * type goes to the arrow-key walk.
  *
  * **A keyboard selection means "and stay here."** Somebody is standing in the
- * Sidebar after `focus_sidebar` (from the command palette) and walking it
+ * Sidebar after `focus_sidebar` (from the command line) and walking it
  * with the arrows; Return there chooses a row without leaving the list, and
  * the next ↓ has to still be a ↓. Escape is the way out, and it is the same
  * request this makes.
@@ -1641,7 +1641,7 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
   const treeHadFocus = useRef(false);
 
   /**
-   * `focus_sidebar`: put the keyboard on the row that is selected. (Palette
+   * `focus_sidebar`: put the keyboard on the row that is selected. (Command line
    * only since `Cmd+Q S` was taken from it; `S` is unbound now.)
    *
    * The tree's roving tab stop is already the selected row — the layout effect

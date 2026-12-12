@@ -41,6 +41,7 @@ export function AgentsDevhubLinks({
       places: linkPlaces(snapshot, board),
       navigate: (target) => navigateLink(target, ports),
       sessionAgent: ports.sessionAgent,
+      closed: (kind, id) => shellBridge().devhubClosed(kind, id),
       reportFailure,
       copyLink: (link, markdown) =>
         shellBridge().copyDevhubLink(link, markdown),

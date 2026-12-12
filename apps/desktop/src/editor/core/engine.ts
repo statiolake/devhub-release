@@ -33,6 +33,7 @@
  */
 
 import type { TextBuffer } from "./buffer";
+import { UNRESOLVED } from "./change";
 import { clamp, isVisual, normalise } from "./cursors";
 import { CHAR_KEY, COMMIT_KEY } from "./keys";
 import { keymapMode, transition, type ModeEvent } from "./modes";
@@ -97,6 +98,17 @@ export interface Outcome {
   readonly record?: Command;
 }
 
+/** How fed keys are taken (`EngineCore.feedKeys`). */
+export interface FeedOptions {
+  /** Everything they change is one undo step. */
+  readonly oneUndoStep?: boolean;
+  /**
+   * They are looked up in DevHub's defaults alone, not through the
+   * person's bindings (Vim's `noremap`: what a binding of theirs feeds).
+   */
+  readonly noremap?: boolean;
+}
+
 /** The state the executor works on. Only the executor (`execute.ts`) and the engine use it. */
 export interface EngineCore {
   readonly buffer: TextBuffer;
@@ -110,7 +122,11 @@ export interface EngineCore {
   setMode(event: ModeEvent, operator?: string): void;
   /** Set the cursors (clamped by the mode's caret rule, normalised). */
   setCursors(set: CursorSet): void;
-  /** Places with curswant set again from where they are (after an undo, a click). */
+  /**
+   * Places with curswant set again from where they are (after an undo, a
+   * click): measured when a command first needs it (`UNRESOLVED` until
+   * then), as Vim's `w_set_curswant`.
+   */
   placesToSet(places: CursorPlaces): CursorSet;
   setMessage(message: Message | undefined): void;
   /** The register a macro is being recorded into (`q`), or `undefined`. */
@@ -146,10 +162,7 @@ export interface EngineCore {
   /** `.`: the last change again, at every cursor, with `count` in place of its own. */
   repeatLast(count: number | undefined): Outcome;
   /** Keys as if typed (a macro, `:normal`); stops at the first command that fails. */
-  feedKeys(
-    keys: readonly Key[],
-    options?: { readonly oneUndoStep?: boolean },
-  ): Outcome;
+  feedKeys(keys: readonly Key[], options?: FeedOptions): Outcome;
   /**
    * An ex command waits for the shell (`ExShell.run`): `start` begins the
    * work and is given `done`, to call once, later, with the answer; it
@@ -267,8 +280,18 @@ export interface Wait {
   readonly timers: (() => void)[];
   /** What `.` repeats once it went well (the waiting command, when repeatable). */
   record: ChangeRecord | undefined;
-  /** Keys fed after the waiting command (a macro's rest, `2@a`'s second): given after the answer. */
-  readonly rest: Key[];
+  /**
+   * Keys fed after the waiting command (a macro's rest, `2@a`'s second),
+   * given after the answer, each run as it was fed: with the person's
+   * bindings, or without them (`noremap`, a `keys` binding's).
+   */
+  readonly rest: FedRun[];
+}
+
+/** Keys fed together, and whether the person's bindings are looked up for them. */
+interface FedRun {
+  readonly keys: readonly Key[];
+  readonly noremap: boolean;
 }
 
 /** What `Engine.waitingFor` says: the wait the status bar shows. */
@@ -289,9 +312,12 @@ export interface EngineOptions {
   readonly execute: Executor;
   /** The cursors to start with (default: one at 1:1). */
   readonly cursors?: CursorPlaces;
+  /** The mode to start in; insert or replace starts an insert there, as `:startinsert` does. */
   readonly mode?: Mode;
   /** An option's value; default: none is known (every lookup is `undefined`). */
   readonly option?: (name: string) => unknown;
+  /** Whether the window's completion menu shows (the `completion` keys are looked up first); default: never. */
+  readonly menuShown?: () => boolean;
   /** Hears jumps and mode changes (`createEngine` gives them to the hooks). */
   readonly listener?: (event: HookEvent) => void;
   /** What a command line typed by fed keys reads (`:normal :<C-r>a`); default: nothing. */
@@ -320,6 +346,7 @@ export class Engine implements EngineCore {
   private readonly keymap: Keymap;
   private readonly execute: Executor;
   private readonly optionOf: (name: string) => unknown;
+  private readonly menuShown: () => boolean;
   private readonly listener: (event: HookEvent) => void;
   private readonly cmdlineEnv: CmdlineEnv;
   private mode_: Mode;
@@ -344,6 +371,8 @@ export class Engine implements EngineCore {
   private replaying = false;
   /** Keys are fed (`feedKeys`), not typed: a macro does not record them. */
   private feeding = 0;
+  /** The keys being fed are looked up in DevHub's defaults alone (`FeedOptions.noremap`). */
+  private noremapNow = false;
   private noUndoStops = 0;
   /** `i_CTRL-O`: the insert or replace mode its one command returns to. */
   private oneCommand: Mode | undefined;
@@ -384,6 +413,7 @@ export class Engine implements EngineCore {
     this.keymap = options.keymap;
     this.execute = options.execute;
     this.optionOf = options.option ?? (() => undefined);
+    this.menuShown = options.menuShown ?? (() => false);
     this.listener = options.listener ?? (() => undefined);
     this.cmdlineEnv = options.cmdlineEnv ?? {
       history: () => [],
@@ -404,6 +434,10 @@ export class Engine implements EngineCore {
       primary: 0,
     };
     this.cursorSet = clamp(this.buffer, this.placesToSet(places), this.modeNow);
+    // Begun in insert or replace mode, its insert is there from the start:
+    // what is typed is logged, and `<Esc>` ends it, as after `i`.
+    if (this.mode_ === "insert" || this.mode_ === "replace")
+      this.session = { options: {}, beforeEach: undefined, log: [] };
     this.show();
   }
 
@@ -683,8 +717,8 @@ export class Engine implements EngineCore {
   }
 
   /** After an answer: the fed keys left (they may wait again, keeping the rest), then the held inputs. */
-  private goOn(rest: readonly Key[]): void {
-    if (rest.length > 0) {
+  private goOn(rest: readonly FedRun[]): void {
+    for (const run of rest) {
       const there = this.elsewhere();
       if (there !== undefined && "error" in there) {
         this.messageNow = { text: there.error, error: true };
@@ -692,8 +726,9 @@ export class Engine implements EngineCore {
         this.dropHeld();
         return;
       }
-      // A failure stops the replay, and what was typed goes with it.
-      if ((there ?? this).feedKeys(rest).failed) {
+      // A failure stops the replay, and what was typed goes with it. A run
+      // that waits again keeps the runs after it (`feedKeys` while waiting).
+      if ((there ?? this).feedKeys(run.keys, { noremap: run.noremap }).failed) {
         this.failedNow = true;
         this.dropHeld();
         return;
@@ -875,18 +910,39 @@ export class Engine implements EngineCore {
       key,
       keymapMode(this.modeNow),
       this.keymap,
-      {
-        recording: this.shared.macro !== undefined,
-        option: (name) => this.optionOf(name),
-      },
+      this.lookupContext(),
     );
     this.parser = result.state;
+    // A binding of the person's in insert mode: its keys are no part of
+    // what the insert typed; what it feeds is, as it is typed.
+    if (
+      result.command?.kind === "feed" &&
+      this.session &&
+      !this.replaying &&
+      (this.modeNow === "insert" || this.modeNow === "replace")
+    ) {
+      this.session.log.splice(-result.command.keys.length);
+    }
     if (result.cancelled) {
       this.failedNow = true;
       if (this.oneCommand !== undefined && this.modeNow === "normal")
         this.backToInsert();
     }
     if (result.command) this.run(result.command);
+  }
+
+  /**
+   * What a lookup depends on besides the keys: `.`'s replay and keys a
+   * binding of the person's feeds see DevHub's defaults alone.
+   */
+  private lookupContext() {
+    return {
+      recording: this.shared.macro !== undefined,
+      noremap: this.noremapNow || this.replaying,
+      // Fed keys and `.` never see the menu (`InsertContext.menu`).
+      menu: this.modeNow === "insert" && !this.fed && this.menuShown(),
+      option: (name: string) => this.optionOf(name),
+    };
   }
 
   private recordKeys(keys: readonly Key[]): void {
@@ -931,10 +987,7 @@ export class Engine implements EngineCore {
         const found = this.keymap.lookup(
           keymapMode(this.modeNow),
           [COMMIT_KEY],
-          {
-            recording: this.shared.macro !== undefined,
-            option: (name) => this.optionOf(name),
-          },
+          this.lookupContext(),
         );
         if (found.kind === "binding") {
           if (found.binding.kind !== "insert") {
@@ -1063,13 +1116,31 @@ export class Engine implements EngineCore {
   }
 
   placesToSet(places: CursorPlaces): CursorSet {
+    // Not measured here: cursors are put where a window starts, and its
+    // page may not be laid out then (a hidden Editor made again), where
+    // nothing can be measured. A command measures it (`measureWant`).
     return {
       cursors: places.cursors.map((c) => ({
         head: c.head,
         anchor: c.anchor,
-        wantX: this.view.xOf(c.head),
+        wantX: UNRESOLVED,
       })),
       primary: places.primary,
+    };
+  }
+
+  /**
+   * Each curswant left to be measured (`placesToSet`), measured where its
+   * cursor is: before a command runs here, the only reader of curswant.
+   */
+  private measureWant(): void {
+    const set = this.cursorSet;
+    if (!set.cursors.some((c) => Number.isNaN(c.wantX))) return;
+    this.cursorSet = {
+      ...set,
+      cursors: set.cursors.map((c) =>
+        Number.isNaN(c.wantX) ? { ...c, wantX: this.view.xOf(c.head) } : c,
+      ),
     };
   }
 
@@ -1092,6 +1163,7 @@ export class Engine implements EngineCore {
   continueFrom<T>(from: EngineCore, f: () => T): T {
     const fed = from.fed ? 1 : 0;
     this.feeding += fed;
+    this.measureWant();
     try {
       return f();
     } finally {
@@ -1108,6 +1180,7 @@ export class Engine implements EngineCore {
     const waitBefore = this.shared.wait;
     this.runningKeys = command.keys;
     let outcome: Outcome;
+    this.measureWant();
     try {
       outcome = this.execute(command, this);
     } finally {
@@ -1158,7 +1231,10 @@ export class Engine implements EngineCore {
             this.processKey(key);
             const wait = this.shared.wait;
             if (wait) {
-              wait.rest.push(...then.slice(index + 1));
+              wait.rest.push({
+                keys: then.slice(index + 1),
+                noremap: this.noremapNow,
+              });
               break;
             }
           }
@@ -1377,6 +1453,7 @@ export class Engine implements EngineCore {
       command = { ...command, register: String(n + 1) };
     }
     this.replaying = true;
+    this.measureWant();
     try {
       const outcome = this.execute(command, this);
       if (!outcome.failed && last.log) {
@@ -1397,14 +1474,11 @@ export class Engine implements EngineCore {
     }
   }
 
-  feedKeys(
-    keys: readonly Key[],
-    options: { readonly oneUndoStep?: boolean } = {},
-  ): Outcome {
+  feedKeys(keys: readonly Key[], options: FeedOptions = {}): Outcome {
     // A command waits (`2@a` after the first waited): these keys go on after it.
     const waiting = this.shared.wait;
     if (waiting) {
-      waiting.rest.push(...keys);
+      waiting.rest.push({ keys, noremap: options.noremap === true });
       return { failed: false };
     }
     if (this.feeding >= MAX_FEED_DEPTH) {
@@ -1415,6 +1489,8 @@ export class Engine implements EngineCore {
       return { failed: true };
     }
     this.feeding++;
+    const noremapBefore = this.noremapNow;
+    this.noremapNow = options.noremap === true;
     if (options.oneUndoStep) this.noUndoStops++;
     let line: CmdlineState | undefined;
     try {
@@ -1465,6 +1541,7 @@ export class Engine implements EngineCore {
       return { failed: false };
     } finally {
       this.feeding--;
+      this.noremapNow = noremapBefore;
       if (options.oneUndoStep) {
         this.noUndoStops--;
         this.undoStop();
@@ -1476,7 +1553,7 @@ export class Engine implements EngineCore {
   private suspendAt(keys: readonly Key[], index: number): boolean {
     const wait = this.shared.wait;
     if (!wait) return false;
-    wait.rest.push(...keys.slice(index + 1));
+    wait.rest.push({ keys: keys.slice(index + 1), noremap: this.noremapNow });
     return true;
   }
 

@@ -64,7 +64,7 @@ describe("where the cursor is", () => {
   });
 
   it("'quoteescape' is an option", () => {
-    harness('x = "a\\\\"|b"', { options: { quoteescape: "" } })
+    harness('x = "a\\\\"|b"', { options: { "editor.quote_escape": "" } })
       .keys('di"')
       .is('x = "a\\\\"|"');
   });

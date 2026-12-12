@@ -6,8 +6,8 @@
  * and write the same last search.
  *
  * Patterns are JavaScript regular expressions (flags `m` and `u`, plus `i`
- * unless the case matters); `\n` matches across lines. 'ignorecase' and
- * 'smartcase' decide the case (`patternMatchCase`).
+ * unless the case matters); `\n` matches across lines. `editor.ignore_case` and
+ * `editor.smart_case` decide the case (`patternMatchCase`).
  */
 
 import type { Lines } from "./buffer";
@@ -23,7 +23,7 @@ export interface LastSearch {
   /** The offset typed after the pattern (`e+1`), or `undefined`. */
   readonly offset: string | undefined;
   /**
-   * 'smartcase' is not used for it, nor for `n` `N` after it (`*` `#` `gd`
+   * `editor.smart_case` is not used for it, nor for `n` `N` after it (`*` `#` `gd`
    * `gD`, visual `*` `#`; `:help 'smartcase'`).
    */
   readonly noSmartcase?: boolean;
@@ -67,8 +67,8 @@ export function regexError(pattern: string): string | undefined {
 }
 
 /**
- * Whether a pattern matches case ('ignorecase', 'smartcase'): with
- * 'smartcase' an uppercase letter in the pattern makes it match case; the
+ * Whether a pattern matches case (`editor.ignore_case`, `editor.smart_case`): with
+ * `editor.smart_case` an uppercase letter in the pattern makes it match case; the
  * letters of escapes (`\W` `\S` `\D` `\B` `\p{Lu}` `é` ...) and group
  * names do not count.
  */
@@ -86,7 +86,7 @@ export function patternMatchCase(
   return /\p{Lu}/u.test(bare);
 }
 
-/** Whether the last search matches case, by the options ('ignorecase', 'smartcase'). */
+/** Whether the last search matches case, by the options (`editor.ignore_case`, `editor.smart_case`). */
 export function searchMatchCase(
   search: LastSearch,
   ignorecase: boolean,

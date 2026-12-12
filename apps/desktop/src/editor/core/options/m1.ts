@@ -1,5 +1,5 @@
 /**
- * 'whichwrap' (`:help 'whichwrap'`): the keys that move to the previous or
+ * `editor.which_wrap` (`:help 'whichwrap'`): the keys that move to the previous or
  * next line at the first or last character of a line. Vim's default `b,s`:
  * `<BS>` and `<Space>` wrap, `h` `l` and the arrows do not. Read by the
  * left-right motions of `motions/char.ts`.
@@ -10,13 +10,9 @@ import { defineOption } from "../registry";
 const FLAGS = /^[bshl<>~[\],]*$/u;
 
 export const whichwrap = defineOption<string>({
-  name: "whichwrap",
-  short: "ww",
-  type: "string",
-  default: "b,s",
-  scope: "global",
+  setting: "editor.which_wrap",
   validate: (value) =>
     FLAGS.test(value)
       ? undefined
-      : `E474: 引数が正しくありません: whichwrap=${value}`,
+      : `E474: 引数が正しくありません: editor.which_wrap ${value}`,
 });

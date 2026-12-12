@@ -68,6 +68,11 @@ export interface ExtensionHostOptions {
   /** The environment its servers run in. */
   readonly env?: NodeJS.ProcessEnv;
   /**
+   * The UI host's: every secret DevHub handed an extension (the broker's
+   * `Redactions`), replaced in the LSP trace as in the call log.
+   */
+  readonly redact?: (text: string) => string;
+  /**
    * Each port's peer, once its `host/*` is answered: the UI host's broker
    * and a link host's parts take theirs (`entry.ts`).
    */
@@ -104,6 +109,7 @@ export class ExtensionHost {
       now: options.now,
       env: options.env ?? process.env,
       log: (level, text) => this.log(level, text),
+      ...(options.redact === undefined ? {} : { redact: options.redact }),
       // Asked just before each server's spawn; no main, no answer, no start.
       checkProgram: async (server, argv, programs) => {
         const main = this.#main;

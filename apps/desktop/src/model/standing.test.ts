@@ -9,6 +9,9 @@ import {
   standingsTold,
   standingsUntold,
   unsettledEvent,
+  lastWordsSection,
+  QUOTED_WORDS_CHARS,
+  SAID_KEPT_CHARS,
   READ_IN_FULL,
   type Condition,
   type Standing,
@@ -327,5 +330,90 @@ describe("the ledger holds no row of the person's, and no retired kind", () => {
       ).toBe(false);
     for (const kind of STANDING_KINDS_LIST)
       expect(Object.keys(STANDING_KINDS[kind]), kind).not.toContain("premise");
+  });
+});
+
+describe("the last words of those told on the ladder (lastWordsSection, statiolake/project-items#205)", () => {
+  const at = Date.UTC(2026, 0, 1, 1);
+  const member = "a1b2c3d4-0000-4000-8000-000000000000";
+
+  it("quotes each agent told as its own, says why where there are no words, and never the master's rung", () => {
+    const section = lastWordsSection(
+      [
+        { to: "member", at, text: "t", agentId: member },
+        { to: "leader", at, text: "t", agentId: "f0" },
+        { to: "leader", at, text: "t", agentId: "f1" },
+        { to: "leader", at, text: "t", agentId: "f2" },
+        { to: "leader", at, text: "t", agentId: "f3" },
+        { to: "leader", at, text: "t", failed: true, agentId: "f4" },
+        { to: "leader", at, text: "t" },
+        { to: "master", at, text: "t" },
+      ],
+      [
+        { kind: "said", text: "一行目\n\n三行目" },
+        { kind: "said", text: "  " },
+        { kind: "no_turn" },
+        { kind: "not_found" },
+        { kind: "gone" },
+        undefined,
+        undefined,
+        undefined,
+      ],
+    );
+    expect(section).toContain(
+      `### メンバー [a1b2c3d4](devhub:agent/${member}) (2026-01-01T01:00:00.000Z に伝えた)\n\n> 一行目\n>\n> 三行目\n`,
+    );
+    expect(section).toContain(
+      "[f0](devhub:agent/f0) (2026-01-01T01:00:00.000Z に伝えた)\n\n(何も言わずにターンを終えた)",
+    );
+    expect(section).toContain(
+      "(伝えた語を受けたターンが終わっていない: 取っていないか、まだ動いている)",
+    );
+    expect(section).toContain("(伝えた語がその会話に見つからない");
+    expect(section).toContain("(その会話はもうない: エージェントが閉じられた)");
+    expect(section).toContain(
+      "(そのターンは失敗した: 伝えた語は誰にも読まれていない)",
+    );
+    expect(section).toContain("(誰に伝えたか記録がない: 言葉を読めない)");
+    expect(section).not.toContain("マスター");
+    expect(section).not.toContain("## 全文");
+    expect(
+      lastWordsSection(
+        [{ to: "member", at, text: "t", agentId: member }],
+        [{ kind: "unread", why: "EACCES" }],
+      ),
+    ).toContain("(会話を読めなかった: EACCES)");
+  });
+
+  it("cuts a long one where it is quoted, and gives it whole at the end", () => {
+    const long = "あ".repeat(QUOTED_WORDS_CHARS + 5);
+    const section = lastWordsSection(
+      [{ to: "leader", at, text: "t", agentId: "f0" }],
+      [{ kind: "said", text: long }],
+    );
+    expect(section).toContain(
+      `> ${"あ".repeat(QUOTED_WORDS_CHARS)}\n\n(ここまで ${String(QUOTED_WORDS_CHARS)} 字。全 ${String(long.length)} 字は末尾の「全文」に)`,
+    );
+    expect(
+      section.endsWith(
+        `## 全文\n\n### リーダー [f0](devhub:agent/f0)\n\n> ${long}`,
+      ),
+    ).toBe(true);
+  });
+
+  it("keeps on a rung whom it was told to and the words its turn said (cut), read back from the file", () => {
+    const told = standingsTold(
+      standingsNow([], [failing], READ_IN_FULL, 0),
+      [failing],
+      "leader",
+      at,
+      undefined,
+      false,
+      { agentId: "f0", said: "x".repeat(SAID_KEPT_CHARS + 1) },
+    );
+    expect(told[0]!.rungs![0]).toMatchObject({ agentId: "f0" });
+    expect(told[0]!.rungs![0]!.said).toHaveLength(SAID_KEPT_CHARS);
+    const back = readStandings(JSON.parse(JSON.stringify(told)));
+    expect(back.standings).toEqual(told);
   });
 });

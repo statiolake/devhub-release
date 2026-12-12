@@ -1,4 +1,5 @@
 import {
+	appendFileSync,
 	existsSync,
 	readFileSync,
 	readdirSync,
@@ -18,6 +19,8 @@ import {
 	type Escalation,
 } from "../../model/escalations.js";
 import { makeTempDir } from "../../model/testTemp.js";
+import { ARCHIVE_FILE, readArchive } from "../../model/archive.js";
+import { HANDLED_BUG_REPORTS_KEPT } from "../../model/bugReports.js";
 
 function folder(files: Record<string, unknown> = {}): string {
 	const dir = makeTempDir("tasks-");
@@ -636,6 +639,9 @@ describe("the task store on disk", () => {
 			write: (at, text) => {
 				if (broken && at === on) throw full;
 				writeFileSync(at, text);
+			},
+			append: (at, text) => {
+				appendFileSync(at, text);
 			},
 			moveAside: () => {
 				throw new Error("nothing is moved aside");
@@ -1365,8 +1371,12 @@ describe("the closed escalations kept: the last CLOSED_KEPT", () => {
 		expect(ids).not.toContain(closed[0]);
 		expect(ids).not.toContain(closed[1]);
 		for (const id of closed.slice(2)) expect(ids).toContain(id);
+		// What left is in the archive (#207): asked for, it is what it was.
 		expect(() => store.requireEscalation(closed[0]!)).toThrow(
-			new RegExp(`keeps the last ${String(CLOSED_KEPT)} closed`, "u"),
+			new RegExp(
+				`^!${String(closed[0])} 「不具合 1」 on %\\d+ closed: withdrawn at .+ What is closed is read only: nothing changed`,
+				"u",
+			),
 		);
 	});
 });
@@ -1787,5 +1797,154 @@ describe("what only a conversion wrote, in a file of this version", () => {
 		expect(loaded.store.gate(2)?.note).toBeUndefined();
 		expect(loaded.store.gate(1)).not.toHaveProperty("migrated");
 		expect(TaskStore.load(dir, undefined, 6).migrated).toBeUndefined();
+	});
+});
+
+describe("the archive: what leaves the tasks file is kept apart, read only (statiolake/project-items#207)", () => {
+	/** A store on disk that counts each read of the archive. */
+	const onDisk = (dir: string) => {
+		const reads: string[] = [];
+		const order: string[] = [];
+		const io: TaskStoreIo = {
+			exists: existsSync,
+			read: (path) => {
+				reads.push(path);
+				return readFileSync(path, "utf8");
+			},
+			write: (path, text) => {
+				order.push(path);
+				writeFileSync(path, text);
+			},
+			append: (path, text) => {
+				order.push(path);
+				appendFileSync(path, text);
+			},
+			moveAside: () => undefined,
+		};
+		return { ...TaskStore.load(dir, io), reads, order };
+	};
+
+	it("appends a task done or dropped, before the tasks file is written; the tasks file never holds it again, and nothing reads the archive until it is asked for", () => {
+		const dir = folder();
+		const { store, reads, order } = onDisk(dir);
+		const done = store.createTask({ title: "移行" }, 1);
+		const dropped = store.createTask({ title: "やめた" }, 2);
+		store.setLoopFields(done.id, () => ({
+			cleanupHold: {
+				what: "完了",
+				why: "マスターの「完了」",
+				leftovers: [],
+				at: 50,
+			},
+		}));
+		order.length = 0;
+		store.complete(done.id, undefined, 100);
+		store.drop([dropped.id], 200);
+		const archive = join(dir, ARCHIVE_FILE);
+		expect(order[0]).toBe(archive);
+		expect(order).toContain(join(dir, TASKS_FILE));
+		const read = readArchive(readFileSync(archive, "utf8"));
+		expect(read.unread).toBe(0);
+		expect([...read.records.values()]).toMatchObject([
+			{
+				kind: "task",
+				id: done.id,
+				title: "移行",
+				how: "完了",
+				at: 100,
+				why: "マスターの「完了」",
+			},
+			{ kind: "task", id: dropped.id, title: "やめた", how: "外す" },
+		]);
+		expect(store.tasks()).toEqual([]);
+		// Writing it and every change since never read it.
+		expect(reads.filter((one) => one === archive)).toEqual([]);
+		// A lookup does, once, and finds it; a restart's store too.
+		expect(store.closed("task", done.id)).toMatchObject({
+			title: "移行",
+			how: "完了",
+		});
+		expect(store.closed("task", dropped.id)).toMatchObject({ how: "外す" });
+		expect(reads.filter((one) => one === archive)).toHaveLength(1);
+		const again = TaskStore.load(dir).store;
+		expect(again.closed("task", done.id)).toMatchObject({ title: "移行" });
+		// A number is never given again.
+		expect(again.createTask({ title: "次" }, 300).id).toBe(dropped.id + 1);
+	});
+
+	it("refuses a write that names a closed task with what it was: read only, nothing changed, where its record and log are", () => {
+		const store = TaskStore.inMemory();
+		const task = store.createTask({ title: "移行" }, 1);
+		store.complete(task.id, "済んだ", 100);
+		expect(() => store.edit(task.id, { title: "x" }, 200)).toThrow(
+			`%${String(task.id)} 「移行」 closed: 完了 at ${new Date(100).toISOString()} (済んだ). What is closed is read only: nothing changed (its record: 'devhub --tell task show ${String(task.id)}'; its log: 'devhub --tell decisions search %${String(task.id)}'). Work that goes on is a new task: 'devhub --tell task new'.`,
+		);
+		// One that never was is still none.
+		expect(() => store.requireTask(task.id + 1)).toThrow(/there is no %2/u);
+	});
+
+	it("keeps a handled bug report let go past the kept ones, and a write naming it is refused with what it was", () => {
+		const store = TaskStore.inMemory();
+		const task = store.createTask({ title: "A" }, 1);
+		const ids: number[] = [];
+		for (let n = 0; n <= HANDLED_BUG_REPORTS_KEPT; n += 1) {
+			const one = store.raiseBug(
+				{
+					taskId: task.id,
+					blocking: true,
+					origin: "devhub",
+					title: `壊れた ${String(n)}`,
+					markdown: "x",
+				},
+				10 + n,
+			);
+			store.setBug(one.id, (was) => ({
+				...was,
+				handled: { at: 100 + n, how: "close" },
+			}));
+			ids.push(one.id);
+		}
+		expect(store.bugReport(ids[0]!)).toBeUndefined();
+		expect(store.closed("bug", ids[0]!)).toMatchObject({
+			title: "壊れた 0",
+			handled: "close",
+			at: 100,
+		});
+		expect(() => store.requireBug(ids[0]!)).toThrow(
+			/bug 1 「壊れた 0」 on %1 closed: close at/u,
+		);
+		expect(() => store.requireBug(999)).toThrow("bug 999 does not exist.");
+	});
+
+	it("puts nothing in the archive for a transaction that threw: what left came back", () => {
+		const archive: string[] = [];
+		const store = TaskStore.inMemory(undefined, archive);
+		const task = store.createTask({ title: "A" }, 1);
+		expect(() =>
+			store.transaction(() => {
+				store.complete(task.id, undefined, 10);
+				throw new Error("no");
+			}),
+		).toThrow("no");
+		expect(store.task(task.id)).toBeDefined();
+		expect(store.closed("task", task.id)).toBeUndefined();
+		expect(archive).toEqual([]);
+		store.complete(task.id, undefined, 20);
+		expect(readArchive(archive.join("")).records.size).toBe(1);
+	});
+
+	it("counts the lines that do not read, and says so where a lookup finds nothing", () => {
+		const dir = folder({ [ARCHIVE_FILE]: "not json\n" });
+		const { store } = TaskStore.load(dir);
+		const task = store.createTask({ title: "A" }, 1);
+		// Gone from the tasks file with no record (as before there was an archive).
+		const raw = JSON.parse(JSON.stringify(store.file)) as { tasks: unknown[] };
+		raw.tasks = [];
+		writeFileSync(join(dir, TASKS_FILE), JSON.stringify(raw));
+		const again = TaskStore.load(dir).store;
+		expect(again.closed("task", task.id)).toBeUndefined();
+		expect(() => again.requireTask(task.id)).toThrow(
+			/is finished \(done, or dropped\) and not in the archive \(1 line\(s\) of the archive do not read\)/u,
+		);
 	});
 });

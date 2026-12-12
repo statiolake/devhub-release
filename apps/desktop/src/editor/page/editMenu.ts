@@ -14,6 +14,8 @@
  *   `gra`: the language server's keys, greyed when no server of the
  *   buffer provides the feature. They are normal-mode keys, so visual mode
  *   is left first (`<Esc>`) and insert mode runs them as `CTRL-O` does.
+ * - 診断を表示 `CTRL-W d` (greyed without a server) and すべての診断を表示
+ *   `:diagnostics`, as Neovim's right-click menu has them.
  *
  * The seam for an extension's entries (decision 26: a context menu is a
  * contribution point DevHub hosts) is `extra`: they would come after a
@@ -90,6 +92,17 @@ export function editMenu(
       enabled: facts.provides("rename") && facts.modifiable,
     },
     server("codeAction", "コードアクション", "codeAction", ["g", "r", "a"]),
+    // Neovim's right-click menu's "Show Diagnostics" and "Show All Diagnostics".
+    {
+      ...server("diagnostics", "診断を表示", "diagnostics", ["<C-w>", "d"]),
+      separatorBefore: true,
+    },
+    {
+      id: "allDiagnostics",
+      label: "すべての診断を表示",
+      keys: fromNormal(facts.mode, [":", ..."diagnostics", "<CR>"]),
+      enabled: true,
+    },
   ];
   return extra.length === 0
     ? items

@@ -491,7 +491,7 @@ ${NUMBER_NOTATION}
 
 ## Other
 
-    devhub --tell commands            # DevHub's command palette, by id
+    devhub --tell commands            # DevHub's command line, by id
     devhub --tell run next_agent      # run one by id (one that would open a picker is refused)
     devhub --tell focus A             # select an agent (or a workspace W) in DevHub
     devhub --tell notify "Agent X finished the migration"

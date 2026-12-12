@@ -98,8 +98,8 @@ export interface ExtensionServicesPorts {
 		workspace: string,
 		title: string,
 	): Promise<PickedElement | undefined>;
-	writeClipboard(text: string): void;
-	readClipboard(): string;
+	writeClipboard(text: string): Promise<void>;
+	readClipboard(): Promise<string>;
 	openExternal(url: string): Promise<void>;
 	/** The Workspaces' settings: read, and written to the layer DevHub writes (`WRITTEN_LAYER`). */
 	readonly settings: {
@@ -263,7 +263,7 @@ export class ExtensionServices {
 					record(args[0], "the active editor") as unknown as ActiveEditorWire,
 				);
 			case "clipboard.write":
-				ports.writeClipboard(text(args[0], "the text"));
+				await ports.writeClipboard(text(args[0], "the text"));
 				return null;
 			case "clipboard.read":
 				return ports.readClipboard();
@@ -582,6 +582,7 @@ export class ExtensionServices {
 			version: active.version,
 			selections: active.selections,
 			mode: active.mode,
+			settings: active.settings,
 		} as unknown as JsonValue;
 	}
 }

@@ -10,7 +10,7 @@
  * starts again there (Vim's start_arrow): the undo step closes, and `.`
  * repeats only what is typed after it, with no count
  * (`InsertContext.restartInsert`). `<Left>` and `<Right>` leave the line
- * only where 'whichwrap' holds `[` and `]`; `<Up>` and `<Down>` keep the
+ * only where `editor.which_wrap` holds `[` and `]`; `<Up>` and `<Down>` keep the
  * cursor's x. A key that moves no cursor fails (Vim beeps) and the insert
  * goes on.
  */

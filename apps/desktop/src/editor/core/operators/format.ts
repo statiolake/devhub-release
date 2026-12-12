@@ -1,13 +1,10 @@
 /**
  * `gq` and `gw` (`:help gq`, `:help gw`): format the lines of the targets
- * with Vim's own formatter at 'textwidth' (79 when it is 0): each paragraph
- * is joined and broken again, keeping the first line's indent and a comment
- * leader that every line of it has (`text.ts` `formatLines`). `gqq` `gww`
- * (and `gqgq` `gwgw`) format the cursor's line.
- *
- * The comment leader is the language's line comment (`ctx.language`:
- * `//` in Rust, `#` in Python), or, for a language without one, any of
- * Vim's default line-start leaders (`//` `#` `%`).
+ * with Vim's own formatter at `editor.text_width` (79 when it is 0): each
+ * paragraph is joined and broken again as the 'formatoptions' settings say
+ * (`textFormat.ts` `formatLines`: the comment leader, the numbered lists,
+ * the multibyte breaks and joins). `gqq` `gww` (and `gqgq` `gwgw`) format
+ * the cursor's line.
  *
  * `gq` leaves the cursor on the first non-blank of the last formatted line;
  * `gw` keeps it on the same text (the same word, and the same place in it).
@@ -18,14 +15,10 @@
  */
 
 import type { ChangeContext, OperatorTarget, Place } from "../context";
-import { textwidth } from "../options/o4";
-import { tabstop } from "../options/indent";
+import { formatSettings } from "../options/formatoptions";
 import { formatSpans, mergeSpans } from "../formatting";
 import { defineOperator } from "../registry";
-import { formatLines } from "../text";
-
-/** The comment leaders of Vim's default 'comments' that are a line start. */
-const LEADERS = ["//", "#", "%"] as const;
+import { formatLines, leaderAt } from "../textFormat";
 
 /** The lines a target covers (a characterwise one ending at a line start leaves that line out). */
 function linesOf(target: OperatorTarget): [number, number] {
@@ -41,30 +34,19 @@ function linesOf(target: OperatorTarget): [number, number] {
   return [target.startLine, target.endLine];
 }
 
-function leaderOf(
-  lines: readonly string[],
-  lineComment: string | undefined,
-): string | undefined {
-  const first = lines.find((l) => l.trim() !== "")?.trimStart() ?? "";
-  const leaders: readonly string[] =
-    lineComment === undefined ? LEADERS : [lineComment];
-  return leaders.find((l) => first.startsWith(l));
-}
-
 const firstNonBlank = (text: string) =>
   (/^[ \t]*/u.exec(text)?.[0].length ?? 0) + 1;
+
+/** Where a line's text starts, its comment leader aside. */
+type LeaderEnd = (line: string) => number;
 
 /** How many characters that are not blank (leader aside) precede `column` in `lines[line]` and the lines before. */
 function textBefore(
   lines: readonly string[],
   line: number,
   column: number,
-  leader: string | undefined,
+  strip: LeaderEnd,
 ): number {
-  const strip = (l: string) =>
-    leader && l.trimStart().startsWith(leader)
-      ? l.length - l.trimStart().length + leader.length
-      : 0;
   let n = 0;
   for (let i = 0; i <= line; i++) {
     const text = lines[i];
@@ -79,15 +61,12 @@ function textBefore(
 function placeAfterText(
   lines: readonly string[],
   n: number,
-  leader: string | undefined,
+  strip: LeaderEnd,
 ): { line: number; column: number } {
   let seen = 0;
   for (let i = 0; i < lines.length; i++) {
     const text = lines[i];
-    const lead =
-      leader && text.trimStart().startsWith(leader)
-        ? text.length - text.trimStart().length + leader.length
-        : 0;
+    const lead = strip(text);
     for (let c = lead; c < text.length; c++) {
       if (/\s/u.test(text[c])) continue;
       if (seen === n) return { line: i, column: c };
@@ -103,16 +82,16 @@ function format(
   targets: readonly OperatorTarget[],
   keep: boolean,
 ): void {
-  const width = ctx.option(textwidth) || 79;
-  const tabSize = ctx.option(tabstop);
-  const lineComment = ctx.language.lineComment;
+  const settings = formatSettings(ctx);
+  const width = settings.textWidth || 79;
+  const tokens = settings.formatComments ? settings.tokens : [];
+  const leader: LeaderEnd = (l) => leaderAt(l, tokens)?.end ?? 0;
   for (const target of targets) {
     const [start, last] = linesOf(target);
     const before: string[] = [];
     for (let l = start; l <= last; l++)
       before.push(ctx.buffer.getLineContent(l));
-    const leader = leaderOf(before, lineComment);
-    const out = formatLines(before, width, leader, tabSize);
+    const out = formatLines(before, width, settings);
     const head = ctx.cursors.cursors[target.cursor].head;
 
     // Only the lines that differ are replaced, so marks elsewhere stay.

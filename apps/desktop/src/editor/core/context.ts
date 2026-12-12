@@ -20,9 +20,15 @@
  * A feature never reaches past these: no engine, no Monaco, no page.
  */
 
+import type { Schema } from "../../model/schema";
+import type { EditorSettingKey } from "../../model/editorSettings";
+import type { SettingSource } from "../../model/settingCommands";
+import type { SettingScope } from "../../model/settingLayers";
 import type { Lines } from "./buffer";
 import type {
   CompletionMenu,
+  Diagnostic,
+  FileRef,
   SignaturePopup,
   InlineSuggestions,
   Language,
@@ -88,38 +94,59 @@ export type OptionValue = boolean | number | string;
  */
 export interface OptionRef<T extends OptionValue> {
   readonly kind: "option";
-  readonly name: string;
+  readonly name: EditorSettingKey;
   /** Only here for the type: never read. */
   readonly __type?: T;
 }
 
 /** An option as `:set` sees it (`OptionsPort`): the entry's own fields. */
+/** A setting as `:set` sees it (`OptionsPort`): its declaration. */
 export interface OptionInfo {
   readonly name: string;
-  readonly short?: string;
-  readonly type: "boolean" | "number" | "string";
   readonly default: OptionValue;
-  readonly scope: "global" | "buffer" | "window";
+  readonly schema: Schema;
+  readonly scopes: readonly SettingScope[];
+  readonly description: string;
 }
 
 /**
- * The options by name (`ChangeContext.options`), for `:set`: a feature
- * reads its own with `ctx.option(ref)`. Values are the current buffer's.
+ * The settings by key (`ExContext.options`), for `:set` and its kind: a
+ * feature reads its own with `ctx.option(ref)`. Values are the current
+ * buffer's and window's, by the one resolver (`OptionStore`).
  */
 export interface OptionsPort {
-  /** The option a name or short name is, or `undefined`. */
+  /** The setting a key is, or `undefined`. */
   find(name: string): OptionInfo | undefined;
-  /** Every option, in definition order. */
+  /** Every setting, in definition order. */
   list(): readonly OptionInfo[];
-  /** The value of the option `name` (an option that exists: `find` first). */
-  get(name: string): OptionValue;
-  /** Whether it has its default value. */
-  isDefault(name: string): boolean;
+  /** The value in effect, where it comes from, and the buffer's language for a language source. */
+  resolve(name: string): {
+    readonly value: OptionValue;
+    readonly source: SettingSource;
+    readonly language?: string;
+  };
   /**
-   * Set it. A value the option refuses gives its reason (`E474: ...`) and
-   * changes nothing; one of the wrong type throws (check `find().type`).
+   * Set it at a scope it admits, or drop the value there (`undefined`):
+   * why not, or `undefined`. A global value, and a value for the buffer's
+   * language, is the run-time one, told to main (every page and the shell
+   * share it).
    */
-  set(name: string, value: OptionValue): string | undefined;
+  set(
+    name: string,
+    value: OptionValue | undefined,
+    scope: SettingScope,
+  ): string | undefined;
+  /**
+   * Write the setting's file as the Settings window does (`undefined`:
+   * remove the key), its plain key or, at `language`, the current buffer's
+   * language section, dropping the run-time value there: settled once main
+   * has written it, rejected with why not.
+   */
+  persist(
+    name: string,
+    value: OptionValue | undefined,
+    scope: "global" | "language",
+  ): Promise<void>;
 }
 
 /**
@@ -194,6 +221,12 @@ export type TypedRange =
       readonly type: "line";
       readonly startLine: number;
       readonly endLine: number;
+      /**
+       * A characterwise text object that spans whole lines (`i{`), which `d`
+       * takes as lines but `c` as characters: no indent is kept (Vim's
+       * `op_delete` makes only a delete linewise).
+       */
+      readonly charwise?: true;
     }
   | {
       readonly type: "block";
@@ -259,7 +292,7 @@ export interface CommandContext {
 
   // ---- the buffer's language (`languageFeatures.ts`) ----
   /**
-   * The buffer's language: `'filetype'` and its comment strings, from
+   * The buffer's language: `editor.language` and its comment strings, from
    * Monaco's language configuration (`monaco/languageConfig.ts`).
    */
   readonly language: Language;
@@ -448,7 +481,11 @@ export interface ChangeContext extends MotionContext {
    */
   feedKeys(
     keys: readonly Key[],
-    options?: { readonly oneUndoStep?: boolean },
+    options?: {
+      readonly oneUndoStep?: boolean;
+      /** Looked up in DevHub's defaults alone (`engine.ts` `FeedOptions`). */
+      readonly noremap?: boolean;
+    },
   ): boolean;
   /** The register a macro is being recorded into (`q`), or `undefined`. */
   readonly recording: string | undefined;
@@ -690,8 +727,24 @@ export interface LspHost {
   restart(name: string | undefined): Promise<readonly string[]>;
   /** The names stopped; `undefined`: every server. */
   stop(name: string | undefined): Promise<readonly string[]>;
-  /** Show the server's log (its stderr and log messages) as a list buffer. */
-  log(name: string): Promise<void>;
+  /**
+   * Show the LSP trace (`:lsp trace`): every server's, or `name`'s alone;
+   * an unknown name is an error.
+   */
+  trace(name: string | undefined): Promise<void>;
+  /**
+   * Every file's diagnostics in the Workspace (`:diagnostics`): what its
+   * language servers hold, open in the Editor or not, with the
+   * extensions' (`editor.diagnostics`); each file's sorted, the files by
+   * path.
+   */
+  diagnostics(): Promise<readonly FileDiagnostics[]>;
+}
+
+/** One file's diagnostics (`LspHost.diagnostics`). */
+export interface FileDiagnostics {
+  readonly file: FileRef;
+  readonly diagnostics: readonly Diagnostic[];
 }
 
 /** What an ex command sees of the shell (`ExContext.shell`). */
@@ -770,14 +823,14 @@ export type HookEvent =
    * The engine has handled one input (a key, an IME commit, a command
    * line, the cursors the view reported) without an error, a command or
    * none: a hook that draws from the state draws now (the search
-   * highlights after `/foo<CR>`, `n`, an edit, `:set hls`).
+   * highlights after `/foo<CR>`, `n`, an edit, `:set editor.highlight_search true`).
    */
   | {
       readonly type: "inputDone";
       /**
        * What the input typed in insert mode, when it was a person's
        * character key or IME commit (not fed, not a special key): what
-       * `'autocomplete'` opens the menu on.
+       * `editor.completion.auto` opens the menu on.
        */
       readonly typed?: string;
     };

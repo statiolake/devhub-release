@@ -87,7 +87,7 @@ const NO_FLAGS: SubstituteFlags = {
 /** The last `:s`: its pattern (`\&`, `:&`), replacement and flags (`:&&`). */
 export interface LastSubstitute {
   readonly pattern: string;
-  /** The pattern was the last search's: 'smartcase' is off for it. */
+  /** The pattern was the last search's: `editor.smart_case` is off for it. */
   readonly noSmartcase: boolean;
   readonly replacement: string;
   readonly flags: SubstituteFlags;
@@ -107,7 +107,7 @@ export interface ParsedSubstitute {
   readonly replacement?: string;
   readonly flags: string;
   readonly count?: number;
-  /** Where the line ends, for 'inccommand': in the pattern (no delimiter after it yet), in the replacement, or after it. */
+  /** Where the line ends, for `editor.incremental_command`: in the pattern (no delimiter after it yet), in the replacement, or after it. */
   readonly upTo?: "pattern" | "replacement" | "flags";
   /** What follows the flags and count (E488). */
   readonly trailing?: string;
@@ -933,7 +933,7 @@ export const repeatSubstituteAll = defineAction({
   },
 });
 
-// ---- 'inccommand' --------------------------------------------------------------------
+// ---- `editor.incremental_command` --------------------------------------------------------------------
 
 /** What the preview reads and draws on (`HighlightHost`'s part of it). */
 export interface PreviewHost {
@@ -988,7 +988,7 @@ export function previewSubstitute(
 
 /**
  * The command line typed `:s…`: draw its matches as the `"substitute"`
- * highlights, when 'inccommand' is on. The page calls it as the line
+ * highlights, when `editor.incremental_command` is on. The page calls it as the line
  * changes, with the spans of the line's range, and `endSubstitutePreview`
  * when it ends.
  */
@@ -1002,7 +1002,7 @@ export function showSubstitutePreview(
 }
 
 /**
- * What a typed command line previews (the page's 'inccommand'): the spans
+ * What a typed command line previews (the page's `editor.incremental_command`): the spans
  * and the argument of its last command when that is `:s` (as typed so far),
  * resolved against `ctx` as the line would run (a pattern address is
  * searched, the last search not changed: give a `ctx` whose `set` does

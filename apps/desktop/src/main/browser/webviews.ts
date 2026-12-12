@@ -39,11 +39,9 @@
 
 /**
  * The preferences a tab's guest is given, whatever its element asked for
- * (rule c). It is never throttled in the background
- * (`backgroundThrottling: false`, which also keeps Chromium from marking a
- * page hidden): an Agent drives a tab the person is not looking at, and a page
- * whose timers or `requestAnimationFrame` stopped, or a screenshot of a page
- * that is not painted, is a page that does not do what it says. A popup's
+ * (rule c). Throttled in the background as the platform does it, but not
+ * while an Agent works on it (`agentHold.ts`): that page is a page in front,
+ * whatever the window and the tab. A popup's
  * window is given the same, and is focused as a window is, when it opens.
  */
 export function guestPreferences(): Electron.WebPreferences {
@@ -55,7 +53,6 @@ export function guestPreferences(): Electron.WebPreferences {
 		nodeIntegrationInWorker: false,
 		webSecurity: true,
 		allowRunningInsecureContent: false,
-		backgroundThrottling: false,
 		spellcheck: false,
 		webviewTag: false,
 		// A page that navigates never takes the keyboard: an Agent drives a

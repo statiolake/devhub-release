@@ -1054,7 +1054,7 @@ export interface AppSnapshotWire {
 	/**
 	 * How many closed Agents and Workspaces `Cmd+Q Shift+T` could reopen
 	 * (`model/recentlyClosed.ts`). Main's, so only main's own snapshot for the
-	 * chords and the palette says it; absent means not said, and the command
+	 * chords and the command line says it; absent means not said, and the command
 	 * is offered for main to decide.
 	 */
 	readonly recentlyClosed?: number;

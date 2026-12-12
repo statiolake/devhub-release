@@ -99,6 +99,7 @@ import {
   type Paths,
 } from "./convert.js";
 import type { DocText } from "./docText.js";
+import type { TraceRing } from "./trace.js";
 import {
   SemanticTokenStore,
   semanticProviderOf,
@@ -138,7 +139,6 @@ export interface ServerEvents {
   provides(server: LanguageServer): void;
   /** Its diagnostics of `path` (its own path) are new. */
   diagnostics(server: LanguageServer, path: string): void;
-  log(server: LanguageServer, text: string): void;
   message(
     server: LanguageServer,
     severity: "error" | "warning" | "info" | "log",
@@ -170,6 +170,8 @@ export interface LanguageServerOptions {
   readonly root: string;
   readonly paths: Paths;
   readonly events: ServerEvents;
+  /** Its record in the LSP trace: its messages, its process, its stderr (`trace.ts`). */
+  readonly trace: TraceRing;
   readonly outbound: Outbound;
   readonly now: () => number;
   /** The host's environment: the server's, `PATH` included. */
@@ -299,6 +301,11 @@ export class LanguageServer {
 
   get name(): string {
     return this.config.name;
+  }
+
+  /** Its record in the LSP trace. */
+  get trace(): TraceRing {
+    return this.#options.trace;
   }
 
   get state(): ServerState {
@@ -543,11 +550,12 @@ export class LanguageServer {
     const connection = new LspConnection({
       input: child.stdout,
       output: child.stdin,
-      anomaly: (line) => this.#log(`[anomaly] ${line}`),
+      trace: this.#options.trace,
+      anomaly: (line) => this.#anomaly(line),
       unhandled: (method) =>
-        this.#log(`[anomaly] it asked ${method}, which DevHub does not answer`),
+        this.#anomaly(`it asked ${method}, which DevHub does not answer`),
       notLsp: (why) => {
-        this.#log(`[anomaly] its stdout is not LSP: ${why}`);
+        this.#anomaly(`its stdout is not LSP: ${why}`);
         child.kill("SIGKILL");
       },
     });
@@ -568,7 +576,7 @@ export class LanguageServer {
     child.stderr.on("data", (chunk: Buffer) => {
       const textOf = chunk.toString("utf8");
       this.#stderrTail = (this.#stderrTail + textOf).slice(-8192);
-      this.#log(textOf.replace(/\n$/u, ""));
+      this.#options.trace.system("stderr", textOf);
     });
     let ended = false;
     const end = (how: string): void => {
@@ -818,8 +826,8 @@ export class LanguageServer {
       } catch (failure: unknown) {
         // Sent as DevHub wrote it: a dropped `didChange` would leave the
         // server's copy of the document behind for good.
-        this.#log(
-          `[anomaly] a part's hook on ${method} failed, so it was sent unhooked: ${text(failure)}`,
+        this.#anomaly(
+          `a part's hook on ${method} failed, so it was sent unhooked: ${text(failure)}`,
         );
       }
       try {
@@ -857,8 +865,8 @@ export class LanguageServer {
         },
         (failure: unknown) => {
           this.#outboxDepth--;
-          this.#log(
-            `[anomaly] ${method} was not sent: a part's hook failed: ${text(failure)}`,
+          this.#anomaly(
+            `${method} was not sent: a part's hook failed: ${text(failure)}`,
           );
         },
       );
@@ -869,8 +877,8 @@ export class LanguageServer {
     try {
       return await this.#options.link!.hook("receive", method, result);
     } catch (failure: unknown) {
-      this.#log(
-        `[anomaly] the answer to ${method} was not read: a part's hook failed: ${text(failure)}`,
+      this.#anomaly(
+        `the answer to ${method} was not read: a part's hook failed: ${text(failure)}`,
       );
       throw failure;
     }
@@ -914,8 +922,8 @@ export class LanguageServer {
       try {
         deliver(hooked ? await link!.hook("receive", method, params) : params);
       } catch (failure: unknown) {
-        this.#log(
-          `[anomaly] ${method} was not heard: a part's hook failed: ${text(failure)}`,
+        this.#anomaly(
+          `${method} was not heard: a part's hook failed: ${text(failure)}`,
         );
       } finally {
         this.#inboxDepth--;
@@ -954,8 +962,14 @@ export class LanguageServer {
     this.#setState("failed", message);
   }
 
+  /** A line of what DevHub did with it, to its trace. */
   #log(line: string): void {
-    this.#options.events.log(this, line);
+    this.#options.trace.system("devhub", line);
+  }
+
+  /** Something wrong with it or its messages, to its trace. */
+  #anomaly(line: string): void {
+    this.#options.trace.system("anomaly", line);
   }
 
   async #initialize(connection: LspConnection): Promise<void> {
@@ -1094,10 +1108,8 @@ export class LanguageServer {
       connection.onNotification(method, (params) => {
         this.#heard(method, params, listener);
       });
-    hear(LogMessageNotification.method, (params) => {
-      if (isObject(params) && typeof params["message"] === "string")
-        this.#log(params["message"]);
-    });
+    // Kept in its trace as it came, whatever the level (`trace.ts`).
+    hear(LogMessageNotification.method, () => undefined);
     hear(ShowMessageNotification.method, (params) => {
       if (!isObject(params) || typeof params["message"] !== "string") return;
       events.message(

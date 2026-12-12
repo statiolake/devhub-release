@@ -61,7 +61,9 @@ describe("allMatches", () => {
 
 describe("'hlsearch'", () => {
   it("draws every match of the last search, only when the option is on", () => {
-    const v = harness("|foo bar foo", { options: { hlsearch: true } });
+    const v = harness("|foo bar foo", {
+      options: { "editor.highlight_search": true },
+    });
     v.keys("/foo<CR>");
     expect(searchHighlights(host(v))).toEqual([r(1, 1, 1, 4), r(1, 9, 1, 12)]);
     refreshHighlights(host(v));
@@ -73,7 +75,11 @@ describe("'hlsearch'", () => {
 
   it("follows ignorecase and smartcase", () => {
     const v = harness("|Foo foo", {
-      options: { hlsearch: true, ignorecase: true, smartcase: true },
+      options: {
+        "editor.highlight_search": true,
+        "editor.ignore_case": true,
+        "editor.smart_case": true,
+      },
     });
     v.keys("/foo<CR>");
     expect(searchHighlights(host(v))).toHaveLength(2);
@@ -84,7 +90,7 @@ describe("'hlsearch'", () => {
   it("draws the matches on screen and a window's height around it, and again when a scroll leaves them", () => {
     const text = Array.from({ length: 100 }, () => "foo").join("\n");
     const v = harness(`|${text}`, {
-      options: { hlsearch: true },
+      options: { "editor.highlight_search": true },
       view: { height: 10 },
     });
     v.keys("/foo<CR>");
@@ -104,14 +110,16 @@ describe("'hlsearch'", () => {
   });
 
   it("draws nothing before a search", () => {
-    const v = harness("|foo", { options: { hlsearch: true } });
+    const v = harness("|foo", { options: { "editor.highlight_search": true } });
     expect(searchHighlights(host(v))).toEqual([]);
   });
 });
 
 describe("CTRL-L and :noh", () => {
   it("CTRL-L clears the highlights until a new search", () => {
-    const v = harness("|foo bar foo", { options: { hlsearch: true } });
+    const v = harness("|foo bar foo", {
+      options: { "editor.highlight_search": true },
+    });
     v.keys("/foo<CR>");
     v.keys("<C-l>");
     expect(v.view.highlights.get("search")).toEqual([]);
@@ -121,7 +129,9 @@ describe("CTRL-L and :noh", () => {
   });
 
   it(":noh and :nohlsearch do the same", () => {
-    const v = harness("|foo bar foo", { options: { hlsearch: true } });
+    const v = harness("|foo bar foo", {
+      options: { "editor.highlight_search": true },
+    });
     v.keys("/foo<CR>");
     v.keys(":noh<CR>");
     expect(v.view.highlights.get("search")).toEqual([]);
@@ -132,7 +142,9 @@ describe("CTRL-L and :noh", () => {
   });
 
   it("n and N after :noh draw again", () => {
-    const v = harness("|foo bar foo", { options: { hlsearch: true } });
+    const v = harness("|foo bar foo", {
+      options: { "editor.highlight_search": true },
+    });
     v.keys("/foo<CR>:noh<CR>");
     expect(searchHighlights(host(v))).toEqual([]);
     v.keys("n");
@@ -142,7 +154,9 @@ describe("CTRL-L and :noh", () => {
   });
 
   it("run once with N cursors", () => {
-    const v = harness("|foo\n|foo", { options: { hlsearch: true } });
+    const v = harness("|foo\n|foo", {
+      options: { "editor.highlight_search": true },
+    });
     v.keys("/foo<CR>");
     v.keys("<C-l>");
     expect(v.view.highlights.get("search")).toEqual([]);
@@ -185,7 +199,9 @@ describe("'incsearch'", () => {
   });
 
   it("showIncsearch draws it, endIncsearch drops it; 'noincsearch' draws nothing", () => {
-    const v = harness("|foo\nbar foo", { options: { hlsearch: true } });
+    const v = harness("|foo\nbar foo", {
+      options: { "editor.highlight_search": true },
+    });
     const at = { lineNumber: 1, column: 1 };
     expect(showIncsearch(host(v), "foo", "/", at)).toEqual({
       lineNumber: 2,
@@ -195,7 +211,9 @@ describe("'incsearch'", () => {
     expect(v.view.highlights.get("search")).toHaveLength(2);
     endIncsearch(host(v));
     expect(v.view.highlights.get("incsearch")).toEqual([]);
-    const off = harness("|foo\nbar foo", { options: { incsearch: false } });
+    const off = harness("|foo\nbar foo", {
+      options: { "editor.incremental_search": false },
+    });
     expect(showIncsearch(host(off), "foo", "/", at)).toBeUndefined();
     expect(off.view.highlights.has("incsearch")).toBe(false);
   });
@@ -205,7 +223,9 @@ describe("'hlsearch' is drawn after every input", () => {
   const drawn = (v: Vim) => v.view.highlights.get("search") ?? [];
 
   it("after a search, n, an edit and :noh", () => {
-    const v = harness("|foo bar foo", { options: { hlsearch: true } });
+    const v = harness("|foo bar foo", {
+      options: { "editor.highlight_search": true },
+    });
     v.keys("/foo<CR>");
     expect(drawn(v)).toEqual([r(1, 1, 1, 4), r(1, 9, 1, 12)]);
     v.keys(":noh<CR>");
@@ -224,16 +244,28 @@ describe("'hlsearch' is drawn after every input", () => {
     const v = harness("|foo bar foo");
     v.keys("/foo<CR>");
     expect(drawn(v)).toEqual([]);
-    v.services?.options.set("hlsearch", true, v.buffer);
+    v.services?.options.set(
+      "editor.highlight_search",
+      true,
+      "global",
+      v.buffer,
+    );
     v.keys("<F12>");
     expect(drawn(v)).toHaveLength(2);
-    v.services?.options.set("hlsearch", false, v.buffer);
+    v.services?.options.set(
+      "editor.highlight_search",
+      false,
+      "global",
+      v.buffer,
+    );
     v.keys("<F12>");
     expect(drawn(v)).toEqual([]);
   });
 
   it("only when what it shows changed", () => {
-    const v = harness("|foo bar foo", { options: { hlsearch: true } });
+    const v = harness("|foo bar foo", {
+      options: { "editor.highlight_search": true },
+    });
     v.keys("/foo<CR>");
     let calls = 0;
     const set = v.view.setHighlights.bind(v.view);
@@ -248,7 +280,9 @@ describe("'hlsearch' is drawn after every input", () => {
   });
 
   it("with N cursors, once", () => {
-    const v = harness("|foo\n|foo", { options: { hlsearch: true } });
+    const v = harness("|foo\n|foo", {
+      options: { "editor.highlight_search": true },
+    });
     v.keys("/foo<CR>");
     expect(drawn(v)).toHaveLength(2);
   });
@@ -285,7 +319,7 @@ describe("searchCount: what a search line finds, for its field", () => {
 
   it("counts with 'ignorecase' and 'smartcase', and leaves the offset out", () => {
     const v = harness("|Foo foo", {
-      options: { ignorecase: true, smartcase: true },
+      options: { "editor.ignore_case": true, "editor.smart_case": true },
     });
     expect(searchCount(host(v), "foo/e", "/", at)).toEqual({
       kind: "count",

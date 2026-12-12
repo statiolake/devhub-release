@@ -1,6 +1,6 @@
 /**
  * `>` `<` (`:help >`, `:help <`) and `=` (`:help =`). Shifting moves the
- * indent of every line of the targets by 'shiftwidth' (times the count in
+ * indent of every line of the targets by `editor.indent_width` (times the count in
  * visual mode, `3>`); a visual block shifts the text right of its left edge
  * instead. The cursor keeps its screen column ('nostartofline'), the text
  * moves under it. `=` is a language server's range formatting when one

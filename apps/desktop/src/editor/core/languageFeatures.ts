@@ -23,7 +23,7 @@ import type { Pos, Range, TextEdit } from "./types";
 
 /** A buffer's language, as Monaco's language configuration has it. */
 export interface Language {
-  /** Monaco's language id (`'filetype'`): `"rust"`, `"plaintext"`. */
+  /** Monaco's language id (`editor.language`): `"rust"`, `"plaintext"`. */
   readonly id: string;
   /** The line comment's leader (`//`, `#`), when the language has one. */
   readonly lineComment?: string;
@@ -152,9 +152,33 @@ export interface Diagnostic {
   readonly code?: string;
 }
 
+/** Each severity's rank, the worst first. */
+export const SEVERITY_RANK: Readonly<Record<Diagnostic["severity"], number>> = {
+  error: 0,
+  warning: 1,
+  info: 2,
+  hint: 3,
+};
+
+/** Each severity in words (the float, the result list). */
+export const SEVERITY_WORDS: Readonly<Record<Diagnostic["severity"], string>> =
+  {
+    error: "エラー",
+    warning: "警告",
+    info: "情報",
+    hint: "ヒント",
+  };
+
+/** Who said a diagnostic: its source and code (`rustc(E0308)`), or `""`. */
+export function diagnosticWho(d: Diagnostic): string {
+  return [d.source, d.code === undefined ? undefined : `(${d.code})`]
+    .filter((one) => one !== undefined)
+    .join("");
+}
+
 /** By where they start, then the worst first (every source's order: `]d`, the markers). */
 export function sortDiagnostics(list: readonly Diagnostic[]): Diagnostic[] {
-  const worst = { error: 0, warning: 1, info: 2, hint: 3 } as const;
+  const worst = SEVERITY_RANK;
   return [...list].sort(
     (a, b) =>
       a.range.startLineNumber - b.range.startLineNumber ||
@@ -228,7 +252,7 @@ export interface CompletionItem {
   readonly detail?: string;
   /** Markdown. */
   readonly documentation?: string;
-  /** What accepting it types (no snippets: `snippetSupport: false`). */
+  /** What accepting it types: plain text (a snippet a server sent anyway is its text). */
   readonly insertText: string;
   /** The text it replaces (the word typed so far); none: the word before the cursor, as VS Code takes it. */
   readonly range?: Range;
@@ -236,6 +260,13 @@ export interface CompletionItem {
   readonly additionalTextEdits?: readonly TextEdit[];
   readonly filterText?: string;
   readonly sortText?: string;
+  /** The item as the server sent it: `completionResolve` sends it back. */
+  readonly source: unknown;
+  /**
+   * The server that offered it, when that server resolves items
+   * (`completionResolve`; set by the page's hosts): it is asked.
+   */
+  readonly resolveBy?: string;
 }
 
 export interface Completion {
@@ -288,7 +319,7 @@ export interface Requests {
     at: { server: string; command: ServerCommand };
     answer: null;
   };
-  /** `tabSize` and `insertSpaces` are the buffer's ('shiftwidth', 'expandtab'). */
+  /** `tabSize` and `insertSpaces` are the buffer's (`editor.indent_width`, `editor.insert_spaces`). */
   rangeFormatting: {
     at: { range: Range; tabSize: number; insertSpaces: boolean };
     answer: readonly TextEdit[];
@@ -302,6 +333,15 @@ export interface Requests {
     answer: readonly DocumentSymbol[];
   };
   completion: { at: { pos: Pos; trigger?: string }; answer: Completion };
+  /**
+   * An item's documentation, detail and additional edits, asked of the
+   * `server` that offered it when it is focused (`completionItem/resolve`):
+   * the item again, with them.
+   */
+  completionResolve: {
+    at: { server: string; item: unknown };
+    answer: CompletionItem;
+  };
   /**
    * Ghost text at the primary cursor. `invoked`: a person asked
    * (`<M-]>`), else typing did; `tabSize` and `insertSpaces` are the
@@ -402,6 +442,7 @@ const FEATURE_WORDS: Readonly<Record<Feature, string>> = {
   formatting: "整形",
   documentSymbol: "ドキュメントのシンボル",
   completion: "補完",
+  completionResolve: "補完項目の詳細",
   diagnostics: "診断",
   inlineCompletion: "インライン補完",
   semanticTokens: "セマンティックトークン",
@@ -545,18 +586,28 @@ export interface InlineSuggestions {
  * The completion menu (Monaco's suggest widget, `page/completion.ts`):
  * `<C-y>` accepts and `<C-e>` cancels when it is `visible()`
  * (`insert/keys.ts`, Vim's `:help popupmenu-keys`); `<C-n>` `<C-p>`
- * `<C-x><C-o>` and `'autocomplete'` open it (`insert/completion.ts`).
+ * `<C-x><C-o>` and `editor.completion.auto` open it (`insert/completion.ts`).
  */
 export interface CompletionMenu {
   /** Open, or asking the servers to open (an accept then finds no item). */
   visible(): boolean;
   /**
-   * Ask the buffer's servers and show their items. `auto`: opened by
-   * typing (`'autocomplete'`), so no answer shows nothing, where an asked
-   * one says there are no suggestions; `trigger`: the trigger character
-   * typed, which the server is told.
+   * Ask the buffer's servers and show their items. `popup`: the selected
+   * item's documentation is shown beside the menu
+   * (`editor.completion.documentation`); `preselect`: the first item is
+   * selected as it shows (`editor.completion.preselect`), else none is until
+   * `move`; `auto`: opened by typing (`editor.completion.auto`), so no answer
+   * shows nothing, where an asked one says there are no suggestions;
+   * `trigger`: the trigger character typed, which the server is told.
    */
-  open(how?: { readonly auto?: boolean; readonly trigger?: string }): void;
+  open(how: {
+    readonly popup: boolean;
+    readonly preselect: boolean;
+    readonly auto?: boolean;
+    readonly trigger?: string;
+  }): void;
+  /** An item is selected (`move` selects the first when none is). */
+  hasSelection(): boolean;
   move(by: number): void;
   /** Accept the selected item, typing it at every cursor: what it typed, or `undefined` when none is selected. */
   accept(): AcceptedItem | undefined;
@@ -612,6 +663,7 @@ export const noInlineSuggestions: InlineSuggestions = {
 export const noCompletionMenu: CompletionMenu = {
   visible: () => false,
   open: () => undefined,
+  hasSelection: () => false,
   move: () => undefined,
   accept: () => undefined,
   cancel: () => undefined,

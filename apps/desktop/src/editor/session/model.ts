@@ -71,8 +71,10 @@ export interface BufferEntry {
    * (`PageContent`), read-only, drawn by its `ui` part, not by Monaco.
    * `preview`: the Markdown preview (`docs/editor.md` "Markdown preview"),
    * read-only, drawn by the page from the Markdown buffer it follows.
+   * `lspTrace`: the LSP trace (`docs/editor-extensions.md` "The LSP
+   * trace"), read-only, drawn by the page from the hosts' records.
    */
-  readonly kind: "file" | "untitled" | "page" | "list" | "preview";
+  readonly kind: "file" | "untitled" | "page" | "list" | "preview" | "lspTrace";
   /**
    * A file's absolute path, normalised (`normalisePath`): on the
    * Workspace's machine, or in its container with `on`.
@@ -375,6 +377,7 @@ export const NO_NAME = "[無名]";
 
 /** The Markdown preview's name (`:ls`, its tab and window title). */
 export const PREVIEW_NAME = "Markdown プレビュー";
+export const LSP_TRACE_NAME = "LSP トレース";
 
 /** `path` absolute (relative ones are from `root`), with `.` `..` and doubled `/` gone. */
 export function normalisePath(root: string, path: string): string {
@@ -415,6 +418,7 @@ export function bufferName(session: Session, entry: BufferEntry): string {
   if (entry.list !== undefined) return entry.list.title;
   if (entry.page !== undefined) return entry.page.title;
   if (entry.kind === "preview") return PREVIEW_NAME;
+  if (entry.kind === "lspTrace") return LSP_TRACE_NAME;
   if (entry.path === undefined) return NO_NAME;
   if (entry.on === "toolchain") return `${CONTAINER_PREFIX}${entry.path}`;
   const root = normalisePath("/", session.root);

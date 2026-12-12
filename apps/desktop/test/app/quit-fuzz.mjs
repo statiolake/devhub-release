@@ -385,9 +385,8 @@ async function quit(how, app, paths) {
       process.kill(pid, "SIGINT");
       return;
     case "hidden": {
-      // The window's close (it hides), then the quit.
-      await cdpEvaluate(app.port, "window.close()");
-      await sleep(100);
+      // The window's close as a person closes it (it hides), then the quit.
+      await closeWindow(app);
       process.kill(pid, "SIGTERM");
       return;
     }
@@ -406,8 +405,41 @@ async function quit(how, app, paths) {
   }
 }
 
-/** Evaluate in the shell page (the window's own), over CDP. */
-async function cdpEvaluate(port, expression) {
+/**
+ * Close DevHub's window as a person does, and wait until it has hidden: on
+ * Linux the window manager's close (`x-close.py`, Xvfb has none), on macOS
+ * the File menu's close (System Events, which needs the Accessibility
+ * permission). Not the page's own `window.close()`: Electron destroys the
+ * window for that without asking it, so it neither hides nor tests a close.
+ */
+async function closeWindow(app) {
+  if (process.platform === "linux") {
+    const windows = execFileSync(
+      "xdotool",
+      ["search", "--onlyvisible", "--pid", String(app.child.pid)],
+      { encoding: "utf8" },
+    )
+      .split("\n")
+      .filter((line) => line !== "");
+    if (windows.length !== 1)
+      throw new Error(`DevHub shows ${windows.length} windows, not its one`);
+    execFileSync("python3", [join(here, "x-close.py"), windows[0]]);
+  } else if (process.platform === "darwin") {
+    execFileSync("osascript", [
+      "-e",
+      `tell application "System Events" to tell (first process whose unix id is ${app.child.pid}) to click menu item "ウインドウを閉じる" of menu "ファイル" of menu bar 1`,
+    ]);
+  } else throw new Error(`no window close to send on ${process.platform}`);
+  const deadline = Date.now() + 5000;
+  while ((await cdpValue(app.port, "document.visibilityState")) !== "hidden") {
+    if (Date.now() > deadline)
+      throw new Error("the window's close did not hide it in 5 s");
+    await sleep(50);
+  }
+}
+
+/** `expression`'s value in the shell page (the window's own), over CDP. */
+async function cdpValue(port, expression) {
   const targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
   const page = targets.find(
     (t) => t.type === "page" && /\/index\.html/.test(t.url),
@@ -432,18 +464,18 @@ async function cdpEvaluate(port, expression) {
       clearTimeout(timer);
       if (reply.error || reply.result?.exceptionDetails)
         reject(new Error(`${expression}: ${JSON.stringify(reply)}`));
-      else resolve();
+      else resolve(reply.result?.result?.value);
     };
   });
   ws.send(
     JSON.stringify({
       id: 1,
       method: "Runtime.evaluate",
-      params: { expression },
+      params: { expression, returnByValue: true },
     }),
   );
   try {
-    await answered;
+    return await answered;
   } finally {
     ws.close();
   }

@@ -15,6 +15,7 @@
 
 export const SETTINGS_SCHEMA_VERSION = 1 as const;
 
+import type { KeybindingSpec } from "../model/keybindings.js";
 import type { ExtensionsSettingsApi } from "./extensions.js";
 import type { TrustSettingsApi } from "./trust.js";
 import type { WebSignInApi } from "./web.js";
@@ -165,18 +166,13 @@ export interface SettingsAgentActionWire {
 }
 
 /**
- * The keyboard, as the Settings window reads and writes it.
- *
- * `chords` is the override table exactly as `settings.toml` holds it: a key
- * string to a command id, with the empty string meaning "this key does
- * nothing". Overrides and not the whole table, so the window never has to
- * restate a chord DevHub ships — and a DevHub that adds a command does not find
- * it deleted by a file this window saved before it existed.
+ * The keyboard, as the Settings window reads and writes it: the person's
+ * `[[keybindings]]` exactly as `settings.toml` holds them, over DevHub's
+ * defaults (`model/keybindings.ts`). Overrides and not the whole table, so a
+ * DevHub that adds a binding does not find it deleted by a file this window
+ * saved before it existed.
  */
-export interface SettingsKeybindingsWire {
-	readonly prefix: string;
-	readonly chords: Readonly<Record<string, string>>;
-}
+export type SettingsKeybindingsWire = readonly KeybindingSpec[];
 
 /** `[editor.language_servers.<name>]`, as `LanguageServerConfig`. */
 export interface SettingsLanguageServerWire {
@@ -221,13 +217,17 @@ export interface SettingsConfigWire {
 		readonly remoteClipboardRead: boolean;
 	};
 	/**
-	 * `[editor]`: `options` is `[editor.options]`, carried as it is (the page
-	 * has no control for it); `languageServers` is
-	 * `[editor.language_servers.<name>]`, which the page lists and the file
-	 * edits.
+	 * `[editor]`: `settings` are the Editor's settings the file sets, by key
+	 * (`model/editorSettings.ts`), each with a control generated from its
+	 * declaration; `languageServers` is `[editor.language_servers.<name>]`,
+	 * which the page lists and the file edits. `languages` are
+	 * `[language.<id>.editor]`: the values for one language's buffers.
 	 */
 	readonly editor: {
-		readonly options: Readonly<Record<string, boolean | number | string>>;
+		readonly settings: Readonly<Record<string, boolean | number | string>>;
+		readonly languages: Readonly<
+			Record<string, Readonly<Record<string, boolean | number | string>>>
+		>;
 		readonly languageServers: Readonly<
 			Record<string, SettingsLanguageServerWire>
 		>;

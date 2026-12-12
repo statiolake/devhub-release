@@ -9,6 +9,8 @@ import { defineAction } from "../registry";
 import { clampPos } from "../cursors";
 import { marks } from "./marks";
 import { isBlank, nextGrapheme } from "../text";
+import { formatSettings } from "../options/formatoptions";
+import { continueLeaders, leadersAt } from "../insert/wrap";
 
 /** Put every cursor at the column `columnOf` gives for its line. */
 function placeAtColumn(
@@ -100,7 +102,11 @@ export const appendAtEnd = defineAction({
   },
 });
 
-/** `o`: from the line end, the host's newline opens the line (indent included). */
+/**
+ * `o`: from the line end, the host's newline opens the line (indent
+ * included); with `editor.comment_leader_on_open` a line comment's leader
+ * starts it (`insert/wrap.ts`).
+ */
 export const openBelow = defineAction({
   id: "openBelow",
   keys: ["o"],
@@ -109,7 +115,16 @@ export const openBelow = defineAction({
     placeAtColumn(ctx, (text) => text.length + 1);
     ctx.startInsert({
       count,
-      beforeEach: (insert) => insert.insert.newline(),
+      beforeEach: (insert) => {
+        const leaders = formatSettings(insert).leaderOnOpen
+          ? leadersAt(
+              insert,
+              insert.insert.cursors().cursors.map((c) => c.head),
+            )
+          : [];
+        insert.insert.newline();
+        continueLeaders(insert, leaders);
+      },
     });
   },
 });
@@ -118,7 +133,9 @@ export const openBelow = defineAction({
  * `O`: the host's newline can only open a line below, so the line above is
  * opened by an edit at the line start carrying the line's own indent (Vim's
  * 'autoindent'). A count's repetitions are a newline after the text typed,
- * as Vim's (`3Ox` makes three lines, the cursor on the last).
+ * as Vim's (`3Ox` makes three lines, the cursor on the last). With
+ * `editor.comment_leader_on_open` the opened line starts with the leader of
+ * a line comment it opens above (and the repetitions, as `o`'s).
  */
 export const openAbove = defineAction({
   id: "openAbove",
@@ -128,14 +145,26 @@ export const openAbove = defineAction({
     ctx.startInsert({
       count,
       beforeEach: (insert, repetition) => {
+        const onOpen = formatSettings(insert).leaderOnOpen;
         if (repetition > 0) {
+          const leaders = onOpen
+            ? leadersAt(
+                insert,
+                insert.insert.cursors().cursors.map((c) => c.head),
+              )
+            : [];
           insert.insert.newline();
+          continueLeaders(insert, leaders);
           return;
         }
         insert.cursors.cursors.forEach((cursor, index) => {
           const { lineNumber } = cursor.head;
           const text = insert.buffer.getLineContent(lineNumber);
           const indent = text.slice(0, indentLength(text));
+          const leader = onOpen
+            ? leadersAt(insert, [{ lineNumber, column: text.length + 1 }])[0]
+            : undefined;
+          const opened = indent + (leader ?? "");
           const ref = insert.edit(
             {
               startLineNumber: lineNumber,
@@ -143,11 +172,11 @@ export const openAbove = defineAction({
               endLineNumber: lineNumber,
               endColumn: 1,
             },
-            indent + "\n",
+            opened + "\n",
           );
           insert.placeCursor(index, (after) => ({
             lineNumber: after.rangeOf(ref).startLineNumber,
-            column: indent.length + 1,
+            column: opened.length + 1,
           }));
         });
       },

@@ -51,13 +51,15 @@ describe("* # g* g#", () => {
     expect(h.services?.state.get(searchHistory, h.buffer.id)).toHaveLength(1);
   });
 
-  it("'ignorecase' decides the case, 'smartcase' does not", () => {
+  it("editor.ignore_case decides the case, editor.smart_case does not", () => {
     vim("|Foo foo Foo").keys("*").is("Foo foo |Foo");
-    vim("|Foo foo Foo", { options: { ignorecase: true, smartcase: true } })
+    vim("|Foo foo Foo", {
+      options: { "editor.ignore_case": true, "editor.smart_case": true },
+    })
       .keys("*")
       .is("Foo |foo Foo");
     // nor for n and N after it, until a / search
-    const options = { ignorecase: true, smartcase: true };
+    const options = { "editor.ignore_case": true, "editor.smart_case": true };
     vim("|Foo foo Foo", { options }).keys("*n").is("Foo foo |Foo");
     vim("|Foo foo Foo", { options }).keys("*N").is("|Foo foo Foo");
     vim("|Foo foo Foo", { options }).keys("/Foo<CR>n").is("|Foo foo Foo");

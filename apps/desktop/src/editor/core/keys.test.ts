@@ -99,7 +99,7 @@ describe("Vim key notation", () => {
 
   it("prints keys back as notation", () => {
     const keys = ["d", "<", "<C-w>", " ", "<Esc>"];
-    expect(printKeys(keys)).toBe("d<lt><C-w> <Esc>");
+    expect(printKeys(keys)).toBe("d<lt><C-w><Space><Esc>");
     expect(parseKeys(printKeys(keys))).toEqual(keys);
   });
 });

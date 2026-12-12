@@ -1,4 +1,4 @@
-/** The window options (one value per window, copied to a split) and the file's information options. */
+/** The window settings (one value per window, copied to a split) and the file's own facts. */
 
 import { describe, expect, it } from "vitest";
 import { builtinRegistry } from "../builtins";
@@ -6,96 +6,136 @@ import { OptionStore } from "../optionStore";
 import { StringBuffer } from "../stringBuffer";
 import { vim } from "../testing/vim";
 
-describe("window options", () => {
+describe("window settings", () => {
   it("have a value per window, a split's copied from its window", () => {
     const store = new OptionStore(builtinRegistry());
     const b = new StringBuffer("x");
-    expect(store.get("wrap", b, 1)).toBe(true);
-    expect(store.set("wrap", false, b, 1)).toBeUndefined();
-    expect(store.get("wrap", b, 1)).toBe(false);
-    expect(store.get("wrap", b, 2)).toBe(true);
-    store.set("scrolloff", 3, b, 1);
+    expect(store.get("editor.wrap", b, 1)).toBe(true);
+    expect(store.set("editor.wrap", false, "window", b, 1)).toBeUndefined();
+    expect(store.get("editor.wrap", b, 1)).toBe(false);
+    expect(store.get("editor.wrap", b, 2)).toBe(true);
+    store.set("editor.scroll_off", 3, "window", b, 1);
     store.copyWindow(1, 3);
-    expect(store.get("wrap", b, 3)).toBe(false);
-    expect(store.get("scrolloff", b, 3)).toBe(3);
-    store.set("scrolloff", 5, b, 3);
-    expect(store.get("scrolloff", b, 1)).toBe(3);
+    expect(store.get("editor.wrap", b, 3)).toBe(false);
+    expect(store.get("editor.scroll_off", b, 3)).toBe(3);
+    store.set("editor.scroll_off", 5, "window", b, 3);
+    expect(store.get("editor.scroll_off", b, 1)).toBe(3);
   });
 
-  it("start as [editor.options] says, in every window", () => {
+  it("start as settings.toml says, in every window", () => {
     const store = new OptionStore(builtinRegistry());
-    expect(store.startup({ so: 4, nu: false })).toEqual([]);
+    expect(
+      store.setLayers({
+        file: {
+          global: { "editor.scroll_off": 4, "editor.line_numbers": false },
+          languages: {},
+        },
+        run: { global: {}, languages: {} },
+      }),
+    ).toEqual([]);
     const b = new StringBuffer("x");
-    expect(store.get("scrolloff", b, 7)).toBe(4);
-    expect(store.get("number", b, 7)).toBe(false);
+    expect(store.get("editor.scroll_off", b, 7)).toBe(4);
+    expect(store.get("editor.line_numbers", b, 7)).toBe(false);
   });
 
-  it(":set takes them by name and short name", () => {
-    const v = vim("|a").keys(":set nowrap nonu rnu list cul so=3<CR>");
-    expect(v.engine.message).toBeUndefined();
+  it("a detached buffer is told of the layers no more (its model is gone)", () => {
+    const store = new OptionStore(builtinRegistry());
+    const kept = new StringBuffer("x", { id: 1 });
+    const gone = new StringBuffer("y", { id: 2 });
+    const told: StringBuffer[] = [];
+    for (const b of [kept, gone]) {
+      const update = b.updateOptions.bind(b);
+      b.updateOptions = (options) => {
+        told.push(b);
+        update(options);
+      };
+      store.attach(b);
+    }
+    store.detach(gone);
+    told.length = 0;
+    store.setLayers({
+      file: { global: {}, languages: {} },
+      run: { global: { "editor.tab_width": 6 }, languages: {} },
+    });
+    expect(told).toEqual([kept]);
+  });
+
+  it(":set sets them in this window", () => {
+    const v = vim("|a").keys(
+      ":set editor.wrap false | set editor.line_numbers false | set editor.relative_line_numbers true | set editor.show_whitespace true | set editor.cursor_line true | set editor.scroll_off 3<CR>",
+    );
+    expect(v.engine.message?.text).toBe("editor.scroll_off = 3 (this window)");
     expect(
       [
-        "wrap",
-        "number",
-        "relativenumber",
-        "list",
-        "cursorline",
-        "scrolloff",
+        "editor.wrap",
+        "editor.line_numbers",
+        "editor.relative_line_numbers",
+        "editor.show_whitespace",
+        "editor.cursor_line",
+        "editor.scroll_off",
       ].map((n) => v.option(n)),
     ).toEqual([false, false, true, true, true, 3]);
   });
 
-  it("scrolloff refuses a negative number", () => {
-    const v = vim("|a").keys(":set so=-1<CR>");
-    expect(v.engine.message?.text).toMatch(/^E487: /u);
+  it("editor.scroll_off refuses a negative number", () => {
+    const v = vim("|a").keys(":set editor.scroll_off -1<CR>");
+    expect(v.engine.message?.error).toBe(true);
+    expect(v.option("editor.scroll_off")).toBe(0);
   });
 });
 
-describe("the file's information: 'fileformat' and 'bomb'", () => {
-  it("'fileformat' is the buffer's line ends", () => {
-    expect(vim("|a\nb").option("fileformat")).toBe("unix");
-    const v = vim("|a\r\nb").keys(":set ff?<CR>");
-    expect(v.option("ff")).toBe("dos");
-    expect(v.engine.message?.text).toContain("fileformat=dos");
+describe("the file's own facts: editor.line_ending and editor.bom", () => {
+  it("editor.line_ending is the buffer's line ends", () => {
+    expect(vim("|a\nb").option("editor.line_ending")).toBe("unix");
+    const v = vim("|a\r\nb").keys(":set editor.line_ending<CR>");
+    expect(v.option("editor.line_ending")).toBe("dos");
+    expect(v.engine.message?.text).toBe(
+      'editor.line_ending = "dos" (this buffer)',
+    );
   });
 
   it("is shown, never set", () => {
-    const v = vim("|a").keys(":set ff=dos<CR>");
+    const v = vim("|a").keys(":set editor.line_ending dos<CR>");
     expect(v.engine.message?.error).toBe(true);
-    expect(v.option("ff")).toBe("unix");
-    v.keys(":set bomb<CR>");
+    expect(v.option("editor.line_ending")).toBe("unix");
+    v.keys(":set editor.bom true<CR>");
     expect(v.engine.message?.error).toBe(true);
-    expect(v.option("bomb")).toBe(false);
+    expect(v.option("editor.bom")).toBe(false);
   });
 
-  it("'bomb' is what the page provides", () => {
+  it("editor.bom is what the page provides", () => {
     const store = new OptionStore(builtinRegistry());
     const b = new StringBuffer("x");
-    store.provide("bomb", () => true);
-    expect(store.get("bomb", b)).toBe(true);
+    store.provide("editor.bom", () => true);
+    expect(store.get("editor.bom", b)).toBe(true);
   });
 
-  it("[editor.options] cannot set them", () => {
+  it("settings.toml cannot set them", () => {
     const store = new OptionStore(builtinRegistry());
-    expect(store.startup({ ff: "dos" })).toHaveLength(1);
+    expect(
+      store.setLayers({
+        file: { global: { "editor.line_ending": "dos" }, languages: {} },
+        run: { global: {}, languages: {} },
+      }),
+    ).toHaveLength(1);
   });
 
-  it("showtabline is 1 by default, set by name or stal, 0 to 2 only", () => {
+  it("editor.show_tab_line is 1 by default, 0 to 2 only", () => {
     const v = vim("|a");
-    expect(v.option("showtabline")).toBe(1);
-    v.keys(":set stal=2<CR>");
-    expect(v.option("showtabline")).toBe(2);
-    v.keys(":set showtabline=0<CR>");
-    expect(v.option("showtabline")).toBe(0);
-    v.keys(":set stal=3<CR>");
-    expect(v.engine.message?.text).toMatch(/^E474: /u);
-    expect(v.option("showtabline")).toBe(0);
+    expect(v.option("editor.show_tab_line")).toBe(1);
+    v.keys(":set editor.show_tab_line 2<CR>");
+    expect(v.option("editor.show_tab_line")).toBe(2);
+    v.keys(":set editor.show_tab_line 0<CR>");
+    expect(v.option("editor.show_tab_line")).toBe(0);
+    v.keys(":set editor.show_tab_line 3<CR>");
+    expect(v.engine.message?.error).toBe(true);
+    expect(v.option("editor.show_tab_line")).toBe(0);
   });
 
-  it("invisibles is on by default, a global boolean", () => {
+  it("editor.mark_invisibles is on by default, a global boolean", () => {
     const v = vim("|a");
-    expect(v.option("invisibles")).toBe(true);
-    v.keys(":set noinvisibles<CR>");
-    expect(v.option("invisibles")).toBe(false);
+    expect(v.option("editor.mark_invisibles")).toBe(true);
+    v.keys(":set editor.mark_invisibles false<CR>");
+    expect(v.option("editor.mark_invisibles")).toBe(false);
   });
 });

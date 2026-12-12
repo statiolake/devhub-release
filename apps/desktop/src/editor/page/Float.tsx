@@ -14,7 +14,10 @@
  * `Markdown` is the conversation view's, so it asks for what a conversation
  * can do (`ConversationActions`); the Editor can do two of them, copy and
  * report a failure. A link or a context menu is not one: the link's open
- * is a failure the person sees, and a menu is dismissed.
+ * is a failure the person sees, and a menu is dismissed. A word spelled as
+ * a path (`lsp/info`, `src/main.rs`) is asked about as the conversation
+ * asks (`PathLinks`), and a float's answer is always "no file": it stays
+ * text.
  */
 
 import {
@@ -32,6 +35,10 @@ import {
   ConversationActionsProvider,
   type ConversationActions,
 } from "../../shell/conversation/ConversationContext";
+import {
+  PathLinks,
+  PathLinksProvider,
+} from "../../shell/conversation/pathLinks";
 import { BaseKeys } from "../../shell/surfaces/baseKeys";
 import { monaco } from "../monaco/load";
 import { readKey } from "../monaco/keys";
@@ -176,6 +183,15 @@ export function Float({
   const keys = useRef<FloatKeyState>(FLOAT_KEYS_START);
   const layout = useMemo(() => new BaseKeys(), []);
   const actions = useMemo(() => floatActions(ports), [ports]);
+  // A path in a float links nothing (see the top).
+  const links = useMemo(
+    () =>
+      new PathLinks(
+        (_cwd, paths) => Promise.resolve(paths.map(() => null)),
+        ports.reportFailure,
+      ),
+    [ports],
+  );
 
   // Its natural size: as wide as its content up to the limit, as tall as
   // its content up to the limit. It grows as code is coloured and images
@@ -270,18 +286,20 @@ export function Float({
     >
       <div ref={content} className="devhub-editor-float-content">
         <ConversationActionsProvider value={actions}>
-          {parts.map((part, i) =>
-            part.kind === "markdown" ? (
-              <Markdown key={i} source={part.text} streaming={false} />
-            ) : (
-              <Code
-                key={i}
-                language={part.language}
-                text={part.text}
-                ports={ports}
-              />
-            ),
-          )}
+          <PathLinksProvider value={links}>
+            {parts.map((part, i) =>
+              part.kind === "markdown" ? (
+                <Markdown key={i} source={part.text} streaming={false} />
+              ) : (
+                <Code
+                  key={i}
+                  language={part.language}
+                  text={part.text}
+                  ports={ports}
+                />
+              ),
+            )}
+          </PathLinksProvider>
         </ConversationActionsProvider>
       </div>
     </div>

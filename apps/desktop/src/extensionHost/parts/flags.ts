@@ -12,7 +12,7 @@
  * - `--allow-worker` when it declares `worker`.
  *
  * One flag per path: Node takes a flag repeated (checked on Node 22 and on
- * Electron 43's Node 24), and a comma inside a path cannot split it; a path
+ * Electron 44's Node 24), and a comma inside a path cannot split it; a path
  * inside another granted one is left out (`outermost`). Never
  * `--allow-net`: Node 24 has none and ends on it (XN).
  */

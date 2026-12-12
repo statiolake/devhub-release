@@ -25,7 +25,7 @@ const vim = (text: string, filetype = "rust", mode?: Mode) =>
   harness(text, {
     entries: [down],
     language: { languages: fakeLanguages },
-    options: { filetype },
+    options: { "editor.language": filetype },
     mode,
   });
 

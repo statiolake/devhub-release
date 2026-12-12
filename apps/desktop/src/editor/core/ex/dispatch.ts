@@ -10,7 +10,7 @@
  *
  * - **Addresses**: `N`, `.`, `$`, `'x` (E20 when not set), `/pat/` and
  *   `?pat?` (the next or previous line matching, from the line after or
- *   before the cursor's, around the buffer with 'wrapscan'; E486, and E384
+ *   before the cursor's, around the buffer with `editor.wrap_scan`; E486, and E384
  *   / E385 without it), `\/` `\?` `\&` (the last substitute pattern), each with
  *   `+N` / `-N`; `,` and `;` between them (with `;` the next counts from
  *   the one before), `%` and `*`. A pattern address is the last search

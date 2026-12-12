@@ -8,11 +8,11 @@
  *   opened again (every server without a name);
  * - `:lsp stop [name]`: stop it (every server without a name); a document
  *   of its language opened later starts it again;
- * - `:lsp log {name}`: its stderr and log messages, the last 2 MiB, as a
- *   list buffer;
+ * - `:lsp trace [name]`: the LSP trace, every server's or `name`'s, in a
+ *   window below (`docs/editor-extensions.md` "The LSP trace");
  * - `:lsp format`: format the whole buffer with its servers' formatter, the
- *   edits one undo step (`formatting.ts`; the buffer's 'shiftwidth' and
- *   'expandtab' are the options sent).
+ *   edits one undo step (`formatting.ts`; the buffer's `editor.indent_width` and
+ *   `editor.insert_spaces` are the options sent).
  *
  * Each waits for the hosts as a command waits for a server (`awaitResult`);
  * a host's refusal is an error in its words.
@@ -37,7 +37,24 @@ function asking<T>(ask: () => Promise<T>, what: string): Pending<T> {
   };
 }
 
-const SUBCOMMANDS = ["info", "restart", "stop", "log", "format"] as const;
+const SUBCOMMANDS = ["info", "restart", "stop", "trace", "format"] as const;
+
+/** The subcommands that take a server's name. */
+const NAMED: ReadonlySet<string> = new Set(["restart", "stop", "trace"]);
+
+/**
+ * What `:lsp` completes its word as, after `before`: a subcommand, then the
+ * name of a server the hosts run (`servers`) for those that take one. Its
+ * words are asked as an extension's command's are (`complete: "extension"`).
+ */
+export function lspWords(
+  before: readonly string[],
+  servers: readonly string[],
+): readonly string[] {
+  if (before.length === 0) return SUBCOMMANDS;
+  if (before.length === 1 && NAMED.has(before[0]!)) return servers;
+  return [];
+}
 
 function showInfo(ctx: ExContext, rows: readonly LspServerRow[]): void {
   if (rows.length === 0) {
@@ -98,6 +115,7 @@ export const lsp = defineEx({
   name: "lsp",
   bar: true,
   args: "raw",
+  complete: "extension",
   run(ctx) {
     const words = ctx.command.args
       .trim()
@@ -106,7 +124,7 @@ export const lsp = defineEx({
     const [sub = "info", name, ...rest] = words;
     if (!(SUBCOMMANDS as readonly string[]).includes(sub)) {
       ctx.error(
-        `E: :lsp ${sub}: info、restart、stop、log、format のいずれでもありません`,
+        `E: :lsp ${sub}: info、restart、stop、trace、format のいずれでもありません`,
       );
       return;
     }
@@ -152,13 +170,9 @@ export const lsp = defineEx({
           wait,
         );
         return;
-      case "log":
-        if (name === undefined) {
-          ctx.error("E471: 引数が必要です");
-          return;
-        }
+      case "trace":
         ctx.awaitResult(
-          asking(() => host.log(name), "lsp log"),
+          asking(() => host.trace(name), "lsp trace"),
           () => undefined,
           wait,
         );

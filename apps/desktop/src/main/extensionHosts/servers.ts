@@ -184,6 +184,7 @@ export async function partServersWire(
 						: { extensionWords: own }),
 					settings: filledTable(server.settings, variables),
 					initOptions: filledTable(server.initializationOptions, variables),
+					...gate(extension.manifest.name, server),
 				});
 				continue;
 			}
@@ -195,9 +196,10 @@ export async function partServersWire(
 				continue;
 			}
 			names.add(server.id);
-			out.push(
-				serverWire(extension.repository, server, node, resolve, variables),
-			);
+			out.push({
+				...serverWire(extension.repository, server, node, resolve, variables),
+				...gate(extension.manifest.name, server),
+			});
 		}
 	}
 	return out;
@@ -252,15 +254,16 @@ export async function uiServersWire(
 				continue;
 			}
 			names.add(server.id);
-			out.push(
-				serverWire(
+			out.push({
+				...serverWire(
 					extension.repository,
 					server,
 					program,
 					(word) => word.replaceAll("${extension}", extension.directory),
 					{ devhubVersion, extensionVersion: extension.manifest.version },
 				),
-			);
+				...gate(extension.manifest.name, server),
+			});
 		}
 	}
 	return out;
@@ -302,6 +305,19 @@ async function nodeFor(
 	if (!command.some((word) => word.includes("${node}")))
 		return { kind: "none" };
 	return node();
+}
+
+/**
+ * A part's server's gate (`enabledBy`) by its full key, the extension's
+ * name before the setting's (`extensionSettingDeclarations`).
+ */
+function gate(
+	extension: string,
+	server: ServerDeclaration,
+): { readonly enabledBy?: string } {
+	return server.enabledBy === undefined
+		? {}
+		: { enabledBy: `${extension}.${server.enabledBy}` };
 }
 
 /** What a server's options name (`SERVER_OPTION_VARIABLES`). */

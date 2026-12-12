@@ -247,13 +247,22 @@ export interface Task {
    */
   readonly usageWait?: UsageWait;
   /**
-   * Its close or drop was decided and its cleanup stopped at work left in
-   * one of its worktrees (docs/orchestrator.md, "Completion": the
-   * cleanup's hold): uncommitted or untracked files, or commits not
-   * pushed. The task is 待機 (後片付け待ち) and the leader is given
-   * `cleanup_leftovers` until it settles it: `task cleanup T --discard`,
-   * or the work committed and pushed and `task cleanup T`. Kept across a
-   * restart; it goes with the task, once the cleanup has run.
+   * Its close or drop, decided (docs/orchestrator.md, "Completion"): the
+   * task is ended from the moment it is written — by the master's 「完了」,
+   * its workflow's `done = "auto"` state, a drop — and every pass closes
+   * an ended task (level), whatever stopped its cleanup before (a restart,
+   * a step that failed and was tried again): nothing else remembers the
+   * decision. `leftovers` empty: its cleanup runs, or waits for its
+   * failure's 「再試行」. Not empty: the cleanup stopped at work left in one
+   * of its worktrees (the cleanup's hold): uncommitted or untracked
+   * files, or commits not pushed; the task is 待機 (後片付け待ち) and the
+   * leader is given `cleanup_leftovers` until it settles it: `task cleanup
+   * T --discard`, or the work committed and pushed and `task cleanup T`
+   * (`cleanupHeld`); nobody settling it, the master gets DevHub's report
+   * for the hold, standing while it reads (#206). Level: its worktrees are
+   * read again, and once nothing is left there it holds nothing and the
+   * task closes as decided. Kept across a restart; it goes with the task,
+   * once the cleanup has run.
    */
   readonly cleanupHold?: CleanupHold;
   /**
@@ -430,7 +439,10 @@ export interface UsageWait {
 /** What a close or a drop's cleanup ends in: the task closed, or dropped. */
 export type CleanupWhat = "完了" | "外す";
 
-/** A cleanup stopped at a worktree's leftovers (`Task.cleanupHold`). */
+/**
+ * A close or drop decided (`Task.cleanupHold`), and what its cleanup
+ * stopped at, if anything.
+ */
 export interface CleanupHold {
   /** What it was for: the close (完了), or the drop (外す). */
   readonly what: CleanupWhat;
@@ -441,10 +453,23 @@ export interface CleanupHold {
   /**
    * What was left, a line per worktree and per thing: `git status` lines,
    * commits not pushed. What `task cleanup --discard` would discard.
+   * Empty: nothing held it (yet): the cleanup runs.
    */
   readonly leftovers: readonly string[];
-  /** When the cleanup last stopped at them. */
+  /** When it was decided, or when the cleanup last stopped at its leftovers. */
   readonly at: number;
+}
+
+/**
+ * Task `task`'s cleanup held at work left in its worktrees (the leader's
+ * to settle: `task cleanup`); undefined: none — not decided, or decided and
+ * running (`Task.cleanupHold`).
+ */
+export function cleanupHeld(task: {
+  readonly cleanupHold?: CleanupHold;
+}): CleanupHold | undefined {
+  const hold = task.cleanupHold;
+  return hold !== undefined && hold.leftovers.length > 0 ? hold : undefined;
 }
 
 /** A start that failed to launch, and why. */

@@ -158,7 +158,7 @@ describe("H M L", () => {
   it("keep the column with 'startofline' off, as j does", () => {
     vim("ab|cd\nefgh\nijkl", 10, 3).keys("L").is("abcd\nefgh\nij|kl");
     harness("ab|cd\n  efgh", {
-      options: { startofline: true },
+      options: { "editor.start_of_line": true },
       view: { height: 2 },
     })
       .keys("L")

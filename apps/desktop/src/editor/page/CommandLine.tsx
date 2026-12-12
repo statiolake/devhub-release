@@ -9,7 +9,7 @@
  * the line's own keys go to the `cmdline.ts` reducer, text and the keys an
  * input edits with go to the input, any other key is swallowed. A paste is
  * one line (`registerAsLine`). A `/` or `?` line previews its match as it
- * changes ('incsearch', `controller.previewSearch`).
+ * changes (`editor.incremental_search`, `controller.previewSearch`).
  *
  * It is made anew for each line (Chrome mounts it while one is awaited),
  * starting with the engine's `lineStart` (`'<,'>`), or with a line that

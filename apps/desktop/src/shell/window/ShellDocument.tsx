@@ -62,6 +62,7 @@ import {
   setBrowserPages,
 } from "./keyboard";
 import { isPopover } from "../../ipc/contract";
+import { setPersonBindings } from "../../editor/page/personKeymap";
 import "./document.css";
 
 /** The Agent panes' zoom, from the appearance (`terminalZoom`). */
@@ -240,6 +241,10 @@ export function ShellDocument() {
   const { arrangement, regions, size, state } = layout;
   const zoom = usePaneZoom();
   const webviews = useWebviews();
+
+  // The person's bindings in the Editor's modes, for every Editor and code
+  // view of this document (`editor/page/personKeymap.ts`).
+  useEffect(() => shellBridge().onEditorKeybindings(setPersonBindings), []);
 
   // Every webview laid out again when any region moved, came or went.
   useLayoutEffect(() => {

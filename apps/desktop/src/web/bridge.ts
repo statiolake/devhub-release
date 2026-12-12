@@ -680,6 +680,7 @@ export function createWebBridge(options: {
         call("openLinkedFile", workspaceId, path, range),
       ),
     devhubSessionAgent: (session) => call("devhubSessionAgent", session),
+    devhubClosed: (kind, id) => call("devhubClosed", kind, id),
     // The desktop's browser, or the desktop's system browser: run there.
     openFileInBrowser: (path, where, target) =>
       onDesktop(

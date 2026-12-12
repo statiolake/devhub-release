@@ -59,6 +59,7 @@ function drawn(
           places: PLACES,
           navigate: vi.fn(() => Promise.resolve()),
           sessionAgent: vi.fn(() => Promise.resolve(null)),
+          closed: vi.fn(() => Promise.resolve(null)),
           reportFailure: vi.fn(),
           copyLink: vi.fn(() => Promise.resolve()),
           showContextMenu: vi.fn(() => Promise.resolve(undefined)),
@@ -133,6 +134,55 @@ describe("a devhub: link in Markdown", () => {
       "outside見つかりません",
       "old見つかりません",
     ]);
+  });
+
+  it("draws a task or an escalation that closed as what it was: its number, title, how and when it closed — quiet, going nowhere (statiolake/project-items#207)", async () => {
+    const at = new Date(2026, 11, 10, 15).getTime();
+    const closed = vi.fn((kind: "task" | "escalation", id: number) =>
+      Promise.resolve(
+        kind === "task" && id === 7
+          ? { kind, id, title: "移行の作業", how: "完了", at }
+          : kind === "escalation" && id === 99
+            ? {
+                kind,
+                id,
+                title: "本番に出してよいか",
+                how: "回答済み",
+                at,
+                taskId: 7,
+              }
+            : null,
+      ),
+    );
+    const { value } = drawn(
+      "[t](devhub:task/7) [e](devhub:escalation/99) [never](devhub:task/50)",
+      { closed },
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(closed.mock.calls).toEqual([
+      ["task", 7],
+      ["escalation", 99],
+      ["task", 50],
+    ]);
+    expect(chips()).toEqual([]);
+    const shown = [
+      ...document.querySelectorAll<HTMLElement>(".devhub-link.is-closed"),
+    ];
+    expect(shown.map((one) => one.textContent)).toEqual([
+      "タスク%7移行の作業閉じた · 完了 2026-12-10",
+      "エスカレーション!99本番に出してよいか閉じた · 回答済み 2026-12-10",
+    ]);
+    expect(shown[1]!.title).toContain("%7 のもの");
+    fireEvent.click(shown[0]!);
+    expect(value!.navigate).not.toHaveBeenCalled();
+    // One that never was, or main does not know: Not found, as ever.
+    expect(
+      [
+        ...document.querySelectorAll<HTMLElement>(".devhub-link.is-missing"),
+      ].map((one) => one.textContent),
+    ).toEqual(["never見つかりません"]);
   });
 
   it("is text, marked, on a page that cannot follow it", () => {

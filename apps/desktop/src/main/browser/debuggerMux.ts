@@ -144,6 +144,13 @@ export class DebuggerMux {
 	private readonly worlds = new PageWorlds();
 	/** The commands sent and not yet answered, by how each is refused. */
 	private readonly inFlight = new Set<(error: Error) => void>();
+	/** Clients open now: each is an Agent's road to the page. */
+	private clientCount = 0;
+	/** Whether focus emulation was last turned on on the attachment. */
+	private focusEmulated = false;
+	/** The attachment is the mux's own (not one it found already made). */
+	private attachedHere = false;
+	private readonly clientListeners = new Set<() => void>();
 
 	/**
 	 * `page` is the page's own `webContents`: what its debugger does not
@@ -180,6 +187,8 @@ export class DebuggerMux {
 		this.ensureAttached();
 		this.listeners.add(listener);
 		let open = true;
+		this.clientCount += 1;
+		this.clientsChanged();
 		return {
 			send: async (method, params = {}, sessionId) => {
 				if (!open) throw new Error("this connection to the page is closed");
@@ -252,6 +261,8 @@ export class DebuggerMux {
 				if (!open) return;
 				open = false;
 				this.listeners.delete(listener);
+				this.clientCount -= 1;
+				this.clientsChanged();
 			},
 		};
 	}
@@ -318,6 +329,47 @@ export class DebuggerMux {
 	}
 
 	/**
+	 * Whether an Agent has the page now: a client of its road is open (the
+	 * CLI's driver from its first verb on the tab, a script's, a CDP
+	 * session). The one fact `agentHold.ts` holds the page by.
+	 */
+	hasClients(): boolean {
+		return this.clientCount > 0;
+	}
+
+	/** Hear `hasClients` change; answers the unsubscribe. */
+	onClients(listener: () => void): () => void {
+		this.clientListeners.add(listener);
+		return () => this.clientListeners.delete(listener);
+	}
+
+	private clientsChanged(): void {
+		// The page has the focus while an Agent has it, and is as the
+		// window is once none has (`agentHold.ts`).
+		this.emulateFocus();
+		for (const listener of [...this.clientListeners]) listener();
+	}
+
+	/** Focus emulation on while an Agent's client is open, off otherwise. */
+	private emulateFocus(): void {
+		const held = this.clientCount > 0;
+		if (
+			held === this.focusEmulated ||
+			!this.attachedHere ||
+			this.target.isDestroyed() ||
+			!this.target.debugger.isAttached()
+		)
+			return;
+		this.focusEmulated = held;
+		void this.command("Emulation.setFocusEmulationEnabled", {
+			enabled: held,
+		}).catch((error: unknown) => {
+			// Only a page that went as it was attached: said, not hidden.
+			console.warn("[devhub] browser: focus emulation was not changed:", error);
+		});
+	}
+
+	/**
 	 * End every client: the tab closed (a popup closes itself once it is
 	 * done). A command in flight is refused, not left waiting on a page that
 	 * will never answer it.
@@ -326,6 +378,7 @@ export class DebuggerMux {
 		this.abandon("closed");
 		this.listeners.clear();
 		this.commandListeners.clear();
+		this.clientListeners.clear();
 		this.detach();
 	}
 
@@ -333,23 +386,18 @@ export class DebuggerMux {
 		if (this.target.isDestroyed()) return;
 		if (!this.target.debugger.isAttached()) {
 			this.target.debugger.attach("1.3");
-			// The page behaves as the focused one whoever drives it and
+			this.attachedHere = true;
+			// The page behaves as the focused one while an Agent drives it,
 			// whatever has the OS's focus: DevHub never comes to the front for
 			// an Agent (`docs/browser.md`, "Never in the person's way"), so a
 			// driven page is rarely in the focused window, and one that asks
 			// (`document.hasFocus()`, `:focus`, a `blur` on the window) would
-			// otherwise act as a page in the background. Sent on every
-			// attachment, a new one after Chromium let go included, and by no
-			// road's client — a raw CDP client gets it as Playwright would.
-			void this.command("Emulation.setFocusEmulationEnabled", {
-				enabled: true,
-			}).catch((error: unknown) => {
-				// Only a page that went as it was attached: said, not hidden.
-				console.warn(
-					"[devhub] browser: focus emulation was not turned on:",
-					error,
-				);
-			});
+			// otherwise act as a page in the background. Turned on for every
+			// attachment while an Agent's client is open (`clientsChanged`), a
+			// new one after Chromium let go included, and by no road's client
+			// — a raw CDP client gets it as Playwright would.
+			this.focusEmulated = false;
+			this.emulateFocus();
 		}
 		if (this.wired) return;
 		this.wired = true;

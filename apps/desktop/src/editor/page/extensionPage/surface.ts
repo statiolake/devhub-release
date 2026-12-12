@@ -26,6 +26,7 @@ import type {
   PagePlacementWire,
 } from "../../../ipc/extensionBroker";
 import type { JsonValue, RpcPeer } from "../../../ipc/extensionHost";
+import type { BoundCommands } from "../../core/execute";
 import {
   clickFormField,
   clickRow,
@@ -111,6 +112,11 @@ export class ExtensionPage {
 
   get state(): PageState {
     return this.#state;
+  }
+
+  /** DevHub's commands for its views' bindings (`PageSurface.boundCommands`). */
+  get commands(): BoundCommands {
+    return this.surface.boundCommands;
   }
 
   get status(): PageStatus {
@@ -415,6 +421,21 @@ export class PageSurface {
   ask: (request: QuickPickRequestWire) => Promise<number | string> = () =>
     Promise.reject(new Error("this surface cannot ask the quick pick"));
   /**
+   * DevHub's commands for the bindings of its views' keys, run for the
+   * Workspace the surface is in: the Editor page's `runBoundCommand`, or
+   * the right area's. Set by the surface's owner.
+   */
+  boundCommands: BoundCommands = {
+    run: (command) => ({
+      server: "DevHub",
+      what: command,
+      settled: Promise.reject(
+        new Error(`${command}: this surface cannot run DevHub's commands`),
+      ),
+      cancel: () => undefined,
+    }),
+  };
+  /**
    * The system clipboard (a view's `<D-c>`): the Editor page's, as `"+y`
    * writes it, or the right area's bridge. Set by the surface's owner.
    */
@@ -545,13 +566,13 @@ export class PageSurface {
     this.#notify({ pageId: id, event: "close" });
   }
 
-  /** An extension's facts (the palette's info, an Editor extension's command), from the broker; waits for the port. */
+  /** An extension's facts (the command line's info, an Editor extension's command), from the broker; waits for the port. */
   async info(name: string): Promise<ExtensionInfoWire> {
     const rpc = await this.#port();
     return rpc.request("ext/info", { name });
   }
 
-  /** An extension's log lines (the palette's log row), from the broker. */
+  /** An extension's log lines (the command line's log row), from the broker. */
   async log(name: string): Promise<readonly string[]> {
     const rpc = await this.#port();
     return (await rpc.request("ext/log", { name })).lines;

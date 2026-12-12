@@ -44,7 +44,7 @@ describe("ctx.language", () => {
       vim("|a", {
         entries: [entry],
         language: { languages: fakeLanguages },
-        options: { filetype: ft },
+        options: { "editor.language": ft },
       }).keys("<F2>");
     }
     expect(seen).toEqual([
@@ -57,58 +57,73 @@ describe("ctx.language", () => {
 
   it("without the languages port is the id alone", () => {
     const { seen, entry } = languageProbe();
-    vim("|a", { entries: [entry], options: { filetype: "rust" } }).keys("<F2>");
+    vim("|a", {
+      entries: [entry],
+      options: { "editor.language": "rust" },
+    }).keys("<F2>");
     expect(seen).toEqual([{ id: "rust" }]);
   });
 
-  it(":set ft changes it, and :set ft? says it", () => {
+  it(":set editor.language changes it, and :set editor.language says it", () => {
     const { seen, entry } = languageProbe();
     const v = vim("|a", {
       entries: [entry],
       language: { languages: fakeLanguages },
     });
-    v.keys("<F2>:set ft=python<CR><F2>:set ft?<CR>");
+    v.keys("<F2>:set editor.language python<CR><F2>:set editor.language<CR>");
     expect(seen.map((l) => l.lineComment)).toEqual([undefined, "#"]);
-    expect(v.engine.message?.text).toBe("filetype=python");
-    expect(v.option("filetype")).toBe("python");
+    expect(v.engine.message?.text).toBe(
+      'editor.language = "python" (this buffer)',
+    );
+    expect(v.option("editor.language")).toBe("python");
   });
 });
 
-describe("'filetype' bound to the page (OptionStore.bind)", () => {
+describe("editor.language bound to the page (OptionStore.bind)", () => {
   it("reads and sets through the binding, which may refuse", () => {
     const options = new OptionStore(builtinRegistry());
     const buffer = new StringBuffer("");
     let language = "plaintext";
-    options.bind("filetype", {
+    options.bind("editor.language", {
       get: () => language,
       set: (_, value) => {
-        if (value === "nope")
-          return "E474: 引数が正しくありません: filetype=nope";
+        if (value === "nope") return "no language nope";
         language = String(value);
         return undefined;
       },
     });
-    expect(options.get("ft", buffer)).toBe("plaintext");
-    expect(options.set("ft", "rust", buffer)).toBeUndefined();
+    expect(options.get("editor.language", buffer)).toBe("plaintext");
+    expect(
+      options.set("editor.language", "rust", "buffer", buffer),
+    ).toBeUndefined();
     expect(language).toBe("rust");
-    expect(options.get("filetype", buffer)).toBe("rust");
-    expect(options.set("ft", "nope", buffer)).toMatch(/E474/u);
-    expect(options.get("ft", buffer)).toBe("rust");
+    expect(options.get("editor.language", buffer)).toBe("rust");
+    expect(options.set("editor.language", "nope", "buffer", buffer)).toBe(
+      "no language nope",
+    );
+    expect(options.get("editor.language", buffer)).toBe("rust");
   });
 
-  it("is no startup value", () => {
+  it("has no global value", () => {
     const options = new OptionStore(builtinRegistry());
-    options.bind("filetype", { get: () => "x", set: () => undefined });
-    expect(options.startup({ filetype: "rust" })).toEqual([
-      "E: 'filetype' はファイルごとのオプションです: :set で設定してください",
+    options.bind("editor.language", { get: () => "x", set: () => undefined });
+    expect(
+      options.setLayers({
+        file: { global: { "editor.language": "rust" }, languages: {} },
+        run: { global: {}, languages: {} },
+      }),
+    ).toEqual([
+      "settings.toml: editor.language has no global value (it admits buffer)",
     ]);
   });
 
   it("only a stored buffer option can be bound", () => {
     const options = new OptionStore(builtinRegistry());
     const binding = { get: () => 0, set: () => undefined };
-    expect(() => options.bind("tabstop", binding)).toThrow(/cannot be bound/u);
-    expect(() => options.bind("ignorecase", binding)).toThrow(
+    expect(() => options.bind("editor.tab_width", binding)).toThrow(
+      /cannot be bound/u,
+    );
+    expect(() => options.bind("editor.ignore_case", binding)).toThrow(
       /cannot be bound/u,
     );
   });
@@ -118,7 +133,7 @@ describe("gq's comment leader from the language", () => {
   const leader = (ft: string, text: string) =>
     vim(text, {
       language: { languages: fakeLanguages },
-      options: { filetype: ft, textwidth: 7 },
+      options: { "editor.language": ft, "editor.text_width": 7 },
     }).keys("gqq");
 
   it("is the language's line comment", () => {
@@ -140,7 +155,10 @@ describe("gq's comment leader from the language", () => {
 describe("<Tab> and the ghost text", () => {
   it("accepts the ghost text when it is shown, instead of a tab", () => {
     const inline = new FakeInline("suggested");
-    vim("a|", { language: { inline }, options: { expandtab: false } })
+    vim("a|", {
+      language: { inline },
+      options: { "editor.insert_spaces": false },
+    })
       .keys("a<Tab><Esc>")
       .is("|a");
     expect(inline.done).toEqual(["accept all"]);
@@ -148,14 +166,17 @@ describe("<Tab> and the ghost text", () => {
 
   it("types a tab when none is shown", () => {
     const inline = new FakeInline();
-    vim("a|", { language: { inline }, options: { expandtab: false } })
+    vim("a|", {
+      language: { inline },
+      options: { "editor.insert_spaces": false },
+    })
       .keys("a<Tab>b<Esc>")
       .is("a\t|b");
     expect(inline.done).toEqual([]);
   });
 
   it("types a tab with no port at all", () => {
-    vim("a|", { options: { expandtab: false } })
+    vim("a|", { options: { "editor.insert_spaces": false } })
       .keys("a<Tab>b<Esc>")
       .is("a\t|b");
   });
@@ -164,7 +185,7 @@ describe("<Tab> and the ghost text", () => {
     const inline = new FakeInline();
     const v = vim("|x\nx", {
       language: { inline },
-      options: { expandtab: false },
+      options: { "editor.insert_spaces": false },
     })
       .keys("I<Tab><Esc>j")
       .is("\tx\n|x");
@@ -178,7 +199,7 @@ describe("<Tab> and the ghost text", () => {
     const inline = new FakeInline();
     const v = vim("|x\nx", {
       language: { inline },
-      options: { expandtab: false },
+      options: { "editor.insert_spaces": false },
     }).keys("qqI<Tab><Esc>jq");
     inline.text = "shown now";
     v.keys("@q").is("\tx\n|\tx");
@@ -217,7 +238,7 @@ describe("<C-y> and <C-e> and the completion menu", () => {
 describe("the LSP keys until their tasks land", () => {
   const said = (keys: string, features?: FakeLanguageFeatures) => {
     const v = vim("|ab", {
-      options: { filetype: "rust" },
+      options: { "editor.language": "rust" },
       language: features ? { features } : {},
     }).keys(keys);
     return v.engine.message?.text;

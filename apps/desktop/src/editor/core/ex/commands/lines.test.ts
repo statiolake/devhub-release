@@ -104,7 +104,7 @@ describe(":> and :<", () => {
   it("shift the lines by 'shiftwidth'", () => {
     vim("|a\nb").keys(":><CR>").is("|    a\nb");
     vim("|a\nb").keys(":%><CR>").is("    a\n|    b");
-    vim("|a\nb", { options: { shiftwidth: 2 } })
+    vim("|a\nb", { options: { "editor.indent_width": 2 } })
       .keys(":>><CR>")
       .is("|    a\nb");
     vim("    |a\nb").keys(":<<CR>").is("|a\nb");
@@ -211,7 +211,7 @@ describe(":retab", () => {
   });
 
   it("! also reworks runs of spaces without it", () => {
-    vim("|        a", { options: { expandtab: false } })
+    vim("|        a", { options: { "editor.insert_spaces": false } })
       .keys(":retab!<CR>")
       .is("|\t\ta");
   });
@@ -226,7 +226,7 @@ describe(":left :right :center", () => {
   it("right and center use the width", () => {
     vim("|a").keys(":ri 5<CR>").is("    |a");
     vim("|ab").keys(":ce 6<CR>").is("  |ab");
-    vim("|ab", { options: { textwidth: 10 } })
+    vim("|ab", { options: { "editor.text_width": 10 } })
       .keys(":ri<CR>")
       .is("        |ab");
   });

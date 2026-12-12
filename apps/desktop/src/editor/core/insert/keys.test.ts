@@ -146,16 +146,16 @@ describe("i_CTRL-T i_CTRL-D", () => {
   });
 
   it("use tabs without 'expandtab'", () => {
-    vim("a|b", { options: { expandtab: false } })
+    vim("a|b", { options: { "editor.insert_spaces": false } })
       .keys("i<C-t>x<Esc>")
       .is("\ta|xb");
-    vim("\ta|b", { options: { expandtab: false } })
+    vim("\ta|b", { options: { "editor.insert_spaces": false } })
       .keys("i<C-d>x<Esc>")
       .is("a|xb");
   });
 
   it("follow 'shiftwidth'", () => {
-    vim("a|b", { options: { shiftwidth: 2 } })
+    vim("a|b", { options: { "editor.indent_width": 2 } })
       .keys("i<C-t><C-t>x<Esc>")
       .is("    a|xb");
   });
@@ -178,7 +178,9 @@ describe("i_CTRL-E i_CTRL-Y", () => {
   });
 
   it("use the screen column", () => {
-    vim("\t|\nabcdefghij", { options: { expandtab: false, tabstop: 4 } })
+    vim("\t|\nabcdefghij", {
+      options: { "editor.insert_spaces": false, "editor.tab_width": 4 },
+    })
       .keys("A<C-e><Esc>")
       .is("\t|e\nabcdefghij");
   });

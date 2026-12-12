@@ -29,10 +29,10 @@ describe("CTRL-A and CTRL-X", () => {
   });
 
   it("'nrformats' decides the formats", () => {
-    vim("|0x0f", { options: { nrformats: "" } })
+    vim("|0x0f", { options: { "editor.number_formats": "" } })
       .keys("<C-a>")
       .is("|1x0f");
-    vim("|a", { options: { nrformats: "alpha" } })
+    vim("|a", { options: { "editor.number_formats": "alpha" } })
       .keys("<C-a>")
       .is("|b");
   });

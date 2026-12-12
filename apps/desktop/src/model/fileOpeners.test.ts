@@ -41,7 +41,7 @@ describe("which file links open in a browser", () => {
     expect(browserOpeners("/w/src/a.ts", true)).toEqual([]);
   });
 
-  it("names a DevHub command for each, reached from the palette", () => {
+  it("names a DevHub command for each, reached from the command line", () => {
     for (const where of BROWSER_OPENERS)
       expect(commandById(BROWSER_OPENER_COMMANDS[where])?.needs).toBe(
         "workspace",

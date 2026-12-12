@@ -6,7 +6,7 @@
  *
  * It follows the file being edited: the Markdown buffer of the window that
  * was last current (a buffer whose model's language is `markdown`: a `.md`
- * file, or any buffer after `:set ft=markdown`). Until there is one, or once
+ * file, or any buffer after `:set editor.language markdown`). Until there is one, or once
  * that buffer is gone, it draws the first Markdown buffer the current tab
  * page shows, else nothing.
  */
@@ -101,7 +101,7 @@ export class MarkdownPreview {
   }
 
   /**
-   * The palette's and the chord's toggle: close the current tab page's
+   * The command line's and the chord's toggle: close the current tab page's
    * preview window, or open one beside the current window, which must show
    * Markdown.
    */

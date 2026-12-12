@@ -154,11 +154,12 @@ export function hotExitBackup(
   cursor: EditorHotExitBufferWire["cursor"],
 ): EditorBackupWire {
   // A list's text is the session's own (it is never modified); a page and
-  // the preview have none.
+  // the preview and the LSP trace have none.
   if (
     entry.kind === "page" ||
     entry.kind === "list" ||
-    entry.kind === "preview"
+    entry.kind === "preview" ||
+    entry.kind === "lspTrace"
   )
     throw new Error(
       `hot exit: buffer ${String(entry.number)} is a ${entry.kind}`,

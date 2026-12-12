@@ -5,7 +5,7 @@
  * selects it.
  *
  * - A match the cursor is on is the one taken; otherwise `gn` takes the next
- *   match, `gN` the previous one ('wrapscan' going around the buffer). A
+ *   match, `gN` the previous one (`editor.wrap_scan` going around the buffer). A
  *   count takes the count-th.
  * - After an operator the match is the target (`dgn`, `cgn`), so `.`
  *   repeats it on the next match: `cgnX<Esc>..`.

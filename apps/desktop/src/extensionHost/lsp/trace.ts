@@ -1,0 +1,889 @@
+/**
+ * The LSP trace (`docs/editor-extensions.md`, "The LSP trace"): each
+ * server's conversation with DevHub, as its connection saw each message
+ * cross the server's pipes (`connection.ts`, the one recording point), and
+ * what happened around it: the process's start, exit and restarts, its
+ * stderr, DevHub's anomalies about it.
+ *
+ * - **One record per server** (name, root): a ring of the last
+ *   `TRACE_ENTRIES` lines or `TRACE_CHARS` characters, whichever is less,
+ *   in the host's memory only. It is never written anywhere; a page reads it
+ *   (`lsp/trace/read`) and hears what is added (`lsp/trace/entries`).
+ * - **The level.** Messages are recorded while a page wants them (its view
+ *   is open, or `editor.lsp_trace`); otherwise a message costs one check.
+ *   What the server says to the person (`window/logMessage`,
+ *   `window/showMessage`, stderr) and what happens to its process are
+ *   always kept, as the server's log always was.
+ * - **Cut.** A string longer than `TRACE_STRING` characters, an array longer
+ *   than `TRACE_ITEMS` and whatever is past `TRACE_NODES` values are cut,
+ *   saying so in place and the payload's whole size; a method the page asks
+ *   for whole (`LspTraceLevel.full`) is never cut.
+ * - **Redacted, by one rule** (`redact`, `redactText`): a value under a key
+ *   that names a secret, every value of an environment, and a string shaped
+ *   as a credential are replaced with `REDACTED` before they are kept, so
+ *   no secret reaches the record, the page or a copy.
+ * - **Paired.** A response names its request (`answers`, `elapsedMs`), a
+ *   `$/cancelRequest` the request it cancels; a response to no request in
+ *   the record, and a message that is not JSON-RPC, carry their `anomaly`.
+ */
+
+import {
+  LSP_TRACE_ENTRIES as TRACE_ENTRIES,
+  type JsonValue,
+  type LspTraceEntry,
+  type LspTraceLevel,
+  type LspTraceStream,
+} from "../../ipc/extensionHost.js";
+
+export { TRACE_ENTRIES };
+/** The most characters (payloads' JSON and texts) one server's record keeps. */
+export const TRACE_CHARS = 8 * 1024 * 1024;
+/** A longer string is cut to this many characters. */
+export const TRACE_STRING = 4_096;
+/** A longer array is cut to this many items. */
+export const TRACE_ITEMS = 100;
+/** Values kept of one payload at most. */
+export const TRACE_NODES = 20_000;
+/** How often what was recorded goes to the pages that want it. */
+export const TRACE_FLUSH_MS = 100;
+/** What a secret is replaced with: the call log's mark (`broker/callLog.ts`). */
+export const REDACTED = "‹redacted›";
+
+/** Messages kept whatever the level: what the server says to the person. */
+export const ALWAYS_RECORDED: ReadonlySet<string> = new Set([
+  "window/logMessage",
+  "window/showMessage",
+]);
+
+// ---- redaction -------------------------------------------------------------------
+
+/** A key whose name ends so (lower case, separators dropped) holds a secret. */
+const SECRET_KEY_ENDINGS = [
+  "token",
+  "secret",
+  "password",
+  "passwd",
+  "passphrase",
+  "authorization",
+  "credential",
+  "credentials",
+  "cookie",
+  "apikey",
+  "privatekey",
+  "devicecode",
+  "usercode",
+] as const;
+
+/** LSP's own progress tokens: ids the protocol names, not secrets. */
+const PROTOCOL_TOKENS: ReadonlySet<string> = new Set([
+  "token",
+  "workdonetoken",
+  "partialresulttoken",
+]);
+
+/** An environment: every value of it is replaced, its names kept. */
+const ENVIRONMENT_KEYS: ReadonlySet<string> = new Set(["env", "environment"]);
+
+/** What `key` holds: a secret, an environment, or neither. */
+export function keyHolds(key: string): "secret" | "environment" | undefined {
+  const name = key.toLowerCase().replace(/[^a-z0-9]/gu, "");
+  if (ENVIRONMENT_KEYS.has(name)) return "environment";
+  if (PROTOCOL_TOKENS.has(name)) return undefined;
+  return SECRET_KEY_ENDINGS.some((ending) => name.endsWith(ending))
+    ? "secret"
+    : undefined;
+}
+
+/** Strings shaped as credentials, wherever they are: each with what it keeps. */
+const SECRET_SHAPES: readonly [RegExp, string][] = [
+  // GitHub's tokens (Copilot's sign-in carries them).
+  [/\b(?:gh[opsur]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,})/gu, REDACTED],
+  [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gu, `$1 ${REDACTED}`],
+  [/\b(authorization\s*:\s*)[^\r\n]+/giu, `$1${REDACTED}`],
+  // A URL's user and password: `https://me:pw@proxy:8080`.
+  [/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+:[^\s/@]+@/giu, `$1${REDACTED}@`],
+  // `--token=…`, `GITHUB_TOKEN=…`, `password=…`.
+  [
+    /\b([A-Za-z0-9_.-]*(?:token|secret|password|passwd|apikey|api_key|credentials?)=)("[^"]*"|'[^']*'|[^\s&"',;]+)/giu,
+    `$1${REDACTED}`,
+  ],
+];
+
+/**
+ * `text` with every credential-shaped part replaced, and every secret
+ * `known` by value (the broker's, in the UI host).
+ */
+export function redactText(
+  text: string,
+  known?: (text: string) => string,
+): string {
+  let out = known === undefined ? text : known(text);
+  if (out.length < 8) return out;
+  for (const [shape, by] of SECRET_SHAPES) out = out.replace(shape, by);
+  return out;
+}
+
+/**
+ * `text` redacted and, past `TRACE_STRING` characters unless `whole`, cut,
+ * saying its length. A secret across the cut is redacted whole: what is
+ * redacted runs past the cut by a margin.
+ */
+function keptText(
+  text: string,
+  whole: boolean,
+  known: ((text: string) => string) | undefined,
+): { readonly text: string; readonly cut: boolean } {
+  if (whole || text.length <= TRACE_STRING)
+    return { text: redactText(text, known), cut: false };
+  const head = redactText(text.slice(0, TRACE_STRING + 512), known).slice(
+    0,
+    TRACE_STRING,
+  );
+  return {
+    text: `${head}…[${String(text.length)} characters in all]`,
+    cut: true,
+  };
+}
+
+// ---- keeping a payload -------------------------------------------------------------
+
+interface Keeping {
+  /** Keep it whole: never cut. */
+  readonly whole: boolean;
+  /** Secrets known by value. */
+  readonly known: ((text: string) => string) | undefined;
+  nodes: number;
+  cut: boolean;
+}
+
+/** The JSON length of `value`, near enough (escapes are not counted). */
+export function jsonSize(value: unknown): number {
+  if (value === null || value === undefined) return 4;
+  switch (typeof value) {
+    case "string":
+      return value.length + 2;
+    case "number":
+      return String(value).length;
+    case "boolean":
+      return value ? 4 : 5;
+    case "object": {
+      if (Array.isArray(value)) {
+        let size = 2 + Math.max(0, value.length - 1);
+        for (const item of value) size += jsonSize(item);
+        return size;
+      }
+      let size = 2;
+      let first = true;
+      for (const [key, item] of Object.entries(value)) {
+        if (item === undefined) continue;
+        size += (first ? 0 : 1) + key.length + 3 + jsonSize(item);
+        first = false;
+      }
+      return size;
+    }
+    default:
+      return 0;
+  }
+}
+
+function keep(value: unknown, keeping: Keeping): JsonValue {
+  keeping.nodes++;
+  if (!keeping.whole && keeping.nodes > TRACE_NODES) {
+    keeping.cut = true;
+    return `…[cut: more than ${String(TRACE_NODES)} values]`;
+  }
+  if (value === null || value === undefined) return null;
+  switch (typeof value) {
+    case "string": {
+      const kept = keptText(value, keeping.whole, keeping.known);
+      if (kept.cut) keeping.cut = true;
+      return kept.text;
+    }
+    case "number":
+    case "boolean":
+      return value;
+    case "object": {
+      if (Array.isArray(value)) {
+        const items = value as readonly unknown[];
+        const kept =
+          keeping.whole || items.length <= TRACE_ITEMS
+            ? items
+            : items.slice(0, TRACE_ITEMS);
+        const out: JsonValue[] = kept.map((item) => keep(item, keeping));
+        if (kept.length < items.length) {
+          keeping.cut = true;
+          out.push(`…[${String(items.length - kept.length)} more items]`);
+        }
+        return out;
+      }
+      const out: { [key: string]: JsonValue } = {};
+      for (const [key, item] of Object.entries(value)) {
+        if (item === undefined) continue;
+        const holds = keyHolds(key);
+        if (holds === "secret") out[key] = item === null ? null : REDACTED;
+        else if (holds === "environment")
+          out[key] =
+            typeof item === "object" && item !== null && !Array.isArray(item)
+              ? Object.fromEntries(Object.keys(item).map((k) => [k, REDACTED]))
+              : REDACTED;
+        else out[key] = keep(item, keeping);
+      }
+      return out;
+    }
+    default:
+      return String(value);
+  }
+}
+
+/** `value` as the record keeps it: redacted, and cut unless `whole`. */
+export function redact(
+  value: unknown,
+  whole = false,
+  known?: (text: string) => string,
+): { readonly value: JsonValue; readonly cut: boolean } {
+  const keeping: Keeping = { whole, known, nodes: 0, cut: false };
+  const kept = keep(value, keeping);
+  return { value: kept, cut: keeping.cut };
+}
+
+// ---- summaries -------------------------------------------------------------------
+
+/** FNV-1a, 32 bits, of the UTF-16 code units: a document text's fingerprint. */
+export function fnv1a(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+/** A URI's last part: `file:///a/b/main.go` → `main.go`. */
+function baseOf(uri: unknown): string | undefined {
+  if (typeof uri !== "string") return undefined;
+  const path = uri.replace(/[?#].*$/u, "");
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  try {
+    return decodeURIComponent(name) || path;
+  } catch {
+    return name || path;
+  }
+}
+
+function plural(n: number, one: string, many = `${one}s`): string {
+  return `${String(n)} ${n === 1 ? one : many}`;
+}
+
+function firstLine(text: string, max = 160): string {
+  const line = text.split("\n", 1)[0] ?? "";
+  return line.length > max ? `${line.slice(0, max)}…` : line;
+}
+
+const SEVERITY = ["", "error", "warning", "info", "log", "debug"];
+const DIAGNOSTIC = ["", "error", "warning", "information", "hint"];
+
+/** `main.go:12:5`, of a position request's params. */
+function where(params: Record<string, unknown>): string | undefined {
+  const doc = record(params["textDocument"]);
+  const base = baseOf(doc?.["uri"] ?? params["uri"]);
+  const position = record(params["position"]);
+  const range = record(params["range"]);
+  const at = position ?? record(range?.["start"]);
+  if (base === undefined) return undefined;
+  if (at === undefined) return base;
+  const line = typeof at["line"] === "number" ? at["line"] + 1 : "?";
+  const column =
+    typeof at["character"] === "number" ? at["character"] + 1 : "?";
+  return `${base}:${String(line)}:${String(column)}${range !== undefined && position === undefined ? " (range)" : ""}`;
+}
+
+function docText(text: unknown): string {
+  return typeof text === "string"
+    ? `${String(text.length)} chars, fnv1a ${fnv1a(text)}`
+    : "no text";
+}
+
+function paramsSummary(method: string, params: unknown): string {
+  const p = record(params);
+  if (p === undefined)
+    return Array.isArray(params)
+      ? plural(params.length, "argument")
+      : params === null || params === undefined
+        ? ""
+        : JSON.stringify(params);
+  const doc = record(p["textDocument"]);
+  switch (method) {
+    case "textDocument/didOpen":
+      return `${baseOf(doc?.["uri"]) ?? "?"} v${String(doc?.["version"])} ${String(doc?.["languageId"])}, ${docText(doc?.["text"])}`;
+    case "textDocument/didChange": {
+      const changes = Array.isArray(p["contentChanges"])
+        ? (p["contentChanges"] as unknown[])
+        : [];
+      const whole = changes.find((one) => record(one)?.["range"] === undefined);
+      const typed = changes.reduce<number>((n, one) => {
+        const text = record(one)?.["text"];
+        return n + (typeof text === "string" ? text.length : 0);
+      }, 0);
+      return `${baseOf(doc?.["uri"]) ?? "?"} v${String(doc?.["version"])}, ${
+        whole !== undefined
+          ? `whole text, ${docText(record(whole)?.["text"])}`
+          : `${plural(changes.length, "change")}, ${String(typed)} chars inserted`
+      }`;
+    }
+    case "textDocument/didSave":
+      return `${baseOf(doc?.["uri"]) ?? "?"}${p["text"] === undefined ? "" : `, ${docText(p["text"])}`}`;
+    case "textDocument/publishDiagnostics": {
+      const list = Array.isArray(p["diagnostics"])
+        ? (p["diagnostics"] as unknown[])
+        : [];
+      const counts = new Map<string, number>();
+      for (const one of list) {
+        const severity = record(one)?.["severity"];
+        const name =
+          typeof severity === "number"
+            ? (DIAGNOSTIC[severity] ?? "?")
+            : "unspecified";
+        counts.set(name, (counts.get(name) ?? 0) + 1);
+      }
+      return `${baseOf(p["uri"]) ?? "?"}${p["version"] === undefined ? "" : ` v${String(p["version"])}`}: ${
+        list.length === 0
+          ? "none"
+          : [...counts].map(([name, n]) => `${String(n)} ${name}`).join(", ")
+      }`;
+    }
+    case "window/logMessage":
+    case "window/showMessage":
+    case "window/showMessageRequest":
+      return `${SEVERITY[Number(p["type"])] ?? "?"}: ${firstLine(String(p["message"]))}`;
+    case "$/progress": {
+      const value = record(p["value"]);
+      const kind = String(value?.["kind"] ?? "?");
+      const bits = [
+        `${String(p["token"])} ${kind}`,
+        typeof value?.["title"] === "string" ? `"${value["title"]}"` : "",
+        typeof value?.["message"] === "string"
+          ? firstLine(value["message"], 80)
+          : "",
+        typeof value?.["percentage"] === "number"
+          ? `${String(value["percentage"])}%`
+          : "",
+      ];
+      return bits.filter((bit) => bit !== "").join(" ");
+    }
+    case "$/cancelRequest":
+      return `id ${String(p["id"])}`;
+    case "initialize": {
+      const client = record(p["clientInfo"]);
+      return `${String(p["rootUri"] ?? p["rootPath"])}, ${String(client?.["name"] ?? "?")}`;
+    }
+    case "workspace/configuration": {
+      const items = Array.isArray(p["items"]) ? (p["items"] as unknown[]) : [];
+      return items
+        .map((one) => String(record(one)?.["section"] ?? "(all)"))
+        .join(", ");
+    }
+    case "client/registerCapability":
+    case "client/unregisterCapability": {
+      const list = (p["registrations"] ?? p["unregisterations"]) as unknown;
+      return Array.isArray(list)
+        ? list.map((one) => String(record(one)?.["method"])).join(", ")
+        : "";
+    }
+    case "workspace/executeCommand":
+      return String(p["command"]);
+  }
+  const at = where(p);
+  if (at !== undefined) return at;
+  const keys = Object.keys(p);
+  return keys.length === 0
+    ? "{}"
+    : `{${keys.slice(0, 6).join(", ")}${keys.length > 6 ? ", …" : ""}}`;
+}
+
+function resultSummary(method: string | undefined, result: unknown): string {
+  if (result === null || result === undefined) return "null";
+  if (Array.isArray(result)) {
+    switch (method) {
+      case "textDocument/completion":
+        return plural(result.length, "item");
+      case "textDocument/codeAction":
+        return plural(result.length, "action");
+      case "textDocument/documentSymbol":
+      case "workspace/symbol":
+        return plural(result.length, "symbol");
+      case "textDocument/formatting":
+      case "textDocument/rangeFormatting":
+        return plural(result.length, "edit");
+      default:
+        return method?.startsWith("textDocument/") === true
+          ? plural(result.length, "location")
+          : plural(result.length, "item");
+    }
+  }
+  const r = record(result);
+  if (r === undefined) return firstLine(JSON.stringify(result), 80);
+  switch (method) {
+    case "initialize": {
+      const info = record(r["serverInfo"]);
+      const capabilities = record(r["capabilities"]);
+      // A server need not say its name (pyright does not).
+      const name =
+        info?.["name"] === undefined
+          ? ""
+          : `${String(info["name"])}${info["version"] === undefined ? "" : ` ${String(info["version"])}`}, `;
+      return `${name}${plural(Object.keys(capabilities ?? {}).length, "capability", "capabilities")}`;
+    }
+    case "textDocument/completion": {
+      const items = Array.isArray(r["items"]) ? (r["items"] as unknown[]) : [];
+      return `${plural(items.length, "item")}${r["isIncomplete"] === true ? ", incomplete" : ""}`;
+    }
+    case "textDocument/hover": {
+      const contents = r["contents"];
+      const text =
+        typeof contents === "string"
+          ? contents
+          : typeof record(contents)?.["value"] === "string"
+            ? (record(contents)!["value"] as string)
+            : JSON.stringify(contents ?? "");
+      return `${String(text.length)} chars`;
+    }
+    case "textDocument/semanticTokens/full":
+    case "textDocument/semanticTokens/range":
+    case "textDocument/semanticTokens/full/delta": {
+      const data = r["data"];
+      if (Array.isArray(data))
+        return plural(Math.floor(data.length / 5), "token");
+      const edits = r["edits"];
+      return Array.isArray(edits) ? plural(edits.length, "edit") : "";
+    }
+    case "textDocument/signatureHelp": {
+      const signatures = Array.isArray(r["signatures"])
+        ? (r["signatures"] as unknown[])
+        : [];
+      return plural(signatures.length, "signature");
+    }
+    case "textDocument/rename":
+    case "workspace/willRenameFiles": {
+      const changes = record(r["changes"]);
+      const documentChanges = r["documentChanges"];
+      const files = Array.isArray(documentChanges)
+        ? documentChanges.length
+        : Object.keys(changes ?? {}).length;
+      return plural(files, "file");
+    }
+  }
+  const at = where(r);
+  if (at !== undefined) return at;
+  const keys = Object.keys(r);
+  return `{${keys.slice(0, 6).join(", ")}${keys.length > 6 ? ", …" : ""}}`;
+}
+
+/** `-32601 MethodNotFound: …`. */
+function errorSummary(error: unknown): string {
+  const e = record(error);
+  const code = e?.["code"];
+  const name =
+    code === -32800
+      ? " cancelled"
+      : code === -32801
+        ? " content modified"
+        : code === -32601
+          ? " method not found"
+          : code === -32603
+            ? " internal error"
+            : code === -32099
+              ? " server gone"
+              : "";
+  return `${String(code)}${name}: ${firstLine(String(e?.["message"] ?? ""))}`;
+}
+
+/** One line of what a message says, read from it whole (before it is cut), redacted. */
+export function summaryOf(
+  kind: LspTraceEntry["kind"],
+  method: string | undefined,
+  payload: unknown,
+  known?: (text: string) => string,
+): string {
+  let summary: string;
+  try {
+    summary =
+      kind === "request" || kind === "notification"
+        ? paramsSummary(method ?? "", payload)
+        : kind === "response"
+          ? resultSummary(method, payload)
+          : kind === "error"
+            ? errorSummary(payload)
+            : firstLine(JSON.stringify(payload) ?? "", 120);
+  } catch (failure: unknown) {
+    summary = `(not summarised: ${failure instanceof Error ? failure.message : String(failure)})`;
+  }
+  return redactText(firstLine(summary, 240), known);
+}
+
+// ---- the record ------------------------------------------------------------------
+
+/** What a connection records into (`LspConnectionOptions.trace`). */
+export interface TraceSink {
+  /** A message as it was written to the server (`out`) or read from it (`in`). */
+  message(dir: "out" | "in", message: unknown): void;
+}
+
+interface Asked {
+  readonly seq: number;
+  readonly at: number;
+  readonly method: string;
+  readonly doc?: string;
+}
+
+function idKey(dir: "out" | "in", id: unknown): string {
+  return `${dir}\0${typeof id}\0${String(id)}`;
+}
+
+function docOf(params: unknown): string | undefined {
+  const p = record(params);
+  const uri = record(p?.["textDocument"])?.["uri"] ?? p?.["uri"];
+  return typeof uri === "string" ? uri : undefined;
+}
+
+function costOf(entry: LspTraceEntry): number {
+  return (
+    100 +
+    entry.summary.length +
+    (entry.text?.length ?? 0) +
+    (entry.payload === undefined ? 0 : jsonSize(entry.payload))
+  );
+}
+
+/** One server's record. */
+export class TraceRing implements TraceSink {
+  readonly server: string;
+  readonly root: string;
+  readonly #owner: LspTrace;
+  #entries: LspTraceEntry[] = [];
+  #costs: number[] = [];
+  #chars = 0;
+  #seq = 0;
+  /** Requests sent and not answered yet, by direction and id. */
+  readonly #asked = new Map<string, Asked>();
+  /** A stderr line not ended yet. */
+  #stderr = "";
+
+  constructor(owner: LspTrace, server: string, root: string) {
+    this.#owner = owner;
+    this.server = server;
+    this.root = root;
+  }
+
+  get entries(): readonly LspTraceEntry[] {
+    return this.#entries;
+  }
+
+  /** How many characters it holds, as its limit counts them. */
+  get chars(): number {
+    return this.#chars;
+  }
+
+  message(dir: "out" | "in", message: unknown): void {
+    const m = record(message);
+    const method = typeof m?.["method"] === "string" ? m["method"] : undefined;
+    if (!this.#owner.on) {
+      // Off: nothing waits for its answer, and only what is always kept is.
+      if (this.#asked.size > 0) this.#asked.clear();
+      if (method === undefined || !ALWAYS_RECORDED.has(method)) return;
+    }
+    const at = Date.now();
+    if (m === undefined) {
+      this.#message({
+        at,
+        kind: "malformed",
+        dir,
+        payload: message,
+        anomaly: "not a JSON-RPC object",
+      });
+      return;
+    }
+    const hasId = "id" in m;
+    const id = m["id"] as string | number | null | undefined;
+    if (method !== undefined) {
+      const params = m["params"];
+      const doc = docOf(params);
+      if (hasId) {
+        const seq = this.#seq + 1;
+        this.#asked.set(idKey(dir, id), {
+          seq,
+          at,
+          method,
+          ...(doc === undefined ? {} : { doc }),
+        });
+        // Never answered: the oldest is let go past the record's own length.
+        if (this.#asked.size > TRACE_ENTRIES)
+          this.#asked.delete(this.#asked.keys().next().value!);
+        this.#message({
+          at,
+          kind: "request",
+          dir,
+          method,
+          id: id ?? null,
+          payload: params,
+          ...(doc === undefined ? {} : { doc }),
+        });
+        return;
+      }
+      const cancelled =
+        method === "$/cancelRequest"
+          ? this.#asked.get(idKey(dir, record(params)?.["id"]))
+          : undefined;
+      this.#message({
+        at,
+        kind: "notification",
+        dir,
+        method,
+        payload: params,
+        ...(doc === undefined ? {} : { doc }),
+        ...(cancelled === undefined ? {} : { cancels: cancelled.seq }),
+      });
+      return;
+    }
+    if (hasId && ("result" in m || "error" in m)) {
+      const key = idKey(dir === "out" ? "in" : "out", id);
+      const asked = this.#asked.get(key);
+      this.#asked.delete(key);
+      const failed = "error" in m;
+      this.#message({
+        at,
+        kind: failed ? "error" : "response",
+        dir,
+        id: id ?? null,
+        payload: failed ? m["error"] : m["result"],
+        ...(asked === undefined
+          ? {
+              anomaly:
+                id === null
+                  ? "it answers a request that could not be read"
+                  : `no request ${String(id)} is in the record`,
+            }
+          : {
+              method: asked.method,
+              answers: asked.seq,
+              elapsedMs: at - asked.at,
+              ...(asked.doc === undefined ? {} : { doc: asked.doc }),
+            }),
+      });
+      return;
+    }
+    this.#message({
+      at,
+      kind: "malformed",
+      dir,
+      ...(hasId ? { id: id ?? null } : {}),
+      payload: message,
+      anomaly: "neither a request, a notification nor a response",
+    });
+  }
+
+  /** A line of what happened around the conversation: always kept. */
+  system(source: "stderr" | "devhub" | "anomaly", text: string): void {
+    if (source === "stderr") {
+      // Lines, as the server ended them; the rest waits for its end.
+      const all = this.#stderr + text;
+      const lines = all.split("\n");
+      this.#stderr = lines.pop() ?? "";
+      for (const line of lines)
+        this.#system("stderr", line.replace(/\r$/u, ""));
+      return;
+    }
+    this.flushStderr();
+    this.#system(source, text);
+  }
+
+  /** The stderr line not ended yet, as it is (the process ended). */
+  flushStderr(): void {
+    if (this.#stderr === "") return;
+    const line = this.#stderr;
+    this.#stderr = "";
+    this.#system("stderr", line);
+  }
+
+  clear(): void {
+    this.#entries = [];
+    this.#costs = [];
+    this.#chars = 0;
+    this.#asked.clear();
+  }
+
+  #system(source: "stderr" | "devhub" | "anomaly", text: string): void {
+    this.#push({
+      seq: 0,
+      at: Date.now(),
+      kind: "system",
+      source,
+      summary: "",
+      text: keptText(text, false, this.#owner.known).text,
+    });
+  }
+
+  #message(
+    entry: Omit<
+      LspTraceEntry,
+      "seq" | "summary" | "payload" | "size" | "cut"
+    > & {
+      readonly payload: unknown;
+    },
+  ): void {
+    const whole =
+      entry.method !== undefined && this.#owner.full.has(entry.method);
+    const known = this.#owner.known;
+    const { value, cut } = redact(entry.payload, whole, known);
+    const { payload, ...rest } = entry;
+    this.#push({
+      ...rest,
+      seq: 0,
+      // A malformed message is summarised from what is kept: no key is read.
+      summary: summaryOf(
+        entry.kind,
+        entry.method,
+        entry.kind === "malformed" ? value : payload,
+        known,
+      ),
+      ...(payload === undefined ? {} : { payload: value }),
+      ...(cut ? { cut, size: jsonSize(payload) } : {}),
+    });
+  }
+
+  #push(entry: LspTraceEntry): void {
+    const numbered = { ...entry, seq: ++this.#seq };
+    const cost = costOf(numbered);
+    this.#entries.push(numbered);
+    this.#costs.push(cost);
+    this.#chars += cost;
+    while (
+      this.#entries.length > 1 &&
+      (this.#entries.length > TRACE_ENTRIES || this.#chars > TRACE_CHARS)
+    ) {
+      this.#entries.shift();
+      this.#chars -= this.#costs.shift() ?? 0;
+    }
+    this.#owner.added(this, numbered);
+  }
+}
+
+/** Where what is added goes: a page's port, as the client knows it. */
+export interface TraceWatcher {
+  readonly closed: boolean;
+  notify(
+    method: "lsp/trace/entries",
+    params: { streams: LspTraceStream[] },
+  ): void;
+}
+
+/** Every server's record on this host, and the pages that want it. */
+export class LspTrace {
+  /** Secrets known by value (the broker's, in the UI host). */
+  readonly known: ((text: string) => string) | undefined;
+  readonly #rings = new Map<string, TraceRing>();
+  readonly #pages = new Map<TraceWatcher, LspTraceLevel>();
+  #on = false;
+  #full: ReadonlySet<string> = new Set();
+  readonly #queued = new Map<TraceRing, LspTraceEntry[]>();
+  #timer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(known?: (text: string) => string) {
+    this.known = known;
+  }
+
+  /** Whether messages are recorded now: some page wants them. */
+  get on(): boolean {
+    return this.#on;
+  }
+
+  /** The methods kept whole. */
+  get full(): ReadonlySet<string> {
+    return this.#full;
+  }
+
+  /** The record of (name, root), made the first time it is asked. */
+  ring(server: string, root: string): TraceRing {
+    const key = `${server}\0${root}`;
+    let ring = this.#rings.get(key);
+    if (ring === undefined) {
+      ring = new TraceRing(this, server, root);
+      this.#rings.set(key, ring);
+    }
+    return ring;
+  }
+
+  /** What `page` wants now (`lsp/trace/level`). */
+  level(page: TraceWatcher, level: LspTraceLevel): void {
+    this.#pages.set(page, level);
+    this.#levelChanged();
+  }
+
+  /** `page` is gone. */
+  forget(page: TraceWatcher): void {
+    if (this.#pages.delete(page)) this.#levelChanged();
+  }
+
+  read(): LspTraceStream[] {
+    return [...this.#rings.values()].map((ring) => ({
+      server: ring.server,
+      root: ring.root,
+      entries: [...ring.entries],
+    }));
+  }
+
+  clear(): void {
+    for (const ring of this.#rings.values()) ring.clear();
+    this.#queued.clear();
+  }
+
+  /** A line was added to `ring`: to the pages that want it, at the next flush. */
+  added(ring: TraceRing, entry: LspTraceEntry): void {
+    if (!this.#on) return;
+    const queued = this.#queued.get(ring);
+    if (queued === undefined) this.#queued.set(ring, [entry]);
+    else queued.push(entry);
+    if (this.#timer !== undefined) return;
+    this.#timer = setTimeout(() => {
+      this.#timer = undefined;
+      this.#flush();
+    }, TRACE_FLUSH_MS);
+  }
+
+  #flush(): void {
+    if (this.#queued.size === 0) return;
+    const streams = [...this.#queued].map(([ring, entries]) => ({
+      server: ring.server,
+      root: ring.root,
+      entries,
+    }));
+    this.#queued.clear();
+    for (const [page, level] of this.#pages)
+      if (level.on && !page.closed)
+        page.notify("lsp/trace/entries", { streams });
+  }
+
+  #levelChanged(): void {
+    const levels = [...this.#pages.values()];
+    const on = levels.some((one) => one.on);
+    this.#full = new Set(
+      levels.filter((one) => one.on).flatMap((one) => one.full),
+    );
+    if (on === this.#on) return;
+    if (!on) this.#flush();
+    this.#on = on;
+    for (const ring of this.#rings.values())
+      ring.system(
+        "devhub",
+        on
+          ? "recording the conversation (a page wants the LSP trace)"
+          : "no longer recording the conversation (no page wants the LSP trace)",
+      );
+    if (!on) this.#queued.clear();
+  }
+}

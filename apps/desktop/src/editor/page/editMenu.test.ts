@@ -12,7 +12,7 @@ const byId = (f: EditMenuFacts) =>
   Object.fromEntries(editMenu(f).map((item) => [item.id, item]));
 
 describe("the right-click menu", () => {
-  it("lists the clipboard's items, then the language server's", () => {
+  it("lists the clipboard's items, then the language server's, then the diagnostics'", () => {
     expect(editMenu(facts()).map((i) => [i.label, i.keys.join("")])).toEqual([
       ["切り取り", "<D-x>"],
       ["コピー", "<D-c>"],
@@ -22,8 +22,11 @@ describe("the right-click menu", () => {
       ["参照を検索", "grr"],
       ["名前の変更", "grn"],
       ["コードアクション", "gra"],
+      ["診断を表示", "<C-w>d"],
+      ["すべての診断を表示", ":diagnostics<CR>"],
     ]);
     expect(byId(facts()).definition.separatorBefore).toBe(true);
+    expect(byId(facts()).diagnostics.separatorBefore).toBe(true);
   });
 
   it("greys what a read-only buffer cannot do", () => {
@@ -44,6 +47,9 @@ describe("the right-click menu", () => {
     expect(items.references.enabled).toBe(true);
     expect(items.rename.enabled).toBe(false);
     expect(items.codeAction.enabled).toBe(false);
+    expect(items.diagnostics.enabled).toBe(false);
+    // Every file's list asks the hosts, whatever this buffer's servers are.
+    expect(items.allDiagnostics.enabled).toBe(true);
   });
 
   it("runs a server's item as a normal-mode command from any mode", () => {

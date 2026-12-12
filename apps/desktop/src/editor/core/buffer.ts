@@ -44,7 +44,7 @@
 import type { BufferId, CursorPlaces, Pos, Range, TextEdit } from "./types";
 import { comparePos } from "./types";
 
-/** The model's indent options (`:set ts sw et`). */
+/** The model's indent options (`:set editor.tab_width / editor.indent_width / editor.insert_spaces`). */
 export interface IndentOptions {
   readonly tabSize: number;
   readonly indentSize: number;
@@ -133,7 +133,7 @@ export interface DocumentLines extends Lines {
 /**
  * An edit a host made to a buffer as its file is — the lines each ended,
  * the last one too (`page/hosts.ts` `asFileText`) — in the buffer's own
- * coordinates. The buffer holds the lines, not the final line end ('eol'),
+ * coordinates. The buffer holds the lines, not the final line end (`editor.end_of_line`),
  * so the position after it, the first column of the line past the last, is
  * the buffer's end, and a text put there ends with the line end the buffer
  * stands for: that one is dropped. An edit inserted after the final line

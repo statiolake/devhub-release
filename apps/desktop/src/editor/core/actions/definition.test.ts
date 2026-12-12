@@ -1,5 +1,6 @@
 /**
- * `gd` `gD` `CTRL-]` `CTRL-W ]` `grt` `gri` through the fake port.
+ * `gd` `gD` `CTRL-]` `CTRL-W ]` `grt` `gri` `declarationJump` through the
+ * fake port.
  */
 
 import { describe, expect, it } from "vitest";
@@ -19,6 +20,7 @@ import {
   fakeLanguages,
 } from "../testing/languageFeatures";
 import { vim } from "../testing/vim";
+import { declarationJump } from "./definition";
 
 function must(step: Step): Session {
   expect(step.error).toBeUndefined();
@@ -35,8 +37,10 @@ function setup(notation: string, provided: Feature[], session?: SessionStore) {
   const features = new FakeLanguageFeatures(new Set(provided), "fake-ls");
   const v = vim(notation, {
     language: { languages: fakeLanguages, features },
-    options: { filetype: "rust" },
+    options: { "editor.language": "rust" },
     session,
+    // `declarationJump` has no key of its own; a binding gives it one.
+    entries: [{ ...declarationJump, keys: ["<F2>"] }],
   });
   return { v, features };
 }
@@ -63,19 +67,33 @@ describe("CTRL-] and gd with a server", () => {
     expect(v.cursors.cursors[0].head).toEqual({ lineNumber: 3, column: 2 });
   });
 
-  it("gd defers to the definition; an error is the error, not a text search", async () => {
+  it("CTRL-] reports a server's error, never searching the text instead", async () => {
     const { v, features } = setup("fo|o\nbar\nfoo", ["definition"]);
-    v.keys("gd");
+    v.keys("<C-]>");
     features.requests[0].reject(new Error("boom"));
     await flush();
     expect(v.engine.message?.text).toBe("E: fake-ls: boom");
     expect(v.cursors.cursors[0].head).toEqual({ lineNumber: 1, column: 3 });
   });
 
-  it("gD asks for the declaration", () => {
-    const { v, features } = setup("fo|o", ["declaration", "definition"]);
+  it("gd and gD search the text, asking nothing, as Neovim's do", () => {
+    const { v, features } = setup("foo\nbar\nfo|o", [
+      "declaration",
+      "definition",
+    ]);
     v.keys("gD");
+    expect(v.cursors.cursors[0].head).toEqual({ lineNumber: 1, column: 1 });
+    v.keys("Ggd");
+    expect(features.requests).toHaveLength(0);
+  });
+
+  it("declarationJump asks for the declaration and jumps to it", async () => {
+    const { v, features } = setup("fo|o\nbar", ["declaration"], store());
+    v.keys("<F2>");
     expect(features.requests.map((r) => r.feature)).toEqual(["declaration"]);
+    features.requests[0].resolve([at(2, 2)]);
+    await flush();
+    expect(v.cursors.cursors[0].head).toEqual({ lineNumber: 2, column: 2 });
   });
 
   it("no answer is an error naming the server", async () => {
@@ -84,12 +102,6 @@ describe("CTRL-] and gd with a server", () => {
     features.requests[0].resolve([]);
     await flush();
     expect(v.engine.message?.text).toBe("E: fake-ls: 定義が見つかりません");
-  });
-
-  it("dgd after an operator searches text, asking nothing", () => {
-    const { v, features } = setup("foo\n|foo bar", ["definition"]);
-    v.keys("dgd");
-    expect(features.requests).toHaveLength(0);
   });
 });
 

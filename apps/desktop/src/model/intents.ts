@@ -68,7 +68,7 @@ export type IntentFocus = "none";
  * selection repaired after a close. The place enters the history only once
  * somebody does something in it (`AppModel.noteInteraction`). `"explicit"`
  * is going there on purpose — a click on a Sidebar row, a `devhub:` link,
- * `Cmd+Q F`'s picker, the Go to picker, `Cmd+Q 0`–`9`, the palette,
+ * `Cmd+Q F`'s picker, the Go to picker, `Cmd+Q 0`–`9`, the command line,
  * opening an escalation, `devhub --tell focus` — and it is recorded at once, by the same rule an interaction is (the place the
  * cursor already names is not a second entry). See
  * `docs/window-and-pages.md` (Back and Forward).

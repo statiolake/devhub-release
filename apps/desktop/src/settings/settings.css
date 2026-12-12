@@ -739,17 +739,39 @@ body {
  */
 .keyboard-row {
   display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
   align-items: baseline;
   gap: var(--space-2);
   flex-wrap: wrap;
 }
 
+/* One line, however many bindings: a button's text wrapped is centred in
+   it, so its first line would sit above the label's baseline. What does
+   not fit is cut with an ellipsis (every binding is its title), by the
+   text inside the button: a button whose own text overflows it takes a
+   baseline of its own making, below its text's. The row's buttons have
+   one fixed line height: with `normal`, a glyph from a fallback font (the
+   arrows of `Alt+←`, the Japanese of the other buttons) makes a line
+   taller, and the text drops below the label's baseline. */
+.keyboard-row > .mac-button {
+  line-height: 16px;
+}
+
 .keyboard-record {
   min-width: 160px;
-  flex: 0 1 200px;
+  flex: 0 1 auto;
+  max-width: 100%;
   font-family: var(--font-mono);
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
+}
+
+.keyboard-keys {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: clip;
+  text-overflow: ellipsis;
 }
 
 /* While it is listening, so that a person can tell it from a button they have

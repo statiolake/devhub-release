@@ -1,147 +1,108 @@
 /**
- * Command-Q is a prefix, not a shortcut.
+ * Main's layer of the key-binding table (`model/keybindings.ts`,
+ * `docs/keybindings.md`): the `global` bindings and the focused region's,
+ * resolved in front of every surface.
  *
- * A port of the Tauri app's `src-tauri/src/keyboard.rs`, grown into DevHub's
- * chord layer. DevHub's surfaces are whole applications in their own right — a
- * VS Code workbench, a terminal — and they want their own keys. Quitting on a
- * single Command-Q, next to an editor where Command-W closes a tab and
- * Command-N makes a file, is a keypress away from losing everything unsaved.
- * So the first Command-Q only arms; the second stroke is looked up in the
- * chord table (`model/commands.ts` holds the commands and the reasoning,
- * `chords.ts` resolves one against the model), and `forward_prefix` is the
- * command that passes a real Command-Q through to whatever is focused, which is
- * what actually quits.
+ * A port of the Tauri app's `src-tauri/src/keyboard.rs`, grown from DevHub's
+ * Command-Q chord layer into the table's first layer. DevHub's surfaces are
+ * whole applications in their own right — the Editor, a terminal, a web
+ * page — and they want their own keys, so DevHub's own commands are mostly
+ * two-key sequences behind Command-Q (`<D-q>…`): quitting on a single
+ * Command-Q next to an editor is a keypress away from losing everything.
+ * `forward_prefix` (`<D-q><D-q>`) lets the key that completed it through to
+ * the surface, which is what actually quits.
  *
- * The prefix is a constructor argument for the same reason the table is: both
- * are settings now (`[keybindings]`), and a router with either of them baked in
- * would be a second answer to what the configuration already decides.
+ * A key that begins a binding's sequence and does not complete it arms the
+ * layer: the next keys belong to the sequence until it completes (`run`),
+ * or a key continues no binding (`cancelled`: the sequence is abandoned and
+ * that key goes nowhere, so a mistyped sequence does nothing rather than
+ * whatever the focused surface would have done with the key).
  *
- * Outside an armed prefix this router has no power at all: it never invents a
- * key event, and composition, marked text and every shortcut a surface defines
- * travel as they always did.
+ * Outside an armed sequence this router never invents a key event, and a key
+ * no binding claims travels on as it always did (`pass`).
  *
- * It says when the prefix is armed and when it stops being (`ArmingListener`),
+ * It says when it is armed and when it stops being (`ArmingListener`),
  * every time and for every reason, because one thing outside it has to follow
  * the arming exactly: the input source, which is ASCII-capable for as long as
- * a chord is armed (`chordInputSource.ts`).
+ * a sequence is armed (`chordInputSource.ts`).
  */
 
-import {
-	isModifierKey,
-	parseChordKey,
-	sameChordKey,
-	type ChordKey,
-} from "../../model/chordKeys.js";
-import {
-	DEFAULT_CHORD_PREFIX,
-	type BoundCommandId,
-} from "../../model/commands.js";
+import type { Binding, MainKeymap, Region } from "../../model/keybindings.js";
+import type { Key } from "../../model/vimKeys.js";
 import type { ArmingListener } from "./chordInputSource.js";
-import {
-	defaultChordTable,
-	matchChord,
-	strokeAs,
-	type ChordBinding,
-	type KeyStroke,
-} from "./chords.js";
 
-export type { KeyStroke } from "./chords.js";
+/** One key as main's layer reads it (`keyboard.ts`, `model/vimKeys.ts`' `readKey`). */
+export interface RoutedKey {
+	/** The key, or none for a key that is not one (a lone modifier, a composition, a dead key). */
+	readonly key: Key | undefined;
+	/** It is a modifier going down on its own: it neither continues nor ends a sequence. */
+	readonly modifier: boolean;
+	readonly isAutoRepeat: boolean;
+	/** Where the keyboard is: a region of the window's document, or none (another page). */
+	readonly region: Region | undefined;
+}
 
 export type RouteDecision =
 	/** Swallow it: it must never reach a surface. */
 	| { readonly kind: "consume" }
-	/** Swallow it, and arm the prefix until the next key. */
+	/** Swallow it, and wait for the next key of a sequence. */
 	| { readonly kind: "armed" }
-	/** Let it through as an ordinary prefix keystroke. */
+	/** Let it through: the binding it completed is `forward_prefix`. */
 	| { readonly kind: "forward" }
-	/** Swallow it, and run this command. */
-	| { readonly kind: "run"; readonly commandId: BoundCommandId }
-	/** Swallow it: it completed no chord, so the chord is abandoned. */
+	/** Swallow it, and run this binding. */
+	| { readonly kind: "run"; readonly binding: Binding }
+	/** Swallow it: it continued no sequence, so the sequence is abandoned. */
 	| { readonly kind: "cancelled" }
 	/** Leave it entirely alone. */
 	| { readonly kind: "pass" };
 
-/** The whole of what the configuration decides about the keyboard. */
-export interface ChordLayout {
-	readonly prefix: ChordKey;
-	readonly table: readonly ChordBinding[];
-}
-
-export function defaultChordLayout(): ChordLayout {
-	return {
-		prefix: parseChordKey(DEFAULT_CHORD_PREFIX),
-		table: defaultChordTable(),
-	};
-}
-
 export class KeyRouter {
-	private armed = false;
-	private layout: ChordLayout;
+	private pending: Key[] = [];
+	private keymap: MainKeymap;
 
 	constructor(
-		layout: ChordLayout,
+		keymap: MainKeymap,
 		private readonly listener: ArmingListener,
 	) {
-		this.layout = layout;
+		this.keymap = keymap;
 	}
 
 	/**
 	 * Adopt a new table, because the configuration file changed.
 	 *
-	 * An armed prefix is dropped with it: the person armed against the table
-	 * that was in effect a moment ago, and completing their chord against a
+	 * An armed sequence is dropped with it: the person armed against the
+	 * table that was in effect a moment ago, and completing it against a
 	 * different one is not what they asked for.
 	 */
-	setLayout(layout: ChordLayout): void {
-		this.layout = layout;
+	setKeymap(keymap: MainKeymap): void {
+		this.keymap = keymap;
 		this.disarm();
 	}
 
 	/**
-	 * Forget an armed prefix, because DevHub stopped being the application in
-	 * front.
-	 *
-	 * The chord belonged to the application, and the application has been left:
-	 * a key pressed in another app is not DevHub's to complete it with.
+	 * Forget an armed sequence, because DevHub stopped being the application
+	 * in front: a key pressed in another app is not DevHub's to complete it.
 	 */
 	leave(): void {
 		this.disarm();
 	}
 
 	/**
-	 * Forget an armed prefix.
+	 * Forget an armed sequence.
 	 *
-	 * The table changing and the application being left (`leave`) are the only
-	 * things besides a key that do this, and neither is a
-	 * *focus* rule: an armed prefix deliberately survives the keyboard moving
-	 * between DevHub's own children.
-	 *
-	 * It used to be disarmed on every `focus` of every web contents DevHub
-	 * owns, against a window that held two pages and N workbenches — where an
-	 * inter-contents focus move was rare enough that the rule was almost never
-	 * reached. The window is becoming a tree of child views, one per region,
-	 * and a focus move between them is the ordinary case: arming over the
-	 * sidebar and completing after clicking into an editor would be a chord
-	 * silently cancelled, with nothing on screen to say why.
-	 *
-	 * The queue is one queue for the whole application, which is what makes
-	 * that safe to allow. A chord is about DevHub, not about whichever child
-	 * happens to hold the keyboard, and every command a chord resolves to is
-	 * addressed to the application too — so the second stroke completing
-	 * somewhere else completes the same chord, against the same model. There
-	 * is no timeout: an armed prefix stays armed until the next key, the table
-	 * changing, or the application being left. What the person armed against is
-	 * the table, not the view.
+	 * The table changing and the application being left (`leave`) are the
+	 * only things besides a key that do this, and neither is a *focus* rule:
+	 * an armed sequence deliberately survives the keyboard moving between
+	 * DevHub's own regions. A focus move between them is the ordinary case,
+	 * and arming over the sidebar and completing after clicking into the
+	 * Editor would otherwise be a sequence silently cancelled. The queue is
+	 * one queue for the whole application; the region of each key decides
+	 * which region's bindings it can complete. There is no timeout.
 	 */
 	private disarm(): void {
-		if (!this.armed) return;
-		this.armed = false;
+		if (this.pending.length === 0) return;
+		this.pending = [];
 		this.listener.disarmed();
-	}
-
-	private arm(): void {
-		this.armed = true;
-		this.listener.armed();
 	}
 
 	/** For tests only: start the next case with nothing armed. */
@@ -150,52 +111,50 @@ export class KeyRouter {
 	}
 
 	isArmed(): boolean {
-		return this.armed;
+		return this.pending.length > 0;
 	}
 
-	private isPrefix(stroke: KeyStroke): boolean {
-		const spelled = strokeAs(stroke);
-		return spelled !== undefined && sameChordKey(this.layout.prefix, spelled);
-	}
+	route(input: RoutedKey): RouteDecision {
+		const key = input.key;
+		// **A bare modifier is not a key.** Chromium delivers a `keyDown` for
+		// Shift itself before the shifted key; it neither continues nor
+		// cancels a sequence, and the surface underneath is entitled to know
+		// that Shift went down.
+		if (key === undefined && input.modifier) return { kind: "pass" };
+		// A key with no character (a dead key, one an input method took,
+		// one Chromium cannot name) continues nothing: armed, it ends the
+		// sequence and is swallowed like any key that completes nothing.
+		if (key === undefined) {
+			if (this.pending.length === 0) return { kind: "pass" };
+			this.disarm();
+			return { kind: "cancelled" };
+		}
 
-	route(stroke: KeyStroke): RouteDecision {
-		// **A bare modifier is not a stroke.** Chromium delivers a `keyDown` for
-		// Shift itself before it delivers the shifted key, so `Cmd+Q Shift+P`
-		// arrived here as two strokes: `ShiftLeft`, and then `p` with Shift down.
-		// The first completed no chord, the chord was abandoned on it, and the `p`
-		// then fell straight through to whatever was focused — which is exactly
-		// what every shifted chord did while every unshifted one worked.
-		//
-		// So it neither completes nor cancels, and it is not swallowed either: a
-		// surface underneath is entitled to know that Shift went down.
-		if (isModifierKey(stroke.code)) return { kind: "pass" };
-
-		// A held-down prefix is one intention, not many. Holding it must not arm
-		// and fire in the same press.
-		if (stroke.isAutoRepeat && this.isPrefix(stroke)) {
+		const wasArmed = this.pending.length > 0;
+		// A held-down first key is one intention, not many: holding it must
+		// not arm and fire in the same press.
+		// (Held while armed, its repeat would complete `<D-q><D-q>`.)
+		if (
+			input.isAutoRepeat &&
+			this.keymap.lookup([key], input.region).kind === "prefix"
+		) {
 			this.disarm();
 			return { kind: "consume" };
 		}
-
-		const wasArmed = this.armed;
-		this.disarm();
-		if (wasArmed) {
-			const binding = matchChord(this.layout.table, stroke);
-			if (!binding) {
-				// Once the prefix is armed the keyboard belongs to the chord layer.
-				// A key that completes nothing abandons the chord and goes nowhere:
-				// a mistyped chord must do nothing at all rather than fire whatever
-				// the focused surface would have done with that key.
-				return { kind: "cancelled" };
-			}
-			if (binding.commandId === "forward_prefix") return { kind: "forward" };
-			return { kind: "run", commandId: binding.commandId };
-		}
-
-		if (this.isPrefix(stroke)) {
-			this.arm();
+		const keys = [...this.pending, key];
+		const found = this.keymap.lookup(keys, input.region);
+		if (found.kind === "prefix") {
+			this.pending = keys;
+			if (!wasArmed) this.listener.armed();
 			return { kind: "armed" };
 		}
-		return { kind: "pass" };
+		this.disarm();
+		if (found.kind === "none") {
+			// Once armed the keyboard belongs to the sequence: a key that
+			// continues nothing abandons it and goes nowhere.
+			return wasArmed ? { kind: "cancelled" } : { kind: "pass" };
+		}
+		if (found.binding.command === "forward_prefix") return { kind: "forward" };
+		return { kind: "run", binding: found.binding };
 	}
 }

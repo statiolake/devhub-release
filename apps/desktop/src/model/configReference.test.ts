@@ -26,13 +26,15 @@ function contextFor(key: string): {
           ? "T"
           : parts[0] === "editor"
             ? "ls"
-            : parts[0] === "extensions"
-              ? "o/r"
-              : parts[0] === "agent_actions"
-                ? index === 1
-                  ? "always"
-                  : "send_ok"
-                : "timer.review_plan",
+            : parts[0] === "language"
+              ? "go"
+              : parts[0] === "extensions"
+                ? "o/r"
+                : parts[0] === "agent_actions"
+                  ? index === 1
+                    ? "always"
+                    : "send_ok"
+                  : "timer.review_plan",
       );
       continue;
     }
@@ -83,6 +85,11 @@ function contextFor(key: string): {
         ) as { x: unknown }
       ).x,
     };
+  else if (key.startsWith("keybindings[]."))
+    base =
+      leaf === "args"
+        ? { keys: ">", in: "visual", command: "keys" }
+        : { keys: "<D-q><D-j>", in: "global", command: "show_terminal" };
   else if (key.startsWith("orchestrator.timers[]."))
     base = { name: "t", interval: "30m" };
   return { path, base };
@@ -119,6 +126,8 @@ function normalized(prefix: string): string {
   if (plain.startsWith("editor.language_servers."))
     return "editor.language_servers.*";
   if (plain.startsWith("extensions.")) return "extensions.*";
+  if (plain.startsWith("language."))
+    return plain.replace(/^language\.[^.]+/u, "language.*");
   if (plain.startsWith("agent_actions.") && plain.split(".").length === 3)
     return "agent_actions.*.*";
   return plain;

@@ -73,10 +73,10 @@ describe("| and gM", () => {
     vim("|abcdef").keys("4|").is("abc|def");
     vim("abc|def").keys("|").is("|abcdef");
     vim("|abc").keys("9|").is("ab|c");
-    vim("|a\tb", { options: { tabstop: 4 } })
+    vim("|a\tb", { options: { "editor.tab_width": 4 } })
       .keys("3|")
       .is("a|\tb");
-    vim("|a\tb", { options: { tabstop: 4 } })
+    vim("|a\tb", { options: { "editor.tab_width": 4 } })
       .keys("5|")
       .is("a\t|b");
     vim("|日本語").keys("3|").is("日|本語");
@@ -91,10 +91,10 @@ describe("| and gM", () => {
     vim("|abcdefgh").keys("100gM").is("abcdefg|h");
     vim("|abcdefgh").keys("0gM").is("abcd|efgh");
     vim("|日本語ab").keys("gM").is("日本|語ab");
-    vim("|\tab", { options: { tabstop: 2 } })
+    vim("|\tab", { options: { "editor.tab_width": 2 } })
       .keys("gM")
       .is("\t|ab");
-    vim("|\tab", { options: { tabstop: 4 } })
+    vim("|\tab", { options: { "editor.tab_width": 4 } })
       .keys("gM")
       .is("|\tab");
     vim("|").keys("gM").is("|");

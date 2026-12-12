@@ -91,6 +91,7 @@ import {
 	escalationState,
 	isDraft,
 	isHeld,
+	DONE_YES,
 	isOpen,
 	isPending,
 	latestAgentOf,
@@ -117,12 +118,14 @@ import {
 	questionRule,
 } from "./orchestratorService.js";
 import { WAIT_CHECK_MS } from "./waitWatch.js";
+import type { TurnWords } from "../../model/turns.js";
 import {
 	OBSERVED_KINDS,
 	STANDING_KINDS,
 	taskStandings,
 	type Standing,
 	type StandingKind,
+	QUOTED_WORDS_CHARS,
 } from "../../model/standing.js";
 import {
 	BUG_ACTIONS,
@@ -213,15 +216,17 @@ function bugFor(
 	run: { readonly service: OrchestratorService },
 	notice: Standing,
 ): number | undefined {
-	return run.service
-		.bugReports()
-		.find(
-			(one) =>
-				bugOpen(one) &&
-				one.ladder?.subject === notice.subject &&
-				one.ladder.kind === notice.kind &&
-				one.ladder.marks === notice.marks,
-		)?.id;
+	// The ladder's history, or DevHub's report for the row's condition (a
+	// cleanup's hold, #206).
+	return run.service.bugReports().find((one) => {
+		const raised = one.ladder ?? one.condition;
+		return (
+			bugOpen(one) &&
+			raised?.subject === notice.subject &&
+			raised.kind === notice.kind &&
+			raised.marks === notice.marks
+		);
+	})?.id;
 }
 
 /** Task `id`'s rows of the ledger to its member: its observations. */
@@ -445,6 +450,10 @@ function world(
 		finishTaskWork?: ConstructorParameters<
 			typeof OrchestratorService
 		>[0]["finishTaskWork"];
+		/** Reads what is left in a task's worktrees (`readLeftovers`); absent: never read. */
+		readLeftovers?: ConstructorParameters<
+			typeof OrchestratorService
+		>[0]["readLeftovers"];
 		/** `[orchestrator.purposes]`; absent: none. */
 		purposes?: OrchestratorConfig["purposes"];
 		/** The decision log; absent: none. */
@@ -649,6 +658,12 @@ function world(
 			? {}
 			: { summarize: options.summarize }),
 		...(options.activity === undefined ? {} : { activity: options.activity }),
+		// An agent's words back, from its conversation as the app reads it
+		// (`wordsAfterTold`), at once: an agent no longer listed has none.
+		lastWords: (agentId, told) =>
+			agents.some((one) => one.id === agentId)
+				? (conversation(agentId).wordsAfter(told) ?? "not_found")
+				: "gone",
 		...(options.stopWaiting === undefined
 			? {}
 			: { stopWaiting: options.stopWaiting }),
@@ -737,6 +752,9 @@ function world(
 		...(options.finishTaskWork === undefined
 			? {}
 			: { finishTaskWork: options.finishTaskWork }),
+		...(options.readLeftovers === undefined
+			? {}
+			: { readLeftovers: options.readLeftovers }),
 		...(options.runStart === undefined ? {} : { runStart: options.runStart }),
 		...(options.branchHeads === undefined
 			? {}
@@ -2679,9 +2697,12 @@ describe("a task", () => {
 		expect(run.service.tasks().map((one) => one.id)).toEqual([second.id]);
 		expect(run.store.file.edges).toEqual([]);
 		expect(run.service.plan().taskState(second.id)).toBe("runnable");
+		// Closed is not gone (#207): what it was, and nothing changed.
 		await expect(
 			run.service.finishTask(first.id, { markdown: "again" }),
-		).rejects.toThrow(/is finished/u);
+		).rejects.toThrow(
+			/^%1 「土台」 closed: 完了 at \S+.* What is closed is read only: nothing changed/u,
+		);
 		// An edge from a finished task holds nothing.
 		const third = run.service.newTask({ title: "次" });
 		run.service.addEdges([{ from: taskRef(first.id), to: taskRef(third.id) }]);
@@ -6823,13 +6844,53 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 	/** The steps in a row a held one may wait with nothing keeping it (each step runs a pass). */
 	const HELD_FREE_STEPS = 2;
 
+	/** The steps in a row a task held at leftovers may stand with nothing on it (each step runs a pass). */
+	const BARE_STEPS = 2;
+
 	it.each(walkSeeds([7, 11, 23, 101, 2024]))(
 		"never finds a runnable task in no queue, nor more than one thing standing on a task, across random work, questions, bug reports, modes, router turns and restarts (seed %i)",
 		async (start) => {
 			const random = walkRandom(start);
+			/**
+			 * The tasks whose cleanup, in this DevHub's run, never ends: cut
+			 * short by the next restart (its close decided, written on the
+			 * task, and closed by a pass after it).
+			 */
+			let hanging = new Set<number>();
+			/**
+			 * The tasks whose worktree holds work (#206): the world's, kept
+			 * across DevHub's restarts; drawn from a stream of its own, so the
+			 * walk's other draws stay as they were.
+			 */
+			const left = new Set<number>();
+			const aside = walkRandom(start * 7 + 1);
+			const leftLine = (id: number) => `/w/%${String(id)}: ?? notes.md`;
+			const finishTaskWork = (task: {
+				readonly id: number;
+				readonly discard?: true;
+			}) => {
+				// Work left holds the cleanup, nothing done (`LeftoverWork`).
+				if (task.discard !== true && left.has(task.id))
+					return Promise.reject(new LeftoverWork([leftLine(task.id)]));
+				if (random(3) !== 0) return Promise.resolve(["済み"]);
+				hanging.add(task.id);
+				return new Promise<readonly string[]>(() => undefined);
+			};
 			// What is raised is the task's draft, shown by the passes as in
 			// the app (`drafts`).
-			let run = world({ drafts: true });
+			/** The archive's lines (#207): DevHub's, kept across its restarts. */
+			const archive: string[] = [];
+			/** What is left, read from the world (`readLeftovers`). */
+			const readLeftovers = (task: { readonly id: number }) =>
+				Promise.resolve(left.has(task.id) ? [leftLine(task.id)] : []);
+			let run = world({
+				drafts: true,
+				finishTaskWork,
+				readLeftovers,
+				store: TaskStore.inMemory(undefined, archive),
+			});
+			/** Each task's title as last seen open, by number (#207). */
+			const titles = new Map<number, string>();
 			const tasks = [run.service.newTask({ title: "A" }).id];
 			run.service.bindTask(tasks[0]!, [WORKER]);
 			const member = () =>
@@ -6867,11 +6928,18 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			 */
 			const heldFree = new Map<number, number>();
 			/**
+			 * Each task whose cleanup is held at leftovers (#206): its steps
+			 * in a row with nothing standing on it while nothing keeps it
+			 * quiet — no report, no escalation, no turn about it.
+			 */
+			const bare = new Map<number, number>();
+			/**
 			 * Whether what an escalation or a report stands for reads true,
 			 * read here off the walk's own facts (WORKER's CLI and the ledger),
 			 * not the service's reader.
 			 */
 			const reads = (condition: {
+				readonly subject: string;
 				readonly kind: string;
 				readonly marks: string;
 			}): boolean => {
@@ -6886,6 +6954,13 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 						return asked?.request === condition.marks;
 					case "member_stopped":
 						return member().stop !== undefined;
+					case "cleanup_leftovers": {
+						// Off the task's own record, as DevHub reads it again.
+						const id = Number(condition.subject.replace(/^task /u, ""));
+						return (
+							(run.service.task(id)?.cleanupHold?.leftovers.length ?? 0) > 0
+						);
+					}
 					default:
 						if (STANDING_KINDS[condition.kind as StandingKind] === undefined)
 							throw new Error(`the walk reads no condition ${condition.kind}`);
@@ -6953,7 +7028,14 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 				const toWorkerAtStart = run.to.filter(
 					(one) => one.agent === WORKER,
 				).length;
-				switch (random(12)) {
+				// Now and then a task's worktree takes work left behind (the
+				// agents' notes), or someone commits and pushes or removes it.
+				if (aside(4) === 0) {
+					const id = tasks[aside(tasks.length)]!;
+					if (left.has(id)) left.delete(id);
+					else left.add(id);
+				}
+				switch (random(13)) {
 					case 0:
 						// At work or at rest, its CLI asks nothing.
 						delete member().question;
@@ -7054,7 +7136,11 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 					}
 					case 4: {
 						const asked = run.service.escalations().find(isOpen);
-						if (asked !== undefined)
+						// A done report's 「完了」 closes its task, whatever stands
+						// on it or its member (the decision is the task's).
+						if (asked?.kind === "done" && random(2) === 0)
+							await run.service.answer(asked.id, DONE_YES, DONE_YES);
+						else if (asked !== undefined)
 							await run.service.answer(asked.id, "すすめてよい");
 						// The person handles a bug report: 再試行 or 閉じる, the
 						// two buttons every report has.
@@ -7083,12 +7169,17 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 						// (tasks.json's round trip). Who holds each task is read off
 						// the open agents alone (`holderOf`): the same after it.
 						const held = run.service.taskHeldBy(WORKER);
+						// What was cutting a cleanup short ends with this run.
+						hanging = new Set();
 						run = world({
 							store: TaskStore.inMemory(
 								tasksFromJson(JSON.parse(JSON.stringify(run.store.file))),
+								archive,
 							),
 							conversations: run.conversations,
 							drafts: true,
+							finishTaskWork,
+							readLeftovers,
 							// Its clock goes on from where the last run's stopped.
 							start: run.clock.now,
 						});
@@ -7146,6 +7237,26 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 							run.status(WORKER, random(2) === 0 ? "idle" : "working");
 						}
 						break;
+					case 11: {
+						// A task's work is declared done (`task done`): its done
+						// report, a draft until its raiser stops — whatever else
+						// stands on the task meanwhile (a stop, a ladder's report).
+						const id = open[random(Math.max(1, open.length))];
+						if (
+							id !== undefined &&
+							run.service.task(id)?.cleanupHold === undefined &&
+							!run.service
+								.escalations()
+								.some(
+									(one) =>
+										one.taskId === id && (isPending(one) || isDraft(one)),
+								)
+						)
+							await run.inTurn(() =>
+								run.service.finishTask(id, { markdown: BODY, agentId: WORKER }),
+							);
+						break;
+					}
 					default:
 						if (random(4) === 0) {
 							// A save keeps the records up to date (`observeWork`): who
@@ -7197,10 +7308,69 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 								row.startedAt,
 								`step ${String(step)} ${row.label}`,
 							).toBeGreaterThanOrEqual(stepAt);
+				// Level: a task whose close was decided (the master's 「完了」)
+				// is closed by the pass after it, whatever stood on it, unless
+				// its cleanup is still running in this run (cut short by the
+				// next restart, and closed after it).
+				for (const id of tasks) {
+					const decided = run.service.task(id)?.cleanupHold;
+					if (decided === undefined || decided.leftovers.length > 0) continue;
+					expect(
+						hanging.has(id),
+						`${at(id)}: its ${decided.what} decided (${decided.why}), not closed`,
+					).toBe(true);
+				}
 				const states = run.service.taskStates();
 				const wires = new Map(
 					run.service.taskWires().map((one) => [one.id, one]),
 				);
+				// Ended with work left in its worktrees (#206): never left with
+				// nothing standing on it. The leader is told first; nobody
+				// settling it, DevHub's report for the hold stands — raised
+				// again by the next pass when the person closes it while the
+				// hold reads — until the work is gone and the task closes.
+				for (const id of tasks) {
+					const task = run.service.task(id);
+					const hold = task?.cleanupHold;
+					if (
+						task === undefined ||
+						task.done !== undefined ||
+						hold === undefined ||
+						hold.leftovers.length === 0
+					) {
+						bare.delete(id);
+						continue;
+					}
+					const state = states.get(id);
+					const standing =
+						run.service
+							.bugReports()
+							.some(
+								(one) =>
+									bugOpen(one) &&
+									(one.taskId === id ||
+										one.condition?.subject === `task ${String(id)}`),
+							) ||
+						run.service
+							.escalations()
+							.some(
+								(one) => one.taskId === id && (isPending(one) || isDraft(one)),
+							);
+					// Its cleanup running again (a 再試行), cut short in this run.
+					const kept =
+						hanging.has(id) ||
+						state?.kind === "checking" ||
+						state?.kind === "processing" ||
+						state?.kind === "direct" ||
+						(state?.kind === "waiting" && state.why.kind === "off") ||
+						(run.service.mode === "off" && task.pinned !== true);
+					const steps = standing || kept ? 0 : (bare.get(id) ?? 0) + 1;
+					bare.set(id, steps);
+					expect(
+						steps,
+						`${at(id)}: held at leftovers (${hold.leftovers.join("; ")}), nothing standing on it (${JSON.stringify(state)})`,
+					).toBeLessThanOrEqual(BARE_STEPS);
+				}
 				for (const id of tasks) {
 					const task = run.service.task(id);
 					if (task === undefined || task.done !== undefined) continue;
@@ -7237,8 +7407,14 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 					const state = states.get(id);
 					// Left alone (`judge`): in direct talk, or off and not
 					// pinned — whatever it shows (an escalation shown in off is
-					// 回答待ち, its leader's notices still unsaid).
+					// 回答待ち, its leader's notices still unsaid) — or ended,
+					// its close decided and its cleanup running: its work is
+					// over, nothing is told about it.
 					const quiet =
+						task.cleanupHold?.leftovers.length === 0 ||
+						// A held one's cleanup run again (its report's 再試行),
+						// cut short in this run: ended while it runs.
+						hanging.has(id) ||
 						state?.kind === "direct" ||
 						(state?.kind === "waiting" && state.why.kind === "off") ||
 						(run.service.mode === "off" && task.pinned !== true);
@@ -7326,6 +7502,15 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 				// queued for ever: once it is going again and at its prompt
 				// (a turn at work takes the person's words when it ends), they
 				// reach it.
+				// Ended (its close decided, or closed): the task's words go
+				// with it, as the person's 「完了」 decided.
+				const a = run.service.task(tasks[0]!);
+				if (
+					a === undefined ||
+					a.done !== undefined ||
+					a.cleanupHold !== undefined
+				)
+					instructed = undefined;
 				if (instructed !== undefined) {
 					const reached = run.to.some(
 						(one) => one.agent === WORKER && one.text.includes(instructed!),
@@ -7401,6 +7586,44 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 					stood.add(key);
 				}
 				logged = run.logs.length;
+				// Closed is not gone (#207): every task that was is open, or
+				// is what it was in the archive — its title, how and when it
+				// ended —, its number never given again; every escalation
+				// that was is held, or there.
+				for (const task of run.service.tasks()) titles.set(task.id, task.title);
+				const { nextTask, nextEscalation } = run.store.file;
+				for (let id = 1; id < nextTask; id += 1) {
+					if (run.service.task(id) !== undefined) continue;
+					const was = run.service.closed("task", id);
+					expect(
+						was,
+						`${at(tasks[0]!)} %${String(id)} closed, not in the archive`,
+					).toMatchObject({
+						kind: "task",
+						id,
+						...(titles.has(id) ? { title: titles.get(id) } : {}),
+					});
+					expect(["完了", "外す"]).toContain(
+						was?.kind === "task" ? was.how : "",
+					);
+				}
+				for (let id = 1; id < nextEscalation; id += 1)
+					if (run.service.escalations().every((one) => one.id !== id))
+						expect(
+							run.service.closed("escalation", id),
+							`${at(tasks[0]!)} !${String(id)} closed, not in the archive`,
+						).toMatchObject({ kind: "escalation", id });
+				// The ladder run out (#205): its report is raised with the last
+				// words of each agent it told — none unknown, as every rung now
+				// names whom it went to.
+				for (const one of run.service.bugReports()) {
+					if (one.origin !== "rule" || one.ladder === undefined) continue;
+					expect(
+						one.markdown,
+						`${at(one.taskId)} bug ${String(one.id)}: the last words of its ladder`,
+					).toContain("## 最後のセリフ");
+					expect(one.markdown).not.toContain("誰に伝えたか記録がない");
+				}
 				for (const key of [...stood]) {
 					const [id, kind] = key.split(" ");
 					if (!noticesOf(run, Number(id)).some((one) => one.kind === kind))
@@ -7437,7 +7660,10 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 						heldFree.delete(one.id);
 						continue;
 					}
+					// Its task ended (its close decided, its cleanup running):
+					// nothing comes back on it, it goes with the task.
 					const free =
+						run.service.task(one.taskId)?.cleanupHold === undefined &&
 						!run.service
 							.bugReports()
 							.some((each) => each.taskId === one.taskId && bugOpen(each)) &&
@@ -7458,15 +7684,22 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 				}
 				// A notice the leader's turns did not settle goes to the master as
 				// a bug report (the leader here never acts); what DevHub raises
-				// on a CLI's prompt or question is the person's; any other
-				// escalation of DevHub's open is a bug (a member stopped by a
-				// failure is a bug report, never an escalation).
+				// on a CLI's prompt or question is the person's — a managed
+				// agent's on no task too, once its task has closed
+				// (`question_untasked`); any other escalation of DevHub's open
+				// is a bug (a member stopped by a failure is a bug report, never
+				// an escalation).
 				expect(
 					bugs(run)
 						.filter((one) => one.state === "open" || one.state === "screening")
 						.filter((one) => {
 							const kind = one.subject?.split(" ")[0] ?? "";
-							return !(kind === "permission" || kind === "question");
+							return !(
+								kind === "permission" ||
+								kind === "question" ||
+								(kind === "question_untasked" &&
+									run.service.taskHeldBy(WORKER) === undefined)
+							);
 						})
 						.map((one) => `${one.subject ?? ""} ${one.title}`)
 						.join(" | "),
@@ -10933,6 +11166,8 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 			readonly agentIds: readonly string[];
 			readonly discard?: true;
 		}) => Promise<readonly string[]>,
+		/** What is left in its worktrees, read again (`readLeftovers`); absent: never read. */
+		read?: () => readonly string[],
 	) => {
 		const finished: {
 			id: number;
@@ -10951,6 +11186,9 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 					? ["エージェントを止めた", "worktree を削除した"]
 					: finish(task);
 			},
+			...(read === undefined
+				? {}
+				: { readLeftovers: () => Promise.resolve(read()) }),
 		});
 		const task = run.service.newTask({ title: "移行", issue: URL });
 		run.service.bindTask(task.id, [WORKER]);
@@ -10978,6 +11216,79 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 		expect(finished).toEqual([{ id: task.id, agentIds: [WORKER] }]);
 		expect(run.service.task(task.id)).toBeUndefined();
 		expect(run.logs.join("\n")).toContain("worktree を削除した");
+	});
+
+	it("the master's 「完了」 ends the task with the answer: DevHub restarting while its cleanup runs, the first pass after it closes the task — level, nothing lost (statiolake/project-items#206)", async () => {
+		const { run, task, report } = setup(
+			"open",
+			() => new Promise(() => undefined),
+		);
+		const asked = await report();
+		await run.service.answer(asked.id, "完了", "完了");
+		await tick();
+		// Its cleanup never ends in this run: the task is ended, written so.
+		expect(run.service.task(task.id)?.cleanupHold).toMatchObject({
+			what: "完了",
+			why: "マスターの「完了」",
+			leftovers: [],
+		});
+		// Nothing goes to its member meanwhile: its work is over.
+		const before = run.to.length;
+		run.later(61_000);
+		await tick();
+		expect(run.to.slice(before).filter((one) => one.agent === WORKER)).toEqual(
+			[],
+		);
+		const finished: number[] = [];
+		const again = world({
+			store: TaskStore.inMemory(
+				tasksFromJson(JSON.parse(JSON.stringify(run.store.file))),
+			),
+			items: [card("open")],
+			finishTaskWork: async (one) => {
+				finished.push(one.id);
+				return ["worktree を削除した"];
+			},
+			start: run.clock.now,
+		});
+		again.later(1_000);
+		await tick();
+		expect(finished).toEqual([task.id]);
+		expect(again.service.task(task.id)).toBeUndefined();
+		expect(again.service.taskFinished(task.id)).toBe(true);
+	});
+
+	it("a close whose cleanup failed waits for its 「再試行」, and DevHub restarting meanwhile (the notice gone with it), the first pass after it runs the close again (#206)", async () => {
+		let fails = true;
+		const { run, task, report } = setup("open", async () => {
+			if (fails) throw new Error("git worktree remove が失敗した");
+			return ["worktree を削除した"];
+		});
+		await run.service.answer((await report()).id, "完了", "完了");
+		await tick();
+		expect(
+			run.notices.has(`orchestrator:step:task-cleanup:%${String(task.id)}`),
+		).toBe(true);
+		run.later(61_000);
+		await tick();
+		expect(run.service.task(task.id)?.cleanupHold?.what).toBe("完了");
+		fails = false;
+		const finished: number[] = [];
+		const again = world({
+			store: TaskStore.inMemory(
+				tasksFromJson(JSON.parse(JSON.stringify(run.store.file))),
+			),
+			items: [card("open")],
+			finishTaskWork: async (one) => {
+				finished.push(one.id);
+				return ["worktree を削除した"];
+			},
+			start: run.clock.now,
+		});
+		again.later(1_000);
+		await tick();
+		expect(finished).toEqual([task.id]);
+		expect(again.service.task(task.id)).toBeUndefined();
 	});
 
 	it("a cleanup step that fails stops the cleanup loudly, saying it: nothing closed, DevHub's own failure on the アプリ内通知, not retried every pass; 「再試行」 runs it again", async () => {
@@ -11169,6 +11480,105 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 		expect(run.service.task(task.id)).toBeUndefined();
 	});
 
+	it("a held cleanup's report is DevHub's, for the hold (#206): 閉じる only closes it and the next pass raises it again while work is left; 再試行 runs the cleanup again, discarding nothing; the work pushed, the worktrees read again withdraw it (over) and the next pass closes the task", async () => {
+		let left: readonly string[] = ["/w/x: ?? REPORT.md"];
+		const { run, task, report, finished } = setup(
+			"closed",
+			async (one) => {
+				if (left.length > 0 && one.discard !== true)
+					throw new LeftoverWork(left);
+				return ["worktree を削除した"];
+			},
+			() => left,
+		);
+		run.service.assign(ORCH);
+		await run.service.answer((await report()).id, "完了", "完了");
+		await tick();
+		expect(run.service.task(task.id)?.cleanupHold?.leftovers).toEqual(left);
+		const open = () =>
+			run.service
+				.bugReports()
+				.filter((one) => one.taskId === task.id && bugOpen(one));
+		/** Passes, each with the leader's turn over, until a report stands (or `n` passes). */
+		const passes = async (n: number) => {
+			for (let pass = 0; pass < n && open().length === 0; pass += 1) {
+				run.service.observe();
+				run.routerDone();
+				await tick();
+			}
+		};
+		// The leader is told first; nobody settles it: the master's rung.
+		await passes(6);
+		const first = open();
+		expect(first).toHaveLength(1);
+		expect(first[0]).toMatchObject({
+			origin: "devhub",
+			blocking: true,
+			condition: {
+				subject: `task ${String(task.id)}`,
+				kind: "cleanup_leftovers",
+			},
+		});
+		expect(first[0]!.ladder).toBeUndefined();
+		// Its words say what each button does, and the one command that
+		// discards.
+		expect(first[0]!.markdown).toContain(
+			`devhub --tell task cleanup ${String(task.id)} --discard`,
+		);
+		expect(first[0]!.markdown).toContain("「閉じる」: この報告を閉じるだけ");
+		// 閉じる: closed, nothing run, nothing discarded — and, work still
+		// left, the next pass raises it again: the task is never left with
+		// nothing standing.
+		const ran = finished.length;
+		run.service.handleBugReport(first[0]!.id, "close");
+		expect(open()).toEqual([]);
+		await passes(3);
+		const again = open();
+		expect(again).toHaveLength(1);
+		expect(again[0]!.id).not.toBe(first[0]!.id);
+		expect(again[0]!.condition).toEqual(first[0]!.condition);
+		expect(finished).toHaveLength(ran);
+		// Not raised a third time while it stands: one per condition.
+		for (let pass = 0; pass < 3; pass += 1) {
+			run.later(61_000);
+			run.service.observe();
+			run.routerDone();
+			await tick();
+		}
+		expect(open().map((one) => one.id)).toEqual([again[0]!.id]);
+		// 再試行: the cleanup run again now, discarding nothing; work still
+		// left, held again, and reported again.
+		run.service.handleBugReport(again[0]!.id, "retry");
+		await tick();
+		expect(finished.at(-1)).toEqual({ id: task.id, agentIds: [WORKER] });
+		expect(run.service.task(task.id)?.cleanupHold?.leftovers).toEqual(left);
+		await passes(3);
+		const third = open();
+		expect(third).toHaveLength(1);
+		expect(third[0]!.id).not.toBe(again[0]!.id);
+		// The work committed and pushed (by anyone): once the worktrees are
+		// read again, the hold holds nothing — the report withdrawn as
+		// `over`, on its task (not moved to one of its own), and the task
+		// closed as decided, nothing discarded.
+		left = [];
+		const before = run.service.tasks().length;
+		run.later(31_000);
+		run.service.observe();
+		await tick();
+		run.service.observe();
+		await tick();
+		expect(run.service.bugReport(third[0]!.id)).toMatchObject({
+			taskId: task.id,
+			blocking: true,
+			handled: { how: "over" },
+		});
+		expect(run.service.task(task.id)).toBeUndefined();
+		expect(run.service.taskFinished(task.id)).toBe(true);
+		expect(finished.at(-1)).toEqual({ id: task.id, agentIds: [WORKER] });
+		expect(run.service.tasks().length).toBe(before - 1);
+		expect(run.service.bugReports().filter((one) => bugOpen(one))).toEqual([]);
+	});
+
 	it("against real git: an untracked file and an unpushed commit hold the close, listed; task cleanup refuses while they are left, the hold read again; --discard removes the worktree, its branch and commits kept, and closes the task", async () => {
 		const git: GitCommand = {
 			runtime: localRuntime(),
@@ -11233,8 +11643,9 @@ describe("completion: one evaluator, then the cleanup, always (docs/orchestrator
 			});
 			await run.service.answer((await report()).id, "完了", "完了");
 			const hold = () => run.service.task(task.id)?.cleanupHold?.leftovers;
-			// The cleanup reads git: real processes, not a tick.
-			for (let wait = 0; wait < 500 && hold() === undefined; wait += 1)
+			// The cleanup reads git: real processes, not a tick. Decided at
+			// once (nothing left yet), held once git is read.
+			for (let wait = 0; wait < 500 && (hold()?.length ?? 0) === 0; wait += 1)
 				await new Promise((resolve) => setTimeout(resolve, 10));
 			expect(hold()).toEqual([
 				`${worktree}: ?? investigation.md`,
@@ -13579,6 +13990,173 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 		expect(bugs()).toEqual([]);
 		expect(nags(run)).toHaveLength(2);
 		expect(row()!.rungs?.map((one) => one.to)).toEqual(["member"]);
+	});
+
+	it("the ladder run out, its report carries the member's and the leader's last words, as theirs: each the end of the turn that took what it was told; a long one cut, whole at the end (statiolake/project-items#205)", async () => {
+		const run = world();
+		const task = run.service.newTask({ title: "止まる" });
+		run.service.bindTask(task.id, [WORKER]);
+		run.status(WORKER, "working");
+		run.status(WORKER, "idle");
+		expect(nags(run)).toHaveLength(1);
+		await settle();
+		// The member's turn on its notification: its words, the last of them.
+		run.status(WORKER, "working");
+		run.conversation(WORKER).say("見ています");
+		run
+			.conversation(WORKER)
+			.say("CI の権限が足りないので進めない。\nリーダーに聞きたい。");
+		run.status(WORKER, "idle");
+		expect(asks(run, task.id)[0]).toContain("[member_ignored]");
+		// The leader's turn on the audit: long words.
+		const long = `原因はわからない。${"調査中。".repeat(700)}`;
+		run.status(ORCH, "working");
+		run.conversation(ORCH).say(long);
+		run.status(ORCH, "idle");
+		const [bug] = run.service.bugReports().filter(bugOpen);
+		expect(bug).toMatchObject({
+			origin: "rule",
+			ladder: { kind: "no_progress" },
+		});
+		await settle();
+		const markdown = run.service
+			.bugReports()
+			.find((one) => one.id === bug!.id)!.markdown;
+		const section = markdown.slice(markdown.indexOf("## 最後のセリフ"));
+		expect(section).toMatch(
+			/### メンバー \[[^\]]+\]\(devhub:agent\/[^)]+\) \([^)]+ に伝えた\)\n\n> CI の権限が足りないので進めない。\n> リーダーに聞きたい。\n/u,
+		);
+		expect(section).not.toContain("見ています");
+		expect(section).toContain(
+			`> ${long.slice(0, QUOTED_WORDS_CHARS)}\n\n(ここまで ${String(QUOTED_WORDS_CHARS)} 字。全 ${String(long.length)} 字は末尾の「全文」に)`,
+		);
+		expect(section).toContain(`## 全文\n\n### リーダー`);
+		expect(section.endsWith(`> ${long}`)).toBe(true);
+	});
+
+	it("the ladder run out with a member that said nothing and a leader fork whose words were kept when its turn ended: each said as it is (#205)", async () => {
+		const started: string[] = [];
+		const ends = new Map<string, (summary: string | undefined) => void>();
+		const run: ReturnType<typeof world> = world({
+			forks: {
+				problem: () => undefined,
+				start: () => {
+					const id = `f${String(started.length)}${"0".repeat(30)}`;
+					started.push(id);
+					run.agents.push({
+						id,
+						name: "fork",
+						workspaceId: "w",
+						workspaceLabel: "w",
+						status: "idle",
+						stopping: false,
+						presentation: "gui",
+					});
+					return Promise.resolve(id);
+				},
+				finished: (id) =>
+					new Promise((resolve) => {
+						ends.set(id, (summary) => {
+							resolve({ over: true, text: summary });
+						});
+					}),
+				close: (id) => {
+					run.agents.splice(
+						run.agents.findIndex((one) => one.id === id),
+						1,
+					);
+				},
+			},
+		});
+		const lastWords = async (kind: string, end: () => Promise<void>) => {
+			const task = run.service.newTask({ title: kind });
+			run.service.bindTask(task.id, [WORKER]);
+			run.status(WORKER, "working");
+			run.status(WORKER, "idle");
+			await settle();
+			await end();
+			const bug = run.service
+				.bugReports()
+				.find((one) => bugOpen(one) && one.taskId === task.id);
+			expect(bug, kind).toBeDefined();
+			const markdown = bug!.markdown;
+			return markdown.slice(markdown.indexOf("## 最後のセリフ"));
+		};
+		// The member's turn ends saying nothing; the leader's fork says its
+		// words, and closes: they are the rung's, kept when its turn ended.
+		const silent = await lastWords("silent", async () => {
+			run.status(WORKER, "working");
+			run.status(WORKER, "idle");
+			await settle();
+			const fork = started.at(-1)!;
+			run.status(fork, "working");
+			run.status(fork, "idle");
+			ends.get(fork)!("手が回らないのでマスターに任せる");
+			await settle();
+			// The next pass reads it over: the master's rung.
+			run.service.observe();
+			await settle();
+		});
+		expect(silent).toMatch(
+			/### メンバー [^\n]+\n\n\(何も言わずにターンを終えた\)/u,
+		);
+		expect(silent).toMatch(
+			/### リーダー \[f\d0{6}\]\(devhub:agent\/f\d0+\) [^\n]+\n\n> 手が回らないのでマスターに任せる/u,
+		);
+		expect(run.agents.some((one) => one.id === started.at(-1))).toBe(false);
+	});
+
+	it("the ladder run out, the words are read before the report is raised: none raised while they are read; DevHub restarting meanwhile, the next pass reads them again and raises it with them (#205)", async () => {
+		/** The reads asked, each until the test answers it. */
+		const reads: {
+			agentId: string;
+			answer: (words: TurnWords | "gone") => void;
+		}[] = [];
+		const lastWords = (agentId: string) =>
+			new Promise<TurnWords | "gone">((resolve) => {
+				reads.push({ agentId, answer: resolve });
+			});
+		const run = world({ ports: { lastWords } });
+		const task = run.service.newTask({ title: "止まる" });
+		run.service.bindTask(task.id, [WORKER]);
+		run.status(WORKER, "working");
+		run.status(WORKER, "idle");
+		await settle();
+		run.status(WORKER, "working");
+		run.status(WORKER, "idle");
+		run.status(ORCH, "working");
+		run.status(ORCH, "idle");
+		// At the master's rung: its words are being read, nothing raised.
+		expect(reads.map((one) => one.agentId)).toEqual([WORKER, ORCH]);
+		expect(run.service.bugReports()).toEqual([]);
+		run.later(61_000);
+		expect(reads).toHaveLength(2);
+		// DevHub restarts before they come back: the reads go with it.
+		const again = world({
+			store: readBack(run),
+			start: run.clock.now,
+			ports: { lastWords },
+		});
+		again.service.observe();
+		expect(reads).toHaveLength(4);
+		reads[0]!.answer({ over: true, text: "古い読み" });
+		reads[1]!.answer("gone");
+		await settle();
+		expect(again.service.bugReports()).toEqual([]);
+		reads[2]!.answer({ over: true, text: "手が止まっている理由はわからない" });
+		reads[3]!.answer({ over: false, text: undefined });
+		await settle();
+		const [bug] = again.service.bugReports().filter(bugOpen);
+		expect(bug).toMatchObject({
+			origin: "rule",
+			ladder: { kind: "no_progress" },
+		});
+		expect(bug!.markdown).toContain("> 手が止まっている理由はわからない");
+		expect(bug!.markdown).toContain(
+			"(伝えた語を受けたターンが終わっていない: 取っていないか、まだ動いている)",
+		);
+		expect(bug!.markdown).not.toContain("古い読み");
+		expect(again.service.bugReports()).toHaveLength(1);
 	});
 
 	describe("a bug report the rule raised stands under one number: nothing more is told about its task until the person handles it", () => {

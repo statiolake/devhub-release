@@ -29,6 +29,20 @@ const editor = {
     return () =>
       ipcRenderer.removeListener(channels.editorThemeChanged, handler);
   },
+  // The Editor settings' layers, as main publishes them; a run's or a
+  // file's value is set globally or for a language.
+  onEditorSettings: (listener) => {
+    const handler = (_event, layers) => listener(layers);
+    ipcRenderer.on(channels.editorSettingsChanged, handler);
+    void ipcRenderer.invoke(channels.getEditorSettings).then(listener);
+    return () =>
+      ipcRenderer.removeListener(channels.editorSettingsChanged, handler);
+  },
+  setEditorSetting: (key, value, language) => {
+    ipcRenderer.send(channels.setEditorSetting, key, value, language);
+  },
+  persistEditorSetting: (key, value, language) =>
+    ipcRenderer.invoke(channels.persistEditorSetting, key, value, language),
   // A dropped file's path, as the real bridge reads it.
   pathForFile: (file) => webUtils.getPathForFile(file),
   readClipboard: () => ipcRenderer.invoke(channels.readClipboard),
@@ -118,8 +132,8 @@ const editor = {
   readEditorEmbed: (path) => ipcRenderer.invoke(channels.readEditorEmbed, path),
   editorEmbedSignature: (path) =>
     ipcRenderer.invoke(channels.editorEmbedSignature, path),
-  editorFlushed: (views) => {
-    ipcRenderer.send(channels.editorFlushed, views);
+  editorFlushed: (views, settings) => {
+    ipcRenderer.send(channels.editorFlushed, views, settings);
   },
   // Nothing is opened from outside here: no held opens, nothing waited on.
   onEditorOpen: async () => [],
@@ -154,6 +168,8 @@ const editor = {
       ipcRenderer.removeListener(channels.editorDirectoryChanged, handler);
   },
   askEditor: (request) => ipcRenderer.invoke(channels.askEditor, request),
+  runBoundCommand: (command, args) =>
+    ipcRenderer.invoke(channels.runBoundCommand, command, args),
   saveEditorTree: (tree) => {
     ipcRenderer.send(channels.saveEditorTree, tree);
   },

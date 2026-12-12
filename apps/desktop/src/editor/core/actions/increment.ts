@@ -1,6 +1,6 @@
 /**
  * `CTRL-A` and `CTRL-X` (`:help CTRL-A`): add or subtract the count (1 by
- * default) to the number at or after each cursor, by 'nrformats' (decimal,
+ * default) to the number at or after each cursor, by `editor.number_formats` (decimal,
  * and `bin` `hex` `alpha` when set). The cursor ends on the number's last
  * character. A cursor with no number after it stays; the command fails
  * when there is none at any cursor. Cursors on one number change it once.

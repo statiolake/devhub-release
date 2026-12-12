@@ -22,7 +22,7 @@
  *   `ext/unsubscribe` (a part's calls into DevHub), `part/call` (to another
  *   part) and `part/exited` (a part's process ended on its own).
  * - **the Editor page → the broker**: `ext/activate` (an activation
- *   event), `ext/info` and `ext/log` (the palette's info and log rows).
+ *   event), `ext/info` and `ext/log` (the command line's info and log rows).
  * - **a page's surface (the Editor page, a Workspace's right area) ↔ the
  *   broker**: `page/open` and `page/event` from the surface,
  *   `page/render`, `page/badge` and `page/reveal` to it; the broker asks
@@ -44,7 +44,9 @@
  * Pure, with type-only imports, like `extensionHost.ts`.
  */
 
+import type { FileValues } from "../model/settingLayers.js";
 import type {
+	PartSettingsWire,
 	ActivationEvent,
 	Capability,
 	ExtensionManifest,
@@ -115,7 +117,8 @@ export interface PartInit {
 			| { readonly kind: "local" }
 			| { readonly kind: "ssh"; readonly host: string };
 	};
-	readonly settings: Readonly<Record<string, JsonValue>>;
+	/** Its settings in effect (`extensionPartSettings`). */
+	readonly settings: PartSettingsWire;
 }
 
 /** The broker to a host: start a part's process and activate it. */
@@ -174,7 +177,7 @@ export interface PartExitedParams {
 	readonly stderr: string;
 }
 
-/** The palette's info row (`ext/info`). */
+/** The command line's info row (`ext/info`). */
 export interface ExtensionInfoWire {
 	readonly repository: string;
 	readonly name: string;
@@ -241,6 +244,18 @@ export interface ActiveEditorWire {
 		readonly endColumn: number;
 	}[];
 	readonly mode: "normal" | "insert" | "visual" | "replace" | "cmdline";
+	/**
+	 * Every extension's setting in effect for this document, by key
+	 * (`<name>.<setting>`): its value and where it comes from, in `:set`'s
+	 * words (`this buffer`, `markdown, editor-settings.toml`). The broker
+	 * gives each extension its own, by name (`ActiveEditor.settings`).
+	 */
+	readonly settings: Readonly<
+		Record<
+			string,
+			{ readonly value: boolean | number | string; readonly from: string }
+		>
+	>;
 }
 
 /**
@@ -537,6 +552,19 @@ export interface BrokerMethods {
 		readonly params: { readonly workspace: string | null };
 		readonly result: { readonly [key: string]: JsonValue };
 	};
+	/**
+	 * The broker asks main to set a part's own setting for this run
+	 * (`settings.set`): `key` is `<name>.<setting>`, `language` the
+	 * language's value (`null`: the global one), `value` `null` drops it.
+	 */
+	"broker/setSetting": {
+		readonly params: {
+			readonly key: string;
+			readonly value: boolean | number | string | null;
+			readonly language: string | null;
+		};
+		readonly result: null;
+	};
 	/** The broker asks main for a Workspace's facts, for `pages.open`. */
 	"ext/workspace": {
 		readonly params: { readonly workspace: string };
@@ -557,10 +585,24 @@ export interface BrokerMethods {
 			readonly workspace: string;
 			readonly extension: string;
 			readonly id: string;
+			/** The words after the id: a key binding's `args` (`model/keybindings.ts`). */
+			readonly args?: readonly string[];
 			/** A `command.task` entry's: the task it runs on. */
 			readonly context?: TaskCommandContextWire;
 		};
 		readonly result: null;
+	};
+	/**
+	 * Main asks the ids an extension's part registers (`commands.register`)
+	 * for `workspace`, starting it as a command would: the command line's
+	 * `user:` entries (`model/commandLineEntries.ts`).
+	 */
+	"command/list": {
+		readonly params: {
+			readonly workspace: string;
+			readonly extension: string;
+		};
+		readonly result: { readonly candidates: readonly string[] };
 	};
 	/**
 	 * The broker asks main to name files in another place: a
@@ -702,6 +744,12 @@ export interface BrokerNotifications {
 	"broker/personSettings": {
 		readonly settings: { readonly [key: string]: JsonValue };
 	};
+	/**
+	 * Main to the broker: the settings' run-time layer (`:setglobal`,
+	 * `:setlanguage`, a part's `settings.set`), with its configuration and
+	 * on each change: over the trees, what a part's settings are.
+	 */
+	"broker/runSettings": { readonly run: FileValues };
 	/** The Editor page to the broker: its current window changed (`ui.active`); `null` for none. */
 	"ui/active": { readonly active: ActiveEditorWire | null };
 	"ext/notify": ExtCallParams;

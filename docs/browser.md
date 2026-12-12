@@ -25,7 +25,7 @@ mouse-only; no compatibility shims; every decision has a stated meaning.
 | Profile             | **One** persistent partition, `persist:devhub-browser`, per DevHub profile                                                                                                                                                                                                                                                                                                                                                                                                | "Sign in once" is the requirement; a Workspace is a transient worktree                                                                            |
 | Containers          | A tab lives in a **container**. **Secret containers** 1, 2, 3 … (`Cmd+Shift+N` opens the next free one) are each an in-memory profile of their own, shared by every tab in them and by popups, gone with the container's last tab: sign in as different accounts side by side. The **full-session container** (0) is the kept profile above. New tabs (`Cmd+T`) open in the front tab's container (the full session beside a folder's local files: **A local HTML file**) | Several accounts at once; testing a sign-in flow from scratch                                                                                     |
 | Which are on        | One **mode** per Workspace, for Agents only: **Full Access**, **Secret Containers Only** or **OFF** (a dropdown beside the tab row, below). `[browser] mode = "full" \| "secret" \| "off"` (default **off**) is what a new Workspace starts in. The person may always open any container                                                                                                                                                                                  | The kept profile holds the person's real sign-ins: an Agent gets it only when the person says                                                     |
-| Agents' access      | **Each Workspace starts at `[browser] mode`** (default OFF) whenever DevHub starts, one mode per Workspace, kept nowhere (the dropdown at the right end of the right area's tab row on ブラウザ; and the palette's)                                                                                                                                                                                                                                                       | Nothing drives the person's signed-in browser until they say so                                                                                   |
+| Agents' access      | **Each Workspace starts at `[browser] mode`** (default OFF) whenever DevHub starts, one mode per Workspace, kept nowhere (the dropdown at the right end of the right area's tab row on ブラウザ; and the command line's)                                                                                                                                                                                                                                                       | Nothing drives the person's signed-in browser until they say so                                                                                   |
 | Off                 | Stops Agents at once and **touches no tab**: pages, sessions, incognito tabs stay as they are; the person goes on using them                                                                                                                                                                                                                                                                                                                                              | Off is an emergency brake for Agents, not a shutdown                                                                                              |
 | How Agents drive it | **`devhub --tell browser <verb>`**: Playwright MCP's tools by name and argument, and **a CDP endpoint** for Playwright itself on this Mac                                                                                                                                                                                                                                                                                                                                 | An Agent that knows Playwright MCP knows the verbs; one that wants Playwright has it                                                              |
 | Scripting           | **`devhub --tell browser run <script.js\|->`**: a subset of Playwright's `page`/`locator` API, run in DevHub in a worker of its own with no Node in reach, through the same gateway                                                                                                                                                                                                                                                                                       | A flow of many steps in one command, here and from a host, in an API Agents already know                                                          |
@@ -231,7 +231,7 @@ beside **エディタで開く** (`fileOpenItems` in
 `shell/conversation/linkMenu.ts`, the one place that says what a file link
 offers; which files are HTML — `.html` / `.htm`, any case — is
 `model/fileOpeners.ts`). The same two are commands, `open_in_builtin_browser`
-and `open_in_system_browser`, reached from the palette (or a binding the
+and `open_in_system_browser`, reached from the command line (or a binding the
 person adds): they act on the Editor's current file, which must be HTML.
 
 A URL's right-click menu offers the same two (`urlMenu`, built by the same
@@ -274,7 +274,7 @@ A URL's right-click menu offers the same two (`urlMenu`, built by the same
 - **Only a file on this Mac.** A Workspace on another machine (SSH,
   Tailscale) has its files there, which neither browser can load: its
   links offer neither (`LinkableWorkspace.local`, the Workspace's location
-  for a conversation), and the palette's commands on such a Workspace's
+  for a conversation), and the command line's commands on such a Workspace's
   Editor are refused, saying so. A file that has gone since the link was
   drawn is said as gone.
 
@@ -380,7 +380,7 @@ cache are cleared when its last tab closes. An Agent opens one with
 
 One **mode** per Workspace says what its Agents may do, and it is the only
 control for them: a dropdown at the right end of the right area's tab row,
-shown on the ブラウザ tab, and the palette's **Switch Agents' access to the
+shown on the ブラウザ tab, and the command line's **Switch Agents' access to the
 browser on or off** (OFF, or `[browser] mode`, or Secret Containers Only if
 that is OFF too), both acting on the current Workspace.
 
@@ -673,10 +673,13 @@ never forwards `Runtime.disable`, which would take Runtime from the others.
 **The connection is the stable part.** The attachment is kept for the tab's
 life and re-made on the next command if Chromium lets go; nothing depends on
 the window's focus (the attachment turns `Emulation.setFocusEmulationEnabled`
-on each time it is made, below) or on the tab being on screen: guests are made with
-`backgroundThrottling: false`, so a tab that is not in front, a ブラウザ tab
-that is not shown and a Workspace that is not selected are driven the same
-(timers, `requestAnimationFrame`, screenshots — `test/browser`).
+on each time it is made, below) or on the tab being on screen: a page an
+Agent works on is a page in front (`agentHold.ts`), so a tab that is not in
+front, a ブラウザ tab that is not shown, a Workspace that is not selected and
+a window that is covered or minimized are driven the same (timers,
+`requestAnimationFrame`, visibility, screenshots — `test/browser`). A page no
+Agent works on follows the platform's power saving, at once when an Agent
+lets it go (`docs/decisions/window.md`, 2).
 
 **`Page.bringToFront` is DevHub's.** Chromium's activates the web contents
 and focuses it, which moves the keyboard into the page inside DevHub's window
@@ -711,13 +714,14 @@ act could do it, and what stops it:
   contents", which on this Electron only hides an auto-hidden menu bar
   (measured on Linux: the other window keeps the focus).
 
-**The page still behaves as the focused one.** Each tab's debugger
-attachment turns `Emulation.setFocusEmulationEnabled` on as it is made (and
-again if Chromium let go), whichever road attached it, so
+**The page still behaves as the focused one.** While an Agent's client is
+open on a tab, focus emulation (`Emulation.setFocusEmulationEnabled`) is on
+for its debugger attachment, whichever road attached it, so
 `document.hasFocus()` is true and `:focus` and the caret behave while DevHub
-is in the background; `backgroundThrottling: false` keeps the page
-`visible`, its timers and `requestAnimationFrame` running (**The connection
-is the stable part**). `Page.setWebLifecycleState` stays refused, so no
+is in the background. Once no Agent has the page, the emulation is turned
+off. While an Agent has the page, it is also told it is `visible` and its
+timers and `requestAnimationFrame` run (`agentHold.ts`; **The connection is
+the stable part**). `Page.setWebLifecycleState` stays refused, so no
 Agent freezes a page either. `test/browser` drives every road with another
 window focused and checks that it keeps the focus, that no window was raised
 or focused meanwhile, and the page's focus, visibility and frames over a raw
@@ -882,7 +886,7 @@ and the Agent beside them gets the words with what finds that element:
 
 **Picking.** The toolbar's pick button (an arrow over a box), `Cmd+Shift+C`
 over the page or the toolbar (Ctrl off the Mac, as a browser's own element
-picker), or the palette's **Comment on an element of the browser's page**
+picker), or the command line's **Comment on an element of the browser's page**
 starts picking in the tab in front. The element under the pointer is
 highlighted in amber, and a click adds a comment on it — and picking goes
 on, so several elements are picked one after another. **Esc** (over the page
@@ -1019,9 +1023,11 @@ uploads for host Agents; "proceed anyway" past a certificate error.
   zoom is the element's CSS `zoom`, **Zoom**).
 - A popup with features (rule f) opening as a small window of its own over
   DevHub's, keeping its opener, and closing with it.
-- Driving a tab that is not on screen, with the window in the background and
-  the display asleep: `backgroundThrottling: false` keeps a hidden tab's
-  page running on Linux under Xvfb (`test/browser`); macOS occludes windows
-  of its own.
+- Driving a tab that is not on screen, with the window covered, minimized
+  or on another Space and the display asleep: on Linux under Xvfb a page an
+  Agent works on runs and reads `visible` (`test/browser`, `agentHold.ts`);
+  macOS occludes windows and naps apps of its own, against which the app
+  holds a `prevent-app-suspension` power-save blocker while an Agent works
+  on a page.
 - The traffic lights and the title bar's trailing button in both chromes.
 - Permission prompts for camera and microphone (macOS asks the app first).

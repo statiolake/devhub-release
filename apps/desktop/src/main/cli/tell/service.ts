@@ -28,6 +28,12 @@ import {
 	sureLine,
 } from "./confirmations.js";
 import type { SecretStore } from "../../secrets/secretStore.js";
+import {
+	closedQuestion,
+	closedRecordLines,
+	closedRefusal,
+	type Closed,
+} from "../../../model/archive.js";
 import type { ExtensionStatusWire } from "../../../ipc/extensions.js";
 import { readFile } from "node:fs/promises";
 import {
@@ -134,10 +140,7 @@ import type {
 	TokenReportWire,
 } from "../../../ipc/tokenUsage.js";
 import { ORCHESTRATOR_CANNOT_CLOSE } from "./windowActs.js";
-import {
-	CLOSED_KEPT,
-	type WordsChanges,
-} from "../../../model/escalationRules.js";
+import type { WordsChanges } from "../../../model/escalationRules.js";
 import {
 	ISSUE_LINK_KEY,
 	itemLinkKey,
@@ -775,7 +778,7 @@ export interface TellPorts {
 		readonly category: string;
 		readonly available: boolean;
 	}[];
-	/** Run a palette command the way the palette does; false if it had nothing to do. */
+	/** Run a command the way the command line does; false if it had nothing to do. */
 	runCommand(id: string): boolean;
 	focusWorkspace(workspaceId: string): Promise<void>;
 	focusAgent(agentId: string): Promise<void>;
@@ -1151,10 +1154,12 @@ export interface TellOrchestratorPorts {
 	decisions?(): DecisionLog | undefined;
 	/** What met gate `id`, when it was met and deleted; else undefined. */
 	gateMetHow?(id: number): string | undefined;
-	/** Whether escalation `id` was one, closed and gone now. */
-	escalationClosed?(id: number): boolean;
-	/** Whether task `id` was one, done or dropped and gone now. */
-	taskFinished?(id: number): boolean;
+	/**
+	 * The closed one of `kind` numbered `id`, from the archive
+	 * (`model/archive.ts`, statiolake/project-items#207): what it was;
+	 * undefined when there is none.
+	 */
+	closed?(kind: Closed["kind"], id: number): Closed | undefined;
 	/**
 	 * `task done`: the work declared done — the task's `done` escalation
 	 * raised (`escalation`), or an ephemeral or tracking task closed at once
@@ -2651,9 +2656,16 @@ export class TellService {
 				};
 			}
 			case "task-cleanup": {
-				if (!this.callerIsOrchestrator() && !this.callerIsFork())
+				// The leader's, or the person's own (no agent: a terminal of
+				// theirs), as `task workflow enter` is: discarding is said by
+				// one who may decide it, never by a member.
+				if (
+					this.caller?.agentId !== undefined &&
+					!this.callerIsOrchestrator() &&
+					!this.callerIsFork()
+				)
 					throw new Error(
-						"task cleanup is the leader's (the orchestrator and its forks): ask it.",
+						"task cleanup is the leader's or the person's: ask the leader.",
 					);
 				const task = this.task(command.id);
 				const what = await this.ports.orchestrator.cleanupTask(
@@ -2924,28 +2936,48 @@ export class TellService {
 		);
 	}
 
+	/**
+	 * Escalation `id` as DevHub holds it; one closed and no longer held is
+	 * refused with what it was (`closedRefusal`: the archive is read only).
+	 */
 	private escalation(id: number): EscalationWire {
 		const found = this.ports.orchestrator
 			.escalations()
 			.find((one) => one.id === id);
-		if (found === undefined)
-			throw new Error(
-				this.ports.orchestrator.escalationClosed?.(id) === true
-					? `!${String(id)} is closed and not kept any more (DevHub keeps the pending ones, drafts, and the last ${String(CLOSED_KEPT)} closed; the master's answer is in decisions search !${String(id)}).`
-					: `there is no escalation !${String(id)}. Run 'devhub --tell escalation list'.`,
-			);
-		return found;
+		if (found !== undefined) return found;
+		const closed = this.ports.orchestrator.closed?.("escalation", id);
+		throw new Error(
+			closed !== undefined
+				? closedRefusal(closed)
+				: `there is no escalation !${String(id)}. Run 'devhub --tell escalation list'.`,
+		);
 	}
 
+	/**
+	 * Task `id`, open; one closed is refused with what it was
+	 * (`closedRefusal`: the archive is read only).
+	 */
 	private task(id: number): TaskWire {
 		const found = this.ports.orchestrator.tasks().find((one) => one.id === id);
-		if (found === undefined)
-			throw new Error(
-				this.ports.orchestrator.taskFinished?.(id) === true
-					? `%${String(id)} is finished (done, or dropped): DevHub keeps only open tasks. Run 'devhub --tell task list'.`
-					: `there is no %${String(id)}. Run 'devhub --tell task list'.`,
-			);
-		return found;
+		if (found !== undefined) return found;
+		const closed = this.ports.orchestrator.closed?.("task", id);
+		throw new Error(
+			closed !== undefined
+				? closedRefusal(closed)
+				: `there is no %${String(id)}. Run 'devhub --tell task list'.`,
+		);
+	}
+
+	/** The closed one `kind` `id` names, when it is not open: shown from the archive. */
+	private closedShown(
+		kind: "task" | "escalation",
+		id: number,
+	): Closed | undefined {
+		const open =
+			kind === "task"
+				? this.ports.orchestrator.tasks().some((one) => one.id === id)
+				: this.ports.orchestrator.escalations().some((one) => one.id === id);
+		return open ? undefined : this.ports.orchestrator.closed?.(kind, id);
 	}
 
 	/** The agents `task` holds that `name` names: by id, id prefix or name. */
@@ -3190,6 +3222,10 @@ export class TellService {
 	}
 
 	private showTask(id: number): TellAnswer {
+		// A closed one: what it was, from the archive.
+		const closed = this.closedShown("task", id);
+		if (closed !== undefined)
+			return { message: closedRecordLines(closed).join("\n"), data: closed };
 		const task = this.task(id);
 		const now = this.clock.now();
 		// Being shown the answers is reading them: 'agent wait --any' stops
@@ -3535,6 +3571,14 @@ export class TellService {
 	}
 
 	private showEscalation(id: number, bodyOnly = false): TellAnswer {
+		// A closed one no longer held: what it was, from the archive.
+		const closed = this.closedShown("escalation", id);
+		if (closed?.kind === "escalation") {
+			const question = closedQuestion(closed);
+			return bodyOnly && question !== undefined
+				? { message: question, data: { markdown: question } }
+				: { message: closedRecordLines(closed).join("\n"), data: closed };
+		}
 		const one = this.escalation(id);
 		if (bodyOnly)
 			return {
@@ -7612,12 +7656,12 @@ function promptSummary(template: string): string {
 }
 
 /**
- * The palette commands that put a picker or a question up in the window, and
+ * The commands that put a picker or a question up in the window, and
  * what to run instead. `run` refuses them: a command line never leaves a
  * sheet over the person's window that nobody there asked for.
  */
 /**
- * The palette commands `run` runs: those that change neither the selection,
+ * The commands `run` runs: those that change neither the selection,
  * nor what the window shows, nor the keyboard, nor which window is in front.
  * Every other one moves something the person is using, and only `focus`
  * (or an explicit `--focus`) may do that from a command line.
@@ -7647,7 +7691,7 @@ const ASKS_IN_THE_WINDOW: Readonly<Record<string, string>> = {
 	open_container_terminal: "Open the container's terminal in DevHub.",
 	preview_color_theme: "Choose a theme in DevHub.",
 	show_chord_help: "Run 'commands' for the list.",
-	open_command_palette: "Run 'commands' and 'run <command-id>'.",
+	open_command_line: "Run 'commands' and 'run <command-id>'.",
 };
 
 /**

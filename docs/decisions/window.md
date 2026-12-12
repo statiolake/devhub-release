@@ -194,7 +194,9 @@ Each of these was found by measurement, and the design follows from it.
 - **A debugger attached to a guest while its first page loads crashed the
   guest** (SIGSEGV, exit code 11; `Emulation.setFocusEmulationEnabled`, the
   first command on every attachment, was enough). Playwright's `newPage`
-  crashed one every few tabs, calm or loaded. A tab is handed out only once
+  crashed one every few tabs, calm or loaded; on Electron 44.12.2, a
+  debugger attached while the element's `about:blank` loaded, then a load,
+  crashed 7 guests of 40. A tab is handed out only once
   its first page has committed (`attachGuest`); the browser suite's "a tab
   touched the moment it is made" pins it for an upgrade.
 - **A page at `opacity: 0` is throttled** to a few frames a second. A
@@ -215,7 +217,13 @@ Each of these was found by measurement, and the design follows from it.
   route.
 - **A click sent in the same frame that a menu was drawn over a page
   reached the page.** Chromium hit-tests the frame it has drawn. This is
-  never a person's case, who clicks only what is on screen.
+  never a person's case, who clicks only what is on screen. Two
+  `requestAnimationFrame`s in the document do not put a frame on the
+  screen: the frame with a menu just added was presented after them in
+  about half of 32 runs (by up to 20 ms; Element Timing's `renderTime`).
+  So a test presses only once the frame with what it presses is presented
+  (the browser suite's `presented`, `test/app/browser-clicks.mjs`), as a
+  divider's drag shield is pressed only once the lit divider is.
 - **Re-sending a CSS transition's duration as 0 cancels it.** The Agent's
   cursor keeps the glide's duration until the glide ends.
 
@@ -241,3 +249,161 @@ Linux CI cannot show these:
   and pages.
 - A same-process navigation's first script may see the previous zoom's
   `devicePixelRatio`; its first frame is drawn at the new one.
+
+## 2. Drawing in the background (2026-12)
+
+### The owner's ruling
+
+"In general there is battery life to think of, so drawing that can be
+saved may be saved." The problem is the built-in browser. A page must not
+stop because DevHub is in the background or its tab is hidden while an
+Agent is working on it: that becomes an error.
+
+### The rule
+
+- **By default, everything DevHub draws follows the platform's power
+  saving:** Chromium's background throttling and occlusion, and macOS's App
+  Nap. That covers the window's document, the person's own tabs, popups,
+  frames, and the Settings, Task Manager and Token Manager windows.
+- **A built-in browser page an Agent is working on is a page in front.**
+  This holds for as long as the Agent works on it, whatever the window's
+  state (unfocused, covered, minimized, hidden, on another Space) and
+  whether its tab is shown or kept.
+  - Its timers and `requestAnimationFrame` run at their rate.
+  - It reads `visibilityState` `visible` and is never told `hidden`.
+  - It has the focus (`document.hasFocus()`).
+  - It is never frozen.
+- **"An Agent is working on it" is one fact DevHub already keeps:** the
+  tab's debugger has a client of an Agent's road (`DebuggerMux.hasClients`).
+  - It begins when the Agent takes the page: the CLI's driver's first verb
+    on the tab, a script's call, or a CDP session attaching.
+  - It ends when every such client has let go: the tab closed, the CDP
+    session detached or its connection closed, or the Agent gone (its driver
+    and CDP token go with it).
+  - A popup opened from a held page is held with it.
+  - It is level-triggered (`apps/desktop/src/main/browser/agentHold.ts`,
+    `applyHolds`, called on every change of a tab's clients and on every tab
+    made or closed).
+- **Let go, a page is at once as the platform has it.** In a hidden window
+  it is told `hidden`, and its timers and frames are throttled.
+
+### What makes a held page a page in front
+
+- **`setBackgroundThrottling(false)` on its contents.** Its frames and
+  timers keep their rate in a hidden window. It is set back to `true` when
+  the hold ends (below, **Let go in a hidden window**).
+- **Electron's own visibility channel to a `<webview>`.**
+  - A guest's `document.hidden` and `visibilityState` are Electron's, not
+    Chromium's. Electron defines them on the guest's `document` from the
+    embedder window's `isVisible() && !isMinimized()`, and sends them on
+    `GUEST_INSTANCE_VISIBILITY_CHANGE`.
+  - Throttling does not reach them. A guest unthrottled in a hidden window
+    drew 60 frames a second and read `hidden` (measured). No CDP command
+    changes them either.
+  - So while a guest is held, `agentHold.ts` tells it `visible` on that
+    channel and keeps Electron's own messages back. When the hold ends, it
+    passes on what the window last said.
+  - This is a private Electron interface (read in 44.12.2's source), so
+    it must be checked on each Electron upgrade. The browser suite's test
+    fails if it stops working.
+- **Focus emulation** (`Emulation.setFocusEmulationEnabled`) is on while an
+  Agent's client is open, and off once none is.
+- **The whole window draws while any page in it is held.** Electron
+  documents that one unthrottled web contents makes Chromium draw and swap
+  frames for its whole window. A page let go in a window where another
+  page is still held keeps drawing frames, though it is told `hidden`.
+  That is why the browser suite runs its hold tests first, with no page
+  held.
+- **macOS:** while any page is held, the app holds a
+  `powerSaveBlocker` (`prevent-app-suspension`), so App Nap does not slow it.
+  It is released when no page is held.
+
+### Let go in a hidden window
+
+What undoes the hold, read in Electron 44.12.2's source
+(`WebContents::SetBackgroundThrottling`, the patches `disable_hidden.patch`
+and `allow_disabling_blink_scheduler_throttling_per_renderview.patch`):
+
+- **`setBackgroundThrottling(false)` shows the page's widget** in a hidden
+  window, and the window's hide does not reach it while throttling is off.
+  Set back to `true`, it hides the widget again when the page's web contents
+  is hidden (a guest's directly, a window's through its view).
+- **Electron's Blink takes every visibility sent while throttling is off as
+  `visible`,** keeping the one the browser sent; set back on, it applies
+  that one.
+- **A guest's `document.visibilityState` is Electron's** (above): the hold
+  passes on what the window last said.
+
+Measured in the browser suite (frames and ticks of a 10 ms timer a second,
+300 ms after the Agent went, DevHub's window and the popup's hidden):
+
+| Page                                    | Frames | Ticks | `visibilityState` |
+| --------------------------------------- | ------ | ----- | ----------------- |
+| The shown tab                           | 0      | 1     | `hidden`          |
+| The kept tab                            | 0      | 1     | `hidden`          |
+| A popup's window (held with its opener) | 0      | 1     | `hidden`          |
+
+A guest hears `visibilitychange` twice when its window hides, held or not:
+once from Electron's channel and once from Chromium (Electron's
+`window-setup`); the first may still read `visible`.
+
+### What is unthrottled for another reason
+
+- **The UI part runner** (`extensions/uiRunner.ts`, `backgroundThrottling:
+false`). It is a window that is never shown, and its 1 s watch for hung
+  Workers runs on its timers. Throttled, it killed a Worker that answers at
+  once as hung (the pty stage's XT4, measured 2026-12).
+- **Nothing else.**
+  - The shell window's `backgroundThrottling: false` ("a terminal still
+    drains, a conversation still streams") was removed. Measured with the
+    window minimized: the document drew nothing, the terminal's program
+    kept printing, and once shown the stream was drawn at once, every round
+    in order (`test/app/background-drawing.mjs`).
+  - The guests' `backgroundThrottling: false` was replaced by the hold.
+
+### Measured
+
+CPU over 20 s on Xvfb, across all of DevHub's processes, as a percent of
+one CPU. One Workspace was shown with its terminal. A window manager's
+minimize was reproduced with `test/app/x-minimize.py`.
+
+| State                                     | Everything unthrottled (5205f111) | This rule |
+| ----------------------------------------- | --------------------------------- | --------- |
+| Idle, in front                            | 2.3                               | 3.0       |
+| Idle, minimized                           | 0.4                               | 0.1       |
+| The person's own tab animating, in front  | 13.6                              | 14.75     |
+| The person's own tab animating, minimized | 13.35                             | 0.45      |
+
+### Tests
+
+- **Browser suite**, "a page an Agent works on is a page in front…":
+  - Setup: a shown tab and a kept tab that an Agent holds, measured with
+    another window focused, DevHub minimized and DevHub hidden.
+  - While held: 60 frames and 100 timer ticks a second, `visible`, never
+    told `hidden`, and focused. A script waiting on a frame, a timer and
+    its visibility finishes. The screenshot and the click finish within
+    5 s.
+  - A popup with features opened from the shown tab, its window put in
+    the background with DevHub's: the same frames, ticks, visibility and
+    focus while held.
+  - Once the Agent goes, in the hidden window: at once, each of the three
+    told `hidden`, no frame and at most a few timer ticks a second.
+- **Browser suite**, "what no Agent works on saves power…": the person's
+  own tab and DevHub's document draw nothing in a hidden window, and draw
+  again at once when it is shown.
+- **App stage**, `test/app/background-drawing.mjs`: with the window
+  minimized, the document draws nothing, a terminal's program is not held
+  back, and the conversation's stream is drawn complete and in order once
+  the window is seen. On 5205f111 the first check fails: 60 frames a
+  second while minimized.
+
+### For a person to check
+
+- **macOS:** whether the power-save blocker keeps App Nap off a hidden app
+  while an Agent works on a page, and whether occlusion of a covered
+  window, minimizing and other Spaces leave a held page `visible` and
+  running.
+- **Windows:** native occlusion (`CalculateNativeWinOcclusion`).
+- **On each Electron upgrade:** `GUEST_INSTANCE_VISIBILITY_CHANGE` and
+  `_sendInternal`, and what `setBackgroundThrottling(true)` undoes (the
+  browser suite fails if either moves).

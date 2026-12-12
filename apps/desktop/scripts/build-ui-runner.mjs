@@ -38,7 +38,7 @@ export async function buildUiRunner(outDir) {
     bundle: true,
     logLevel: "warning",
     legalComments: "none",
-    // Electron 43's Chromium.
+    // Within Electron 44's Chromium (152).
     target: "chrome140",
   };
   await build({

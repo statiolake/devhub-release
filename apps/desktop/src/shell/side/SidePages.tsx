@@ -30,6 +30,7 @@ import {
   type ExtensionPage,
 } from "../../editor/page/extensionPage/surface";
 import { useSideRegion, type SideRegion } from "./sideBridge";
+import { documentCommands } from "../window/documentCommands";
 
 /**
  * One right area's pages: its surface, made on first use with its own port
@@ -63,6 +64,8 @@ export function sideSurface({ instance, bridge }: SideRegion): PageSurface {
   const made = new PageSurface({ placement: "side" });
   made.ask = (request) => bridge.askPage(request);
   made.writeClipboard = (text) => bridge.writeClipboard(text);
+  // Its views' bindings: DevHub's commands for the Workspace in view.
+  made.boundCommands = documentCommands;
   // Web frames: main asks the area for their files.
   made.useFrames(bridge.frames);
   // The Editor's theme and font, which a page's `codeView` and `diffView`

@@ -7,7 +7,7 @@
  * either: with the appearance set to Dark the window went dark under a white
  * bar. So the bar is hidden until Alt is pressed, which is GTK's own way to
  * reach it from the keyboard: nothing in the menu is lost, and every command
- * in it is also in the command palette and on its chord.
+ * in it is also in the command line and on its chord.
  *
  * (`GTK_THEME=<theme>:dark` at launch would paint the bar dark instead, but
  * only as it was when DevHub started, never following a change.)

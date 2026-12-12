@@ -16,6 +16,17 @@
  * spacing survive — the same guarantee `toml_edit` gave the Rust.
  */
 
+import {
+  FILE_SETTINGS,
+  LANGUAGE_FILE_SETTINGS,
+  filePath as editorFilePath,
+} from "./editorSettings.js";
+import {
+  LANGUAGE_ID,
+  LANGUAGE_SECTION,
+  type SettingDeclaration,
+} from "./settingLayers.js";
+import { checkValue } from "./schema.js";
 import { createHash } from "node:crypto";
 import { injectedTextProblem } from "./injectedTexts.js";
 import { constants, existsSync } from "node:fs";
@@ -38,9 +49,9 @@ import {
 } from "./agentActions.js";
 import {
   checkKeybindings,
-  defaultKeybindings,
-  type KeybindingsSpec,
-} from "./commands.js";
+  type BindingPlatform,
+  type KeybindingSpec,
+} from "./keybindings.js";
 import {
   dateTemplateAmbiguity,
   dateTemplateBracketsBalance,
@@ -811,15 +822,24 @@ export interface ProjectsConfig {
   readonly directory: string | undefined;
 }
 
+/** The Editor's settings the file may set: those that admit a global value. */
 /**
- * `[editor]`: the Editor's own settings (`docs/editor.md` "Options").
- * `options` is `[editor.options]`: values of the Editor's options by name
- * or short name (`ts = 2`, `ignorecase = true`), applied at startup. Which
- * names exist is the Editor's (`editor/core/options/`), so the page checks
- * them, and says what it refuses.
+ * `[editor]`: the Editor's own settings (`docs/editor.md` "Settings").
+ * `settings` are the values of its declared settings
+ * (`model/editorSettings.ts`) the file sets, by key (`editor.tab_width`,
+ * written `tab_width = 2` under `[editor]`), each checked by its schema:
+ * the file layer of the one resolver.
  */
 export interface EditorConfig {
-  readonly options: Readonly<Record<string, boolean | number | string>>;
+  readonly settings: Readonly<Record<string, boolean | number | string>>;
+  /**
+   * `[language.<id>.editor]`: the values of the settings that admit the
+   * language scope, for the buffers of each language, by setting key (the
+   * file layer of the language scope).
+   */
+  readonly languages: Readonly<
+    Record<string, Readonly<Record<string, boolean | number | string>>>
+  >;
   /**
    * `[editor.language_servers.<name>]`: the person's language servers
    * (`docs/editor-extensions.md` "Configuration"), by name, in file order.
@@ -935,15 +955,13 @@ export interface Config {
   /** `[web]`: the page for a phone, off by default. */
   readonly web: WebConfig;
   /**
-   * What arms a chord, and what the second stroke reaches.
-   *
-   * Overrides only: `chords` holds the keys somebody has changed, and every key
-   * it does not mention keeps the command `model/commands.ts` ships it with.
-   * Stating the whole table instead would make a file written today delete
-   * every chord DevHub adds tomorrow — the bug that lost the shortcut buttons
-   * from `agent_actions` when that was an array.
+   * `[[keybindings]]`: the person's bindings, over DevHub's defaults
+   * (`model/keybindings.ts`, `docs/keybindings.md`). Overrides only: a
+   * default the file does not mention stays, so a file written today keeps
+   * every key DevHub adds tomorrow; one it binds the same keys of in the
+   * same place is replaced, and `command = ""` removes it.
    */
-  readonly keybindings: KeybindingsSpec;
+  readonly keybindings: readonly KeybindingSpec[];
   readonly workspaceSources: readonly WorkspaceSource[];
   /** Where Scratch is: today's daily folder. See `model/scratchDay.ts`. */
   readonly scratch: ScratchConfig;
@@ -1233,12 +1251,12 @@ export function defaultConfig(): Config {
       macOptionIsMeta: DEFAULT_MAC_OPTION_IS_META,
       remoteClipboardRead: true,
     },
-    editor: { options: {}, languageServers: {} },
+    editor: { settings: {}, languages: {}, languageServers: {} },
     extensions: {},
     voice: { enabled: false, model: DEFAULT_VOICE_MODEL },
     browser: { mode: "off" },
     web: { enabled: false, host: "127.0.0.1", port: 8787 },
-    keybindings: defaultKeybindings(),
+    keybindings: [],
     workspaceSources: defaultWorkspaceSources(),
     scratch: { daily: DEFAULT_SCRATCH_DAILY },
     projects: { directory: undefined },
@@ -1509,6 +1527,13 @@ export const REFUSED_KEYS: Readonly<
     hint: (path) =>
       `moved: a server's initializationOptions are a section of ${USER_SETTINGS} beside this file, which \`init_options_section\` here names (\`init_options_section = "${path[2] ?? ""}"\` and a \`[${path[2] ?? ""}]\` table there); move them there and delete this key`,
   },
+  // One table of bindings, the Editor's included (docs/keybindings.md).
+  "keybindings.prefix": {
+    hint: 'moved: the key-binding table is [[keybindings]] entries, a sequence each, in Vim notation: the prefix is the first key of each, as [[keybindings]] keys = "<D-q><D-j>" in = "global" command = "show_terminal" (docs/keybindings.md); delete this key',
+  },
+  "keybindings.chords": {
+    hint: 'moved: each chord is a [[keybindings]] entry with the prefix written in its keys, as keys = "<D-q><D-j>" in = "global" command = "show_terminal" (docs/keybindings.md); delete this key',
+  },
   // An extension's settings are the settings tree's, as a server's are.
   "extensions.*.settings": {
     hint: `moved: an extension's settings are in ${USER_SETTINGS} beside this file, under the extension's name (\`[<name>] <setting> = ...\`, the name in its manifest); move them there and delete this key`,
@@ -1650,6 +1675,116 @@ function checkKeys(
     const path = prefix.length > 0 ? `${prefix}.${key}` : key;
     throw new ConfigError({ code: "unknown_key", path });
   }
+}
+
+/**
+ * `[editor]`'s keys (or `[language.<id>.editor]`'s): `extra` and the
+ * settings, a namespace's (`completion`, `diagnostics`) a table of its own
+ * keys.
+ */
+function checkEditorSettingKeys(
+  editorTable: Record<string, unknown>,
+  settings: readonly SettingDeclaration[],
+  prefix: string,
+  extra: readonly string[],
+): void {
+  const namespaces = new Map<string, string[]>();
+  const top = [...extra];
+  for (const setting of settings) {
+    const [first, ...rest] = editorFilePath(setting.key) as [
+      string,
+      ...string[],
+    ];
+    if (rest.length === 0) {
+      top.push(first);
+      continue;
+    }
+    if (rest.length > 1)
+      throw new Error(
+        `config: ${setting.key} is nested more than one table deep`,
+      );
+    if (!namespaces.has(first)) {
+      namespaces.set(first, []);
+      top.push(first);
+    }
+    namespaces.get(first)?.push(rest[0] as string);
+  }
+  checkKeys(editorTable, top, prefix);
+  for (const [namespace, keys] of namespaces) {
+    const value = editorTable[namespace];
+    if (value === undefined) continue;
+    checkKeys(
+      requireTable(value, `${prefix}.${namespace}`),
+      keys,
+      `${prefix}.${namespace}`,
+    );
+  }
+}
+
+/** The values of `settings` an `[editor]` table (or a language's) sets, each checked by its schema. */
+function editorSettingValues(
+  editorTable: Record<string, unknown>,
+  settings: readonly SettingDeclaration[],
+  prefix: string,
+): Record<string, boolean | number | string> {
+  const values: Record<string, boolean | number | string> = {};
+  for (const setting of settings) {
+    const path = editorFilePath(setting.key);
+    let value: unknown = editorTable;
+    for (const part of path)
+      value = (value as Record<string, unknown> | undefined)?.[part];
+    if (value === undefined) continue;
+    if ("error" in checkValue(setting.schema, value))
+      fail("invalid_type", `${prefix}.${path.join(".")}`);
+    values[setting.key] = value as boolean | number | string;
+  }
+  return values;
+}
+
+/**
+ * `[language.<id>.editor]`: the Editor settings that admit the language
+ * scope, for the buffers of language `<id>` (`docs/editor.md` "Settings").
+ * A language section holds only `editor` in this file (an extension's
+ * settings' sections are `editor-settings.toml`'s).
+ */
+function editorLanguagesFromValue(
+  value: unknown,
+): Record<string, Record<string, boolean | number | string>> {
+  if (value === undefined) return {};
+  const table = requireTable(value, LANGUAGE_SECTION);
+  const out: Record<string, Record<string, boolean | number | string>> = {};
+  for (const [language, raw] of Object.entries(table)) {
+    const at = `${LANGUAGE_SECTION}.${language}`;
+    if (!LANGUAGE_ID.test(language)) fail("invalid_type", at);
+    const section = requireTable(raw, at);
+    checkKeys(section, ["editor"], at);
+    const editor = requireTable(section["editor"] ?? {}, `${at}.editor`);
+    checkEditorSettingKeys(editor, LANGUAGE_FILE_SETTINGS, `${at}.editor`, []);
+    const values = editorSettingValues(
+      editor,
+      LANGUAGE_FILE_SETTINGS,
+      `${at}.editor`,
+    );
+    if (Object.keys(values).length > 0) out[language] = values;
+  }
+  return out;
+}
+
+/** The Editor settings the file sets, by key, as `[editor]`'s keys and namespace tables. */
+function editorSettingsTable(
+  settings: Readonly<Record<string, boolean | number | string>>,
+): Record<string, unknown> {
+  const table: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(settings)) {
+    const path = editorFilePath(key);
+    let at = table;
+    for (const part of path.slice(0, -1)) {
+      at[part] ??= {};
+      at = at[part] as Record<string, unknown>;
+    }
+    at[path[path.length - 1] as string] = value;
+  }
+  return table;
 }
 
 function requireTable(value: unknown, path: string): Record<string, unknown> {
@@ -2113,6 +2248,13 @@ function validateThemes(themes: readonly CustomThemeConfig[]): void {
   }
 }
 
+/** The platform the defaults a file is checked against are for. */
+function bindingPlatform(): BindingPlatform {
+  return typeof process !== "undefined" && process.platform === "darwin"
+    ? "mac"
+    : "other";
+}
+
 /**
  * The keyboard, as a set rather than one entry at a time.
  *
@@ -2122,23 +2264,58 @@ function validateThemes(themes: readonly CustomThemeConfig[]): void {
  * running the last table that parsed and the person is told which line to fix
  * rather than discovering it by pressing a key that does nothing.
  */
-function validateKeybindings(keybindings: KeybindingsSpec): void {
-  const problem = checkKeybindings(keybindings)[0];
+function validateKeybindings(keybindings: readonly KeybindingSpec[]): void {
+  const problem = checkKeybindings(keybindings, bindingPlatform())[0];
   if (!problem) return;
-  if (problem.hint !== undefined)
-    throw new ConfigError({
-      code: "unknown_command",
-      path: problem.path,
-      hint: problem.hint,
-    });
-  fail(
-    problem.code === "unknown_command"
-      ? "unknown_command"
-      : problem.code === "duplicate_key"
-        ? "duplicate_identity"
-        : "invalid_keybinding",
-    problem.path,
-  );
+  throw new ConfigError({
+    code:
+      problem.code === "unknown_command"
+        ? "unknown_command"
+        : problem.code === "duplicate_key"
+          ? "duplicate_identity"
+          : "invalid_keybinding",
+    path: problem.path,
+    hint: problem.detail,
+  });
+}
+
+/** `[[keybindings]]`, read: `keys`, `in` (one place or a list), `command`, `args`. */
+function keybindingsFromValue(value: unknown): readonly KeybindingSpec[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) fail("invalid_type", "keybindings");
+  return (value as unknown[]).map((raw, index) => {
+    const path = `keybindings[${String(index)}]`;
+    const entry = requireTable(raw, path);
+    checkKeys(entry, ["keys", "in", "command", "args"], path);
+    const keys = entry["keys"];
+    if (typeof keys !== "string") fail("invalid_type", `${path}.keys`);
+    const command = entry["command"];
+    if (typeof command !== "string") fail("invalid_type", `${path}.command`);
+    const where = entry["in"];
+    const places =
+      typeof where === "string" ? [where] : Array.isArray(where) ? where : null;
+    if (places === null || !places.every((p) => typeof p === "string"))
+      fail("invalid_type", `${path}.in`);
+    const args = entry["args"] ?? [];
+    if (!Array.isArray(args) || !args.every((a) => typeof a === "string"))
+      fail("invalid_type", `${path}.args`);
+    return {
+      keys: keys as string,
+      in: places as string[],
+      command: command as string,
+      args: args as string[],
+    };
+  });
+}
+
+/** One binding as the file writes it: `in` a string when it is one place. */
+function keybindingToTable(spec: KeybindingSpec): Record<string, unknown> {
+  return {
+    keys: spec.keys,
+    in: spec.in.length === 1 ? spec.in[0] : [...spec.in],
+    command: spec.command,
+    ...(spec.args.length === 0 ? {} : { args: [...spec.args] }),
+  };
 }
 
 function validateWorkspaceSources(sources: readonly WorkspaceSource[]): void {
@@ -2586,6 +2763,7 @@ const TOP_LEVEL_KEYS = [
   "themes",
   "terminal",
   "editor",
+  LANGUAGE_SECTION,
   "extensions",
   "voice",
   "browser",
@@ -3221,19 +3399,15 @@ export function interpretConfig(document: unknown): Config {
   }
 
   const editorTable = requireTable(table["editor"] ?? {}, "editor");
-  checkKeys(editorTable, ["options", "language_servers"], "editor");
-  const editorOptions: Record<string, boolean | number | string> = {};
-  for (const [name, value] of Object.entries(
-    requireTable(editorTable["options"] ?? {}, "editor.options"),
-  )) {
-    if (
-      typeof value !== "boolean" &&
-      typeof value !== "string" &&
-      !(typeof value === "number" && Number.isInteger(value))
-    )
-      fail("invalid_type", `editor.options.${name}`);
-    editorOptions[name] = value;
-  }
+  checkEditorSettingKeys(editorTable, FILE_SETTINGS, "editor", [
+    "language_servers",
+  ]);
+  const editorSettings = editorSettingValues(
+    editorTable,
+    FILE_SETTINGS,
+    "editor",
+  );
+  const editorLanguages = editorLanguagesFromValue(table[LANGUAGE_SECTION]);
 
   const claudeTable = requireTable(table["claude"] ?? {}, "claude");
   checkKeys(claudeTable, CLAUDE_CONFIG_KEYS, "claude");
@@ -3311,22 +3485,7 @@ export function interpretConfig(document: unknown): Config {
   };
   validateWeb(web);
 
-  const keybindingsTable = requireTable(
-    table["keybindings"] ?? {},
-    "keybindings",
-  );
-  checkKeys(keybindingsTable, ["prefix", "chords"], "keybindings");
-  const chordsTable = requireTable(
-    keybindingsTable["chords"] ?? {},
-    "keybindings.chords",
-  );
-  const chords: Record<string, string> = {};
-  for (const [key, value] of Object.entries(chordsTable)) {
-    if (typeof value !== "string") {
-      fail("invalid_type", `keybindings.chords.${key}`);
-    }
-    chords[key] = value;
-  }
+  const keybindings = keybindingsFromValue(table["keybindings"]);
 
   const rawSources = table["workspace_sources"];
   if (rawSources !== undefined && !Array.isArray(rawSources)) {
@@ -3454,7 +3613,8 @@ export function interpretConfig(document: unknown): Config {
     },
     web,
     editor: {
-      options: editorOptions,
+      settings: editorSettings,
+      languages: editorLanguages,
       languageServers: languageServersFromValue(
         editorTable["language_servers"],
       ),
@@ -3465,15 +3625,7 @@ export function interpretConfig(document: unknown): Config {
       model: voiceModel as VoiceModelId,
     },
     browser: { mode: browserMode as BrowserMode },
-    keybindings: {
-      prefix: optionalString(
-        keybindingsTable,
-        "prefix",
-        "keybindings",
-        defaults.keybindings.prefix,
-      ),
-      chords,
-    },
+    keybindings,
     scratch: {
       daily: optionalString(
         scratchTable,
@@ -3835,7 +3987,7 @@ export function configDocument(config: Config): Record<string, TomlValue> {
       remote_clipboard_read: config.terminal.remoteClipboardRead,
     },
     editor: {
-      options: { ...config.editor.options },
+      ...editorSettingsTable(config.editor.settings),
       ...(Object.keys(config.editor.languageServers).length === 0
         ? {}
         : {
@@ -3871,6 +4023,19 @@ export function configDocument(config: Config): Record<string, TomlValue> {
             ),
           }),
     },
+    // `[language.<id>.editor]`: absent when no language has a value.
+    ...(Object.keys(config.editor.languages).length === 0
+      ? {}
+      : {
+          [LANGUAGE_SECTION]: Object.fromEntries(
+            Object.entries(config.editor.languages).map(
+              ([language, values]) => [
+                language,
+                { editor: editorSettingsTable(values) },
+              ],
+            ),
+          ),
+        }),
     ...(Object.keys(config.extensions).length === 0
       ? {}
       : {
@@ -3907,12 +4072,9 @@ export function configDocument(config: Config): Record<string, TomlValue> {
       port: config.web.port,
       ...(config.web.url === undefined ? {} : { url: config.web.url }),
     },
-    keybindings: {
-      prefix: config.keybindings.prefix,
-      // Written even when empty, so the table a person edits by hand is a table
-      // the file already has a heading for.
-      chords: { ...config.keybindings.chords },
-    },
+    ...(config.keybindings.length === 0
+      ? {}
+      : { keybindings: config.keybindings.map(keybindingToTable) }),
     workspace_sources: config.workspaceSources.map(sourceToTable),
     scratch: { daily: config.scratch.daily },
     // Absent rather than empty when unset: an absent key is the person's "derive

@@ -1,7 +1,7 @@
 /**
  * Text helpers with no editor state: graphemes, the word classes of
  * `w b e ge iw aw *` by script, screen cells, and the text work of a few
- * commands (CTRL-A, `g?`, `~`, `gq`). Ported from devhubVim's
+ * commands (CTRL-A, `g?`, `~`; `gq` is `textFormat.ts`). Ported from devhubVim's
  * `common/vimText.ts` and VS Code overlay's `scriptWordBoundaries.ts`
  * (`git show e9f5c8d6^:…`), where the script classes were a switch in VS
  * Code's core; here they are simply the rule.
@@ -285,7 +285,7 @@ export interface NumberEdit {
 
 /**
  * Vim's CTRL-A on `text` from `col`: the number under or after the cursor
- * ('nrformats' "bin,hex", Neovim's default: 0x / 0b prefixes, decimal with a
+ * (`editor.number_formats` "bin,hex", Neovim's default: 0x / 0b prefixes, decimal with a
  * leading `-`), plus `delta`. `fromStart` (visual mode) looks from `col` but
  * never backwards past it. Leading zeros keep the width; hex keeps its case.
  */
@@ -393,71 +393,4 @@ export function addToNumber(
   }
   const out = (neg ? "-" : "") + s;
   return { start, end: e, text: out, cursor: start + out.length - 1 };
-}
-
-// ---- gq / gw ----------------------------------------------------------------
-
-const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-
-/**
- * Vim's internal formatter (gw, and gq without a formatter): each paragraph
- * (lines separated by blank lines) is joined and re-broken at `width`,
- * keeping the first line's indent and a common comment leader (`leader`,
- * e.g. "//"), as with 'formatoptions' "tcq". Widths are screen cells.
- */
-export function formatLines(
-  lines: readonly string[],
-  width: number,
-  leader: string | undefined,
-  tabSize: number,
-): string[] {
-  const out: string[] = [];
-  let paragraph: string[] = [];
-  const cells = (s: string) => vcolOf(s, s.length, tabSize);
-  const flush = () => {
-    if (paragraph.length === 0) return;
-    const first = paragraph[0];
-    let prefix = /^\s*/u.exec(first)?.[0] ?? "";
-    let strip = (l: string) => l.trim();
-    if (leader) {
-      const re = new RegExp(`^(\\s*${escapeRegExp(leader)}\\s?)`, "u");
-      const m = re.exec(first);
-      if (m && paragraph.every((l) => re.test(l))) {
-        prefix = m[1].endsWith(" ") ? m[1] : m[1] + " ";
-        const lead = new RegExp(`^\\s*${escapeRegExp(leader)}`, "u");
-        strip = (l) => l.replace(lead, "").trim();
-      }
-    }
-    const words = paragraph
-      .map(strip)
-      .join(" ")
-      .split(/\s+/u)
-      .filter((w) => w.length > 0);
-    const prefixWidth = cells(prefix);
-    let line = "";
-    for (const w of words) {
-      if (line && prefixWidth + cells(line) + 1 + cells(w) > width) {
-        out.push(prefix + line);
-        line = w;
-      } else {
-        line = line ? line + " " + w : w;
-      }
-    }
-    out.push((prefix + line).replace(/\s+$/u, ""));
-    paragraph = [];
-  };
-  const lead = leader
-    ? new RegExp(`^\\s*${escapeRegExp(leader)}`, "u")
-    : undefined;
-  for (const l of lines) {
-    const body = lead ? l.replace(lead, "") : l;
-    if (!body.trim()) {
-      flush();
-      out.push(l);
-    } else {
-      paragraph.push(l);
-    }
-  }
-  flush();
-  return out;
 }

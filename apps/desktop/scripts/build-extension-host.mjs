@@ -36,7 +36,7 @@ export async function buildExtensionHost(outDir) {
     bundle: true,
     platform: "node",
     format: "cjs",
-    // Electron 43's Node is 24.21; the delivered one is 24.22.
+    // Electron 44's Node is 24.23; the delivered one is 24.22.
     target: "node24",
     logLevel: "warning",
     legalComments: "none",

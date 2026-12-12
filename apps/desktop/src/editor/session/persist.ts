@@ -223,7 +223,8 @@ export function parseSession(raw: string | undefined, root: string): Step {
       kind !== "untitled" &&
       kind !== "page" &&
       kind !== "list" &&
-      kind !== "preview"
+      kind !== "preview" &&
+      kind !== "lspTrace"
     ) {
       continue;
     }
@@ -251,7 +252,7 @@ export function parseSession(raw: string | undefined, root: string): Step {
       ...(lastCursor ? { lastCursor } : {}),
       ...(list ? { list, readOnly: true } : {}),
       ...(page ? { page, readOnly: true } : {}),
-      ...(kind === "preview" ? { readOnly: true } : {}),
+      ...(kind === "preview" || kind === "lspTrace" ? { readOnly: true } : {}),
     });
   }
   const windows = new Map<WindowId, Win>();

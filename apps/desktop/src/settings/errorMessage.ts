@@ -159,7 +159,7 @@ export function ruleMessage(code: SettingsDiagnosticCodeWire): string {
     case "invalid_string":
       return "その値にヌル文字（NUL）を含めることはできません。";
     case "invalid_keybinding":
-      return "コードは修飾キーと、そのキーが入力する文字です（例: `{`、`Cmd+j`）。`Shift+[` も受け付け、`{` として保存します。";
+      return "`[[keybindings]]`: `keys` は Vim 記法のキー列（例: `<D-q><D-j>`、`gd`、`<C-w>n`）、`in` は場所（`global`、領域名、Editor のモード）、`command` は DevHub・拡張・`user:` のコマンドか Editor の `<kind>:<id>`、`keys` です。";
     case "unknown_command":
       return "DevHub にないコマンドです。キーボードのセクションにすべて一覧しています。";
 

@@ -278,7 +278,7 @@ export function agentMenuItems(
  * an orchestrator runs, Restart the orchestrator (its session again, the
  * same conversation) and Clean-restart the orchestrator… (a new session;
  * main asks first, the ellipsis says so), apart as the destructive one is.
- * Both are main's (`main/orchestrator/restart.ts`), and the palette's too.
+ * Both are main's (`main/orchestrator/restart.ts`), and the command line's too.
  */
 export function orchestratorMenuItems(actions: {
   readonly showEditor: () => void;

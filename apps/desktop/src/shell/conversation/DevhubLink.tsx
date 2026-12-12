@@ -14,8 +14,12 @@
  * It is a button, never an `<a href>`: there is nothing a browser could do
  * with it, and a click goes where `navigate` says (`select_context` with
  * `reason: "explicit"`, the open-file routing, the board), never to the
- * system. A link that does not parse, or names nothing open — or a page with
- * no provider — is the author's text, as text, with a quiet Not found.
+ * system. A link to a task or an escalation that closed is what it was —
+ * its number, its title, how and when it closed — read from main (the
+ * archive, statiolake/project-items#207), quiet and going nowhere: there is
+ * nothing open to go to. A link that does not parse, or names nothing at
+ * all — or a page with no provider — is the author's text, as text, with a
+ * quiet Not found.
  */
 
 import { useEffect, useState, type ReactNode } from "react";
@@ -30,6 +34,7 @@ import {
   type ResolvedLink,
 } from "../../model/devhubLink";
 import type { AgentStatus } from "../../ipc/appShell";
+import type { ClosedLinkWire } from "../../ipc/contract";
 import { StatusMark } from "../components/sidebar/StatusMark";
 import { createPublishedContext } from "../model/publishedValue";
 import { devhubMenu, linkMenuHandlers, type ShowMenu } from "./linkMenu";
@@ -41,6 +46,11 @@ export interface DevhubLinks {
   readonly navigate: (target: ResolvedLink) => Promise<void>;
   /** The open agent running `session`, or `null` (asked of main). */
   readonly sessionAgent: (session: string) => Promise<string | null>;
+  /** Task or escalation `id` closed, as main keeps it, or `null` (`ClosedLinkWire`). */
+  readonly closed: (
+    kind: "task" | "escalation",
+    id: number,
+  ) => Promise<ClosedLinkWire | null>;
   readonly reportFailure: (error: unknown) => void;
   /** Copy Link / Copy Markdown Link, through main, with its notice. */
   readonly copyLink: (link: string, markdown: boolean) => Promise<void>;
@@ -303,6 +313,67 @@ function SessionChip({
   return <Chip target={resolved.target} links={links} />;
 }
 
+/** When it closed, as a chip says it: the day (`YYYY-MM-DD`, local). */
+function closedDay(at: number): string {
+  const day = new Date(at);
+  return `${String(day.getFullYear())}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
+}
+
+/**
+ * A link to a task or escalation not open: what it was, once main has said
+ * (the archive) — its number, title, and how and when it closed —, else
+ * Not found. Nothing to go to: it is read only.
+ */
+function ClosedChip({
+  kind,
+  id,
+  links,
+  children,
+  href,
+}: {
+  readonly kind: "task" | "escalation";
+  readonly id: number;
+  readonly links: DevhubLinks;
+  readonly children?: ReactNode;
+  readonly href: string;
+}) {
+  const [closed, setClosed] = useState<ClosedLinkWire | null | undefined>(
+    undefined,
+  );
+  useEffect(() => {
+    let live = true;
+    links.closed(kind, id).then(
+      (found) => {
+        if (live) setClosed(found);
+      },
+      () => {
+        if (live) setClosed(null);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [links, kind, id]);
+  if (closed === undefined || closed === null)
+    return <Missing href={href}>{children}</Missing>;
+  const ref = `${kind === "task" ? "%" : "!"}${String(closed.id)}`;
+  const when = `${closed.how} ${closedDay(closed.at)}`;
+  return (
+    <span
+      className="devhub-link is-closed"
+      data-kind={kind}
+      data-href={href}
+      title={`${ref} は閉じています (${closed.how}, ${new Date(closed.at).toLocaleString()})${closed.taskId === undefined ? "" : `: %${String(closed.taskId)} のもの`}`}
+    >
+      <Glyph kind={kind} />
+      <span className="devhub-link-kind">{KIND_LABEL[kind]}</span>
+      <span className="devhub-link-sub">{ref}</span>
+      <span className="devhub-link-name">{closed.title}</span>
+      <span className="devhub-link-closed">閉じた · {when}</span>
+    </span>
+  );
+}
+
 /** A `devhub:` link in Markdown: a chip, or its text marked Not found. */
 export function DevhubLink({
   href,
@@ -322,6 +393,13 @@ export function DevhubLink({
       </SessionChip>
     );
   const resolved = resolveDevhubLink(parsed.link, links.places);
-  if (!resolved.found) return <Missing href={href}>{children}</Missing>;
-  return <Chip target={resolved.target} links={links} />;
+  if (resolved.found) return <Chip target={resolved.target} links={links} />;
+  const link = parsed.link;
+  if (link.kind === "task" || link.kind === "escalation")
+    return (
+      <ClosedChip kind={link.kind} id={link.id} links={links} href={href}>
+        {children}
+      </ClosedChip>
+    );
+  return <Missing href={href}>{children}</Missing>;
 }

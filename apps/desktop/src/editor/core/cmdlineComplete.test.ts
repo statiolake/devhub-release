@@ -110,7 +110,7 @@ describe("where completion applies", () => {
       from: 6,
       typed: "two",
     });
-    expect(completionSite("set ic", 6, registry)).toMatchObject({
+    expect(completionSite("set editor.ig", 13, registry)).toMatchObject({
       kind: "option",
       from: 4,
     });
@@ -144,13 +144,19 @@ describe("what is offered", () => {
     });
   });
 
-  it("options, with no and inv for booleans, and the short names", () => {
-    expect(texts("set tabs")).toEqual(["tabstop"]);
-    expect(texts("set noign")).toEqual(["noignorecase"]);
-    expect(texts("set invic")).toContain("invic");
-    expect(texts("set ts")).toContain("ts");
-    expect(texts("set tw=")).toEqual([]);
-    expect(texts("set tabstop")).toEqual(["tabstop"]);
+  it("settings by key", () => {
+    expect(texts("set editor.tab")).toEqual(["editor.tab_width"]);
+    expect(texts("set editor.ignore")).toEqual(["editor.ignore_case"]);
+    expect(texts("set ignore")).toEqual([]);
+    expect(texts("set editor.tab_width")).toEqual(["editor.tab_width"]);
+  });
+
+  it("settings that admit the command's scope (:setlanguage, :setwindow)", () => {
+    expect(texts("setlanguage editor.ignore")).toEqual([]);
+    expect(texts("setlanguage editor.tab")).toEqual(["editor.tab_width"]);
+    expect(texts("setla editor.text")).toEqual(["editor.text_width"]);
+    expect(texts("setwindow editor.tab")).toEqual([]);
+    expect(texts("set editor.ignore")).toEqual(["editor.ignore_case"]);
   });
 
   it("files of the typed directory: directories end in /, hidden ones need a dot, blanks are escaped", () => {
@@ -217,7 +223,9 @@ describe("<Tab> and <S-Tab>", () => {
   });
 
   it("<S-Tab> first takes the last match", () => {
-    expect(line("set sm").keys("<S-Tab>").shown).toBe("set smartcase|");
+    expect(line("set editor.s").keys("<S-Tab>").shown).toBe(
+      "set editor.start_of_line|",
+    );
   });
 });
 
@@ -236,7 +244,7 @@ describe("the menu", () => {
   it("is not shown for a bare colon, a word not begun or one already complete", () => {
     expect(menu("")).toBeUndefined();
     expect(menu("tabstop")).toBeUndefined();
-    expect(menu("set tabstop")).toBeUndefined();
+    expect(menu("set editor.tab_width")).toBeUndefined();
     expect(menu("e zzz")).toBeUndefined();
   });
 

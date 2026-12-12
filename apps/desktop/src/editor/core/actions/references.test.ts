@@ -36,7 +36,7 @@ function setup(notation: string, provided: Feature[], session?: SessionStore) {
   const symbols = new FakeSymbols();
   const v = vim(notation, {
     language: { languages: fakeLanguages, features, symbols },
-    options: { filetype: "rust" },
+    options: { "editor.language": "rust" },
     session,
   });
   return { v, features, symbols };

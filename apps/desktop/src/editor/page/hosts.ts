@@ -65,6 +65,8 @@ import {
   type LspProgress,
   type LspServerInfo,
   type LspShowDocument,
+  type LspTraceLevel,
+  type LspTraceStream,
   type RpcChannel,
 } from "../../ipc/extensionHost";
 
@@ -105,7 +107,7 @@ export interface HostDocSource {
 
 /**
  * A buffer's text as its file is, for the hosts: its lines each ended, the
- * last one too, as `:w` writes them ('fixeol'; `files.ts` `writtenText`). A
+ * last one too, as `:w` writes them (`editor.fix_end_of_line`; `files.ts` `writtenText`). A
  * server reads a file, and one that checks the final line end (W292, eslint's
  * `eol-last`) is told the truth. Its changes are the buffer's, which never
  * reach past its last line, so the final line end stays where it is; an
@@ -129,6 +131,13 @@ export interface HostDocument {
   readonly language: string;
   /** Its model: a new one (a file read again) is the whole text again. */
   readonly source: HostDocSource;
+  /**
+   * A server's gate (`LspServerInfo.enabledBy`, a boolean setting's key)
+   * resolved for this buffer: `undefined` while it is `true`, else where
+   * it is set `false` (`buffer`, `typescript, editor-settings.toml`).
+   * Absent: every gate is open.
+   */
+  readonly offBy?: (key: string) => string | undefined;
 }
 
 export interface PageHostsOptions {
@@ -144,6 +153,12 @@ export interface PageHostsOptions {
   ui(rpc: RpcPeer): void;
   /** What a server asks of the client, carried out by the page. */
   readonly servers: PageServerPorts;
+  /**
+   * The LSP trace: what host `host` recorded since the last
+   * (`lsp/trace/entries`), and each new end, whose record is read again.
+   */
+  traceEntries?(host: string, streams: readonly LspTraceStream[]): void;
+  traceConnected?(host: string): void;
   /**
    * Buffer `doc` changed, now at `version` (`editor.onDidChange`):
    * every change with its range, a whole text's the old text's extent.
@@ -187,6 +202,7 @@ export const MERGE: Readonly<
   executeCommand: "first",
   hover: "hover",
   completion: "completion",
+  completionResolve: "first",
   inlineCompletion: "inline",
   signatureHelp: "first",
   rename: "first",
@@ -229,6 +245,8 @@ interface Connection {
   readonly triggers: Map<number, Map<string, LspTriggers>>;
   /** Per document, per server, its diagnostics. */
   readonly diagnostics: Map<number, Map<string, readonly LspDiagnostic[]>>;
+  /** Per open document, the servers it is withheld from, as last sent. */
+  readonly withheld: Map<number, string>;
 }
 
 interface Tracked {
@@ -249,6 +267,11 @@ export interface ServerStatus {
   readonly status?: LspServerInfo["status"];
   /** `UI ホスト`, `このワークスペースの machine+toolchain ホスト`. */
   readonly host: string;
+  /**
+   * Its `enabledBy` setting is `false` for the buffer: where it is set
+   * so. The buffer is not given to it.
+   */
+  readonly off?: string;
 }
 
 /** The status bar's items of the hosts (`StatusBar.servers`, `.hosts`). */
@@ -275,6 +298,8 @@ export class PageHosts {
   readonly #asked = new Set<string>();
   readonly #tracked = new Map<number, Tracked>();
   #nextToken = 1;
+  /** What the page wants of the LSP trace: told each host, and each new end first. */
+  #traceLevel: LspTraceLevel = { on: false, full: [] };
 
   constructor(options: PageHostsOptions) {
     this.#options = options;
@@ -322,8 +347,16 @@ export class PageHosts {
       provides: new Map(),
       triggers: new Map(),
       diagnostics: new Map(),
+      withheld: new Map(),
     };
     this.#connections.set(key, connection);
+    // Before anything that starts a server: its start is recorded when the
+    // page wants the trace from its start (`editor.lsp_trace`).
+    rpc.notify("lsp/trace/level", this.#traceLevel);
+    rpc.on("lsp/trace/entries", ({ streams }) => {
+      this.#options.traceEntries?.(key, streams);
+    });
+    this.#options.traceConnected?.(key);
     if (ui) this.#options.ui(rpc);
     rpc.onClose(() => {
       if (this.#connections.get(key) !== connection) return;
@@ -430,7 +463,8 @@ export class PageHosts {
         tracked.doc = doc;
         this.#follow(tracked);
         this.#changed(tracked, [{ text: doc.source.getValue() }], before);
-      }
+      } else tracked.doc = doc;
+      this.#sendWithheld(tracked);
     }
     if (opened) this.#reconnectIfDropped();
   }
@@ -499,6 +533,25 @@ export class PageHosts {
     return sortDiagnostics(all);
   }
 
+  /**
+   * Every file's diagnostics the hosts' servers hold for this page
+   * (`lsp/allDiagnostics`), one entry per server and file, as they come
+   * (`languageServers.ts` `joinFileDiagnostics` joins and sorts them).
+   */
+  async allDiagnostics(): Promise<
+    readonly { file: DocFile; diagnostics: readonly Diagnostic[] }[]
+  > {
+    this.#reconnectIfDropped();
+    const answers = await Promise.all(
+      this.#ordered()
+        .filter((connection) => !connection.rpc.closed)
+        .map((connection) =>
+          connection.rpc.request("lsp/allDiagnostics", null),
+        ),
+    );
+    return answers.flatMap(({ files }) => files);
+  }
+
   // ---- :lsp --------------------------------------------------------------------
 
   /** `:lsp info`: every host's servers, by the host's name (`ui`, `machine+toolchain`). */
@@ -524,18 +577,58 @@ export class PageHosts {
     return [...new Set(done.flatMap((one) => one.servers))];
   }
 
-  /** `:lsp log`: the server's log on each host that has it, one after another. */
-  async log(server: string): Promise<string> {
-    const hosts = this.#hostsOf(server);
-    const logs = await Promise.all(
-      hosts.map(async (connection) => ({
+  // ---- the LSP trace ----------------------------------------------------------------
+
+  /** Whether `server` is a server of one of the hosts (an unknown name is an error). */
+  knowsServer(server: string): void {
+    this.#hostsOf(server);
+  }
+
+  /** The names of every host's servers, for completion. */
+  serverNames(): readonly string[] {
+    const names = new Set<string>();
+    for (const connection of this.#connections.values())
+      for (const one of connection.servers ?? []) names.add(one.name);
+    return [...names].sort();
+  }
+
+  /** What the page wants recorded, told every host. */
+  traceLevel(level: LspTraceLevel): void {
+    this.#traceLevel = level;
+    for (const connection of this.#connections.values())
+      if (!connection.rpc.closed)
+        connection.rpc.notify("lsp/trace/level", level);
+  }
+
+  /** Every host's record as it is now (one host's, given `host`). */
+  async traceRead(
+    host: string | undefined,
+    failed: (failure: unknown) => void,
+  ): Promise<readonly { host: string; streams: readonly LspTraceStream[] }[]> {
+    const connections = [...this.#connections.values()].filter(
+      (connection) =>
+        !connection.rpc.closed &&
+        (host === undefined || connection.key === host),
+    );
+    // One host that cannot answer is said, and the others' records shown.
+    const read = await Promise.allSettled(
+      connections.map(async (connection) => ({
         host: connection.key,
-        text: (await connection.rpc.request("lsp/log", { server })).text,
+        streams: (await connection.rpc.request("lsp/trace/read", null)).streams,
       })),
     );
-    return logs.length === 1
-      ? logs[0]!.text
-      : logs.map((one) => `# ${one.host}\n${one.text}`).join("\n");
+    const answers = [];
+    for (const one of read)
+      if (one.status === "fulfilled") answers.push(one.value);
+      else failed(one.reason);
+    return answers;
+  }
+
+  /** Every host forgets its record. */
+  traceClear(): void {
+    for (const connection of this.#connections.values())
+      if (!connection.rpc.closed)
+        connection.rpc.notify("lsp/trace/clear", null);
   }
 
   /** The hosts whose servers include `server` (every host for `null`); none is an error. */
@@ -564,9 +657,10 @@ export class PageHosts {
     let providers = this.#providers(doc, feature);
     if (providers.length === 0)
       throw new Error(`page hosts: no server provides ${feature} here`);
-    // A command goes back to the server that offered it.
-    if (feature === "executeCommand") {
-      const server = (at as RequestAt<"executeCommand">).server;
+    // A command, and a completion item to resolve, go back to the server that offered it.
+    if (feature === "executeCommand" || feature === "completionResolve") {
+      const server = (at as RequestAt<"executeCommand" | "completionResolve">)
+        .server;
       providers = providers.filter((one) => one.server === server);
       if (providers.length === 0)
         throw new Error(`page hosts: ${server} does not serve this buffer`);
@@ -605,7 +699,27 @@ export class PageHosts {
                 server: providers[i].server,
               })) as unknown as JsonValue,
             );
-          else if (feature === "inlineCompletion")
+          else if (feature === "completion") {
+            // So does each completion item, when its server resolves them.
+            const { connection, server } = providers[i];
+            const resolves =
+              connection.provides
+                .get(doc)
+                ?.get(server)
+                ?.has("completionResolve") === true;
+            const answer = result.value as unknown as Completion;
+            answers.push(
+              (resolves
+                ? {
+                    ...answer,
+                    items: answer.items.map((one) => ({
+                      ...one,
+                      resolveBy: server,
+                    })),
+                  }
+                : answer) as unknown as JsonValue,
+            );
+          } else if (feature === "inlineCompletion")
             // So does each ghost text item: its command and its events.
             answers.push({
               items: (result.value as unknown as InlineCompletions).items.map(
@@ -637,11 +751,14 @@ export class PageHosts {
   // ---- the status bar ---------------------------------------------------------------
 
   /** The servers that take `language`, in every host the page holds. */
-  servers(language: string): readonly ServerStatus[] {
+  servers(language: string, doc?: number): readonly ServerStatus[] {
     const found: ServerStatus[] = [];
+    const tracked = doc === undefined ? undefined : this.#tracked.get(doc);
     for (const connection of this.#ordered()) {
       for (const server of connection.servers ?? []) {
         if (!takes(server, language)) continue;
+        const off =
+          tracked === undefined ? undefined : offOf(tracked.doc, server);
         const work = [
           ...(connection.progress.get(server.name)?.values() ?? []),
         ].at(-1);
@@ -651,6 +768,7 @@ export class PageHosts {
           ...(server.message === undefined ? {} : { message: server.message }),
           ...(work === undefined ? {} : { progress: progressText(work) }),
           ...(server.status === undefined ? {} : { status: server.status }),
+          ...(off === undefined ? {} : { off }),
           host: connection.ui
             ? "UI ホスト"
             : `このワークスペースの ${connection.key} ホスト`,
@@ -660,9 +778,12 @@ export class PageHosts {
     return found;
   }
 
-  /** The status bar's items for a buffer of `language`. */
-  status(language: string): HostsStatus {
-    const servers = this.servers(language);
+  /**
+   * The status bar's items for a buffer of `language` (buffer `doc`,
+   * whose servers' gates it says).
+   */
+  status(language: string, doc?: number): HostsStatus {
+    const servers = this.servers(language, doc);
     const lost = [...this.#states.values()].filter(
       (one) => one.state === "disconnected" || one.state === "down",
     );
@@ -675,7 +796,7 @@ export class PageHosts {
               detail: servers
                 .map(
                   (one) =>
-                    `${one.name}（${SERVER_STATE_WORDS[one.state]}、${one.host}）${one.message === undefined ? "" : `: ${one.message}`}${one.status === undefined ? "" : `\n  ${one.status.text}${one.status.detail === undefined ? "" : `: ${one.status.detail}`}`}`,
+                    `${one.name}（${one.off === undefined ? SERVER_STATE_WORDS[one.state] : `オフ: ${one.off}`}、${one.host}）${one.message === undefined ? "" : `: ${one.message}`}${one.status === undefined ? "" : `\n  ${one.status.text}${one.status.detail === undefined ? "" : `: ${one.status.detail}`}`}`,
                 )
                 .join("\n"),
               ...serversTone(servers),
@@ -731,6 +852,7 @@ export class PageHosts {
       const open = connection.open.has(tracked.doc.doc);
       if (want && !open) this.#open(connection, tracked);
       else if (!want && open) this.#close(connection, tracked.doc.doc);
+      else if (open) this.#sendWithheld(tracked);
     }
     this.#options.changed();
   }
@@ -776,7 +898,7 @@ export class PageHosts {
       if (this.#tracked.get(tracked.doc.doc) !== tracked) return;
       if (tracked.doc.source !== source) return;
       if (change.eol !== tracked.eol) {
-        // The line ends changed (`:set ff`): every line did.
+        // The line ends changed (`:set editor.line_ending`): every line did.
         tracked.eol = change.eol;
         const all = source.getValue();
         this.#changed(tracked, [{ text: all }], endOf(all));
@@ -833,6 +955,8 @@ export class PageHosts {
     const id = connection.nextId++;
     connection.open.set(doc, id);
     connection.byId.set(id, doc);
+    const withheld = withheldFrom(connection, tracked.doc);
+    connection.withheld.set(doc, withheld.join("\n"));
     connection.rpc.notify("doc/open", {
       doc: id,
       file,
@@ -840,7 +964,26 @@ export class PageHosts {
       version: tracked.version,
       text: source.getValue(),
       eol: tracked.eol,
+      ...(withheld.length === 0 ? {} : { withheld }),
     });
+  }
+
+  /**
+   * The servers each host withholds the document from, sent where they
+   * changed (`doc/withheld`): its gates are read again at each sync.
+   */
+  #sendWithheld(tracked: Tracked): void {
+    for (const connection of this.#connections.values()) {
+      const id = connection.open.get(tracked.doc.doc);
+      if (id === undefined || connection.rpc.closed) continue;
+      const withheld = withheldFrom(connection, tracked.doc);
+      const key = withheld.join("\n");
+      if (connection.withheld.get(tracked.doc.doc) === key) continue;
+      connection.withheld.set(tracked.doc.doc, key);
+      // Its features and diagnostics are the host's to send again.
+      connection.rpc.notify("doc/withheld", { doc: id, withheld });
+      this.#options.changed();
+    }
   }
 
   #close(connection: Connection, doc: number): void {
@@ -851,6 +994,7 @@ export class PageHosts {
     connection.provides.delete(doc);
     connection.triggers.delete(doc);
     connection.diagnostics.delete(doc);
+    connection.withheld.delete(doc);
     connection.rpc.notify("doc/close", { doc: id });
     this.#options.changed();
   }
@@ -945,7 +1089,22 @@ const SERVER_STATE_WORDS: Readonly<Record<ServerStatus["state"], string>> = {
   failed: "失敗",
 };
 
+/** Where a server's gate is off for the document; `undefined`: it is on. */
+function offOf(doc: HostDocument, server: LspServerInfo): string | undefined {
+  if (server.enabledBy === undefined || doc.offBy === undefined)
+    return undefined;
+  return doc.offBy(server.enabledBy);
+}
+
+/** The servers of `connection` whose gate is off for `doc`, by name. */
+function withheldFrom(connection: Connection, doc: HostDocument): string[] {
+  return (connection.servers ?? [])
+    .filter((server) => offOf(doc, server) !== undefined)
+    .map((server) => server.name);
+}
+
 function serverLabel(one: ServerStatus): string {
+  if (one.off !== undefined) return `${one.name}: オフ`;
   if (one.state !== "running") {
     return `${one.name}: ${SERVER_STATE_WORDS[one.state]}`;
   }

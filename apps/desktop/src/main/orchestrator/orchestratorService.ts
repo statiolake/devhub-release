@@ -44,7 +44,11 @@ import {
 	SILENT_TURN_MS,
 	type MemberState,
 } from "../../model/memberState.js";
-import { terminalRefusal, turnReadable } from "../../model/turns.js";
+import {
+	terminalRefusal,
+	turnReadable,
+	type TurnWords,
+} from "../../model/turns.js";
 import {
 	directEnterMessage,
 	directLeaveMessage,
@@ -61,6 +65,11 @@ import {
 } from "./memberMessages.js";
 import { describeFailure } from "../../model/describeFailure.js";
 import { transcriptSection } from "../../model/devhubEscalation.js";
+import {
+	closedBug,
+	closedEscalation,
+	type Closed,
+} from "../../model/archive.js";
 import {
 	screeningContext,
 	ROUTER_KEY,
@@ -143,6 +152,7 @@ import {
 	type EscalationCause,
 	type EscalationKind,
 	type NewEscalation,
+	closedAt,
 } from "../../model/escalations.js";
 import {
 	approvalsAfterReading,
@@ -163,7 +173,9 @@ import {
 	type TaskAgentPick,
 	type TaskEdit,
 	type EscalationAnswer,
+	type CleanupHold,
 	type CleanupWhat,
+	cleanupHeld,
 } from "../../model/tasks.js";
 import { isFollowedKind } from "../../model/sessionNames.js";
 import {
@@ -243,6 +255,9 @@ import {
 	standingsNow,
 	READ_IN_FULL,
 	unsettledEvent,
+	conditionKey,
+	type RungTaker,
+	type ToldWords,
 	type NotRead,
 	taskStandings,
 	type Condition,
@@ -630,6 +645,20 @@ export interface OrchestratorServicePorts {
 		agentId: string,
 	) => Promise<string | undefined> | string | undefined;
 	/**
+	 * What agent `agentId` said back to words `told` it was written: the
+	 * turn that took them (`wordsAfterTold`); "not_found": no message of its
+	 * conversation carries them; "gone": it has no conversation to read
+	 * (closed). Absent: nothing can be read (said in the report).
+	 */
+	readonly lastWords?: (
+		agentId: string,
+		told: string,
+	) =>
+		| Promise<TurnWords | "not_found" | "gone">
+		| TurnWords
+		| "not_found"
+		| "gone";
+	/**
 	 * The orchestrator `agentId` has been delivered escalation `id`'s answer
 	 * in its event, whole: as read as if it had run `escalation show`
 	 * (`agent wait --any` stops reporting it).
@@ -762,6 +791,17 @@ export interface OrchestratorServicePorts {
 		readonly discard?: true;
 	}) => Promise<readonly string[]>;
 	/**
+	 * What is left in the task's worktrees now, read from git and nothing
+	 * done (the lines `finishTaskWork`'s `LeftoverWork` would carry): how a
+	 * cleanup held at leftovers is read again (`#readHeld`), so the hold
+	 * stands while they are there and goes once they are not. Absent: the
+	 * hold is read again only by a cleanup run again.
+	 */
+	readonly readLeftovers?: (task: {
+		readonly id: number;
+		readonly agentIds: readonly string[];
+	}) => Promise<readonly string[]>;
+	/**
 	 * A member stopped at a usage limit is the orchestrator's to resume
 	 * (docs/orchestrator.md, "Usage limits"): the agent's own resume after
 	 * the limit (`[agents] resume_after_limit`) is called off, so the member
@@ -852,6 +892,12 @@ const CLEANUP_KINDS: Readonly<Record<CleanupWhat, string>> = {
 	外す: "task-drop-cleanup",
 };
 
+/** Why a task closed on the master's 「完了」 on its `done`. */
+const CLOSE_BY_MASTER = "マスターの「完了」";
+
+/** The key of a close or drop DevHub ran by itself that failed otherwise (`#unattended`). */
+const UNATTENDED_KIND = "task-completion";
+
 /** A thing the dependency sync could not take in, about DevHub. */
 function syncCondition(marks: string, text: string): Condition {
 	return {
@@ -894,6 +940,31 @@ function refusedKey(kind: "add" | "remove", pair: IssuePair): string {
 /** A short digest of `text`: marks that say whether it changed, without it. */
 function digestOf(text: string): string {
 	return createHash("sha256").update(text).digest("hex").slice(0, 16);
+}
+
+/**
+ * The marks of a cleanup held at its worktrees' leftovers
+ * (`cleanup_leftovers`): what was decided and what is left — other
+ * leftovers are another hold.
+ */
+function cleanupMarks(hold: CleanupHold): string {
+	return digestOf(`${hold.what}\n${hold.leftovers.join("\n")}`);
+}
+
+/**
+ * What the report a held cleanup stands under says of its two buttons and
+ * of discarding (`#raiseUnsettled`): neither button discards anything;
+ * only the command that says so does (`task cleanup --discard`).
+ */
+function heldReportButtons(taskId: number): string {
+	const id = String(taskId);
+	return [
+		"## この報告",
+		`- 「${BUG_BUTTONS.retry}」: 後片付けをいま試し直す (何も捨てない)。worktree に何も残っていなければ、決まっていたとおりタスクを閉じる (外す)。残っていればまた止まり、この報告がまた上がる。`,
+		`- 「${BUG_BUTTONS.close}」: この報告を閉じるだけ。worktree に作業が残っている限り、次のパスでまた上がる。`,
+		"- 残っている作業をコミットして push するか消せば (メンバーやリーダーに頼む、自分でする)、DevHub が worktree を読み直し、次のパスでタスクを閉じてこの報告を取り下げる。",
+		`- 残っている作業を捨てて閉じるのは、そう言うコマンドだけ: \`devhub --tell task cleanup ${id} --discard\` (worktree のコミットしていない変更と未追跡のファイルを捨て、worktree を消す。ブランチとそのコミットは残る)。下のバーでリーダーに頼んでもよい。`,
+	].join("\n");
 }
 
 /**
@@ -1311,8 +1382,8 @@ export class OrchestratorService {
 					pictures,
 				),
 			router: () => this.#store().orchestratorAgentId,
-			over: (events, how) => {
-				this.#turnOver(events, how);
+			over: (events, how, by) => {
+				this.#turnOver(events, how, by);
 			},
 			agents: () => this.#agents(),
 			routerFailed: (kind, events, what) => {
@@ -1393,14 +1464,12 @@ export class OrchestratorService {
 		});
 		this.#memberRuns = new MemberRuns({
 			limit: () => this.#slotLimit(),
-			// A task being closed or dropped (`#cleaning`) is not: a run of it
-			// queued before is dropped, nothing goes to its member.
+			// A task ended — its close or drop decided (`#ending`) — is not: a
+			// run of it queued before is dropped, nothing goes to its member.
 			open: (id) => {
 				const task = this.#store().task(id);
 				return (
-					task !== undefined &&
-					task.done === undefined &&
-					!this.#cleaning.has(id)
+					task !== undefined && task.done === undefined && !this.#ending(task)
 				);
 			},
 			busy: () => this.#busyTasks(),
@@ -1772,12 +1841,12 @@ export class OrchestratorService {
 		// settles it (`task cleanup`). Said only once nobody works on the
 		// task and no escalation of it is open (`judge`): the commit and push
 		// the leader asked for, or the person's answer, come first.
-		const hold = task.cleanupHold;
+		const hold = cleanupHeld(task);
 		if (hold !== undefined)
 			out.push({
 				subject,
 				kind: "cleanup_leftovers",
-				marks: digestOf(`${hold.what}\n${hold.leftovers.join("\n")}`),
+				marks: cleanupMarks(hold),
 				text: injected("cleanup_leftovers", {
 					TASK: String(task.id),
 					WHAT: hold.what,
@@ -2118,11 +2187,19 @@ export class OrchestratorService {
 			);
 	}
 
-	/** Row `row` of the ledger told on rung `to` now, saying `text`. */
-	#markTold(row: Standing, to: "member" | "leader", text: string): void {
+	/** Row `row` of the ledger told on rung `to` now, saying `text`, to agent `agentId`. */
+	#markTold(
+		row: Standing,
+		to: "member" | "leader",
+		text: string,
+		agentId: string,
+	): void {
 		this.#store().setStandings(
 			(one) => sameCondition(one, row),
-			(rows) => standingsTold(rows, [row], to, this.#now(), () => text),
+			(rows) =>
+				standingsTold(rows, [row], to, this.#now(), () => text, false, {
+					agentId,
+				}),
 		);
 	}
 
@@ -2162,7 +2239,7 @@ export class OrchestratorService {
 					"event",
 					text,
 					() => {
-						this.#markTold(row, "member", text);
+						this.#markTold(row, "member", text, member.agentId);
 					},
 					[],
 					false,
@@ -2261,24 +2338,117 @@ export class OrchestratorService {
 	 * told about it until the person handles the report.
 	 */
 	#raiseUnsettled(taskId: number, row: Standing): void {
+		// Raised with the last words of those it told, read first: not
+		// raised until they are (`#wordsBefore`), so no report goes without.
+		const words = this.#wordsBefore(row);
+		if (words === undefined) return;
 		const task = this.#store().task(taskId);
 		const facts = [
 			`読んだ時刻: ${new Date(this.#freshReads.get(taskId)?.at ?? this.#observedAt).toISOString()}`,
 			...(task === undefined ? [] : this.#believed(task)),
 		];
-		const { title, markdown } = unsettledEvent(row, facts);
-		this.#raiseBug({
-			taskId,
-			blocking: true,
-			origin: "rule",
-			title,
-			markdown,
-			ladder: { subject: row.subject, kind: row.kind, marks: row.marks },
-		});
+		const { title, markdown } = unsettledEvent(row, facts, words);
+		const condition = {
+			subject: row.subject,
+			kind: row.kind,
+			marks: row.marks,
+		};
+		// A cleanup held at leftovers is no event of the work left told on
+		// the master's rung while the work goes on: the work is over, and what
+		// stands is DevHub's own close it cannot carry out without discarding
+		// (principle 3). So its report is DevHub's, raised for the hold
+		// (principle 1, `condition`): it stands while the hold reads, goes
+		// (`over`) the pass it reads false, and, closed while it holds, is
+		// raised again by the next pass, as a stop's is. Its 「再試行」 runs
+		// the cleanup again (`#retryHeld`).
+		const held = row.kind === "cleanup_leftovers" && task !== undefined;
+		this.#raiseBug(
+			held
+				? {
+						taskId,
+						blocking: true,
+						origin: "devhub",
+						title,
+						markdown: `${markdown}\n\n${heldReportButtons(taskId)}`,
+						condition,
+					}
+				: {
+						taskId,
+						blocking: true,
+						origin: "rule",
+						title,
+						markdown,
+						ladder: condition,
+					},
+		);
+		this.#wordsRead.delete(conditionKey(row));
 		this.ports.log?.(
 			`[event] %${String(taskId)}: ${row.kind} not settled by the member nor the leader: a bug report raised`,
 		);
 	}
+
+	/**
+	 * The words each agent told on row `row`'s rungs said back, read for the
+	 * master's rung (statiolake/project-items#205, `lastWordsSection`): kept
+	 * on the rung when its turn was read over (a leader's fork), else read
+	 * from the agent's conversation (`lastWords`). Undefined while a read
+	 * runs — the pass after it raises; one lost with a restart is read again
+	 * by the next pass (level). A read that fails is said, never left out.
+	 */
+	#wordsBefore(row: Standing): readonly (ToldWords | undefined)[] | undefined {
+		const key = conditionKey(row);
+		const rungs = row.rungs ?? [];
+		const told = JSON.stringify(rungs);
+		const known = this.#wordsRead.get(key);
+		if (known?.rungs === told) return known.words;
+		const read = this.ports.lastWords;
+		const unread = (error: unknown): ToldWords => ({
+			kind: "unread",
+			why: describeFailure(error),
+		});
+		const of = (turn: TurnWords | "not_found" | "gone"): ToldWords =>
+			turn === "gone" || turn === "not_found"
+				? { kind: turn }
+				: turn.over
+					? { kind: "said", text: turn.text ?? "" }
+					: { kind: "no_turn" };
+		const each = rungs.map(
+			(rung): ToldWords | undefined | Promise<ToldWords> => {
+				if (rung.to === "master" || rung.failed === true) return undefined;
+				if (rung.said !== undefined) return { kind: "said", text: rung.said };
+				if (rung.agentId === undefined) return undefined;
+				if (read === undefined)
+					return { kind: "unread", why: "DevHub に会話を読む手段がない" };
+				try {
+					const turn = read(rung.agentId, rung.text);
+					return turn instanceof Promise ? turn.then(of, unread) : of(turn);
+				} catch (error: unknown) {
+					return unread(error);
+				}
+			},
+		);
+		if (!each.some((one) => one instanceof Promise)) {
+			const words = each as readonly (ToldWords | undefined)[];
+			this.#wordsRead.set(key, { rungs: told, words });
+			return words;
+		}
+		this.#wordsRead.set(key, { rungs: told });
+		void Promise.all(each).then((words) => {
+			if (this.#wordsRead.get(key)?.rungs !== told) return;
+			this.#wordsRead.set(key, { rungs: told, words });
+			this.observe();
+		});
+		return undefined;
+	}
+
+	/** Each row's told agents' words, read or being read for its master's rung (`#wordsBefore`). */
+	readonly #wordsRead = new Map<
+		string,
+		{
+			readonly rungs: string;
+			readonly words?: readonly (ToldWords | undefined)[];
+		}
+	>();
 
 	/**
 	 * What DevHub believes of task `task`'s cards, a line each, as last read:
@@ -2723,7 +2893,7 @@ export class OrchestratorService {
 	}
 
 	/**
-	 * The person chose `mode` (the board, the palette, `orchestrator mode`).
+	 * The person chose `mode` (the board, the command line, `orchestrator mode`).
 	 * Nothing was held while off: the pass the change runs says what stands.
 	 */
 	setMode(mode: OrchestratorMode): void {
@@ -3997,8 +4167,51 @@ export class OrchestratorService {
 	 * 「再試行」 runs that close or drop again (`#cleanupAgain`).
 	 */
 	#cleanupFailed(id: number): boolean {
-		return Object.values(CLEANUP_KINDS).some((kind) =>
+		return [...Object.values(CLEANUP_KINDS), UNATTENDED_KIND].some((kind) =>
 			this.#failures.has(`orchestrator:step:${kind}:%${String(id)}`),
+		);
+	}
+
+	/**
+	 * Whether task `task` is ended and not held: its close or drop decided
+	 * (`Task.cleanupHold`) and nothing left in a worktree holding it, or its
+	 * cleanup running (`#cleaning`). Its work is over: nothing moves it,
+	 * nothing goes to its member, and every pass closes it (`#completeDue`).
+	 * One held at leftovers is the leader's (`cleanup_leftovers`), read by
+	 * the loop like any task's notice.
+	 */
+	#ending(task: Task): boolean {
+		return (
+			this.#cleaning.has(task.id) ||
+			(task.cleanupHold !== undefined && cleanupHeld(task) === undefined)
+		);
+	}
+
+	/**
+	 * Task `task`'s close (完了) or drop (外す) decided, written on it before
+	 * anything runs (`Task.cleanupHold`, nothing left yet): from now on the
+	 * task is ended, and the passes close it (`#completeDue`) until it is —
+	 * a restart, a step that failed, nothing loses the decision. The first
+	 * decision stands.
+	 */
+	#decideEnd(
+		task: Task,
+		what: CleanupWhat,
+		decided: { readonly why: string; readonly note?: string | undefined },
+	): void {
+		const at = this.#now();
+		this.#store().setLoopFields(task.id, (now) =>
+			now.cleanupHold !== undefined
+				? {}
+				: {
+						cleanupHold: {
+							what,
+							why: decided.why,
+							...(decided.note === undefined ? {} : { note: decided.note }),
+							leftovers: [],
+							at,
+						},
+					},
 		);
 	}
 
@@ -4139,32 +4352,150 @@ export class OrchestratorService {
 	async cleanupTask(id: number, discard: boolean): Promise<CleanupWhat> {
 		const task = this.#store().requireTask(id);
 		const name = `%${String(id)}`;
-		const hold = task.cleanupHold;
+		const hold = cleanupHeld(task);
 		if (hold === undefined)
 			throw new PlanError(
 				`${name} の後片付けは止まっていない: task cleanup は、完了か外すと決まったのに worktree に残った作業で後片付けが止まったタスク (待機: 後片付け待ち、通知 cleanup_leftovers) のもの`,
 			);
 		if (this.#cleaning.has(id))
 			throw new PlanError(`${name} は後片付けの途中: 終わるのを待つ`);
-		if (
-			this.#busyTasks().has(id) ||
-			this.#memberRuns.working(id) ||
-			[...this.#starts].some((one) => one.task === id)
-		)
+		if (this.#runsFor(id))
 			throw new PlanError(
 				`${name} はまだ片付けられない: 動いているものがある (メンバーの作業か起動)。コミットや push を頼んだなら、それが終わってから task cleanup ${String(id)}`,
 			);
-		const by = `リーダーの task cleanup${discard ? " --discard" : ""}`;
+		const by = `task cleanup${discard ? " --discard" : ""}`;
 		this.ports.log?.(
 			`[task.cleanup] ${name}「${task.title}」: ${by} (${hold.what}: ${hold.why})`,
 		);
-		// The decision's own words stay the hold's: held again, it says
-		// what was decided, not how often it was tried.
+		await this.#cleanupHeldAgain(task, hold, discard);
+		return hold.what;
+	}
+
+	/**
+	 * Whether anything runs for task `id` now — its member at work (a
+	 * commit asked for), words on their way to it, a start: a held cleanup
+	 * is neither run nor read again meanwhile (`task cleanup`, `#readHeld`).
+	 */
+	#runsFor(id: number): boolean {
+		return (
+			this.#busyTasks().has(id) ||
+			this.#memberRuns.working(id) ||
+			[...this.#starts].some((one) => one.task === id)
+		);
+	}
+
+	/**
+	 * Task `task`'s close or drop held at leftovers (`hold`) run again now,
+	 * what is left discarded only when `discard` (`task cleanup --discard`,
+	 * the one command that says so). The decision's own words stay the
+	 * hold's: held again, it says what was decided, not how often it was
+	 * tried.
+	 */
+	async #cleanupHeldAgain(
+		task: Task,
+		hold: CleanupHold,
+		discard: boolean,
+	): Promise<void> {
 		if (hold.what === "完了")
 			await this.#closeNow(task, hold.why, hold.note, discard);
 		else await this.#drop(task, hold.why, true, discard);
-		return hold.what;
 	}
+
+	/**
+	 * The person's 「再試行」 on the report a held cleanup stands under
+	 * (`#raiseUnsettled`): the cleanup tried again now, discarding nothing
+	 * — gone the leftovers, the task closes (or is dropped) as decided;
+	 * still there, it is held again, and the next pass reports it again.
+	 * While anything runs for the task (its member committing), the hold is
+	 * read again once it stops instead (`#readHeld`): nothing is stopped
+	 * under it.
+	 */
+	#retryHeld(id: number): void {
+		const task = this.#store().task(id);
+		const hold = task === undefined ? undefined : cleanupHeld(task);
+		if (task === undefined || hold === undefined || this.#cleaning.has(id))
+			return;
+		this.#heldReads.delete(id);
+		if (this.#runsFor(id)) {
+			this.ports.log?.(
+				`[task.cleanup] %${String(id)}「${task.title}」: 再試行: 動いているものがあるので、止まってから worktree を読み直す`,
+			);
+			return;
+		}
+		this.ports.log?.(
+			`[task.cleanup] %${String(id)}「${task.title}」: 再試行: ${hold.what}の後片付けをもう一度 (何も捨てない)`,
+		);
+		this.#unattended(
+			id,
+			"再試行の後片付け",
+			this.#cleanupHeldAgain(task, hold, false),
+		);
+	}
+
+	/**
+	 * A cleanup held at its worktrees' leftovers read again (principle 1,
+	 * level): what is left read from git now (`readLeftovers`, nothing
+	 * done), at most once a sweep (`SWEEP_INTERVAL_MS`) and never while
+	 * anything runs for the task. Read the same, nothing is written; read
+	 * otherwise, the hold records what is left now (other leftovers are
+	 * another hold: its notice told afresh); read empty, the hold holds
+	 * nothing and the task is ended — the next pass closes it as decided
+	 * (`#completeDue`), its cleanup checking the worktrees again first, and
+	 * what stood for the hold reads false (`#closeGone`). A read that fails
+	 * is logged and leaves the hold as it was.
+	 */
+	#readHeld(task: Task, hold: CleanupHold): void {
+		const read = this.ports.readLeftovers;
+		if (read === undefined) return;
+		const now = this.#now();
+		const last = this.#heldReads.get(task.id);
+		if (last === "reading") return;
+		if (now - Math.max(hold.at, last ?? 0) < SWEEP_INTERVAL_MS) return;
+		if (this.#runsFor(task.id)) return;
+		const id = task.id;
+		const tag = `%${String(id)}「${task.title}」`;
+		this.#heldReads.set(id, "reading");
+		const settle = (left: readonly string[] | undefined): void => {
+			this.#heldReads.set(id, this.#now());
+			const was = this.#store().task(id);
+			const still = was === undefined ? undefined : cleanupHeld(was);
+			// Settled meanwhile (task cleanup, a retry, closed): not this read's.
+			if (
+				left === undefined ||
+				still === undefined ||
+				this.#cleaning.has(id) ||
+				cleanupMarks(still) !== cleanupMarks(hold)
+			)
+				return;
+			if (left.join("\n") === hold.leftovers.join("\n")) return;
+			this.ports.log?.(
+				left.length === 0
+					? `[task.cleanup] ${tag}: worktree に残っていた作業がなくなった: 決まっていた${hold.what}にする`
+					: `[task.cleanup] ${tag}: worktree に残っている作業が変わった: ${left.join("; ")}`,
+			);
+			this.#store().setLoopFields(id, () => ({
+				cleanupHold: { ...still, leftovers: left, at: this.#now() },
+			}));
+			this.observe();
+		};
+		void read({ id, agentIds: task.agents.map((one) => one.agentId) }).then(
+			(left) => {
+				settle(left);
+			},
+			(error: unknown) => {
+				this.ports.log?.(
+					`[task.cleanup] ${tag}: worktree を読み直せなかった (後片付け待ちのまま): ${describeFailure(error)}`,
+				);
+				settle(undefined);
+			},
+		);
+	}
+
+	/**
+	 * Each held cleanup's last reading (`#readHeld`): when it settled, or
+	 * `reading` while one runs. Memory: a restart reads again.
+	 */
+	readonly #heldReads = new Map<number, number | "reading">();
 
 	/**
 	 * The one completion evaluator (`evaluateCompletion`,
@@ -4213,6 +4544,7 @@ export class OrchestratorService {
 		const tag = `%${String(id)}「${task.title}」`;
 		this.ports.log?.(`[task.done] ${tag}: 閉じる (${why})`);
 		this.#cleaning.add(id);
+		this.#decideEnd(task, "完了", { why, note });
 		try {
 			await this.#cleanup(task, "完了", { why, note }, discard);
 		} catch (error: unknown) {
@@ -4240,7 +4572,7 @@ export class OrchestratorService {
 	 * 「DevHub の不具合:」 — never dropped.
 	 */
 	#unattended(taskId: number, what: string, work: Promise<unknown>): void {
-		const key = `task-completion:%${String(taskId)}`;
+		const key = `${UNATTENDED_KIND}:%${String(taskId)}`;
 		void work.then(
 			() => {
 				this.#failureOver(`step:${key}`);
@@ -4252,8 +4584,8 @@ export class OrchestratorService {
 					key,
 					what: `%${String(taskId)}: ${what}が止まりました`,
 					evidence: [describeFailure(error)],
-					did: "タスクは開いたまま",
-					// The passes evaluate it again: the notice goes once one does.
+					did: "タスクは開いたまま (完了か外すと決まったものは、再試行でまた閉じにいく)",
+					// The passes close it again (`#completeDue`) once the notice goes.
 					retry: () => {
 						this.#failureOver(`step:${key}`);
 					},
@@ -4263,19 +4595,47 @@ export class OrchestratorService {
 	}
 
 	/**
-	 * The pass's evaluation (`evaluateCompletion`): every open task whose
-	 * workflow reads a `done = "auto"` state is closed, its cleanup run. A
-	 * task whose last cleanup failed waits for that failure's 「再試行」, and one
-	 * whose cleanup is held at its worktrees' leftovers for the leader's
-	 * `task cleanup` — never retried on every pass.
+	 * The pass's closing, level (docs/orchestrator.md, "Completion"): every
+	 * open task that reads ended is closed, its cleanup run — one whose close
+	 * or drop was decided (`Task.cleanupHold`: the master's 「完了」, a drop,
+	 * a close a restart or a failure cut short), and one whose workflow
+	 * reads a `done = "auto"` state (`evaluateCompletion`). A task whose last
+	 * cleanup failed waits for that failure's 「再試行」; one whose cleanup is
+	 * held at its worktrees' leftovers is the leader's (`task cleanup`), its
+	 * worktrees read again (`#readHeld`, nothing done) until nothing is left
+	 * — then it is ended, and closed as any — never its cleanup run again on
+	 * every pass.
 	 */
 	#completeDue(): void {
 		const store = this.#store();
+		for (const [id, read] of [...this.#heldReads]) {
+			const task = store.task(id);
+			if (
+				read !== "reading" &&
+				(task === undefined || cleanupHeld(task) === undefined)
+			)
+				this.#heldReads.delete(id);
+		}
 		for (const task of store.tasks()) {
 			if (task.done !== undefined || this.#cleaning.has(task.id)) continue;
-			// Closed already, its cleanup held: the leader's (`task cleanup`).
-			if (task.cleanupHold !== undefined) continue;
 			if (this.#cleanupFailed(task.id)) continue;
+			const decided = task.cleanupHold;
+			if (decided !== undefined) {
+				// Held at its worktrees' leftovers: the leader's (`task
+				// cleanup`), read again until they are gone (`#readHeld`).
+				if (decided.leftovers.length > 0) {
+					this.#readHeld(task, decided);
+					continue;
+				}
+				this.#unattended(
+					task.id,
+					`決まっていた${decided.what}`,
+					decided.what === "完了"
+						? this.#closeNow(task, decided.why, decided.note)
+						: this.#drop(task, decided.why, true),
+				);
+				continue;
+			}
 			// Out of a state it may not leave yet: not closed by the reading.
 			if (this.#breachOf(task) !== undefined) continue;
 			if (this.#completionMissing(task).length > 0) continue;
@@ -4355,7 +4715,7 @@ export class OrchestratorService {
 		const task = this.#store().requireTask(id);
 		if (task.done !== undefined)
 			throw new PlanError(`%${String(id)} は完了済み`);
-		if (this.#cleaning.has(id))
+		if (this.#ending(task))
 			throw new PlanError(
 				`%${String(id)} は後片付けの途中 (完了か外すところ): 終わるのを待つ`,
 			);
@@ -5207,6 +5567,37 @@ export class OrchestratorService {
 		return this.#store().wasFinished(id);
 	}
 
+	/**
+	 * The closed one of `kind` numbered `id`, from the archive
+	 * (`model/archive.ts`, statiolake/project-items#207): a task done or
+	 * dropped, an escalation or a bug report closed and no longer held.
+	 * Read only. Undefined: none (open, or never one). Never the loop's.
+	 */
+	closed(kind: Closed["kind"], id: number): Closed | undefined {
+		const store = this.#store();
+		switch (kind) {
+			case "task":
+				return store.task(id) === undefined && store.wasFinished(id)
+					? store.closed("task", id)
+					: undefined;
+			case "escalation": {
+				// One closed is still held for a while (`CLOSED_KEPT`): as it is.
+				const held = store.escalation(id);
+				if (held !== undefined)
+					return closedAt(held) === undefined
+						? undefined
+						: closedEscalation(held, this.#now());
+				return store.wasClosed(id) ? store.closed("escalation", id) : undefined;
+			}
+			case "bug": {
+				const held = store.bugReport(id);
+				if (held !== undefined)
+					return bugOpen(held) ? undefined : closedBug(held, this.#now());
+				return store.closed("bug", id);
+			}
+		}
+	}
+
 	/** What met gate `id`, when it was met and deleted; else undefined. */
 	gateMetHow(id: number): string | undefined {
 		return (this.#store().file.emptiedGates ?? []).findLast(
@@ -5682,18 +6073,7 @@ export class OrchestratorService {
 			throw error;
 		}
 		if (shown) this.#answering.delete(id);
-		const { wasPending, escalation, observe, narrow, close } = recorded;
-		// 「完了」 on the task's `done`: closed at once, by rule, with the
-		// cleanup (a cleanup that fails is raised on the task by it).
-		if (close !== undefined) {
-			const task = this.#store().task(close);
-			if (task !== undefined)
-				this.#unattended(
-					close,
-					"「完了」の後の後片付け",
-					this.#closeNow(task, "マスターの「完了」", undefined),
-				);
-		}
+		const { wasPending, escalation, observe, narrow } = recorded;
 		// 「閉じて開き直す」 on a `usage_limit`: by rule, while the wait it
 		// was raised on stands (answered again, nothing happens twice).
 		const special =
@@ -6098,8 +6478,6 @@ export class OrchestratorService {
 			readonly text: string;
 			readonly candidates: readonly OtherEscalation[];
 		};
-		/** 「完了」 on this task's `done`: it is closed next. */
-		readonly close?: number;
 	} {
 		const { escalation: answered, outcome } = this.#answerIn(
 			id,
@@ -6175,10 +6553,14 @@ export class OrchestratorService {
 				said,
 				`%${String(task.id)} の完了の報告。DevHub がタスクを閉じる`,
 			);
+			// Decided with the answer, in its transaction: the task is ended,
+			// and the pass (`observe`, below) closes it with the cleanup — as
+			// every pass after it does until it is closed (`#completeDue`).
+			this.#decideEnd(task, "完了", { why: CLOSE_BY_MASTER });
 			this.ports.log?.(
 				`[task.done] !${String(answered.id)}: the person's 「${DONE_YES}」: %${String(task.id)} is closed`,
 			);
-			return { escalation: answered, observe: true, close: task.id };
+			return { escalation: answered, observe: true };
 		}
 		const moved =
 			outcome.kind === "stale"
@@ -7298,7 +7680,7 @@ export class OrchestratorService {
 	 * escalation DevHub raised (`Escalation.condition`: a CLI's prompt or
 	 * question, a usage limit, a browser handover), one an agent asked about
 	 * an event (`Escalation.suppress`), a report DevHub raised for one
-	 * (`BugReport.condition`: a member's stop) — is read again
+	 * (`BugReport.condition`: a member's stop, a cleanup's hold) — is read again
 	 * (`#stillStands`, `#conditionReads`) and, read false, closed: an escalation withdrawn (`CONDITION_GONE_NOTE`), shown, in
 	 * screening, a draft or held under something stronger alike, so it is
 	 * never shown while false; a report handled `over`. Nobody is told: what
@@ -7403,6 +7785,13 @@ export class OrchestratorService {
 						: agents.find((one) => one.id === marks.agentId);
 				return marks !== undefined && agent?.browserAsk?.since === marks.since;
 			}
+			case "cleanup_leftovers": {
+				// Off the task's own record (`Task.cleanupHold`), read again from
+				// its worktrees (`#readHeld`): not off the ledger, whose row an
+				// ended task's pass no longer writes.
+				const hold = open ? cleanupHeld(task) : undefined;
+				return hold !== undefined && cleanupMarks(hold) === condition.marks;
+			}
 			case STOP_CONDITION: {
 				const agent = agentOf(condition.marks);
 				const id = condition.marks.replace(/^agent=/u, "");
@@ -7501,8 +7890,10 @@ export class OrchestratorService {
 				.some(
 					(one) =>
 						bugOpen(one) &&
-						one.ladder !== undefined &&
-						sameCondition(one.ladder, condition),
+						[one.ladder, one.condition].some(
+							(raised) =>
+								raised !== undefined && sameCondition(raised, condition),
+						),
 				)
 		);
 	}
@@ -7605,8 +7996,8 @@ export class OrchestratorService {
 		const terminal = this.#terminalOf(task, roster);
 		if (terminal !== undefined)
 			return { kind: "unreadable", agent: terminal.id };
-		if (task.cleanupHold !== undefined)
-			return { kind: "cleanup", what: task.cleanupHold.what };
+		const hold = cleanupHeld(task);
+		if (hold !== undefined) return { kind: "cleanup", what: hold.what };
 		if (this.#waitsOnReset(task.id) && task.usageWait !== undefined)
 			return {
 				kind: "usage",
@@ -8599,10 +8990,11 @@ export class OrchestratorService {
 		for (const id of store.planOrder) {
 			const was = store.task(id);
 			if (was === undefined || was.done !== undefined) continue;
-			// Being closed or dropped (`#cleaning`), or its close stopped at a
-			// failed cleanup step waiting for 「再試行」 (`#closeFailed`):
-			// nothing moves it, nothing goes to its member — its work is over.
-			if (this.#cleaning.has(id) || this.#closeFailed(id)) continue;
+			// Ended — its close or drop decided and not held at leftovers
+			// (`#ending`): being closed, or waiting for its failure's
+			// 「再試行」, or for the next pass to close it — nothing moves it,
+			// nothing goes to its member: its work is over.
+			if (this.#ending(was)) continue;
 			// A tracking task holds its escalation and nothing else: nothing
 			// is asked about it (no member, no notice); it closes with its
 			// escalation (`#closeTracking`).
@@ -9780,7 +10172,11 @@ export class OrchestratorService {
 	 * (`ForkPool.carrying`, `carries`): a restart, or a turn let go with
 	 * its orchestrator, leaves it all due, and it is said again.
 	 */
-	#turnOver(events: readonly OrchestratorEvent[], how: TurnEnd): void {
+	#turnOver(
+		events: readonly OrchestratorEvent[],
+		how: TurnEnd,
+		by?: RungTaker,
+	): void {
 		const store = this.#store();
 		const now = this.#now();
 		store.transaction(() => {
@@ -9839,6 +10235,7 @@ export class OrchestratorService {
 								said.find((each) => sameCondition(each.condition, row))?.text ??
 								row.text,
 							how === "failed",
+							by,
 						),
 				);
 		});
@@ -10390,6 +10787,7 @@ export class OrchestratorService {
 	): Promise<void> {
 		const tag = `%${String(task.id)}「${task.title}」`;
 		this.#cleaning.add(task.id);
+		this.#decideEnd(task, "外す", { why });
 		try {
 			await this.#cleanup(task, "外す", { why }, discard);
 		} catch (error: unknown) {
@@ -11033,6 +11431,11 @@ export class OrchestratorService {
 			);
 		if (how === "retry" && report.origin === "agent")
 			this.#askToTryAgain(report);
+		const heldTask =
+			how === "retry" && report.condition?.kind === "cleanup_leftovers"
+				? parseSubject(report.condition.subject)
+				: undefined;
+		if (heldTask?.kind === "task") this.#retryHeld(heldTask.id);
 		if (condition !== undefined && how === "retry")
 			store.setStandings(
 				(one) => sameCondition(one, condition),
@@ -11218,12 +11621,6 @@ export class OrchestratorService {
 	 * Whether task `id`'s close or drop stopped at a failed cleanup step
 	 * (DevHub's own failure, standing until 「再試行」 runs it again).
 	 */
-	#closeFailed(id: number): boolean {
-		return Object.values(CLEANUP_KINDS).some((kind) =>
-			this.#failures.has(`orchestrator:step:${kind}:%${String(id)}`),
-		);
-	}
-
 	/** DevHub's own failures holding now, by source (`#failure`). */
 	readonly #failures = new Map<
 		string,
@@ -11382,7 +11779,7 @@ export class OrchestratorService {
 			throw new PlanError(
 				`${name} は外せない: 動いているものがある (メンバーの作業か起動)。終わってから外す (外すときに DevHub がエージェントを止め worktree を消す)`,
 			);
-		if (this.#cleaning.has(id))
+		if (this.#ending(task))
 			throw new PlanError(`${name} は後片付けの途中: 終わるのを待つ`);
 		this.ports.log?.(
 			mainLeader
@@ -12284,16 +12681,17 @@ export class OrchestratorService {
 							})),
 						};
 			})(),
-			...(task.cleanupHold === undefined
-				? {}
-				: {
-						cleanupHold: {
-							what: task.cleanupHold.what,
-							why: task.cleanupHold.why,
-							leftovers: task.cleanupHold.leftovers,
-							at: task.cleanupHold.at,
-						},
-					}),
+			...((hold) =>
+				hold === undefined
+					? {}
+					: {
+							cleanupHold: {
+								what: hold.what,
+								why: hold.why,
+								leftovers: hold.leftovers,
+								at: hold.at,
+							},
+						})(cleanupHeld(task)),
 			...(task.waitVerdict === undefined
 				? {}
 				: { waitVerdict: task.waitVerdict }),

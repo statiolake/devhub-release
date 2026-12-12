@@ -34,7 +34,7 @@
  *   round trips, on rows on screen and off it.
  * - Scrolls animate: frames between for `CTRL-D`, the caret block on its
  *   text in every one; quick and held `CTRL-D` land exactly, never queued;
- *   `:set noscrollanimation` jumps.
+ *   `:set editor.scroll_animation false` jumps.
  * - Monaco's features the extension design uses: the suggest widget, ghost text, semantic
  *   tokens and markers, fed by fake providers and driven only by commands,
  *   against the key path, the IME, `readOnly`, the carets, N cursors, undo,
@@ -233,6 +233,14 @@ const themeWire = () => ({
 const fakeHost = {
   generation: 0,
   servers: [],
+  /**
+   * What the page told it of the LSP trace (`lsp/trace/level`), in order,
+   * each with whether it came before the end's `lsp/servers`.
+   */
+  traceLevels: [],
+  /** What `lsp/trace/read` answers, and how often it was cleared. */
+  traceStreams: [],
+  traceCleared: 0,
   rpc: undefined,
   starts: 0,
   docs: new Map(),
@@ -254,6 +262,11 @@ const fakeHost = {
   inlineEvents: [],
   commands: [],
   cancels: [],
+  /** What `lsp/allDiagnostics` answers (`:diagnostics`). */
+  allDiagnostics: [],
+  /** The resolved items (`completionResolve`, `at.item`), and a hold on the answers while set. */
+  resolves: [],
+  resolveHeld: undefined,
 };
 /** The fake server's completion items: no range, as pyright gives them. */
 const FAKE_ITEMS = ["foo", "fooBar", "food"].map((label) => ({
@@ -261,7 +274,24 @@ const FAKE_ITEMS = ["foo", "fooBar", "food"].map((label) => ({
   kind: "function",
   detail: `${label}()`,
   insertText: label,
+  source: { label },
 }));
+/** An item resolved: its documentation and an import at the top. */
+const resolvedItem = (source) => ({
+  ...FAKE_ITEMS.find((one) => one.label === source.label),
+  documentation: `The docs of ${source.label}.`,
+  additionalTextEdits: [
+    {
+      range: {
+        startLineNumber: 1,
+        startColumn: 1,
+        endLineNumber: 1,
+        endColumn: 1,
+      },
+      text: `use ${source.label};\n`,
+    },
+  ],
+});
 function startFakeHost(contents) {
   fakeHost.starts += 1;
   fakeHost.generation += 1;
@@ -273,7 +303,20 @@ function startFakeHost(contents) {
     anomaly: (text) => failures.push(`fake host: ${text}`),
   });
   fakeHost.rpc = rpc;
-  rpc.handle("lsp/servers", () => ({ servers: fakeHost.servers }));
+  // The LSP trace's level, sent first on each end (`PageHosts.connect`).
+  let askedServers = false;
+  rpc.on("lsp/trace/level", (level) =>
+    fakeHost.traceLevels.push({ ...level, beforeServers: !askedServers }),
+  );
+  rpc.handle("lsp/trace/read", () => ({ streams: fakeHost.traceStreams }));
+  rpc.on("lsp/trace/clear", () => {
+    fakeHost.traceStreams = [];
+    fakeHost.traceCleared += 1;
+  });
+  rpc.handle("lsp/servers", () => {
+    askedServers = true;
+    return { servers: fakeHost.servers };
+  });
   rpc.on("doc/open", (open) => {
     fakeHost.docs.set(open.doc, { ...open });
     fakeHost.log.push(`open ${open.file.path} ${open.language}`);
@@ -284,7 +327,17 @@ function startFakeHost(contents) {
   });
   rpc.on("lsp/inline", (event) => fakeHost.inlineEvents.push(event));
   rpc.on("lsp/cancel", ({ token }) => fakeHost.cancels.push(token));
+  rpc.handle("lsp/allDiagnostics", () => ({ files: fakeHost.allDiagnostics }));
   rpc.handle("lsp/request", ({ feature, at }) => {
+    if (feature === "completionResolve") {
+      fakeHost.resolves.push(at.item.label);
+      const held = fakeHost.resolveHeld;
+      return held === undefined
+        ? resolvedItem(at.item)
+        : new Promise((resolve) =>
+            held.push(() => resolve(resolvedItem(at.item))),
+          );
+    }
     if (feature === "inlineCompletion") {
       fakeHost.inline.push(at);
       const answer = {
@@ -330,6 +383,11 @@ function startFakeHost(contents) {
     kept.changes = (kept.changes ?? 0) + changes.length;
   });
   rpc.on("doc/save", ({ doc }) => fakeHost.log.push(`save ${String(doc)}`));
+  rpc.on("doc/withheld", ({ doc, withheld }) => {
+    const kept = fakeHost.docs.get(doc);
+    if (kept !== undefined) kept.withheld = withheld;
+    fakeHost.log.push(`withheld ${String(doc)} [${withheld.join(",")}]`);
+  });
   rpc.on("doc/close", ({ doc }) => {
     fakeHost.docs.delete(doc);
     fakeHost.log.push(`close ${String(doc)}`);
@@ -369,7 +427,11 @@ function startFakeUi(contents) {
     anomaly: (text) => failures.push(`fake UI host: ${text}`),
   });
   fakeUi.rpc = rpc;
+  rpc.on("lsp/trace/level", () => undefined);
+  rpc.handle("lsp/trace/read", () => ({ streams: [] }));
+  rpc.on("lsp/trace/clear", () => undefined);
   rpc.handle("lsp/servers", () => ({ servers: [] }));
+  rpc.handle("lsp/allDiagnostics", () => ({ files: [] }));
   rpc.handle("ext/info", ({ name }) => {
     if (name !== "pager") throw new Error(`no extension named ${name}`);
     return {
@@ -431,18 +493,56 @@ function answerTheEditorPage() {
     restarting
       ? {
           root: "/work",
-          options: {},
           commands: [],
           session: sessions.at(-1),
           hotExit: keptBuffers(),
           ...takeViews(),
         }
-      : { root: "/work", options: {}, commands: [] },
+      : { root: "/work", commands: [] },
   );
+  // The global layers of the Editor's settings, as main keeps them
+  // (`AppController.setRunSetting`, `persistEditorSetting`): published to
+  // the page whenever one changes.
+  // Each layer global and per language (`EditorSettingsWire`); the
+  // extensions' settings are declared as main declares them from the
+  // manifests (`editorSettings.declarations`, set by a case).
+  const editorSettings = {
+    declarations: [],
+    file: { global: {}, languages: {} },
+    workspaces: {},
+    run: { global: {}, languages: {} },
+  };
+  const wire = () => structuredClone(editorSettings);
+  const publishSettings = (sender) =>
+    sender.send(CHANNELS.editorSettingsChanged, wire());
+  editorSettingsTo = publishSettings;
+  const write = (layer, key, value, language) => {
+    const values =
+      language === null || language === undefined
+        ? layer.global
+        : (layer.languages[language] ??= {});
+    if (value === null) delete values[key];
+    else values[key] = value;
+  };
+  ipcMain.handle(CHANNELS.getEditorSettings, () => wire());
+  ipcMain.on(CHANNELS.setEditorSetting, (event, key, value, language) => {
+    write(editorSettings.run, key, value, language);
+    publishSettings(event.sender);
+  });
+  ipcMain.handle(
+    CHANNELS.persistEditorSetting,
+    (event, key, value, language) => {
+      write(editorSettings.file, key, value, language);
+      persistedSettings.push([key, value, language ?? null]);
+      publishSettings(event.sender);
+    },
+  );
+  editorSettingsHeld = editorSettings;
   // A flush (quitting, or the page about to be discarded) says where each
   // window was: kept for the page made again, as `EditorHost` keeps them.
-  ipcMain.on(CHANNELS.editorFlushed, (_event, views) => {
+  ipcMain.on(CHANNELS.editorFlushed, (_event, views, settings) => {
     flushedViews = views;
+    flushedSettings = settings;
     for (const done of flushWaiters.splice(0)) done();
   });
   // Hot exit's backups, one per buffer, as `main/editorHost/hotExit.ts`
@@ -464,9 +564,9 @@ function answerTheEditorPage() {
     menus.push(request);
     return menuAnswer;
   });
-  ipcMain.handle(CHANNELS.writeClipboard, (_event, text) => {
-    clipboard.writeText(text);
-  });
+  ipcMain.handle(CHANNELS.writeClipboard, (_event, text) =>
+    clipboard.writeText(text),
+  );
   // The files, as `main/editorHost/files.ts` answers them, over plain `fs`
   // and a poll (that module's own tests run it on both runtimes).
   const hash = (text) =>
@@ -730,11 +830,23 @@ const keptBuffers = () =>
 let restarting = false;
 /** Each window's view as the page last flushed (`editorFlushed`). */
 let flushedViews;
+/** The buffers' and windows' own setting values, as the page last flushed them. */
+let flushedSettings;
+/** The Editor's settings layers main holds, and how they are published to the page. */
+let editorSettingsHeld;
+let editorSettingsTo;
+/** Each `--persist` the page asked: `[key, value, language]`. */
+const persistedSettings = [];
 const flushWaiters = [];
 const takeViews = () => {
   const views = flushedViews;
+  const settings = flushedSettings;
   flushedViews = undefined;
-  return views === undefined ? {} : { views };
+  flushedSettings = undefined;
+  return {
+    ...(views === undefined ? {} : { views }),
+    ...(settings === undefined ? {} : { settings }),
+  };
 };
 
 async function main() {
@@ -857,9 +969,10 @@ async function main() {
     );
     // The window's document's own policy, word for word: the Editor runs
     // under that one in the app.
-    const shellPolicy = /http-equiv="Content-Security-Policy"\s+content="([^"]*)"/u.exec(
-      readFileSync(new URL("../../index.html", import.meta.url), "utf8"),
-    )?.[1];
+    const shellPolicy =
+      /http-equiv="Content-Security-Policy"\s+content="([^"]*)"/u.exec(
+        readFileSync(new URL("../../index.html", import.meta.url), "utf8"),
+      )?.[1];
     assert.equal(csp, shellPolicy);
     assert.deepEqual(await probe("cspViolations()"), []);
     assert.deepEqual(logged, []);
@@ -1146,7 +1259,7 @@ async function main() {
       window.clip = 0;
       for (const t of ["paste", "copy", "cut"]) input.addEventListener(t, () => { window.clip += 1; });
     })()`);
-    clipboard.writeText("from another app");
+    await clipboard.writeText("from another app");
     for (const mode of ["normal", "insert"]) {
       if (mode === "insert") await key("i");
       win.webContents.paste();
@@ -1160,9 +1273,10 @@ async function main() {
       // cancelled event, and the page's copy agrees with it.
       await until(
         "the page's copy and the system clipboard agree",
-        async () => (await probe("clipboard()")) === clipboard.readText(),
+        async () =>
+          (await probe("clipboard()")) === (await clipboard.readText()),
       );
-      assert.notEqual(clipboard.readText(), "", mode);
+      assert.notEqual(await clipboard.readText(), "", mode);
       assert.equal(await probe("outsideChanges()"), 0, mode);
       assert.deepEqual(await probe("errors()"), [], mode);
     }
@@ -1312,6 +1426,9 @@ async function main() {
         ["参照を検索", false],
         ["名前の変更", false],
         ["コードアクション", false],
+        ["診断を表示", false],
+        // the Workspace's list asks every host, server or none
+        ["すべての診断を表示", true],
       ],
     );
     // the menu at the click, in the page's coordinates
@@ -1514,11 +1631,11 @@ async function main() {
 
   // ---- language facts ---------------------------------------------------------
 
-  await test("language facts: :set ft sets the model's language, its comments from Monaco's configuration, gq's leader", async () => {
+  await test("language facts: :set editor.language sets the model's language, its comments from Monaco's configuration, gq's leader", async () => {
     await page(RESET);
     await probe(`setValue("a")`);
     const facts = async (ft) => {
-      await probe(`ex(${JSON.stringify(`set ft=${ft}`)})`);
+      await probe(`ex(${JSON.stringify(`set editor.language ${ft}`)})`);
       // each language's configuration loads lazily, once a model has it
       let got;
       await until(`${ft}'s configuration`, async () => {
@@ -1550,11 +1667,11 @@ async function main() {
     assert.deepEqual(await facts("plaintext"), { id: "plaintext" });
     // an alias is its language; an unknown name is refused, nothing changed
     assert.equal((await facts("sh")).id, "shell");
-    await probe(`ex("set ft=nosuchlanguage")`);
-    assert.match(await probe("message()"), /^E474: .*その言語はありません/u);
+    await probe(`ex("set editor.language nosuchlanguage")`);
+    assert.match(await probe("message()"), /^E: E474: .*その言語はありません/u);
     assert.equal((await probe("language()")).id, "shell");
     // gq takes the language's line comment: `//` is text in shell
-    await probe(`ex("set tw=7")`);
+    await probe(`ex("set editor.text_width 7")`);
     await probe(`setValue("// a b c d")`);
     await probe("setCursors([[1, 1]])");
     await key("g");
@@ -1568,7 +1685,9 @@ async function main() {
     await key("q");
     await key("q");
     assert.equal(await probe("value()"), "// a b\n// c d");
-    await probe(`ex("set ft=plaintext tw=0")`);
+    await probe(
+      `ex("set editor.language plaintext | set editor.text_width 0")`,
+    );
     assert.deepEqual(await probe("errors()"), []);
   });
 
@@ -2082,23 +2201,25 @@ async function main() {
       /ten\.txt" 11L, \d+B 書込み$/u.test((await message()) ?? ""),
     );
 
-    // A file read without one is written with one ('fixeol'), and kept
-    // without one under nofixeol, said as [noeol].
+    // A file read without one is written with one (editor.fix_end_of_line),
+    // and kept without one when it is false, said as [noeol].
     const bare = join(scratch, "bare.txt");
     writeFileSync(bare, "a\nb");
     await probe(`open(${JSON.stringify(bare)})`);
     await until("bare.txt", async () => (await value()) === "a\nb");
-    assert.equal(await probe(`ex("set eol?")`), undefined);
+    assert.equal(await probe(`ex("set editor.end_of_line")`), undefined);
     await until("noeol", async () =>
-      /^ *no(endofline|eol)$/u.test((await message()) ?? ""),
+      /^editor\.end_of_line = false \(this buffer\)$/u.test(
+        (await message()) ?? "",
+      ),
     );
-    await probe(`ex("set nofixeol")`);
+    await probe(`ex("set editor.fix_end_of_line false")`);
     await probe(`ex("w")`);
     await until("[noeol]", async () =>
       /bare\.txt" \[noeol\] 2L, 3B 書込み$/u.test((await message()) ?? ""),
     );
     assert.equal(readFileSync(bare, "utf8"), "a\nb");
-    await probe(`ex("set fixeol")`);
+    await probe(`ex("set editor.fix_end_of_line true")`);
     await probe(`ex("w")`);
     await until(
       "the line end added",
@@ -2245,13 +2366,14 @@ async function main() {
     }
   }
 
-  await test("the command line: an <input> that takes text, its own keys go to the reducer", async () => {
+  await test("the : line: one line of the Editor's component, in insert mode; <CR> runs the cursor's line", async () => {
     await page(RESET);
     await probe(`setValue("alpha\\nbeta\\ngamma\\n")`);
     await type(":");
     let line = await probe("cmdline()");
     assert.equal(line.awaited, ":");
     assert.equal(line.focused, true);
+    assert.equal(line.mode, "insert");
     await type("3");
     await key("Enter");
     assert.deepEqual((await probe("cursors()")).cursors, [[3, 1, 3, 1]]);
@@ -2260,18 +2382,29 @@ async function main() {
     assert.equal(line.awaited, null);
     assert.equal(line.row, "");
     assert.equal(await probe("currentFocused()"), true);
-    // <Up> walks the history; CTRL-W and CTRL-U edit; <Esc> leaves
+    // the lines run before are the lines above: <Up> is the one before;
+    // CTRL-W and CTRL-U edit as in insert mode; <Esc> is normal mode, and
+    // <Esc> there leaves
     await type(":");
     await key("Up");
     assert.equal((await probe("cmdline()")).value, "3");
+    await key("End");
     await type(" foo");
     await key("w", ["control"]);
     assert.equal((await probe("cmdline()")).value, "3 ");
+    // CTRL-U deletes what this insert typed, and then the rest before the
+    // cursor (Vim's i_CTRL-U)
+    await key("u", ["control"]);
+    assert.equal((await probe("cmdline()")).value, "3");
     await key("u", ["control"]);
     assert.equal((await probe("cmdline()")).value, "");
-    // CTRL-R {register}: a yank put in the line
+    await key("Escape");
+    line = await probe("cmdline()");
+    assert.equal(line.awaited, ":");
+    assert.equal(line.mode, "normal");
     await key("Escape");
     assert.equal((await probe("cmdline()")).awaited, null);
+    // CTRL-R {register}: a yank put in the line
     await key("y");
     await key("i");
     await key("w");
@@ -2279,9 +2412,8 @@ async function main() {
     await key("r", ["control"]);
     await type('"');
     assert.equal((await probe("cmdline()")).value, "gamma");
-    // <BS> on an empty line leaves it
-    await key("u", ["control"]);
-    await key("Backspace");
+    // CTRL-C leaves it, in any mode
+    await key("c", ["control"]);
     assert.equal((await probe("cmdline()")).awaited, null);
     // a click into the window while the line is open: the keys stay the line's
     await type(":ab");
@@ -2291,8 +2423,9 @@ async function main() {
     await key("x");
     line = await probe("cmdline()");
     assert.equal(line.awaited, ":");
+    assert.equal(line.value, "abx");
     assert.equal(line.focused, true);
-    await key("Escape");
+    await key("c", ["control"]);
     assert.deepEqual(await probe("errors()"), []);
     // a command that failed: the line again, what was typed and why under
     // it, as a quick input's validation message; no notice, no message row
@@ -2311,21 +2444,21 @@ async function main() {
     line = await probe("cmdline()");
     assert.equal(line.value, "frobx");
     assert.equal(line.note, null);
-    await key("Escape");
+    await key("c", ["control"]);
     assert.equal((await probe("cmdline()")).awaited, null);
     assert.equal(await probe("outsideChanges()"), 0);
     assert.deepEqual(await probe("errors()"), []);
   });
 
   await test("a paste in the command line is one line", async () => {
-    clipboard.writeText("two\nlines\n");
+    await clipboard.writeText("two\nlines\n");
     await type(":");
     win.webContents.paste();
     await until(
       "the paste",
       async () => (await probe("cmdline()")).value === "two lines",
     );
-    await key("Escape");
+    await key("c", ["control"]);
   });
 
   await test("/ previews its match as it is typed; <Esc> puts the view back", async () => {
@@ -2396,6 +2529,8 @@ async function main() {
     await until("the preview", async () => (await lit("substitute")) === 2);
     await type("x/g");
     await until("every match", async () => (await lit("substitute")) === 3);
+    // <Esc> is the line's normal mode; <Esc> there leaves it
+    await key("Escape");
     await key("Escape");
     await until("no preview", async () => (await lit("substitute")) === 0);
     await type(":%s/a/b/gc");
@@ -3130,7 +3265,7 @@ async function main() {
     assert.deepEqual(await probe("errors()"), []);
   });
 
-  await test("window options: :set nu rnu wrap list cul so reach the window's editor, a split copies them", async () => {
+  await test("window settings: :set editor.line_numbers, relative_line_numbers, wrap, show_whitespace, cursor_line, scroll_off reach the window's editor, a split copies them", async () => {
     const opt = (name) => probe(`editorOption(${JSON.stringify(name)})`);
     const before = await probe("session()");
     await probe("tabNew()");
@@ -3139,13 +3274,17 @@ async function main() {
     );
     assert.equal((await opt("lineNumbers")).renderType, 1);
     assert.equal(await opt("wordWrap"), "on");
-    await probe(`ex("set rnu nowrap list cul so=5")`);
+    await probe(
+      `ex("set editor.relative_line_numbers true | set editor.wrap false | set editor.show_whitespace true | set editor.cursor_line true | set editor.scroll_off 5")`,
+    );
     assert.equal((await opt("lineNumbers")).renderType, 2);
     assert.equal(await opt("wordWrap"), "off");
     assert.equal(await opt("renderWhitespace"), "all");
     assert.equal(await opt("renderLineHighlight"), "line");
     assert.equal(await opt("cursorSurroundingLines"), 5);
-    await probe(`ex("set nonu nornu")`);
+    await probe(
+      `ex("set editor.line_numbers false | set editor.relative_line_numbers false")`,
+    );
     assert.equal((await opt("lineNumbers")).renderType, 0);
     // The gutter changed: curswant stays where the text is.
     await probe(`key("w")`);
@@ -3164,21 +3303,56 @@ async function main() {
     await probe(`ex("sp")`);
     assert.equal(await opt("wordWrap"), "off");
     assert.equal(await opt("cursorSurroundingLines"), 5);
-    await probe(`ex("set wrap")`);
+    await probe(`ex("set editor.wrap true")`);
     assert.equal(await opt("wordWrap"), "on");
     await probe(`key("<C-w>")`);
     await probe(`key("j")`);
     assert.equal(await opt("wordWrap"), "off");
-    await probe(`ex("set ff?")`);
-    assert.match(await probe("message()"), /fileformat=unix/u);
-    await probe(`ex("set ff=dos")`);
-    assert.match(
+    await probe(`ex("set editor.line_ending")`);
+    assert.equal(
       await probe("message()"),
-      /^E: 'fileformat' はここでは表示だけで、設定はしません/u,
+      'editor.line_ending = "unix" (this buffer)',
+    );
+    await probe(`ex("set editor.line_ending dos")`);
+    assert.equal(
+      await probe("message()"),
+      "E: editor.line_ending is the file's own, kept as it was read: it is shown, not set",
     );
     while ((await probe("session()")).tabs > before.tabs)
       await probe(`ex("q!")`);
     assert.equal((await probe("session()")).windows, before.windows);
+    assert.deepEqual(await probe("errors()"), []);
+  });
+
+  await test(":set scopes: :setbuffer is the buffer's, :setglobal the run's, --unset drops the narrower; :set key says where the value comes from", async () => {
+    const before = await probe("session()");
+    const said = async (expected) => {
+      await probe(`ex("set editor.tab_width")`);
+      return (await probe("message()")) === expected;
+    };
+    await probe("tabNew()");
+    assert.ok(await said("editor.tab_width = 4 (the default)"));
+    // The run's value goes through main and comes back to every Editor.
+    await probe(`ex("setglobal editor.tab_width 6")`);
+    await until("the run's value", () =>
+      said("editor.tab_width = 6 (set for this run)"),
+    );
+    await probe(`ex("setbuffer editor.tab_width 3")`);
+    assert.ok(await said("editor.tab_width = 3 (this buffer)"));
+    // Another buffer has the run's.
+    await probe(`ex("vnew")`);
+    assert.ok(await said("editor.tab_width = 6 (set for this run)"));
+    await probe(`ex("q!")`);
+    assert.ok(await said("editor.tab_width = 3 (this buffer)"));
+    // --unset drops the buffer's: the run's shows through.
+    await probe(`ex("setbuffer editor.tab_width --unset")`);
+    assert.ok(await said("editor.tab_width = 6 (set for this run)"));
+    await probe(`ex("setglobal editor.tab_width --unset")`);
+    await until("the default again", () =>
+      said("editor.tab_width = 4 (the default)"),
+    );
+    while ((await probe("session()")).tabs > before.tabs)
+      await probe(`ex("q!")`);
     assert.deepEqual(await probe("errors()"), []);
   });
 
@@ -3271,7 +3445,7 @@ async function main() {
       assert.ok((await probe("visibleViewLines()")).last >= 400);
 
       // Off: every scroll lands in the frame it is asked for.
-      await probe(`ex("set noscrollanimation")`);
+      await probe(`ex("set editor.scroll_animation false")`);
       assert.equal(await probe(`editorOption("smoothScrolling")`), false);
       await probe(`ex("1")`);
       const off = await probe(`scrollFrames(["<C-d>"], 0, 100)`);
@@ -3279,10 +3453,10 @@ async function main() {
         off.every((f) => f.scrollTop === end),
         JSON.stringify(off),
       );
-      await probe(`ex("set scrollanimation")`);
+      await probe(`ex("set editor.scroll_animation true")`);
       assert.equal(await probe(`editorOption("smoothScrolling")`), true);
     } finally {
-      await probe(`ex("set scrollanimation")`);
+      await probe(`ex("set editor.scroll_animation true")`);
       while ((await probe("session()")).tabs > before.tabs)
         await probe(`ex("q!")`);
     }
@@ -3401,7 +3575,8 @@ async function main() {
       "function greet(name: string): string",
       "```",
       "",
-      "Says hello. See [the docs](https://example.com/docs).",
+      // A word spelled as a path stays text: a float links no file.
+      "Says hello. See [the docs](https://example.com/docs), src/greet.ts.",
       ...Array.from({ length: 30 }, (_, i) => `- item ${String(i)}`),
     ].join("\n");
     const open = async (line, column, prefer) => {
@@ -3907,6 +4082,319 @@ async function main() {
     fakeHost.servers = [];
     fakeHost.rpc.notify("lsp/serversChanged", { servers: [] });
     await until("the documents closed", () => fakeHost.docs.size === 0);
+    assert.deepEqual(
+      failures.filter((one) => String(one).startsWith("fake host")),
+      [],
+    );
+    await probe(`ex("qa!")`);
+    assert.deepEqual(await probe("errors()"), []);
+  });
+
+  await test("an extension's setting in the Editor: :set and :setlanguage on it, its language value said and persisted; the server it gates is withheld the buffer where it is false, and given it again", async () => {
+    await probe(`ex("qa!")`);
+    // As main declares them from a manifest (`settings.enabled` with the
+    // scopes global, language, buffer; its server's `enabledBy`).
+    editorSettingsHeld.declarations = [
+      {
+        key: "fake.enabled",
+        schema: { type: "boolean", description: "Serve" },
+        default: true,
+        scopes: ["global", "language", "buffer"],
+        description: "Serve",
+      },
+    ];
+    editorSettingsTo(win.webContents);
+    fakeHost.servers = [
+      {
+        name: "fake-ls",
+        languages: ["rust"],
+        enabledBy: "fake.enabled",
+        state: "running",
+      },
+    ];
+    fakeHost.rpc.notify("lsp/serversChanged", { servers: fakeHost.servers });
+    const file = join(scratch, "gated.rs");
+    writeFileSync(file, "fn main() {}\n");
+    await probe(`open(${JSON.stringify(file)})`);
+    await until("gated.rs in the host", () =>
+      [...fakeHost.docs.values()].some((doc) => doc.file.path === file),
+    );
+    const [number, sent] = [...fakeHost.docs].find(
+      ([, doc]) => doc.file.path === file,
+    );
+    assert.equal(sent.withheld, undefined);
+    const withheld = () => fakeHost.docs.get(number)?.withheld;
+    const serversItem = async () =>
+      (await page(
+        `document.querySelector(".devhub-editor-statusbar-servers")?.textContent`,
+      )) ?? "";
+    await probe(`ex("set fake.enabled")`);
+    assert.equal(await probe("message()"), "fake.enabled = true (the default)");
+    // Off for Rust, this run: the host is told, the status bar says it.
+    await probe(`ex("setlanguage fake.enabled false")`);
+    assert.equal(
+      await probe("message()"),
+      "fake.enabled = false (rust, set for this run)",
+    );
+    // Main is told by a message, which comes when it comes.
+    await until(
+      "main holds the run's value for rust",
+      () =>
+        JSON.stringify(editorSettingsHeld.run.languages) ===
+        JSON.stringify({ rust: { "fake.enabled": false } }),
+    );
+    await until(
+      "withheld from fake-ls",
+      () => JSON.stringify(withheld()) === JSON.stringify(["fake-ls"]),
+    );
+    await until("the status bar says it is off", async () =>
+      /fake-ls: オフ/u.test(await serversItem()),
+    );
+    // This buffer's own value goes before its language's.
+    await probe(`ex("setbuffer fake.enabled true")`);
+    await until(
+      "given again",
+      () => JSON.stringify(withheld()) === JSON.stringify([]),
+    );
+    await probe(`ex("setbuffer fake.enabled --unset")`);
+    await until(
+      "withheld again",
+      () => JSON.stringify(withheld()) === JSON.stringify(["fake-ls"]),
+    );
+    // A global value for this run does not reach over the language's.
+    await probe(`ex("setglobal fake.enabled true")`);
+    await probe(`ex("set fake.enabled")`);
+    assert.equal(
+      await probe("message()"),
+      "fake.enabled = false (rust, set for this run)",
+    );
+    await probe(`ex("setlanguage fake.enabled --unset")`);
+    await until(
+      "given again once the language's value is dropped",
+      () => JSON.stringify(withheld()) === JSON.stringify([]),
+    );
+    // Persisted to the language's section of its file.
+    const persistedBefore = persistedSettings.length;
+    await probe(`ex("setlanguage fake.enabled false --persist")`);
+    await until("persisted", () => persistedSettings.length > persistedBefore);
+    assert.deepEqual(persistedSettings.at(-1), ["fake.enabled", false, "rust"]);
+    await until(
+      "withheld by the file's value",
+      () => JSON.stringify(withheld()) === JSON.stringify(["fake-ls"]),
+    );
+    await probe(`ex("set fake.enabled")`);
+    assert.equal(
+      await probe("message()"),
+      "fake.enabled = false (rust, editor-settings.toml)",
+    );
+    assert.equal(
+      fakeHost.log.filter((line) => line === `open ${file} rust`).length,
+      1,
+      "withheld and given again, never reopened",
+    );
+    editorSettingsHeld.declarations = [];
+    editorSettingsHeld.file = { global: {}, languages: {} };
+    editorSettingsHeld.run = { global: {}, languages: {} };
+    editorSettingsTo(win.webContents);
+    fakeHost.servers = [];
+    fakeHost.rpc.notify("lsp/serversChanged", { servers: [] });
+    await until("the documents closed", () => fakeHost.docs.size === 0);
+    await probe(`ex("qa!")`);
+    assert.deepEqual(await probe("errors()"), []);
+  });
+
+  await test("LT1: `:lsp trace` opens the trace view, asks for the trace, shows the live conversation as a chat, pairs, filters and copies it; the setting keeps it on", async () => {
+    await probe(`ex("qa!")`);
+    fakeHost.servers = [
+      { name: "fake-ls", languages: ["rust"], state: "running" },
+    ];
+    fakeHost.rpc.notify("lsp/serversChanged", { servers: fakeHost.servers });
+    const t0 = Date.now();
+    const entry = (seq, fields) => ({ seq, at: t0 + seq * 10, ...fields });
+    fakeHost.traceStreams = [
+      {
+        server: "fake-ls",
+        root: "/work",
+        entries: [
+          entry(1, {
+            kind: "system",
+            source: "devhub",
+            summary: "",
+            text: "started: fake-ls (pid 7) in /work",
+          }),
+          entry(2, {
+            kind: "request",
+            dir: "out",
+            method: "textDocument/hover",
+            id: 1,
+            summary: "main.rs:1:4",
+            payload: { jsonrpc: "2.0", id: 1, method: "textDocument/hover" },
+          }),
+        ],
+      },
+    ];
+    const levels = fakeHost.traceLevels.length;
+    const windowsBefore = (await probe("windows()")).length;
+    await until("the server known", async () => {
+      await probe(`ex("lsp trace fake-ls")`);
+      return (
+        (await page(`document.querySelector(".lsp-trace") !== null`)) === true
+      );
+    });
+    await until(
+      "the page asked the host to record",
+      () => fakeHost.traceLevels.slice(levels).at(-1)?.on === true,
+    );
+    const bubbles = () =>
+      page(
+        `[...document.querySelectorAll(".lsp-trace-bubble, .lsp-trace-system")].map((one) => one.textContent)`,
+      );
+    await until("what the host had, read", async () =>
+      (await bubbles()).some((one) => /textDocument\/hover/u.test(one)),
+    );
+    assert.ok((await bubbles()).some((one) => /started: fake-ls/u.test(one)));
+    // Live: what the host adds comes as it is recorded.
+    fakeHost.rpc.notify("lsp/trace/entries", {
+      streams: [
+        {
+          server: "fake-ls",
+          root: "/work",
+          entries: [
+            entry(3, {
+              kind: "response",
+              dir: "in",
+              method: "textDocument/hover",
+              id: 1,
+              answers: 2,
+              elapsedMs: 12,
+              summary: "34 chars",
+              payload: { jsonrpc: "2.0", id: 1, result: { contents: "x" } },
+            }),
+            entry(4, {
+              kind: "system",
+              source: "stderr",
+              summary: "",
+              text: "fake: warming up",
+            }),
+            entry(5, {
+              kind: "notification",
+              dir: "out",
+              method: "textDocument/didOpen",
+              summary: "main.rs v1 rust, 13 chars, fnv1a 1a2b3c4d",
+              payload: {
+                jsonrpc: "2.0",
+                method: "textDocument/didOpen",
+                params: { textDocument: { text: "fn main() {}\n" } },
+              },
+            }),
+          ],
+        },
+      ],
+    });
+    await until("the live messages", async () =>
+      (await bubbles()).some((one) => /fake: warming up/u.test(one)),
+    );
+    assert.equal(
+      await page(
+        `document.querySelectorAll(".lsp-trace-out .lsp-trace-bubble").length`,
+      ),
+      2,
+      "DevHub's messages on its side",
+    );
+    assert.equal(
+      await page(
+        `document.querySelectorAll(".lsp-trace-in .lsp-trace-bubble").length`,
+      ),
+      1,
+      "the server's on its own",
+    );
+    // A request and its response light together.
+    await page(
+      `[...document.querySelectorAll(".lsp-trace-bubble")].find((one) => /12\\s?ms/u.test(one.textContent)).click()`,
+    );
+    await until(
+      "the pair lit",
+      async () =>
+        (
+          await page(
+            `[...document.querySelectorAll(".lsp-trace-bubble.lsp-trace-lit")].map((one) => one.className)`,
+          )
+        ).length === 2,
+    );
+    // A filter shows only what matches.
+    await page(`(() => {
+      const input = [...document.querySelectorAll(".lsp-trace-field")][0];
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "didOpen");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`);
+    await until(
+      "only didOpen",
+      async () =>
+        (await page(
+          `document.querySelectorAll(".lsp-trace-bubble").length`,
+        )) === 1,
+    );
+    // Copying what is shown gives the transcript: a header, one line per
+    // message, the document's text summarized, not given.
+    await clipboard.writeText("");
+    await page(
+      `[...document.querySelectorAll(".lsp-trace button")].find((one) => one.textContent === "表示中をコピー").click()`,
+    );
+    await until("copied", async () => (await clipboard.readText()) !== "");
+    const copied = await clipboard.readText();
+    assert.match(copied, /^# DevHub LSP trace\n/u);
+    assert.match(copied, /# server: fake-ls\n/u);
+    assert.match(
+      copied,
+      /\n\+\d+\.\d{3} → textDocument\/didOpen main\.rs v1 rust, 13 chars, fnv1a 1a2b3c4d\n?$/u,
+    );
+    assert.doesNotMatch(copied, /fn main/u);
+    assert.doesNotMatch(copied, /hover/u, "only what the filter shows");
+    // Clear asks the host to forget, and the view is empty.
+    await page(
+      `[...document.querySelectorAll(".lsp-trace button")].find((one) => one.textContent === "クリア").click()`,
+    );
+    await until("the host cleared", () => fakeHost.traceCleared > 0);
+    // Closing the view asks the host to stop; `editor.lsp_trace` keeps it
+    // on, and a new end hears it before it is asked anything. `:bd` closes
+    // its split, as Neovim's closes every window on the buffer.
+    assert.equal((await probe("windows()")).length, windowsBefore + 1);
+    await probe(`ex("bd")`);
+    await until(
+      "the trace's split closed",
+      async () => (await probe("windows()")).length === windowsBefore,
+    );
+    await until(
+      "the host told to stop",
+      () => fakeHost.traceLevels.at(-1)?.on === false,
+    );
+    await probe(`ex("set editor.lsp_trace true")`);
+    await until(
+      "the setting keeps it on",
+      () => fakeHost.traceLevels.at(-1)?.on === true,
+    );
+    const starts = fakeHost.starts;
+    fakeHost.rpc.close();
+    win.webContents.send(CHANNELS.extensionHostState, {
+      roles: ["machine", "toolchain"],
+      state: "disconnected",
+      message: "the link dropped",
+    });
+    const file = join(scratch, "traced.rs");
+    writeFileSync(file, "fn main() {}\n");
+    await probe(`open(${JSON.stringify(file)})`);
+    await until("a new host", () => fakeHost.starts > starts);
+    await until("its level", () =>
+      fakeHost.traceLevels.some(
+        (level, at) => at >= levels && level.on && level.beforeServers,
+      ),
+    );
+    await probe(`ex("set editor.lsp_trace false")`);
+    await until("off again", () => fakeHost.traceLevels.at(-1)?.on === false);
+    fakeHost.servers = [];
+    fakeHost.rpc.notify("lsp/serversChanged", { servers: [] });
+    await until("the documents closed", () => fakeHost.docs.size === 0);
+    fakeHost.traceStreams = [];
     assert.deepEqual(
       failures.filter((one) => String(one).startsWith("fake host")),
       [],
@@ -4562,11 +5050,17 @@ async function main() {
       assert.equal((await suggest()).shown, false);
       assert.equal(await probe("mode()"), "insert");
       await noLeak("the widget by commands");
-      // <CR>, <Tab> and <Down> with the widget open are the engine's.
+      // <CR>, <Tab> and <Down> with the widget open are the engine's: <CR>
+      // with an item selected (the command focused foo) accepts it, as Vim's
+      // popupmenu keys do, through the engine (one change counted inside it).
       await key("Escape");
       await openSuggest();
       await key("Enter");
-      assert.equal(await probe("value()"), "fo\n\n", "<CR> is a line break");
+      assert.equal(
+        await probe("value()"),
+        "foo\n",
+        "<CR> accepts the selected item",
+      );
       await key("Escape");
       await openSuggest();
       await key("Tab");
@@ -4868,7 +5362,107 @@ async function main() {
     }
   });
 
-  await test("LS10: a server's items in Monaco's widget: as typed, <C-n> <C-y>, `.`, a trigger character, <C-e>, <Esc>, <C-x><C-o>, 'noautocomplete'", async () => {
+  await test("`:w<CR>` writes this buffer as typed while the menu offers wall, write, …; <Tab> and <C-n> put the item they select in the line, one <CR> runs it", async () => {
+    await probe(`ex("qa!")`);
+    const a = join(scratch, "wa.txt");
+    const b = join(scratch, "wb.txt");
+    writeFileSync(a, "a\n");
+    writeFileSync(b, "b\n");
+    /** The menu over the line: its rows, and the selected one. */
+    const menu = () =>
+      page(`(() => {
+        const rows = [...document.querySelectorAll(".suggest-widget.visible .monaco-list-row")];
+        const label = (r) => r?.querySelector(".label-name")?.textContent ?? null;
+        return {
+          labels: rows.map(label),
+          focused: label(rows.find((r) => r.classList.contains("focused"))),
+        };
+      })()`);
+    await probe(`open(${JSON.stringify(a)})`);
+    await until("wa.txt", async () => (await probe("value()")) === "a");
+    // The menu opens as the line is typed, with nothing selected (the defaults
+    // but for editor.completion.auto).
+    await probe(`ex("setglobal editor.completion.auto true")`);
+    try {
+      await type("ix");
+      await key("Escape");
+      await probe(`ex(${JSON.stringify(`sp ${b}`)})`);
+      await until("wb.txt", async () => (await probe("value()")) === "b");
+      await type("iy");
+      await key("Escape");
+      await type(":w");
+      await until("the menu offers wall", async () =>
+        (await menu()).labels.includes("wall"),
+      );
+      assert.equal((await menu()).focused, null);
+      await key("Enter");
+      await until("wb.txt written", () => readFileSync(b, "utf8") === "yb\n");
+      assert.equal((await probe("cmdline()")).awaited, null);
+      await sleep(300);
+      assert.equal(readFileSync(a, "utf8"), "a\n", ":w ran as :wall");
+      // <Tab> selects the first item and puts it in the line, as Neovim's
+      // wildmenu does; one <CR> runs the line as it reads.
+      await type(":wal");
+      await until("the menu offers wall again", async () =>
+        (await menu()).labels.includes("wall"),
+      );
+      await key("Tab");
+      await until(
+        "wall selected, and the line reads wall",
+        async () =>
+          (await menu()).focused === "wall" &&
+          (await probe("cmdline()")).value === "wall",
+      );
+      await key("Enter");
+      await until("wa.txt written", () => readFileSync(a, "utf8") === "xa\n");
+      assert.equal((await probe("cmdline()")).awaited, null);
+      // <C-n> the same: the item it selects is in the line, one <CR> runs it.
+      await type("iz");
+      await key("Escape");
+      await type(":wal");
+      await until("the menu offers wall a third time", async () =>
+        (await menu()).labels.includes("wall"),
+      );
+      await key("n", ["control"]);
+      await until(
+        "wall selected by <C-n>, and the line reads wall",
+        async () =>
+          (await menu()).focused === "wall" &&
+          (await probe("cmdline()")).value === "wall",
+      );
+      await key("Enter");
+      await until("wb.txt written", () => readFileSync(b, "utf8") === "zyb\n");
+      assert.equal((await probe("cmdline()")).awaited, null);
+      // <C-e> puts back what was typed and closes the menu, as the
+      // wildmenu's does.
+      await type(":wal");
+      await until("the menu offers wall a fourth time", async () =>
+        (await menu()).labels.includes("wall"),
+      );
+      await key("Tab");
+      await until(
+        "the line reads wall",
+        async () => (await probe("cmdline()")).value === "wall",
+      );
+      await key("e", ["control"]);
+      await until(
+        "the line reads wal again, no menu",
+        async () =>
+          (await probe("cmdline()")).value === "wal" &&
+          (await menu()).labels.length === 0,
+      );
+      await key("c", ["control"]);
+      await until(
+        "the line closed",
+        async () => (await probe("cmdline()")).awaited === null,
+      );
+    } finally {
+      await probe(`ex("setglobal editor.completion.auto --unset")`);
+      await probe(`ex("qa!")`);
+    }
+  });
+
+  await test("LS10: a server's items in Monaco's widget: as typed, <C-n> <C-y>, `.`, a trigger character, <C-e>, <Esc>, <C-x><C-o>, <CR> with and without a selection, editor.completion.auto false", async () => {
     await probe(`ex("qa!")`);
     fakeHost.provides = {
       name: "fake-ls",
@@ -4890,7 +5484,8 @@ async function main() {
     await page(COUNT);
     const shown = async () => (await suggest()).shown;
     try {
-      // 'autocomplete': typing opens it, the server asked once.
+      // 'autocomplete' (off by default, as Neovim's): typing opens it, the server asked once.
+      await probe(`ex("set editor.completion.auto true")`);
       await key("i");
       await type("fo");
       await until("the widget, opened by typing", shown);
@@ -4898,6 +5493,13 @@ async function main() {
       assert.deepEqual(fakeHost.completions, [
         { pos: { lineNumber: 1, column: 2 } },
       ]);
+      // Nothing selected (editor.completion.preselect, off by default): <C-n> selects the first.
+      assert.equal((await suggest()).focused, null);
+      await key("n", ["control"]);
+      await until(
+        "foo focused",
+        async () => (await suggest()).focused === "foo",
+      );
       await key("n", ["control"]);
       await until(
         "fooBar focused",
@@ -4923,15 +5525,32 @@ async function main() {
       await key(".");
       assert.equal(await probe("value()"), "fooBar.\nfooBar.");
       assert.equal(fakeHost.completions.length, asked);
-      // <Esc> closes it.
+      // <CR> with nothing selected is a line break, the item not typed.
       await key("o");
       await type("f");
       await until("the widget on the new line", shown);
+      assert.equal((await suggest()).focused, null);
+      await key("Enter");
+      assert.equal(await probe("value()"), "fooBar.\nfooBar.\nf\n");
+      // <CR> with an item selected accepts it, with no line break.
+      await type("f");
+      await until("the widget on the line after", shown);
+      await key("n", ["control"]);
+      await until(
+        "foo focused again",
+        async () => (await suggest()).focused === "foo",
+      );
+      await key("Enter");
+      assert.equal(await probe("value()"), "fooBar.\nfooBar.\nf\nfoo");
+      assert.equal(await probe("mode()"), "insert");
+      // <Esc> closes it (a new word: "foof" would match nothing).
+      await type(" f");
+      await until("the widget again", shown);
       await key("Escape");
       assert.equal(await probe("mode()"), "normal");
       assert.equal(await shown(), false);
-      // 'noautocomplete': only the keys open it.
-      await probe(`ex("set noautocomplete")`);
+      // editor.completion.auto false: only the keys open it.
+      await probe(`ex("set editor.completion.auto false")`);
       const before = fakeHost.completions.length;
       await type("A");
       await type("o.");
@@ -4945,9 +5564,236 @@ async function main() {
       assert.equal(await shown(), false);
       await noLeak("LS10");
     } finally {
-      await probe(`ex("set autocomplete")`);
+      await probe(`ex("set editor.completion.auto --unset")`);
       if (await shown()) await key("Escape");
       fakeHost.provides = { name: "fake-ls", features: ["hover"] };
+      fakeHost.servers = [];
+      fakeHost.rpc.notify("lsp/serversChanged", { servers: [] });
+      await until("the documents closed", () => fakeHost.docs.size === 0);
+      await probe(`ex("qa!")`);
+    }
+  });
+
+  await test("LS10: the focused item resolved: its docs beside the menu (editor.completion.documentation), its import applied on accept, or when the resolve answers after it", async () => {
+    await probe(`ex("qa!")`);
+    fakeHost.provides = {
+      name: "fake-ls",
+      features: ["hover", "completion", "completionResolve"],
+    };
+    Object.assign(fakeHost, { resolves: [], resolveHeld: undefined });
+    const file = join(scratch, "resolve.rs");
+    writeFileSync(file, "\n\n");
+    await probe(`open(${JSON.stringify(file)})`);
+    await until("resolve.rs", async () => (await probe("value()")) === "\n");
+    fakeHost.servers = [
+      { name: "fake-ls", languages: ["rust"], state: "running" },
+    ];
+    fakeHost.rpc.notify("lsp/serversChanged", { servers: fakeHost.servers });
+    await until("the document in the host", () =>
+      [...fakeHost.docs.values()].some((doc) => doc.file.path === file),
+    );
+    const shown = async () => (await suggest()).shown;
+    /** The documentation pane beside the menu, when it is drawn. */
+    const docs = () =>
+      page(`(() => {
+        const el = document.querySelector(".suggest-details-container");
+        return el && getComputedStyle(el).display !== "none" && el.offsetWidth > 0
+          ? el.textContent
+          : null;
+      })()`);
+    try {
+      // The first item selected as the menu opens (editor.completion.preselect),
+      // so <C-y> takes it; editor.completion.documentation (the default): the
+      // focused item's docs, resolved.
+      await probe(`ex("set editor.completion.preselect true")`);
+      await key("i");
+      await type("fo");
+      await key("x", ["control"]);
+      await key("o", ["control"]);
+      await until("the widget", shown);
+      await until("the docs of foo beside it", async () =>
+        /The docs of foo\./u.test((await docs()) ?? ""),
+      );
+      assert.deepEqual(fakeHost.resolves, ["foo"]);
+      // Accepted once resolved: the item and its import, in one step.
+      await key("y", ["control"]);
+      assert.equal(await probe("value()"), "use foo;\nfoo\n");
+      await key("Escape");
+      await key("u");
+      assert.equal(await probe("value()"), "\n");
+      // Accepted before the resolve answers: the item now, the import when it does.
+      fakeHost.resolveHeld = [];
+      await key("i");
+      await type("fo");
+      await key("x", ["control"]);
+      await key("o", ["control"]);
+      await until("the widget again", shown);
+      await until("the resolve asked", () => fakeHost.resolveHeld.length > 0);
+      await key("y", ["control"]);
+      assert.equal(await probe("value()"), "foo\n");
+      await key("Escape");
+      for (const answer of fakeHost.resolveHeld.splice(0)) answer();
+      fakeHost.resolveHeld = undefined;
+      await until(
+        "the import applied late",
+        async () => (await probe("value()")) === "use foo;\nfoo\n",
+      );
+      // editor.completion.documentation off: no docs pane.
+      await probe(`ex("set editor.completion.documentation false")`);
+      await key("o");
+      await type("fo");
+      await key("x", ["control"]);
+      await key("o", ["control"]);
+      await until("the widget without docs", shown);
+      await sleep(300);
+      assert.equal(await docs(), null);
+      await key("Escape");
+      await noLeak("LS10 resolve");
+    } finally {
+      await probe(`ex("set editor.completion.documentation --unset")`);
+      await probe(`ex("set editor.completion.preselect --unset")`);
+      if (await shown()) await key("Escape");
+      for (const answer of fakeHost.resolveHeld?.splice(0) ?? []) answer();
+      fakeHost.resolveHeld = undefined;
+      fakeHost.provides = { name: "fake-ls", features: ["hover"] };
+      fakeHost.servers = [];
+      fakeHost.rpc.notify("lsp/serversChanged", { servers: [] });
+      await until("the documents closed", () => fakeHost.docs.size === 0);
+      await probe(`ex("qa!")`);
+    }
+  });
+
+  await test("LS2: diagnostics drawn as editor.diagnostics.* say (underline and signs by default, virtual text), and :diagnostics lists the Workspace's", async () => {
+    await probe(`ex("qa!")`);
+    const file = join(scratch, "diagnosed.rs");
+    writeFileSync(file, "fn main() {}\nlet x = 1;\n");
+    await probe(`open(${JSON.stringify(file)})`);
+    await until("diagnosed.rs", async () =>
+      /fn main/u.test(await probe("value()")),
+    );
+    fakeHost.servers = [
+      { name: "fake-ls", languages: ["rust"], state: "running" },
+    ];
+    fakeHost.rpc.notify("lsp/serversChanged", { servers: fakeHost.servers });
+    await until("the document in the host", () =>
+      [...fakeHost.docs.values()].some((doc) => doc.file.path === file),
+    );
+    const [number] = [...fakeHost.docs].find(
+      ([, doc]) => doc.file.path === file,
+    );
+    const at = (line, from, to) => ({
+      startLineNumber: line,
+      startColumn: from,
+      endLineNumber: line,
+      endColumn: to,
+    });
+    const diagnostics = [
+      {
+        range: at(1, 4, 8),
+        severity: "error",
+        message: "bad name\nmore",
+        source: "fake",
+      },
+      { range: at(2, 5, 6), severity: "warning", message: "unused" },
+    ];
+    const signs = () =>
+      page(`[...document.querySelectorAll(".devhub-sign")].map((el) =>
+        [...el.classList].find((c) => /^devhub-sign-/u.test(c))).sort()`);
+    // Monaco may draw injected text's spaces as no-break spaces.
+    const virtualText = async () =>
+      (
+        await page(
+          `[...document.querySelectorAll(".devhub-role-after")].map((el) => el.textContent)`,
+        )
+      ).map((text) => text.replaceAll("\u00a0", " "));
+    try {
+      fakeHost.rpc.notify("lsp/diagnostics", {
+        doc: number,
+        server: "fake-ls",
+        diagnostics,
+      });
+      // Neovim's default: underline and signs, no virtual text.
+      await until(
+        "the squiggles",
+        async () => (await probe("squiggles()")).length === 2,
+      );
+      await until(
+        "the signs",
+        async () =>
+          (await signs()).join() === "devhub-sign-error,devhub-sign-warning",
+      );
+      assert.deepEqual(await virtualText(), []);
+      // Virtual text alone: no squiggle, no sign, a ■ and the message's first line.
+      await probe(`ex("set editor.diagnostics.underline false")`);
+      await probe(`ex("set editor.diagnostics.signs false")`);
+      await probe(`ex("set editor.diagnostics.virtual_text all")`);
+      await until(
+        "the virtual text",
+        async () => (await virtualText()).length === 2,
+      );
+      assert.deepEqual((await virtualText()).sort(), [
+        "■ bad name",
+        "■ unused",
+      ]);
+      assert.equal((await probe("squiggles()")).length, 0);
+      assert.deepEqual(await signs(), []);
+      // On the cursor's line alone.
+      await probe(`ex("set editor.diagnostics.virtual_text current_line")`);
+      await probe(`key("g")`);
+      await probe(`key("g")`);
+      await until(
+        "the first line's alone",
+        async () => (await virtualText()).length === 1,
+      );
+      assert.deepEqual(await virtualText(), ["■ bad name"]);
+      await probe(`key("j")`);
+      await until(
+        "the second line's",
+        async () => (await virtualText()).join("|") === "■ unused",
+      );
+      await probe(`ex("set editor.diagnostics.virtual_text --unset")`);
+      await probe(`ex("set editor.diagnostics.underline --unset")`);
+      await probe(`ex("set editor.diagnostics.signs --unset")`);
+      await until("the signs again", async () => (await signs()).length === 2);
+      // :diagnostics: every file's, as the host keeps them.
+      fakeHost.allDiagnostics = [
+        { file: { on: "machine", path: file }, server: "fake-ls", diagnostics },
+        {
+          file: { on: "machine", path: join(scratch, "closed.rs") },
+          server: "fake-ls",
+          diagnostics: [
+            { range: at(3, 2, 3), severity: "info", message: "elsewhere" },
+          ],
+        },
+      ];
+      await probe(`ex("diagnostics")`);
+      await until(
+        "the list, or a message",
+        async () =>
+          /情報: elsewhere/u.test(await probe("value()")) ||
+          ((await probe("message()")) ?? null) !== null,
+      );
+      assert.deepEqual(
+        await probe("errors()"),
+        [],
+        `the message: ${String(await probe("message()"))}`,
+      );
+      assert.equal(
+        await probe("value()"),
+        // The files by path, each file's by where they start.
+        [
+          `${join(scratch, "closed.rs")}:3:2:情報: elsewhere`,
+          `${file}:1:4:エラー: bad name more (fake)`,
+          `${file}:2:5:警告: unused`,
+        ].join("\n"),
+        `the message: ${String(await probe("message()"))}`,
+      );
+      await noLeak("LS2 diagnostics");
+    } finally {
+      fakeHost.allDiagnostics = [];
+      await probe(`ex("set editor.diagnostics.virtual_text --unset")`);
+      await probe(`ex("set editor.diagnostics.underline --unset")`);
+      await probe(`ex("set editor.diagnostics.signs --unset")`);
       fakeHost.servers = [];
       fakeHost.rpc.notify("lsp/serversChanged", { servers: [] });
       await until("the documents closed", () => fakeHost.docs.size === 0);
@@ -5715,10 +6561,10 @@ async function main() {
       "leftButtonDown",
     ]);
     await mouse("mouseUp", { x: at.right, y: at.y + at.row });
-    clipboard.writeText("");
+    await clipboard.writeText("");
     win.webContents.copy();
-    await until("copied", async () => clipboard.readText() !== "");
-    assert.equal(clipboard.readText(), "alpha\nbeta");
+    await until("copied", async () => (await clipboard.readText()) !== "");
+    assert.equal(await clipboard.readText(), "alpha\nbeta");
     // The drag is the diff's engine's visual selection and gives the
     // diff the keys; `c` hands it over in the view's lines with both
     // numbers, and `x` says under the view that it is read-only.
@@ -5820,9 +6666,7 @@ async function main() {
     // A wait that, on timing out, says what the page showed.
     const showing = (what, check, shown) =>
       until(what, check).catch(async (error) => {
-        throw new Error(
-          `${error.message}: ${JSON.stringify(await shown())}`,
-        );
+        throw new Error(`${error.message}: ${JSON.stringify(await shown())}`);
       });
     const files = [
       join(dropped, "c.ts"),
@@ -5835,22 +6679,30 @@ async function main() {
     // (a drag from Finder sends dragover as the pointer moves).
     await drag("dragEnter", centreOf(left), files);
     await drag("dragOver", centreOf(left), files);
-    await showing("the left window outlined", async () => {
-      const box = await outline();
-      return box?.place === "window" && Math.abs(box.x - left.editor.x) <= 1;
-    }, outline);
+    await showing(
+      "the left window outlined",
+      async () => {
+        const box = await outline();
+        return box?.place === "window" && Math.abs(box.x - left.editor.x) <= 1;
+      },
+      outline,
+    );
     await drag("dragCancel", centreOf(left), files);
     // Over the right window: it is outlined, the left one no longer is.
     await drag("dragEnter", centreOf(right), files);
     await drag("dragOver", centreOf(right), files);
-    await showing("the right window outlined", async () => {
-      const box = await outline();
-      return (
-        box?.place === "window" &&
-        Math.abs(box.x - right.editor.x) <= 1 &&
-        Math.abs(box.width - right.editor.width) <= 1
-      );
-    }, outline);
+    await showing(
+      "the right window outlined",
+      async () => {
+        const box = await outline();
+        return (
+          box?.place === "window" &&
+          Math.abs(box.x - right.editor.x) <= 1 &&
+          Math.abs(box.width - right.editor.width) <= 1
+        );
+      },
+      outline,
+    );
     // Let go over the right window: it takes the first file and the keys;
     // the left window shows what it showed.
     await drag("drop", centreOf(right), files);
@@ -5866,7 +6718,10 @@ async function main() {
         buffers: await probe("bufferPaths()"),
       }),
     );
-    assert.equal((await probe("windows()"))[0].status?.name ?? null, leftBuffer);
+    assert.equal(
+      (await probe("windows()"))[0].status?.name ?? null,
+      leftBuffer,
+    );
     assert.equal(await probe("bufferPath()"), join(dropped, "c.ts"));
     assert.equal((await outline()).place, undefined);
     // The rest: a listed buffer, read when shown; the folder is not one.
@@ -5890,8 +6745,8 @@ async function main() {
     );
     assert.equal(await probe("currentFocused()"), true);
     // The tab strip (shown with two tab pages) takes a new tab page.
-    // The strip as 'showtabline' draws it by default: with two tab pages.
-    await probe(`ex("set showtabline=1")`);
+    // The strip as editor.show_tab_line draws it by default: with two tab pages.
+    await probe(`ex("set editor.show_tab_line 1")`);
     await key("Escape");
     await probe(`ex("tabnew")`);
     assert.equal((await probe("session()")).tabs, 2);
@@ -5909,17 +6764,21 @@ async function main() {
       outline,
     );
     await drag("drop", strip, md);
-    await showing("e.md in a new tab page", async () => {
-      const session = await probe("session()");
-      return (
-        session.tabs === 3 &&
-        session.currentTab === 2 &&
-        (await probe("bufferPath()")) === join(dropped, "e.md")
-      );
-    }, async () => ({
-      session: await probe("session()"),
-      path: await probe("bufferPath()"),
-    }));
+    await showing(
+      "e.md in a new tab page",
+      async () => {
+        const session = await probe("session()");
+        return (
+          session.tabs === 3 &&
+          session.currentTab === 2 &&
+          (await probe("bufferPath()")) === join(dropped, "e.md")
+        );
+      },
+      async () => ({
+        session: await probe("session()"),
+        path: await probe("bufferPath()"),
+      }),
+    );
     debug.detach();
     assert.deepEqual(failures.slice(failedBefore), []);
     assert.deepEqual(notices.slice(noticedBefore), []);
@@ -5983,7 +6842,7 @@ async function main() {
       await pageFocus();
       await type(":s/greet/hello/g");
       await shot(`${base}-two-windows-cmdline`);
-      await key("Escape");
+      await key("c", ["control"]);
       // the completion menu under the command input
       await type(":tab");
       await key("Tab");

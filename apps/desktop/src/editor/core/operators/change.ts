@@ -1,7 +1,7 @@
 /**
  * `c` (`:help c`): delete the targets as `d` does (into `"1` / `"-`), then
- * go on into insert mode at each cursor. A linewise target leaves one empty
- * line. `cw` as `ce` is the `w` motion's (`ctx.operator`).
+ * go on into insert mode at each cursor. A linewise target leaves one line holding
+ * only the first line's indent (Vim's 'autoindent', `:help cc`). `cw` as `ce` is the `w` motion's (`ctx.operator`).
  *
  * A block (`:help v_b_c`) goes into insert mode with one cursor per line of
  * the block, at its left edge, so what is typed lands on every line
@@ -11,6 +11,7 @@
 
 import type { Placement } from "../context";
 import { defineOperator } from "../registry";
+import { isBlank } from "../text";
 import { storeDeleted } from "./delete";
 
 export const changeOperator = defineOperator({
@@ -41,16 +42,27 @@ export const changeOperator = defineOperator({
           });
         });
       } else {
+        // 'autoindent' (on, as Neovim's default; `O` carries the indent the
+        // same way): the first line's leading blanks stay (`:help cc`).
+        // A charwise object over whole lines (`ci{`) keeps none.
+        const first = ctx.buffer.getLineContent(target.startLine);
+        let indent = 0;
+        while (
+          !target.charwise &&
+          indent < first.length &&
+          isBlank(first[indent])
+        )
+          indent++;
         ctx.edit(
           {
             startLineNumber: target.startLine,
-            startColumn: 1,
+            startColumn: indent + 1,
             endLineNumber: target.endLine,
             endColumn: ctx.buffer.getLineMaxColumn(target.endLine),
           },
           "",
         );
-        places.push({ lineNumber: target.startLine, column: 1 });
+        places.push({ lineNumber: target.startLine, column: indent + 1 });
       }
     }
     if ([...placed.values()].some((places) => places.length > 1)) {

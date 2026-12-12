@@ -5,9 +5,13 @@
  * - `J` removes the leading blanks of each joined line and puts one space
  *   between the two texts, but none when the joined line is empty or starts
  *   with `)`, when the text before ends in a tab, or ends in a space (it is
- *   kept as the separator). With 'joinspaces' a `.` `!` or `?` before the
- *   separator gets a second space.
+ *   kept as the separator), or where a multibyte character meets as
+ *   `editor.join_space_at_multibyte` says. With `editor.join_spaces` a `.`
+ *   `!` or `?` before the separator gets a second space.
  * - `gJ` joins as the lines are.
+ * - With `editor.join_removes_comment_leader`, a joined line's comment
+ *   leader goes when the line above ends in a comment (`J` takes its blanks
+ *   too). The rules are `textFormat.ts` `joinStep`, `:join`'s too.
  *
  * The cursor goes to where the last line was joined. A count past the end of
  * the buffer joins what is there, but only a count over 2: `J` on the last
@@ -19,8 +23,9 @@
  */
 
 import type { ChangeContext, EditRef } from "../context";
-import { joinspaces } from "../options/o4";
+import { formatSettings } from "../options/formatoptions";
 import { defineAction } from "../registry";
+import { joinRules, joinStep } from "../textFormat";
 
 interface Join {
   readonly first: number;
@@ -79,38 +84,29 @@ export function joinLines(
     ctx.fail();
     return;
   }
-  const spaceAfterStop = ctx.option(joinspaces);
+  const rules = joinRules(formatSettings(ctx), spaces);
   for (const { first, last, cursors } of joins) {
     let joined = ctx.buffer.getLineContent(first);
     let atEnd: EditRef | undefined;
     for (let line = first; line < last; line++) {
       const lineEnd = ctx.buffer.getLineMaxColumn(line);
       const next = ctx.buffer.getLineContent(line + 1);
-      const indent = spaces ? (/^[ \t]*/u.exec(next)?.[0].length ?? 0) : 0;
-      const rest = next.slice(indent);
-      let separator = "";
-      if (
-        spaces &&
-        rest !== "" &&
-        !rest.startsWith(")") &&
-        joined !== "" &&
-        !joined.endsWith("\t")
-      ) {
-        let before = joined[joined.length - 1];
-        if (before === " ") before = joined[joined.length - 2] ?? "";
-        else separator = " ";
-        if (spaceAfterStop && /[.!?]/u.test(before)) separator += " ";
-      }
+      const { drop, separator } = joinStep(
+        joined,
+        ctx.buffer.getLineContent(line),
+        next,
+        rules,
+      );
       atEnd = ctx.edit(
         {
           startLineNumber: line,
           startColumn: lineEnd,
           endLineNumber: line + 1,
-          endColumn: indent + 1,
+          endColumn: drop + 1,
         },
         separator,
       );
-      joined += separator + rest;
+      joined += separator + next.slice(drop);
     }
     const edit = atEnd as EditRef;
     for (const cursor of cursors) {

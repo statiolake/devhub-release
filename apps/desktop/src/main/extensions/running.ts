@@ -46,6 +46,11 @@ export interface RunningExtensionsOptions {
 	 * it runs or is not configured: a standing notice of the repository.
 	 */
 	readonly said: (repository: string, why: string | undefined) => void;
+	/**
+	 * The person's own commands (`userCommands.ts`), one more extension
+	 * that runs on this Mac alone; `undefined` with none.
+	 */
+	readonly user?: () => BrokerExtension | undefined;
 }
 
 interface Runnable {
@@ -122,6 +127,15 @@ export class RunningExtensions {
 			});
 		}
 		this.#sayNotRunning(notRunning);
+		const user = this.#options.user?.();
+		if (user !== undefined)
+			found.set(user.repository, {
+				extension: user,
+				tgz: () => {
+					throw new Error("the person's commands run on this Mac only");
+				},
+				sha256: user.tag,
+			});
 		return found;
 	}
 

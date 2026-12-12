@@ -14,7 +14,7 @@
  * - **reads**: the snapshot (`workspaces` and their agents, `selection`,
  *   `sidebar.{collapsed,width}`, `readiness`), the appearance
  *   (`sidebarDensity`, `titleBar`), the repository status, the agent profiles,
- *   and the palette.
+ *   and the command line.
  * - **is pushed**: `snapshotChanged`, `appearanceChanged`,
  *   `repositoryStatusChanged`, `agentProfilesChanged`, `themeChanged`, and
  *   `menuCommand` — of which it answers `open_workspace_picker` and

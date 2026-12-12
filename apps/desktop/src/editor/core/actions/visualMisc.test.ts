@@ -55,7 +55,9 @@ describe("u U ~", () => {
 
 describe("> < = gq", () => {
   it("act on the selection, a count repeats", () => {
-    const o = { options: { shiftwidth: 2, expandtab: true } };
+    const o = {
+      options: { "editor.indent_width": 2, "editor.insert_spaces": true },
+    };
     vim("|a\nb", o).keys("Vj>").is("|  a\n  b");
     vim("|a\nb", o).keys("Vj2>").is("|    a\n    b");
     vim("  |a\n  b", o).keys("Vj<").is("|a\nb");
@@ -99,7 +101,7 @@ describe("* #", () => {
     vim("|ab ab\n|ab ab").keys("vl*").is("ab |ab\nab |ab");
   });
   it("fails when there is no other match, with wrapscan off", () => {
-    vim("|ab cd", { options: { wrapscan: false } })
+    vim("|ab cd", { options: { "editor.wrap_scan": false } })
       .keys("vl*")
       .is("a|b cd");
   });

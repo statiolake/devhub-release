@@ -319,7 +319,8 @@ export function toWireConfig(file: Config): SettingsConfigWire {
 			remoteClipboardRead: config.terminal.remoteClipboardRead,
 		},
 		editor: {
-			options: { ...config.editor.options },
+			settings: { ...config.editor.settings },
+			languages: structuredClone(config.editor.languages),
 			languageServers: structuredClone(config.editor.languageServers),
 		},
 		extensions: structuredClone(config.extensions),
@@ -327,10 +328,7 @@ export function toWireConfig(file: Config): SettingsConfigWire {
 		browser: { mode: config.browser.mode },
 		web: { ...config.web },
 		claude: { ...config.claude },
-		keybindings: {
-			prefix: config.keybindings.prefix,
-			chords: { ...config.keybindings.chords },
-		},
+		keybindings: structuredClone(config.keybindings),
 		workspaceSources: config.workspaceSources.map(toWireSource),
 		scratch: { daily: config.scratch.daily },
 		projects: { directory: config.projects.directory },
@@ -506,7 +504,8 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 			remoteClipboardRead: wire.terminal.remoteClipboardRead,
 		},
 		editor: {
-			options: { ...wire.editor.options },
+			settings: { ...wire.editor.settings },
+			languages: structuredClone(wire.editor.languages),
 			languageServers: structuredClone(wire.editor.languageServers),
 		},
 		extensions: structuredClone(wire.extensions),
@@ -514,10 +513,7 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 		browser: { mode: wire.browser.mode },
 		web: { ...wire.web },
 		claude: { ...wire.claude },
-		keybindings: {
-			prefix: wire.keybindings.prefix,
-			chords: { ...wire.keybindings.chords },
-		},
+		keybindings: structuredClone(wire.keybindings),
 		workspaceSources: wire.workspaceSources.map(fromWireSource),
 		scratch: { daily: wire.scratch.daily },
 		projects: { directory: wire.projects.directory },
@@ -765,7 +761,7 @@ function registerIpc(): void {
 		const snapshot = await buildSnapshot();
 		// Deliberately not the config: agent profiles carry environment values,
 		// and a diagnostics summary is something people paste into issues.
-		electron.clipboard.writeText(
+		await electron.clipboard.writeText(
 			JSON.stringify(
 				{
 					sessionId: snapshot.diagnostics.sessionId,

@@ -7,12 +7,22 @@
  * - **The provider** is one for every language. It asks the model's
  *   buffer's servers (`LanguageFeatures.request("completion")`, merged by
  *   `hosts.ts`), with the trigger character typed, and gives their items
- *   as they are: no snippets, the server's range or else the word before
- *   the cursor (VS Code's default), the `additionalTextEdits` applied with
- *   the item. Monaco filters and sorts them as the prefix is typed, and asks
- *   again for an incomplete list. Monaco's cancel is `$/cancelRequest`. A
- *   server's error is said (`E: <server>: <message>`); the menu shows none.
- *   Keys are never held for it: typing goes on and refilters.
+ *   as they are: plain text (a snippet is its text, `convert.ts`), the
+ *   server's range or else the word before the cursor (VS Code's default),
+ *   the `additionalTextEdits` applied with the item. Monaco filters and
+ *   sorts them as the prefix is typed, and asks again for an incomplete
+ *   list. Monaco's cancel is `$/cancelRequest`. A server's error is said
+ *   (`E: <server>: <message>`); the menu shows none. Keys are never held
+ *   for it: typing goes on and refilters.
+ * - **Resolve.** The focused item is resolved by the server that offered
+ *   it (`completionResolve`, `completionItem/resolve`, when it provides
+ *   it: `CompletionItem.resolveBy`), once per item, whether or not it stays focused: its
+ *   documentation, detail and additional edits (an import) arrive then.
+ *   Monaco asks it for every focused row; the documentation shows beside
+ *   the menu when `editor.completion.documentation` is on (`open`'s `popup`). An item
+ *   accepted before its resolve has answered is inserted at once and its
+ *   additional edits follow when the answer comes (`onLate`: the page's
+ *   edit path, VS Code's rule for late edits).
  * - **The menu** (`windowMenu`) opens through the controller's model (the
  *   command refuses while it is shown, and a trigger character must reach
  *   the provider), moves by `selectNext`/`PrevSuggestion`, and accepts the
@@ -29,6 +39,7 @@ import type {
   CompletionMenu,
   LanguageFeatures,
 } from "../core/languageFeatures";
+import { comparePos, type Pos, type TextEdit } from "../core/types";
 import { monaco, suggestInternals } from "../monaco/load";
 
 /** LSP's kind names (`CompletionItem.kind`, lower case) as Monaco's. */
@@ -37,6 +48,66 @@ const KINDS: ReadonlyMap<string, monaco.languages.CompletionItemKind> = new Map(
     .filter((entry): entry is [string, number] => typeof entry[1] === "number")
     .map(([name, value]) => [name.toLowerCase(), value]),
 );
+
+/** What the provider keeps of each item it gave Monaco. */
+interface Given {
+  readonly item: CompletionItem;
+  readonly features: LanguageFeatures;
+  readonly failures: ServerFailures;
+  /** Its resolve, asked once (`resolvedOf`). */
+  resolved?: Promise<CompletionItem>;
+}
+
+/** Monaco's item for each of ours. */
+const given = new WeakMap<monaco.languages.CompletionItem, Given>();
+
+/**
+ * The item resolved by its server, asked once; the item itself when its
+ * server resolves none. A failure is said here, once, and rejects.
+ */
+function resolvedOf(one: Given): Promise<CompletionItem> {
+  const server = one.item.resolveBy;
+  if (server === undefined) return Promise.resolve(one.item);
+  if (one.resolved !== undefined) return one.resolved;
+  one.resolved = Promise.resolve()
+    .then(
+      () =>
+        one.features.request("completionResolve", {
+          server,
+          item: one.item.source,
+        }).settled,
+    )
+    .then((answer) => ({
+      ...one.item,
+      ...(answer.detail === undefined ? {} : { detail: answer.detail }),
+      ...(answer.documentation === undefined
+        ? {}
+        : { documentation: answer.documentation }),
+      ...(answer.additionalTextEdits === undefined
+        ? {}
+        : { additionalTextEdits: answer.additionalTextEdits }),
+    }));
+  one.resolved.then(
+    () => {
+      one.failures.answered(server, "completionResolve");
+    },
+    (error: unknown) => {
+      one.failures.failed(server, "completionResolve", error);
+    },
+  );
+  return one.resolved;
+}
+
+/**
+ * An item Monaco inserted before it was resolved (`SuggestInternals.insert`
+ * `"late"`): its server, and the additional edits its resolve brings.
+ */
+export interface LateEdits {
+  readonly server: string;
+  readonly edits: Promise<readonly TextEdit[]>;
+  /** Where the item's own insertion ended (the earliest end, at N cursors): a change, as any that follows. */
+  readonly inserted: Pos | undefined;
+}
 
 /** An item of the core's as Monaco's widget takes it. */
 function suggestion(
@@ -75,43 +146,65 @@ function suggestion(
 export function registerCompletion(options: {
   features(model: monaco.editor.ITextModel): LanguageFeatures | undefined;
   failures: ServerFailures;
+  /** The languages it answers for; default: every one. */
+  language?: string;
 }): monaco.IDisposable {
-  return monaco.languages.registerCompletionItemProvider("*", {
-    provideCompletionItems: async (model, position, context, token) => {
-      const features = options.features(model);
-      if (!features?.provides("completion")) return { suggestions: [] };
-      const trigger = context.triggerCharacter;
-      const pending = features.request("completion", {
-        pos: { lineNumber: position.lineNumber, column: position.column },
-        ...(trigger === undefined ? {} : { trigger }),
-      });
-      const cancelled = token.onCancellationRequested(() => {
-        pending.cancel();
-      });
-      try {
-        const answer = await pending.settled;
-        options.failures.answered(pending.server, "completion");
-        const word = model.getWordUntilPosition(position);
-        const range = {
-          startLineNumber: position.lineNumber,
-          startColumn: word.startColumn,
-          endLineNumber: position.lineNumber,
-          endColumn: position.column,
-        };
-        return {
-          suggestions: answer.items.map((item) => suggestion(item, range)),
-          incomplete: answer.incomplete,
-        };
-      } catch (error) {
-        if (!token.isCancellationRequested) {
-          options.failures.failed(pending.server, "completion", error);
+  return monaco.languages.registerCompletionItemProvider(
+    options.language ?? "*",
+    {
+      // Monaco asks for the focused row; the answer fills the row in (its
+      // details pane, and the additional edits an accept applies).
+      resolveCompletionItem: async (completion) => {
+        const one = given.get(completion);
+        if (one === undefined) return completion;
+        try {
+          const resolved = await resolvedOf(one);
+          return suggestion(resolved, completion.range as monaco.IRange);
+        } catch {
+          // Said by `resolvedOf`; the row stays as it was.
+          return completion;
         }
-        return { suggestions: [] };
-      } finally {
-        cancelled.dispose();
-      }
+      },
+      provideCompletionItems: async (model, position, context, token) => {
+        const features = options.features(model);
+        if (!features?.provides("completion")) return { suggestions: [] };
+        const trigger = context.triggerCharacter;
+        const pending = features.request("completion", {
+          pos: { lineNumber: position.lineNumber, column: position.column },
+          ...(trigger === undefined ? {} : { trigger }),
+        });
+        const cancelled = token.onCancellationRequested(() => {
+          pending.cancel();
+        });
+        try {
+          const answer = await pending.settled;
+          options.failures.answered(pending.server, "completion");
+          const word = model.getWordUntilPosition(position);
+          const range = {
+            startLineNumber: position.lineNumber,
+            startColumn: word.startColumn,
+            endLineNumber: position.lineNumber,
+            endColumn: position.column,
+          };
+          return {
+            suggestions: answer.items.map((item) => {
+              const one = suggestion(item, range);
+              given.set(one, { item, features, failures: options.failures });
+              return one;
+            }),
+            incomplete: answer.incomplete,
+          };
+        } catch (error) {
+          if (!token.isCancellationRequested) {
+            options.failures.failed(pending.server, "completion", error);
+          }
+          return { suggestions: [] };
+        } finally {
+          cancelled.dispose();
+        }
+      },
     },
-  });
+  );
 }
 
 /** The selectors of a row of the suggest widget. */
@@ -120,11 +213,14 @@ const ROW = ".suggest-widget .monaco-list-row";
 /**
  * One window's menu over its editor's suggest widget. `onRow`: a row was
  * pressed with the mouse, already focused; the page gives the engine
- * `<C-y>`. Disposing it lets the mouse through again.
+ * `<C-y>`. `onLate`: an item was accepted before its resolve answered;
+ * its additional edits come later, for the page to apply. Disposing it
+ * lets the mouse through again.
  */
 export function windowMenu(
   editor: monaco.editor.ICodeEditor,
   onRow: () => void,
+  onLate: (model: monaco.editor.ITextModel, late: LateEdits) => void,
 ): CompletionMenu & monaco.IDisposable {
   const suggest = suggestInternals(editor);
   const move = (by: number) => {
@@ -145,8 +241,12 @@ export function windowMenu(
     event.preventDefault();
     if (event.type !== "mousedown") return;
     const index = Number(row.getAttribute("data-index"));
+    if (!Number.isInteger(index)) return;
+    // With none selected (`editor.completion.preselect` off), the first
+    // `selectNext` selects the first row.
+    if (suggest.focused() === undefined) move(1);
     const focused = suggest.focused();
-    if (!focused || !Number.isInteger(index)) return;
+    if (!focused) return;
     move(index - focused.index);
     onRow();
   };
@@ -161,9 +261,12 @@ export function windowMenu(
   for (const kind of kinds) host.addEventListener(kind, press, true);
   return {
     visible: () => suggest.open(),
-    open: (how = {}) => {
+    open: (how) => {
+      suggest.details(how.popup);
+      suggest.preselect(how.preselect);
       suggest.trigger(how.auto ?? false, how.trigger);
     },
+    hasSelection: () => suggest.focused() !== undefined,
     move,
     accept: (): AcceptedItem | undefined => {
       const focused = suggest.focused();
@@ -177,7 +280,35 @@ export function windowMenu(
         before: line.slice(at.column - 1 - before, at.column - 1),
         after: line.slice(at.column - 1, at.column - 1 + after),
       };
-      suggest.insert(focused);
+      let inserted: Pos | undefined;
+      const listening = model.onDidChangeContent((event) => {
+        for (const { range } of event.changes) {
+          const end = {
+            lineNumber: range.endLineNumber,
+            column: range.endColumn,
+          };
+          if (inserted === undefined || comparePos(end, inserted) < 0)
+            inserted = end;
+        }
+      });
+      let how: "whole" | "late";
+      try {
+        how = suggest.insert(focused);
+      } finally {
+        listening.dispose();
+      }
+      if (how === "late") {
+        const one = given.get(focused.item.completion);
+        const server = one?.item.resolveBy;
+        if (one !== undefined && server !== undefined)
+          onLate(model, {
+            server,
+            edits: resolvedOf(one).then(
+              (resolved) => resolved.additionalTextEdits ?? [],
+            ),
+            inserted,
+          });
+      }
       return accepted;
     },
     cancel: () => {

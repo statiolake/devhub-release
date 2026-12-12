@@ -64,6 +64,8 @@ export interface ServicesBroker {
   ): Promise<JsonValue>;
   /** A Workspace's facts, from main. */
   workspace(workspace: string): Promise<WorkspaceInfoWire>;
+  /** An enabled extension's manifest name (its settings' prefix), by repository. */
+  nameOf(repository: string): string | undefined;
   readonly redactions: Redactions;
 }
 
@@ -253,13 +255,20 @@ export class BrokerServices {
   ): Promise<JsonValue> {
     const active = this.#active.get(workspace);
     if (active === undefined || active === null) return null;
+    // Its own settings, by name: another extension's are not its to read.
+    const prefix = `${this.#broker.nameOf(repository) ?? ""}.`;
+    const settings = Object.fromEntries(
+      Object.entries(active.settings).flatMap(([key, value]) =>
+        key.startsWith(prefix) ? [[key.slice(prefix.length), value]] : [],
+      ),
+    );
     return this.#broker.main({
       repository,
       role,
       workspace,
       reach: [],
       member: "ui.active",
-      args: [active as unknown as JsonValue],
+      args: [{ ...active, settings } as unknown as JsonValue],
     });
   }
 

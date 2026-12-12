@@ -7,7 +7,7 @@
  *   (`fo ba` finds `foo/bar.ts`); the score is the terms' sum and the
  *   positions their union.
  * - **Smart case**: a term with an upper-case letter matches case
- *   sensitively, any other ignores case (as `'smartcase'` and fzf do).
+ *   sensitively, any other ignores case (as `editor.smart_case` and fzf do).
  * - **A term** matches as a subsequence of the candidate. Of every way it
  *   does, the best scoring is taken (fzf's v2: a match scores, a gap costs,
  *   a character at the start of a word, after `/` or a separator, or at a

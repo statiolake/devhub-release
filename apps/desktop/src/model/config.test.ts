@@ -22,13 +22,11 @@ import {
   type ValidationCode,
   profilePresentation,
 } from "./config.js";
-import { chordKeyId } from "./chordKeys.js";
 import {
   ORCHESTRATOR_LAUNCH_ID,
   PLAINTEXT_KEPT,
   reservedProfileProblem,
 } from "./domain.js";
-import { resolveBindings } from "./commands.js";
 import { isValidFontFamily, MAX_FONT_FAMILY_LENGTH } from "./fontFamily.js";
 import { makeScratchDir, removeScratchDir } from "./testScratch.js";
 
@@ -891,31 +889,100 @@ kind = "codex"
     });
   });
 
-  describe("editor.options", () => {
-    it("is empty unless the file says otherwise, and is written back", () => {
-      expect(defaultConfig().editor.options).toEqual({});
-      expect(parseConfig(MINIMAL).editor.options).toEqual({});
+  describe("[editor] settings", () => {
+    it("are empty unless the file says otherwise, and are written back", () => {
+      expect(defaultConfig().editor.settings).toEqual({});
+      expect(parseConfig(MINIMAL).editor.settings).toEqual({});
       const set = parseConfig(
-        'version = 1\n[editor.options]\nts = 2\nignorecase = true\nqe = "\\\\"\n',
+        'version = 1\n[editor]\ntab_width = 2\nignore_case = true\nquote_escape = "\\\\"\n',
       );
-      expect(set.editor.options).toEqual({
-        ts: 2,
-        ignorecase: true,
-        qe: "\\",
+      expect(set.editor.settings).toEqual({
+        "editor.tab_width": 2,
+        "editor.ignore_case": true,
+        "editor.quote_escape": "\\",
       });
-      expect(parseConfig(configToToml(set)).editor.options).toEqual(
-        set.editor.options,
+      expect(parseConfig(configToToml(set)).editor.settings).toEqual(
+        set.editor.settings,
       );
     });
 
-    it("refuses a value that is no boolean, integer or string, and an unknown key", () => {
-      for (const bad of ["ts = 2.5", "ts = [1]", "ts = { a = 1 }"])
+    it("read a namespace's keys from its table, either way TOML writes it, and write them back", () => {
+      const set = parseConfig(
+        'version = 1\n[editor]\ncompletion.auto = true\n[editor.diagnostics]\nvirtual_text = "current_line"\nsigns = false\n',
+      );
+      expect(set.editor.settings).toEqual({
+        "editor.completion.auto": true,
+        "editor.diagnostics.virtual_text": "current_line",
+        "editor.diagnostics.signs": false,
+      });
+      const written = configToToml(set);
+      expect(written).toContain("[editor.diagnostics]");
+      expect(parseConfig(written).editor.settings).toEqual(set.editor.settings);
+    });
+
+    it("refuses a value the setting's schema refuses, a fact of the buffer, and an unknown key", () => {
+      for (const bad of [
+        "tab_width = 2.5",
+        "tab_width = 0",
+        "tab_width = [1]",
+        'wrap = "yes"',
+        "completion.auto = 1",
+        'diagnostics.virtual_text = "currentline"',
+        // The flag string a namespace was: a table now.
+        'diagnostics = "underline,signs"',
+      ])
         expect(
-          codeOf(() => parseConfig(`version = 1\n[editor.options]\n${bad}\n`)),
+          codeOf(() => parseConfig(`version = 1\n[editor]\n${bad}\n`)),
+          bad,
         ).toBe("invalid_type");
+      for (const bad of [
+        "nope = 1",
+        'language = "rust"',
+        "ts = 2",
+        "autocomplete = true",
+        'complete_options = "popup"',
+        "completion.nope = true",
+      ])
+        expect(
+          codeOf(() => parseConfig(`version = 1\n[editor]\n${bad}\n`)),
+          bad,
+        ).toBe("unknown_key");
       expect(
-        codeOf(() => parseConfig("version = 1\n[editor]\nnope = 1\n")),
+        codeOf(() => parseConfig("version = 1\n[editor.options]\nts = 2\n")),
       ).toBe("unknown_key");
+    });
+  });
+
+  describe("[language.<id>.editor]", () => {
+    it("reads a language's values of the settings that admit the language scope, and writes them back", () => {
+      const set = parseConfig(
+        "version = 1\n[editor]\ntab_width = 4\n[language.go.editor]\ntab_width = 8\ninsert_spaces = false\n[language.gitcommit.editor]\ntext_width = 72\n",
+      );
+      expect(set.editor.settings).toEqual({ "editor.tab_width": 4 });
+      expect(set.editor.languages).toEqual({
+        go: { "editor.tab_width": 8, "editor.insert_spaces": false },
+        gitcommit: { "editor.text_width": 72 },
+      });
+      const written = configToToml(set);
+      expect(written).toContain("[language.gitcommit.editor]");
+      expect(parseConfig(written).editor.languages).toEqual(
+        set.editor.languages,
+      );
+      expect(defaultConfig().editor.languages).toEqual({});
+    });
+
+    it("refuses a setting with no language scope, an unknown key, a bad value, and a section that is not the Editor's", () => {
+      const code = (text: string) =>
+        codeOf(() => parseConfig(`version = 1\n${text}\n`));
+      // Global or window only: no language value.
+      expect(code("[language.go.editor]\nignore_case = true")).toBe(
+        "unknown_key",
+      );
+      expect(code("[language.go.editor]\nwrap = false")).toBe("unknown_key");
+      expect(code("[language.go.editor]\nnope = 1")).toBe("unknown_key");
+      expect(code("[language.go.editor]\ntab_width = 0")).toBe("invalid_type");
+      expect(code("[language.go.terminal]\nx = 1")).toBe("unknown_key");
+      expect(code('[language]\ngo = "x"')).toBe("invalid_type");
     });
   });
 
@@ -2761,63 +2828,74 @@ describe("saving over a hand-written file", () => {
 });
 
 describe("the keyboard, as the file spells it", () => {
-  it("has no overrides at all by default", () => {
-    // Overrides and not the whole table: a file that stated every chord would
-    // delete whatever DevHub adds next, which is the bug `agent_actions` had to
-    // be reshaped to fix.
-    expect(defaultConfig().keybindings).toEqual({
-      prefix: "Cmd+q",
-      chords: {},
-    });
+  it("has no bindings of the person's by default", () => {
+    // The person's entries over DevHub's defaults, not the whole table: a
+    // file that stated every binding would delete whatever DevHub adds next.
+    expect(defaultConfig().keybindings).toEqual([]);
+    expect(configToToml(defaultConfig())).not.toContain("keybindings");
   });
 
-  it("reads a prefix and a table of second strokes", () => {
+  it("reads [[keybindings]] entries: keys, in (one place or a list), command, args", () => {
     const config = parseConfig(`
 version = 1
 
-[keybindings]
-prefix = "Ctrl+q"
+[[keybindings]]
+keys = "<D-q>N"
+in = "global"
+command = "previous_workspace"
 
-[keybindings.chords]
-"Shift+n" = "previous_workspace"
-g = ""
+[[keybindings]]
+keys = ">"
+in = ["visual"]
+command = "keys"
+args = [">gv"]
+
+[[keybindings]]
+keys = "<D-q>g"
+in = "global"
+command = ""
 `);
-    expect(config.keybindings.prefix).toBe("Ctrl+q");
-    // Stored exactly as the file spells it; the normalising happens where the
-    // table is resolved, so nothing rewrites a person's spelling underneath
-    // them.
-    expect(config.keybindings.chords).toEqual({
-      "Shift+n": "previous_workspace",
-      g: "",
-    });
+    // Stored exactly as the file spells it.
+    expect(config.keybindings).toEqual([
+      {
+        keys: "<D-q>N",
+        in: ["global"],
+        command: "previous_workspace",
+        args: [],
+      },
+      { keys: ">", in: ["visual"], command: "keys", args: [">gv"] },
+      { keys: "<D-q>g", in: ["global"], command: "", args: [] },
+    ]);
   });
 
   it("survives a round trip through the document", () => {
     const config = parseConfig(`
 version = 1
 
-[keybindings.chords]
-"Cmd+j" = "next_tab"
+[[keybindings]]
+keys = "Y"
+in = ["normal", "visual"]
+command = "user:copyPath"
+args = ["line"]
 `);
     expect(parseConfig(configToToml(config)).keybindings).toEqual(
       config.keybindings,
     );
   });
 
-  it("keeps the file the person wrote when only a chord changed", () => {
+  it("keeps the file the person wrote when only a binding changed", () => {
     const source = `# mine
 version = 1
 
-[keybindings.chords]
-"Cmd+j" = "next_tab"
+[[keybindings]]
+keys = "<D-q><D-j>"
+in = "global"
+command = "next_tab"
 `;
     const config = parseConfig(source);
     const written = configOntoDocument(source, {
       ...config,
-      keybindings: {
-        ...config.keybindings,
-        chords: { "Cmd+j": "previous_tab" },
-      },
+      keybindings: [{ ...config.keybindings[0], command: "previous_tab" }],
     });
     expect(written).toContain("# mine");
     expect(written).toContain("previous_tab");
@@ -2825,7 +2903,9 @@ version = 1
 
   it("says where show_review went: the Review extension's page command", () => {
     expect(
-      refusalOf(`version = 1\n[keybindings.chords]\n"Cmd+r" = "show_review"\n`),
+      refusalOf(
+        `version = 1\n[[keybindings]]\nkeys = "<D-q><D-r>"\nin = "global"\ncommand = "show_review"\n`,
+      ),
     ).toMatchObject({
       code: "unknown_command",
       hint: expect.stringMatching(
@@ -2855,94 +2935,88 @@ version = 1
     }
   });
 
-  it("refuses a command id DevHub does not have", () => {
+  const entry = (keys: string, place: string, command: string) =>
+    `version = 1\n[[keybindings]]\nkeys = ${JSON.stringify(keys)}\nin = ${JSON.stringify(place)}\ncommand = ${JSON.stringify(command)}\n`;
+
+  it("refuses a command id nobody has, naming it", () => {
+    expect(refusalOf(entry("<D-q>g", "global", "teleport"))).toMatchObject({
+      code: "unknown_command",
+      path: "keybindings[0].command",
+      hint: expect.stringContaining("teleport is no command") as unknown,
+    });
+  });
+
+  it("refuses a key that is not one, and a place that is not one", () => {
+    expect(refusalOf(entry("<D-q><Ecs>", "global", "next_tab"))).toMatchObject({
+      code: "invalid_keybinding",
+      path: "keybindings[0].keys",
+    });
+    expect(refusalOf(entry("<D-q>g", "everywhere", "next_tab"))).toMatchObject({
+      code: "invalid_keybinding",
+      path: "keybindings[0].in",
+    });
+  });
+
+  it("refuses an Editor command bound outside the Editor's modes", () => {
     expect(
-      codeOf(() =>
-        parseConfig(`version = 1\n[keybindings.chords]\ng = "teleport"\n`),
-      ),
-    ).toBe("unknown_command");
+      refusalOf(entry("<D-q>g", "global", "action:diagnosticFloat")),
+    ).toMatchObject({ code: "invalid_keybinding", path: "keybindings[0].in" });
   });
 
-  it("refuses a modifier that is not one", () => {
-    expect(
-      codeOf(() =>
-        parseConfig(`version = 1\n[keybindings]\nprefix = "Hyper+q"\n`),
-      ),
-    ).toBe("invalid_keybinding");
-  });
-
-  it("reads a stroke written as a character or as Shift and its base", () => {
-    // The character is the stroke; `Shift+[` is the multiplexer's spelling of
-    // the same thing. Both have to land on one binding, or a file written one
-    // way and a file written the other would be two different keyboards.
-    const asCharacter = parseConfig(
-      `version = 1\n[keybindings.chords]\n"{" = "next_tab"\n`,
-    );
-    const asShifted = parseConfig(
-      `version = 1\n[keybindings.chords]\n"Shift+[" = "next_tab"\n`,
-    );
-    const commandFor = (config: ReturnType<typeof parseConfig>) =>
-      resolveBindings(config.keybindings).bindings.find(
-        (binding) => chordKeyId(binding.key) === "{",
-      )?.commandId;
-    expect(commandFor(asCharacter)).toBe("next_tab");
-    expect(commandFor(asShifted)).toBe("next_tab");
-    // And the same for the two ways of writing Settings' own key.
-    for (const written of ["<", "Shift+,"]) {
-      const config = parseConfig(
-        `version = 1\n[keybindings.chords]\n"${written}" = "next_tab"\n`,
-      );
-      expect(
-        resolveBindings(config.keybindings).bindings.find(
-          (binding) => chordKeyId(binding.key) === "<",
-        )?.commandId,
-        written,
-      ).toBe("next_tab");
-    }
-  });
-
-  it("refuses two spellings of one key, because a key does one thing", () => {
-    // `Shift+n` and `N` are the same stroke written two ways, which is exactly
-    // what makes a duplicate possible to write by accident.
+  it("refuses two of the person's own on the same keys in one place: a key does one thing", () => {
     expect(
       codeOf(() =>
         parseConfig(
-          `version = 1\n[keybindings.chords]\n"Shift+n" = "next_tab"\n"N" = "previous_tab"\n`,
+          `version = 1\n[[keybindings]]\nkeys = "<D-q><lt>"\nin = "global"\ncommand = "previous_tab"\n[[keybindings]]\nkeys = "<D-q><lt>"\nin = "global"\ncommand = "next_tab"\n`,
         ),
       ),
     ).toBe("duplicate_identity");
   });
 
-  it("refuses a value that is not a command id at all", () => {
+  it("refuses a binding that is a prefix of another, so one could never run", () => {
+    expect(refusalOf(entry("<D-q>", "global", "next_tab"))).toMatchObject({
+      code: "invalid_keybinding",
+      hint: expect.stringContaining("prefix") as unknown,
+    });
+  });
+
+  it("refuses a value of the wrong type", () => {
     expect(
-      codeOf(() => parseConfig(`version = 1\n[keybindings.chords]\ng = 3\n`)),
+      codeOf(() =>
+        parseConfig(
+          `version = 1\n[[keybindings]]\nkeys = 3\nin = "global"\ncommand = "next_tab"\n`,
+        ),
+      ),
     ).toBe("invalid_type");
   });
 
-  it("refuses an unknown key under [keybindings], like everywhere else", () => {
+  it("refuses an unknown key in an entry, like everywhere else", () => {
     expect(
-      codeOf(() => parseConfig(`version = 1\n[keybindings]\nsuffix = "x"\n`)),
+      codeOf(() =>
+        parseConfig(
+          `version = 1\n[[keybindings]]\nkeys = "<D-q>g"\nin = "global"\ncommand = "next_tab"\nwhen = "x"\n`,
+        ),
+      ),
     ).toBe("unknown_key");
+  });
+
+  it("refuses the old [keybindings] prefix and chords, saying how to write them now", () => {
+    for (const text of [
+      `version = 1\n[keybindings]\nprefix = "Cmd+q"\n`,
+      `version = 1\n[keybindings.chords]\ng = "next_tab"\n`,
+    ]) {
+      expect(refusalOf(text)?.hint, text).toMatch(/\[\[keybindings\]\]/u);
+    }
   });
 });
 
-/**
- * The section a person is meant to write lines into.
- *
- * `[keybindings.chords]` is the one table in `settings.toml` whose whole
- * purpose is to be added to by hand, and DevHub used to write it as
- * `chords = {}` — so the first thing anybody did to it, adding a
- * `[keybindings.chords]` heading underneath, defined the key twice and the
- * whole file stopped parsing. The store kept the last configuration that
- * worked and said `config: parse`, which is the right behaviour for a broken
- * file and no help at all when DevHub wrote the trap itself.
- */
-describe("the chords table, written so it can be added to", () => {
+/** A person adds bindings by hand to the file DevHub wrote. */
+describe("bindings appended by hand", () => {
   let directory: string;
   let paths: ConfigPaths;
 
   beforeEach(() => {
-    directory = makeScratchDir("config-chords");
+    directory = makeScratchDir("config-keybindings");
     paths = { file: join(directory, "settings.toml") };
   });
 
@@ -2950,55 +3024,24 @@ describe("the chords table, written so it can be added to", () => {
     removeScratchDir(directory);
   });
 
-  it("writes a heading for an empty table, not a one-line marker", async () => {
-    const store = new ConfigStore(paths);
-    const loaded = await store.load();
-    await store.save(loaded.revision, defaultConfig());
-    const written = await readFile(paths.file, "utf8");
-    expect(written).toContain("[keybindings.chords]");
-    expect(written).not.toContain("chords = {}");
-  });
-
-  it("takes a section appended by hand, and applies it", async () => {
+  it("are taken from the end of the file DevHub just wrote", async () => {
     const store = new ConfigStore(paths);
     const first = await store.load();
     await store.save(first.revision, defaultConfig());
-
-    // Exactly what a person would do to the file DevHub just wrote: find the
-    // heading and put a line under it.
     const written = await readFile(paths.file, "utf8");
     await writeFile(
       paths.file,
-      written.replace(
-        "[keybindings.chords]",
-        '[keybindings.chords]\n"Shift+n" = "previous_workspace"\ng = ""',
-      ),
+      `${written}\n[[keybindings]]\nkeys = "<D-q>N"\nin = "global"\ncommand = "previous_workspace"\n`,
     );
-
     const reloaded = await new ConfigStore(paths).load();
-    expect(reloaded.config.keybindings.chords).toEqual({
-      "Shift+n": "previous_workspace",
-      g: "",
-    });
-  });
-
-  it("rewrites a file the old version wrote, on the next save", async () => {
-    // `chords = {}` is what DevHub wrote before this; a file carrying it still
-    // loads, and the next save spells it the way a person can extend.
-    await writeFile(
-      paths.file,
-      'version = 1\n\n[keybindings]\nprefix = "Cmd+q"\nchords = {}\n',
-    );
-    const store = new ConfigStore(paths);
-    const loaded = await store.load();
-    expect(loaded.config.keybindings).toEqual({ prefix: "Cmd+q", chords: {} });
-
-    await store.save(loaded.revision, loaded.config);
-    const written = await readFile(paths.file, "utf8");
-    expect(written).not.toContain("chords = {}");
-    expect(written).toContain("[keybindings.chords]");
-    // And it is still the same configuration, spelled differently.
-    expect(parseConfig(written).keybindings).toEqual(loaded.config.keybindings);
+    expect(reloaded.config.keybindings).toEqual([
+      {
+        keys: "<D-q>N",
+        in: ["global"],
+        command: "previous_workspace",
+        args: [],
+      },
+    ]);
   });
 });
 

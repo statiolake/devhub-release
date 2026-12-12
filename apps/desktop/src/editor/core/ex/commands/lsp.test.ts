@@ -3,10 +3,10 @@
  */
 
 import { describe, expect, it } from "vitest";
-import type { LspHost, LspServerRow } from "../../context";
+import type { FileDiagnostics, LspHost, LspServerRow } from "../../context";
 import { flush } from "../../testing/pending";
 import { vim, type Vim } from "../../testing/vim";
-import { lsp } from "./lsp";
+import { lsp, lspWords } from "./lsp";
 
 const RUNNING: LspServerRow = {
   name: "rust-analyzer",
@@ -40,8 +40,12 @@ class FakeServers implements LspHost {
       name === "none" ? [] : ["rust-analyzer"],
     );
   }
-  log(name: string) {
-    return this.#answer(`log ${name}`, undefined);
+  trace(name: string | undefined) {
+    return this.#answer(`trace ${String(name)}`, undefined);
+  }
+  files: readonly FileDiagnostics[] = [];
+  diagnostics() {
+    return this.#answer("diagnostics", this.files);
   }
 }
 
@@ -91,13 +95,33 @@ describe(":lsp", () => {
     ]);
   });
 
-  it("shows a log by name, and needs the name", async () => {
+  it("shows the trace, every server's or one's by name", async () => {
     const { v, host } = lspVim();
-    v.keys(":lsp log<CR>");
-    expect(v.engine.message?.text).toBe("E471: 引数が必要です");
-    v.keys(":lsp log pyright<CR>");
+    v.keys(":lsp trace<CR>");
     await flush();
-    expect(host.asked).toEqual(["log pyright"]);
+    v.keys(":lsp trace pyright<CR>");
+    await flush();
+    expect(host.asked).toEqual(["trace undefined", "trace pyright"]);
+    v.keys(":lsp log<CR>");
+    expect(v.engine.message?.text).toBe(
+      "E: :lsp log: info、restart、stop、trace、format のいずれでもありません",
+    );
+  });
+
+  it("completes its subcommands, then a server's name for those that take one", () => {
+    expect(lspWords([], ["gopls"])).toEqual([
+      "info",
+      "restart",
+      "stop",
+      "trace",
+      "format",
+    ]);
+    expect(lspWords(["trace"], ["gopls", "pyright"])).toEqual([
+      "gopls",
+      "pyright",
+    ]);
+    expect(lspWords(["info"], ["gopls"])).toEqual([]);
+    expect(lspWords(["trace", "gopls"], ["gopls"])).toEqual([]);
   });
 
   it("is an error in the hosts' words, and for what it does not know", async () => {
@@ -111,7 +135,7 @@ describe(":lsp", () => {
     });
     v.keys(":lsp enable<CR>");
     expect(v.engine.message?.text).toBe(
-      "E: :lsp enable: info、restart、stop、log、format のいずれでもありません",
+      "E: :lsp enable: info、restart、stop、trace、format のいずれでもありません",
     );
     v.keys(":lsp info x<CR>");
     expect(v.engine.message?.text).toBe("E488: 余分な文字があります");

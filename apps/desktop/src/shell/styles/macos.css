@@ -841,6 +841,20 @@
   clip-path: inset(50%);
 }
 
+/* The command line (`CommandLineSheet.tsx`): one line of the Editor's own
+   component after a colon, as the Editor's `:` draws it. */
+.command-line-colon {
+  flex: none;
+  font-weight: 600;
+  color: var(--secondary);
+}
+
+/* Its height is one of its lines' (`LineEditor`). */
+.command-line-editor {
+  flex: 1;
+  min-width: 0;
+}
+
 .picker-search-glyph {
   flex: none;
   width: 15px;
@@ -930,6 +944,8 @@
 .picker-note {
   margin: 0;
   color: var(--secondary);
+  /* A command's help is lines (`helpText`). */
+  white-space: pre-wrap;
 }
 
 /* Why the last answer did not work. It sits where the note sits, because it is

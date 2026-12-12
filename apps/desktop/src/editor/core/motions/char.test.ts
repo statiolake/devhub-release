@@ -78,7 +78,7 @@ describe("j and k keep curswant", () => {
     vim("ab|cd\n日本語").keys("j").is("abcd\n日|本語");
     vim("日|本語\nabcd").keys("j").is("日本語\nab|cd");
     vim("日本|語\nabcdef").keys("j").is("日本語\nabcd|ef");
-    vim("|\tx\nabcdefghij", { options: { tabstop: 8 } })
+    vim("|\tx\nabcdefghij", { options: { "editor.tab_width": 8 } })
       .keys("lj")
       .is("\tx\nabcdefgh|ij");
   });
@@ -152,30 +152,32 @@ describe("<BS> and <Space>, 'whichwrap'", () => {
     expect(vim("ab|c\ndef").keys("l").engine.lastFailed).toBe(true);
     expect(vim("abc\n|def").keys("<Left>").engine.lastFailed).toBe(true);
     expect(vim("ab|c\ndef").keys("<Right>").engine.lastFailed).toBe(true);
-    const all = { options: { whichwrap: "b,s,h,l,<,>" } };
+    const all = { options: { "editor.which_wrap": "b,s,h,l,<,>" } };
     vim("abc\n|def", all).keys("h").is("ab|c\ndef");
     vim("ab|c\ndef", all).keys("l").is("abc\n|def");
     vim("abc\n|def", all).keys("<Left>").is("ab|c\ndef");
     vim("ab|c\ndef", all).keys("<Right>").is("abc\n|def");
-    vim("abc\n|def", { options: { whichwrap: "<" } })
+    vim("abc\n|def", { options: { "editor.which_wrap": "<" } })
       .keys("<Left>")
       .is("ab|c\ndef");
   });
 
   it("do not wrap with an empty 'whichwrap'", () => {
-    const off = { options: { whichwrap: "" } };
+    const off = { options: { "editor.which_wrap": "" } };
     expect(vim("abc\n|def", off).keys("<BS>").engine.lastFailed).toBe(true);
     expect(vim("ab|c\ndef", off).keys("<Space>").engine.lastFailed).toBe(true);
   });
 
   it("is an option that refuses unknown flags", () => {
     const v = vim("|abc");
-    expect(v.option("whichwrap")).toBe("b,s");
-    expect(v.services?.options.set("whichwrap", "b,x", v.buffer)).toContain(
-      "E474",
-    );
-    expect(v.services?.options.set("ww", "b", v.buffer)).toBeUndefined();
-    expect(v.option("whichwrap")).toBe("b");
+    expect(v.option("editor.which_wrap")).toBe("b,s");
+    expect(
+      v.services?.options.set("editor.which_wrap", "b,x", "global", v.buffer),
+    ).toContain("E474");
+    expect(
+      v.services?.options.set("editor.which_wrap", "b", "global", v.buffer),
+    ).toBeUndefined();
+    expect(v.option("editor.which_wrap")).toBe("b");
   });
 
   it("count the line break after an operator", () => {

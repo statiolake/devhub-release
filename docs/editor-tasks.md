@@ -1793,7 +1793,7 @@ spec then says it) or dropped.
 **An Editor extension's commands**
 
 - `palette` entries are not DevHub palette rows yet: the palette
-  is the static `COMMANDS` table of the shell (`model/commandPalette.ts`)
+  is the static `COMMANDS` table of the shell (`model/commandLineEntries.ts`)
   and a dynamic row needs an id space and a way for main to run a
   subcommand in a Workspace's broker. Tests: `broker.test.ts`,
   `cmdlineComplete.test.ts`.

@@ -57,12 +57,14 @@ import { WebSessions, webSessionsPath } from "../web/webSessions.js";
 import { registerWebSignInIpc } from "../web/webSignIn.js";
 import { controlSocketPath } from "../cli/protocol.js";
 import { activeProfile } from "../../model/profile.js";
+import { USER_COMMANDS_REPOSITORY } from "../../model/keybindings.js";
+import { UserCommands } from "../extensions/userCommands.js";
 import {
 	customThemesOf,
 	themeSelectionOf,
 	titleBarModeOf,
 } from "../../model/config.js";
-import { RunningSettings } from "./runningSettings.js";
+import { RunningSettings, watchSettingsFile } from "./runningSettings.js";
 import { runGhProgram } from "../extensions/install.js";
 import { localRuntime } from "../runtime/registry.js";
 import { RunningExtensions } from "../extensions/running.js";
@@ -202,18 +204,14 @@ export async function bootstrapShell(
 	}
 	await controller.startRuntimes(userDataPath, loginEnvironment);
 	startupTrace("main:runtimes");
-	// After the runtimes, and this order is load-bearing.
-	//
-	// Registering this listener *publishes the current answer* — that is what
-	// makes a reader start in step with the window rather than with whatever it
-	// assumed — so it dispatches an intent, which drains, which runs the
-	// reconcile round the model asks for when the window comes into focus.
-	// Before `startRuntimes` there is no Agent adapter yet, because
-	// `wireAgents` runs inside it: the round found `agents()` undefined and
-	// reported it as the *machine* not answering, app-wide, for a tmux that was
-	// answering perfectly. The round is now unreachable before its adapter
-	// exists, and `AppController.reconcile` stops the process if it is ever
-	// reached that way again rather than blaming a host for DevHub's wiring.
+	// After the runtimes. Registering this listener *publishes the current
+	// answer* — that is what makes a reader start in step with the window
+	// rather than with whatever it assumed — so it dispatches an intent, which
+	// drains and follows the machines' loops. No reconcile round can come of
+	// that, here or anywhere before: the loops are made by `startRuntimes` in
+	// the step that has the Agent wiring in hand (`AppController.startLoops`),
+	// so before it there is no loop to start, and `AppController.reconcile`
+	// stops the process if a round is ever asked without its adapter.
 	shellWindowIfCreated()?.onWindowFocusChanged((focused) => {
 		controller.windowFocusChanged(focused);
 	});
@@ -394,6 +392,13 @@ export async function bootstrapShell(
 	controller.setExtensionService(extensionService);
 	const extensionLog = (line: string): void =>
 		console.warn(`[extensions] ${line}`);
+	const userCommands = new UserCommands({
+		configDirectory: activeProfile().configDirectory,
+		directory: join(userDataPath, "user-commands"),
+		said: (why) => {
+			controller.extensionNotRunning(USER_COMMANDS_REPOSITORY, why);
+		},
+	});
 	controller.setRunningExtensions(
 		new RunningExtensions({
 			root: extensionsRoot,
@@ -403,8 +408,14 @@ export async function bootstrapShell(
 			log: extensionLog,
 			said: (repository, why) =>
 				controller.extensionNotRunning(repository, why),
+			user: () => userCommands.extension(),
 		}),
 	);
+	// The person's commands follow their file as settings.toml does.
+	watchSettingsFile(userCommands.file, () => {
+		controller.extensionsInstalled();
+		return Promise.resolve();
+	});
 	installSettingsWindow({
 		settings,
 		logDirectory: logDirectoryFor(userDataPath),

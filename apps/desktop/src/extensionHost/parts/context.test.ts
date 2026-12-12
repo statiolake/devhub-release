@@ -15,7 +15,7 @@ function uiPart() {
       },
       role: "ui",
       main: "/ext/dist/ui.js",
-      settings: {},
+      settings: { global: {}, languages: {} },
     },
     {
       call: (member, args, subscription) => {

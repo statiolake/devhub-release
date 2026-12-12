@@ -35,15 +35,17 @@ version. Its release must be one written for this DevHub's extension API
   sent to the Agent beside the area. What it draws in its page is the
   extension's (its own frame); its README says what it shows and its keys.
 - **差分を開く** (`d`), a task entry (`command.task`): on the Orchestrator
-  screen's task popover, and in the palette beside a task's Agent, for a
+  screen's task popover, and in the command line beside a task's Agent, for a
   task with an open Workspace. It shows that Workspace's page with the
   Review side page (`pages.show`), beside the task's Agent.
 - **Its command**, `show_page:statiolake/review-relay`, has no default
   key: the person binds it, as the old tab's `Cmd+Q Cmd+R` was bound:
 
   ```toml
-  [keybindings.chords]
-  "Cmd+r" = "show_page:statiolake/review-relay"
+  [[keybindings]]
+  keys = "<D-q><D-r>"
+  in = ["global"]
+  command = "show_page:statiolake/review-relay"
   ```
 
   `show_review` went with the built-in tab; a binding that names it is

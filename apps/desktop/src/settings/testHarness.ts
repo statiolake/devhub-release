@@ -61,7 +61,7 @@ export function testConfig(
       timers: [],
     },
     terminal: { macOptionIsMeta: false, remoteClipboardRead: true },
-    editor: { options: {}, languageServers: {} },
+    editor: { settings: {}, languages: {}, languageServers: {} },
     extensions: {},
     voice: { enabled: false, model: "small" },
     browser: { mode: "off" },
@@ -108,7 +108,7 @@ export function testConfig(
       terminalMargin: 4,
     },
     themes: [],
-    keybindings: { prefix: "Cmd+q", chords: {} },
+    keybindings: [],
     workspaceSources: [],
     agentProfiles: [],
     // The one action DevHub ships, as a fresh config carries it.

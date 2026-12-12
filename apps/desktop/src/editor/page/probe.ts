@@ -22,6 +22,7 @@ import type { FileTree } from "./fileTree/tree";
 import { itemKey } from "./picker/model";
 import type { Pickers } from "./picker/pickers";
 import { featuresProbe } from "./probeFeatures";
+import { LINE_EDITOR, lineEditorIn } from "./lineEditor";
 
 export interface ProbeOptions {
   readonly controller: EditorController;
@@ -68,7 +69,7 @@ export function installProbe(options: ProbeOptions): void {
     }),
     /** One line of the current model. */
     line: (n: number) => m().model.getLineContent(n),
-    /** 'incsearch' / 'inccommand': the command line's text as typed so far. */
+    /** `editor.incremental_search` / `editor.incremental_command`: the command line's text as typed so far. */
     previewLine: (kind: "/" | "?" | ":", text: string) => {
       c.previewSearch(kind, text);
     },
@@ -402,13 +403,19 @@ export function installProbe(options: ProbeOptions): void {
       const input = page.querySelector<HTMLInputElement>(
         "input.devhub-editor-cmdline-input",
       );
+      // `:`'s is the command line (`lineEditor.ts`), `/` `?`'s an input
+      const lineRoot = page.querySelector(`.${LINE_EDITOR}`);
+      const line = lineRoot === null ? undefined : lineEditorIn(lineRoot);
       // the message shown: the status bar's (an error is DevHub's notice)
       const row = page.querySelector<HTMLElement>(".devhub-editor-message");
       return {
         awaited: c.chrome().awaited ?? null,
-        value: input?.value ?? null,
-        caret: input?.selectionStart ?? null,
-        focused: input !== null && document.activeElement === input,
+        value: line?.text ?? input?.value ?? null,
+        caret: line?.caret ?? input?.selectionStart ?? null,
+        focused:
+          line?.focused ?? (input !== null && document.activeElement === input),
+        /** The command line's Vim mode (it starts in insert). */
+        mode: line?.mode ?? null,
         row: row?.textContent ?? null,
         /** Why the line failed, under the field. */
         note:

@@ -3,7 +3,10 @@ import {
   reservedProfileIdRule,
   secretRuleSentence,
 } from "./domain.js";
+import { FILE_SETTINGS, LANGUAGE_FILE_SETTINGS } from "./editorSettings.js";
 import { DEFAULT_ORCHESTRATOR_PERMISSIONS } from "./orchestratorPermissions.js";
+import { describeSchema } from "./schema.js";
+import { LANGUAGE_SECTION, type SettingDeclaration } from "./settingLayers.js";
 import { settingsFilesWhere } from "./workspaceSettings.js";
 
 /**
@@ -295,14 +298,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
     header: "[editor]",
     docs: "docs/editor.md",
     keys: [
-      {
-        key: "editor.options",
-        type: "table of name = bool | int | string",
-        default: "{}",
-        means:
-          "The Editor's options at startup, by name or short name (`:set` in the Editor): ts = 2, ignorecase = true. One the Editor does not know, or refuses, is said in its message row.",
-        example: "{ ts = 2, ignorecase = true }",
-      },
+      ...FILE_SETTINGS.map(editorSettingReference),
       {
         key: "editor.language_servers.*.command",
         type: "array of strings (required without `package`)",
@@ -329,7 +325,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         key: "editor.language_servers.*.languages",
         type: "array of language ids (required)",
         means:
-          "The languages the server serves, by the Editor's language ids (the `'filetype'` of a buffer): every language Monaco ships (`c`, `cpp`, `csharp`, `java`, `kotlin`, `lua`, `python`, `ruby`, `shell`, …) and DevHub's own `json`, `jsonc`, `toml`, `nim`, `terraform` (`.tf`), `terraform-vars` (`.tfvars`) and `hcl`. The id is also the `languageId` the server is told.",
+          "The languages the server serves, by the Editor's language ids (the `editor.language` of a buffer): every language Monaco ships (`c`, `cpp`, `csharp`, `java`, `kotlin`, `lua`, `python`, `ruby`, `shell`, …) and DevHub's own `json`, `jsonc`, `toml`, `nim`, `terraform` (`.tf`), `terraform-vars` (`.tfvars`) and `hcl`. The id is also the `languageId` the server is told.",
         example: '["rust"]',
       },
       {
@@ -369,6 +365,16 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
           '["rust-analyzer.check.overrideCommand", "rust-analyzer.cargo.extraEnv"]',
       },
     ],
+  },
+  {
+    header: "[language.<id>.editor]",
+    docs: "docs/editor.md",
+    note: "One table per language, by the Editor's language id (`editor.language`: `go`, `markdown`, `gitcommit`): the values for that language's buffers of the [editor] settings that admit the language scope, before [editor]'s (`:setlanguage --persist` writes here). An extension's settings take the same shape in the settings tree: `[language.markdown.copilot] enabled = false`.",
+    keys: LANGUAGE_FILE_SETTINGS.map((setting) => ({
+      ...editorSettingReference(setting),
+      key: `${LANGUAGE_SECTION}.*.${setting.key}`,
+      means: `${setting.description} For this language's buffers; absent: [editor]'s.`,
+    })),
   },
   {
     header: '[extensions."owner/repo"]',
@@ -480,22 +486,36 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
     ],
   },
   {
-    header: "[keybindings]",
+    header: "[[keybindings]]",
+    docs: "docs/keybindings.md",
     keys: [
       {
-        key: "keybindings.prefix",
-        type: 'string key, e.g. "Cmd+q"',
-        default: '"Cmd+q"',
-        means: "The chord prefix every DevHub chord starts with.",
-        example: '"Ctrl+a"',
+        key: "keybindings[].keys",
+        type: "string: a key sequence in Vim notation",
+        means:
+          "The keys: `<D-q>N` (⌘Q then N), `<D-[>`, `gd`, `<C-w>n`. One binding per sequence per place: none is a prefix of another.",
+        example: '"<D-q><D-j>"',
       },
       {
-        key: "keybindings.chords",
-        type: 'table "<second key>" = "<command id>" ("" unbinds)',
-        default: "{}",
+        key: "keybindings[].in",
+        type: "string or list: global, a region (shell sidebar agents conversations terminal side editor modal), an Editor mode (normal visual operator insert replace)",
         means:
-          "Your chords over the shipped ones; command ids: `devhub --tell commands`.",
-        example: '{ "n" = "next_agent" }',
+          "Where the keys are taken. Main's layer takes global and the focused region's first; the Editor's engine its modes'.",
+        example: '["normal", "visual"]',
+      },
+      {
+        key: "keybindings[].command",
+        type: 'string: a command id, or "" to remove the default on these keys there',
+        means:
+          "DevHub's (`devhub --tell commands`), `ext:<owner/repo>:<id>`, `user:<id>` (your `commands.ts`), the Editor's `<kind>:<id>`, or `keys`.",
+        example: '"show_terminal"',
+      },
+      {
+        key: "keybindings[].args",
+        type: "list of strings",
+        means:
+          "The command's arguments (none when absent): an extension's or yours get them as words; `keys` takes one, the keys to type (`<Cmd>cmd args<CR>` runs a command among them).",
+        example: '[">gv"]',
       },
     ],
   },
@@ -1177,4 +1197,33 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
 /** Every entry, in the order above. */
 export function configKeyReferences(): ConfigKeyReference[] {
   return CONFIG_REFERENCE.flatMap((section) => section.keys);
+}
+
+/** A value of an Editor setting as TOML writes it. */
+function toml(value: unknown): string {
+  return typeof value === "string" ? JSON.stringify(value) : String(value);
+}
+
+/**
+ * An Editor setting's entry, from its declaration (`model/editorSettings.ts`).
+ * Its default is said in `means`, not as `default`: a value written in the
+ * file is the file's even when it equals the default (`:set` says
+ * `settings.toml` as its source).
+ */
+function editorSettingReference(
+  setting: SettingDeclaration,
+): ConfigKeyReference {
+  const scopes = setting.scopes.filter((s) => s !== "global");
+  return {
+    key: setting.key,
+    type: describeSchema(setting.schema),
+    means: `${setting.description} Default ${toml(setting.default)}.${
+      scopes.length > 0
+        ? ` A ${scopes.join(" or ")} value set by \`:set\` in the Editor goes before it.`
+        : ""
+    }`,
+    example: toml(
+      typeof setting.default === "boolean" ? !setting.default : setting.default,
+    ),
+  };
 }

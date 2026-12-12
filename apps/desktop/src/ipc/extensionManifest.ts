@@ -13,6 +13,13 @@
  */
 
 import type { ExtensionCommandWire } from "./extensionBroker.js";
+import { checkValue, type Schema } from "../model/schema.js";
+import {
+	LANGUAGE_SECTION,
+	type FileValues,
+	type SettingDeclaration,
+	type SettingScope as ValueScope,
+} from "../model/settingLayers.js";
 
 // ---- versions, roles, capabilities ----------------------------------------------------
 
@@ -137,6 +144,7 @@ export const API_MEMBERS = {
 	"part.call": m("call", null),
 	handle: m("local", null),
 	"settings.get": m("local", null),
+	"settings.set": m("call", null),
 	"settings.onDidChange": m("subscribe", null),
 	"storage.get": m("call", null),
 	"storage.set": m("call", null),
@@ -358,6 +366,14 @@ export interface ServerDeclaration {
 	 * proxy, such as `http.proxy`. A key covers what is under it.
 	 */
 	readonly personOnly: readonly string[];
+	/**
+	 * A boolean setting of this extension's (`settings`, by its name there)
+	 * that gates serving: DevHub gives the server a document only while
+	 * that setting's value in effect for the document is `true`
+	 * (`LspServerConfigWire.enabledBy`, `docs/editor-extensions.md`
+	 * "Serving per document").
+	 */
+	readonly enabledBy?: string;
 }
 
 export interface PartManifest {
@@ -394,7 +410,7 @@ export interface CommandManifest {
 	readonly palette: readonly PaletteEntryManifest[];
 	/**
 	 * `command.task`: entries in a task's action area (the Orchestrator's
-	 * popover) and the palette, run with the task's context
+	 * popover) and the command line, run with the task's context
 	 * (`TaskCommandContext`). Their ids share the subcommands' one namespace
 	 * with `palette`'s.
 	 */
@@ -472,26 +488,28 @@ export interface SecretManifest {
  */
 export type SettingScope = "person" | "workspace";
 
-export type SettingManifest = { readonly scope: SettingScope } & (
-	| {
-			readonly type: "string";
-			readonly default: string;
-			readonly description: string;
-	  }
-	| {
-			readonly type: "integer" | "number";
-			readonly default: number;
-			readonly description: string;
-	  }
-	| {
-			readonly type: "boolean";
-			readonly default: boolean;
-			readonly description: string;
-	  }
-);
+/**
+ * An extension's setting, its type in the one schema language
+ * (`model/schema.ts`), as the Editor's settings and the commands'
+ * arguments are. The manifest (API 3) spells the type as `type`:
+ * `string`, `integer`, `number` or `boolean` (`settingSchema`).
+ */
+export interface SettingManifest {
+	readonly scope: SettingScope;
+	/**
+	 * The scopes its value may be held at, as a DevHub setting's
+	 * (`model/settingCommands.ts`), widest first: `global` always, and
+	 * `language` and `buffer` when declared (`"scopes"` in the manifest;
+	 * absent, `["global"]`).
+	 */
+	readonly scopes: readonly ValueScope[];
+	readonly schema: Schema;
+	readonly default: string | number | boolean;
+	readonly description: string;
+}
 
 export interface ExtensionManifest {
-	/** Its name in the palette's info and log rows: lower case, digits and `-`. */
+	/** Its name in the command line's info and log rows: lower case, digits and `-`. */
 	readonly name: string;
 	readonly title: string;
 	readonly version: string;
@@ -532,15 +550,20 @@ export function extensionTreeRules(manifests: readonly ExtensionManifest[]): {
 	readonly personOnly: readonly string[];
 	readonly declared: readonly {
 		readonly key: string;
-		readonly type: SettingManifest["type"];
+		readonly schema: Schema;
+		readonly language: boolean;
 	}[];
 } {
 	const personOnly: string[] = [];
-	const declared: { key: string; type: SettingManifest["type"] }[] = [];
+	const declared: { key: string; schema: Schema; language: boolean }[] = [];
 	for (const manifest of manifests) {
 		for (const [name, setting] of Object.entries(manifest.settings)) {
 			const key = extensionSettingKey(manifest, name);
-			declared.push({ key, type: setting.type });
+			declared.push({
+				key,
+				schema: setting.schema,
+				language: setting.scopes.includes("language"),
+			});
 			if (setting.scope === "person") personOnly.push(key);
 		}
 		for (const part of Object.values(manifest.parts))
@@ -552,19 +575,78 @@ export function extensionTreeRules(manifests: readonly ExtensionManifest[]): {
 
 /**
  * An extension's settings as its parts read them (`ctx.settings`): each
- * declared setting's value in `tree` (the settings tree its part is
- * answered from: its Workspace's, or the person's for a `ui` part), else
- * the manifest's default. The tree's values were checked against the
- * types where it was merged.
+ * declared setting's value in effect at the global scope (this run's over
+ * the tree's, else the manifest's default) and, for one that admits the
+ * language scope, at each language that has a value of its own (this
+ * run's over the tree's). The tree is the one its part is answered from
+ * (its Workspace's, or the person's for a `ui` part), its values checked
+ * against the types where it was merged; `run` is DevHub's run-time
+ * layer, every extension's keys.
  */
-export function extensionSettingsFrom(
+export interface PartSettingsWire {
+	readonly global: { readonly [name: string]: ManifestJson };
+	readonly languages: {
+		readonly [language: string]: { readonly [name: string]: ManifestJson };
+	};
+}
+
+export function extensionPartSettings(
 	manifest: Pick<ExtensionManifest, "name" | "settings">,
 	tree: { readonly [key: string]: unknown },
-): Record<string, ManifestJson> {
-	const out: Record<string, ManifestJson> = {};
+	run: FileValues,
+): PartSettingsWire {
+	const file = extensionSettingValues([manifest], tree);
+	const global: Record<string, ManifestJson> = {};
+	const languages: Record<string, Record<string, ManifestJson>> = {};
+	const ids = new Set([
+		...Object.keys(file.languages),
+		...Object.keys(run.languages),
+	]);
 	for (const [name, setting] of Object.entries(manifest.settings)) {
-		let value: unknown = tree;
-		for (const part of extensionSettingKey(manifest, name).split(".")) {
+		const key = extensionSettingKey(manifest, name);
+		global[name] = run.global[key] ?? file.global[key] ?? setting.default;
+		if (!setting.scopes.includes("language")) continue;
+		for (const id of ids) {
+			const value = run.languages[id]?.[key] ?? file.languages[id]?.[key];
+			if (value !== undefined) (languages[id] ??= {})[name] = value;
+		}
+	}
+	return { global, languages };
+}
+
+/**
+ * The extensions' settings as declarations of the one kind DevHub's own
+ * are (`model/settingCommands.ts`): keyed `<name>.<setting>`, so `:set`
+ * and its kind, completion, the language scope and the Settings window
+ * take them as they take DevHub's.
+ */
+export function extensionSettingDeclarations(
+	manifests: readonly Pick<ExtensionManifest, "name" | "settings">[],
+): SettingDeclaration[] {
+	return manifests.flatMap((manifest) =>
+		Object.entries(manifest.settings).map(([name, setting]) => ({
+			key: extensionSettingKey(manifest, name),
+			schema: setting.schema,
+			default: setting.default,
+			scopes: setting.scopes,
+			description: setting.description,
+		})),
+	);
+}
+
+/**
+ * The file layer of the extensions' settings in a settings tree (merged,
+ * its values checked against the types there): each declared setting's
+ * value at its key, and at `language.<id>.<key>` for one that admits the
+ * language scope.
+ */
+export function extensionSettingValues(
+	manifests: readonly Pick<ExtensionManifest, "name" | "settings">[],
+	tree: { readonly [key: string]: unknown },
+): FileValues {
+	const at = (from: unknown, path: readonly string[]): unknown => {
+		let value = from;
+		for (const part of path)
 			value =
 				typeof value === "object" &&
 				value !== null &&
@@ -572,13 +654,33 @@ export function extensionSettingsFrom(
 				Object.hasOwn(value, part)
 					? (value as Record<string, unknown>)[part]
 					: undefined;
+		return value;
+	};
+	const scalar = (value: unknown): value is boolean | number | string =>
+		typeof value === "boolean" ||
+		typeof value === "number" ||
+		typeof value === "string";
+	const global: Record<string, boolean | number | string> = {};
+	const languages: Record<
+		string,
+		Record<string, boolean | number | string>
+	> = {};
+	const sections = at(tree, [LANGUAGE_SECTION]);
+	const ids =
+		typeof sections === "object" && sections !== null
+			? Object.keys(sections)
+			: [];
+	for (const declaration of extensionSettingDeclarations(manifests)) {
+		const path = declaration.key.split(".");
+		const value = at(tree, path);
+		if (scalar(value)) global[declaration.key] = value;
+		if (!declaration.scopes.includes("language")) continue;
+		for (const id of ids) {
+			const one = at(tree, [LANGUAGE_SECTION, id, ...path]);
+			if (scalar(one)) (languages[id] ??= {})[declaration.key] = one;
 		}
-		out[name] =
-			value === undefined || value === null
-				? setting.default
-				: (value as ManifestJson);
 	}
-	return out;
+	return { global, languages };
 }
 
 /** One reason a manifest is refused, at a JSON path (`parts.ui.node`). */
@@ -866,8 +968,13 @@ function servers(
 			"initializationOptions",
 			"settings",
 			"personOnly",
+			"enabledBy",
 		]);
 		if (!record) return;
+		const enabledBy =
+			record.enabledBy === undefined
+				? undefined
+				: checker.string(record.enabledBy, join(at, "enabledBy"));
 		const pkg =
 			record.package === undefined
 				? undefined
@@ -943,6 +1050,7 @@ function servers(
 				...(pkg === undefined ? {} : { package: pkg }),
 				...(version === undefined ? {} : { version }),
 				...(typeof section === "string" ? { initOptionsSection: section } : {}),
+				...(enabledBy === undefined ? {} : { enabledBy }),
 			});
 	});
 	return out;
@@ -1139,6 +1247,7 @@ function setting(
 		"default",
 		"description",
 		"scope",
+		"scopes",
 	]);
 	if (!record) return undefined;
 	const description = checker.string(
@@ -1157,28 +1266,80 @@ function setting(
 	const fallback = record.default;
 	const at = join(path, "default");
 	if (description === undefined) return undefined;
+	const schema = settingSchema(type, description);
+	if (schema === undefined) {
+		checker.refuse(
+			join(path, "type"),
+			"must be string, integer, number or boolean",
+		);
+		return undefined;
+	}
+	if (
+		typeof fallback !== "string" &&
+		typeof fallback !== "number" &&
+		typeof fallback !== "boolean"
+	) {
+		checker.refuse(at, `must be a ${String(type)}`);
+		return undefined;
+	}
+	if ("error" in checkValue(schema, fallback)) {
+		checker.refuse(at, `must be a ${String(type)}`);
+		return undefined;
+	}
+	const scopes = valueScopes(checker, record.scopes, join(path, "scopes"));
+	if (scopes === undefined) return undefined;
+	return { scope, scopes, schema, default: fallback, description };
+}
+
+/** The value scopes an extension's setting may declare, widest first (no `window`: an extension has none of its own). */
+const EXTENSION_VALUE_SCOPES: readonly ValueScope[] = [
+	"global",
+	"language",
+	"buffer",
+];
+
+/** A setting's `scopes`: absent, `["global"]`; else some of `EXTENSION_VALUE_SCOPES`, `global` among them, put widest first. */
+function valueScopes(
+	checker: Checker,
+	value: Json,
+	path: string,
+): ValueScope[] | undefined {
+	if (value === undefined) return ["global"];
+	const names = checker.strings(value, path);
+	const words = EXTENSION_VALUE_SCOPES.join(", ");
+	for (const name of names)
+		if (!(EXTENSION_VALUE_SCOPES as readonly string[]).includes(name)) {
+			checker.refuse(path, `${JSON.stringify(name)} is not a scope (${words})`);
+			return undefined;
+		}
+	if (new Set(names).size !== names.length) {
+		checker.refuse(path, "names a scope twice");
+		return undefined;
+	}
+	if (!names.includes("global")) {
+		checker.refuse(
+			path,
+			"must include global: every setting has a value in the settings files",
+		);
+		return undefined;
+	}
+	return EXTENSION_VALUE_SCOPES.filter((one) => names.includes(one));
+}
+
+/** A manifest's `type` as a schema of the one language. */
+function settingSchema(type: unknown, description: string): Schema | undefined {
 	switch (type) {
 		case "string":
-			if (typeof fallback !== "string") break;
-			return { scope, type, default: fallback, description };
+			return { type: "string", description };
 		case "boolean":
-			if (typeof fallback !== "boolean") break;
-			return { scope, type, default: fallback, description };
+			return { type: "boolean", description };
 		case "number":
-			if (typeof fallback !== "number" || !Number.isFinite(fallback)) break;
-			return { scope, type, default: fallback, description };
+			return { type: "number", description };
 		case "integer":
-			if (!Number.isInteger(fallback)) break;
-			return { scope, type, default: fallback as number, description };
+			return { type: "number", integer: true, description };
 		default:
-			checker.refuse(
-				join(path, "type"),
-				"must be string, integer, number or boolean",
-			);
 			return undefined;
 	}
-	checker.refuse(at, `must be a ${type}`);
-	return undefined;
 }
 
 /**
@@ -1561,6 +1722,20 @@ export function validateManifest(value: unknown): ManifestResult {
 			if (read) settings[key] = read;
 		}
 	}
+	// A server's gate names one of the extension's own boolean settings.
+	for (const role of PART_ROLES)
+		parts[role]?.servers.forEach((server, index) => {
+			if (server.enabledBy === undefined) return;
+			const at = `parts.${role}.servers[${String(index)}].enabledBy`;
+			const gate = settings[server.enabledBy];
+			if (gate === undefined)
+				checker.refuse(
+					at,
+					`names ${JSON.stringify(server.enabledBy)}, which is not one of this extension's settings`,
+				);
+			else if (gate.schema.type !== "boolean")
+				checker.refuse(at, `names ${server.enabledBy}, which is not a boolean`);
+		});
 
 	if (
 		checker.problems.length > 0 ||
@@ -1821,7 +1996,7 @@ export function grantedAt(
 	};
 }
 
-/** An extension's commands as the broker and the shell list them (`ext/commands`, the palette): none without a `command`. */
+/** An extension's commands as the broker and the shell list them (`ext/commands`, the command line): none without a `command`. */
 export function extensionCommandWire(extension: {
 	readonly repository: string;
 	readonly manifest: ExtensionManifest;

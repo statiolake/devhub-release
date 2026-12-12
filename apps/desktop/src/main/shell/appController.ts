@@ -14,6 +14,15 @@
  * happens to be current.
  */
 
+import { editorSetting } from "../../model/editorSettings.js";
+import { checkValue } from "../../model/schema.js";
+import {
+	LANGUAGE_ID,
+	languagePath,
+	type FileValues,
+	type SettingDeclaration,
+} from "../../model/settingLayers.js";
+import type { EditorSettingsWire } from "../../ipc/contract.js";
 import { GroupService } from "../group/groupService.js";
 import { groupsOnDisk } from "../group/groupStore.js";
 import { createDraftOwnerWatch } from "../orchestrator/draftOwner.js";
@@ -92,7 +101,9 @@ import {
 	type ContentFocusWire,
 	type UsageLimitsWire,
 	type WorkspacePickerEvent,
+	type ClosedLinkWire,
 } from "../../ipc/contract.js";
+import { closedLine, closedLink, closedReading } from "../../model/archive.js";
 import {
 	type AgentLaunchWire,
 	type AgentProfiles,
@@ -109,7 +120,11 @@ import {
 } from "../../ipc/appShell.js";
 import { placeWorkspaceBelow } from "../../model/workspaceOrder.js";
 import { AppCoordinator, type Effect } from "../../model/coordinator.js";
-import { terminalRefusalInUi, turnReadable } from "../../model/turns.js";
+import {
+	terminalRefusalInUi,
+	turnReadable,
+	wordsAfterTold,
+} from "../../model/turns.js";
 import {
 	CLOSE_BUDGET_MS,
 	CloseTimeout,
@@ -318,6 +333,8 @@ import type {
 } from "../../ipc/extensionBroker.js";
 import {
 	extensionCommandWire,
+	extensionSettingDeclarations,
+	extensionSettingValues,
 	extensionTreeRules,
 	type TaskCommandContextWire,
 	type TaskCommandsWire,
@@ -908,15 +925,26 @@ import {
 import {
 	installKeyboard,
 	setArmingObserver,
+	keyPlatform,
 	runCommand,
-	setChordLayout,
+	setKeymap,
 	type ChordHost,
 } from "./keyboard.js";
+import {
+	editorKeybindingsWire,
+	extensionCommandOf,
+	keysForCommand,
+	MainKeymap,
+	USER_COMMANDS_REPOSITORY,
+	type ExtensionCommand,
+} from "../../model/keybindings.js";
 import { resolveChord } from "./chords.js";
 import {
-	commandPaletteRows,
-	rememberRecentCommand,
-} from "../../model/commandPalette.js";
+	commandLineEntries,
+	commandLineTable,
+	lineWords,
+} from "../../model/commandLineEntries.js";
+import { helpText, readLine } from "../../model/commandLine.js";
 import {
 	isAppHistorySurface,
 	isDestinationSurface,
@@ -925,15 +953,12 @@ import {
 import type { NavigationDirection } from "../../model/navigationHistory.js";
 import { chordInputSourcePort } from "./inputSourceHelper.js";
 import { workspaceTerminalSurfaceKey } from "../../ipc/terminal.js";
-import { describeChordKey } from "../../model/chordKeys.js";
 import {
 	COMMANDS,
+	isBoundCommandId,
 	isCommandId,
 	isExtensionRowId,
-	keysForCommand,
 	parseExtensionRowId,
-	resolveBindings,
-	type PaletteCommandId,
 	type CommandNeeds,
 } from "../../model/commands.js";
 import {
@@ -1068,6 +1093,9 @@ const NEEDS_PHRASE: Readonly<Record<Exclude<CommandNeeds, "nothing">, string>> =
 /** More rounds than any real chain needs, and fewer than a cycle survives. */
 const MAX_DRAIN_ROUNDS = 512;
 
+/** How many lines the command line keeps run (Vim's `history` default). */
+const COMMAND_LINE_HISTORY = 50;
+
 /** How long the shutdown waits for the effects under way to end. */
 const EFFECTS_AT_QUIT_MS = 1_000;
 
@@ -1076,7 +1104,7 @@ const EFFECTS_AT_QUIT_MS = 1_000;
  *
  * `below-selection` is for the flows a person runs from DevHub itself to add
  * a Workspace next to what they are in — the folder picker (`Cmd+Q F`, Add
- * Workspace… in the palette and the menu), an SSH folder, New Project, Clone:
+ * Workspace… in the command line and the menu), an SSH folder, New Project, Clone:
  * directly under the Workspace the selection is in (`placeWorkspaceBelow`).
  * `automatic` is everything else — `devhub <folder>` from a terminal, VS
  * Code's own opens, Reopen Closed, an Issue's worktree — which is not said
@@ -1100,6 +1128,14 @@ interface PendingRequest {
 	readonly settle: (outcome: IntentOutcome) => void;
 	readonly fail: (error: unknown) => void;
 	readonly deadline: Deadline;
+}
+
+/** The machines' loops, which exist once their wiring does (`AppController.loops`). */
+interface RunningLoops {
+	/** One per machine with an Agent on it: the reconcile rounds. */
+	readonly agents: AgentReconcilers;
+	/** One per machine with a Workspace on it: its terminals' activity. */
+	readonly terminals: AgentReconcilers;
 }
 
 /** The longest the startup sweep waits for the first terminal (`launchMilestones.ts`). */
@@ -1451,30 +1487,21 @@ export class AppController {
 	 * looking (`pollCadence.ts`), told by `presence.ts` (`watchForWake`).
 	 */
 	private readonly pollCadence = new PollCadence();
-	private readonly agentReconcilers = new AgentReconcilers({
-		pace: this.pollCadence,
-		reconcile: (host) => this.reconcileAgentsOn(host.id),
-		onFailure: (error) => {
-			// The round already reported itself: an Agent operation that failed is
-			// published where every operation failure is published. What is left
-			// here is the round's own bookkeeping, and it belongs in the log.
-			console.error(error instanceof Error ? error.stack : error);
-		},
-	});
 	/**
-	 * One loop per machine with a Workspace on it, reading its terminals' panes
-	 * at most once a second. See `terminalActivityLoop.ts`.
+	 * The loops that keep the model true of the machines: one Agent loop per
+	 * machine with an Agent on it, and one terminal-activity loop per machine
+	 * with a Workspace on it (`terminalActivityLoop.ts`).
+	 *
+	 * They exist only once what their rounds ask through does: `startRuntimes`
+	 * makes them, in the step that has the terminal wiring and the Agent
+	 * wiring in hand (`startLoops`), and nothing before it can start one. A
+	 * round is a question to the Agent adapter and the terminal runtimes, so
+	 * a loop that could exist before them could only ask too early
+	 * (`AppController.reconcile`'s invariant) or skip the question. Until then
+	 * there is nothing to follow: `startLoops` follows the model as it is then,
+	 * and every projection change after follows it again.
 	 */
-	private readonly terminalActivity = new AgentReconcilers({
-		pace: this.pollCadence,
-		reconcile: (host) => this.observeTerminalsOn(host.id),
-		onFailure: (error) => {
-			console.error(error instanceof Error ? error.stack : error);
-		},
-		record: () => {
-			activityCounters.record(COUNTER.terminalActivityRound);
-		},
-	});
+	private loops: RunningLoops | undefined;
 	/** Each machine's output clock, round to round (`PaneActivityTracker`). */
 	private readonly paneTrackers = new Map<RuntimeId, PaneActivityTracker>();
 	private readonly terminalActivityFailures = new FailureOnce();
@@ -1697,6 +1724,13 @@ export class AppController {
 			publishTheme: (wire) => {
 				shellDocument()?.send(CHANNELS.editorThemeChanged, wire);
 			},
+			keybindings: () =>
+				editorKeybindingsWire(this.config.keybindings, this.mainKeymap),
+			publishKeybindings: (wire) => {
+				shellDocument()?.send(CHANNELS.editorKeybindingsChanged, wire);
+			},
+			runBoundCommand: (workspaceId, command, args) =>
+				this.runCommandFromEditor(workspaceId, command, args),
 			theme: () => themePublicationIfInstalled()?.current(),
 			font: () => this.editorFont(),
 			readClipboard: () => electron.clipboard.readText(),
@@ -1707,7 +1741,15 @@ export class AppController {
 						? []
 						: [{ repository: wire.repository, name: wire.name, ex: wire.ex }];
 				}),
-			options: () => this.config.editor.options,
+			settings: () => this.editorSettingsWire(),
+			publishSettings: (wire) => {
+				shellDocument()?.send(CHANNELS.editorSettingsChanged, wire);
+			},
+			setRunSetting: (key, value, language) => {
+				this.setRunSetting(key, value, language);
+			},
+			persistSetting: (key, value, language) =>
+				this.persistEditorSetting(key, value, language),
 			ask: (request) =>
 				shellWindowIfCreated()?.modals.ask(request) ?? Promise.resolve(-1),
 			openContainerTerminal: (workspaceId) =>
@@ -1766,6 +1808,9 @@ export class AppController {
 					throw failure;
 				}
 			},
+			// `--persist` of an extension's setting: the file itself (through
+			// a link, its target), as an editor writes it.
+			writeUser: (text) => writeFile(editorSettingsFile, text, "utf8"),
 			place: (workspaceId) => {
 				const workspace = this.coordinator.model.workspace(
 					parseWorkspaceId(workspaceId),
@@ -1850,6 +1895,14 @@ export class AppController {
 		workspaceSettingsStore.onDidChangePerson((settings) =>
 			this.extensionHosts?.personSettingsChanged(settings),
 		);
+		// The extensions' settings' file layer of every Editor page: each
+		// tree as read, a first read too.
+		workspaceSettingsStore.onDidRead((workspaceId, settings) => {
+			const before = this.settingsTrees.get(workspaceId);
+			this.settingsTrees.set(workspaceId, settings);
+			if (JSON.stringify(before) !== JSON.stringify(settings))
+				this.editors?.publishSettings();
+		});
 		// Watched as `settings.toml` is (`watchSettingsFile`).
 		this.stopWatchingEditorSettings = watchSettingsFile(
 			editorSettingsFile,
@@ -1967,9 +2020,7 @@ export class AppController {
 					reveal,
 					split,
 				),
-			writeClipboard: (text) => {
-				electron.clipboard.writeText(text);
-			},
+			writeClipboard: (text) => electron.clipboard.writeText(text),
 			readClipboard: () => electron.clipboard.readText(),
 			openExternal: (url) => electron.shell.openExternal(url),
 			pickElement: (workspaceId, title) => {
@@ -2030,6 +2081,10 @@ export class AppController {
 			workspaceSettings: (workspaceId) =>
 				workspaceSettingsStore.state(workspaceId),
 			personSettings: () => workspaceSettingsStore.personState(),
+			runSettings: () => this.runSettingValues(),
+			setRunSetting: (key, value, language) => {
+				this.setRunSetting(key, value, language);
+			},
 			programsCovered: (workspaceId, targets, where, delivered) =>
 				workspaceSettingsStore.programsCovered(
 					workspaceId,
@@ -2379,7 +2434,8 @@ export class AppController {
 				this.report(this.noticeOf(errorWire(failure, what))),
 			model: () => this.coordinator.model,
 		});
-		const terminalRuntimes = this.terminalsWiring.runtimes;
+		const terminalsWiring = this.terminalsWiring;
+		const terminalRuntimes = terminalsWiring.runtimes;
 		// The theme, before any tmux server is brought up: a server is started
 		// with it, and told again on every change after (`themePublication.ts`).
 		this.publishTerminalTheme();
@@ -2924,8 +2980,7 @@ export class AppController {
 				},
 			);
 		}, SWEEP_WAIT_MS);
-		this.agentReconcilers.follow(this.agentHosts());
-		this.terminalActivity.follow(this.terminalHosts());
+		this.startLoops(terminalsWiring, agentWiring);
 		this.repositoryStatus.start();
 		this.watchForWake();
 		this.scratch.start();
@@ -3101,7 +3156,7 @@ export class AppController {
 		const wake = (): void => {
 			for (const runtime of liveRuntimes()) runtime.resumed();
 			this.extensionHosts?.resumed();
-			this.agentReconcilers.wake();
+			this.loops?.agents.wake();
 			// A nightly switch to off whose hour passed in the sleep.
 			this.orchestrator?.wake();
 			// A Mac asleep across midnight wakes to a timer aimed at a moment
@@ -3416,6 +3471,12 @@ export class AppController {
 				// workbench is the freed width. Nothing here lays anything out.
 				this.dispatchOwn({ type: "toggle_sidebar" });
 			},
+			runExtensionCommand: (command, args) => {
+				this.runBoundExtensionCommand(command, args);
+			},
+			reportKeyFailure: (text) => {
+				this.report(this.noticeOf(errorWire(new Error(text), "キー操作")));
+			},
 			terminalZoom: (direction) => {
 				// A question that is up holds the keyboard, so this is all but
 				// unreachable while one is — and "all but" is not a rule. The
@@ -3567,14 +3628,10 @@ export class AppController {
 			},
 			navigateHistory: (direction) => this.navigateHistory(direction),
 			copyLink: (link, markdown) => {
-				try {
-					this.copyDevhubLink(link, markdown);
-				} catch (error: unknown) {
-					report(error);
-				}
+				this.copyDevhubLink(link, markdown).catch(report);
 			},
-			openCommandPalette: () => {
-				void this.openCommandPalette(chordHost);
+			openCommandLine: () => {
+				void this.openCommandLine(chordHost);
 			},
 		};
 		this.chordHost = chordHost;
@@ -3629,18 +3686,280 @@ export class AppController {
 	 * file is already re-read when it changes and a keyboard that needed a
 	 * restart would be the one setting in DevHub that did.
 	 *
-	 * A `[keybindings]` table that would not validate never gets here: the store
+	 * A `[[keybindings]]` table that would not validate never gets here: the store
 	 * refuses the whole file and keeps the last one that parsed, which is why
 	 * `resolveBindings` can skip a bad entry rather than having an opinion about
 	 * it.
 	 */
 	private applyChordLayout(): void {
-		const spec = this.config.keybindings;
-		const resolved = resolveBindings(spec);
-		setChordLayout({
-			prefix: resolved.prefix,
-			table: resolved.bindings,
-		});
+		this.mainKeymap = new MainKeymap(this.config.keybindings, keyPlatform());
+		setKeymap(this.mainKeymap);
+		this.editors?.publishKeybindings();
+		// The file's layer of the Editor's settings is this file's.
+		this.editors?.publishSettings();
+	}
+
+	/** The table main's layer resolves now (`model/keybindings.ts`). */
+	private mainKeymap = new MainKeymap([], keyPlatform());
+
+	/**
+	 * The settings set for this run (`:setglobal`, `:setlanguage`, an
+	 * extension's `settings.set`), DevHub's and the extensions' alike, by
+	 * key: global, and per language. The layer over the files'.
+	 */
+	private readonly runSettings = {
+		global: new Map<string, boolean | number | string>(),
+		languages: new Map<string, Map<string, boolean | number | string>>(),
+	};
+
+	/**
+	 * The settings trees as last read (`WorkspaceSettings.onDidRead`), by
+	 * Workspace id, `null` the person's: the file layer of the extensions'
+	 * settings, a Workspace's page reading its own.
+	 */
+	private readonly settingsTrees = new Map<
+		string | null,
+		{ readonly [key: string]: unknown }
+	>();
+
+	/** The extensions' settings now, as declarations (each enabled extension's manifest). */
+	private extensionSettingDeclarations(): SettingDeclaration[] {
+		return extensionSettingDeclarations(
+			this.enabledExtensionsValue.map((extension) => extension.manifest),
+		);
+	}
+
+	/** A setting by key: DevHub's own, or an enabled extension's. */
+	private settingDeclaration(key: string): SettingDeclaration | undefined {
+		return (
+			editorSetting(key) ??
+			this.extensionSettingDeclarations().find((one) => one.key === key)
+		);
+	}
+
+	/** The run-time layer as the pages and the broker are told it. */
+	private runSettingValues(): FileValues {
+		return {
+			global: Object.fromEntries(this.runSettings.global),
+			languages: Object.fromEntries(
+				[...this.runSettings.languages].map(([language, values]) => [
+					language,
+					Object.fromEntries(values),
+				]),
+			),
+		};
+	}
+
+	/** The settings' layers the Editor pages resolve with (`OptionStore.setLayers`). */
+	private editorSettingsWire(): EditorSettingsWire {
+		const manifests = this.enabledExtensionsValue.map(
+			(extension) => extension.manifest,
+		);
+		const person = extensionSettingValues(
+			manifests,
+			this.settingsTrees.get(null) ?? {},
+		);
+		const languages: Record<
+			string,
+			Record<string, boolean | number | string>
+		> = {};
+		for (const from of [this.config.editor.languages, person.languages])
+			for (const [language, values] of Object.entries(from))
+				languages[language] = { ...(languages[language] ?? {}), ...values };
+		const workspaces: Record<string, FileValues> = {};
+		for (const [workspace, tree] of this.settingsTrees)
+			if (workspace !== null)
+				workspaces[workspace] = extensionSettingValues(manifests, tree);
+		return {
+			declarations: extensionSettingDeclarations(manifests),
+			file: {
+				global: { ...this.config.editor.settings, ...person.global },
+				languages,
+			},
+			workspaces,
+			run: this.runSettingValues(),
+		};
+	}
+
+	/** The run-time layer changed: every page, and the broker (its parts' settings), follow. */
+	private publishRunSettings(): void {
+		this.editors?.publishSettings();
+		this.extensionHosts?.runSettingsChanged(this.runSettingValues());
+	}
+
+	/**
+	 * Why `value` cannot be `key`'s at the global scope or (`language`) that
+	 * language's; `undefined` when it can.
+	 */
+	private settingRefusal(
+		key: string,
+		value: boolean | number | string | null,
+		language: string | null,
+	): string | undefined {
+		const setting = this.settingDeclaration(key);
+		if (setting === undefined) return `${key} is no setting`;
+		const scope = language === null ? "global" : "language";
+		if (!(setting.scopes as readonly string[]).includes(scope))
+			return `${key} has no ${scope} value (it admits ${setting.scopes.join(", ")})`;
+		if (language !== null && !LANGUAGE_ID.test(language))
+			return `${JSON.stringify(language)} is not a language id`;
+		if (value === null) return undefined;
+		const checked = checkValue(setting.schema, value);
+		return "error" in checked ? `${key}: ${checked.error}` : undefined;
+	}
+
+	/**
+	 * A run-time value of a setting (`null`: dropped), global or
+	 * (`language`) that language's: told to every page and to the broker.
+	 */
+	setRunSetting(
+		key: string,
+		value: boolean | number | string | null,
+		language: string | null,
+	): void {
+		const why = this.settingRefusal(key, value, language);
+		if (why !== undefined) throw new Error(why);
+		const values =
+			language === null
+				? this.runSettings.global
+				: (this.runSettings.languages.get(language) ??
+					new Map<string, boolean | number | string>());
+		if (value === null) values.delete(key);
+		else values.set(key, value);
+		if (language !== null) {
+			if (values.size === 0) this.runSettings.languages.delete(language);
+			else this.runSettings.languages.set(language, values);
+		}
+		this.publishRunSettings();
+	}
+
+	/**
+	 * `--persist`: the setting written to its file by the save the Settings
+	 * window makes, comments and the rest of the file kept: DevHub's to
+	 * `settings.toml` (`RunningSettings.save`), an extension's to the
+	 * person's `editor-settings.toml` (`WorkspaceSettings.setPerson`); its
+	 * plain key, or (`language`) that language's section. Its run-time value
+	 * there is dropped so the file's is in effect; `null` removes the key.
+	 */
+	private async persistEditorSetting(
+		key: string,
+		value: boolean | number | string | null,
+		language: string | null,
+	): Promise<void> {
+		const why = this.settingRefusal(key, value, language);
+		if (why !== undefined) throw new Error(why);
+		if (editorSetting(key) !== undefined) {
+			const loaded = this.settings.editing();
+			const editor = loaded.config.editor;
+			const write = (
+				from: Readonly<Record<string, boolean | number | string>>,
+			) => {
+				const next = { ...from };
+				if (value === null) delete next[key];
+				else next[key] = value;
+				return next;
+			};
+			const languages = { ...editor.languages };
+			if (language !== null) {
+				const next = write(languages[language] ?? {});
+				if (Object.keys(next).length === 0) delete languages[language];
+				else languages[language] = next;
+			}
+			await this.settings.save(loaded.revision, {
+				...loaded.config,
+				editor: {
+					...editor,
+					settings:
+						language === null ? write(editor.settings) : editor.settings,
+					languages,
+				},
+			});
+		} else {
+			await this.workspaceSettingsStore.setPerson(
+				language === null ? key : languagePath(language, key).join("."),
+				value ?? undefined,
+			);
+		}
+		if (language === null) this.runSettings.global.delete(key);
+		else this.runSettings.languages.get(language)?.delete(key);
+		publishSettingsSnapshot();
+		this.publishRunSettings();
+	}
+
+	/**
+	 * A command a key bound in an Editor names that is not the Editor's own:
+	 * an extension's or the person's through the broker for that Editor's
+	 * Workspace, awaited (the Editor holds the keys typed meanwhile, as for
+	 * any result it waits for), or DevHub's. A failure rejects, and the
+	 * Editor says it. `workspaceId` is none for an engine of the document's
+	 * own with no Workspace in view: an extension's command is refused then.
+	 */
+	private async runCommandFromEditor(
+		workspaceId: string | undefined,
+		command: string,
+		args: readonly string[],
+	): Promise<void> {
+		const extension = extensionCommandOf(command);
+		if (extension !== undefined) {
+			if (workspaceId === undefined)
+				throw new Error(`${command}: no Workspace is in view`);
+			const hosts = this.extensionHosts;
+			if (hosts === undefined)
+				throw new Error("the extension hosts are not running");
+			await hosts.runCommand(
+				parseWorkspaceId(workspaceId),
+				extension.repository,
+				extension.id,
+				undefined,
+				args,
+			);
+			return;
+		}
+		if (!isBoundCommandId(command))
+			throw new Error(`${command} は DevHub のコマンドではありません`);
+		if (args.length > 0) throw new Error(`${command} は引数を取りません`);
+		if (this.chordHost !== undefined) runCommand(this.chordHost, command);
+	}
+
+	/**
+	 * An extension's command, or the person's own (`ext:o/r:id`,
+	 * `user:id`), from a key or the Editor: for the Workspace in view, through
+	 * the broker, as the command line runs it. Every failure is said.
+	 */
+	private runBoundExtensionCommand(
+		command: ExtensionCommand,
+		args: readonly string[],
+	): void {
+		const fail = (failure: unknown): void => {
+			this.report(this.noticeOf(errorWire(failure, "キー操作")));
+		};
+		const snapshot = this.chordSnapshot();
+		const inView =
+			snapshot === undefined
+				? undefined
+				: resolveChord("show_editor", snapshot);
+		if (inView?.kind !== "show-side-tab") {
+			fail(
+				new Error(
+					`${command.repository} ${command.id}: no Workspace is in view`,
+				),
+			);
+			return;
+		}
+		const hosts = this.extensionHosts;
+		if (hosts === undefined) {
+			fail(new Error("the extension hosts are not running"));
+			return;
+		}
+		hosts
+			.runCommand(
+				parseWorkspaceId(inView.workspaceId),
+				command.repository,
+				command.id,
+				undefined,
+				args,
+			)
+			.catch(fail);
 	}
 
 	/**
@@ -3651,7 +3970,7 @@ export class AppController {
 	 */
 	private sidePageExtensionsValue: readonly BrokerExtension[] = [];
 
-	/** Every enabled extension: the palette's entries and the Editor pages' ex commands come from it. */
+	/** Every enabled extension: the command line's entries and the Editor pages' ex commands come from it. */
 	private enabledExtensionsValue: readonly BrokerExtension[] = [];
 
 	private sidePageExtensions(): readonly BrokerExtension[] {
@@ -3729,8 +4048,11 @@ export class AppController {
 				(extension) => extension.manifest.page?.placement === "side",
 			);
 			this.enabledExtensionsValue = extensions;
+			// Their settings are declarations the pages read.
+			this.editors?.publishSettings();
 		} catch (failure: unknown) {
 			this.enabledExtensionsValue = [];
+			this.editors?.publishSettings();
 			// A lock that cannot be read: no side page, and why is said (the
 			// broker says the same of every extension).
 			this.sidePageExtensionsValue = [];
@@ -3837,15 +4159,11 @@ export class AppController {
 	 * to add it.
 	 */
 	private chordHelpRows(): readonly ChordHelpRowWire[] {
-		const spec = this.config.keybindings;
-		const { prefix, bindings } = resolveBindings(spec);
-		const armed = describeChordKey(prefix);
+		const bindings = this.mainKeymap.bindings;
 		return COMMANDS.map((command) => ({
 			commandId: command.id,
 			label: command.label,
-			chords: keysForCommand(bindings, command.id).map(
-				(key) => `${armed} ${describeChordKey(key)}`,
-			),
+			chords: keysForCommand(bindings, command.id),
 			...(command.needs === "nothing"
 				? {}
 				: {
@@ -4209,7 +4527,7 @@ export class AppController {
 	/**
 	 * 内蔵ブラウザで開く / システムブラウザで開く on an HTML file
 	 * (`model/fileOpeners.ts`, `fileInBrowser.ts`): a link's menu, or the
-	 * palette on the Editor's file. `target` says whose file it is and whose
+	 * command line on the Editor's file. `target` says whose file it is and whose
 	 * browser it opens in: an Agent's (its Workspace's), a Workspace's, or —
 	 * neither, the Orchestrator's files on this Mac — the Orchestrator row's
 	 * Workspace's. A file of a Workspace on another machine is refused.
@@ -4486,24 +4804,30 @@ export class AppController {
 	/** The keyboard's host, which `devhub --tell run` runs a command through. */
 	private chordHost: ChordHost | undefined;
 
-	/** What the command palette ran lately, most recent first. Memory only. */
-	private recentCommands: readonly PaletteCommandId[] = [];
+	/** The command line's lines run, oldest first. Memory only. */
+	private commandLineHistory: readonly string[] = [];
 
 	/**
-	 * `Cmd+Q :` — every command, by name, run through the chord's own path.
+	 * `Cmd+Q :` — the command line (`docs/keybindings.md` "The command
+	 * line"): every command that would do something now, by the name a key
+	 * binds it with, run through the key's own path.
 	 *
-	 * The rows are the registry, the chords actually in effect, and only the
-	 * commands that would do something now: availability is the chord resolver
-	 * itself, asked about the snapshot the palette opens on. The choice comes
-	 * back as an index; the sheet is gone before the command runs, so a command
-	 * that opens a sheet of its own (or declines while one is up, like Back)
-	 * meets an empty modal layer.
+	 * The entries are the registry, the extensions' and the person's
+	 * commands and the keys in effect; availability is the chord resolver
+	 * itself, asked about the snapshot the line opens on. The line comes
+	 * back as text and is read by the interpreter (`readLine`): a line it
+	 * refuses, or a command with nothing to act on, opens the line again
+	 * with what was typed and why under it. The sheet is gone before the
+	 * command runs, so a command that opens a sheet of its own meets an
+	 * empty modal layer.
 	 */
-	private async openCommandPalette(host: ChordHost): Promise<void> {
+	private async openCommandLine(
+		host: ChordHost,
+		start = "",
+		note?: string,
+	): Promise<void> {
 		const snapshot = this.chordSnapshot();
 		if (!snapshot) return;
-		const spec = this.config.keybindings;
-		const { prefix, bindings } = resolveBindings(spec);
 		// The extensions' commands run for the Workspace in view, with or
 		// without an Agent.
 		const inView = resolveChord("show_editor", snapshot);
@@ -4518,10 +4842,23 @@ export class AppController {
 			besideAgent === undefined
 				? undefined
 				: this.orchestrator?.taskOfAgent(besideAgent.id)?.id;
-		const rows = commandPaletteRows({
-			prefix,
-			bindings,
-			recent: this.recentCommands,
+		const fail = (failure: unknown): void => {
+			this.report(this.noticeOf(errorWire(failure, "コマンドライン")));
+		};
+		let user: readonly string[] = [];
+		if (workspaceId !== undefined && this.extensionHosts !== undefined) {
+			try {
+				user = await this.extensionHosts.listCommands(
+					workspaceId,
+					USER_COMMANDS_REPOSITORY,
+				);
+			} catch (failure: unknown) {
+				// The line opens without them; why is said.
+				fail(failure);
+			}
+		}
+		const entries = commandLineEntries({
+			bindings: this.mainKeymap.bindings,
 			available: (id) => resolveChord(id, snapshot) !== undefined,
 			pages: this.pageExtensionsValue.flatMap((extension) =>
 				extension.manifest.page === undefined
@@ -4558,63 +4895,70 @@ export class AppController {
 							title: extension.manifest.title,
 							palette: extension.manifest.command?.palette ?? [],
 						})),
+			user,
 		});
-		const chosen = await shellWindow().modals.choose({
-			kind: "command-palette",
-			rows,
+		// The line is the person's to type in: the key that opened it from
+		// another of DevHub's windows (Settings) brings this one to the front,
+		// or the keys would go on to that window (`ShellWindow.raise`).
+		if (!shellWindow().window.isFocused()) shellWindow().raise();
+		const line = await shellWindow().modals.line({
+			kind: "command-line",
+			entries,
+			history: this.commandLineHistory,
+			start,
+			...(note === undefined ? {} : { note }),
 		});
-		const row = rows[chosen];
-		if (!row) return;
-		this.recentCommands = rememberRecentCommand(
-			this.recentCommands,
-			row.commandId,
-		);
-		if (isExtensionRowId(row.commandId)) {
-			const extensionRow = parseExtensionRowId(row.commandId);
+		if (line === undefined) return;
+		if (line.trim() !== "")
+			this.commandLineHistory = [
+				...this.commandLineHistory.filter((one) => one !== line),
+				line,
+			].slice(-COMMAND_LINE_HISTORY);
+		const again = (why: string): void => {
+			void this.openCommandLine(host, line, why);
+		};
+		const read = readLine(commandLineTable(entries), line);
+		if (read.kind === "refused") {
+			again(read.message);
+			return;
+		}
+		if (read.kind === "help") {
+			again(helpText(read.command));
+			return;
+		}
+		const name = read.invocation.command.name;
+		if (isExtensionRowId(name)) {
+			const extensionRow = parseExtensionRowId(name);
 			if (extensionRow.action.kind === "task") {
 				if (taskId !== undefined)
 					this.runTaskCommand(
 						taskId,
 						extensionRow.repository,
 						extensionRow.action.id,
-					).catch((failure: unknown) => {
-						this.report(
-							this.noticeOf(errorWire(failure, "コマンドパレットの処理")),
-						);
-					});
+					).catch(fail);
 				return;
 			}
 			if (workspaceId !== undefined)
 				this.runExtensionRow(workspaceId, extensionRow);
 			return;
 		}
-		runCommand(host, row.commandId, "explicit");
+		if (!runCommand(host, name, lineWords(read.invocation.text), "explicit"))
+			again(`${name}: 今は何もできません`);
 	}
 
 	/**
-	 * An extension's palette row for the Workspace in view: its
-	 * command through the broker (the Editor's current file and cursor reach
-	 * the part as `ui.active`), or its info and log in the Editor. A failure
-	 * is said, never swallowed.
+	 * An extension's info or log, on the command line, for the Workspace in
+	 * view: in the Editor. A failure is said, never swallowed.
 	 */
 	private runExtensionRow(
 		workspaceId: WorkspaceId,
 		row: ReturnType<typeof parseExtensionRowId>,
 	): void {
 		const fail = (failure: unknown): void => {
-			this.report(this.noticeOf(errorWire(failure, "コマンドパレットの処理")));
+			this.report(this.noticeOf(errorWire(failure, "コマンドライン")));
 		};
 		if (row.action.kind === "task") {
 			fail(new Error("a task entry runs on a task, not a Workspace"));
-			return;
-		}
-		if (row.action.kind === "run") {
-			const hosts = this.extensionHosts;
-			if (hosts === undefined) {
-				fail(new Error("the extension hosts are not running"));
-				return;
-			}
-			hosts.runCommand(workspaceId, row.repository, row.action.id).catch(fail);
 			return;
 		}
 		const kind = row.action.kind;
@@ -6389,6 +6733,54 @@ export class AppController {
 	}
 
 	/**
+	 * The machines' loops, made from the wiring their rounds ask through and
+	 * following the model from the moment they exist (`loops`). Called once,
+	 * by `startRuntimes`, with both wirings in hand: there is no loop to start
+	 * before then, so no round can be asked before what answers it is there.
+	 * The Agent wiring is not read by a round itself — `wireAgents` registers
+	 * the adapter the round's effect asks (`adapters.ts`) — but it is what
+	 * proves that registration has happened.
+	 */
+	private startLoops(terminals: TerminalWiring, _agents: AgentWiring): void {
+		this.loops = {
+			agents: new AgentReconcilers({
+				pace: this.pollCadence,
+				reconcile: (host) => this.reconcileAgentsOn(host.id),
+				onFailure: (error) => {
+					// The round already reported itself: an Agent operation that
+					// failed is published where every operation failure is
+					// published. What is left here is the round's own
+					// bookkeeping, and it belongs in the log.
+					console.error(error instanceof Error ? error.stack : error);
+				},
+			}),
+			// At most once a second each (`terminalActivityLoop.ts`).
+			terminals: new AgentReconcilers({
+				pace: this.pollCadence,
+				reconcile: (host) => this.observeTerminalsOn(host.id, terminals),
+				onFailure: (error) => {
+					console.error(error instanceof Error ? error.stack : error);
+				},
+				record: () => {
+					activityCounters.record(COUNTER.terminalActivityRound);
+				},
+			}),
+		};
+		this.followLoops();
+	}
+
+	/**
+	 * Make the running loops the ones the model asks for now: a machine that
+	 * has just gained its first Agent (or Workspace) gets its loop, one that
+	 * has lost its last has it stopped. Idempotent, and it compares before it
+	 * acts. Before `startLoops` there are no loops to make true.
+	 */
+	private followLoops(): void {
+		this.loops?.agents.follow(this.agentHosts());
+		this.loops?.terminals.follow(this.terminalHosts());
+	}
+
+	/**
 	 * The machines with at least one Agent on them right now.
 	 *
 	 * One loop each, at each machine's own cadence, each round about that
@@ -6433,9 +6825,10 @@ export class AppController {
 	 * showed — and said once per reason in the log, not raised as a notice:
 	 * see `terminalActivityLoop.ts`.
 	 */
-	private async observeTerminalsOn(machine: RuntimeId): Promise<void> {
-		const wiring = this.terminalsWiring;
-		if (wiring === undefined) return;
+	private async observeTerminalsOn(
+		machine: RuntimeId,
+		wiring: TerminalWiring,
+	): Promise<void> {
 		let runtime: Awaited<ReturnType<typeof wiring.runtimes.for>>;
 		let reading: Awaited<ReturnType<typeof runtime.terminalPanes>>;
 		try {
@@ -6610,8 +7003,8 @@ export class AppController {
 		// From here every change to the tasks is written as it is made, not
 		// on the store's delayed timer: the exit may come before it fires.
 		this.taskStore?.writeThrough();
-		this.agentReconcilers.stop();
-		this.terminalActivity.stop();
+		this.loops?.agents.stop();
+		this.loops?.terminals.stop();
 		this.stopWatchingWake?.();
 		this.scratch.stop();
 		this.repositoryStatus.stop();
@@ -7779,7 +8172,7 @@ export class AppController {
 		this.tailscaleSignIns.reconcile();
 		// The panes of the Agents there say the sign-in as it moves: its link
 		// once there is one, its failure, and nothing once it is over.
-		if (this.agentWiring !== undefined) void this.reconcileAgentsOn(machine);
+		this.loops?.agents.wake(machine);
 	});
 	/**
 	 * What DevHub's own ssh has to say before any host (`sshClient.ts`): a
@@ -7863,8 +8256,7 @@ export class AppController {
 		// A machine that has just gained its first Agent needs a loop, and one
 		// that has lost its last needs its loop stopped. `follow` is idempotent
 		// and compares before it acts, so this is a nudge like the line above it.
-		this.agentReconcilers.follow(this.agentHosts());
-		this.terminalActivity.follow(this.terminalHosts());
+		this.followLoops();
 		this.releaseIdleMachines();
 		// A draft lives as long as its Agent: one that has just gone takes its
 		// draft with it. `prune` compares before it writes.
@@ -7966,6 +8358,12 @@ export class AppController {
 			.filter((workspace) => workspace.close.kind !== "running")
 			.map((workspace) => workspace.id);
 		this.workspaceSettingsStore.keepOnly(openWorkspaces);
+		for (const workspace of [...this.settingsTrees.keys()])
+			if (
+				workspace !== null &&
+				!(openWorkspaces as readonly string[]).includes(workspace)
+			)
+				this.settingsTrees.delete(workspace);
 		this.extensionHosts?.sync(
 			openWorkspaces,
 			new Set(
@@ -10036,7 +10434,8 @@ export class AppController {
 			// answer from local" about a tmux that was answering perfectly — and
 			// said it again on every round. DevHub's own adapter not being there
 			// is DevHub's bug, and a bug is not a notice. See `invariant.ts`, and
-			// `bootstrapShell` for the ordering that makes this unreachable.
+			// `startLoops`: the loops that ask for rounds are made from the
+			// wiring, so none exists before it.
 			throw new InvariantViolation(
 				"a reconcile round was dispatched before the Agent adapter was wired",
 			);
@@ -10805,8 +11204,8 @@ export class AppController {
 	 * notice saying what was copied. The notice is a quiet one (a condition
 	 * that takes itself down: `LINK_COPIED_MS`), not a failure.
 	 */
-	copyDevhubLink(text: string, markdown: boolean): void {
-		this.copyText(this.devhubLinkText(text, markdown));
+	async copyDevhubLink(text: string, markdown: boolean): Promise<void> {
+		await this.copyText(this.devhubLinkText(text, markdown));
 	}
 
 	/** What Copy Link (or Copy Markdown Link) puts on a clipboard for a `devhub:` link: the window's, or a phone's. */
@@ -10826,8 +11225,8 @@ export class AppController {
 	 * so: a link's menu's Copy Link or Copy Path on a URL or a file
 	 * (`shell/conversation/linkMenu.ts`), and `copyDevhubLink`'s copy.
 	 */
-	copyText(text: string): void {
-		electron.clipboard.writeText(text);
+	async copyText(text: string): Promise<void> {
+		await electron.clipboard.writeText(text);
 		clearTimeout(this.linkCopiedTimer);
 		// Copied again: a new toast, not the old one's words changed.
 		this.resolve(LINK_COPIED_CONDITION);
@@ -10896,8 +11295,15 @@ export class AppController {
 			await this.openClosedAgentLink(link, places);
 			return;
 		}
+		// A task or escalation that closed: what it was (the archive, #207).
+		const closed =
+			link.kind === "task" || link.kind === "escalation"
+				? this.orchestrator?.closed(link.kind, link.id)
+				: undefined;
 		throw linkUnavailable(
-			`${formatDevhubLink(link)}: ${LINK_NOT_FOUND[link.kind]}`,
+			closed !== undefined
+				? `${formatDevhubLink(link)}: ${closedLine(closed)} — 閉じたものは読むだけ (${closedReading(closed)})`
+				: `${formatDevhubLink(link)}: ${LINK_NOT_FOUND[link.kind]}`,
 		);
 	}
 
@@ -11444,15 +11850,12 @@ export class AppController {
 		text: string,
 		_machine: string | undefined,
 	): Promise<void> {
-		this.writeClipboardText(text);
-		return Promise.resolve();
+		return this.writeClipboardText(text);
 	}
 
 	/** `devhub clipboard paste`: refused from a host with the setting off. */
 	clipboardReadFromCli(machine: string | undefined): Promise<string> {
-		return Promise.resolve(
-			this.clipboardText(machine !== undefined && machine !== "local"),
-		);
+		return this.clipboardText(machine !== undefined && machine !== "local");
 	}
 
 	/**
@@ -11460,13 +11863,13 @@ export class AppController {
 	 * host (`remote`) only while `[terminal] remote_clipboard_read` is on, and
 	 * never more than the socket carries (`MAX_CLIPBOARD_BYTES`).
 	 */
-	private clipboardText(remote: boolean): string {
+	private async clipboardText(remote: boolean): Promise<string> {
 		if (remote && !this.config.terminal.remoteClipboardRead) {
 			throw new Error(
 				"reading this Mac's clipboard from a host is off ([terminal] remote_clipboard_read = false)",
 			);
 		}
-		const text = electron.clipboard.readText();
+		const text = await electron.clipboard.readText();
 		if (Buffer.byteLength(text, "utf8") > MAX_CLIPBOARD_BYTES) {
 			throw new Error(
 				"this Mac's clipboard is over 16 MiB, so it was not pasted",
@@ -11481,9 +11884,9 @@ export class AppController {
 	 * it (its HTML, a picture): a paste that went round through a tmux buffer
 	 * (`refresh-client -l`, `docs/clipboard.md`) comes back as the same text.
 	 */
-	private writeClipboardText(text: string): void {
-		if (electron.clipboard.readText() === text) return;
-		electron.clipboard.writeText(text);
+	private async writeClipboardText(text: string): Promise<void> {
+		if ((await electron.clipboard.readText()) === text) return;
+		await electron.clipboard.writeText(text);
 	}
 
 	versionFromCli(): Promise<string> {
@@ -11937,40 +12340,14 @@ export class AppController {
 		agentIds: readonly string[],
 		discard: boolean,
 	): Promise<readonly string[]> {
-		const model = this.coordinator.model;
-		const ours = new Set(agentIds);
-		const live = agentIds.flatMap((id) => {
-			const agent = model.agent(parseAgentId(id));
-			const workspace =
-				agent === undefined ? undefined : model.workspaceForAgent(agent.id);
-			return agent === undefined || workspace === undefined
-				? []
-				: [{ agent, workspace }];
-		});
-		const worktrees = new Map<string, (typeof live)[number]["workspace"]>();
-		for (const { workspace } of live) {
-			const repository = this.lastRepositoryStatus.workspaces.find(
-				(entry) => entry.workspaceId === workspace.id,
-			);
-			if (
-				workspace.managed &&
-				workspace.id !== model.scratchWorkspaceId &&
-				workspace.id !== model.orchestratorWorkspaceId &&
-				closingDeletesWorktree(repository, workspace.root) &&
-				workspace.agents.every((one) => ours.has(one.id))
-			)
-				worktrees.set(workspace.id, workspace);
-		}
+		const { live, worktrees } = this.taskWorktrees(agentIds);
 		// 1. Nothing is stopped while a worktree holds work, unless it is
 		// discarded: each read from git now (`checkTaskWorktrees`), and the
 		// close removes it by that reading.
-		const checked: { root: string; git: GitCommand }[] = [];
-		for (const workspace of worktrees.values())
-			checked.push({
-				root: workspace.root,
-				git: await this.gitCommand(runtimeFor(workspace.location)),
-			});
-		const read = await checkTaskWorktrees(checked, discard);
+		const read = await checkTaskWorktrees(
+			await this.worktreesToRead(worktrees),
+			discard,
+		);
 		const leftovers = [...read.values()].flatMap((one) => one.lines);
 		const steps: string[] = [];
 		if (leftovers.length > 0)
@@ -12004,6 +12381,74 @@ export class AppController {
 			steps.push(`worktree ${workspace.root} を削除し、ワークスペースを閉じた`);
 		}
 		return steps;
+	}
+
+	/** Worktrees `worktrees`, each with the git that reads it. */
+	private async worktreesToRead(
+		worktrees: ReadonlyMap<
+			string,
+			{
+				readonly root: string;
+				readonly location: Parameters<typeof runtimeFor>[0];
+			}
+		>,
+	): Promise<{ root: string; git: GitCommand }[]> {
+		const checked: { root: string; git: GitCommand }[] = [];
+		for (const workspace of worktrees.values())
+			checked.push({
+				root: workspace.root,
+				git: await this.gitCommand(runtimeFor(workspace.location)),
+			});
+		return checked;
+	}
+
+	/**
+	 * What is left in the worktrees a task's cleanup would remove
+	 * (`finishTaskWork`'s), read from git now, nothing done: how a cleanup
+	 * held at leftovers is read again (the orchestrator's `readLeftovers`).
+	 */
+	private async readTaskLeftovers(
+		agentIds: readonly string[],
+	): Promise<readonly string[]> {
+		const { worktrees } = this.taskWorktrees(agentIds);
+		const read = await checkTaskWorktrees(
+			await this.worktreesToRead(worktrees),
+			true,
+		);
+		return [...read.values()].flatMap((one) => one.lines);
+	}
+
+	/**
+	 * A task's agents as open now, and its worktrees: the managed
+	 * Workspaces that are a worktree and hold only the task's agents, never
+	 * the person's own folders.
+	 */
+	private taskWorktrees(agentIds: readonly string[]) {
+		const model = this.coordinator.model;
+		const ours = new Set(agentIds);
+		const live = agentIds.flatMap((id) => {
+			const agent = model.agent(parseAgentId(id));
+			const workspace =
+				agent === undefined ? undefined : model.workspaceForAgent(agent.id);
+			return agent === undefined || workspace === undefined
+				? []
+				: [{ agent, workspace }];
+		});
+		const worktrees = new Map<string, (typeof live)[number]["workspace"]>();
+		for (const { workspace } of live) {
+			const repository = this.lastRepositoryStatus.workspaces.find(
+				(entry) => entry.workspaceId === workspace.id,
+			);
+			if (
+				workspace.managed &&
+				workspace.id !== model.scratchWorkspaceId &&
+				workspace.id !== model.orchestratorWorkspaceId &&
+				closingDeletesWorktree(repository, workspace.root) &&
+				workspace.agents.every((one) => ours.has(one.id))
+			)
+				worktrees.set(workspace.id, workspace);
+		}
+		return { live, worktrees };
 	}
 
 	/** The managed Workspaces nothing about is open (`laneOf`'s `closed`). */
@@ -12901,6 +13346,7 @@ export class AppController {
 			forks: this.orchestratorForkPorts(),
 			finishTaskWork: (task) =>
 				this.finishTaskWork(task.agentIds, task.discard === true),
+			readLeftovers: (task) => this.readTaskLeftovers(task.agentIds),
 			// The person's answer to a `browser_handover`: the member's
 			// `browser ask` declined with their words.
 			declineBrowserAsk: (agentId, since, words) =>
@@ -13247,6 +13693,12 @@ export class AppController {
 			transcript: async (agentId) => {
 				const conversation = await this.tellPorts().conversation(agentId);
 				return transcriptExcerpt(conversation?.entries() ?? []);
+			},
+			// A rung's agent's words back, for a report the ladder ran out on (#205).
+			lastWords: async (agentId, told) => {
+				const conversation = await this.tellPorts().conversation(agentId);
+				if (conversation === undefined) return "gone";
+				return wordsAfterTold(conversation.entries(), told) ?? "not_found";
 			},
 			// What a working member is doing (tool lines and the CLI's
 			// background tasks), for the check of whether it waits.
@@ -13874,7 +14326,7 @@ export class AppController {
 	}
 
 	/**
-	 * The Orchestrator row's 再起動 / クリーン再起動 and the palette's
+	 * The Orchestrator row's 再起動 / クリーン再起動 and the command line's
 	 * (`orchestrator/restart.ts`): Restart Session on it, or — asked first —
 	 * Stop Agent and a fresh one in its folder, `init` delivered. The handlers
 	 * at work wait again for the restarted one either way.
@@ -14214,8 +14666,7 @@ export class AppController {
 				beginStart: (task) => orchestrator().beginStart(task),
 				decisions: () => orchestrator().decisions,
 				gateMetHow: (id) => orchestrator().gateMetHow(id),
-				escalationClosed: (id) => orchestrator().escalationClosed(id),
-				taskFinished: (id) => orchestrator().taskFinished(id),
+				closed: (kind, id) => orchestrator().closed(kind, id),
 				stopFork: (key) => orchestrator().stopFork(key),
 				finishTask: async (id, report) => {
 					const o = orchestrator();
@@ -14632,7 +15083,7 @@ export class AppController {
 				return COMMANDS.filter(
 					(command) =>
 						command.id !== "forward_prefix" &&
-						command.id !== "open_command_palette",
+						command.id !== "open_command_line",
 				).map((command) => ({
 					id: command.id,
 					label: command.label,
@@ -16065,6 +16516,29 @@ export class AppController {
 		handle(CHANNELS.groupAct, (_event, instance: number, action: GroupAction) =>
 			this.groupAct(sideOf(instance), action),
 		);
+		// A binding of an engine the document owns (the command line's sheet,
+		// a right area's code views): for the Workspace in view.
+		handle(
+			CHANNELS.runDocumentBoundCommand,
+			async (_event, command: unknown, args: unknown) => {
+				if (
+					typeof command !== "string" ||
+					!Array.isArray(args) ||
+					!args.every((a) => typeof a === "string")
+				)
+					throw new Error("the document's command request is malformed");
+				const snapshot = this.chordSnapshot();
+				const inView =
+					snapshot === undefined
+						? undefined
+						: resolveChord("show_editor", snapshot);
+				await this.runCommandFromEditor(
+					inView?.kind === "show-side-tab" ? inView.workspaceId : undefined,
+					command,
+					args as string[],
+				);
+			},
+		);
 		// An extension page in a right area asks the quick pick (a row's menu, `g?`).
 		handle(
 			CHANNELS.askSidePage,
@@ -16920,16 +17394,30 @@ export class AppController {
 				? ((await this.agentRunningSession(session)) ?? null)
 				: null,
 		);
+		// A link to a task or escalation closed: what it was (#207).
+		handle(
+			CHANNELS.devhubClosed,
+			(_event, kind: unknown, id: unknown): ClosedLinkWire | null => {
+				if (
+					(kind !== "task" && kind !== "escalation") ||
+					typeof id !== "number" ||
+					!Number.isInteger(id)
+				)
+					return null;
+				const one = this.orchestrator?.closed(kind, id);
+				return one === undefined ? null : (closedLink(one) ?? null);
+			},
+		);
 		// A copy inside a terminal pane. It is main's clipboard rather than
 		// the renderer's because the write arrives from a PTY: the browser's
 		// clipboard API refuses one while the document is unfocused, and tmux
 		// does not wait for the window to be frontmost.
-		handle(CHANNELS.writeClipboard, (_event, text: string) => {
-			this.writeClipboardText(text);
-		});
-		handle(CHANNELS.writeClipboardImage, (_event, png: unknown) => {
-			writeClipboardImage(png);
-		});
+		handle(CHANNELS.writeClipboard, (_event, text: string) =>
+			this.writeClipboardText(text),
+		);
+		handle(CHANNELS.writeClipboardImage, (_event, png: unknown) =>
+			writeClipboardImage(png),
+		);
 		handle(CHANNELS.writeClipboardRich, (_event, content: unknown) => {
 			const wire = content as Partial<Record<string, unknown>> | null;
 			if (
@@ -16937,7 +17425,12 @@ export class AppController {
 				typeof wire["html"] !== "string"
 			)
 				throw new Error("The text to copy is not text and HTML.");
-			electron.clipboard.write({ text: wire["text"], html: wire["html"] });
+			return electron.clipboard.write([
+				new electron.ClipboardItem({
+					"text/plain": wire["text"],
+					"text/html": wire["html"],
+				}),
+			]);
 		});
 		// A deck from a GUI Agent's answer, saved where the person says, the
 		// dialog a sheet over the window (`slideExport.ts`).
@@ -17014,14 +17507,14 @@ export class AppController {
 			(_event, link: unknown, markdown: unknown) => {
 				if (typeof link !== "string")
 					throw new Error(`${String(link)} is not a devhub: link`);
-				this.copyDevhubLink(link, markdown === true);
+				return this.copyDevhubLink(link, markdown === true);
 			},
 		);
 		// A link's menu's Copy Link / Copy Path: written and said the same way.
 		handle(CHANNELS.copyText, (_event, text: unknown) => {
 			if (typeof text !== "string")
 				throw new Error(`${String(text)} is not text to copy`);
-			this.copyText(text);
+			return this.copyText(text);
 		});
 		// The notices' gestures, by the id of the entry they are on
 		// (`noticeBoard.ts`): a button pressed — on a toast, or in the

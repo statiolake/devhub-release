@@ -174,6 +174,14 @@ const execute: Executor = (command: Command, core) => {
       return { failed: false };
     case "textObject":
       return { failed: false };
+    case "feed":
+      for (const part of command.parts) {
+        if (part.kind !== "keys")
+          throw new Error("the test executor runs no DevHub command");
+        if (core.feedKeys(part.keys, { noremap: part.noremap }).failed)
+          return { failed: true };
+      }
+      return { failed: false };
   }
 };
 

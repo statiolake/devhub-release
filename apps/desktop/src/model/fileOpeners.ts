@@ -6,7 +6,7 @@
  *
  * One place for which files those are, what each is called, and which
  * command each is: the link menus (`shell/conversation/linkMenu.ts`), the
- * command palette (`model/commands.ts`) and main's check before it opens one
+ * command line (`model/commands.ts`) and main's check before it opens one
  * all read it.
  *
  * Pure.
@@ -22,13 +22,13 @@ export const BROWSER_OPENERS: readonly BrowserOpener[] = ["builtin", "system"];
 /** The Editor's item, beside the browsers': the default a click does. */
 export const OPEN_IN_EDITOR_LABEL = "エディタで開く";
 
-/** Each opener's words: the menu item and the command palette's row. */
+/** Each opener's words: the menu item and the command line's row. */
 export const BROWSER_OPENER_LABELS: Readonly<Record<BrowserOpener, string>> = {
   builtin: "内蔵ブラウザで開く",
   system: "システムブラウザで開く",
 };
 
-/** Each opener as a DevHub command (the palette's: the Editor's file). */
+/** Each opener as a DevHub command (the command line's: the Editor's file). */
 export const BROWSER_OPENER_COMMANDS: Readonly<
   Record<BrowserOpener, CommandId>
 > = {

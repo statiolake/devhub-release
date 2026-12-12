@@ -22,13 +22,13 @@ describe("G gg {N}G", () => {
   });
 
   it("go to the first non-blank with 'startofline' on", () => {
-    vim("ab|cd\n  efgh", { options: { startofline: true } })
+    vim("ab|cd\n  efgh", { options: { "editor.start_of_line": true } })
       .keys("G")
       .is("abcd\n  |efgh");
-    vim("ab|cd\n  efgh", { options: { sol: true } })
+    vim("ab|cd\n  efgh", { options: { "editor.start_of_line": true } })
       .keys("G")
       .is("abcd\n  |efgh");
-    vim("  ab\n|x", { options: { startofline: true } })
+    vim("  ab\n|x", { options: { "editor.start_of_line": true } })
       .keys("gg")
       .is("  |ab\nx");
   });

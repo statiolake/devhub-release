@@ -192,8 +192,10 @@ describe("'ignorecase' and 'smartcase'", () => {
   });
 
   it("'ignorecase' ignores case, 'smartcase' unless the pattern has an uppercase letter", () => {
-    const ic = { options: { ignorecase: true } };
-    const both = { options: { ignorecase: true, smartcase: true } };
+    const ic = { options: { "editor.ignore_case": true } };
+    const both = {
+      options: { "editor.ignore_case": true, "editor.smart_case": true },
+    };
     vim("|x Foo foo", both).keys("/foo<CR>").is("x |Foo foo");
     vim("|x foo Foo", ic).keys("/Foo<CR>").is("x |foo Foo");
     vim("|x foo Foo", both).keys("/Foo<CR>").is("x foo |Foo");
@@ -201,7 +203,9 @@ describe("'ignorecase' and 'smartcase'", () => {
   });
 
   it("n uses the options as they are", () => {
-    const v = vim("|x Foo foo Foo", { options: { ignorecase: true } });
+    const v = vim("|x Foo foo Foo", {
+      options: { "editor.ignore_case": true },
+    });
     v.keys("/foo<CR>").is("x |Foo foo Foo");
     v.keys("n").is("x Foo |foo Foo");
   });
@@ -224,7 +228,7 @@ describe("'ignorecase' and 'smartcase'", () => {
 });
 
 describe("'wrapscan'", () => {
-  const off = { options: { wrapscan: false } };
+  const off = { options: { "editor.wrap_scan": false } };
 
   it("off stops at the end and fails", () => {
     const fwd = vim("a |b a", off).keys("/a<CR>").is("a b |a");

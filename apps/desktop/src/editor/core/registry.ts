@@ -22,7 +22,7 @@
  *
  * - a key that is not in the canonical form (`keys.ts`);
  * - two entries on one key in one table, unless both are bound only while
- *   one boolean option is on and off (`when`, `'tildeop'`'s `~`);
+ *   one boolean option is on and off (`when`, `editor.tilde_operator`'s `~`);
  * - a key sequence that is a prefix of another in its table (no timeout is
  *   ever needed), except that an entry whose keys start with an operator's
  *   continues that operator (`ds` after `d`, `ys` after `y`);
@@ -54,9 +54,16 @@ import type {
   TextObjectContext,
   TypedRange,
 } from "./context";
-import { CHAR_KEY, isPlainChar, parseKeys, printKeys } from "./keys";
+import {
+  CHAR_KEY,
+  COMMIT_KEY,
+  isPlainChar,
+  parseKeys,
+  printKeys,
+} from "./keys";
 import type {
   Binding,
+  FeedPart,
   Keymap,
   KeymapMode,
   LineKind,
@@ -64,7 +71,20 @@ import type {
   LookupContext,
   ObjectKind,
 } from "./parser";
+import {
+  commandOwner,
+  editorCommandOf,
+  KEYS_COMMAND,
+  parseFedKeys,
+  type EditorMode,
+} from "../../model/keybindings";
 import { RESERVED } from "./parser";
+import {
+  editorSetting,
+  type EditorSettingKey,
+} from "../../model/editorSettings";
+import type { SettingScope } from "../../model/settingLayers";
+import type { Schema } from "../../model/schema";
 import type { Cursor, Key, Pos } from "./types";
 import type { TextBuffer } from "./buffer";
 
@@ -250,26 +270,36 @@ export interface ExSpec {
   run(ctx: ExContext, command: ExCommand): void;
 }
 
+/**
+ * An option is one of the Editor's settings (`model/editorSettings.ts`):
+ * `defineOption` takes its key, and the entry carries the declaration's
+ * key (as `name`), schema, default and scopes. What is the Editor's own
+ * stays here.
+ */
 export interface OptionSpec<T extends OptionValue> {
-  readonly name: string;
-  readonly short?: string;
-  readonly type: T extends boolean
-    ? "boolean"
-    : T extends number
-      ? "number"
-      : "string";
-  readonly default: T;
-  /** `"buffer"` options have a value per buffer; `"window"` ones per window (copied to a split). */
-  readonly scope: "global" | "buffer" | "window";
+  /** The setting it is: `editor.tab_width`. */
+  readonly setting: EditorSettingKey;
   /**
-   * Information, not a setting (`ff`, `bomb`): the value is read from the
-   * buffer (or what the page provides, `OptionStore.provide`), and `:set`
-   * refuses to change it.
+   * A fact of the buffer (`editor.line_ending`, `editor.bom`): the
+   * buffer's value is read from it (or from what the page provides,
+   * `OptionStore.provide`), and setting it is refused.
    */
   readonly info?: (buffer: TextBuffer) => T;
-  /** The value is the buffer's own indent option (`:set ts sw et`), not a stored one. */
+  /** The value is the buffer's own indent option (`tabSize` …), not a stored one. */
   readonly backing?: "tabSize" | "indentSize" | "insertSpaces";
-  /** Why a value is refused (`:set` says it as E474 / E521), or `undefined`. */
+  /** The setting's own check beyond its schema: why a value is refused, or `undefined`. */
+  readonly validate?: (value: T) => string | undefined;
+}
+
+/** An option entry: the setting's declaration and the Editor's own parts. */
+export interface OptionFields<T extends OptionValue> {
+  readonly name: EditorSettingKey;
+  readonly default: T;
+  readonly schema: Schema;
+  readonly scopes: readonly SettingScope[];
+  readonly description: string;
+  readonly info?: (buffer: TextBuffer) => T;
+  readonly backing?: "tabSize" | "indentSize" | "insertSpaces";
   readonly validate?: (value: T) => string | undefined;
 }
 
@@ -286,7 +316,7 @@ export type ActionEntry = ActionSpec & { readonly kind: "action" };
 export type InsertActionEntry = InsertActionSpec & { readonly kind: "insert" };
 export type AliasEntry = AliasSpec & { readonly kind: "alias" };
 export type ExEntry = ExSpec & { readonly kind: "ex" };
-export type OptionEntry<T extends OptionValue = OptionValue> = OptionSpec<T> &
+export type OptionEntry<T extends OptionValue = OptionValue> = OptionFields<T> &
   OptionRef<T>;
 export type HookEntry = HookSpec & { readonly kind: "hook" };
 /** An option entry of any of the three types. */
@@ -330,7 +360,19 @@ export function defineEx(spec: ExSpec): ExEntry {
 export function defineOption<T extends OptionValue>(
   spec: OptionSpec<T>,
 ): OptionEntry<T> {
-  return { ...spec, kind: "option" };
+  const setting = editorSetting(spec.setting);
+  if (setting === undefined)
+    throw new Error(`defineOption: no setting ${spec.setting}`);
+  const { setting: key, ...own } = spec;
+  return {
+    ...own,
+    name: key,
+    default: setting.default as T,
+    schema: setting.schema,
+    scopes: setting.scopes,
+    description: setting.description,
+    kind: "option",
+  };
 }
 export function defineHook<E extends HookEvent["type"]>(
   spec: HookSpec<E>,
@@ -370,6 +412,8 @@ interface Candidate {
   readonly when?: When;
   readonly chars?: CharCount;
   readonly source: string;
+  /** One of the person's bindings (`Registry.withBindings`), not an entry's keys. */
+  readonly person?: boolean;
 }
 
 class Table {
@@ -386,6 +430,37 @@ class Table {
       if (!this.prefixes.has(prefix))
         this.prefixes.set(prefix, candidate.source);
     }
+  }
+
+  /** What is bound on exactly `keys` goes; whether anything was. */
+  remove(keys: readonly Key[]): boolean {
+    if (!this.bindings.delete(keys.join("\u0000"))) return false;
+    this.prefixes.clear();
+    for (const [id, list] of this.bindings) {
+      const k = id.split("\u0000");
+      for (let i = 1; i < k.length; i++) {
+        const prefix = k.slice(0, i).join("\u0000");
+        if (!this.prefixes.has(prefix))
+          this.prefixes.set(prefix, list[0].source);
+      }
+    }
+    return true;
+  }
+
+  /** The source of a binding whose keys are a strict prefix of `keys`, if any. */
+  shorter(keys: readonly Key[]): string | undefined {
+    for (let i = 1; i < keys.length; i++) {
+      const list = this.bindings.get(keys.slice(0, i).join("\u0000"));
+      if (list) return list[0].source;
+    }
+    return undefined;
+  }
+
+  clone(): Table {
+    const t = new Table();
+    for (const [id, list] of this.bindings) t.bindings.set(id, [...list]);
+    for (const [id, source] of this.prefixes) t.prefixes.set(id, source);
+    return t;
   }
 }
 
@@ -455,6 +530,76 @@ function charCount(chars: CharCount | undefined): number {
   return typeof chars === "number" ? chars : 0;
 }
 
+/** The keymap's tables: one per mode, and what follows each operator. */
+interface Tables {
+  readonly modes: ReadonlyMap<KeymapMode, Table>;
+  readonly extras: ReadonlyMap<string, Table>;
+}
+
+function lookupIn(
+  tables: Tables,
+  mode: KeymapMode,
+  keys: readonly Key[],
+  context: LookupContext,
+): Lookup {
+  const id = keys.join("\u0000");
+  const tablesToSearch: Table[] = [];
+  if (mode === "operatorPending" && context.operator !== undefined) {
+    const t = tables.extras.get(context.operator);
+    if (t) tablesToSearch.push(t);
+  }
+  if (mode === "insert" && context.menu === true)
+    tablesToSearch.push(tables.modes.get("completion") as Table);
+  tablesToSearch.push(tables.modes.get(mode) as Table);
+  for (const t of tablesToSearch) {
+    const binding = choose(t.bindings.get(id), context);
+    if (binding) return { kind: "binding", binding };
+  }
+  if (tablesToSearch.some((t) => t.prefixes.has(id))) return { kind: "prefix" };
+  return { kind: "none" };
+}
+
+/** The keymap's mode of a place of the Editor's (`model/keybindings.ts`). */
+function keymapModeOf(place: EditorMode): KeymapMode {
+  return place === "operator" ? "operatorPending" : place;
+}
+
+/** A keymap mode as the person's places name it. */
+function placeOf(mode: string): string {
+  return mode === "operatorPending" ? "operator" : mode;
+}
+
+/** The keys that cancel, which never reach the keymap (`engine.ts` `ESCAPE_KEYS`). */
+const CANCEL_KEYS: readonly Key[] = ["<Esc>", "<C-[>", "<C-c>"];
+
+/** One of the person's bindings in the Editor's modes (`EditorKeybindingsWire`), read. */
+export interface PersonBinding {
+  readonly keys: readonly Key[];
+  readonly place: EditorMode;
+  /** `""` removes what is bound on these keys in this mode. */
+  readonly command: string;
+  readonly args: readonly string[];
+  /** Where it was written: `keybindings[3]`. */
+  readonly source: string;
+}
+
+/** Keys main's layer takes before the Editor (`global` and the `editor` region). */
+export interface TakenKeys {
+  readonly keys: readonly Key[];
+  readonly command: string;
+  /** `keybindings[3]`, or `default`. */
+  readonly source: string;
+}
+
+/** What a person's binding resolves to: a binding to add, or a removal. */
+type Resolved =
+  | {
+      readonly kind: "add";
+      readonly binding: Binding;
+      readonly chars?: CharCount;
+    }
+  | { readonly kind: "remove" };
+
 // ---- the registry --------------------------------------------------------------
 
 function parseEntryKeys(
@@ -478,6 +623,8 @@ export class Registry {
   private readonly optionNames = new Map<string, AnyOptionEntry>();
   private readonly hookList: HookEntry[] = [];
   private tables: { name: string; table: Table }[] = [];
+  /** The keymap's tables, DevHub's defaults (`withBindings` starts from them). */
+  private defaultTables: Tables | undefined;
 
   constructor(entries: readonly Entry[]) {
     this.entries = entries;
@@ -497,15 +644,7 @@ export class Registry {
       this.byKind.set(entry.kind, kind);
       if (entry.kind === "ex") this.exNames.push(entry);
       if (entry.kind === "option") {
-        for (const name of [entry.name, entry.short]) {
-          if (name === undefined) continue;
-          if (this.optionNames.has(name)) {
-            throw new Error(
-              `registry: two options named ${JSON.stringify(name)}`,
-            );
-          }
-          this.optionNames.set(name, entry);
-        }
+        this.optionNames.set(entry.name, entry);
       }
       if (entry.kind === "hook") this.hookList.push(entry);
     }
@@ -550,7 +689,7 @@ export class Registry {
     return this.get("insert", id);
   }
 
-  /** The option of a name or short name, or `undefined`. */
+  /** The option of a setting's key (`editor.tab_width`), or `undefined`: there are no short names. */
   option(name: string): AnyOptionEntry | undefined {
     return this.optionNames.get(name);
   }
@@ -624,6 +763,7 @@ export class Registry {
           "operatorPending",
           "textObject",
           "insert",
+          "completion",
           "replace",
         ] as const
       ).map((m) => [m, new Table()]),
@@ -811,27 +951,286 @@ export class Registry {
         table: t,
       })),
     ];
+    this.defaultTables = { modes: tables, extras };
+    const all = this.defaultTables;
     return {
-      lookup(
-        mode: KeymapMode,
-        keys: readonly Key[],
-        context: LookupContext,
-      ): Lookup {
-        const id = keys.join("\u0000");
-        const tablesToSearch: Table[] = [];
-        if (mode === "operatorPending" && context.operator !== undefined) {
-          const t = extras.get(context.operator);
-          if (t) tablesToSearch.push(t);
-        }
-        tablesToSearch.push(table(mode));
-        for (const t of tablesToSearch) {
-          const binding = choose(t.bindings.get(id), context);
-          if (binding) return { kind: "binding", binding };
-        }
-        if (tablesToSearch.some((t) => t.prefixes.has(id)))
-          return { kind: "prefix" };
-        return { kind: "none" };
-      },
+      lookup: (mode, keys, context) => lookupIn(all, mode, keys, context),
     };
+  }
+
+  /**
+   * The keymap with the person's bindings in the Editor's modes
+   * (`docs/keybindings.md`): each replaces what is bound on the same keys
+   * in its mode, `""` removes it. A binding the keymap's rules refuse (an
+   * unknown entry, a mode it is not bound in, a key the grammar owns, a
+   * prefix of another binding or one of its prefixes) is left out, and
+   * said in `problems`, as is one whose keys main's layer takes first
+   * (`taken`), which never reaches the Editor. Lookups with `noremap`
+   * see DevHub's defaults alone.
+   */
+  withBindings(
+    person: readonly PersonBinding[],
+    taken: readonly TakenKeys[],
+  ): { readonly keymap: Keymap; readonly problems: readonly string[] } {
+    const base = this.defaultTables;
+    if (base === undefined) throw new Error("registry: no keymap yet");
+    const modes = new Map(
+      [...base.modes].map(([m, t]) => [m, t.clone()] as const),
+    );
+    const extras = new Map(
+      [...base.extras].map(([id, t]) => [id, t.clone()] as const),
+    );
+    const problems: string[] = [];
+    for (const b of person) {
+      const problem = this.bindPerson(b, modes, extras);
+      if (problem !== undefined)
+        problems.push(
+          `${b.source}: ${printKeys(b.keys)} in ${b.place}: ${problem}`,
+        );
+    }
+    // Keys main's layer takes never reach the Editor: what the person
+    // bound on one, either side, is said (DevHub's own defaults on both
+    // sides are kept apart by a test).
+    const takenFirst = new Map<Key, TakenKeys>();
+    for (const t of taken)
+      if (!takenFirst.has(t.keys[0])) takenFirst.set(t.keys[0], t);
+    const named: [string, Table][] = [
+      ...[...modes].map(([m, t]) => [placeOf(m), t] as [string, Table]),
+      ...[...extras].map(
+        ([id, t]) => [`operator (after ${id})`, t] as [string, Table],
+      ),
+    ];
+    for (const [name, t] of named)
+      for (const [id, list] of t.bindings) {
+        const keys = id.split("\u0000");
+        const by = keys.map((k) => takenFirst.get(k)).find((x) => x);
+        if (by === undefined) continue;
+        const mine = list.find((c) => c.person === true);
+        if (mine === undefined && by.source === "default") continue;
+        problems.push(
+          `${mine?.source ?? by.source}: ${printKeys(keys)} (${list[0].source}) in ${name} never reaches the Editor: DevHub takes ${by.keys[0]} first for ${by.command} (${by.source === "default" ? "DevHub's default" : by.source})`,
+        );
+      }
+    const tables: Tables = { modes, extras };
+    return {
+      keymap: {
+        lookup: (mode, keys, context) =>
+          lookupIn(
+            context.noremap === true ? base : tables,
+            mode,
+            keys,
+            context,
+          ),
+      },
+      problems,
+    };
+  }
+
+  /** Put one of the person's bindings in `modes` / `extras`; what is wrong with it, if anything. */
+  private bindPerson(
+    b: PersonBinding,
+    modes: Map<KeymapMode, Table>,
+    extras: Map<string, Table>,
+  ): string | undefined {
+    const mode = keymapModeOf(b.place);
+    const resolved = this.resolvePerson(b, mode);
+    if (typeof resolved === "string") return resolved;
+    const keys = b.keys;
+    const pseudo = keys.find((k) => k === CHAR_KEY || k === COMMIT_KEY);
+    if (pseudo !== undefined)
+      return `${pseudo} names an entry; it is never pressed`;
+    const cancel = keys.find((k) => CANCEL_KEYS.includes(k));
+    if (cancel !== undefined)
+      return `${cancel} is the Editor's own: it cancels what is pending, and is never looked up`;
+    if (RESERVED[mode].includes(keys[0]))
+      return `${keys[0]} is the grammar's own in ${b.place} mode (a count, a register, a forced motion, a text object's i / a)`;
+    if (
+      (mode === "insert" || mode === "completion" || mode === "replace") &&
+      isPlainChar(keys[0])
+    )
+      return `a plain character types itself in ${b.place} mode, so no binding starts with one (no key ever waits for a timeout)`;
+
+    // Where it goes: after an operator whose keys begin these (`ds`
+    // after `d`), as DevHub's own entries are; a motion's keys stand alone.
+    const normal = modes.get("normal") as Table;
+    let table = modes.get(mode) as Table;
+    let rest = keys;
+    let after: string | undefined;
+    const continues =
+      mode === "normal" &&
+      !(resolved.kind === "add" && resolved.binding.kind === "motion");
+    if (continues) {
+      for (let i = 1; i < keys.length && after === undefined; i++) {
+        const op = normal.bindings
+          .get(keys.slice(0, i).join("\u0000"))
+          ?.find((c) => c.binding.kind === "operator");
+        if (op && op.binding.kind === "operator") {
+          after = op.binding.id;
+          rest = keys.slice(i);
+          const t = extras.get(after) ?? new Table();
+          extras.set(after, t);
+          table = t;
+        }
+      }
+    }
+    const removed = table.remove(rest);
+    if (resolved.kind === "remove")
+      return removed
+        ? undefined
+        : "removes nothing: nothing is bound on these keys there";
+
+    const where =
+      after === undefined ? `${b.place} mode` : `after the operator ${after}`;
+    const id = rest.join("\u0000");
+    const shorter = table.shorter(rest);
+    if (shorter !== undefined)
+      return `${shorter} is bound on a prefix of these keys in ${where}, so they could never be typed (remove it with command = "" first)`;
+    const longer = table.prefixes.get(id);
+    if (longer !== undefined)
+      return `these keys are a prefix of ${longer}'s in ${where}, so it could never be typed (remove it with command = "" first)`;
+    // While the completion menu shows, its table is looked up before
+    // insert mode's: neither may be a prefix of the other (the same keys
+    // may be in both).
+    if (mode === "completion" || mode === "insert") {
+      const other = modes.get(
+        mode === "completion" ? "insert" : "completion",
+      ) as Table;
+      const clash = other.shorter(rest) ?? other.prefixes.get(id);
+      if (clash !== undefined)
+        return `${clash} is bound on a prefix of these keys, or they on a prefix of its, in ${mode === "completion" ? "insert" : "completion"} mode, which is looked up with ${b.place}`;
+    }
+    // While an operator waits, what follows it is looked up before the
+    // motions: neither may be a prefix of the other.
+    if (mode === "operatorPending" || after !== undefined) {
+      const others =
+        after !== undefined
+          ? [modes.get("operatorPending") as Table]
+          : [...extras.values()];
+      for (const other of others) {
+        const clash = other.shorter(rest) ?? other.prefixes.get(id);
+        if (clash !== undefined)
+          return `${clash} is bound on a prefix of these keys, or they on a prefix of its, while an operator waits`;
+      }
+    }
+    table.add(rest, {
+      binding: resolved.binding,
+      chars: resolved.chars,
+      source: b.source,
+      person: true,
+    });
+    return undefined;
+  }
+
+  /** What one of the person's bindings binds, or what is wrong with it. */
+  private resolvePerson(b: PersonBinding, mode: KeymapMode): Resolved | string {
+    if (b.command === "") return { kind: "remove" };
+    if (b.command === KEYS_COMMAND) {
+      let parts: readonly FeedPart[];
+      try {
+        parts = parseFedKeys(b.args[0] ?? "").map(
+          (p): FeedPart => (p.kind === "keys" ? { ...p, noremap: true } : p),
+        );
+      } catch (error) {
+        return (error as Error).message;
+      }
+      return { kind: "add", binding: { kind: "feed", parts } };
+    }
+    const owner = commandOwner(b.command);
+    if (owner === "devhub" || owner === "extension") {
+      return {
+        kind: "add",
+        binding: {
+          kind: "feed",
+          parts: [{ kind: "command", command: b.command, args: b.args }],
+        },
+      };
+    }
+    const named = editorCommandOf(b.command);
+    if (named === undefined) return `${b.command} is no command`;
+    const entry = this.byKind.get(named.kind)?.get(named.id);
+    if (entry === undefined)
+      return `the Editor has no ${named.kind} ${named.id}`;
+    // An insert mode command is the menu's too (`completion`: insert mode
+    // while it shows).
+    const misplaced = (modes: readonly string[]) =>
+      modes.includes(mode) ||
+      (mode === "completion" && modes.includes("insert"))
+        ? undefined
+        : `${b.command} is bound in ${modes.map(placeOf).join(", ")} mode, not ${b.place}`;
+    switch (entry.kind) {
+      case "motion": {
+        const no = misplaced(
+          entry.modes ?? ["normal", "visual", "operatorPending"],
+        );
+        if (no !== undefined) return no;
+        return {
+          kind: "add",
+          binding: {
+            kind: "motion",
+            id: entry.id,
+            chars: charCount(entry.chars),
+            line: entry.line,
+          },
+          chars: entry.chars,
+        };
+      }
+      case "textObject": {
+        // Bound on keys of its own it stands alone, as a bare object does
+        // (`gn`): its inner kind.
+        const no = misplaced(["operatorPending", "visual"]);
+        if (no !== undefined) return no;
+        return { kind: "add", binding: { kind: "textObject", id: entry.id } };
+      }
+      case "operator": {
+        const no = misplaced(entry.modes ?? ["normal", "visual"]);
+        if (no !== undefined) return no;
+        return {
+          kind: "add",
+          binding: {
+            kind: "operator",
+            id: entry.id,
+            charsAfterTarget: charCount(entry.charsAfterTarget),
+          },
+          chars: entry.charsAfterTarget,
+        };
+      }
+      case "action": {
+        const no = misplaced(entry.modes ?? ["normal"]);
+        if (no !== undefined) return no;
+        return {
+          kind: "add",
+          binding: {
+            kind: "action",
+            id: entry.id,
+            chars: charCount(entry.chars),
+            line: entry.line,
+          },
+          chars: entry.chars,
+        };
+      }
+      case "insert": {
+        const no = misplaced(entry.modes ?? ["insert", "replace"]);
+        if (no !== undefined) return no;
+        return {
+          kind: "add",
+          binding: {
+            kind: "insert",
+            id: entry.id,
+            chars: charCount(entry.chars),
+          },
+          chars: entry.chars,
+        };
+      }
+      case "alias": {
+        const no = misplaced(entry.modes ?? ["normal"]);
+        if (no !== undefined) return no;
+        return {
+          kind: "add",
+          binding: { kind: "alias", keys: parseKeys(entry.to) },
+        };
+      }
+      default:
+        return `${b.command} is no command of the keymap`;
+    }
   }
 }

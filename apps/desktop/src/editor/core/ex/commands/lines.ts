@@ -12,7 +12,9 @@
 import type { ExCommand, ExContext, Pos, Range } from "../../context";
 import { parseKeys } from "../../keys";
 import { expandtab, shiftwidth, tabstop } from "../../options/indent";
-import { joinspaces, textwidth } from "../../options/o4";
+import { textwidth } from "../../options/o4";
+import { formatSettings } from "../../options/formatoptions";
+import { joinRules, joinStep } from "../../textFormat";
 import { ignorecase, smartcase } from "../../options/s1";
 import { defineEx, type ExEntry } from "../../registry";
 import { lastSearch, patternMatchCase, regexError } from "../../search";
@@ -376,36 +378,27 @@ export const join = defineEx({
       ctx.fail();
       return;
     }
-    const spaceAfterStop = ctx.option(joinspaces);
+    const rules = joinRules(formatSettings(ctx), !command.bang);
     for (const run of runs) {
       let joined = ctx.buffer.getLineContent(run.start);
       for (let line = run.start; line < run.end; line++) {
         const next = ctx.buffer.getLineContent(line + 1);
-        const indent = command.bang ? 0 : indentOf(next).length;
-        const rest = next.slice(indent);
-        let separator = "";
-        if (
-          !command.bang &&
-          rest !== "" &&
-          !rest.startsWith(")") &&
-          joined !== "" &&
-          !joined.endsWith("\t")
-        ) {
-          let before = joined[joined.length - 1];
-          if (before === " ") before = joined[joined.length - 2] ?? "";
-          else separator = " ";
-          if (spaceAfterStop && /[.!?]/u.test(before)) separator += " ";
-        }
+        const { drop, separator } = joinStep(
+          joined,
+          ctx.buffer.getLineContent(line),
+          next,
+          rules,
+        );
         ctx.edit(
           {
             startLineNumber: line,
             startColumn: ctx.buffer.getLineMaxColumn(line),
             endLineNumber: line + 1,
-            endColumn: indent + 1,
+            endColumn: drop + 1,
           },
           separator,
         );
-        joined += separator + rest;
+        joined += separator + next.slice(drop);
       }
     }
     let removed = 0;
@@ -425,7 +418,7 @@ export const join = defineEx({
 
 // ---- :> :< -----------------------------------------------------------------------
 
-/** The whitespace of `width` cells from column 0 ('expandtab', 'tabstop'). */
+/** The whitespace of `width` cells from column 0 (`editor.insert_spaces`, `editor.tab_width`). */
 function whitespace(ctx: ExContext, width: number): string {
   if (width <= 0) return "";
   if (ctx.option(expandtab)) return " ".repeat(width);
@@ -874,9 +867,9 @@ export const retab = defineEx({
       if (next === 0) next = size;
     }
     if (next !== size) {
-      // `:retab N` also sets 'tabstop' to N: no command can set an option yet.
+      // `:retab N` also sets `editor.tab_width` to N: no command can set an option yet.
       ctx.error(
-        "E474: 新しい 'tabstop' で :retab するには先に :set ts が必要です",
+        "E474: 新しい editor.tab_width で :retab するには先に :set editor.tab_width が必要です",
       );
       return;
     }

@@ -143,7 +143,7 @@ describe("ex ranges resolved", () => {
     });
     const w = vim("|foo\nbar", {
       entries: [s.entry],
-      options: { wrapscan: false },
+      options: { "editor.wrap_scan": false },
     });
     w.keys(":/foo/spy<CR>");
     expect(w.engine.message?.text).toBe(

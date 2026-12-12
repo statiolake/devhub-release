@@ -11,7 +11,7 @@
  * listening there. A symlink would make the CLI guess the last two, and a
  * guess that is usually right is the worst kind.
  *
- * It is run as DevHub's own palette command, "DevHub: Install 'devhub'
+ * It is run as DevHub's own command-line command, "DevHub: Install 'devhub'
  * command in PATH" (`install_cli`, `Cmd+Q :`), which `AppController` answers
  * by calling `installLauncher` — DevHub's and not a workbench's, because the
  * launcher belongs to DevHub and DevHub has no workbench to run a command
@@ -45,12 +45,12 @@ export const LAUNCH_COMMAND_ENVIRONMENT_VARIABLE = "DEVHUB_LAUNCH_COMMAND";
 
 /**
  * What writes the launcher, as every sentence that sends a person to it says
- * it: DevHub's own palette command (`install_cli` in `model/commands.ts`), on
+ * it: DevHub's own command-line command (`install_cli` in `model/commands.ts`), on
  * `Cmd+Q :` whichever editor a Workspace has. The Go command says the same
  * words (`cli/launch.go`).
  */
 export const INSTALL_COMMAND_HINT =
-	"\"DevHub: Install 'devhub' command in PATH\" from DevHub's command palette (Cmd+Q :)";
+	"\"DevHub: Install 'devhub' command in PATH\" from DevHub's command line (Cmd+Q :)";
 
 /**
  * How this DevHub is started when the `devhub` command finds it is not

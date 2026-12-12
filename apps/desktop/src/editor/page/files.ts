@@ -54,7 +54,7 @@ export interface FileState {
   base: string | null;
   bom: boolean;
   /**
-   * Vim's 'endofline' ('eol'): whether the file's last line was ended when
+   * Vim's 'endofline' (`editor.end_of_line`): whether the file's last line was ended when
    * it was read. The buffer holds the lines; a final line end ends the
    * last one, it is not a line of its own (`bufferText`).
    */
@@ -74,7 +74,7 @@ export function loadingFile(): FileState {
 /**
  * A file's text as its buffer holds it, Vim's way: its lines, the final
  * line end (`\n` or `\r\n`) taken off — it ends the last line, it does
- * not start another — and whether there was one ('eol').
+ * not start another — and whether there was one (`editor.end_of_line`).
  */
 export function bufferText(text: string): {
   readonly text: string;
@@ -90,7 +90,7 @@ export function bufferText(text: string): {
 
 /**
  * The text `:w` writes of a buffer holding `value` (Vim's 'eol' and
- * 'fixeol'): every line ended by `lineEnd`, the last one too unless the
+ * `editor.fix_end_of_line`): every line ended by `lineEnd`, the last one too unless the
  * file had no final line end ('noeol') and 'nofixeol' keeps it so. A buffer
  * read as no lines and still empty writes nothing.
  */

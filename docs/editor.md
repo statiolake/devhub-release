@@ -25,8 +25,9 @@ the core from the first commit: every motion, operator and text object
 applies once per cursor, and registers, `.`, undo and counts each have a
 stated rule for N cursors ([Multiple cursors](#multiple-cursors)).
 
-This phase is a plain editor. It has no LSP, no Copilot and no extension
-host, but leaves room for all three ([`editor-extensions.md`](editor-extensions.md)). It is DevHub's only
+Language servers, inline completion (Copilot) and extensions run in an
+extension host beside the page; [`editor-extensions.md`](editor-extensions.md)
+describes them. It is DevHub's only
 editor: the Neovim editor that came before it was removed, and `nvim` is an
 ordinary program in a Workspace's terminal. Every file DevHub opens — the
 Review tab's エディタで開く, `devhub <file>`, a conversation's file link, an
@@ -44,27 +45,27 @@ devhubVim](#what-changes-against-devhubvim).
 
 ## The decisions, in one table
 
-| Question                             | Decision                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Where the Vim lives                  | `apps/desktop/src/editor/core/`: pure TypeScript with no DOM, no Monaco and no Electron (checked by a test). It works through two interfaces, `TextBuffer` and `WindowView`, so every feature can be tested in vitest against fakes                                                                                                                                                                                                         |
-| Whose text buffer                    | **Monaco's `ITextModel`**, with no DevHub copy. The engine's `TextBuffer` is a slice of `ITextModel`: the same names, 1-based line and column, `pushEditOperations` batches and version ids. A string buffer with the same semantics backs vitest, and one contract suite runs against both                                                                                                                                                 |
-| What Monaco is                       | The view and the text model: one `ITextModel` per buffer and one `IStandaloneCodeEditor` per window. It owns no keys, no command line, no widgets and no menus                                                                                                                                                                                                                                                                              |
-| Who receives keys                    | One capture-phase `keydown` listener on the page sees every key before Monaco does. The engine takes every key except an IME composition. An unknown key is swallowed and never reaches Monaco                                                                                                                                                                                                                                              |
-| How keys are named                   | By the character they produce (`KeyboardEvent.key`), in Vim notation (`j`, `<C-w>`, `<D-s>`, `<Esc>`). This reverses devhubVim's JIS scan-code keymap and follows `model/chordKeys.ts`: "never the physical key"                                                                                                                                                                                                                            |
-| Customising keys                     | Not in this phase. The keymap is DevHub's own table, built from the registries. Monaco's keybinding service is not used                                                                                                                                                                                                                                                                                                                     |
-| DevHub's chords                      | `Cmd+Q …` and the other keys main answers stay in main's `before-input-event` (`keyboard.ts`). The page never sees them                                                                                                                                                                                                                                                                                                                     |
-| IME                                  | Monaco is created with `editContext: false` (it uses a textarea). Outside insert and replace mode the textarea is `readOnly` + `domReadOnly`, so the OS gives keys to DevHub and not to the input method. A commit that still arrives outside insert mode is used only as a character argument (`f` `t` `r` `m` `"` `@` `q`) and is otherwise dropped                                                                                       |
-| Multiple cursors                     | A `CursorSet` (one primary cursor plus others) in the core state. Rules for each command kind are in [Multiple cursors](#multiple-cursors)                                                                                                                                                                                                                                                                                                  |
-| Undo                                 | The model's undo stack. Each command is one undo step across all its cursors. Undo puts back the cursors the change started from                                                                                                                                                                                                                                                                                                            |
-| Registers                            | Each register holds one value per cursor and a type. `"+`/`"*` are the system clipboard                                                                                                                                                                                                                                                                                                                                                     |
-| Search                               | The engine searches with JavaScript regular expressions (devhubVim's table of Vim-to-JS patterns carries over). Monaco only draws the highlights                                                                                                                                                                                                                                                                                            |
-| Command line, messages, status lines | Drawn by DevHub's own components in VS Code's look, not Monaco widgets                                                                                                                                                                                                                                                                                                                                                                      |
-| Buffers, windows, tab pages          | DevHub's own pure model (`editor/session/`). A tab page is a layout tree of windows. Monaco editors are created to match it                                                                                                                                                                                                                                                                                                                 |
-| Files                                | Read and written on the Workspace's machine through its `Runtime` (local or SSH), like the Review tab. Every write checks a hash first. When a file changes on disk, an unmodified buffer reloads and a modified one is marked as a conflict                                                                                                                                                                                                |
+| Question                             | Decision                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Where the Vim lives                  | `apps/desktop/src/editor/core/`: pure TypeScript with no DOM, no Monaco and no Electron (checked by a test). It works through two interfaces, `TextBuffer` and `WindowView`, so every feature can be tested in vitest against fakes                                                                                                                                                                                                        |
+| Whose text buffer                    | **Monaco's `ITextModel`**, with no DevHub copy. The engine's `TextBuffer` is a slice of `ITextModel`: the same names, 1-based line and column, `pushEditOperations` batches and version ids. A string buffer with the same semantics backs vitest, and one contract suite runs against both                                                                                                                                                |
+| What Monaco is                       | The view and the text model: one `ITextModel` per buffer and one `IStandaloneCodeEditor` per window. It owns no keys, no command line, no widgets and no menus                                                                                                                                                                                                                                                                             |
+| Who receives keys                    | One capture-phase `keydown` listener on the page sees every key before Monaco does. The engine takes every key except an IME composition. An unknown key is swallowed and never reaches Monaco                                                                                                                                                                                                                                             |
+| How keys are named                   | By the character they produce (`KeyboardEvent.key`), in Vim notation (`j`, `<C-w>`, `<D-s>`, `<Esc>`), the one notation of every binding (`model/vimKeys.ts`, `keybindings.md`): never the physical key. This reverses devhubVim's JIS scan-code keymap                                                                                                                                                                                    |
+| Customising keys                     | The one key table of `keybindings.md`: the person's `[[keybindings]]` in the Editor's modes (`normal`, `visual`, `operator`, `insert`, `replace`) replace or remove the registry's keys and add their own (`Registry.withBindings`). Monaco's keybinding service is not used                                                                                                                                                               |
+| DevHub's chords                      | `Cmd+Q …` and the other `global` and `editor`-region bindings are taken by main's layer, in front of the page (`keyboard.ts`). The page never sees them                                                                                                                                                                                                                                                                                    |
+| IME                                  | Monaco is created with `editContext: false` (it uses a textarea). Outside insert and replace mode the textarea is `readOnly` + `domReadOnly`, so the OS gives keys to DevHub and not to the input method. A commit that still arrives outside insert mode is used only as a character argument (`f` `t` `r` `m` `"` `@` `q`) and is otherwise dropped                                                                                      |
+| Multiple cursors                     | A `CursorSet` (one primary cursor plus others) in the core state. Rules for each command kind are in [Multiple cursors](#multiple-cursors)                                                                                                                                                                                                                                                                                                 |
+| Undo                                 | The model's undo stack. Each command is one undo step across all its cursors. Undo puts back the cursors the change started from                                                                                                                                                                                                                                                                                                           |
+| Registers                            | Each register holds one value per cursor and a type. `"+`/`"*` are the system clipboard                                                                                                                                                                                                                                                                                                                                                    |
+| Search                               | The engine searches with JavaScript regular expressions (devhubVim's table of Vim-to-JS patterns carries over). Monaco only draws the highlights                                                                                                                                                                                                                                                                                           |
+| Command line, messages, status lines | Drawn by DevHub's own components in VS Code's look, not Monaco widgets                                                                                                                                                                                                                                                                                                                                                                     |
+| Buffers, windows, tab pages          | DevHub's own pure model (`editor/session/`). A tab page is a layout tree of windows. Monaco editors are created to match it                                                                                                                                                                                                                                                                                                                |
+| Files                                | Read and written on the Workspace's machine through its `Runtime` (local or SSH), like the Review tab. Every write checks a hash first. When a file changes on disk, an unmodified buffer reloads and a modified one is marked as a conflict                                                                                                                                                                                               |
 | Display geometry                     | The engine works on model positions only. Wrapping and layout are the view's, reached through a `View` interface (model↔view positions, view-line ranges, the visible rows, x of a position, position at an x). curswant is a **pixel x**, not a column, so vertical moves do not drift with proportional fonts. Monaco runs with `wrappingStrategy: "advanced"` for a model of up to 2,000 lines and 256 KB ([Large files](#large-files)) |
-| Bundling                             | `monaco-editor` 0.58.0 ESM, bundled by Vite, with `editor.worker` through `?worker`, served from `devhub-app:` under a page CSP. No CDN and no AMD loader. A spike checked this ([Spike](#spike-what-was-measured))                                                                                                                                                                                                                         |
-| Placement                            | A region of the window's one document per Workspace (`data-region="editor"`), shown as the right area's fourth tab, **エディタ**, opened with `Cmd+Q Cmd+E`. This is the long-term placement (decision 1)                                                                                                                                                                                                                                   |
-| LSP, extensions                      | Phase 2: [`editor-extensions.md`](editor-extensions.md) (servers, the extension mechanism, Copilot) and [`container-workspaces.md`](container-workspaces.md) (a container as the toolchain)                                                                                                                                                                                                                                                 |
+| Bundling                             | `monaco-editor` 0.58.0 ESM, bundled by Vite, with `editor.worker` through `?worker`, served from `devhub-app:` under a page CSP. No CDN and no AMD loader. A spike checked this ([Spike](#spike-what-was-measured))                                                                                                                                                                                                                        |
+| Placement                            | A region of the window's one document per Workspace (`data-region="editor"`), shown as the right area's fourth tab, **エディタ**, opened with `Cmd+Q Cmd+E`. This is the long-term placement (decision 1)                                                                                                                                                                                                                                  |
+| LSP, extensions                      | Phase 2: [`editor-extensions.md`](editor-extensions.md) (servers, the extension mechanism, Copilot) and [`container-workspaces.md`](container-workspaces.md) (a container as the toolchain)                                                                                                                                                                                                                                                |
 
 ## Where it lives
 
@@ -282,7 +283,7 @@ interface TextBuffer {
   getValueInRange(range: Range): string;
   getValue(): string;
   getEOL(): "\n" | "\r\n";
-  getOptions(): IndentOptions; // tabSize, indentSize, insertSpaces (:set ts sw et)
+  getOptions(): IndentOptions; // tabSize, indentSize, insertSpaces (editor.tab_width, indent_width, insert_spaces)
   updateOptions(o: Partial<IndentOptions>): void;
   /** As ITextModel.pushEditOperations: edits in the coordinates before any of them, applied
    *  as one batch; the computer is given the inverse edits and returns the cursors after. */
@@ -901,11 +902,15 @@ window and quitting", "Buffers", "Tab pages"; commits `ab986cc8`,
   file opened in a window on an empty, unmodified `[No Name]` buffer that
   no other window shows takes that buffer and its number, as Vim's
   buflist_new does, so no `[No Name]` is left behind.
-- **`:bd`** closes the other windows that show the buffer, in every tab
-  page; the current window (and the session's last one) shows its
-  alternate buffer if it is listed, else the next listed one, else the one
-  before, else a new empty buffer. `:bd` unlists and unloads and keeps the
-  number and last cursor; `:bw` forgets the buffer.
+- **`:bd`** closes every window that shows the buffer, the current one
+  first, in every tab page, as Neovim's does (`:help :bdelete`: "Any
+  windows for this buffer are closed"; `do_buffer()` closes the current
+  window "unless it's the only non-floating window"). This is one rule for
+  every buffer: a file's, the LSP trace's, a result list's, a `--help`
+  pane's. The session's last window stays and shows its alternate buffer
+  if it is listed, else the next listed one, else the one before, else a
+  new empty buffer. `:bd` unlists and unloads and keeps the number and
+  last cursor; `:bw` forgets the buffer.
 - `:ls[!] [flags]` uses the flags `u % # a h - +`, the same flags devhubVim
   had. `:b {N|name}` matches names Vim's way (`E93` / `E94`). `:bn` `:bp`
   `:bf` `:bl` `]b` `[b` `]B` `[B` `CTRL-^` `:bd[!]` `:bw[!]` all work
@@ -953,7 +958,7 @@ contents, a line in `:marks`) and terminal output (`:!`). The layout is
 `page/frames.ts`; the components are `page/Chrome.tsx` and its neighbours.
 
 - **The tab strip** (`Chrome.tsx` `TabStrip`): drawn along the top when
-  `'showtabline'` says (`:set stal=N`: 0 never, 1 with two or more tab
+  `editor.show_tab_line` says (0 never, 1 with two or more tab
   pages, the default, 2 always; hidden, the windows take its row), one tab
   per tab page (Vim's model), labelled by the base name of its
   current window's buffer (its folder too when two tabs share a base
@@ -977,19 +982,26 @@ contents, a line in `:marks`) and terminal output (`:!`). The layout is
   a slim row above each window with its file as a breadcrumb and a dot when
   modified. The current window's is in the text's ink, the others' dimmed;
   a press on it makes that window current.
-- **The command input** (`CommandLine.tsx`): there only while `:` / `/` /
-  `?` is being typed. `:` floats as VS Code's Quick Input, centred at the
-  top of the windows; `/` and `?` as its find widget, at the top right of
-  the current window. Underneath it is the Vim command line: as in
-  devhubVim, a real one-line `<input>` that is always in insert mode, so
-  the caret, selection, IME and paste work as in any input. Its special
-  keys go through a pure `cmdline.ts` reducer: `<CR>`, `<Esc>`, `<BS>` on
-  an empty line, `<Up>`/`<Down>` history by prefix, `CTRL-P`/`CTRL-N`,
-  `CTRL-R {reg}`, `CTRL-W`, `CTRL-U`, `<Tab>` completion (its menu opens
-  below the input, VS Code's suggest widget), `CTRL-B`/`CTRL-E`. `:` in
-  visual mode starts with `'<,'>`. `{count}:` starts with `.,.+{count-1}`.
-  `d/foo<CR>` keeps the operator. 'incsearch' and 'inccommand' previews are
-  view decorations.
+- **The command line** (`ExLine.tsx`): there only while `:` is being
+  typed, floating as VS Code's Quick Input, centred at the top of the
+  windows. It is one line of the Editor's own component, the line every
+  command is typed in (`docs/keybindings.md` "The command line",
+  `lineEditor.ts`): Monaco and the Vim engine with the person's bindings,
+  in insert mode, the `:` lines run before above it as in Vim's
+  command-line window (`<Up>` and `k` reach them; `<Esc>` is normal mode;
+  `<C-r> {reg}` puts a register). `<CR>` runs the cursor's line, `<C-c>`
+  and `<Esc>` in normal mode leave, `<Tab>` completes in insert mode
+  (Monaco's suggest widget, from `cmdlineComplete.ts`), and a paste is one
+  line. `:` in visual mode starts with `'<,'>`. `{count}:` starts with
+  `.,.+{count-1}`. 'inccommand' previews are view decorations.
+- **The search field** (`CommandLine.tsx`): there only while `/` or `?` is
+  typed, as VS Code's find widget at the top right of the current window.
+  Underneath it is Vim's search line: a real one-line `<input>` always in
+  insert mode, its special keys through a pure `cmdline.ts` reducer: `<CR>`,
+  `<Esc>`, `<BS>` on an empty line, `<Up>`/`<Down>` history by prefix,
+  `CTRL-P`/`CTRL-N`, `CTRL-R {reg}`, `CTRL-W`, `CTRL-U`, `CTRL-B`/`CTRL-E`.
+  `d/foo<CR>` keeps the operator. 'incsearch' previews are view
+  decorations.
 - **A question** (`:s///c`, `ChangeContext.ask`): a command asks for one
   key, and a notification at the bottom right of the windows shows what it
   asks (UI font, the quoted replacement monospace) with each answer as a
@@ -1050,7 +1062,7 @@ the person with Vim's code. Four places:
      message (`EditorController.reopenLine`); editing the line takes the
      note away, `<Esc>` leaves it.
    - **At the cursor**: a key in a window that cannot do what it asks
-     (`K` with no hover, `gd` with no definition, a change in a read-only
+     (`K` with no hover, `CTRL-]` with no definition, a change in a read-only
      buffer) says so in a float at the cursor, as VS Code's "No definition
      found"; it goes when the cursor moves or the text changes.
    - The picker, the file tree's root and an extension's view say their
@@ -1105,7 +1117,7 @@ What each says, by Vim's code (the core's wording, its code dropped;
 | E383                                                                                              | an invalid search pattern                                                                     | the search field says `無効なパターン`; `<CR>` opens it again with why | under the line                                 |
 | E10, E14, E16, E146, E147, E464, E471, E474, E477, E481, E487, E488, E492, E499, E518, E521, E939 | a command line Vim does not take (a bad address, range, argument, option, an unknown command) | —                                                                      | under the line                                 |
 | E13, E32, E45, E134, E139, E140, E141, E191, E194, E283, E93, E94, E516, E517                     | a command refused (a file there, no file name, no such buffer, a move into itself …)          | —                                                                      | under the line                                 |
-| `E: <server>: …`, `E: … はどれも…を提供していません`, timeouts                                    | a language feature that has nothing or failed (`K`, `gd`, `gr`, `grn`, `=`)                   | at the cursor                                                          | under the line                                 |
+| `E: <server>: …`, `E: … はどれも…を提供していません`, timeouts                                    | a language feature that has nothing or failed (`K`, `CTRL-]`, `gr`, `grn`, `=`)               | at the cursor                                                          | under the line                                 |
 | `E: …` (comment string, rename here, the edit applier)                                            | a key's command that cannot run here                                                          | at the cursor                                                          | under the line                                 |
 | 割込まれました                                                                                    | `CTRL-C` stopped a wait                                                                       | nothing                                                                | nothing                                        |
 
@@ -1122,7 +1134,7 @@ The page's own, each naming the file (`files.ts`):
 | A file not opened for what it is (a directory, binary, too large, the person said no)                                                       | a notice (an event) naming the file, why in its detail **?**                                                                                   | —                                      |
 | `:w {file}` onto a file that is there (E13)                                                                                                 | a notice (an event), as Save As asks                                                                                                           | 上書き                                 |
 | `:r {file}` of a file that is not there (E484)                                                                                              | a notice (an event)                                                                                                                            | —                                      |
-| `[editor.options]` the settings set and the Editor refused                                                                                  | one notice at start, each refusal a line of its detail                                                                                         | —                                      |
+| `[editor]` settings the Editor refused                                                                                                      | one notice at start, each refusal a line of its detail                                                                                         | —                                      |
 | A language server's `showMessage` error or warning, a failing background request, an extension host's anomaly, a workspace edit not applied | a notice (`serverFailures.ts` says a failing request once until it answers again)                                                              | —                                      |
 
 ## Keys: what reaches Monaco
@@ -1157,10 +1169,12 @@ phase, sees every key before Monaco's own listeners. It works like this:
    multi-cursor typing as they are, and every typed character still passes
    through the engine for `.`, macros and `".`.
 
-**The command line is the one exception to step 2.** While the command
-line's `<input>` or the pager has the focus, the listener gives only its
-special keys (`editor.md` "The command line") to the `cmdline.ts` reducer,
-and lets plain text and compositions through to the input.
+**The command line, the search field and the pager are the exception to
+step 2.** The command line is an Editor of its own, with its own listener
+(`lineEditor.ts`); while the search field's `<input>` or the pager has the
+focus, the listener gives only its special keys (`editor.md` "The command
+line") to the `cmdline.ts` reducer, and lets plain text and compositions
+through to the input.
 
 So the only input Monaco ever handles by itself is an IME composition in
 insert or replace mode, plus the mouse. Its features that would bring their
@@ -1582,7 +1596,7 @@ host:
   a NUL byte, or one that is not valid UTF-8, is refused with a message
   (`E…: binary or not UTF-8, not opened`). Other encodings come later
   (decision 5: UTF-8 only in phase 1). A UTF-8 BOM and CRLF line ends are kept as the file had
-  them (`:set ff` / `:set bomb`). The read returns the text and a `sha256`
+  them (`:set editor.line_ending` / `:set editor.bom`). The read returns the text and a `sha256`
   of the bytes.
 - **Write**: `:w` sends the text and the hash the buffer was read at. Main
   takes the file's hash on its machine (`sha256sum`, or `shasum -a 256`:
@@ -1825,70 +1839,309 @@ its `u` are Monaco's edits and undo of a million ranges; on lines of
 megabytes, each edit has Monaco wrap the line again (some 80 ms a key),
 and an external change of 50 MB is read, hashed and diffed whole.
 
-## Options
+## Settings
 
-`:set` covers the options devhubVim's "Options" table lists, with Neovim's
-defaults. It also has `ts sw et` (buffer: the model's indent options), `ff`
-and `bomb`, and the window options `wrap`, `number`, `relativenumber`,
-`list`, `cursorline` and `scrolloff`, which map to Monaco options of that
-window's editor, and the global `scrollanimation` (DevHub's: whether scrolls
-animate, [The view: Monaco](#the-view-monaco)), given to every editor as
-`smoothScrolling`, and the global `invisibles` ([Invisible
-characters](#invisible-characters)). Startup values come from DevHub's config, as an
-`[editor.options]` table (`model/config.ts`). `[editor] autopairs` (Monaco's
-autoclosing brackets) is off by default, to match Vim (decision 4).
+The Editor's settings are declared once, in `model/editorSettings.ts`:
+each has a key (`editor.tab_width`), a schema in the one schema language
+(`model/schema.ts`, [`keybindings.md`](keybindings.md) "Schemas"), a
+default (Neovim's, but `editor.line_numbers`, on as in VS Code, decision
+9, and `editor.completion.preselect`, off: Neovim's `'completeopt'` has no
+`noselect`, so its menu opens on its first item and `<CR>` takes it, but
+an item nobody chose is never typed; the command line has no preselection
+at all, as its selected item is the line's text, `keybindings.md` "Where
+it is typed"), a
+description, and the **scopes** it admits: `global`; `language` and
+`buffer` for those that can differ per buffer (one that admits `buffer`
+admits `language`: a buffer of Go and one of Markdown differ as two
+buffers do); `window` for those that differ per window. A fact of the
+file (its language, line ending, BOM, final line end) admits `buffer`
+alone: its buffer value starts as the file's. Everything else is derived
+from that table: the option entries the engine reads
+(`core/options/*.ts`, `defineOption({ setting })`), the `[editor]` and
+`[language.<id>.editor]` keys `settings.toml` takes (`model/config.ts`,
+the `/devhub-config` reference), the signatures of `:set` and its kind
+(`model/settingCommands.ts`), and the Settings window's controls. An
+extension's settings are declarations of the same kind
+([`editor-extensions.md`](editor-extensions.md) "Settings"), keyed
+`<extension>.<setting>`: the same scopes, resolver, commands, completion
+and files.
 
-The window options (`core/options/window.ts`) have a value per window,
-by the session's window id (`createEngine({ window })`), copied to a split
-(`OptionStore.copyWindow` at `openWindow { from }`); `[editor.options]` is
-what every window starts with. The page gives each window's Monaco editor
-its values after every command (`monaco/options.ts` `windowOptions`):
-`wrap` is `wordWrap`, `number` / `relativenumber` are `lineNumbers` (`on`,
-`relative`: Monaco's relative mode shows the cursor line's own number, as
-Vim's `nu rnu` does; with `rnu` alone Vim shows 0 there), `list` is
-`renderWhitespace: all` (without it VS Code's `selection`), `cursorline`
-is `renderLineHighlight: line`, and `scrolloff` is `cursorSurroundingLines`
-(style `all`, so every reveal of the cursor keeps it). `number` is on by
-default, as in VS Code (decision 9); the rest keep Neovim's defaults.
-There is no `signcolumn`. `fileformat` (`ff`: `unix` / `dos`, the buffer's
-line ends) and `bomb` (the file's BOM as it was read, which the page
-provides) are information options (`info`): `:set ff?` shows them, and
-setting them, by `:set` or `[editor.options]`, is refused: the file is
-written back with the line ends and BOM it was read with.
+**One resolver** (`OptionStore.resolve`): a setting's value in a buffer
+and window is the **narrowest scope holding a value** — the buffer's,
+the window's, the buffer's language's, the global one — and, within a
+scope the files hold (language, global), this run's value over the
+file's; else the declared default:
 
-`endofline` (`eol`) and `fixendofline` (`fixeol`, on) are buffer options
-(`core/options/eol.ts`): `eol` is the file's, bound to how it was read, and
-`:set noeol` changes how it is written, as in Vim ("The final line end",
-above).
+1. `buffer` (`:setbuffer`);
+2. `window` (`:setwindow`);
+3. the buffer's language, set for this run (`:setlanguage`);
+4. the buffer's language, in its file (`[language.go.editor]`);
+5. global, set for this run (`:setglobal`);
+6. global, in its file (`[editor]`);
+7. the default.
 
-`filetype` (`ft`, buffer, `core/options/filetype.ts`) is the text model's
-language id (`rust`, `plaintext`): the page binds it to the model
-(`OptionStore.bind`, `monaco/languageConfig.ts`), so `:set ft?` reads the
-model's and `:set ft=rust` calls `setModelLanguage`. A file starts with the
-language its name says. An alias names its language (`ft=sh` is `shell`),
-an empty value is plain text, and a name Monaco does not know is refused
-with E474 (Monaco itself would quietly take plain text). It is no
-`[editor.options]` value, and a reload of the file keeps it. Its facts
-(the comment strings) are `CommandContext.language`
-([`editor-extensions.md`](editor-extensions.md) "Language facts").
+So a language's value goes before every global one, as Vim's local value
+goes before its global one and VS Code's `"[go]": {…}` before the plain
+key: `:setglobal editor.tab_width 3` leaves Go's buffers at the `8` of
+`[language.go.editor]`. A buffer's language is `editor.language`; when it
+changes (`:set editor.language`, a file renamed), every value looked up
+by it follows at once. The run's values (global and per language) are
+main's, the same in every Editor page; the file's are `settings.toml`'s
+(an extension's, the settings tree's, [`editor-extensions.md`](editor-extensions.md)).
+`:set key` says the value in effect and where it comes from.
 
-`:set` (`ex/commands/set.ts`) works over every option the registry defines,
-by name or short name, through `ctx.options` (`OptionsPort`): `name`,
-`noname`, `invname`, `name!`, `name?`, `name&`, `name=v`, `name:v`,
-`name+=v`, `name-=v`, `name^=v`, several to a line, `:set` (what is not
-default), `:set all`, `:set all&`. An option's `validate` that refuses gives
-E474 (or its own E487); an unknown name is E518, a non-number E521. The
-arguments before a failing one stay applied.
+| Command                                              | Sets                                                                                                                                                                                |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `:set key value`                                     | at the narrowest scope the setting admits, and says which (`editor.wrap = false (this window)`)                                                                                     |
+| `:setglobal key value`                               | the run-time global value, in every page until DevHub quits                                                                                                                         |
+| `:setlanguage key value` (`:setla`)                  | the run-time value for the current buffer's language, in every page until DevHub quits (a setting that admits the language scope)                                                   |
+| `:setwindow key value`, `:setbuffer key value`       | this window's, this buffer's                                                                                                                                                        |
+| `:set key`                                           | shows the value in effect and its source (`this buffer`, `this window`, `go, set for this run`, `go, settings.toml`, `set for this run`, `settings.toml`, `the default`)            |
+| `:set`                                               | lists the settings not at their default                                                                                                                                             |
+| `… key --unset`                                      | drops the value at that scope, so a wider one shows through                                                                                                                         |
+| `:set --persist key value`, `:setglobal --persist …` | writes `[editor]` in `settings.toml` (global settings only), the same write a Settings save makes, comments kept (`model/tomlDocument.ts`); `--persist key --unset` removes the key |
+| `:setlanguage key value --persist`                   | writes the language's section, `[language.<id>.editor]` (an extension's: `[language.<id>.<name>]` in `editor-settings.toml`), the same way                                          |
 
-`[editor.options]` is a table of `name = value` (a boolean, an integer or a
-string, by name or short name: `ts = 2`, `ignorecase = true`). Main puts it
-on `EditorStartWire.options`; the page applies it in `OptionStore.startup`
-before the first window: global options are set, buffer options become what
-every buffer starts with (`ts` `sw` `et` are written to each model as it is
-created, `applyStartup`). Names the Editor does not know and values an
-option refuses are each said (`E518`, `E474`, ...) as an error
-notification, or in the panel when there are several; the rest apply. The settings window keeps
-the table as the file has it. Changing it takes a new Editor region.
+The values are read by the command line's grammar ([`keybindings.md`](keybindings.md)
+"The command line"): `:set editor.tab_width 2`, `:set editor.which_wrap '[,]'`
+(a value starting with `[` or `{` is JSON unless quoted). `|` ends a
+`:set`, as in Vim. A key no setting has, a value its schema refuses, and
+a scope it does not admit are each said and change nothing.
+
+Buffer and window values survive the Editor page being made again (a
+reload, `:restart`): the page hands them to main with its window views
+when it is flushed (`editorFlushed`), and gets them back at start
+(`EditorStartWire.settings`). The run-time and file layers are main's
+(`AppController.setRunSetting`, `persistEditorSetting`), published to every
+page (`editorSettingsChanged`).
+
+The window settings (`core/options/window.ts`) have a value per window, by
+the session's window id (`createEngine({ window })`), copied to a split
+(`OptionStore.copyWindow` at `openWindow { from }`). The page gives each
+window's Monaco editor its values after every command (`monaco/options.ts`
+`windowOptions`): `editor.wrap` is `wordWrap`, `editor.line_numbers` /
+`editor.relative_line_numbers` are `lineNumbers` (`on`, `relative`:
+Monaco's relative mode shows the cursor line's own number, as Vim's
+`nu rnu` does; with `rnu` alone Vim shows 0 there),
+`editor.show_whitespace` is `renderWhitespace: all` (without it VS Code's
+`selection`), `editor.cursor_line` is `renderLineHighlight: line`, and
+`editor.scroll_off` is `cursorSurroundingLines` (style `all`, so every
+reveal of the cursor keeps it). `editor.scroll_animation` (DevHub's:
+whether scrolls animate, [The view: Monaco](#the-view-monaco)) is given
+to every editor as `smoothScrolling`, and `editor.mark_invisibles`
+([Invisible characters](#invisible-characters)) likewise. There is no
+`signcolumn` setting: the sign column is there while a window has a
+diagnostic sign (Neovim's `auto`; `editor.diagnostics.signs`,
+[`editor-extensions.md`](editor-extensions.md)). `[editor] autopairs`
+(Monaco's autoclosing brackets) is off by default, to match Vim
+(decision 4).
+
+`editor.tab_width`, `editor.indent_width` and `editor.insert_spaces` are
+the model's own indent options (`core/options/indent.ts`, `backing`): the
+store writes the value in effect to each buffer's model
+(`OptionStore.attach`).
+
+The facts: `editor.line_ending` (`unix` / `dos`, the buffer's line ends)
+and `editor.bom` (the file's BOM as it was read, which the page provides)
+are shown and never set: the file is written back with the line ends and
+BOM it was read with. `editor.end_of_line` is bound to how the file was
+read, and setting it changes how it is written, as Vim's `eol`
+("The final line end", above); `editor.fix_end_of_line` (on) writes the
+last line ended whatever it says. `editor.language`
+(`core/options/filetype.ts`) is the text model's language id (`rust`,
+`plaintext`): the page binds it to the model (`OptionStore.bind`,
+`monaco/languageConfig.ts`), so `:set editor.language` reads the model's
+and `:set editor.language rust` calls `setModelLanguage`. A file starts
+with the language its name says. An alias names its language (`sh` is
+`shell`), an empty value is plain text, and a name Monaco does not know is
+refused with E474 (Monaco itself would quietly take plain text). A reload
+of the file keeps it. Its facts (the comment strings) are
+`CommandContext.language` ([`editor-extensions.md`](editor-extensions.md)
+"Language facts").
+
+`[editor]` in `settings.toml` takes every setting that admits the global
+scope, by the key without `editor.` (`tab_width = 2`,
+`ignore_case = true`), each checked against its schema when the file is
+read (`invalid_type`, `unknown_key`, as any key).
+
+**A language's values** are a top-level `[language.<id>]` table holding
+the file's own shape: a setting's key is its TOML path from the file's
+root, and for a language it is prefixed `language.<id>.` (the language id
+is `editor.language`'s: `go`, `markdown`, `gitcommit`). So
+`settings.toml` says
+
+```toml
+[editor]
+text_width = 100
+
+[language.gitcommit.editor]
+text_width = 72
+
+[language.go.editor]
+insert_spaces = false
+tab_width = 8
+```
+
+and an extension's settings say the same in the settings tree
+(`editor-settings.toml`): `[copilot] enabled = false` and
+`[language.typescript.copilot] enabled = true`. Only the settings that
+admit the language scope are taken there; any other key is `unknown_key`
+(in the settings tree, said and left out). The Settings window edits a
+language's section (Settings ▸ Editor, a group per language, and
+"言語ごとの設定" to add one) and writes it as `:setlanguage --persist`
+does. VS Code's `"[go]": {…}` overrides in `.vscode/settings.json` stay
+unread: one notation, DevHub's. A setting of a
+namespace is a key of its table: `editor.completion.auto` is
+`[editor.completion] auto = true`, or `completion.auto = true` under
+`[editor]` (the same TOML). A value a page refuses all the same is said as
+an error notification.
+
+**Each fact is one typed key.** A setting's value is never a small
+language in a string (Vim's comma flags, `key:value` lists): what Vim
+writes as `'completeopt'` flags or Neovim as `vim.diagnostic.config`'s
+table is a namespace of booleans and enumerations, so `:set` completes
+and checks each value from its type:
+
+| Key                               | Type                             | Default | Neovim's                                    |
+| --------------------------------- | -------------------------------- | ------- | ------------------------------------------- |
+| `editor.completion.auto`          | boolean                          | `false` | `'autocomplete'`                            |
+| `editor.completion.preselect`     | boolean                          | `false` | `'completeopt'` without `noselect` (`true`) |
+| `editor.completion.documentation` | boolean                          | `true`  | `'completeopt'` `popup`                     |
+| `editor.diagnostics.underline`    | boolean                          | `true`  | `vim.diagnostic.config` `underline`         |
+| `editor.diagnostics.signs`        | boolean                          | `true`  | `signs`                                     |
+| `editor.diagnostics.virtual_text` | `off` \| `current_line` \| `all` | `off`   | `virtual_text` (`{ current_line = true }`)  |
+
+Each admits `global` and `buffer`. Two settings keep a string with Vim's
+own syntax: `editor.number_formats` (`bin,hex`) and `editor.which_wrap`
+(`b,s`). They are a set of Vim's flags, not facts with names of their own,
+and a set would need a list value, which the settings' layers (the file,
+the run, a buffer's, a window's) do not carry; `editor.quote_escape` is a
+set of characters, a genuine string.
+
+**A generated `settings.toml`.** The master's `settings.toml` is not
+hand-edited: his dotfiles generate it (`devhub/configure.py update`
+merges `devhub/settings.toml` and `settings.local.toml` and writes
+`~/.config/devhub/settings.toml` as a plain file). A `:set --persist`
+writes that generated file, as a Settings save does; the dotfiles are
+not changed, so the next `configure.py update` shows the persisted value
+as part of its diff (a line it would remove) and asks before it
+overwrites. To keep it, write it into the dotfiles' `devhub/settings.toml`.
+
+### From Vim's option names
+
+The Vim option forms (`:set ts=4`, `noic`, `ic?`, `ts&`, `+=`, `:setlocal`)
+and `[editor.options]` are gone, with no aliases: `[editor.options]` is
+an unknown key. Each option is now:
+
+| Vim option (short)        | Setting                                                                                 | Scopes                          |
+| ------------------------- | --------------------------------------------------------------------------------------- | ------------------------------- |
+| `tabstop` (`ts`)          | `editor.tab_width`                                                                      | global, language, buffer        |
+| `shiftwidth` (`sw`)       | `editor.indent_width`                                                                   | global, language, buffer        |
+| `expandtab` (`et`)        | `editor.insert_spaces`                                                                  | global, language, buffer        |
+| `textwidth` (`tw`)        | `editor.text_width`                                                                     | global, language, buffer        |
+| `nrformats` (`nf`)        | `editor.number_formats`                                                                 | global, language, buffer        |
+| `quoteescape` (`qe`)      | `editor.quote_escape`                                                                   | global, language, buffer        |
+| `fixendofline` (`fixeol`) | `editor.fix_end_of_line`                                                                | global, language, buffer        |
+| `endofline` (`eol`)       | `editor.end_of_line`                                                                    | buffer (the file's)             |
+| `filetype` (`ft`)         | `editor.language`                                                                       | buffer (the file's)             |
+| `fileformat` (`ff`)       | `editor.line_ending`                                                                    | buffer (the file's, shown only) |
+| `bomb`                    | `editor.bom`                                                                            | buffer (the file's, shown only) |
+| `wrap`                    | `editor.wrap`                                                                           | global, window                  |
+| `number` (`nu`)           | `editor.line_numbers`                                                                   | global, window                  |
+| `relativenumber` (`rnu`)  | `editor.relative_line_numbers`                                                          | global, window                  |
+| `list`                    | `editor.show_whitespace`                                                                | global, window                  |
+| `cursorline` (`cul`)      | `editor.cursor_line`                                                                    | global, window                  |
+| `scrolloff` (`so`)        | `editor.scroll_off`                                                                     | global, window                  |
+| `invisibles`              | `editor.mark_invisibles`                                                                | global                          |
+| `scrollanimation`         | `editor.scroll_animation`                                                               | global                          |
+| `showtabline` (`stal`)    | `editor.show_tab_line`                                                                  | global                          |
+| `ignorecase` (`ic`)       | `editor.ignore_case`                                                                    | global                          |
+| `smartcase` (`scs`)       | `editor.smart_case`                                                                     | global                          |
+| `wrapscan` (`ws`)         | `editor.wrap_scan`                                                                      | global                          |
+| `hlsearch` (`hls`)        | `editor.highlight_search`                                                               | global                          |
+| `incsearch` (`is`)        | `editor.incremental_search`                                                             | global                          |
+| `inccommand` (`icm`)      | `editor.incremental_command`                                                            | global                          |
+| `whichwrap` (`ww`)        | `editor.which_wrap`                                                                     | global                          |
+| `startofline` (`sol`)     | `editor.start_of_line`                                                                  | global                          |
+| `tildeop` (`top`)         | `editor.tilde_operator`                                                                 | global                          |
+| `joinspaces` (`js`)       | `editor.join_spaces`                                                                    | global                          |
+| `formatoptions` (`fo`)    | one per flag, below                                                                     | global, language, buffer        |
+| `autocomplete` (`ac`)     | `editor.completion.auto`                                                                | global, language, buffer        |
+| `completeopt` (`cot`)     | `editor.completion.preselect` (`noselect`), `editor.completion.documentation` (`popup`) | global, language, buffer        |
+| `vim.diagnostic.config`   | `editor.diagnostics.underline`, `.signs`, `.virtual_text`                               | global, language, buffer        |
+
+So `[editor.options] ts = 2` is `[editor] tab_width = 2`, and `:set noic`
+is `:set editor.ignore_case false`.
+
+### Formatting and joining
+
+Vim's `'formatoptions'` is a string of flags; here each behaviour is a
+setting of its own (`model/editorSettings.ts`), global and per buffer, so
+`:set` completes it and `:setbuffer` sets it for one file. There is no
+`formatoptions` string and no alias. The defaults are Neovim's `tcqj`
+(`:help fo-table`); a flag DevHub has no behaviour for is listed with why.
+
+| Vim flag  | Setting                                     | Default  | What it does                                                                                                    |
+| --------- | ------------------------------------------- | -------- | --------------------------------------------------------------------------------------------------------------- |
+| `t`       | `editor.auto_wrap_text`                     | `true`   | typing past `editor.text_width` breaks the line                                                                 |
+| `c`       | `editor.auto_wrap_comments`                 | `true`   | the same in a line comment, the new line starting with the leader                                               |
+| `r`       | `editor.comment_leader_on_enter`            | `false`  | `<CR>` in a line comment starts the new line with the leader                                                    |
+| `o`       | `editor.comment_leader_on_open`             | `false`  | `o` and `O` on a line comment start the new line with the leader                                                |
+| `q`       | `editor.format_comments`                    | `true`   | `gq` `gw` know the leader (off: it is text)                                                                     |
+| `j`       | `editor.join_removes_comment_leader`        | `true`   | `J` `gJ` `:join` drop the leader of a comment joined to a line ending in one                                    |
+| `n`       | `editor.format_numbered_lists`              | `false`  | a list item (`1.` `2)`, Vim's default `'formatlistpat'`) starts a paragraph; its lines line up after the number |
+| `2`       | `editor.format_second_line_indent`          | `false`  | `gq` gives a paragraph the second line's indent                                                                 |
+| `w`       | `editor.trailing_blank_continues_paragraph` | `false`  | a line ending in a blank continues its paragraph; broken lines keep the blank                                   |
+| `l`       | `editor.auto_wrap_long_lines`               | `true`   | off: the line an insert started on is not wrapped when it was too long already                                  |
+| `m`       | `editor.break_at_multibyte`                 | `false`  | a line may break before or after a character above U+00FF, keeping the kinsoku rules                            |
+| `]`       | `editor.hang_punctuation`                   | `true`   | off: no closing punctuation (`。` `、`) hangs past the width                                                    |
+| `1`       | `editor.break_after_one_letter_word`        | `true`   | off: a line does not end in a one-letter word                                                                   |
+| `p`       | `editor.break_after_single_spaced_period`   | `true`   | off: no break at a single space after `.`                                                                       |
+| `M` / `B` | `editor.join_space_at_multibyte`            | `always` | `unless_both` (`B`): no space between two multibyte characters; `unless_either` (`M`): none beside one          |
+| `a`       | —                                           |          | not implemented: re-formatting the paragraph on every change in insert mode                                     |
+| `v` `b`   | —                                           |          | not applicable: Vi-compatible wrapping (only at blanks typed in this insert); DevHub has no Vi mode             |
+| `/`       | —                                           |          | not applicable: it limits the continuation of a `//` after code, which Vim does only with `'cindent'`           |
+
+`M` and `B` are one setting because they answer one question (is there a
+space where joined lines meet at a multibyte character?) and `M` overrules
+`B` in Vim. `]`, `1`, `p` and `l` are named for what they allow, so their
+defaults are `true`.
+
+**One set of rules** (`core/textFormat.ts`), used by every command:
+
+- _The comment leader of a line_ (`leaderAt`): the language's line comment
+  (`CommandContext.language`, from Monaco's language configuration, the one
+  source of comment syntax, `gc`'s too), repeated or followed by `!`
+  (`///`, `//!`, `---`), at the line's start, with the blanks after it.
+  A language with no line comment takes Vim's default line leaders (`//`,
+  `#`, `%`). Block comments' middle (`*`) is Monaco's own `onEnterRules`
+  (TypeScript's `/**`), whatever `editor.comment_leader_on_enter` says. A
+  line "ends in a comment" (for `j`) when a token starts it or follows a
+  blank (`int i;   // the index`).
+- _What goes between joined pieces_ (`joinStep`): Neovim's `do_join`, with
+  `editor.join_spaces`, the multibyte setting (`B` also takes no space
+  between ASCII and CJK punctuation, Neovim's `utf_eat_space`) and the
+  leader dropped. A character is a grapheme: a surrogate pair and a base
+  with its combining marks (`が` as `か` + U+3099) are one, measured by
+  its base. `gq` joins a paragraph through it too, so Japanese lines join
+  without spaces under `unless_either`.
+- _Where a line breaks_ (`findBreak`, `wrapLine`): Neovim's
+  `internal_format`, scanning back from the character typed (for `gq`, the
+  line's last): the rightmost break with at most `editor.text_width` cells
+  before it (CJK is two cells), else the leftmost there is; never inside
+  the leader. With `editor.break_at_multibyte` a break may fall between
+  two characters where Neovim's line-break prohibitions allow
+  (`utf_allow_break`: not before `、 。 」 ） ！ ？ …`, not after `「 （ 【`,
+  not inside `——` or `……`), and with `editor.hang_punctuation` one such
+  punctuation may stay past the width (typed, it waits for the next
+  character). Only the first `width` cells of a line are looked at unless
+  nothing breaks there, so a line of megabytes is broken in linear time.
+
+Typing wraps in insert mode (`insert/wrap.ts`): a character or an IME
+commit past the width, `editor.text_width` not 0. `gq` formats to 79 when
+it is 0, as Vim. Each runs inside the key's own command, so `.` repeats
+it and one undo takes it with the insert. A language server's range
+formatter takes `gq` when there is one (`gw` never).
 
 ### Invisible characters
 
@@ -1910,8 +2163,9 @@ there only in some locales), so `editorOptions` also turns its
 | C0 controls                                                                                                                                                | Monaco's `renderControlCharacters` (their pictures, `␛`)                          |
 | Trailing whitespace, tabs, spaces                                                                                                                          | `'list'` (Monaco's `renderWhitespace: all`)                                       |
 
-The set is the global option `invisibles` (DevHub's; default **on**, as
-`[editor.options] invisibles = false` or `:set noinvisibles` turns it off).
+The set is the global setting `editor.mark_invisibles` (DevHub's; default
+**on**; `[editor] mark_invisibles = false` or
+`:set editor.mark_invisibles false` turns it off).
 Vim marks `nbsp` only under `'list'`, with a `'listchars'` character; DevHub
 has no `'listchars'` (the marks keep the text's own characters, so a copy
 still yields the real ones), and `'list'` is a superset: with it, all whitespace
@@ -1935,16 +2189,16 @@ records on what blends into DevHub's UI and on Markdown), and no
 extension carries a renderer of its own for it.
 
 - **The command.** `toggle_markdown_preview` ("Toggle the Editor's
-  Markdown preview"): in the command palette (`Cmd+Q :`), with no key
-  shipped; a person binds one in `[keybindings]` (`chords = { "m" =
-"toggle_markdown_preview" }`). It acts on the Workspace in view: its
+  Markdown preview"): in the command line (`Cmd+Q :`), with no key
+  shipped; a person binds one in `[[keybindings]]` (`keys = "<D-q>m"`,
+  `command = "toggle_markdown_preview"`, `keybindings.md`). It acts on the Workspace in view: its
   Editor is shown with the keys (as `show_editor`), and the page
   (`CHANNELS.editorToggleMarkdownPreview`) opens the preview right of the
   current window, which keeps the keys, or closes the current tab page's
   preview window. The current window must show Markdown to open it, else
   `E: Not a Markdown buffer` and nothing opens.
 - **An HTML file is not previewed here**: `open_in_builtin_browser` and
-  `open_in_system_browser` (the palette, no key shipped) send the Editor's
+  `open_in_system_browser` (the command line, no key shipped) send the Editor's
   current file, when it is `.html` / `.htm` on this Mac, to the
   Workspace's built-in browser or the system browser
   (`CHANNELS.editorOpenInBrowser`, the page answering with
@@ -1994,24 +2248,24 @@ registered (they were not).
 
 ## What changes against devhubVim
 
-| devhubVim (VS Code)                                                                                                       | Editor (Monaco)                                                                                                                  |
-| ------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| Every key a VS Code keybinding with `when` clauses and context keys; `keybindings.json` customisation                     | DevHub's own keymap built from the registries. There are no context keys and no user keymap in this phase                        |
-| Keys bound by JIS scan code (`[BracketRight]`)                                                                            | Keys by character (`KeyboardEvent.key`), as `chordKeys.ts` decided                                                               |
-| A single 6,849-line `VimEngine` class over `IVimHost`, **primary cursor only** ("the other cursors are left as they are") | Registries of small files over `TextBuffer` / `WindowView`, multi-cursor everywhere                                              |
-| Patches to VS Code's core: modal text input, caret rule, visual caret, typing gated per mode, word boundaries by script   | No patch to Monaco: keys captured in front of it, carets drawn as decorations, readonly input for IME, words in `text.ts`        |
-| Search shared with VS Code's find widget, both ways                                                                       | The engine's own search; no find widget                                                                                          |
-| Jump list and change list were VS Code's navigation history                                                               | Vim's own                                                                                                                        |
-| Macros recorded commands                                                                                                  | Macros record keys (Vim's model; `"ap` works)                                                                                    |
-| Tab pages were editor working sets; some editors could not be kept                                                        | A tab page is a layout in the model; models are kept, editors made again                                                         |
-| Comment widgets, webview normal mode, empty editor groups, nav mode across the workbench                                  | Not applicable. `CTRL-W` works within the Editor region; across DevHub it is `Cmd+Q`                                             |
-| `:q` closed an editor group; `:qa` closed the Workspace                                                                   | `:q` closes a window (in the only one, its buffer). `:qa` returns to an empty editor; `:restart` restarts the Editor             |
-| `:!cmd` in a terminal tab                                                                                                 | `:!cmd` output in the panel; filters as before, through `Runtime.exec`                                                           |
-| `:js` / `:jsdo` in the local extension host                                                                               | Not in this phase (no extension host)                                                                                            |
-| Encodings were VS Code's (`:set fenc`, `++enc`)                                                                           | UTF-8 only in this phase                                                                                                         |
-| Folds were VS Code's folding                                                                                              | Monaco's folding provider (indentation folding) with `zo zc za zR zM zj zk`; no `zf` until there is a fold model of DevHub's own |
-| Undo was VS Code's, in Vim's steps                                                                                        | Undo is the Monaco model's, in Vim's steps, unchanged                                                                            |
-| vim-surround built in                                                                                                     | Kept as a feature task (`ds cs cS ys yS yss S gS`), now multi-cursor                                                             |
+| devhubVim (VS Code)                                                                                                       | Editor (Monaco)                                                                                                                          |
+| ------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Every key a VS Code keybinding with `when` clauses and context keys; `keybindings.json` customisation                     | One table for all of DevHub (`keybindings.md`): a binding is keys in a place (a region, or an Editor mode) to a command; no context keys |
+| Keys bound by JIS scan code (`[BracketRight]`)                                                                            | Keys by character (`KeyboardEvent.key`), as every binding is (`model/vimKeys.ts`)                                                        |
+| A single 6,849-line `VimEngine` class over `IVimHost`, **primary cursor only** ("the other cursors are left as they are") | Registries of small files over `TextBuffer` / `WindowView`, multi-cursor everywhere                                                      |
+| Patches to VS Code's core: modal text input, caret rule, visual caret, typing gated per mode, word boundaries by script   | No patch to Monaco: keys captured in front of it, carets drawn as decorations, readonly input for IME, words in `text.ts`                |
+| Search shared with VS Code's find widget, both ways                                                                       | The engine's own search; no find widget                                                                                                  |
+| Jump list and change list were VS Code's navigation history                                                               | Vim's own                                                                                                                                |
+| Macros recorded commands                                                                                                  | Macros record keys (Vim's model; `"ap` works)                                                                                            |
+| Tab pages were editor working sets; some editors could not be kept                                                        | A tab page is a layout in the model; models are kept, editors made again                                                                 |
+| Comment widgets, webview normal mode, empty editor groups, nav mode across the workbench                                  | Not applicable. `CTRL-W` works within the Editor region; across DevHub it is `Cmd+Q`                                                     |
+| `:q` closed an editor group; `:qa` closed the Workspace                                                                   | `:q` closes a window (in the only one, its buffer). `:qa` returns to an empty editor; `:restart` restarts the Editor                     |
+| `:!cmd` in a terminal tab                                                                                                 | `:!cmd` output in the panel; filters as before, through `Runtime.exec`                                                                   |
+| `:js` / `:jsdo` in the local extension host                                                                               | Not in this phase (no extension host)                                                                                                    |
+| Encodings were VS Code's (`:set fenc`, `++enc`)                                                                           | UTF-8 only in this phase                                                                                                                 |
+| Folds were VS Code's folding                                                                                              | Monaco's folding provider (indentation folding) with `zo zc za zR zM zj zk`; no `zf` until there is a fold model of DevHub's own         |
+| Undo was VS Code's, in Vim's steps                                                                                        | Undo is the Monaco model's, in Vim's steps, unchanged                                                                                    |
+| vim-surround built in                                                                                                     | Kept as a feature task (`ds cs cS ys yS yss S gS`), now multi-cursor                                                                     |
 
 ## Spike: what was measured
 

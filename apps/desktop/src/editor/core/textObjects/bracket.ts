@@ -11,7 +11,8 @@
  *   blanks before it, the text ends on the line before. When that leaves
  *   whole lines, the object is those lines (a `line` range, as Vim's
  *   `:help i{` gives `d` a linewise text), so `di{` takes no line break
- *   with it and `ci{` is left on an empty line.
+ *   with it) marked `charwise`: `ci{` is left on an empty line, without
+ *   the indent ('autoindent' keeps it only for a linewise change).
  * - In visual mode the next pair out that holds more than the selection.
  */
 
@@ -163,7 +164,7 @@ function rangeOf(
   }
   if (endLine < start.line) return charRange(start, start);
   if (start.index === 0 && start.line > open.line)
-    return { type: "line", startLine: start.line, endLine };
+    return { type: "line", startLine: start.line, endLine, charwise: true };
   return charRange(start, {
     line: endLine,
     index: lines.getLineContent(endLine).length,

@@ -1007,6 +1007,21 @@
   height: 0.95em;
 }
 
+/* A link to what closed: what it was, quiet, going nowhere (#207). Text,
+   not a control: its pointer is the text's around it, as a missing one's. */
+.devhub-link.is-closed {
+  color: var(--secondary);
+}
+
+.devhub-link.is-closed:hover {
+  background: var(--wash);
+}
+
+.devhub-link-closed {
+  color: var(--secondary);
+  font-size: 0.85em;
+}
+
 /* A link that leads nowhere: its text, as text, and a quiet note. */
 .devhub-link.is-missing {
   height: auto;

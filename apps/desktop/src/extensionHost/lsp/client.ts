@@ -20,9 +20,11 @@
  *   A file no mount holds is not sent to a server in a container: said.
  * - **Server → client**: `showMessage`, progress, a question, a document to
  *   show and an edit to apply go to the page (`lsp/message`,
- *   `lsp/progress`, `lsp/ask`, `lsp/showDocument`, `lsp/applyEdit`); log
- *   messages and stderr to the server's log, the last 2 MiB of it, for
- *   `:lsp log`.
+ *   `lsp/progress`, `lsp/ask`, `lsp/showDocument`, `lsp/applyEdit`).
+ * - **The LSP trace** (`trace.ts`): each server's record, its messages
+ *   while a page wants them (`lsp/trace/level`), its log messages, stderr
+ *   and process always; a page reads it (`lsp/trace/read`) and hears what
+ *   is added (`lsp/trace/entries`).
  */
 
 import { existsSync, opendirSync, type Dir } from "node:fs";
@@ -37,6 +39,8 @@ import {
   type HostConfiguration,
   type HostLogLevel,
   type JsonValue,
+  type LspAllDiagnostics,
+  type LspDiagnostic,
   type LspInfo,
   type LspRequestFeature,
   type LspServerConfigWire,
@@ -70,9 +74,7 @@ import {
   type ServedDoc,
   type ServerEvents,
 } from "./server.js";
-
-/** Each server's log: the last 2 MiB (as UTF-16 code units, near enough). */
-export const LOG_BYTES = 2 * 1024 * 1024;
+import { LspTrace } from "./trace.js";
 
 /** How long a server's question waits for the person. */
 const ASK_TIMEOUT_MS = 30 * 60_000;
@@ -85,6 +87,8 @@ export interface LspClientOptions {
   readonly env: NodeJS.ProcessEnv;
   /** To main's log. */
   readonly log: (level: HostLogLevel, text: string) => void;
+  /** Secrets known by value (the broker's), replaced in the LSP trace. */
+  readonly redact?: (text: string) => string;
   /**
    * The UI host's: a Workspace's folder, asked of main. Given, the
    * servers are DevHub's — one per name, fed by every Editor page, told
@@ -118,6 +122,12 @@ interface OpenDoc extends ServedDoc {
   readonly page: Page;
   readonly id: number;
   readonly servers: LanguageServer[];
+  /**
+   * The servers (by name) the page withholds it from: their `enabledBy`
+   * setting is `false` for it (`doc/open`'s `withheld`, `doc/withheld`).
+   * It is not given to them, so nothing is asked of them for it.
+   */
+  withheld: ReadonlySet<string>;
 }
 
 interface Ready {
@@ -144,7 +154,8 @@ export class LspClient {
   #suspended = false;
   /** The stops `suspend` began, awaited before `resume` starts them again. */
   #suspending: Promise<unknown> = Promise.resolve();
-  readonly #logs = new Map<string, { lines: string[]; size: number }>();
+  /** Every server's record (`trace.ts`). */
+  readonly #trace: LspTrace;
   /** Files said not to be in the container, once each. */
   readonly #unmapped = new Set<string>();
   #disposed = false;
@@ -159,6 +170,7 @@ export class LspClient {
 
   constructor(options: LspClientOptions) {
     this.#options = options;
+    this.#trace = new LspTrace(options.redact);
     this.#ready = options.configuration.then((configuration) => {
       const ready = { configuration, paths: pathsOf(configuration.mounts) };
       this.#known = ready;
@@ -200,6 +212,7 @@ export class LspClient {
     this.#pages.add(page);
     rpc.onClose(() => {
       this.#pages.delete(page);
+      this.#trace.forget(rpc);
       for (const doc of [...page.docs.values()]) this.#close(doc);
       page.docs.clear();
     });
@@ -237,6 +250,12 @@ export class LspClient {
         const doc = this.#doc(page, params.doc, "doc/save");
         if (doc !== undefined)
           for (const server of doc.servers) server.save(doc);
+      }),
+    );
+    rpc.on("doc/withheld", (params) =>
+      after((ready) => {
+        const doc = this.#doc(page, params.doc, "doc/withheld");
+        if (doc !== undefined) this.#withhold(ready, doc, params.withheld);
       }),
     );
     rpc.on("doc/close", (params) =>
@@ -328,15 +347,34 @@ export class LspClient {
       await Promise.all(chosen.map((one) => this.#retire(one)));
       return { servers: unique(chosen.map((one) => one.name)) };
     });
-    rpc.handle("lsp/log", async ({ server }) => {
+    rpc.handle("lsp/allDiagnostics", async () => {
       const ready = await this.#ready;
-      if (!ready.configuration.servers.some((one) => one.name === server))
-        throw new RpcError({
-          code: RPC_ERRORS.invalidParams,
-          message: `no server is named ${server} here`,
-        });
-      return { text: (this.#logs.get(server)?.lines ?? []).join("\n") };
+      const files: LspAllDiagnostics["files"][number][] = [];
+      for (const server of this.#servers.values()) {
+        if (!this.#pagesOf(server).has(page)) continue;
+        for (const path of server.diagnostics.keys()) {
+          const diagnostics = this.#diagnosticsOf(server, path);
+          if (diagnostics === undefined || diagnostics.length === 0) continue;
+          files.push({
+            file: ready.paths.fromServer(path),
+            server: server.name,
+            diagnostics,
+          });
+        }
+      }
+      return { files };
     });
+    // Not after `ready`: a page's level comes first, so a server's start is
+    // recorded when the page wants it from its start.
+    rpc.on("lsp/trace/level", (level) => {
+      this.#trace.level(rpc, level);
+    });
+    rpc.on("lsp/trace/clear", () => {
+      this.#trace.clear();
+    });
+    rpc.handle("lsp/trace/read", () =>
+      Promise.resolve({ streams: this.#trace.read() }),
+    );
   }
 
   /**
@@ -552,6 +590,7 @@ export class LspClient {
       language: string;
       version: number;
       text: string;
+      withheld?: readonly string[];
     },
   ): void {
     if (page.docs.has(params.doc)) {
@@ -588,6 +627,7 @@ export class LspClient {
       version: params.version,
       text: new DocText(params.text),
       servers: [],
+      withheld: new Set(params.withheld ?? []),
     };
     page.docs.set(params.doc, doc);
     this.#serve(ready, doc, configs);
@@ -603,6 +643,7 @@ export class LspClient {
     configs: readonly LspServerConfigWire[],
   ): void {
     for (const config of configs) {
+      if (doc.withheld.has(config.name)) continue;
       const server = this.#serverFor(ready, config, doc);
       if (server === undefined) continue;
       // One URI is one document to a server: the UI host's servers are
@@ -613,7 +654,7 @@ export class LspClient {
       );
       if (same !== undefined) {
         const line = `${doc.file.path} is open in another Workspace's Editor too, and ${server.name} serves one document per path: it is given the first one only`;
-        this.#log(server, line);
+        server.trace.system("devhub", line);
         doc.page.rpc.notify("lsp/message", {
           server: server.name,
           severity: "warning",
@@ -629,6 +670,36 @@ export class LspClient {
         this.#sendDiagnostics(server, doc);
       }
     }
+  }
+
+  /**
+   * The servers withheld from `doc` are now `names`: it is closed on each
+   * newly withheld one (`didClose`, its diagnostics of it cleared, its
+   * features gone from the page's provides) and given to each one no
+   * longer withheld that takes its language.
+   */
+  #withhold(ready: Ready, doc: OpenDoc, names: readonly string[]): void {
+    const before = doc.withheld;
+    doc.withheld = new Set(names);
+    for (const server of [...doc.servers]) {
+      if (!doc.withheld.has(server.name)) continue;
+      doc.servers.splice(doc.servers.indexOf(server), 1);
+      server.close(doc);
+      this.#foldersChanged(server);
+      doc.page.rpc.notify("lsp/diagnostics", {
+        doc: doc.id,
+        server: server.name,
+        diagnostics: [],
+      });
+    }
+    const freed = ready.configuration.servers.filter(
+      (one) =>
+        before.has(one.name) &&
+        !doc.withheld.has(one.name) &&
+        takes(one, doc.language),
+    );
+    this.#serve(ready, doc, freed);
+    this.#sendProvides(doc);
   }
 
   #close(doc: OpenDoc): void {
@@ -687,6 +758,7 @@ export class LspClient {
       workspaceSettings: () => ready.configuration.workspaceSettings,
       paths: ready.paths,
       events: this.#events,
+      trace: this.#trace.ring(config.name, root),
       outbound: this.#options.outbound,
       now: this.#options.now,
       env: this.#options.env,
@@ -871,6 +943,9 @@ export class LspClient {
       return {
         name: config.name,
         languages: config.languages,
+        ...(config.enabledBy === undefined
+          ? {}
+          : { enabledBy: config.enabledBy }),
         state,
         ...(message === undefined ? {} : { message }),
         ...(status === undefined ? {} : { status }),
@@ -902,36 +977,30 @@ export class LspClient {
     });
   }
 
-  #sendDiagnostics(server: LanguageServer, doc: OpenDoc): void {
-    const raw = server.diagnostics.get(doc.path);
-    let diagnostics;
+  /** The server's diagnostics of `path` as the page's; `undefined` (logged as an anomaly) when they cannot be read. */
+  #diagnosticsOf(
+    server: LanguageServer,
+    path: string,
+  ): LspDiagnostic[] | undefined {
     try {
-      diagnostics = diagnosticsOf(raw ?? []);
+      return diagnosticsOf(server.diagnostics.get(path) ?? []);
     } catch (failure: unknown) {
-      this.#log(
-        server,
-        `[anomaly] diagnostics that cannot be read: ${text(failure)}`,
+      server.trace.system(
+        "anomaly",
+        `diagnostics of ${path} that cannot be read: ${text(failure)}`,
       );
-      return;
+      return undefined;
     }
+  }
+
+  #sendDiagnostics(server: LanguageServer, doc: OpenDoc): void {
+    const diagnostics = this.#diagnosticsOf(server, doc.path);
+    if (diagnostics === undefined) return;
     doc.page.rpc.notify("lsp/diagnostics", {
       doc: doc.id,
       server: server.name,
       diagnostics,
     });
-  }
-
-  #log(server: LanguageServer, line: string): void {
-    let log = this.#logs.get(server.name);
-    if (log === undefined) {
-      log = { lines: [], size: 0 };
-      this.#logs.set(server.name, log);
-    }
-    const stamped = `[${server.root}] ${line}`;
-    log.lines.push(stamped);
-    log.size += stamped.length + 1;
-    while (log.size > LOG_BYTES && log.lines.length > 1)
-      log.size -= log.lines.shift()!.length + 1;
   }
 
   /**
@@ -960,9 +1029,7 @@ export class LspClient {
       for (const doc of server.docs)
         if (doc.path === path) this.#sendDiagnostics(server, doc as OpenDoc);
     },
-    log: (server, line) => this.#log(server, line),
     message: (server, severity, message) => {
-      this.#log(server, `[${severity}] ${message}`);
       for (const page of this.#pagesOf(server))
         page.rpc.notify("lsp/message", {
           server: server.name,

@@ -44,8 +44,10 @@ describe("a tab's guest", () => {
 		expect(guestPreferences().focusOnNavigation).toBe(false);
 	});
 
-	it("is never throttled, so a page an Agent drives keeps running and painting", () => {
-		expect(guestPreferences().backgroundThrottling).toBe(false);
+	// Throttled as the platform does it until an Agent holds the page:
+	// `agentHold.ts` lifts it then, and only then.
+	it("follows the platform's power saving until an Agent holds the page", () => {
+		expect(guestPreferences().backgroundThrottling).toBeUndefined();
 	});
 });
 

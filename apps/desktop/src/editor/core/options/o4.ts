@@ -1,27 +1,15 @@
 /**
- * 'textwidth' (`:help 'textwidth'`) and 'joinspaces' (`:help 'joinspaces'`),
+ * `editor.text_width` (`:help 'textwidth'`) and `editor.join_spaces` (`:help 'joinspaces'`),
  * read by `gq` `gw` (`operators/format.ts`) and `J` (`actions/join.ts`).
- * 'textwidth' 0 means 79 for formatting; 'joinspaces' is off, as Neovim's.
+ * `editor.text_width` 0 means 79 for formatting; `editor.join_spaces` is off, as Neovim's.
  */
 
 import { defineOption } from "../registry";
 
 export const textwidth = defineOption<number>({
-  name: "textwidth",
-  short: "tw",
-  type: "number",
-  default: 0,
-  scope: "buffer",
-  validate: (value) =>
-    Number.isInteger(value) && value >= 0
-      ? undefined
-      : "E487: 引数には正の数を指定してください",
+  setting: "editor.text_width",
 });
 
 export const joinspaces = defineOption<boolean>({
-  name: "joinspaces",
-  short: "js",
-  type: "boolean",
-  default: false,
-  scope: "global",
+  setting: "editor.join_spaces",
 });

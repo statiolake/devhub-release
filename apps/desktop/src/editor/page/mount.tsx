@@ -22,6 +22,7 @@ import type { EditorBridge, EditorThemeWire } from "../../ipc/contract";
 import type { InsertPrimitives } from "../core/view";
 import { listenInput, type InputTarget } from "../monaco/input";
 import { Chrome, COMMAND_LINE_INPUT } from "./Chrome";
+import { LINE_EDITOR } from "./lineEditor";
 import { FLOAT_INPUT } from "./Float";
 import { EditorController } from "./controller";
 import { wearEditorTheme } from "../monaco/theme";
@@ -42,6 +43,7 @@ import { PAGE_INPUT } from "./extensionPage/List";
 import { PageWindows } from "./extensionPage/PageWindows";
 import { listenDrops } from "./drops";
 import { MarkdownPreview } from "./markdownPreview/preview";
+import { LspTraceWindows } from "./lspTrace/TraceView";
 import {
   PreviewWindows,
   type PreviewPorts,
@@ -160,6 +162,12 @@ export async function mountEditor(
     },
     openContainerTerminal: () => bridge.openContainerTerminal(),
     openLink: (url) => bridge.openEditorLink(url),
+    runBoundCommand: (command, args) => bridge.runBoundCommand(command, args),
+    setRunSetting: (key, value, language) => {
+      bridge.setEditorSetting(key, value, language);
+    },
+    persistSetting: (key, value, language) =>
+      bridge.persistEditorSetting(key, value, language),
     listDirectory: (path) => bridge.listEditorDirectory(path),
     readFile: (file, large) => bridge.readEditorFile(file, large),
     containerName: () => bridge.getEditorContainer(),
@@ -291,7 +299,7 @@ export async function mountEditor(
       }),
     );
   });
-  // The Markdown preview (`toggle_markdown_preview`, the palette or a chord).
+  // The Markdown preview (`toggle_markdown_preview`, the command line or a chord).
   const preview = new MarkdownPreview(controller);
   bridge.onEditorToggleMarkdownPreview(() => {
     preview.toggle();
@@ -321,7 +329,11 @@ export async function mountEditor(
     embedSignature: (path) => bridge.editorEmbedSignature(path),
     reportFailure: controller.floatPorts.reportFailure,
   };
-  // An extension's info or log, from the palette.
+  // The settings' global layers: as main has them, then each change.
+  bridge.onEditorSettings((layers) => {
+    controller.setSettingLayers(layers);
+  });
+  // An extension's info or log, from the command line.
   bridge.onEditorShowExtension((show) => {
     void controller.showExtension(show.extension, show.what);
   });
@@ -329,7 +341,7 @@ export async function mountEditor(
   // goes now (the page gets no pagehide), and where each window is.
   bridge.onEditorFlush(() => {
     controller.flushSave();
-    bridge.editorFlushed(controller.viewStates());
+    bridge.editorFlushed(controller.viewStates(), controller.settingLocals());
   });
   let laid = "";
   const measure = () => {
@@ -450,6 +462,7 @@ export async function mountEditor(
       passThrough: (event) =>
         event.target instanceof HTMLElement &&
         (event.target.classList.contains(COMMAND_LINE_INPUT) ||
+          event.target.closest(`.${LINE_EDITOR}`) !== null ||
           event.target.classList.contains(FLOAT_INPUT) ||
           event.target.classList.contains(TREE_FILTER_INPUT) ||
           event.target.classList.contains(PAGE_INPUT)),
@@ -506,6 +519,14 @@ export async function mountEditor(
         controller={controller}
         preview={preview}
         ports={previewPorts}
+      />
+      <LspTraceWindows
+        controller={controller}
+        store={controller.lspTrace}
+        ports={{
+          writeClipboard: controller.floatPorts.writeClipboard,
+          reportFailure: controller.floatPorts.reportFailure,
+        }}
       />
       <Chrome controller={controller} />
       <PickerLayer

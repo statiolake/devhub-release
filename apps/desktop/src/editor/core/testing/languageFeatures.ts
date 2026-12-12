@@ -172,16 +172,29 @@ export class FakeMenu implements CompletionMenu {
   visible(): boolean {
     return this.shown;
   }
-  open(how: { readonly auto?: boolean; readonly trigger?: string } = {}): void {
+  open(how: {
+    readonly popup: boolean;
+    readonly preselect: boolean;
+    readonly auto?: boolean;
+    readonly trigger?: string;
+  }): void {
     const said = [
       ...(how.auto ? ["auto"] : []),
       ...(how.trigger === undefined ? [] : [`trigger ${how.trigger}`]),
+      // `editor.completion.documentation`'s default is on: said only when off.
+      ...(how.popup ? [] : ["nopopup"]),
+      // `editor.completion.preselect`'s default is off: said only when on.
+      ...(how.preselect ? ["preselect"] : []),
     ];
     this.done.push(["open", ...said].join(" "));
     this.shown = true;
   }
+  hasSelection(): boolean {
+    return this.shown && this.selected;
+  }
   move(by: number): void {
     this.done.push(`move ${String(by)}`);
+    this.selected = true;
   }
   accept(): AcceptedItem | undefined {
     this.done.push("accept");

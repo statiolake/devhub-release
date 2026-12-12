@@ -2,7 +2,7 @@
  * The extensions' task entries (`command.task`, `docs/editor-extensions.md`,
  * "Task entries"): which are offered on a task, and the context their
  * subcommand runs with. One function decides both, for the popover's action
- * area (the shell) and the palette and the run (main), so the entry shown is
+ * area (the shell) and the command line and the run (main), so the entry shown is
  * the entry that runs, on the same task.
  */
 

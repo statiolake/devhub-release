@@ -121,6 +121,34 @@ describe("the Editor page's notices in main", () => {
 		expect(resolved).toEqual(["editor:8:gone:2"]);
 	});
 
+	it("a shared fact is one notice for every page, held while any page says it", () => {
+		const one = new FakePage(3);
+		const two = new FakePage(4);
+		const { reported, resolved, say } = host(one, two);
+		const problems = {
+			key: "keybindings",
+			shared: true,
+			summary: "Editor のキーバインドのうち 1 件を使えません",
+		};
+		say(one, CHANNELS.editorNotice, problems);
+		say(two, CHANNELS.editorNotice, problems);
+		expect(reported.map((notice) => notice.key)).toEqual([
+			"editor:keybindings",
+			"editor:keybindings",
+		]);
+		// One page lets go: the other still says it.
+		say(one, CHANNELS.resolveEditorNotice, "keybindings");
+		expect(resolved).toEqual([]);
+		expect(reported.at(-1)?.key).toBe("editor:keybindings");
+		// The last that says it goes: it no longer holds.
+		two.destroy();
+		expect(resolved).toEqual(["editor:keybindings"]);
+		// A page's own fact of the same name stays the page's.
+		say(one, CHANNELS.editorNotice, { key: "keybindings", summary: "x" });
+		expect(reported.at(-1)?.key).toBe("editor:3:keybindings");
+		expect(() => editorNotice({ summary: "x", shared: true })).toThrow();
+	});
+
 	it("refuses what is not a notice, and buttons with no handle", () => {
 		expect(() => editorNotice({})).toThrow();
 		expect(() => editorNotice({ summary: "x", actions: ["a"] })).toThrow();

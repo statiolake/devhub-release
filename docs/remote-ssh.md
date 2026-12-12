@@ -746,7 +746,7 @@ Now (`runtime/tailscaleCheck.ts` reads the banner):
   the sign-in page does not put it away.
 - Nothing the person opens waits on it in silence
   (`untilSignInStands`, the one rule). An Agent opened on the host — from
-  the palette, the Sidebar, the graph — is in the model at once and its
+  the command line, the Sidebar, the graph — is in the model at once and its
   pane is on screen with a **Sign-in required** sheet
   (`machine_sign_in`): the link whole, **Open Sign-In Page** (main opens the
   runtime's own copy in the Workspace's browser) and **Retry**, which signs

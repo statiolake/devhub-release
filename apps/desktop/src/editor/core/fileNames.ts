@@ -13,7 +13,7 @@
  *   backslashes stay. A `*` is not expanded: it is a name.
  * - **Lines**: a text's final line end ends its last line, it does not
  *   start another (`lineCount`): a file `a\nb\n` is a model holding `a\nb`,
- *   two lines ('eol', `page/files.ts` `bufferText`). `:%w x` writes the
+ *   two lines (`editor.end_of_line`, `page/files.ts` `bufferText`). `:%w x` writes the
  *   bytes `:w` does; a part of the buffer is its lines each ended by the
  *   buffer's line end.
  * - **Completion** of the typed directory: `completionTarget` says which

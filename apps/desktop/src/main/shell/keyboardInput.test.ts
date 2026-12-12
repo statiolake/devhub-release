@@ -121,6 +121,8 @@ function host(zoomActs = true) {
 		};
 	const chordHost: ChordHost = {
 		snapshot: () => SNAPSHOT,
+		runExtensionCommand: record("runExtensionCommand"),
+		reportKeyFailure: record("reportKeyFailure"),
 		selectContext: record("selectContext"),
 		setOrchestratorMode: record("setOrchestratorMode"),
 		restartOrchestrator: record("restartOrchestrator"),
@@ -186,7 +188,7 @@ function host(zoomActs = true) {
 		openTokenManager: record("openTokenManager"),
 		installCli: record("installCli"),
 		restartTerminals: record("restartTerminals"),
-		openCommandPalette: record("openCommandPalette"),
+		openCommandLine: record("openCommandLine"),
 		copyLink: record("copyLink"),
 	};
 	return { calls, chordHost, interactions };
@@ -242,20 +244,20 @@ describe("a chord, as Electron delivers it", () => {
 	});
 
 	/**
-	 * `Cmd+Q :` opens the command palette on whichever layout made the colon:
+	 * `Cmd+Q :` opens the command line on whichever layout made the colon:
 	 * Shift and the semicolon key on a US keyboard, the unshifted key beside L
 	 * (`Quote`) on a JIS one. The character is the stroke.
 	 */
 	it.each([
 		["US", input("Semicolon", ":", { shift: true })],
 		["JIS", input("Quote", ":")],
-	])("opens the command palette on prefix + ':' (%s)", (_layout, colon) => {
+	])("opens the command line on prefix + ':' (%s)", (_layout, colon) => {
 		const { calls, chordHost } = host();
 		expect(type(chordHost, [PREFIX, colon])).toEqual([true, true]);
-		expect(calls).toEqual(["openCommandPalette"]);
+		expect(calls).toEqual(["openCommandLine"]);
 	});
 
-	it("does not open the palette on a semicolon", () => {
+	it("does not open the command line on a semicolon", () => {
 		const { calls, chordHost } = host();
 		type(chordHost, [PREFIX, input("Semicolon", ";")]);
 		expect(calls).toEqual([]);

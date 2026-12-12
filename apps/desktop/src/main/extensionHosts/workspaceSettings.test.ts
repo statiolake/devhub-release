@@ -168,6 +168,54 @@ describe("the settings tree", () => {
 		]);
 	});
 
+	it("takes a language's section ([language.<id>]) for a setting that admits the language scope, its type and its trust as the plain key's", () => {
+		const problems: SettingsProblem[] = [];
+		const tree = workspaceSettings(
+			{
+				person: {
+					copilot: { enabled: false },
+					language: {
+						typescript: { copilot: { enabled: true } },
+						markdown: { copilot: { enabled: "no" } },
+						go: { gopls: { staticcheck: true } },
+					},
+				},
+				devhub: {
+					language: { go: { copilot: { enabled: true, proxy: "http://x" } } },
+				},
+			},
+			problems,
+			{
+				personOnly: ["copilot.proxy"],
+				declared: [
+					{
+						key: "copilot.enabled",
+						schema: { type: "boolean", description: "" },
+						language: true,
+					},
+					{
+						key: "copilot.proxy",
+						schema: { type: "string", description: "" },
+						language: true,
+					},
+				],
+				trusted: false,
+			},
+		);
+		expect(tree).toEqual({
+			copilot: { enabled: false },
+			language: {
+				typescript: { copilot: { enabled: true } },
+				go: { copilot: { enabled: true } },
+			},
+		});
+		expect(problems.map(settingsProblemText)).toEqual([
+			"editor-settings.toml: language.go.gopls.staticcheck names no setting that takes a language (an extension's setting declaring the language scope); it is left out",
+			'editor-settings.toml: language.markdown.copilot.enabled: "no" is not true or false; it is left out',
+			".devhub/editor-settings.toml: \"language.go.copilot.proxy\" is set only in editor-settings.toml, or in a Workspace's own files when its folder is trusted (Settings ▸ Trust), since with it a repository chooses what runs or where it connects; this Workspace's folder is not trusted, so it is left out",
+		]);
+	});
+
 	it("takes only a top-level key of VS Code's file as a dotted path, as VS Code does", () => {
 		expect(
 			settingsTree(
@@ -1306,9 +1354,15 @@ describe("a Workspace's settings on its machine", () => {
 		rules = {
 			personOnly: ["copilot.proxy"],
 			declared: [
-				{ key: "copilot.proxy", type: "string" },
-				{ key: "docker.interval", type: "integer" },
-				{ key: "docker.log_tail", type: "integer" },
+				{ key: "copilot.proxy", schema: { type: "string" } },
+				{
+					key: "docker.interval",
+					schema: { type: "number", integer: true },
+				},
+				{
+					key: "docker.log_tail",
+					schema: { type: "number", integer: true },
+				},
 			],
 		};
 		await store.rulesChanged();
@@ -1321,7 +1375,7 @@ describe("a Workspace's settings on its machine", () => {
 				/^\.devhub\/editor-settings\.toml: "copilot\.proxy" is set only in editor-settings\.toml, /u,
 			),
 			expect.stringMatching(
-				/^\.devhub\/editor-settings\.toml: .*docker\.interval.*integer/u,
+				/^\.devhub\/editor-settings\.toml: docker\.interval: 1\.5 is not a whole number; it is left out$/u,
 			),
 		]);
 		// What the extensions declare unreadable now: what was last read

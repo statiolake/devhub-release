@@ -3,7 +3,8 @@
  * chrome"): in the line of VS Code, never of a terminal. The
  * tab strip (one tab per tab page), a slim title over each window when the
  * tab page is split, the separators, the status bar along the bottom, the
- * command input while `:` `/` `?` is typed (`CommandLine.tsx`), a one-line
+ * command line while `:` is typed (`ExLine.tsx`) and the search field
+ * while `/` `?` is (`CommandLine.tsx`), a one-line
  * message in the status bar, a command's question (`Question.tsx`), and the
  * panel for a listing or an output (`Panel.tsx`). An error is none of these:
  * it is DevHub's notice (`notices.ts`). All of it is placed from
@@ -26,6 +27,7 @@ import {
 import type { Rect } from "../session/layout";
 import { box, CommandLine } from "./CommandLine";
 import type { EditorController } from "./controller";
+import { ExLine } from "./ExLine";
 import { FileGlyph } from "./fileTree/icons";
 import {
   CONFLICT_FLAG,
@@ -104,7 +106,19 @@ export function Chrome({
       {chrome.question !== undefined ? (
         <Question area={frames.windowArea} question={chrome.question} />
       ) : null}
-      {chrome.awaited === undefined ? null : (
+      {chrome.awaited === ":" ? (
+        <ExLine
+          key={chrome.lineSerial}
+          rect={commandInputRect(
+            chrome.awaited,
+            frames,
+            current?.editor ?? frames.windowArea,
+          )}
+          start={chrome.lineStart}
+          note={chrome.lineNote}
+          controller={controller}
+        />
+      ) : chrome.awaited === undefined ? null : (
         <CommandLine
           key={chrome.lineSerial}
           rect={commandInputRect(
@@ -152,7 +166,7 @@ export const COMMAND_INPUT_HEIGHT = 34;
  * Where the command input floats: `:` as VS Code's Quick Input, centred
  * over the tab strip; `/` and `?` as its find widget, at the right just
  * above the current window's text (over its title, or the strip). Neither
- * covers the text its preview ('incsearch', 'inccommand') lights.
+ * covers the text its preview (`editor.incremental_search`, `editor.incremental_command`) lights.
  */
 export function commandInputRect(
   kind: ":" | "/" | "?",

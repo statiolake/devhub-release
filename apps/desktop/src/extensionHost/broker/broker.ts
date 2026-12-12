@@ -47,6 +47,7 @@ import {
   type JsonValue,
   type RpcPeer,
 } from "../../ipc/extensionHost.js";
+import type { FileValues } from "../../model/settingLayers.js";
 import {
   API_MEMBERS,
   BROKER_MESSAGES,
@@ -54,8 +55,10 @@ import {
   extensionCommandWire,
   grantedAt,
   partPlace,
-  extensionSettingsFrom,
+  extensionPartSettings,
+  extensionSettingKey,
   partsForEvent,
+  type PartSettingsWire,
   type ActivationEvent,
   type ApiMemberName,
   type Capability,
@@ -229,6 +232,8 @@ export class Broker {
    * read from.
    */
   readonly #trees = new Map<string, { readonly [key: string]: JsonValue }>();
+  /** The settings' run-time layer main told (`broker/runSettings`): over the trees. */
+  #run: FileValues = { global: {}, languages: {} };
   /** What each part was last given of its settings, as JSON, by `instanceKey`. */
   readonly #given = new Map<string, string>();
   readonly #subscriptions = new Map<string, Subscription>();
@@ -304,6 +309,42 @@ export class Broker {
           PART_CALL_TIMEOUT_MS,
         ),
       redactions: this.redactions,
+      nameOf: (repository) => this.#extensions.get(repository)?.manifest.name,
+    });
+    // `settings.set`: a part's own setting for this run, the value
+    // `:setglobal` or `:setlanguage` would set (main's one run-time layer).
+    this.serve("settings.set", async (caller, args) => {
+      const [name, value, options] = args;
+      const { manifest } = caller.extension;
+      if (typeof name !== "string" || !Object.hasOwn(manifest.settings, name))
+        throw refused(
+          `${JSON.stringify(name)} is not a setting of ${manifest.name}: its manifest declares ${Object.keys(manifest.settings).join(", ") || "none"}`,
+        );
+      if (
+        value !== null &&
+        typeof value !== "boolean" &&
+        typeof value !== "number" &&
+        typeof value !== "string"
+      )
+        throw refused(`a setting's value is a boolean, a number or a string`);
+      const languageId =
+        typeof options === "object" &&
+        options !== null &&
+        !Array.isArray(options)
+          ? (options as { readonly [key: string]: JsonValue }).languageId
+          : undefined;
+      if (languageId !== undefined && typeof languageId !== "string")
+        throw refused("languageId is a language's id");
+      await this.#mainPeer().request(
+        "broker/setSetting",
+        {
+          key: extensionSettingKey(manifest, name),
+          value,
+          language: languageId ?? null,
+        },
+        PART_CALL_TIMEOUT_MS,
+      );
+      return null;
     });
     this.#editorOf = new BrokerEditor({
       serve: (member, service) => this.serve(member, service),
@@ -510,12 +551,19 @@ export class Broker {
       this.#trees.set(PERSON_TREE, settings);
       this.#settingsMayHaveChanged();
     });
+    rpc.on("broker/runSettings", ({ run }) => {
+      this.#run = run;
+      this.#settingsMayHaveChanged();
+    });
     rpc.on("broker/suspend", ({ workspace }) => this.suspend(workspace));
     rpc.handle("broker/resume", async ({ workspace }) => ({
       failures: await this.resume(workspace),
     }));
-    rpc.handle("command/run", ({ workspace, extension, id, context }) =>
-      this.runCommand(workspace, extension, [id], context),
+    rpc.handle("command/run", ({ workspace, extension, id, args, context }) =>
+      this.runCommand(workspace, extension, [id, ...(args ?? [])], context),
+    );
+    rpc.handle("command/list", ({ workspace, extension }) =>
+      this.completeCommand(workspace, extension, []),
     );
     rpc.handle("ext/info", ({ name }) => this.info(name));
     rpc.handle("broker/retry", ({ repository }) => {
@@ -889,9 +937,10 @@ export class Broker {
   }
 
   /**
-   * An extension's settings for a part of it (`extensionSettingsFrom`): from
+   * An extension's settings for a part of it (`extensionPartSettings`): from
    * its Workspace's tree, or the person's for a `ui` part, which serves
-   * every Workspace; remembered as what that part was given. The tree is
+   * every Workspace, under the run-time layer (`broker/runSettings`);
+   * remembered as what that part was given. The tree is
    * asked of main at every start, so a part never starts on a tree that was
    * not told (yet, or since a notification was lost).
    */
@@ -899,7 +948,7 @@ export class Broker {
     extension: BrokerExtension,
     role: PartRole,
     workspace: string | null,
-  ): Promise<Record<string, JsonValue>> {
+  ): Promise<PartSettingsWire> {
     const key = workspace ?? PERSON_TREE;
     const held = this.#trees.get(key);
     const tree = await this.#mainPeer().request(
@@ -917,11 +966,12 @@ export class Broker {
     extension: BrokerExtension,
     role: PartRole,
     workspace: string | null,
-  ): Record<string, JsonValue> {
-    const settings = extensionSettingsFrom(
+  ): PartSettingsWire {
+    const settings = extensionPartSettings(
       extension.manifest,
       this.#trees.get(workspace ?? PERSON_TREE) ?? {},
-    ) as Record<string, JsonValue>;
+      this.#run,
+    );
     this.#given.set(
       instanceKey(extension.repository, role, workspace),
       JSON.stringify(settings),
@@ -947,7 +997,7 @@ export class Broker {
       if (JSON.stringify(settings) === was) continue;
       this.publish(
         "settings.onDidChange",
-        [settings],
+        [settings as unknown as JsonValue],
         (subscription) =>
           subscription.repository === instance.repository &&
           subscription.role === instance.role &&
@@ -1137,7 +1187,7 @@ export class Broker {
     const instance = this.#instances.get(key);
     if (instance === undefined) return;
     const name = `the ${instance.role} part of ${this.#extension(instance.repository).manifest.name}`;
-    // Its output reaches the palette's info row and main's log: redacted like the log.
+    // Its output reaches the command line's info row and main's log: redacted like the log.
     const how = this.redactions.apply(said);
     instance.connection = undefined;
     this.#dropSubscriptions(
@@ -1500,7 +1550,7 @@ export class Broker {
     }
   }
 
-  // --- the palette's info and log, the commands ------------------------------------------------------
+  // --- the command line's info and log, the commands ------------------------------------------------------
 
   /** The enabled extensions' commands: palette entries, and an Editor extension's ex command. */
   commands(): { readonly commands: readonly ExtensionCommandWire[] } {
@@ -1666,7 +1716,7 @@ export class Broker {
     };
   }
 
-  /** One extension's call log, as the palette's log row shows it. */
+  /** One extension's call log, as the command line's log row shows it. */
   logLines(repository: string): readonly string[] {
     return this.#logOf(repository).lines();
   }

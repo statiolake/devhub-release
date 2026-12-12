@@ -1,7 +1,7 @@
 /**
  * Quote objects (`:help i"`, `:help a"`): `i" a" i' a' i\` a\``. As in Vim
  * they work on the cursor's line only. A quote is escaped by a character of
- * 'quoteescape' before it. On a quote, the pairs are counted from the start
+ * `editor.quote_escape` before it. On a quote, the pairs are counted from the start
  * of the line to tell the opening from the closing one. Elsewhere the
  * object is the quote before the cursor and the next one (or, with no quote
  * before, the first two after). `i` leaves out the quotes, but `2i` takes

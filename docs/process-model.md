@@ -448,7 +448,7 @@ That fallback went with the xterm.js terminal (`docs/terminal-mode.md`,
 phase 4): a control client runs only in the pty host, so there is no client
 in main and no `DEVHUB_TERMINALS_IN_MAIN`. Three exits in a minute now
 stop the host from being started again, and the surfaces say the terminals
-have stopped, with **Restart Terminals** (on the failure, and the palette's
+have stopped, with **Restart Terminals** (on the failure, and the command line's
 `restart_terminals`): `PtyHostClient.restart` forgets the exits, ends any
 host there is, and every page is told (`TERMINAL_CHANNELS.revived`), so each
 surface attaches again, in a new host, to its session. The host's PTY data

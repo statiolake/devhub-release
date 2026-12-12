@@ -1,12 +1,18 @@
 /**
- * Where the chord layer meets Electron.
+ * Main's key layer: where the one key-binding table (`model/keybindings.ts`,
+ * `docs/keybindings.md`) meets Electron, in front of every web contents.
  *
  * Every `WebContents` DevHub owns — the window's document, each browser tab's
- * page, the Settings window — gets the same handler, because a chord is about the
- * application, not about whichever surface happens to be focused. There is one
- * router for the whole process and therefore **one queue**: arming over a
- * terminal and completing over an editor is one chord, and no surface holds a
- * half-chord of its own that a switch away from it could strand.
+ * page, the Settings window — gets the same handler. Each key is read in Vim
+ * notation (`model/vimKeys.ts` `readKey`, by the character printed on the
+ * key) and looked up in `global`'s bindings and the focused region's
+ * (`MainKeymap`, `keyRouter.ts`): a binding runs its command and the key never
+ * reaches the surface; a prefix of one is held; anything else is the focused
+ * thing's own and travels on untouched (the Editor's engine looks up its own
+ * modes' bindings there). There is one router for the whole process and
+ * therefore **one queue**: starting a sequence over a terminal and completing
+ * it over an editor is one sequence, and no surface holds half of one that a
+ * switch away from it could strand.
  *
  * Moving the keyboard does **not** disarm it, and that is a decision rather
  * than an omission. It used to: every `focus` on every web contents cleared
@@ -33,7 +39,8 @@
  * the second stroke arrives too, as the character it is.
  *
  * Sitting in front of every surface is also what lets this module answer the
- * Mac's editing keys for the one surface that cannot answer them itself. See
+ * Mac's editing keys for the one surface that cannot answer them itself:
+ * they are a text field's own keys, not the table's (the table's boundary). See
  * `editingCommands.ts`: Cmd+A in a Settings text box is decided here, per web
  * contents, because a menu accelerator would decide it for the whole
  * application and take Select All away from the editor.
@@ -44,28 +51,29 @@
  */
 
 import { electron } from "../electron.js";
-import { isModifierKey, strokeKey } from "../../model/chordKeys.js";
+import { isModifierEvent, readKey } from "../../model/vimKeys.js";
+import {
+	extensionCommandOf,
+	MainKeymap,
+	type Binding,
+	type ExtensionCommand,
+} from "../../model/keybindings.js";
 import { ChordInputSource, type InputSourcePort } from "./chordInputSource.js";
 import { editingCommandFor, type EditingRole } from "./editingCommands.js";
-import { terminalZoomFor } from "./terminalZoom.js";
-import { altArrowDirection, historyDirectionFor } from "./historyKeys.js";
-import type { KeySurface } from "./keySurface.js";
+import { altArrowDirection } from "./historyKeys.js";
+import { regionOf, type KeySurface } from "./keySurface.js";
 import type { NavigationDirection } from "../../model/navigationHistory.js";
 import {
+	isBoundCommandId,
 	isPageCommandId,
 	pageCommand,
-	type BoundCommandId,
 } from "../../model/commands.js";
 import type { TogglePlace } from "../../model/intents.js";
 import type { BrowserOpener } from "../../model/fileOpeners.js";
 import type { SideTab } from "../../model/sideArea.js";
 import { resolveChord, type ChordEffect } from "./chords.js";
-import {
-	defaultChordLayout,
-	KeyRouter,
-	type ChordLayout,
-	type KeyStroke,
-} from "./keyRouter.js";
+import { KeyRouter, type RoutedKey } from "./keyRouter.js";
+import type { KeyStroke } from "./chords.js";
 import type { TerminalZoomDirection } from "../../model/terminalZoom.js";
 import type {
 	AppSnapshotWire,
@@ -202,6 +210,15 @@ export interface ChordHost {
 	 */
 	terminalZoom(direction: TerminalZoomDirection): boolean;
 	/**
+	 * Run an extension's command, or the person's own (`ext:o/r:id`,
+	 * `user:id`), for the Workspace in view, through the broker; a failure
+	 * (no such extension or command, one that throws) is said, never
+	 * swallowed.
+	 */
+	runExtensionCommand(command: ExtensionCommand, args: readonly string[]): void;
+	/** Something a key could not do, said where the person sees it. */
+	reportKeyFailure(text: string): void;
+	/**
 	 * Back or Forward through the places the window has shown — `Cmd+[` and
 	 * `Cmd+]` on DevHub's own pages (`historyKeys.ts`).
 	 *
@@ -265,7 +282,7 @@ export interface ChordHost {
 	/** The Orchestrator screen's ターミナル tab, or back to the tab before it. */
 	toggleOrchestratorTerminal(): void;
 	/** Every command, by name — `Cmd+Q :`. */
-	openCommandPalette(): void;
+	openCommandLine(): void;
 }
 
 /**
@@ -276,7 +293,7 @@ export interface ChordHost {
  */
 let inputSource: ChordInputSource | undefined;
 let armingObserver: ((armed: boolean) => void) | undefined;
-const router = new KeyRouter(defaultChordLayout(), {
+const router = new KeyRouter(new MainKeymap([], keyPlatform()), {
 	armed: () => {
 		inputSource?.armed();
 		armingObserver?.(true);
@@ -294,17 +311,50 @@ export function setArmingObserver(
 }
 let installed = false;
 
+/** The platform DevHub's defaults are for (`model/keybindings.ts`' `on`). */
+export function keyPlatform(): "mac" | "other" {
+	return process.platform === "darwin" ? "mac" : "other";
+}
+
+/** Option is never Meta at main's layer, as in the Editor (`editor/page/mount.tsx`). */
+const NO_LAYOUT = { base: () => undefined };
+
 /**
- * One Electron input event as a stroke.
- *
- * The identity is the *character* the key produced, because Chromium has
- * already applied the modifiers and the layout to work it out — see
- * `model/chordKeys.ts`, which also says why the physical `code` cannot be that
- * identity.
+ * One Electron input event as main's layer reads it: the key in Vim
+ * notation, read by the Editor's own reader (`model/vimKeys.ts`), so a
+ * binding means the same key at both layers. A key of a composition, a
+ * dead key and a lone modifier are no key.
  */
+export function routedKeyOf(
+	input: Electron.Input,
+	surface: KeySurface,
+): RoutedKey {
+	const read = readKey(
+		{
+			key: input.key,
+			code: input.code,
+			ctrlKey: input.control,
+			altKey: input.alt,
+			metaKey: input.meta,
+			shiftKey: input.shift,
+			isComposing: input.isComposing,
+		},
+		false,
+		NO_LAYOUT,
+	);
+	const region = regionOf(surface);
+	return {
+		key: read.kind === "key" ? read.key : undefined,
+		modifier: isModifierEvent(input),
+		isAutoRepeat: input.isAutoRepeat,
+		region,
+	};
+}
+
+/** The event as the editing keys and the history's interaction rule read it. */
 function strokeOf(input: Electron.Input): KeyStroke {
 	return {
-		key: strokeKey(input.key),
+		key: input.key.length === 1 ? input.key : input.key.toLowerCase(),
 		code: input.code,
 		command: input.meta,
 		shift: input.shift,
@@ -314,9 +364,31 @@ function strokeOf(input: Electron.Input): KeyStroke {
 	};
 }
 
+/** Whether the event is a modifier and nothing else. */
+function isModifierCode(code: string): boolean {
+	return /^(Shift|Control|Alt|Meta|OS)(Left|Right)?$|^CapsLock$|^Fn$/u.test(
+		code,
+	);
+}
+
+/** What running a command came to: it acted, had nothing to act on, or its owner declined the key. */
+export type CommandOutcome = "done" | "nothing" | "declined";
+
 function perform(
 	host: ChordHost,
 	effect: ChordEffect,
+	reason?: "explicit",
+): CommandOutcome {
+	if (effect.kind === "terminal-zoom")
+		// Main declines a zoom while a question is up: the key travels on.
+		return host.terminalZoom(effect.direction) ? "done" : "declined";
+	performEffect(host, effect, reason);
+	return "done";
+}
+
+function performEffect(
+	host: ChordHost,
+	effect: Exclude<ChordEffect, { kind: "terminal-zoom" }>,
 	reason?: "explicit",
 ): void {
 	switch (effect.kind) {
@@ -479,8 +551,8 @@ function perform(
 		case "orchestrator-toggle-terminal":
 			host.toggleOrchestratorTerminal();
 			return;
-		case "open-command-palette":
-			host.openCommandPalette();
+		case "open-command-line":
+			host.openCommandLine();
 			return;
 		case "navigate-history":
 			host.navigateHistory(effect.direction);
@@ -492,49 +564,73 @@ function perform(
 }
 
 /**
- * Run one command from the registry, the way its chord would.
+ * Run one command of the registry, the way its key would.
  *
- * The one path a command takes whether it was reached by a key or chosen in
- * the command palette, so the two cannot disagree about what it does. Answers
- * whether it did anything: a command with nothing to act on is a no-op.
- */
-/**
- * Run a command now. `reason: "explicit"` is the palette's: a command chosen
- * by name is going somewhere on purpose, so a selection it makes is a place
- * in Back and Forward at once, where the same command from its chord may be
- * stepping past places (`Cmd+Q N`).
+ * The one path a command takes whether it was reached by a key (main's or
+ * the Editor's), named on the command line or asked for by an
+ * extension, so they cannot disagree about what it does. Answers whether
+ * it did anything: a command with nothing to act on is a no-op.
+ * `reason: "explicit"` is the command line's: a command chosen by name is going
+ * somewhere on purpose, so a selection it makes is a place in Back and
+ * Forward at once, where the same command from its key may be stepping
+ * past places (`Cmd+Q N`).
  */
 export function runCommand(
 	host: ChordHost,
-	commandId: BoundCommandId,
+	commandId: string,
+	args: readonly string[] = [],
 	reason?: "explicit",
 ): boolean {
+	return commandOutcome(host, commandId, args, reason) === "done";
+}
+
+function commandOutcome(
+	host: ChordHost,
+	commandId: string,
+	args: readonly string[],
+	reason?: "explicit",
+): CommandOutcome {
+	const extension = extensionCommandOf(commandId);
+	if (extension !== undefined) {
+		host.runExtensionCommand(extension, args);
+		return "done";
+	}
+	if (!isBoundCommandId(commandId)) {
+		// The Editor's commands are bound in its modes and run there; any
+		// other name is none DevHub has. Said, never dropped.
+		host.reportKeyFailure(`${commandId} は DevHub のコマンドではありません`);
+		return "nothing";
+	}
 	// Before the first projection there is no model to resolve against, and a
 	// command that arrives then has nothing to act on.
 	const snapshot = host.snapshot();
-	if (!snapshot) return false;
+	if (!snapshot) return "nothing";
 	if (isPageCommandId(commandId)) {
 		// The Workspace in view's, where the Editor tab's chord would go.
 		const effect = resolveChord("show_editor", snapshot);
-		if (effect?.kind !== "show-side-tab") return false;
+		if (effect?.kind !== "show-side-tab") return "nothing";
 		const { action, repository } = pageCommand(commandId);
 		if (action === "close") host.closePage(effect.workspaceId, repository);
 		else host.showPage(effect.workspaceId, repository);
-		return true;
+		return "done";
 	}
 	const effect = resolveChord(commandId, snapshot);
-	if (!effect) return false;
-	perform(host, effect, reason);
-	return true;
+	if (!effect) return "nothing";
+	return perform(host, effect, reason);
+}
+
+/** Run what a binding names, with its arguments. */
+export function runBinding(host: ChordHost, binding: Binding): CommandOutcome {
+	return commandOutcome(host, binding.command, binding.args);
 }
 
 /**
- * Decide one key event and, when the chord layer wants it, take it.
+ * Decide one key event and, when the table's first layer wants it, take it.
  *
  * Exported so the whole decision can be tested against the exact `Input`
  * objects Electron delivers without an Electron window to attach to. `take`
- * is what `preventDefault` would do; `contents` is only consulted for the
- * editing keys.
+ * is what `preventDefault` would do; `editing` runs one of the Mac's
+ * editing keys on the web contents.
  */
 export function handleInput(
 	host: ChordHost,
@@ -544,59 +640,47 @@ export function handleInput(
 	editing: (role: EditingRole) => void,
 ): void {
 	if (input.type !== "keyDown") return;
-	const stroke = strokeOf(input);
-	const decision = router.route(stroke);
+	const decision = router.route(routedKeyOf(input, surface));
 	// `forward` and `pass` both mean the same thing to Electron: leave the
 	// event alone and let the surface have it. They are separate decisions
 	// because they mean different things to a reader.
 	if (decision.kind === "forward") return;
 	if (decision.kind === "pass") {
-		// The chord layer wants nothing from this key. It may still be one of
-		// the Mac's editing keys landing on a surface that has no way to
-		// answer it — DevHub's own chrome — in which case this layer answers
-		// it, and only for that surface. Anywhere else the key travels on
-		// untouched, which is what leaves Cmd+A to Monaco.
-		// The Agent panes' zoom is the same shape of answer — a key that means
-		// something on one of DevHub's own pages and nothing anywhere else —
-		// and it is asked first because it is the narrower claim: one page,
-		// four chords, none of which the editing keys spell.
-		// Back and Forward, in the regions whose only history is the app's:
-		// in the Editor the brackets are Monaco's (`historyKeys.ts`).
-		const direction = historyDirectionFor(surface, stroke);
-		if (direction !== undefined && host.navigateHistory(direction)) {
-			take();
-			return;
-		}
-		// Anything else typed here is somebody being here. After the history
-		// keys, so walking Back from a place does not first record it.
-		// Nor `Alt+Left`/`Alt+Right` off the Mac: Back and Forward where main
-		// answers them, a terminal's word motion where it does not
-		// (`historyKeys.ts`, `ALT_ARROW_REGIONS`).
+		const stroke = strokeOf(input);
+		// No binding wants this key: it is the focused thing's own. Typed
+		// here, it is somebody being here (Back and Forward's history) —
+		// not a lone modifier, nor `Alt+Left`/`Alt+Right` off the Mac, which
+		// are Back and Forward where a binding takes them and a terminal's
+		// word motion where none does (`historyKeys.ts`).
 		if (
-			!isModifierKey(stroke.code) &&
+			!isModifierCode(stroke.code) &&
 			(process.platform === "darwin" || altArrowDirection(stroke) === undefined)
 		)
 			host.interacted(surface);
-		const zoom = terminalZoomFor(surface, stroke);
-		if (zoom !== undefined && host.terminalZoom(zoom)) {
-			take();
-			return;
-		}
+		// The Mac's editing keys, on a surface that has no menu to answer
+		// them: DevHub's own chrome (`editingCommands.ts`). They are the text
+		// field's own keys, not the table's.
 		const command = editingCommandFor(surface, stroke);
 		if (!command) return;
 		take();
 		editing(command.role);
 		return;
 	}
-	// Everything else is the chord layer's: armed, cancelled, consumed or run.
-	// Taken *before* the command is resolved, so a chord whose command has
-	// nothing to act on is still swallowed — a half-eaten chord reaching a
-	// surface would be worse than one that did nothing.
+	// A one-key binding whose owner declines it (a zoom while a question is
+	// up) leaves the key to the surface, as if it were bound to nothing.
+	if (decision.kind === "run" && decision.binding.keys.length === 1) {
+		if (runBinding(host, decision.binding) !== "declined") take();
+		return;
+	}
+	// Everything else is the table's: armed, cancelled, consumed or run.
+	// Taken *before* the command is resolved, so a binding whose command has
+	// nothing to act on is still swallowed — a half-eaten sequence reaching
+	// a surface would be worse than one that did nothing.
 	take();
 	if (decision.kind !== "run") return;
-	// A chord with nothing to act on — no agents, no seventh workspace — is a
-	// no-op by design, not a failure.
-	runCommand(host, decision.commandId);
+	// A command with nothing to act on — no agents, no seventh workspace —
+	// is a no-op by design, not a failure.
+	runBinding(host, decision.binding);
 }
 
 /**
@@ -641,14 +725,12 @@ function attach(contents: Electron.WebContents, host: ChordHost): void {
 }
 
 /**
- * Adopt a table the configuration produced.
- *
- * The router is one object for the whole process — one arming, one table — so
- * this is how `[keybindings]` reaches it, and it is called again every time the
- * file changes. See `main/shell/appController.ts`.
+ * Adopt the table the configuration produced: the router is one object for
+ * the whole process (one arming, one table), and this is called again
+ * every time the file changes (`main/shell/appController.ts`).
  */
-export function setChordLayout(layout: ChordLayout): void {
-	router.setLayout(layout);
+export function setKeymap(keymap: MainKeymap): void {
+	router.setKeymap(keymap);
 }
 
 /**

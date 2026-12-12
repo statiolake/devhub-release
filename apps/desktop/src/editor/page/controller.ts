@@ -57,6 +57,10 @@
  *   machine's home (`EditorStartWire.home`, `machineHome`).
  */
 
+import type { EditorSettingKey } from "../../model/editorSettings";
+import type { FileValues } from "../../model/settingLayers";
+import { sourceWords } from "../../model/settingCommands";
+import type { TextBuffer } from "../core/buffer";
 import { builtinRegistry } from "../core/builtins";
 import {
   extensionKey,
@@ -64,6 +68,9 @@ import {
   type DirectoryEntry,
 } from "../core/cmdlineComplete";
 import type { Registry } from "../core/registry";
+import type { Keymap } from "../core/parser";
+import type { BoundCommands } from "../core/execute";
+import { personKeymap, personProblems, onPersonBindings } from "./personKeymap";
 import {
   appendText,
   fileLines,
@@ -205,6 +212,8 @@ import type {
   QuickPickRequestWire,
   EditorStartWire,
   EditorViewWire,
+  EditorLocalSettingsWire,
+  EditorSettingsWire,
   EditorThemeWire,
   OpenTerminalOutcomeWire,
   ContextMenuRequestWire,
@@ -250,6 +259,7 @@ import {
   restoreFile,
 } from "./hotExit";
 import { COMMAND_LINE_INPUT } from "./CommandLine";
+import { LINE_EDITOR } from "./lineEditor";
 import { MessageCenter } from "./messages";
 import { EditorNotices, errorNotice, type EditorNotice } from "./notices";
 import { feedbackOf, unsavedAnswers, type Origin } from "./feedback";
@@ -268,11 +278,12 @@ import {
   type ServersTarget,
 } from "./languageServers";
 import { ExtensionDiagnostics, statusCounts } from "./diagnostics";
-import { DecorationSync, MarkerSync } from "./markers";
+import { DecorationSync, MarkerSync, WindowDiagnostics } from "./markers";
+import type { DiagnosticDrawing } from "../core/options/diagnosticopt";
 import { ExtensionEditor, type ExtensionEditorTarget } from "./extensionEditor";
 import { LanguageActivation } from "./languageActivation";
 import { hostLanguageFeatures } from "./languageFeatures";
-import { registerCompletion, windowMenu } from "./completion";
+import { registerCompletion, windowMenu, type LateEdits } from "./completion";
 import { registerInline, windowInline } from "./inline";
 import { windowSignature } from "./signature";
 import {
@@ -289,8 +300,13 @@ import {
   extensionLogStep,
 } from "./extensionPage/editorPages";
 import type { ExtensionPage } from "./extensionPage/surface";
+import { LspTraceStore } from "./lspTrace/store";
+import { lspWords } from "../core/ex/commands/lsp";
 import type { ActiveEditorWire } from "../../ipc/extensionBroker";
 import type { JsonValue, RpcPeer } from "../../ipc/extensionHost";
+
+/** The notice of the person's bindings the Editor cannot use (`setKeybindings`). */
+const KEYBINDINGS_NOTICE = "keybindings";
 
 /** What the controller needs of the bridge. */
 export interface EditorPagePorts {
@@ -318,6 +334,23 @@ export interface EditorPagePorts {
   openContainerTerminal(): Promise<OpenTerminalOutcomeWire>;
   /** A web page a server asked to show: in this Workspace's browser, as a clicked link (main's `openLink`). */
   openLink(url: string): Promise<void>;
+  /** `:setglobal`, `:setlanguage`: a run-time value (`null`: dropped), global or that language's, told to main for every page. */
+  setRunSetting(
+    key: string,
+    value: boolean | number | string | null,
+    language: string | null,
+  ): void;
+  /** `--persist`: a setting written to its file (`null`: removed), its language's section for a language; rejects with why not. */
+  persistSetting(
+    key: string,
+    value: boolean | number | string | null,
+    language: string | null,
+  ): Promise<void>;
+  /**
+   * Run a command a binding of the person's names (`model/keybindings.ts`):
+   * DevHub's, an extension's or their own; rejects with what went wrong.
+   */
+  runBoundCommand(command: string, args: readonly string[]): Promise<void>;
   /**
    * A file of the Workspace, on its machine or a container file.
    * `large`: even past the large-file confirmation limit (the person said yes).
@@ -557,6 +590,15 @@ export class EditorController {
   /** Extensions' pages in this Editor's `page` buffers. */
   readonly pages = new EditorPages();
   private readonly registry: Registry;
+  /** The keymap with the person's bindings (`personKeymap.ts`), every engine's. */
+  private readonly keymap: Keymap;
+  /** DevHub's commands as the person's bindings run them, in this Editor's Workspace. */
+  private readonly boundCommands: BoundCommands;
+
+  /** DevHub's commands for a command line's bindings: this Editor's, for its Workspace. */
+  get lineCommands(): BoundCommands {
+    return this.boundCommands;
+  }
   /** The extensions' ex commands by name: the extension each runs. */
   private readonly extensionCommands: ReadonlyMap<string, string>;
   private readonly shared: SharedServices;
@@ -610,6 +652,8 @@ export class EditorController {
   readonly messages = new MessageCenter();
   /** The page's ends of the extension hosts, and the documents sent to them. */
   readonly hosts: PageHosts;
+  /** The page's copy of the hosts' LSP traces, and the level it asks (`lspTrace/store.ts`). */
+  readonly lspTrace: LspTraceStore;
   /** The page's semantic tokens provider. */
   private readonly semantic: SemanticTokensProvider;
   /** The edit applier: a language server's `WorkspaceEdit`. */
@@ -625,6 +669,7 @@ export class EditorController {
     this.changed();
   });
   private readonly markers = new MarkerSync();
+  private readonly windowDiagnostics = new WindowDiagnostics();
   private readonly decorations = new DecorationSync();
   /** A Workspace's `editor` for extensions: the broker's `editor/*`. */
   readonly extensionEditor: ExtensionEditor;
@@ -661,6 +706,9 @@ export class EditorController {
     { readonly key: string; readonly timer: ReturnType<typeof setTimeout> }
   >();
 
+  /** This page's Workspace (`EditorSettingsWire.workspaces`). */
+  private readonly workspace: string;
+
   constructor(
     private readonly windowsEl: HTMLElement,
     start: EditorStartWire,
@@ -668,9 +716,25 @@ export class EditorController {
     private readonly ports: EditorPagePorts,
   ) {
     this.theme = theme;
+    this.workspace = start.workspace;
     this.registry = builtinRegistry().with(
       extensionCommandEntries(this.pages, start.commands),
     );
+    this.keymap = personKeymap(this.registry);
+    this.sayKeybindingProblems();
+    onPersonBindings(() => {
+      this.sayKeybindingProblems();
+    });
+    this.boundCommands = {
+      run: (command, args) => ({
+        server: "DevHub",
+        what: command,
+        settled: this.ports.runBoundCommand(command, args),
+        cancel: () => undefined,
+      }),
+    };
+    // Its extension pages' code views run them for its Workspace.
+    this.pages.surface.boundCommands = this.boundCommands;
     this.extensionCommands = new Map(
       start.commands.map((one) => [one.ex, one.repository]),
     );
@@ -705,10 +769,21 @@ export class EditorController {
         this.tellActive();
       },
       servers: pageServerPorts(this.serversTarget()),
+      traceEntries: (host, streams) => {
+        this.lspTrace.entries(host, streams);
+      },
+      traceConnected: (host) => {
+        this.lspTrace.connected(host);
+      },
       documentChanged: (_doc, file, version, changes) => {
         this.extensionEditor.documentChanged(file, version, changes);
         this.tellActive();
       },
+    });
+    this.lspTrace = new LspTraceStore(this.hosts, (failure) => {
+      this.report({
+        summary: `LSP トレースを読めませんでした: ${failure instanceof Error ? failure.message : String(failure)}`,
+      });
     });
     this.edits = new EditApplier(this.editTarget());
     this.extensionEditor = new ExtensionEditor(this.extensionEditorTarget());
@@ -773,7 +848,10 @@ export class EditorController {
     this.reducedMotion = motion?.matches ?? false;
     motion?.addEventListener("change", (e) => {
       this.reducedMotion = e.matches;
-      for (const m of this.mounted.values()) this.applyWindowOptions(m);
+      for (const m of this.mounted.values()) {
+        this.applyWindowOptions(m);
+        this.drawWindowDiagnostics(m);
+      }
     });
     this.size = { x: 0, y: 0, width: 0, height: 0 };
     this.watched = new Told((keys) => {
@@ -803,20 +881,23 @@ export class EditorController {
     };
     // `bomb`: the file's, as it was read (`FileState.bom`).
     const options = new OptionStore(this.registry);
-    options.provide("bomb", (buffer) => this.models.get(buffer.id)?.file?.bom);
-    // 'filetype': the text model's language, `:set ft` its `setModelLanguage`.
+    options.provide(
+      "editor.bom",
+      (buffer) => this.models.get(buffer.id)?.file?.bom,
+    );
+    // `editor.language`: the text model's language, `:set editor.language` its `setModelLanguage`.
     options.bind(
-      "filetype",
+      "editor.language",
       filetypeBinding((buffer) => this.models.get(buffer.id)?.model),
     );
-    // 'eol': the file's, as it was read (`FileState.eol`); `:set noeol`
+    // `editor.end_of_line`: the file's, as it was read (`FileState.eol`); `:set editor.end_of_line false`
     // changes how it is written, as in Vim.
-    options.bind("endofline", {
+    options.bind("editor.end_of_line", {
       get: (buffer) => this.models.get(buffer.id)?.file?.eol ?? true,
       set: (buffer, value) => {
         const file = this.models.get(buffer.id)?.file;
         if (file === undefined)
-          return "E: 'endofline' はファイルのオプションです: このバッファにはファイルがありません";
+          return "E: editor.end_of_line はファイルの設定です: このバッファにはファイルがありません";
         file.eol = value as boolean;
         return undefined;
       },
@@ -854,13 +935,17 @@ export class EditorController {
       ...parsed.effects,
       ...kept.step.effects,
     ]);
-    // `[editor.options]`: what the options refuse is said, the rest applies.
-    const refused = this.shared.options.startup(start.options);
-    if (refused.length > 0) {
-      this.report({
-        summary: "設定の [editor.options] の一部を適用できませんでした",
-        detail: refused.join("\n"),
-      });
+    // The buffers' and windows' own settings, as the page before this one
+    // left them; what is refused now is said.
+    if (start.settings !== undefined) {
+      // An extension's setting is declared when main's layers come.
+      const refused = this.shared.options.restoreLocals(start.settings, true);
+      if (refused.length > 0)
+        this.report({
+          summary:
+            "前のページのバッファとウィンドウの設定の一部を戻せませんでした",
+          detail: refused.join("\n"),
+        });
     }
     this.store = new SessionStore(
       initial,
@@ -1156,7 +1241,9 @@ export class EditorController {
     )
       return false;
     this.windowsEl.ownerDocument
-      .querySelector<HTMLElement>(`.${COMMAND_LINE_INPUT}`)
+      .querySelector<HTMLElement>(
+        `.${COMMAND_LINE_INPUT}, .${LINE_EDITOR} textarea`,
+      )
       ?.focus();
     return true;
   }
@@ -1168,6 +1255,19 @@ export class EditorController {
       // Where a running scroll animation ends, not where it is drawn.
       top: m.view.geometry.targetScrollTop(),
       left: m.editor.getScrollLeft(),
+    };
+  }
+
+  /**
+   * What a command line opened here shares with the Editor: its registers
+   * (`<C-r>`) and its settings; its own state and its own engines.
+   */
+  lineServices(): SharedServices {
+    return {
+      registers: this.shared.registers,
+      options: this.shared.options,
+      state: new StateStore(),
+      hub: new EditorHub(),
     };
   }
 
@@ -1191,6 +1291,7 @@ export class EditorController {
     };
     return {
       registry: this.registry,
+      settings: () => this.shared.options.list(),
       names: {
         root: state.root,
         home: this.shared.state.get(machineHome, 0),
@@ -1217,6 +1318,8 @@ export class EditorController {
     command: string,
     before: readonly string[],
   ): Promise<readonly string[]> {
+    // `:lsp`'s own: its subcommands, then the hosts' servers.
+    if (command === "lsp") return lspWords(before, this.hosts.serverNames());
     const repository = this.extensionCommands.get(command);
     if (repository === undefined) return [];
     try {
@@ -1237,7 +1340,7 @@ export class EditorController {
     return listing.kind === "entries" ? listing.entries : [];
   }
 
-  /** 'incsearch' and 'inccommand': the command line's text changed. */
+  /** `editor.incremental_search` and `editor.incremental_command`: the command line's text changed. */
   previewSearch(kind: CmdlineKind, text: string): void {
     const m = this.current();
     if (kind === ":") {
@@ -1264,7 +1367,7 @@ export class EditorController {
   }
 
   /**
-   * 'inccommand': a `:s` typed so far shows what it would replace, in the
+   * `editor.incremental_command`: a `:s` typed so far shows what it would replace, in the
    * spans its range has now; anything else shows nothing. Reading the line
    * changes nothing: a pattern address does not become the last search,
    * and its errors are not said.
@@ -1469,7 +1572,7 @@ export class EditorController {
 
   /**
    * A step asked for from outside the keys (the Markdown preview's toggle,
-   * from the palette or a chord): applied, or its error said as a
+   * from the command line or a chord): applied, or its error said as a
    * command's is.
    */
   runStep(step: Step): void {
@@ -1796,7 +1899,16 @@ export class EditorController {
     language = languageFor(entry),
   ): monaco.editor.ITextModel {
     const model = monaco.editor.createModel(text, language);
-    this.shared.options.applyStartup(new MonacoBuffer(number, model));
+    const buffer = new MonacoBuffer(number, model);
+    this.shared.options.attach(buffer);
+    // A new language (`:set editor.language`, a rename): the values looked
+    // up by it, in the model's own indent options too.
+    model.onDidChangeLanguage(() => {
+      this.shared.options.attach(buffer);
+    });
+    model.onWillDispose(() => {
+      this.shared.options.detach(buffer);
+    });
     model.onDidChangeContent(() => {
       if (this.inside === 0 && !this.composing) this.outsideChanges += 1;
     });
@@ -1809,7 +1921,7 @@ export class EditorController {
    * mode (no tokens, no wrapping, no folding: `isTooLargeForTokenization`)
    * only when it makes it. The new model keeps the old one's indent options
    * (a file's indentation is not detected: `:set` decides it) and its
-   * language (a `:set ft` holds over a reload), and its undo
+   * language (a `:set editor.language` holds over a reload), and its undo
    * starts at this text. The windows on it start again (`gen`), and the old
    * model goes once they have let go of it.
    */
@@ -1915,9 +2027,15 @@ export class EditorController {
     const view = new MonacoView(editor);
     const lines = new EngineBuffer(win.buffer, loaded.model);
     // Monaco's suggest widget: a press on a row is `<C-y>`.
-    const menu = windowMenu(editor, () => {
-      this.target.handleKey("<C-y>");
-    });
+    const menu = windowMenu(
+      editor,
+      () => {
+        this.target.handleKey("<C-y>");
+      },
+      (model, late) => {
+        this.lateCompletionEdits(win.buffer, model, late);
+      },
+    );
     // Ghost text: an accepted item's command goes back to its server.
     const inline = windowInline(editor, {
       command: (_model, item) => {
@@ -1983,6 +2101,15 @@ export class EditorController {
       buffer: lines,
       view,
       registry: this.registry,
+      keymap: this.keymap,
+      commands: this.boundCommands,
+      settings: {
+        setRun: (name, value, language) => {
+          this.ports.setRunSetting(name, value ?? null, language ?? null);
+        },
+        persist: (name, value, language) =>
+          this.ports.persistSetting(name, value ?? null, language ?? null),
+      },
       shared: this.shared,
       session: this.store,
       shell: this.shellHost(() => this.mounted.get(window)),
@@ -1992,7 +2119,7 @@ export class EditorController {
           if ("error" in outcome) throw new Error(outcome.error);
         },
       },
-      lsp: lspHost(this.hosts, this.serversTarget()),
+      lsp: lspHost(this.hosts, this.serversTarget(), this.lspTrace),
       cursors: this.startCursors(window, lines),
       window,
       elsewhere: () => (self.m ? this.elsewhere(self.m) : undefined),
@@ -2049,7 +2176,7 @@ export class EditorController {
     if (restoredState !== undefined)
       m.disposables.push(keepRestoredScroll(editor, restoredState));
     m.disposables.push(
-      // 'hlsearch' draws the lines on screen: a scroll may show others.
+      // `editor.highlight_search` draws the lines on screen: a scroll may show others.
       editor.onDidScrollChange((e) => {
         if (e.scrollTopChanged && this.mounted.get(window) === m)
           followScroll(this.highlightHost(m));
@@ -2121,17 +2248,18 @@ export class EditorController {
 
   /** The window's options (`core/options/window.ts`) to its editor, when they changed. */
   private applyWindowOptions(m: Mounted): void {
-    const get = (name: string) =>
+    const get = (name: EditorSettingKey) =>
       this.shared.options.get(name, m.lines, m.window);
     const values = {
-      wrap: get("wrap") === true,
-      number: get("number") === true,
-      relativenumber: get("relativenumber") === true,
-      list: get("list") === true,
-      cursorline: get("cursorline") === true,
-      scrolloff: Number(get("scrolloff")),
-      invisibles: get("invisibles") === true,
-      scrollanimation: get("scrollanimation") === true && !this.reducedMotion,
+      wrap: get("editor.wrap") === true,
+      number: get("editor.line_numbers") === true,
+      relativenumber: get("editor.relative_line_numbers") === true,
+      list: get("editor.show_whitespace") === true,
+      cursorline: get("editor.cursor_line") === true,
+      scrolloff: Number(get("editor.scroll_off")),
+      invisibles: get("editor.mark_invisibles") === true,
+      scrollanimation:
+        get("editor.scroll_animation") === true && !this.reducedMotion,
     };
     const key = JSON.stringify(values);
     if (this.windowOptionsGiven.get(m) === key) return;
@@ -2315,12 +2443,13 @@ export class EditorController {
       },
       applyEdit: (edit) => this.applyWorkspaceEdit(edit),
       openLink: (url) => this.ports.openLink(url),
+      extensionDiagnostics: () => this.extensionDiagnostics.files(),
     };
   }
 
   /**
    * An extension's info (a table message) or call log (a list buffer in a
-   * split below), from the palette; a failure is said.
+   * split below), from the command line; a failure is said.
    */
   async showExtension(repository: string, what: "info" | "log"): Promise<void> {
     try {
@@ -2421,6 +2550,25 @@ export class EditorController {
     this.chromeNow = undefined;
   }
 
+  /**
+   * What the registry leaves out of the person's bindings in the Editor's
+   * modes (`personKeymap.ts`): a fact of the document's, which every
+   * Editor says alike, so one notice for all of them (`shared`), held
+   * while there are any.
+   */
+  private sayKeybindingProblems(): void {
+    const problems = personProblems(this.registry);
+    if (problems.length === 0) this.notices.resolve(KEYBINDINGS_NOTICE);
+    else {
+      this.notices.report({
+        key: KEYBINDINGS_NOTICE,
+        shared: true,
+        summary: `Editor のキーバインドのうち ${String(problems.length)} 件を使えません (settings.toml の [[keybindings]])`,
+        detail: problems.join("\n"),
+      });
+    }
+  }
+
   /** An error or a warning: DevHub's notice (`notices.ts`). */
   report(notice: EditorNotice): void {
     this.notices.report(notice);
@@ -2448,6 +2596,64 @@ export class EditorController {
       },
       (error: unknown) => {
         console.error("[devhub] the container's name was not told", error);
+      },
+    );
+  }
+
+  /**
+   * The additional edits (an import) of a completion item accepted
+   * before its resolve answered (`page/completion.ts` `LateEdits`), applied
+   * when they come as a server's edit is (`applyWorkspaceEdit`: its own
+   * undo step, cursors and marks carried), under VS Code's rule for late
+   * edits: refused, and said, when the item's insertion or a change
+   * since ended before one of them starts (its range would no longer be
+   * where the server meant). A failed resolve is said where it is asked
+   * (`page/completion.ts` `resolvedOf`).
+   */
+  private lateCompletionEdits(
+    buffer: BufferNumber,
+    model: monaco.editor.ITextModel,
+    late: LateEdits,
+  ): void {
+    let first: Pos | undefined = late.inserted;
+    const listening = model.onDidChangeContent((event) => {
+      for (const change of event.changes) {
+        const end = {
+          lineNumber: change.range.endLineNumber,
+          column: change.range.endColumn,
+        };
+        if (first === undefined || comparePos(end, first) < 0) first = end;
+      }
+    });
+    late.edits.then(
+      async (edits) => {
+        listening.dispose();
+        if (edits.length === 0) return;
+        const moved = first;
+        if (
+          model.isDisposed() ||
+          (moved !== undefined &&
+            edits.some(
+              (edit) =>
+                comparePos(moved, {
+                  lineNumber: edit.range.startLineNumber,
+                  column: edit.range.startColumn,
+                }) < 0,
+            ))
+        ) {
+          this.report({
+            summary: `${late.server}: 補完の追加の編集（import など）を適用しませんでした: その後にバッファが変わりました`,
+          });
+          return;
+        }
+        const failure = await this.applyWorkspaceEdit([
+          { file: this.fileOf(buffer), edits },
+        ]);
+        if (failure !== undefined)
+          this.report({ summary: `${late.server}: ${failure}` });
+      },
+      () => {
+        listening.dispose();
       },
     );
   }
@@ -2635,7 +2841,7 @@ export class EditorController {
 
   /**
    * A file's text as the buffer holds it (`bufferText`): its lines, the
-   * final line end off, and how it ended noted in `file` ('eol').
+   * final line end off, and how it ended noted in `file` (`editor.end_of_line`).
    */
   private lines(file: FileState, text: string): string {
     const read = bufferText(text);
@@ -2644,14 +2850,14 @@ export class EditorController {
     return read.text;
   }
 
-  /** The text `:w` writes of `loaded` (`writtenText`: 'eol', 'fixeol'). */
+  /** The text `:w` writes of `loaded` (`writtenText`: `editor.end_of_line`, `editor.fix_end_of_line`). */
   private written(loaded: Loaded, file: FileState): string {
     return writtenText(
       loaded.model.getValue(),
       loaded.model.getEOL(),
       file,
       this.shared.options.get(
-        "fixendofline",
+        "editor.fix_end_of_line",
         new MonacoBuffer(loaded.number, loaded.model),
       ) as boolean,
     );
@@ -3307,7 +3513,7 @@ export class EditorController {
     this.changed();
   }
 
-  /** The page's frames: 'showtabline' decides whether the tab strip takes its row. */
+  /** The page's frames: `editor.show_tab_line` decides whether the tab strip takes its row. */
   private frames(s: Session): PageFrames {
     // A global option: any buffer will do, the current window's (maybe not
     // mounted yet), else any loaded one. A command that made a new buffer
@@ -3325,7 +3531,7 @@ export class EditorController {
       throw new Error(`editor page: buffer ${String(current)} is not loaded`);
     }
     const shown = this.shared.options.get(
-      "showtabline",
+      "editor.show_tab_line",
       new MonacoBuffer(number, loaded.model),
     );
     return pageFrames(s, this.size, Number(shown));
@@ -3379,6 +3585,9 @@ export class EditorController {
   }
 
   private changed(): void {
+    this.lspTrace.setSetting(
+      this.shared.options.getGlobal("editor.lsp_trace") === true,
+    );
     this.syncFileNotices();
     // The hosts first: `ui.active`'s version is theirs.
     this.syncHosts();
@@ -3507,12 +3716,53 @@ export class EditorController {
             : mode === "visualLine" || mode === "visualBlock"
               ? "visual"
               : mode,
+        settings: this.extensionSettingsIn(m.buffer, m.window),
       };
     }
     const told = JSON.stringify(active);
     if (told === this.toldActive) return;
     this.toldActive = told;
     rpc.notify("ui/active", { active });
+  }
+
+  /**
+   * Every extension's setting in effect in buffer `buffer` (shown in
+   * `window`), with where it comes from in `:set`'s words: each extension
+   * reads its own (`ui.active`).
+   */
+  /**
+   * A server's gate (`enabledBy`) in buffer `buffer`: `undefined` while it
+   * is `true` (or not declared yet: no extension's settings have come),
+   * else where it is set `false`, in the `:set` family's words.
+   */
+  private gateOff(key: string, buffer: BufferNumber): string | undefined {
+    if (this.shared.options.find(key) === undefined) return undefined;
+    const resolved = this.shared.options.resolveIn(key, buffer);
+    if (resolved === undefined || resolved.value !== false) return undefined;
+    return sourceWords(resolved.source, key, resolved.language);
+  }
+
+  private extensionSettingsIn(
+    buffer: BufferNumber,
+    window: WindowId,
+  ): ActiveEditorWire["settings"] {
+    const out: Record<
+      string,
+      { value: boolean | number | string; from: string }
+    > = {};
+    for (const setting of this.shared.options.extensionSettings()) {
+      const resolved = this.shared.options.resolveIn(
+        setting.name,
+        buffer,
+        window,
+      );
+      if (resolved !== undefined)
+        out[setting.name] = {
+          value: resolved.value,
+          from: sourceWords(resolved.source, setting.name, resolved.language),
+        };
+    }
+    return out;
   }
 
   /** The page the current window shows, when it is a `page` buffer's. */
@@ -3553,6 +3803,7 @@ export class EditorController {
           file,
           language: loaded.model.getLanguageId(),
           source,
+          offBy: (key) => this.gateOff(key, loaded.number),
         });
       }
       this.hosts.documents(docs);
@@ -3708,8 +3959,11 @@ export class EditorController {
   /** The status bar: the current window's state and its file's language, indent, line ends. */
   private statusBar(m: Mounted, status: StatusLine): StatusBar {
     const { options } = this.shared;
-    const spaces = options.get("expandtab", m.lines) === true;
-    const width = options.get(spaces ? "shiftwidth" : "tabstop", m.lines);
+    const spaces = options.get("editor.insert_spaces", m.lines) === true;
+    const width = options.get(
+      spaces ? "editor.indent_width" : "editor.tab_width",
+      m.lines,
+    );
     const id = m.model.getLanguageId();
     const language = monaco.languages
       .getLanguages()
@@ -3731,7 +3985,7 @@ export class EditorController {
         : {}),
       ...(isLargeModel(m.model) ? { largeFile: LARGE_FILE_NOTE } : {}),
       ...statusCounts(this.diagnosticsOf(m.buffer)),
-      ...this.hosts.status(id),
+      ...this.hosts.status(id, m.buffer),
     };
   }
 
@@ -3743,10 +3997,43 @@ export class EditorController {
     );
   }
 
-  /** Each model's markers follow its buffer's diagnostics. */
+  /** `editor.diagnostics.*` in `buffer` (and `window`): what to draw. */
+  private diagnosticDrawing(
+    buffer: TextBuffer,
+    window?: WindowId,
+  ): DiagnosticDrawing {
+    const get = (key: EditorSettingKey) =>
+      this.shared.options.get(key, buffer, window);
+    return {
+      underline: get("editor.diagnostics.underline") === true,
+      signs: get("editor.diagnostics.signs") === true,
+      virtualText: get(
+        "editor.diagnostics.virtual_text",
+      ) as DiagnosticDrawing["virtualText"],
+    };
+  }
+
+  /** A window's signs and virtual text, at its primary cursor's line. */
+  private drawWindowDiagnostics(m: Mounted): void {
+    const set = m.engine.cursors;
+    this.windowDiagnostics.set(m.editor, {
+      drawing: this.diagnosticDrawing(m.lines, m.window),
+      list: this.diagnosticsOf(m.buffer),
+      cursorLine: set.cursors[set.primary]!.head.lineNumber,
+    });
+  }
+
+  /** Each model's markers follow its buffer's diagnostics, and each window's signs and virtual text. */
   private syncMarkers(): void {
+    for (const m of this.mounted.values()) this.drawWindowDiagnostics(m);
     for (const loaded of this.models.values()) {
-      this.markers.set(loaded.model, this.diagnosticsOf(loaded.number));
+      const { underline } = this.diagnosticDrawing(
+        new MonacoBuffer(loaded.number, loaded.model),
+      );
+      this.markers.set(
+        loaded.model,
+        underline ? this.diagnosticsOf(loaded.number) : [],
+      );
       this.decorations.set(
         loaded.model,
         this.extensionEditor.decorationsOf(
@@ -3924,6 +4211,40 @@ export class EditorController {
    * the page that replaces this one: the shown windows', the hidden ones
    * kept, and those not mounted since this page was made.
    */
+  /** The buffers' and windows' own setting values, for the page made again (`editorFlushed`). */
+  settingLocals(): EditorLocalSettingsWire {
+    return this.shared.options.locals();
+  }
+
+  /**
+   * The settings' global layers from main (the file's, the run-time
+   * ones): every window is drawn again with them; what the page's own
+   * checks refuse is said.
+   */
+  setSettingLayers(layers: EditorSettingsWire): void {
+    // The extensions' settings from this Workspace's tree, over the
+    // person's: one fact per key, so this Workspace's values replace them.
+    const own = layers.workspaces[this.workspace];
+    const file =
+      own === undefined
+        ? layers.file
+        : {
+            global: { ...layers.file.global, ...own.global },
+            languages: mergeLanguages(layers.file.languages, own.languages),
+          };
+    const refused = this.shared.options.setLayers({
+      declarations: layers.declarations,
+      file,
+      run: layers.run,
+    });
+    if (refused.length > 0)
+      this.report({
+        summary: "エディタの設定の一部を適用できませんでした",
+        detail: refused.join("\n"),
+      });
+    this.changed();
+  }
+
   viewStates(): EditorViewWire[] {
     const views = new Map<WindowId, EditorViewWire>();
     for (const [window, restored] of this.restoredViews)
@@ -3974,7 +4295,8 @@ export class EditorController {
         entry === undefined ||
         entry.kind === "page" ||
         entry.kind === "list" ||
-        entry.kind === "preview"
+        entry.kind === "preview" ||
+        entry.kind === "lspTrace"
       )
         continue;
       const n = loaded.number;
@@ -4127,4 +4449,17 @@ function keepRestoredScroll(
 /** Text as Markdown that shows it as it is (a float draws Markdown). */
 function escapeMarkdown(text: string): string {
   return text.replace(/[\\`*_[\]<>#|~]/gu, (c) => `\\${c}`);
+}
+
+/** Two layers' language sections, `over`'s values replacing `under`'s key by key. */
+function mergeLanguages(
+  under: FileValues["languages"],
+  over: FileValues["languages"],
+): FileValues["languages"] {
+  const out: Record<string, Record<string, boolean | number | string>> = {};
+  for (const [language, values] of Object.entries(under))
+    out[language] = { ...values };
+  for (const [language, values] of Object.entries(over))
+    out[language] = { ...(out[language] ?? {}), ...values };
+  return out;
 }

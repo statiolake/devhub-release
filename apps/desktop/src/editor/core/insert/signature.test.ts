@@ -16,7 +16,7 @@ function setup(provided: readonly Feature[] = ["signatureHelp"]) {
   const features = new FakeLanguageFeatures(new Set(provided));
   features.triggers = { signatureHelp: ["(", ","] };
   const v = vim("|", {
-    options: { filetype: "python" },
+    options: { "editor.language": "python" },
     language: { signature, features },
   });
   return { v, signature };

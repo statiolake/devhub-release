@@ -23,7 +23,7 @@ function setup(
   const features = new FakeLanguageFeatures(new Set(provided), "fake-ls");
   const v = vim(notation, {
     language: { languages: fakeLanguages, features },
-    options: { filetype: "rust", ...options },
+    options: { "editor.language": "rust", ...options },
     entries: [lsp],
   });
   return { v, features };
@@ -69,8 +69,8 @@ describe("spans", () => {
 describe("= with a range formatter", () => {
   it("asks for the lines with the buffer's options and applies the answer in one undo step", async () => {
     const { v, features } = setup("|a\n    b\nc", undefined, {
-      shiftwidth: 2,
-      expandtab: false,
+      "editor.indent_width": 2,
+      "editor.insert_spaces": false,
     });
     v.keys("=j");
     expect(features.requests).toHaveLength(1);

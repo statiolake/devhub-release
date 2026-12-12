@@ -112,6 +112,9 @@ function main(): void {
     digest: createHash("sha256").update(readFileSync(__filename)).digest("hex"),
     now: () => performance.now(),
     stderr: (line) => process.stderr.write(`${line}\n`),
+    ...(broker === undefined
+      ? {}
+      : { redact: (text: string) => broker.redactions.apply(text) }),
     attach: (peer, rpc, place) => {
       if (parts !== undefined) {
         if (peer.kind === "ui") parts.attachBroker(rpc);

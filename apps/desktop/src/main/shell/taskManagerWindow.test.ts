@@ -71,7 +71,7 @@ const handlers = new Map<
 	(event: unknown, ...args: unknown[]) => unknown
 >();
 const showMessageBox = vi.fn();
-const writeText = vi.fn();
+const writeText = vi.fn((_text: string) => Promise.resolve());
 
 vi.mock("../electron.js", () => ({
 	electron: {

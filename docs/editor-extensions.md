@@ -50,31 +50,31 @@ The rules of DevHub hold throughout:
 
 ## The decisions, in one table
 
-| Question                              | Decision                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Where things run                      | By **role**, the same for DevHub's own pieces and for extensions: `ui` (DevHub's processes on this Mac), `machine` (where the Workspace's files are: this Mac or its SSH host), `toolchain` (its container when it has one, else the machine) ([Roles](#roles-where-each-part-runs))                                                                                                                                                                                                                                                 |
-| Where LSP lives                       | In the Workspace's **toolchain host**, next to the servers (in its machine host for a server a `machine` part declares, and in the UI host on this Mac for a server a `ui` part declares, such as Copilot's; the page merges them). The Editor core stays pure: it gains a `LanguageFeatures` port and an async-result rule ([Into the core](#into-the-core))                                                                                                                                                                        |
-| How a host is started                 | One way on every machine: `Runtime.nodeProgram()` (Electron as Node here, a delivered Node on a host or in a container) and a **duplex** `spawnStream`. `kind === "ssh"` stays in `registry.ts` alone ([Hosts](#hosts-and-the-one-rpc))                                                                                                                                                                                                                                                                                              |
-| Who carries the bytes                 | Ports between the page and the hosts, and between the UI host and the other hosts, made by main and bridged by the process host over remote pipes. **Main is on none of it**; the broker is in the UI host, not main.                                                                                                                                                                                                                                                                                                                |
-| Which servers                         | Named in `settings.toml` (`[editor.language_servers.<name>]`) or declared by an extension. They are the person's programs, resolved in the toolchain (`bundled-binaries.md`, "the person's programs"), or a mason-registry `package` DevHub downloads here and delivers                                                                                                                                                                                                                                                              |
-| Paths                                 | The Editor's buffers are machine paths. The toolchain host maps them to the container's paths and back (`PathMap`, from the container's mounts). A path outside every mount opens as a marked **container file** (`container-workspaces.md`)                                                                                                                                                                                                                                                                                         |
-| Async results in a synchronous engine | `ChangeContext.awaitResult`: keys typed meanwhile are held, `<C-c>` cancels, there is a deadline with a message, the result joins the undo step, and macros and `.` wait and go on ([Async results](#async-results))                                                                                                                                                                                                                                                                                                                 |
-| Keys that depend on what is shown     | Insert `<Tab>`, `<C-y>` and `<C-e>` consult the new insert-mode ports (`ctx.inline`, `ctx.menu`) first, as Vim's `i_CTRL-Y` does when the popup menu is visible                                                                                                                                                                                                                                                                                                                                                                      |
-| Completion menu                       | Monaco's suggest widget driven by commands: XM's spike found no trouble that E7's `CompletionMenu` would not have as well ([Completion: Monaco's widget, spiked](#completion-monacos-widget-spiked))                                                                                                                                                                                                                                                                                                                                 |
-| Hover, signature help, a diagnostic   | DevHub-drawn floats in VS Code's hover look ([Floats](#floats))                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| Diagnostics                           | Monaco markers, `]d [d ]D [D`, `CTRL-W d`, counts in the status bar                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| Ghost text                            | Monaco's inline completions feature driven by commands, with one cursor ([Copilot](#copilot))                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Question                              | Decision                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Where things run                      | By **role**, the same for DevHub's own pieces and for extensions: `ui` (DevHub's processes on this Mac), `machine` (where the Workspace's files are: this Mac or its SSH host), `toolchain` (its container when it has one, else the machine) ([Roles](#roles-where-each-part-runs))                                                                                                                                                                                                                                                                                                                                  |
+| Where LSP lives                       | In the Workspace's **toolchain host**, next to the servers (in its machine host for a server a `machine` part declares, and in the UI host on this Mac for a server a `ui` part declares, such as Copilot's; the page merges them). The Editor core stays pure: it gains a `LanguageFeatures` port and an async-result rule ([Into the core](#into-the-core))                                                                                                                                                                                                                                                         |
+| How a host is started                 | One way on every machine: `Runtime.nodeProgram()` (Electron as Node here, a delivered Node on a host or in a container) and a **duplex** `spawnStream`. `kind === "ssh"` stays in `registry.ts` alone ([Hosts](#hosts-and-the-one-rpc))                                                                                                                                                                                                                                                                                                                                                                               |
+| Who carries the bytes                 | Ports between the page and the hosts, and between the UI host and the other hosts, made by main and bridged by the process host over remote pipes. **Main is on none of it**; the broker is in the UI host, not main.                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Which servers                         | Named in `settings.toml` (`[editor.language_servers.<name>]`) or declared by an extension. They are the person's programs, resolved in the toolchain (`bundled-binaries.md`, "the person's programs"), or a mason-registry `package` DevHub downloads here and delivers                                                                                                                                                                                                                                                                                                                                               |
+| Paths                                 | The Editor's buffers are machine paths. The toolchain host maps them to the container's paths and back (`PathMap`, from the container's mounts). A path outside every mount opens as a marked **container file** (`container-workspaces.md`)                                                                                                                                                                                                                                                                                                                                                                          |
+| Async results in a synchronous engine | `ChangeContext.awaitResult`: keys typed meanwhile are held, `<C-c>` cancels, there is a deadline with a message, the result joins the undo step, and macros and `.` wait and go on ([Async results](#async-results))                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Keys that depend on what is shown     | Insert `<Tab>`, `<C-y>` and `<C-e>` consult the new insert-mode ports (`ctx.inline`, `ctx.menu`) first, as Vim's `i_CTRL-Y` does when the popup menu is visible                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Completion menu                       | Monaco's suggest widget driven by commands: XM's spike found no trouble that E7's `CompletionMenu` would not have as well ([Completion: Monaco's widget, spiked](#completion-monacos-widget-spiked))                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Hover, signature help, a diagnostic   | DevHub-drawn floats in VS Code's hover look ([Floats](#floats))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Diagnostics                           | Monaco markers, `]d [d ]D [D`, `CTRL-W d`, counts in the status bar                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| Ghost text                            | Monaco's inline completions feature driven by commands, with one cursor ([Copilot](#copilot))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | What an extension is                  | A GitHub repository whose release asset `devhub-extension.tgz` holds a manifest and one bundled file per part. It is named and pinned to a tag in `[extensions."owner/repo"]`, fetched with the person's `gh` from an **immutable release** whose attestation names the asset, and locked by sha256 ([Packaging](#packaging-versions-updates)); installed and allowed only by a press in Settings ▸ Extensions, never at launch. One repository per extension; a repository may also hold a VS Code front-end over a shared core when the logic really is shared (Pahcer) ([Re-made extensions](#re-made-extensions)) |
-| Its process                           | A `machine` or `toolchain` part: one Node process per part instance in its place, under Node's permission model with flags from the manifest (a seat belt, not a sandbox). A `ui` part: a Web Worker in a sandboxed renderer on this Mac, with no Node and no network ([Permissions](#permissions-capabilities-the-broker))                                                                                                                                                                                                          |
-| Calls between parts and into DevHub   | Messages only, through the **broker** in the UI host (DevHub's own code on this Mac). Every capability is declared in the manifest, granted per extension, and, for a part on an SSH host or in a container, per host. Each call is logged to the extension's log buffer ([The broker](#the-broker))                                                                                                                                                                                                                                 |
-| What a part may read                  | Unlike VS Code, a `machine` or `toolchain` part may read the `ui` side: the active editor, buffer and selection, open files, the theme, the Workspace's facts, and may notify and ask through the quick pick. Reads of UI state are granted by default; host-sensitive capabilities never are for a remote part ([Capabilities](#capabilities))                                                                                                                                                                                      |
-| Shared code                           | DevHub's **standard library**: `@devhub/api` and its `std` modules, provided by the hosts at run time and versioned with the API. Third-party libraries through npm, bundled and pinned by the extension ([The standard library](#the-standard-library))                                                                                                                                                                                                                                                                             |
-| WASM                                  | Not the extension runtime now. The API stays capability-based and message-passing only, so a WASM part kind can be added later without an API change. WASM modules inside a part, for pure computation, are allowed now ([WASM](#wasm-not-now-but-not-precluded))                                                                                                                                                                                                                                                                    |
-| Its page                              | Data, not HTML: a tree of DevHub components that DevHub draws and keys, in a `page` buffer of the Editor. Third-party web content is a sandboxed **web frame** inside the page ([The page](#the-page))                                                                                                                                                                                                                                                                                                                               |
-| What DevHub provides                  | Only contribution points that must blend into the UI DevHub manages: a sidebar view, context menus, calls into DevHub's functions, the Editor's component embedded whole. What an extension draws in its own area (a chart) it draws in its own frame with its own library; DevHub ships no component for it ([The API](#the-api))                                                                                                                                                                                                   |
-| When its UI is shown                  | When the person says: a page's tab is always in the right area, or only once opened by its command, per extension in `settings.toml` (`page = "always" \| "on_demand"`); a palette entry wherever the extension runs. A manifest says no `when` and names no file kinds ([What is shown is the person's](#what-is-shown-is-the-persons))                                                                                                                                                                                             |
-| Secrets                               | Named in settings, held by `SecretStore` (the `[claude] api_key_secret` pattern), and given to the part that asks over private channels. Never to a page, an argv or a log. Never to a remote part without a per-host grant. The one exception: a third-party server that writes its own credential file (Copilot's) keeps it ([Third-party credentials](#third-party-credentials))                                                                                                                                                  |
-| Copilot                               | A `ui` extension: its server runs on this Mac, fed document text over the RPC, so the sign-in exists only on the Mac and no token goes to a remote machine ([Copilot](#copilot))                                                                                                                                                                                                                                                                                                                                                     |
+| Its process                           | A `machine` or `toolchain` part: one Node process per part instance in its place, under Node's permission model with flags from the manifest (a seat belt, not a sandbox). A `ui` part: a Web Worker in a sandboxed renderer on this Mac, with no Node and no network ([Permissions](#permissions-capabilities-the-broker))                                                                                                                                                                                                                                                                                           |
+| Calls between parts and into DevHub   | Messages only, through the **broker** in the UI host (DevHub's own code on this Mac). Every capability is declared in the manifest, granted per extension, and, for a part on an SSH host or in a container, per host. Each call is logged to the extension's log buffer ([The broker](#the-broker))                                                                                                                                                                                                                                                                                                                  |
+| What a part may read                  | Unlike VS Code, a `machine` or `toolchain` part may read the `ui` side: the active editor, buffer and selection, open files, the theme, the Workspace's facts, and may notify and ask through the quick pick. Reads of UI state are granted by default; host-sensitive capabilities never are for a remote part ([Capabilities](#capabilities))                                                                                                                                                                                                                                                                       |
+| Shared code                           | DevHub's **standard library**: `@devhub/api` and its `std` modules, provided by the hosts at run time and versioned with the API. Third-party libraries through npm, bundled and pinned by the extension ([The standard library](#the-standard-library))                                                                                                                                                                                                                                                                                                                                                              |
+| WASM                                  | Not the extension runtime now. The API stays capability-based and message-passing only, so a WASM part kind can be added later without an API change. WASM modules inside a part, for pure computation, are allowed now ([WASM](#wasm-not-now-but-not-precluded))                                                                                                                                                                                                                                                                                                                                                     |
+| Its page                              | Data, not HTML: a tree of DevHub components that DevHub draws and keys, in a `page` buffer of the Editor. Third-party web content is a sandboxed **web frame** inside the page ([The page](#the-page))                                                                                                                                                                                                                                                                                                                                                                                                                |
+| What DevHub provides                  | Only contribution points that must blend into the UI DevHub manages: a sidebar view, context menus, calls into DevHub's functions, the Editor's component embedded whole. What an extension draws in its own area (a chart) it draws in its own frame with its own library; DevHub ships no component for it ([The API](#the-api))                                                                                                                                                                                                                                                                                    |
+| When its UI is shown                  | When the person says: a page's tab is always in the right area, or only once opened by its command, per extension in `settings.toml` (`page = "always" \| "on_demand"`); a palette entry wherever the extension runs. A manifest says no `when` and names no file kinds ([What is shown is the person's](#what-is-shown-is-the-persons))                                                                                                                                                                                                                                                                              |
+| Secrets                               | Named in settings, held by `SecretStore` (the `[claude] api_key_secret` pattern), and given to the part that asks over private channels. Never to a page, an argv or a log. Never to a remote part without a per-host grant. The one exception: a third-party server that writes its own credential file (Copilot's) keeps it ([Third-party credentials](#third-party-credentials))                                                                                                                                                                                                                                   |
+| Copilot                               | A `ui` extension: its server runs on this Mac, fed document text over the RPC, so the sign-in exists only on the Mac and no token goes to a remote machine ([Copilot](#copilot))                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 
 ## Roles: where each part runs
 
@@ -86,7 +86,7 @@ per part. DevHub's own pieces are placed by the same three roles:
 
 | Role        | Where                                                                                                                                                                       | One instance per | DevHub's own pieces in it                                                                                   | What an extension part does there                                                                           |
 | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `ui`        | this Mac: the **UI host** (a utility process: the broker, and the servers `ui` parts declare) and the **UI part runner** (a sandboxed renderer: the `ui` parts, as Workers) | DevHub           | pages and floats (drawn by the Editor page), the palette, notifications, the broker                         | its page, its sign-in, anything about DevHub as a whole, a server that needs only document text (Copilot's) |
+| `ui`        | this Mac: the **UI host** (a utility process: the broker, and the servers `ui` parts declare) and the **UI part runner** (a sandboxed renderer: the `ui` parts, as Workers) | DevHub           | pages and floats (drawn by the Editor page), the command line, notifications, the broker                    | its page, its sign-in, anything about DevHub as a whole, a server that needs only document text (Copilot's) |
 | `machine`   | the Workspace's machine: this Mac or its SSH host, the **machine host**                                                                                                     | Workspace        | Editor files, hot exit, file watching, `rg` search, git, the Workspace terminal (`container-workspaces.md`) | work on the files and the machine's programs (`docker`)                                                     |
 | `toolchain` | the Workspace's container when it has one, else its machine, the **toolchain host**                                                                                         | Workspace        | language servers and the LSP client, `:!` and filters, the container terminal                               | work that needs the language tools (`pahcer run`, a build)                                                  |
 
@@ -171,8 +171,8 @@ start on the baseline CPU (`check_baseline_cpu.py`, issue #52) and on
 glibc and musl alike: an SSH host or a container image may be either.
 `NodeProgram` is `{ kind: "resolved", path, environment }
 | { kind: "unavailable", reason }`; the local runtime answers
-`process.execPath` with `{ ELECTRON_RUN_AS_NODE: "1" }` (Electron 43's Node
-is 24.21.0), a host the delivered Node 24.22.3 with `{}`, installed as
+`process.execPath` with `{ ELECTRON_RUN_AS_NODE: "1" }` (Electron 44's Node
+is 24.23.0), a host the delivered Node 24.22.3 with `{}`, installed as
 ripgrep is (`HostTool` gains `"node"`; `SshRuntimeOptions.node`,
 `RuntimeProfile.node`). The host is given the build its C library runs,
 chosen there (`runtime/nodeBuild.ts`): unofficial-builds'
@@ -226,7 +226,7 @@ LinkPort>`, the ports by the number the far program knows each by. The
   passes them on in one argument. The process host's `stream` message
   numbers its transferred ports (`StreamPorts`). The conversation engine's
   brokered streams refuse `from` and `link`.
-- **Checked on Electron 43 (X1).** The link reads a port's `close` as its
+- **Checked on Electron 44 (X1).** The link reads a port's `close` as its
   `end`, so it relies on a `MessagePortMain`'s messages posted just before
   `close()` arriving before the close event. They do, in order, in each
   case `test/extensionHost/` holds: both ends in main with the far end
@@ -369,7 +369,7 @@ page share:
   ends by peer (`ui`, or the roles joined: `machine+toolchain`); an end
   older than the newest seen for its peer is closed unused, a newer one
   replaces the old and is asked `lsp/servers`. `channelOfMessagePort` makes
-  a page's `MessagePort` a channel; Chromium's `close` event on it (Electron 43) is how the page learns a host's port is gone, checked in the Electron
+  a page's `MessagePort` a channel; Chromium's `close` event on it (Electron 44) is how the page learns a host's port is gone, checked in the Electron
   test.
 - **`doc/*`** (`ipc/extensionHost.ts`, rows merged into `RpcMethods` and
   `RpcNotifications` by interface merging, one block): `doc/open` (`doc`,
@@ -393,7 +393,7 @@ page share:
     new model, so it is not on the wire. LS7's `WorkspaceEdit.version`
     compares with this one.
   - A file read again into a new model (`retext`) and a change of line ends
-    are sent as the whole text; a new language (`:set ft`) or a new name
+    are sent as the whole text; a new language (`:set editor.language`) or a new name
     closes the document and opens it again; a buffer that goes is closed; a
     `doc/save` follows a write that landed.
 - **`lsp/*` for the page.** `lsp/servers` (request: `{ servers:
@@ -496,8 +496,8 @@ style of editor-tasks.md's "Gaps closed after W1, E1 and E4".
 "registered as keys today" and answered `E: no language server`. They are
 not: no `K`, no `gr…` and no `core/languageFeatures.ts` exist. This
 design registers them. A key whose feature has no provider says
-`E: no language server for <language> provides <feature>`. The one
-exception is `gd`/`gD` (below).
+`E: no language server for <language> provides <feature>`. `gd`/`gD`
+are not LSP keys: they search text, as Neovim's do.
 
 ### Language facts
 
@@ -507,7 +507,7 @@ exception is `gd`/`gD` (below).
   `getLanguageConfiguration`). It moves to `monaco/languageConfig.ts`, the
   one file, and folding reads it from there.
 - **`'filetype'`** (`ft`, buffer scope) is the model's language id, and
-  `:set ft=rust` calls `setModelLanguage`.
+  `:set editor.language rust` calls `setModelLanguage`.
 - **O4's comment leader.** `gq` takes it from `lineComment` when there is
   one, else from the current list (`//` `#` `%`).
 - **`gc`/`gcc`**, Neovim's built-in commenting, uses `lineComment`, else
@@ -528,12 +528,12 @@ blockComment?: [start, end] }`. `ctx.language` is the facts of the
   loads its configuration the first time a model has the language (with an
   `import()` for Monaco's; DevHub's grammars are bundled and set then).
   Until it has, its facts are its id alone, so a `gq` in the same
-  breath as `:set ft=rust` takes Vim's default leaders. A file's model is
+  breath as `:set editor.language rust` takes Vim's default leaders. A file's model is
   made when it is read, so by the time a person types the facts are there.
-- **`'filetype'`** is bound to the model with `OptionStore.bind(name,
-{ get, set })`: a stored buffer option whose value is the page's. A bound
-  option is no `[editor.options]` value. An alias names its language
-  (`ft=sh` is `shell`), and a name Monaco does not know is refused with
+- **`editor.language`** is bound to the model with `OptionStore.bind(name,
+{ get, set })`: a buffer setting whose value is the page's. It admits the
+  buffer scope alone, so it is no `[editor]` value. An alias names its language
+  (`sh` is `shell`), and a name Monaco does not know is refused with
   E474: checked in Monaco 0.58, `setModelLanguage` with an unknown id
   quietly takes `plaintext`. A reload of the file (`retext`) keeps the
   model's language, as it keeps the indent options.
@@ -718,11 +718,8 @@ the motion maps X3's `Location` to it (its range's start). A machine path
 opens through `addBuffer`; a container file opens as its own marked buffer
 (`addBuffer(…, "toolchain")`, CW6). With
 several cursors the primary's request is awaited and the others
-cancelled. S2's `gd` and
-`gD` use it when `provides("definition")` / `"declaration"` is true. They
-stay S2's text search otherwise, and always after an operator or in visual
-mode. "No provider" is the only case that searches text. A failing server
-gives its error.
+cancelled. No built-in motion defers today: `gd` and `gD`, which once
+did with a server, are S2's text search only, as Neovim's are.
 
 ### Keys that depend on what is shown
 
@@ -753,7 +750,12 @@ interface AcceptedItem {
 These existing entries change:
 
 - `insert/basic.ts`'s `<Tab>` accepts the ghost text when it is
-  `shown()`.
+  `shown()`. **This is the whole `<Tab>` rule in insert mode:** ghost text
+  shown, accept it; else the key itself (a tab, or spaces under
+  `'expandtab'`). The completion menu does not take it (`<C-y>` accepts),
+  and there is no snippet session for it to jump in: a snippet a server
+  sends is inserted as plain text ("Completion over Monaco's widget"), so
+  Neovim's `vim.snippet` `<Tab>`/`<S-Tab>` jumps have nothing to jump.
 - `insert/keys.ts`'s `<C-y>` and `<C-e>` (A6) accept or cancel the menu
   when it is `visible()`. That is Vim's own rule
   (`:help popupmenu-keys`).
@@ -1167,6 +1169,12 @@ Gaps the master's Neovim setup showed when it moved to DevHub
     numbers with their suffixes, strings (raw, triple quoted, `fmt"…"`),
     `#`, `##` and the nesting `#[ ]#`, pragmas; `#` and `#[ ]#` are its
     comment facts (`gc`, `gq`), folding by indentation (`offSide`).
+  - `gitcommit` (`COMMIT_EDITMSG`, `MERGE_MSG`, `TAG_EDITMSG`,
+    `NOTES_EDITMSG`, `EDIT_DESCRIPTION`, Vim's names and id):
+    `monaco/grammars/gitcommit.ts`, the `#` lines Git leaves out as
+    comments and `#` as the comment fact. It is there so a commit message
+    has a language of its own for `[language.gitcommit.editor]`
+    (`text_width = 72`, as Vim's ftplugin sets it; `editor.md` "Settings").
   - DevHub's grammars are bundled with `load.ts` (they are small); their
     tokens are made and their configuration set the first time a model has
     the language, as Monaco's own. Large-file mode is Monaco's and
@@ -1214,11 +1222,52 @@ Gaps the master's Neovim setup showed when it moved to DevHub
   `packages.ts`; a part's servers have `false` and none), the reference
   (`configReference.ts`) and `settings/errorMessage.ts`.
 
+#### Serving per document
+
+A part's server may be gated by one of its extension's boolean settings:
+its manifest entry names it (`servers[].enabledBy`, e.g. Copilot's
+`"enabledBy": "enabled"`), and DevHub's LSP client gives a document to
+that server **if and only if the setting's effective value for that
+document is `true`** — the one resolver's value, the buffer's, its
+language's, or the global one ([`editor.md`](editor.md) "Settings").
+
+- **The page decides, per document**: the setting's buffer value is the
+  page's, so at each sync (`syncHosts`, after every command and every
+  change of the layers) it resolves each gate for each buffer
+  (`HostDocument.offBy`) and says which servers a document is withheld
+  from: `doc/open`'s `withheld` and, when that changes, `doc/withheld
+{ doc, withheld }` (`PageHosts.#sendWithheld`), the whole list each
+  time.
+- **The host follows the level**, not edges: a document withheld from a
+  server is never opened on it (`LspClient.#serve` skips it, so a server
+  whose every document is withheld is not even started); a server newly
+  withheld gets `didClose`, its diagnostics of the document are cleared
+  and its features leave the page's `lsp/provides`, so nothing more is
+  asked of it for that document; one freed gets `didOpen` with the text
+  as it is now (`#withhold`). `lsp/request` for a withheld server is
+  refused (`… does not serve …`), as for any server not given the
+  document.
+- **Status**: the language item names a gated-off server `copilot: オフ`
+  and, in its tooltip, where it is set off (`オフ: typescript,
+editor-settings.toml`, `this buffer`, `set for this run`), the words of
+  `:set`'s sources.
+- **Composition with `setStatus`**: the part's `serving: false` stays the
+  server-wide switch (signed out: the whole server provides nothing).
+  Serving is both: the server serves a document only when it is serving
+  and the document is not withheld.
+
+`[editor.language_servers.<name>]` has no `enabled_by`. Its `disable` is a
+different fact (features never asked of a server, for every document),
+and a person's own server has no setting of its own to name: its
+on/off would be a new DevHub setting per server, which is
+`[editor.language_servers.<name>]` itself (remove the table). A gate is
+one extension's own declared fact.
+
 ### What the client does
 
 - **One server per (name, root).** It starts at the first `didOpen` of one
-  of its languages under that root, and stops 1 minute after its last
-  buffer closes.
+  of its languages under that root. Closing its documents does not stop
+  it; its Workspace going inactive does (below).
 - **Sync.** Incremental `didChange` comes from `TextBuffer`'s
   `ContentChange`, with `didSave` and `didClose`, in the `utf-16`
   encoding.
@@ -1229,7 +1278,7 @@ Gaps the master's Neovim setup showed when it moved to DevHub
     Monaco's large-file mode (its status says so).
 - **Server → client.**
   - `window/showMessage` is a message in the Editor, an error DevHub's
-    notice; `logMessage` goes to the log.
+    notice; `logMessage` is in the server's trace ("The LSP trace").
   - `window/showMessageRequest` is a quick pick question.
   - `$/progress` is a status item.
   - `workspace/configuration` answers from `settings`.
@@ -1238,9 +1287,9 @@ Gaps the master's Neovim setup showed when it moved to DevHub
   - `client/registerCapability` covers dynamic features and file
     watching: `fs.watch` where the host runs. In a container that is the
     bind mount's view, so a machine change is seen through it.
-- **Logs.** Each server's stderr and log messages are kept in memory (the
-  last 2 MiB). `:lsp log {name}` shows them as a `list` buffer. They are
-  never written to disk.
+- **The LSP trace.** Each server's conversation with DevHub, its stderr
+  and its process are kept in memory and drawn as a chat by `:lsp trace`
+  ("The LSP trace", below). Nothing of it is written to disk.
 - **Status and commands.** The status bar's language item gains the
   server's state. `:lsp info`, `:lsp restart [name]` and
   `:lsp stop [name]` follow Neovim 0.12's `:lsp`.
@@ -1279,9 +1328,10 @@ Gaps the master's Neovim setup showed when it moved to DevHub
   system; else the Workspace's folder mapped into the toolchain; else the
   file's directory. A glob marker, and `root_required` (no marker: no
   server), are LS16's ("Languages, roots and feature switches (LS16)"). A server stops (`shutdown`, `exit`, a kill after 2 s)
-  when its Workspace has been inactive for 5 minutes, and starts again with
-  its documents when it is active (the "1 minute after its
-  last document closes" stop is gone).
+  when its Workspace has been inactive (not the one on screen) for
+  `INACTIVE_STOP_MS`, 5 minutes (`main/extensionHosts/hosts.ts`), with
+  documents open or none, and starts again with its documents when the
+  Workspace is active again.
 - **The program** is resolved on the host's own `PATH` (a toolchain host's
   environment is its place's); one not found fails the server with
   `<name>: <program> was not found on PATH (searched …)`, shown in the
@@ -1328,7 +1378,7 @@ LocationLink[]`; hover's `MarkupContent`, `MarkedString` or a list (plain
   request; the server's `RequestCancelled` (`-32800`) is the answer. A
   server's errors keep their codes on the page's port.
 - **Server → client.** `window/logMessage` and stderr to the server's
-  log; `window/showMessage` → `lsp/message` (a message on the page; an
+  trace; `window/showMessage` → `lsp/message` (a message on the page; an
   error is DevHub's notice, `EditorPagePorts.failed`); `$/progress` → `lsp/progress` (the status
   item: `rust-analyzer: Indexing 40%`, until it ends);
   `window/showMessageRequest` → `lsp/ask` (DevHub's quick pick, the
@@ -1353,12 +1403,12 @@ LocationLink[]`; hover's `MarkupContent`, `MarkedString` or a list (plain
   paths `lstat`ed at the flush; matched against each server's globs, its
   literal prefix first, sent in 100 ms batches); `workDoneProgress/create` and
   the `*/refresh` requests answered `null`. Anything else is
-  `MethodNotFound`, said in the server's log.
+  `MethodNotFound`, said in the server's trace.
 - **Restarts and logs.** A server that dies is started again under the
   hosts' `RestartBudget` (5 in 3 minutes, `extensionHost/restarts.ts`), its documents opened again as
   they are now; past it, `failed` with its last 5 lines of stderr. Its
-  diagnostics are cleared at its death. Each server name's log is the last
-  2 MiB of lines (`[root] …`), never written to disk.
+  diagnostics are cleared at its death. Its starts, exits and restarts are
+  lines of its trace.
 - **Back-pressure** (X1's left item). A link host's `process.stdout.write`
   answering false closes the `WriteGate` until `drain`; each server's
   stdout reader pauses after a chunk while it is closed, so a server's
@@ -1368,15 +1418,15 @@ LocationLink[]`; hover's `MarkupContent`, `MarkedString` or a list (plain
   servers.
 - **`:lsp`** (`core/ex/commands/lsp.ts`, the core's `ExContext.lsp:
 LspHost`, given as `createEngine({ lsp })`; the page's in
-  `page/languageServers.ts` over `PageHosts.info`/`act`/`log`):
+  `page/languageServers.ts` over `PageHosts.info`/`act`):
   `:lsp [info]` a table (name, host, state, root, pid, documents,
   restarts, message; a configured server with no document is `idle`),
   `:lsp restart [name]`, `:lsp stop [name]` (every server without a name;
   `Restarted …`, `Stopped …`, or `No language server is running to …`),
-  `:lsp log {name}` a list buffer `LSP log: {name}` in a split below. Each
+  `:lsp trace [name]` the LSP trace ("The LSP trace"). Each
   waits as `:terminal` does; an unknown name is `E: DevHub: no language
 server is named … here`. New rows: `host/configuration`, `lsp/info`,
-  `lsp/restart`, `lsp/stop`, `lsp/log`, `lsp/ask`, `lsp/showDocument`,
+  `lsp/restart`, `lsp/stop`, `lsp/trace/*`, `lsp/ask`, `lsp/showDocument`,
   `lsp/applyEdit` (requests), `lsp/message`, `lsp/progress`
   (notifications); `LspServerInfo` is unchanged.
 - **Imports from `main/`.** The host imports one pure `main/` module,
@@ -1453,13 +1503,12 @@ A `ui` part's servers, in the UI host on this Mac:
 
 The jumps over `LanguageFeatures`:
 
-- `gd` (`definition`) and `gD` (`declaration`) are deferred motions
-  (`MotionResult.defer`) while the buffer's servers provide the feature,
-  in normal mode and after no operator; otherwise they are S2's text
-  search, so `dgd` and visual `gd` search text. A server's error is the
-  motion's error (`E: <server>: <words>`); the text is never searched
-  instead. No answer is `E: <server>: no definition found`; several, the
-  first.
+- `gd` and `gD` are S2's text search, with a server or without, as in
+  Neovim, whose LSP definition is `CTRL-]` (`tagfunc`). The declaration
+  is the `declarationJump` action, on no key (Neovim maps
+  `vim.lsp.buf.declaration()` to none). A server's error is the jump's
+  error (`E: <server>: <words>`); the text is never searched instead. No
+  answer is `E: <server>: 定義が見つかりません`; several, the first.
 - `CTRL-]` and `CTRL-W ]` (above) go to the first definition; `grt` and `gri`
   with several answers open a read-only result list below the window
   (`core/locations.ts` `locationListText`, `path:line:col:text` as the grep
@@ -1573,11 +1622,41 @@ Diagnostics:
   extension item named by its source, sorted by `sortDiagnostics`
   (`core/languageFeatures.ts`: start, then the worst). `LanguageFeatures.provides("diagnostics")`
   is a server's, or any diagnostic present.
-- **Markers.** `page/markers.ts` `MarkerSync` sets them on every loaded
-  model after each state change (`controller.changed`), owner
-  `devhub-diagnostics`, only when what is drawn changed. The roles are
-  `editorError`, `editorWarning`, and new `editorInfo.foreground` (blue) and
-  `editorHint.foreground` (the comment colour) in `editorRoles`/`monacoTheme`.
+- **On screen, as `editor.diagnostics.*` say.** Three settings
+  (`options/diagnosticopt.ts`, `[editor.diagnostics]` or `:set`, global or
+  a buffer's) are `vim.diagnostic.config`'s drawing switches, with
+  Neovim's defaults: `underline` (`true`), `signs` (`true`) and
+  `virtual_text` (`off`; `all`, or `current_line`: Neovim's
+  `virtual_text = { current_line = true }`). Nothing more than Neovim
+  draws is drawn unless asked.
+  - _Underline_: Monaco markers. `page/markers.ts` `MarkerSync` sets them
+    on every loaded model after each state change (`controller.changed`),
+    owner `devhub-diagnostics`, only when what is drawn changed; without
+    `underline` it sets none. The roles are `editorError`,
+    `editorWarning`, `editorInfo.foreground` (blue) and
+    `editorHint.foreground` (the comment colour) in
+    `editorRoles`/`monacoTheme`.
+  - _Signs_: a line's worst severity as Neovim's default sign text (`E`,
+    `W`, `I`, `H`) in its role, in Monaco's glyph margin. The margin is
+    there only while the window has a sign (Neovim's `signcolumn=auto`).
+  - _Virtual text_: after the line's end, one `■` per diagnostic on the
+    line and the first line of the worst one's message, in its role
+    (Neovim writes the last one's; the worst is the one to read). With
+    `current_line`, only on the primary cursor's line.
+  - Signs and virtual text are per window (`WindowDiagnostics`, one
+    decorations collection per Monaco editor), drawn after each
+    command. They follow the text in insert mode too (Neovim waits for
+    the insert to end: `update_in_insert = false`).
+- **The Workspace's list: `:diagnostics`** (`ex/commands/diagnostics.ts`)
+  shows every file's diagnostics, open or not, in the result list buffer
+  `grr` uses (`showLocationList`), each row `<severity>: <message>
+(<source(code)>)`. The page asks every host (`lsp/allDiagnostics`: each
+  server's last published diagnostics, by file) and joins them with the
+  extensions' (`languageServers.ts` `joinFileDiagnostics`). None is `ワークスペースに診断はありません`.
+  It is Neovim's `vim.diagnostic.setqflist()` (which Neovim gives no key
+  or command, only the right-click menu's "Show All Diagnostics"): no key
+  here either. The right-click menu has "診断を表示" (`CTRL-W d`) and
+  "すべての診断を表示" (`:diagnostics`), as Neovim's PopUp menu has both.
 - **Status bar.** `2 errors, 1 warning` (nothing without an error or a
   warning), after the name, in the warning role, the error's with an error;
   its tooltip adds information and hints.
@@ -1591,28 +1670,160 @@ diagnostics`, none published `No more valid diagnostics to move to`.
   float. Positions are as published: a text change moves nothing until the
   server publishes again.
 
+#### The LSP trace
+
+What a server and DevHub said to each other, drawn as a chat and copied as
+text an assistant can read. It replaces `:lsp log`: one record, of which
+the server's log is part.
+
+- **One recording point.** The connection (`extensionHost/lsp/connection.ts`)
+  records each JSON-RPC message as it is read from the server's stdout or
+  written to its stdin (`TracedReader`, `TracedWriter` over
+  `vscode-jsonrpc`'s stream reader and writer), whatever sent or answers it:
+  DevHub, the library (`$/cancelRequest`, `MethodNotFound`), a part's
+  `languages.sendRequest`. The same holds in every host: a Workspace's
+  toolchain host (on the machine, over SSH, in a container) and the UI host
+  on this Mac for a `ui` part's servers (Copilot). Each line
+  (`LspTraceEntry`, `ipc/extensionHost.ts`) has its direction, the host's
+  time, its kind (request, response, error, notification, malformed), the
+  method, the id, a one-line summary and the payload; a response names its
+  request (`answers`) and how long it took (`elapsedMs`), a
+  `$/cancelRequest` the request it cancels (`cancels`), and a line about a
+  document its URI (`doc`). Around them, `system` lines: what DevHub did
+  (`started: …`, the exit code or signal, `restarting (n)`, the program a
+  setting chose), each stderr line, and every anomaly (a message nothing
+  hears, a request DevHub does not answer, stdout that is not LSP, a
+  response to no request in the record, a message that is not JSON-RPC).
+- **One record per server**, by (name, root), in the host's memory
+  (`extensionHost/lsp/trace.ts`, `TraceRing`): the last 20,000 lines
+  (`LSP_TRACE_ENTRIES`) or 8 MiB of payload and text (`TRACE_CHARS`),
+  whichever is less, the oldest let go. A string past 4,096 characters, an
+  array past 100 items and anything past 20,000 values of one payload are
+  cut, saying so in place (`…[120345 characters in all]`, `…[4900 more
+items]`), with the payload's whole JSON length (`size`). A method named in
+  the view's "省略せず残すメソッド" is kept whole (still redacted). The
+  record outlives a server's stop (`:lsp stop`), not its host.
+- **The level.** Messages are recorded while some page wants them: while
+  a trace view is open, or with `editor.lsp_trace` (`:set
+editor.lsp_trace true`, or `lsp_trace = true` under `[editor]` in
+  `settings.toml`), which records from the start, so a failure while a
+  server starts is in it. The page tells each host (`lsp/trace/level`,
+  first on each new end, before any document opens). Off, a message costs
+  one check; what the server says to the person (`window/logMessage`,
+  `window/showMessage`), its stderr and its process are kept all the
+  same, as the server's log always was. Each record says when recording
+  starts and stops, so a response to a request from before is understood.
+- **Redaction, by one rule** (`redact`, `redactText`): before anything is
+  kept, a value is replaced with `‹redacted›` (the call log's mark) when
+  its key names a secret (in lower case without separators, it ends in
+  `token`, `secret`, `password`, `passwd`, `passphrase`, `authorization`,
+  `credential(s)`, `cookie`, `apikey`, `privatekey`, `devicecode` or
+  `usercode`; LSP's own progress tokens `token`, `workDoneToken` and
+  `partialResultToken` are ids, not secrets), when it is a value of an
+  environment (`env`, `environment`: the names kept), when a string has a
+  credential's shape (a GitHub token, `Bearer …`, `Authorization: …`, a
+  URL's `user:password@`, `…token=…`), and, in the UI host, when it is a
+  secret DevHub handed an extension (the broker's `Redactions`). So the
+  Copilot server's sign-in (its device code, its user code, a GitHub
+  token) never reaches the record, the page or a copy. A document's text
+  is summarised in its line (`main.go v1 go, 412 chars, fnv1a 9f3c21aa`)
+  and shown, cut as any string, only when its message is expanded.
+- **To the page.** `lsp/trace/read` answers the host's records; while the
+  page wants the trace, what is added comes every 100 ms
+  (`lsp/trace/entries`), over the host's existing port to the page: for
+  an SSH or container Workspace the host's link, so an open view adds
+  each message's kept payload (cut as above) to that link, and opening the
+  view sends the records whole (up to 8 MiB a server). The page's copy
+  (`page/lspTrace/store.ts`) keeps at most 20,000 lines a server; a host
+  started again is a new copy, the old one kept to be read.
+- **The view: `:lsp trace [name]`** (`page/lspTrace/TraceView.tsx`; the
+  session's one `lspTrace` buffer, `session/lspTrace.ts`, in a split below,
+  or the window showing it). DevHub's messages are on the right, the
+  server's on the left, each a bubble with its method, id, time, kind, the
+  response's elapsed time and its summary (`textDocument/completion` →
+  `42 items, incomplete`, a position → `main.go:12:5`,
+  `publishDiagnostics` → `main.go v3: 2 error, 1 warning`); errors,
+  cancellations and anomalies are marked; a request still waiting counts
+  its seconds, and is `no answer in 60 s` past `TRACE_ANSWER_MS`, or
+  `never answered: the server started again`. `system` lines are in the
+  middle. A click picks a message and lights its partner (request ↔
+  response, request ↔ its cancellation); ⌘/Ctrl-click and Shift-click pick
+  more; `{ }` shows the payload as formatted JSON. Filters: the servers
+  (`name` shows that server alone; it completes from the hosts' servers),
+  the kinds, text (method, summary, a line) and a document's URI. It
+  follows the newest line; scrolled up it stays, saying how many came
+  since. Only the rows in sight are drawn, each measured once drawn.
+- **Copies** (`page/lspTrace/transcript.ts`): the picked messages, the
+  view, or its last N seconds as a transcript; the view as JSON Lines (one
+  `LspTraceEntry` a line, with its server, root and host). The clipboard
+  is the only way out: nothing is written to disk. A payload is in a copy
+  when it is expanded in the view. The transcript:
+
+  ```
+  # DevHub LSP trace
+  # server: gopls (gopls v0.20.0)
+  # root: /home/me/project
+  # host: machine+toolchain
+  # capabilities: codeAction, completion, definition, hover, …
+  # DevHub 0.1.0, Electron 44.12.2
+  # → DevHub to the server, ← the server to DevHub, · DevHub, ! stderr or an anomaly; …
+  +0.000 · devhub: started: /usr/bin/gopls (pid 4242) in /home/me/project
+  +0.004 → initialize #0 file:///home/me/project, DevHub
+  +0.161 ← initialize #0 157ms gopls v0.20.0, 31 capabilities
+  +1.204 → textDocument/completion #7 main.go:5:3
+  +1.246 ← textDocument/completion #7 42ms 42 items, incomplete
+  ```
+
+  With several servers each line names its own (`[gopls]`).
+
 ### Features, keys and how each is drawn
 
-| Feature                         | Keys (Neovim's defaults where Neovim has one)                             | Drawn as                                                                                  | Without a provider                                                      |
-| ------------------------------- | ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| Diagnostics                     | `]d` `[d` `]D` `[D` (motions, per cursor), `CTRL-W d`                     | Monaco markers in the theme's error/warning/info roles; a float; status counts            | none shown                                                              |
-| Definition, declaration         | `gd` `gD` (deferred motion), `CTRL-]`, `CTRL-W ]`                         | a jump                                                                                    | `gd` `gD` are S2's search; `CTRL-]` is E                                |
-| Type definition, implementation | `grt` `gri`                                                               | a jump; several answers are a result list                                                 | E                                                                       |
-| References                      | `grr`                                                                     | a result list buffer (P2's `addList`)                                                     | E                                                                       |
-| Hover                           | `K`; `K` again focuses it                                                 | a float                                                                                   | E                                                                       |
-| Signature help                  | insert `<C-s>`, and the server's trigger characters                       | a float above the cursor                                                                  | nothing                                                                 |
-| Rename                          | `grn`                                                                     | prepareRename, the command input with the name, the edit applier                          | E                                                                       |
-| Code actions                    | `gra` (normal, visual)                                                    | the quick pick; an edit to the applier, a command to the server                           | E                                                                       |
-| Formatting                      | `=` and `gq` (range formatting), `:lsp format`                            | edits, one undo step                                                                      | `=` keeps the previous line's indent (O2); `gq` is Vim's formatter (O4) |
-| Completion                      | insert `<C-x><C-o>` `<C-n>` `<C-p>`; as typed when `'autocomplete'` is on | Monaco's suggest widget, driven by commands ([spiked](#completion-monacos-widget-spiked)) | E                                                                       |
-| Document symbols                | `gO`                                                                      | the picker (P1), VS Code's Go to Symbol look                                              | E                                                                       |
-| Semantic tokens                 | —                                                                         | a full-document provider on the model, theme rules from `editorRoles`                     | Monarch colours                                                         |
+| Feature                         | Keys (Neovim's defaults where Neovim has one)                                     | Drawn as                                                                                       | Without a provider                                                      |
+| ------------------------------- | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Diagnostics                     | `]d` `[d` `]D` `[D` (motions, per cursor), `CTRL-W d`; `:diagnostics`             | as `editor.diagnostics.*` say (underline, signs, virtual text); a float; a list; status counts | none shown                                                              |
+| Definition, declaration         | `CTRL-]`, `CTRL-W ]`; `declarationJump` (no key)                                  | a jump                                                                                         | E (`gd` `gD` are S2's text search, never the server's)                  |
+| Type definition, implementation | `grt` `gri`                                                                       | a jump; several answers are a result list                                                      | E                                                                       |
+| References                      | `grr`                                                                             | a result list buffer (P2's `addList`)                                                          | E                                                                       |
+| Hover                           | `K`; `K` again focuses it                                                         | a float                                                                                        | E                                                                       |
+| Signature help                  | insert `<C-s>`, and the server's trigger characters                               | a float above the cursor                                                                       | nothing                                                                 |
+| Rename                          | `grn`                                                                             | prepareRename, the command input with the name, the edit applier                               | E                                                                       |
+| Code actions                    | `gra` (normal, visual)                                                            | the quick pick; an edit to the applier, a command to the server                                | E                                                                       |
+| Formatting                      | `=` and `gq` (range formatting), `:lsp format`                                    | edits, one undo step                                                                           | `=` keeps the previous line's indent (O2); `gq` is Vim's formatter (O4) |
+| Completion                      | insert `<C-x><C-o>` `<C-n>` `<C-p>`; as typed when `editor.completion.auto` is on | Monaco's suggest widget, driven by commands ([spiked](#completion-monacos-widget-spiked))      | E                                                                       |
+| Document symbols                | `gO`                                                                              | the picker (P1), VS Code's Go to Symbol look                                                   | E                                                                       |
+| Semantic tokens                 | —                                                                                 | a full-document provider on the model, theme rules from `editorRoles`                          | Monarch colours                                                         |
 
-Two notes on the table:
+Notes on the table:
 
 - **`gw` is not formatting.** It keeps Vim's formatter; LS9 checks
   `:help gw` against `'formatexpr'`.
-- **`'autocomplete'`** is Neovim 0.12's name. It is on by default.
+- **`=` differs from Neovim.** Neovim's `=` is the filetype's indenter
+  (`'indentexpr'`), never the server. DevHub has no indenters, so a
+  server's range formatter is its stand-in, and without one each line
+  takes the indent before it.
+- **`editor.completion.auto`** is Neovim 0.12's `'autocomplete'`. It is off by default, as
+  Neovim's is: the menu opens on `<C-x><C-o>` `<C-n>` `<C-p>` until it is
+  set.
+- **`editor.completion.preselect`** is off by default, as `'completeopt'`
+  with `noselect` (unlike Neovim's default, `docs/editor.md` "Settings"):
+  the menu opens with nothing selected and nothing typed; `<C-n>` `<C-p>`
+  select (the first press the first item, or the last). On, the first
+  item is selected as the menu shows (each time it is refiltered).
+- **The menu's keys** (`:help popupmenu-keys`): `<C-y>` accepts the
+  selected item, `<C-e>` closes the menu, and `<CR>` accepts the selected
+  item (no line break) or, with none selected, is a line break: an item
+  nobody chose is never typed. `<Tab>` is not the menu's by default
+  (`insert:tab`: the ghost text when shown, else a tab). The place
+  `completion` in `[[keybindings]]` is insert mode while the menu shows
+  ([`keybindings.md`](keybindings.md) "Places"), looked up before
+  `insert`, so a key bound there is the menu's and the same key keeps its
+  `insert` binding without the menu. Its commands: `insert:acceptCompletion`
+  (the selected item, or the first when none is: blink.cmp's
+  `select_and_accept`), `insert:cancelCompletion`, and `insert:completeNext`
+  / `insert:completePrevious` (`<C-n>` `<C-p>`). One rule decides `<Tab>`
+  when both the menu and the ghost text show: `completion` is looked up
+  first, so `<Tab>` bound there takes the menu's item; unbound, `<Tab>` is
+  insert mode's and takes the ghost text.
 
 ### Completion: Monaco's widget, spiked
 
@@ -1637,7 +1848,7 @@ How it is loaded (`monaco/load.ts`, `monaco/options.ts`):
   viewport range provider, and it is loaded too.
 - **Markers** need no feature.
 - **What starts nothing by itself**:
-  - no quick suggestions and no trigger characters (`'autocomplete'` and
+  - no quick suggestions and no trigger characters (`editor.completion.auto` and
     trigger characters are LS10's, through the port);
   - `acceptSuggestionOnEnter: "off"` and
     `acceptSuggestionOnCommitCharacter: false`. The engine types through
@@ -1709,8 +1920,8 @@ Completion over Monaco's widget:
 - **The core** (`insert/completion.ts`): `<C-x><C-o>` opens the menu,
   `<C-n>` `<C-p>` open it or move it; without a server, `E: no language
 server for rust provides completion`. `<C-y>` `<C-e>` (`insert/keys.ts`)
-  accept and cancel it while `visible()`. `'autocomplete'` (`'ac'`,
-  `options/ls10.ts`, global, on): a word character a person typed (a key
+  accept and cancel it while `visible()`. `editor.completion.auto` (Neovim's `'ac'`,
+  `options/ls10.ts`, global, off as in Neovim): a word character a person typed (a key
   or an IME commit) opens it with `auto` when it is closed, a server's
   trigger character always (again while open, with the trigger). Off, only
   the keys open it, trigger characters included. Leaving insert mode
@@ -1730,14 +1941,13 @@ server for rust provides completion`. `<C-y>` `<C-e>` (`insert/keys.ts`)
 - **Hooks see the ports.** `HookContext` gained `features` and `menu` (the
   menu as shown, even while keys are fed), and `inputDone` carries
   `typed`: the character or commit a person typed in insert mode (not fed,
-  not a special key), which `'autocomplete'` reads.
+  not a special key), which `editor.completion.auto` reads.
 - **The page** (`page/completion.ts`): `registerCompletion` is the page's
   one completion provider for every language, asking the model's buffer's
   `LanguageFeatures` (`hosts.ts` merges the servers) with the trigger
   character Monaco passes. Items keep the server's range, or else the word
-  before the cursor (VS Code's default: pyright gives no range); no
-  snippets; no `resolveCompletionItem`, so `additionalTextEdits` are
-  applied with the item, inside the engine call. Monaco's cancel is
+  before the cursor (VS Code's default: pyright gives no range).
+  Monaco's cancel is
   `$/cancelRequest`; a server's error is said as `E: <server>: <message>`.
   **Completion does not hold keys** (unlike "Async results"): Monaco owns
   the request, typing goes on and refilters, and an incomplete list is
@@ -1751,6 +1961,40 @@ server for rust provides completion`. `<C-y>` `<C-e>` (`insert/keys.ts`)
 NoBeforeUndoStop | NoAfterUndoStop)`; `cancel` is
   `cancelSuggestWidget`. The internals are `monaco/load.ts`'s
   `suggestInternals(editor)`, which the probe uses too.
+- **Resolving the item** (`completionItem/resolve`). DevHub advertises
+  `resolveSupport` for `documentation`, `detail` and
+  `additionalTextEdits`, and a server whose `completionProvider` says
+  `resolveProvider: true` (or whose registration does) provides
+  `completionResolve`. `hosts.ts` marks each item of such a server with
+  `resolveBy`; the page's `resolveCompletionItem` asks that server once per
+  item (`Requests.completionResolve`, the item as the server sent it) and
+  merges the three fields, so the focused row's documentation and detail
+  arrive when it is focused, as Monaco asks. A failure is said once
+  (`E: <server>: …`) and the item stays as it was.
+- **`additionalTextEdits`** (an import, say). An item that has them, or
+  that needs no resolve, is inserted with them in one Monaco edit inside
+  the engine call. One whose resolve has not answered yet is inserted
+  alone, and its edits are applied when the answer comes
+  (`controller.lateCompletionEdits`, through the edit applier) unless the
+  buffer changed before any of them since the insert, which is said
+  (`…: 補完の追加の編集（import など）を適用しませんでした: その後にバッファが変わりました`)
+  rather than applied at the wrong place. Monaco's own late path (outside
+  the engine) is never taken: `suggestInternals.insert` empties the
+  item's edits first. `.` repeats the text, not the edits.
+- **Documentation beside the menu: `editor.completion.documentation`**
+  (Neovim's `'completeopt'` `popup`, `options/ls10.ts`, on by default as
+  in Neovim's `menu,popup`): the selected item's details pane is shown
+  beside the menu; `:set editor.completion.documentation false` hides it.
+- **Snippets are plain text.** DevHub keeps `snippetSupport: false`, and
+  an item that is a snippet anyway (`insertTextFormat` 2; or an inline
+  completion's `StringValue` snippet) is converted to the text it would
+  leave if every tabstop were left empty (`convert.ts` `snippetText`:
+  placeholders keep their text, a choice its first option, a variable its
+  default or its name, `$0` and tabstops nothing, escapes undone). Real
+  snippets are not sound in this engine yet: their placeholders would be
+  selections outside visual mode (the engine has none, and no select
+  mode), and jumping between tabstops is not something the insert log
+  can repeat with `.`.
 - **The mouse.** A capture listener on the editor's DOM keeps every press
   on a row from the widget: on `mousedown` the row is focused and the page
   gives the engine `<C-y>`, so a click is the key (logged, `.`-repeated,
@@ -2222,13 +2466,20 @@ worker, net }`, its paths absolute or starting with `${root}` or
     settings tree, dotted; default none) are the keys it is told that only
     the person's file sets, or a trusted folder's (as DevHub's own program
     keys: [Settings](#settings)): those that choose what it runs or where
-    it connects (Copilot's `http`, `github-enterprise`);
+    it connects (Copilot's `http`, `github-enterprise`). A server's
+    `enabledBy` names one of the extension's own boolean settings that
+    gates its serving per document ([Serving per
+    document](#serving-per-document)); one that names no setting, or one
+    that is not a boolean, is refused;
   - a secret slot names a part that declares `secrets`, and `secrets` needs
     a slot; `settings` are `{ type: string|integer|number|boolean, scope:
-person|workspace, default, description }`, `scope` required with no
-    default: `person` is set only in the person's file (or a trusted
-    folder's), `workspace` in a Workspace's own files too
-    ([Settings](#settings));
+person|workspace, scopes?, default, description }`, `scope` required
+    with no default: `person` is set only in the person's file (or a
+    trusted folder's), `workspace` in a Workspace's own files too
+    ([Settings](#settings)). `scopes` is where a value may be held, as
+    DevHub's own settings declare it (`global`, `language`, `buffer`;
+    default `["global"]`; `global` required, `window` refused: an
+    extension's setting is a fact of a document, never of a pane);
   - `activation` lists only what starts the extension before it is used:
     `startup` (every part) and `language:<id>` (the parts whose servers
     take it, else every part) (`partsForEvent`). It may be left out: an
@@ -2267,26 +2518,81 @@ page = "on_demand"                        # its right-area tab: "always" (absent
 ```
 
 An extension's settings are not in this table (a `settings` key here is
-refused, with where they moved): they are the settings tree's, under the
-name in its manifest, as a server's are:
+refused, with where they moved): their file values are the settings
+tree's, under the name in its manifest, as a server's are, a language's
+in its `[language.<id>]` section (the notation of
+[`editor.md`](editor.md) "Settings"):
 
 ```toml
 # ~/.config/devhub/editor-settings.toml, or a Workspace's .devhub/editor-settings.toml
 [docker]
 interval = 3000                           # a value of the type the manifest declares
+
+[copilot]
+enabled = false
+
+[language.typescript.copilot]             # a setting whose manifest declares the language scope
+enabled = true
 ```
 
-A part reads them with `ctx.settings` (`extensionSettingsFrom`): each
-declared setting's value at `<name>.<setting>` in its Workspace's tree,
-the person's for a `ui` part (which serves every Workspace), else the
-manifest's default; it hears `settings.didChange` when what it would be
-given changes (the broker keeps each tree main tells it,
-`broker/workspaceSettings` and `broker/personSettings`, and asks main for
-it again, `broker/settingsTree`, each time a part starts on it). A
-part that does not subscribe keeps what it started with. The merge keeps
+**They are settings like DevHub's own.** Main reads each enabled
+extension's declarations into the Editor's kind
+(`extensionSettingDeclarations`: key `<name>.<setting>`, the schema the
+manifest's type reads into, the default, the `scopes` it declares) and
+publishes them to every Editor page with the layers
+(`EditorSettingsWire`), so the one resolver, `:set` and its kind
+(`:setglobal`, `:setlanguage`, `:setbuffer`), their completion and
+`--help`, and `:set`'s list take them as they take `editor.*`. Their
+layers are DevHub's:
+
+- **the file**: the settings tree of the page's Workspace (the person's
+  `editor-settings.toml` under its `.vscode/settings.json` and
+  `.devhub/editor-settings.toml`, `WorkspaceSettings.onDidRead`), its
+  global values and its `[language.<id>]` sections;
+- **the run**: main's one run-time layer, global and per language
+  (`AppController.setRunSetting`), the same one `:setglobal editor.*`
+  holds; gone when DevHub quits;
+- **a buffer's**: the Editor page's own, as any buffer value.
+
+`:setlanguage copilot.enabled false --persist` writes
+`[language.<id>.copilot]` in the person's `editor-settings.toml`
+(`WorkspaceSettings.setPerson`, comments kept, the file read again and
+every listener told); `:setglobal … --persist` writes `[copilot]`.
+
+A part reads them with `ctx.settings.get(name)` (the global value: this
+run's over the files' over the default) or `get(name, { languageId })`
+(that language's value when one is held, else the global one), from
+what it was given (`extensionPartSettings`, `PartSettingsWire`): its
+Workspace's tree, the person's for a `ui` part (which serves every
+Workspace), and the run's layer. A buffer's own value is the page's
+alone: `ui.active()` gives the values in effect for the current
+document, each with where it comes from (`ActiveEditor.settings`,
+`{ value, from }`), and `ui.onDidChangeActive` fires when one changes.
+It hears `settings.onDidChange` when what `get` gives would change (the
+broker keeps each tree main tells it, `broker/workspaceSettings` and
+`broker/personSettings`, asks main for it again, `broker/settingsTree`,
+each time a part starts on it, and keeps the run's layer,
+`broker/runSettings`). A part that does not subscribe keeps what it
+started with. `ctx.settings.set(name, value, { languageId }?)` sets this
+run's value, global or for a language, as `:setglobal` / `:setlanguage`
+do (`undefined` drops it); it needs no capability, since it changes
+only the extension's own settings, and only for this run.
+
+**Trust and the layers.** `scope: "person"` and a server's `personOnly`
+key keep their meaning in every layer the files hold: a language's copy
+of a person-only key (`[language.go.copilot] proxy`) is person-only too,
+so a repository's file setting it is taken only when its folder is
+trusted, and is said otherwise (`sectionKeys`); each language's copy is
+checked against the setting's type as the plain key is. The run's and a
+buffer's values are the person's own (typed by them, or set by the
+extension itself through `settings.set`), so they are taken as they
+come; a repository cannot reach them. The merge keeps
 what the manifests declare (`extensionTreeRules`, `TreeRules` in
-`model/workspaceSettings.ts`): a value of another type is left out and
-said, and a `person` setting, or a server's `personOnly` key, is taken
+`model/workspaceSettings.ts`): each declared type is read into the one
+schema language the Editor's settings and the commands' arguments are
+typed in (`model/schema.ts`, [`keybindings.md`](keybindings.md)
+"Schemas"; the manifest's `integer` is a whole `number`), a value it
+refuses is left out and said, and a `person` setting, or a server's `personOnly` key, is taken
 from a Workspace's own files only when its folder is trusted.
 
 `parseHostGrants` reads the `hosts` table (X5's
@@ -2851,7 +3157,7 @@ forget <repo>`); `forget` lets go. `approved` (capabilities
   release (immutable, `verify-asset`), locks and unpacks it, and answers
   what it asks for: the row shows that list with **Allow v…** and **Not
   now**. **Allow** records the approval in the lock; the broker, the side
-  pages and the palette hear it at once (`ExtensionService`'s `changed`).
+  pages and the command line hear it at once (`ExtensionService`'s `changed`).
   **Update** of a newer release is the same, and its Allow also writes
   `version` into the draft, which the window saves like any setting. Every
   press shows that it is working ("Installing v0.7.0…") and the button
@@ -2860,6 +3166,7 @@ forget <repo>`); `forget` lets go. `approved` (capabilities
   version, a second `links` holder) beside the row with **Retry**. The
   service reads its lock lazily, so a broken one is said in the window, not
   at startup.
+
 - **The hints.** Beside the window opened at start, while an enabled
   extension waits on Install or Allow, the menu's Settings… says
   "Settings… (1 extension to install)" and opens the window at Extensions.
@@ -2900,7 +3207,7 @@ forget <repo>`); `forget` lets go. `approved` (capabilities
 - **One process per part instance** for a `machine` or `toolchain` part.
   It is a child of its role's host, run by that place's Node with the
   `node` flags below, over Node IPC. A `ui` part is one Worker in the
-  runner. A crash takes down one part. Its page and the palette's info row show it,
+  runner. A crash takes down one part. Its page and the command line's info row show it,
   and the restart rule applies.
 
 #### The `ui` part runner
@@ -3240,7 +3547,7 @@ Notes on the API:
   whatever role asks. A part sees its own Workspace's; another
   Workspace's needs `workspaces`.
 - **Commands are palette entries**. Each `command.palette`
-  entry of the manifest is a row of the shell palette (`Cmd+:`), running the
+  entry of the manifest is a command of the command line (`Cmd+Q :`), running the
   registered command of that id with no arguments (one that needs input asks
   by `ui.input`/`ui.pick`). A `command.task` entry runs with the task it was
   chosen on ([Task entries](#task-entries-commandtask)). Only an Editor extension (`"editor": true`) may
@@ -3368,15 +3675,17 @@ commands are palette entries (below).
   turns a manifest's command into a wire). `ExSpec.complete: "extension"`,
   `CompletionSource.extension` and `ext/run`/`ext/complete` stay, for them.
   `:ext` (`open`, `info`, `log`) is removed.
-- **Palette rows.** `commandPaletteRows({ extensions })`
-  (`model/commandPalette.ts`) adds, for each enabled extension, one row per
-  `command.palette` entry titled as the manifest writes it (`Review: Open
-Current File`), and `Extension: Show Info of …` / `Show Log of …`. Their
-  ids are `ext:<owner/repo>:run:<id>|info|log` (`model/commands.ts`:
-  `ExtensionRowId`, `extensionRowId`, `parseExtensionRowId`,
-  `PaletteCommandId`); not bindable. Listed only with a Workspace in view
-  (the Agent on screen, as `show_page` finds it); `appController` holds
-  every enabled extension (`enabledExtensionsValue`).
+- **On the command line.** `commandLineEntries({ extensions })`
+  (`model/commandLineEntries.ts`) names, for each enabled extension, each
+  `command.palette` entry as a binding does, `ext:<owner/repo>:<id>`,
+  titled as the manifest writes it (`Review: Open Current File`) and given
+  the words typed after it, and `extension_info:<owner/repo>` /
+  `extension_log:<owner/repo>` (`model/commands.ts`: `ExtensionRowId`,
+  `extensionRowId`, `parseExtensionRowId`; those two are not bindable).
+  Named only with a Workspace in view (the Agent on screen, as `show_page`
+  finds it); `appController` holds every enabled extension
+  (`enabledExtensionsValue`). The person's `user:` commands are named from
+  what their part registers (`command/list`, `ExtensionHosts.listCommands`).
 - **Running.** `run` goes to the UI host's control port: `command/run
 { workspace, extension, id }` (`ExtensionHosts.runCommand`), which is the
   broker's `runCommand` as `ext/run` is (the part started if need be; a
@@ -3388,7 +3697,7 @@ Current File`), and `Extension: Show Info of …` / `Show Log of …`. Their
   `EditorController.showExtension` show the extension's info, a table
   (part, place, state, Workspace, what it wants, what is approved,
   message; the grants in the text form, from `ext/info`), or its log, a
-  list buffer in a split below (`ext/log`, like `:lsp log`).
+  list buffer in a split below (`ext/log`).
 
 #### Task entries (`command.task`)
 
@@ -3425,7 +3734,7 @@ button and key; what it opens is the extension's own page.
 - **Where.** In both popovers of a task (a task's, and an open question's),
   under the task's facts, the offers as buttons, each with its key (none
   drawn when none is offered); the
-  key works anywhere in the popover but a field. In the palette, the
+  key works anywhere in the popover but a field. In the command line, the
   offers on the task of the Agent in view (`taskOfAgent`), after DevHub's
   commands, titled `<title> (#<task>)`, row id
   `ext:<owner/repo>:task:<id>`.
@@ -3513,7 +3822,7 @@ UI services and UI state.
   sink and an appearance change (a new font) both call it, with the Editor
   pages' `editorThemeChanged` (`broker/themeChanged`).
   **Left:** no Electron check of a real `ui` part calling these (the
-  broker's and main's tests use fakes); the palette's notice has no
+  broker's and main's tests use fakes); the command line's notice has no
   history entry beyond the quiet notice's own.
 
 #### Secrets, settings and storage for parts
@@ -3891,7 +4200,7 @@ has no close; an `on_demand` one (`[extensions."owner/repo"] page`) has
 no tab until the command opens it, then a close and the command
 `close_page:<owner/repo>` ([Pages as an activity bar](#pages-as-an-activity-bar)).
 There is no default key and no manifest chord: the person binds the
-commands in `[keybindings.chords]`.
+commands in `[[keybindings]]` (`docs/keybindings.md`).
 
 In both, the page is drawn by the same renderer and key model, and
 `onDidShow`/`onDidHide` tell the part when it is on screen (to follow or
@@ -4212,8 +4521,8 @@ there is the person's, per extension: `[extensions."owner/repo"] page`.
   `show_page:<owner/repo>` (or the part's `pages.show`) opens it in that
   Workspace; then its tab has a close (`SidePageWire.closable`, the tab's
   ✕ and a middle click: the area's `close-page` action) and the command
-  `close_page:<owner/repo>` closes it, bindable and in the palette (`Page:
-  Close <title>`) while it is open in the Workspace in view
+  `close_page:<owner/repo>` closes it, bindable and in the command line (`Page:
+Close <title>`) while it is open in the Workspace in view
   (`AppController.closePage`). Closing it while it is in front shows
   ターミナル; the page's part runs on under the usual lifecycle. Which
   `on_demand` pages are open is kept per Workspace in memory
@@ -4231,11 +4540,11 @@ there is the person's, per extension: `[extensions."owner/repo"] page`.
   `pageCommandId`, `pageCommand`; `BoundCommandId` = `CommandId | PageCommandId`,
   what `KeyBinding`, the router's `run` and `runCommand` carry). It is not
   in `COMMANDS` (installs make them): the person binds it in
-  `[keybindings.chords]` by text, and `checkKeybindings`/`resolveBindings`
-  accept the id by its shape, so a repeated key or a bad id is a problem as
+  `[[keybindings]]` by text, and `checkKeybindings` (`model/keybindings.ts`)
+  accepts the id by its shape, so a repeated key or a bad id is a problem as
   for any binding. A chord whose extension has no page (not installed, off)
-  raises an error when pressed. The palette lists each enabled extension's
-  page as `Page: <title>` (`commandPaletteRows({ pages })`); the
+  raises an error when pressed. The command line names each enabled extension's
+  page as `Page: <title>` (`commandLineEntries({ pages })`); the
   Settings window's keyboard list and `--tell commands` stay the static
   registry (left).
 - **Where.** `runCommand` sends it to the Workspace in view, as
@@ -4380,7 +4689,7 @@ engine in a read-only view mode (`core/view/mode.ts`, an engine made with
   view's own lines (a `diffView`'s with both numbers and the side).
 - **The Editor and back.** A view knows its file and line, so the page
   can open the Editor there (`editor.open(file, { at, reveal })`) and the
-  Editor can come back (the palette's "Review: Open Current File", or the person's binding of
+  Editor can come back (the command line's "Review: Open Current File", or the person's binding of
   `show_page:statiolake/review-relay`), each side keeping its
   own position (The Review extension).
 
@@ -4507,7 +4816,7 @@ parts.
   existing file descriptors bypass it.
 
 - **What the flags do, checked (XN).** `scripts/node-permission-probe.mjs`
-  run under Electron 43's Node (24.21.0, `ELECTRON_RUN_AS_NODE=1`) and the
+  run under Electron 44's Node (24.23.0, `ELECTRON_RUN_AS_NODE=1`) and the
   delivered Node 24.22.3 answers the same on both, and
   `runtime/nodeProgram.test.ts` holds them to it:
   - `--permission` alone: reading and writing files, starting a program
@@ -4633,7 +4942,7 @@ The rule behind the table:
 #### The call log
 
 Each extension has one log buffer, in memory (the last 2 MiB), shown by
-the palette's "Show Log of …" row as a `list` buffer. It holds the part's own `log.*`
+the command line's "Show Log of …" row as a `list` buffer. It holds the part's own `log.*`
 lines and one line per brokered call: the time, the part (`machine@build-box`),
 the capability and method, the outcome (done, refused with the reason,
 failed), and the time taken.
@@ -4900,7 +5209,7 @@ DevHub tag, and its `apiVersion`
 is the one DevHub supports. The person's settings name it (`[extensions."statiolake/review-relay"]`,
 `version` the release's tag); DevHub downloads that release's asset with
 their `gh`, locks the sha256, asks the capabilities question once per
-version and lists them in its info (the palette's `Extension: Show
+version and lists them in its info (the command line's `Extension: Show
 Info of …`), as for any extension. It goes
 through the manifest, the broker and the call log, and a purity test in
 `devhub/` holds it to `@devhub/api` (no `electron`, nothing of DevHub's
@@ -5024,7 +5333,7 @@ to view, `X` clear the marks, `r` read again. The rest:
   first change. Both show the エディタ tab where the review is (beside the
   same Agent, or in the Workspace's own view)
   (`editor.open(file, { at, reveal: true })`).
-- **Editor → Review.** The palette's "Review: Open Current File", and `Cmd+Q Cmd+R` pressed in the Editor, show the review of
+- **Editor → Review.** The command line's "Review: Open Current File", and `Cmd+Q Cmd+R` pressed in the Editor, show the review of
   the current buffer's file at the cursor's line (`ui.active()`). The
   file is opened in the diff shown (ブランチ, 未コミット or 指定), and a
   file with no change in it is drawn as it is, as today. An unsaved
@@ -5102,7 +5411,7 @@ MIT).
   under `server/` ("it is necessary to retain the entire `dist` directory
   contents"), run as `dist/language-server.js --stdio` on Electron as Node
   (`nodeProgram()` on this Mac; the README says Node ≥ 20.8, but 1.576.0's
-  `language-server.js` refuses below 22.13; Electron 43 has 24.21). Nothing
+  `language-server.js` refuses below 22.13; Electron 44 has 24.23). Nothing
   downloads while DevHub runs. Its `languages` are `["*"]`. It feeds
   `inlineCompletion` to `LanguageFeatures`, merged by the page with the
   other hosts' providers.
@@ -5229,8 +5538,11 @@ acceptedLength? }` (Monaco's accepted length, from the start of the
   (`ignoreMonacoCancellations`, `isMonacoCancellation` in `monaco/load.ts`:
   Monaco's `isCancellationError`), registered before the root handler;
   every other rejection still reaches it.
-- **Settings and commands.** `enabled_languages` and `debounce_ms`.
-  `:Copilot` toggles it for the buffer, and `:Copilot
+- **Settings and commands.** `copilot.enabled` (global, language,
+  buffer) gates the server per document ([Serving per
+  document](#serving-per-document)); `:Copilot enable|disable|toggle`
+  set it globally, `--language` for the current buffer's language, and
+  `:setbuffer copilot.enabled false` for one buffer. `:Copilot
 status|signin|signout` do what they say.
 - **The token.** The server keeps its own sign-in, the stated exception.
   The README documents neither where it keeps the token nor a way to
@@ -5274,11 +5586,15 @@ from `LSP_INLINE_EVENTS`, its page (`:Copilot`). `showMessageRequest` is
 DevHub's (`lsp/ask`). Tested against a fake server speaking the README's
 messages, and against the real one, signed out, on request.
 
-Not built: `debounce_ms` and `enabled_languages` (the page's debounce
-stays 75 ms; a part can withhold its server only as a whole, not per
-language or buffer), so `:Copilot` alone opens the page instead of
-toggling the buffer; `busy` is not shown. Before the first document opens
-the server is not running and a sign-in is refused, said.
+Per document: `enabled` is the server's gate (`enabledBy`), with global,
+language and buffer values, so "off for Markdown, on for TypeScript" is
+`[copilot] enabled = false` and `[language.typescript.copilot] enabled =
+true` in `editor-settings.toml`, and the extension holds no on/off of its
+own. `didChangeStatus`'s `busy` is shown: the part's word on its server
+is `copilot: working` while it works (`setStatus`, tone `info`), and its
+page and `:Copilot status` say `(working)`. Not built: `debounce_ms` (the page's
+debounce stays 75 ms). Before the first document opens the server is not
+running and a sign-in is refused, said.
 
 ## Re-made extensions
 

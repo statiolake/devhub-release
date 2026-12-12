@@ -23,6 +23,8 @@ import type { GroupEntry } from "../model/group.js";
 import type { TaskState, TaskStateKind } from "../model/taskState.js";
 import type { EscalationKind } from "../model/escalations.js";
 import type { EditorTheme } from "../model/themes/monacoTheme.js";
+import type { EditorMode } from "../model/keybindings.js";
+import type { FileValues, SettingDeclaration } from "../model/settingLayers.js";
 import type { ExtensionHostStateWire } from "./extensionHost.js";
 import type { ShellPalette } from "./palette.js";
 import type { DevhubTerminalApi } from "./terminal.js";
@@ -2436,6 +2438,22 @@ export interface SlideImagesRequestWire {
  * snapshot cannot answer. Every other kind goes through `dispatch`
  * (`select_context`, `reason: "explicit"`).
  */
+/**
+ * A task or escalation closed, as a `devhub:` link to it shows it: what it
+ * was and how and when it closed (`model/archive.ts`). Read only.
+ */
+export interface ClosedLinkWire {
+	readonly kind: "task" | "escalation";
+	readonly id: number;
+	readonly title: string;
+	/** How it closed: 完了 / 外す (a task), 回答済み / 取り下げ (an escalation). */
+	readonly how: string;
+	/** When it closed (epoch ms). */
+	readonly at: number;
+	/** An escalation's task. */
+	readonly taskId?: number;
+}
+
 export interface DevhubLinksBridge {
 	/**
 	 * Open `path` in the workbench of `workspaceId`, the open Workspace whose
@@ -2449,6 +2467,15 @@ export interface DevhubLinksBridge {
 	): Promise<void>;
 	/** The open Agent running `session` (an id or a 4+ prefix), or `null`. */
 	devhubSessionAgent(session: string): Promise<string | null>;
+	/**
+	 * Task or escalation `id`, closed — what a link to it shows instead of
+	 * nothing (`ClosedLinkWire`, statiolake/project-items#207) —, or
+	 * `null`: it is open, or there never was one.
+	 */
+	devhubClosed(
+		kind: "task" | "escalation",
+		id: number,
+	): Promise<ClosedLinkWire | null>;
 	/**
 	 * A link's menu's Copy Link / Copy Markdown Link on a `devhub:` chip
 	 * (`shell/conversation/linkMenu.ts`): as the Sidebar's row menu copies one
@@ -2817,6 +2844,23 @@ export interface ShellBridge
 	side(instance: number): SideBridge;
 	/** One Editor's requests and pushes, bound to its instance. */
 	editor(instance: number): EditorBridge;
+	/**
+	 * The key-binding table's part the Editor's engine resolves
+	 * (`model/keybindings.ts`), every Editor's and every code view's: as it
+	 * stands, then every change of the settings.
+	 */
+	onEditorKeybindings(
+		listener: (keybindings: EditorKeybindingsWire) => void,
+	): () => void;
+
+	/**
+	 * A DevHub command a binding of an engine the document itself owns names
+	 * (the command line's sheet, a right area's code views): run for the
+	 * Workspace in view, as an Editor's `runBoundCommand` is for its own. A
+	 * failure rejects, and the engine says it.
+	 */
+	runBoundCommand(command: string, args: readonly string[]): Promise<void>;
+
 	/**
 	 * What the window holds (`WindowArrangementWire`): as it is when the
 	 * document starts listening, then each change.
@@ -3286,6 +3330,8 @@ export interface WebFramesBridge {
  * (`main/editorHost/session.ts`), as `serializeSession` wrote it.
  */
 export interface EditorStartWire {
+	/** The Workspace's id (`EditorSettingsWire.workspaces`). */
+	readonly workspace: string;
 	readonly root: string;
 	/** The Workspace machine's home directory (`~` in file names). */
 	readonly home: string;
@@ -3296,8 +3342,11 @@ export interface EditorStartWire {
 	 */
 	readonly remote?: string;
 	readonly session?: string;
-	/** `[editor.options]`: the options to start with, by name (the page checks them). */
-	readonly options: Readonly<Record<string, boolean | number | string>>;
+	/**
+	 * The values this Workspace's buffers and windows had when its page was
+	 * last discarded (`OptionStore.locals`): kept in memory for this run.
+	 */
+	readonly settings?: EditorLocalSettingsWire;
 	/** The enabled Editor extensions' ex commands: one `:Name` each, defined at start. */
 	readonly commands: readonly EditorCommandWire[];
 	/** Hot exit (`main/editorHost/hotExit.ts`): the modified buffers kept for this Workspace. */
@@ -3379,6 +3428,64 @@ export interface EditorHotExitBufferWire {
 export type EditorBackupWire = Omit<EditorHotExitBufferWire, "text"> & {
 	readonly chunks: readonly string[];
 };
+
+/**
+ * What the Editor resolves of the key-binding table (`model/keybindings.ts`,
+ * `editorKeybindingsWire`): the person's bindings in its modes, and the
+ * keys main's layer takes before the Editor sees them.
+ */
+/** The Editor's settings' global layers (`OptionStore.setLayers`): by key. */
+export interface EditorSettingsWire {
+	/**
+	 * The enabled extensions' settings, declared as DevHub's own are
+	 * (`extensionSettingDeclarations`): keyed `<name>.<setting>`.
+	 */
+	readonly declarations: readonly SettingDeclaration[];
+	/**
+	 * The files' values: `settings.toml`'s (`[editor]` and
+	 * `[language.<id>.editor]`), and the extensions' settings from the
+	 * person's `editor-settings.toml` (the tree of what has no Workspace).
+	 */
+	readonly file: FileValues;
+	/**
+	 * The extensions' settings from each Workspace's settings tree (its own
+	 * files over the person's, as trust lets them), by Workspace id: a
+	 * Workspace's page reads these in place of the person's.
+	 */
+	readonly workspaces: Readonly<Record<string, FileValues>>;
+	/** Set for this run (`:setglobal`, `:setlanguage`, an extension's `settings.set`). */
+	readonly run: FileValues;
+}
+
+/** A page's buffers' and windows' own setting values, by id (`OptionStore.locals`). */
+export interface EditorLocalSettingsWire {
+	readonly buffers: readonly {
+		readonly id: number;
+		readonly values: Readonly<Record<string, boolean | number | string>>;
+	}[];
+	readonly windows: readonly {
+		readonly id: number;
+		readonly values: Readonly<Record<string, boolean | number | string>>;
+	}[];
+}
+
+export interface EditorKeybindingsWire {
+	readonly bindings: readonly {
+		/** Vim notation. */
+		readonly keys: string;
+		readonly place: EditorMode;
+		readonly command: string;
+		readonly args: readonly string[];
+		/** `keybindings[3]`. */
+		readonly source: string;
+	}[];
+	/** Each `global` binding: its keys (Vim notation) and what it runs. */
+	readonly taken: readonly {
+		readonly keys: string;
+		readonly command: string;
+		readonly source: string;
+	}[];
+}
 
 /** The Editor's theme (`model/themes/monacoTheme.ts`) and DevHub's monospace font. */
 export interface EditorThemeWire {
@@ -3468,7 +3575,7 @@ export interface EditorShowPageWire {
 	readonly title: string;
 }
 
-/** An extension's `info` or `log` for the Editor to show (the palette). */
+/** An extension's `info` or `log` for the Editor to show (the command line). */
 export interface EditorShowExtensionWire {
 	/** Its `owner/repo`. */
 	readonly extension: string;
@@ -3594,6 +3701,12 @@ export interface EditorNoticeWire {
 	 * (a search that found nothing).
 	 */
 	readonly key?: string;
+	/**
+	 * The fact under `key` is not the page's but the document's, the same
+	 * in every Editor (the person's bindings against the Editor's
+	 * commands): one notice for all of them, held while any page says it.
+	 */
+	readonly shared?: boolean;
 	readonly summary: string;
 	readonly detail?: string;
 	/**
@@ -3626,6 +3739,32 @@ export interface EditorBridge {
 	/** An extension page's web frames. */
 	readonly frames: WebFramesBridge;
 	getEditorStart(): Promise<EditorStartWire>;
+	/**
+	 * Run a command a key bound in the Editor names that is not the Editor's
+	 * (DevHub's, an extension's, the person's `user:`): settles when it has
+	 * run, rejects in its own words when it could not.
+	 */
+	runBoundCommand(command: string, args: readonly string[]): Promise<void>;
+	/**
+	 * `:setglobal`, `:setlanguage`: a run-time value of a setting (`null`:
+	 * dropped), global or (`language`) for that language, for every page.
+	 */
+	setEditorSetting(
+		key: string,
+		value: boolean | number | string | null,
+		language: string | null,
+	): void;
+	/**
+	 * `--persist`: a setting written to its file (`null`: the key removed)
+	 * as the Settings window writes it, its plain key or (`language`) that
+	 * language's section, its run-time value there dropped. Rejects with why
+	 * not.
+	 */
+	persistEditorSetting(
+		key: string,
+		value: boolean | number | string | null,
+		language: string | null,
+	): Promise<void>;
 	/** Keep the session (debounced and written by main). */
 	saveEditorSession(session: string): void;
 	/**
@@ -3633,6 +3772,13 @@ export interface EditorBridge {
 	 * has a theme to tell, so the page creates no editor before it has one.
 	 */
 	onEditorTheme(listener: (theme: EditorThemeWire) => void): () => void;
+	/**
+	 * The Editor's settings' global layers (`model/editorSettings.ts`): the
+	 * file's and the run-time ones, as they stand, then every change.
+	 */
+	onEditorSettings(
+		listener: (settings: EditorSettingsWire) => void,
+	): () => void;
 	/** The system clipboard (`"+`): main's, so a page out of focus can use it. */
 	readClipboard(): Promise<string>;
 	writeClipboard(text: string): Promise<void>;
@@ -3764,8 +3910,11 @@ export interface EditorBridge {
 	readEditorEmbed(path: string): Promise<EmbedFileWire | null>;
 	/** What changes when that file does, or `null` when it is gone. */
 	editorEmbedSignature(path: string): Promise<string | null>;
-	/** Everything is sent: with each window's view, for the page made again. */
-	editorFlushed(views: readonly EditorViewWire[]): void;
+	/** Everything is sent: with each window's view and the buffers' and windows' settings, for the page made again. */
+	editorFlushed(
+		views: readonly EditorViewWire[],
+		settings: EditorLocalSettingsWire,
+	): void;
 	/** The file tree: a directory's entries, on the Workspace's machine. */
 	listEditorDirectory(path: string): Promise<EditorListingWire>;
 	/** Make a directory or an empty file (and the directories on the way). */
@@ -3854,6 +4003,7 @@ export const CHANNELS = {
 	openLinkedFile: "devhub:open-linked-file",
 	openFileInBrowser: "devhub:open-file-in-browser",
 	devhubSessionAgent: "devhub:devhub-session-agent",
+	devhubClosed: "devhub:devhub-closed",
 	resolveEscalationPaths: "devhub:resolve-escalation-paths",
 	readEscalationEmbed: "devhub:read-escalation-embed",
 	escalationEmbedSignature: "devhub:escalation-embed-signature",
@@ -3952,6 +4102,14 @@ export const CHANNELS = {
 	getEditorStart: "devhub:editor:get-start",
 	saveEditorSession: "devhub:editor:save-session",
 	getEditorTheme: "devhub:editor:get-theme",
+	getEditorKeybindings: "devhub:editor:get-keybindings",
+	getEditorSettings: "devhub:editor:get-settings",
+	editorSettingsChanged: "devhub:editor:settings-changed",
+	setEditorSetting: "devhub:editor:set-setting",
+	persistEditorSetting: "devhub:editor:persist-setting",
+	editorKeybindingsChanged: "devhub:editor:keybindings-changed",
+	runDocumentBoundCommand: "devhub:shell:run-bound-command",
+	runBoundCommand: "devhub:editor:run-bound-command",
 	editorThemeChanged: "devhub:editor:theme-changed",
 	readEditorFile: "devhub:editor:read-file",
 	getEditorContainer: "devhub:editor:get-container",
@@ -4047,15 +4205,16 @@ export interface ChordHelpRowWire {
 	readonly needs?: string;
 }
 
-/** One row of the command palette: a command, by name, and its chords. */
-export interface CommandPaletteRowWire {
-	readonly commandId: string;
+/** One command `<D-q>:`'s command line names (`model/commandLineEntries.ts`). */
+export interface CommandLineEntryWire {
+	/** As a binding names it: `new_workspace`, `ext:<owner/repo>:<id>`, `user:<id>`. */
+	readonly name: string;
 	/** `Category: Label`. */
 	readonly title: string;
-	/** Every chord that reaches it, written out in full: `Cmd+Q Shift+N`. */
-	readonly chords: readonly string[];
-	/** Run from the palette lately; such rows lead the list. */
-	readonly recent: boolean;
+	/** Every key sequence that reaches it, written out: `⌘Q N`. */
+	readonly keys: readonly string[];
+	/** It takes the words after its name (an extension's or the person's command). */
+	readonly words: boolean;
 }
 
 /** One row of a quick pick a page asked for (the Editor's file tree). */
@@ -4189,13 +4348,17 @@ export type ModalRequest =
 	  }
 	| { readonly kind: "chord-help"; readonly rows: readonly ChordHelpRowWire[] }
 	/**
-	 * Every command, by name — `Cmd+Q :`. The sheet closes with the index of
-	 * the row chosen as its response, and main runs that row's command through
-	 * the same path its chord takes.
+	 * The command line, `Cmd+Q :` (`docs/keybindings.md` "The command
+	 * line"): the lines run before, what it starts with, and why the line
+	 * before it failed. Closes with the line to run as its response; `<C-c>`
+	 * or `<Esc>` in normal mode answers -1.
 	 */
 	| {
-			readonly kind: "command-palette";
-			readonly rows: readonly CommandPaletteRowWire[];
+			readonly kind: "command-line";
+			readonly entries: readonly CommandLineEntryWire[];
+			readonly history: readonly string[];
+			readonly start: string;
+			readonly note?: string;
 	  }
 	/**
 	 * A page's question in the quick pick (`QuickPickRequestWire`). Closes
@@ -4212,7 +4375,7 @@ export type ModalRequest =
 	| { readonly kind: "voice-consent"; readonly consent: VoiceConsentWire }
 	/**
 	 * What `Cmd+Q Shift+T` would reopen, newest first, as a list to choose
-	 * from. Closes with the chosen row's index, as the palette does; main
+	 * from. Closes with the chosen row's index; main
 	 * reopens that entry (`model/recentlyClosed.ts`).
 	 */
 	| {

@@ -12,7 +12,6 @@ import {
   cellWidth,
   charClassAt,
   colOfVcol,
-  formatLines,
   graphemeStart,
   graphemes,
   isKeywordClass,
@@ -274,28 +273,8 @@ describe("text helpers", () => {
     expect(addToNumber("abc", 0, 1, nf)).toBeUndefined();
   });
 
-  it("rot13, ~ and the internal formatter", () => {
+  it("rot13 and ~", () => {
     expect(rot13("Hello, World")).toBe("Uryyb, Jbeyq");
     expect(toggleCase("aBc É")).toBe("AbC é");
-    expect(formatLines(["a b c d e f"], 5, undefined, 4)).toEqual([
-      "a b c",
-      "d e f",
-    ]);
-    expect(formatLines(["  a b", "c d e", "", "x"], 7, undefined, 4)).toEqual([
-      "  a b c",
-      "  d e",
-      "",
-      "x",
-    ]);
-    expect(formatLines(["# a b c", "# d"], 7, "#", 4)).toEqual([
-      "# a b c",
-      "# d",
-    ]);
-    expect(formatLines(["# a b c d"], 7, "#", 4)).toEqual(["# a b c", "# d"]);
-    // widths are screen cells: each kanji is two
-    expect(formatLines(["漢字 漢字 漢字"], 10, undefined, 4)).toEqual([
-      "漢字 漢字",
-      "漢字",
-    ]);
   });
 });

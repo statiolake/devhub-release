@@ -63,7 +63,7 @@
     "@types/react-dom": "19.1.7",
     "@typescript/native-preview": "7.0.0-dev.20260707.2",
     "@vitejs/plugin-react": "5.0.2",
-    "electron": "43.7.7",
+    "electron": "44.12.2",
     "esbuild": "0.25.12",
     "eslint": "9.34.0",
     "eslint-plugin-react-hooks": "5.2.0",

@@ -1,6 +1,6 @@
 # The Token Manager
 
-`DevHub: Token Manager` in the command palette (`Cmd+Q :`,
+`DevHub: Token Manager` in the command line (`Cmd+Q :`,
 `open_token_manager`) opens a window that says who used how many tokens, from
 the Agents' own transcripts — the same numbers whether DevHub drew the
 conversation (GUI) or the CLI did (TUI), on this Mac or an SSH host.
@@ -14,8 +14,8 @@ A window of its own, made the way the Task Manager is
 its own entry `token-manager.html`, its own preload (`preload/tokenManager.ts`)
 exposing `window.devhubTokenManager` (`ipc/tokenManager.ts`) and the failure
 contract every page has, a singleton, `hiddenInset`. The same command closes
-it while it is the window in front, and Escape in the table does. It is palette
-only (`PALETTE_ONLY_COMMANDS`).
+it while it is the window in front, and Escape in the table does. It is command
+line only (`LINE_ONLY_COMMANDS`).
 
 It is separate from the [Task Manager](task-manager.md) because the two
 questions have nothing to share at run time: nothing here is read while that

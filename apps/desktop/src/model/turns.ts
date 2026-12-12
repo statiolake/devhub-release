@@ -105,3 +105,38 @@ export function turnWordsAfter(
     ...(end?.kind === "turn-end" ? { outcome: end.outcome } : {}),
   };
 }
+
+/**
+ * The turn that took words `told` an agent was written (a rung of the
+ * ladder, statiolake/project-items#205): `turnWordsAfter` the last
+ * top-level message that carries them — matched by their first line, as
+ * a delivery may wrap them. Undefined: no message of the conversation
+ * carries them.
+ */
+export function wordsAfterTold(
+  entries: readonly TranscriptEntry[],
+  told: string,
+): TurnWords | undefined {
+  const line = toldLine(told);
+  if (line === "") return undefined;
+  for (let asked = entries.length - 1; asked >= 0; asked -= 1) {
+    const entry = entries[asked]!;
+    if (
+      entry.kind === "user" &&
+      entry.parent === null &&
+      entry.text.includes(line)
+    )
+      return turnWordsAfter(entries, asked);
+  }
+  return undefined;
+}
+
+/** What words told an agent are found by (`wordsAfterTold`): their first line, not DevHub's prefix. */
+export function toldLine(told: string): string {
+  return (
+    told
+      .split("\n")
+      .map((one) => one.replace(/^システム通知: /u, "").trim())
+      .find((one) => one !== "") ?? ""
+  );
+}

@@ -6,7 +6,7 @@
  *
  * The window scrolls with the primary cursor; the primary is kept inside the
  * window. `CTRL-D` and `CTRL-U` move every cursor by the amount (curswant
- * kept, or the first non-blank with 'startofline'); the other keys move only
+ * kept, or the first non-blank with `editor.start_of_line`); the other keys move only
  * the primary, when the scroll would leave it outside. A count before `zt`
  * `zz` `zb` `z<CR>` `z.` `z-` is a line number: the cursors collapse to that
  * line of the primary, as `G` does.
@@ -16,7 +16,7 @@
  * `<PageUp>` scroll a window less two rows, `count` times, and fail when the
  * last line is already at the top (the first row already at the top). Half
  * a window is half `View.windowRows`, the window's height also with the end
- * of the file on screen (Vim's 'scroll'); a page is `View.windowRows` too. 'scrolloff' is the view's (Monaco's
+ * of the file on screen (Vim's 'scroll'); a page is `View.windowRows` too. `editor.scroll_off` is the view's (Monaco's
  * `cursorSurroundingLines`, kept on every reveal of the cursor).
  */
 

@@ -79,7 +79,11 @@ import {
 	type OrchestratorEvent,
 	type RouterSend,
 } from "./events.js";
-import { sameCondition, type Condition } from "../../model/standing.js";
+import {
+	sameCondition,
+	type Condition,
+	type RungTaker,
+} from "../../model/standing.js";
 import { SILENT_TURN_MS } from "../../model/memberState.js";
 import { turnWordsAfter } from "../../model/turns.js";
 
@@ -493,7 +497,17 @@ export interface ForkPorts {
 	 * words were taken, or let go with its orchestrator (`release`): what
 	 * it carried is due again, and said as it stands then.
 	 */
-	readonly over?: (events: readonly OrchestratorEvent[], how: TurnEnd) => void;
+	readonly over?: (
+		events: readonly OrchestratorEvent[],
+		how: TurnEnd,
+		/**
+		 * The agent that carried it — its fork, or the router — and, for a
+		 * fork's turn read over, its last words ("" — none): a rung it took
+		 * records them (`RungTold`). Absent: carried by no agent (stale,
+		 * dropped before it started).
+		 */
+		by?: RungTaker,
+	) => void;
 	/**
 	 * Waiting deliveries let go with their orchestrator (`release`): nothing
 	 * of them is consumed — logged as dropped, and said again to the next.
@@ -794,6 +808,8 @@ export class ForkPool {
 	readonly #running: Running[] = [];
 	/** The forks that ended, newest last, at most `RECENT_FORKS` (a failed one held stays). */
 	readonly #ended: Ended[] = [];
+	/** DevHub is quitting (`dispose`): a fork's ending is DevHub going, not a failure. */
+	#disposed = false;
 	/** Summaries the router has not been told yet, oldest first. */
 	#pending: string[] = [];
 	/** The router the pending summaries are for. */
@@ -1366,7 +1382,10 @@ export class ForkPool {
 	 * told (words nobody took, the router gone) — then it goes.
 	 */
 	#endRouter(running: Running, how: TurnEnd | undefined): void {
-		if (how !== undefined) this.ports.over?.(running.delivery.events, how);
+		if (how !== undefined)
+			this.ports.over?.(running.delivery.events, how, {
+				agentId: running.orchestratorId,
+			});
 		this.#drop(running);
 		this.pump();
 		this.ports.changed?.();
@@ -1812,7 +1831,10 @@ export class ForkPool {
 					return;
 				}
 				const text = turn.text;
-				this.ports.over?.(running.delivery.events, "done");
+				this.ports.over?.(running.delivery.events, "done", {
+					agentId: id,
+					...(turn.over ? { said: text ?? "" } : {}),
+				});
 				this.#drop(running);
 				this.ports.close(id);
 				const line = summaryLine(running.subject, text);
@@ -1857,6 +1879,9 @@ export class ForkPool {
 	 */
 	#fail(running: Running, reason: string, now: boolean): void {
 		this.#drop(running);
+		// Quitting ends every fork's start and turn (its agent's engine
+		// fails what it holds): nothing failed, nothing to route or hold.
+		if (this.#disposed) return;
 		this.ports.log?.(
 			`[devhub] orchestrator fork${running.id === undefined ? "" : ` ${running.id}`} (${running.label}) did not finish: ${reason}`,
 		);
@@ -2030,6 +2055,7 @@ export class ForkPool {
 	}
 
 	dispose(): void {
+		this.#disposed = true;
 		this.release();
 		for (const one of this.#ended)
 			if (one.outcome.kind === "failed") one.outcome.hold?.cancel();

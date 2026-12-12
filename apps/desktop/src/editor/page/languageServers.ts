@@ -13,24 +13,24 @@
  *   page comes this way. A failure is said, and the server told `false`.
  * - `workspace/applyEdit` goes to the edit applier (`workspaceEdit.ts`,
  *   the edit applier); a refusal is said, with the server's label for the edit.
- * - `:lsp log {name}` is a list buffer in a split below the current window,
- *   as the result list is.
+ * - `:lsp trace [name]` shows the LSP trace (`lspTrace/`) in a split below
+ *   the current window, or goes to the window showing it; `name`'s alone.
  */
 
 import type { QuickPickRequestWire } from "../../ipc/contract";
 import type { LspApplied, LspInfo } from "../../ipc/extensionHost";
-import type { LspHost, LspServerRow } from "../core/context";
-import type { WorkspaceEdit } from "../core/languageFeatures";
-import { addList } from "../session/buffers";
+import type { FileDiagnostics, LspHost, LspServerRow } from "../core/context";
 import {
-  currentWindowId,
-  isFailed,
-  type Session,
-  type Step,
-} from "../session/model";
+  sortDiagnostics,
+  type Diagnostic,
+  type FileRef,
+  type WorkspaceEdit,
+} from "../core/languageFeatures";
+import { showLspTrace } from "../session/lspTrace";
+import { isFailed, type Session, type Step } from "../session/model";
 import { openPath } from "../session/open";
-import { splitWindow } from "../session/windows";
 import type { PageHosts, PageServerPorts } from "./hosts";
+import type { LspTraceStore } from "./lspTrace/store";
 import { errorNotice, type EditorNotice } from "./notices";
 
 /** What this needs of the controller. */
@@ -47,6 +47,8 @@ export interface ServersTarget {
   applyEdit(edit: WorkspaceEdit): Promise<string | undefined>;
   /** A link opened as one clicked in this Workspace (main's `openLink`). */
   openLink(url: string): Promise<void>;
+  /** The extensions' diagnostics (`editor.diagnostics`), by machine path. */
+  extensionDiagnostics(): ReadonlyMap<string, readonly Diagnostic[]>;
 }
 
 export function pageServerPorts(target: ServersTarget): PageServerPorts {
@@ -143,28 +145,56 @@ export function serverRows(
   );
 }
 
-export function lspHost(hosts: PageHosts, target: ServersTarget): LspHost {
+/**
+ * The servers' diagnostics of every file joined with the extensions',
+ * each file's sorted, the files by where they are (`machine` before
+ * `toolchain`) and then by path.
+ */
+export function joinFileDiagnostics(
+  servers: readonly FileDiagnostics[],
+  extensions: ReadonlyMap<string, readonly Diagnostic[]>,
+): FileDiagnostics[] {
+  const byFile = new Map<string, FileDiagnostics>();
+  const add = (file: FileRef, items: readonly Diagnostic[]) => {
+    const key = `${file.on}\u0000${file.path}`;
+    const known = byFile.get(key);
+    byFile.set(key, {
+      file,
+      diagnostics: [...(known?.diagnostics ?? []), ...items],
+    });
+  };
+  for (const one of servers) add(one.file, one.diagnostics);
+  for (const [path, items] of extensions) add({ on: "machine", path }, items);
+  return [...byFile.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([, one]) => ({
+      file: one.file,
+      diagnostics: sortDiagnostics(one.diagnostics),
+    }));
+}
+
+export function lspHost(
+  hosts: PageHosts,
+  target: ServersTarget,
+  trace: LspTraceStore,
+): LspHost {
   return {
+    diagnostics: async () =>
+      joinFileDiagnostics(
+        await hosts.allDiagnostics(),
+        target.extensionDiagnostics(),
+      ),
     info: async () => serverRows(await hosts.info()),
     restart: (name) => hosts.act("lsp/restart", name ?? null),
     stop: (name) => hosts.act("lsp/stop", name ?? null),
-    log: async (name) => {
-      const text = await hosts.log(name);
-      const s = target.session;
-      const from = currentWindowId(s);
-      const added = addList(s, {
-        title: `LSP ログ: ${name}`,
-        text: text === "" ? `(${name} のログはありません)` : text,
-        from,
-      });
-      const step = splitWindow(added.session, {
-        side: "below",
-        window: from,
-        buffer: added.buffer,
-      });
+    trace: (name) => {
+      if (name !== undefined) hosts.knowsServer(name);
+      trace.ask(name);
+      const step = showLspTrace(target.session);
       target.apply(step);
       if (isFailed(step))
-        throw new Error(step.error ?? "the log could not be shown");
+        throw new Error(step.error ?? "the LSP trace could not be shown");
+      return Promise.resolve();
     },
   };
 }

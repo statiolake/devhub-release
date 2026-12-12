@@ -5,7 +5,7 @@
  *
  * Only a file on this Mac: neither DevHub's browser nor the system browser
  * can load a file on another machine, so the link menus do not offer these
- * there and a call that comes anyway (the palette in an SSH Workspace's
+ * there and a call that comes anyway (the command line in an SSH Workspace's
  * Editor) is refused, saying why. The file is looked at here, so a link to
  * a file that has gone since it was drawn is said as gone, not opened as
  * an error page.

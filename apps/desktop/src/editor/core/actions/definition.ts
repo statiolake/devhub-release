@@ -2,8 +2,9 @@
  * The jumps a language server answers (`docs/editor-extensions.md`
  * "Features, keys and how each is drawn"): `CTRL-]` to the definition,
  * `CTRL-W ]` the same in a split above, `grt` to the type definition, `gri`
- * to the implementation. (`gd` `gD` are `motions/searchWord.ts`: deferred
- * with a server, S2's text search without or after an operator.)
+ * to the implementation, and `declarationJump` to the declaration, on no
+ * key (Neovim gives `vim.lsp.buf.declaration()` none). `gd` `gD` are
+ * `motions/searchWord.ts`'s text search, as in Neovim.
  *
  * Without a server for the feature each says so (`E: rust の言語サーバーはどれも定義を提供していません`). A server's error is the command's error: the
  * text is never searched instead. No answer is `E: <server>: 定義が見つかりません`. `CTRL-]` and `CTRL-W ]` go to the first definition; `grt` and
@@ -26,11 +27,12 @@ import { splitWindow } from "../../session/windows";
 
 type Jumping = Extract<
   RequestFeature,
-  "definition" | "typeDefinition" | "implementation"
+  "definition" | "declaration" | "typeDefinition" | "implementation"
 >;
 
 const WORDS: Readonly<Record<Jumping, string>> = {
   definition: "定義",
+  declaration: "宣言",
   typeDefinition: "型定義",
   implementation: "実装",
 };
@@ -109,6 +111,12 @@ export const definitionSplit = defineAction({
   id: "definitionSplit",
   keys: ["<C-w>]", "<C-w><C-]>"],
   run: (ctx) => go(ctx, "definition", { split: true }),
+});
+
+export const declarationJump = defineAction({
+  id: "declarationJump",
+  keys: [],
+  run: (ctx) => go(ctx, "declaration", {}),
 });
 
 export const typeDefinition = defineAction({

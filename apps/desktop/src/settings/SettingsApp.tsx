@@ -809,7 +809,11 @@ export function SettingsApp({
           />
         ) : null}
         {section === "Editor" ? (
-          <EditorSection config={draft} onReset={resetSection} />
+          <EditorSection
+            config={draft}
+            update={update}
+            onReset={resetSection}
+          />
         ) : null}
         {section === "Extensions" ? (
           <ExtensionsSection

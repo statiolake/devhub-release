@@ -1,5 +1,5 @@
 /**
- * `gu gU g~ g?`, their doubled forms, `~` and 'tildeop'. Ported from
+ * `gu gU g~ g?`, their doubled forms, `~` and editor.tilde_operator. Ported from
  * devhubVim's "gu gU g~ g? and their doubled forms" and the `~` cases of
  * "o O A I x r J". The motions are stand-ins under their exact ids.
  */
@@ -109,12 +109,12 @@ describe("~", () => {
   });
 });
 
-describe("'tildeop'", () => {
+describe("editor.tilde_operator", () => {
   it("~ takes a motion, ~~ is the line", () => {
-    vim("|ab cd", { tildeop: true }).keys("~w").is("|AB cd");
-    vim("a|b cd", { tildeop: true }).keys("~~").is("A|B CD");
-    vim("|ab cd", { tildeop: true }).keys("g~~").is("|AB CD");
-    vim("[|ab] cd", { tildeop: true }).keys("~").is("|AB cd");
+    vim("|ab cd", { "editor.tilde_operator": true }).keys("~w").is("|AB cd");
+    vim("a|b cd", { "editor.tilde_operator": true }).keys("~~").is("A|B CD");
+    vim("|ab cd", { "editor.tilde_operator": true }).keys("g~~").is("|AB CD");
+    vim("[|ab] cd", { "editor.tilde_operator": true }).keys("~").is("|AB cd");
   });
 
   it("is off by default: ~ is the action", () => {

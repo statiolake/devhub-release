@@ -14,15 +14,19 @@
  *   (`origin: "rule"`, its `ladder` the event's row); an agent that cannot
  *   go on raises one with `--blocking`; DevHub raises one when it could not
  *   correct a member (an interrupt or a wait check that failed, words its
- *   CLI never took), and while a member stands stopped (`stopKey`: not
- *   signed in, its provider or CLI failed, DevHub could not read it).
+ *   CLI never took), while a member stands stopped (`stopKey`: not
+ *   signed in, its provider or CLI failed, DevHub could not read it), and
+ *   while a close or drop it decided stays held at work left in the
+ *   task's worktrees past the leader (`cleanup_leftovers`, #206).
  * - **Separate**: on a task of its own (`Task.tracking`), naming the task
  *   it came from (`about`): the work goes on. An agent's report is
  *   separate by default; a task-less event's master rung is one too.
  * - **It ends by the person** (`handled`: 「再試行」 or 「閉じる」, the two
  *   buttons of every report), never by its member running or a timer; and
- *   one raised for a condition (`condition`: a member's stop) also by its
- *   reading (`over`): the pass it reads false. A rule-raised one reports
+ *   one raised for a condition (`condition`: a member's stop, a cleanup's
+ *   hold) also by its reading (`over`): the pass it reads false, or its
+ *   task closing; closed by the person while it holds, the next pass
+ *   raises it again (one stands per condition). A rule-raised one reports
  *   that a ladder ran out (`ladder`), which happened: it stands until
  *   handled. A separate report's task closes when the report is handled,
  *   never before (#172).
@@ -45,7 +49,8 @@ export type BugReportOrigin = "rule" | "agent" | "devhub";
  * - `retry` 「再試行」: the report closes and what it says failed is done
  *   again (`bugRetry`): its event read again and, still holding, told
  *   again from its first responder; DevHub's failed operation run again (a
- *   wait check, a stopped member got going on its session); an agent's
+ *   wait check, a stopped member got going on its session, a held
+ *   cleanup run again, discarding nothing); an agent's
  *   report, the raiser asked by the master's words to try again. Failing
  *   again, it is reported again.
  * - `close` 「閉じる」: the report closes, and nothing else is done by
@@ -55,7 +60,7 @@ export type BugReportOrigin = "rule" | "agent" | "devhub";
  *   reported again.
  * - `over` (DevHub's, not a button): the condition it stands for
  *   (`BugReport.condition`) read false — a member's stop that no longer
- *   reads.
+ *   reads, a cleanup no longer held — or its task closed.
  */
 export type BugReportHandling = "retry" | "close" | "over";
 
@@ -84,7 +89,8 @@ export interface BugReport {
   readonly markdown: string;
   /**
    * The condition it stands for, read each pass (principle 1, "Level"): a
-   * member's stop (`stopCondition`). Closed by DevHub (`over`) the pass it
+   * member's stop (`stopCondition`), or a close held at work left in its
+   * task's worktrees (`cleanup_leftovers`, read off `Task.cleanupHold`). Closed by DevHub (`over`) the pass it
    * reads false. Absent: a report of something that happened, standing
    * until the person handles it.
    */

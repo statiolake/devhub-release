@@ -36,6 +36,7 @@ import type { IssuePair } from "../../model/issueDependencies.js";
 import { withOneOffs, type Standing } from "../../model/standing.js";
 import { parseSubject } from "../../model/subject.js";
 import {
+	appendFileSync,
 	existsSync,
 	mkdirSync,
 	readFileSync,
@@ -43,6 +44,17 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import {
+	ARCHIVE_FILE,
+	archiveLine,
+	closedBug,
+	closedEscalation,
+	closedKey,
+	closedRefusal,
+	closedTask,
+	readArchive,
+	type Closed,
+} from "../../model/archive.js";
 import { itemLinkKey } from "./invariant.js";
 import {
 	EscalationError,
@@ -177,6 +189,8 @@ export interface TaskStoreIo {
 	readonly exists: (path: string) => boolean;
 	readonly read: (path: string) => string;
 	readonly write: (path: string, text: string) => void;
+	/** `text` added at the end of the file at `path` (made when absent): the archive's. */
+	readonly append: (path: string, text: string) => void;
 	readonly moveAside: (path: string, to: string) => void;
 	/**
 	 * When the file is written after a change: a burst of changes (an
@@ -199,6 +213,10 @@ const DISK: TaskStoreIo = {
 		const temporary = `${path}.${String(process.pid)}.tmp`;
 		writeFileSync(temporary, text, { mode: 0o600 });
 		renameSync(temporary, path);
+	},
+	append: (path, text) => {
+		mkdirSync(dirname(path), { recursive: true });
+		appendFileSync(path, text, { mode: 0o600 });
 	},
 	moveAside: renameSync,
 	later: (write) => {
@@ -413,13 +431,38 @@ export class TaskStore {
 		private readonly path: string | undefined,
 		private readonly io: TaskStoreIo,
 		file: TasksFile,
+		archive?: string[],
 	) {
 		this.#file = file;
+		this.#archiveFile =
+			path === undefined
+				? {
+						read: () => (archive ?? []).join(""),
+						append: (text) => {
+							(archive ?? []).push(text);
+						},
+					}
+				: {
+						read: () => {
+							const at = join(dirname(path), ARCHIVE_FILE);
+							return io.exists(at) ? io.read(at) : "";
+						},
+						append: (text) => {
+							io.append(join(dirname(path), ARCHIVE_FILE), text);
+						},
+					};
 	}
 
-	/** Nothing on disk: for a DevHub that has not found its user data, and tests. */
-	static inMemory(file: TasksFile = EMPTY_TASKS): TaskStore {
-		return new TaskStore(undefined, DISK, file);
+	/**
+	 * Nothing on disk: for a DevHub that has not found its user data, and
+	 * tests. Its archive is `archive`'s lines (`model/archive.ts`): a test
+	 * restarting DevHub hands the next store the same.
+	 */
+	static inMemory(
+		file: TasksFile = EMPTY_TASKS,
+		archive: string[] = [],
+	): TaskStore {
+		return new TaskStore(undefined, DISK, file, archive);
 	}
 
 	/**
@@ -553,15 +596,22 @@ export class TaskStore {
 		);
 	}
 
-	/** The one with `id`, or the sentence that says there is none. */
+	/**
+	 * The one with `id`, or the sentence that says there is none: one
+	 * closed, what it was from the archive (`closedRefusal`: read only).
+	 */
 	requireTask(id: number): Task {
 		const found = this.task(id);
-		if (found === undefined)
+		if (found === undefined) {
+			const closed = this.wasFinished(id) ? this.closed("task", id) : undefined;
 			throw new EscalationError(
-				this.wasFinished(id)
-					? `%${String(id)} is finished (done, or dropped): DevHub keeps only open tasks. Run 'devhub --tell task list'.`
-					: `there is no %${String(id)}. Run 'devhub --tell task list'.`,
+				closed !== undefined
+					? closedRefusal(closed)
+					: this.wasFinished(id)
+						? `%${String(id)} is finished (done, or dropped) and not in the archive${this.#archiveUnreadWords()}: it closed before DevHub kept one. Run 'devhub --tell task list'.`
+						: `there is no %${String(id)}. Run 'devhub --tell task list'.`,
 			);
+		}
 		return found;
 	}
 
@@ -582,14 +632,33 @@ export class TaskStore {
 
 	/**
 	 * `file` with each open bug report on tasks `ids` (about to close) moved
-	 * to a task of its own, as `bug separate` does: a report is never
-	 * withdrawn by its task closing (docs/orchestrator.md, "Bug reports"),
-	 * it stays until the master handles it.
+	 * to a task of its own, as `bug separate` does: a report of what
+	 * happened is never withdrawn by its task closing (docs/orchestrator.md,
+	 * "Bug reports"), it stays until the master handles it. One that stands
+	 * for a condition of a closing task (`BugReport.condition`: a member's
+	 * stop, a cleanup's hold) reads false with it, and is closed as `over`
+	 * in the same write (principle 1), not moved.
 	 */
 	#bugsKept(file: TasksFile, ids: ReadonlySet<number>, now: number): TasksFile {
 		let out = file;
 		for (const was of file.bugReports ?? []) {
-			if (!ids.has(was.taskId) || !bugOpen(was)) continue;
+			if (!bugOpen(was)) continue;
+			const about =
+				was.condition === undefined
+					? undefined
+					: parseSubject(was.condition.subject);
+			if (about?.kind === "task" && ids.has(about.id)) {
+				out = {
+					...out,
+					bugReports: (out.bugReports ?? []).map((one) =>
+						one.id === was.id
+							? { ...one, handled: { at: now, how: "over" as const } }
+							: one,
+					),
+				};
+				continue;
+			}
+			if (!ids.has(was.taskId)) continue;
 			const made = this.#madeTask(
 				out,
 				{ title: bugTaskTitle(was), tracking: true },
@@ -618,12 +687,18 @@ export class TaskStore {
 
 	requireEscalation(id: number): Escalation {
 		const found = this.escalation(id);
-		if (found === undefined)
+		if (found === undefined) {
+			const closed = this.wasClosed(id)
+				? this.closed("escalation", id)
+				: undefined;
 			throw new EscalationError(
-				this.wasClosed(id)
-					? `!${String(id)} is closed and no longer kept: nothing changed (DevHub keeps the last ${String(CLOSED_KEPT)} closed escalations).`
-					: `there is no escalation !${String(id)}. Run 'devhub --tell escalation list'.`,
+				closed !== undefined
+					? closedRefusal(closed)
+					: this.wasClosed(id)
+						? `!${String(id)} is closed and not in the archive${this.#archiveUnreadWords()}: nothing changed (it closed before DevHub kept one).`
+						: `there is no escalation !${String(id)}. Run 'devhub --tell escalation list'.`,
 			);
+		}
 		return found;
 	}
 
@@ -888,8 +963,16 @@ export class TaskStore {
 
 	requireBug(id: number): BugReport {
 		const one = this.bugReport(id);
-		if (one === undefined) throw new Error(`bug ${String(id)} does not exist.`);
-		return one;
+		if (one !== undefined) return one;
+		const closed =
+			id >= 1 && id < (this.#file.nextBugReport ?? 1)
+				? this.closed("bug", id)
+				: undefined;
+		throw new Error(
+			closed !== undefined
+				? closedRefusal(closed)
+				: `bug ${String(id)} does not exist.`,
+		);
 	}
 
 	/** Bug report `id`, replaced by what `change` makes of it. */
@@ -1786,7 +1869,9 @@ export class TaskStore {
 
 	#commit(file: TasksFile): void {
 		if (this.#dry) throw new DryRunPassed();
+		const before = this.#file;
 		this.#file = this.#settled(file);
+		this.#archiveDue.push(...leaving(before, file, this.#file, Date.now()));
 		if (this.#transaction !== undefined) {
 			this.#transaction.changed = true;
 			return;
@@ -1795,7 +1880,14 @@ export class TaskStore {
 	}
 
 	/** Set while `transaction` runs: the file before it, and whether it moved. */
-	#transaction: { readonly before: TasksFile; changed: boolean } | undefined;
+	#transaction:
+		| {
+				readonly before: TasksFile;
+				/** How many records were due to the archive (`#archiveDue`). */
+				readonly archived: number;
+				changed: boolean;
+		  }
+		| undefined;
 
 	/**
 	 * `fn`'s changes as one: each still checked and applied as it is made,
@@ -1807,13 +1899,18 @@ export class TaskStore {
 	 */
 	transaction<T>(fn: () => T): T {
 		if (this.#transaction !== undefined) return fn();
-		const open = { before: this.#file, changed: false };
+		const open = {
+			before: this.#file,
+			archived: this.#archiveDue.length,
+			changed: false,
+		};
 		this.#transaction = open;
 		let result: T;
 		try {
 			result = fn();
 		} catch (error: unknown) {
 			this.#file = open.before;
+			this.#archiveDue.length = open.archived;
 			this.#transaction = undefined;
 			throw error;
 		}
@@ -1840,6 +1937,8 @@ export class TaskStore {
 
 	/** The file as it is now: written (or held to be) and told. */
 	#published(): void {
+		// Nothing on disk: what left is in the archive at once.
+		if (this.path === undefined) this.#archiveWrite();
 		if (this.path !== undefined) {
 			if (this.io.later === undefined || this.#writeThrough) this.flush(true);
 			else if (!this.#unwritten) {
@@ -1862,8 +1961,111 @@ export class TaskStore {
 			this.io.write(this.#aside.path, this.#aside.text);
 			this.#aside = undefined;
 		}
+		// The archive first: what leaves the tasks file is never written
+		// out of it before it is in the archive (a failure between the two
+		// leaves it in both, never in neither).
+		this.#archiveWrite();
 		this.io.write(this.path, `${JSON.stringify(this.#file, null, 1)}\n`);
 	}
+
+	// --- the archive (`model/archive.ts`, statiolake/project-items#207) ------
+
+	/** Where the archive is read and appended. */
+	readonly #archiveFile: {
+		readonly read: () => string;
+		readonly append: (text: string) => void;
+	};
+
+	/** What left the tasks file and is not in the archive yet, oldest first. */
+	readonly #archiveDue: Closed[] = [];
+
+	/** The archive as read the first time a lookup asked (never by the loop). */
+	#archiveRead:
+		| { readonly records: Map<string, Closed>; readonly unread: number }
+		| undefined;
+
+	/** What is due appended to the archive (and to its reading, once read). */
+	#archiveWrite(): void {
+		if (this.#archiveDue.length === 0) return;
+		const due = this.#archiveDue.splice(0);
+		try {
+			this.#archiveFile.append(due.map(archiveLine).join(""));
+		} catch (error: unknown) {
+			this.#archiveDue.unshift(...due);
+			throw error;
+		}
+		for (const one of due)
+			this.#archiveRead?.records.set(closedKey(one.kind, one.id), one);
+	}
+
+	/**
+	 * The closed one of `kind` numbered `id`, as the archive keeps it, or
+	 * undefined: read off the archive the first time a lookup asks — a
+	 * reference shown, a command naming it —, never by the loop.
+	 */
+	closed(kind: Closed["kind"], id: number): Closed | undefined {
+		const key = closedKey(kind, id);
+		const due = this.#archiveDue.findLast(
+			(one) => closedKey(one.kind, one.id) === key,
+		);
+		if (due !== undefined) return due;
+		if (this.#archiveRead === undefined) {
+			const read = readArchive(this.#archiveFile.read());
+			this.#archiveRead = {
+				records: new Map(read.records),
+				unread: read.unread,
+			};
+		}
+		return this.#archiveRead.records.get(key);
+	}
+
+	/** The archive's lines that do not read, said where a lookup finds nothing. */
+	#archiveUnreadWords(): string {
+		const unread = this.#archiveRead?.unread ?? 0;
+		return unread === 0
+			? ""
+			: ` (${String(unread)} line(s) of the archive do not read)`;
+	}
+}
+
+/**
+ * What leaves the tasks file by a write (`#commit`): each task, escalation
+ * and bug report `before` holds and `after` does not, as it stood last —
+ * in `file`, the write as made, when it is there (a task done), else in
+ * `before` (one dropped) — with how it closed.
+ */
+function leaving(
+	before: TasksFile,
+	file: TasksFile,
+	after: TasksFile,
+	now: number,
+): Closed[] {
+	const gone = <T extends { readonly id: number }>(
+		was: readonly T[],
+		made: readonly T[],
+		kept: readonly T[],
+	): T[] => {
+		const held = new Set(kept.map((one) => one.id));
+		return was
+			.filter((one) => !held.has(one.id))
+			.map((one) => made.find((each) => each.id === one.id) ?? one);
+	};
+	// Its close as decided, as it stood before the close took it off.
+	const decided = (id: number) =>
+		before.tasks.find((one) => one.id === id)?.cleanupHold;
+	return [
+		...gone(before.tasks, file.tasks, after.tasks).map((one) =>
+			closedTask(one, now, one.cleanupHold ?? decided(one.id)),
+		),
+		...gone(before.escalations, file.escalations, after.escalations).map(
+			(one) => closedEscalation(one, now),
+		),
+		...gone(
+			before.bugReports ?? [],
+			file.bugReports ?? [],
+			after.bugReports ?? [],
+		).map((one) => closedBug(one, now)),
+	];
 }
 
 /** Task `id`'s deadline set to `at` now, its `W0` the plan's weight now. */

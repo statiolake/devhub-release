@@ -9,8 +9,7 @@
  *   command's name; one in the argument of a command that says what it
  *   takes (`ExSpec.complete`: `file`, `option`, `buffer`) completes the
  *   blank-separated word it is in. Anything else has no completion.
- * - **What**: commands by name; options by name or short name (with the
- *   `no` and `inv` of a boolean's); files of the typed directory
+ * - **What**: commands by name; settings by key (`:set`'s first word); files of the typed directory
  *   (`fileNames.ts`); the listed buffers by name.
  * - **Keys**: `<Tab>` puts the first match in the line (`'wildmode'`
  *   `full`), the next `<Tab>` the next, past the last the line as typed
@@ -23,6 +22,10 @@ import { completionTarget, completeNames, type NameEnv } from "./fileNames";
 import { parseExLine } from "./ex/parse";
 import type { CmdlineEnv, CmdlineState } from "./cmdline";
 import type { Registry } from "./registry";
+import {
+  SETTING_COMMANDS,
+  type SettingCommand,
+} from "../../model/settingCommands";
 
 export type CompletionKind =
   | "command"
@@ -40,7 +43,11 @@ export interface CompletionSite {
   readonly kind: SiteKind;
   readonly from: number;
   readonly typed: string;
-  /** `extension`: the command's name, and the words typed before this one. */
+  /**
+   * `extension`: the command's name, and the words typed before this one;
+   * `option`: the command's name (`setlanguage`: the settings that admit
+   * its scope).
+   */
   readonly command?: string;
   readonly before?: readonly string[];
 }
@@ -67,6 +74,12 @@ export interface DirectoryEntry {
 /** What completion reads. */
 export interface CompletionSource {
   readonly registry: Registry;
+  /** Every setting, DevHub's and the extensions' (absent: the registry's options). */
+  settings?(): readonly {
+    readonly name: string;
+    readonly description: string;
+    readonly scopes: readonly string[];
+  }[];
   /** The buffers `:b` can name, in number order. */
   buffers(): readonly { readonly number: number; readonly name: string }[];
   readonly names: NameEnv;
@@ -136,6 +149,14 @@ export function completionSite(
         .filter((w) => w !== ""),
     };
   }
+  // A setting command's word: its name says which scope's settings.
+  if (complete === "option")
+    return {
+      kind: complete,
+      from,
+      typed: prefix.slice(from),
+      command: last.entry?.name ?? last.name,
+    };
   return { kind: complete, from, typed: prefix.slice(from) };
 }
 
@@ -179,33 +200,27 @@ function commandCandidates(
 
 function optionCandidates(
   typed: string,
-  registry: Registry,
+  source: CompletionSource,
+  command: string | undefined,
 ): readonly Candidate[] {
-  // `name=value`, `name+=`, `name?`, `name!`, `name&`: the name is done
-  if (/[=:+\-^?!&]/u.test(typed)) return [];
-  const seen = new Set<string>();
-  const out: Candidate[] = [];
-  for (const entry of registry.options()) {
-    for (const prefix of ["", "no", "inv"]) {
-      if (prefix !== "" && entry.type !== "boolean") continue;
-      if (!typed.startsWith(prefix)) continue;
-      const rest = typed.slice(prefix.length);
-      for (const spelled of [entry.name, entry.short]) {
-        if (spelled === undefined || !spelled.startsWith(rest)) continue;
-        const text = prefix + spelled;
-        if (seen.has(text)) continue;
-        seen.add(text);
-        out.push({
-          text,
-          label: text,
-          kind: "option",
-          detail: spelled === entry.name ? entry.type : entry.name,
-          match: matchOf(text, typed),
-        });
-      }
-    }
-  }
-  return out.sort(byText);
+  const scope =
+    command !== undefined && Object.hasOwn(SETTING_COMMANDS, command)
+      ? SETTING_COMMANDS[command as SettingCommand]
+      : undefined;
+  return (source.settings?.() ?? source.registry.options())
+    .filter(
+      (entry) =>
+        entry.name.startsWith(typed) &&
+        (scope === undefined || entry.scopes.includes(scope)),
+    )
+    .map((entry) => ({
+      text: entry.name,
+      label: entry.name,
+      kind: "option" as const,
+      detail: entry.description,
+      match: matchOf(entry.name, typed),
+    }))
+    .sort(byText);
 }
 
 /** The extension question the word at `site` needs answered, or `undefined`. */
@@ -307,7 +322,7 @@ export function candidatesAt(
       all = commandCandidates(site.typed, source.registry);
       break;
     case "option":
-      all = optionCandidates(site.typed, source.registry);
+      all = optionCandidates(site.typed, source, site.command);
       break;
     case "file":
       all = fileCandidates(site.typed, source);

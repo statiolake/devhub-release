@@ -323,7 +323,7 @@ export class BrowserHost {
 		return this.mode(workspaceId) !== "off";
 	}
 
-	/** The palette's and the chord's switch: off, or the `[browser] mode` (Secret Containers Only if that is off too). */
+	/** The command line's and the chord's switch: off, or the `[browser] mode` (Secret Containers Only if that is off too). */
 	setAgentsOn(workspaceId: string, on: boolean): void {
 		const configured = this.ports.browserConfig?.().mode;
 		this.setMode(
@@ -350,7 +350,7 @@ export class BrowserHost {
 	}
 
 	/**
-	 * The palette's and `Cmd+Shift+C`'s: pick an element of the page in
+	 * The command line's and `Cmd+Shift+C`'s: pick an element of the page in
 	 * front to comment on, or stop picking.
 	 */
 	async togglePicking(workspaceId: string): Promise<void> {

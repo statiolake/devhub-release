@@ -1273,8 +1273,8 @@ app
   extensions forget <owner/repo>   the person only: drop an extension's
                                    approval and pinned bytes (the next
                                    install asks again)
-  commands                         list the command palette's commands
-  run <command-id>                 run one of them, exactly as the palette
+  commands                         list the command line's commands
+  run <command-id>                 run one of them, exactly as the command line
                                    does - only those that move nothing in
                                    the window (refresh_repositories,
                                    mark_agent_unread); one that would ask or
@@ -1501,14 +1501,17 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    with a card of the person's or unread,
                                    or anything running for it; the main
                                    leader: any card)
-  task cleanup <t> [--discard]     the leader only: settle a close or drop
-                                   whose cleanup stopped at work left in
-                                   the task's worktrees (待機: 後片付け待ち,
-                                   the notice cleanup_leftovers): run it
-                                   again (refused while work is left);
-                                   --discard discards what is left
-                                   (uncommitted and untracked files; the
-                                   branch and its commits stay)
+  task cleanup <t> [--discard]     the leader or the person: settle a close
+                                   or drop whose cleanup stopped at work
+                                   left in the task's worktrees (待機:
+                                   後片付け待ち, the notice
+                                   cleanup_leftovers): run it again
+                                   (refused while work is left); --discard
+                                   destroys what is left — uncommitted
+                                   changes and untracked files, removed
+                                   with the worktree — and closes or drops
+                                   the task as decided (the branch and its
+                                   commits stay)
   task show <t>                    the task, its agents and its open
                                    questions
   task list                        the open tasks (DevHub keeps no other)

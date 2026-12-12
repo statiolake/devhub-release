@@ -44,7 +44,8 @@ describe("s S", () => {
 
   it("S changes the line", () => {
     vim("a|bc\nd").keys("Sx<Esc>").is("|x\nd");
-    vim("  a|bc\nd").keys("Sx<Esc>").is("|x\nd");
+    // 'autoindent' keeps the first line's indent (`:help cc`)
+    vim("  a|bc\nd").keys("Sx<Esc>").is("  |x\nd");
   });
 
   it("s in visual mode changes the selection", () => {

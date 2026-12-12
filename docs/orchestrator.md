@@ -431,6 +431,27 @@ what it is about, who works on it, and the loop's fields.
   createdAt, updatedAt }
 ```
 
+- **Closed is not gone: the archive** (statiolake/project-items#207).
+  The tasks file holds only what is open — a task done or dropped
+  leaves it at once, an escalation closed past the last `CLOSED_KEPT`
+  (50), a handled bug report past the last 50 — and what leaves is
+  appended, in the same write and before it, to a file of its own beside
+  it, `orchestrator-archive.jsonl` (`model/archive.ts`): one line each,
+  the record as stored with how it ended (完了 / 外す and why, from the
+  decision on the task; answered or withdrawn; how a report was
+  handled) and when. It is never edited again and never read by the
+  loop: a lookup reads it, the first time one asks. Every reference
+  resolves open-or-archived in one lookup (`closed`): `task show N` and
+  `escalation show N` print what it was and the record; a `devhub:task/N`
+  or `devhub:escalation/N` link in a conversation, an escalation or a
+  report is a quiet chip 「%N <title> 閉じた · 完了 <day>」, going nowhere;
+  one opened from outside DevHub says what it was. A write that names a
+  closed one (`task edit`, `escalation answer`, `bug edit`, …) is refused
+  with what it was: read only, nothing changed, where its record
+  (`task show`) and its log (`decisions search %N`) are; work that goes
+  on is a new task. Numbers are never given again (the counters only
+  grow). What closed before there was an archive is not in it: it is
+  said so, and cannot be brought back.
 - **Who makes them.** The leader creates a task before starting its
   managed agent. Start the agent with the URL and `--task T`, the task made
   for that Issue (`task new --issue`). The person can create a request with the board's **+**.
@@ -1165,6 +1186,19 @@ A task is closed in one of two ways, and **both run the same cleanup**:
    `task done` raised ("Escalations"): closed at once, by rule, whatever
    the cards say.
 
+**An ended task closes, level** (statiolake/project-items#206). A close
+or a drop, once decided — the person's 「完了」 (in the answer's own
+write), the evaluator's reading, `task done` where it closes, a drop — is
+written on the task first (`Task.cleanupHold`, nothing left yet): from
+then on the task is **ended**, and **every pass closes each ended task**
+(`#completeDue`), its cleanup run, until it is closed. Nothing else holds
+the decision: DevHub restarting while the cleanup runs, a step that failed
+and its notice gone with a restart, the pass after closes it all the same.
+An ended task's work is over: the loop leaves it alone, nothing goes to its
+member, and what stood on it goes with it when it closes (its escalations
+withdrawn, a report for a condition closed as `over`, any other report on a
+task of its own: "Bug reports").
+
 **The cleanup**, always:
 
 - the task's agents are stopped (members and any fork bound to it);
@@ -1202,7 +1236,8 @@ tell which, and the person should not be asked every time (the person:
 - the task stays open, **待機 (後片付け待ち)**, marked **Cleanup held** on
   the board ("What the board shows"); the loop nags nothing and sends its
   member no news, and neither the completion evaluator, a workflow's
-  `drop`, nor a tracking task's close runs its cleanup again by itself;
+  `drop`, nor a tracking task's close runs its cleanup again by itself
+  (its worktrees are only read again, below);
 - the leader is given the notice **`cleanup_leftovers`** ("Notices to the
   leader") with what is left and what `--discard` would discard; nothing
   goes to the person;
@@ -1220,15 +1255,44 @@ tell which, and the person should not be asked every time (the person:
   commit the leader asked for) or while an escalation of the task is
   waiting (the leader's question to the person): there is nothing for the
   leader to do then. Still standing when the task is quiescent again
-  after the leader's turn, it climbs to a bug report with what is left.
+  after the leader's turn, it climbs to the master (statiolake/project-items#206);
+- **the hold is level** (principle 1). Its worktrees are read again from
+  git (`readLeftovers`, nothing done) at most once a sweep
+  (`SWEEP_INTERVAL_MS`) and never while anything runs for the task:
+  what is left changed, the hold records it (another hold: told
+  afresh); nothing left — the member committed and pushed, the person
+  removed it — the hold holds nothing, the task is ended, and the next
+  pass closes (or drops) it as decided, its cleanup checking the
+  worktrees again first;
+- **what reaches the master is a bug report, DevHub's, for the hold**
+  (principle 3: DevHub cannot carry out the close it decided without
+  discarding; `origin: devhub`, `condition`: the hold, read off the task):
+  it stands while the hold reads and is withdrawn (`over`, `#closeGone`)
+  the pass it reads false — the task then closes —, and goes with the
+  task as `over`, never moved to a task of its own. Its two buttons, as
+  every report's, discard nothing: **「再試行」** runs the cleanup again
+  now (nothing left: the task closes; work still left: held again, and
+  reported again; while anything runs for the task, its worktrees are
+  read again once it stops); **「閉じる」** closes the report and nothing
+  more: work still left, the next pass raises it again (one stands per
+  condition: never two, never back before it was closed), so an ended
+  task with work left never stands with nothing on it;
+- **discarding is said by one command only**: `task cleanup T --discard`
+  — what is left (uncommitted changes and untracked files) is destroyed
+  with the worktree, the branch and its commits kept, and the task closed
+  or dropped as decided. The leader runs it, or the person from their own
+  terminal (no agent: never a member); the report names it, and the
+  person may also ask the leader in the task's bar.
 
 Any other step that fails is logged and is DevHub's own failure on the
 アプリ内通知 (`orchestrator:step:<what>:%T`, "DevHub's own failures");
-the task stays open. While the cleanup runs (a close or a drop), the
-loop leaves the task alone: nothing goes to its member, so nothing it
-runs holds the task's slot. The notice's 「再試行」 runs that close or
-that drop again at once (the person's 「完了」 is not lost); failing
-again, the notice stands, its words updated.
+the task stays open, ended: the passes do not try it again while the
+notice stands. Until it is closed, the loop leaves the task alone: nothing
+goes to its member, so nothing it runs holds the task's slot. The notice's
+「再試行」 runs that close or that drop again at once (the person's
+「完了」 is not lost: it is on the task); failing again, the notice
+stands, its words updated. After a restart the notice is gone and the
+first pass runs the close again.
 
 - **`task done T --body -|TEXT [--title T] [--agent A] [--attach …] [--link …]`**: the
   member (its own task) or the leader declares the work done. Allowed in a
@@ -1365,14 +1429,17 @@ instance.
 
 1. **Level.** What is raised for a condition — by DevHub (a CLI waits on
    a prompt or asks a question, a usage limit, a browser handover, a
-   member stands stopped) or by an agent about an event (`--event`) —
+   member stands stopped, a close held at work left in a worktree) or by an agent about an event (`--event`) —
    stands while the condition holds and goes the pass it reads false,
    shown, in screening, a draft or held under something stronger alike:
    **nothing raised for a condition is ever shown while it reads false**
    (`#closeGone`, one rule for every such thing, withdrawn
    「上げたときの条件がもう成り立たないので取り下げ」; a stop's report
    closed as `over`). Nothing is remembered that the next pass can read
-   again: closed while its condition still holds, it is raised again.
+   again: closed while its condition still holds, it is raised again —
+   by the next pass, whatever raised it (a stop's report, a held
+   cleanup's), one standing per condition, so it never stands twice and
+   comes back only after the person closed it.
    What is raised for no condition — an agent's words — goes when its
    member runs ("Escalations and running members") and at the hour. A
    report of something that happened — an agent's, a failure of DevHub's
@@ -1527,7 +1594,7 @@ never only what changed (the owner: 「毎回ゼロから書かせるのはト�
 無駄」: what is not given is not written again). The person always reads
 the whole current text. The task's member or the
 leader may. DevHub keeps the last `CLOSED_KEPT` (50) closed escalations
-for this and for `escalation show`.
+for this; `escalation show` reads older ones from the archive ("Tasks").
 
 **DevHub's own raises are shown at once** (`raiseByDevhub`): it is not
 an agent that goes on writing. Nothing is raised while one stands for its
@@ -2176,7 +2243,14 @@ again.
   the answer). The row stays, its rungs kept, and is not told again while
   the report stands; 「再試行」 reads it afresh and, still
   holding, tells it from its first responder again; 「閉じる」 leaves it
-  told on the master's rung (not told again while it stands as it is). Any subject's row may
+  told on the master's rung (not told again while it stands as it is).
+  **The one row that is no event of the work is `cleanup_leftovers`**:
+  the task's work is over, and what stands is DevHub's own close that it
+  cannot carry out without discarding (principle 3). Its last rung is
+  DevHub's report for the hold (`origin: devhub`, `condition`, never
+  `ladder`; "Completion": the cleanup's hold), level as a stop's: it goes
+  (`over`) once the hold reads false, and, closed while it holds, the
+  next pass raises it again. Any subject's row may
   climb, not only a task's. It is its condition said, never a fact that
   condition reads, or the row would clear its own condition and come
   back under a new number each lap.
@@ -2546,7 +2620,7 @@ go). Where an event stands on its ladder is on its ledger row.
 | `start_failed` | task | leader | the start's outcome | a start succeeded, or the need ended |
 | `workflow_unmatched` | task | leader | the workflow reading against the state last read legitimately (`Task.placed`) | the Issue reads in a state, reached legitimately |
 | `wait_unrecorded` | task | leader | the workflow state, the gates before the task | a gate records the wait, or the state moved |
-| `cleanup_leftovers` | task | leader | `cleanupHold` | the cleanup ran through |
+| `cleanup_leftovers` | task | leader | `cleanupHold`, its worktrees read again (`readLeftovers`) | the cleanup ran through, or nothing is left in its worktrees (then the task closes as decided) |
 | `screening` | task | leader | the escalation's state | a verdict (`send-back`, `answer`, `release`) |
 | `gate_overdue` | the gate | leader | the gate, its `--expect` | the gate met, removed, or its time moved |
 | `untracked_issue`, `agent_untasked` | the Issue, the agent | leader | their rule's reading | the Issue tracked, the agent bound or let go |
@@ -2617,6 +2691,23 @@ words** — never the same text again, never a "second time":
    read — so the master can spot the wrong one. Like every reprimand, it
    rests on facts read fresh ("Reading GitHub"); there is no step of its
    own. Its title: 「誰も解消できなかった: <the event>」.
+
+   **Their last words** (statiolake/project-items#205): the report
+   quotes, under 「最後のセリフ」, what the member and the leader said
+   back — for each rung told to an agent, the last words of the turn
+   that took what it was told, as theirs (a quote; one past 2,000
+   characters is cut there and given whole under 「全文」 at the end). Each
+   rung records whom it went to (`RungTold.agentId`); a leader fork's
+   words are kept on its rung when its turn is read over (`said`: the
+   fork closes with it), the others are read from the agent's
+   conversation before the report is raised — it is raised only with
+   them, so a restart while they are read reads them again at the next
+   pass. Where there are none it says why: the turn ended saying
+   nothing, no turn on it has ended, the conversation carries no such
+   message or is gone, it could not be read, the leader turn failed.
+   The same rule as DevHub's other reports about an agent: a member
+   that does not take its words carries its transcript, a stopped
+   member its CLI's own words.
 
 **Did not react** is read at quiescence: the rung's notification was
 taken, the task has been active since (the one told acted, or was given
@@ -2792,7 +2883,7 @@ any more.
 
 | report | where it is | what it does to the task |
 | --- | --- | --- |
-| **blocking** — the ladder's master rung (rule-raised), a member stopped by a failure ("Stopped members"), or an agent that cannot go on because of the bug (`--blocking`) | on the task with the problem | **the task's error state** (#174): nothing is notified about it, no rung moves ("Active and quiescent"); it stands until the master handles it, never withdrawn by its member running or by a timer; a stop's report alone is also closed by DevHub once the stop no longer reads (`condition`: raised for the stop, principle 1); the ladder's is history (`ladder`: the row it ran on, for 再試行 and 閉じる) and stands whatever the row reads since |
+| **blocking** — the ladder's master rung (rule-raised), a member stopped by a failure ("Stopped members"), or an agent that cannot go on because of the bug (`--blocking`) | on the task with the problem | **the task's error state** (#174): nothing is notified about it, no rung moves ("Active and quiescent"); it stands until the master handles it, never withdrawn by its member running or by a timer; a stop's report and a held cleanup's are also closed by DevHub once what they stand for no longer reads (`condition`: raised for the stop, or for the hold — the last rung of `cleanup_leftovers`, "Completion"; principle 1), and close as `over` with their task; the ladder's is history (`ladder`: the row it ran on, for 再試行 and 閉じる) and stands whatever the row reads since |
 | **separate** — an agent that can go on (「devhubの不具合のせいで非効率であるということをメンバーが報告しながらも作業自体は続行できる」), the default; a task-less event's master rung | on a **separate task** made for it (「DevHub の不具合: …」, `Task.tracking`), naming the task it came from | none: the work goes on; its own task is 回答待ち |
 
 **Either kind waits on the master** (the owner: only the master can
@@ -2855,8 +2946,8 @@ button as written, never summarised).
 
 | button | what DevHub does |
 | --- | --- |
-| 「再試行」 | the report closes, and **what failed is done again**, so the task goes on: an event nobody resolved is read again (fresh, at quiescence, like every rung) and, still holding, its ladder **starts again from the first responder**, as a new event; gone, nothing (the ladder's own re-observation, the rungs cleared). A long turn DevHub could not check (`wait_check <agent>`) is checked again at once, on the turn as it is then. A stopped member is got going again on its session (`member_stopped <agent>`, "Stopped members"). An agent's report, or one of DevHub's on a failure with nothing to run again (words never taken, a turn it could not interrupt, a contradiction in its records): the task's agent is asked, in the master's words to it, to try again from where it stopped and report again if it still fails (`#askToTryAgain`) |
-| 「閉じる」 | the report closes **quietly**, in one click, **and nothing else** (principle 1): what holds still is read by the next pass as ever. A blocking report stops holding its task, which is judged again as usual: drafts it held come back, nags and raises resume. A rule-raised report's event, still standing, is told on the master's rung (`RungTold`, `to: "master"`): its ladder is over, so it is told to nobody again while it stands as it is (other marks are another event; read false, it is gone). A stop that still reads, or a failure of DevHub's that still holds, is reported again under a new number. A separate report's own task closes as it does once its report is handled |
+| 「再試行」 | the report closes, and **what failed is done again**, so the task goes on: a held cleanup's (`cleanup_leftovers`) runs the cleanup again now, discarding nothing; an event nobody resolved is read again (fresh, at quiescence, like every rung) and, still holding, its ladder **starts again from the first responder**, as a new event; gone, nothing (the ladder's own re-observation, the rungs cleared). A long turn DevHub could not check (`wait_check <agent>`) is checked again at once, on the turn as it is then. A stopped member is got going again on its session (`member_stopped <agent>`, "Stopped members"). An agent's report, or one of DevHub's on a failure with nothing to run again (words never taken, a turn it could not interrupt, a contradiction in its records): the task's agent is asked, in the master's words to it, to try again from where it stopped and report again if it still fails (`#askToTryAgain`) |
+| 「閉じる」 | the report closes **quietly**, in one click, **and nothing else** (principle 1): what holds still is read by the next pass as ever. A blocking report stops holding its task, which is judged again as usual: drafts it held come back, nags and raises resume. A rule-raised report's event, still standing, is told on the master's rung (`RungTold`, `to: "master"`): its ladder is over, so it is told to nobody again while it stands as it is (other marks are another event; read false, it is gone). A stop that still reads, a cleanup still held at work left in its worktrees, or a failure of DevHub's that still holds, is reported again under a new number by the next pass. A separate report's own task closes as it does once its report is handled |
 
 No other button is a report's own. The buttons they replace went where
 the principles put them: **「既知: 通知しない」** is 「閉じる」 on a rule-raised
@@ -4486,7 +4577,7 @@ messages to outside services stay the person's to confirm.
 ### Requests: the board's +
 
 The **+** in the board's header (or `Cmd+Q +`, "Orchestrator: New
-Request…" in the palette, which shows the screen first) opens a small
+Request…" in the command line, which shows the screen first) opens a small
 composer under the header — the conversation's box — for asking the
 orchestrator for something. ⌘Return (or 送信) sends it, Esc closes it and
 gives the keyboard back to the +.
@@ -4512,7 +4603,7 @@ link`, placing it in the plan (`--before`, `task deadline`, `--scope`),
 ## Modes
 
 The board header's **Full · Saving · Off** control (a radio group: one tab
-stop, the arrows choose), the palette's **Orchestrator: Full / Saving /
+stop, the arrows choose), the command line's **Orchestrator: Full / Saving /
 Off** and `devhub --tell orchestrator mode [full|saving|off]` set one mode
 (`main/orchestrator/mode.ts`; `orchestrator pause` / `resume` are `mode
 off` / `mode full`). The mode is read in one place, by the loop's
@@ -4630,7 +4721,7 @@ stays in the notification history, taken down when that saving ends.
   opened in a Neovim DevHub drew in the root's terminal, which is gone.
 - **Restarting it**: the row's right-click, while an orchestrator runs, has
   **メインリーダーを再起動** and **メインリーダーをクリーン再起動…**,
-  and the palette has both (`orchestrator_restart`,
+  and the command line has both (`orchestrator_restart`,
   `orchestrator_clean_restart`; `main/orchestrator/restart.ts`). Both first
   stop the forks at work; the loop's next pass asks again for what they
   were doing, from the restarted orchestrator: nothing is lost and nothing
@@ -4648,7 +4739,7 @@ stays in the notification history, taken down when that saving ends.
   `WebContentsView`, z-order or keyboard rule was needed. Selecting the
   orchestrator agent any other way (a chord, `focus A`) selects the row.
 - **`Cmd+Q Shift+O`** (`toggle_orchestrator`, "Navigate: Orchestrator" in the
-  command palette, rebindable like every chord) goes to the screen, and
+  command line, rebindable like every chord) goes to the screen, and
   pressed again there goes back to where you were — `Cmd+Q Shift+J`'s toggle
   for Scratch, with a way back of its own (`AppModel.togglePlace`). Both
   directions enter Back and Forward's history at once, as a click on the row
@@ -4656,7 +4747,7 @@ stays in the notification history, taken down when that saving ends.
   Start. The bare `Cmd+Q O` stays the pane step, which on this screen is
   its two halves (below, **Keys**).
 - **`Cmd+Q O`** (`swap_split_focus`, "View: Focus the next pane (on the
-  Orchestrator: conversation or board)" in the palette) moves the keys
+  Orchestrator: conversation or board)" in the command line) moves the keys
   between the screen's two halves, as tmux's `prefix o` does between
   panes: the **conversation** — a GUI orchestrator's composer (in the
   Conversations view), a TUI one's terminal — and the **board**, back on
@@ -4796,7 +4887,7 @@ open`, `issue assign`, a member's or fork's open) exists
 - **The person closes any Workspace they see, from either place**, as any
   other: the row's × (under the pointer), its right-click **Close
   Workspace… / Close Worktree…**, `Cmd+Q Shift+W` with it selected, the
-  palette. Nothing about being managed or done holds it: the close is the
+  command line. Nothing about being managed or done holds it: the close is the
   Workspace's own (`closeWorkspaceOrWorktree`), asking first where it
   would lose something — an agent still running (the close confirmation),
   uncommitted changes in a worktree (Close Worktree's question); a
@@ -5250,7 +5341,7 @@ copy, links.
   move between the tabs (one tab stop, as the mode control's segments).
   `Cmd+Q E` on the row is the Terminal tab, and `Cmd+Q O` goes between
   the tab's terminal and the orchestrator's pane. Every other chord (or
-  `[keybindings]` key) that acts on the Workspace in view acts on the row's
+  `[[keybindings]]` key) that acts on the Workspace in view acts on the row's
   Workspace, as from any Workspace's terminal or editor: the row is that
   Workspace's (`selectedWorkspace` in `main/shell/chords.ts`), and its
   terminal and Editor are the board's two tabs (`showWorkspacePage`). So
@@ -5536,7 +5627,7 @@ http(s) links open in the browser as before.
 menu has Copy Link (the canonical `devhub:agent/<id>`,
 `devhub:workspace/<id>`) and Copy Markdown Link
 (`[<display name>](devhub:agent/<id>)`), and `Cmd+Q Y` / `Cmd+Q Shift+Y`
-(`copy_link` / `copy_markdown_link`, also in the command palette) copy the
+(`copy_link` / `copy_markdown_link`, also in the command line) copy the
 same for what is selected — on the Orchestrator row, the task open over the
 board (`devhub:task/<id>`), else `devhub:orchestrator`; nothing on Scratch,
 whose folder is today's. Main writes the clipboard and says so in a quiet
@@ -5653,7 +5744,7 @@ agent itself never is. The flag is set where the agent starts:
   Workspace's is, ahead of Copy Link; or `Cmd+Q Shift+M` with the agent
   selected (`toggle_workspace_managed`: the selected agent, else its
   Workspace, the small thing first as `Cmd+Q X`, nothing on one managed
-  already; in the palette as "Manage the selected Agent or workspace with
+  already; in the command line as "Manage the selected Agent or workspace with
   the Orchestrator"). Neither is ever offered on the orchestrator agent
   itself, and main refuses it too; the page cannot ask main to take one
   out (`set_agent_managed` from the page is `managed: true` only). The flag moves as `agent manage` moves it — the agent's
@@ -5861,7 +5952,7 @@ devhub --tell task bind T A... | task unbind T A     # its agents (an agent is o
 devhub --tell task workflow enter T [STATE] [--project OWNER/N]
 devhub --tell task done T --body -|TEXT [--title T] [--agent A] [--attach …] [--link …]   # the work is done: the `done` escalation (where the workflow allows it; "Completion")
 devhub --tell task drop T                            # give the task up (the leader: not the person's; the main leader: any with nothing running)
-devhub --tell task cleanup T [--discard]             # settle a close or drop held at work left in its worktrees (the leader; "Completion")
+devhub --tell task cleanup T [--discard]             # settle a close or drop held at work left in its worktrees; --discard destroys what is left (the leader or the person; "Completion")
 devhub --tell task new … --ephemeral                 # in a custom timer's turn only: off the board
 devhub --tell task show T [--json] | task list [--json]
 devhub --tell agent new … --task T --name N [--branch B --worktree-name F] [--purpose P | --profile ID] [--model M]

@@ -1,6 +1,6 @@
 /**
  * The notification history — the toasts DevHub put up this run, newest
- * first: `通知履歴…` in the command palette, `Cmd+Q M`, and the title bar's
+ * first: `通知履歴…` in the command line, `Cmd+Q M`, and the title bar's
  * bell (`model/notificationHistory.ts`).
  *
  * A popover dropped from the bell, its arrow pointing at it, however it was

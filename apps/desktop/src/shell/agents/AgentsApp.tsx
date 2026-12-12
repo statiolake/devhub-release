@@ -37,7 +37,7 @@
  * - **reads**: the snapshot (the running Agents, the selection, each Agent's
  *   `failure` and `injection`, where the Smart Buttons were dragged), the
  *   appearance (the terminal's font and theme), the repository status and the
- *   agent actions (what the Smart Buttons offer), and the palette.
+ *   agent actions (what the Smart Buttons offer), and the command line.
  * - **is pushed**: `snapshotChanged`, `appearanceChanged`, `themeChanged`,
  *   `repositoryStatusChanged`, `agentActionsChanged`.
  * - **asks**: the terminal channels (`ipc/terminal.ts`), `dispatch`,
